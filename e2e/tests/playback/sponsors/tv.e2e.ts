@@ -16,7 +16,7 @@ import {
   reelWorld,
   scorer
 } from '../../../rigs/media/sponsorReelGame'
-import { stackHandle } from '../../../rigs/media/stackSpace'
+import { stackHandle } from '../../../rigs/media/stackSpaceLegacy'
 
 const TV_APP = 'app.teamstation.tv'
 

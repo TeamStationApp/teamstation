@@ -13,12 +13,8 @@ import { isHubDevice } from '../../core/maestro'
 import { iosIsSimulator } from '../../core/prepare'
 import { BlockedError } from '../../core/result'
 import type { E2eContext } from '../../core/spec'
-import {
-  clearSignInLimits,
-  DEVELOP_APP,
-  flatten,
-  type Node
-} from '../coach/coachApp'
+import { clearSignInLimits, flatten, type Node } from '../coach/coachApp'
+import { DEVELOP_APP } from '../coach/coachAppLegacy'
 import { setServer } from './setServer'
 
 /** Launch the signed-in simulator with the same renderer after visiting Settings. */

@@ -27,7 +27,7 @@ import {
   scorer,
   startSampling
 } from '../../../rigs/media/sponsorReelGame'
-import { stackHandle } from '../../../rigs/media/stackSpace'
+import { stackHandle } from '../../../rigs/media/stackSpaceLegacy'
 
 /**
  * E14, sponsor analytics (#220): on the `sponsors` world, with a recorded

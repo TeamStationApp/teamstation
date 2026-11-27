@@ -28,7 +28,7 @@ import {
   scorer,
   startSampling
 } from '../../../rigs/media/sponsorReelGame'
-import { stackHandle } from '../../../rigs/media/stackSpace'
+import { stackHandle } from '../../../rigs/media/stackSpaceLegacy'
 
 /**
  * A league's sponsor reels on the game's clock (#220): placed at the

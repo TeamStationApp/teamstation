@@ -27,7 +27,7 @@ import {
   acceptReel,
   type ReelSetup
 } from '../../../rigs/media/sponsorReelGame'
-import { stackHandle } from '../../../rigs/media/stackSpace'
+import { stackHandle } from '../../../rigs/media/stackSpaceLegacy'
 
 /**
  * E11, which league's sponsorship each viewer sees (#220): on the `sponsors`

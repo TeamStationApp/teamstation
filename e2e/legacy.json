@@ -36,6 +36,7 @@
     "src/app/chat/chat2.e2e.ts",
     "src/app/chat/chatHistory.e2e.ts",
     "src/app/chat/chatNoWasm.e2e.ts",
+    "src/app/chat/chatOpensAfterSignIn.e2e.ts",
     "src/app/chat/chatPhones.e2e.ts",
     "src/app/chat/chatPhonesCross.e2e.ts",
     "src/app/chat/chatUiFollowup.e2e.ts",
@@ -205,7 +206,8 @@
     "src/app/screens/playingTimeRules.e2e.ts",
     "src/app/stream/focus.e2e.ts",
     "src/test/buttonIcons.e2e.ts",
-    "src/test/buttonIcons.gallery.e2e.ts"
+    "src/test/buttonIcons.gallery.e2e.ts",
+    "src/app/scoring/endGameLive.e2e.ts"
   ],
   "helpers": [
     "scripts/e2e/scoreboardLog/e5Browser.e2e.ts",
@@ -311,6 +313,7 @@
     "src/app/chat/chat2.e2e.ts": "messaging",
     "src/app/chat/chatHistory.e2e.ts": "messaging",
     "src/app/chat/chatNoWasm.e2e.ts": "messaging",
+    "src/app/chat/chatOpensAfterSignIn.e2e.ts": "messaging",
     "src/app/chat/chatPhones.e2e.ts": "messaging",
     "src/app/chat/chatPhonesCross.e2e.ts": "messaging",
     "src/app/chat/chatUiFollowup.e2e.ts": "messaging",
@@ -485,6 +488,7 @@
     "src/app/sync/offlineDevice.e2e.ts": "platform",
     "src/app/userManagement.e2e.ts": "platform",
     "src/test/dictatedPlacement.e2e.ts": "scoring",
-    "src/app/peopleAffiliations.e2e.ts": "platform"
+    "src/app/peopleAffiliations.e2e.ts": "platform",
+    "src/app/scoring/endGameLive.e2e.ts": "scoring"
   }
 }

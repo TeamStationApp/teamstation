@@ -22,7 +22,7 @@ import type { E2eContext, WebSession } from '../../core/spec'
 import type { DropletPublisher } from '../streaming/dropletPublisher'
 import { apiToken } from './recordingSeek'
 import { publishGame, syntheticClipArgs } from './sponsorRecordings'
-import { stackHandle } from './stackSpace'
+import { stackHandle } from './stackSpaceLegacy'
 
 /**
  * The sponsor reel scenarios' game (#220): the `sponsors` world's Yankees @
