@@ -1,4 +1,8 @@
-import type { ScoringAction } from './actions'
+import {
+  RUNNER_CHAIN_FEATURE,
+  type ScoringAction,
+  usesRunnerChain
+} from './actions'
 import type { TeamStationRecord } from './gumbo'
 import type { GameSetup, GameSide, Side } from './state'
 
@@ -46,7 +50,15 @@ export function recordVersion(
 export const SCORING_FEATURE_HEADER = 'x-teamstation-scoring'
 const DEFERRED_LINEUPS = 'deferred-lineups-v1'
 const LIVE_SCORING = 'live-scoring-v1'
-export const SCORING_FEATURES = `${DEFERRED_LINEUPS},${LIVE_SCORING}`
+export const SCORING_FEATURES = `${DEFERRED_LINEUPS},${LIVE_SCORING},${RUNNER_CHAIN_FEATURE}`
+
+export function requiredScoringFeatures(actions: readonly ScoringAction[]): {
+  requiredFeatures?: string[]
+} {
+  return usesRunnerChain(actions)
+    ? { requiredFeatures: [RUNNER_CHAIN_FEATURE] }
+    : {}
+}
 
 /** Versions that name teams in their setups and lineup actions. */
 export function isTeamRecordVersion(version: unknown): boolean {
@@ -66,6 +78,16 @@ export function supportsScoringRecords(
       object(play.teamStation) &&
       play.teamStation.version === 5 &&
       !features.has(LIVE_SCORING)
+    )
+      return false
+    if (
+      !features.has(RUNNER_CHAIN_FEATURE) &&
+      object(play) &&
+      object(play.teamStation) &&
+      usesRunnerChain(
+        play.teamStation.actions,
+        play.teamStation.requiredFeatures
+      )
     )
       return false
     return features.has(DEFERRED_LINEUPS) || !requiresDeferredLineups(play)
@@ -204,6 +226,7 @@ export function recordByTeam(
   return {
     ...stored,
     version: recordVersion(record.actions, liveScoring),
+    ...requiredScoringFeatures(record.actions),
     setupBefore: setupByTeam(record.setupBefore, teams),
     actions: record.actions.map(action =>
       actionByTeam(action, teams, liveScoring)
