@@ -10,7 +10,7 @@ import {
 
 import type { GameDivision, TeamStationClient } from '../../common/api'
 import type { EventType } from '../../common/eventInfo'
-import { wireSideId } from '../../common/openSides'
+import { OPEN_SIDE_NAME, wireSideId } from '../../common/openSides'
 import type { PublicGroup } from '../../common/publicGroups'
 import {
   resetWarning,
@@ -41,14 +41,21 @@ import {
   type GameDraft,
   type GameFormMode,
   gameProposalFields,
+  isTbd,
   type LoadedGame,
   loadedGameDraft,
   newGameDraft,
   replaceableSides,
   selectorAnchor,
   type Side,
+  type SideChoice,
+  sideName,
+  sideTeam,
+  sideTeamId,
   sourceTeamId,
   swapSides,
+  TBD,
+  tbdSides,
   TEAM_GAME_NOTE
 } from './gameDraft'
 import { orderCustodians, type TeamChoice } from './PlaceholderTeamForm'
@@ -233,11 +240,13 @@ export function GameFormScreen({
       const division =
         after ?? client.gameDivision(gameId!).catch(() => undefined)
       const state = await client.gameScheduling(gameId!)
-      const team = async (
-        id: string,
-        held?: TeamChoice
-      ): Promise<TeamChoice> => {
-        if (held?.group.id === id) return held
+      // An open side loads as TBD: only a named side has a team to read.
+      const sideOf = async (
+        id: string | null,
+        held?: SideChoice
+      ): Promise<SideChoice> => {
+        if (id == null) return TBD
+        if (held != null && sideTeamId(held) === id) return held
         const read = await client.group({ kind: 'team', id })
         return {
           group: read.group,
@@ -245,8 +254,8 @@ export function GameFormScreen({
         }
       }
       const [home, away, read] = await Promise.all([
-        team(wireSideId(state.game.homeTeamId), kept?.home),
-        team(wireSideId(state.game.awayTeamId), kept?.away),
+        sideOf(state.game.homeTeamId, kept?.home),
+        sideOf(state.game.awayTeamId, kept?.away),
         division
       ])
       if (!current()) return
@@ -267,10 +276,14 @@ export function GameFormScreen({
           setDivisionConsentTeams(host.competingTeams.map(team => team.id))
       }
       setPermitted(state.canPropose)
-      setOriginalNames({
-        [home.group.id]: home.group.name,
-        [away.group.id]: away.group.name
-      })
+      setOriginalNames(
+        Object.fromEntries(
+          [home, away].flatMap(side => {
+            const team = sideTeam(side)
+            return team == null ? [] : [[team.group.id, team.group.name]]
+          })
+        )
+      )
       const opened = loadedGameDraft(state, home, away)
       loadedDraft.current = opened
       loadedFields.current = draftFields(opened, state)
@@ -303,8 +316,8 @@ export function GameFormScreen({
   }, [client, sourceKind, sourceId, gameId, creating, retry, moved, begin])
 
   // Who may keep a placeholder made here, best first.
-  const homeId = draft?.home?.group.id
-  const awayId = draft?.away?.group.id
+  const homeId = sideTeamId(draft?.home)
+  const awayId = sideTeamId(draft?.away)
   const divisionId = draft?.division?.id ?? loaded?.game.divisionId ?? undefined
   useEffect(() => {
     let active = true
@@ -347,8 +360,9 @@ export function GameFormScreen({
       previous == null ? previous : { ...previous, ...fields }
     )
   }
-  const createPlaceholder = async (choice: TeamChoice): Promise<TeamChoice> => {
-    if (choice.placeholder == null) return choice
+  /** Makes a placeholder the side asked for; a team or TBD is kept as it is. */
+  const createPlaceholder = async (choice: SideChoice): Promise<SideChoice> => {
+    if (isTbd(choice) || choice.placeholder == null) return choice
     const key = choice.placeholder.idempotencyKey
     const held = createdPlaceholders.current.get(key)
     if (held != null) return held
@@ -362,11 +376,14 @@ export function GameFormScreen({
   }
   /**
    * Whether the draft differs from the game as it loaded only by its sides
-   * exchanged: what the caller may save as a swap, with no proposal.
+   * exchanged: what the caller may save as a swap, with no proposal. A game
+   * with an open side is never swapped this way: its swap is a proposal.
    */
   const onlySwapped = (): boolean => {
     const opened = loadedDraft.current
     if (draft == null || opened == null || loaded?.canSwap !== true)
+      return false
+    if (loaded.game.homeTeamId == null || loaded.game.awayTeamId == null)
       return false
     if (draft.home == null || draft.away == null) return false
     const fields = (value: GameDraft): string =>
@@ -401,7 +418,7 @@ export function GameFormScreen({
         ? {}
         : { generation: plays.generation, playsDigest: plays.playsDigest })
     })
-    const notice = `Home and away swapped: ${draft.home!.group.name} vs ${draft.away!.group.name}`
+    const notice = `Home and away swapped: ${sideName(draft.home!)} vs ${sideName(draft.away!)}`
     // The new home team is the one that loaded away: when it plays in
     // another division, ask whether the game moves there too. A swap changes
     // neither the options nor who may move the game to each, so the answer
@@ -428,7 +445,7 @@ export function GameFormScreen({
       // The prompt opens clean, as useConfirmedAction's does: a refusal
       // left by an earlier move from Counts in is not this question's.
       setMoveError('')
-      setMovePrompt({ team: draft.home!.group.name, division: newHome, notice })
+      setMovePrompt({ team: sideName(draft.home!), division: newHome, notice })
       return
     }
     onSaved({ id: gameId, status: 'accepted', gameId, notice })
@@ -491,7 +508,7 @@ export function GameFormScreen({
     setBusy(true)
     setError('')
     try {
-      const problem = draftProblem(draft, formMode, sourceName)
+      const problem = draftProblem(draft, formMode, sourceName, loaded)
       if (problem != null) throw new Error(`${problem}.`)
       if (
         creating &&
@@ -526,7 +543,7 @@ export function GameFormScreen({
       if (mounted.current)
         onSaved({
           ...result,
-          notice: `${result.status === 'accepted' ? (creating ? 'Game scheduled' : 'Game changes saved') : 'Game proposal sent'}: ${home.group.name} vs ${away.group.name}${draft.division == null ? '' : ` in ${draft.division.name}`}`
+          notice: `${result.status === 'accepted' ? (creating ? 'Game scheduled' : 'Game changes saved') : 'Game proposal sent'}: ${sideName(home)} vs ${sideName(away)}${draft.division == null ? '' : ` in ${draft.division.name}`}`
         })
     } catch (caught) {
       if (mounted.current)
@@ -609,9 +626,15 @@ export function GameFormScreen({
   // A saved swap waits for its answer: only the prompt's buttons act.
   const prompting = movePrompt != null
   const inert = busy || !permitted || prompting
-  // A scorekeeper who schedules neither team: the swap and Save only.
+  // A scorekeeper who schedules neither team: the swap and Save only. A game
+  // with an open side has no swap-only path: its swap is a proposal
+  // (`onlySwapped`), which only an administrator may send.
   const swapOnly =
-    loaded != null && !loaded.canPropose && loaded.canSwap === true
+    loaded != null &&
+    !loaded.canPropose &&
+    loaded.canSwap === true &&
+    loaded.game.homeTeamId != null &&
+    loaded.game.awayTeamId != null
   // A game scored outside TeamStation keeps its sides.
   const scoredElsewhere = loaded?.plays?.swap === 'scoredElsewhere'
   const swapInert =
@@ -659,16 +682,21 @@ export function GameFormScreen({
     division?.endsOn,
     draft.schedule.date
   ])
-  const problem = draftProblem(draft, formMode, sourceName)
-  const divisionApproves = [draft.away, draft.home].every(
+  const problem = draftProblem(draft, formMode, sourceName, loaded)
+  // Only a named side asks consent: TBD has no team to approve.
+  const named = [draft.away, draft.home].flatMap(choice => {
+    const team = sideTeam(choice)
+    return team == null ? [] : [team]
+  })
+  const divisionApproves = named.every(
     choice =>
-      choice != null &&
       choice.placeholder == null &&
       divisionConsentTeams.includes(choice.group.id)
   )
-  const missing = [draft.away, draft.home]
-    .filter(choice => choice != null && !choice.canManage && !divisionApproves)
-    .map(choice => choice!.group.name)
+  const missing = named
+    .filter(choice => !choice.canManage && !divisionApproves)
+    .map(choice => choice.group.name)
+  const allowTbd = tbdSides(draft, formMode, loaded)
   const teamRow = (side: Side): React.ReactElement => {
     const choice = draft[side]
     const label = side === 'home' ? 'Home' : 'Away'
@@ -684,6 +712,14 @@ export function GameFormScreen({
       <ListRow
         title={`Choose ${label} Team`}
         subtitle={label}
+        emblemIcon="groups"
+        onPress={open}
+      />
+    ) : isTbd(choice) ? (
+      <ListRow
+        testID={`game-side-tbd-${side}`}
+        title={OPEN_SIDE_NAME}
+        subtitle={`${label} · Team to be decided`}
         emblemIcon="groups"
         onPress={open}
       />
@@ -1030,10 +1066,11 @@ export function GameFormScreen({
             )}
             {resetShown && loaded?.plays != null && draft.home != null && (
               <Text accessibilityRole="alert" style={styles.hint}>
-                {resetWarning(loaded.plays)} {draft.away?.group.name} will bat
-                first, and {draft.home.group.name} will be at home. Lineups,
-                guests and unavailable players move with their teams. Lineups go
-                back to how they were at the first pitch.
+                {resetWarning(loaded.plays)}{' '}
+                {draft.away == null ? '' : sideName(draft.away)} will bat first,
+                and {sideName(draft.home)} will be at home. Lineups, guests and
+                unavailable players move with their teams. Lineups go back to
+                how they were at the first pitch.
               </Text>
             )}
             {problem == null && missing.length > 0 && (
@@ -1184,10 +1221,11 @@ export function GameFormScreen({
           title={`Choose ${choosing === 'home' ? 'Home' : 'Away'} Team`}
           anchor={anchor!}
           excludeIds={[
-            draft[choosing === 'home' ? 'away' : 'home']?.group.id,
+            sideTeamId(draft[choosing === 'home' ? 'away' : 'home']),
             anchor?.teamId
           ].filter((id): id is string => id != null)}
-          currentId={draft[choosing]?.group.id}
+          currentId={sideTeamId(draft[choosing])}
+          allowTbd={allowTbd.includes(choosing)}
           custodians={custodians}
           custodianNote={custodianNote}
           onChoose={choice => {

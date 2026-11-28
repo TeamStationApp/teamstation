@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- changed: In a week of hours, a day's button eases between its on and off colours; in the phone app the day's column dims and brightens smoothly too, and a typed time eases the day's block to its new size
+- changed: In a week of hours, a day's button eases between its on and off colours, and the message under a time that is refused eases in and out, moving what is below it smoothly; in the phone app the day's column dims and brightens smoothly too, and a typed time eases the day's block to its new size
 - fixed: In the phone apps, with Reduce Motion turned on while a screen is open, a message or panel that comes again on it stays, instead of fading in and then vanishing
 - fixed: In the iPhone app, a schedule block's edge held and dragged in a week of hours stays under the finger, instead of ending up to an hour short of it
 - changed: In a chat, deleting your own message removes it at once instead of after the server answers; if the delete fails, the message comes back and the chat says it did not go through
@@ -20,7 +20,6 @@
 - fixed: In an assessment's results on the web, moving through the headings with the keyboard brings their columns along
 - fixed: Tests: the test of a gentle fade waits for the fade itself, instead of failing on a busy test machine
 - fixed: Tests: the roster editor's lineup scan test waits for the closing sheet to go before it looks for it, and its height test sees every frame of an ease, instead of failing on GitHub or on a busy test machine
-- fixed: In a week of hours, the message for a time that is refused shows directly under its row of fields instead of on a line under the week, and fades in and out; in the phone app it stands above the keyboard instead of behind it
 - fixed: Tests: the Valkey enqueue tests that hold the work to its budget turn their timers by hand, instead of failing on a busy test machine
 - added: Test infrastructure: `npm run e2e -- run --lease [<role>=]<lease id>:<device id>@<node>` runs a test on a device its caller already holds a lease on, and never renews or releases that lease, so tests run one after another on one phone without freeing it between them
 - changed: Scoring in a phone's browser: the "Rotate to portrait to continue scoring." cover fades in when the phone is turned sideways and out when it is turned back, instead of appearing and vanishing at once; with Reduce Motion on, its card no longer grows and shrinks as it fades
@@ -101,6 +100,7 @@
 - added: Tests: an iPhone test opens every page that has a tab strip and checks from a screenshot, before any tap, that the pill is behind the tab the page opens on
 - added: Scoring: Double Play in Swing in Play and Bunt in Play lists 1-2-3 with the bases loaded, and 5-4 with runners on first and second: the third baseman tags third, throws to second, and the batter is safe at first
 - added: Dictation: "5-4 double play" and "1-2-3 double play" score the plays the Double Play menu does, a 5-4 with the batter safe at first
+- added: Create Game can leave a team as TBD: the game is scheduled with TBD on that side, and the team is chosen later in Game Settings.
 - changed: Node administrators can upload the sponsor sample video at most 20 times in 15 minutes on each server process; past that the upload answers Too many sample video uploads
 - changed: A league's Divisions tab lists its seasons and the divisions with none together, the latest start first, and holds the Auto-Scheduler
 - changed: A league's Teams tab lists the most recent teams first, by their newest division's start date, or the day a team was made when no division of it has dates; it shows five, and More adds ten at a time; a team's divisions read newest first, with their dates when two have the same name
