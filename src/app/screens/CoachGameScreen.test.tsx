@@ -404,18 +404,66 @@ async function say(
 describe('Coach Game (U25)', function () {
   // The Shell reads the account's chat age on mount: confirmed here.
   confirmedChatAgeHooks()
-  it('fails to load a game whose opponent is TBD, reading no roster', async () => {
+  it('shows the open-side gate for a game whose opponent is TBD, reading no roster and saving nothing until asked', async () => {
     const held = server()
     const read: string[] = []
+    let filled = false
+    held.client.game = async () =>
+      filled
+        ? held.game
+        : { ...held.game, awayTeamId: null, awayTeamName: 'TBD' }
+    held.client.roster = async teamId => {
+      read.push(teamId)
+      return roster(teamId)
+    }
+    const save = held.client.saveLineups.bind(held.client)
+    held.client.saveLineups = async (gameId, body) => {
+      filled = true
+      return await save(gameId, body)
+    }
+    let settings = 0
+    let exits = 0
+    await render(
+      <CoachGameScreen
+        client={held.client}
+        gameId="g1"
+        teamId="home"
+        onOpenGameSettings={() => settings++}
+        onExit={() => exits++}
+      />
+    )
+    await waitFor(
+      () => (document.body.textContent ?? '').includes('The opponent is TBD'),
+      'the open-side gate'
+    )
+    expect(document.body.textContent).includes(
+      'Choose the team in Game Settings before you set a lineup.'
+    )
+    expect(node('Save Rosters')).equals(null)
+    expect(read).deep.equals([])
+    expect(held.saved).deep.equals([])
+    await click('Choose team')
+    expect(settings).equals(1)
+    await click('Cancel')
+    expect(exits).equals(1)
+    expect(held.saved).deep.equals([])
+    // His own side's empty lineup, the one write a coach may make, fills
+    // the open side; the filled game's editor loads.
+    await click('Set lineup against TBD')
+    await waitFor(() => node('Save Rosters') != null, 'the roster screen')
+    expect(held.saved.map(body => [body.side, body.players])).deep.equals([
+      ['home', []]
+    ])
+    expect(read).includes('away')
+    expect(read).includes('home')
+  })
+  it('tells a coach of neither named side he does not coach a game whose opponent is TBD', async () => {
+    const held = server({ coachSides: [] })
     held.client.game = async () => ({
       ...held.game,
       awayTeamId: null,
       awayTeamName: 'TBD'
     })
-    held.client.roster = async teamId => {
-      read.push(teamId)
-      return roster(teamId)
-    }
     await render(
       <CoachGameScreen
         client={held.client}
@@ -427,11 +475,11 @@ describe('Coach Game (U25)', function () {
     await waitFor(
       () =>
         (document.body.textContent ?? '').includes(
-          'Unable to load the game. Please try again.'
+          'Only a coach or assistant of this team can coach it here.'
         ),
-      'the load failure'
+      'the refusal'
     )
-    expect(read).deep.equals([])
+    expect(document.body.textContent).not.includes('The opponent is TBD')
     expect(held.saved).deep.equals([])
   })
   it('keeps availability switches live while a lineup save is still out (U40)', async () => {
