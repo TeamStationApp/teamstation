@@ -186,6 +186,9 @@
 - added: A league's settings have a SafeSport switch for leagues that are SafeSport Local Affiliated Organizations: a direct message between someone 13 to 17 on one of its teams and an adult who is not their guardian or family must then include a second adult: their guardian, an adult family member, or an adult coach, assistant or admin of their team. An adult no more than 4 years older needs no second adult
 - added: Guardians and site administrators can change a person's age from Player Settings; only a site administrator can give a first age, make an adult a minor, or clear an age
 - added: The web page describes TeamStation ("where a team keeps its games, scores, and video") to search engines, web filters and browsers without JavaScript
+- added: Password managers recognize the email on the sign-in screen as the username, so a saved password is offered for the right account
+- added: The Account password form shows the account email, so a password manager saves or updates the password for that account
+- added: The iOS and Android apps share saved passwords with the TeamStation website
 - changed: A game's sponsor logo and reels follow the viewer's team, and neutral viewers keep one stable pick
 - changed: Scoring: network, sync and roster-conflict messages show in one yellow bar at the bottom of the screen; nothing moves when one appears.
 - changed: Web scoring on a phone: the buttons and the scoring log stay above the browser's toolbar, with no white around it.

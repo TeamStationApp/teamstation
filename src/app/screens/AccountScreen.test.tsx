@@ -148,7 +148,9 @@ function installChatDatabase(): IDBFactory {
 
 function fixture(
   legacy = false,
-  node = false
+  node = false,
+  /** Changes the account the fixture starts with. */
+  edit: (state: AccountSettings) => AccountSettings = state => state
 ): {
   client: TeamStationClient
   session: { token: string; expiresAt: string; user: AccountSettings['user'] }
@@ -177,6 +179,7 @@ function fixture(
       { id: 'second', email: 'other@example.com', isPrimary: false }
     ]
   }
+  state = edit(state)
   const calls: string[] = []
   const controls: {
     fail: string
@@ -1120,6 +1123,123 @@ describe('Account settings screen', () => {
     ).equals('')
     await press('Cancel password change')
     expect(button('Change password')).not.equals(undefined)
+  })
+  it('shows the account email as the username in every password form', async () => {
+    const usernameField = (): HTMLInputElement | null =>
+      document.querySelector<HTMLInputElement>(
+        'input[aria-label="Account email"]'
+      )
+    const above = (first: Element, label: string): boolean => {
+      const second = document.querySelector(`input[aria-label="${label}"]`)
+      expect(second, label).not.equals(null)
+      return (
+        (first.compareDocumentPosition(second!) &
+          window.Node.DOCUMENT_POSITION_FOLLOWING) !==
+        0
+      )
+    }
+    const expectUsername = (next: string): void => {
+      const field = usernameField()
+      expect(field, 'Account email').not.equals(null)
+      expect(field!.value).equals('alex@example.com')
+      expect(field!.readOnly).equals(true)
+      expect(field!.getAttribute('autocomplete')).equals('username')
+      expect(button('Clear Account email')).equals(undefined)
+      expect(above(field!, next), `Account email above ${next}`).equals(true)
+    }
+    const f = fixture()
+    await render(<AccountScreen {...f} onSignOut={() => undefined} />)
+    expect(usernameField()).equals(null)
+    await press('Set password')
+    expectUsername('New password')
+    await change('New password', 'invented test password')
+    await change('Confirm new password', 'invented test password')
+    await press('Save password')
+    expect(text()).includes('Password saved')
+    expect(usernameField()).equals(null)
+    await press('Change password')
+    expectUsername('Current password')
+    expectUsername('New password')
+    await press('Reset with an email code')
+    expectUsername('Password reset code')
+    await press('Cancel password change')
+    expect(usernameField()).equals(null)
+    await act(async () => {
+      root?.unmount()
+      root = undefined
+      await delay()
+    })
+    document.body.replaceChildren()
+
+    const admin = fixture(false, true)
+    await render(
+      <AccountScreen
+        {...admin}
+        target={{ userId: userIdOfGumbo(103), api: admin.client }}
+        onSignOut={() => undefined}
+      />
+    )
+    expect(text()).includes('alex@example.com')
+    expect(button('Set password')).equals(undefined)
+    expect(button('Change password')).equals(undefined)
+    expect(usernameField()).equals(null)
+  })
+  it('names the primary address in the password form, or no username without an address', async () => {
+    const usernameValue = (): string | undefined =>
+      document.querySelector<HTMLInputElement>(
+        'input[aria-label="Account email"]'
+      )?.value
+    const unmount = async (): Promise<void> => {
+      await act(async () => {
+        root?.unmount()
+        root = undefined
+        await delay()
+      })
+      document.body.replaceChildren()
+    }
+    // A session user with no email still names the primary address.
+    const noUserEmail = fixture(false, false, state => ({
+      ...state,
+      user: { ...state.user, email: undefined }
+    }))
+    await render(<AccountScreen {...noUserEmail} onSignOut={() => undefined} />)
+    await press('Set password')
+    expect(usernameValue()).equals('alex@example.com')
+    await unmount()
+
+    // The primary address wins over a session email that is not primary.
+    const nonPrimary = fixture(false, false, state => ({
+      ...state,
+      user: { ...state.user, email: 'other@example.com' }
+    }))
+    await render(<AccountScreen {...nonPrimary} onSignOut={() => undefined} />)
+    await press('Set password')
+    expect(usernameValue()).equals('alex@example.com')
+    await unmount()
+
+    // No primary flagged: the session email, then the first address.
+    const unflagged = fixture(false, false, state => ({
+      ...state,
+      user: { ...state.user, email: '' },
+      emails: state.emails.map(address => ({ ...address, isPrimary: false }))
+    }))
+    await render(<AccountScreen {...unflagged} onSignOut={() => undefined} />)
+    await press('Set password')
+    expect(usernameValue()).equals('alex@example.com')
+    await unmount()
+
+    // No address at all: no username field, and the form still works.
+    const none = fixture(false, false, state => ({
+      ...state,
+      user: { ...state.user, email: undefined },
+      emails: []
+    }))
+    await render(<AccountScreen {...none} onSignOut={() => undefined} />)
+    await press('Set password')
+    expect(usernameValue()).equals(undefined)
+    expect(
+      document.querySelector('input[aria-label="New password"]')
+    ).not.equals(null)
   })
   it('shows password requirements once, live completion and only matching feedback for confirmation', async () => {
     const f = fixture()
