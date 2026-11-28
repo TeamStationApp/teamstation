@@ -61,6 +61,7 @@ import { runPeopleAffiliations } from './peopleAffiliations'
 import { runPhoneChat } from './phoneChat'
 import { runPlayerLayouts } from './playerLayouts'
 import { runPlayerNames } from './playerNames'
+import { runPlaysGame } from './playsGame'
 import { runProductionShape } from './productionShape'
 import { runPushTeam } from './pushTeam'
 import { runRefreshNotices } from './refreshNotices'
@@ -137,6 +138,7 @@ export const WORLDS: Record<
   'phone-chat': runPhoneChat,
   'age-gate': runAgeGate,
   conversation: runConversation,
+  'plays-game': runPlaysGame,
   'packed-league': runPackedLeague,
   'packed-league-limit': runPackedLeagueLimit,
   'refresh-notices': runRefreshNotices,

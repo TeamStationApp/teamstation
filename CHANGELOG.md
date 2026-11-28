@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- added: A game's Plays tab lists its at-bats half-inning by half-inning, closing each half with its runs, hits, errors and runners left; tap an at-bat to see its pitches. Members of either team can read it
 - changed: Builds: every npm package installs from the public npm registry, so an install no longer depends on a second registry being up
 
 ## 1.6.0 (2026-12-11)
