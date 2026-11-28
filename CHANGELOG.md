@@ -2,7 +2,9 @@
 
 ## Unreleased
 
+- added: Scorekeepers can record a ground double play from More or double off a runner who did not tag after a catch.
 - added: Dragging a runner into an occupied base lets the scorekeeper call each runner Safe, Out or Back. The scorebook records steals, errors and missed pitches at the count when they happened, including on ball four and strike three. Only a run forced home on ball four earns a walk RBI.
+- changed: The runner correction window stays open for five seconds after a play.
 
 ## 1.5.1 (2026-11-30)
 
