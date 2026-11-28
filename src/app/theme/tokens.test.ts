@@ -69,4 +69,10 @@ describe('theme tokens', function () {
       expect(theme.markGradientEnd).match(/^#[0-9A-Fa-f]{6}$/)
     }
   })
+
+  it("gives both themes the selected pill's colour as six-digit hex, which the iOS glass pill appends its alpha to", function () {
+    for (const theme of [tsBallpark, tsDark]) {
+      expect(theme.pillActiveBackground).match(/^#[0-9A-Fa-f]{6}$/)
+    }
+  })
 })

@@ -3,6 +3,7 @@
 ## Unreleased
 
 - changed: Builds: every npm package installs from the public npm registry, so an install no longer depends on a second registry being up
+- changed: Every tab strip shows its tabs as plain labels with one pill that slides to the selected tab, Liquid Glass on iOS
 
 ## 1.6.0 (2026-12-11)
 

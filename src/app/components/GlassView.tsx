@@ -25,6 +25,7 @@ export function GlassView(props: GlassViewProps): React.ReactElement {
     dark = false,
     backdropBlur: _backdropBlur,
     subtleBlur = false,
+    tint: _tint,
     ...rest
   } = props
   const appTheme = useTheme()
