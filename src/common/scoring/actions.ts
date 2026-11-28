@@ -318,6 +318,9 @@ const actionCleaners = {
     reason: asOptional(asRunnerReason),
     error: asOptional(asFielderRef),
     errorEvent: asOptional(asNumber),
+    pitchReference: asOptional(
+      asObject({ atBatIndex: asNumber, index: asNumber })
+    ),
     fielders: asOptional(asArray(asFielderRef)),
     locations: asOptional(asArray(asPoint)),
     runnerLocation: asOptional(asPoint),

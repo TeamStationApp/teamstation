@@ -179,6 +179,7 @@ function moved(ctx: Ctx, move: Movement): void {
 }
 
 interface Recorded {
+  pitchReference?: RunnerMovementAction['pitchReference']
   reason: string
   /** A run this movement scores is batted in. */
   rbi?: boolean
@@ -245,8 +246,8 @@ function recordRunner(ctx: Ctx, movement: Movement, record: Recorded): void {
     reason: record.reason,
     pitchReference:
       ['Wild Pitch', 'Passed Ball'].includes(record.reason) &&
-      hasEligiblePitch(state)
-        ? (state.recentPitch ?? undefined)
+      hasEligiblePitch(state, record.pitchReference)
+        ? (record.pitchReference ?? state.recentPitch ?? undefined)
         : undefined,
     isOut: out,
     forceOut: out && movement.force,
@@ -259,9 +260,13 @@ function recordRunner(ctx: Ctx, movement: Movement, record: Recorded): void {
   play.count = count(ctx)
 }
 /** A runner's movement as an event of its own, after its runner entry. */
-function actionEvent(ctx: Ctx, id: number, reason: string): void {
+function actionEvent(
+  ctx: Ctx,
+  id: number,
+  reason: string,
+  ref = ctx.state.recentPitch
+): void {
   const play = current(ctx)
-  const ref = ctx.state.recentPitch
   const pitchPlay =
     ref == null
       ? undefined
@@ -1837,12 +1842,23 @@ function runnerMovement(
     if (!isFielder(ctx, action.error))
       refuse('unknownPlayer', 'That player is not in the field')
   }
+  if (
+    action.pitchReference != null &&
+    (!['Wild Pitch', 'Passed Ball'].includes(action.reason ?? '') ||
+      !hasEligiblePitch(state, action.pitchReference))
+  )
+    refuse('illegal', 'Choose a pitch the catcher could miss')
   if (action.errorEvent != null) {
     if (
       !Number.isInteger(action.errorEvent) ||
       action.errorEvent < 0 ||
       action.errorEvent !==
-        previousRunnerError(state, action.reason, action.error)
+        previousRunnerError(
+          state,
+          action.reason,
+          action.error,
+          action.errorEvent
+        )
     )
       refuse('illegal', 'That error is no longer available for this advance')
     joining = action.errorEvent
@@ -2197,10 +2213,10 @@ function commitSafe(
   if (
     joining == null &&
     ['Wild Pitch', 'Passed Ball'].includes(reason) &&
-    hasEligiblePitch(ctx.state)
+    hasEligiblePitch(ctx.state, action.pitchReference)
   ) {
     const play = current(ctx)
-    const ref = ctx.state.recentPitch!
+    const ref = action.pitchReference ?? ctx.state.recentPitch!
     const index =
       play.source.teamstation.runnerActions?.findIndex(
         record =>
@@ -2250,6 +2266,7 @@ function commitSafe(
             )
           ],
     playIndex: joining,
+    pitchReference: action.pitchReference,
     route,
     thrower: route?.[0]?.point,
     defender: route?.at(-1)?.point
@@ -2257,7 +2274,8 @@ function commitSafe(
   if (action.error != null && action.errorEvent == null)
     line(ctx).teams[fieldingSide(ctx.state)].errors++
   // A hit-offer advance belongs on the in-play pitch, not a new action event.
-  if (joining == null && !hitOffer) actionEvent(ctx, action.runner, reason)
+  if (joining == null && !hitOffer)
+    actionEvent(ctx, action.runner, reason, action.pitchReference)
   moved(ctx, movement)
   settle(ctx)
 }

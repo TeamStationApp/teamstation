@@ -58,17 +58,20 @@ export type { HomeRunKind, Override, RosterPlayer }
 export function previousRunnerError(
   state: GameState,
   reason: string | undefined,
-  defender: FielderRef | undefined
+  defender: FielderRef | undefined,
+  eventIndex?: number
 ): number | undefined {
   const play = state.liveData.plays.currentPlay
   if (play == null || defender == null) return
   const lastPitch = play.playEvents.findLastIndex(event => event.isPitch)
   const prior = [...play.runners]
     .reverse()
-    .find(runner =>
-      runner.credits.some(credit =>
-        ['f_throwing_error', 'f_fielding_error'].includes(credit.credit)
-      )
+    .find(
+      runner =>
+        (eventIndex == null || runner.details.playIndex === eventIndex) &&
+        runner.credits.some(credit =>
+          ['f_throwing_error', 'f_fielding_error'].includes(credit.credit)
+        )
     )
   const kind =
     reason === 'Throwing Error'
@@ -281,8 +284,10 @@ export function allowedAngle(
  * A wild pitch or passed ball needs a live ball the catcher could miss: a
  * ball, a called strike or a swinging strike, by the pitch's call.
  */
-export function hasEligiblePitch(state: GameState): boolean {
-  const ref = state.recentPitch
+export function hasEligiblePitch(
+  state: GameState,
+  ref = state.recentPitch
+): boolean {
   if (ref == null) return false
   const plays = [
     ...state.liveData.plays.allPlays,
