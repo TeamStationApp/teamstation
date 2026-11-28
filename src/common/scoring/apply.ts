@@ -179,6 +179,7 @@ function moved(ctx: Ctx, move: Movement): void {
 }
 
 interface Recorded {
+  pitchReference?: RunnerMovementAction['pitchReference']
   reason: string
   /** A run this movement scores is batted in. */
   rbi?: boolean
@@ -245,8 +246,8 @@ function recordRunner(ctx: Ctx, movement: Movement, record: Recorded): void {
     reason: record.reason,
     pitchReference:
       ['Wild Pitch', 'Passed Ball'].includes(record.reason) &&
-      hasEligiblePitch(state)
-        ? (state.recentPitch ?? undefined)
+      hasEligiblePitch(state, record.pitchReference)
+        ? (record.pitchReference ?? state.recentPitch ?? undefined)
         : undefined,
     isOut: out,
     forceOut: out && movement.force,
@@ -259,9 +260,13 @@ function recordRunner(ctx: Ctx, movement: Movement, record: Recorded): void {
   play.count = count(ctx)
 }
 /** A runner's movement as an event of its own, after its runner entry. */
-function actionEvent(ctx: Ctx, id: number, reason: string): void {
+function actionEvent(
+  ctx: Ctx,
+  id: number,
+  reason: string,
+  ref = ctx.state.recentPitch
+): void {
   const play = current(ctx)
-  const ref = ctx.state.recentPitch
   const pitchPlay =
     ref == null
       ? undefined
@@ -437,8 +442,55 @@ function nextHalf(ctx: Ctx): void {
   })
 }
 
+/**
+ * Ending an unfinished chain keeps its pitches and its answered advances.
+ * Remove any error event whose runner never moved, keeping the surviving
+ * runners and pitches linked to the same events after their indexes change.
+ */
+function discardUnusedChainErrors(ctx: Ctx): void {
+  const play = current(ctx)
+  const detail = play.source.teamstation
+  const groups = detail.chainErrors
+  if (groups == null) return
+  delete detail.chainErrors
+  const omitted = new Set(
+    groups.flatMap(group => {
+      const event =
+        group.event == null ? undefined : play.playEvents[group.event]
+      return event != null && event.details.runnerEntry == null
+        ? [event.index]
+        : []
+    })
+  )
+  if (omitted.size === 0) return
+  const indexes = new Map<number, number>()
+  play.playEvents = play.playEvents.filter(event => !omitted.has(event.index))
+  play.playEvents.forEach((event, index) => {
+    indexes.set(event.index, index)
+    event.index = index
+  })
+  for (const runner of play.runners) {
+    const prior = runner.details.playIndex
+    if (prior != null) runner.details.playIndex = indexes.get(prior)
+  }
+  const remapPitch = (
+    ref: NonNullable<GameState['recentPitch']>
+  ): typeof ref =>
+    ref.atBatIndex === play.about.atBatIndex
+      ? { ...ref, index: indexes.get(ref.index)! }
+      : ref
+  for (const record of detail.runnerActions ?? [])
+    if (record.pitchReference != null)
+      record.pitchReference = remapPitch(record.pitchReference)
+  if (ctx.state.recentPitch != null)
+    ctx.state.recentPitch = remapPitch(ctx.state.recentPitch)
+  if (ctx.state.pending?.eventIndex != null)
+    ctx.state.pending.eventIndex = indexes.get(ctx.state.pending.eventIndex)
+}
+
 /** Files the current play exactly as scored, including the runs already counted. */
 function filePlay(ctx: Ctx): void {
+  discardUnusedChainErrors(ctx)
   const play = current(ctx)
   play.about.isComplete = true
   play.result.awayScore = line(ctx).teams.away.runs
@@ -869,6 +921,7 @@ function replaceRunner(ctx: Ctx, leaving: number, incoming: number): void {
  * scored independently, his running play still accounts for the run.
  */
 function omitBattedBall(ctx: Ctx): void {
+  discardUnusedChainErrors(ctx)
   const play = current(ctx)
   const counts =
     ctx.state.liveData.boxscore.teams[fieldingSide(ctx.state)].pitchCounts
@@ -1334,6 +1387,56 @@ function finishOut(ctx: Ctx, call: OutCall): void {
 
 // ---- The actions ----
 
+/**
+ * A trailing runner can earn an advance before a pitch even though the lead
+ * runner still occupies his destination. File the error at its actual count.
+ * The eventual lead-first movements attach their credits to this event.
+ */
+function beforePitchErrors(ctx: Ctx, pitch: PitchAction): void {
+  const play = current(ctx)
+  const detail = play.source.teamstation
+  const bases = baseIds(ctx.state)
+  const lineScore = line(ctx)
+  const inningEnds =
+    pitch.call !== 'B' &&
+    pitch.call !== 'F' &&
+    lineScore.strikes === 2 &&
+    lineScore.outs === 2
+  if (inningEnds) return
+  for (const group of pitch.beforeErrors ?? []) {
+    if (!isFielder(ctx, group.error))
+      refuse('unknownPlayer', 'Choose a defender for the error')
+    if (new Set(group.runners).size !== group.runners.length)
+      refuse('illegal', 'Choose each advancing runner once')
+    const runners = group.runners.filter(id => {
+      const base = bases.indexOf(id)
+      if (
+        base < 0 ||
+        detail.chainErrors?.some(e => e.runners.includes(id)) === true
+      )
+        refuse('illegal', 'Choose a runner still awaiting his advance')
+      // On ball four a forced runner takes his award instead.
+      return (
+        pitch.call !== 'B' ||
+        lineScore.balls !== 3 ||
+        bases.slice(0, base).some(id => id == null)
+      )
+    })
+    if (runners.length === 0) continue
+    let event = group.event
+    if (event == null) {
+      event = play.playEvents.length
+      actionEvent(ctx, runners[0], group.reason)
+      delete play.playEvents[event].details.runnerEntry
+    } else if (
+      previousRunnerError(ctx.state, group.reason, group.error, event) !== event
+    )
+      refuse('illegal', 'That error is no longer available for this advance')
+    detail.chainErrors ??= []
+    detail.chainErrors.push({ ...group, runners, event })
+  }
+}
+
 function pitch(ctx: Ctx, action: PitchAction): void {
   if (ctx.state.pending != null)
     refuse('notNow', 'Finish the current play first')
@@ -1341,6 +1444,7 @@ function pitch(ctx: Ctx, action: PitchAction): void {
   if (inPlay(play)) refuse('notNow', 'A ball in play needs its result')
   const l = line(ctx)
   const outs = l.outs
+  if (action.beforeErrors != null) beforePitchErrors(ctx, action)
   countPitch(ctx)
   if (action.call === 'B') l.balls++
   else if (action.call !== 'F' || l.strikes < 2) l.strikes++
@@ -1837,12 +1941,50 @@ function runnerMovement(
     if (!isFielder(ctx, action.error))
       refuse('unknownPlayer', 'That player is not in the field')
   }
-  if (action.errorEvent != null) {
+  if (
+    action.pitchReference != null &&
+    (!['Wild Pitch', 'Passed Ball'].includes(action.reason ?? '') ||
+      !hasEligiblePitch(state, action.pitchReference))
+  )
+    refuse('illegal', 'Choose a pitch the catcher could miss')
+  // Only this runner's already-declared error may cross a later pitch.
+  const detail = current(ctx).source.teamstation
+  const reserved =
+    action.errorEvent == null
+      ? undefined
+      : detail.chainErrors?.find(
+          group =>
+            group.runners.includes(action.runner) &&
+            group.reason === action.reason &&
+            group.error === action.error &&
+            action.errorEvent === group.event
+        )
+  if (reserved?.event != null) {
+    joining = reserved.event
+    const event = current(ctx).playEvents[joining]
+    if (event.details.runnerEntry == null) {
+      // The first advancing runner owns the pre-pitch charge.
+      const { errorEvent, ...charge } = action
+      action = charge
+      event.player = playerRef(state, action.runner)
+      event.details.runnerEntry = current(ctx).runners.length
+    }
+    reserved.runners = reserved.runners.filter(id => id !== action.runner)
+    detail.chainErrors = detail.chainErrors!.filter(
+      group => group.runners.length > 0
+    )
+    if (detail.chainErrors.length === 0) delete detail.chainErrors
+  } else if (action.errorEvent != null) {
     if (
       !Number.isInteger(action.errorEvent) ||
       action.errorEvent < 0 ||
       action.errorEvent !==
-        previousRunnerError(state, action.reason, action.error)
+        previousRunnerError(
+          state,
+          action.reason,
+          action.error,
+          action.errorEvent
+        )
     )
       refuse('illegal', 'That error is no longer available for this advance')
     joining = action.errorEvent
@@ -2197,10 +2339,10 @@ function commitSafe(
   if (
     joining == null &&
     ['Wild Pitch', 'Passed Ball'].includes(reason) &&
-    hasEligiblePitch(ctx.state)
+    hasEligiblePitch(ctx.state, action.pitchReference)
   ) {
     const play = current(ctx)
-    const ref = ctx.state.recentPitch!
+    const ref = action.pitchReference ?? ctx.state.recentPitch!
     const index =
       play.source.teamstation.runnerActions?.findIndex(
         record =>
@@ -2211,7 +2353,11 @@ function commitSafe(
     if (index >= 0) joining = play.runners[index].details.playIndex
   }
   setBase(ctx, action.runner, to)
-  const rbi = to === 4 && earnsRbi(pending?.outcome, reason)
+  // Ball four credits only the runner the walk itself forced home.
+  const rbi =
+    to === 4 &&
+    pending?.outcome !== 'Walk' &&
+    earnsRbi(pending?.outcome, reason)
   if (to === 4 && from !== 4) scoreRun(ctx, action.runner, rbi)
   const old = pending?.movements.find(move => move.playerId === action.runner)
   if (old != null) {
@@ -2249,7 +2395,12 @@ function commitSafe(
               reason === 'Throwing Error' ? 'throwing' : 'fielding'
             )
           ],
-    playIndex: joining,
+    playIndex:
+      joining ??
+      (action.pitchReference == null
+        ? undefined
+        : current(ctx).playEvents.length),
+    pitchReference: action.pitchReference,
     route,
     thrower: route?.[0]?.point,
     defender: route?.at(-1)?.point
@@ -2257,7 +2408,8 @@ function commitSafe(
   if (action.error != null && action.errorEvent == null)
     line(ctx).teams[fieldingSide(ctx.state)].errors++
   // A hit-offer advance belongs on the in-play pitch, not a new action event.
-  if (joining == null && !hitOffer) actionEvent(ctx, action.runner, reason)
+  if (joining == null && !hitOffer)
+    actionEvent(ctx, action.runner, reason, action.pitchReference)
   moved(ctx, movement)
   settle(ctx)
 }

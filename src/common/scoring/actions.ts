@@ -13,6 +13,7 @@ import { DEPTHS, FOUL_DEPTHS, FOUL_SIDES } from './depth'
 import { PITCH_DATA_CLEANERS, PITCH_DATA_TOOL_FIELDS } from './pitchLocation'
 import { idOfWrittenTag, positionSaid, tagOf, writtenTag } from './playerTags'
 import {
+  asChainError,
   asChoiceCall,
   asFielderRef,
   asLineupAction,
@@ -263,6 +264,7 @@ const actionCleaners = {
   pitch: asObject({
     type: asLiteral('pitch'),
     call: asOneOf(PITCH_CALLS),
+    beforeErrors: asOptional(asArray(asChainError)),
     /** A foul's side of the field, when the scorer says where it went. */
     direction: asOptional(asOneOf(FOUL_SIDES)),
     /** A foul's depth, when the scorer says where it went. */
@@ -318,6 +320,9 @@ const actionCleaners = {
     reason: asOptional(asRunnerReason),
     error: asOptional(asFielderRef),
     errorEvent: asOptional(asNumber),
+    pitchReference: asOptional(
+      asObject({ atBatIndex: asNumber, index: asNumber })
+    ),
     fielders: asOptional(asArray(asFielderRef)),
     locations: asOptional(asArray(asPoint)),
     runnerLocation: asOptional(asPoint),
@@ -500,6 +505,11 @@ export function dictatedAction(
       : { type: name }
   )
   if ('problem' in cleaned) return cleaned
+  // Only a witnessed chain decision can associate an earlier error with a pitch.
+  if (cleaned.action.type === 'pitch' && cleaned.action.beforeErrors != null) {
+    const { beforeErrors, ...action } = cleaned.action
+    return { action }
+  }
   if (cleaned.action.type !== 'ballInPlay') return spokenAction(cleaned)
   const { launchAngleDragged, ...action } = cleaned.action
   return { action }
@@ -579,7 +589,7 @@ const PLAYER_FIELDS = [
   'batter',
   'pitcher'
 ]
-const PLAYERS_FIELDS = ['fielders', 'order', 'bases']
+const PLAYERS_FIELDS = ['fielders', 'order', 'bases', 'runners']
 /** The fields that may name an empty position's stand-in (`FielderRef`). */
 const STAND_IN_FIELDS = new Set(['fielder', 'error', 'fielders'])
 
@@ -615,12 +625,15 @@ export function mapPlayers(
       each,
       options
     )
-  if (Array.isArray(out.advances))
-    out.advances = out.advances.map((advance: unknown) =>
-      advance != null && typeof advance === 'object'
-        ? mapPlayers(advance as Record<string, unknown>, each, options)
-        : advance
-    )
+  for (const field of ['advances', 'beforeErrors']) {
+    const parts = out[field]
+    if (Array.isArray(parts))
+      out[field] = parts.map((item: unknown) =>
+        item != null && typeof item === 'object'
+          ? mapPlayers(item as Record<string, unknown>, each, options)
+          : item
+      )
+  }
   if (Array.isArray(out.fieldingRoute))
     out.fieldingRoute = out.fieldingRoute.map((step: unknown) => {
       if (step == null || typeof step !== 'object') return step

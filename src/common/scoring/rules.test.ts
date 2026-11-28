@@ -1,8 +1,16 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import { after, ball, F, game, strike, walk } from '../../test/scoringGames'
-import type { ScoringAction } from './actions'
+import {
+  after,
+  ball,
+  endHalf,
+  F,
+  game,
+  strike,
+  walk
+} from '../../test/scoringGames'
+import type { PitchAction, ScoringAction } from './actions'
 import { applyAction } from './apply'
 import { homeRunKind, isFair, PARK } from './park'
 import {
@@ -123,6 +131,125 @@ describe('what the game allows between pitches', function () {
     const stale = after(game(), ball)
     stale.recentPitch = { atBatIndex: 9, index: 0 }
     expect(hasEligiblePitch(stale)).equals(false)
+  })
+
+  it('accepts the retained last pitch of a closed appearance only until another pitch or half', function () {
+    const walked = walk(game())
+    const ref = walked.recentPitch!
+    const movement = {
+      type: 'runnerMovement',
+      runner: 1,
+      to: '2B',
+      reason: 'Wild Pitch',
+      pitchReference: ref
+    } as const
+    for (const replay of [false, true]) {
+      expect(applyAction(walked, movement, { replay }).problems).deep.equals([])
+      expect(
+        applyAction(after(walked, ball), movement, { replay }).problems
+      ).length(1)
+      const opposite = after(walked, endHalf)
+      expect(hasEligiblePitch({ ...opposite, recentPitch: ref }, ref)).equals(
+        false
+      )
+      expect(
+        applyAction(opposite, movement, { replay }).problems[0].message
+      ).match(/pitch/)
+    }
+  })
+
+  it('refuses pre-pitch error claims with an invalid defender, runner or event', function () {
+    const state = walk(game())
+    const group = {
+      runners: [1],
+      reason: 'Throwing Error',
+      error: F.SS
+    } as const
+    const pitch = (
+      runners: number[],
+      error: number,
+      event?: number
+    ): PitchAction => ({
+      type: 'pitch',
+      call: 'B',
+      beforeErrors: [{ ...group, runners, error, event }]
+    })
+    for (const action of [
+      pitch([1], 999),
+      pitch([888], F.SS),
+      pitch([1, 1], F.SS),
+      pitch([1], F.SS, 42)
+    ])
+      expect(applyAction(state, action).problems).length(1)
+    const reserved = after(state, pitch([1], F.SS))
+    expect(applyAction(reserved, pitch([1], F.SS)).problems).length(1)
+    const forced = after(state, ball, ball, ball, pitch([1], F.SS))
+    expect(
+      forced.liveData.plays.currentPlay!.source.teamstation.chainErrors
+    ).equals(undefined)
+    const twoOuts = after(
+      state,
+      { type: 'gameFlow', kind: 'override', outs: 2 },
+      strike,
+      strike
+    )
+    const ended = after(twoOuts, {
+      ...pitch([1], F.SS),
+      call: 'C'
+    })
+    expect(
+      ended.liveData.plays.currentPlay?.source.teamstation.chainErrors
+    ).equals(undefined)
+  })
+
+  it('keeps genuine credits and pitch links when an unfinished error group closes', function () {
+    const placed = after(
+      game(),
+      { type: 'gameFlow', kind: 'override', bases: [2, 3, 4] },
+      ball,
+      {
+        type: 'runnerMovement',
+        runner: 4,
+        to: 'home',
+        reason: 'Fielding Error',
+        error: F.SS
+      }
+    )
+    for (const reuse of [true, false]) {
+      const start = after(placed, {
+        type: 'pitch',
+        call: 'B',
+        beforeErrors: [
+          {
+            runners: [2],
+            error: F.SS,
+            reason: 'Fielding Error',
+            event: reuse ? 1 : undefined
+          }
+        ]
+      })
+      const advanced = after(start, {
+        type: 'runnerMovement',
+        runner: 3,
+        to: '3B',
+        reason: 'Wild Pitch',
+        pitchReference: start.recentPitch!
+      })
+      const ended = after(advanced, { type: 'gameFlow', kind: 'endGame' })
+      const play = ended.liveData.plays.allPlays.at(-1)!
+      expect(play.playEvents.map(e => e.details.description)).deep.equals([
+        'Ball',
+        'Fielding Error',
+        'Ball',
+        'Wild Pitch'
+      ])
+      expect(play.runners.map(r => r.details.playIndex)).deep.equals([1, 3])
+      expect(
+        play.source.teamstation.runnerActions?.at(-1)?.pitchReference
+      ).deep.equals({ atBatIndex: 0, index: 2 })
+      expect(ended.liveData.linescore.teams.home.errors).equals(1)
+      expect(play.source.teamstation.chainErrors).equals(undefined)
+    }
   })
 
   it('says why a more action cannot happen', function () {
