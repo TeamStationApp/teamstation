@@ -11,15 +11,24 @@ import type { PreferenceStorage } from '../scoring/scoringPreferenceStore'
  */
 export const SERVER_KEY = 'server.origin'
 
-/** The link host every develop build names as its app (Masonfile.ts). */
+/** The link host a develop build names as its app by default (Masonfile.ts). */
 export const DEVELOP_APP_ORIGIN = 'https://develop.teamstation.app'
+
+/**
+ * A development seat's own host, which a develop build made with
+ * `linkHost=seat` names as its app instead (Masonfile.ts, seats 1–8).
+ */
+const DEVELOP_SEAT_ORIGIN = /^https:\/\/develop[1-8]\.teamstation\.app$/
 
 /** The develop phone app's test-control scheme; the TV's is `teamstationtv-develop`. */
 export const DEVELOP_SCHEME = 'teamstation-develop'
 
 /** Whether this build is a develop build, by the app origin it was built with. */
 export function isDevelopBuild(appOrigin: string | undefined): boolean {
-  return appOrigin === DEVELOP_APP_ORIGIN
+  return (
+    appOrigin === DEVELOP_APP_ORIGIN ||
+    (appOrigin != null && DEVELOP_SEAT_ORIGIN.test(appOrigin))
+  )
 }
 
 /** `https://<host>` for a host name alone, or undefined: no path, no port, no other scheme. */
