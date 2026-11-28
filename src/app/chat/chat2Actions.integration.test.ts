@@ -19,7 +19,9 @@ import {
   type Chat2Fixture,
   type Chat2Message,
   fixtureClient,
-  fixtureControl
+  fixtureControl,
+  fixturePeer,
+  requireAfterArchive
 } from '../../../e2e/fixtures/chat2Fixture'
 import {
   androidCaptureImeState,
@@ -46,13 +48,6 @@ import {
   readIosComposerKeyboard,
   recentPickerPhoto
 } from '../../../e2e/rigs/chat2Maestro'
-import { userIdOfGumbo } from '../../common/userId'
-import { Chat2UI } from '../../test/chat2Ui'
-import { encodePng } from '../../test/rasterImage'
-import { backdropOf } from '../components/glassBackdrop'
-import type { GlassViewProps } from '../components/glassViewProps'
-import { tsBallpark } from '../theme/tsBallpark'
-import { tsDark } from '../theme/tsDark'
 import {
   androidMentionHeaderGeometry,
   clearOfTabBar,
@@ -66,12 +61,29 @@ import {
   observeSpotlightCaptureReady,
   PHYSICAL_SPOTLIGHT_MS,
   Scenarios,
+  setConversationAccess,
   submitPasswordSignIn
-} from './chat2.e2e'
+} from '../../../e2e/tests/messaging/conversation/conversationScenarios'
+import { userIdOfGumbo } from '../../common/userId'
+import { Chat2UI } from '../../test/chat2Ui'
+import { encodePng } from '../../test/rasterImage'
+import { backdropOf } from '../components/glassBackdrop'
+import type { GlassViewProps } from '../components/glassViewProps'
+import { tsBallpark } from '../theme/tsBallpark'
+import { tsDark } from '../theme/tsDark'
 import { endsIncomingRun } from './chatMessageRuns'
 import { captureMessageBounds } from './chatMessageSource'
 import { spotlightLayout } from './chatSpotlightModel'
 import { message } from './chatViews.test.helpers'
+
+// The scenarios reach these fakes' fixtures as the private chat2 fixture did.
+setConversationAccess({
+  peer: fixturePeer,
+  client: fixtureClient,
+  control: fixtureControl,
+  afterArchive: requireAfterArchive,
+  setting: name => process.env[name]
+})
 
 /** Execute the native component at its native bridge boundary, with its own source map. */
 function nativeGlass(

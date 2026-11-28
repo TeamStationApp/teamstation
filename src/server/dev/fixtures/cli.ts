@@ -3,16 +3,26 @@ import { serverConfig } from '../../serverConfig'
 import type { FixtureManifest, WorldContext } from './accounts'
 import { makeNonce } from './accounts'
 import { DUMP_WORLD_MAILBOX, splitMailbox } from './address'
+import { runAgeGate } from './ageGate'
 import { refuseRealAddresses, runBaseline } from './baseline'
+import { runBrowserChat, runBrowserChatFamily } from './browserChat'
+import { runChatBlocks } from './chatBlocks'
+import { runChatLeague, runUmpireChat } from './chatLeague'
+import { runChatRecovery } from './chatRecovery'
 import { runCoachGame } from './coachGame'
+import { runConversation } from './conversation'
+import { runDeviceApproval } from './deviceApproval'
 import { runMessaging, runMessagingDated } from './messaging'
+import { runNativeChat } from './nativeChat'
 import { runPackedLeague, runPackedLeagueLimit } from './packedLeague'
+import { runPhoneChat } from './phoneChat'
 import { runRefreshNotices } from './refreshNotices'
 import { runSearch } from './search'
 import { runSponsors } from './sponsors'
 import { runStreaming } from './streaming'
 import { runTeamWithRoster } from './teamWithRoster'
 import { runTess } from './tess'
+import { runWebChat } from './webChat'
 
 /**
  * Builds a database from nothing:
@@ -30,14 +40,26 @@ export const WORLDS: Record<
   'team-with-roster': runTeamWithRoster,
   streaming: runStreaming,
   'coach-game': runCoachGame,
+  'browser-chat': runBrowserChat,
+  'browser-chat-family': runBrowserChatFamily,
+  'chat-league': runChatLeague,
+  'umpire-chat': runUmpireChat,
+  'chat-recovery': runChatRecovery,
+  'chat-blocks': runChatBlocks,
+  'device-approval': runDeviceApproval,
+  'phone-chat': runPhoneChat,
+  'age-gate': runAgeGate,
+  conversation: runConversation,
   'packed-league': runPackedLeague,
   'packed-league-limit': runPackedLeagueLimit,
   'refresh-notices': runRefreshNotices,
   search: runSearch,
   sponsors: runSponsors,
   tess: runTess,
+  'web-chat': runWebChat,
   messaging: runMessaging,
-  'messaging-dated': runMessagingDated
+  'messaging-dated': runMessagingDated,
+  'native-chat': runNativeChat
 }
 
 export function refuseWithoutTestSettings(testSettings: boolean): void {
