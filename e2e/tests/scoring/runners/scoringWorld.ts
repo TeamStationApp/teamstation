@@ -5,6 +5,7 @@ import type {
   RosterEntry,
   TeamStationClient
 } from '../../../../src/common/api'
+import { withNamedSides } from '../../../../src/common/openSides'
 import type { ScoringAction } from '../../../../src/common/scoring/actions'
 import type { ScoringSession as StoredSession } from '../../../../src/common/scoring/session'
 import type { GameState } from '../../../../src/common/scoring/state'
@@ -17,7 +18,7 @@ export async function openStoredSession(
     await import('../../../../src/common/scoring/session')
   const { teamsOf, startingSetup } =
     await import('../../../../src/common/scoring/startingSetup')
-  const game = await client.game(gameId)
+  const game = withNamedSides(await client.game(gameId))
   // An outside opponent has no roster or default to read: none, as the
   // scoring screen takes it.
   const roster = async (teamId: string): Promise<RosterEntry[]> =>
