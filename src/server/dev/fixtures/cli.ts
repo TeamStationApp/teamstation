@@ -80,6 +80,7 @@ import { runStackTransitions } from './stackTransitions'
 import { runStatsTables } from './statsTables'
 import { runStepDown } from './stepDown'
 import { runStreaming } from './streaming'
+import { runTbdOpponent } from './tbdOpponent'
 import { runTeamPlayers } from './teamPlayers'
 import { runTeamRestoration } from './teamRestoration'
 import { runTeamSchedule } from './teamSchedule'
@@ -149,6 +150,7 @@ export const WORLDS: Record<
   'pending-history': runPendingHistory,
   search: runSearch,
   sponsors: runSponsors,
+  'tbd-opponent': runTbdOpponent,
   tess: runTess,
   'walk-up': runWalkUp,
   'web-chat': runWebChat,
