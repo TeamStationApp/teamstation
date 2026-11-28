@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- added: Scorekeepers can record a ground double play from More or double off a runner who did not tag after a catch.
+- added: Dragging a runner into an occupied base lets the scorekeeper call each runner Safe, Out or Back.
+- changed: The runner correction window stays open for five seconds after a play.
+
 ## 1.5.1 (2026-11-30)
 
 - fixed: Sent and History notification tabs stay responsive on accounts with large histories and retain complete pagination
