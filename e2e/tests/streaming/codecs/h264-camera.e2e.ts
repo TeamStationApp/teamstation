@@ -11,7 +11,9 @@ import {
   type CodecWorld,
   decodeErrors,
   initProbe,
+  listedSeconds,
   type LocalPublish,
+  lumaAt,
   openCodecWorld,
   playbackOf,
   recordChrome,
@@ -26,12 +28,19 @@ import { MobileSafariSurface } from '../../../rigs/streaming/surfaces/mobileSafa
 
 /**
  * H.264 from an RTMP camera: recorded tagged `avc1`, played live and
- * finished. The camera publishes from this Mac with FFmpeg straight to the
- * stack's ingest (`e2e/rigs/streaming/codecCamera.ts`); `publish.log` in the
- * run directory has every command and what the stack said.
+ * finished. A camera cut for 20 s comes back onto the same recording, which
+ * decodes cleanly across the cut and plays; where the server packs the
+ * recording itself, the hole is filled with black pictures as an HEVC
+ * recording's is. A stack that publishes recordings to its Space as they are
+ * recorded (the origin) keeps the cut as a discontinuity instead, for either
+ * codec, and the run says it was degraded. The camera publishes from this
+ * Mac with FFmpeg straight to the stack's ingest
+ * (`e2e/rigs/streaming/codecCamera.ts`); `publish.log` in the run directory
+ * has every command and what the stack said.
  *
  *   npm run -s e2e -- run 'streaming/codecs/h264-camera#publish-and-play' --surface web-chromium --stack <id>
  *   npm run -s e2e -- run 'streaming/codecs/h264-camera#publish-and-play' --surface web-safari-ios --stack <id> --device safari=<iPhone>
+ *   npm run -s e2e -- run 'streaming/codecs/h264-camera#hole-filled' --surface web-chromium --stack <id>
  */
 
 const LABEL = 'SynthH'
@@ -123,7 +132,7 @@ async function finishedPlays(cw: CodecWorld, label: string): Promise<string> {
 export default defineE2e({
   id: 'streaming/codecs/h264-camera',
   title:
-    'An RTMP camera streaming H.264 is recorded as avc1 and plays live and finished',
+    'An RTMP camera streaming H.264 is recorded as avc1, plays live and finished, and a recording cut part way plays across the cut',
   kind: 'e2e',
   covers: [
     'e2e/rigs/streaming/**',
@@ -239,6 +248,67 @@ export default defineE2e({
         ).equals(false)
         await goesIdle(cw, LABEL)
         await finishedPlays(cw, LABEL)
+      } finally {
+        await cw.close()
+      }
+    },
+    'hole-filled': async ctx => {
+      const cw = await openCodecWorld(ctx, ROOT, [LABEL])
+      try {
+        cw.log('# 30 s of H.264, then the camera drops off (SIGKILL)')
+        const first = cw
+          .camera(LABEL)
+          .local.publish({ ...FULL_HD, seconds: 60, killAfterMs: 30_000 })
+        await goesLive(cw, LABEL)
+        await first.ended
+        cw.log('$ sleep 20')
+        await sleep(20_000)
+        cw.log('# the camera comes back: H.264 again, 30 s')
+        const second = cw
+          .camera(LABEL)
+          .local.publish({ ...FULL_HD, seconds: 30 })
+        await goesLive(cw, LABEL)
+        await second.ended
+        await goesIdle(cw, LABEL)
+        const url = await finishedPlays(cw, LABEL)
+        const listed = await listedSeconds(url)
+        cw.log(`finished playlist lists ${listed.toFixed(2)} s`)
+        expect(listed, 'the playlist holds both parts').greaterThan(55)
+        if (listed > 70) {
+          // Packed on the server (putAway): the hole is in the file, filled.
+          for (const at of [15, 40, 65]) {
+            const luma = await lumaAt(cw.ffmpeg, url, at)
+            cw.log(`picture at ${at} s: luma ${luma.min}..${luma.max}`)
+            if (at === 40) {
+              expect(luma.max, 'the hole is filled with black').lessThan(25)
+            } else {
+              expect(luma.max, 'the camera picture is there').greaterThan(60)
+            }
+          }
+        } else {
+          // Published to the Space as it was recorded (the origin): the cut is
+          // a discontinuity between the parts, with nothing to fill.
+          for (const at of [15, 45]) {
+            const luma = await lumaAt(cw.ffmpeg, url, at)
+            cw.log(`picture at ${at} s: luma ${luma.min}..${luma.max}`)
+            expect(luma.max, 'the camera picture is there').greaterThan(60)
+          }
+          ctx.degrade(
+            'the stack published this recording to its Space live (the origin), which keeps the cut as a discontinuity and fills no hole, whatever the codec: the black filler was not reached here'
+          )
+        }
+        if (ctx.surface === 'web-chromium') {
+          const web = await chromeAs(ctx, cw, 'viewer')
+          try {
+            const seen = await singleAnglePlays(web, cw, LABEL)
+            cw.log(`chrome finished ${LABEL}: ${seen.seen}`)
+            expect(seen.plays, `Chrome plays the finished ${LABEL}`).equals(
+              true
+            )
+          } finally {
+            await web.close()
+          }
+        }
       } finally {
         await cw.close()
       }
