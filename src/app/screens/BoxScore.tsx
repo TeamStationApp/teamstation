@@ -164,8 +164,10 @@ export function BoxScore(props: BoxScoreProps): React.ReactElement {
             const divisionId = countedDivision(userId) ?? undefined
             onOpenPlayer(userId, name, {
               divisionId,
-              teamId: divisionId == null ? side.teamId : undefined,
-              onTeam: side.teamId
+              // An open side has no players, so no team either.
+              teamId:
+                divisionId == null ? (side.teamId ?? undefined) : undefined,
+              onTeam: side.teamId ?? undefined
             })
           }
     return (
