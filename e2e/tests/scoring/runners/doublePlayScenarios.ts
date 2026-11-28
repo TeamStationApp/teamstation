@@ -40,11 +40,8 @@ interface Point {
 }
 
 export const GROUND = ['6-4-3', '4-6-3', '5-4-3', '3-6-3', '1-6-3', '1-4-3']
-
 const ROWS = /^(6-4-3|4-6-3|5-4-3|3-6-3|1-6-3|1-4-3|Caught out)$/
-
 const CALLED: ScoringAction = { type: 'pitch', call: 'C' }
-
 export const STRIKEOUT: ScoringAction[] = [CALLED, CALLED, CALLED]
 
 /** The steal of 2nd by the runner on 1st, through the API: the seed. */
@@ -299,3 +296,80 @@ export async function doublePlayStored(
   }, 30000)
   return found!
 }
+
+/**
+ * Drags whoever plays `position` from where he stands to where the ball was
+ * caught: `up` points up the screen, `right` to the right, at a fielder's
+ * height so the grab's lift is the drop's too.
+ */
+export async function placeCatch(
+  field: ScoringField,
+  position: string,
+  up: number,
+  right = 0
+): Promise<void> {
+  await field.shown(/^Tap or drag a player to where the ball was fielded/)
+
+  const at = (await field.field()).fielder(position, 5)
+  await field.m.dragPath({
+    points: [point(at), point({ x: at.x + right, y: at.y - up })],
+    holdDuration: 100,
+    duration: 600
+  })
+}
+
+/** The last stored play, once there are more than `after`. */
+export async function lastStored(
+  ctx: HarnessContext,
+  field: ScoringField,
+  after: number,
+  check: (play: StoredPlay) => void
+): Promise<StoredPlay> {
+  let found: StoredPlay | undefined
+  await eventually(async () => {
+    const { plays } = await storedPlays(field)
+    expect(plays.length, 'plays stored').greaterThan(after)
+    found = plays.at(-1)!
+    check(found)
+  }, 30000)
+  return found!
+}
+
+/** The runner who left `base` in `play`: out there, credited by position. */
+export function doubledOff(play: StoredPlay, base: string): string[] {
+  const runner = play.runners.find(found => found.movement.start === base)
+  expect(runner, `the runner from ${base}`).not.equals(undefined)
+  expect(runner!.movement.isOut, `the runner from ${base} out`).equals(true)
+  return runner!.credits.map(
+    credit => `${credit.credit} ${credit.position?.abbreviation}`
+  )
+}
+
+/** Where the element labelled `label` is drawn, or null. */
+export async function boundsOf(
+  field: ScoringField,
+  label: string
+): Promise<{ x: number; y: number; width: number; height: number } | null> {
+  if (field.web)
+    return await field.app.web!.page.evaluate((wanted: string) => {
+      const node = [...document.querySelectorAll('[aria-label]')].find(
+        found =>
+          found.getAttribute('aria-label') === wanted &&
+          found.getClientRects().length > 0
+      )
+      if (node == null) return null
+      const r = node.getBoundingClientRect()
+      return { x: r.x, y: r.y, width: r.width, height: r.height }
+    }, label)
+  const { flatten, labelOf } = await import('../../../rigs/coach/coachApp')
+  const node = flatten(await field.m.hierarchy()).find(
+    found => labelOf(found) === label && found.bounds != null
+  )
+  return node?.bounds ?? null
+}
+
+export const NEXT_DEFENDER =
+  'Tap or drag the next defender, or hit Done to finish the out.'
+
+export const TAG_INSTRUCTION =
+  'Drag the defender who tagged a base to that base.'

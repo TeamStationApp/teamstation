@@ -326,9 +326,10 @@ export function throwPresentation(
     action.throwerPoint ??
     state.pendingPlay?.location ??
     players.find(p => fielderKey(p) === thrower)!.position
-  const to = final
-    ? BASES[action.to % 4]
-    : (point ?? players.find(p => fielderKey(p) === receiver)!.position)
+  const to =
+    final || action.throwOut === true
+      ? BASES[action.to % 4]
+      : (point ?? players.find(p => fielderKey(p) === receiver)!.position)
   const runner = players.find(p => p.playerId === action.playerId)!
   const runnerPoint =
     action.runnerPoint ??
