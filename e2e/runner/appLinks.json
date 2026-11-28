@@ -23,7 +23,10 @@
       "apple": { "bundleIds": ["app.teamstation.app"] },
       "android": {
         "packageName": "app.teamstation.app",
-        "sha256CertFingerprints": ["2F:03:02:FD:36:05:0F:E4:C2:9F:C6:E8:53:C2:3E:4D:A7:76:BC:77:7E:5F:38:4F:A8:E9:E5:FF:28:BC:BF:81"]
+        "sha256CertFingerprints": [
+          "2F:03:02:FD:36:05:0F:E4:C2:9F:C6:E8:53:C2:3E:4D:A7:76:BC:77:7E:5F:38:4F:A8:E9:E5:FF:28:BC:BF:81",
+          "B6:10:7F:04:17:CD:7B:CB:B1:DB:9E:69:C6:C8:70:BA:54:46:08:7E:06:BE:EB:A5:90:D7:71:C4:D3:3D:ED:A0"
+        ]
       }
     },
     {

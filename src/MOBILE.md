@@ -1114,3 +1114,25 @@ instead` is below the fold, so the flow scrolls to it.
   app spends a link only for its own server, or one whose OpenID issuer is
   `<server>/oauth`; otherwise it says whose link it is. The custom
   `teamstation://` scheme works as before.
+- **A `linkHost=seat` build works only with a seat that registers its own
+  origin.** It claims `https://developN.teamstation.app` as its app origin
+  (`LINK_HOST_PARAM` in `Masonfile.ts`), so that origin must be one of the
+  seat server's `appLinks.apps`. Otherwise the seat's host serves no link
+  files, and every sign-in by code from the build is refused with "appOrigin
+  is not an app this server signs in to". Such a build cannot scan its seat's
+  TV sign-in QR code, which names `develop.teamstation.app`; type the TV's
+  eight letters instead.
+- **The TeamStation app shares saved passwords with the web sign-in's host.**
+  That host is the link host on develop and on a seat, but production's site
+  is `web.teamstation.app` and its link host `app.teamstation.app`, so a
+  production build names the site apart in `TS_WEB_CREDENTIALS_HOST`
+  (`webCredentialsHost` in `Masonfile.ts` for Mason's builds,
+  `scripts/clientConfig.mjs` and `android/app/build.gradle` for local ones;
+  elsewhere it is the link host).
+  iOS claims it through `webcredentials:` in `TeamStation.entitlements`, Android
+  through the `asset_statements` string in `android/app/build.gradle`. The
+  server grants it back on its public origin's host only: `webcredentials` in
+  the `apple-app-site-association`, `get_login_creds` in `assetlinks.json`.
+  Where that origin is a registered TeamStation app's own link host, only that
+  app is granted. Otherwise every registered one is, but the production app
+  only on production's own site.
