@@ -393,22 +393,32 @@ async function replay(m: Device): Promise<void> {
   await signInWeb(m, LEAGUE)
   await openGame(m, FINAL)
   assert.ok((await pillLabels(m)).includes('Replay'), 'no Replay pill')
-  // The page's own log of the card, kept from before the tap: "Play ball!"
-  // shows for two seconds from the moment the replay mounts, which a
-  // driver's tap, wait and look can outlast on a droplet. The pill opens the
-  // replay in the same page, so the log sees the first thing the card says.
-  await evalJson<boolean>(m, CARD_LOG)
-  await m.tapOn({ text: 'Replay' })
-  await m.assertVisible({ id: 'game-replay', timeout: 20000 })
-  await firstCard(m)
-  const said = (await cards(m)).filter(card => card.text !== '')
-  const opening = said[0]?.text ?? ''
+  // "Play ball!" holds for two seconds from the moment the replay mounts,
+  // but the card is drawn only once the field has measured the catcher: on
+  // a droplet's software GL the field's first frame can take longer than
+  // that, and the card then first says the first pitch. The page's own log
+  // of the card, kept from before the tap (the pill opens the replay in the
+  // same page), says what the card said first; a replay that opened before
+  // its card could show is opened again, as R4 does, once the field is warm.
+  let opening = ''
+  for (let attempt = 1; ; attempt++) {
+    if (attempt > 1) await openGame(m, FINAL)
+    await evalJson<boolean>(m, CARD_LOG)
+    const tappedAt = Date.now()
+    await m.tapOn({ text: 'Replay' })
+    await m.assertVisible({ id: 'game-replay', timeout: 20000 })
+    await firstCard(m)
+    const said = (await cards(m)).filter(card => card.text !== '')
+    opening = said[0]?.text ?? ''
+    console.log(
+      `replay open ${attempt}: the card first said ${opening} about ${said.length > 0 ? said[0].t - tappedAt : '?'} ms after the tap`
+    )
+    if (opening.startsWith('Play ball!') || attempt >= 4) break
+  }
   assert.ok(
     opening.startsWith('Play ball!'),
     `the replay opens on Play ball!, not ${opening}`
   )
-  if (said.length > 1)
-    console.log(`Play ball! showed for ${said[1].t - said[0].t} ms`)
   await m.assertVisible({ id: 'replay-exit' })
   await m.assertVisible({ id: 'replay-speaker' })
   await m.assertVisible({ id: 'replay-pause' })
