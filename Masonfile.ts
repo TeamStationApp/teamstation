@@ -141,6 +141,16 @@ export const HOLD_INPUT_STRIP_PARAM = {
  * instrumented hold build.
  */
 export const HOLD_VARIANT = 'holdInputStrip'
+/**
+ * Which link host a phone build claims: `develop` (the standing develop
+ * server's, as before) or `seat`, the development seat's own host, so a seat
+ * running a branch serves the well-known files the build verifies against.
+ */
+export const LINK_HOST_PARAM = {
+  type: 'string',
+  pattern: '^(develop|seat)$',
+  default: 'develop'
+} as const
 export const TV_APP = 'app.teamstation.tv'
 /**
  * The button-icon principal fixture app (`src/test/buttonIcons.native.tsx`),
@@ -387,10 +397,13 @@ export function setup(m: Setup): void {
       params: {
         seat: SEAT_PARAM,
         chatBench: CHAT_BENCH_PARAM,
-        holdInputStrip: HOLD_INPUT_STRIP_PARAM
+        holdInputStrip: HOLD_INPUT_STRIP_PARAM,
+        linkHost: LINK_HOST_PARAM
       }
     },
     w => {
+      // Fail an impossible request now, not after every phone stage's setup.
+      assertLinkHost(m.params)
       buildStages(w, app)
     }
   )
@@ -808,6 +821,33 @@ function serverEnvironment(
   }
 }
 
+/** Refuses `linkHost=seat` for a production build: it has no seat host to claim. */
+export function assertLinkHost(
+  params: Readonly<Record<string, unknown>> | undefined
+): void {
+  if (params?.linkHost !== 'seat') return
+  if ((params.seat ?? 'production') === 'production') {
+    throw new Error('linkHost seat needs a development seat')
+  }
+}
+
+/**
+ * A phone build's environment: `seatEnvironment`, except that a seat build
+ * asked for `linkHost=seat` claims the seat's own host as its app origin, so
+ * its associated domains, Android App Links and asset statements name the seat.
+ */
+export function phoneLinkEnvironment(
+  ctx: Pick<Stage, 'run' | 'secret'>
+): Record<string, string> {
+  const environment = seatEnvironment(ctx)
+  if (ctx.run.params?.linkHost !== 'seat') return environment
+  assertLinkHost(ctx.run.params)
+  return {
+    ...environment,
+    TS_APP_ORIGIN: new URL(environment.TS_API_BASE_URL).origin
+  }
+}
+
 /**
  * What the about screen shows. Mason checks the pinned commit out detached, so
  * reading the git branch names it "detached", and a missing build number is
@@ -927,7 +967,7 @@ export async function buildIos(ctx: Stage): Promise<void> {
     // output as a failed archive. Turning explicit modules off avoids it.
     xcargs: [
       'SWIFT_ENABLE_EXPLICIT_MODULES=NO',
-      `TS_APP_LINK_HOST=${new URL(seatEnvironment(ctx).TS_APP_ORIGIN).host}`,
+      `TS_APP_LINK_HOST=${new URL(phoneLinkEnvironment(ctx).TS_APP_ORIGIN).host}`,
       'TS_APP_ENTITLEMENTS=TeamStation/TeamStation.entitlements',
       // An ad hoc or App Store build's tokens are production APNs's.
       'TS_APS_ENVIRONMENT=production',
@@ -935,7 +975,7 @@ export async function buildIos(ctx: Stage): Promise<void> {
     ],
     env: {
       ...rustEnvironment(),
-      ...seatEnvironment(ctx),
+      ...phoneLinkEnvironment(ctx),
       ...provenanceEnvironment(ctx, version, build)
     }
   })
@@ -1189,7 +1229,7 @@ export async function compileAndroid(ctx: Stage): Promise<void> {
   await ctx.sh('cargo install cargo-ndk', { env: rustEnv })
   const gradleEnv = {
     ...rustEnv,
-    ...seatEnvironment(ctx),
+    ...phoneLinkEnvironment(ctx),
     ...provenanceEnvironment(ctx, version, build),
     MASON_BUILD_NUMBER: build,
     MASON_APP_VERSION: version
