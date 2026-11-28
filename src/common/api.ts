@@ -4445,6 +4445,14 @@ export interface SaveLineupsBody {
    * refuses it (409 `{ stale: true, newer: true }`). An older app sends none.
    */
   changedAt?: string
+  /**
+   * The sides the saver read open (TBD), for a save that is to fill them: it
+   * goes only if it fills exactly those. When another write filled one first,
+   * or a team was chosen for it, the save is refused and stores nothing (409
+   * `{ sidesSettled: true }`, `sidesSettled`), so it replaces no lineup set
+   * meanwhile. A save that names none is saved whoever filled the game.
+   */
+  openSides?: Side[]
 }
 
 const asIndex: Cleaner<number> = raw => {
@@ -4475,10 +4483,20 @@ const asSaveLineupsShape = asObject({
     asArray(asObject({ base: asLiteral('1B', '2B', '3B'), player: asIndex }))
   ),
   generation: asOptional(asCount),
-  changedAt: asOptional(asIsoTime)
+  changedAt: asOptional(asIsoTime),
+  openSides: asOptional(asArray(asLiteral('away', 'home')))
 })
 
-/** Cleans a lineup save, and refuses an index past the players it names. */
+/** Whether a lineup save was refused because its open sides were settled. */
+export function sidesSettled(error: unknown): boolean {
+  return (
+    error instanceof HttpError &&
+    error.code === 'conflict' &&
+    (error.details as { sidesSettled?: unknown } | undefined)?.sidesSettled ===
+      true
+  )
+}
+
 export const asUnrosterBody = asObject({
   side: asLiteral('away', 'home'),
   userId: asUserId,
@@ -4486,6 +4504,7 @@ export const asUnrosterBody = asObject({
 })
 export type UnrosterBody = ReturnType<typeof asUnrosterBody>
 
+/** Cleans a lineup save, and refuses an index past the players it names. */
 export const asSaveLineupsBody: Cleaner<SaveLineupsBody> = raw => {
   const body = asSaveLineupsShape(raw)
   const indexes = [
@@ -4513,7 +4532,8 @@ export const asSaveLineupsBody: Cleaner<SaveLineupsBody> = raw => {
     ...(body.nextBatter == null ? {} : { nextBatter: body.nextBatter }),
     ...(body.runners == null ? {} : { runners: body.runners }),
     ...(body.generation == null ? {} : { generation: body.generation }),
-    ...(body.changedAt == null ? {} : { changedAt: body.changedAt })
+    ...(body.changedAt == null ? {} : { changedAt: body.changedAt }),
+    ...(body.openSides == null ? {} : { openSides: body.openSides })
   }
 }
 
