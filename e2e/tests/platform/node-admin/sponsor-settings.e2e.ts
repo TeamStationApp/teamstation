@@ -27,7 +27,7 @@ import {
   reelWorld,
   scorer
 } from '../../../rigs/media/sponsorReelGame'
-import { stackHandle } from '../../../rigs/media/stackSpace'
+import { stackHandle } from '../../../rigs/media/stackSpaceLegacy'
 
 /**
  * The node administrator places sponsor logos and reels (#220): on Node

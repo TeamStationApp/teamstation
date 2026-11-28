@@ -20,7 +20,7 @@ import { defineE2e, type E2eContext, type WebSession } from '../../../core/spec'
 import { appLink, openInApp } from '../../../rigs/app/setServer'
 import { apiToken } from '../../../rigs/media/recordingSeek'
 import { publishGame, recordGame } from '../../../rigs/media/sponsorRecordings'
-import { stackHandle } from '../../../rigs/media/stackSpace'
+import { stackHandle } from '../../../rigs/media/stackSpaceLegacy'
 
 /**
  * A game's sponsor logo (#220): the American League accepts a logo through

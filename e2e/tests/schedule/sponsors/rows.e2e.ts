@@ -20,7 +20,7 @@ import { BlockedError } from '../../../core/result'
 import { defineE2e, type E2eContext, type WebSession } from '../../../core/spec'
 import { appLink, openInApp } from '../../../rigs/app/setServer'
 import { apiToken } from '../../../rigs/media/recordingSeek'
-import { stackHandle } from '../../../rigs/media/stackSpace'
+import { stackHandle } from '../../../rigs/media/stackSpaceLegacy'
 
 /**
  * E12 and E13, sponsored rows in Schedules (#220): on the `sponsors` world,

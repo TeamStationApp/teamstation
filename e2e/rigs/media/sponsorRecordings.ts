@@ -13,7 +13,7 @@ import {
   requirePublisher
 } from '../streaming/dropletPublisher'
 import { rtmpUrl } from '../streaming/streamingSession'
-import { stackSpace } from './stackSpace'
+import { stackSpace } from './stackSpaceLegacy'
 
 const run = promisify(execFile)
 

@@ -22,7 +22,7 @@ import {
   recordCompact,
   withReduceMotion
 } from '../../../rigs/app/tabBarMotion'
-import { DEVELOP_APP } from '../../../rigs/coach/coachApp'
+import { DEVELOP_APP } from '../../../rigs/coach/coachAppLegacy'
 import { within } from '../../../rigs/search/searchRig'
 
 export default defineE2e({

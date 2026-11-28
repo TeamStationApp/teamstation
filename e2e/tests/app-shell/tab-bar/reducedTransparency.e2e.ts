@@ -19,7 +19,7 @@ import {
   phoneTabSpec,
   windowBox
 } from '../../../rigs/app/tabBarLayout'
-import { DEVELOP_APP } from '../../../rigs/coach/coachApp'
+import { DEVELOP_APP } from '../../../rigs/coach/coachAppLegacy'
 
 /** Read the system switch before changing it, and restore that value on exit. */
 async function openSwitch(

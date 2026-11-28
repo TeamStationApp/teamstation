@@ -9,7 +9,7 @@ import { signInTestAccount } from '../../src/test/passwordFixtures'
 import type { FixtureManifest } from '../core/fixtures'
 import { eventually, readJson } from '../core/readback'
 import type { E2eContext, WebSession } from '../core/spec'
-import { stackDatabaseUrl } from './coach/coachApp'
+import { stackDatabaseUrl } from './coach/coachAppLegacy'
 
 /** Score on a second client, then wait until an independent API read confirms it. */
 export async function remotePitch(
