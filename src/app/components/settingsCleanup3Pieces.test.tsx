@@ -137,6 +137,20 @@ describe('settings cleanup shared presentation', () => {
     )
     expect(colors.size).equals(32)
   })
+  it('sizes a team’s letters to its tile, with or without a colour of its own', async () => {
+    await mount(
+      <>
+        <TeamEmblem teamId="tem_winterWolves" name="Winter Wolves" size={2} />
+        <TeamEmblem teamId={null} name="TBD" size={2} />
+        <TeamEmblem teamId={null} name="Draft Team" />
+      </>
+    )
+    const size = (letters: string): string =>
+      getComputedStyle(leaf(letters)).fontSize
+    expect(size('TB')).equals('12.8px')
+    expect(size('WW')).equals('12.8px')
+    expect(size('DT')).equals('16px')
+  })
   it('falls back after an expired image and loads a changed URI on the same emblem', async () => {
     const descriptor = Object.getOwnPropertyDescriptor(window, 'Image')!
     const images: HTMLImageElement[] = []

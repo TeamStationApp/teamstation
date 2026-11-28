@@ -32,12 +32,14 @@ import { scheduleOnRN } from 'react-native-worklets'
 
 import type { GameDetail, TeamStationClient } from '../../common/api'
 import type { GameSocket } from '../../common/gameSocket'
+import { namedTeamIds } from '../../common/openSides'
 import { Button } from '../components/Button'
 import { ButtonIcon } from '../components/ButtonIcon'
 import { ContentEase } from '../components/contentEase'
 import { Emblem } from '../components/Emblem'
 import { PersonEmblem } from '../components/PersonEmblem'
 import { lstrings, plural, sprintf } from '../locales/strings'
+import { namedTeamsOf } from '../screens/format'
 import { MembershipAccess } from '../screens/MembershipAccess'
 import { pillPadding } from '../theme/pill'
 import { cacheStyles, useTheme } from '../theme/ThemeContext'
@@ -96,7 +98,7 @@ export function PlaysTab(props: PlaysTabProps): React.ReactElement {
   })
   const photos = useRosterPhotos(
     client,
-    [game.awayTeamId, game.homeTeamId],
+    namedTeamIds(game.awayTeamId, game.homeTeamId),
     mayRead
   )
   const [open, setOpen] = useState<ReadonlySet<number>>(() => new Set())
@@ -151,10 +153,7 @@ export function PlaysTab(props: PlaysTabProps): React.ReactElement {
           client={client}
           signedIn={signedIn}
           resource="plays"
-          teams={[
-            { id: game.homeTeamId, name: game.homeTeamName },
-            { id: game.awayTeamId, name: game.awayTeamName }
-          ]}
+          teams={namedTeamsOf(game)}
           onSignIn={props.onSignIn}
         />
       </View>
