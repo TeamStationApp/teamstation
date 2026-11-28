@@ -54,6 +54,18 @@ describe('a develop build’s server override', function () {
     expect(isDevelopBuild(undefined)).equals(false)
   })
 
+  it('counts a develop build that claims a development seat’s own host', function () {
+    expect(isDevelopBuild('https://develop1.teamstation.app')).equals(true)
+    expect(isDevelopBuild('https://develop8.teamstation.app')).equals(true)
+    expect(isDevelopBuild('https://develop9.teamstation.app')).equals(false)
+    expect(isDevelopBuild('https://develop10.teamstation.app')).equals(false)
+    expect(isDevelopBuild('http://develop1.teamstation.app')).equals(false)
+    expect(isDevelopBuild('https://develop1.teamstation.app.evil')).equals(
+      false
+    )
+    expect(isDevelopBuild('https://e2e-03.teamstation.app')).equals(false)
+  })
+
   it('takes a host name alone, as https', function () {
     expect(serverOriginOf('e2e-03.teamstation.app')).equals(
       'https://e2e-03.teamstation.app'
