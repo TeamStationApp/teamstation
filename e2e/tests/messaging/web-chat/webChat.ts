@@ -365,7 +365,9 @@ export async function settle(
   while (Date.now() < deadline) {
     const texts = await page.evaluate(() =>
       [...document.querySelectorAll('[role="dialog"],[aria-modal="true"]')].map(
-        dialog => dialog.textContent ?? ''
+        // No `??` in the page: it has no sucrase helpers.
+        // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing
+        dialog => (dialog.textContent === null ? '' : dialog.textContent)
       )
     )
     if (
@@ -402,7 +404,13 @@ export async function settle(
 export async function linkCode(web: WebSession): Promise<string | undefined> {
   const labels = await web.page.$$eval(
     '[aria-label^="Six-digit code "]',
-    nodes => nodes.map(node => node.getAttribute('aria-label') ?? '')
+    nodes =>
+      nodes.map(node => {
+        const label = node.getAttribute('aria-label')
+        // No `??` in the page: it has no sucrase helpers.
+        // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing
+        return label === null ? '' : label
+      })
   )
   const match = labels
     .map(label => /^Six-digit code (\d{3})\s?(\d{3})$/.exec(label))

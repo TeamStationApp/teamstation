@@ -486,13 +486,14 @@ export async function notNow(device: Device): Promise<void> {
       // The sheet slides up: press once it has come to rest.
       let last = ''
       for (let tries = 0; tries < 20; tries++) {
-        const box = await device.page.evaluate(() =>
-          JSON.stringify(
-            document
-              .querySelector('[data-testid="notification-ask-not-now"]')
-              ?.getBoundingClientRect()
+        const box = await device.page.evaluate(() => {
+          const ask = document.querySelector(
+            '[data-testid="notification-ask-not-now"]'
           )
-        )
+          return JSON.stringify(
+            ask == null ? undefined : ask.getBoundingClientRect()
+          )
+        })
         if (box === last) break
         last = box
         await pause(100)
@@ -998,7 +999,13 @@ export async function linkToProvider(
   const code = await until(`the six digits on ${device.key}`, async () => {
     const labels = await device.page.$$eval(
       '[aria-label^="Six-digit code "]',
-      nodes => nodes.map(node => node.getAttribute('aria-label') ?? '')
+      nodes =>
+        nodes.map(node => {
+          const label = node.getAttribute('aria-label')
+          // No `??` in the page: it has no sucrase helpers.
+          // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing
+          return label === null ? '' : label
+        })
     )
     const found = labels
       .map(label => /^Six-digit code (\d{3})\s?(\d{3})$/.exec(label))

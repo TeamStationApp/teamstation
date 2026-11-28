@@ -58,6 +58,14 @@ async function edit(ctx: HarnessContext): Promise<void> {
             : 'android'
       const room = f.conversationId
       const tag = randomUUID().slice(0, 8)
+      if (platform === 'web') {
+        // The browser checks that loading an earlier page keeps the focused
+        // draft, so the room holds more than a page (the engine's 100) before
+        // this run's own messages, which then all sit on the newest page.
+        const held = (await peer.engine.open(room)).messages.length
+        for (let i = held; i <= 100; i++)
+          await peer.engine.sendText(room, 'Earlier note ' + i + ' ' + tag)
+      }
       // A two-file caption of the author's, moved a week back by its world.
       await datedCaption(ctx, f, author, 'Practice handouts ' + tag)
       assert(

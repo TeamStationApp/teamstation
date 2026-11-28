@@ -128,7 +128,13 @@ async function keyNames(web: WebSession): Promise<string[]> {
         resolve(request.result)
       }
       request.onerror = () => {
-        reject(request.error ?? new Error('indexedDB open failed'))
+        reject(
+          // No `??` in the page: it has no sucrase helpers.
+          // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing
+          request.error === null
+            ? new Error('indexedDB open failed')
+            : request.error
+        )
       }
     })
     try {
@@ -141,7 +147,13 @@ async function keyNames(web: WebSession): Promise<string[]> {
           resolve(request.result)
         }
         request.onerror = () => {
-          reject(request.error ?? new Error('indexedDB keys failed'))
+          reject(
+            // No `??` in the page: it has no sucrase helpers.
+            // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing
+            request.error === null
+              ? new Error('indexedDB keys failed')
+              : request.error
+          )
         }
       })
       return keys.flatMap(key => (typeof key === 'string' ? [key] : []))
