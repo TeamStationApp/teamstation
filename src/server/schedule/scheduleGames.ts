@@ -3,7 +3,6 @@ import { type Kysely, sql, type Transaction } from 'kysely'
 import { HttpError } from '../../common/errors'
 import { type GameIntent, systemCancelled } from '../../common/gameApprovals'
 import { makeId } from '../../common/ids'
-import { wireSideId } from '../../common/openSides'
 import {
   asScheduleGameRow,
   type GameStatus,
@@ -387,8 +386,9 @@ async function applyRow(
     if (held != null) {
       context.withdrawn = systemCancelled(held.cancellation_reason)
       context.previous = {
-        homeTeamId: wireSideId(held.home_team_id),
-        awayTeamId: wireSideId(held.away_team_id),
+        // `null` for an open side, as `materialGame` carries it.
+        homeTeamId: held.home_team_id,
+        awayTeamId: held.away_team_id,
         seasonId: held.season_id,
         startAt: held.start_at.toISOString(),
         venue: held.venue,
@@ -919,8 +919,9 @@ async function isNamed(
 }
 
 /**
- * Whether a team plays any game the scheduling team does not: then other
- * schedules share it, and one schedule's name for it is not everybody's.
+ * Whether a team plays any game the scheduling team does not, a game whose
+ * other side is still open (null) included: then other schedules share it,
+ * and one schedule's name for it is not everybody's.
  */
 async function playsOthers(
   trx: Transaction<Database>,
@@ -936,8 +937,8 @@ async function playsOthers(
           eb('home_team_id', '=', externalTeamId),
           eb('away_team_id', '=', externalTeamId)
         ]),
-        eb('home_team_id', '!=', teamId),
-        eb('away_team_id', '!=', teamId)
+        eb('home_team_id', 'is distinct from', teamId),
+        eb('away_team_id', 'is distinct from', teamId)
       ])
     )
     .limit(1)
