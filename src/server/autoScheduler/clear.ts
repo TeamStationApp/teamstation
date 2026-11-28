@@ -4,7 +4,7 @@ import { type Kysely, type Selectable, sql } from 'kysely'
 
 import { badRequest, conflict } from '../../common/errors'
 import type { GameRequestTerms } from '../../common/gameApprovals'
-import { namedTeamIds, wireSideId } from '../../common/openSides'
+import { namedTeamIds } from '../../common/openSides'
 import type { ClearReview, ClearSelection } from '../../common/scheduleClearing'
 import type { Actor } from '../auth/sessions'
 import { anyOf } from '../db/anyOf'
@@ -80,8 +80,8 @@ async function selectedGames(
       if (game.status !== 'scheduled' || game.start_at <= now) continue
       const sides = {
         divisionId: game.division_id,
-        homeTeamId: wireSideId(game.home_team_id),
-        awayTeamId: wireSideId(game.away_team_id)
+        homeTeamId: game.home_team_id,
+        awayTeamId: game.away_team_id
       }
       if (
         (await divisionGameConsent(trx, actor, sides)) ||
@@ -282,7 +282,10 @@ export async function clearSchedule(
               terms.game.status !== 'cancelled' &&
               terms.game.divisionId != null
             )
-              for (const id of [terms.game.homeTeamId, terms.game.awayTeamId])
+              for (const id of namedTeamIds(
+                terms.game.homeTeamId,
+                terms.game.awayTeamId
+              ))
                 tally(tallies, id, terms.game.divisionId)
           }
           if (terms.game.fieldId != null) affectedFields.add(terms.game.fieldId)

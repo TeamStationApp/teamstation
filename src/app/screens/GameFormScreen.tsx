@@ -10,6 +10,7 @@ import {
 
 import type { GameDivision, TeamStationClient } from '../../common/api'
 import type { EventType } from '../../common/eventInfo'
+import { wireSideId } from '../../common/openSides'
 import type { PublicGroup } from '../../common/publicGroups'
 import {
   resetWarning,
@@ -244,8 +245,8 @@ export function GameFormScreen({
         }
       }
       const [home, away, read] = await Promise.all([
-        team(state.game.homeTeamId, kept?.home),
-        team(state.game.awayTeamId, kept?.away),
+        team(wireSideId(state.game.homeTeamId), kept?.home),
+        team(wireSideId(state.game.awayTeamId), kept?.away),
         division
       ])
       if (!current()) return
@@ -393,8 +394,9 @@ export function GameFormScreen({
       return
     }
     await client.swapGameSides(gameId, {
-      homeTeamId: loaded.game.homeTeamId,
-      awayTeamId: loaded.game.awayTeamId,
+      // The swap names an open side as its answers do: `''`.
+      homeTeamId: wireSideId(loaded.game.homeTeamId),
+      awayTeamId: wireSideId(loaded.game.awayTeamId),
       ...(plays == null
         ? {}
         : { generation: plays.generation, playsDigest: plays.playsDigest })
