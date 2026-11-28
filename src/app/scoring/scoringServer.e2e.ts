@@ -11,13 +11,12 @@ import puppeteer, {
 } from 'puppeteer'
 
 import { browserCoverageCollector } from '../../../e2e/rigs/browserCoverage'
+import { placeFielder, setTrajectory } from '../../../e2e/rigs/fieldPointer'
 import {
   dropRunner,
   installSceneProbe,
-  placeFielder,
-  puppeteerDriver,
-  setTrajectory
-} from '../../../e2e/rigs/fieldPointer'
+  puppeteerDriver
+} from '../../../e2e/rigs/fieldPointerLegacy'
 import type { GameDetail, RosterEntry } from '../../common/api'
 import {
   dictatedAction,
