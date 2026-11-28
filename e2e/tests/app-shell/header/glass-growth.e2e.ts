@@ -1,0 +1,431 @@
+import { expect } from 'chai'
+
+import type { FixtureManifest } from '../../../core/fixtures'
+import {
+  defineHarness,
+  type HarnessContext,
+  type WebSession
+} from '../../../core/spec'
+import {
+  expectFrame,
+  type GlassFrame,
+  grownOf,
+  pinAtOf,
+  pinned
+} from '../../../rigs/app/glassGrowth'
+import { prove } from '../../../rigs/app/keyboardDock'
+import { PLAYER_NAME, TEAM_NAME } from '../../../rigs/people/pinnedHeadLogic'
+
+/**
+ * The header's glass grows down over a pinned pill band with the scroll, in
+ * Chromium: on the team page of the `team-schedule` world, the pane from the
+ * top of the screen keeps its lower edge at the header's until the band is a
+ * band-height from it, then follows the scroll 1:1 to the band's lower edge
+ * at the pin, and back. While it has grown the shell's header draws no
+ * material and no lower line of its own; a screen pushed over the pinned band
+ * has the normal header, and Back gives the glass to the band again. On a
+ * wide window the header keeps its glass and line over the sidebar, beside
+ * the scene's pane.
+ *
+ * Each scenario seeds its world and signs its person in through the password
+ * form. maestro-d sets the page's scroll, and `page` only reads where things
+ * are. The phone's scenario is `app-shell/header/glass-growth-ios` (the
+ * pinned band, recorded).
+ */
+
+type Page = WebSession['page']
+
+const PHONE = { width: 393, height: 852 }
+const DESKTOP = { width: 1440, height: 900 }
+/** The browser's scroll step, in CSS pixels. */
+const STEP = 4
+
+/**
+ * A window of `size` on the stack, `role` of `world` signed in through the
+ * password form, at `path`, once its band is drawn.
+ */
+async function openWeb(
+  ctx: HarnessContext,
+  size: { width: number; height: number },
+  role: string,
+  path: string
+): Promise<WebSession> {
+  const session = await ctx.browser(
+    size,
+    size === PHONE ? { touch: size } : undefined
+  )
+  const { m } = session
+  await m.openLink({ link: `${ctx.stack.origin}/` })
+  await ctx.signIn(role, m)
+  await m.openLink({ link: `${ctx.stack.origin}${path}` })
+  await until('the team’s pills', async () =>
+    (await webFrame(session.page)) == null ? undefined : true
+  )
+  return session
+}
+
+/** Polls `read` until it answers, for at most 30 s. */
+async function until<T>(
+  what: string,
+  read: () => Promise<T | undefined>
+): Promise<T> {
+  const end = Date.now() + 30000
+  for (;;) {
+    const value = await read()
+    if (value != null) return value
+    if (Date.now() > end) throw new Error(`Timed out waiting for ${what}`)
+    await new Promise(resolve => setTimeout(resolve, 200))
+  }
+}
+
+const teamPath = (world: FixtureManifest, query = ''): string =>
+  `/teams/${world.ids.normalTeam}${query}`
+
+/** A web frame, and what the header draws in it. */
+interface WebFrame extends GlassFrame {
+  /** The header's backdrop filter, `none` while it is bare. */
+  headerFilter: string
+  /** The header's lower border, in pixels. */
+  headerLine: number
+  /** Whether the pane holds the glass and its line. */
+  paneGlass: boolean
+  /** The pane's line: its lower edge. */
+  lineBottom: number | null
+  /** The pane's left and right as the scene clips it, and the header's. */
+  paneLeft: number
+  paneRight: number
+  headerRight: number
+  /** The header's glass over the sidebar, while it is bare: its box and line. */
+  sidebar: {
+    left: number
+    right: number
+    bottom: number
+    lineBottom: number
+    filter: string
+  } | null
+}
+
+/**
+ * Plain JavaScript inside the page: the spec is compiled by sucrase, which
+ * would turn `??` and `?.` into helpers the page does not have.
+ */
+async function webFrame(page: Page): Promise<WebFrame | undefined> {
+  const read = await page.evaluate(() => {
+    const header = document.querySelector('[data-testid="app-header"]')
+    if (header === null) return null
+    // The band on show: a covered scene's is hidden.
+    const bands = Array.from(
+      document.querySelectorAll(
+        '[data-testid="pill-band"], [data-testid="event-pill-band"]'
+      )
+    ).filter(function (band) {
+      const rect = band.getBoundingClientRect()
+      let node: Element | null = band
+      while (node !== null) {
+        const style = getComputedStyle(node)
+        if (style.visibility === 'hidden' || style.display === 'none')
+          return false
+        node = node.parentElement
+      }
+      return rect.height > 0 && rect.bottom > 0
+    })
+    if (bands.length === 0) return null
+    const band = bands[0]
+    const pane = band.querySelector('[data-testid="pill-band-glass"]')
+    if (pane === null) return null
+    const h = header.getBoundingClientRect()
+    const b = band.getBoundingClientRect()
+    const p = pane.getBoundingClientRect()
+    // The pane reaches past the band, and the scene's scroller clips it:
+    // what shows is the two's overlap.
+    let scroller: Element | null = band
+    while (
+      scroller !== null &&
+      !/(auto|scroll)/.test(getComputedStyle(scroller).overflowY)
+    )
+      scroller = scroller.parentElement
+    const clip =
+      scroller === null
+        ? { left: -Infinity, right: Infinity }
+        : scroller.getBoundingClientRect()
+    const hs = getComputedStyle(header)
+    const line =
+      pane.children.length > 1 ? pane.children[1].getBoundingClientRect() : null
+    const strip = header.querySelector(
+      '[data-testid="app-header-sidebar-glass"]'
+    )
+    let sidebar = null
+    if (strip !== null) {
+      const s = strip.getBoundingClientRect()
+      const stripLine = strip.firstElementChild
+      sidebar = {
+        left: s.left,
+        right: s.right,
+        bottom: s.bottom,
+        lineBottom:
+          stripLine === null ? -1 : stripLine.getBoundingClientRect().bottom,
+        filter: getComputedStyle(strip).backdropFilter
+      }
+    }
+    return {
+      headerBottom: h.bottom,
+      headerRight: h.right,
+      paneTop: p.top,
+      paneBottom: p.bottom,
+      paneLeft: Math.max(p.left, clip.left),
+      paneRight: Math.min(p.right, clip.right),
+      bandTop: b.top,
+      bandBottom: b.bottom,
+      headerFilter: hs.backdropFilter,
+      headerLine: parseFloat(hs.borderBottomWidth),
+      paneGlass: pane.children.length > 1,
+      lineBottom: line === null ? null : line.bottom,
+      sidebar
+    }
+  })
+  return read ?? undefined
+}
+
+/**
+ * Scrolls the page that holds the band to `y`, then waits out its last
+ * scroll event: react-native-web passes on at most one every 16ms, and the
+ * last of a run 100ms after it.
+ */
+async function scrollTo(session: WebSession, y: number): Promise<void> {
+  await session.m.evalBrowserScript({
+    script: `(function () {
+      var band = document.querySelector('[data-testid="pill-band"]')
+      var node = band
+      while (node && !/(auto|scroll)/.test(getComputedStyle(node).overflowY))
+        node = node.parentElement
+      if (node) node.scrollTop = ${y}
+    })()`
+  })
+  await session.page.evaluate(async () => {
+    await new Promise<void>(resolve => {
+      setTimeout(() => {
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            resolve()
+          })
+        })
+      }, 150)
+    })
+  })
+}
+
+/**
+ * One web frame's header: bare with no line while the pane has grown, its
+ * own glass and line otherwise, and exactly one line either way.
+ */
+function expectHandover(frame: WebFrame, what: string): void {
+  const grown = frame.paneBottom > frame.headerBottom + 0.5
+  if (grown) {
+    expect(frame.paneGlass, `${what}: the pane holds the glass`).equals(true)
+    expect(frame.headerFilter, `${what}: the header draws no glass`).equals(
+      'none'
+    )
+    expect(frame.headerLine, `${what}: the header draws no line`).equals(0)
+    expect(
+      Math.abs((frame.lineBottom ?? -1) - frame.paneBottom),
+      `${what}: the pane’s line is at its lower edge`
+    ).lte(0.5)
+  } else {
+    expect(frame.paneGlass, `${what}: the pane is empty`).equals(false)
+    expect(frame.headerFilter, `${what}: the header’s own glass`).not.equals(
+      'none'
+    )
+    expect(frame.headerLine, `${what}: the header’s own line`).equals(1)
+  }
+}
+
+/** Steps from the top to past the pin and back, checking every frame. */
+async function stepThrough(
+  ctx: HarnessContext,
+  session: WebSession,
+  shots: boolean
+): Promise<{ pinAt: number; frames: number }> {
+  await scrollTo(session, 0)
+  const rest = (await webFrame(session.page))!
+  const pinAt = pinAtOf(rest)
+  expect(pinAt, 'the band starts below the header').greaterThan(0)
+  const band = rest.bandBottom - rest.bandTop
+  let frames = 0
+  let half = false
+  const check = async (y: number): Promise<WebFrame> => {
+    await scrollTo(session, y)
+    const frame = (await webFrame(session.page))!
+    expectFrame(frame, pinAt, `scroll ${y}`)
+    expectHandover(frame, `scroll ${y}`)
+    frames++
+    return frame
+  }
+  if (shots) await prove(ctx, session.m, 'web-team-glass-grow-0.png')
+  const end = pinAt + 3 * STEP
+  for (let y = 0; y <= end; y += STEP) {
+    const frame = await check(y)
+    if (shots && !half && grownOf(frame) >= 0.5) {
+      // Halfway: the step that first reaches it, to the step's accuracy.
+      expect(grownOf(frame)).lte(0.5 + STEP / band + 0.01)
+      await prove(ctx, session.m, 'web-team-glass-grow-50.png')
+      half = true
+    }
+  }
+  const top = (await webFrame(session.page))!
+  expect(pinned(top), 'pinned at the end of the steps').equals(true)
+  expect(grownOf(top), 'grown to the band’s lower edge').closeTo(1, 0.02)
+  if (shots) await prove(ctx, session.m, 'web-team-glass-grow-100.png')
+  for (let y = end; y >= 0; y -= STEP) await check(y)
+  return { pinAt, frames }
+}
+
+export default defineHarness({
+  id: 'app-shell/header/glass-growth',
+  title:
+    'The header’s glass grows down over a pinned pill band with the scroll, and hands its line over',
+  kind: 'e2e',
+  covers: [
+    'src/app/App.tsx',
+    'src/app/components/AppHeader.tsx',
+    'src/app/components/GlassView.tsx',
+    'src/app/components/PinnedBands.tsx',
+    'src/app/components/pinnedGlass.ts',
+    'src/app/components/pinnedHead.ts',
+    'src/app/components/sceneTop.ts',
+    'src/app/components/usePinnedHead.ts',
+    'src/app/navigation/sceneSlot.tsx'
+  ],
+  stack: 'isolated',
+  fixtures: ['team-schedule'],
+  exclusive: false,
+  surfaces: { 'web-chromium': { devices: [] } },
+  services: [],
+  apps: [],
+  secrets: [],
+  costUsd: 0,
+  minutes: 4,
+  guards: [],
+  faults: ['layout-shift', 'hidden-element', 'blank-screen'],
+  manual: false,
+  sendsNoMail: true,
+  scenarios: {
+    'pinned-band-phone': async ctx => {
+      const world = await ctx.fixture('team-schedule')
+      const session = await openWeb(ctx, PHONE, 'member', teamPath(world))
+      const { frames } = await stepThrough(ctx, session, true)
+      await scrollTo(session, 400)
+      await ctx.checkpoint('pinned', {
+        expect: [{ text: TEAM_NAME }, { id: 'pill-band-glass' }]
+      })
+      expect(frames).greaterThan(20)
+    },
+
+    'push-while-pinned-phone': async ctx => {
+      const world = await ctx.fixture('team-schedule')
+      const session = await openWeb(
+        ctx,
+        PHONE,
+        'member',
+        teamPath(world, '?tab=team')
+      )
+      const { m, page } = session
+      await scrollTo(session, 0)
+      const pinAt = pinAtOf((await webFrame(page))!)
+      await scrollTo(session, pinAt + 40)
+      const pinnedFrame = (await webFrame(page))!
+      expect(pinned(pinnedFrame), 'the team’s pills pinned').equals(true)
+      expectHandover(pinnedFrame, 'pinned on the team')
+      expect(pinnedFrame.paneGlass).equals(true)
+      // A player pushed over the pinned band: the header is the normal one.
+      await m.tapOn({ text: `${PLAYER_NAME}.*` })
+      await until('the player’s page', async () =>
+        new URL(page.url()).pathname === `/players/${world.ids.player}`
+          ? true
+          : undefined
+      )
+      const player = await until('the player’s band', async () => {
+        const frame = await webFrame(page)
+        return frame != null && frame.bandTop > frame.headerBottom + 8
+          ? frame
+          : undefined
+      })
+      expect(
+        player.headerFilter,
+        'over the player: the header’s glass'
+      ).not.equals('none')
+      expect(player.headerLine, 'over the player: the header’s line').equals(1)
+      expect(player.paneGlass, 'the player’s band at rest').equals(false)
+      await prove(ctx, m, 'web-push-while-pinned-player.png')
+      await ctx.checkpoint('player-header', { expect: [{ text: 'Back' }] })
+      // Back to the team, still pinned: the band carries the glass again.
+      await m.tapOn({ text: 'Back' })
+      const back = await until('the team again, pinned', async () => {
+        const frame = await webFrame(page)
+        return new URL(page.url()).pathname === teamPath(world) &&
+          frame != null &&
+          pinned(frame) &&
+          frame.paneGlass
+          ? frame
+          : undefined
+      })
+      expectHandover(back, 'back on the pinned team')
+      expect(back.headerFilter).equals('none')
+      await prove(ctx, m, 'web-push-while-pinned-back.png')
+    },
+
+    'pinned-band-desktop': async ctx => {
+      const world = await ctx.fixture('team-schedule')
+      const session = await openWeb(ctx, DESKTOP, 'member', teamPath(world))
+      const { page } = session
+      await scrollTo(session, 0)
+      const rest = (await webFrame(page))!
+      const pinAt = pinAtOf(rest)
+      expect(rest.sidebar, 'the header’s own glass at rest').equals(null)
+      // The scene starts right of the sidebar: so does the pane.
+      expect(rest.paneLeft, 'the sidebar beside the scene').greaterThan(100)
+      expect(Math.abs(rest.paneRight - rest.headerRight)).lte(0.5)
+      let handover: WebFrame | undefined
+      for (let y = 0; y <= pinAt + 3 * STEP; y += STEP) {
+        await scrollTo(session, y)
+        const frame = (await webFrame(page))!
+        expectFrame(frame, pinAt, `desktop scroll ${y}`)
+        const grown = frame.paneBottom > frame.headerBottom + 0.5
+        if (!grown) {
+          expect(frame.sidebar, `desktop ${y}: no strip yet`).equals(null)
+          continue
+        }
+        handover ??= frame
+        const strip = frame.sidebar
+        expect(strip, `desktop ${y}: the sidebar keeps its glass`).not.equals(
+          null
+        )
+        expect(strip!.left).lte(0.5)
+        expect(
+          Math.abs(strip!.right - frame.paneLeft),
+          'the strip meets the pane'
+        ).lte(0.5)
+        expect(Math.abs(strip!.bottom - frame.headerBottom)).lte(0.5)
+        expect(
+          Math.abs(strip!.lineBottom - frame.headerBottom),
+          'the line over the sidebar at the header’s lower edge'
+        ).lte(0.5)
+        expect(strip!.filter, 'the strip is glass').not.equals('none')
+        expect(frame.headerFilter, 'bare right of it').equals('none')
+        expect(frame.headerLine).equals(0)
+      }
+      expect(handover, 'the glass was handed over').not.equals(undefined)
+      // At the handover the two lines are one: the pane's is where the
+      // header's was, beside the strip's.
+      expect(
+        Math.abs((handover!.lineBottom ?? -1) - handover!.sidebar!.lineBottom),
+        'one line across the window as the pane takes it'
+      ).lte(STEP + 0.5)
+      const top = (await webFrame(page))!
+      expect(pinned(top)).equals(true)
+      await prove(ctx, session.m, 'web-team-pinned-desktop.png')
+      await ctx.checkpoint('desktop-pinned', {
+        expect: [{ id: 'app-header-sidebar-glass' }]
+      })
+    }
+  }
+})
