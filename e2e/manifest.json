@@ -37526,6 +37526,64 @@
       "file": "e2e/tests/scoring/offline/eligible.e2e.ts"
     },
     {
+      "id": "scoring/runners/correction-window#five-seconds",
+      "title": "The five-second runner countdown closes the play once",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/scoringTypes.ts",
+        "src/app/scoring/scoringFlow.ts",
+        "src/app/scoring/scoringMachine.ts",
+        "src/app/scoring/InstructionToast.tsx",
+        "src/app/scoring/useCorrectionClock.ts",
+        "src/app/scoring/useScoringClock*"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "scoring-preview"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 6,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "hidden-element"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/runners/correction-window",
+      "file": "e2e/tests/scoring/runners/correction-window.e2e.ts"
+    },
+    {
       "id": "streaming/basic/four-synthetic#scrub",
       "title": "Four synthetic cameras stream live to an iPhone, an Android phone, Chrome, TeamStation TV and iPhone Safari for 30 minutes of scrubbing, every angle moving, recovering and aligned, with no memory growth",
       "kind": "e2e",
