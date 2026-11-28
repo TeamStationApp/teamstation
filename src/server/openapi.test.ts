@@ -11,6 +11,10 @@ import {
 import { idPrefixes, makeId } from '../common/ids'
 import { ROLE_FLAGS, ROLES } from '../common/roles'
 import { PITCH_TYPE_CODES } from '../common/scoring/pitchType'
+import {
+  SCORING_FEATURE_HEADER,
+  SCORING_FEATURES
+} from '../common/scoring/teamRecord'
 import { routesOf } from '../test/routeTable'
 import type { PooledDatabase } from './db/database'
 import type { MediaContext } from './media/mediaContext'
@@ -852,6 +856,42 @@ describe('the API document', function () {
     expect(eventsDescription).includes('matchup.pitcher')
     expect(eventsDescription).includes('incomplete')
     expect(eventsDescription).includes('game_player_stats')
+  })
+
+  it('publishes the replay capabilities for reading and saving scoring records', function () {
+    const document = openApiDocument('0.0.0')
+    const path = (document.paths as Record<string, any>)[
+      '/games/{gameId}/events'
+    ]
+    for (const operation of [path.get, path.post]) {
+      const header = operation.parameters.find(
+        (param: { name: string }) => param.name === SCORING_FEATURE_HEADER
+      )
+      expect(header).deep.includes({
+        in: 'header',
+        required: false,
+        schema: { type: 'string' }
+      })
+      for (const feature of SCORING_FEATURES.split(','))
+        expect(operation.description).includes(feature)
+      expect(operation.description).includes('betweenPitches')
+      expect(operation.responses).has.property('409')
+    }
+    const playback = (document.paths as Record<string, any>)[
+      '/games/{gameId}/box-score'
+    ].get
+    expect(
+      playback.parameters.map((param: { name: string }) => param.name)
+    ).includes(SCORING_FEATURE_HEADER)
+    expect(playback.description).includes('runner-chain-v1')
+    expect(playback.responses).has.property('503')
+    const record = (document.components as Record<string, any>).schemas
+      .TeamStationRecord
+    expect(record.properties.version.enum).deep.equals([1, 2, 3, 4, 5])
+    expect(record.properties.requiredFeatures.items.type).equals('string')
+    expect(record.properties.requiredFeatures.description).includes(
+      'betweenPitches'
+    )
   })
 
   it('describes when a lineup change was made, and the later one winning (U44)', function () {

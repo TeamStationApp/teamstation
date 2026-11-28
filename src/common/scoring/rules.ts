@@ -25,6 +25,7 @@ import {
   type GameState,
   isPosition,
   type Movement,
+  type PlayEvent,
   type Position,
   type Resolution,
   type ResolutionOutcome
@@ -58,18 +59,20 @@ export type { HomeRunKind, Override, RosterPlayer }
 export function previousRunnerError(
   state: GameState,
   reason: string | undefined,
-  defender: FielderRef | undefined
+  defender: FielderRef | undefined,
+  eventIndex?: number
 ): number | undefined {
   const play = state.liveData.plays.currentPlay
   if (play == null || defender == null) return
   const lastPitch = play.playEvents.findLastIndex(event => event.isPitch)
-  const prior = [...play.runners]
-    .reverse()
-    .find(runner =>
-      runner.credits.some(credit =>
-        ['f_throwing_error', 'f_fielding_error'].includes(credit.credit)
-      )
+  const charges = play.runners.filter(runner =>
+    runner.credits.some(credit =>
+      ['f_throwing_error', 'f_fielding_error'].includes(credit.credit)
     )
+  )
+  const latest =
+    eventIndex ?? Math.max(...charges.map(r => r.details.playIndex ?? -1))
+  const prior = charges.find(runner => runner.details.playIndex === latest)
   const kind =
     reason === 'Throwing Error'
       ? 'f_throwing_error'
@@ -277,21 +280,51 @@ export function allowedAngle(
   )
 }
 
+/** The pitch a delayed advance precedes in this plate appearance. */
+export function nextPitchAfter(
+  play: GamePlay,
+  ref: NonNullable<GameState['recentPitch']>
+): PlayEvent | undefined {
+  const index = ref.atBatIndex === play.about.atBatIndex ? ref.index : -1
+  return play.playEvents.find(event => event.isPitch && event.index > index)
+}
+
 /**
  * A wild pitch or passed ball needs a live ball the catcher could miss: a
  * ball, a called strike or a swinging strike, by the pitch's call.
  */
-export function hasEligiblePitch(state: GameState): boolean {
-  const ref = state.recentPitch
+export function hasEligiblePitch(
+  state: GameState,
+  ref = state.recentPitch,
+  runner?: number
+): boolean {
   if (ref == null) return false
-  const plays = [
-    ...state.liveData.plays.allPlays,
-    state.liveData.plays.currentPlay
-  ]
-  const pitch = plays.find(play => play?.about.atBatIndex === ref.atBatIndex)
-    ?.playEvents[ref.index]
+  const { currentPlay, allPlays } = state.liveData.plays
+  const selected = currentPlay?.source.teamstation.retainedPitch
+  const retained =
+    (state.recentPitch?.atBatIndex === ref.atBatIndex &&
+      state.recentPitch.index === ref.index) ||
+    (runner != null &&
+      selected?.atBatIndex === ref.atBatIndex &&
+      selected.index === ref.index &&
+      selected.runners.includes(runner))
+  const play =
+    currentPlay?.about.atBatIndex === ref.atBatIndex
+      ? currentPlay
+      : retained
+        ? allPlays.at(-1)
+        : undefined
+  if (
+    play?.about.atBatIndex !== ref.atBatIndex ||
+    play.about.inning !== state.liveData.linescore.currentInning ||
+    play.about.halfInning !==
+      (state.liveData.linescore.isTopInning ? 'top' : 'bottom')
+  )
+    return false
+  const pitch = play.playEvents[ref.index]
   return (
-    pitch?.isPitch === true &&
+    pitch != null &&
+    pitch.isPitch &&
     ['B', 'C', 'S'].includes(pitch.details.call?.code ?? '')
   )
 }

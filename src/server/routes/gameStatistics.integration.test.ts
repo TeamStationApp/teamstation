@@ -18,6 +18,10 @@ import {
   readReplaySource,
   replaySourceOf
 } from '../../common/replay/replaySource'
+import {
+  SCORING_FEATURE_HEADER,
+  SCORING_FEATURES
+} from '../../common/scoring/teamRecord'
 import { REPLAY_TEAMS } from '../../test/replayGameFixture'
 import {
   addGame,
@@ -209,6 +213,67 @@ describe('unified box-score HTTP resource', function () {
     console.log(
       '$ native replay / TV / video: initial, playhead, refresh, team rename agree'
     )
+  })
+
+  it('requires runner-chain support for playback with current or filed runner-chain actions', async () => {
+    const context = await addScorableTeams(db, {
+      away: 'Visitors',
+      home: 'Hosts'
+    })
+    const actor = await addPerson(db, 'scorer', { owns: context.teams.home.id })
+    const id = await addGame(db, {
+      awayTeamId: context.teams.away.id,
+      homeTeamId: context.teams.home.id,
+      startAt: new Date(epoch)
+    })
+    const read = async (view: string, features: string): Promise<Response> =>
+      await fetch(`${base}/games/${id}/box-score?view=${view}`, {
+        headers: {
+          authorization: `Bearer ${actor.token}`,
+          [PROTOCOL_HEADER]: '5',
+          [SCORING_FEATURE_HEADER]: features
+        }
+      })
+    const installed = 'deferred-lineups-v1,live-scoring-v1'
+    const runner = context.setup.sides.away.battingOrder[1]
+    await scoreDirectly(db, id, context, [
+      { type: 'gameFlow', kind: 'placeRunner', runner, base: '1B' }
+    ])
+    expect((await read('playback', installed)).status).equals(200)
+    await scoreDirectly(db, id, context, [
+      {
+        type: 'pitch',
+        call: 'B',
+        beforeAdvances: [{ reason: 'Steal', runners: [runner] }]
+      },
+      {
+        type: 'runnerMovement',
+        runner,
+        to: '2B',
+        reason: 'Steal',
+        advanceEvent: 1
+      }
+    ])
+    for (const filed of [false, true]) {
+      if (filed)
+        await scoreDirectly(db, id, context, [
+          { type: 'pitch', call: 'C' },
+          { type: 'pitch', call: 'C' },
+          { type: 'pitch', call: 'C' },
+          { type: 'gameFlow', kind: 'closePlay' }
+        ])
+      const old = await read('playback', installed)
+      expect(old.status).equals(503)
+      expect(JSON.stringify(await old.json())).includes('updateRequired')
+      const supported = await read('playback', SCORING_FEATURES)
+      expect(supported.status).equals(200)
+      const { source } = await supported.json()
+      expect(
+        JSON.stringify(filed ? source.plays : source.currentPlay)
+      ).includes('beforeAdvances')
+      for (const projection of ['board', 'line'])
+        expect((await read(projection, installed)).status).equals(200)
+    }
   })
 
   it('requires an updated replay reader only once override-slot actions are present', async () => {
