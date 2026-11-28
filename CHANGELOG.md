@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- added: Dragging a runner into an occupied base lets the scorekeeper call each runner Safe, Out or Back. The scorebook records steals, errors and missed pitches at the count when they happened, including on ball four and strike three. Only a run forced home on ball four earns a walk RBI.
 - changed: Test infrastructure: the scoring screen's legacy browser tests (controls and layout, home runs and choices, corrections, rosters and defense, field plays, ground outs, runner outs, the offline queue and the others) and the assistant-coaches test run as Mason specs, one per behaviour, that drive the page only through Mason and wait on conditions instead of fixed sleeps; the legacy browser harness they used is gone
 - added: Builds: a Mason build run can ask for `holdInputStrip`, which makes a develop test build that draws every touch into a strip on screen for the slow-motion test; it publishes under its own `holdInputStrip` variant, and a stable build refuses it, so it never reaches TestFlight or Google Play
 - changed: Test infrastructure: the streaming end-to-end specs (stream publisher, RTMP bench, handoff, slow motion, the two-hour soak and the others) run through teamstation-devops's runner on Mason devices and pool stacks like every other spec, so the streaming freeze is lifted
@@ -56,6 +57,8 @@
 - fixed: Add Existing Player's search lists only people every typed word matches
 - fixed: Android: a fast fling down a long schedule keeps its momentum instead of stopping while older games load
 - fixed: A dictated roster change with a slightly misheard name finds the closest player, and one-word names match
+- fixed: Returning a runner to the previous base keeps other advances linked to the pitch or error the scorekeeper selected.
+- fixed: Older apps prompt for an update when a replay uses scoring actions they cannot read.
 
 ## 1.5.1 (2026-11-30)
 

@@ -11,7 +11,7 @@ import {
   strikeout,
   walk
 } from '../../test/scoringGames'
-import type { ScoringAction } from './actions'
+import { type ScoringAction, usesRunnerChain } from './actions'
 import { applyAction } from './apply'
 import { fielderOf, positionOf, statLines } from './credits'
 import {
@@ -156,6 +156,31 @@ describe('runs batted in', function () {
       close
     )
     expect(last(state).result.eventType).equals('sac_fly_double_play')
+  })
+
+  it('replays a caught stealing on strike three as a strikeout double play', function () {
+    const actions: ScoringAction[] = [
+      strike,
+      strike,
+      strike,
+      {
+        type: 'runnerMovement',
+        runner: 1,
+        to: '2B',
+        out: true,
+        reason: 'Caught Stealing',
+        fielders: [F.C, F.SS]
+      },
+      close
+    ]
+    expect(usesRunnerChain(actions)).equals(false)
+    let state = walk(game())
+    for (const action of actions) {
+      const replay = applyAction(state, action, { replay: true })
+      expect(replay.problems).deep.equals([])
+      state = replay.state
+    }
+    expect(last(state).result.eventType).equals('strikeout_double_play')
   })
 
   it('names a strikeout that also retires a runner, and triple plays', function () {
