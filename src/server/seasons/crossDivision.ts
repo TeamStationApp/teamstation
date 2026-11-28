@@ -328,8 +328,9 @@ export async function listedInDivision(
 
 /** A game's teams and the division it is filed in, as its row names them. */
 export interface GameTeamsRow {
-  home_team_id: string
-  away_team_id: string
+  /** Null for an open side, which counts in the game's own division. */
+  home_team_id: string | null
+  away_team_id: string | null
   division_id: string | null
 }
 

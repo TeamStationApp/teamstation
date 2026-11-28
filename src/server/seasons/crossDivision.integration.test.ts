@@ -22,6 +22,7 @@ import {
   elsewhereQuery,
   type ElsewhereScope,
   gameTeamDivisions,
+  type GameTeamsRow,
   listedIn,
   listedInDivision,
   statDivision,
@@ -69,13 +70,7 @@ describe('where a game counts across the divisions of a season', function () {
         .execute()
     ).map(row => row.id)
 
-  const rowOf = async (
-    gameId: string
-  ): Promise<{
-    home_team_id: string
-    away_team_id: string
-    division_id: string | null
-  }> =>
+  const rowOf = async (gameId: string): Promise<GameTeamsRow> =>
     await the()
       .selectFrom('games')
       .select(['home_team_id', 'away_team_id', 'division_id'])
@@ -399,11 +394,7 @@ describe('where a game counts across the divisions of a season', function () {
     const owls = 'tem_xd_open_owls'
     const game = 'gam_xd_open'
     const season = 'szn_xd_open'
-    const filed = async (): Promise<{
-      home_team_id: string
-      away_team_id: string
-      division_id: string | null
-    }> => await rowOf(game)
+    const filed = async (): Promise<GameTeamsRow> => await rowOf(game)
     /** Whether `divisionId`'s schedule lists the game. */
     const onSchedule = async (divisionId: string): Promise<boolean> =>
       (

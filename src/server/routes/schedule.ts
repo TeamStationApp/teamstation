@@ -12,6 +12,7 @@ import {
 } from '../../common/errors'
 import { asFenceDistanceBody } from '../../common/fenceDistance'
 import { systemCancelled } from '../../common/gameApprovals'
+import { namedTeamIds } from '../../common/openSides'
 import { asScheduleGamesBody } from '../../common/scheduleGames'
 import { WITHDRAWN_GAME } from '../../common/scoring/playsLost'
 import { canSeeGame, canSeeTeam, visibleScopes } from '../access'
@@ -388,8 +389,9 @@ const DIVISION_GAME_COLUMNS = [
 
 interface DivisionGame {
   id: string
-  home_team_id: string
-  away_team_id: string
+  /** Null for an open side: it has no team, so no division of its own. */
+  home_team_id: string | null
+  away_team_id: string | null
   division_id: string | null
   status: string
   currentPlay: unknown
@@ -452,7 +454,7 @@ async function divisionOptions(
   game: DivisionGame
 ): Promise<DivisionOption[]> {
   const options: DivisionOption[] = []
-  for (const teamId of [game.home_team_id, game.away_team_id]) {
+  for (const teamId of namedTeamIds(game.home_team_id, game.away_team_id)) {
     const divisionId = await teamDivisionForGame(db, game.division_id, teamId)
     if (divisionId == null) continue
     const { name } = await db
