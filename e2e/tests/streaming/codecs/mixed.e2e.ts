@@ -67,7 +67,7 @@ export default defineE2e({
     'A game with an H.264 angle and an HEVC angle plays every tile this browser can decode and marks the one it cannot',
   kind: 'e2e',
   covers: [
-    'e2e/rigs/streaming/codecCamera.ts',
+    'e2e/rigs/streaming/**',
     'src/app/player/**',
     'src/app/screens/GameScreen.tsx',
     'src/server/live/**',
