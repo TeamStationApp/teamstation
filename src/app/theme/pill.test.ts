@@ -5,6 +5,7 @@ import {
   COMPACT_PILL_LABEL_REM,
   COMPACT_PILL_REM,
   compactPill,
+  pillLift,
   pillPadding,
   pillShadow
 } from './pill'
@@ -31,6 +32,16 @@ describe('the shared pill', function () {
       shadowRadius: 8,
       shadowOffset: { width: 0, height: 3 },
       elevation: 3
+    })
+  })
+
+  it('lifts a strip’s pill a little less than a raised button', function () {
+    expect(pillLift(theme)).deep.equals({
+      shadowColor: tsBallpark.buttonShadowColor,
+      shadowOpacity: 1,
+      shadowRadius: 6,
+      shadowOffset: { width: 0, height: 2 },
+      elevation: 2
     })
   })
 })

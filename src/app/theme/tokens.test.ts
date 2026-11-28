@@ -112,4 +112,10 @@ describe('theme tokens', function () {
     expect(button(tsBallpark)).deep.equals(['#000000', '#333333', '#FFFFFF'])
     expect(button(tsDark)).deep.equals(['#FFFFFF', '#E0E0E0', '#000000'])
   })
+
+  it("gives both themes the selected pill's colour as six-digit hex, which the iOS glass pill appends its alpha to", function () {
+    for (const theme of [tsBallpark, tsDark]) {
+      expect(theme.pillActiveBackground).match(/^#[0-9A-Fa-f]{6}$/)
+    }
+  })
 })

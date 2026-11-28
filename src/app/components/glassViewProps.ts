@@ -53,6 +53,12 @@ export interface GlassViewProps extends ViewProps {
    */
   fallbackFill?: boolean
   /**
+   * A colour for the glass, as `#RRGGBB` or `#RRGGBBAA`: iOS 26 tints the
+   * material itself, so it stays glass. For a control that carries the app's
+   * colour, such as the selected tab's pill. iOS only.
+   */
+  tint?: string
+  /**
    * Blur what is behind it on Android too, as the web's `backdrop-filter`
    * does, rather than drawing the filled fallback.
    *
