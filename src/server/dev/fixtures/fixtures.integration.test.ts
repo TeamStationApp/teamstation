@@ -681,7 +681,7 @@ describe('fixture worlds', function () {
     expect(await refuseRealAddresses(the(), MAILBOX)).not.equals(undefined)
   })
 
-  it('tbd-opponent gives Ravens a coach and a scorekeeper, Herons a coach, their season its administrator and scorekeeper, and a field, but no game', async function () {
+  it('tbd-opponent gives Ravens a coach and a scorekeeper, Herons a coach, each team nine players, their season its administrator and scorekeeper, and a field, but no game', async function () {
     const world = await runTbdOpponent({
       db: the(),
       mailbox: MAILBOX,
@@ -708,6 +708,18 @@ describe('fixture worlds', function () {
       { id: ids.ravens, name: `Ravens ${world.nonce}`, kind: 'full' }
     ])
     expect(ids.ravensName).equals(`Ravens ${world.nonce}`)
+    // Nine players a team, wearing 1 to 9 and playing P to RF.
+    for (const team of [ids.ravens, ids.herons]) {
+      const players = await the()
+        .selectFrom('memberships')
+        .select(['jersey', 'positions'])
+        .where('team_id', '=', team)
+        .where('is_player', '=', true)
+        .execute()
+      expect(
+        players.map(player => Number(player.jersey)).sort((a, b) => a - b)
+      ).deep.equals([1, 2, 3, 4, 5, 6, 7, 8, 9])
+    }
     const roles = await the()
       .selectFrom('scope_roles')
       .select(['user_id', 'scope_type', 'scope_id', 'role'])
@@ -734,6 +746,7 @@ describe('fixture worlds', function () {
       .selectFrom('memberships')
       .select(['user_id', 'team_id'])
       .where('team_id', 'in', [ids.ravens, ids.herons])
+      .where('is_player', '=', false)
       .execute()
     expect(members).to.have.deep.members([
       { user_id: accounts.ravensCoach.userId, team_id: ids.ravens },

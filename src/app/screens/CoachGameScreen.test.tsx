@@ -187,6 +187,12 @@ interface Server {
   reads: { events: number; boxScore: number; lineups: number }
   game: NamedGameDetail
   answer: (body: SaveLineupsBody) => Promise<GameLineupsResponse>
+  /**
+   * Whether a save is refused as the server refuses it, without every
+   * available roster player and game guest of its side. Off only where a
+   * test fields somebody it does not give this fake's rosters or guests.
+   */
+  checksLineups: boolean
 }
 function server(game: Partial<NamedGameDetail> = {}): Server {
   const client = new TeamStationClient({ baseUrl: '/api/v1' })
@@ -204,7 +210,8 @@ function server(game: Partial<NamedGameDetail> = {}): Server {
       assignedRoles: { away: ['coach'], home: ['coach'] },
       ...game
     },
-    answer: async () => lineups('mine', true)
+    answer: async () => lineups('mine', true),
+    checksLineups: true
   }
   client.game = async () => held.game
   client.roster = async teamId => roster(teamId)
@@ -227,6 +234,7 @@ function server(game: Partial<NamedGameDetail> = {}): Server {
   }
   client.health = async () => NO_DICTATION
   client.saveLineups = async (_gameId, body) => {
+    if (held.checksLineups) await refuseIncomplete(held, body)
     held.saved.push(body)
     held.writes.push('lineups')
     return await held.answer(body)
@@ -240,6 +248,39 @@ function server(game: Partial<NamedGameDetail> = {}): Server {
     return side
   }
   return held
+}
+
+/**
+ * Refuses a lineup as `POST /games/:gameId/lineups` does: a side's lineup
+ * must hold every available roster player and game guest of it, no more.
+ */
+async function refuseIncomplete(
+  held: Server,
+  body: SaveLineupsBody
+): Promise<void> {
+  const game = held.game
+  const client = held.client
+  const teamId = body.side === 'home' ? game.homeTeamId : game.awayTeamId
+  const required = new Set([
+    ...(await client.roster(teamId))
+      .filter(
+        row =>
+          row.isPlayer &&
+          row.gumboId != null &&
+          !(game.unrostered?.[body.side] ?? []).includes(row.gumboId)
+      )
+      .map(row => row.gumboId),
+    ...(game.guestPlayers?.[body.side] ?? []).map(row => row.gumboId)
+  ])
+  const sent = body.players.map(player => player.gumboId)
+  if (
+    sent.length !== required.size ||
+    sent.some(id => id == null || !required.has(id))
+  )
+    throw new HttpError(
+      'badRequest',
+      'The lineup must include every available roster player and game guest'
+    )
 }
 
 /** The game socket, as a test sends to it. */
@@ -413,18 +454,86 @@ async function say(
 describe('Coach Game (U25)', function () {
   // The Shell reads the account's chat age on mount: confirmed here.
   confirmedChatAgeHooks()
-  it('fails to load a game whose opponent is TBD, reading no roster', async () => {
+  it('shows the open-side gate for a game whose opponent is TBD, reading no roster and saving nothing until asked', async () => {
     const held = server()
     const read: string[] = []
+    let filled = false
+    held.client.game = async () =>
+      filled
+        ? held.game
+        : { ...held.game, awayTeamId: null, awayTeamName: 'TBD' }
+    held.client.roster = async teamId => {
+      read.push(teamId)
+      return roster(teamId)
+    }
+    const save = held.client.saveLineups.bind(held.client)
+    held.client.saveLineups = async (gameId, body) => {
+      filled = true
+      return await save(gameId, body)
+    }
+    // A player marked unavailable or a guest added fills the open side as a
+    // lineup does: neither is offered before the gate's warning is answered.
+    const ungated: string[] = []
+    held.client.setRostered = async () => {
+      ungated.push('availability')
+      throw new Error('availability changed behind the gate')
+    }
+    held.client.createGuestPlayer = async () => {
+      ungated.push('guest')
+      throw new Error('guest added behind the gate')
+    }
+    let settings = 0
+    let exits = 0
+    await render(
+      <CoachGameScreen
+        client={held.client}
+        gameId="g1"
+        teamId="home"
+        onOpenGameSettings={() => settings++}
+        onExit={() => exits++}
+      />
+    )
+    await waitFor(
+      () => (document.body.textContent ?? '').includes('The opponent is TBD'),
+      'the open-side gate'
+    )
+    expect(document.body.textContent).includes(
+      'Choose the team in Game Settings before you set a lineup.'
+    )
+    expect(node('Save Rosters')).equals(null)
+    expect(read).deep.equals([])
+    expect(held.saved).deep.equals([])
+    // No roster editor, with its availability switches and guests, stands
+    // in front of the gate, so nothing reached either write.
+    expect(ungated).deep.equals([])
+    await click('Choose team')
+    expect(settings).equals(1)
+    await click('Cancel')
+    expect(exits).equals(1)
+    expect(held.saved).deep.equals([])
+    // His own side's lineup as his editor would first save it, every Hawk
+    // on the roster, is the one write a coach may make, and the one the
+    // server takes: it fills the open side, and the filled game's editor
+    // loads.
+    await click('Set lineup against TBD')
+    await waitFor(() => node('Save Rosters') != null, 'the roster screen')
+    expect(
+      held.saved.map(body => [
+        body.side,
+        body.players.map(player => player.gumboId)
+      ])
+    ).deep.equals([['home', roster('home').map(row => row.gumboId)]])
+    expect(held.saved[0].battingOrder).has.length(9)
+    expect(read).includes('away')
+    expect(read).includes('home')
+  })
+  it('tells a coach of neither named side he does not coach a game whose opponent is TBD', async () => {
+    const held = server({ coachSides: [] })
     held.client.game = async () => ({
       ...held.game,
       awayTeamId: null,
       awayTeamName: 'TBD'
     })
-    held.client.roster = async teamId => {
-      read.push(teamId)
-      return roster(teamId)
-    }
     await render(
       <CoachGameScreen
         client={held.client}
@@ -436,11 +545,11 @@ describe('Coach Game (U25)', function () {
     await waitFor(
       () =>
         (document.body.textContent ?? '').includes(
-          'Unable to load the game. Please try again.'
+          'Only a coach or assistant of this team can coach it here.'
         ),
-      'the load failure'
+      'the refusal'
     )
-    expect(read).deep.equals([])
+    expect(document.body.textContent).not.includes('The opponent is TBD')
     expect(held.saved).deep.equals([])
   })
   it('keeps availability switches live while a lineup save is still out (U40)', async () => {
@@ -1100,6 +1209,8 @@ describe('Coach Game (U25)', function () {
 
   it('saves a staged pinch runner onto a clean draft at once, and stages it again when the save is refused', async function () {
     const held = server({ coachSides: ['away'] })
+    // The runner comes off a bench this fake's roster does not hold.
+    held.checksLineups = false
     held.client.health = dictatingHealth
     // After the save lands, a later read of the lineups is the saved one.
     let savedLineup = false
@@ -1278,6 +1389,8 @@ describe('Coach Game (U25)', function () {
 
   it('waits for a persisted game guest before adding it to the coach draft', async () => {
     const held = server()
+    // The guest is made by a stand-in this fake's guests do not hold.
+    held.checksLineups = false
     const requests: unknown[] = []
     held.client.createGuestPlayer = async (gameId, side, player) => {
       requests.push({ gameId, side, player })
@@ -1305,6 +1418,8 @@ describe('Coach Game (U25)', function () {
 
   it('creates a team roster player from the coach form', async () => {
     const held = server()
+    // The player is made by a stand-in this fake's roster does not hold.
+    held.checksLineups = false
     const sent: unknown[] = []
     held.client.createRosterPlayer = async (teamId, player) => {
       sent.push({ teamId, player })
@@ -2863,6 +2978,8 @@ describe('a game swapped under the coach screen', function () {
   for (const recorded of [false, true])
     it(`saves his lineup and adds his guest on his team’s new side, ${recorded ? 'with' : 'without'} a record`, async function () {
       const held = server()
+      // His guest is made by a stand-in this fake's guests do not hold.
+      held.checksLineups = false
       const changes = new FakeChanges()
       const store = memoryStore()
       const context = (

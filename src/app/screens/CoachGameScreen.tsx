@@ -26,6 +26,7 @@ import {
   inningDefense,
   planHasPositions
 } from '../../common/gamePlan'
+import { wireSideId } from '../../common/openSides'
 import { planDocumentInfo } from '../../common/planPdf'
 import { planWarnings, warningSummary } from '../../common/planWarnings'
 import { begun } from '../../common/scoring/lineup'
@@ -34,10 +35,12 @@ import type { StagedRunner } from '../../common/scoring/rosterCommands'
 import type { ScoringSession } from '../../common/scoring/session'
 import {
   defaultPending,
-  shownWithDefault
+  shownWithDefault,
+  startingSetup
 } from '../../common/scoring/startingSetup'
 import {
   copyState,
+  type GameSetup,
   type GameState,
   POSITIONS,
   setupOf,
@@ -53,6 +56,7 @@ import { useInsets } from '../platform/safeArea'
 import { candidateNames } from '../scoring/candidateNames'
 import { guestRenames, sendGuestRenames } from '../scoring/guestRenames'
 import { HeldGameNotice } from '../scoring/HeldGameNotice'
+import { OpenSideGate } from '../scoring/OpenSideGate'
 import type { PlanContext } from '../scoring/plan/PlanTab'
 import { rosterPlayerBody } from '../scoring/playerDraft'
 import type { RosterDictationOptions } from '../scoring/rosterDictation'
@@ -75,7 +79,7 @@ import {
 import { useScoringSheetTheme } from '../scoring/scoringSheetTheme'
 import {
   type NamedGameDetail,
-  scoredGame,
+  namedSides,
   type ScoringSource,
   ServerScoringSource
 } from '../scoring/scoringSource'
@@ -128,6 +132,11 @@ export interface CoachGameScreenProps {
   boxScoreEveryMs?: number
   /** Leaves for the game's Box score tab. */
   onExit: () => void
+  /**
+   * Opens Game Settings for the game: offered when its opponent is still
+   * TBD, so the team can be chosen before a lineup is saved.
+   */
+  onOpenGameSettings?: () => void
 }
 
 /**
@@ -137,7 +146,10 @@ export interface CoachGameScreenProps {
  * or runner of the other side's is not this side's to save, and is left out.
  */
 export function lineupsBody(
-  draft: GameState,
+  draft: {
+    gameData: Pick<GameState['gameData'], 'players'>
+    liveData: { boxscore: { teams: GameSetup['sides'] } }
+  },
   side: Side,
   base: string,
   nextBatter?: number,
@@ -172,6 +184,54 @@ export function lineupsBody(
       : { nextBatter: index(nextBatter) }),
     ...(staged.length === 0 ? {} : { runners: staged })
   }
+}
+
+/**
+ * The lineup of a coach's own side that his editor would first save on a
+ * game with no record yet: everyone on his team's roster who plays,
+ * arranged as the team's default lineup, as `ScoringSource.open` starts a
+ * game (`startingSetup`, no made-up players). The server takes a side's
+ * lineup only with every available roster player and game guest of it, so
+ * this, not an empty lineup, is the write that fills a game's open side for
+ * a coach who does not score. The open side has no roster and fields
+ * nobody.
+ */
+export async function firstLineupBody(
+  client: TeamStationClient,
+  game: GameDetail,
+  side: Side,
+  base: string
+): Promise<SaveLineupsBody> {
+  const teamId = side === 'home' ? game.homeTeamId : game.awayTeamId
+  const [roster, kept] =
+    teamId == null
+      ? [[], null]
+      : await Promise.all([
+          client.roster(teamId),
+          client
+            .defaultLineup(teamId)
+            .then(found => found.lineup)
+            .catch(() => null)
+        ])
+  const setup = startingSetup(
+    {
+      ...game,
+      homeTeamId: wireSideId(game.homeTeamId),
+      awayTeamId: wireSideId(game.awayTeamId)
+    },
+    side === 'away' ? roster : [],
+    side === 'home' ? roster : [],
+    { [side]: kept },
+    false
+  )
+  return lineupsBody(
+    {
+      gameData: { players: setup.players },
+      liveData: { boxscore: { teams: setup.sides } }
+    },
+    side,
+    base
+  )
 }
 
 /**
@@ -314,6 +374,8 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
     teamId: string
   }>()
   const [failed, setFailed] = useState<string>()
+  /** The game read, when one of its sides is open, with the coach's side. */
+  const [openSide, setOpenSide] = useState<{ game: GameDetail; side: Side }>()
   const [state, setState] = useState<ScoringState>()
   // The editor is drawn again from the game when the game's lineups change
   // under a clean draft, after a save, and after Cancel takes another
@@ -604,21 +666,28 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
     let current = true
     setOpened(undefined)
     setFailed(undefined)
+    setOpenSide(undefined)
     const load = async (): Promise<void> => {
       // With no signal known, each read answers what the phone stored at
       // once, rather than after its deadline.
-      // A game with an open side has no lineup to coach yet: its load fails.
-      const game = scoredGame(await client.game(gameId, OFFLINE_FIRST))
+      const read = await client.game(gameId, OFFLINE_FIRST)
       const of: Side | undefined =
-        teamId === game.homeTeamId
+        teamId === read.homeTeamId
           ? 'home'
-          : teamId === game.awayTeamId
+          : teamId === read.awayTeamId
             ? 'away'
             : undefined
-      if (of == null || !game.coachSides.includes(of)) {
+      if (of == null || !read.coachSides.includes(of)) {
         if (current) setFailed(lstrings.coach_not_coach)
         return
       }
+      // A game with an open side has no lineup to coach yet: the gate
+      // shows, and no roster is read (an open side has none).
+      if (!namedSides(read)) {
+        if (current) setOpenSide({ game: read, side: of })
+        return
+      }
+      const game = read
       sideRef.current = of
       // Before the game is read, so a change saved meanwhile is heard.
       startLive()
@@ -1161,6 +1230,20 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
         <Text accessibilityRole="alert" style={{ ...text, padding: 16 }}>
           {failed}
         </Text>
+      ) : openSide != null ? (
+        <OpenSideGate
+          client={client}
+          game={openSide.game}
+          purpose="lineup"
+          lineup={async base =>
+            await firstLineupBody(client, openSide.game, openSide.side, base)
+          }
+          onChooseTeam={props.onOpenGameSettings}
+          onFilled={() => {
+            setReopened(value => value + 1)
+          }}
+          onCancel={onExit}
+        />
       ) : opened == null || state == null || side == null ? (
         <ActivityIndicator
           accessibilityLabel="Loading game"

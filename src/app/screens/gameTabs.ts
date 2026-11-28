@@ -39,6 +39,8 @@ export interface GameTabsInput {
     | 'videos'
     | 'replayable'
     | 'nonMemberView'
+    | 'homeTeamId'
+    | 'awayTeamId'
   > &
     EventTabState
   /** Present when this device can record and the viewer may film the game. */
@@ -111,7 +113,16 @@ export function gameActions(input: GameTabsInput): GameAction[] {
   // Preserve Score's existing availability, including reopening our own games.
   const scoringAvailable =
     scoringEntry(game) != null || game.scoreboard?.open === true
-  if (scoringAvailable && game.canScore && assigned.includes('scorekeeper'))
+  // A game with an open side has no team to assign a scorekeeper on (none,
+  // when both are TBD): the server's canScore names who may start scoring
+  // it (a scorer of its named team, its season's scorekeeper, a site
+  // administrator), and Score leads them to its TBD gate.
+  const openSide = game.homeTeamId == null || game.awayTeamId == null
+  if (
+    scoringAvailable &&
+    game.canScore &&
+    (openSide || assigned.includes('scorekeeper'))
+  )
     actions.push({ id: 'score', label: lstrings.game_hero_score })
   if (onRecordGame != null && assigned.includes('videographer'))
     actions.push({ id: 'record', label: lstrings.game_hero_record })
