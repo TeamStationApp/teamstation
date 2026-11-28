@@ -1,6 +1,13 @@
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, rmSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
+
+import { coverageSource, stampCoverage } from './coverage-source.mjs'
+
+const { serverExcludes } = createRequire(import.meta.url)(
+  './changed-coverage-excludes.cjs'
+)
 
 // Line coverage of the server, common and migration files this branch
 // changes, from the tests in those trees: the app's own `.ts` tests need the
@@ -11,6 +18,9 @@ import { resolve } from 'node:path'
 // never hides the changed-line figure, and the failing tests are named so
 // each can be held against the base.
 const report = resolve('coverage/changedServer')
+// What is counted: read before the tests, so a file edited while they run
+// leaves a map the combined gate refuses.
+const source = coverageSource()
 const temp = resolve(report, 'tmp')
 rmSync(report, { recursive: true, force: true })
 mkdirSync(temp, { recursive: true })
@@ -80,12 +90,7 @@ const check = spawnSync(
     resolve(report, 'coverage-final.json'),
     '--ext',
     '.ts',
-    '--exclude',
-    'src/server/index.ts',
-    '--exclude',
-    'src/server/statsBuilder/start.ts',
-    '--exclude',
-    'src/migrate/cli.ts',
+    ...serverExcludes.flatMap(glob => ['--exclude', glob]),
     'src/server',
     'src/common',
     'src/migrate'
@@ -100,5 +105,6 @@ if (failing.length > 0) {
   for (const name of failing) console.log(`  - ${name}`)
 }
 if (coverage.status !== 0) process.exit(coverage.status ?? 1)
+stampCoverage(resolve(report, 'coverage-final.json'), source)
 if (check.status !== 0) process.exit(check.status ?? 1)
 process.exit(test.status ?? 1)

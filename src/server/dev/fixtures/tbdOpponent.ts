@@ -1,4 +1,5 @@
 import { makeId } from '../../../common/ids'
+import { insertUser } from '../../users/insertUser'
 import { joinTeam } from '../lineupFixture'
 import {
   createAccount,
@@ -15,6 +16,9 @@ const PEOPLE = {
   seasonScorekeeper: { first: 'Vin', last: 'Scully' }
 }
 
+/** The field's positions, in batting order: each team's nine players play them. */
+const POSITIONS = ['P', 'C', '1B', '2B', 'SS', '3B', 'LF', 'CF', 'RF']
+
 /**
  * What the TBD-opponent scenarios need, made only of tables a server without
  * open sides already has, so the same world seeds a stack of the base and one
@@ -22,7 +26,8 @@ const PEOPLE = {
  * `Herons` (a coach); the season `Valley Spring`, in which both teams are
  * active and which is the parent of both; the season's administrator and its
  * scorekeeper, who hold no team role; and one field at a venue the league
- * claims. Every name ends in the nonce, so two runs on one stack never share
+ * claims. Each team has nine players, wearing 1 to 9 and playing P to RF,
+ * so a game of theirs can be scored. Every name ends in the nonce, so two runs on one stack never share
  * a team a search could find. It writes no game: the scenarios schedule
  * their own.
  */
@@ -89,6 +94,31 @@ export async function runTbdOpponent(
     await joinTeam(trx, ravensCoach.userId, ravens, 'coach')
     await joinTeam(trx, ravensScorekeeper.userId, ravens, 'scorekeeper')
     await joinTeam(trx, heronsCoach.userId, herons, 'coach')
+    for (const [team, name] of [
+      [ravens, 'Raven'],
+      [herons, 'Heron']
+    ] as const)
+      for (const [i, position] of POSITIONS.entries()) {
+        const userId = await insertUser(trx, {
+          display_name: `${name} ${i + 1}`,
+          first_name: name,
+          last_name: String(i + 1),
+          bats: 'right',
+          throws: 'right'
+        })
+        await trx
+          .insertInto('memberships')
+          .values({
+            id: makeId('membership'),
+            user_id: userId,
+            team_id: team,
+            role: 'member',
+            is_player: true,
+            jersey: String(i + 1),
+            positions: [position]
+          })
+          .execute()
+      }
 
     const season = makeId('season')
     await trx
