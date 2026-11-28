@@ -63,6 +63,7 @@ import { videoSearchDetails } from '../events/videoSearchDetails'
 import { whyEmpty } from '../events/whyEmpty'
 import { resolvedFenceDistance } from '../games/fenceDistance'
 import { gameIsLive } from '../games/gameLive'
+import { mayScoreOpenSide } from '../games/openSides'
 import { gameAvailability } from '../games/rosterAvailability'
 import { hasScoringEventsSql } from '../games/scoringActivity'
 import { isWithdrawnKey, publicUserId } from '../games/withdrawn'
@@ -809,10 +810,16 @@ export function teamRoutes(
               ? undefined
               : assigned?.get(game.home_team_id)?.get(actor!.userId)) ?? []
         },
+        // A game with an open side is scored by whoever may start scoring
+        // it, as its first scoring write allows (`mayScoreOpenSide`): its
+        // season's scorekeepers and a site administrator too, and on a game
+        // whose teams are both TBD, nobody else.
         canScore:
           !nonMemberView &&
           roles != null &&
-          sideTeams.some(teamId => canScore(roles, teamId)),
+          (sideTeams.length < 2
+            ? mayScoreOpenSide(roles, game)
+            : sideTeams.some(teamId => canScore(roles, teamId))),
         canDj:
           !nonMemberView &&
           roles != null &&

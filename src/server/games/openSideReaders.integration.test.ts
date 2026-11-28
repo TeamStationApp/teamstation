@@ -148,13 +148,15 @@ describe('readers of a game with an open side', function () {
     })
     expect(game.assignedRoles.away).deep.equals([])
     expect(game.coachSides).deep.equals(['home'])
+    // 101 administers the season, so he may start scoring a game of it
+    // whose teams are both TBD (`mayScoreOpenSide`), and is offered Score.
     const both = await get(`/games/${bothOpen}`)
     expect(both).deep.include({
       homeTeamId: '',
       awayTeamId: '',
       homeTeamName: OPEN_SIDE_NAME,
       awayTeamName: OPEN_SIDE_NAME,
-      canScore: false,
+      canScore: true,
       canDj: false
     })
     expect(both.coachSides).deep.equals([])
