@@ -220,6 +220,21 @@ export function lineScore(
   }
 }
 
+/**
+ * The line score of `plays` alone, its totals from the last score they carry:
+ * the board line of imported plays and the Plays tab's half summaries both
+ * read it, so the two cannot disagree.
+ */
+export function lineScoreOfPlays(plays: GumboPlay[]): LineScore {
+  let away: number | null = null
+  let home: number | null = null
+  for (const play of plays) {
+    away = play.result.awayScore ?? away
+    home = play.result.homeScore ?? home
+  }
+  return lineScore(plays, halfOutcomes(plays), away, home)
+}
+
 function countedPlay(play: GumboPlay): {
   halfInning: 'top' | 'bottom' | null
   eventType: string
