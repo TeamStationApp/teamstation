@@ -19,6 +19,7 @@ import {
   scratchDatabase,
   until
 } from '../../test/scoreboardKit'
+import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
 import { computeBoardTimeline } from '../scoreboard/boardTimeline'
 import { logScoreboard } from '../scoreboard/scoreboardLog'
@@ -38,7 +39,14 @@ describe('persisted radar speeds', function () {
   after(async () => {
     await drop?.()
   })
-  async function fixture(): Promise<{
+  /**
+   * A game scored live. `inTransaction` posts each save in a caller's
+   * transaction, as the first post on a game with an open side is, and
+   * `now` starts the clock at `Date.now()`.
+   */
+  async function fixture(
+    options: { inTransaction?: boolean; now?: boolean } = {}
+  ): Promise<{
     id: string
     session: ScoringSession
     load: () => ReturnType<EventStore['load']>
@@ -55,7 +63,8 @@ describe('persisted radar speeds', function () {
       awayTeamId: context.teams.away.id,
       startAt: new Date()
     })
-    let time = Date.parse('2026-01-01T12:00:00Z')
+    let time =
+      options.now === true ? Date.now() : Date.parse('2026-01-01T12:00:00Z')
     let version = 0
     const load: EventStore['load'] = async gameId => {
       const game = await db
@@ -73,15 +82,19 @@ describe('persisted radar speeds', function () {
       }
     }
     const save: EventStore['save'] = async (_, changes) => {
-      await postGamePlays(
-        db,
-        id,
-        asPostEventsBody({
-          ...changes,
-          mode: 'live',
-          source: { system: 'teamstation' }
-        })
-      )
+      const post = async (db: Kysely<Database>): Promise<void> => {
+        await postGamePlays(
+          db,
+          id,
+          asPostEventsBody({
+            ...changes,
+            mode: 'live',
+            source: { system: 'teamstation' }
+          })
+        )
+      }
+      if (options.inTransaction === true) await atomic(db, post)
+      else await post(db)
       return await load(id)
     }
     const session = await ScoringSession.open(
@@ -488,6 +501,33 @@ describe('persisted radar speeds', function () {
     expect(pitches((await f.load()).currentPlay)).length(0)
     expect((await f.load()).plays).length(0)
     await refreshRadarSpeeds(db, 'missing-game')
+  })
+  it('refreshes delayed packets once a caller’s transaction that posted commits', async () => {
+    await db
+      .insertInto('system_settings')
+      .values({ key: 'radar.pitchWindowSec', value: 1 })
+      .onConflict(c => c.column('key').doUpdateSet({ value: 1 }))
+      .execute()
+    try {
+      const f = await fixture({ inTransaction: true, now: true })
+      await f.score({ type: 'pitch', call: 'C' })
+      // The reading lands after the post, within the pitch's window: only
+      // the refresh the post scheduled reads it.
+      await f.packet({ pitchSpeed: 84 }, 300)
+      expect(
+        pitches((await f.load()).currentPlay)[0]?.pitchData?.startSpeed
+      ).equals(undefined)
+      await until(
+        'delayed radar after the commit',
+        async () =>
+          pitches((await f.load()).currentPlay)[0]?.pitchData?.startSpeed === 84
+      )
+    } finally {
+      await db
+        .deleteFrom('system_settings')
+        .where('key', '=', 'radar.pitchWindowSec')
+        .execute()
+    }
   })
   it('does not enrich imports, manual scoring or records with no times', async () => {
     const f = await fixture()

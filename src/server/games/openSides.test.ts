@@ -1,0 +1,161 @@
+import { expect } from 'chai'
+import type { Kysely } from 'kysely'
+import { describe, it } from 'mocha'
+
+import { type Role, ROLES } from '../../common/roles'
+import { canCoach, type RoleScopes } from '../access'
+import type { Database } from '../db/database'
+import {
+  mayScoreOpenSide,
+  NAMED_GAMES_KEPT,
+  namedSideMay,
+  seenOpen
+} from './openSides'
+
+/** Roles holding nothing, but `held` on the teams and seasons named. */
+const holding = (
+  held: Partial<Record<Role, { teamIds?: string[]; seasonIds?: string[] }>>,
+  isAdmin = false
+): RoleScopes => {
+  const roles: Partial<RoleScopes> = { isAdmin }
+  for (const role of ROLES)
+    roles[role] = {
+      leagueIds: new Set<string>(),
+      seasonIds: new Set(held[role]?.seasonIds ?? []),
+      teamIds: new Set(held[role]?.teamIds ?? [])
+    }
+  return roles as RoleScopes
+}
+
+describe('who may start scoring a game with an open side', () => {
+  const awayOpen = {
+    home_team_id: 'tem_ravens',
+    away_team_id: null,
+    season_id: 'ssn_valley'
+  }
+  const bothOpen = {
+    home_team_id: null,
+    away_team_id: null,
+    season_id: 'ssn_valley'
+  }
+
+  it('lets a scorekeeper of a named side', () => {
+    const scorer = holding({ scorekeeper: { teamIds: ['tem_ravens'] } })
+    expect(mayScoreOpenSide(scorer, awayOpen)).equals(true)
+    expect(mayScoreOpenSide(scorer, bothOpen)).equals(false)
+  })
+
+  it('lets a scorekeeper of the game’s season, whatever its sides', () => {
+    const season = holding({ scorekeeper: { seasonIds: ['ssn_valley'] } })
+    expect(mayScoreOpenSide(season, awayOpen)).equals(true)
+    expect(mayScoreOpenSide(season, bothOpen)).equals(true)
+    expect(
+      mayScoreOpenSide(season, { ...awayOpen, season_id: 'ssn_other' })
+    ).equals(false)
+    expect(mayScoreOpenSide(season, { ...awayOpen, season_id: null })).equals(
+      false
+    )
+  })
+
+  it('lets a site administrator', () => {
+    expect(mayScoreOpenSide(holding({}, true), bothOpen)).equals(true)
+  })
+
+  it('refuses a stranger, and a coach who does not score', () => {
+    expect(mayScoreOpenSide(holding({}), awayOpen)).equals(false)
+    expect(
+      mayScoreOpenSide(
+        holding({ coach: { teamIds: ['tem_ravens'] } }),
+        awayOpen
+      )
+    ).equals(false)
+  })
+})
+
+describe('who else a write to a named side lets fill the game', () => {
+  const coach = holding({ coach: { teamIds: ['tem_ravens'] } })
+  const awayOpen = {
+    home_team_id: 'tem_ravens',
+    away_team_id: null,
+    season_id: null
+  }
+
+  it('lets whoever may make it on that side’s named team', () => {
+    expect(namedSideMay('home', canCoach)(coach, awayOpen)).equals(true)
+    expect(namedSideMay('home', canCoach)(holding({}), awayOpen)).equals(false)
+  })
+
+  it('lets nobody more by a write to the open side', () => {
+    expect(namedSideMay('away', canCoach)(coach, awayOpen)).equals(false)
+    expect(
+      namedSideMay('away', () => true)(coach, {
+        ...awayOpen,
+        home_team_id: null
+      })
+    ).equals(false)
+  })
+})
+
+describe('whether a game read without a lock has an open side', () => {
+  /** A database whose one game has these sides, counting its reads. */
+  const games = (
+    rows: Record<
+      string,
+      { home_team_id: string | null; away_team_id: string | null }
+    >
+  ): { db: Kysely<Database>; reads: string[] } => {
+    const reads: string[] = []
+    const db = {
+      selectFrom: () => ({
+        select: () => ({
+          where: (_column: string, _op: string, id: string) => ({
+            executeTakeFirst: async () => {
+              reads.push(id)
+              return rows[id]
+            }
+          })
+        })
+      })
+    } as unknown as Kysely<Database>
+    return { db, reads }
+  }
+
+  it('reads a named game once, and never again', async () => {
+    const id = `gam_named_${Math.random()}`
+    const { db, reads } = games({
+      [id]: { home_team_id: 'tem_a', away_team_id: 'tem_b' }
+    })
+    expect(await seenOpen(db, id)).equals(false)
+    expect(await seenOpen(db, id)).equals(false)
+    expect(reads).deep.equals([id])
+  })
+
+  it('reads an open game, and one not found, every time', async () => {
+    const open = `gam_open_${Math.random()}`
+    const gone = `gam_gone_${Math.random()}`
+    const { db, reads } = games({
+      [open]: { home_team_id: 'tem_a', away_team_id: null }
+    })
+    expect(await seenOpen(db, open)).equals(true)
+    expect(await seenOpen(db, open)).equals(true)
+    expect(await seenOpen(db, gone)).equals(false)
+    expect(await seenOpen(db, gone)).equals(false)
+    expect(reads).deep.equals([open, open, gone, gone])
+  })
+
+  it('lets the oldest named game go once it holds its most', async () => {
+    const prefix = `gam_many_${Math.random()}_`
+    const named = { home_team_id: 'tem_a', away_team_id: 'tem_b' }
+    const rows: Record<string, typeof named> = {}
+    for (let i = 0; i <= NAMED_GAMES_KEPT; i++) rows[`${prefix}${i}`] = named
+    const { db, reads } = games(rows)
+    for (let i = 0; i <= NAMED_GAMES_KEPT; i++)
+      await seenOpen(db, `${prefix}${i}`)
+    expect(reads).length(NAMED_GAMES_KEPT + 1)
+    // The first was let go for the last, and is read again.
+    await seenOpen(db, `${prefix}${NAMED_GAMES_KEPT}`)
+    expect(reads).length(NAMED_GAMES_KEPT + 1)
+    await seenOpen(db, `${prefix}0`)
+    expect(reads).length(NAMED_GAMES_KEPT + 2)
+  })
+})

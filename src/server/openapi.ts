@@ -1105,6 +1105,7 @@ const scoringCompatibility =
   'Reads and writes require deferred-lineups-v1 for deferred lineup changes and live-scoring-v1 for interrupted endings, fielder’s choice calls recorded one runner at a time, and newly recorded dropped-third-strike advances. ' +
   runnerChainCompatibility +
   ' ' +
+  "A person's scoring write on a game with an open side, which gives that side its placeholder team, requires open-sides-v1. " +
   'A client missing a required capability receives 409 with an update message. ' +
   'The record version describes its format. Versions 4 and 5 retain their by-team envelopes on the wire.'
 
