@@ -64,6 +64,12 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
   /** The anchor's reach into the tab: what the room after it is sized for. */
   const lastOffset = useRef<number | undefined>(undefined)
   /**
+   * The page's end with no room kept after the content, as last measured:
+   * when the tab is anchored, released, or resized. A scroll reads it rather
+   * than measure the page again. Undefined until a tab has been anchored.
+   */
+  const contentEnd = useRef<number | undefined>(undefined)
+  /**
    * A row anchor, held until somebody moves the page: the head it was
    * anchored from, and where it left the page. Rows above it that settle
    * their height after it lands would otherwise carry it away, and the room
@@ -158,6 +164,7 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
     // anchor keeps none past where it lands.
     const reach = onRow ? target.y : pin
     lastOffset.current = reach - pin
+    contentEnd.current = Math.max(reach, bottom - viewport)
     const space = spacerFor(reach, bottom, viewport)
     // Room for the jump first, then the jump, then only the room the tab
     // needs: shrinking before the jump could clamp the page and move the head.
@@ -173,10 +180,80 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
     pending.current = drawing ? from : undefined
     paint()
     latest.current.onScroll()
+    const toEnd = endAfterAnchor.current
+    if (!drawing && toEnd != null) {
+      endAfterAnchor.current = undefined
+      releaseRef.current(toEnd)
+    }
   }, [measure, paint, scroller])
 
   const anchorRef = useRef(anchor)
   anchorRef.current = anchor
+
+  /** A `scrollToEnd` asked for while a tab waited to be anchored. */
+  const endAfterAnchor = useRef<boolean | undefined>(undefined)
+  /**
+   * The page's end with no room kept after the content, measured: for a
+   * scroll before the tab has been anchored, when none is recorded.
+   */
+  const measuredEnd = useCallback((page: HTMLElement): number => {
+    const contentBottom =
+      (content.current?.getBoundingClientRect().bottom ?? 0) -
+      page.getBoundingClientRect().top +
+      page.scrollTop
+    return Math.max(
+      pinAt.current + (lastOffset.current ?? 0),
+      contentBottom + latest.current.tail - page.clientHeight
+    )
+  }, [])
+
+  /**
+   * The page sent to its end with only the room the anchor needs after the
+   * content: none kept for where the page was. The end is recorded as the
+   * head's, so the browser pulling the page back as that room goes is not
+   * taken for a shrink to undo.
+   */
+  const release = useCallback(
+    (animated: boolean): void => {
+      const page = scroller()
+      if (page == null || lastOffset.current == null) return
+      const { pinAt: pin, contentBottom, viewport } = measure()
+      pinAt.current = pin
+      const bottom = contentBottom + latest.current.tail
+      const reach = lastOffset.current + pin
+      if (spacer.current != null)
+        spacer.current.style.height = `${spacerFor(reach, bottom, viewport)}px`
+      const end = Math.max(reach, bottom - viewport)
+      pageEnd.current = end
+      contentEnd.current = end
+      rowHold.current = undefined
+      // `scroll`, not `scrollTo`: react-native-web puts its own `scrollTo`
+      // ({ x, y }) on a scroll view's node, which reads `top` as nothing.
+      if (animated && typeof page.scroll === 'function') {
+        // Wherever the page stands once the room is gone; the smooth scroll's
+        // own events carry the head on from there.
+        state.current = scrolled(state.current, Math.min(page.scrollTop, end))
+        page.scroll({ top: end, behavior: 'smooth' })
+      } else {
+        page.scrollTop = end
+        state.current = scrolled(state.current, end)
+      }
+      paint()
+      latest.current.onScroll()
+      latest.current.onPosition?.({ y: state.current.y, end })
+    },
+    [measure, paint, scroller]
+  )
+  const releaseRef = useRef(release)
+  releaseRef.current = release
+
+  const scrollToEnd = useCallback((animated: boolean): void => {
+    if (pending.current != null) {
+      endAfterAnchor.current = animated
+      return
+    }
+    releaseRef.current(animated)
+  }, [])
 
   // After every commit: a tab selected (or the first load) is anchored as soon
   // as its content is on the page, before the browser paints it.
@@ -214,10 +291,16 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
       anchorRef.current()
       return
     }
+    // Following its end: the page goes to the new end, with no room kept.
+    if (latest.current.followEnd === true) {
+      releaseRef.current(false)
+      return
+    }
     const { pinAt: pin, contentBottom, viewport } = measure()
     pinAt.current = pin
     const at = state.current.y
     const bottom = contentBottom + latest.current.tail
+    contentEnd.current = Math.max(lastOffset.current + pin, bottom - viewport)
     if (spacer.current != null) {
       spacer.current.style.height = `${Math.max(
         spacerFor(lastOffset.current + pin, bottom, viewport),
@@ -293,6 +376,11 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
         pageEnd.current = page.scrollHeight - page.clientHeight
         return
       }
+      // Following its end: left at the new end, with no room under it.
+      if (latest.current.followEnd === true) {
+        releaseRef.current(false)
+        return
+      }
       if (spacer.current != null) {
         const now = spacer.current.getBoundingClientRect().height
         spacer.current.style.height = `${now + (at - y)}px`
@@ -316,12 +404,20 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
         : { ...state.current, y }
     paint()
     latest.current.onScroll()
-  }, [paint, scroller])
+    if (page != null && latest.current.onPosition != null)
+      latest.current.onPosition({
+        y,
+        end: contentEnd.current ?? measuredEnd(page)
+      })
+  }, [measuredEnd, paint, scroller])
 
   const select = useCallback(
     (_tab: string): void => {
       pending.current = { ...state.current }
       rowHold.current = undefined
+      endAfterAnchor.current = undefined
+      // A new tab: where its page ends is not known until it is anchored.
+      contentEnd.current = undefined
       // Room for wherever the page is now, whatever the new tab's height, so
       // the browser cannot clamp the page while the new content lands.
       const page = scroller()
@@ -377,8 +473,9 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
         },
         style: NO_STYLE
       },
-      select
+      select,
+      scrollToEnd
     }),
-    [cardRef, onScroll, select]
+    [cardRef, onScroll, scrollToEnd, select]
   )
 }
