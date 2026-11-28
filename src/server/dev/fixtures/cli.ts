@@ -9,6 +9,7 @@ import { runMessaging, runMessagingDated } from './messaging'
 import { runPackedLeague, runPackedLeagueLimit } from './packedLeague'
 import { runPendingHistory } from './pendingHistory'
 import { runPlayerLayouts } from './playerLayouts'
+import { runPlaysGame } from './playsGame'
 import { runProductionShape } from './productionShape'
 import { runRefreshNotices } from './refreshNotices'
 import { runReplayGames } from './replayGames'
@@ -39,6 +40,7 @@ export const WORLDS: Record<
   'team-with-roster': runTeamWithRoster,
   streaming: runStreaming,
   'coach-game': runCoachGame,
+  'plays-game': runPlaysGame,
   'packed-league': runPackedLeague,
   'packed-league-limit': runPackedLeagueLimit,
   'refresh-notices': runRefreshNotices,
