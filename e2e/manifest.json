@@ -26749,6 +26749,63 @@
       "file": "e2e/tests/scoring/runners/double-steal.e2e.ts"
     },
     {
+      "id": "scoring/runners/menu-visibility#menu-visibility",
+      "title": "The bases and outs determine which double plays More offers",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/MoreMenu*.tsx",
+        "src/app/scoring/dropMenu.ts",
+        "src/app/scoring/DropMenuView.tsx",
+        "src/app/scoring/moreActions.ts",
+        "src/app/scoring/doublePlay.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "coach-game"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "hidden-element"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/runners/menu-visibility",
+      "file": "e2e/tests/scoring/runners/menu-visibility.e2e.ts"
+    },
+    {
       "id": "streaming/basic/four-synthetic#scrub",
       "title": "Four synthetic cameras stream live to an iPhone, an Android phone, Chrome, TeamStation TV and iPhone Safari for 30 minutes of scrubbing, every angle moving, recovering and aligned, with no memory growth",
       "kind": "e2e",
