@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- added: Dragging a runner into an occupied base lets the scorekeeper call each runner Safe, Out or Back. The scorebook links advances on errors and missed pitches to the count when they happened.
+
 ## 1.5.1 (2026-11-30)
 
 - fixed: Sent and History notification tabs stay responsive on accounts with large histories and retain complete pagination

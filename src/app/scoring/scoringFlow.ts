@@ -28,6 +28,16 @@ import { setupOf } from '../../common/scoring/state'
 import { BASES } from '../field/fieldModel'
 import { advanceReel, holdForLaterBeat } from './dictatedReel'
 import {
+  chainAnswered,
+  chainDropError,
+  chainErrorsBeforePitch,
+  chainRunner,
+  chainRunners,
+  commitChain,
+  deferToChain,
+  retainPitchFor
+} from './runnerChain'
+import {
   closePlay,
   copyGame,
   copyState,
@@ -181,6 +191,18 @@ export function settleRunners(
   if (pending != null && !pending.trajectoryAccepted) {
     state.phase = 'trajectory'
     return
+  }
+  // Runners a drag pushed answer together, and apply once all have.
+  const chain = state.runnerChain
+  if (chain != null) {
+    if (!chainAnswered(state, chain)) {
+      state.runnerAction = null
+      state.phase = state.motions.some(motion => !motion.complete)
+        ? 'runnerMovement'
+        : 'chainDecision'
+      return
+    }
+    commitChain(state)
   }
   const game = state.session
   const decision = nextDecision(game)
@@ -482,7 +504,7 @@ export function finishOut(state: ScoringState, defender: FielderRef): void {
       : action.thrower != null && action.thrower !== defender
         ? [action.thrower, defender]
         : [defender]
-  act(state, {
+  const movement: RunnerMovementAction = {
     type: 'runnerMovement',
     runner: action.playerId,
     to: destination(action.to),
@@ -498,7 +520,9 @@ export function finishOut(state: ScoringState, defender: FielderRef): void {
     ...(action.runnerPoint == null
       ? {}
       : { runnerLocation: { ...action.runnerPoint } })
-  })
+  }
+  // A runner of an open chain is out when the whole chain applies.
+  if (!deferToChain(state, 'out', movement)) act(state, movement)
   state.runnerAction = null
   state.phase = 'runnerMovement'
   settleRunners(state)
@@ -536,6 +560,9 @@ function returningAfterCatch(
 export function runnerDecisionError(state: ScoringState): string | undefined {
   const action = state.runnerAction
   if (action == null) return
+  // A base the chain empties is not refused as occupied.
+  if (chainRunner(state, action.playerId) != null)
+    return chainDropError(state, action.playerId, action.to)
   return gameRunnerError(state.session, action)
 }
 
@@ -561,7 +588,7 @@ function commitSafe(state: ScoringState): void {
   const choice =
     action.returnPhase === 'resolveBatter' ||
     action.purpose === 'droppedThirdStrike'
-  act(state, {
+  const movement: RunnerMovementAction = {
     type: 'runnerMovement',
     runner: action.playerId,
     to: destination(action.to),
@@ -576,7 +603,9 @@ function commitSafe(state: ScoringState): void {
     ...(choice || action.reason == null
       ? {}
       : { reason: action.reason as RunnerReason })
-  })
+  }
+  // A runner of an open chain is safe when the whole chain applies.
+  if (!deferToChain(state, 'safe', movement)) act(state, movement)
   state.runnerAction = null
   state.phase = 'runnerMovement'
   settleRunners(state)
@@ -830,6 +859,29 @@ export function hasCurrentRunnerPitch(state: ScoringState): boolean {
     state.session.recentPitch?.atBatIndex ===
       state.session.liveData.plays.currentPlay?.about.atBatIndex
   )
+}
+
+/** The last matching charge, including answers still waiting for the chain. */
+function runnerErrorToReuse(
+  state: ScoringState
+):
+  | { group: number; event?: number }
+  | { group?: undefined; event: number }
+  | undefined {
+  const action = state.runnerAction!
+  const last = state.runnerChain?.lastErrorRunner
+  if (last != null) {
+    const runner = chainRunner(state, last)
+    if (
+      runner?.errorGroup != null &&
+      runner.action?.reason === action.reason &&
+      runner.action?.error === action.error
+    )
+      return { group: runner.errorGroup, event: runner.action?.errorEvent }
+    return
+  }
+  const event = previousRunnerError(state.session, action.reason, action.error)
+  return event == null ? undefined : { event }
 }
 
 export function runnerReducer(
@@ -1097,28 +1149,19 @@ export function runnerReducer(
       return state
     return accepted(state, state.runnerAction!.reason!, next => {
       next.runnerAction!.error = event.id
-      if (
-        previousRunnerError(
-          next.session,
-          next.runnerAction!.reason,
-          event.id
-        ) != null
-      )
-        next.phase = 'runnerErrorReuse'
+      if (runnerErrorToReuse(next) != null) next.phase = 'runnerErrorReuse'
       else commitSafe(next)
     })
   }
   if (event.type === 'RUNNER_ERROR_REUSE') {
     if (state.phase !== 'runnerErrorReuse' || state.runnerAction == null)
       return state
-    const prior = previousRunnerError(
-      state.session,
-      state.runnerAction.reason,
-      state.runnerAction.error
-    )
+    const prior = event.reuse ? runnerErrorToReuse(state) : undefined
     if (event.reuse && prior == null) return state
     return accepted(state, state.runnerAction.reason!, next => {
-      if (event.reuse) next.runnerAction!.errorEvent = prior
+      if (prior?.event != null) next.runnerAction!.errorEvent = prior.event
+      if (prior?.group != null)
+        chainRunner(next, next.runnerAction!.playerId)!.errorGroup = prior.group
       commitSafe(next)
     })
   }
@@ -1148,25 +1191,46 @@ export function runnerReducer(
       return state
     return accepted(state, state.runnerAction!.reason!, next => {
       const action = next.runnerAction!
-      if (add)
-        act(next, {
-          type: 'pitch',
-          call: selecting
-            ? ({ ball: 'B', called: 'C', swing: 'S' } as const)[event.kind]
-            : 'B'
-        })
-      // Ball four already advances forced runners. Keep that walk movement,
-      // and charge a wild pitch/passed ball only for an additional advance.
-      const awarded =
-        next.session.pending?.movements.some(
-          move =>
-            move.playerId === action.playerId &&
-            move.force &&
-            move.to === action.to
+      if (add && next.runnerChain != null) {
+        // A later pitch sees the outs already answered, even when their
+        // intended destination is still occupied by another chain runner.
+        for (const runner of chainRunners(next.runnerChain).reverse()) {
+          if (runner.action?.out !== true) continue
+          act(next, runner.action)
+          delete runner.action
+        }
+      }
+      const added = add
+        ? act(next, {
+            type: 'pitch',
+            beforeErrors: chainErrorsBeforePitch(next),
+            retainPitchFor: retainPitchFor(next),
+            call: selecting
+              ? ({ ball: 'B', called: 'C', swing: 'S' } as const)[event.kind]
+              : 'B'
+          })
+        : undefined
+      const halfEnded =
+        next.session.liveData.linescore.outs >= 3 ||
+        added?.transitions.some(
+          transition => transition.type === 'halfEnded'
         ) === true
-      // A third strike that ends the inning cannot score the drafted advance.
-      // Settle the pitch first, retaining its out and the atomic Undo snapshot.
-      if (awarded || next.session.liveData.linescore.outs >= 3) {
+      const awarded = (id: number, to: number): boolean =>
+        next.session.pending?.movements.some(
+          move => move.playerId === id && move.force && move.to === to
+        ) === true
+      // Ball four can advance everyone in the chain. An inning-ending strike
+      // discards every remaining choice, including those already answered.
+      if (halfEnded) delete next.runnerChain
+      else if (added != null && next.runnerChain != null) {
+        delete next.runnerChain.lastErrorRunner
+        for (const runner of chainRunners(next.runnerChain))
+          if (awarded(runner.playerId, runner.to)) {
+            runner.decision = 'safe'
+            delete runner.action
+          }
+      }
+      if (halfEnded || awarded(action.playerId, action.to)) {
         next.runnerAction = null
         next.phase = 'runnerMovement'
         settleRunners(next)

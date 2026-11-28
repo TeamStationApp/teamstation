@@ -11,8 +11,10 @@ import {
   KEEPS_AT_BAT_SINCE,
   keepsAtBat,
   OVERRIDE_SLOTS_SINCE,
+  RUNNER_CHAIN_SINCE,
   type ScoringAction,
-  usesOverrideSlots
+  usesOverrideSlots,
+  usesRunnerChain
 } from '../../common/scoring/actions'
 import { gameRosterEntries } from '../../common/scoring/rosterAvailability'
 import {
@@ -185,6 +187,7 @@ function foldsDiffer(stored: StoredGame, version: number): boolean {
     return (
       Array.isArray(record?.actions) &&
       record.actions.some(action => {
+        if (version < RUNNER_CHAIN_SINCE && usesRunnerChain(action)) return true
         if (version < KEEPS_AT_BAT_SINCE && keepsAtBat(action)) return true
         return version < OVERRIDE_SLOTS_SINCE && usesOverrideSlots(action)
       })

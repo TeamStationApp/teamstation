@@ -3,7 +3,7 @@ import { describe, it } from 'mocha'
 
 import { asGameDetail, asRosterEntry, type RosterEntry } from '../../common/api'
 import type { GumboPlay } from '../../common/gumboPlay'
-import type { ScoringAction } from '../../common/scoring/actions'
+import { FOLD_VERSION, type ScoringAction } from '../../common/scoring/actions'
 import {
   type EventStore,
   type SaveChange,
@@ -241,9 +241,27 @@ describe('a save of plays an older build queued', function () {
     ).equals(true)
   })
 
+  it('holds a fold-5 save if the held game has pre-pitch decisions', async function () {
+    const store = memoryStore()
+    const scorer = await ScoringSession.open(store, game.id, context)
+    applied(scorer, [
+      ...walk,
+      {
+        type: 'pitch',
+        call: 'B',
+        retainPitchFor: [scorer.state.liveData.linescore.offense.batter!.id]
+      }
+    ])
+    await scorer.flush()
+    const stored = copied(store.games.get(game.id)!)
+    expect(
+      await olderSaveFoldsAlike(5, { held: async () => stored, server: unread })
+    ).equals(false)
+  })
+
   it('goes as it was queued from the current fold, unread', async function () {
     expect(
-      await olderSaveFoldsAlike(5, { held: unread, server: unread })
+      await olderSaveFoldsAlike(FOLD_VERSION, { held: unread, server: unread })
     ).equals(true)
   })
 
@@ -300,7 +318,7 @@ describe('a save of plays an older build queued', function () {
       })
     ).equals(false)
     expect(
-      await olderSaveFoldsAlike(5, { held: unread, server: unread })
+      await olderSaveFoldsAlike(FOLD_VERSION, { held: unread, server: unread })
     ).equals(true)
   })
 
@@ -333,7 +351,10 @@ describe('a save of plays an older build queued', function () {
         })
       ).equals(false)
       expect(
-        await olderSaveFoldsAlike(5, { held: unread, server: unread })
+        await olderSaveFoldsAlike(FOLD_VERSION, {
+          held: unread,
+          server: unread
+        })
       ).equals(true)
     }
     expect(

@@ -29,6 +29,17 @@ const final = foldFinal(game(), {
   actions: [{ type: 'gameFlow', kind: 'endGame' }],
   liveScoring: true
 })
+const chainFinal = foldFinal(game(), {
+  setupBefore: setupOf(game()),
+  actions: [
+    {
+      type: 'pitch',
+      call: 'B',
+      beforeErrors: [{ runners: [2], error: 'SS', reason: 'Fielding Error' }]
+    }
+  ],
+  liveScoring: true
+})
 const row = {
   id: 'g1',
   home_team_id: TEAMS.home.id,
@@ -76,8 +87,14 @@ describe('scoring record versions at the events route', () => {
     mock.restoreAll()
   })
 
-  for (const features of [previous, SCORING_FEATURES])
-    it(`reads an interrupted final with the advertised capabilities ${features}`, async () => {
+  const installed = 'deferred-lineups-v1,live-scoring-v1'
+  for (const [features, stored, supported] of [
+    [previous, final, false],
+    [installed, final, true],
+    [installed, chainFinal, false],
+    [SCORING_FEATURES, chainFinal, true]
+  ] as const)
+    it(`checks an interrupted final against ${features}, supported ${supported}`, async () => {
       mock.method(eventTags, 'eventTagsNeedRepair', async () => false)
       mock.method(
         naming,
@@ -90,13 +107,13 @@ describe('scoring record versions at the events route', () => {
       await withQueryReplies(
         query => {
           if (query.sql.includes('from "events"'))
-            return [{ id: 'final', gameId: 'g1', gumbo: final }]
+            return [{ id: 'final', gameId: 'g1', gumbo: stored }]
           if (query.sql.includes('from "games"')) return [row]
           return []
         },
         async db => {
           const response = request(db, 'GET', features)
-          if (features === previous)
+          if (!supported)
             await assert.rejects(response, {
               status: 409,
               message: /Update TeamStation to open scoring/
@@ -105,7 +122,7 @@ describe('scoring record versions at the events route', () => {
             const answer = (await response) as {
               plays: Array<{ gumbo: GumboPlay }>
             }
-            expect(answer.plays.map(play => play.gumbo)).deep.equals([final])
+            expect(answer.plays.map(play => play.gumbo)).deep.equals([stored])
           }
         }
       )
