@@ -46,7 +46,7 @@ async function edit(ctx: HarnessContext): Promise<void> {
   const f = await fixtureFor(ctx)
   // The page the edited caption links to, whose title its preview carries.
   const previewPage = await scriptPreviewPages(ctx)
-  const author = await providerFor(f, f.observer)
+  let author = await providerFor(f, f.observer)
   try {
     const peer = await providerFor(f, f.sender)
     try {
@@ -56,9 +56,6 @@ async function edit(ctx: HarnessContext): Promise<void> {
           : ctx.surface === 'ios-app'
             ? 'ios'
             : 'android'
-      const { m, web, enter } = await chatLinkUi(ctx, f, author, platform, {
-        observeNetwork: true
-      })
       const room = f.conversationId
       const tag = randomUUID().slice(0, 8)
       // A two-file caption of the author's, moved a week back by its world.
@@ -67,6 +64,14 @@ async function edit(ctx: HarnessContext): Promise<void> {
         f.datedCaptionId != null,
         'Seed a dated two-file caption for this synthetic author'
       )
+      // The world moves the caption's server time, which an engine that sent
+      // it does not see: the author starts again from the server's history,
+      // and the device under test links only after the move.
+      author.engine.stop()
+      author = await providerFor(f, f.observer)
+      const { m, web, enter } = await chatLinkUi(ctx, f, author, platform, {
+        observeNetwork: true
+      })
       const original = (await author.engine.open(room)).messages.find(
         message => message.id === f.datedCaptionId
       )

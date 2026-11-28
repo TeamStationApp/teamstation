@@ -1,9 +1,11 @@
 /**
- * The legacy chat2 harness's device runtime: the device, browser and
- * recording it owns for the chat2 legacy modules (`src/app/chat/chat2.e2e.ts`,
- * `chat2Actions.integration.test.ts`). It moved here from
- * `e2e/rigs/chat2Maestro.ts`, which keeps the public-UI readers a harness
- * spec uses; the messaging category's commit converts these modules.
+ * The chat2 UI's readers and actions, which the conversation scenarios
+ * (`e2e/tests/messaging/conversation/conversationScenarios.ts`) drive and
+ * `chat2Actions.integration.test.ts` tests. A harness spec uses it through
+ * `conversationUi.ts`, which replaces its start-up and every step that
+ * reaches past maestro-d; the rest of this file's own start-up and teardown
+ * served the retired chat2 legacy module. It moved here from
+ * `e2e/rigs/chat2Maestro.ts`, which keeps the public-UI readers.
  */
 import assert from 'node:assert/strict'
 import {
