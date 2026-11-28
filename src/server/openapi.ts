@@ -1268,6 +1268,7 @@ const scoringCompatibility =
   'Reads and writes require deferred-lineups-v1 for deferred lineup changes and live-scoring-v1 for interrupted endings, fielder’s choice calls recorded one runner at a time, and newly recorded dropped-third-strike advances. ' +
   runnerChainCompatibility +
   ' ' +
+  "A person's scoring write on a game with an open side, which gives that side its placeholder team, requires open-sides-v1. " +
   'A client missing a required capability receives 409 with an update message. ' +
   'The record version describes its format. Versions 4 and 5 retain their by-team envelopes on the wire.'
 
@@ -7119,6 +7120,19 @@ export function openApiDocument(version: string): OpenApiDocument {
                         'stored with a later time refuses the save with 409 ' +
                         'and `details: { stale: true, newer: true }`: the ' +
                         'latest creation time wins.'
+                    },
+                    openSides: {
+                      type: 'array',
+                      items: { type: 'string', enum: ['away', 'home'] },
+                      description:
+                        'The sides the caller read open (TBD), for a save ' +
+                        'that is to give them their placeholder teams. ' +
+                        'Unless this save fills exactly those, it stores ' +
+                        'nothing and answers 409 with `details: { ' +
+                        'sidesSettled: true }`: another write filled one, ' +
+                        'or a team was chosen for it, and the caller reads ' +
+                        'the game again. Left out, the save goes whoever ' +
+                        'filled the game.'
                     }
                   }
                 }

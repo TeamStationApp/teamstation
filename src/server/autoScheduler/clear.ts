@@ -14,11 +14,9 @@ import { withRolesRead } from '../db/readOnce'
 import { runsOf } from '../db/runs'
 import { type Clock, realClock } from '../groups/requests'
 import { canScheduleFor } from '../groups/rights'
-import {
-  canWithdrawGameRequest,
-  noteProposalScheduleScopes
-} from '../schedule/gameApprovals'
+import { canWithdrawGameRequest } from '../schedule/gameApprovals'
 import { seasonGameConsent } from '../schedule/seasonGameConsent'
+import { noteProposalScheduleScopes } from '../schedule/supersedeGameRequests'
 import { seasonRows } from '../scheduler/setup'
 import { noteScopeChange } from '../socket/syncRevision'
 import { refreshFieldWarnings } from '../venues/fieldWarnings'
