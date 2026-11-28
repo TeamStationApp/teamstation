@@ -49228,6 +49228,64 @@
       "file": "e2e/tests/scoring/roster-live/two-scorekeepers.e2e.ts"
     },
     {
+      "id": "scoring/runners/correction-window#five-seconds",
+      "title": "The five-second runner countdown closes the play once",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/scoringTypes.ts",
+        "src/app/scoring/scoringFlow.ts",
+        "src/app/scoring/scoringMachine.ts",
+        "src/app/scoring/InstructionToast.tsx",
+        "src/app/scoring/useCorrectionClock.ts",
+        "src/app/scoring/useScoringClock*"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "scoring-preview"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 6,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "hidden-element"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/runners/correction-window",
+      "file": "e2e/tests/scoring/runners/correction-window.e2e.ts"
+    },
+    {
       "id": "scoring/schedule-exit/clean-exit#exit-to-list",
       "title": "Exit Current Game returns Schedule to its list, and keeps an unsent play on the queue",
       "kind": "e2e",
@@ -51802,7 +51860,7 @@
       "file": "e2e/tests/scoring/scoring-screen/corrections-and-more.e2e.ts"
     },
     {
-      "id": "scoring/scoring-screen/corrections-and-more#runs-a-real-seven-second-correction-window-pauses-it-for-settings-and-closes-once",
+      "id": "scoring/scoring-screen/corrections-and-more#runs-a-real-five-second-correction-window-pauses-it-for-settings-and-closes-once",
       "title": "The correction window, the More halves and runner drafts",
       "kind": "e2e",
       "covers": [

@@ -94,7 +94,7 @@ it('places a fielder on the rendered field and cancels then accepts a trajectory
     await page.close()
   }
 })
-it('runs a real seven-second correction window, pauses it for Settings and closes once', async function () {
+it('runs a real five-second correction window, pauses it for Settings and closes once', async function () {
   this.timeout(90000)
   const { page, unexpected } = await open('/games/g1/score')
   try {
@@ -107,7 +107,7 @@ it('runs a real seven-second correction window, pauses it for Settings and close
     const seconds = await page.$eval('[aria-label="Time to edit play"]', node =>
       node.getAttribute('aria-valuenow')
     )
-    expect(Number(seconds)).within(1, 7)
+    expect(Number(seconds)).within(1, 5)
     await new Promise(resolve => setTimeout(resolve, 10500))
     expect(
       await page.$eval('[aria-label="Time to edit play"]', node =>
@@ -613,7 +613,7 @@ it('holds and advances a runner by touch on a phone, resetting the correction wi
     await page.touchscreen.touchEnd()
     expect(await page.$('[aria-label="Safe drag target"]')).equals(null)
     await page.waitForSelector(
-      '[aria-label="Time to edit play"][aria-valuenow="7"]',
+      '[aria-label="Time to edit play"][aria-valuenow="5"]',
       { timeout: 30000 }
     )
     expect(await page.$('[aria-label="Steal"]')).equals(null)
