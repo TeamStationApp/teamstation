@@ -236,6 +236,21 @@ export const LANDING_MS = 10_000
 /** How far out a tile may be, while the grid lands, before it is joined rather than nudged. */
 export const LANDING_JOIN_SEC = 0.5
 
+/**
+ * How late a joining tile may still be loading, once the game has reached
+ * its picture, before it is sent further ahead.
+ */
+export const JOIN_LATE_SEC = 0.25
+
+/**
+ * The same for a landing join. A Pixel's seek takes up to 1.9 s, a little
+ * longer than the lead, and sent further ahead for that it stood still for
+ * another three seconds. Within this it starts a little behind instead, and
+ * speed closes what is left: short of `NUDGE_MAX_SEC`, with room for the
+ * time its player takes to start.
+ */
+export const LANDING_LATE_SEC = 0.75
+
 /** How far past the seekable end a tile's place may be and still count. */
 export const SEEKABLE_SLACK_SEC = 0.25
 
