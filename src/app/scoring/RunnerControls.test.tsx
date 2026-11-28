@@ -710,6 +710,49 @@ describe('runner decisions', function () {
     await render(initial())
     expect(document.querySelector('[aria-label="Done"]')).equals(null)
   })
+  for (const homeFirst of [false, true])
+    it(`keeps Safe at home available on a ground double play, home answered ${homeFirst ? 'first' : 'last'}`, async function () {
+      let state = initial()
+      for (const [index, base] of (
+        ['first', 'second', 'third'] as const
+      ).entries())
+        state.session.liveData.linescore.offense[base] = playerRef(
+          state.session,
+          index + 2
+        )
+      state = scoringReducer(state, {
+        type: 'MORE',
+        input: { action: 'Double Play', doublePlay: '6-4-3' }
+      })
+      state = completeMotions(
+        scoringReducer(state, {
+          type: 'TRAJECTORY',
+          angle: 5,
+          generation: state.generation,
+          dragged: true
+        })
+      )
+      for (const choice of homeFirst
+        ? ['Safe Player 4', 'Back Player 3']
+        : ['Back Player 3', 'Safe Player 4']) {
+        expect(state.phase).equals('chainDecision')
+        await render(state, null, {
+          width: 400,
+          height: 720,
+          bases: [0, 1, 2, 3].map(() => ({ x: 200, y: 400 }))
+        })
+        const node = document.querySelector(`[aria-label="${choice}"]`)
+        expect(node, choice).not.equals(null)
+        expect(node!.getAttribute('aria-disabled'), choice).not.equals('true')
+        received = []
+        await click(choice)
+        expect(received).length(1)
+        state = completeMotions(scoringReducer(state, received[0]))
+      }
+      expect(state.session.liveData.linescore.teams.away.runs).equals(1)
+      expect(state.session.liveData.linescore.offense.second?.id).equals(3)
+    })
+
   it('draws a Safe, Out and Back pop-up for each pushed runner at once, Back gated on the runner behind (U6)', async function () {
     let state = initial()
     for (const [index, base] of (

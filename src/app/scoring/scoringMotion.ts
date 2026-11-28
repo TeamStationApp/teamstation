@@ -199,7 +199,7 @@ export function scoringFieldPlayers(
       ...player,
       receivingBall:
         state.presentation?.kind === 'throw' &&
-        state.presentation.receiver === player.playerId,
+        state.presentation.receiver === fielderKey(player),
       position: { ...player.position },
       target: { ...player.target }
     }))
