@@ -1597,6 +1597,46 @@ describe('scheduling a team’s games over HTTP', function () {
     expect(await awayTeamOf(oursId)).equals(elite.id)
   })
 
+  it('counts a game against an open side as sharing an external team', async function () {
+    const gameKey = (id: string): object => ({ system: 'otherLeague', id })
+    for (const [index, side] of (['home', 'away'] as const).entries()) {
+      const name = `Taipans ${side}`
+      const row = {
+        ...springRow(),
+        opponent: { name, externalId: opponentKey(`taipans-${index}`) },
+        externalId: gameKey(`taipans-g${index}`)
+      }
+      const made = await schedule('owner', { games: [row] })
+      const taipans = await awayTeamOf(made.body.results[0].gameId)
+      // The external team's own game, its opponent not known yet.
+      await db!
+        .insertInto('games')
+        .values({
+          id: makeId('game'),
+          home_team_id: side === 'home' ? taipans : null,
+          away_team_id: side === 'away' ? taipans : null,
+          division_id: spring,
+          start_at: new Date('2027-06-20T18:00:00Z')
+        })
+        .execute()
+      const answer = await schedule('owner', {
+        games: [
+          {
+            ...row,
+            opponent: { ...row.opponent, name: `Taipans Elite ${side}` }
+          }
+        ]
+      })
+      expect(answer.body.results[0].result, side).equals('updated')
+      expect(await teamsNamed(name), side).deep.equals([
+        { id: taipans, kind: 'external' }
+      ])
+      expect(await awayTeamOf(made.body.results[0].gameId), side).not.equals(
+        taipans
+      )
+    }
+  })
+
   it('finds by name, not by its id, an opponent other teams’ games share, and a second press moves nothing', async function () {
     const gameKey = (id: string): object => ({ system: 'otherLeague', id })
     const first = await schedule('owner', {
