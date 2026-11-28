@@ -78,6 +78,7 @@ describe('the game plan rig', function () {
     const steps: string[] = []
     const m = {
       stopApp: async (o: { appId: string }) => steps.push(`stop ${o.appId}`),
+      killApp: async (o: { appId: string }) => steps.push(`kill ${o.appId}`),
       openLink: async (o: { link: string }) => steps.push(`link ${o.link}`),
       tapOn: async (o: { text: string }) => steps.push(`tap ${o.text}`),
       assertVisible: async (o: { text: string }) =>
@@ -100,7 +101,8 @@ describe('the game plan rig', function () {
       'link teamstation-develop://server?origin=https%3A%2F%2Fstack.example.test',
       'assert ^Open$',
       'tap ^Open$',
-      'launch app.example.develop stop=true'
+      'kill app.example.develop',
+      'launch app.example.develop stop=undefined'
     ])
   })
 

@@ -10,6 +10,7 @@
 export interface StackDevice {
   launchApp: (options: { appId: string; stopApp?: boolean }) => Promise<unknown>
   stopApp: (options: { appId: string }) => Promise<unknown>
+  killApp: (options: { appId: string }) => Promise<unknown>
   openLink: (options: { link: string }) => Promise<unknown>
   tapOn: (options: Record<string, unknown>) => Promise<unknown>
   assertVisible: (options: Record<string, unknown>) => Promise<unknown>
@@ -67,8 +68,10 @@ export const SERVER_LINK_SETTLE_MS = 3000
  * "Restart TeamStation" once it has kept the server, but on a phone that
  * notice is gone within seconds, often before a wait for it starts, so
  * nothing here waits for it: the app is given the runner's three seconds to
- * keep the link, then stopped and launched. What the scenario does next on
- * the stack (its sign-in) is what shows the launch reached it.
+ * keep the link, then killed and launched, as the runner does: on Android a
+ * launch that stops the app itself leaves the "Server set" alert over the
+ * next screen. What the scenario does next on the stack (its sign-in) is
+ * what shows the launch reached it.
  */
 export async function pointAtStack(
   m: StackDevice,
@@ -78,5 +81,6 @@ export async function pointAtStack(
 ): Promise<void> {
   await openInApp(m, appId, serverLink(origin))
   await new Promise(resolve => setTimeout(resolve, settleMs))
-  await m.launchApp({ appId, stopApp: true })
+  await m.killApp({ appId })
+  await m.launchApp({ appId })
 }

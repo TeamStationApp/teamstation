@@ -16,6 +16,7 @@ function device(asks: boolean): { m: StackDevice; steps: unknown[] } {
   const m: StackDevice = {
     launchApp: async options => steps.push(['launchApp', options]),
     stopApp: async options => steps.push(['stopApp', options]),
+    killApp: async options => steps.push(['killApp', options]),
     openLink: async options => steps.push(['openLink', options]),
     tapOn: async options => steps.push(['tapOn', options]),
     assertVisible: async options => {
@@ -56,7 +57,8 @@ describe('pointAtStack', function () {
         }
       ],
       ['assertVisible', { text: '^Open$', timeout: 2500 }],
-      ['launchApp', { appId: 'app.example.develop', stopApp: true }]
+      ['killApp', { appId: 'app.example.develop' }],
+      ['launchApp', { appId: 'app.example.develop' }]
     ])
     // The "Restart TeamStation" notice is never looked for: it may be gone.
     expect(JSON.stringify(steps)).does.not.contain('Restart TeamStation')
