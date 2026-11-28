@@ -303,6 +303,160 @@ describe('prior runner corrections', () => {
       )
       expect(JSON.stringify(reopened.picture().current)).equals(before.current)
     })
+  it('keeps ball two’s tag when a correction removes a delayed wild pitch on ball one', async () => {
+    const { session: s, store } = priorRunnerFixture('occupied')
+    const index = s.state.liveData.plays.currentPlay!.about.atBatIndex
+    const actions: ScoringAction[] = [
+      { type: 'pitch', call: 'B' },
+      { type: 'pitch', call: 'B' },
+      {
+        type: 'runnerMovement',
+        runner: 100,
+        to: '3B',
+        reason: 'Wild Pitch',
+        pitchReference: { atBatIndex: index, index: 1 }
+      },
+      {
+        type: 'runnerMovement',
+        runner: 101,
+        to: '2B',
+        reason: 'Wild Pitch',
+        pitchReference: { atBatIndex: index, index: 0 }
+      },
+      ...Array<ScoringAction>(3).fill({ type: 'pitch', call: 'C' }),
+      { type: 'gameFlow', kind: 'closePlay' }
+    ]
+    for (const action of actions)
+      expect(s.apply(action).problems).deep.equals([])
+    const before = s.picture().plays.get(index)!
+    const ballTwo = tagTargets(before).find(target => target.eventIndex === 2)!
+    expect(s.setEventTag(ballTwo.id, 'second pitch')).equals(true)
+    await s.flush()
+
+    const corrected = returnPriorRunner(s.opening, s.actions, s.state, 101, 1)!
+    expect(corrected).not.equals(null)
+    expect(s.sync(corrected.log, corrected.retainedEvents, true)).deep.equals(
+      []
+    )
+    const after = s.picture().plays.get(index)!
+    expect(tagTargets(after).find(target => target.eventIndex === 1)).includes({
+      id: ballTwo.id,
+      tag: 'second pitch'
+    })
+    await s.flush()
+    const reopened = await ScoringSession.open(
+      store,
+      s.gameId,
+      {
+        gamePk: s.gameId,
+        teams: s.opening.gameData.teams,
+        setup: setupOf(s.opening)
+      },
+      { setTimer: () => null, clearTimer: () => undefined }
+    )
+    expect(
+      tagTargets(reopened.picture().plays.get(index)!).find(
+        target => target.eventIndex === 1
+      )
+    ).includes({
+      id: ballTwo.id,
+      tag: 'second pitch'
+    })
+  })
+
+  for (const unused of [false, true])
+    it(`keeps tagged pitches when a corrected steal reservation is discarded${unused ? ' after the original close also discarded a reservation' : ''}`, async () => {
+      const { session: s, store } = priorRunnerFixture('occupied')
+      const index = s.state.liveData.plays.currentPlay!.about.atBatIndex
+      const pitches: ScoringAction[] = [
+        { type: 'pitch', call: 'B' },
+        {
+          type: 'pitch',
+          call: 'B',
+          beforeAdvances: [
+            { reason: 'Steal', runners: [101] },
+            ...(unused ? [{ reason: 'Other' as const, runners: [100] }] : [])
+          ]
+        },
+        { type: 'runnerMovement', runner: 100, to: '3B', reason: 'Wild Pitch' },
+        {
+          type: 'runnerMovement',
+          runner: 101,
+          to: '2B',
+          reason: 'Steal',
+          advanceEvent: 1
+        }
+      ]
+      for (const action of pitches)
+        expect(s.apply(action).problems).deep.equals([])
+      const close = (): void => {
+        for (const action of [
+          ...Array<ScoringAction>(3).fill({ type: 'pitch', call: 'C' }),
+          { type: 'gameFlow', kind: 'closePlay' } as const
+        ])
+          expect(s.apply(action).problems).deep.equals([])
+      }
+      // Exercise a live pitch tag, and a tag saved on an already compacted play.
+      if (unused) close()
+      const play = unused ? s.picture().plays.get(index)! : s.picture().current!
+      const targets = tagTargets(play)
+      const ids = [0, 1, 2].map(
+        i => targets.find(target => target.eventIndex === i)!.id
+      )
+      const [ballOne, steal, ballTwo] = ids
+      for (const [i, tag] of [
+        'first pitch',
+        'stolen base',
+        'second pitch'
+      ].entries())
+        expect(s.setEventTag(ids[i], tag)).equals(true)
+      if (!unused) close()
+      await s.flush()
+      const corrected = returnPriorRunner(
+        s.opening,
+        s.actions,
+        s.state,
+        101,
+        1
+      )!
+      expect(corrected).not.equals(null)
+      expect(s.sync(corrected.log, corrected.retainedEvents, true)).deep.equals(
+        []
+      )
+
+      const check = (session: ScoringSession): void => {
+        expect(baseIds(session.state)).deep.equals([101, null, 100])
+        const targets = tagTargets(session.picture().plays.get(index)!)
+        expect(targets.find(target => target.eventIndex === 0)).includes({
+          id: ballOne,
+          tag: 'first pitch'
+        })
+        expect(targets.find(target => target.eventIndex === 1)).includes({
+          id: ballTwo,
+          tag: 'second pitch'
+        })
+        expect(
+          targets.some(
+            target => target.id === steal || target.tag === 'stolen base'
+          )
+        ).equals(false)
+      }
+      check(s)
+      await s.flush()
+      check(
+        await ScoringSession.open(
+          store,
+          s.gameId,
+          {
+            gamePk: s.gameId,
+            teams: s.opening.gameData.teams,
+            setup: setupOf(s.opening)
+          },
+          { setTimer: () => null, clearTimer: () => undefined }
+        )
+      )
+    })
+
   for (const throws of [1, 2])
     it(`preserves ${throws} acknowledged pickoff identities when an earlier steal is removed`, async () => {
       const { session: s, store } = priorRunnerFixture('occupied')

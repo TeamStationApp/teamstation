@@ -4,7 +4,7 @@ import {
   DESTINATIONS,
   type ScoringAction
 } from './actions'
-import { applyAction } from './apply'
+import { type Applied, applyAction } from './apply'
 import { baseIds } from './lineup'
 import { previousRunnerError } from './rules'
 import { copyState, type GamePlay, type GameState } from './state'
@@ -87,20 +87,46 @@ export function returnPriorRunner(
     (game.liveData.plays.currentPlay?.about.atBatIndex === priorIndex
       ? game.liveData.plays.currentPlay
       : null)
-  const createdEvents: number[][] = []
+  // Identify each event by the original action and its position within that
+  // action. Use the filing map on both replays: either play may discard a
+  // reservation, and a discarded event no longer has a tag target.
+  const replayAction = (
+    game: GameState,
+    action: ScoringAction,
+    source: number | undefined,
+    history: boolean,
+    eventSources: Array<string | undefined>
+  ): Applied => {
+    const first = priorPlay(game)?.playEvents.length ?? 0
+    const applied = applyAction(game, action, {
+      inPlace: true,
+      replay: history
+    })
+    if (applied.problems.length > 0) return applied
+    const sourceOf = (index: number): string | undefined =>
+      source == null ? undefined : `${source}:${index - first}`
+    const filed = applied.filedEventIndexes
+    if (filed?.atBatIndex === priorIndex) {
+      const beforeClose = eventSources.slice()
+      eventSources.length = filed.indexes.size
+      for (const [before, after] of filed.indexes)
+        eventSources[after] =
+          before < first ? beforeClose[before] : sourceOf(before)
+    } else {
+      const end = priorPlay(applied.state)?.playEvents.length ?? 0
+      for (let i = first; i < end; i++) eventSources[i] = sourceOf(i)
+    }
+    return applied
+  }
+  const originalSources: Array<string | undefined> = []
   for (let i = 0; i < log.length; i++) {
     starts[i] = baseIds(replay).indexOf(runner) + 1
     const before = replay.liveData.plays.allPlays.length
     const action = log[i]
     const atBat = replay.liveData.plays.currentPlay?.about.atBatIndex
-    const eventCount = priorPlay(replay)?.playEvents.length ?? 0
-    const applied = applyAction(replay, action, { inPlace: true, replay: true })
+    const applied = replayAction(replay, action, i, true, originalSources)
     if (applied.problems.length > 0) return null
     replay = applied.state
-    createdEvents[i] =
-      priorPlay(replay)
-        ?.playEvents.slice(eventCount)
-        .map(event => event.index) ?? []
     if (action.type === 'runnerMovement' && action.error != null) {
       const event = previousRunnerError(replay, action.reason, action.error)
       if (event != null) errorGroups.set(i, `${atBat}:${event}`)
@@ -198,13 +224,13 @@ export function returnPriorRunner(
       }
     }
   ])
+  const originalIndexes = new Map<string, number>()
+  originalSources.forEach((source, index) => {
+    if (source != null) originalIndexes.set(source, index)
+  })
   for (const edited of options) {
     const nextLog: ScoringAction[] = []
-    const retainedEvents: Array<{
-      atBatIndex: number
-      before: number
-      after: number
-    }> = []
+    const editedSources: Array<string | undefined> = []
     // Each attempt owns one disposable copy. Invalid attempts never touch the
     // caller, and completed plays are not deep-copied again for every pitch.
     let next = copyState(opening)
@@ -225,27 +251,20 @@ export function returnPriorRunner(
         // now owns the same error; subsequent runners still share its event.
         if (action.errorEvent == null) delete action.errorEvent
       }
-      const eventCount = priorPlay(next)?.playEvents.length ?? 0
-      const applied = applyAction(next, action, {
-        inPlace: true,
+      const applied = replayAction(
+        next,
+        action,
+        entry.source,
         // Saved history keeps the rules it originally replayed under. Only
         // the correction itself is a newly authored scoring decision.
-        replay: entry.source != null && entry.action === log[entry.source]
-      })
+        entry.source != null && entry.action === log[entry.source],
+        editedSources
+      )
       if (applied.problems.length > 0) {
         failed = true
         break
       }
       next = applied.state
-      const added = priorPlay(next)?.playEvents.slice(eventCount) ?? []
-      const originalEvents =
-        entry.source == null ? [] : (createdEvents[entry.source] ?? [])
-      for (let i = 0; i < Math.min(added.length, originalEvents.length); i++)
-        retainedEvents.push({
-          atBatIndex: priorIndex,
-          before: originalEvents[i],
-          after: added[i].index
-        })
       nextLog.push(action)
       if (group != null && action.type === 'runnerMovement') {
         const event = previousRunnerError(next, action.reason, action.error)
@@ -270,6 +289,10 @@ export function returnPriorRunner(
       JSON.stringify(current.playEvents) !== JSON.stringify(original.playEvents)
     )
       continue
+    const retainedEvents = editedSources.flatMap((source, after) => {
+      const before = source == null ? undefined : originalIndexes.get(source)
+      return before == null ? [] : [{ atBatIndex: priorIndex, before, after }]
+    })
     return { log: nextLog, state: next, retainedEvents }
   }
   return null
