@@ -13,6 +13,8 @@ import { DEPTHS, FOUL_DEPTHS, FOUL_SIDES } from './depth'
 import { PITCH_DATA_CLEANERS, PITCH_DATA_TOOL_FIELDS } from './pitchLocation'
 import { idOfWrittenTag, positionSaid, tagOf, writtenTag } from './playerTags'
 import {
+  asChainAdvance,
+  asChainError,
   asChoiceCall,
   asFielderRef,
   asLineupAction,
@@ -263,6 +265,9 @@ const actionCleaners = {
   pitch: asObject({
     type: asLiteral('pitch'),
     call: asOneOf(PITCH_CALLS),
+    beforeErrors: asOptional(asArray(asChainError)),
+    beforeAdvances: asOptional(asArray(asChainAdvance)),
+    retainPitchFor: asOptional(asArray(asSessionId)),
     /** A foul's side of the field, when the scorer says where it went. */
     direction: asOptional(asOneOf(FOUL_SIDES)),
     /** A foul's depth, when the scorer says where it went. */
@@ -312,12 +317,21 @@ const actionCleaners = {
     type: asLiteral('runnerMovement'),
     /** A saved safe call made before dropped-third-strike advances moved the runner. */
     legacyDroppedThirdStrike: asOptional(asBoolean),
+    /** The chain started between pitches and resolved after the batter’s result. */
+    betweenPitches: asOptional(asBoolean),
     runner: asSessionId,
     to: asOneOf(DESTINATIONS),
     out: asOptional(asBoolean),
     reason: asOptional(asRunnerReason),
     error: asOptional(asFielderRef),
     errorEvent: asOptional(asNumber),
+    /** A deferred runner claims an event reserved before another pitch. */
+    advanceEvent: asOptional(asSessionId),
+    /** This charge predates another error in the same play. */
+    earlierError: asOptional(asBoolean),
+    pitchReference: asOptional(
+      asObject({ atBatIndex: asNumber, index: asNumber })
+    ),
     fielders: asOptional(asArray(asFielderRef)),
     locations: asOptional(asArray(asPoint)),
     runnerLocation: asOptional(asPoint),
@@ -500,6 +514,16 @@ export function dictatedAction(
       : { type: name }
   )
   if ('problem' in cleaned) return cleaned
+  // Only a witnessed chain decision can associate an earlier error with a pitch.
+  if (cleaned.action.type === 'pitch') {
+    const { beforeErrors, beforeAdvances, retainPitchFor, ...action } =
+      cleaned.action
+    return { action }
+  }
+  if (cleaned.action.type === 'runnerMovement') {
+    const { betweenPitches, ...action } = cleaned.action
+    return { action }
+  }
   if (cleaned.action.type !== 'ballInPlay') return spokenAction(cleaned)
   const { launchAngleDragged, ...action } = cleaned.action
   return { action }
@@ -514,7 +538,54 @@ export function dictatedAction(
  * half can keep its at-bat (`keepAtBat`). 5 reads explicit pitcher resets,
  * selected batting slots and their pinch-hit replacement relationship.
  */
-export const FOLD_VERSION = 5
+export const FOLD_VERSION = 6
+
+/** The first fold that preserves decisions tied to an earlier chain pitch. */
+export const RUNNER_CHAIN_SINCE = 6
+export const RUNNER_CHAIN_FEATURE = 'runner-chain-v1'
+export function usesRunnerChain(
+  actions: unknown,
+  requiredFeatures?: unknown
+): boolean {
+  if (
+    Array.isArray(requiredFeatures) &&
+    requiredFeatures.includes(RUNNER_CHAIN_FEATURE)
+  )
+    return true
+  if (!Array.isArray(actions)) return false
+  // An earlier writer could reference a non-latest error before the action
+  // carried an explicit marker. The preceding fold checked the last charge.
+  let lastCharge: Record<string, unknown> | undefined
+  for (const action of actions) {
+    if (action == null || typeof action !== 'object') continue
+    const raw = action as Record<string, unknown>
+    if (raw.type === 'pitch') {
+      lastCharge = undefined
+      if (
+        [raw.beforeErrors, raw.beforeAdvances, raw.retainPitchFor].some(
+          value => Array.isArray(value) && value.length > 0
+        )
+      )
+        return true
+    }
+    if (raw.type !== 'runnerMovement') continue
+    if (
+      raw.betweenPitches === true ||
+      raw.pitchReference != null ||
+      raw.advanceEvent != null ||
+      raw.earlierError === true
+    )
+      return true
+    if (raw.error == null) continue
+    if (raw.errorEvent == null) lastCharge = raw
+    else if (
+      lastCharge != null &&
+      (raw.error !== lastCharge.error || raw.reason !== lastCharge.reason)
+    )
+      return true
+  }
+  return false
+}
 
 /** The fold that first read an end of the half that keeps its at-bat. */
 export const KEEPS_AT_BAT_SINCE = 4
@@ -579,7 +650,13 @@ const PLAYER_FIELDS = [
   'batter',
   'pitcher'
 ]
-const PLAYERS_FIELDS = ['fielders', 'order', 'bases']
+const PLAYERS_FIELDS = [
+  'fielders',
+  'order',
+  'bases',
+  'runners',
+  'retainPitchFor'
+]
 /** The fields that may name an empty position's stand-in (`FielderRef`). */
 const STAND_IN_FIELDS = new Set(['fielder', 'error', 'fielders'])
 
@@ -615,12 +692,15 @@ export function mapPlayers(
       each,
       options
     )
-  if (Array.isArray(out.advances))
-    out.advances = out.advances.map((advance: unknown) =>
-      advance != null && typeof advance === 'object'
-        ? mapPlayers(advance as Record<string, unknown>, each, options)
-        : advance
-    )
+  for (const field of ['advances', 'beforeErrors', 'beforeAdvances']) {
+    const parts = out[field]
+    if (Array.isArray(parts))
+      out[field] = parts.map((item: unknown) =>
+        item != null && typeof item === 'object'
+          ? mapPlayers(item as Record<string, unknown>, each, options)
+          : item
+      )
+  }
   if (Array.isArray(out.fieldingRoute))
     out.fieldingRoute = out.fieldingRoute.map((step: unknown) => {
       if (step == null || typeof step !== 'object') return step

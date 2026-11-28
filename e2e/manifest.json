@@ -49228,6 +49228,63 @@
       "file": "e2e/tests/scoring/roster-live/two-scorekeepers.e2e.ts"
     },
     {
+      "id": "scoring/runners/bases-loaded-back#bases-loaded-back",
+      "title": "A pushed runner can retreat after the trailing runner is out",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/runnerChain.ts",
+        "src/app/scoring/RunnerControls.tsx",
+        "src/app/scoring/scoringMotion.ts",
+        "src/app/scoring/scoringTypes.ts",
+        "src/app/field/FieldScene.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "coach-game"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "hidden-element"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/runners/bases-loaded-back",
+      "file": "e2e/tests/scoring/runners/bases-loaded-back.e2e.ts"
+    },
+    {
       "id": "scoring/runners/correction-window#five-seconds",
       "title": "The five-second runner countdown closes the play once",
       "kind": "e2e",
@@ -49284,6 +49341,64 @@
       "sendsNoMail": true,
       "spec": "scoring/runners/correction-window",
       "file": "e2e/tests/scoring/runners/correction-window.e2e.ts"
+    },
+    {
+      "id": "scoring/runners/double-steal#double-steal",
+      "title": "A double steal advances both runners and Undo restores the last answer",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/runnerChain.ts",
+        "src/app/scoring/scoringMachine.ts",
+        "src/app/scoring/runnerDrag.ts",
+        "src/app/scoring/RunnerControls.tsx",
+        "src/app/scoring/scoringFlow.ts",
+        "src/app/field/FieldScene.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "coach-game"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "hidden-element"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/runners/double-steal",
+      "file": "e2e/tests/scoring/runners/double-steal.e2e.ts"
     },
     {
       "id": "scoring/schedule-exit/clean-exit#exit-to-list",

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- added: Dragging a runner into an occupied base lets the scorekeeper call each runner Safe, Out or Back. The scorebook records steals, errors and missed pitches at the count when they happened, including on ball four and strike three. Only a run forced home on ball four earns a walk RBI.
+- fixed: Returning a runner to the previous base keeps other advances linked to the pitch or error the scorekeeper selected.
+- fixed: Older apps prompt for an update when a replay uses scoring actions they cannot read.
+
 ## 1.5.1 (2026-11-30)
 
 - fixed: Sent and History notification tabs stay responsive on accounts with large histories and retain complete pagination

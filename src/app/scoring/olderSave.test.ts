@@ -3,7 +3,7 @@ import { describe, it } from 'mocha'
 
 import { asGameDetail, asRosterEntry, type RosterEntry } from '../../common/api'
 import type { GumboPlay } from '../../common/gumboPlay'
-import type { ScoringAction } from '../../common/scoring/actions'
+import { FOLD_VERSION, type ScoringAction } from '../../common/scoring/actions'
 import {
   type EventStore,
   type SaveChange,
@@ -241,9 +241,72 @@ describe('a save of plays an older build queued', function () {
     ).equals(true)
   })
 
+  it('holds a fold-5 save if the held game has pre-pitch decisions', async function () {
+    const store = memoryStore()
+    const scorer = await ScoringSession.open(store, game.id, context)
+    applied(scorer, [
+      ...walk,
+      {
+        type: 'pitch',
+        call: 'B',
+        retainPitchFor: [scorer.state.liveData.linescore.offense.batter!.id]
+      }
+    ])
+    await scorer.flush()
+    const stored = copied(store.games.get(game.id)!)
+    expect(
+      await olderSaveFoldsAlike(5, { held: async () => stored, server: unread })
+    ).equals(false)
+  })
+
+  it('compares error reuse against the preceding fold on both copies of a queued save', async function () {
+    const store = memoryStore()
+    const scorer = await ScoringSession.open(store, game.id, context)
+    applied(scorer, [...walk, ...walk, ...walk, ball])
+    const { offense, defense } = scorer.state.liveData.linescore
+    const advance = {
+      type: 'runnerMovement',
+      reason: 'Throwing Error',
+      error: defense.SS!.id
+    } as const
+    applied(scorer, [{ ...advance, runner: offense.third!.id, to: 'home' }])
+    const event =
+      scorer.state.liveData.plays.currentPlay!.runners.at(-1)!.details
+        .playIndex!
+    await scorer.flush()
+    const original = await store.load(game.id)
+    for (const fresh of [false, true]) {
+      const trial = memoryStore(new Map([[game.id, copied(original)]]))
+      const reader = await ScoringSession.open(trial, game.id, context)
+      applied(reader, [
+        {
+          ...advance,
+          runner: offense.second!.id,
+          to: '3B',
+          ...(fresh ? { error: defense['3B']!.id } : { errorEvent: event })
+        },
+        { ...advance, runner: offense.first!.id, to: '2B', errorEvent: event }
+      ])
+      await reader.flush()
+      const stored = await trial.load(game.id)
+      expect(
+        await olderSaveFoldsAlike(5, {
+          held: async () => stored,
+          server: async () => stored
+        })
+      ).equals(!fresh)
+      expect(
+        await olderSaveFoldsAlike(5, {
+          held: async () => undefined,
+          server: async () => stored
+        })
+      ).equals(!fresh)
+    }
+  })
+
   it('goes as it was queued from the current fold, unread', async function () {
     expect(
-      await olderSaveFoldsAlike(5, { held: unread, server: unread })
+      await olderSaveFoldsAlike(FOLD_VERSION, { held: unread, server: unread })
     ).equals(true)
   })
 
@@ -300,7 +363,7 @@ describe('a save of plays an older build queued', function () {
       })
     ).equals(false)
     expect(
-      await olderSaveFoldsAlike(5, { held: unread, server: unread })
+      await olderSaveFoldsAlike(FOLD_VERSION, { held: unread, server: unread })
     ).equals(true)
   })
 
@@ -333,7 +396,10 @@ describe('a save of plays an older build queued', function () {
         })
       ).equals(false)
       expect(
-        await olderSaveFoldsAlike(5, { held: unread, server: unread })
+        await olderSaveFoldsAlike(FOLD_VERSION, {
+          held: unread,
+          server: unread
+        })
       ).equals(true)
     }
     expect(

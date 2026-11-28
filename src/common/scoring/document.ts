@@ -22,7 +22,7 @@ import {
   type SaidPlayer
 } from './lineup'
 import { PARK } from './park'
-import { GROUND_OUTS, trajectoryOf } from './rules'
+import { GROUND_OUTS, nextPitchAfter, trajectoryOf } from './rules'
 import {
   fenceOf,
   type GamePlay,
@@ -42,6 +42,7 @@ import {
 import {
   actionByTeam,
   recordVersion,
+  requiredScoringFeatures,
   setupByTeam,
   type SideTeams,
   type TeamSetup
@@ -90,6 +91,7 @@ export function teamStationOf(
   }
   return {
     version: recordVersion(stamp.actions, stamp.liveScoring),
+    ...requiredScoringFeatures(stamp.actions),
     setupBefore: made.setup,
     ...recordActions(stamp, teams),
     ...(detail === undefined ? {} : { detail })
@@ -851,33 +853,25 @@ interface Score {
   home: number
 }
 
-/**
- * The score after each of the play's actions. Runner entries are written in
- * the order they happened, so an action's score counts every run among the
- * entries up to the last one it made: the one a runner's action wrote, or
- * those that name it, or name an event before it. A pitch's own entries are
- * counted by the actions after it; an in-play pitch's are still being
- * written while the scorer decides the play.
- */
-function scoresAfter(play: GamePlay): Score[] {
-  const runs = play.runners.map((runner): number =>
-    scoredRunner(runner) ? 1 : 0
-  )
+/** The score advances at the event that earned each run, even when a lead runner moved first. */
+function scoresAfter(play: GamePlay, order: readonly PlayEvent[]): Score[] {
+  const score = scoreBefore(play)
   const batting = play.about.halfInning === 'top' ? 'away' : 'home'
-  const start = scoreBefore(play)
-  let upTo = -1
-  return play.playEvents.map(event => {
-    const linked = event.details.runnerEntry
-    if (event.isPitch) return start
-    play.runners.forEach((runner, i) => {
-      const at = runner.details.playIndex ?? -1
-      if (linked == null ? at <= event.index : at === event.index)
-        upTo = Math.max(upTo, i)
-    })
-    if (linked != null) upTo = Math.max(upTo, linked)
-    const scored = runs.slice(0, upTo + 1).reduce((sum, run) => sum + run, 0)
-    return { ...start, [batting]: start[batting] + scored }
-  })
+  const runs = new Map<number, number>()
+  for (const [row, runner] of play.runners.entries()) {
+    if (!scoredRunner(runner)) continue
+    const index =
+      runner.details.playIndex ??
+      order.find(event => event.details.runnerEntry === row)?.index
+    if (index == null) score[batting]++
+    else runs.set(index, (runs.get(index) ?? 0) + 1)
+  }
+  const scores: Score[] = []
+  for (const event of order) {
+    score[batting] += runs.get(event.index) ?? 0
+    scores[event.index] = { ...score }
+  }
+  return scores
 }
 
 /** The score a play began with. */
@@ -1335,11 +1329,38 @@ interface StoredEvents {
    * waiting man coming to bat.
    */
   carried: StoredEvent[]
+  order: PlayEvent[]
   kept: PlayEvent[]
   /** Announcements written just after the kept event at an engine index. */
   after: Map<number, PlayEvent[]>
   /** The stored index of the engine's event at `index`. */
   indexOf: (index: number) => number
+}
+
+/** A delayed missed-pitch advance precedes every pitch thrown after the selected pitch. */
+function eventOrder(play: GamePlay): PlayEvent[] {
+  const events = play.playEvents
+  const positions = new Map<number, number>()
+  for (const event of events) {
+    const linked = event.details.runnerEntry
+    if (
+      linked == null ||
+      !['wild_pitch', 'passed_ball'].includes(event.details.code)
+    )
+      continue
+    const ref = play.source.teamstation.runnerActions?.[linked]?.pitchReference
+    if (ref == null) continue
+    const later = nextPitchAfter(play, ref)
+    if (later != null && later.index < event.index)
+      positions.set(event.index, later.index - 0.5)
+  }
+  return positions.size === 0
+    ? events
+    : [...events].sort(
+        (a, b) =>
+          (positions.get(a.index) ?? a.index) -
+          (positions.get(b.index) ?? b.index)
+      )
 }
 
 /**
@@ -1406,8 +1427,18 @@ function eventsOfPlay(
   }
   const kept: PlayEvent[] = []
   const after = new Map<number, PlayEvent[]>()
-  for (const event of play.playEvents) {
+  const order = eventOrder(play)
+  const indexes = new Map<number, number>()
+  let announced = 0
+  const pendingErrors = play.source.teamstation.chainErrors
+  for (const event of order) {
+    indexes.set(event.index, carried.length + kept.length + announced)
     const linked = event.details.runnerEntry
+    if (
+      linked == null &&
+      pendingErrors?.some(group => group.event === event.index) === true
+    )
+      continue
     if (linked != null && play.runners[linked]?.details.byAction !== true)
       continue
     if (event.isSubstitution === true) {
@@ -1426,7 +1457,8 @@ function eventsOfPlay(
     }
     kept.push(event)
     const placed = cast.waiting.get(event.player.id)
-    if (event.details.code === 'placed_runner' && placed != null)
+    if (event.details.code === 'placed_runner' && placed != null) {
+      announced++
       after.set(event.index, [
         announce(
           state,
@@ -1439,19 +1471,15 @@ function eventsOfPlay(
           event.count
         )
       ])
+    }
   }
   return {
     carried,
+    order,
     kept,
     after,
     indexOf: index =>
-      carried.length +
-      kept
-        .filter(event => event.index < index)
-        .reduce(
-          (count, event) => count + 1 + (after.get(event.index)?.length ?? 0),
-          0
-        )
+      indexes.get(index) ?? carried.length + kept.length + announced
   }
 }
 
@@ -1476,7 +1504,7 @@ function playEventsOf(
   events: StoredEvents
 ): Array<Record<string, unknown>> {
   const who = (ref: PlayerRef): Person => person(state, setup, ref)
-  const scores = scoresAfter(play)
+  const scores = scoresAfter(play, events.order)
   // The side in the field announces its changes as it takes the field,
   // before the first pitch.
   const written = events.carried.map(event =>
@@ -1990,10 +2018,14 @@ export class PlayFolder {
   }
 
   /** A completed play, ready to store. */
-  play(play: GamePlay, stamp: PlayStamp): GumboPlay {
+  play(
+    play: GamePlay,
+    stamp: PlayStamp,
+    eventIndexes?: Map<number, number>
+  ): GumboPlay {
     return asGumboPlay(
       folded({
-        ...this.body(play, stamp),
+        ...this.body(play, stamp, eventIndexes),
         result: {
           type: 'atBat',
           event: eventName(playEventType(play), play),
@@ -2040,13 +2072,18 @@ export class PlayFolder {
     )
   }
 
-  private body(play: GamePlay, stamp: PlayStamp): Record<string, unknown> {
-    return documentBody(
-      this.state,
-      play,
-      stamp,
-      this.eventsOf(stamp.setupBefore, play)
-    )
+  private body(
+    play: GamePlay,
+    stamp: PlayStamp,
+    eventIndexes?: Map<number, number>
+  ): Record<string, unknown> {
+    const events = this.eventsOf(stamp.setupBefore, play)
+    if (eventIndexes != null)
+      for (const event of events.kept) {
+        if (event.isSubstitution !== true)
+          eventIndexes.set(event.index, events.indexOf(event.index))
+      }
+    return documentBody(this.state, play, stamp, events)
   }
 
   /** The play's stored events: the `Cast` carried up to it, then the play. */
