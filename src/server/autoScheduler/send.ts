@@ -10,11 +10,8 @@ import { runsOf } from '../db/runs'
 import { type Clock, realClock } from '../groups/requests'
 import { schedulingRecipients } from '../groups/rights'
 import { frozenNamesOf } from '../notifications/requestInformation'
-import {
-  noteProposalScheduleScopes,
-  senderName,
-  sentNotice
-} from '../schedule/gameApprovals'
+import { senderName, sentNotice } from '../schedule/gameApprovals'
+import { noteProposalScheduleScopes } from '../schedule/supersedeGameRequests'
 import { seasonRows } from '../scheduler/setup'
 import { type Notice, recordNotices } from '../venues/venueNotices'
 import { lockScheduleForWrite } from './previews'
