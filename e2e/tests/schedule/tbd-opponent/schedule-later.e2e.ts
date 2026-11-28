@@ -1,0 +1,368 @@
+import { expect } from 'chai'
+
+import { eventually } from '../../../core/readback'
+import { defineHarness, type HarnessContext } from '../../../core/spec'
+import {
+  apiAs,
+  bodyText,
+  chooseTbd,
+  chooseTeam,
+  details,
+  disabled,
+  footShot,
+  labelled,
+  onWeb,
+  open,
+  openSide,
+  ravensGameWithAwayTbd,
+  RequestLog,
+  saveToGame,
+  seasonTeams,
+  seeded,
+  sees,
+  sides,
+  signedIn,
+  tapButton,
+  tapCss,
+  TBD,
+  toTop
+} from '../../../rigs/schedule/gameScene'
+
+/**
+ * Scheduling a game whose opponent is TBD (#203), on the `tbd-opponent`
+ * world: Create Game from a team page leaves Away as TBD and saves with no
+ * team attached (E1); Game Settings later assigns Herons to that side
+ * through Herons' approval, keeping the game (E2); a season page leaves both
+ * sides TBD, then names Home (E3); and Save stays disabled while Away is
+ * unchosen, its selector offering the TBD row (E4). Scoring such a game is
+ * `schedule/tbd-opponent/score-later`.
+ *
+ * Every scenario drives Chromium at the phone width the plan's pictures use,
+ * and reads what the server holds through the stack's API.
+ */
+
+/**
+ * E4: with Away unchosen Save stays disabled and nothing is scheduled; the
+ * Away selector lists the TBD row.
+ */
+async function beforeCreate(ctx: HarnessContext): Promise<void> {
+  onWeb(ctx)
+  const world = await seeded(ctx)
+  const web = await signedIn(ctx, 'ravensCoach')
+  await open(
+    ctx,
+    web,
+    `/groups/team/${encodeURIComponent(world.ids.ravens)}/create-game`,
+    'Create Game'
+  )
+  await details(web, world)
+  await sees(web, 'Choose Away Team')
+  expect(await disabled(web, 'Save'), 'Save with Away unchosen').equals(true)
+  await ctx.checkpoint('away-unchosen', {
+    expect: [{ text: 'Choose Away Team' }, { text: world.ids.ravensName }]
+  })
+  // The Away row unchosen, then the form's foot with Save disabled.
+  await toTop(web)
+  await web.m.takeScreenshot({ path: ctx.artifact('create-game-before.png') })
+  await footShot(web, 'Save', ctx.artifact('create-game-before-save.png'))
+
+  await openSide(web, 'Choose Away Team')
+  await sees(web, 'Create Placeholder Team')
+  const tbdRow = await web.page.evaluate(
+    () => document.querySelector('[data-testid="team-tbd"]') != null
+  )
+  expect(tbdRow, 'the selector’s TBD row').equals(true)
+  await web.m.takeScreenshot({ path: ctx.artifact('team-selector-tbd.png') })
+  await tapCss(web, labelled('Cancel team selector'))
+
+  const api = await apiAs(ctx, world.accounts.ravensCoach)
+  expect(
+    await api.client.teamGames(world.ids.ravens),
+    'no Ravens game'
+  ).deep.equals([])
+}
+
+/**
+ * E1: the Ravens coach schedules a game with Away TBD. No team is attached:
+ * the game's Away stays open in every answer; the schedule shows TBD with no
+ * team link; the API answers `''` and TBD.
+ */
+async function teamPage(ctx: HarnessContext): Promise<void> {
+  onWeb(ctx)
+  const world = await seeded(ctx)
+  const { ravens, ravensName } = world.ids
+  const log = new RequestLog(ctx.artifact('api-open-side.log'))
+  const web = await signedIn(ctx, 'ravensCoach')
+  // Ravens holds Home on a team page: that row opens no selector.
+  await open(
+    ctx,
+    web,
+    `/groups/team/${encodeURIComponent(ravens)}/create-game`,
+    'Create Game'
+  )
+  await sees(web, ravensName)
+  const homeOpens = await web.page.evaluate(
+    (name: string) =>
+      [...document.querySelectorAll('[role="button"]')].some(node =>
+        String(node.getAttribute('aria-label')).startsWith(`${name}, Home`)
+      ),
+    ravensName
+  )
+  expect(homeOpens, 'the Home row opens a selector').equals(false)
+
+  const gameId = await ravensGameWithAwayTbd(
+    ctx,
+    web,
+    world,
+    'create-game-after'
+  )
+  const api = await apiAs(ctx, world.accounts.ravensCoach)
+  expect(await sides(api, gameId)).deep.equals({ home: ravens, away: null })
+
+  await open(ctx, web, `/teams/${encodeURIComponent(ravens)}?tab=schedule`)
+  await sees(web, TBD, 45_000)
+  // No link names TBD, or leads to a team with no id.
+  const tbdLinks = await web.page.evaluate(
+    () =>
+      [...document.querySelectorAll('a')].filter(
+        node =>
+          String(node.textContent).trim() === 'TBD' ||
+          /\/teams\/?(?:[?#]|$)/.test(String(node.getAttribute('href')))
+      ).length
+  )
+  expect(tbdLinks, 'links to the open side').equals(0)
+  await ctx.checkpoint('team-schedule-tbd', { expect: [{ text: TBD }] })
+  await new Promise(resolve => setTimeout(resolve, 1500))
+  await web.m.takeScreenshot({ path: ctx.artifact('team-schedule-tbd.png') })
+
+  // The game as the server answers it: Away is `''`, an open side, not a team.
+  const game = (await log.get(
+    api,
+    `/games/${encodeURIComponent(gameId)}`
+  )) as Record<string, unknown>
+  expect([game.homeTeamId, game.awayTeamId]).deep.equals([ravens, ''])
+  expect(game.awayTeamName).equals(TBD)
+  // The same proposal the scene sent, a day later, through the API: Away
+  // is null, and it is accepted at once with no other team to ask.
+  const proposal = await log.send(api, 'POST', '/game-requests', {
+    sender: { kind: 'team', id: ravens },
+    initiatingTeamId: ravens,
+    idempotencyKey: `tbd-opponent-${world.nonce}`,
+    game: {
+      homeTeamId: ravens,
+      awayTeamId: null,
+      seasonId: null,
+      startAt: new Date(
+        new Date(String(game.startAt)).getTime() + 86_400_000
+      ).toISOString(),
+      timezone: 'America/Los_Angeles',
+      venue: world.ids.venueName,
+      outsideTournament: null,
+      exhibition: true,
+      status: 'scheduled'
+    }
+  })
+  expect(proposal.status).equals(201)
+  const answer = proposal.answer as { status: string; gameId: string }
+  expect(answer.status).equals('accepted')
+  expect(await sides(api, answer.gameId)).deep.equals({
+    home: ravens,
+    away: null
+  })
+  const rows = (await log.get(
+    api,
+    `/teams/${encodeURIComponent(ravens)}/games`
+  )) as Array<Record<string, unknown>>
+  for (const id of [gameId, answer.gameId]) {
+    const row = rows.find(each => each.id === id)
+    expect(row, `the game ${id} in the team’s list`).not.equals(undefined)
+    expect(row?.homeTeamId).equals(ravens)
+    expect(row?.awayTeamId).equals('')
+    expect(row?.awayTeamName).equals(TBD)
+  }
+}
+
+/**
+ * E2: Game Settings assigns Herons to the open Away side. It waits for
+ * Herons' approval; then the same game is Ravens vs Herons on both
+ * schedules, with no TBD.
+ */
+async function assignLater(ctx: HarnessContext): Promise<void> {
+  onWeb(ctx)
+  const world = await seeded(ctx)
+  const { ravens, herons, ravensName, heronsName } = world.ids
+  const coach = await signedIn(ctx, 'ravensCoach')
+  const gameId = await ravensGameWithAwayTbd(ctx, coach, world)
+  await open(
+    ctx,
+    coach,
+    `/games/${encodeURIComponent(gameId)}/settings`,
+    'Game Settings'
+  )
+  await openSide(coach, `${TBD}, Away · Team to be decided`)
+  await chooseTeam(coach, heronsName, herons)
+  await sees(coach, heronsName)
+  await ctx.checkpoint('game-settings-assign', {
+    expect: [{ text: heronsName }, { text: ravensName }]
+  })
+  await coach.m.takeScreenshot({
+    path: ctx.artifact('game-settings-assign.png')
+  })
+  await tapButton(coach, 'Save')
+  await sees(coach, `Game proposal sent: ${ravensName} vs ${heronsName}`)
+  // Pending until Herons approves.
+  const ravensApi = await apiAs(ctx, world.accounts.ravensCoach)
+  expect(await sides(ravensApi, gameId)).deep.equals({
+    home: ravens,
+    away: null
+  })
+
+  const heronsCoach = await signedIn(ctx, 'heronsCoach')
+  await open(ctx, heronsCoach, '/notifications')
+  await tapCss(heronsCoach, '[data-testid="notification-accept"]')
+  await eventually(async () => {
+    expect(await sides(ravensApi, gameId)).deep.equals({
+      home: ravens,
+      away: herons
+    })
+  }, 30_000)
+
+  await open(
+    ctx,
+    heronsCoach,
+    `/teams/${encodeURIComponent(herons)}?tab=schedule`
+  )
+  await sees(heronsCoach, ravensName, 45_000)
+  expect(await bodyText(heronsCoach)).not.includes(TBD)
+  await ctx.checkpoint('team-schedule-assigned', {
+    expect: [{ text: ravensName }, { text: TBD, absent: true }]
+  })
+  await new Promise(resolve => setTimeout(resolve, 1500))
+  await heronsCoach.m.takeScreenshot({
+    path: ctx.artifact('team-schedule-assigned.png')
+  })
+
+  // The Ravens schedule names Herons too, on the same game.
+  const heronsApi = await apiAs(ctx, world.accounts.heronsCoach)
+  for (const [api, team] of [
+    [ravensApi, ravens],
+    [heronsApi, herons]
+  ] as const) {
+    const game = (await api.client.teamGames(team)).find(
+      each => each.id === gameId
+    )
+    expect(game, `the game on ${team}`).not.equals(undefined)
+    expect([game?.homeTeamId, game?.awayTeamId]).deep.equals([ravens, herons])
+    expect([game?.homeTeamName, game?.awayTeamName]).deep.equals([
+      ravensName,
+      heronsName
+    ])
+  }
+}
+
+/**
+ * E3: the season administrator schedules a game with both sides TBD, which
+ * is accepted on the season's authority, then names Home as Ravens, an
+ * active member the season approves for. The season gains no team.
+ */
+async function seasonBothOpen(ctx: HarnessContext): Promise<void> {
+  onWeb(ctx)
+  const world = await seeded(ctx)
+  const { season, ravens, ravensName, seasonName } = world.ids
+  const api = await apiAs(ctx, world.accounts.seasonAdmin)
+  const teamsBefore = await seasonTeams(api, season)
+  const web = await signedIn(ctx, 'seasonAdmin')
+  await open(
+    ctx,
+    web,
+    `/groups/season/${encodeURIComponent(season)}/create-game`,
+    'Create Game'
+  )
+  await details(web, world)
+  await openSide(web, 'Choose Home Team')
+  await chooseTbd(web)
+  await openSide(web, 'Choose Away Team')
+  await chooseTbd(web)
+  await sees(web, 'Home · Team to be decided')
+  await sees(web, 'Away · Team to be decided')
+  const gameId = await saveToGame(
+    web,
+    `Game scheduled: ${TBD} vs ${TBD} in ${seasonName}`
+  )
+  expect(await sides(api, gameId)).deep.equals({ home: null, away: null })
+
+  await open(
+    ctx,
+    web,
+    `/seasons/${encodeURIComponent(season)}?tab=schedule&when=upcoming`
+  )
+  await eventually(async () => {
+    const text = await bodyText(web)
+    expect(text.split(TBD).length - 1, 'TBD on the season schedule').gte(2)
+  }, 45_000)
+  await ctx.checkpoint('season-both-tbd', { expect: [{ text: TBD }] })
+  await new Promise(resolve => setTimeout(resolve, 1500))
+  await web.m.takeScreenshot({ path: ctx.artifact('season-both-tbd.png') })
+
+  await open(
+    ctx,
+    web,
+    `/games/${encodeURIComponent(gameId)}/settings`,
+    'Game Settings'
+  )
+  await openSide(web, `${TBD}, Home · Team to be decided`)
+  await chooseTeam(web, ravensName, ravens)
+  await tapButton(web, 'Save')
+  await sees(web, `Game changes saved: ${ravensName} vs ${TBD}`)
+  expect(await sides(api, gameId)).deep.equals({ home: ravens, away: null })
+
+  await open(
+    ctx,
+    web,
+    `/seasons/${encodeURIComponent(season)}?tab=schedule&when=upcoming`
+  )
+  await sees(web, ravensName, 45_000)
+  await sees(web, TBD)
+  expect(await seasonTeams(api, season), 'the season’s teams').deep.equals(
+    teamsBefore
+  )
+}
+
+export default defineHarness({
+  id: 'schedule/tbd-opponent/schedule-later',
+  title:
+    'Create Game can leave a team as TBD, and Game Settings names it later through the usual approval',
+  kind: 'e2e',
+  covers: [
+    'src/app/screens/gameDraft.ts',
+    'src/app/screens/GameFormScreen.tsx',
+    'src/app/screens/TeamSelectorScene.tsx',
+    'src/common/gameApprovals.ts',
+    'src/common/openSides.ts',
+    'src/server/schedule/gameApprovals.ts',
+    'src/server/routes/seasons.ts',
+    'src/server/routes/teams.ts',
+    'src/server/dev/fixtures/tbdOpponent.ts'
+  ],
+  stack: 'isolated',
+  fixtures: ['tbd-opponent'],
+  exclusive: false,
+  surfaces: {
+    'web-chromium': { devices: [], browser: { role: 'browser', needs: [] } }
+  },
+  services: [],
+  apps: [],
+  secrets: [],
+  costUsd: 0,
+  sendsNoMail: true,
+  minutes: 5,
+  guards: [],
+  faults: ['blank-screen', 'hidden-element'],
+  manual: false,
+  scenarios: {
+    'before-create': beforeCreate,
+    'team-page': teamPage,
+    'assign-later': assignLater,
+    'season-both-open': seasonBothOpen
+  }
+})
