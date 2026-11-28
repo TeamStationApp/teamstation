@@ -257,6 +257,8 @@ export function setup(m: Setup): void {
       }
     },
     w => {
+      // Fail an impossible request now, not after every phone stage's setup.
+      assertLinkHost(m.params)
       buildStages(w, app)
     }
   )
@@ -558,6 +560,16 @@ export function seatEnvironment(
   }
 }
 
+/** Refuses `linkHost=seat` for a production build: it has no seat host to claim. */
+export function assertLinkHost(
+  params: Readonly<Record<string, unknown>> | undefined
+): void {
+  if (params?.linkHost !== 'seat') return
+  if ((params.seat ?? 'production') === 'production') {
+    throw new Error('linkHost seat needs a development seat')
+  }
+}
+
 /**
  * A phone build's environment: `seatEnvironment`, except that a seat build
  * asked for `linkHost=seat` claims the seat's own host as its app origin, so
@@ -568,9 +580,7 @@ export function phoneLinkEnvironment(
 ): Record<string, string> {
   const environment = seatEnvironment(ctx)
   if (ctx.run.params?.linkHost !== 'seat') return environment
-  if ((ctx.run.params?.seat ?? 'production') === 'production') {
-    throw new Error('linkHost seat needs a development seat')
-  }
+  assertLinkHost(ctx.run.params)
   return {
     ...environment,
     TS_APP_ORIGIN: new URL(environment.TS_API_BASE_URL).origin

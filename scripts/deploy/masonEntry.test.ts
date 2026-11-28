@@ -18,6 +18,7 @@ import { afterEach, beforeEach, describe, it } from 'mocha'
 import {
   appIdOf,
   applyDevelopIdentity,
+  assertLinkHost,
   buildIos,
   buildTv,
   bundleIdsOf,
@@ -1262,6 +1263,56 @@ describe('TeamStation pipeline Masonfile', () => {
         }),
       /linkHost seat needs a development seat/
     )
+  })
+
+  it('refuses linkHost seat for production once, as the build workflow starts', () => {
+    const declared = (
+      params: Readonly<Record<string, string>> | undefined
+    ): string[] => {
+      const stages: string[] = []
+      setup({
+        branch: 'paul/example',
+        params,
+        apiVersion() {},
+        buildNumber() {},
+        parallel() {},
+        workflow(name, _options, declare) {
+          declare({
+            stage(stageName) {
+              stages.push(`${name}.${stageName}`)
+            },
+            parallel(group) {
+              stages.push(`${name}.${group}`)
+            }
+          })
+        }
+      })
+      return stages
+    }
+    for (const params of [
+      { seat: 'production', linkHost: 'seat' },
+      { linkHost: 'seat' }
+    ]) {
+      assert.throws(
+        () => declared(params),
+        /linkHost seat needs a development seat/
+      )
+    }
+    for (const params of [
+      undefined,
+      { seat: 'production' },
+      { seat: 'production', linkHost: 'develop' },
+      { seat: '3', linkHost: 'seat' },
+      { seat: 'e2e-03.teamstation.app', linkHost: 'seat' }
+    ]) {
+      assert.ok(declared(params).includes('build.build'))
+    }
+    assert.doesNotThrow(() => {
+      assertLinkHost(undefined)
+    })
+    assert.throws(() => {
+      assertLinkHost({ seat: 'production', linkHost: 'seat' })
+    }, /linkHost seat needs a development seat/)
   })
 
   it('publishes the develop app for the develop branch and for a seat', () => {
