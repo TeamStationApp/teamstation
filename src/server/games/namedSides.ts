@@ -1,4 +1,5 @@
 import { conflict } from '../../common/errors'
+import { bothSidesNamed } from '../../common/openSides'
 
 /** A game row's sides; a null side is open, its team not known yet. */
 export interface GameSideIds {
@@ -16,11 +17,14 @@ export type NamedSides<T extends GameSideIds> = T & {
 export const OPEN_SIDE_UNSCORED =
   "This game's team is TBD. Choose its team before scoring it."
 
-/** Whether both of a game's sides name a team. */
+/**
+ * Whether both of a game's sides name a team: the app's `hasNamedSides`
+ * (`common/openSides.ts`) for a row's snake_case ids, by the one rule.
+ */
 export function hasNamedSides<T extends GameSideIds>(
   game: T
 ): game is NamedSides<T> {
-  return game.home_team_id != null && game.away_team_id != null
+  return bothSidesNamed(game.home_team_id, game.away_team_id)
 }
 
 /**

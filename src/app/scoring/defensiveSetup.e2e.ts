@@ -17,6 +17,7 @@ import {
 import { asGameDetail, asRosterEntry } from '../../common/api'
 import { HttpError } from '../../common/errors'
 import { shortName } from '../../common/names'
+import { withNamedSides } from '../../common/openSides'
 import type { ScoringAction } from '../../common/scoring/actions'
 import { readLineups } from '../../common/scoring/lineupHistory'
 import { sameScoringMutation } from '../../common/scoring/scoringMutation'
@@ -358,7 +359,7 @@ async function open(fixture: Fixture = {}): Promise<{
       held.plays.map(gumbo => ({ gumbo })),
       held.currentPlay
     )
-  const fixtureGame = asGameDetail(game)
+  const fixtureGame = withNamedSides(asGameDetail(game))
   const context = {
     gamePk: 'g1',
     teams: teamsOf(fixtureGame),
