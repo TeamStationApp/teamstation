@@ -15,11 +15,8 @@ import { useContentInset } from './contentInset'
 export interface PillTab<Id extends string = string> {
   id: Id
   label: string
-  role?: 'tab' | 'button'
   /** Shown after the label, e.g. a count of videos. */
   badge?: string
-  /** Something happening now: a red dot before the label. */
-  live?: boolean
 }
 
 export interface PillTabsProps<Id extends string = string> {
@@ -124,8 +121,7 @@ export function PillTabs<Id extends string = string>(
           key={tab.id}
           label={tab.label}
           badge={tab.badge}
-          live={tab.live}
-          role={tab.role ?? 'tab'}
+          role="tab"
           selected={tab.id === selected}
           size={size}
           dense={dense}
@@ -158,12 +154,17 @@ export function PillTabs<Id extends string = string>(
 export interface PillFaceProps {
   label: string
   badge?: string
-  live?: boolean
   selected?: boolean
   size?: 'regular' | 'compact' | 'small'
   dense?: boolean
   /** Drawn before the label, inside the pill: a `ButtonIcon` or a vector. */
   icon?: React.ReactNode
+  /**
+   * A fill of its own, with a white label, in place of the selected and idle
+   * colours: `live` red, `replay` green (a game hero's Live / Replay). The
+   * size's height, padding, radius, shadow and label are kept.
+   */
+  tone?: 'live' | 'replay'
 }
 
 /**
@@ -173,13 +174,19 @@ export interface PillFaceProps {
 export function PillFace({
   label,
   badge,
-  live = false,
   selected = true,
   size = 'compact',
   dense = false,
-  icon
+  icon,
+  tone
 }: PillFaceProps): React.ReactElement {
   const styles = getStyles(useTheme())
+  const toned =
+    tone === 'live'
+      ? styles.pillLive
+      : tone === 'replay'
+        ? styles.pillReplay
+        : undefined
   const compact = size === 'compact'
   const small = size === 'small'
   return (
@@ -190,10 +197,9 @@ export function PillFace({
         compact && styles.pillCompact,
         small && styles.pillSmall,
         dense && styles.pillDense,
-        selected ? styles.pillActive : styles.pillIdle
+        toned ?? (selected ? styles.pillActive : styles.pillIdle)
       ]}
     >
-      {live && <View testID="pill-live-dot" style={styles.liveDot} />}
       {icon}
       <Text
         selectable={false}
@@ -202,7 +208,11 @@ export function PillFace({
           styles.label,
           compact && styles.labelCompact,
           small && styles.labelSmall,
-          selected ? styles.labelActive : styles.labelIdle
+          toned != null
+            ? styles.labelToned
+            : selected
+              ? styles.labelActive
+              : styles.labelIdle
         ]}
       >
         {label}
@@ -231,7 +241,6 @@ export function usePillLabelColor(selected = true): string {
 export function PillButton({
   label,
   badge,
-  live = false,
   selected = true,
   size = 'compact',
   dense = false,
@@ -241,7 +250,8 @@ export function PillButton({
   accessibilityLabel = label,
   testID,
   icon,
-  hitSlop
+  hitSlop,
+  tone
 }: PillFaceProps & {
   role?: 'tab' | 'button'
   onPress?: () => void
@@ -273,30 +283,25 @@ export function PillButton({
         styles.target,
         small && styles.targetSmall,
         hitSlop != null && styles.targetFlush,
-        pressed && !selected && styles.targetPressed,
+        // A toned pill is an action, not a selected tab: it dims when pressed.
+        pressed && (!selected || tone != null) && styles.targetPressed,
         disabled && styles.disabled
       ]}
     >
       <PillFace
         label={label}
         badge={badge}
-        live={live}
         selected={selected}
         size={size}
         dense={dense}
         icon={icon}
+        tone={tone}
       />
     </Pressable>
   )
 }
 
 const getStyles = cacheStyles((theme: Theme) => ({
-  liveDot: {
-    width: theme.rem(0.5),
-    height: theme.rem(0.5),
-    borderRadius: theme.rem(0.25),
-    backgroundColor: theme.liveColor
-  },
   scrollContent: {
     paddingHorizontal: theme.rem(theme.spaceXsRem),
     // Room for the shadow. Without it the strip's own overflow cuts the lift
@@ -385,6 +390,12 @@ const getStyles = cacheStyles((theme: Theme) => ({
   pillActive: {
     backgroundColor: theme.pillActiveBackground
   },
+  pillLive: {
+    backgroundColor: theme.liveActionColor
+  },
+  pillReplay: {
+    backgroundColor: theme.replayActionColor
+  },
   label: {
     fontFamily: theme.semiBoldTextFont,
     fontSize: theme.rem(0.9375),
@@ -401,6 +412,10 @@ const getStyles = cacheStyles((theme: Theme) => ({
   },
   labelActive: {
     color: theme.pillActiveTextColor
+  },
+  // White, as on the live pill: the fill is fixed, so the label is too.
+  labelToned: {
+    color: '#FFFFFF'
   },
   badge: {
     fontFamily: theme.semiBoldTextFont,
