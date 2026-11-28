@@ -9361,6 +9361,37 @@
       "file": "e2e/tests/streaming/codecs/switch.e2e.ts"
     },
     {
+      "id": "streaming/resolution/range#refused",
+      "title": "Pictures outside 720p to 1080p are refused in either codec with the size on the camera, and 720p at 60 fps is taken",
+      "kind": "e2e",
+      "covers": [
+        "e2e/rigs/streaming/codecCamera.ts",
+        "src/server/live/**",
+        "src/common/api.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [
+        "web",
+        "api"
+      ],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 5,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "streaming/resolution/range",
+      "file": "e2e/tests/streaming/resolution/range.e2e.ts"
+    },
+    {
       "id": "streaming/soak/two-hour#six-surfaces",
       "title": "A two-hour game streams to six watching surfaces through scrubs, cuts, outages and relaunches without a stall or memory growth",
       "kind": "e2e",
