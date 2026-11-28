@@ -46,7 +46,7 @@ import { teamsOfRow } from '../../common/teamLists'
 import { lockPlayerEdits } from '../admin/people'
 import type { ValkeyCache } from '../cache/valkeyCache'
 import { lockGameTeams } from '../db/advisoryLocks'
-import { atomic } from '../db/atomic'
+import { afterCommit, atomic } from '../db/atomic'
 import type { Database, EventsTable } from '../db/database'
 import { resolvedFenceDistance } from '../games/fenceDistance'
 import { requireNamedSides } from '../games/namedSides'
@@ -1191,8 +1191,18 @@ export async function postGamePlays<A extends PostAnswer = 'all'>(
     return answer
   })
     .then(async result => {
-      if (refreshDelay != null && !db.isTransaction)
-        scheduleRadarRefresh(db, gameId, refreshDelay)
+      if (refreshDelay != null) {
+        const delay = refreshDelay
+        if (!db.isTransaction) scheduleRadarRefresh(db, gameId, delay)
+        // In a caller's transaction, as the first post on a game with an
+        // open side runs in the one that filled it: once that commits. One
+        // `atomic` did not open (a seed's) queues nothing, and refreshes
+        // nothing, as before.
+        else
+          await afterCommit(db, async outside => {
+            scheduleRadarRefresh(outside, gameId, delay)
+          }).catch(() => undefined)
+      }
       // Before the first pitch the at-bat is folded as `GET /events` folds
       // it, from what the post read: the replay runs after the commit, or,
       // in a caller's transaction, once this post's part of it is done.
