@@ -22,18 +22,20 @@ import {
 import { browserCoverageCollector } from '../../../e2e/rigs/browserCoverage'
 import {
   aimLanding,
+  placeFielder,
+  placeOffered,
+  setTrajectory,
+  tapOffered
+} from '../../../e2e/rigs/fieldPointer'
+import {
   aimLandingAt,
   dropOfferedRunner,
   groundPoint,
   installSceneProbe,
   measuredBoard,
-  placeFielder,
-  placeOffered,
   puppeteerDriver,
-  runnerAt,
-  setTrajectory,
-  tapOffered
-} from '../../../e2e/rigs/fieldPointer'
+  runnerAt
+} from '../../../e2e/rigs/fieldPointerLegacy'
 import { asGameDetail, type RosterEntry } from '../../common/api'
 import {
   defaultScoreboardSettings,

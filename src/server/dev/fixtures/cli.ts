@@ -8,6 +8,10 @@ import { runCoachGame } from './coachGame'
 import { runMessaging, runMessagingDated } from './messaging'
 import { runPackedLeague, runPackedLeagueLimit } from './packedLeague'
 import { runRefreshNotices } from './refreshNotices'
+import { runReplayGames } from './replayGames'
+import { runScoringGame } from './scoringGame'
+import { runScoringPreview } from './scoringPreview'
+import { runRosterEdit, runScoringSheets } from './scoringSheets'
 import { runSearch } from './search'
 import { runSponsors } from './sponsors'
 import { runStreaming } from './streaming'
@@ -37,7 +41,12 @@ export const WORLDS: Record<
   sponsors: runSponsors,
   tess: runTess,
   messaging: runMessaging,
-  'messaging-dated': runMessagingDated
+  'messaging-dated': runMessagingDated,
+  'replay-games': runReplayGames,
+  'scoring-game': runScoringGame,
+  'scoring-preview': runScoringPreview,
+  'scoring-sheets': runScoringSheets,
+  'roster-edit': runRosterEdit
 }
 
 export function refuseWithoutTestSettings(testSettings: boolean): void {

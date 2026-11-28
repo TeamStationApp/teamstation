@@ -9,7 +9,8 @@ import { PARK } from '../../src/common/scoring/park'
 import { signInTestAccount } from '../../src/test/passwordFixtures'
 import type { E2eContext, WebSession } from '../core/spec'
 import { clearSignInLimits } from './coach/coachApp'
-import { FIELD_SCENE_PROBE, groundPoint, measuredBoard } from './fieldPointer'
+import { FIELD_SCENE_PROBE } from './fieldPointer'
+import { groundPoint, measuredBoard } from './fieldPointerLegacy'
 import {
   expectSwapped,
   remotePitch,
