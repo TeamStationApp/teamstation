@@ -9,8 +9,6 @@ import {
 } from 'node:fs'
 import { join } from 'node:path'
 
-import { PNG } from 'pngjs'
-
 import { ChatEngine } from '../../../src/app/chat/engine/engine'
 import {
   approveLink,
@@ -230,85 +228,44 @@ export async function providerFor(
   }
 }
 
-/** The link preview scenario's pages on the stack's pages stand-in. */
-export interface PreviewPages {
-  /** A titled page with an image, readable from any origin. */
-  url: string
-  title: string
-  /** The same page without CORS headers, which a browser may not read. */
-  corsDeniedUrl: string
-  /** A page held for ten seconds; a HEAD with its `?probe=` answers 204 while held. */
-  pendingUrl: string
-}
+/**
+ * The link preview scenarios' destination: a real public page outside the
+ * app's own domain, whose host the app is willing to preview. The app refuses
+ * previews of any teamstation.app host, which rules out the stack's pages
+ * stand-in. Its copy can change, so a check reads only what is steady: a
+ * preview exists, has a title, and points at this host.
+ */
+export const PREVIEW_URL = 'https://edge.app/'
+export const PREVIEW_HOST = 'edge.app'
 
-/** A 96×64 PNG of the club's red, the preview card's thumbnail. */
-function cardImage(): string {
-  const png = new PNG({ width: 96, height: 64 })
-  for (let i = 0; i < png.data.length; i += 4) {
-    png.data[i] = 200
-    png.data[i + 1] = 30
-    png.data[i + 2] = 45
-    png.data[i + 3] = 255
-  }
-  return PNG.sync.write(png).toString('base64')
+/** A preview built from `PREVIEW_URL`: a non-empty title and its host. */
+export function assertPreviewOfDestination(
+  preview: { title?: string; url: string } | undefined
+): asserts preview is { title: string; url: string } {
+  assert(preview != null, 'The message must carry a link preview')
+  assert(
+    typeof preview.title === 'string' && preview.title.trim() !== '',
+    'The link preview must have a title'
+  )
+  assert.equal(new URL(preview.url).host, PREVIEW_HOST)
 }
 
 /**
- * Scripts the three pages the preview scenario links to, under a path of
- * this run's own, on `ctx.stack.pagesOrigin`.
+ * The page's title as it is served now (`og:title`, else `<title>`), read
+ * by the runner, so a check that a message never discloses it needs no copy.
  */
-export async function scriptPreviewPages(
-  ctx: HarnessContext
-): Promise<PreviewPages> {
-  const control = ctx.stack.control
-  const origin = ctx.stack.pagesOrigin
-  assert(control != null && origin != null, 'the stack has no pages stand-in')
-  const base = '/preview/' + randomUUID().slice(0, 8)
-  const title = 'Spring practice schedule ' + base.slice(-8)
-  const cors = { 'Access-Control-Allow-Origin': '*' }
-  const html = (image: string): string =>
-    '<!doctype html><html><head><meta charset="utf-8">' +
-    '<title>' +
-    title +
-    '</title>' +
-    '<meta property="og:title" content="' +
-    title +
-    '">' +
-    '<meta property="og:site_name" content="Practice Plans">' +
-    '<meta property="og:description" content="Fields, times and who brings the bats.">' +
-    '<meta property="og:image" content="' +
-    image +
-    '">' +
-    '</head><body><h1>' +
-    title +
-    '</h1></body></html>'
-  const image = origin + base + '/card.png'
-  await control.pages.script({
-    [base]: {
-      type: 'text/html; charset=utf-8',
-      body: html(image),
-      headers: cors
-    },
-    [base + '/card.png']: {
-      type: 'image/png',
-      body: cardImage(),
-      encoding: 'base64',
-      headers: cors
-    },
-    [base + '/denied']: { type: 'text/html; charset=utf-8', body: html(image) },
-    [base + '/pending']: {
-      type: 'text/html; charset=utf-8',
-      body: '<title>Delayed test page</title>',
-      holdMs: 10000,
-      probe: true
-    }
+export async function destinationTitle(): Promise<string> {
+  const response = await fetch(PREVIEW_URL, {
+    signal: AbortSignal.timeout(15000)
   })
-  return {
-    url: origin + base,
-    title,
-    corsDeniedUrl: origin + base + '/denied',
-    pendingUrl: origin + base + '/pending'
-  }
+  assert(response.ok, PREVIEW_URL + ' answered ' + response.status)
+  const html = await response.text()
+  const og = /<meta[^>]+property="og:title"[^>]+content="([^"]+)"/i.exec(
+    html
+  )?.[1]
+  const title = og ?? /<title>([^<]+)<\/title>/i.exec(html)?.[1]
+  assert(title != null && title.trim() !== '', PREVIEW_URL + ' has no title')
+  return title.trim()
 }
 
 /**
