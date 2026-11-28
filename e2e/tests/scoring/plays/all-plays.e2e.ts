@@ -19,7 +19,8 @@ import {
  * Videos from the first recorded pitch, its at-bats oldest first under the
  * pinned pills, a summary closing each half, each line opening into its
  * pitches. A member reads it; a non-member and a guest are asked to become
- * members, and the page never asks for the plays.
+ * members, and the page never asks for the plays. Following a game in
+ * progress, with a scorer at work, is `live-follow.e2e.ts`.
  */
 
 const MEMBERS_ONLY =
@@ -118,7 +119,8 @@ export default defineHarness({
   fixtures: ['plays-game'],
   exclusive: false,
   surfaces: {
-    // The game's page and its Plays tab draw nothing in 3D.
+    // The game's page and its Plays tab draw nothing in 3D: the scoring
+    // screen, which does, is `live-follow.e2e.ts`'s.
     'web-chromium': { devices: [], browser: { role: 'browser', needs: [] } }
   },
   services: [],
