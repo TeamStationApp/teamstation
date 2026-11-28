@@ -34,7 +34,7 @@ export default defineE2e({
     'Pictures outside 720p to 1080p are refused in either codec with the size on the camera, and 720p at 60 fps is taken',
   kind: 'e2e',
   covers: [
-    'e2e/rigs/streaming/codecCamera.ts',
+    'e2e/rigs/streaming/**',
     'src/server/live/**',
     'src/common/api.ts'
   ],
