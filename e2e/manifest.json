@@ -49401,6 +49401,63 @@
       "file": "e2e/tests/scoring/runners/double-steal.e2e.ts"
     },
     {
+      "id": "scoring/runners/menu-visibility#menu-visibility",
+      "title": "The bases and outs determine which double plays More offers",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/MoreMenu*.tsx",
+        "src/app/scoring/dropMenu.ts",
+        "src/app/scoring/DropMenuView.tsx",
+        "src/app/scoring/moreActions.ts",
+        "src/app/scoring/doublePlay.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "coach-game"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "hidden-element"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/runners/menu-visibility",
+      "file": "e2e/tests/scoring/runners/menu-visibility.e2e.ts"
+    },
+    {
       "id": "scoring/schedule-exit/clean-exit#exit-to-list",
       "title": "Exit Current Game returns Schedule to its list, and keeps an unsent play on the queue",
       "kind": "e2e",
