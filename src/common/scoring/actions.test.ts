@@ -35,6 +35,7 @@ import {
   TRAJECTORIES,
   untaggedAction,
   usesOverrideSlots,
+  usesRunnerChain,
   withoutBlankPlayers
 } from './actions'
 import { storedEventType } from './document'
@@ -1189,6 +1190,48 @@ describe('a fielder named by an empty position (U13)', function () {
         [5]
       )
     ).deep.equals({ type: 'ballInPlay', contact: 'swing', fielder: 'SS' })
+  })
+
+  it('maps the players of a saved pre-pitch error and takes pre-pitch choices only from the scorer', function () {
+    const pitch = {
+      type: 'pitch',
+      call: 'B',
+      retainPitchFor: [2],
+      beforeErrors: [
+        { runners: [1, 2], error: 3, reason: 'Throwing Error', event: 1 },
+        { runners: [0], error: 'SS', reason: 'Fielding Error' }
+      ]
+    } as const
+    const cleaned = cleanAction(pitch)
+    if ('problem' in cleaned) throw Error(cleaned.problem.message)
+    expect(actionFromTagSlots(cleaned.action, [10, 11, 12, 13])).deep.equals({
+      ...pitch,
+      retainPitchFor: [12],
+      beforeErrors: [
+        { ...pitch.beforeErrors[0], runners: [11, 12], error: 13 },
+        { ...pitch.beforeErrors[1], runners: [10] }
+      ]
+    })
+    expect(dictatedAction('pitch', pitch)).deep.equals({
+      action: { type: 'pitch', call: 'B' }
+    })
+  })
+
+  it('requires chain-aware replay for an explicit between-pitches origin and omits it from dictation', function () {
+    const ordinary = {
+      type: 'runnerMovement',
+      runner: 1,
+      to: '2B',
+      out: true,
+      reason: 'Caught Stealing'
+    }
+    const chain = { ...ordinary, betweenPitches: true }
+    expect(usesRunnerChain([ordinary])).equals(false)
+    expect(usesRunnerChain([chain])).equals(true)
+    expect(cleanAction(chain)).deep.equals({ action: chain })
+    expect(dictatedAction('runnerMovement', chain)).deep.equals({
+      action: ordinary
+    })
   })
 
   it('still reads a dictated position as whoever plays it, and nobody at an empty one', function () {

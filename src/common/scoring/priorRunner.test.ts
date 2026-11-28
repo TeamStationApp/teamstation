@@ -303,6 +303,67 @@ describe('prior runner corrections', () => {
       )
       expect(JSON.stringify(reopened.picture().current)).equals(before.current)
     })
+  it('keeps ball two’s tag when a correction removes a delayed wild pitch on ball one', async () => {
+    const { session: s, store } = priorRunnerFixture('occupied')
+    const index = s.state.liveData.plays.currentPlay!.about.atBatIndex
+    const actions: ScoringAction[] = [
+      { type: 'pitch', call: 'B' },
+      { type: 'pitch', call: 'B' },
+      {
+        type: 'runnerMovement',
+        runner: 100,
+        to: '3B',
+        reason: 'Wild Pitch',
+        pitchReference: { atBatIndex: index, index: 1 }
+      },
+      {
+        type: 'runnerMovement',
+        runner: 101,
+        to: '2B',
+        reason: 'Wild Pitch',
+        pitchReference: { atBatIndex: index, index: 0 }
+      },
+      ...Array<ScoringAction>(3).fill({ type: 'pitch', call: 'C' }),
+      { type: 'gameFlow', kind: 'closePlay' }
+    ]
+    for (const action of actions)
+      expect(s.apply(action).problems).deep.equals([])
+    const before = s.picture().plays.get(index)!
+    const ballTwo = tagTargets(before).find(target => target.eventIndex === 2)!
+    expect(s.setEventTag(ballTwo.id, 'second pitch')).equals(true)
+    await s.flush()
+
+    const corrected = returnPriorRunner(s.opening, s.actions, s.state, 101, 1)!
+    expect(corrected).not.equals(null)
+    expect(s.sync(corrected.log, corrected.retainedEvents, true)).deep.equals(
+      []
+    )
+    const after = s.picture().plays.get(index)!
+    expect(tagTargets(after).find(target => target.eventIndex === 1)).includes({
+      id: ballTwo.id,
+      tag: 'second pitch'
+    })
+    await s.flush()
+    const reopened = await ScoringSession.open(
+      store,
+      s.gameId,
+      {
+        gamePk: s.gameId,
+        teams: s.opening.gameData.teams,
+        setup: setupOf(s.opening)
+      },
+      { setTimer: () => null, clearTimer: () => undefined }
+    )
+    expect(
+      tagTargets(reopened.picture().plays.get(index)!).find(
+        target => target.eventIndex === 1
+      )
+    ).includes({
+      id: ballTwo.id,
+      tag: 'second pitch'
+    })
+  })
+
   for (const throws of [1, 2])
     it(`preserves ${throws} acknowledged pickoff identities when an earlier steal is removed`, async () => {
       const { session: s, store } = priorRunnerFixture('occupied')
