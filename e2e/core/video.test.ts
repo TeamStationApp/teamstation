@@ -21,6 +21,7 @@ import { describe, it } from 'mocha'
 import { BlockedError } from './result'
 import { toolPath } from './tools'
 import {
+  decodeComplaints,
   decodeFirstFrame,
   eachGrayFrame,
   encode,
@@ -413,6 +414,38 @@ describe('the video layer: FFmpeg’s log', function () {
   })
 })
 
+describe('the video layer: decodeComplaints', function () {
+  it('answers what FFmpeg said, an exit with nothing said, and nothing for a clean decode', async function () {
+    const clean = fakeSpawn(new Uint8Array(0))
+    expect(await decodeComplaints('https://x.test/a.m3u8', clean.run)).equals(
+      ''
+    )
+    expect(clean.calls[0].join(' ')).equals(
+      '-nostdin -hide_banner -v error -i https://x.test/a.m3u8 -f null -'
+    )
+    const said = 'Invalid NAL unit size'
+    expect(
+      await decodeComplaints('a', fakeSpawn(new Uint8Array(0), 0, said).run)
+    ).equals(said)
+    expect(
+      await decodeComplaints('a', fakeSpawn(new Uint8Array(0), 1).run)
+    ).equals('exit 1')
+  })
+
+  it('rejects when FFmpeg cannot be started', async function () {
+    const missing = (() => {
+      const child = new EventEmitter() as EventEmitter & {
+        stderr: PassThrough
+      }
+      child.stderr = new PassThrough()
+      setImmediate(() => child.emit('error', new Error('spawn ENOENT')))
+      return child
+    }) as any
+    const failed = await decodeComplaints('a', missing).catch(String)
+    expect(failed).contains('could not start: spawn ENOENT')
+  })
+})
+
 describe('the video layer: runFfmpeg', function () {
   it('runs the run’s FFmpeg with the arguments, and names its log when it fails', async function () {
     const handed = process.env.TS_E2E_FFMPEG
@@ -598,6 +631,20 @@ describe('the video layer: pictures compared and read', function () {
     expect(() => ocrBox('a.png', box, 's.png', unread.run)).throws(
       'no tessdata'
     )
+  })
+
+  it('reads the digits of a cut and nothing else, and names a failed tool', async function () {
+    const { ocrDigits } = await import('./video')
+    const ok = fakeRun(() => ({ stdout: '0003112\n' }))
+    expect(ocrDigits('s.png', ok.run)).equals('0003112')
+    expect(ok.calls).has.length(1)
+    expect(ok.calls[0].file).equals(toolPath('tesseract'))
+    expect(ok.calls[0].args).deep.equals([
+      ...['s.png', 'stdout', '--psm', '7'],
+      ...['-c', 'tessedit_char_whitelist=0123456789']
+    ])
+    const bad = fakeRun(() => ({ status: 1, stderr: 'no tessdata' }))
+    expect(() => ocrDigits('s.png', bad.run)).throws('no tessdata')
   })
 
   it('cuts a recording into timed numbered pictures', async function () {

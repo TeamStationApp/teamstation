@@ -766,6 +766,33 @@ export async function runFfmpeg(
 }
 
 /**
+ * What the run's FFmpeg complains of while it decodes the whole of `input`, a
+ * file or a playlist's URL: '' for one that decodes cleanly. Rejects only
+ * when FFmpeg cannot be started; a decode that fails is a complaint too.
+ */
+export async function decodeComplaints(
+  input: string,
+  run: StreamTool = spawn
+): Promise<string> {
+  const ffmpeg = toolPath('ffmpeg')
+  const child = run(
+    ffmpeg,
+    ['-nostdin', '-hide_banner', '-v', 'error', '-i', input, '-f', 'null', '-'],
+    { stdio: ['ignore', 'ignore', 'pipe'] }
+  )
+  const log = stderrTail(child)
+  return await new Promise<string>((resolve, reject) => {
+    child.on('error', error => {
+      reject(new Error(`FFmpeg (${ffmpeg}) could not start: ${error.message}`))
+    })
+    child.on('close', code => {
+      const said = log()
+      resolve(code === 0 || said !== '' ? said : `exit ${code}`)
+    })
+  })
+}
+
+/**
  * Every video frame's presentation time in a recording, in seconds and in
  * order, as ffprobe lists its packets.
  */
@@ -1012,6 +1039,22 @@ export function ocrBox(
   const read = run(toolPath('tesseract'), [scratch, 'stdout', '--psm', '7'])
   if (read.status !== 0) {
     throw new Error(`tesseract could not read the box: ${read.stderr}`)
+  }
+  return read.stdout.trim()
+}
+
+/**
+ * The digits on a picture `cutBox` has left at `scratch`, read with tesseract
+ * on one line and as digits alone, so a 0 is never an O. For a counter in a
+ * font no digit matcher knows.
+ */
+export function ocrDigits(scratch: string, run: RunTool = runTool): string {
+  const read = run(toolPath('tesseract'), [
+    ...[scratch, 'stdout', '--psm', '7'],
+    ...['-c', 'tessedit_char_whitelist=0123456789']
+  ])
+  if (read.status !== 0) {
+    throw new Error(`tesseract could not read the digits: ${read.stderr}`)
   }
   return read.stdout.trim()
 }

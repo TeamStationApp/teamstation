@@ -766,8 +766,15 @@ export function boxesIn(data: Buffer, start: number, end: number): Box[] {
   return boxes
 }
 
-/** The chain of boxes from `moov` down to the video track's `hvcC`. */
-export function hvcCPath(init: Buffer): Box[] | undefined {
+/**
+ * The chain of boxes from `moov` down to the video track's decoder
+ * configuration: the first `stsd` entry of one of `entries`, then its `config`.
+ */
+function sampleConfigPath(
+  init: Buffer,
+  entries: readonly string[],
+  config: string
+): Box[] | undefined {
   const moov = boxesIn(init, 0, init.length).find(box => box.type === 'moov')
   if (moov == null) return undefined
   for (const trak of boxesIn(init, moov.start + 8, moov.end)) {
@@ -785,18 +792,28 @@ export function hvcCPath(init: Buffer): Box[] | undefined {
       parent = child
     }
     if (parent.type !== 'stsd') continue
-    const entry = boxesIn(init, parent.start + 16, parent.end).find(
-      box => box.type === 'hvc1' || box.type === 'hev1'
+    const entry = boxesIn(init, parent.start + 16, parent.end).find(box =>
+      entries.includes(box.type)
     )
     if (entry == null) continue
     // A visual sample entry's own fields come before its child boxes.
-    const hvcC = boxesIn(init, entry.start + 8 + 78, entry.end).find(
-      box => box.type === 'hvcC'
+    const found = boxesIn(init, entry.start + 8 + 78, entry.end).find(
+      box => box.type === config
     )
-    if (hvcC == null) continue
-    return [...path, entry, hvcC]
+    if (found == null) continue
+    return [...path, entry, found]
   }
   return undefined
+}
+
+/** The chain of boxes from `moov` down to the video track's `hvcC`. */
+export function hvcCPath(init: Buffer): Box[] | undefined {
+  return sampleConfigPath(init, ['hvc1', 'hev1'], 'hvcC')
+}
+
+/** The chain of boxes from `moov` down to the video track's `avcC`. */
+export function avcCPath(init: Buffer): Box[] | undefined {
+  return sampleConfigPath(init, ['avc1', 'avc3'], 'avcC')
 }
 
 /** The parameter sets in an `hvcC`, and its NAL length size. */
@@ -857,6 +874,42 @@ export function hvcCWith(hvcC: Buffer, added: Buffer[]): Buffer {
     }
   }
   return Buffer.concat(parts)
+}
+
+/**
+ * The SPS and PPS units of an AVCDecoderConfigurationRecord, its NAL length
+ * size, and where what follows them starts: five bytes of profile, level and
+ * length size, a count of SPS (low five bits) each behind a 16-bit length,
+ * then a count of PPS, the same. What follows them, the high profiles'
+ * chroma and bit depth, repeats what the SPS says.
+ */
+export function avcCUnits(avcC: Buffer): {
+  sps: Buffer[]
+  pps: Buffer[]
+  lengthSize: number
+  rest: number
+} {
+  const lists: Buffer[][] = []
+  let at = 5
+  for (const mask of [0x1f, 0xff]) {
+    if (at >= avcC.length) throw new RangeError('a short avcC')
+    const count = avcC[at++] & mask
+    const units: Buffer[] = []
+    for (let i = 0; i < count; i++) {
+      if (at + 2 > avcC.length) throw new RangeError('a short avcC')
+      const length = avcC.readUInt16BE(at)
+      if (at + 2 + length > avcC.length) throw new RangeError('a short avcC')
+      units.push(avcC.subarray(at + 2, at + 2 + length))
+      at += 2 + length
+    }
+    lists.push(units)
+  }
+  return {
+    sps: lists[0],
+    pps: lists[1],
+    lengthSize: (avcC[4] & 3) + 1,
+    rest: at
+  }
 }
 
 /**

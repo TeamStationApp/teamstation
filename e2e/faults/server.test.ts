@@ -1130,7 +1130,7 @@ describe('the fault server’s command line', function () {
     )
     const act = remux!(new PagesStandIn())
     expect(await act({ action: 'ingest-files', videoId: 'vid_1' })).deep.equals(
-      { live: { port: 1936 }, names: [], master: '' }
+      { live: { port: 1936 }, names: [], sizes: {}, master: '' }
     )
     // The media family's actions are the route's too.
     const refusal = await act({ action: 'none' }).catch(messageOf)

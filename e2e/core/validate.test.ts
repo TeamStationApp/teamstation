@@ -193,7 +193,7 @@ describe('the streaming tree under --strict', function () {
   )
 
   it('holds every streaming spec to the old vocabulary and the shaping check, and finds nothing', function () {
-    expect(specs).has.length(14)
+    expect(specs).has.length(16)
     for (const file of specs) {
       expect(oldVocabularyProblems(loadSpec(file, ROOT)), file).deep.equals([])
     }

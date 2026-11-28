@@ -1,6 +1,6 @@
 import { expect } from 'chai'
 import type { spawn } from 'child_process'
-import { ChildProcess, execFileSync } from 'child_process'
+import { ChildProcess, execFileSync, spawnSync } from 'child_process'
 import {
   appendFileSync,
   chmodSync,
@@ -19,10 +19,20 @@ import { createServer, type Server, Socket } from 'net'
 import { tmpdir } from 'os'
 import { basename, join } from 'path'
 
-import { CODEC_REFUSAL } from '../../common/api'
+import {
+  type FlvForm,
+  FlvReader,
+  type FlvTag,
+  parseRtmpUrl,
+  RtmpPublisher
+} from '../../../e2e/publisher/rtmpPublish'
+import { STREAM_REFUSAL_PREFIXES } from '../../common/api'
 import { remuxToHls, remuxToHlsArgs, VIDEO_FILE } from '../media/ffmpeg'
 import { fileForRemux, timelineHole } from './finishVideo'
 import {
+  avcHeaderBody,
+  avcParameterSetNals,
+  configuredAvcInit,
   configuredInit,
   hevcHeaderBody,
   hevcInit,
@@ -44,24 +54,29 @@ import {
   attachSessionForTest,
   CAPTURE_LAG_MAX_MS,
   CAPTURE_LEAD_MAX_MS,
+  classifyEnhancedAvc,
   clearLive,
   clearLiveSettled,
   codecName,
-  codecRefusal,
   configureIngest,
   continuationFromCapture,
+  familyOf,
   finalSegments,
   forcePublishForTest,
+  FOURCC_AVC,
   hideKey,
   ingestBound,
+  ingestPort,
   isPublishableKey,
   keyFromSession,
   LIVE_PLAYLIST_NAME,
   type LiveEvent,
   nextSegmentNumber,
   playlistContinuation,
+  promoteWriterInit,
   publishArrivedForTest,
   publishGoneForTest,
+  refusalOf,
   reopenPlaylist,
   resetForTest,
   restartDelay,
@@ -217,7 +232,7 @@ describe('live ingest', function () {
     expect(reports.at(-1)?.status.ingress.lastReceivedAt).greaterThan(first)
   })
 
-  it('does not count a connect that never shows HEVC as received bytes', function () {
+  it('does not count a connect that never shows a codec it takes as received bytes', function () {
     setLive(KEY, spec())
     const session = {
       id: 'clock-refused',
@@ -230,7 +245,7 @@ describe('live ingest', function () {
     session.inBytes = 90
     tickSamplerForTest()
     expect(statusFor(KEY)?.ingress.lastReceivedAt).equals(null)
-    session.videoCodec = 7
+    session.videoCodec = 0x76703039
     session.inBytes = 140
     tickSamplerForTest()
     expect(statusFor(KEY)?.ingress.publishing).equals(false)
@@ -277,18 +292,147 @@ describe('live ingest', function () {
     expect(codecName('HVC1')).equals('hvc1')
   })
 
-  it('takes HEVC and turns everything else away by name', function () {
-    expect(codecRefusal(1752589105)).equals(null)
-    expect(codecRefusal(12)).equals(null)
-    expect(codecRefusal('hev1')).equals(null)
+  it('takes H.264 and HEVC and turns everything else away by name', function () {
+    for (const codec of [
+      7,
+      FOURCC_AVC,
+      'avc1',
+      'AVC3',
+      'H264',
+      12,
+      1752589105,
+      'hvc1',
+      'hev1',
+      'hevc',
+      'h265'
+    ]) {
+      expect(refusalOf(codec, undefined), String(codec)).equals(null)
+    }
     // Not known yet: the metadata arrives a moment after the publish starts,
     // and refusing on that would refuse everybody.
-    expect(codecRefusal(0)).equals(null)
-    expect(codecRefusal(undefined)).equals(null)
+    expect(refusalOf(0, undefined)).equals(null)
+    expect(refusalOf('', undefined)).equals(null)
+    expect(refusalOf(undefined, 'hevc')).equals(null)
 
-    expect(codecRefusal(7)).contains('H.264')
-    expect(codecRefusal(1635148593)).contains('H.264')
-    expect(codecRefusal('av01')).contains('av01')
+    expect(refusalOf(0x76703039, undefined)).equals(
+      'TeamStation takes H.264 and HEVC. This stream is vp09, which it cannot store.'
+    )
+    expect(refusalOf('av01', 'h264')).equals(
+      'TeamStation takes H.264 and HEVC. This stream is av01, which it cannot store.'
+    )
+    expect(refusalOf(2, undefined)).contains('codec 2')
+    expect(
+      refusalOf(0x76703039, undefined)?.startsWith(STREAM_REFUSAL_PREFIXES[0])
+    ).equals(true)
+  })
+
+  it('holds a recording to the codec it began with', function () {
+    const switched = (codec: string): string =>
+      `What happened? This stream has already been started with ${codec} and therefore must be streamed with the same codec. End the stream and start a new stream to switch codecs.`
+    expect(refusalOf(FOURCC_AVC, 'hevc')).equals(switched('HEVC'))
+    expect(refusalOf(7, 'hevc')).equals(switched('HEVC'))
+    expect(refusalOf(1752589105, 'h264')).equals(switched('H.264'))
+    expect(refusalOf(12, 'h264')).equals(switched('H.264'))
+    expect(refusalOf('hev1', 'hevc'), 'hev1 onto hvc1').equals(null)
+    expect(refusalOf('avc3', 'h264')).equals(null)
+    expect(switched('HEVC').startsWith(STREAM_REFUSAL_PREFIXES[1])).equals(true)
+    expect(familyOf('mp4a')).equals(undefined)
+  })
+
+  it('says what an Enhanced RTMP H.264 packet is, and leaves every other alone', function () {
+    const header = avcHeaderBody('enhanced', avcParameterSetNals(1))
+    const start = { flags: 0, dts: 40, data: header }
+    classifyEnhancedAvc(start)
+    expect(start).deep.include({ flags: 2, codec_id: FOURCC_AVC })
+
+    // A keyframe's CodedFrames, 66 ms of composition time after its fourcc.
+    const keyframe = {
+      flags: 0,
+      dts: 100,
+      data: Buffer.concat([
+        Buffer.from([0x91]),
+        Buffer.from('avc1', 'latin1'),
+        Buffer.from([0, 0, 66, 0, 0, 0, 1, 0x65])
+      ])
+    }
+    classifyEnhancedAvc(keyframe)
+    expect(keyframe).deep.include({ flags: 3, codec_id: FOURCC_AVC, pts: 166 })
+
+    const picture = {
+      flags: 0,
+      dts: 133,
+      data: Buffer.concat([
+        Buffer.from([0xa1]),
+        Buffer.from('avc1', 'latin1'),
+        Buffer.from([0xff, 0xff, 0xf0, 0, 0, 0, 1, 0x41])
+      ])
+    }
+    classifyEnhancedAvc(picture)
+    expect(picture, 'a negative composition time').deep.include({
+      flags: 4,
+      pts: 117
+    })
+
+    const framesX = {
+      flags: 0,
+      dts: 166,
+      data: Buffer.concat([
+        Buffer.from([0xa3]),
+        Buffer.from('avc1', 'latin1'),
+        Buffer.from([0, 0, 0, 1, 0x41])
+      ])
+    }
+    classifyEnhancedAvc(framesX)
+    expect(framesX).deep.include({ flags: 4, codec_id: FOURCC_AVC })
+    expect('pts' in framesX, 'CodedFramesX has no composition time').equals(
+      false
+    )
+
+    const end = {
+      flags: 0,
+      dts: 200,
+      data: Buffer.concat([Buffer.from([0x92]), Buffer.from('avc1', 'latin1')])
+    }
+    classifyEnhancedAvc(end)
+    // Not 0, a sound header's, nor any other the server keeps something of.
+    expect(end, 'SequenceEnd').deep.include({ flags: 6, codec_id: FOURCC_AVC })
+
+    const colour = {
+      flags: 0,
+      dts: 200,
+      data: Buffer.concat([
+        Buffer.from([0x94]),
+        Buffer.from('avc1', 'latin1'),
+        Buffer.from([2, 0, 9])
+      ])
+    }
+    classifyEnhancedAvc(colour)
+    expect(colour, 'Metadata').deep.include({ flags: 6, codec_id: FOURCC_AVC })
+
+    for (const data of [
+      hevcHeaderBody('enhanced', parameterSetNals(1)),
+      avcHeaderBody('classic', avcParameterSetNals(1)),
+      Buffer.from([0x90, 0x61]),
+      undefined
+    ]) {
+      const packet = { flags: 4, dts: 0, codec_id: 7, data }
+      classifyEnhancedAvc(packet)
+      expect(packet).deep.equals({ flags: 4, dts: 0, codec_id: 7, data })
+    }
+  })
+
+  it('takes an H.264 or an HEVC init segment for a whole one', function () {
+    const dir = mkdtempSync(join(LIVE_TMP, 'promote-'))
+    for (const init of [
+      configuredAvcInit(avcParameterSetNals(1)),
+      configuredInit(parameterSetNals(1))
+    ]) {
+      writeFileSync(join(dir, WRITER_INIT_NAME), init)
+      expect(promoteWriterInit(dir)).equals(true)
+      expect(readFileSync(join(dir, 'init.mp4')).equals(init)).equals(true)
+    }
+    writeFileSync(join(dir, WRITER_INIT_NAME), Buffer.from('not a box'))
+    expect(promoteWriterInit(dir)).equals(false)
   })
 
   it('keeps the stream key out of anything it says', function () {
@@ -539,6 +683,15 @@ interface Broadcast {
   postPublish: (session: unknown) => string | null
   donePublish: (session: unknown) => void
   subscribers: Map<string, { close?: () => void }>
+  broadcastMessage: (packet: {
+    flags: number
+    dts: number
+    pts?: number
+    codec_id?: number
+    codec_type?: number
+    size?: number
+    data?: Buffer
+  }) => void
 }
 interface NmsContext {
   eventEmitter: {
@@ -590,9 +743,31 @@ describe('a publisher replaced by its own reconnect', function () {
     return session
   }
 
-  /** What the RTMP session does when its client asks to publish. */
-  function push(session: TestSession): string | null {
-    return broadcast.postPublish(session)
+  /**
+   * What the RTMP session does when its client asks to publish, then the
+   * sequence header an encoder sends first: an HEVC one, or for
+   * `{ header: 'h264' }` an H.264 one, or none.
+   */
+  function push(
+    session: TestSession,
+    { header = 'hevc' }: { header?: 'hevc' | 'h264' | 'none' } = {}
+  ): string | null {
+    const refused = broadcast.postPublish(session)
+    if (header !== 'none') {
+      send(
+        session,
+        header === 'hevc' ? enhancedHevcHeader() : enhancedAvcHeader()
+      )
+    }
+    return refused
+  }
+
+  /** What the RTMP session does with a packet: hands it to its broadcast. */
+  const send = (
+    session: TestSession,
+    packet: Parameters<Broadcast['broadcastMessage']>[0]
+  ): void => {
+    session.broadcast?.broadcastMessage?.(packet)
   }
 
   beforeEach(function () {
@@ -763,6 +938,24 @@ describe('a publisher replaced by its own reconnect', function () {
     expect(statusFor(KEY)?.ingress.bytesPerSecond).equals(2048)
   })
 
+  it('hears the newcomer from then on, and nothing more of the one it replaced', function () {
+    const dead = publisher('dead')
+    push(dead)
+    tickSamplerForTest()
+    tickSamplerForTest()
+    const back = publisher('back')
+    push(back)
+    const held = broadcast as unknown as { rtmpVideoHeader: Buffer | null }
+    const header = held.rtmpVideoHeader
+    expect(header).not.equals(null)
+
+    // What the dead one had sent, read late.
+    send(dead, enhancedAvcHeader())
+    expect(held.rtmpVideoHeader).equals(header)
+    expect(events.filter(event => event.type === 'rejected')).length(0)
+    expect(statusFor(KEY)?.ingress.publishing).equals(true)
+  })
+
   it('ends the stream when its publisher disconnects', function () {
     const leaving = publisher('leaving')
     push(leaving)
@@ -776,15 +969,19 @@ describe('a publisher replaced by its own reconnect', function () {
     )
   })
 
+  const VP9 = 0x76703039
+  const refusals = (): LiveEvent[] =>
+    events.filter(
+      event =>
+        event.type === 'publishEnded' &&
+        STREAM_REFUSAL_PREFIXES.some(prefix => event.reason.startsWith(prefix))
+    )
+  const started = (): number =>
+    events.filter(event => event.type === 'publishStarted').length
+
   it('looks at the codec of every publish on a key, not only its first', function () {
     const withCodec = (id: string, videoCodec: number): TestSession =>
       Object.assign(publisher(id), { videoCodec })
-    const refusals = (): LiveEvent[] =>
-      events.filter(
-        event =>
-          event.type === 'publishEnded' &&
-          event.reason.startsWith(CODEC_REFUSAL)
-      )
 
     const hevc = withCodec('hevc', 12)
     push(hevc)
@@ -792,14 +989,170 @@ describe('a publisher replaced by its own reconnect', function () {
     expect(refusals(), 'HEVC goes through').deep.equals([])
     broadcast.donePublish(hevc)
 
-    push(withCodec('first refused', 7))
+    push(withCodec('first refused', VP9), { header: 'none' })
     tickSamplerForTest()
-    expect(refusals().length, 'H.264 after HEVC').equals(1)
+    expect(refusals().length, 'VP9 after HEVC').equals(1)
     expect(statusFor(KEY)?.ingress.publishing).equals(false)
 
-    push(withCodec('second refused', 7))
+    push(withCodec('second refused', VP9), { header: 'none' })
     tickSamplerForTest()
-    expect(refusals().length, 'H.264 after H.264').equals(2)
+    expect(refusals().length, 'VP9 after VP9').equals(2)
+
+    const h264 = withCodec('h264', 7)
+    push(h264)
+    tickSamplerForTest()
+    expect(refusals().length, 'H.264 with nothing recorded yet').equals(2)
+    expect(statusFor(KEY)?.ingress.publishing).equals(true)
+  })
+
+  it('turns a publish in the other codec away from a recording, whatever spells it', function () {
+    const dir = spec().hlsDir
+    mkdirSync(dir, { recursive: true })
+    try {
+      writeFileSync(join(dir, 'init.mp4'), configuredInit(parameterSetNals(1)))
+      const avc = Object.assign(publisher('h264 onto HEVC'), {
+        videoCodec: FOURCC_AVC
+      })
+      push(avc, { header: 'h264' })
+      tickSamplerForTest()
+      expect(
+        refusals().map(event => event.type === 'publishEnded' && event.reason)
+      ).deep.equals([
+        'What happened? This stream has already been started with HEVC and therefore must be streamed with the same codec. End the stream and start a new stream to switch codecs.'
+      ])
+      expect(statusFor(KEY)?.ingress.publishing).equals(false)
+
+      writeFileSync(
+        join(dir, 'init.mp4'),
+        configuredAvcInit(avcParameterSetNals(1))
+      )
+      push(Object.assign(publisher('HEVC onto H.264'), { videoCodec: 'hev1' }))
+      tickSamplerForTest()
+      expect(refusals()).length(2)
+      const second = refusals()[1]
+      expect(second.type === 'publishEnded' ? second.reason : '').contains(
+        'started with H.264'
+      )
+
+      const same = Object.assign(publisher('H.264 again'), { videoCodec: 7 })
+      push(same, { header: 'h264' })
+      tickSamplerForTest()
+      expect(refusals(), 'the same codec').length(2)
+      expect(started()).equals(1)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  /** An Enhanced RTMP H.264 sequence header as node-media-server parsed it. */
+  const enhancedAvcHeader = (): Parameters<
+    Broadcast['broadcastMessage']
+  >[0] => {
+    const data = avcHeaderBody('enhanced', avcParameterSetNals(1))
+    return {
+      flags: 0,
+      dts: 0,
+      pts: 0,
+      codec_id: 0,
+      codec_type: 9,
+      size: data.length,
+      data
+    }
+  }
+
+  /** An Enhanced RTMP HEVC sequence header as node-media-server parsed it. */
+  function enhancedHevcHeader(): Parameters<Broadcast['broadcastMessage']>[0] {
+    const data = hevcHeaderBody('enhanced', parameterSetNals(1))
+    return {
+      flags: 2,
+      dts: 0,
+      pts: 0,
+      codec_id: 0x68766331,
+      codec_type: 9,
+      size: data.length,
+      data
+    }
+  }
+
+  it('decides at the sequence header, not a tick later, for a publish that sent no metadata', function () {
+    const dir = spec().hlsDir
+    mkdirSync(dir, { recursive: true })
+    try {
+      writeFileSync(join(dir, 'init.mp4'), configuredInit(parameterSetNals(1)))
+      const avc = Object.assign(publisher('enhanced H.264'), {
+        videoCodec: undefined
+      })
+      push(avc, { header: 'none' })
+      expect(started(), 'nothing shown yet').equals(0)
+      send(avc, enhancedAvcHeader())
+      expect(refusals(), 'with no tick').length(1)
+      expect(avc.closed).equals(1)
+
+      rmSync(join(dir, 'init.mp4'))
+      const fresh = Object.assign(publisher('a first H.264 publish'), {
+        videoCodec: undefined
+      })
+      push(fresh, { header: 'none' })
+      send(fresh, enhancedAvcHeader())
+      expect(started(), 'accepted at its header').equals(1)
+      expect(refusals()).length(1)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('reads the recording it checks a publish against as the publish arrives, and not at any packet its writer waits through', function () {
+    const dir = spec().hlsDir
+    mkdirSync(dir, { recursive: true })
+    // The module object itself: the splitter reads `readFileSync` off it.
+    const fs = require('fs') as { readFileSync: typeof readFileSync }
+    const read = fs.readFileSync
+    let reads = 0
+    try {
+      writeFileSync(join(dir, 'init.mp4'), configuredInit(parameterSetNals(1)))
+      fs.readFileSync = ((path: string, ...rest: unknown[]) => {
+        if (basename(String(path)) === 'init.mp4') reads += 1
+        return (read as (...args: unknown[]) => unknown)(path, ...rest)
+      }) as typeof read
+      const made = publisher('no sound yet')
+      push(made, { header: 'none' })
+      expect(reads).greaterThan(0)
+      reads = 0
+      // It shows no sound, so its writer waits to hear some.
+      send(made, enhancedHevcHeader())
+      expect(started()).equals(1)
+      expect(reads, 'to judge its header').equals(0)
+      for (let at = 1; at <= 60; at += 1) {
+        send(made, {
+          flags: at === 1 ? 3 : 4,
+          dts: at * 16,
+          pts: at * 16,
+          codec_id: 0x68766331,
+          codec_type: 9,
+          size: 6,
+          data: Buffer.from([at === 1 ? 0x93 : 0xa3, 0x68, 0x76, 0x63, 0x31, 0])
+        })
+      }
+      // Whether the part it follows has sound is read once, and kept.
+      expect(reads, 'for sixty pictures').lessThan(3)
+    } finally {
+      fs.readFileSync = read
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('refuses each tick what metadata alone can say: a codec it does not store', function () {
+    const made = Object.assign(publisher('metadata first'), {
+      videoCodec: undefined as number | undefined
+    })
+    push(made, { header: 'none' })
+    tickSamplerForTest()
+    expect(started(), 'undecided').equals(0)
+    expect(refusals(), 'undecided').length(0)
+    made.videoCodec = VP9
+    tickSamplerForTest()
+    expect(refusals()).length(1)
+    expect(started()).equals(0)
   })
 
   it('answers each lookup the way the controller answered it', async function () {
@@ -3402,8 +3755,9 @@ describe('a live publish that jumps (U19)', function () {
       },
       donePublish: session => {
         // As node-media-server's: only the session publishing ends it.
-        if (made.publisher == null || made.publisher === session)
-          publishGoneForTest(session)
+        if (made.publisher !== session) return
+        publishGoneForTest(session)
+        made.publisher = null
       }
     }
     return made
@@ -3420,10 +3774,25 @@ describe('a live publish that jumps (U19)', function () {
       broadcast: made
     }
   }
+  /** Publishes on `made`, in node-media-server's order. */
+  const arrive = (made: Broadcast, id: string): TestSession => {
+    const session = publisher(id, made)
+    publishArrivedForTest(session)
+    made.publisher = session
+    return session
+  }
+  /** A packet of whoever is publishing on `made`. */
+  const send = (
+    made: Broadcast,
+    packet: Parameters<Broadcast['broadcastMessage']>[0]
+  ): void => {
+    const session = made.publisher as TestSession | null
+    session?.broadcast?.broadcastMessage?.(packet)
+  }
   /** Video from `fromDts`, a frame every 33 ms, a keyframe first. */
   const video = (made: Broadcast, fromDts: number, frames = 3): void => {
     for (let frame = 0; frame < frames; frame++)
-      made.broadcastMessage({
+      send(made, {
         flags: frame === 0 ? 3 : 4,
         dts: fromDts + frame * 33
       })
@@ -3449,9 +3818,17 @@ describe('a live publish that jumps (U19)', function () {
     for (const name of ['seg000000.m4s', 'seg000001.m4s'])
       writeFileSync(join(dir, name), 'x')
   }
+  /** A publisher's HEVC sequence header: it is accepted once it has shown one. */
+  const showHeader = (made: Broadcast): void => {
+    send(made, {
+      flags: 2,
+      dts: 0,
+      data: hevcHeaderBody('enhanced', parameterSetNals(1))
+    })
+  }
   /** A publisher's sound header: a first writer starts once it has one. */
   const showSound = (made: Broadcast): void => {
-    made.broadcastMessage({
+    send(made, {
       flags: 0,
       dts: 0,
       data: Buffer.from([0xaf, 0, 0x11, 0x90])
@@ -3459,9 +3836,9 @@ describe('a live publish that jumps (U19)', function () {
   }
   /** Publishes on `made`, and waits for its HLS writer. */
   async function publish(made: Broadcast, id = 'first'): Promise<TestSession> {
-    const session = publisher(id, made)
     const before = started('hls').length
-    publishArrivedForTest(session)
+    const session = arrive(made, id)
+    showHeader(made)
     showSound(made)
     await until(() => started('hls').length > before)
     return session
@@ -3514,7 +3891,7 @@ describe('a live publish that jumps (U19)', function () {
     writtenSoFar()
     // Five seconds on, in one step: a jump. The HLS reader alone is closed,
     // and taken off before the packet goes on.
-    made.broadcastMessage({ flags: 4, dts: 29 * 33 + 5000 })
+    send(made, { flags: 4, dts: 29 * 33 + 5000 })
     expect(hlsClosed).equals(1)
     expect(otherClosed).equals(0)
     expect(cleared).equals(2)
@@ -3525,12 +3902,12 @@ describe('a live publish that jumps (U19)', function () {
     await sleep(1500)
     expect(started('hls')).length(1)
     // Pictures before the next keyframe start nothing either.
-    made.broadcastMessage({ flags: 4, dts: 29 * 33 + 5033 })
+    send(made, { flags: 4, dts: 29 * 33 + 5033 })
     await sleep(100)
     expect(started('hls')).length(1)
     // The keyframe does, with no restart delay, carrying the playlist on.
     const at = Date.now()
-    made.broadcastMessage({ flags: 3, dts: 29 * 33 + 5066 })
+    send(made, { flags: 3, dts: 29 * 33 + 5066 })
     await until(() => started('hls').length === 2)
     expect(Date.now() - at).lessThan(900)
     // A writer continuing the recording, numbered after what the first left.
@@ -3554,10 +3931,10 @@ describe('a live publish that jumps (U19)', function () {
     await publish(made)
     video(made, 0, 10)
     writtenSoFar()
-    made.broadcastMessage({ flags: 4, dts: 10_000 })
+    send(made, { flags: 4, dts: 10_000 })
     await until(() => writerForTest(KEY) == null)
     // The new writer's reader comes back, as FFmpeg's connection would.
-    made.broadcastMessage({ flags: 3, dts: 10_033 })
+    send(made, { flags: 3, dts: 10_033 })
     await until(() => started('hls').length === 2)
     await until(() => writerForTest(KEY) != null)
     made.subscribers.set('hls', {
@@ -3568,10 +3945,10 @@ describe('a live publish that jumps (U19)', function () {
       }
     })
     video(made, 10_066, 5)
-    made.broadcastMessage({ flags: 4, dts: 30_000 })
+    send(made, { flags: 4, dts: 30_000 })
     expect(hlsClosed).equals(2)
     await until(() => writerForTest(KEY) == null)
-    made.broadcastMessage({ flags: 3, dts: 30_033 })
+    send(made, { flags: 3, dts: 30_033 })
     await until(() => started('hls').length === 3)
     expect(started('hls')).length(3)
   })
@@ -3582,9 +3959,9 @@ describe('a live publish that jumps (U19)', function () {
     await publish(made)
     await until(() => started('rtmp').length === 1)
     video(made, 0, 10)
-    made.broadcastMessage({ flags: 4, dts: 10_000 })
+    send(made, { flags: 4, dts: 10_000 })
     await until(() => writerForTest(KEY) == null)
-    made.broadcastMessage({ flags: 3, dts: 10_033 })
+    send(made, { flags: 3, dts: 10_033 })
     await until(() => started('hls').length === 2)
     // The destination's one writer read straight on.
     expect(started('rtmp')).length(1)
@@ -3594,7 +3971,7 @@ describe('a live publish that jumps (U19)', function () {
     // arriving is no cut.
     forcePublishForTest(KEY, false)
     const closedBefore = hlsClosed
-    made.broadcastMessage({ flags: 4, dts: 90_000 })
+    send(made, { flags: 4, dts: 90_000 })
     expect(hlsClosed).equals(closedBefore)
   })
 
@@ -3604,10 +3981,10 @@ describe('a live publish that jumps (U19)', function () {
     const made = broadcast(false)
     await publish(made)
     video(made, 0, 10)
-    made.broadcastMessage({ flags: 4, dts: 10_000 })
+    send(made, { flags: 4, dts: 10_000 })
     expect(hlsClosed).equals(1)
     // Still alive: the keyframe starts nothing beside it.
-    made.broadcastMessage({ flags: 3, dts: 10_033 })
+    send(made, { flags: 3, dts: 10_033 })
     await sleep(600)
     expect(started('hls')).length(1)
     const old = Number(started('hls')[0][0])
@@ -3623,7 +4000,7 @@ describe('a live publish that jumps (U19)', function () {
     await publish(made)
     // The camera's classic HEVC header, which the recording's init segment
     // will carry.
-    made.broadcastMessage({
+    send(made, {
       flags: 4,
       dts: 0,
       codec_id: 12,
@@ -3631,9 +4008,9 @@ describe('a live publish that jumps (U19)', function () {
     })
     video(made, 0, 10)
     writtenSoFar()
-    made.broadcastMessage({ flags: 4, dts: 10_000 })
+    send(made, { flags: 4, dts: 10_000 })
     await until(() => writerForTest(KEY) == null)
-    made.broadcastMessage({ flags: 3, dts: 10_033 })
+    send(made, { flags: 3, dts: 10_033 })
     await until(() => started('hls').length === 2)
     await until(() => writerForTest(KEY) != null)
     // The writer after the cut continues the recording, and closes a segment
@@ -3681,17 +4058,22 @@ describe('a live publish that jumps (U19)', function () {
     setLive(KEY, spec())
     const made = broadcast()
     const first = await publish(made)
-    // node-media-server has handed the broadcast to a second publisher.
-    made.publisher = publisher('second', made)
+    // It goes quiet, and a second publisher takes the broadcast over.
+    tickSamplerForTest()
+    tickSamplerForTest()
+    await publish(made, 'second')
+    expect(made.publisher).not.equals(first)
+    await until(() => writerForTest(KEY) != null)
+    hlsClosed = 0
     video(made, 0, 10)
-    made.broadcastMessage({ flags: 4, dts: 10_000 })
+    send(made, { flags: 4, dts: 10_000 })
     expect(hlsClosed).equals(1)
     // The first's socket closes late: the cut still stands.
     made.donePublish(first as never)
     await until(() => writerForTest(KEY) == null)
-    made.broadcastMessage({ flags: 3, dts: 10_033 })
-    await until(() => started('hls').length === 2)
-    expect(started('hls')).length(2)
+    send(made, { flags: 3, dts: 10_033 })
+    await until(() => started('hls').length === 3)
+    expect(started('hls')).length(3)
   })
 
   it('forgets a cut when the publisher goes, and wraps a broadcast once however often it is published on', async function () {
@@ -3718,24 +4100,24 @@ describe('a live publish that jumps (U19)', function () {
     const first = await publish(made)
     const wrapped = made.broadcastMessage
     video(made, 0, 10)
-    made.broadcastMessage({ flags: 4, dts: 10_000 })
+    send(made, { flags: 4, dts: 10_000 })
     expect(hlsClosed).equals(1)
     // The publisher goes before the keyframe: the cut is forgotten, and the
     // keyframe that follows starts nothing.
     made.donePublish(first as never)
     await until(() => writerForTest(KEY) == null)
-    made.broadcastMessage({ flags: 3, dts: 10_033 })
+    first.broadcast?.broadcastMessage?.({ flags: 3, dts: 10_033 })
     await sleep(300)
     expect(started('hls')).length(1)
 
     // Back forty seconds later on the same path, its clock from nought, its
     // first pictures flowing before its key has been looked up: no jump.
     gated = true
-    const back = publisher('back', made)
-    publishArrivedForTest(back)
+    arrive(made, 'back')
     const cuts = (): number =>
       logs.filter(line => line.includes('jumped')).length
     const cutsBefore = cuts()
+    showHeader(made)
     video(made, 0, 5)
     showSound(made)
     release()
@@ -3847,9 +4229,8 @@ describe('the RTMP listener this process holds', function () {
         eventEmitter: { listenerCount: (event: string) => number }
       }
     ).eventEmitter
-    const before = ['postPublish', 'donePublish'].map(e =>
-      emitter.listenerCount(e)
-    )
+    const names = ['postPublish', 'donePublish', 'prePlay']
+    const before = names.map(e => emitter.listenerCount(e))
     for (let i = 0; i < 2; i++) {
       await configure(await freePort())
       expect(startIngest()).equals(true)
@@ -3857,9 +4238,7 @@ describe('the RTMP listener this process holds', function () {
       expect(await ingestBound(5000)).equals(true)
       stopIngest()
     }
-    expect(
-      ['postPublish', 'donePublish'].map(e => emitter.listenerCount(e))
-    ).deep.equals(before)
+    expect(names.map(e => emitter.listenerCount(e))).deep.equals(before)
   })
 
   it('is not bound with nothing started', async function () {
@@ -3867,4 +4246,294 @@ describe('the RTMP listener this process holds', function () {
     expect(rtmpBound()).equals(false)
     expect(await ingestBound(50)).equals(false)
   })
+})
+
+describe('a publish through the real ingest (I2)', function () {
+  this.timeout(120_000)
+  const ffmpeg = process.env.TS_FFMPEG ?? 'ffmpeg'
+  let dir: string
+  let started: string[]
+  let ignored: number
+
+  beforeEach(async function () {
+    dir = mkdtempSync(join(LIVE_TMP, 'h264-'))
+    started = []
+    ignored = 0
+    configureIngest({
+      ffmpegPath: ffmpeg,
+      bindHost: '127.0.0.1',
+      port: 0,
+      app: 'live',
+      segmentSeconds: 1,
+      log: line => {
+        if (line.includes('second publisher ignored')) ignored += 1
+      },
+      onEvent: event => {
+        if (event.type === 'publishStarted') started.push(event.liveStreamId)
+        if (event.type === 'rejected') started.push(`rejected: ${event.reason}`)
+      }
+    })
+    expect(startIngest()).equals(true)
+    expect(await ingestBound(5000)).equals(true)
+    setLive(KEY, { liveStreamId: 'liv_h264', hlsDir: dir, destinations: [] })
+  })
+
+  afterEach(async function () {
+    await clearLiveSettled(KEY, 'the test ended')
+    stopIngest()
+    resetForTest()
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  type Codec = 'h264' | 'hevc'
+
+  /**
+   * Some seconds of H.264 or HEVC and AAC, as FFmpeg's own flv muxer writes it.
+   * Another `preset` is the same picture under other parameter sets.
+   */
+  const encoder = (
+    target: string,
+    codec: Codec = 'h264',
+    size = '1280x720',
+    { preset = 'ultrafast', seconds = 4 } = {}
+  ): string[] => [
+    '-hide_banner',
+    '-loglevel',
+    'error',
+    '-re',
+    '-f',
+    'lavfi',
+    '-i',
+    `testsrc2=size=${size}:rate=15:duration=${String(seconds)}`,
+    '-f',
+    'lavfi',
+    '-i',
+    `sine=duration=${String(seconds)}`,
+    '-c:v',
+    ...(codec === 'h264'
+      ? ['libx264', '-bf', '0', '-g', '15']
+      : ['libx265', '-x265-params', 'log-level=error:bframes=0:keyint=15']),
+    '-preset',
+    preset,
+    '-c:a',
+    'aac',
+    '-f',
+    'flv',
+    target
+  ]
+
+  const url = (): string =>
+    `rtmp://127.0.0.1:${String(ingestPort())}/live/${KEY}`
+
+  /** Runs FFmpeg without blocking: the ingest it publishes to is this process. */
+  async function run(args: string[]): Promise<void> {
+    const { execFile } = await import('child_process')
+    const { promisify } = await import('util')
+    await promisify(execFile)(ffmpeg, args)
+  }
+
+  async function publishClassic(): Promise<void> {
+    await run(encoder(url()))
+  }
+
+  /** What an encode sends, tag by tag. */
+  function flvTags(codec?: Codec, size?: string, preset?: string): FlvTag[] {
+    const flv = execFileSync(
+      ffmpeg,
+      encoder('pipe:1', codec, size, { preset }),
+      { maxBuffer: 64 * 1024 * 1024 }
+    )
+    return new FlvReader().push(flv)
+  }
+
+  /** Sends tags on one connection, each at its own time. */
+  async function sendTags(tags: FlvTag[], flv?: FlvForm): Promise<void> {
+    const target = parseRtmpUrl(url())
+    const socket = new Socket()
+    await new Promise<void>(resolve => {
+      socket.connect(target.port, target.host, resolve)
+    })
+    const publisher = new RtmpPublisher(socket, target, { flv })
+    await publisher.open()
+    const begun = Date.now()
+    for (const tag of tags) {
+      const due = begun + tag.timestamp - Date.now()
+      if (due > 0) await new Promise(resolve => setTimeout(resolve, due))
+      publisher.sendTag(tag)
+    }
+    publisher.close()
+  }
+
+  async function publishEnhanced(): Promise<void> {
+    await sendTags(flvTags(), 'enhanced')
+  }
+
+  const probe = (path: string): string[] =>
+    execFileSync(
+      'ffprobe',
+      [
+        '-v',
+        'error',
+        '-select_streams',
+        'v',
+        '-show_entries',
+        'stream=codec_name,codec_tag_string',
+        '-of',
+        'csv=p=0',
+        path
+      ],
+      { encoding: 'utf8' }
+    )
+      .split('\n')
+      .filter(Boolean)
+
+  for (const [form, publish] of [
+    ['classic (codec id 7)', publishClassic],
+    ['Enhanced RTMP (fourcc avc1)', publishEnhanced]
+  ] as const) {
+    it(`records ${form} as avc1, and plays it`, async function () {
+      await publish()
+      for (let waited = 0; waited < 10_000; waited += 100) {
+        if (
+          existsSync(join(dir, 'init.mp4')) &&
+          readFileSync(join(dir, LIVE_PLAYLIST_NAME), 'utf8').includes('.m4s')
+        )
+          break
+        await new Promise(resolve => setTimeout(resolve, 100))
+      }
+      await clearLiveSettled(KEY, 'the publish ended')
+      expect(started).deep.equals(['liv_h264'])
+      expect(probe(join(dir, 'init.mp4'))).deep.equals(['h264,avc1'])
+      expect(new Set(probe(join(dir, LIVE_PLAYLIST_NAME)))).deep.equals(
+        new Set(['h264,avc1'])
+      )
+      // Every picture decodes, read as the finished playlist it will be: the
+      // live one has no end, and FFmpeg would wait on it for ever.
+      const ended = join(dir, 'ended.m3u8')
+      writeFileSync(
+        ended,
+        `${readFileSync(join(dir, LIVE_PLAYLIST_NAME), 'utf8')}#EXT-X-ENDLIST\n`
+      )
+      const decoded = spawnSync(
+        ffmpeg,
+        ['-v', 'error', '-i', ended, '-f', 'null', '-'],
+        { encoding: 'utf8' }
+      )
+      expect(decoded.status).equals(0)
+      expect(decoded.stderr).equals('')
+      const frames = execFileSync(
+        'ffprobe',
+        [
+          '-v',
+          'error',
+          '-count_frames',
+          '-select_streams',
+          'v',
+          '-show_entries',
+          'stream=nb_read_frames',
+          '-of',
+          'csv=p=0',
+          ended
+        ],
+        { encoding: 'utf8' }
+      )
+      expect(Number(frames.trim().split('\n')[0])).greaterThan(30)
+    })
+  }
+
+  /** One part of a recording as a file of its own: its init segment, then its segments. */
+  function partFile(init: string, segments: string[]): string {
+    const file = join(dir, `part-${init}`)
+    writeFileSync(
+      file,
+      Buffer.concat(
+        [init, ...segments].map(name => readFileSync(join(dir, name)))
+      )
+    )
+    return file
+  }
+
+  it('takes nothing from a reader, on a path nobody has published to yet', function () {
+    const BroadcastServer =
+      require('node-media-server/src/server/broadcast_server.js') as new () => {
+        broadcastMessage: (packet: unknown) => void
+        rtmpVideoHeader: Buffer | null
+      }
+    const { eventEmitter } =
+      require('node-media-server/src/core/context.js') as {
+        eventEmitter: { emit: (event: string, session: unknown) => void }
+      }
+    const shared = new BroadcastServer()
+    const data = avcHeaderBody('classic', avcParameterSetNals(1))
+    const header = { flags: 2, dts: 0, codec_type: 9, size: data.length, data }
+    eventEmitter.emit('prePlay', { id: 'reader', broadcast: shared })
+    shared.broadcastMessage(header)
+    expect(shared.rtmpVideoHeader).equals(null)
+    eventEmitter.emit('prePlay', { id: 'no broadcast' })
+  })
+
+  for (const [codec, intruders] of [
+    [
+      'hevc',
+      [
+        ['h264', '1280x720'],
+        ['h264', '960x540'],
+        ['hevc', '1920x1080']
+      ]
+    ],
+    [
+      'h264',
+      [
+        ['hevc', '1280x720'],
+        ['h264', '960x540'],
+        ['h264', '1920x1080']
+      ]
+    ]
+  ] as const) {
+    it(`goes on recording a ${codec} camera, whole, while other FFmpeg publishers try its key`, async function () {
+      const camera = run(encoder(url(), codec, '1280x720', { seconds: 8 }))
+      for (
+        let waited = 0;
+        started.length === 0 && waited < 10_000;
+        waited += 50
+      )
+        await new Promise(resolve => setTimeout(resolve, 50))
+      for (const [other, size] of intruders) {
+        // Each is turned away by the server, and may end with an error for it.
+        await run(encoder(url(), other, size, { seconds: 1 })).catch(
+          () => undefined
+        )
+      }
+      expect(ignored, 'each was read while the camera was on the air').equals(
+        intruders.length
+      )
+      await camera
+      await new Promise(resolve => setTimeout(resolve, 1000))
+      await clearLiveSettled(KEY, 'the publish ended')
+      expect(started, 'one publish, nothing refused').deep.equals(['liv_h264'])
+      const playlist = readFileSync(join(dir, LIVE_PLAYLIST_NAME), 'utf8')
+      expect(playlist).not.contains('#EXT-X-DISCONTINUITY')
+      const segments = playlist
+        .split('\n')
+        .filter(line => line.endsWith('.m4s'))
+      const file = partFile('init.mp4', segments)
+      const said = execFileSync(
+        'ffprobe',
+        [
+          '-v',
+          'error',
+          '-count_frames',
+          '-select_streams',
+          'v',
+          '-show_entries',
+          'stream=codec_name,width,height,nb_read_frames',
+          '-of',
+          'csv=p=0',
+          file
+        ],
+        { encoding: 'utf8' }
+      )
+      expect(said.trim()).equals(`${codec},1280,720,120`)
+    })
+  }
 })

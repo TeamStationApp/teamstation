@@ -1,6 +1,14 @@
 import { spawn } from 'node:child_process'
+import { connect } from 'node:net'
 import { createInterface } from 'node:readline'
+import type { Readable } from 'node:stream'
 
+import {
+  FlvReader,
+  type FlvTag,
+  parseRtmpUrl,
+  RtmpPublisher
+} from '../publisher/rtmpPublish'
 import { patternArgs } from '../rigs/playback/testPattern'
 import type { BroadcastChild } from './broadcast'
 import { belowTheStack, CAMERA_URL, RemuxError } from './remux'
@@ -15,36 +23,56 @@ import {
  * The test pattern sent live from the stack into its own ingest, as a
  * phone sends a camera: an action of the fault server's `remux` route.
  *
- *   test-pattern-live { url, label, seconds, mode?, size?, fps? }
+ *   test-pattern-live { url, label, seconds, mode?, codec?, size?, fps?, flv? }
  *                     sends the angle to the camera's app and key on the
  *                     stack's own RTMP port for `seconds`, and answers once
  *                     FFmpeg has sent its first pictures
  *                     → { id, mode, label, t0, events, stderr, exit, queued }
  *
  * `broadcast-status { id }` and `broadcast-stop { id }` take its id as they
- * take a broadcast's, so a scenario stops it as it stops one.
+ * take a broadcast's, so a scenario stops it as it stops one. A stop with
+ * `drop: true` kills FFmpeg outright, as a camera that loses its power goes:
+ * the ingest is told nothing.
  *
  * Two modes:
  *   copy    (the default for the catalogue's angles) the catalogue's own
  *           encode of the angle, read from the dev Space and sent at its own
  *           pace with no encoding at all, so four at once cost a stack next
  *           to nothing. Its burned-in clock is media time, from 0.
- *   encode  the pattern drawn and encoded on the stack, under `nice`, with
- *           libx265 ultrafast at `size` and `fps` (640x360 at 30 unless
+ *   encode  the pattern drawn and encoded on the stack, under `nice`, in
+ *           `codec` (`hevc`, libx265 ultrafast, unless asked for `h264`,
+ *           libx264 ultrafast) at `size` and `fps` (640x360 at 30 unless
  *           asked) on three threads, its clock the wall clock. On a pool
- *           stack (4 vCPUs) it ran 1.59 times real time, so about 1.8 vCPUs
- *           while sending; 720p at 30 on three threads ran 0.93 times, too
- *           slow to send live. One encoded angle at a time per 4-vCPU stack;
+ *           stack (4 vCPUs) HEVC ran 1.59 times real time, so about 1.8
+ *           vCPUs while sending; 720p at 30 on three threads ran 0.93 times,
+ *           too slow to send live. One encoded angle at a time per 4-vCPU stack;
  *           four live angles only by copy (measured: 1.5% CPU each).
+ *           `flv: 'enhanced'` sends its H.264 as Enhanced RTMP (`avc1`),
+ *           which FFmpeg's FLV muxer cannot write: its FLV comes back here
+ *           and `rtmpPublish.ts` sends it on.
  */
+
+/** FFmpeg on the stack, with the pipe its FLV comes back on when it was asked for. */
+export interface PatternChild extends BroadcastChild {
+  media?: Readable
+}
+
+/** The publisher an enhanced send goes through. */
+export type PatternPublisher = Pick<RtmpPublisher, 'open' | 'sendTag' | 'close'>
 
 export interface LiveDeps {
   catalogue: () => MediaCatalogue
   index: () => Promise<MediaIndex>
   ffmpeg: () => string
   livePort: () => number
-  /** FFmpeg, run below the stack's own work. */
-  spawn: (file: string, args: string[]) => BroadcastChild
+  /** FFmpeg, run below the stack's own work; with `media`, its fd 3 is read here. */
+  spawn: (
+    file: string,
+    args: string[],
+    options: { media: boolean }
+  ) => PatternChild
+  /** Connects an Enhanced RTMP publisher to the ingest at `url`. */
+  publisher: (url: string) => PatternPublisher
   makeId: () => string
   now: () => number
   log: (line: string) => void
@@ -59,7 +87,7 @@ export interface LiveEvent {
 }
 
 interface Sending {
-  child: BroadcastChild
+  child: PatternChild
   events: LiveEvent[]
   stderr: string[]
   exit: number | null
@@ -106,6 +134,7 @@ export function encodeArgs(options: {
   startMs: number
   seconds: number
   out: string
+  codec: 'h264' | 'hevc'
   size: string
   fps: number
 }): string[] {
@@ -116,12 +145,72 @@ export function encodeArgs(options: {
       startMs: options.startMs,
       durationSec: options.seconds,
       out: options.out,
-      encoder: 'libx265',
+      encoder: options.codec === 'h264' ? 'libx264' : 'libx265',
       size: options.size,
       fps: options.fps,
       threads: 3
     })
   ]
+}
+
+/** `args`, its FLV written to fd 3 instead of the ingest. */
+export function mediaToPipe(args: string[]): string[] {
+  return [...args.slice(0, -1), 'pipe:3']
+}
+
+/**
+ * Sends the FLV read from `media` through `publisher`, from when the ingest
+ * has taken the publish, and closes it at the FLV's end. `failed` is told once
+ * why it could not go on: the ingest refused it or hung up.
+ */
+export function relayFlv(
+  media: Readable,
+  publisher: PatternPublisher,
+  failed: (reason: string) => void
+): void {
+  const reader = new FlvReader()
+  const waiting: FlvTag[] = []
+  let state: 'opening' | 'open' | 'over' = 'opening'
+  let ended = false
+  const over = (reason?: string): void => {
+    if (state === 'over') return
+    state = 'over'
+    publisher.close()
+    if (reason != null) failed(reason)
+  }
+  const flush = (): void => {
+    if (state !== 'open') return
+    try {
+      for (const tag of waiting.splice(0)) publisher.sendTag(tag)
+    } catch (error) {
+      over((error as Error).message)
+      return
+    }
+    if (ended) over()
+  }
+  media.on('data', (chunk: Buffer) => {
+    if (state === 'over') return
+    try {
+      waiting.push(...reader.push(chunk))
+    } catch (error) {
+      over((error as Error).message)
+      return
+    }
+    flush()
+  })
+  media.on('end', () => {
+    ended = true
+    flush()
+  })
+  publisher.open().then(
+    () => {
+      if (state === 'opening') state = 'open'
+      flush()
+    },
+    (error: unknown) => {
+      over((error as Error).message)
+    }
+  )
 }
 
 /** `key=value` progress lines into one event per block. */
@@ -168,10 +257,10 @@ export function testPatternLiveActions(
   })
   const ours = (body: Record<string, unknown>): Sending | undefined =>
     typeof body.id === 'string' ? sending.get(body.id) : undefined
-  const stop = async (one: Sending): Promise<void> => {
+  const stop = async (one: Sending, drop = false): Promise<void> => {
     if (one.exit == null) {
       one.stopping = true
-      one.child.kill('SIGTERM')
+      one.child.kill(drop ? 'SIGKILL' : 'SIGTERM')
     }
     await one.ended
   }
@@ -201,10 +290,22 @@ export function testPatternLiveActions(
           `label is one of ${Object.keys(index.testPattern.angles).join(', ')} to copy; any other is encoded`
         )
       }
-      if (mode === 'copy' && (body.size != null || body.fps != null)) {
+      if (
+        mode === 'copy' &&
+        [body.codec, body.size, body.fps, body.flv].some(one => one != null)
+      ) {
         bad(
-          'size and fps are an encode’s: a copy is sent as the catalogue has it'
+          'codec, size, fps and flv are an encode’s: a copy is sent as the catalogue has it'
         )
+      }
+      const codec = body.codec ?? 'hevc'
+      if (codec !== 'h264' && codec !== 'hevc') bad('codec is h264 or hevc')
+      const flv = body.flv ?? 'classic'
+      if (flv !== 'classic' && flv !== 'enhanced') {
+        bad('flv is classic or enhanced')
+      }
+      if (flv === 'enhanced' && codec !== 'h264') {
+        bad('flv enhanced is for h264: FFmpeg sends HEVC that way itself')
       }
       const size = body.size ?? '640x360'
       if (typeof size !== 'string' || !SIZE.test(size)) {
@@ -230,9 +331,14 @@ export function testPatternLiveActions(
               seconds,
               out
             )
-          : encodeArgs({ label, startMs: t0, seconds, out, size, fps })
+          : encodeArgs({ label, startMs: t0, seconds, out, codec, size, fps })
       const id = deps.makeId()
-      const child = deps.spawn(deps.ffmpeg(), args)
+      const enhanced = flv === 'enhanced'
+      const child = deps.spawn(
+        deps.ffmpeg(),
+        enhanced ? mediaToPipe(args) : args,
+        { media: enhanced }
+      )
       let resolveEnded: () => void = () => undefined
       let started: (first: boolean) => void = () => undefined
       const first = new Promise<boolean>(resolve => {
@@ -249,6 +355,16 @@ export function testPatternLiveActions(
         })
       }
       sending.set(id, one)
+      if (enhanced && child.media != null) {
+        relayFlv(child.media, deps.publisher(out), reason => {
+          one.events.push({
+            at: deps.now(),
+            event: 'closed',
+            reason: reason.split(parseRtmpUrl(out).key).join('<key>')
+          })
+          one.child.kill('SIGTERM')
+        })
+      }
       child.on('exit', code => {
         one.exit = code ?? (one.stopping ? 143 : 1)
         one.events.push({
@@ -309,7 +425,7 @@ export function testPatternLiveActions(
     'broadcast-stop': async body => {
       const one = ours(body)
       if (one == null) return await broadcasts['broadcast-stop'](body)
-      await stop(one)
+      await stop(one, body.drop === true)
       return status(one)
     }
   }
@@ -341,9 +457,30 @@ export function stackTestPatternLive(options: {
         }
         return port
       },
-      spawn: (file, args) => {
+      spawn: (file, args, { media }) => {
         const [nice, niceArgs] = belowTheStack(file, args)
-        return spawn(nice, niceArgs, { stdio: ['ignore', 'pipe', 'pipe'] })
+        const child = spawn(nice, niceArgs, {
+          stdio: ['ignore', 'pipe', 'pipe', media ? 'pipe' : 'ignore']
+        })
+        const { stdout, stderr } = child
+        if (stdout == null || stderr == null) {
+          throw new RemuxError(500, 'FFmpeg started with no output to read')
+        }
+        return {
+          stdout,
+          stderr,
+          media: media ? (child.stdio[3] as Readable) : undefined,
+          on: (event, listener) => child.on(event, listener),
+          kill: signal => child.kill(signal)
+        }
+      },
+      publisher: url => {
+        const target = parseRtmpUrl(url)
+        return new RtmpPublisher(
+          connect({ host: target.host, port: target.port }),
+          target,
+          { flv: 'enhanced' }
+        )
       },
       makeId: () =>
         `tp${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`,

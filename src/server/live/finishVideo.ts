@@ -30,6 +30,7 @@ import {
   readRecordingStamps
 } from '../media/wallClockScan'
 import { storeWallPoints } from '../media/wallTimeline'
+import { configurationOfInit } from './decoderConfig'
 import { boxesIn, fillHoles } from './holeFiller'
 import {
   FIRST_INIT,
@@ -267,21 +268,30 @@ export async function moveWallPoints(
   })
 }
 
+/** What `remuxOne` does its work with: a test's stand-ins, or the real ones. */
+export interface RemuxOneDeps {
+  remux?: typeof remuxToHls
+  sources?: typeof remuxSources
+}
+
 /**
  * One playlist's remux into `outDir`, holes and their fallback as above, up to
- * `joinAt` on the clock when another configuration starts there.
+ * `joinAt` on the clock when another configuration starts there, tagged by the
+ * codec of its own init segment (`partTag`).
  */
-async function remuxOne(
+export async function remuxOne(
   ffmpegPath: string,
   dir: string,
   playlistPath: string,
   initName: string,
   outDir: string,
   log: (message: string) => void,
-  joinAt?: number
+  joinAt?: number,
+  { remux = remuxToHls, sources = remuxSources }: RemuxOneDeps = {}
 ): Promise<void> {
+  const videoTag = await partTag(join(dir, initName))
   try {
-    const { source, unfilled } = await remuxSources(
+    const { source, unfilled } = await sources(
       dir,
       ffmpegPath,
       log,
@@ -290,9 +300,10 @@ async function remuxOne(
       joinAt
     )
     try {
-      await remuxToHls(ffmpegPath, {
+      await remux(ffmpegPath, {
         input: source,
         outDir,
+        videoTag,
         concatList: source !== playlistPath
       })
     } catch (error) {
@@ -302,15 +313,28 @@ async function remuxOne(
       )
       await rm(outDir, { recursive: true, force: true })
       await mkdir(outDir, { recursive: true })
-      await remuxToHls(ffmpegPath, {
+      await remux(ffmpegPath, {
         input: unfilled,
         outDir,
+        videoTag,
         concatList: true
       })
     }
   } finally {
     await rm(join(dir, '.holes'), { recursive: true, force: true })
   }
+}
+
+/**
+ * The `-tag:v` a part is remuxed under, from the codec its own init segment
+ * configures: `avc1` for H.264, and `hvc1` for HEVC, which Safari needs. An
+ * init segment that cannot be read is HEVC's, as every recording was before
+ * H.264 was taken.
+ */
+export async function partTag(initPath: string): Promise<'avc1' | 'hvc1'> {
+  const init = await readFile(initPath).catch(() => undefined)
+  const family = init == null ? undefined : configurationOfInit(init)?.family
+  return family === 'h264' ? 'avc1' : 'hvc1'
 }
 
 /** The part of a live playlist that one configuration wrote, in order. */
@@ -537,9 +561,39 @@ function variantOf(master: string): Map<string, string> {
 function videoLevel(codec: string): number | undefined {
   const hevc = /^(hvc1|hev1)\.[^.]*\.[^.]*\.([LH])(\d+)/.exec(codec)
   if (hevc != null) return (hevc[2] === 'H' ? 1000 : 0) + Number(hevc[3])
-  const avc = /^(avc1|avc3)\.[0-9a-fA-F]{4}([0-9a-fA-F]{2})$/.exec(codec)
-  if (avc != null) return Number.parseInt(avc[2], 16)
-  return undefined
+  return avcCodec(codec)?.level
+}
+
+/** What an H.264 codec string says, or nothing for another codec's. */
+function avcCodec(
+  codec: string
+):
+  | { tag: string; profile: number; constraints: number; level: number }
+  | undefined {
+  const hex = '([0-9a-fA-F]{2})'
+  const parts = new RegExp(`^(avc1|avc3)\\.${hex}${hex}${hex}$`).exec(codec)
+  if (parts == null) return undefined
+  const [profile, constraints, level] = parts
+    .slice(2)
+    .map(byte => Number.parseInt(byte, 16))
+  return { tag: parts[1], profile, constraints, level }
+}
+
+/**
+ * The H.264 codec string that covers every one of `codecs`: the highest profile
+ * any has, with only the constraints all of that profile keep to, at the
+ * highest level any has. A part's profile and its level are each a floor for
+ * the decoder, and no one part need have both.
+ */
+function coveringAvc(codecs: readonly string[]): string | undefined {
+  const all = codecs.map(avcCodec).filter(one => one != null)
+  if (all.length === 0) return undefined
+  const profile = Math.max(...all.map(one => one.profile))
+  const constraints = all
+    .filter(one => one.profile === profile)
+    .reduce((kept, one) => kept & one.constraints, 0xff)
+  const level = Math.max(...all.map(one => one.level))
+  return `${all[0].tag}.${Buffer.from([profile, constraints, level]).toString('hex')}`
 }
 
 /**
@@ -548,10 +602,11 @@ function videoLevel(codec: string): number | undefined {
  * Its one variant carries every run, and a player decides from it whether it
  * can play the recording at all (`CODECS`) and what it costs (`RESOLUTION`,
  * `BANDWIDTH`), so each says the most any run needs: the video codec of the
- * highest level, every other codec any run has, the largest picture and the
- * highest rates. The first run's said only what its own part needs, which
- * advertised a 720p recording that goes on at 1080p and a higher level as the
- * 720p one. The rest of the playlist is the first run's.
+ * highest level, for H.264 with the highest profile too (`coveringAvc`), every
+ * other codec any run has, the largest picture and the highest rates. The first
+ * run's said only what its own part needs, which advertised a 720p recording
+ * that goes on at 1080p and a higher level as the 720p one. The rest of the
+ * playlist is the first run's.
  */
 export function combinedMaster(masters: readonly string[]): string {
   const variants = masters.map(variantOf)
@@ -585,11 +640,13 @@ export function combinedMaster(masters: readonly string[]): string {
   )
   if (codecs.length > 0) {
     const leveled = codecs.filter(codec => videoLevel(codec) != null)
-    const video = leveled.reduce<string | undefined>(
-      (best, codec) =>
-        best == null || videoLevel(codec)! > videoLevel(best)! ? codec : best,
-      undefined
-    )
+    const video =
+      coveringAvc(leveled) ??
+      leveled.reduce<string | undefined>(
+        (best, codec) =>
+          best == null || videoLevel(codec)! > videoLevel(best)! ? codec : best,
+        undefined
+      )
     const rest = [...new Set(codecs.filter(codec => videoLevel(codec) == null))]
     merged.set(
       'CODECS',

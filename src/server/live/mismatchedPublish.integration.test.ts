@@ -15,7 +15,11 @@ import { join } from 'node:path'
 import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 
+import { STREAM_REFUSAL_PREFIXES } from '../../common/api'
 import {
+  avcHeaderBody,
+  avcParameterSetNals,
+  configuredAvcInit,
   configuredInit,
   hevcHeaderBody,
   hevcSegment,
@@ -229,6 +233,16 @@ describe('a publish configured differently from the recording', function () {
     made.broadcast?.broadcastMessage?.({ flags: 3, dts: 0, codec_id: codec })
   }
 
+  /** The sequence header of `camera` alone, with no picture after it yet. */
+  const header = (made: TestSession, camera = 1): void => {
+    made.broadcast?.broadcastMessage?.({
+      flags: 2,
+      dts: 0,
+      codec_id: FOURCC_HEVC,
+      data: hevcHeaderBody('enhanced', parameterSetNals(camera))
+    })
+  }
+
   /** Puts a recording on the disk and a publish of `camera` on the key. */
   const publish = async (
     camera: number,
@@ -304,6 +318,91 @@ describe('a publish configured differently from the recording', function () {
 
       const [, ...args] = spawned()[0]
       expectContinuing(args, 3)
+    })
+  }
+
+  /** An H.264 publisher's opening, as node-media-server hands it on. */
+  const showAvc = (
+    made: TestSession,
+    camera: number,
+    kind: 'classic' | 'enhanced'
+  ): void => {
+    // Classic it reads itself; Enhanced `avc1` it leaves unread.
+    made.broadcast?.broadcastMessage?.({
+      flags: kind === 'classic' ? 2 : 0,
+      dts: 0,
+      codec_id: kind === 'classic' ? 7 : 0,
+      data: avcHeaderBody(kind, avcParameterSetNals(camera))
+    })
+    made.broadcast?.broadcastMessage?.({
+      flags: kind === 'classic' ? 3 : 0,
+      dts: 0,
+      codec_id: kind === 'classic' ? 7 : 0,
+      data:
+        kind === 'classic'
+          ? Buffer.from([0x17, 1, 0, 0, 0, 0, 0, 0, 1, 0x65])
+          : Buffer.concat([
+              Buffer.from([0x91]),
+              Buffer.from('avc1', 'latin1'),
+              Buffer.from([0, 0, 0, 0, 0, 0, 1, 0x65])
+            ])
+    })
+  }
+
+  /** {@link firstPublishOnDisk}, its init segment H.264's. */
+  const firstH264OnDisk = (): void => {
+    firstPublishOnDisk(DIR, START_MS)
+    writeFileSync(
+      join(DIR, 'init.mp4'),
+      configuredAvcInit(avcParameterSetNals(1))
+    )
+  }
+
+  for (const kind of ['classic', 'enhanced'] as const) {
+    it(`refuses a ${kind} H.264 reconnect onto an HEVC recording, and leaves it alone (I3)`, async function () {
+      firstPublishOnDisk(DIR, START_MS)
+      const before = recording()
+      live()
+      const made = session('camera swapped to H.264')
+      publishArrivedForTest(made)
+      showAvc(made, 1, kind)
+      await sleep(100)
+      tickSamplerForTest()
+
+      const ended = events.flatMap(event =>
+        event.type === 'publishEnded' ? [event.reason] : []
+      )
+      expect(ended).deep.equals([
+        `${STREAM_REFUSAL_PREFIXES[1]} HEVC and therefore must be streamed with the same codec. End the stream and start a new stream to switch codecs.`
+      ])
+      expect(events.map(event => event.type)).not.contains('publishStarted')
+      expect(spawned()).length(0)
+      expect(recording()).deep.equals(before)
+    })
+
+    it(`keeps a same-configured ${kind} H.264 publish on an H.264 recording's own init segment`, async function () {
+      firstH264OnDisk()
+      live()
+      const made = session('camera')
+      publishArrivedForTest(made)
+      showAvc(made, 1, kind)
+      await until(() => spawned().length === 1)
+      expectContinuing(spawned()[0].slice(1), 3)
+      expect(optionOf(spawned()[0], '-tag:v')).equals('avc1')
+    })
+
+    it(`gives an H.264 publish of another size a part of its own, ${kind}`, async function () {
+      firstH264OnDisk()
+      const before = recording()
+      live()
+      const made = session('camera at 1080p')
+      publishArrivedForTest(made)
+      showAvc(made, 2, kind)
+      await until(() => spawned().length === 1)
+      const [, ...args] = spawned()[0]
+      expect(optionOf(args, '-hls_fmp4_init_filename')).equals('init000003.mp4')
+      expect(optionOf(args, '-tag:v')).equals('avc1')
+      expect(recording()).deep.equals(before)
     })
   }
 
@@ -406,17 +505,25 @@ describe('a publish configured differently from the recording', function () {
     expect(flags[0]).equals(2)
   })
 
-  it('goes on under its own name when no header ever comes', async function () {
+  it('records nothing while no header comes, however long, then goes on under its own name', async function () {
     firstPublishOnDisk(DIR, START_MS)
     const before = recording()
     live()
-    publishArrivedForTest(session('camera', FOURCC_HEVC))
+    const made = session('camera', FOURCC_HEVC)
+    publishArrivedForTest(made)
     await sleep(100)
     tickSamplerForTest()
     expect(spawned(), 'still waiting').length(0)
 
+    // Only its header says what it is, and nothing is written without it.
     await sleep(CONFIGURATION_WAIT_MS)
     tickSamplerForTest()
+    await sleep(50)
+    expect(spawned(), 'no header, no writer').length(0)
+    expect(events.map(event => event.type)).not.contains('publishStarted')
+    expect(recording()).deep.equals(before)
+
+    show(made, 2)
     await until(() => spawned().length === 1)
     expect(optionOf(spawned()[0], '-hls_fmp4_init_filename')).equals(
       'init000003.mp4'
@@ -442,12 +549,16 @@ describe('a publish configured differently from the recording', function () {
     tickSamplerForTest()
     await sleep(50)
     expect(spawned(), 'the limit starts now').length(0)
-    expect(events.map(event => event.type)).contains('publishStarted')
+    expect(
+      events.map(event => event.type),
+      'nor without its header'
+    ).not.contains('publishStarted')
     show(made, 1)
     await until(() => spawned().length === 1)
     expect(optionOf(spawned()[0], '-hls_fmp4_init_filename')).equals(
       WRITER_INIT_NAME
     )
+    expect(events.map(event => event.type)).contains('publishStarted')
   })
 
   for (const [name, camera, init] of [
@@ -460,7 +571,7 @@ describe('a publish configured differently from the recording', function () {
       live()
       const refused = session('wrong camera', 7)
       publishArrivedForTest(refused)
-      tickSamplerForTest()
+      showAvc(refused, 1, 'classic')
       expect(events.map(event => event.type)).not.contains('publishStarted')
       expect(spawned()).length(0)
       expect(recording()).deep.equals(before)
@@ -755,6 +866,7 @@ describe('a publish configured differently from the recording', function () {
         live()
         const made = session('camera', FOURCC_HEVC)
         publishArrivedForTest(made)
+        header(made)
         expect(spawned(), 'it has not shown sound').length(0)
         const asked = Date.now()
         soundHeader(made, SOUND)
@@ -769,6 +881,7 @@ describe('a publish configured differently from the recording', function () {
           live()
           const made = session('camera')
           publishArrivedForTest(made)
+          header(made)
           const asked = Date.now()
           metadata(made, { audiocodecid: said })
           await until(() => spawned().length === 1)
@@ -826,6 +939,7 @@ describe('a publish configured differently from the recording', function () {
         live()
         const made = session('camera')
         publishArrivedForTest(made)
+        header(made)
         metadata(made, { audiocodecid: 0 })
         metadata(made)
         await until(() => spawned().length === 1)
@@ -859,7 +973,9 @@ describe('a publish configured differently from the recording', function () {
 
       it('goes ahead with silence when no first picture and no sound show', async function () {
         live()
-        publishArrivedForTest(session('camera', FOURCC_HEVC))
+        const made = session('camera', FOURCC_HEVC)
+        publishArrivedForTest(made)
+        header(made)
         await sleep(CONFIGURATION_WAIT_MS + 20)
         tickSamplerForTest()
         await until(() => spawned().length === 1)
@@ -1014,7 +1130,9 @@ describe('a publish configured differently from the recording', function () {
       it('takes no metadata and no first picture for no sound as well', async function () {
         recordingWith(SOUND)
         live()
-        publishArrivedForTest(session('camera', FOURCC_HEVC))
+        const made = session('camera', FOURCC_HEVC)
+        publishArrivedForTest(made)
+        header(made)
         await sleep(CONFIGURATION_WAIT_MS + 20)
         tickSamplerForTest()
         await until(() => spawned().length === 1)
