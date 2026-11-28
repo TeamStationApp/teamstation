@@ -6,6 +6,7 @@ import { Platform } from 'react-native'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
 
 import { userIdOfGumbo } from '../../common/userId'
+import { fakeWindowSize } from '../../test/windowSize'
 import { HeaderSlotProvider } from '../components/headerSlot'
 import {
   ScopedThemeProvider,
@@ -19,11 +20,7 @@ import { ChatConversationIdentity } from './ChatConversationIdentity'
 import { ChatInfoScreen } from './ChatInfoScreen'
 import { ChatListScreen } from './ChatListScreen'
 import { ChatOverlayHost } from './ChatOverlayHost'
-import {
-  measureChatTestViewport,
-  message,
-  view
-} from './chatViews.test.helpers'
+import { message, view } from './chatViews.test.helpers'
 import { ChatWorkspace } from './ChatWorkspace'
 import { ChatDraftOwner, newChatWorkspaceState } from './chatWorkspaceModel'
 import { ConversationScreen, OPEN_TRIES } from './ConversationScreen'
@@ -58,7 +55,7 @@ async function render(
   element: React.ReactElement,
   theme: Theme = tsBallpark
 ): Promise<HTMLElement> {
-  restore ??= measureChatTestViewport({ width: 390, height: 844 })
+  restore ??= fakeWindowSize({ width: 390, height: 844 })
   if (root == null) {
     host = document.createElement('div')
     document.body.append(host)
@@ -1737,7 +1734,7 @@ describe('conversation information navigation reader ownership', function () {
     }
   ])
     it(`captures ${label} before information navigation without a physical scroll gesture`, async function () {
-      restore = measureChatTestViewport({ width: 1200, height: 844 })
+      restore = fakeWindowSize({ width: 1200, height: 844 })
       const current = message({ id: 'msg_info_reader', seq: 300 })
       const state = fixture(view({ messages: [current] }))
       const workspace = newChatWorkspaceState()
@@ -1904,7 +1901,7 @@ describe('conversation information navigation reader ownership', function () {
 
   for (const answered of [true, false])
     it(`measures a phone reader where the keyboard left it before information navigation (${answered ? 'measured' : 'measurement never answers'})`, async function () {
-      restore = measureChatTestViewport({ width: 1200, height: 844 })
+      restore = fakeWindowSize({ width: 1200, height: 844 })
       const current = message({ id: 'msg_keyboard_reader', seq: 300 })
       const state = fixture(view({ messages: [current] }))
       const workspace = newChatWorkspaceState()
@@ -2030,7 +2027,7 @@ describe('conversation information navigation reader ownership', function () {
 describe('conversation width reflow reader ownership', function () {
   it('keeps a genuine reader through transient widths and rejects a delayed old-width row measurement', async function () {
     const windowSize = { width: 1200, height: 844 }
-    restore = measureChatTestViewport(windowSize)
+    restore = fakeWindowSize(windowSize)
     const current = message({ id: 'msg_width_reader', seq: 300 })
     const state = fixture(view({ messages: [current] }))
     const workspace = newChatWorkspaceState()
@@ -2227,7 +2224,7 @@ describe('conversation width reflow reader ownership', function () {
   for (const snapshot of ['scroll', 'content'])
     it(`keeps a current physical row anchor through a later ${snapshot} snapshot with stale same-size layout`, async function () {
       const windowSize = { width: 1200, height: 844 }
-      restore = measureChatTestViewport(windowSize)
+      restore = fakeWindowSize(windowSize)
       const current = message({ id: 'msg_position_only', seq: 300 })
       const state = fixture(view({ messages: [current] }))
       const workspace = newChatWorkspaceState()
@@ -2351,7 +2348,7 @@ describe('conversation width reflow reader ownership', function () {
   for (const following of [false, true])
     it(`retains ${following ? 'follow-end' : 'explicit zero'} through width changes`, async function () {
       const windowSize = { width: 1200, height: 844 }
-      restore = measureChatTestViewport(windowSize)
+      restore = fakeWindowSize(windowSize)
       const state = fixture(view({ messages: [message({ seq: 300 })] }))
       const workspace = newChatWorkspaceState()
       workspace.drafts.set('cnv_1', {
@@ -2867,7 +2864,7 @@ describe('terminal older pin with late measured pinned clearance', function () {
         ? 'preserves the physical tall reader with a retained header and stale browser extent'
         : `preserves the physical tall reader with an end acknowledgement ${acknowledgement}`
     it(title, async function () {
-      restore = measureChatTestViewport({ width: 1440, height: 1000 })
+      restore = fakeWindowSize({ width: 1440, height: 1000 })
       const first = message({ id: 'msg_late_pin_first', seq: 290 })
       const tall = message({
         id: 'msg_late_pin_tall',
