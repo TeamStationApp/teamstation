@@ -155,7 +155,7 @@ export interface StandIns {
   eventGates: Map<
     string,
     {
-      mode: 'hold' | 'stale'
+      mode: 'hold' | 'stale' | 'refuse'
       arrivals: number
       pending: Set<() => void>
     }
@@ -224,7 +224,13 @@ export function gateEvent(
   const gate = game == null ? undefined : standIns.eventGates.get(game)
   if (req.method !== 'POST' || gate == null) return false
   gate.arrivals++
-  if (gate.mode === 'stale') {
+  if (gate.mode === 'refuse') {
+    req.resume()
+    json(res, 400, {
+      code: 'badRequest',
+      message: 'The fault server refused this scoring edit'
+    })
+  } else if (gate.mode === 'stale') {
     req.resume()
     json(res, 409, {
       code: 'conflict',
@@ -315,8 +321,8 @@ export function standInRoute(
     if (req.method === 'PUT')
       put(body => {
         const mode = (body as { mode?: unknown } | null)?.mode
-        if (mode !== 'hold' && mode !== 'stale')
-          throw new Error('Expected hold or stale')
+        if (mode !== 'hold' && mode !== 'stale' && mode !== 'refuse')
+          throw new Error('Expected hold, stale or refuse')
         if (gate != null) throw new Error('The game already has a gate')
         standIns.eventGates.set(game, { mode, arrivals: 0, pending: new Set() })
         return { mode }
