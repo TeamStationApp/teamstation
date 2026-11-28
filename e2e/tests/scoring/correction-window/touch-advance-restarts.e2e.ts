@@ -20,7 +20,7 @@ import {
  * On a phone's touch screen (390 × 844), while the correction window of a
  * single runs out, the scorer holds the batter-runner on first with a
  * finger and drags him to second, onto Safe: the targets go, the window
- * starts again at seven seconds, no Steal is asked (the play is still
+ * starts again at five seconds, no Steal is asked (the play is still
  * open), and the pitch buttons stay gray.
  */
 
@@ -75,7 +75,7 @@ export default defineHarness({
         await release(desk)
         await check(desk, 'advanced-and-window-restarted', async () => {
           expect(await present(desk, SAFE)).equals(false)
-          await shown(desk, `${WINDOW}[aria-valuenow="7"]`, 30000)
+          await shown(desk, `${WINDOW}[aria-valuenow="5"]`, 30000)
           expect(await present(desk, '[aria-label="Steal"]')).equals(false)
           await until(
             desk,

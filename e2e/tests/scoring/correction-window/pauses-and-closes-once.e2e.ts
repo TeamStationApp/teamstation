@@ -20,7 +20,7 @@ import {
 
 /**
  * The real correction window after a single, with no clock of the test's
- * own: it counts down from seven seconds, stands still while Settings is
+ * own: it counts down from five seconds, stands still while Settings is
  * open and while the scoring tab is in the background (Mason opens a
  * tab in front of it, and the scoring tab is only read until it is brought
  * back), then runs out once, starting the next batter. A runner held and a
@@ -33,7 +33,7 @@ const COUNT = '[aria-label*="1 balls 0 strikes 0 outs · Pitches 2"]'
 export default defineHarness({
   id: 'scoring/correction-window/pauses-and-closes-once',
   title:
-    'The seven-second correction window pauses for Settings and a hidden tab, and closes once',
+    'The five-second correction window pauses for Settings and a hidden tab, and closes once',
   kind: 'e2e',
   covers: ['src/app/scoring/**', 'src/app/field/**'],
   stack: 'isolated',
@@ -67,7 +67,7 @@ export default defineHarness({
         // Ten and a half seconds with Settings open: longer than the window.
         const inSettings = await holds(left, 10500)
         await check(desk, 'paused-in-settings', async () => {
-          expect(Number(seconds)).within(1, 7)
+          expect(Number(seconds)).within(1, 5)
           expect(inSettings.last).equals(seconds)
         })
         await press(desk, 'Done')

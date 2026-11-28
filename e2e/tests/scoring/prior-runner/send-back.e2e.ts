@@ -134,7 +134,8 @@ interface Field {
   gesture: (points: Point[], hold?: number) => Promise<void>
   tap: (text: string) => Promise<void>
   shot: (name: string) => Promise<void>
-  runnerPlate: (name: string) => Promise<Bounds | undefined>
+  /** Measures the landmarks itself unless given them, which saves a read. */
+  runnerPlate: (name: string, known?: Landmarks) => Promise<Bounds | undefined>
   landmarks: () => Promise<Landmarks>
   screenHas: (fragment: string) => Promise<boolean>
   lines: string[]
@@ -220,8 +221,8 @@ async function openField(ctx: HarnessContext): Promise<Field> {
     landmarks,
     // The field plate is the short label on the dirt. The lineup card and
     // the play toast sit outside this band.
-    runnerPlate: async name => {
-      const { feet, bodies } = await landmarks()
+    runnerPlate: async (name, known) => {
+      const { feet, bodies } = known ?? (await landmarks())
       const found = (await nodes()).filter(node => {
         const bounds = node.bounds
         return (
@@ -470,8 +471,15 @@ export default defineHarness({
         )
         if (await f.screenHas('Drag up and down for ball trajectory'))
           await f.gesture([bodies[2]], 80)
+        // The five-second countdown can open and close between two reads of
+        // a phone's screen, so a single the server already holds closed,
+        // with Mookie on third, also shows it ran.
         await until(
-          async () => await f.screenHas('Time to edit play'),
+          async () => {
+            if (await f.screenHas('Time to edit play')) return true
+            const proof = await f.proof()
+            return !proof.open && proof.bases[2] === f.runner
+          },
           'The Done countdown never opened',
           30000
         )
@@ -547,9 +555,11 @@ export default defineHarness({
         // Forward again only counts when the finger finishes on Safe. That
         // chip sits on the calibrated third-base point, so wait until he is
         // standing on the calibrated second-base point and use that path.
+        // The return reopened the five-second window, so each poll reads the
+        // screen once, with the landmarks measured above.
         await until(
           async () => {
-            const plate = await f.runnerPlate('Mookie')
+            const plate = await f.runnerPlate('Mookie', { feet, bodies, safe })
             if (plate == null) return false
             const body = bodyOf(plate)
             return Math.hypot(body.x - bodies[2].x, body.y - bodies[2].y) <= 30

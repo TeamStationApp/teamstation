@@ -56570,7 +56570,7 @@
     },
     {
       "id": "scoring/correction-window/pauses-and-closes-once#paused-by-settings-and-hidden-tab",
-      "title": "The seven-second correction window pauses for Settings and a hidden tab, and closes once",
+      "title": "The five-second correction window pauses for Settings and a hidden tab, and closes once",
       "kind": "e2e",
       "covers": [
         "src/app/scoring/**",
@@ -72923,6 +72923,64 @@
       "sendsNoMail": true,
       "spec": "scoring/runner-hold/safe-out-pair",
       "file": "e2e/tests/scoring/runner-hold/safe-out-pair.e2e.ts"
+    },
+    {
+      "id": "scoring/runners/correction-window#five-seconds",
+      "title": "The five-second runner countdown closes the play once",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/scoringTypes.ts",
+        "src/app/scoring/scoringFlow.ts",
+        "src/app/scoring/scoringMachine.ts",
+        "src/app/scoring/InstructionToast.tsx",
+        "src/app/scoring/useCorrectionClock.ts",
+        "src/app/scoring/useScoringClock*"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "scoring-preview"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 6,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "hidden-element"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/runners/correction-window",
+      "file": "e2e/tests/scoring/runners/correction-window.e2e.ts"
     },
     {
       "id": "scoring/schedule-exit/clean-exit#exit-to-list",
