@@ -283,6 +283,49 @@ describe('game settings in the shared game scene', () => {
     expect(text()).not.includes('You need administrator access')
   })
 
+  it('gives a scorekeeper no swap of a game with an open side, and says an administrator must change it', async () => {
+    const f = fixture([])
+    f.client.gameScheduling = async () =>
+      asGameScheduling({ ...scorer(), game: { ...game, awayTeamId: null } })
+    const asked = swapsOf(f)
+    await mount(f)
+    expect(disabled('Swap home and away')).equals(true)
+    expect(disabled('Save')).equals(true)
+    expect(text()).not.includes("As this game's scorekeeper")
+    expect(text()).includes(
+      'You need administrator access to change this game.'
+    )
+    expect(asked).length(0)
+  })
+
+  it('lets a season’s host give the open side a team, and opens nothing on the team they do not administer', async () => {
+    const f = fixture([])
+    f.client.ownGroups = async () => [league]
+    f.client.gameScheduling = async () =>
+      asGameScheduling({
+        game: { ...game, awayTeamId: null },
+        version: 'a'.repeat(64),
+        canPropose: true,
+        withdrawTeamIds: [],
+        administeredTeamIds: []
+      })
+    await mount(f)
+    // The server refuses a host who takes out the named team, so its row
+    // opens no selector and no placeholder is made for it.
+    expect(find('Demo Hawks, Home')).equals(undefined)
+    await press('TBD, Away · Team to be decided')
+    await settle()
+    await placeholder('Riverside Owls')
+    expect(find('Demo Hawks, Home')).equals(undefined)
+    expect(f.created).length(0)
+    await press('Save')
+    expect(f.created).length(1)
+    expect(f.sent[0].game).deep.include({
+      homeTeamId: home.id,
+      awayTeamId: 'team_placeholder'
+    })
+  })
+
   it('saves a swap-only draft as a swap, asking first when it resets plays (F7)', async () => {
     const f = fixture([])
     f.client.gameScheduling = async () => scorer()
