@@ -34,7 +34,7 @@ export default defineE2e({
     'A camera that began in H.264 and then publishes HEVC is refused with the switch message on its row, its recording untouched',
   kind: 'e2e',
   covers: [
-    'e2e/rigs/streaming/codecCamera.ts',
+    'e2e/rigs/streaming/**',
     'src/server/live/**',
     'src/common/api.ts',
     'src/app/stream/**'

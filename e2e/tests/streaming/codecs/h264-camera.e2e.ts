@@ -135,8 +135,7 @@ export default defineE2e({
     'An RTMP camera streaming H.264 is recorded as avc1, plays live and finished, and a recording cut part way plays across the cut',
   kind: 'e2e',
   covers: [
-    'e2e/rigs/streaming/codecCamera.ts',
-    'e2e/rigs/streaming/rtmpPublish.ts',
+    'e2e/rigs/streaming/**',
     'src/server/live/**',
     'src/server/media/playbackAnswer.ts',
     'src/app/player/**',

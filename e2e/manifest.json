@@ -9430,6 +9430,7 @@
       "title": "Pitch controls and remote updates beneath the catcher",
       "kind": "e2e",
       "covers": [
+        "src/app/scoring/RotateToPortrait.tsx",
         "src/app/field/scoringFrame.ts",
         "src/app/field/BaseballScreen.tsx",
         "src/app/scoring/RemoteScoringUpdates.tsx"
@@ -9520,6 +9521,7 @@
       "title": "Pitch controls and remote updates beneath the catcher",
       "kind": "e2e",
       "covers": [
+        "src/app/scoring/RotateToPortrait.tsx",
         "src/app/field/scoringFrame.ts",
         "src/app/field/BaseballScreen.tsx",
         "src/app/scoring/RemoteScoringUpdates.tsx"
@@ -9898,8 +9900,7 @@
       "title": "An RTMP camera streaming H.264 is recorded as avc1, plays live and finished, and a recording cut part way plays across the cut",
       "kind": "e2e",
       "covers": [
-        "e2e/rigs/streaming/codecCamera.ts",
-        "e2e/rigs/streaming/rtmpPublish.ts",
+        "e2e/rigs/streaming/**",
         "src/server/live/**",
         "src/server/media/playbackAnswer.ts",
         "src/app/player/**",
@@ -9943,8 +9944,7 @@
       "title": "An RTMP camera streaming H.264 is recorded as avc1, plays live and finished, and a recording cut part way plays across the cut",
       "kind": "e2e",
       "covers": [
-        "e2e/rigs/streaming/codecCamera.ts",
-        "e2e/rigs/streaming/rtmpPublish.ts",
+        "e2e/rigs/streaming/**",
         "src/server/live/**",
         "src/server/media/playbackAnswer.ts",
         "src/app/player/**",
@@ -10032,7 +10032,7 @@
       "title": "A camera that began in H.264 and then publishes HEVC is refused with the switch message on its row, its recording untouched",
       "kind": "e2e",
       "covers": [
-        "e2e/rigs/streaming/codecCamera.ts",
+        "e2e/rigs/streaming/**",
         "src/server/live/**",
         "src/common/api.ts",
         "src/app/stream/**"
