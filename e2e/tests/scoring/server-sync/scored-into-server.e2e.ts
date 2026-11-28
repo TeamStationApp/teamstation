@@ -10,6 +10,7 @@ import {
   GAME_SOCKET_PROTOCOL,
   PROTOCOL_HEADER
 } from '../../../../src/common/gameSocket'
+import { withNamedSides } from '../../../../src/common/openSides'
 import {
   dictatedAction,
   type ScoringAction
@@ -725,7 +726,7 @@ export default defineHarness({
         teamStation: { setupBefore: GameSetup }
       }
       const setup = first.teamStation.setupBefore
-      const teams = teamsOf(detail)
+      const teams = teamsOf(withNamedSides(detail))
 
       // The fixture numbers the visitors' batters 1–9 by slot and the hosts'
       // fielders 10–18 by position: the same slot or position here is the
