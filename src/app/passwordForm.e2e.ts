@@ -30,15 +30,21 @@ async function main(): Promise<void> {
   try {
     // Just after launch the button is on screen before React Native takes
     // taps, and a tap then does nothing: tap again until the form opens.
+    // A retry first checks whether the last tap opened the form after all,
+    // since its button is then gone and another tap would fail.
     async function openForm(button: string): Promise<void> {
       await m.launchApp({ clearState: true })
+      const formOpen = async (timeout: number): Promise<boolean> =>
+        await m
+          .assertVisible({ text: 'Set password', timeout })
+          .then(() => true)
+          .catch(() => false)
       for (let attempt = 1; ; attempt++) {
+        if (attempt > 1 && (await formOpen(1000))) break
         await m.tapOn({ text: button })
-        try {
-          await m.assertVisible({ text: 'Set password', timeout: 5000 })
-          break
-        } catch (error) {
-          if (attempt === 5) throw error
+        if (await formOpen(5000)) break
+        if (attempt === 5) {
+          throw new Error(`${button} did not open the password form`)
         }
       }
       await m.tapOn({ text: 'Set password' })
