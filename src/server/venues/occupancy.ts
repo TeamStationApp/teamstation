@@ -3,7 +3,7 @@ import { type Kysely, sql } from 'kysely'
 import { DEFAULT_EVENT_DURATION_MS } from '../../common/eventTime'
 import type { GameRequestTerms } from '../../common/gameApprovals'
 import { gameCalendarDay } from '../../common/gameTime'
-import { wireSideId } from '../../common/openSides'
+import { namedTeamIds, wireSideId } from '../../common/openSides'
 import type { Database } from '../db/database'
 import type { Clock } from '../groups/requests'
 
@@ -225,8 +225,9 @@ export async function occupancy(
     if (key == null) continue
     if (game.status === 'cancelled') continue
     const onField = game.fieldId != null && fieldIds.includes(game.fieldId)
-    const ofTeam =
-      teamIds.includes(game.homeTeamId) || teamIds.includes(game.awayTeamId)
+    // An open side is no team's: it holds nobody's time.
+    const sides = namedTeamIds(game.homeTeamId, game.awayTeamId)
+    const ofTeam = sides.some(teamId => teamIds.includes(teamId))
     if (!onField && !ofTeam) {
       // A change moving the game away frees what its row held here.
       if (terms.gameId != null) bookings.delete(terms.gameId)
@@ -240,8 +241,8 @@ export async function occupancy(
       pending: true,
       fieldId: game.fieldId ?? null,
       size: game.fieldSize ?? null,
-      homeTeamId: game.homeTeamId,
-      awayTeamId: game.awayTeamId,
+      homeTeamId: wireSideId(game.homeTeamId),
+      awayTeamId: wireSideId(game.awayTeamId),
       seasonId: game.seasonId,
       ...bookingLeague(
         request.season_league,
@@ -254,8 +255,7 @@ export async function occupancy(
     bookings.set(key, proposal)
     if (
       query.includePendingMoves === true ||
-      keepTeams.has(game.homeTeamId) ||
-      keepTeams.has(game.awayTeamId)
+      sides.some(teamId => keepTeams.has(teamId))
     )
       commitments.push(proposal)
   }
