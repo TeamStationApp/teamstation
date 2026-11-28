@@ -158,12 +158,18 @@ export function LoginScreen(props: LoginScreenProps): React.ReactElement {
 
   const canSend = email.trim().length > 3
 
-  /** What Enter in the address field does, and what the web form's submit does. */
+  /**
+   * What Enter in the address field does, and what the web form's submit
+   * does. It holds to what the visible button allows, so a password manager's
+   * submit neither starts a second sign-in nor sends an empty code.
+   */
   const submit = (): void => {
-    if (!canSend) return
-    if (method === 'password') signInWithPassword()
-    else if (codeSent) signInWithCode()
-    else sendCode()
+    if (busy || !canSend) return
+    if (method === 'password') {
+      if (password !== '') signInWithPassword()
+    } else if (codeSent) {
+      if (code.trim().length >= 4) signInWithCode()
+    } else sendCode()
   }
 
   return (
@@ -302,6 +308,15 @@ export function LoginScreen(props: LoginScreenProps): React.ReactElement {
  * field never reaches it: the fields' `onSubmitEditing` handles Enter and
  * react-native-web cancels the key's default.
  *
+ * `HTMLFormElement.submit()` fires no submit event, so a filler that calls it
+ * would load the page again and lose what was typed. `method="dialog"` makes
+ * that submit do nothing, as a form outside a dialog has nothing to close,
+ * even for an extension calling it from its own isolated script world. A
+ * caller in the page's world reaches this form's own `submit()`, which asks
+ * for a submit the ordinary way, so `onSubmit` signs in. (An
+ * `action="javascript:void 0"` would not do: the CSP's `script-src` blocks
+ * `javascript:` URLs, src/buildCsp.mjs.)
+ *
  * A phone has no forms, and gets the fields exactly as before.
  */
 function SignInForm(props: {
@@ -313,7 +328,9 @@ function SignInForm(props: {
     'form',
     {
       noValidate: true,
+      method: 'dialog',
       style: { display: 'contents' },
+      ref: routeSubmitThroughEvent,
       onSubmit: (event: React.SyntheticEvent<HTMLFormElement>) => {
         event.preventDefault()
         props.onSubmit()
@@ -321,6 +338,14 @@ function SignInForm(props: {
     },
     props.children
   )
+}
+
+/** Makes `form.submit()` a `requestSubmit()`, which fires the submit event. */
+export function routeSubmitThroughEvent(form: HTMLFormElement | null): void {
+  if (form == null) return
+  form.submit = () => {
+    form.requestSubmit()
+  }
 }
 
 const getStyles = cacheStyles((theme: Theme) => ({
