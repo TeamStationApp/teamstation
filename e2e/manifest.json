@@ -49371,6 +49371,228 @@
       "file": "e2e/tests/scoring/runners/bases-loaded-back.e2e.ts"
     },
     {
+      "id": "scoring/runners/caught-one-runner#caught-one-runner",
+      "title": "A caught ball doubles off the lone runner by a throw or tag",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/scoringFlow.ts",
+        "src/app/scoring/doublePlay.ts",
+        "src/app/scoring/battedBall.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "coach-game"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 20,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "hidden-element"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/runners/caught-one-runner",
+      "file": "e2e/tests/scoring/runners/caught-one-runner.e2e.ts"
+    },
+    {
+      "id": "scoring/runners/caught-second-done#caught-second-done",
+      "title": "One defender or Done doubles the runner off second",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/scoringFlow.ts",
+        "src/app/scoring/doublePlay.ts",
+        "src/app/scoring/battedBallField.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "coach-game"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 20,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "hidden-element"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/runners/caught-second-done",
+      "file": "e2e/tests/scoring/runners/caught-second-done.e2e.ts"
+    },
+    {
+      "id": "scoring/runners/caught-second-done#save-after-outage",
+      "title": "One defender or Done doubles the runner off second",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/scoringFlow.ts",
+        "src/app/scoring/doublePlay.ts",
+        "src/app/scoring/battedBallField.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "coach-game"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 20,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "hidden-element"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/runners/caught-second-done",
+      "file": "e2e/tests/scoring/runners/caught-second-done.e2e.ts"
+    },
+    {
+      "id": "scoring/runners/caught-tag-base#caught-tag-base",
+      "title": "A tag-base drag doubles off a runner on an occupied base",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/doublePlay.ts",
+        "src/app/scoring/TagBaseLabels.tsx",
+        "src/app/scoring/battedBallField.ts",
+        "src/app/scoring/scoringTypes.ts",
+        "src/app/field/FieldScene.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "coach-game"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 20,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "hidden-element"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/runners/caught-tag-base",
+      "file": "e2e/tests/scoring/runners/caught-tag-base.e2e.ts"
+    },
+    {
       "id": "scoring/runners/correction-window#five-seconds",
       "title": "The five-second runner countdown closes the play once",
       "kind": "e2e",
