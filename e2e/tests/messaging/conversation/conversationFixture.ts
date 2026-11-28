@@ -1,0 +1,569 @@
+/**
+ * The conversation scenarios' fixture on a pool stack: the `conversation`
+ * world's people and chats, and the history its chat engines write as
+ * providers. Each person's chat keys are this run's own, under its run
+ * directory. `ConversationAccess` answers the scenarios' fixture actions
+ * with what the stack has: setup statements, providers and, in the
+ * browser, the page's own media requests. What only the private chat2
+ * fixture proxy did (a one-shot fault on one viewer's requests, the
+ * history and socket metadata it recorded) is a `BlockedError` naming it.
+ */
+import assert from 'node:assert/strict'
+import { createHash, randomUUID } from 'node:crypto'
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  writeFileSync
+} from 'node:fs'
+import { join } from 'node:path'
+
+import { PNG } from 'pngjs'
+
+import type { MessageView } from '../../../../src/app/chat/engine/apply'
+import { ChatEngine } from '../../../../src/app/chat/engine/engine'
+import { approveLink, rotatePuk } from '../../../../src/app/chat/engine/links'
+import {
+  type ChatKeyStore,
+  recordFromJson,
+  recordToJson
+} from '../../../../src/app/chat/keyRecord'
+import { TeamStationClient } from '../../../../src/common/api'
+import { asUserId } from '../../../../src/common/userId'
+import { testPasswordKdf } from '../../../../src/test/passwordFixtures'
+import { BlockedError } from '../../../core/result'
+import type { HarnessContext } from '../../../core/spec'
+import type { HTTPRequest, Page } from '../../../core/web'
+import type {
+  Chat2ControlAction,
+  Chat2Fixture,
+  Chat2Message,
+  Chat2Surface
+} from '../../../fixtures/chat2Fixture'
+import { PHONE_SCHEME } from '../../../rigs/app/pointAtStack'
+import type {
+  ConversationAccess,
+  ConversationPeer
+} from './conversationScenarios'
+
+/** What the private chat2 fixture proxy did and a pool stack does not. */
+export const NO_FIXTURE_PROXY =
+  'needs a recording fault proxy in front of the stack API: a one-shot fail, ' +
+  'defer or empty of one viewer’s send, preferences or history request to ' +
+  'one conversation, and the history-page and socket metadata it recorded'
+
+/** The fixture's people by the keys the scenarios name them with. */
+const ACTORS: Record<string, string> = {
+  viewer: 'viewer',
+  // A second session of the viewer, as another of the person's devices.
+  viewerAgain: 'viewer',
+  peer: 'peer',
+  jordanAvery: 'jordanAvery',
+  jordanAbbott: 'jordanAbbott',
+  switcher: 'switcher',
+  // The holder of the locked chat's keys, as E8 names it.
+  Ec: 'holder',
+  locked: 'locked'
+}
+
+interface Message extends Chat2Message {
+  view: MessageView
+}
+
+export interface ConversationRun {
+  f: Chat2Fixture
+  access: ConversationAccess
+  /** Lets the browser's own media requests answer `snapshot` `media`. */
+  observe: (page: Page) => void
+  close: () => void
+}
+
+/** A 160×120 PNG, its left half magenta and its right half green: the photo marker. */
+function markerPhoto(path: string): string {
+  const png = new PNG({ width: 160, height: 120 })
+  for (let y = 0; y < 120; y++)
+    for (let x = 0; x < 160; x++) {
+      const at = (y * 160 + x) * 4
+      const left = x < 80
+      png.data[at] = left ? 230 : 30
+      png.data[at + 1] = left ? 40 : 210
+      png.data[at + 2] = left ? 200 : 70
+      png.data[at + 3] = 255
+    }
+  const bytes = PNG.sync.write(png)
+  writeFileSync(path, bytes, { mode: 0o600 })
+  return createHash('sha256').update(bytes).digest('hex')
+}
+
+/**
+ * Seeds the world and writes its history, then answers the scenarios'
+ * fixture for `surface`. Each scenario has its own run, so nothing here is
+ * shared with another.
+ */
+export async function conversationRun(
+  ctx: HarnessContext,
+  surface: Chat2Surface,
+  appId: string,
+  physical: boolean
+): Promise<ConversationRun> {
+  const world = await ctx.fixture('conversation')
+  const control = ctx.stack.control
+  if (control == null)
+    throw new BlockedError('this stack has no control routes for its database')
+  const origin = ctx.stack.origin.replace(/\/$/, '')
+  const keysDir = join(ctx.runDir, 'chat-keys')
+  mkdirSync(keysDir, { recursive: true, mode: 0o700 })
+  const account = (key: string): (typeof world.accounts)[string] => {
+    const found = world.accounts[ACTORS[key] ?? key]
+    assert(found != null, `the conversation world has no ${key}`)
+    return found
+  }
+  const signedIn = async (
+    key: string,
+    signal?: AbortSignal
+  ): Promise<TeamStationClient> => {
+    const person = account(key)
+    const client = new TeamStationClient({
+      baseUrl: origin + '/api/v1',
+      passwordKdf: testPasswordKdf,
+      ...(signal == null
+        ? {}
+        : {
+            fetch: async (
+              input: Parameters<typeof fetch>[0] | URL,
+              init?: Parameters<typeof fetch>[1]
+            ) => {
+              signal.throwIfAborted()
+              return await fetch(input, {
+                ...init,
+                signal:
+                  init?.signal == null
+                    ? signal
+                    : AbortSignal.any([signal, init.signal])
+              })
+            }
+          })
+    })
+    await client.signInWithPassword(person.email, person.password)
+    assert(
+      (await client.whoAmI())?.id === person.userId,
+      'API session belongs to another person'
+    )
+    return client
+  }
+  const open: ConversationPeer[] = []
+  const peer = async (
+    key: string,
+    signal?: AbortSignal
+  ): Promise<ConversationPeer> => {
+    const person = account(key)
+    const keyFile = join(keysDir, (ACTORS[key] ?? key) + '.json')
+    const client = await signedIn(key, signal)
+    const kept: { identity?: string } = {}
+    const store: ChatKeyStore = {
+      exists: async () => existsSync(keyFile),
+      load: async () =>
+        existsSync(keyFile)
+          ? recordFromJson(readFileSync(keyFile, 'utf8'))
+          : undefined,
+      save: async record => {
+        assert(
+          record.userId === person.userId &&
+            (kept.identity == null || record.identity?.id === kept.identity),
+          'Refuse provider identity replacement'
+        )
+        const file = keyFile + '.' + randomUUID()
+        writeFileSync(file, recordToJson(record), { mode: 0o600, flag: 'wx' })
+        renameSync(file, keyFile)
+      },
+      wipe: async () => {
+        throw new Error('A provider keeps its own keys')
+      }
+    }
+    const setup = {
+      client,
+      store,
+      userId: asUserId(person.userId),
+      device: { name: 'Conversation test provider', platform: 'web' as const }
+    }
+    let engine = new ChatEngine(setup)
+    assert.equal(await engine.start(), 'ready', 'Provider must be ready')
+    signal?.throwIfAborted()
+    kept.identity = (await store.load(person.userId))?.identity?.id
+    const handle: ConversationPeer = {
+      client,
+      get engine() {
+        return engine
+      },
+      rotateUserKey: async () => {
+        engine.stop()
+        const current = await store.load(person.userId)
+        assert(current != null, 'Existing provider record required')
+        const rotated = await rotatePuk(setup, current)
+        engine = new ChatEngine(setup)
+        assert.equal(await engine.start(), 'ready')
+        const last = rotated.puks.at(-1)
+        assert(last != null, 'Rotated generation required')
+        return last.generation
+      },
+      approvePending: async () => {
+        const record = await store.load(person.userId)
+        assert(record != null, 'Provider record required')
+        for (const link of await client.chatLinks()) {
+          signal?.throwIfAborted()
+          await approveLink(setup, record, link)
+        }
+      },
+      close: () => {
+        engine.stop()
+      }
+    }
+    open.push(handle)
+    return handle
+  }
+
+  // The history, written by the people's own engines.
+  const ids = world.ids
+  const viewer = await peer('viewer')
+  const sender = await peer('peer')
+  const holder = await peer('Ec')
+  const post = async (
+    who: ConversationPeer,
+    conversation: string,
+    body: string,
+    options: Parameters<ChatEngine['sendText']>[2] = {}
+  ): Promise<Message> => {
+    await who.engine.open(conversation)
+    const sent = await who.engine.sendText(conversation, body, options)
+    assert(sent?.seq != null, 'The history post must be sent')
+    return {
+      id: sent.id,
+      seq: sent.seq,
+      body,
+      authorId: sent.senderUserId,
+      view: sent
+    }
+  }
+  const message = ({ view: _view, ...rest }: Message): Chat2Message => rest
+  const group = ids.group
+  const oldest = await post(sender, group, 'Season opener notes are posted.')
+  // Enough earlier posts that the oldest is pages back.
+  for (let index = 1; index <= 70; index++)
+    await post(
+      index % 3 === 0 ? viewer : sender,
+      group,
+      `Practice note ${index}: bring water and a glove.`
+    )
+  const long = await post(
+    sender,
+    group,
+    [
+      'Tournament weekend plan.',
+      'Saturday: warmups at eight on field two, first pitch at nine.',
+      'Sunday: bracket games from ten; check the board for the time.',
+      'Carpools leave the north lot half an hour before each start.',
+      'Bring both jerseys, sunscreen, a chair and a full water bottle.',
+      'Parents: the snack sign-up closes on Thursday evening.'
+    ].join('\n')
+  )
+  const photo = join(ctx.runDir, 'synthetic-practice-tiles.png')
+  const photoSha = markerPhoto(photo)
+  await sender.engine.open(group)
+  const attached = await sender.engine.attach(
+    group,
+    [
+      {
+        bytes: readFileSync(photo),
+        contentType: 'image/png',
+        fileName: 'Synthetic practice tiles.png'
+      }
+    ],
+    'Field layout for Saturday'
+  )
+  assert(attached?.seq != null, 'The photo post must be sent')
+  const file: Chat2Message = {
+    id: attached.id,
+    seq: attached.seq,
+    body: 'Field layout for Saturday',
+    authorId: attached.senderUserId
+  }
+  const incoming = await post(sender, group, 'Who can bring the pitching net?')
+  const outgoing = await post(viewer, group, 'I can bring the pitching net.')
+  const target = await post(sender, group, 'Batting order is up.')
+  for (const body of [
+    'Thanks, see everyone Saturday.',
+    'Rain plan is the indoor cage.',
+    'Gate code is on the team page.'
+  ])
+    await post(sender, group, body)
+  // The attention loop's room: the viewer's own original and a reader anchor.
+  const ownOriginal = await post(
+    viewer,
+    ids.attention,
+    'Loop note: who has the field keys?'
+  )
+  const readerAnchor = await post(
+    sender,
+    ids.attention,
+    'Reading loop anchor message.'
+  )
+  for (let index = 1; index <= 8; index++)
+    await post(sender, ids.attention, `Loop spacer ${index}.`)
+  // The locked chat's history, written before its other member has a key.
+  const lockedMessage = await post(
+    holder,
+    ids.locked,
+    'Locked history note for the new member.'
+  )
+  const view = await viewer.engine.open(group)
+  const listed = async (
+    who: ConversationPeer,
+    id: string
+  ): Promise<{ id: string; title: string; identityLabel: string }> => {
+    const row = (await who.client.chatConversations()).find(c => c.id === id)
+    assert(row != null, 'The person must list the conversation')
+    const title =
+      row.kind === 'dm' ? (row.title ?? '') : (row.scopeName ?? row.title ?? '')
+    return { id, title, identityLabel: title }
+  }
+  const members = [...view.members]
+    .sort(
+      (a, b) =>
+        Number(b.shortName.startsWith('Jordan')) -
+        Number(a.shortName.startsWith('Jordan'))
+    )
+    .map(member => ({
+      userId: asUserId(member.userId),
+      name: member.shortName,
+      role: member.label,
+      search: member.shortName
+    }))
+  const viewerName =
+    view.members.find(member => member.userId === account('viewer').userId)
+      ?.shortName ?? account('viewer').displayName
+  // The recorded read cursors `restore-attention` sets back.
+  const cursors = new Map<string, number>()
+  for (const id of [group, ids.attention]) {
+    const reads = await viewer.client.chatReads(id)
+    cursors.set(
+      id,
+      reads.find(read => read.userId === account('viewer').userId)?.seq ?? 0
+    )
+  }
+  const actors: Chat2Fixture['actors'] = {}
+  for (const key of Object.keys(ACTORS)) {
+    const person = account(key)
+    actors[key] = {
+      userId: asUserId(person.userId),
+      email: person.email,
+      password: person.password,
+      accountLabel: 'Account, ' + person.displayName,
+      provider: undefined
+    }
+  }
+  const device = {
+    id: 'hub-phone',
+    name: 'hub phone',
+    owned: true as const,
+    driver: 'devicelab',
+    physical
+  }
+  const f = {
+    schema: 1,
+    synthetic: true,
+    disposable: true,
+    localOnly: true,
+    ownershipId: 'conversation-' + world.nonce,
+    appId,
+    scheme: PHONE_SCHEME,
+    apiUrl: origin + '/api/v1',
+    webUrl: origin,
+    allowedOrigins: [origin],
+    actors,
+    viewers: { [surface]: 'viewer' },
+    scenarioViewers: {},
+    switchActor: 'switcher',
+    peer: 'peer',
+    sameUserPeer: 'viewerAgain',
+    scenarioPeers: {},
+    readOnlyViewer: 'viewer',
+    lockedCases: {
+      [surface]: {
+        viewer: 'locked',
+        conversation: await listed(holder, ids.locked),
+        message: message(lockedMessage),
+        generation: '1'
+      }
+    },
+    controls: {
+      attentionLoading: 'chat-attention-loading',
+      attentionRetry: 'chat-attention-retry',
+      jumpRetry: 'chat-history-jump-retry'
+    },
+    conversations: {
+      group: await listed(viewer, group),
+      dm: await listed(viewer, ids.dm),
+      empty: await listed(viewer, ids.empty),
+      readOnly: await listed(viewer, ids.readOnly),
+      attention: await listed(viewer, ids.attention),
+      switch: await listed(sender, ids.switch)
+    },
+    messages: {
+      target: message(target),
+      long: message(long),
+      incoming: message(incoming),
+      outgoing: message(outgoing),
+      file,
+      oldest: message(oldest)
+    },
+    members,
+    files: {
+      synthetic: true,
+      photo,
+      label: 'Synthetic practice tiles.png',
+      sha256: photoSha,
+      nativePicker: {
+        ios: [{ text: '^Photo, .*', index: 0 }],
+        android: [{ text: '^Photo taken.*', index: 0 }]
+      }
+    },
+    devices: { ios: device, android: device },
+    bindings: {},
+    cleanupServices: false,
+    matrix: []
+  } as unknown as Chat2Fixture
+
+  // The page's own media requests, for `snapshot` `media` in the browser.
+  const media: Array<Record<string, unknown>> = []
+  let observing = false
+  const claims = new Set<string>()
+  const answer = async (
+    _f: Chat2Fixture,
+    action: Chat2ControlAction,
+    detail: Record<string, unknown> = {}
+  ): Promise<Record<string, unknown>> => {
+    switch (action) {
+      case 'clear-fault':
+        return { ok: true, cleared: true }
+      case 'snapshot':
+        if (detail.kind === 'media' && observing)
+          return {
+            ok: true,
+            events: media.filter(
+              event => Number(event.event) > Number(detail.afterEvent ?? 0)
+            ),
+            lastEvent: media.length
+          }
+        throw new BlockedError(NO_FIXTURE_PROXY)
+      case 'fault':
+        throw new BlockedError(NO_FIXTURE_PROXY)
+      case 'restore-attention': {
+        const conversation = String(detail.conversationId)
+        const cursor = cursors.get(conversation)
+        assert(cursor != null, 'No recorded cursor for that chat')
+        await control.sql(
+          `insert into chat_read_cursors (conversation_id, user_id, seq)
+           values ($1, $2, $3)
+           on conflict (conversation_id, user_id)
+           do update set seq = excluded.seq, at = now()`,
+          [conversation, String(detail.viewerId), cursor]
+        )
+        return { ok: true, cursor }
+      }
+      case 'claim-locked': {
+        const key = String(detail.surface) + ':' + String(detail.generation)
+        assert(!claims.has(key), 'This locked probe was already used')
+        claims.add(key)
+        return { ok: true }
+      }
+      case 'prepare-loop':
+        return {
+          ok: true,
+          conversationId: ids.attention,
+          readerAnchor: message(readerAnchor),
+          ownOriginal: message(ownOriginal)
+        }
+      case 'post-loop': {
+        const loopPeer = await peer('peer')
+        try {
+          await loopPeer.engine.open(ids.attention)
+          const spacer = 'Spacing row for the reading loop.\n'.repeat(6).trim()
+          const targets: Chat2Message[] = []
+          const shapes = [
+            { body: `@${viewerName} the loop plan needs you.`, mention: true },
+            { body: 'Replying to your loop note.', quote: true },
+            {
+              body: `@${viewerName} replying to your loop note.`,
+              mention: true,
+              quote: true
+            }
+          ]
+          for (const shape of shapes) {
+            const sent = await loopPeer.engine.sendText(
+              ids.attention,
+              shape.body,
+              {
+                ...(shape.mention === true
+                  ? { mentions: [String(detail.viewerId)] }
+                  : {}),
+                ...(shape.quote === true ? { quoteId: ownOriginal.id } : {})
+              }
+            )
+            assert(sent?.seq != null)
+            targets.push({
+              id: sent.id,
+              seq: sent.seq,
+              body: shape.body,
+              authorId: sent.senderUserId
+            })
+            // Taller than the widest reading band, so one view never holds
+            // two targets: each jump uncovers exactly one.
+            for (let index = 0; index < 6; index++)
+              assert(
+                (await loopPeer.engine.sendText(ids.attention, spacer)) != null
+              )
+          }
+          return { ok: true, targets, expectedCount: 3 }
+        } finally {
+          loopPeer.close()
+        }
+      }
+      default:
+        throw new BlockedError(
+          `the chat2 fixture action ${action} has no stack equivalent: ${NO_FIXTURE_PROXY}`
+        )
+    }
+  }
+  const access: ConversationAccess = {
+    peer: async (_f, key, signal) => await peer(key, signal),
+    client: async (_f, key, signal) => await signedIn(key, signal),
+    control: answer,
+    // The legacy guard kept captures from being lost before an account
+    // switch; the harness keeps each run's own pictures.
+    afterArchive: () => undefined,
+    // No private setting reaches a harness scenario.
+    setting: () => undefined
+  }
+  return {
+    f,
+    access,
+    observe: page => {
+      observing = true
+      const app = new URL(origin).host
+      page.on('request', (request: HTTPRequest) => {
+        const url = new URL(request.url())
+        if (!url.protocol.startsWith('http') || url.host === app) return
+        media.push({
+          event: media.length + 1,
+          type: 'media-request',
+          method: request.method(),
+          at: new Date().toISOString()
+        })
+      })
+    },
+    close: () => {
+      for (const handle of open) handle.close()
+    }
+  }
+}

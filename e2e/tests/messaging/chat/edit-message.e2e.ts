@@ -12,10 +12,11 @@ import {
 import type { MaestroDevice } from '../../../core/maestro'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import {
+  assertPreviewOfDestination,
   datedCaption,
   fixtureFor,
-  providerFor,
-  scriptPreviewPages
+  PREVIEW_URL,
+  providerFor
 } from '../../../rigs/chat/messageLinkFixture'
 import {
   chatLinkUi,
@@ -44,9 +45,7 @@ async function keyboardShown(
 
 async function edit(ctx: HarnessContext): Promise<void> {
   const f = await fixtureFor(ctx)
-  // The page the edited caption links to, whose title its preview carries.
-  const previewPage = await scriptPreviewPages(ctx)
-  const author = await providerFor(f, f.observer)
+  let author = await providerFor(f, f.observer)
   try {
     const peer = await providerFor(f, f.sender)
     try {
@@ -56,17 +55,30 @@ async function edit(ctx: HarnessContext): Promise<void> {
           : ctx.surface === 'ios-app'
             ? 'ios'
             : 'android'
-      const { m, web, enter } = await chatLinkUi(ctx, f, author, platform, {
-        observeNetwork: true
-      })
       const room = f.conversationId
       const tag = randomUUID().slice(0, 8)
+      if (platform === 'web') {
+        // The browser checks that loading an earlier page keeps the focused
+        // draft, so the room holds more than a page (the engine's 100) before
+        // this run's own messages, which then all sit on the newest page.
+        const held = (await peer.engine.open(room)).messages.length
+        for (let i = held; i <= 100; i++)
+          await peer.engine.sendText(room, 'Earlier note ' + i + ' ' + tag)
+      }
       // A two-file caption of the author's, moved a week back by its world.
       await datedCaption(ctx, f, author, 'Practice handouts ' + tag)
       assert(
         f.datedCaptionId != null,
         'Seed a dated two-file caption for this synthetic author'
       )
+      // The world moves the caption's server time, which an engine that sent
+      // it does not see: the author starts again from the server's history,
+      // and the device under test links only after the move.
+      author.engine.stop()
+      author = await providerFor(f, f.observer)
+      const { m, web, enter } = await chatLinkUi(ctx, f, author, platform, {
+        observeNetwork: true
+      })
       const original = (await author.engine.open(room)).messages.find(
         message => message.id === f.datedCaptionId
       )
@@ -365,12 +377,16 @@ async function edit(ctx: HarnessContext): Promise<void> {
       await openMenu(original.id)
       await chooseEdit(originalCaption)
       await clearChatComposer(m, platform, originalCaption, web)
-      const editedCaption = 'Updated handouts ' + tag + ' ' + previewPage.url
+      // A phone previews the linked page. A browser reads a preview only
+      // through CORS, which this page does not send, so the edit goes
+      // without one there.
+      const editedCaption = 'Updated handouts ' + tag + ' ' + PREVIEW_URL
       await enterText(editedCaption)
-      await m.assertVisible({
-        id: 'chat-dismiss-link-preview',
-        timeout: 18000
-      })
+      if (platform !== 'web')
+        await m.assertVisible({
+          id: 'chat-dismiss-link-preview',
+          timeout: 18000
+        })
       await m.tapOn({ text: '^Send$' })
       const expectSavedDraft = async (): Promise<void> => {
         if (platform !== 'android') {
@@ -417,7 +433,8 @@ async function edit(ctx: HarnessContext): Promise<void> {
       assert.equal(received.seq, original.seq)
       assert.equal(received.sentAt, original.sentAt)
       assert.equal(received.senderUserId, original.senderUserId)
-      assert.equal(received.preview?.title, previewPage.title)
+      if (platform === 'web') assert.equal(received.preview, undefined)
+      else assertPreviewOfDestination(received.preview)
       assert.deepEqual(received.attachments, original.attachments)
       for (const [i, ref] of received.attachments.entries()) {
         const bytes = await peer.engine.openAttachment(ref)
