@@ -225,6 +225,21 @@ describe('reviewed draft publication through the league API', function () {
     expect((await post('/publication/commit', checked)).status).eq(409)
     expect(await members(f.teamA, checked.rows[1].playerId)).length(0)
   })
+  it('publishes to a team that has a game whose opponent is TBD', async () => {
+    await f.h.db
+      .insertInto('games')
+      .values({
+        id: 'open-fixture',
+        home_team_id: null,
+        away_team_id: f.teamA,
+        start_at: new Date()
+      })
+      .execute()
+    const checked = await review('publication')
+    const added = checked.rows.find(row => row.status === 'add')
+    expect((await post('/publication/commit', checked)).status).eq(200)
+    expect(await members(f.teamA, added!.playerId)).length(1)
+  })
 
   it('reviews and publishes once, keeps approval separate, and delivers only explicitly reviewed family announcements', async () => {
     expect((await post('/publication/preview', {}, 103)).status).eq(403)
