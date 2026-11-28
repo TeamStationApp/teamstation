@@ -4,7 +4,8 @@ import { expect } from 'chai'
 
 import { PHONE_BOARD_RATIO } from '../../../../src/app/field/cameraModel'
 import { defineE2e } from '../../../core/spec'
-import { FIELD_SCENE_PROBE, measuredBoard } from '../../../rigs/fieldPointer'
+import { FIELD_SCENE_PROBE } from '../../../rigs/fieldPointer'
+import { measuredBoard } from '../../../rigs/fieldPointerLegacy'
 
 export default defineE2e({
   id: 'scoring/layout/framing',

@@ -8,10 +8,10 @@ import { fakeMicrophone } from '../../../rigs/fakeMicrophone'
 import {
   FIELD_SCENE_PROBE,
   maestroDriver,
-  measuredBoard,
   placeOffered,
   setTrajectory
 } from '../../../rigs/fieldPointer'
+import { measuredBoard } from '../../../rigs/fieldPointerLegacy'
 import { catcherFixture, remotePitch } from '../../../rigs/scoringLayout'
 import { toneWav } from '../../../rigs/tessWeb'
 
