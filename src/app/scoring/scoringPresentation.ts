@@ -310,12 +310,15 @@ export function throwPresentation(
   final = false
 ): ThrowSequence {
   const action = state.runnerAction!
-  const players = scoringFieldPlayers(state).map(player => ({
-    ...player,
-    motion: undefined,
-    suppressed: false,
-    hasBall: false
-  }))
+  const field = scoringFieldPlayers(state)
+  const players = withStandIns(field, state.session, [receiver]).map(
+    player => ({
+      ...player,
+      motion: undefined,
+      suppressed: false,
+      hasBall: false
+    })
+  )
   const holder = action.defensiveRoute?.at(-1)
   const thrower = holder?.id ?? action.thrower!
   const from =
