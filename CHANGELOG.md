@@ -66,6 +66,7 @@
 - added: Every Android build of TeamStation and TS Cameraman, production included, reports its crashes and app errors to Sentry, where Mason's uploaded R8 mapping turns their Java frames back into readable source
 - changed: Scoring screen: the Undo button fades between its states, and its words cross-fade
 - added: Create Game can leave a team as TBD: the game is scheduled with TBD on that side, and the team is chosen later in Game Settings.
+- added: Scoring a game whose team is still TBD plays it against a placeholder team named TBD.
 - changed: Node administrators can upload the sponsor sample video at most 20 times in 15 minutes on each server process; past that the upload answers Too many sample video uploads
 - changed: Test infrastructure: the e2e runner's builder and restarter answer every failure as JSON with an error's message or "unexpected failure", never a thrown value's text
 - changed: Test infrastructure: the integration tier runs the wall-clock reads, the packed league's publish and the phone bundle's Babel transform alone, after the other groups
