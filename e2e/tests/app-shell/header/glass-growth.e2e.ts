@@ -8,7 +8,9 @@ import {
 } from '../../../core/spec'
 import {
   expectFrame,
+  GLASS_IDS,
   type GlassFrame,
+  type GlassKind,
   grownOf,
   pinAtOf,
   pinned
@@ -25,12 +27,15 @@ import { PLAYER_NAME, TEAM_NAME } from '../../../rigs/people/pinnedHeadLogic'
  * material and no lower line of its own; a screen pushed over the pinned band
  * has the normal header, and Back gives the glass to the band again. On a
  * wide window the header keeps its glass and line over the sidebar, beside
- * the scene's pane.
+ * the scene's pane. A sticky section (`StickySectionLayout`: the season page
+ * and the umpire schedule of the `long-lists` world) grows the same glass
+ * over its whole sticky stack.
  *
  * Each scenario seeds its world and signs its person in through the password
  * form. maestro-d sets the page's scroll, and `page` only reads where things
- * are. The phone's scenario is `app-shell/header/glass-growth-ios` (the
- * pinned band, recorded).
+ * are. The phones' scenarios are `app-shell/header/glass-growth-phone` (the
+ * sticky sections) and `app-shell/header/glass-growth-ios` (the pinned band,
+ * recorded).
  */
 
 type Page = WebSession['page']
@@ -42,13 +47,14 @@ const STEP = 4
 
 /**
  * A window of `size` on the stack, `role` of `world` signed in through the
- * password form, at `path`, once its band is drawn.
+ * password form, at `path`, once its band (or sticky section) is drawn.
  */
 async function openWeb(
   ctx: HarnessContext,
   size: { width: number; height: number },
   role: string,
-  path: string
+  path: string,
+  kind: GlassKind = 'band'
 ): Promise<WebSession> {
   const session = await ctx.browser(
     size,
@@ -58,8 +64,10 @@ async function openWeb(
   await m.openLink({ link: `${ctx.stack.origin}/` })
   await ctx.signIn(role, m)
   await m.openLink({ link: `${ctx.stack.origin}${path}` })
-  await until('the team’s pills', async () =>
-    (await webFrame(session.page)) == null ? undefined : true
+  await until(
+    kind === 'sticky' ? 'the sticky section' : 'the team’s pills',
+    async () =>
+      (await webFrame(session.page, kind)) == null ? undefined : true
   )
   return session
 }
@@ -103,20 +111,37 @@ interface WebFrame extends GlassFrame {
     lineBottom: number
     filter: string
   } | null
+  /** The umpire schedule's stack: tabs, Chat and the column headers. */
+  umpire: {
+    tabsTop: number
+    chatTop: number
+    columnsBottom: number
+  } | null
 }
 
 /**
  * Plain JavaScript inside the page: the spec is compiled by sucrase, which
  * would turn `??` and `?.` into helpers the page does not have.
  */
-async function webFrame(page: Page): Promise<WebFrame | undefined> {
-  const read = await page.evaluate(() => {
+async function webFrame(
+  page: Page,
+  kind: GlassKind = 'band'
+): Promise<WebFrame | undefined> {
+  const ids = GLASS_IDS[kind]
+  const read = await page.evaluate(function (ids: {
+    bands: string[]
+    pane: string
+  }) {
     const header = document.querySelector('[data-testid="app-header"]')
     if (header === null) return null
     // The band on show: a covered scene's is hidden.
     const bands = Array.from(
       document.querySelectorAll(
-        '[data-testid="pill-band"], [data-testid="event-pill-band"]'
+        ids.bands
+          .map(function (id) {
+            return '[data-testid="' + id + '"]'
+          })
+          .join(', ')
       )
     ).filter(function (band) {
       const rect = band.getBoundingClientRect()
@@ -131,7 +156,7 @@ async function webFrame(page: Page): Promise<WebFrame | undefined> {
     })
     if (bands.length === 0) return null
     const band = bands[0]
-    const pane = band.querySelector('[data-testid="pill-band-glass"]')
+    const pane = band.querySelector('[data-testid="' + ids.pane + '"]')
     if (pane === null) return null
     const h = header.getBoundingClientRect()
     const b = band.getBoundingClientRect()
@@ -167,6 +192,19 @@ async function webFrame(page: Page): Promise<WebFrame | undefined> {
         filter: getComputedStyle(strip).backdropFilter
       }
     }
+    const stack = band.querySelector('[data-testid="umpire-sticky-stack"]')
+    let umpire = null
+    if (stack !== null) {
+      const tabs = stack.querySelector('[aria-label="Umpire pages"]')
+      const chat = stack.querySelector('[data-testid="umpire-chat"]')
+      const columns = stack.querySelector('[data-testid="umpire-table-header"]')
+      umpire = {
+        tabsTop: tabs === null ? -1 : tabs.getBoundingClientRect().top,
+        chatTop: chat === null ? -1 : chat.getBoundingClientRect().top,
+        columnsBottom:
+          columns === null ? -1 : columns.getBoundingClientRect().bottom
+      }
+    }
     return {
       headerBottom: h.bottom,
       headerRight: h.right,
@@ -180,9 +218,10 @@ async function webFrame(page: Page): Promise<WebFrame | undefined> {
       headerLine: parseFloat(hs.borderBottomWidth),
       paneGlass: pane.children.length > 1,
       lineBottom: line === null ? null : line.bottom,
-      sidebar
+      sidebar,
+      umpire
     }
-  })
+  }, ids)
   return read ?? undefined
 }
 
@@ -191,10 +230,14 @@ async function webFrame(page: Page): Promise<WebFrame | undefined> {
  * scroll event: react-native-web passes on at most one every 16ms, and the
  * last of a run 100ms after it.
  */
-async function scrollTo(session: WebSession, y: number): Promise<void> {
+async function scrollTo(
+  session: WebSession,
+  y: number,
+  kind: GlassKind = 'band'
+): Promise<void> {
   await session.m.evalBrowserScript({
     script: `(function () {
-      var band = document.querySelector('[data-testid="pill-band"]')
+      var band = document.querySelector('[data-testid="${GLASS_IDS[kind].bands[0]}"]')
       var node = band
       while (node && !/(auto|scroll)/.test(getComputedStyle(node).overflowY))
         node = node.parentElement
@@ -243,18 +286,19 @@ function expectHandover(frame: WebFrame, what: string): void {
 async function stepThrough(
   ctx: HarnessContext,
   session: WebSession,
-  shots: boolean
-): Promise<{ pinAt: number; frames: number }> {
-  await scrollTo(session, 0)
-  const rest = (await webFrame(session.page))!
+  shots: boolean,
+  kind: GlassKind = 'band'
+): Promise<{ pinAt: number; frames: number; top: WebFrame }> {
+  await scrollTo(session, 0, kind)
+  const rest = (await webFrame(session.page, kind))!
   const pinAt = pinAtOf(rest)
   expect(pinAt, 'the band starts below the header').greaterThan(0)
   const band = rest.bandBottom - rest.bandTop
   let frames = 0
   let half = false
   const check = async (y: number): Promise<WebFrame> => {
-    await scrollTo(session, y)
-    const frame = (await webFrame(session.page))!
+    await scrollTo(session, y, kind)
+    const frame = (await webFrame(session.page, kind))!
     expectFrame(frame, pinAt, `scroll ${y}`)
     expectHandover(frame, `scroll ${y}`)
     frames++
@@ -271,12 +315,12 @@ async function stepThrough(
       half = true
     }
   }
-  const top = (await webFrame(session.page))!
+  const top = (await webFrame(session.page, kind))!
   expect(pinned(top), 'pinned at the end of the steps').equals(true)
   expect(grownOf(top), 'grown to the band’s lower edge').closeTo(1, 0.02)
   if (shots) await prove(ctx, session.m, 'web-team-glass-grow-100.png')
   for (let y = end; y >= 0; y -= STEP) await check(y)
-  return { pinAt, frames }
+  return { pinAt, frames, top }
 }
 
 export default defineHarness({
@@ -292,11 +336,12 @@ export default defineHarness({
     'src/app/components/pinnedGlass.ts',
     'src/app/components/pinnedHead.ts',
     'src/app/components/sceneTop.ts',
+    'src/app/components/StickySectionLayout.tsx',
     'src/app/components/usePinnedHead.ts',
     'src/app/navigation/sceneSlot.tsx'
   ],
   stack: 'isolated',
-  fixtures: ['team-schedule'],
+  fixtures: ['team-schedule', 'long-lists'],
   exclusive: false,
   surfaces: { 'web-chromium': { devices: [] } },
   services: [],
@@ -425,6 +470,66 @@ export default defineHarness({
       await prove(ctx, session.m, 'web-team-pinned-desktop.png')
       await ctx.checkpoint('desktop-pinned', {
         expect: [{ id: 'app-header-sidebar-glass' }]
+      })
+    },
+
+    'sticky-sections-phone': async ctx => {
+      const world = await ctx.fixture('long-lists')
+      const session = await openWeb(
+        ctx,
+        PHONE,
+        'person',
+        `/seasons/${world.ids.season}?tab=schedule`,
+        'sticky'
+      )
+      const { frames, top, pinAt } = await stepThrough(
+        ctx,
+        session,
+        false,
+        'sticky'
+      )
+      expect(frames).greaterThan(20)
+      await scrollTo(session, pinAt + 3 * STEP, 'sticky')
+      // Pinned: one pane from the top of the screen to the sections' lower
+      // edge, the section clear over it.
+      expect(top.paneGlass).equals(true)
+      expect(Math.abs((top.lineBottom ?? -1) - top.bandBottom)).lte(0.5)
+      await prove(ctx, session.m, 'web-season-sticky-pinned.png')
+      await ctx.checkpoint('season-pinned', {
+        expect: [{ id: 'sticky-section-glass' }]
+      })
+    },
+
+    'umpire-stack-phone': async ctx => {
+      const world = await ctx.fixture('long-lists')
+      const session = await openWeb(
+        ctx,
+        PHONE,
+        'person',
+        `/umpires/${world.ids.league}`,
+        'sticky'
+      )
+      const { frames, top, pinAt } = await stepThrough(
+        ctx,
+        session,
+        false,
+        'sticky'
+      )
+      expect(frames).greaterThan(5)
+      await scrollTo(session, pinAt + 3 * STEP, 'sticky')
+      // The glass covers the whole stack: the tabs, the Chat pill and the
+      // column headers, down to the headers' lower edge.
+      const stack = top.umpire
+      expect(stack, 'the umpire stack').not.equals(null)
+      expect(stack!.tabsTop).gte(top.headerBottom - 0.5)
+      expect(stack!.chatTop).gte(top.headerBottom - 0.5)
+      expect(Math.abs(top.paneBottom - top.bandBottom)).lte(0.5)
+      expect(stack!.columnsBottom).lte(top.paneBottom + 0.5)
+      expect(top.paneBottom - stack!.columnsBottom).lte(2)
+      expect(top.headerFilter).equals('none')
+      await prove(ctx, session.m, 'web-umpire-stack-pinned.png')
+      await ctx.checkpoint('umpire-pinned', {
+        expect: [{ id: 'umpire-sticky-stack' }]
       })
     }
   }
