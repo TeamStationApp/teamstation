@@ -162,6 +162,7 @@ export interface Theme {
   pillBackground: string
   pillPressedBackground: string
   pillTextColor: string
+  /** Six-digit `#RRGGBB`: the iOS glass pill appends its alpha (`GlassTabs`). */
   pillActiveBackground: string
   pillActiveTextColor: string
   /**

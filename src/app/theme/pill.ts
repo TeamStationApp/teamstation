@@ -50,3 +50,23 @@ export function pillShadow(theme: Theme): {
     elevation: 3
   }
 }
+
+/**
+ * The lighter lift of a pill in a strip: the filled pill tab (`PillFace`)
+ * and the glass tab strip's filled pill share it.
+ */
+export function pillLift(theme: Theme): {
+  shadowColor: string
+  shadowOpacity: number
+  shadowRadius: number
+  shadowOffset: { width: number; height: number }
+  elevation: number
+} {
+  return {
+    shadowColor: theme.buttonShadowColor,
+    shadowOpacity: 1,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 2
+  }
+}

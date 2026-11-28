@@ -30,7 +30,25 @@
 @property (nonatomic, assign) BOOL glassDark;
 @property (nonatomic, assign) BOOL glassBackdropBlur;
 @property (nonatomic, assign) BOOL glassSubtleBlur;
+@property (nonatomic, copy) NSString *glassTint;
 @end
+
+/** `#RRGGBB` or `#RRGGBBAA`, or nil for anything else. */
+static UIColor *TSColorFromHex(NSString *hex)
+{
+  if (![hex hasPrefix:@"#"] || (hex.length != 7 && hex.length != 9)) return nil;
+  unsigned int value = 0;
+  if (![[NSScanner scannerWithString:[hex substringFromIndex:1]] scanHexInt:&value]) return nil;
+  CGFloat alpha = 1;
+  if (hex.length == 9) {
+    alpha = (value & 0xFF) / 255.0;
+    value >>= 8;
+  }
+  return [UIColor colorWithRed:((value >> 16) & 0xFF) / 255.0
+                         green:((value >> 8) & 0xFF) / 255.0
+                          blue:(value & 0xFF) / 255.0
+                         alpha:alpha];
+}
 
 @implementation TSGlassView {
   UIVisualEffectView *_effectView;
@@ -54,9 +72,14 @@
 
 - (void)layoutSubviews
 {
+  BOOL wasEmpty = CGRectIsEmpty(_effectView.frame);
   [super layoutSubviews];
   _effectView.frame = self.bounds;
   [self applyShape];
+  // iOS 26's glass, set on a view with no size, never draws once the view has
+  // one. A pane that starts empty — a tab pill before its tabs are measured —
+  // gets its effect again the first time it is given a size.
+  if (wasEmpty && !CGRectIsEmpty(self.bounds)) [self applyEffect];
 }
 
 /**
@@ -99,7 +122,7 @@
 }
 
 /**
- * No tint.
+ * No tint, unless one is asked for.
  *
  * The web app tints its glass because a CSS `backdrop-filter` is a plain blur
  * and needs help to stay legible; `UIGlassEffect` already adapts to what is
@@ -109,6 +132,11 @@
  * all, so a colour never has to cross the bridge — which is just as well,
  * since a colour crossing the legacy interop arrives as a number whose alpha
  * channel is anybody's guess.
+ *
+ * The one exception is `glassTint`, for a control that carries the app's
+ * colour — the selected tab's pill, in TeamStation green. It crosses as a hex
+ * string (`#RRGGBB` or `#RRGGBBAA`), never as a processed colour, and iOS
+ * 26's glass takes it as its own `tintColor`, so it is still glass.
  */
 - (void)applyEffect
 {
@@ -140,11 +168,39 @@
         effectWithStyle:(_glassClear ? UIGlassEffectStyleClear
                                      : UIGlassEffectStyleRegular)];
     glass.interactive = _glassInteractive;
+    UIColor *tint = TSColorFromHex(_glassTint);
+    if (tint != nil) glass.tintColor = tint;
     _effectView.effect = glass;
     return;
   }
   // What the CSS was imitating.
   _effectView.effect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterial];
+  // Before iOS 26 a tint is a translucent wash over the blur.
+  UIColor *tint = TSColorFromHex(_glassTint);
+  if (tint != nil) {
+    _effectView.backgroundColor = [tint colorWithAlphaComponent:0.7];
+  }
+}
+
+- (void)setGlassTint:(NSString *)value
+{
+  if ([value isEqualToString:_glassTint]) return;
+  _glassTint = [value copy];
+  // On screen, a change of tint is animated: the tab pill clears as it
+  // lifts and colours again as it settles.
+  if (self.window == nil) {
+    [self applyEffect];
+    return;
+  }
+  // Eased out, as every animation in the app: it slows only as it arrives.
+  [UIView animateWithDuration:0.25
+                        delay:0
+                      options:UIViewAnimationOptionCurveEaseOut |
+                              UIViewAnimationOptionBeginFromCurrentState
+                   animations:^{
+                     [self applyEffect];
+                   }
+                   completion:nil];
 }
 
 - (void)setGlassInteractive:(BOOL)value
@@ -223,5 +279,6 @@ RCT_EXPORT_VIEW_PROPERTY(glassRadius, CGFloat)
 RCT_EXPORT_VIEW_PROPERTY(glassDark, BOOL)
 RCT_EXPORT_VIEW_PROPERTY(glassBackdropBlur, BOOL)
 RCT_EXPORT_VIEW_PROPERTY(glassSubtleBlur, BOOL)
+RCT_EXPORT_VIEW_PROPERTY(glassTint, NSString)
 
 @end

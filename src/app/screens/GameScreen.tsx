@@ -433,6 +433,7 @@ function highlightOpensFullScreen(): boolean {
  * to the bottom of a long game does not take the video off the screen.
  */
 export function GameScreen(props: GameScreenProps): React.ReactElement {
+  const sectionsHandover = React.useId()
   const {
     client,
     gameId,
@@ -2445,6 +2446,8 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
       }}
       size="compact"
       accessibilityLabel="Game sections"
+      // The sections and the Videos layout each draw this strip.
+      handover={sectionsHandover}
     />
   )
 
