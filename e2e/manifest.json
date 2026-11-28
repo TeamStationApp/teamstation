@@ -9984,6 +9984,50 @@
       "file": "e2e/tests/streaming/codecs/h264-camera.e2e.ts"
     },
     {
+      "id": "streaming/codecs/mixed#grid",
+      "title": "A game with an H.264 angle and an HEVC angle plays every tile this browser can decode and marks the one it cannot",
+      "kind": "e2e",
+      "covers": [
+        "e2e/rigs/streaming/**",
+        "src/app/player/**",
+        "src/app/screens/GameScreen.tsx",
+        "src/server/live/**",
+        "src/server/media/playbackAnswer.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        },
+        "web-safari-ios": {
+          "devices": [
+            {
+              "role": "safari",
+              "needs": [
+                "ios-phone"
+              ],
+              "hardware": "required"
+            }
+          ]
+        }
+      },
+      "services": [
+        "web",
+        "api"
+      ],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "streaming/codecs/mixed",
+      "file": "e2e/tests/streaming/codecs/mixed.e2e.ts"
+    },
+    {
       "id": "streaming/codecs/switch#refused",
       "title": "A camera that began in H.264 and then publishes HEVC is refused with the switch message on its row, its recording untouched",
       "kind": "e2e",
