@@ -7,6 +7,7 @@ import type { ChatBlock } from '../../common/api'
 import type { ChatSocketListener } from '../../common/gameSocket'
 import { userIdOfGumbo } from '../../common/userId'
 import { rowTextColor } from '../../test/gameFormDom'
+import { fakeWindowSize } from '../../test/windowSize'
 import { ScopedThemeProvider, ThemeProvider } from '../theme/ThemeContext'
 import { tsDark } from '../theme/tsDark'
 import { BlockedPeople } from './BlockedPeople'
@@ -15,7 +16,7 @@ import {
   type ChatSafetyAction
 } from './ChatBlockConfirmation'
 import { ChatOverlayHost } from './ChatOverlayHost'
-import { measureChatTestViewport, message } from './chatViews.test.helpers'
+import { message } from './chatViews.test.helpers'
 import { MessageMenu } from './MessageMenu'
 import { SafetyNumberScreen } from './SafetyNumberScreen'
 
@@ -30,7 +31,7 @@ async function render(node: React.ReactNode): Promise<void> {
     host = document.createElement('div')
     document.body.append(host)
     root = createRoot(host)
-    restore = measureChatTestViewport()
+    restore = fakeWindowSize()
   }
   await act(async () => {
     root!.render(

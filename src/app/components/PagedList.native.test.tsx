@@ -5,7 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { Platform, Text, View } from 'react-native'
 
 import type { Page } from '../../common/api'
-import { measureChatTestViewport } from '../chat/chatViews.test.helpers'
+import { fakeWindowSize } from '../../test/windowSize'
 import { usePagedList } from '../hooks/usePagedList'
 import type * as Native from './PagedList.native'
 import {
@@ -70,7 +70,7 @@ describe('PagedList on a phone', function () {
   beforeEach(function () {
     moves = []
     listTop = 0
-    unstand.push(measureChatTestViewport({ width: 390, height: VIEWPORT }))
+    unstand.push(fakeWindowSize({ width: 390, height: VIEWPORT }))
     standIn('offsetHeight', node =>
       node.querySelector('[data-testid^="tall"]') == null ? ROW : TALL
     )
