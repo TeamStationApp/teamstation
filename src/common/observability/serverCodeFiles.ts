@@ -165,6 +165,7 @@ export const SERVER_CODE_FILES = new Set([
   'server/dev/fixtures/statsTables.js',
   'server/dev/fixtures/stepDown.js',
   'server/dev/fixtures/streaming.js',
+  'server/dev/fixtures/tbdOpponent.js',
   'server/dev/fixtures/teamPlayers.js',
   'server/dev/fixtures/teamRestoration.js',
   'server/dev/fixtures/teamSchedule.js',

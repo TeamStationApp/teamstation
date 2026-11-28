@@ -283,6 +283,21 @@ describe('game settings in the shared game scene', () => {
     expect(text()).not.includes('You need administrator access')
   })
 
+  it('gives a scorekeeper no swap of a game with an open side, and says an administrator must change it', async () => {
+    const f = fixture([])
+    f.client.gameScheduling = async () =>
+      asGameScheduling({ ...scorer(), game: { ...game, awayTeamId: null } })
+    const asked = swapsOf(f)
+    await mount(f)
+    expect(disabled('Swap home and away')).equals(true)
+    expect(disabled('Save')).equals(true)
+    expect(text()).not.includes("As this game's scorekeeper")
+    expect(text()).includes(
+      'You need administrator access to change this game.'
+    )
+    expect(asked).length(0)
+  })
+
   it('saves a swap-only draft as a swap, asking first when it resets plays (F7)', async () => {
     const f = fixture([])
     f.client.gameScheduling = async () => scorer()
