@@ -2,26 +2,32 @@ import { writeFileSync } from 'node:fs'
 
 import { expect } from 'chai'
 
-import { isHubDevice } from '../../../core/maestro'
-import { iosIsSimulator } from '../../../core/prepare'
-import { defineE2e } from '../../../core/spec'
+import { defineHarness, type DeviceNeed } from '../../../core/spec'
 import {
   type Box,
   boxOf,
   flatten,
   type Node
 } from '../../../rigs/app/keyboardDock'
-import {
-  appLink,
-  openInApp,
-  serverLink,
-  setServer
-} from '../../../rigs/app/setServer'
-import { scoringFixtureLink } from '../../../rigs/scoringFixtureLink'
-import { remotePitch } from '../../../rigs/scoringLayout'
-import { signOutApp } from '../../../rigs/streaming/soakSignIn'
+import { appLink, openInApp } from '../../../rigs/app/pointAtStack'
+import { APP_OF, openPhoneScorer } from '../../../rigs/scoring/phoneScorer'
+import { apiPeer } from '../../../rigs/scoringLayout'
 
-export default defineE2e({
+/**
+ * The native scoring screen on a physical phone: the deck 4 under the
+ * catcher's card, the remote log 8 under the deck with a peer's play in it,
+ * and the strip along the bottom, unmoved by the play and by a turn (the
+ * app holds a phone portrait).
+ */
+
+/** The scoring screen draws in 3D, which only a physical phone's GPU draws. */
+const phone = (deviceClass: string): DeviceNeed => ({
+  role: 'phone',
+  needs: [deviceClass, 'gpu'],
+  simulator: 'never'
+})
+
+export default defineHarness({
   id: 'scoring/layout/stacked',
   title:
     'The native scoring deck sits above its remote updates and bottom strip',
@@ -35,14 +41,10 @@ export default defineE2e({
   fixtures: ['coach-game'],
   exclusive: false,
   surfaces: {
-    'ios-app': {
-      devices: [{ role: 'phone', needs: ['ios-phone'], hardware: 'none' }]
-    },
-    'android-app': {
-      devices: [{ role: 'phone', needs: ['android-phone'], hardware: 'none' }]
-    }
+    'ios-app': { devices: [phone('ios-phone')] },
+    'android-app': { devices: [phone('android-phone')] }
   },
-  services: ['api', 'web'],
+  services: [],
   apps: ['teamstation-ios', 'teamstation-android'],
   secrets: [],
   costUsd: 0,
@@ -55,69 +57,11 @@ export default defineE2e({
     native: async ctx => {
       const world = await ctx.fixture('coach-game')
       const platform = ctx.surface === 'ios-app' ? 'ios' : 'android'
-      const udid = ctx.device('phone')
-      const appId = 'app.teamstation.develop'
-      const device = await ctx.attach('phone', { platform, appId })
-      const hub = isHubDevice(udid)
-      const options = {
-        platform,
-        udid,
-        appId,
-        device,
-        hub,
-        simulator: platform === 'ios' && !hub && iosIsSimulator(udid)
-      } as const
-      if (hub) {
-        // A shared phone may already be on this stack, and then keeps it
-        // without asking to restart: the prompt is waited for, not required.
-        await openInApp({
-          ...options,
-          link: serverLink(platform, ctx.stack.origin)
-        })
-        const host = new URL(ctx.stack.origin).host.replace(
-          /[.*+?^${}()|[\]\\]/g,
-          '\\$&'
-        )
-        await device
-          .assertVisible({
-            text: `.*${host}.*Restart TeamStation.*`,
-            timeout: 10000
-          })
-          .catch(() => undefined)
-        await device.launchApp({ appId, stopApp: true })
-      } else await setServer({ ...options, origin: ctx.stack.origin })
-      if (
-        (await device
-          .assertVisible({ text: 'Account, .*', timeout: 2000 })
-          .then(
-            () => true,
-            () => false
-          )) === true
-      ) {
-        await signOutApp(device)
-      }
-      if (hub) {
-        const link = await scoringFixtureLink(
-          ctx,
-          world.accounts.scorekeeper.email,
-          platform
-        )
-        try {
-          await openInApp({ ...options, link: appLink(link) })
-        } catch {
-          throw new Error('The leased phone could not open its fixture sign-in')
-        }
-        await device.tapOn({
-          id: 'signInLinkSignIn',
-          optional: true,
-          timeout: 4500
-        })
-        await device.assertVisible({ text: 'Your Home', timeout: 35000 })
-      } else await ctx.signIn('scorekeeper', device)
-      await openInApp({
-        ...options,
-        link: appLink(`games/${world.ids.game}/score`)
-      })
+      const appId = ctx.app(APP_OF[ctx.surface]!)
+      // Cleared, pointed at the stack, launched fresh and signed in through
+      // the real password form.
+      const { m: device } = await openPhoneScorer(ctx, 'scorekeeper', 'phone')
+      await openInApp(device, appId, appLink(`games/${world.ids.game}/score`))
       await device.assertVisible({ text: '^Ball$', timeout: 60000 })
       const boxes = async (): Promise<
         Record<'root' | 'holder' | 'face' | 'deck' | 'strip', Box>
@@ -136,11 +80,11 @@ export default defineE2e({
           strip: rect('scoring-notice-strip')
         }
       }
-      const peer = await remotePitch(ctx, world)
-      const orientations =
-        process.env.TS_SCORING_ROTATE === '1'
-          ? (['PORTRAIT', 'LANDSCAPE'] as const)
-          : (['PORTRAIT'] as const)
+      // The peer scores through the API: an app surface's run has no browser.
+      const peer = await apiPeer(ctx, world)
+      // Turned sideways too: the app holds the phone portrait, or the phone
+      // refuses to turn at all.
+      const orientations = ['PORTRAIT', 'LANDSCAPE'] as const
       try {
         for (const orientation of orientations) {
           try {
@@ -198,11 +142,7 @@ export default defineE2e({
             ctx.artifact(
               `stacked-native-${orientation.toLowerCase()}-measurements.json`
             ),
-            JSON.stringify(
-              { udid, platform, first, after, panel, body },
-              null,
-              2
-            )
+            JSON.stringify({ platform, first, after, panel, body }, null, 2)
           )
         }
       } finally {

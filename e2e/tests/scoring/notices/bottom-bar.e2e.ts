@@ -7,12 +7,19 @@ import { setTimeout as pause } from 'node:timers/promises'
 import { expect } from 'chai'
 
 import { signInTestAccount } from '../../../../src/test/passwordFixtures'
-import { faultControl, requireDropletHandle } from '../../../core/dropletStack'
 import type { FixtureManifest } from '../../../core/fixtures'
 import { eventually, readJson } from '../../../core/readback'
-import { defineE2e, type E2eContext, type WebSession } from '../../../core/spec'
-import { FIELD_SCENE_PROBE } from '../../../rigs/fieldPointer'
-import { measuredBoard } from '../../../rigs/fieldPointerLegacy'
+import { BlockedError } from '../../../core/result'
+import {
+  defineHarness,
+  type HarnessContext,
+  type WebSession
+} from '../../../core/spec'
+import {
+  FIELD_SCENE_PROBE,
+  maestroDriver,
+  measuredBoard
+} from '../../../rigs/fieldPointer'
 import {
   expectSwapped,
   remotePitch,
@@ -31,13 +38,13 @@ const tap = async (s: WebSession, label: string): Promise<void> =>
   await s.m.tapOn({ css: `[aria-label="${label}"]`, timeout: 30000 })
 
 async function open(
-  ctx: E2eContext,
+  ctx: HarnessContext,
   world: FixtureManifest,
   role = 'scorekeeper'
 ): Promise<WebSession> {
   const s = await ctx.browser(
     { width: 390, height: 844 },
-    { beforeLoad: FIELD_SCENE_PROBE, observeNetwork: true }
+    { beforeLoad: FIELD_SCENE_PROBE }
   )
   try {
     await s.m.openLink({ link: ctx.stack.origin })
@@ -56,7 +63,7 @@ async function open(
 }
 
 async function peerBall(
-  ctx: E2eContext,
+  ctx: HarnessContext,
   world: FixtureManifest,
   s: WebSession
 ): Promise<void> {
@@ -94,7 +101,7 @@ async function geometry(s: WebSession, includeLog = false): Promise<unknown> {
       ...(log ? ['[data-testid="remote-scoring-updates"]'] : [])
     ].map(rect)
   }, includeLog)
-  return { boxes, board: await measuredBoard(s.page) }
+  return { boxes, board: await measuredBoard(maestroDriver(s.m)) }
 }
 
 async function notice(s: WebSession, message: string): Promise<void> {
@@ -125,7 +132,7 @@ async function notice(s: WebSession, message: string): Promise<void> {
   )
 }
 const snapshot = async (
-  ctx: E2eContext,
+  ctx: HarnessContext,
   s: WebSession,
   name: string
 ): Promise<void> => {
@@ -173,7 +180,7 @@ async function menuSwap(s: WebSession): Promise<void> {
   await s.m.tapOn({ text: 'Reset and Swap' })
 }
 async function calls(
-  ctx: E2eContext,
+  ctx: HarnessContext,
   world: FixtureManifest
 ): Promise<() => Promise<number>> {
   const token = await signInTestAccount(
@@ -236,40 +243,44 @@ async function queueState(
   }, game)
 }
 
+/**
+ * The page's network, cut or restored through maestro-d. Chrome's offline
+ * emulation can keep an open connection alive across the switch, so the
+ * game's event writes are also failed at the page's request interception;
+ * restoring clears both.
+ */
+async function offlineMode(
+  s: WebSession,
+  game: string,
+  offline: boolean
+): Promise<void> {
+  if (!offline) {
+    await s.m.clearNetworkMocks()
+    return
+  }
+  await s.m.setNetworkConditions({ offline: true })
+  await s.m.blockNetwork({ patterns: [`/api/v1/games/${game}/events`] })
+}
+
 async function queueScenario(
-  ctx: E2eContext,
+  ctx: HarnessContext,
   mode: 'hold' | 'stale'
 ): Promise<void> {
+  const control = ctx.stack.control
+  if (control == null)
+    throw new BlockedError(
+      "this stack has no control routes for the game's event gate"
+    )
   const world = await scoringSwapFixture(ctx)
-  const faults =
-    ctx.stack.attached == null
-      ? undefined
-      : requireDropletHandle(ctx.stack.attached).faults
-  if (faults == null)
-    throw new Error('This scenario needs the isolated droplet event gate')
-  const control = faultControl(faults)
   const route = 'event-gate/' + world.ids.game
   const count = await calls(ctx, world)
   const s = await open(ctx, world)
   try {
     await peerBall(ctx, world, s)
     const before = await geometry(s, true)
-    // Also block this page's event POST at request interception. CDP can keep
-    // an existing connection alive across the emulated device transition.
-    let disconnected = true
-    await s.page.setRequestInterception(true)
-    s.page.on('request', request => {
-      if (request.isInterceptResolutionHandled()) return
-      const toGame =
-        new URL(request.url()).pathname ===
-        '/api/v1/games/' + world.ids.game + '/events'
-      const result =
-        disconnected && request.method() === 'POST' && toGame
-          ? request.abort('internetdisconnected')
-          : request.continue()
-      result.catch(() => undefined)
-    })
-    await s.page.setOfflineMode(true)
+    // Offline as the browser emulates it; that no Ball reached the server
+    // is read back below.
+    await offlineMode(s, world.ids.game, true)
     await tap(s, 'Ball')
     if (mode === 'hold') await tap(s, 'Ball')
     await notice(s, offline)
@@ -281,11 +292,13 @@ async function queueScenario(
 
     await control.call('PUT', route, { mode })
     try {
-      disconnected = false
-      await s.page.setOfflineMode(false)
-      // CDP's offline emulation affects requests; dispatch the connectivity notification
-      // delivered by a phone's browser when its network is back.
-      await s.page.evaluate(() => window.dispatchEvent(new Event('online')))
+      await offlineMode(s, world.ids.game, false)
+      // The browser's offline emulation affects requests; dispatch the
+      // connectivity notification a phone's browser delivers when its
+      // network is back.
+      await s.m.evalBrowserScript({
+        script: "window.dispatchEvent(new Event('online'))"
+      })
       await eventually(async () => {
         expect(
           ((await control.call('GET', route)) as { arrivals: number }).arrivals
@@ -332,7 +345,13 @@ async function queueScenario(
   }
 }
 
-export default defineE2e({
+/**
+ * The scoring screen's bottom strip in the Mac's Chrome: the swap report in
+ * yellow across the strip for eight seconds, the offline notice and Saving…
+ * over a held write, a parked game's message and its choices, and a roster
+ * conflict's notice in front of the sheet, with nothing else moving.
+ */
+export default defineHarness({
   id: 'scoring/notices/bottom-bar',
   title: 'Scoring notices stay in the bottom strip',
   kind: 'e2e',
@@ -344,8 +363,14 @@ export default defineE2e({
   stack: 'isolated',
   fixtures: ['coach-game'],
   exclusive: false,
-  surfaces: { 'web-chromium': { devices: [] } },
-  services: ['web', 'api'],
+  surfaces: {
+    // The scoring screen draws in 3D: the Mac's Chrome, with its GPU.
+    'web-chromium': {
+      devices: [],
+      browser: { role: 'browser', needs: ['gpu'] }
+    }
+  },
+  services: [],
   apps: [],
   secrets: [],
   costUsd: 0,
@@ -364,6 +389,8 @@ export default defineE2e({
         await menuSwap(s)
         await notice(s, RESET_AND_SWAP_REPORT)
         const shown = Date.now()
+        // The strip eases in: measure it once it has come to rest.
+        await settled(s, RESET_AND_SWAP_REPORT)
         expect(await geometry(s)).deep.equals(before)
         const box = await s.page.$eval(strip, n => {
           const r = n.getBoundingClientRect()
@@ -485,31 +512,65 @@ export default defineE2e({
           for (const bottom of footer.bottoms)
             expect(bottom).at.most(footer.stripTop + 0.5)
           await snapshot(ctx, s, 'roster-conflict-after')
-          await tap(s, 'Cancel')
-          await s.page.waitForSelector('[data-testid="Roster editor top"]', {
-            hidden: true
-          })
-          await s.page.waitForSelector(strip, { hidden: true })
-          await edit()
-          await s.page.waitForFunction(
-            expected => {
-              const current = Array.from(
-                document.querySelectorAll(
-                  '[data-roster-target^="lineup-"][data-roster-player]'
-                ),
-                player => player.getAttribute('data-roster-player')
+          /**
+           * Runs one step; a failure names it, with the strip's words and
+           * both screens, since a bare puppeteer timeout names nothing.
+           */
+          const step = async (
+            name: string,
+            work: () => Promise<unknown>
+          ): Promise<void> => {
+            try {
+              await work()
+            } catch (error) {
+              const words = await s.page
+                .$eval(strip, node => node.textContent)
+                .catch(() => null)
+              await snapshot(ctx, s, `roster-conflict-${name}-scorer`)
+              await snapshot(ctx, coach, `roster-conflict-${name}-coach`)
+              throw new Error(
+                `${name}: ${String(error)} (scorer's strip: ${JSON.stringify(words)})`
               )
-              return JSON.stringify(current) === JSON.stringify(expected)
-            },
-            { timeout: 15000 },
-            theirs
-          )
+            }
+          }
+          await tap(s, 'Cancel')
+          await step('cancel-closes-editor', async () => {
+            await s.page.waitForSelector('[data-testid="Roster editor top"]', {
+              hidden: true
+            })
+          })
+          await step('cancel-clears-strip', async () => {
+            await s.page.waitForSelector(strip, { hidden: true })
+          })
+          await edit()
+          await step('reopened-shows-theirs', async () => {
+            await s.page.waitForFunction(
+              expected => {
+                const current = Array.from(
+                  document.querySelectorAll(
+                    '[data-roster-target^="lineup-"][data-roster-player]'
+                  ),
+                  player => player.getAttribute('data-roster-player')
+                )
+                return JSON.stringify(current) === JSON.stringify(expected)
+              },
+              { timeout: 15000 },
+              theirs
+            )
+          })
           expect(await order(s)).deep.equals(theirs)
-          await move(coach, 0, 3)
-          await move(s, 2, 5)
+          await step('coach-moves-again', async () => {
+            await move(coach, 0, 3)
+          })
+          await step('scorer-moves-again', async () => {
+            await move(s, 2, 5)
+          })
           await tap(s, 'Save Rosters')
-          await coach.page.waitForSelector('[data-testid="Roster conflict"]', {
-            visible: true
+          await step('coach-sees-conflict', async () => {
+            await coach.page.waitForSelector(
+              '[data-testid="Roster conflict"]',
+              { visible: true }
+            )
           })
           await snapshot(ctx, coach, 'coach-roster-conflict-after')
         } finally {

@@ -31,6 +31,8 @@ export interface WebScorer {
   field: () => FieldDriver
   /** Writes to the API this page has sent and not had answered. */
   writes: () => number
+  /** Those writes, each as "POST /api/v1/… for 31 s", oldest first. */
+  openWrites: () => string[]
 }
 
 const pause = async (ms: number): Promise<void> => {
@@ -106,13 +108,26 @@ export async function pressControl(
 /** A scorer over an open session: what `openWebScorer` hands back. */
 export function webScorer(session: WebSession, origin: string): WebScorer {
   const { m, page } = session
-  const open = new Set<HTTPRequest>()
+  // Each write and when it was sent. A response answers it: puppeteer can
+  // hold back requestfinished for a request whose extra-info event never
+  // comes, while the response itself has arrived.
+  const open = new Map<HTTPRequest, number>()
   const done = (request: HTTPRequest): void => {
     open.delete(request)
   }
+  // Analytics beacons are fire-and-forget and not saves: a slow one must not
+  // hold up a wait for the scorer's writes.
   page.on('request', request => {
-    if (request.method() !== 'GET' && request.url().includes('/api/'))
-      open.add(request)
+    const url = request.url()
+    if (
+      request.method() !== 'GET' &&
+      url.includes('/api/') &&
+      !url.includes('/api/v1/analytics/')
+    )
+      open.set(request, Date.now())
+  })
+  page.on('response', response => {
+    done(response.request())
   })
   page.on('requestfinished', done)
   page.on('requestfailed', done)
@@ -136,7 +151,15 @@ export function webScorer(session: WebSession, origin: string): WebScorer {
       await m.inputText({ text })
     },
     field: () => maestroDriver(m),
-    writes: () => open.size
+    writes: () => open.size,
+    openWrites: () =>
+      [...open.entries()]
+        .sort((a, b) => a[1] - b[1])
+        .map(([request, sent]) => {
+          const url = new URL(request.url())
+          const age = Math.round((Date.now() - sent) / 1000)
+          return `${request.method()} ${url.pathname} for ${age} s`
+        })
   }
 }
 
@@ -163,7 +186,10 @@ export async function openWebScorer(
 export async function waitSaved(scorer: WebScorer): Promise<void> {
   const end = Date.now() + 30000
   for (let quiet = 0; quiet < 5;) {
-    if (Date.now() > end) throw new Error('Saves outstanding after 30 s')
+    if (Date.now() > end)
+      throw new Error(
+        `Saves outstanding after 30 s: ${scorer.openWrites().join(', ')}`
+      )
     await pause(100)
     quiet = scorer.writes() === 0 ? quiet + 1 : 0
   }

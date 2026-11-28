@@ -3,11 +3,20 @@ import { writeFileSync } from 'node:fs'
 import { expect } from 'chai'
 
 import { PHONE_BOARD_RATIO } from '../../../../src/app/field/cameraModel'
-import { defineE2e } from '../../../core/spec'
-import { FIELD_SCENE_PROBE } from '../../../rigs/fieldPointer'
-import { measuredBoard } from '../../../rigs/fieldPointerLegacy'
+import { defineHarness } from '../../../core/spec'
+import {
+  FIELD_SCENE_PROBE,
+  maestroDriver,
+  measuredBoard
+} from '../../../rigs/fieldPointer'
 
-export default defineE2e({
+/**
+ * The scoring screen in the Mac's Chrome at six phone and tablet sizes: the
+ * scoreboard's roof sits 8 below ☰, the catcher's card clears the pitch
+ * controls, and spare height goes to the field until the board spans the
+ * column as an iPhone 15's does.
+ */
+export default defineHarness({
   id: 'scoring/layout/framing',
   title:
     'The scoreboard sits beneath the menu and the catcher clears the pitch controls',
@@ -22,8 +31,14 @@ export default defineE2e({
   stack: 'isolated',
   fixtures: ['coach-game'],
   exclusive: false,
-  surfaces: { 'web-chromium': { devices: [] } },
-  services: ['web', 'api'],
+  surfaces: {
+    // The scoring screen draws in 3D: the Mac's Chrome, with its GPU.
+    'web-chromium': {
+      devices: [],
+      browser: { role: 'browser', needs: ['gpu'] }
+    }
+  },
+  services: [],
   apps: [],
   secrets: [],
   costUsd: 0,
@@ -74,7 +89,7 @@ export default defineE2e({
             width,
             height
           )
-          const board = await measuredBoard(page)
+          const board = await measuredBoard(maestroDriver(m))
           const { menu, card, face, firstControl, deckBottom, stripTop } =
             await page.evaluate(() => {
               const el = (sel: string): Element => document.querySelector(sel)!

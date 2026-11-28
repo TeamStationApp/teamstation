@@ -9,14 +9,39 @@ import { PARK } from '../../src/common/scoring/park'
 import { signInTestAccount } from '../../src/test/passwordFixtures'
 import type { E2eContext, WebSession } from '../core/spec'
 import { clearSignInLimits } from './coach/coachApp'
-import { FIELD_SCENE_PROBE } from './fieldPointer'
-import { groundPoint, measuredBoard } from './fieldPointerLegacy'
+import {
+  FIELD_SCENE_PROBE,
+  groundPoint,
+  maestroDriver,
+  measuredBoard
+} from './fieldPointer'
+import { keyScript } from './scoring/maestroPage'
 import {
   expectSwapped,
   remotePitch,
   RESET_AND_SWAP_REPORT,
   scoringSwapFixture
 } from './scoringLayout'
+
+/**
+ * The wide scoring screen in the runner's own browser, resized through its
+ * breakpoints: every tap and key is a maestro-d command, and the page is
+ * only read.
+ */
+
+/** Escape on what has the focus, as a key the page receives, through maestro-d. */
+async function escape(s: WebSession): Promise<void> {
+  await s.m.evalBrowserScript({ script: keyScript('keydown', 'Escape') })
+  await s.m.evalBrowserScript({ script: keyScript('keyup', 'Escape') })
+}
+
+/** One size the sweep measured: whether it had a side column, and its log. */
+export interface Measured {
+  width: number
+  height: number
+  column: DOMRect | null
+  log: DOMRect | null
+}
 
 const desktop = [
   [1920, 1080],
@@ -122,7 +147,7 @@ async function size(
   expect(card.left).at.least(holder.left - 1)
   expect(card.right).at.most(holder.right + 1)
   expect(strip.width).equals(fieldWidth)
-  const board = await measuredBoard(s.page)
+  const board = await measuredBoard(maestroDriver(s.m))
   expect(board.top - menu.bottom).closeTo(8, 1)
   if (side) {
     expect(column!.width).equals(360)
@@ -139,7 +164,7 @@ async function size(
       if (Math.abs(deck.bottom - strip.top) > 1)
         expect(ratio).closeTo(PHONE_BOARD_RATIO, PHONE_BOARD_RATIO * 0.02)
       for (const sign of [-1, 1]) {
-        const [x, y] = await groundPoint(s.page, sign * BASE, -BASE)
+        const [x, y] = await groundPoint(maestroDriver(s.m), sign * BASE, -BASE)
         expect(x).within(holder.left, holder.right)
         expect(y).within(holder.top, deck.top)
       }
@@ -147,7 +172,7 @@ async function size(
       for (const sign of [-1, 1]) {
         for (const a of [Math.PI / 4, PARK.outfieldHalfAngle]) {
           const [x, y] = await groundPoint(
-            s.page,
+            maestroDriver(s.m),
             sign * PARK.outfieldRadius * Math.sin(a),
             -PARK.outfieldRadius * Math.cos(a)
           )
@@ -208,7 +233,7 @@ async function swingMenu(
   }
   expect(g.menu!.bottom).closeTo(deck.top - 8, 1)
   expect(g.menu!.right).closeTo(g.trigger!.right, 1)
-  await s.page.keyboard.press('Escape')
+  await escape(s)
   await s.page.waitForFunction(
     () =>
       document.querySelector('[aria-label="Swing in Play outcomes"]') == null
@@ -251,7 +276,7 @@ async function scoringMenu(
   expect(menu.right).closeTo(g.trigger!.right - 4, 1)
   expect(menu.left).at.least(g.holder!.left - 1)
   expect(menu.right).at.most(g.holder!.right + 1)
-  await s.page.keyboard.press('Escape')
+  await escape(s)
   await s.page.waitForFunction(
     () => document.querySelector('[data-testid="scoring-menu"]') == null
   )
@@ -269,10 +294,16 @@ async function waitForPeer(s: WebSession): Promise<void> {
   )
 }
 
+/**
+ * Sweeps the scoring screen through the desktop sizes (`all`) or the
+ * tablets', with a peer's plays arriving, and returns what each size of the
+ * first sweep measured.
+ */
 export async function wideScoring(
   ctx: E2eContext,
   all: boolean
-): Promise<void> {
+): Promise<Measured[]> {
+  const measured: Measured[] = []
   const world = await scoringSwapFixture(ctx)
   const s = await ctx.browser(
     { width: 1133, height: 744 },
@@ -307,7 +338,7 @@ export async function wideScoring(
           ctx.artifact(`geometry-${width}x${height}.json`),
           JSON.stringify(g, null, 2)
         )
-        if (g.column != null) expect(g.log).not.equals(null)
+        measured.push({ width, height, column: g.column, log: g.log })
       }
       if (all) {
         for (const [width, height] of [
@@ -374,21 +405,23 @@ export async function wideScoring(
         // a walk and leave the scorer finishing the at-bat.
         if (!firstReport) await peer.pitch()
         firstReport = false
-        await peer.swap()
-        await expectSwapped(
-          ctx,
-          reversed
-            ? {
-                ...world,
-                ids: {
-                  ...world.ids,
-                  homeTeam: world.ids.awayTeam,
-                  awayTeam: world.ids.homeTeam
+        await (async () => {
+          await peer.swap()
+          await expectSwapped(
+            ctx,
+            reversed
+              ? {
+                  ...world,
+                  ids: {
+                    ...world.ids,
+                    homeTeam: world.ids.awayTeam,
+                    awayTeam: world.ids.homeTeam
+                  }
                 }
-              }
-            : world,
-          observer
-        ).catch(async (error: unknown) => {
+              : world,
+            observer
+          )
+        })().catch(async (error: unknown) => {
           // What the peer's screen showed when its swap did not land.
           await peer
             .evidence(`peer-swap-${width}x${height}`)
@@ -479,4 +512,5 @@ export async function wideScoring(
   } finally {
     await s.close()
   }
+  return measured
 }

@@ -1,6 +1,15 @@
-import { defineE2e } from '../../../core/spec'
+import { expect } from 'chai'
+
+import { defineHarness } from '../../../core/spec'
 import { wideScoring } from '../../../rigs/scoringWide'
-export default defineE2e({
+
+/**
+ * The scoring screen in the Mac's Chrome, resized through every desktop
+ * breakpoint and back while a peer scores (`scoringWide.ts`): the field,
+ * the deck, the strip and the side column at each size, the log collapsed,
+ * emptied, restored and dismissed, and each side swap's report in the strip.
+ */
+export default defineHarness({
   id: 'scoring/layout/device-matrix',
   title:
     'The scoring layout follows a continuous desktop resize across its breakpoints',
@@ -13,8 +22,14 @@ export default defineE2e({
   stack: 'isolated',
   fixtures: ['coach-game'],
   exclusive: false,
-  surfaces: { 'web-chromium': { devices: [] } },
-  services: ['api', 'web'],
+  surfaces: {
+    // The scoring screen draws in 3D: the Mac's Chrome, with its GPU.
+    'web-chromium': {
+      devices: [],
+      browser: { role: 'browser', needs: ['gpu'] }
+    }
+  },
+  services: [],
   apps: [],
   secrets: [],
   costUsd: 0,
@@ -25,7 +40,12 @@ export default defineE2e({
   sendsNoMail: true,
   scenarios: {
     'desktop-widths': async ctx => {
-      await wideScoring(ctx, true)
+      for (const size of await wideScoring(ctx, true))
+        if (size.column != null)
+          expect(
+            size.log,
+            `the side column at ${size.width}×${size.height} shows the log`
+          ).not.equals(null)
     }
   }
 })

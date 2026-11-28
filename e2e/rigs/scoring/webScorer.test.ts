@@ -118,9 +118,22 @@ describe('webScorer', function () {
       listener(get)
     }
     expect(scorer.writes()).equals(1)
+    expect(scorer.openWrites()).deep.equals(['POST /api/v1/x for 0 s'])
     page.listeners.get('requestfinished')[0](post)
     expect(scorer.writes()).equals(0)
     page.listeners.get('requestfailed')[0](get)
+    // A response answers a write whose requestfinished never comes.
+    const put = { method: () => 'PUT', url: () => 'https://s/api/v1/y' }
+    page.listeners.get('request')[0](put)
+    expect(scorer.writes()).equals(1)
+    page.listeners.get('response')[0]({ request: () => put })
+    expect(scorer.writes()).equals(0)
+    // An analytics beacon is not a save.
+    page.listeners.get('request')[0]({
+      method: () => 'POST',
+      url: () => 'https://s/api/v1/analytics/events'
+    })
+    expect(scorer.writes()).equals(0)
     await waitSaved(scorer)
   })
 

@@ -1,31 +1,43 @@
 import { randomUUID } from 'node:crypto'
-import { writeFileSync } from 'node:fs'
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  unlinkSync,
+  writeFileSync
+} from 'node:fs'
+import { join } from 'node:path'
 
 import { expect } from 'chai'
 
 import { PHONE_BOARD_RATIO } from '../../src/app/field/cameraModel'
 import { PARK } from '../../src/common/scoring/park'
 import { signInTestAccount } from '../../src/test/passwordFixtures'
-import { faultControl, requireDropletHandle } from '../core/dropletStack'
 import type { FixtureManifest } from '../core/fixtures'
-import { isHubDevice, type MaestroDevice } from '../core/maestro'
-import { iosIsSimulator } from '../core/prepare'
 import { eventually, readJson } from '../core/readback'
-import type { E2eContext } from '../core/spec'
-import { screenshotText } from '../core/video'
+import { BlockedError } from '../core/result'
+import type { HarnessContext, StackControl } from '../core/spec'
+import { screenshotText, stillFrames } from '../core/video'
 import { boxOf, flatten, type Node } from './app/keyboardDock'
-import { appLink, openInApp, serverLink, setServer } from './app/setServer'
-import { clearSignInLimits, labelOf } from './coach/coachApp'
-import { DEVELOP_APP } from './coach/coachAppLegacy'
-import { browserAppOf, signInOnPhone } from './mobileWeb'
-import { FixtureEmailRateLimit, scoringFixtureLink } from './scoringFixtureLink'
-import { remotePitch } from './scoringLayout'
+import { appLink, openInApp } from './app/pointAtStack'
+import { labelOf } from './coach/coachApp'
+import { APP_OF, openPhoneScorer } from './scoring/phoneScorer'
+import { apiPeer } from './scoringLayout'
 import { freshReading, type Reading, type ViewportBox } from './scoringViewport'
-import { signInViewportScorer } from './scoringViewportPhone'
 import { signOutApp } from './streaming/soakSignIn'
 
+/**
+ * The scoring screen on the phone or iPad the run was handed, in the
+ * develop app or the device's own browser, scored online, offline and
+ * through a reconnect while a peer scores too. The app is read through its
+ * accessibility tree; the browser through the stack's viewport probe page,
+ * which reports the scoring page's geometry to the stack's request log.
+ * Every step on the device is a maestro-d command, and the network is cut
+ * and held at the stack's own gates (`network-gate`, `event-gate`).
+ */
+
 type Orientation = 'LANDSCAPE_LEFT' | 'PORTRAIT'
-type Control = ReturnType<typeof faultControl>
 type Layout = { camera?: unknown; scoringMenu?: ViewportBox } & Pick<
   Reading,
   | 'documentId'
@@ -228,59 +240,57 @@ function verify(layout: Layout, androidPixels: boolean): void {
   }
 }
 
+/**
+ * The viewport probe pages are copied into the stack's web build by
+ * `e2e/fixtures/viewportProbe/stage.mjs`. On a stack whose build lacks them,
+ * `/viewportProbe/*.html` is the app's own index.html (the single-page
+ * fallback), and a phone opening it only lands on the app: the run is
+ * blocked before a phone is asked to.
+ */
+async function requireProbe(origin: string): Promise<void> {
+  const res = await fetch(new URL('/viewportProbe/scoring.html', origin), {
+    cache: 'no-store'
+  })
+  const text = res.ok ? await res.text() : ''
+  if (!text.includes('/viewportProbe/surface.js'))
+    throw new BlockedError(
+      "this stack's web build has no viewport probe pages (e2e/fixtures/viewportProbe/stage.mjs), which a phone browser's layout is read through"
+    )
+}
+
+/** Whether `selector` is on screen within `timeout`, without failing when it is not. */
+async function shown(
+  m: any,
+  selector: Record<string, unknown>,
+  timeout: number
+): Promise<boolean> {
+  return await m.assertVisible({ ...selector, timeout }).then(
+    () => true,
+    () => false
+  )
+}
+
 async function openMobile(
-  ctx: E2eContext,
+  ctx: HarnessContext,
   world: FixtureManifest,
-  control: Control
+  control: StackControl
 ): Promise<{
-  m: MaestroDevice
+  m: any
+  appId: string | undefined
   read: () => Promise<Layout>
   tap: (label: string) => Promise<void>
 }> {
   const web = ctx.surface.startsWith('web-')
-  const { platform, appId } = web
-    ? browserAppOf(ctx.surface)
-    : {
-        platform:
-          ctx.surface === 'ios-app' ? ('ios' as const) : ('android' as const),
-        appId: DEVELOP_APP
-      }
-  const udid = ctx.device('phone')
-  const m = await ctx.attach('phone', { platform, appId })
-  const origin = process.env.TS_SCORING_DEVICE_ORIGIN ?? ctx.stack.origin
+  const origin = ctx.stack.origin
+  if (web) await requireProbe(origin)
+  // Signed in through the real password form: the app cleared, pointed at
+  // the stack and launched fresh, or the phone's browser on the sign-in page.
+  const { m } = await openPhoneScorer(ctx, 'scorekeeper', 'phone')
+  const kind = APP_OF[ctx.surface]
+  const appId = kind == null ? undefined : ctx.app(kind)
   await m.setOrientation({ orientation: 'PORTRAIT' })
-  await clearSignInLimits(ctx)
   let read: () => Promise<Layout>
   if (web) {
-    await m.launchApp({ appId, stopApp: false })
-    if (isHubDevice(udid)) {
-      await signInViewportScorer(ctx, m, world.accounts.scorekeeper)
-    } else if (platform === 'ios') {
-      const link = await scoringFixtureLink(
-        ctx,
-        world.accounts.scorekeeper.email,
-        'web'
-      )
-      try {
-        await m.openLink({
-          link: origin + '/' + link.replace('signin/', 'signin-browser/'),
-          browser: true
-        })
-      } catch {
-        throw new Error('Safari could not open the fixture sign-in link')
-      }
-      await m.tapOn({ text: '^Continue$', optional: true, timeout: 2500 })
-      await m.tapOn({ text: 'Not Now', optional: true, timeout: 2000 })
-      await m.assertVisible({
-        text: 'Your Home|TeamStation menu',
-        timeout: 35000
-      })
-      await m.openLink({ link: origin + '/api/v1/auth/me', browser: true })
-      await m.assertVisible({
-        text: '.*' + world.accounts.scorekeeper.userId + '.*',
-        timeout: 12000
-      })
-    } else await signInOnPhone(m, world.accounts.scorekeeper, origin, false)
     const run = randomUUID()
     const query = new URLSearchParams({
       run,
@@ -293,106 +303,23 @@ async function openMobile(
       link: origin + '/viewportProbe/scoring.html?' + query.toString(),
       browser: true
     })
-    if (
-      platform === 'ios' &&
-      !isHubDevice(udid) &&
-      iosIsSimulator(udid) &&
-      process.env.TS_SCORING_PRIVATE_SAFARI === '1'
-    ) {
-      // A fresh simulator holds the two tabs opened by this fixture's sign-in.
-      // Leave scoring in one tab so Safari's tab row doesn't reduce its 100svh.
-      const tabs = flatten((await m.hierarchy()) as Node).filter(
-        n => n.id?.startsWith('TabBarTab?isActive=') === true
-      )
-      const inactive = tabs.filter(
-        n => n.id?.includes('isActive=false') === true
-      )
-      if (
-        new Set(tabs.map(tab => tab.id)).size === 3 &&
-        inactive.length === 2 &&
-        inactive.some(n => labelOf(n) === 'TeamStation') &&
-        inactive.some(n =>
-          labelOf(n).includes(new URL(origin).host + '/api/v1/auth/me')
-        )
-      ) {
-        await m.longPressOn({
-          id: 'TabBarTab\\?isActive=true.*',
-          duration: 900
-        })
-        await m.tapOn({ text: 'Close Other Tabs', timeout: 5000 })
-      }
-    }
-    const fresh = freshReading(control, run)
+    // The probe's readings arrive in the stack's request log, which its
+    // control routes read (`requests`).
+    const fresh = freshReading(
+      control as unknown as Parameters<typeof freshReading>[0],
+      run
+    )
     read = async () =>
       await fresh('scoring', r => r.landmarks != null && r.face != null)
   } else {
-    const hub = isHubDevice(udid)
-    const options = {
-      platform,
-      udid,
-      appId,
-      device: m,
-      hub,
-      simulator: platform === 'ios' && !hub && iosIsSimulator(udid)
-    }
-    if (platform === 'ios') {
-      // iOS does not expose the native server-change alert to WDA.
-      // A successful sign-in with this stack's fresh account verifies the switch.
-      await openInApp({ ...options, link: serverLink('ios', origin) })
-      await m.assertVisible({
-        text: 'Sign in to TeamStation|Your Home|Account, .*',
-        timeout: 30000
-      })
-      await m.launchApp({ appId, stopApp: true })
-    } else await setServer({ ...options, origin })
-    if (
-      (await m.assertVisible({ text: 'Account, .*', timeout: 2000 }).then(
-        () => true,
-        () => false
-      )) === true
-    )
-      await signOutAfterLaunch(m)
-    const signIn = await scoringFixtureLink(
-      ctx,
-      world.accounts.scorekeeper.email,
-      platform
-    ).catch((error: unknown) => {
-      if (error instanceof FixtureEmailRateLimit) return undefined
-      throw error
-    })
-    if (signIn == null) {
-      await ctx.signIn('scorekeeper', m)
-    } else {
-      try {
-        await openInApp({ ...options, link: appLink(signIn) })
-      } catch {
-        throw new Error('The scoring fixture sign-in link did not open')
-      }
-      await m.tapOn({ id: 'signInLinkSignIn', optional: true, timeout: 4500 })
-    }
-    await m.assertVisible({
-      text: 'Account, ' + world.accounts.scorekeeper.displayName,
-      timeout: 35000
-    })
-    await openInApp({ ...options, link: appLink('games/' + world.ids.game) })
-    const score = await m
-      .assertVisible({ text: '^Score$', timeout: 10000 })
-      .then(
-        () => true,
-        () => false
-      )
-    if (score === true) {
+    await openInApp(m, appId!, appLink('games/' + world.ids.game))
+    if (await shown(m, { text: '^Score$' }, 10000)) {
       await m.tapOn({ text: '^Score$' })
-      await m.tapOn({
-        text: '^Full game scoring$',
-        optional: true,
-        timeout: 5000
-      })
+      // A game the scorekeeper may score either way asks which.
+      if (await shown(m, { text: '^Full game scoring$' }, 5000))
+        await m.tapOn({ text: '^Full game scoring$' })
     } else {
-      await openInApp({
-        ...options,
-        link: appLink('games/' + world.ids.game + '/score')
-      })
+      await openInApp(m, appId!, appLink('games/' + world.ids.game + '/score'))
     }
     await m.assertVisible({ id: 'scoring-catcher-face', timeout: 60000 })
     read = async () => fromHierarchy((await m.hierarchy()) as Node)
@@ -453,19 +380,205 @@ async function openMobile(
       })
     }
   }
-  return { m: m as MaestroDevice, read, tap }
+  return { m, appId, read, tap }
+}
+
+/** What one orientation measured: with the peer's row, offline, and saving. */
+export interface Measurement {
+  orientation: Orientation
+  layout: Layout
+  offline: Layout
+  saving: Layout
+}
+
+/**
+ * Screenshots of `m`, one after another until `stop`, the latest `keep`
+ * kept in memory: `stop` answers them in the order they were taken. A
+ * failed screenshot (the app still relaunching) is skipped.
+ */
+export function savingPictures(
+  m: { screenshot: () => Promise<Buffer> },
+  keep = 20
+): {
+  stop: () => Promise<Buffer[]>
+} {
+  const taken: Buffer[] = []
+  const state = { shooting: true }
+  const loop = (async () => {
+    while (state.shooting) {
+      try {
+        taken.push(await m.screenshot())
+        if (taken.length > keep) taken.shift()
+      } catch {
+        await new Promise(resolve => setTimeout(resolve, 250))
+      }
+    }
+  })()
+  return {
+    stop: async () => {
+      state.shooting = false
+      await loop
+      return taken
+    }
+  }
+}
+
+/**
+ * Keeps at `file` the first of `pictures` whose read text has a line that
+ * `notice` matches, or fails with `message`, the last picture kept instead.
+ */
+export function pictureShowing(
+  pictures: Buffer[],
+  file: string,
+  notice: RegExp,
+  message: string,
+  read: (
+    paths: string[]
+  ) => Array<{ file: string; lines: string[] }> = screenshotText
+): void {
+  const paths = pictures.map((picture, n) => {
+    const path = file.replace(/\.png$/, '') + '-' + n + '.png'
+    writeFileSync(path, picture)
+    return path
+  })
+  try {
+    const frames = paths.length === 0 ? [] : read(paths)
+    const shown = frames.find(frame =>
+      frame.lines.some(line => notice.test(line))
+    )
+    const kept = shown?.file ?? paths[paths.length - 1]
+    if (kept != null) copyFileSync(kept, file)
+    expect(shown != null, `${message} (${paths.length} pictures)`).equals(true)
+  } finally {
+    for (const path of paths) unlinkSync(path)
+  }
+}
+
+/** What `stopRecording` says it wrote, or the name it was asked for. */
+function recordingOf(result: unknown, name: string): string {
+  const data = (result as { data?: unknown } | null)?.data
+  return typeof data === 'string' && data !== ''
+    ? data
+    : `recordings/${name}.mp4`
+}
+
+/** A recording's frame, as a picture file, and the text read off it. */
+export interface ReadFrame {
+  file: string
+  atSec: number
+  lines: string[]
+}
+
+/**
+ * Keeps at `file` the first frame of the recording `video` whose read text
+ * has a line that `notice` matches, or fails with `message`. `read` cuts the
+ * recording into pictures under `scratch`, 4 a second, and reads each with
+ * macOS Vision; the pictures are removed after.
+ */
+export function recordingShowing(
+  video: string,
+  file: string,
+  scratch: string,
+  notice: RegExp,
+  message: string,
+  read: (video: string, dir: string) => ReadFrame[] = (recorded, dir) => {
+    const stills = stillFrames(recorded, dir, 4)
+    const texts = screenshotText(stills.map(still => still.file))
+    return stills.map(still => ({
+      ...still,
+      lines: texts.find(text => text.file === still.file)?.lines ?? []
+    }))
+  }
+): void {
+  mkdirSync(scratch, { recursive: true })
+  const dir = mkdtempSync(join(scratch, 'saving-'))
+  try {
+    const frames = read(video, dir)
+    const shown = frames.find(frame =>
+      frame.lines.some(line => notice.test(line))
+    )
+    if (shown != null) copyFileSync(shown.file, file)
+    expect(
+      shown != null,
+      `${message} (${frames.length} frames of ${video.split('/').at(-1)})`
+    ).equals(true)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+/** The Saving… window's pictures, and the check that one shows the notice. */
+interface SavingCapture {
+  stop: () => Promise<void>
+  showing: (notice: RegExp, message: string) => void
+}
+
+/**
+ * Records the iPhone's or iPad's screen through the Saving… window: every
+ * frame, not the few screenshots WebDriverAgent fits between the tree reads
+ * the window also needs (sweep 3's iPad took 3). A device that cannot record
+ * falls back to `savingPictures`, the run marked degraded.
+ */
+async function savingCapture(
+  ctx: HarnessContext,
+  m: {
+    screenshot: () => Promise<Buffer>
+    startRecording: (options: { path: string }) => Promise<unknown>
+    stopRecording: (options: { path: string }) => Promise<unknown>
+    artifact: (file: string) => Promise<Uint8Array>
+  },
+  name: string
+): Promise<SavingCapture> {
+  const file = ctx.artifact(name + '.png')
+  try {
+    await m.startRecording({ path: name })
+  } catch (error) {
+    ctx.degrade(`no recording of ${name}, pictures instead: ${String(error)}`)
+    const pictures = savingPictures(m)
+    let taken: Buffer[] | undefined
+    return {
+      stop: async () => {
+        taken ??= await pictures.stop()
+      },
+      showing: (notice, message) => {
+        pictureShowing(taken ?? [], file, notice, message)
+      }
+    }
+  }
+  const video = ctx.artifact(name + '.mp4')
+  let stopping: Promise<void> | undefined
+  return {
+    stop: async () => {
+      stopping ??= (async () => {
+        const stopped = await m.stopRecording({ path: name })
+        writeFileSync(video, await m.artifact(recordingOf(stopped, name)))
+      })()
+      await stopping
+    },
+    showing: (notice, message) => {
+      recordingShowing(
+        video,
+        file,
+        join(ctx.runDir, 'scratch'),
+        notice,
+        message
+      )
+    }
+  }
 }
 
 async function exercise(
-  ctx: E2eContext,
+  ctx: HarnessContext,
   orientations: Orientation[],
   ipad: boolean
-): Promise<void> {
+): Promise<Measurement[]> {
+  const control = ctx.stack.control
+  if (control == null)
+    throw new BlockedError(
+      "this stack has no control routes for the game's network and event gates"
+    )
   const world = await ctx.fixture('coach-game')
-  const attached = ctx.stack.attached
-  if (attached == null)
-    throw new Error('Scoring network verification needs an isolated droplet')
-  const control = faultControl(requireDropletHandle(attached).faults!)
+  const measurements: Measurement[] = []
   const network = 'network-gate/' + world.ids.game
   const eventGate = 'event-gate/' + world.ids.game
   const token = await signInTestAccount(
@@ -483,13 +596,10 @@ async function exercise(
       m => m[1]
     )
   }
-  const { m, read, tap } = await openMobile(ctx, world, control)
+  const { m, appId, read, tap } = await openMobile(ctx, world, control)
   const first = await read()
-  if (process.env.TS_SCORING_PROJECTION === '1')
-    await eventually(async () => {
-      expect((await read()).landmarks).not.equals(undefined)
-    }, 30000)
-  const peer = await remotePitch(ctx, world)
+  // The peer scores through the API: an app surface's run has no browser.
+  const peer = await apiPeer(ctx, world)
   const wait = async (
     test: (l: Layout) => boolean,
     timeout = 60000
@@ -522,25 +632,18 @@ async function exercise(
         l.root != null &&
         l.root.width > l.root.height === (o !== 'PORTRAIT') &&
         l.documentId === first.documentId &&
-        l.face != null &&
-        (process.env.TS_SCORING_PROJECTION !== '1' || l.landmarks != null)
+        l.face != null
     )
   }
   const stem = (o: Orientation): string =>
-    (ipad ? 'side-' : 'matrix-') +
-    ctx.device('phone').replace(/[^\w-]/g, '_') +
-    '-' +
-    ctx.surface +
-    '-' +
-    o.toLowerCase()
-  const device = ctx.device('phone')
-  const localIos =
-    ctx.surface === 'ios-app' && !isHubDevice(device) && iosIsSimulator(device)
+    (ipad ? 'side-' : 'matrix-') + ctx.surface + '-' + o.toLowerCase()
   const capture = async (name: string, notice?: RegExp): Promise<void> => {
     const file = ctx.artifact(name + '.png')
     await eventually(async () => {
       writeFileSync(file, await m.screenshot())
-      if (localIos && notice != null) {
+      // The notice is read off the iPhone's own picture, as it was off a
+      // simulator's: shown, not only in the tree.
+      if (ctx.surface === 'ios-app' && notice != null) {
         const [frame] = screenshotText([file])
         expect(
           frame?.lines.some(line => notice.test(line)),
@@ -717,15 +820,16 @@ async function exercise(
       } else if (native) await m.pressKey({ key: 'home' })
       await control.call('PUT', eventGate, { mode: 'hold' })
       let savingLayout: Layout
+      // On the iPhone and iPad the Saving… window is recorded while the tree
+      // is still being read: it lasts only until the held write's 10-second
+      // request deadline, which a physical device's tree reads use up.
+      const pictures =
+        ctx.surface === 'ios-app'
+          ? await savingCapture(ctx, m, stem(o) + '-saving')
+          : null
       try {
         await control.call('PUT', network, { mode: 'online' })
-        if (native)
-          await m.launchApp({
-            appId: DEVELOP_APP,
-            stopApp: false,
-            // Resetting simulator privacy permissions terminates the scoring app.
-            ...(localIos ? { permissions: { all: 'unset' } } : {})
-          })
+        if (native) await m.launchApp({ appId: appId!, stopApp: false })
         // Android can resume its activity in portrait after leaving Settings.
         // Keep the write held until the requested landscape layout is visible.
         if (ctx.surface === 'android-app' && o === 'LANDSCAPE_LEFT')
@@ -741,12 +845,21 @@ async function exercise(
             ).greaterThan(0)
           }, 60000)
         ])
+        // Pictured first: the held write misses the client's 10-second
+        // request deadline, and the strip then says Offline again.
+        if (pictures != null) {
+          await pictures.stop()
+          pictures.showing(
+            /^Saving(?:…|\.{1,3})?$/i,
+            stem(o) + '-saving visible notice'
+          )
+        } else await capture(stem(o) + '-saving', /^Saving(?:…|\.{1,3})?$/i)
         verify(saving, ctx.surface === 'android-app')
         expect(saving.root, 'viewport while saving').deep.equals(offline.root)
         savingLayout = saving
         expect(await counts()).deep.equals(before)
-        await capture(stem(o) + '-saving', /^Saving(?:…|\.{1,3})?$/i)
       } finally {
+        await pictures?.stop()
         await control.call('DELETE', eventGate)
       }
       await eventually(async () => {
@@ -761,6 +874,12 @@ async function exercise(
           2
         )
       )
+      measurements.push({
+        orientation: o,
+        layout: withPeer,
+        offline,
+        saving: savingLayout
+      })
     }
   } finally {
     try {
@@ -773,18 +892,25 @@ async function exercise(
       }
     }
   }
+  return measurements
 }
 
-/** Each matrix device is supplied by a live mesh lease or the named simulator exception. */
+/**
+ * The matrix on the device the run was handed, and what each orientation
+ * measured. A phone scores upright; an iPad turns and keeps its live log.
+ */
 export async function mobileScoring(
-  ctx: E2eContext,
+  ctx: HarnessContext,
   ipad: boolean
-): Promise<void> {
+): Promise<Measurement[]> {
   // Phones score upright: the apps hold them portrait and a phone browser
   // held sideways is covered (E2, E3). Only an iPad turns here.
   const orientations: Orientation[] = ipad
     ? ['PORTRAIT', 'LANDSCAPE_LEFT']
     : ['PORTRAIT']
-  if (ipad) await exercise(ctx, orientations, true)
-  else for (const o of orientations) await exercise(ctx, [o], false)
+  if (ipad) return await exercise(ctx, orientations, true)
+  const measured: Measurement[] = []
+  for (const o of orientations)
+    measured.push(...(await exercise(ctx, [o], false)))
+  return measured
 }

@@ -151,7 +151,8 @@ export default defineHarness({
   ],
   stack: 'isolated',
   fixtures: ['refresh-notices', 'coach-game'],
-  exclusive: false,
+  // It holds the stack's API (api-hang), which every scenario on the stack sees.
+  exclusive: true,
   surfaces: {
     'ios-app': {
       // The scoring screen draws in 3D: a GPU, so a physical iPhone.
@@ -339,7 +340,7 @@ export default defineHarness({
       let opens = false
       await setFault('api-hang')
       try {
-        await app.m.openLink({ link: `teamstation://games/${soon[0]}` })
+        await app.m.openLink({ link: appLink(`games/${soon[0]}`) })
         try {
           await app.m.extendedWaitUntil({
             // The game page's own sections: a spectator's has no actions.
