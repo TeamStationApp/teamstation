@@ -15,10 +15,8 @@ import { runsOf } from '../db/runs'
 import { type Clock, realClock } from '../groups/requests'
 import { canScheduleFor } from '../groups/rights'
 import { divisionGameConsent } from '../schedule/divisionGameConsent'
-import {
-  canWithdrawGameRequest,
-  noteProposalScheduleScopes
-} from '../schedule/gameApprovals'
+import { canWithdrawGameRequest } from '../schedule/gameApprovals'
+import { noteProposalScheduleScopes } from '../schedule/supersedeGameRequests'
 import { divisionRows } from '../scheduler/setup'
 import { noteScopeChange } from '../socket/syncRevision'
 import { refreshFieldWarnings } from '../venues/fieldWarnings'
