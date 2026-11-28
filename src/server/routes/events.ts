@@ -29,8 +29,8 @@ import {
   type ScoringMutation
 } from '../../common/scoring/scoringMutation'
 import {
+  readsEveryScoringRecord,
   SCORING_FEATURE_HEADER,
-  SCORING_FEATURES,
   supportsScoringRecords
 } from '../../common/scoring/teamRecord'
 import { teamsOfRow } from '../../common/teamLists'
@@ -372,7 +372,7 @@ export function eventRoutes(
                 body,
                 async (trx, game) => {
                   const features = req.get(SCORING_FEATURE_HEADER)
-                  if (features !== SCORING_FEATURES) {
+                  if (!readsEveryScoringRecord(features)) {
                     // This callback runs with the game row locked, before writes.
                     const held = await trx
                       .selectFrom('games')

@@ -82,6 +82,59 @@ export async function seasonTeams(
   }
 }
 
+/**
+ * A team as its public page reads: its name, whether it is a placeholder,
+ * who keeps it, and the seasons it is under and competes in.
+ */
+export async function teamFacts(
+  api: StackApi,
+  teamId: string
+): Promise<{
+  id: string
+  name: string
+  external: boolean
+  custodian: { kind: string; id: string } | null
+  parentSeasons: string[]
+  competesIn: string[]
+}> {
+  const detail = await api.client.group({ kind: 'team', id: teamId })
+  return {
+    id: detail.group.id,
+    name: detail.group.name,
+    external: detail.group.external,
+    custodian:
+      detail.custodian == null
+        ? null
+        : { kind: detail.custodian.kind, id: detail.custodian.id },
+    parentSeasons: detail.parents
+      .filter(group => group.kind === 'season')
+      .map(group => group.id),
+    competesIn: detail.participatingSeasons.map(group => group.id)
+  }
+}
+
+/** The pitches the server holds for the game, played and in play. */
+export async function pitchesOn(
+  api: StackApi,
+  gameId: string
+): Promise<number> {
+  const stored = await api.client.gameEvents(gameId)
+  const count = (value: unknown): number =>
+    [...JSON.stringify(value ?? null).matchAll(/"isPitch":true/g)].length
+  return count(stored.plays) + count(stored.currentPlay)
+}
+
+/** Which half of an inning each stored play was in: `top` is Away batting. */
+export async function playHalves(
+  api: StackApi,
+  gameId: string
+): Promise<string[]> {
+  const stored = await api.client.gameEvents(gameId)
+  return [
+    ...JSON.stringify(stored.plays).matchAll(/"halfInning":"(top|bottom)"/g)
+  ].map(found => found[1])
+}
+
 /** Sends `body` to `path` as the API's person, and returns its answer. */
 export async function apiSend(
   api: StackApi,
@@ -107,6 +160,37 @@ export async function apiGet(api: StackApi, path: string): Promise<unknown> {
   })
   expect(response.status, `GET ${path}`).equals(200)
   return await response.json()
+}
+
+/** A game proposed through the API, answered at once. */
+export async function proposed(
+  api: StackApi,
+  world: FixtureManifest,
+  sender: { kind: 'team' | 'season'; id: string },
+  sides: { home: string | null; away: string | null },
+  key: string
+): Promise<string> {
+  const start = new Date(`${gameDate()}T18:30:00-07:00`)
+  const { status, answer } = await apiSend(api, 'POST', '/game-requests', {
+    sender,
+    ...(sender.kind === 'team' ? { initiatingTeamId: sender.id } : {}),
+    idempotencyKey: `${key}-${world.nonce}`,
+    game: {
+      homeTeamId: sides.home,
+      awayTeamId: sides.away,
+      seasonId: sender.kind === 'season' ? sender.id : null,
+      startAt: start.toISOString(),
+      timezone: 'America/Los_Angeles',
+      venue: world.ids.venueName,
+      outsideTournament: null,
+      exhibition: sender.kind !== 'season',
+      status: 'scheduled'
+    }
+  })
+  expect(status, JSON.stringify(answer)).equals(201)
+  const made = answer as { status: string; gameId: string }
+  expect(made.status, 'accepted at once').equals('accepted')
+  return made.gameId
 }
 
 /** A phone-width Chromium signed in as `role` through the password form. */

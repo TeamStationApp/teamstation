@@ -10,8 +10,8 @@ import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const { nativeExcludes } = createRequire(import.meta.url)(
-  './app-native-excludes.cjs'
+const { appExcludes } = createRequire(import.meta.url)(
+  './changed-coverage-excludes.cjs'
 )
 
 // Line coverage of the app files this branch changes. The gate reads
@@ -102,53 +102,7 @@ const check = spawnSync(
     '.ts',
     '--ext',
     '.tsx',
-    // A native twin runs on a phone, never under jsdom, and its specs run
-    // in the native bundles (`npm run test.playerNative`), not this one.
-    ...nativeExcludes().flatMap(glob => ['--exclude', glob]),
-    '--exclude',
-    '**/*.native.ts',
-    '--exclude',
-    '**/*.native.spec.tsx',
-    '--exclude',
-    '**/*.native.spec.ts',
-    // The test bundle resolves a barrel import to the implementation, so
-    // src/app/components/index.ts has no coverage record of its own.
-    '--exclude',
-    'src/app/components/index.ts',
-    // Type-only: the walk-up and cue TurboModules' codegen specs, which only the
-    // native bundle loads (every other importer uses `import type`), the
-    // glass's props interface, the field's prop types and the narration
-    // players' shared interface. None has a line to run.
-    '--exclude',
-    'src/app/field/fieldTypes.ts',
-    '--exclude',
-    'src/app/replay/narrationPlayerTypes.ts',
-    '--exclude',
-    'src/app/walkup/NativeWalkUpMusic.ts',
-    '--exclude',
-    'src/app/scoring/NativeCueSounds.ts',
-    '--exclude',
-    'src/app/components/glassViewProps.ts',
-    // The footers' shared props and the theme's shape: types only.
-    '--exclude',
-    'src/app/stream/streamFooterProps.ts',
-    '--exclude',
-    'src/app/theme/types.ts',
-    // Tess's client shapes, which every importer takes as `import type`.
-    '--exclude',
-    'src/app/tess/tessTypes.ts',
-    // What the scoring screen read as it opened a game: a type only.
-    '--exclude',
-    'src/app/scoring/scoringReads.ts',
-    // TurboModule specs: codegen reads them, and loading one needs React
-    // Native's native side, which no test here has.
-    '--exclude',
-    'src/app/**/Native*.ts',
-    // Types only: nothing of them is left to run.
-    '--exclude',
-    'src/app/chat/chatVideoProps.ts',
-    '--exclude',
-    'src/app/chat/screenEngine.ts',
+    ...appExcludes().flatMap(glob => ['--exclude', glob]),
     'src/app'
   ],
   { stdio: 'inherit' }

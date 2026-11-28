@@ -2774,6 +2774,15 @@ function Shell(props: AppProps): React.ReactElement {
           setStacks(current => ({ ...current, [tab]: [] }))
           goToRoute({ name: 'game', gameId: scoringFrame.gameId })
         }}
+        onOpenGameSettings={() => {
+          // A game whose team is TBD: its team is chosen in Game Settings,
+          // over the game, as the scorer leaves scoring.
+          scoringVisit.current = undefined
+          inPlace.current = true
+          intend('back')
+          setStacks(current => ({ ...current, [tab]: [] }))
+          goToRoute({ name: 'gameSettings', gameId: scoringFrame.gameId })
+        }}
       />
     )
   /**
@@ -4076,6 +4085,9 @@ function Shell(props: AppProps): React.ReactElement {
         teamId={top.teamId}
         userId={signedInAs}
         socket={gameSocket}
+        onOpenGameSettings={onTop(() => {
+          push({ name: 'gameSettings', gameId: top.gameId })
+        })}
         onExit={onTop(() => {
           // Back to the game, on its Box score tab: a coach who does not
           // score has no Score Game tab to come back to.

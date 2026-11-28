@@ -6,7 +6,9 @@ import { game, TEAMS } from '../../test/scoringGames'
 import { recordOf } from './gumbo'
 import { setupOf } from './state'
 import {
+  OPEN_SIDES_FEATURE,
   ownTeams,
+  readsEveryScoringRecord,
   recordByTeam,
   requiresDeferredLineups,
   retargetRecord,
@@ -89,6 +91,27 @@ describe('deferred lineup record compatibility', () => {
     expect(supportsScoringRecords('deferred-lineups-v1', [play])).equals(false)
     expect(supportsScoringRecords('live-scoring-v1', [play])).equals(false)
     expect(supportsScoringRecords(SCORING_FEATURES, [play])).equals(true)
+    // Every request of this build names open sides; an installed app's
+    // header, without it, still replays what it did.
+    expect(SCORING_FEATURES.split(',')).includes(OPEN_SIDES_FEATURE)
+    expect(
+      supportsScoringRecords('deferred-lineups-v1,live-scoring-v1', [play])
+    ).equals(true)
+    // So the play route asks nothing more of it than of this build: it reads
+    // the game's records only for a header lacking one of the two.
+    for (const header of [
+      SCORING_FEATURES,
+      'deferred-lineups-v1,live-scoring-v1',
+      ' live-scoring-v1 , deferred-lineups-v1'
+    ])
+      expect(readsEveryScoringRecord(header), header).equals(true)
+    for (const header of [
+      undefined,
+      '',
+      'deferred-lineups-v1',
+      `live-scoring-v1,${OPEN_SIDES_FEATURE}`
+    ])
+      expect(readsEveryScoringRecord(header), header).equals(false)
     expect(
       supportsScoringRecords('unknown, live-scoring-v1, deferred-lineups-v1', [
         play
