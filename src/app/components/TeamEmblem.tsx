@@ -17,12 +17,17 @@ export function TeamEmblem({
   teamId,
   name,
   uri,
+  size = 2.5,
   ...props
 }: TeamEmblemProps): React.ReactElement {
   const tile = groupTile({ kind: 'team', id: teamId, name, uri })
   return (
     <Emblem
       {...props}
+      size={size}
+      // Sized to the tile with or without a colour: a side still TBD beside a
+      // named one, and as it gets its team.
+      initialsSize={size * 0.4}
       uri={tile.uri}
       fallback={tile.initials}
       tint={tile.tint}
