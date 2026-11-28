@@ -16,6 +16,7 @@ import { runRosterEdit, runScoringSheets } from './scoringSheets'
 import { runSearch } from './search'
 import { runSponsors } from './sponsors'
 import { runStreaming } from './streaming'
+import { runTbdOpponent } from './tbdOpponent'
 import { runTeamWithRoster } from './teamWithRoster'
 import { runTess } from './tess'
 
@@ -41,6 +42,7 @@ export const WORLDS: Record<
   'pending-history': runPendingHistory,
   search: runSearch,
   sponsors: runSponsors,
+  'tbd-opponent': runTbdOpponent,
   tess: runTess,
   messaging: runMessaging,
   'messaging-dated': runMessagingDated,
