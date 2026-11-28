@@ -179,6 +179,35 @@ describe('real event info and guardian attendance', function () {
     ).equals(400)
     expect(title).equals('Team dinner')
   })
+  it('looks a venue up by its named team’s locality while the home side is TBD, and by the venue alone with both open', async () => {
+    await f.h.db
+      .updateTable('teams')
+      .set({
+        locality: JSON.stringify({
+          city: 'Visitor City',
+          region: 'Visitor Region',
+          country: 'US'
+        })
+      })
+      .where('id', '=', f.teamB)
+      .execute()
+    const path = `/fixture/events/${gameId}/location`
+    for (const [away, query] of [
+      [f.teamB, 'Demo Park, Visitor City, Visitor Region, US'],
+      [null, 'Demo Park']
+    ] as const) {
+      await f.h.db
+        .updateTable('games')
+        .set({ venue: 'Demo Park', home_team_id: null, away_team_id: away })
+        .where('id', '=', gameId)
+        .execute()
+      expect(await (await f.h.request('GET', path)).json()).includes({
+        latitude: 12,
+        longitude: 34
+      })
+      expect(locationQueries.at(-1)).equals(query)
+    }
+  })
   it('maps legacy venues with locality and keeps explicit address coordinates authoritative', async () => {
     const path = `/fixture/events/${gameId}/location`
     expect(await (await f.h.request('GET', path)).json()).includes({

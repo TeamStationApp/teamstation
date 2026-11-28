@@ -1,4 +1,4 @@
-import type { Kysely } from 'kysely'
+import { type Kysely, sql } from 'kysely'
 
 import { badRequest, notFound } from '../../common/errors'
 import {
@@ -7,6 +7,7 @@ import {
   statisticsWindow
 } from '../../common/gameStatistics'
 import type { CurrentPlay, GumboPlay } from '../../common/gumboPlay'
+import { OPEN_SIDE_NAME, wireSideId } from '../../common/openSides'
 import { withReaderNames } from '../../common/scoring/readerNames'
 import { teamsOfRow } from '../../common/teamLists'
 import type { Database } from '../db/database'
@@ -40,8 +41,10 @@ export async function gameStatistics(
   return await readSnapshot(db, async trx => {
     const game = await trx
       .selectFrom('games')
-      .innerJoin('teams as away', 'away.id', 'games.away_team_id')
-      .innerJoin('teams as home', 'home.id', 'games.home_team_id')
+      // An open side joins no team: it is TBD, and the game has no plays yet,
+      // so its statistics are empty, as any unscored game's are.
+      .leftJoin('teams as away', 'away.id', 'games.away_team_id')
+      .leftJoin('teams as home', 'home.id', 'games.home_team_id')
       .select([
         'games.id',
         'games.home_team_id',
@@ -50,8 +53,8 @@ export async function gameStatistics(
         'games.pregame',
         'games.play_generation',
         'games.start_at',
-        'away.name as awayTeamName',
-        'home.name as homeTeamName'
+        sql<string>`coalesce(away.name, ${OPEN_SIDE_NAME})`.as('awayTeamName'),
+        sql<string>`coalesce(home.name, ${OPEN_SIDE_NAME})`.as('homeTeamName')
       ])
       .where('games.id', '=', gameId)
       .executeTakeFirst()
@@ -83,8 +86,8 @@ export async function gameStatistics(
     const stats = historicalStatistics(
       {
         id: gameId,
-        awayTeamId: game.away_team_id,
-        homeTeamId: game.home_team_id,
+        awayTeamId: wireSideId(game.away_team_id),
+        homeTeamId: wireSideId(game.home_team_id),
         awayTeamName: game.awayTeamName,
         homeTeamName: game.homeTeamName,
         startAt:

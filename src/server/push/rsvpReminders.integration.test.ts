@@ -379,13 +379,18 @@ describe('RSVP reminders (M4)', function () {
       .execute()
   }
 
-  async function game(eventId: string, startAt: Date): Promise<void> {
+  async function game(
+    eventId: string,
+    startAt: Date,
+    /** Its home and away teams; null leaves a side open. */
+    [home, away]: [string | null, string | null] = [HAWKS, OWLS]
+  ): Promise<void> {
     await db
       .insertInto('games')
       .values({
         id: eventId,
-        home_team_id: HAWKS,
-        away_team_id: OWLS,
+        home_team_id: home,
+        away_team_id: away,
         start_at: startAt,
         timezone: ZONE
       })
@@ -553,6 +558,39 @@ describe('RSVP reminders (M4)', function () {
       body: 'Shohei · Starts at 5:00 PM',
       url: 'teamstation://games/gam_reminder_derby'
     })
+  })
+
+  it('names the open side of a game TBD, whichever side it is', async function () {
+    await game('gam_reminder_open_away', minutes(110), [HAWKS, null])
+    await game('gam_reminder_open_home', minutes(120), [null, OWLS])
+    await rsvp('game_rsvps', 'gam_reminder_open_away', 'P1', 'yes')
+    await rsvp('game_rsvps', 'gam_reminder_open_home', 'P3', 'yes')
+    await sweepRsvpReminders(db, NOW, transports)
+    const got = reminders()
+    expect(
+      Object.fromEntries(
+        Object.entries(got).map(([key, { title }]) => [key, title])
+      )
+    ).deep.equals({
+      P1: 'Hawks vs TBD',
+      G1: 'Hawks vs TBD',
+      P3: 'Owls vs TBD',
+      G3: 'Owls vs TBD'
+    })
+  })
+
+  it('owes nobody a reminder of a game with both sides open, and settles it', async function () {
+    await game('gam_reminder_open_both', minutes(60), [null, null])
+    // A yes given while a side was still named, say.
+    await rsvp('game_rsvps', 'gam_reminder_open_both', 'P1', 'yes')
+    expect(await sweepRsvpReminders(db, NOW, transports)).deep.include({
+      reminded: 0,
+      sent: 0,
+      failed: 0
+    })
+    expect(sent).deep.equals([])
+    // Its request is done, not kept to be tried again.
+    expect(await waiting()).deep.equals([])
   })
 
   it('reminds nobody of a yes from somebody who may not answer for the event', async function () {

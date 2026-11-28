@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { type Kysely, sql } from 'kysely'
 
 import type { CurrentPlay, GumboPlay } from '../../common/gumboPlay'
+import { OPEN_SIDE_NAME } from '../../common/openSides'
 import {
   type BoardLine,
   boardLineOf,
@@ -51,10 +52,11 @@ export async function lineTimelineVersion(
 ): Promise<string | undefined> {
   const row = await db
     .selectFrom('games')
-    .innerJoin('teams as home', 'home.id', 'games.home_team_id')
-    .innerJoin('teams as away', 'away.id', 'games.away_team_id')
+    // An open side is named TBD here as in the timeline.
+    .leftJoin('teams as home', 'home.id', 'games.home_team_id')
+    .leftJoin('teams as away', 'away.id', 'games.away_team_id')
     .select(
-      sql<string>`(extract(epoch from games.updated_at) * 1000000)::bigint::text || ':' || left(md5(home.name || chr(10) || away.name), 16)`.as(
+      sql<string>`(extract(epoch from games.updated_at) * 1000000)::bigint::text || ':' || left(md5(coalesce(home.name, ${OPEN_SIDE_NAME}) || chr(10) || coalesce(away.name, ${OPEN_SIDE_NAME})), 16)`.as(
         'version'
       )
     )
@@ -74,15 +76,16 @@ export async function computeLineTimeline(
     if (version == null) return undefined
     const game = await trx
       .selectFrom('games')
-      .innerJoin('teams as home', 'home.id', 'games.home_team_id')
-      .innerJoin('teams as away', 'away.id', 'games.away_team_id')
+      // An open side joins no team: it is TBD, and the game has no steps.
+      .leftJoin('teams as home', 'home.id', 'games.home_team_id')
+      .leftJoin('teams as away', 'away.id', 'games.away_team_id')
       .select([
         'games.home_team_id',
         'games.away_team_id',
         atBatInProgress('games').as('currentPlay'),
         'games.start_at',
-        'home.name as homeTeam',
-        'away.name as awayTeam'
+        sql<string>`coalesce(home.name, ${OPEN_SIDE_NAME})`.as('homeTeam'),
+        sql<string>`coalesce(away.name, ${OPEN_SIDE_NAME})`.as('awayTeam')
       ])
       .where('games.id', '=', gameId)
       .executeTakeFirst()
