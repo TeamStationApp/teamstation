@@ -4,8 +4,7 @@ import { join } from 'node:path'
 import { expect } from 'chai'
 
 import { eventually } from '../../../core/readback'
-import { BlockedError } from '../../../core/result'
-import { defineE2e, type E2eContext } from '../../../core/spec'
+import { defineHarness, type HarnessContext } from '../../../core/spec'
 import {
   acceptLogo,
   acceptReel,
@@ -13,10 +12,9 @@ import {
   goLive,
   REEL_MS,
   reelsRead,
-  reelWorld,
-  scorer
-} from '../../../rigs/media/sponsorReelGame'
-import { stackHandle } from '../../../rigs/media/stackSpaceLegacy'
+  scorer,
+  sponsorWorld
+} from './sponsorGame'
 
 const TV_APP = 'app.teamstation.tv'
 
@@ -29,76 +27,69 @@ const TV_APP = 'app.teamstation.tv'
  * A person or agent at the remote: the TV is leased on the maestro-d hub and driven by its remote
  * there (`maestro-d pressKey`, `get screenshot`, `assertVisible` against the
  * hub), never through this run's own daemon. The scenario makes the game,
- * writes `tv-reel-game.json` (the game, its cameras and the reel's start,
- * no secrets) for the person or agent at the remote, with the Yankees
- * player's token for the TV's sign-in in the run directory (mode 600), and
- * waits for them to
- * mark each camera count seen with a `tv-seen-<n>` file in the artifacts.
- * `webcam-capture` films the screen meanwhile.
+ * its four cameras published into the stack's own ingest by the stack's
+ * broadcaster, writes `tv-reel-game.json` (the game, its cameras and the
+ * reel's start, no secrets) for the person or agent at the remote, with the
+ * Yankees player's token for the TV's sign-in in the run directory (mode
+ * 600), and waits for them to mark each camera count seen with a
+ * `tv-seen-<n>` file in the artifacts. `webcam-capture` films the screen
+ * meanwhile.
  */
-async function logoAndReel(ctx: E2eContext): Promise<void> {
-  if (ctx.surface !== 'web-chromium')
-    throw new BlockedError(`runs on web-chromium, not ${ctx.surface}`)
-  const setup = await reelWorld(ctx)
+async function logoAndReel(ctx: HarnessContext): Promise<void> {
+  const setup = await sponsorWorld(ctx)
+  await acceptLogo(setup)
+  await acceptReel(setup)
+  // The official start an hour away: no pre-game reel.
+  const live = await goLive(setup, 60 * 60_000, 240)
+  let reelStart = 0
   try {
-    await acceptLogo(ctx, setup)
-    await acceptReel(ctx, setup)
-    const { cameras, videos } = await goLive(ctx, setup, 60 * 60_000)
-    let reelStart = 0
-    try {
-      await new Promise(resolve => setTimeout(resolve, 30_000))
-      await (await scorer(setup)).endHalf()
-      reelStart = (await reelsRead(setup, 1, 30_000)).reels[0].startMs
-      await new Promise(resolve =>
-        setTimeout(
-          resolve,
-          Math.max(0, reelStart + REEL_MS + 20_000 - Date.now())
-        )
+    await new Promise(resolve => setTimeout(resolve, 30_000))
+    await (await scorer(setup)).endHalf()
+    reelStart = (await reelsRead(setup, 1, 30_000)).reels[0].startMs
+    await new Promise(resolve =>
+      setTimeout(
+        resolve,
+        Math.max(0, reelStart + REEL_MS + 20_000 - Date.now())
       )
-    } finally {
-      await endLive(setup, cameras)
-    }
-    const read = await setup.player.gameSponsors(setup.gameId)
-    expect(read.logo, 'the TV draws a logo').not.equals(null)
-    expect(read.reels).length(1)
-    writeFileSync(
-      ctx.artifact('tv-reel-game.json'),
-      `${JSON.stringify(
-        {
-          app: TV_APP,
-          origin: ctx.stack.origin,
-          gameId: setup.gameId,
-          cameras: videos,
-          reelStart: new Date(reelStart).toISOString(),
-          seekFrom: new Date(reelStart - 3000).toISOString()
-        },
-        null,
-        2
-      )}\n`
     )
-    // For the TV's sign-in approval, which the Yankees player gives: the
-    // run directory, mode 600, never the artifacts.
-    writeFileSync(
-      join(ctx.runDir, 'tv-player.json'),
-      JSON.stringify({
-        api: stackHandle(ctx).api,
-        token: setup.player.token
-      }),
-      { mode: 0o600 }
-    )
-    for (const count of [1, 2, 3, 4])
-      await eventually(async () => {
-        expect(
-          existsSync(ctx.artifact(`tv-seen-${count}`)),
-          `the reel seen on the TV with ${count} cameras`
-        ).equals(true)
-      }, 45 * 60_000)
   } finally {
-    await setup.db.destroy()
+    await endLive(setup, live)
   }
+  const read = await setup.player.gameSponsors(setup.gameId)
+  expect(read.logo, 'the TV draws a logo').not.equals(null)
+  expect(read.reels).length(1)
+  writeFileSync(
+    ctx.artifact('tv-reel-game.json'),
+    `${JSON.stringify(
+      {
+        app: TV_APP,
+        origin: ctx.stack.origin,
+        gameId: setup.gameId,
+        cameras: live.videos,
+        reelStart: new Date(reelStart).toISOString(),
+        seekFrom: new Date(reelStart - 3000).toISOString()
+      },
+      null,
+      2
+    )}\n`
+  )
+  // For the TV's sign-in approval, which the Yankees player gives: the
+  // run directory, mode 600, never the artifacts.
+  writeFileSync(
+    join(ctx.runDir, 'tv-player.json'),
+    JSON.stringify({ api: setup.api, token: setup.player.token }),
+    { mode: 0o600 }
+  )
+  for (const count of [1, 2, 3, 4])
+    await eventually(async () => {
+      expect(
+        existsSync(ctx.artifact(`tv-seen-${count}`)),
+        `the reel seen on the TV with ${count} cameras`
+      ).equals(true)
+    }, 45 * 60_000)
 }
 
-export default defineE2e({
+export default defineHarness({
   id: 'playback/sponsors/tv',
   title:
     'The Apple TV draws the sponsor logo on every camera and plays the reel in its layout’s space at its placement, the heard camera at 20%',
@@ -117,13 +108,14 @@ export default defineE2e({
     // maestro-d hub by whoever is at its remote, while the run waits.
     'web-chromium': { devices: [] }
   },
-  services: ['web'],
+  services: [],
   // The TV runs a local build of this branch, installed on the hub.
   apps: [],
   secrets: [],
   costUsd: 0,
   sendsNoMail: true,
-  minutes: 30,
+  // The stack's broadcaster encodes the four cameras before they publish.
+  minutes: 50,
   guards: [],
   faults: ['blank-screen', 'hidden-element'],
   manual: false,
