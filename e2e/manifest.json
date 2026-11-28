@@ -49487,6 +49487,62 @@
       "file": "e2e/tests/scoring/runners/double-steal.e2e.ts"
     },
     {
+      "id": "scoring/runners/ground-other-runners#ground-other-runners",
+      "title": "Other runners answer before the ground double play closes",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/scoringFlow.ts",
+        "src/app/scoring/doublePlay.ts",
+        "src/app/scoring/runnerChain.ts",
+        "src/app/scoring/RunnerControls.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "coach-game"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 20,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "hidden-element"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/runners/ground-other-runners",
+      "file": "e2e/tests/scoring/runners/ground-other-runners.e2e.ts"
+    },
+    {
       "id": "scoring/runners/menu-visibility#menu-visibility",
       "title": "The bases and outs determine which double plays More offers",
       "kind": "e2e",
@@ -49542,6 +49598,62 @@
       "sendsNoMail": true,
       "spec": "scoring/runners/menu-visibility",
       "file": "e2e/tests/scoring/runners/menu-visibility.e2e.ts"
+    },
+    {
+      "id": "scoring/runners/six-four-three#six-four-three",
+      "title": "The 6-4-3 menu relay credits the same outs as a hand-scored relay",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/scoringFlow.ts",
+        "src/app/scoring/doublePlay.ts",
+        "src/app/scoring/scoringMachine.ts",
+        "src/app/field/FieldScene.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "coach-game"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 20,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "hidden-element"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/runners/six-four-three",
+      "file": "e2e/tests/scoring/runners/six-four-three.e2e.ts"
     },
     {
       "id": "scoring/schedule-exit/clean-exit#exit-to-list",
