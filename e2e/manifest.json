@@ -9894,6 +9894,83 @@
       "file": "e2e/tests/streaming/basic/four-synthetic.e2e.ts"
     },
     {
+      "id": "streaming/codecs/h264-camera#publish-and-play",
+      "title": "An RTMP camera streaming H.264 is recorded as avc1 and plays live and finished",
+      "kind": "e2e",
+      "covers": [
+        "e2e/rigs/streaming/codecCamera.ts",
+        "e2e/rigs/streaming/rtmpPublish.ts",
+        "src/server/live/**",
+        "src/server/media/playbackAnswer.ts",
+        "src/app/player/**",
+        "src/app/screens/GameScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        },
+        "web-safari-ios": {
+          "devices": [
+            {
+              "role": "safari",
+              "needs": [
+                "ios-phone"
+              ],
+              "hardware": "required"
+            }
+          ]
+        }
+      },
+      "services": [
+        "web",
+        "api"
+      ],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "streaming/codecs/h264-camera",
+      "file": "e2e/tests/streaming/codecs/h264-camera.e2e.ts"
+    },
+    {
+      "id": "streaming/codecs/switch#refused",
+      "title": "A camera that began in H.264 and then publishes HEVC is refused with the switch message on its row, its recording untouched",
+      "kind": "e2e",
+      "covers": [
+        "e2e/rigs/streaming/codecCamera.ts",
+        "src/server/live/**",
+        "src/common/api.ts",
+        "src/app/stream/**"
+      ],
+      "stack": "isolated",
+      "fixtures": [],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [
+        "web",
+        "api"
+      ],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "streaming/codecs/switch",
+      "file": "e2e/tests/streaming/codecs/switch.e2e.ts"
+    },
+    {
       "id": "streaming/soak/two-hour#six-surfaces",
       "title": "A two-hour game streams to six watching surfaces through scrubs, cuts, outages and relaunches without a stall or memory growth",
       "kind": "e2e",
