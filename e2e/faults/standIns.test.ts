@@ -19,6 +19,7 @@ import {
   DEFAULT_HEARD,
   delayFor,
   fromWire,
+  gateEvent,
   logForwarded,
   standInRoute,
   type StandIns,
@@ -32,6 +33,7 @@ async function host(
 ): Promise<{ server: Server; url: string }> {
   const server = createServer((req, res) => {
     if (beaconRoute(standIns, req, res)) return
+    if (gateEvent(standIns, req, res, () => res.end())) return
     const url = new URL(req.url ?? '/', 'http://faults')
     const route = url.pathname.slice('/__e2e/'.length)
     if (!standInRoute(standIns, route, req, res, url)) {
@@ -174,6 +176,32 @@ describe('the stack stand-ins', function () {
       (await call(`${served.url}/__e2e/delay`, 'PUT', null)).body
     ).deep.equals({ delay: null })
     expect(delayFor(standIns, '/api/v1/teams/t1')).equals(0)
+  })
+
+  it('answers a gated game’s scoring edits stale or refused, counts them, and refuses another mode', async function () {
+    const events = `${served.url}/api/v1/games/g1/events`
+    const gate = `${served.url}/__e2e/event-gate/g1`
+    expect((await call(gate, 'PUT', { mode: 'refuse' })).body).deep.equals({
+      mode: 'refuse'
+    })
+    expect(await call(events, 'POST', { events: [] })).deep.equals({
+      status: 400,
+      body: {
+        code: 'badRequest',
+        message: 'The fault server refused this scoring edit'
+      }
+    })
+    expect((await call(gate, 'GET')).body).deep.equals({ arrivals: 1 })
+    expect((await call(gate, 'DELETE')).body).deep.equals({ released: true })
+    await call(gate, 'PUT', { mode: 'stale' })
+    const stale = await call(events, 'POST', { events: [] })
+    expect(stale.status).equals(409)
+    expect(stale.body.details).deep.equals({ stale: true })
+    await call(gate, 'DELETE')
+    expect(await call(gate, 'PUT', { mode: 'drop' })).deep.equals({
+      status: 400,
+      body: { error: 'Expected hold, stale or refuse' }
+    })
   })
 
   it('counts the beacon and lists the requests it forwarded', async function () {
