@@ -98,7 +98,7 @@ export function appLinkRoutes(options: AppLinkRouteOptions): Router {
       },
       {
         relation: ['delegate_permission/common.get_login_creds'],
-        target: { namespace: 'web', site: new URL(app.origin).origin }
+        target: { namespace: 'web', site: app.origin }
       }
     ])
   })
