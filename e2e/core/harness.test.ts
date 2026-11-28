@@ -888,6 +888,14 @@ describe('the needs vocabulary', function () {
       needs.surfaces['ios-app']?.devices.map(role => role.simulator)
     ).deep.equals(['never', 'never'])
     expect(mapService('dictation-model')).equals('dictation-model')
+    const dictation = normalizedNeeds(
+      specWith(async () => undefined, {
+        stack: 'isolated',
+        services: ['real-dictation']
+      })
+    )
+    expect(dictation.stack).equals('isolated')
+    expect(dictation.services).deep.equals(['real-dictation'])
     expect(mapService('web')).equals(undefined)
     const none = normalizedNeeds(
       specWith(async () => undefined, { stack: 'none', services: [] })

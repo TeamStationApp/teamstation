@@ -57,6 +57,8 @@ export const SERVICES = [
   'push-capture',
   'real-model',
   'dictation-model',
+  // xAI's real model and recogniser for dictation, with the caller's `speech` key.
+  'real-dictation',
   'reverse-proxy',
   'oauth-provider',
   'log-collector'
