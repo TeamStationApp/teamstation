@@ -10,35 +10,6 @@ import type {
 
 /** Views as the engine hands them to the chat screens, for their tests. */
 
-/** Browser fixtures supply the same public viewport measurements as a window. */
-export function measureChatTestViewport(
-  options: { width?: number; height?: number } = {}
-): () => void {
-  const element = document.documentElement
-  const saved = ['clientWidth', 'clientHeight'].map(key => ({
-    key,
-    descriptor: Object.getOwnPropertyDescriptor(element, key)
-  }))
-  Object.defineProperties(element, {
-    clientWidth: {
-      configurable: true,
-      get: () => options.width ?? window.innerWidth
-    },
-    clientHeight: {
-      configurable: true,
-      get: () => options.height ?? window.innerHeight
-    }
-  })
-  window.dispatchEvent(new window.Event('resize'))
-  return () => {
-    for (const { key, descriptor } of saved) {
-      if (descriptor == null) Reflect.deleteProperty(element, key)
-      else Object.defineProperty(element, key, descriptor)
-    }
-    window.dispatchEvent(new window.Event('resize'))
-  }
-}
-
 /** Wait for rendered geometry and public animation opacity, with a fixed bound. */
 export async function settleChatMessageActions(
   phase?: 'open' | 'closed'
