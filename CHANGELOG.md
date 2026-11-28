@@ -101,6 +101,7 @@
 - added: Scoring: Double Play in Swing in Play and Bunt in Play lists 1-2-3 with the bases loaded, and 5-4 with runners on first and second: the third baseman tags third, throws to second, and the batter is safe at first
 - added: Dictation: "5-4 double play" and "1-2-3 double play" score the plays the Double Play menu does, a 5-4 with the batter safe at first
 - added: Create Game can leave a team as TBD: the game is scheduled with TBD on that side, and the team is chosen later in Game Settings.
+- added: Scoring a game whose team is still TBD plays it against a placeholder team named TBD.
 - changed: Node administrators can upload the sponsor sample video at most 20 times in 15 minutes on each server process; past that the upload answers Too many sample video uploads
 - changed: A league's Divisions tab lists its seasons and the divisions with none together, the latest start first, and holds the Auto-Scheduler
 - changed: A league's Teams tab lists the most recent teams first, by their newest division's start date, or the day a team was made when no division of it has dates; it shows five, and More adds ten at a time; a team's divisions read newest first, with their dates when two have the same name
