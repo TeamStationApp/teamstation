@@ -11,7 +11,8 @@ import { faultControl, requireDropletHandle } from '../../../core/dropletStack'
 import type { FixtureManifest } from '../../../core/fixtures'
 import { eventually, readJson } from '../../../core/readback'
 import { defineE2e, type E2eContext, type WebSession } from '../../../core/spec'
-import { FIELD_SCENE_PROBE, measuredBoard } from '../../../rigs/fieldPointer'
+import { FIELD_SCENE_PROBE } from '../../../rigs/fieldPointer'
+import { measuredBoard } from '../../../rigs/fieldPointerLegacy'
 import {
   expectSwapped,
   remotePitch,

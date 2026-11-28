@@ -9,11 +9,11 @@ import { PerspectiveCamera, Vector3 } from 'three'
 import { modalFixture } from '../../../e2e/fixtures/scoringModalsFixture'
 import { emptyPitcherTarget } from '../../../e2e/rigs/emptyPitcherTarget'
 import {
-  installSceneProbe,
   maestroDriver,
   setTrajectory,
   tapFielder
 } from '../../../e2e/rigs/fieldPointer'
+import { installSceneProbe } from '../../../e2e/rigs/fieldPointerLegacy'
 import { turnWheel, wheelAt, wheelValue } from '../../../e2e/rigs/iosWheel'
 import { browserSession } from '../../../e2e/rigs/refinementsMaestro'
 import { recordOf } from '../../common/scoring/gumbo'
