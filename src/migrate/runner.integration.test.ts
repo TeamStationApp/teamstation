@@ -133,8 +133,11 @@ describe('migrations', function () {
     expect(second.alreadyApplied.length).equals(migrations.length)
   })
 
-  it('rolls back the season of drafts and assessments, the season players, the thin seasons, the division rename, the badge notices hold, the notification inbox indexes, the sponsor features, the scoreboard late rows index, the umpire notifications, the refresh notices, the umpire sort, the dropped chat age columns, the umpire availability, the hidden chat history, the league umpire chat, the age bands, the group coordinates, the solver limit, the push notifications, the covered administrators, the imported records, scheduling and device sessions, then scoring authorship and the statistics rebuild before scoring mutation and game plans', async () => {
+  it('rolls back the open game sides, the season of drafts and assessments, the season players, the thin seasons, the division rename, the badge notices hold, the notification inbox indexes, the sponsor features, the scoreboard late rows index, the umpire notifications, the refresh notices, the umpire sort, the dropped chat age columns, the umpire availability, the hidden chat history, the league umpire chat, the age bands, the group coordinates, the solver limit, the push notifications, the covered administrators, the imported records, scheduling and device sessions, then scoring authorship and the statistics rebuild before scoring mutation and game plans', async () => {
     await migrateUp(pool, migrations)
+    expect(await migrateDown(pool, migrations)).deep.equals([
+      '160openGameSides'
+    ])
     expect(await migrateDown(pool, migrations)).deep.equals([
       '159seasonDraftsAssessments'
     ])
@@ -500,6 +503,42 @@ describe('migrations', function () {
       league
     ])
     await pool.query('delete from leagues where id = $1', [league])
+  })
+
+  it("leaves a game's side open with 156, and refuses to go down while one is", async () => {
+    await migrateUp(pool, migrations)
+    const required = async (): Promise<string[]> =>
+      (
+        await pool.query<{ column_name: string }>(
+          `select column_name from information_schema.columns
+          where table_name = 'games' and column_name in ('home_team_id', 'away_team_id')
+            and is_nullable = 'NO' order by 1`
+        )
+      ).rows.map(row => row.column_name)
+    expect(await required()).deep.equals([])
+    await pool.query(
+      `insert into teams(id, name) values ('tem_open_sides', 'Demo Open Sides')`
+    )
+    await pool.query(
+      `insert into games(id, home_team_id, away_team_id, start_at)
+      values ('gam_open_sides', 'tem_open_sides', null, now())`
+    )
+    const refused = await migrateDown(pool, migrations).then(
+      () => undefined,
+      (error: unknown) => error
+    )
+    expect(refused)
+      .instanceOf(Error)
+      .property('message')
+      .includes('Games with an open side remain')
+    expect(await required()).deep.equals([])
+    await pool.query(`delete from games where id = 'gam_open_sides'`)
+    await pool.query(`delete from teams where id = 'tem_open_sides'`)
+    expect(await migrateDown(pool, migrations)).deep.equals([
+      '160openGameSides'
+    ])
+    expect(await required()).deep.equals(['away_team_id', 'home_team_id'])
+    await migrateUp(pool, migrations)
   })
 
   it('creates the tables the app expects', async function () {
@@ -891,7 +930,8 @@ for (const history of ['oauth', 'chat', 'deployed'] as const) {
           '156seasonsToDivisions',
           '157thinSeasons',
           '158seasonPlayers',
-          '159seasonDraftsAssessments'
+          '159seasonDraftsAssessments',
+          '160openGameSides'
         ])
       expect(result.alreadyApplied).deep.equals(priorNames)
       const { rows } = await pool.query(
