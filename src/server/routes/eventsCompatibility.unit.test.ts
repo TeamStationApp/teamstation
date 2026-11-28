@@ -20,6 +20,7 @@ import { game, TEAMS } from '../../test/scoringGames'
 import type { Database } from '../db/database'
 import * as eventTags from '../events/eventTags'
 import * as visibility from '../events/requireVisibleGame'
+import { forgetNamedGames } from '../games/openSides'
 import * as naming from '../scoring/openRow'
 import { eventRoutes } from './events'
 
@@ -142,7 +143,11 @@ describe('scoring record versions at the events route', () => {
     })
 
   it('rejects an unknown version before writing any play', async () => {
-    await withQueryReplies([], async db => {
+    // The one read is whether the game has a side open (`seenOpen`), which
+    // a game read named before in this process skips.
+    forgetNamedGames()
+    const sides = 'select "home_team_id", "away_team_id" from "games"'
+    await withQueryReplies([[sides, [row]]], async db => {
       await assert.rejects(
         request(db, 'POST', SCORING_FEATURES, {
           mode: 'live',
