@@ -3,7 +3,11 @@ import { describe, it } from 'mocha'
 
 import { playForWire, playFromWire } from '../../server/events/wireRecords'
 import { game, TEAMS } from '../../test/scoringGames'
-import { SCORING_FEATURES, type ScoringAction } from './actions'
+import {
+  OPEN_SIDES_FEATURE,
+  SCORING_FEATURES,
+  type ScoringAction
+} from './actions'
 import { recordOf } from './gumbo'
 import { setupOf } from './state'
 import {
@@ -90,6 +94,12 @@ describe('deferred lineup record compatibility', () => {
     expect(supportsScoringRecords('deferred-lineups-v1', [play])).equals(false)
     expect(supportsScoringRecords('live-scoring-v1', [play])).equals(false)
     expect(supportsScoringRecords(SCORING_FEATURES, [play])).equals(true)
+    // Every request of this build names open sides; an installed app's
+    // header, without it, still replays what it did.
+    expect(SCORING_FEATURES.split(',')).includes(OPEN_SIDES_FEATURE)
+    expect(
+      supportsScoringRecords('deferred-lineups-v1,live-scoring-v1', [play])
+    ).equals(true)
     expect(
       supportsScoringRecords('unknown, live-scoring-v1, deferred-lineups-v1', [
         play
