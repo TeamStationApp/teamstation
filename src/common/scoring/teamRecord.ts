@@ -50,13 +50,14 @@ export function recordVersion(
 export const SCORING_FEATURE_HEADER = 'x-teamstation-scoring'
 const DEFERRED_LINEUPS = 'deferred-lineups-v1'
 const LIVE_SCORING = 'live-scoring-v1'
-export const SCORING_FEATURES = `${DEFERRED_LINEUPS},${LIVE_SCORING},${RUNNER_CHAIN_FEATURE}`
 /**
  * Named by an app that handles a game whose side is open (TBD): its first
  * scoring write on one gives the open side a placeholder team. A person's
  * app that does not name it is refused that write (`fillOpenSides`).
  */
 export const OPEN_SIDES_FEATURE = 'open-sides-v1'
+/** The scoring features this build names on every request. */
+export const SCORING_FEATURES = `${DEFERRED_LINEUPS},${LIVE_SCORING},${RUNNER_CHAIN_FEATURE},${OPEN_SIDES_FEATURE}`
 
 export function requiredScoringFeatures(actions: readonly ScoringAction[]): {
   requiredFeatures?: string[]
@@ -71,13 +72,31 @@ export function isTeamRecordVersion(version: unknown): boolean {
   return version === 3 || version === 4 || version === 5
 }
 
+/** The scoring features a request names. */
+const featuresOf = (header: string | undefined): Set<string> =>
+  new Set(header?.split(',').map(feature => feature.trim()))
+
+/**
+ * Whether the client names every feature a scoring record needs, so it can
+ * replay any record with nothing read: deferred lineups, live scoring and
+ * the runner chain. An app that names these but not open sides is as able;
+ * whether it may fill an open side is asked apart (`fillOpenSides`).
+ */
+export function readsEveryScoringRecord(header: string | undefined): boolean {
+  if (header === SCORING_FEATURES) return true
+  const features = featuresOf(header)
+  return [DEFERRED_LINEUPS, LIVE_SCORING, RUNNER_CHAIN_FEATURE].every(feature =>
+    features.has(feature)
+  )
+}
+
 /** Whether the client can replay every scoring record in the game. */
 export function supportsScoringRecords(
   header: string | undefined,
   plays: unknown[]
 ): boolean {
-  if (header === SCORING_FEATURES) return true
-  const features = new Set(header?.split(',').map(feature => feature.trim()))
+  if (readsEveryScoringRecord(header)) return true
+  const features = featuresOf(header)
   return plays.every(play => {
     if (
       object(play) &&

@@ -5,7 +5,6 @@ import { GAME_SOCKET_PROTOCOL, PROTOCOL_HEADER } from '../../common/gameSocket'
 import { makeId } from '../../common/ids'
 import { OPEN_SIDE_NAME } from '../../common/openSides'
 import {
-  OPEN_SIDES_FEATURE,
   SCORING_FEATURE_HEADER,
   SCORING_FEATURES
 } from '../../common/scoring/teamRecord'
@@ -23,7 +22,9 @@ import {
 } from './openSides'
 
 /** What an app that handles an open side names in its scoring features. */
-const OPEN_APP = `${SCORING_FEATURES},${OPEN_SIDES_FEATURE}`
+const OPEN_APP = SCORING_FEATURES
+/** What an app installed before open sides names: it lacks open-sides-v1. */
+const INSTALLED_APP = 'deferred-lineups-v1,live-scoring-v1'
 
 /**
  * The first scoring write on a game with an open side gives each open side
@@ -409,7 +410,7 @@ describe('the first scoring write on a game with an open side', function () {
   it('refuses an app that cannot score an open side, and lets an API key', async () => {
     const gameId = await insertGame(f.teamA, null, f.seasonA)
     const teams = await teamCount()
-    for (const features of [SCORING_FEATURES, null]) {
+    for (const features of [INSTALLED_APP, null]) {
       const refused = await emptyLineup(gameId, 'away', 101, features)
       expect(refused.status, JSON.stringify(refused.body)).equals(503)
       expect(refused.body.message).equals(OPEN_SIDES_UPDATE)
@@ -419,7 +420,7 @@ describe('the first scoring write on a game with an open side', function () {
     expect((await gameRow(gameId)).away_team_id).equals(null)
     // The same old app scores a game whose teams are named.
     const named = await insertGame(f.teamA, f.standaloneTeam, null)
-    expect((await play(named, 101, SCORING_FEATURES)).status).equals(200)
+    expect((await play(named, 101, INSTALLED_APP)).status).equals(200)
     expect(await teamCount()).equals(teams)
     // An API key writes as it would, naming no features.
     const filled = await fillOpenSides(f.h.db, gameId, {
