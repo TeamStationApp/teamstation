@@ -1,5 +1,6 @@
 import { expect } from 'chai'
 
+import { withNamedSides } from '../../../../src/common/openSides'
 import type { ScoringAction } from '../../../../src/common/scoring/actions'
 import { BlockedError } from '../../../core/result'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
@@ -328,7 +329,7 @@ export default defineHarness({
           from games where id = $1`
         await stack.query(swapFile, state, [other.gameId])
         const scorekeeper = await stack.clientOf(other, 'scorekeeper')
-        const read = await scorekeeper.game(other.gameId)
+        const read = withNamedSides(await scorekeeper.game(other.gameId))
         await scorekeeper.swapGameSides(other.gameId, {
           homeTeamId: read.homeTeamId,
           awayTeamId: read.awayTeamId
