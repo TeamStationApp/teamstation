@@ -30,6 +30,17 @@ const input = (): HTMLInputElement => document.querySelector('input')!
 const besideInput = (): Element[] =>
   [...input().parentElement!.children].filter(node => node !== input())
 
+/** What the field gives the platform's text input, read from React. */
+const inputProps = (): Record<string, unknown> => {
+  const node = input() as unknown as Record<string, any>
+  const key = Object.keys(node).find(name => name.startsWith('__reactFiber$'))
+  let fiber = node[key!]
+  while (fiber != null && fiber.memoizedProps?.onChangeText == null)
+    fiber = fiber.return
+  expect(fiber, 'the text input').not.equals(null)
+  return fiber.memoizedProps
+}
+
 /** The input's styling, as a layout would size the field by it. */
 const geometry = (): {
   inputClass: string
@@ -582,6 +593,87 @@ describe('the text field’s error, said by a screen reader', function () {
       expect(line(TAKEN)).deep.equals([null, null])
       expect(said).deep.equals([])
     })
+})
+
+describe('a locked username', function () {
+  const os = Platform.OS
+  afterEach(async function () {
+    Platform.OS = os
+    await unmount()
+  })
+  const locked = (autoComplete: 'username' | 'email'): React.ReactElement => (
+    <TextField
+      label="Account email"
+      value="jose@example.com"
+      autoComplete={autoComplete}
+      locked
+      onChangeText={() => {}}
+    />
+  )
+
+  it('is read-only on iOS and the web', async function () {
+    for (const platform of ['ios', 'web'] as const) {
+      Platform.OS = platform
+      await mount(locked('username'))
+      expect(input().readOnly, platform).equals(true)
+      await unmount()
+    }
+  })
+
+  it('stays an enabled input on Android, for its autofill hint, and keeps its text', async function () {
+    Platform.OS = 'android'
+    await mount(locked('username'))
+    expect(input().readOnly).equals(false)
+    expect(input().disabled).equals(false)
+    expect(find('Clear Account email')).equals(undefined)
+    await fill('Account email', 'someone@else.example')
+    expect(input().value).equals('jose@example.com')
+  })
+
+  it('keeps touches from the input on Android by the view around it', async function () {
+    Platform.OS = 'android'
+    await mount(locked('username'))
+    const around = input().parentElement!
+    expect(around.children).has.length(1)
+    expect(getComputedStyle(around).pointerEvents).equals('none')
+    await unmount()
+    // Any other field has no such view.
+    await mount(locked('email'))
+    expect(getComputedStyle(input().parentElement!).pointerEvents).not.equals(
+      'none'
+    )
+  })
+
+  it('carries no disabled state on Android, which would disable the input', async function () {
+    Platform.OS = 'android'
+    await mount(locked('username'))
+    expect(inputProps()).not.to.have.property('accessibilityState')
+  })
+
+  it('is not drawn as the field being typed in when it takes focus, on Android', async function () {
+    Platform.OS = 'android'
+    await mount(locked('username'))
+    const before = geometry()
+    await act(async () => {
+      input().focus()
+    })
+    expect(document.activeElement).equals(input())
+    expect(geometry()).deep.equals(before)
+    await unmount()
+    // A field that can be typed in is.
+    await mount(<Typed initial="jose@example.com" />)
+    const editable = geometry()
+    await act(async () => {
+      input().focus()
+    })
+    expect(geometry()).not.deep.equals(editable)
+  })
+
+  it('is disabled on Android as any other locked field', async function () {
+    Platform.OS = 'android'
+    await mount(locked('email'))
+    expect(input().readOnly).equals(true)
+  })
 })
 
 describe("a screen reader's Clear on the web", function () {

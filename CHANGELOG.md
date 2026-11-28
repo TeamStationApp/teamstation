@@ -266,6 +266,9 @@
 - added: Tests: an iPhone test opens every page that has a tab strip and checks from a screenshot, before any tap, that the pill is behind the tab the page opens on
 - added: Scoring: Double Play in Swing in Play and Bunt in Play lists 1-2-3 with the bases loaded, and 5-4 with runners on first and second: the third baseman tags third, throws to second, and the batter is safe at first
 - added: Dictation: "5-4 double play" and "1-2-3 double play" score the plays the Double Play menu does, a 5-4 with the batter safe at first
+- added: Password managers recognize the email on the sign-in screen as the username, so a saved password is offered for the right account
+- added: The Account password form shows the account email, so a password manager saves or updates the password for that account
+- added: The iOS and Android apps share saved passwords with the TeamStation website
 - changed: Node administrators can upload the sponsor sample video at most 20 times in 15 minutes on each server process; past that the upload answers Too many sample video uploads
 - changed: A league's Divisions tab lists its seasons and the divisions with none together, the latest start first
 - changed: A league's Teams tab lists the most recent teams first, by their newest division's start date, or the day a team was made when no division of it has dates; it shows five, and More adds ten at a time; a team's divisions read newest first, with their dates when two have the same name

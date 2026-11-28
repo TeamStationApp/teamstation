@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { Platform, Text, View } from 'react-native'
 
 import type { Session, SignInWait, TeamStationClient } from '../../common/api'
-import { Button, Card, Screen, TextField } from '../components'
+import { Button, Card, CredentialForm, Screen, TextField } from '../components'
 import { analyticsError, useAnalytics } from '../observability/AnalyticsContext'
 import { signInRequest } from '../platform/signInRequest'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
@@ -163,6 +163,30 @@ export function LoginScreen(props: LoginScreenProps): React.ReactElement {
 
   const canSend = email.trim().length > 3
 
+  /**
+   * What Enter in any of the fields does. It holds to what the visible button
+   * allows, so it neither starts a second sign-in nor sends an empty code.
+   */
+  const submit = (): void => {
+    if (busy || !canSend) return
+    if (method === 'password') {
+      if (password !== '') signInWithPassword()
+    } else if (codeSent) {
+      if (code.trim().length >= 4) signInWithCode()
+    } else sendCode()
+  }
+
+  /**
+   * What the web form's submit does, which a password manager makes after it
+   * fills a saved sign-in: the same as Enter, except that with only the
+   * address showing it does nothing. Filling a saved password asks for no
+   * e-mailed code; Enter and the button do.
+   */
+  const submitForm = (): void => {
+    if (method === 'code' && !codeSent) return
+    submit()
+  }
+
   return (
     <Screen centreContent contentStyle={styles.centre}>
       <Card style={styles.card}>
@@ -173,87 +197,88 @@ export function LoginScreen(props: LoginScreenProps): React.ReactElement {
           </Text>
         </View>
 
-        <TextField
-          label="E-mail address"
-          testID={loginFieldTestId(LOGIN_EMAIL_ID, Platform.OS)}
-          value={email}
-          onChangeText={setEmail}
-          placeholder="parent@example.com"
-          keyboardType="email-address"
-          autoComplete="email"
-          // Only where focus is free. In a browser it puts the caret in the
-          // field and costs nothing; on a phone it throws up a keyboard that
-          // covers the lower half of the card — including `Use a password
-          // instead`, which is the one control somebody signing in with a
-          // password has to reach before they can type anything at all.
-          //
-          // The sign-in code field below keeps its `autoFocus` on every
-          // platform: by then the keyboard is what you want, because asking
-          // for the code is saying you are about to type it.
-          autoFocus={Platform.OS === 'web'}
-          // Enter submits, which is what a keyboard's "go" key is for and what
-          // anybody who has typed an address into a form expects. Noticed
-          // because a browser test pressed it and nothing happened.
-          onSubmitEditing={() => {
-            if (!canSend) return
-            if (method === 'password') signInWithPassword()
-            else if (codeSent) signInWithCode()
-            else sendCode()
-          }}
-        />
-
-        {method === 'password' && (
+        <CredentialForm onSubmit={submitForm}>
           <TextField
-            label="Password"
-            testID={loginFieldTestId(LOGIN_PASSWORD_ID, Platform.OS)}
-            value={password}
-            onChangeText={setPassword}
-            secure
-            autoComplete="current-password"
-            onSubmitEditing={signInWithPassword}
+            label="E-mail address"
+            testID={loginFieldTestId(LOGIN_EMAIL_ID, Platform.OS)}
+            value={email}
+            onChangeText={setEmail}
+            placeholder="parent@example.com"
+            keyboardType="email-address"
+            // The address is the account's sign-in name, so password managers
+            // (iCloud Keychain, Autofill with Google, a browser's) must see it
+            // as the username: tagged `email`, they neither offer a saved
+            // TeamStation password here nor save one against it.
+            autoComplete="username"
+            // Only where focus is free. In a browser it puts the caret in the
+            // field and costs nothing; on a phone it throws up a keyboard that
+            // covers the lower half of the card — including `Use a password
+            // instead`, which is the one control somebody signing in with a
+            // password has to reach before they can type anything at all.
+            //
+            // The sign-in code field below keeps its `autoFocus` on every
+            // platform: by then the keyboard is what you want, because asking
+            // for the code is saying you are about to type it.
+            autoFocus={Platform.OS === 'web'}
+            // Enter submits, which is what a keyboard's "go" key is for and what
+            // anybody who has typed an address into a form expects. Noticed
+            // because a browser test pressed it and nothing happened.
+            onSubmitEditing={submit}
           />
-        )}
 
-        {method === 'code' && codeSent && (
-          <TextField
-            label="Sign-in code"
-            value={code}
-            onChangeText={setCode}
-            placeholder="123456"
-            keyboardType="number-pad"
-            autoComplete="one-time-code"
-            autoFocus
-            onSubmitEditing={signInWithCode}
-          />
-        )}
+          {method === 'password' && (
+            <TextField
+              label="Password"
+              testID={loginFieldTestId(LOGIN_PASSWORD_ID, Platform.OS)}
+              value={password}
+              onChangeText={setPassword}
+              secure
+              autoComplete="current-password"
+              onSubmitEditing={submit}
+            />
+          )}
 
-        {error != null && <Text style={styles.error}>{error}</Text>}
+          {method === 'code' && codeSent && (
+            <TextField
+              label="Sign-in code"
+              value={code}
+              onChangeText={setCode}
+              placeholder="123456"
+              keyboardType="number-pad"
+              autoComplete="one-time-code"
+              autoFocus
+              onSubmitEditing={submit}
+            />
+          )}
 
-        {method === 'password' ? (
-          <Button
-            label="Sign in"
-            block
-            busy={busy}
-            disabled={!canSend || password === ''}
-            onPress={signInWithPassword}
-          />
-        ) : codeSent ? (
-          <Button
-            label="Sign in"
-            block
-            busy={busy}
-            disabled={code.trim().length < 4}
-            onPress={signInWithCode}
-          />
-        ) : (
-          <Button
-            label="Send me a sign-in code"
-            block
-            busy={busy}
-            disabled={!canSend}
-            onPress={sendCode}
-          />
-        )}
+          {error != null && <Text style={styles.error}>{error}</Text>}
+
+          {method === 'password' ? (
+            <Button
+              label="Sign in"
+              block
+              busy={busy}
+              disabled={!canSend || password === ''}
+              onPress={signInWithPassword}
+            />
+          ) : codeSent ? (
+            <Button
+              label="Sign in"
+              block
+              busy={busy}
+              disabled={!canSend || code.trim().length < 4}
+              onPress={signInWithCode}
+            />
+          ) : (
+            <Button
+              label="Send me a sign-in code"
+              block
+              busy={busy}
+              disabled={!canSend}
+              onPress={sendCode}
+            />
+          )}
+        </CredentialForm>
 
         {method === 'code' && codeSent && (
           <Text style={styles.sent}>

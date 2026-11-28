@@ -3,7 +3,7 @@ import { IDBFactory } from 'fake-indexeddb'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { Platform } from 'react-native'
+import { Keyboard, Platform, TextInput } from 'react-native'
 
 import type { AccountSettings } from '../../common/accountSettings'
 import { TeamStationClient } from '../../common/api'
@@ -14,6 +14,7 @@ import {
   testPasswordCosts,
   testPasswordParameters
 } from '../../test/passwordFixtures'
+import { hearPlaces, standInLayout } from '../../test/placedPage'
 import { App } from '../App'
 import { holdsStore } from '../chat/engine/links'
 import { newRecord } from '../chat/keyRecord'
@@ -148,7 +149,9 @@ function installChatDatabase(): IDBFactory {
 
 function fixture(
   legacy = false,
-  node = false
+  node = false,
+  /** Changes the account the fixture starts with. */
+  edit: (state: AccountSettings) => AccountSettings = state => state
 ): {
   client: TeamStationClient
   session: { token: string; expiresAt: string; user: AccountSettings['user'] }
@@ -177,6 +180,7 @@ function fixture(
       { id: 'second', email: 'other@example.com', isPrimary: false }
     ]
   }
+  state = edit(state)
   const calls: string[] = []
   const controls: {
     fail: string
@@ -1120,6 +1124,343 @@ describe('Account settings screen', () => {
     ).equals('')
     await press('Cancel password change')
     expect(button('Change password')).not.equals(undefined)
+  })
+  it('shows the account email as the username in every password form', async () => {
+    const usernameField = (): HTMLInputElement | null =>
+      document.querySelector<HTMLInputElement>(
+        'input[aria-label="Account email"]'
+      )
+    const above = (first: Element, label: string): boolean => {
+      const second = document.querySelector(`input[aria-label="${label}"]`)
+      expect(second, label).not.equals(null)
+      return (
+        (first.compareDocumentPosition(second!) &
+          window.Node.DOCUMENT_POSITION_FOLLOWING) !==
+        0
+      )
+    }
+    const expectUsername = (next: string): void => {
+      const field = usernameField()
+      expect(field, 'Account email').not.equals(null)
+      expect(field!.value).equals('alex@example.com')
+      expect(field!.readOnly).equals(true)
+      expect(field!.getAttribute('autocomplete')).equals('username')
+      expect(button('Clear Account email')).equals(undefined)
+      expect(above(field!, next), `Account email above ${next}`).equals(true)
+    }
+    const f = fixture()
+    await render(<AccountScreen {...f} onSignOut={() => undefined} />)
+    expect(usernameField()).equals(null)
+    await press('Set password')
+    expectUsername('New password')
+    await change('New password', 'invented test password')
+    await change('Confirm new password', 'invented test password')
+    await press('Save password')
+    expect(text()).includes('Password saved')
+    expect(usernameField()).equals(null)
+    await press('Change password')
+    expectUsername('Current password')
+    expectUsername('New password')
+    await press('Reset with an email code')
+    expectUsername('Password reset code')
+    await press('Cancel password change')
+    expect(usernameField()).equals(null)
+    await act(async () => {
+      root?.unmount()
+      root = undefined
+      await delay()
+    })
+    document.body.replaceChildren()
+
+    const admin = fixture(false, true)
+    await render(
+      <AccountScreen
+        {...admin}
+        target={{ userId: userIdOfGumbo(103), api: admin.client }}
+        onSignOut={() => undefined}
+      />
+    )
+    expect(text()).includes('alex@example.com')
+    expect(button('Set password')).equals(undefined)
+    expect(button('Change password')).equals(undefined)
+    expect(usernameField()).equals(null)
+  })
+  it('holds the username and the passwords in one form on the web, whose submit obeys the Save button', async () => {
+    const f = fixture()
+    const saves = (): number =>
+      f.calls.filter(call => call === '/me/account/password').length
+    const submitForm = async (): Promise<void> => {
+      await act(async () => {
+        document
+          .querySelector('form')!
+          .dispatchEvent(
+            new window.Event('submit', { bubbles: true, cancelable: true })
+          )
+        await delay()
+      })
+    }
+    const formOf = (label: string): Element | null | undefined =>
+      document.querySelector(`input[aria-label="${label}"]`)?.closest('form')
+    const expectOneForm = (...labels: string[]): void => {
+      expect(document.querySelectorAll('form').length).equals(1)
+      for (const label of labels)
+        expect(formOf(label), label).equals(document.querySelector('form'))
+    }
+    await render(<AccountScreen {...f} onSignOut={() => undefined} />)
+    expect(document.querySelector('form')).equals(null)
+    await press('Set password')
+    expectOneForm('Account email', 'New password', 'Confirm new password')
+    await change('New password', 'invented test password')
+    await change('Confirm new password', 'different')
+    await submitForm()
+    expect(saves(), 'passwords that differ').equals(0)
+    await change('Confirm new password', 'invented test password')
+    await submitForm()
+    expect(saves()).equals(1)
+    expect(text()).includes('Password saved')
+    expect(document.querySelector('form')).equals(null)
+    await press('Change password')
+    expectOneForm('Account email', 'Current password', 'New password')
+    await press('Reset with an email code')
+    expectOneForm('Account email', 'Password reset code', 'New password')
+    await change('New password', 'invented reset password')
+    await change('Confirm new password', 'invented reset password')
+    await submitForm()
+    expect(saves(), 'no reset code').equals(1)
+  })
+  it('has its page scroll each field above Android’s keyboard, and keep it there as a code field comes in', async function () {
+    this.timeout(60000)
+    const web = Platform.OS
+    const KEYBOARD_TOP = 500
+    const TALL = 48
+    // The web's Keyboard, put back after; it has no metrics.
+    const real = Object.getOwnPropertyDescriptors(Keyboard)
+    const state = TextInput.State as {
+      currentlyFocusedInput?: unknown
+      blurTextInput?: unknown
+    }
+    const { currentlyFocusedInput, blurTextInput } = state
+    const element = window.HTMLElement.prototype
+    const rect = Object.getOwnPropertyDescriptor(
+      element,
+      'getBoundingClientRect'
+    )
+    const label = (node: Element | null): string | null =>
+      node?.getAttribute('aria-label') ?? null
+    /** Every text field: the notification switches are inputs too on the web. */
+    const fields = (): HTMLInputElement[] =>
+      [...document.querySelectorAll<HTMLInputElement>('input')].filter(
+        field => field.type !== 'checkbox'
+      )
+    /** What has come in above the fields since they were first drawn. */
+    let inserted = 0
+    /** A field's top in the page: low on it, and no two the same. */
+    const topOf = (node: HTMLElement): number | undefined => {
+      const at = fields().indexOf(node as HTMLInputElement)
+      return at < 0 ? undefined : 1000 + 100 * at + inserted
+    }
+    const column = (): HTMLElement =>
+      document.querySelector<HTMLElement>(
+        '[data-testid="page-keyboard-column"]'
+      )!
+    const page = (): HTMLElement => column().parentElement!.parentElement!
+    const foot = (node: Element | null): number =>
+      topOf(node as HTMLElement)! + TALL - page().scrollTop
+    const scrollTo = (y: number): void => {
+      page().scrollTop = y
+      page().dispatchEvent(new window.Event('scroll'))
+    }
+    /** The field in focus stands above the keyboard, by its message's room. */
+    const revealed = async (what: string): Promise<void> => {
+      await settled(what, () => {
+        const at = foot(document.activeElement)
+        return at < KEYBOARD_TOP - 16 && at > KEYBOARD_TOP - 100
+      })
+    }
+    /** The form's fields are these, and a focus on each scrolls to it. */
+    const reveals = async (...labels: string[]): Promise<void> => {
+      expect(fields().map(label)).deep.equals(labels)
+      for (const field of fields()) {
+        await act(async () => {
+          field.blur()
+          scrollTo(0)
+          field.focus()
+        })
+        expect(document.activeElement).equals(field)
+        await revealed(`the scroll to ${label(field)}`)
+      }
+    }
+    /** The phone lays the page out again, `by` taller above the fields. */
+    const insertAbove = async (by: number): Promise<void> => {
+      inserted += by
+      const room = document.querySelector('[data-testid="page-keyboard-room"]')
+      const { __reactLayoutHandler: laidOut } = room as unknown as {
+        __reactLayoutHandler: (event: object) => void
+      }
+      await act(async () => {
+        laidOut({
+          nativeEvent: {
+            layout: { x: 0, y: 3000 + inserted, width: 400, height: 300 }
+          }
+        })
+      })
+    }
+    let undoLayout: (() => void) | undefined
+    try {
+      Platform.OS = 'android'
+      Object.assign(Keyboard, {
+        metrics: () => ({
+          screenX: 0,
+          screenY: KEYBOARD_TOP,
+          width: 400,
+          height: 300
+        }),
+        isVisible: () => true,
+        addListener: () => ({ remove: () => undefined })
+      })
+      state.currentlyFocusedInput = () =>
+        fields().find(field => field === document.activeElement) ?? null
+      // The web's scroll view takes every scroll for a drag that puts a
+      // keyboard away, and a phone's only a finger's.
+      state.blurTextInput = () => undefined
+      undoLayout = standInLayout(node => {
+        const top = topOf(node)
+        return top == null ? undefined : { top, height: TALL }
+      })
+      Object.defineProperty(element, 'getBoundingClientRect', {
+        configurable: true,
+        value(this: HTMLElement): Partial<DOMRect> {
+          const top = topOf(this)
+          if (top != null)
+            return {
+              top: top - page().scrollTop,
+              left: 0,
+              width: 300,
+              height: TALL
+            }
+          // The page's content, its room with it; anything else is the window.
+          return this === column()?.parentElement
+            ? { top: -page().scrollTop, left: 0, width: 400, height: 4000 }
+            : { top: 0, left: 0, width: 400, height: 800 }
+        }
+      })
+      const f = fixture(false, false, account => ({
+        ...account,
+        hasPassword: true
+      }))
+      await render(<AccountScreen {...f} onSignOut={() => undefined} />)
+      hearPlaces(page(), scrollTo)
+      await reveals('Name')
+      await press('Change password')
+      // Android keeps the read-only Account email enabled for password
+      // managers, so a hardware keyboard can take the focus there too.
+      await reveals(
+        'Name',
+        'Account email',
+        'Current password',
+        'New password',
+        'Confirm new password'
+      )
+      // Confirm new password keeps the focus as the code field comes in above.
+      await press('Reset with an email code')
+      await settled('the code field', () =>
+        fields().some(field => label(field) === 'Password reset code')
+      )
+      expect(label(document.activeElement)).equals('Confirm new password')
+      await insertAbove(200)
+      await revealed('the scroll past the code')
+      await reveals(
+        'Name',
+        'Account email',
+        'Password reset code',
+        'New password',
+        'Confirm new password'
+      )
+      await press('Cancel password change')
+      await press('Add email address')
+      await reveals('Name', 'New email address')
+      await change('New email address', 'new@example.com')
+      // Still focused, the email field becomes the code field.
+      await press('Send confirmation code')
+      await settled(
+        'the code field',
+        () => label(document.activeElement) === 'Confirmation code'
+      )
+      await insertAbove(200)
+      await revealed('the scroll to the code')
+      await reveals('Name', 'Confirmation code')
+    } finally {
+      await act(async () => {
+        root?.unmount()
+        root = undefined
+        await delay()
+      })
+      Platform.OS = web
+      delete (Keyboard as { metrics?: unknown }).metrics
+      Object.defineProperties(Keyboard, real)
+      state.currentlyFocusedInput = currentlyFocusedInput
+      state.blurTextInput = blurTextInput
+      undoLayout?.()
+      if (rect == null) Reflect.deleteProperty(element, 'getBoundingClientRect')
+      else Object.defineProperty(element, 'getBoundingClientRect', rect)
+    }
+  })
+  it('names the primary address in the password form, or no username without an address', async () => {
+    const usernameValue = (): string | undefined =>
+      document.querySelector<HTMLInputElement>(
+        'input[aria-label="Account email"]'
+      )?.value
+    const unmount = async (): Promise<void> => {
+      await act(async () => {
+        root?.unmount()
+        root = undefined
+        await delay()
+      })
+      document.body.replaceChildren()
+    }
+    // A session user with no email still names the primary address.
+    const noUserEmail = fixture(false, false, state => ({
+      ...state,
+      user: { ...state.user, email: undefined }
+    }))
+    await render(<AccountScreen {...noUserEmail} onSignOut={() => undefined} />)
+    await press('Set password')
+    expect(usernameValue()).equals('alex@example.com')
+    await unmount()
+
+    // The primary address wins over a session email that is not primary.
+    const nonPrimary = fixture(false, false, state => ({
+      ...state,
+      user: { ...state.user, email: 'other@example.com' }
+    }))
+    await render(<AccountScreen {...nonPrimary} onSignOut={() => undefined} />)
+    await press('Set password')
+    expect(usernameValue()).equals('alex@example.com')
+    await unmount()
+
+    // No primary flagged: the session email, then the first address.
+    const unflagged = fixture(false, false, state => ({
+      ...state,
+      user: { ...state.user, email: '' },
+      emails: state.emails.map(address => ({ ...address, isPrimary: false }))
+    }))
+    await render(<AccountScreen {...unflagged} onSignOut={() => undefined} />)
+    await press('Set password')
+    expect(usernameValue()).equals('alex@example.com')
+    await unmount()
+
+    // No address at all: no username field, and the form still works.
+    const none = fixture(false, false, state => ({
+      ...state,
+      user: { ...state.user, email: undefined },
+      emails: []
+    }))
+    await render(<AccountScreen {...none} onSignOut={() => undefined} />)
+    await press('Set password')
+    expect(usernameValue()).equals(undefined)
+    expect(
+      document.querySelector('input[aria-label="New password"]')
+    ).not.equals(null)
   })
   it('shows password requirements once, live completion and only matching feedback for confirmation', async () => {
     const f = fixture()
