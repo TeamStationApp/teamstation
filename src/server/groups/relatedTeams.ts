@@ -212,9 +212,15 @@ export async function relatedTeams(
       .execute()
     add(
       await live(
-        games.map(game =>
-          game.home_team_id === team.id ? game.away_team_id : game.home_team_id
-        )
+        // The opponents, but for an open side; a list, not call arguments,
+        // as a team may have played many games.
+        games
+          .map(game =>
+            game.home_team_id === team.id
+              ? game.away_team_id
+              : game.home_team_id
+          )
+          .filter((id): id is string => id != null)
       )
     )
   }

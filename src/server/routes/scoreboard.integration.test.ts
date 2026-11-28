@@ -7,6 +7,7 @@ import type { Kysely } from 'kysely'
 import { after, before, describe, it } from 'mocha'
 
 import { makeId } from '../../common/ids'
+import { OPEN_SIDE_NAME } from '../../common/openSides'
 import { asScoreboardState, NO_OVERRIDES } from '../../common/scoreboard'
 import {
   asScoreboardDashboard,
@@ -30,6 +31,7 @@ import { jsonBody } from '../jsonBody'
 import type { MediaContext } from '../media/mediaContext'
 import { withActor } from '../middleware/withAuth'
 import { errorHandler } from '../middleware/withErrors'
+import { computeBoardTimeline } from '../scoreboard/boardTimeline'
 import {
   makeScoreboardClient,
   makeScoreboardStore,
@@ -255,6 +257,46 @@ describe('the scoreboard over HTTP', function () {
     expect((await get(`/api/v1/scoreboard/${'g'.repeat(64)}`)).status).equals(
       404
     )
+  })
+
+  it('opens the board of a game whose side is TBD before its first scoring write', async function () {
+    // As `GET /games/:id` reports it open by its time: the open side is a
+    // team named TBD with no plays, not a game that is not there.
+    const others = (
+      await db
+        .selectFrom('games')
+        .select('home_team_id')
+        .where('id', '=', elsewhere)
+        .executeTakeFirstOrThrow()
+    ).home_team_id
+    const tbd = makeId('game')
+    await db
+      .insertInto('games')
+      .values({
+        id: tbd,
+        home_team_id: others,
+        away_team_id: null,
+        start_at: new Date(Date.now() - 10 * MINUTE),
+        status: 'scheduled'
+      })
+      .execute()
+    const board = await get(`/api/v1/scoreboard/${tbd}`)
+    expect(board.status).equals(200)
+    expect(asScoreboardView(board.body).state).includes({
+      homeTeam: 'Others',
+      awayTeam: OPEN_SIDE_NAME,
+      homeScore: 0,
+      awayScore: 0
+    })
+    const dashboard = await get(`/api/v1/scoreboard/${tbd}/dashboard`, admin)
+    expect(dashboard.status).equals(200)
+    expect(asScoreboardDashboard(dashboard.body).final).includes({
+      awayTeam: OPEN_SIDE_NAME
+    })
+    const timeline = await computeBoardTimeline(db, tbd)
+    expect(timeline).not.equals(undefined)
+    for (const step of timeline?.steps ?? [])
+      expect(step.state.awayTeam).equals(OPEN_SIDE_NAME)
   })
 
   it('gives the dashboard its five fields, to a runner only', async function () {

@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { type Kysely, sql } from 'kysely'
 
 import type { CurrentPlay, GumboPlay } from '../../common/gumboPlay'
+import { OPEN_SIDE_NAME } from '../../common/openSides'
 import {
   composeScoreboard,
   type DashboardOverrides,
@@ -82,16 +83,18 @@ export async function computeBoardTimeline(
     if (parts == null) return undefined
     const game = await trx
       .selectFrom('games')
-      .innerJoin('teams as home', 'home.id', 'games.home_team_id')
-      .innerJoin('teams as away', 'away.id', 'games.away_team_id')
+      // An open side joins no team: before its first scoring write it is
+      // TBD with no plays, and the board shows it so.
+      .leftJoin('teams as home', 'home.id', 'games.home_team_id')
+      .leftJoin('teams as away', 'away.id', 'games.away_team_id')
       .select([
         'games.home_team_id',
         'games.away_team_id',
         'games.start_at',
         'games.currentPlay',
         'games.pregame',
-        'home.name as homeTeam',
-        'away.name as awayTeam'
+        sql<string>`coalesce(home.name, ${OPEN_SIDE_NAME})`.as('homeTeam'),
+        sql<string>`coalesce(away.name, ${OPEN_SIDE_NAME})`.as('awayTeam')
       ])
       .where('games.id', '=', gameId)
       .executeTakeFirst()
@@ -322,10 +325,11 @@ async function versionParts(
 ): Promise<{ base: string; stamp: string } | undefined> {
   return await db
     .selectFrom('games')
-    .innerJoin('teams as home', 'home.id', 'games.home_team_id')
-    .innerJoin('teams as away', 'away.id', 'games.away_team_id')
+    // An open side is named TBD here as on the board.
+    .leftJoin('teams as home', 'home.id', 'games.home_team_id')
+    .leftJoin('teams as away', 'away.id', 'games.away_team_id')
     .select([
-      sql<string>`(extract(epoch from games.updated_at) * 1000000)::bigint::text || ':' || coalesce((select max(version) from scoreboard_log where game_id = games.id), 0)::text || ':exit1:' || (select count(*) from scoreboard_log where game_id = games.id and (cause = 'reset' or (radar @> '{"measurementOnly":true}'::jsonb and radar ? 'exitVelocity')))::text || ':' || left(md5(home.name || chr(10) || away.name), 16) || ':' || (select md5(coalesce(string_agg(id::text || ':' || merged_into::text, ',' order by id), '')) from users where merged_into is not null)`.as(
+      sql<string>`(extract(epoch from games.updated_at) * 1000000)::bigint::text || ':' || coalesce((select max(version) from scoreboard_log where game_id = games.id), 0)::text || ':exit1:' || (select count(*) from scoreboard_log where game_id = games.id and (cause = 'reset' or (radar @> '{"measurementOnly":true}'::jsonb and radar ? 'exitVelocity')))::text || ':' || left(md5(coalesce(home.name, ${OPEN_SIDE_NAME}) || chr(10) || coalesce(away.name, ${OPEN_SIDE_NAME})), 16) || ':' || (select md5(coalesce(string_agg(id::text || ':' || merged_into::text, ',' order by id), '')) from users where merged_into is not null)`.as(
         'base'
       ),
       scopeStampOf('games').as('stamp')
