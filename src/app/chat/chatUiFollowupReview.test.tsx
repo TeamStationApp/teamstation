@@ -7,6 +7,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import * as ReactNative from 'react-native'
 
 import { userIdOfGumbo } from '../../common/userId'
+import { fakeWindowSize } from '../../test/windowSize'
 import { HeaderSlotProvider } from '../components/headerSlot'
 import { NAV_BOTTOM_GAP } from '../components/navGeometry'
 import { ThemeProvider } from '../theme/ThemeContext'
@@ -15,7 +16,6 @@ import { ChatListScreen } from './ChatListScreen'
 import { ChatOverlayHost } from './ChatOverlayHost'
 import {
   chat,
-  measureChatTestViewport,
   member,
   message,
   settleChatMessageActions,
@@ -65,7 +65,7 @@ const wait = async (ms = 20): Promise<void> => {
 }
 
 async function render(element: React.ReactElement, fine = true): Promise<void> {
-  restoreViewport ??= measureChatTestViewport()
+  restoreViewport ??= fakeWindowSize()
   Object.defineProperty(globalThis, 'matchMedia', {
     configurable: true,
     value: () => ({ matches: fine })
@@ -888,7 +888,7 @@ async function returningList(
   const engine = new ReviewEngine()
   const refreshed = deferred<ConversationListItem[]>()
   if (navigationHeight > 0)
-    restoreViewport ??= measureChatTestViewport({ width: 390, height: 844 })
+    restoreViewport ??= fakeWindowSize({ width: 390, height: 844 })
   engine.refreshWork = refreshed.promise
   const offsets: number[] = []
   const anchors: Array<{ id: string; relativeY: number } | undefined> = []
@@ -6302,7 +6302,7 @@ async function stationaryHoldPane(): Promise<{
       return true
     }
   })
-  restoreViewport = measureChatTestViewport({ width: 390, height: 844 })
+  restoreViewport = fakeWindowSize({ width: 390, height: 844 })
   await render(
     <HeaderSlotProvider headerHeight={48} onHandoff={() => {}}>
       <ChatOverlayHost>

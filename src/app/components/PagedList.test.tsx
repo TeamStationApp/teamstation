@@ -4,7 +4,7 @@ import React, { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { Text, View } from 'react-native'
 
-import { measureChatTestViewport } from '../chat/chatViews.test.helpers'
+import { fakeWindowSize } from '../../test/windowSize'
 import { PagedList } from './PagedList.tsx'
 import { PageScrollContext, REST_MS, usePageScrollSource } from './pageScroll'
 import { TabPages } from './TabPages'
@@ -46,7 +46,7 @@ describe('PagedList in a browser', function () {
       }
     })
     document.body.append(page)
-    standIns.push(measureChatTestViewport({ width: 390, height: VIEWPORT }))
+    standIns.push(fakeWindowSize({ width: 390, height: VIEWPORT }))
     // Legend List ignores a scroll of content with no size.
     standIn('scrollHeight', { get: () => 100_000 })
     // The list stands at the top of the page's content, and each row's
