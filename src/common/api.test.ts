@@ -33,6 +33,7 @@ import {
   planRefusal,
   type RequestOptions,
   type SaveLineupsBody,
+  sidesSettled,
   STREAM_REFUSAL_PREFIXES,
   TeamStationClient,
   type TimedRequest
@@ -5289,6 +5290,23 @@ describe('writes a screen does not wait for (U37, U44)', function () {
       { background: true, deviceNames: { '12': 'Mookie Betts' } },
       undefined
     ])
+  })
+
+  it('reads the open sides a lineup save is to fill, and the refusal of one that did not', () => {
+    expect(
+      asSaveLineupsBody({ ...save, openSides: ['home', 'away'] }).openSides
+    ).deep.equals(['home', 'away'])
+    expect('openSides' in asSaveLineupsBody(save)).equals(false)
+    expect(() => asSaveLineupsBody({ ...save, openSides: ['tbd'] })).throws(
+      TypeError
+    )
+    const settled = { sidesSettled: true }
+    expect(sidesSettled(new HttpError('conflict', '', settled))).equals(true)
+    expect(sidesSettled(new HttpError('conflict', '', { stale: true }))).equals(
+      false
+    )
+    expect(sidesSettled(new HttpError('forbidden', '', settled))).equals(false)
+    expect(sidesSettled(new Error('no answer'))).equals(false)
   })
 
   it('reads changedAt on a lineup save as an ISO time, and refuses anything else', () => {
