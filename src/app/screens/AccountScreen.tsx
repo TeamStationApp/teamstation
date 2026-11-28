@@ -213,6 +213,13 @@ export function AccountScreen(props: AccountScreenProps): React.ReactElement {
   const [code, setCode] = useState('')
   // Another person's account shows nothing until it is theirs.
   const user = account?.user ?? (target == null ? session.user : undefined)
+  // The username the password form names to a password manager.
+  const passwordUsername = nonEmpty(
+    reset?.email,
+    account?.emails.find(address => address.isPrimary)?.email,
+    user?.email,
+    account?.emails[0]?.email
+  )
 
   // What another screen changed about this account, as Node Administration
   // can. A name being typed here is left alone.
@@ -584,15 +591,19 @@ export function AccountScreen(props: AccountScreenProps): React.ReactElement {
                     <>
                       {/* Password managers store a password against the
                           username beside it. Without one, iOS and Google
-                          offer to save or update a password for no account. */}
-                      <TextField
-                        label="Account email"
-                        value={user.email ?? ''}
-                        onChangeText={() => {}}
-                        keyboardType="email-address"
-                        autoComplete="username"
-                        locked
-                      />
+                          offer to save or update a password for no account.
+                          The account's primary address names it, the one a
+                          reset code goes to; with no address, no field. */}
+                      {passwordUsername !== undefined && (
+                        <TextField
+                          label="Account email"
+                          value={passwordUsername}
+                          onChangeText={() => {}}
+                          keyboardType="email-address"
+                          autoComplete="username"
+                          locked
+                        />
+                      )}
                       {reset != null ? (
                         <>
                           <Text style={styles.email}>
@@ -1169,3 +1180,8 @@ const getStyles = cacheStyles((theme: Theme) => ({
     color: theme.secondaryTextColor
   }
 }))
+
+/** The first of `values` that is a non-empty string. */
+function nonEmpty(...values: Array<string | undefined>): string | undefined {
+  return values.find(value => value != null && value !== '')
+}
