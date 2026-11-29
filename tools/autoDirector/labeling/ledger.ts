@@ -7,7 +7,7 @@ import {
 } from 'node:fs'
 import { join } from 'node:path'
 
-import { parseLabels, readBatch, validate } from './labels'
+import { parseLabels, readBatch, validate, type BatchKind } from './labels'
 
 /**
  * Which batches are labeled, so a stopped run resumes without labeling
@@ -24,7 +24,7 @@ import { parseLabels, readBatch, validate } from './labels'
 export type Status = 'pending' | 'out' | 'done' | 'invalid' | 'aside'
 
 export interface Entry {
-  kind: 'roles' | 'moments'
+  kind: BatchKind
   status: Status
   attempts: number
   errors: string[]
