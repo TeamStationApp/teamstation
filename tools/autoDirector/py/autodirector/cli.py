@@ -64,6 +64,156 @@ def _contact_sheet(args: argparse.Namespace) -> int:
     return 0
 
 
+MODELS = pipeline.WORK / "models"
+TIMELINES = pipeline.WORK / "timelines"
+DEV_SPACE_KEY = Path("/root/.dev-space")
+
+
+def _train_detector(args: argparse.Namespace) -> int:  # pragma: no cover - GPU training
+    from . import train
+
+    out = MODELS / args.run
+    dataset = pipeline.WORK / "dataset"
+    metrics = train.train_yolo(dataset / "yolo" / "data.yaml", out) if args.model == "yolo" else train.train_rfdetr(dataset / "coco", out)
+    (out / f"{args.model}-metrics.json").write_text(json.dumps(metrics, indent=1))
+    print(json.dumps({"trained": args.model, **{k: v for k, v in metrics.items() if k != "perClassMap50_95"}}))
+    return 0
+
+
+def _export_trt(args: argparse.Namespace) -> int:  # pragma: no cover - GPU export
+    from . import train
+
+    print(json.dumps({"engine": train.export_engine(MODELS / args.run / "yolo" / "weights" / "best.pt")}))
+    return 0
+
+
+def _engine(run: str) -> str:
+    return str(MODELS / run / "yolo" / "weights" / "best.engine")
+
+
+def _frames_for(game: dict, run: str) -> dict:  # pragma: no cover - GPU decode and detection
+    import pickle
+
+    from .frames import TunedDetector, whole_frames
+
+    detector = TunedDetector(_engine(run))
+    out = {}
+    for angle in game["angles"]:
+        cache = pipeline.WORK / "frames-cache" / run / f"{angle['videoId']}.pkl"
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        if not cache.exists():
+            cache.write_bytes(pickle.dumps(whole_frames(fetch.ANGLES_DIR / f"{angle['videoId']}.mp4", detector)))
+        out[angle["videoId"]] = pickle.loads(cache.read_bytes())
+    return out
+
+
+def _train_scorer(args: argparse.Namespace) -> int:  # pragma: no cover - GPU detection, lightgbm
+    from . import scorer, train
+    from .frames import TunedDetector, window_frames
+
+    manifest = _manifest(args)
+    moments = [m for m in train.moments_of(pipeline.WORK / "dataset" / "moments.jsonl") if m["split"] != "test"]
+    rows_for = train.cached_rows(
+        train.detector_rows(TunedDetector(_engine(args.run)), window_frames, fetch.ANGLES_DIR),
+        pipeline.WORK / "rows-cache" / args.run,
+    )
+    print(json.dumps({"rows": train.warm(moments, manifest, rows_for)}), flush=True)
+    examples = train.examples(moments, manifest, rows_for)
+    fit = [e for e in examples if e.split == "train"]
+    held = [e for e in examples if e.split == "validation"]
+    model = scorer.train(scorer.with_dropout(fit), *scorer.lightgbm_makers())
+    scorer.save(model, MODELS / args.run / "scorer")
+    states = model.situation(scorer.state_matrix(held))[0] if held else None
+    accuracy = sum(scorer.STATES[int(p.argmax())] == e.state for p, e in zip(states, held)) / len(held) if held else float("nan")
+    picks = sum(max(s := model.scores(e), key=s.get) == e.pick for e in held) / len(held) if held else float("nan")
+    result = {"trainExamples": len(fit), "validationStateAccuracy": round(accuracy, 3), "validationPickAgreement": round(picks, 3)}
+    (MODELS / args.run / "scorer-metrics.json").write_text(json.dumps(result))
+    print(json.dumps(result))
+    return 0
+
+
+def _direct(args: argparse.Namespace) -> int:  # pragma: no cover - GPU
+    import time
+    import uuid
+
+    from . import scorer, timeline_file
+    from .direct import direct_game
+
+    manifest = _manifest(args)
+    game = next(g for g in manifest["games"] if g["gameId"] == args.game)
+    only = args.only.split(",") if args.only else None
+    cuts = direct_game(game, _frames_for(game, args.run), scorer.load(MODELS / args.run / "scorer"), only)
+    angles = [a for a in game["angles"] if only is None or a["slot"] in only]
+    head = timeline_file.header(game["gameId"], uuid.uuid4().hex[:12], args.run, round(time.time() * 1000), angles)
+    text = timeline_file.render(head, cuts)
+    errors = timeline_file.check(text)
+    if errors:
+        raise SystemExit(f"timeline does not check: {errors[:3]}")
+    TIMELINES.mkdir(parents=True, exist_ok=True)
+    name = game["gameId"] + ("" if only is None else "." + "+".join(only))
+    path = TIMELINES / f"{name}.jsonl"
+    path.write_text(text)
+    if args.upload:
+        _upload(path, game["gameId"] if only is None else name, head["timelineId"])
+    print(json.dumps({"timeline": str(path), "cuts": len(cuts), "uploaded": bool(args.upload)}))
+    return 0
+
+
+def _upload(path: Path, name: str, timeline_id: str) -> None:  # pragma: no cover - the dev Space
+    import boto3
+
+    key = json.loads(DEV_SPACE_KEY.read_text())
+    client = boto3.client("s3", endpoint_url=key["endpoint"], region_name=key.get("region", "sfo3"),
+                          aws_access_key_id=key["accessKey"], aws_secret_access_key=key["secretKey"])  # fmt: skip
+    published = f"autoDirector/timelines/{name}.jsonl"
+    try:
+        client.copy_object(Bucket=key["bucket"], Key=f"autoDirector/timelines/{name}.{timeline_id}-previous.jsonl",
+                           CopySource={"Bucket": key["bucket"], "Key": published})  # fmt: skip
+    except client.exceptions.ClientError:
+        pass
+    client.upload_file(str(path), key["bucket"], published, ExtraArgs={"ContentType": "application/x-ndjson"})
+    client.upload_file(str(path), key["bucket"], f"autoDirector/timelines/{name}.{timeline_id}.jsonl", ExtraArgs={"ContentType": "application/x-ndjson"})
+
+
+def _evaluate(args: argparse.Namespace) -> int:  # pragma: no cover - GPU
+    from . import runs, scorer
+    from .direct import direct_game
+
+    manifest = _manifest(args)
+    gold = runs.gold_moments(json.loads(Path(args.gold).read_text()), pipeline.WORK / "batches", Path(args.labels))
+    model = scorer.load(MODELS / args.run / "scorer")
+    tests = [g for g in manifest["games"] if g["split"] == "test" and g["gameId"] in gold]
+    frames = {g["gameId"]: _frames_for(g, args.run) for g in tests}
+    rows = runs.evaluation(tests, gold, lambda game, cameras: direct_game(game, frames[game["gameId"]], model, list(cameras)))
+    detector = {}
+    for name in ("yolo", "rfdetr"):
+        found = MODELS / args.run / f"{name}-metrics.json"
+        if found.exists():
+            data = json.loads(found.read_text())
+            detector[name] = data.get("results", data) if name == "rfdetr" else data
+    text = runs.evaluation_markdown(rows, detector)
+    (MODELS / args.run / "eval.md").write_text(text)
+    print(text)
+    return 0
+
+
+def _bench(args: argparse.Namespace) -> int:  # pragma: no cover - GPU
+    from . import bench
+    from .frames import TunedDetector
+
+    manifest = _manifest(args)
+    paths = [str(fetch.ANGLES_DIR / f"{a['videoId']}.mp4") for g in manifest["games"] if g["split"] == "test" for a in g["angles"]]
+    detector = TunedDetector(_engine(args.run))
+    results = []
+    for streams in (int(n) for n in args.streams.split(",")):
+        result = bench.run_step(paths, streams, detector, args.seconds)
+        results.append(result)
+        print(json.dumps({"streams": streams, "keptUp": result.kept_up, "slowest": min(result.delivered), "expected": result.expected_frames}), flush=True)
+    print(bench.table(results))
+    print(json.dumps({"streamsWithHeadroom": bench.answer(results)}))
+    return 0
+
+
 def parser() -> argparse.ArgumentParser:
     top = argparse.ArgumentParser(prog="autodirector")
     commands = top.add_subparsers(dest="command", required=True)
@@ -86,6 +236,30 @@ def parser() -> argparse.ArgumentParser:
     out.add_argument("--labels", required=True)
     out.add_argument("--gold", help="Paul's gold.json; its role answers replace the labeler's on the test frames")
     out.set_defaults(run=_export)
+    for name, run, about in (
+        ("train-detector", _train_detector, "fine-tune YOLO or RF-DETR on the role labels"),
+        ("export-trt", _export_trt, "export the fine-tuned YOLO to TensorRT FP16"),
+        ("train-scorer", _train_scorer, "train the state and action models on the moments"),
+        ("evaluate", _evaluate, "score the director against Paul's gold set"),
+        ("direct", _direct, "direct one game into its timeline"),
+        ("bench", _bench, "measure real-time 1080p60 streams per GPU"),
+    ):
+        step = commands.add_parser(name, help=about)
+        step.add_argument("manifest", nargs="?", default=str(MANIFEST))
+        step.add_argument("--run", default="run1")
+        step.set_defaults(run_fn=run)
+        if name == "train-detector":
+            step.add_argument("--model", choices=["yolo", "rfdetr"], required=True)
+        if name == "evaluate":
+            step.add_argument("--gold", required=True)
+            step.add_argument("--labels", required=True)
+        if name == "direct":
+            step.add_argument("--game", required=True)
+            step.add_argument("--only")
+            step.add_argument("--upload", action="store_true")
+        if name == "bench":
+            step.add_argument("--streams", default="2,4,6,8,10,12,16,20,24")
+            step.add_argument("--seconds", type=int, default=120)
     sheet = commands.add_parser("contact-sheet", help="a 4×5 sheet of sample overlays and composites")
     sheet.add_argument("--work", default=str(pipeline.WORK))
     sheet.add_argument("--out", required=True)
@@ -95,7 +269,7 @@ def parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = parser().parse_args(argv)
-    run: Callable[[argparse.Namespace], int] = args.run
+    run: Callable[[argparse.Namespace], int] = getattr(args, "run_fn", None) or args.run
     return run(args)
 
 
