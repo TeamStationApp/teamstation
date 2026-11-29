@@ -1,6 +1,10 @@
+import {
+  LOGIN_EMAIL_ID,
+  LOGIN_PASSWORD_ID
+} from '../../src/app/screens/loginFieldIds'
 import type { FixtureAccount } from '../../src/server/dev/fixtures/accounts'
 import { type BusyRetryOptions, retryWhileBusy } from './busyRetry'
-import { typeInto } from './typeInto'
+import { type FieldRef, type FocusTiming, typeIntoField } from './typeInto'
 
 /**
  * The password form, on any surface and at any width: the native apps, a
@@ -17,8 +21,23 @@ const USE_CODE = 'Use a sign-in code'
 /** The API's answer while every password job is taken (`src/server/auth/passwords.ts`). */
 const BUSY = 'Password verification is busy'
 
+/**
+ * The form's fields, by the ids the app gives them on Android
+ * (`src/app/screens/loginFieldIds.ts`) and by their labels elsewhere.
+ */
+export const EMAIL_FIELD: FieldRef = {
+  id: LOGIN_EMAIL_ID,
+  name: 'E-mail address'
+}
+export const PASSWORD_FIELD: FieldRef = {
+  id: LOGIN_PASSWORD_ID,
+  name: 'Password'
+}
+
 /** How long each try waits for the home screen; the last waits longest. */
 const TRY_MS = 8000
+/** The form's own button, and not the "Sign in to TeamStation" title above it. */
+const SIGN_IN_BUTTON = '^Sign in$'
 const LAST_TRY_MS = 20000
 const TRIES = 3
 
@@ -77,7 +96,8 @@ async function openPasswordForm(device: any): Promise<void> {
 }
 
 /**
- * Types the address and password (`typeInto` erases what a field holds
+ * Types the address and password (`typeIntoField` taps each field by its
+ * id, confirms it holds focus where the tree says, and erases what it holds
  * first) and sends the form. iOS submits from the password field's Go key.
  * Android leaves the keyboard over the button, so it is dismissed and the
  * button is tapped. Hiding the keyboard on iOS sends Return, which submits
@@ -86,23 +106,32 @@ async function openPasswordForm(device: any): Promise<void> {
 async function sendCredentials(
   device: any,
   account: Pick<FixtureAccount, 'email' | 'password'>,
-  mark: string
+  mark: string,
+  focus: FocusTiming | undefined
 ): Promise<void> {
-  await typeInto(device, 'E-mail address', account.email)
-  await typeInto(device, 'Password', account.password)
+  await typeIntoField(device, EMAIL_FIELD, account.email, focus)
+  await typeIntoField(device, PASSWORD_FIELD, account.password, focus)
   if (await visible(device, mark, 2000)) return
   if (typeof device.hideKeyboard === 'function') {
     await device.hideKeyboard()
     if (await visible(device, mark, 2000)) return
   }
+  // Return may have sent the form already (Safari's does, and its home can
+  // take longer than the look above to show), so only a button still there
+  // is tapped, and one gone between the look and the tap was sent.
+  if (!(await visible(device, SIGN_IN_BUTTON, 1000))) return
   // Plain text: a browser looks among its buttons first, where a regex
   // would find the header's own "Sign in" title before the form's button.
-  await device.tapOn({ text: 'Sign in' })
+  await device.tapOn({ text: 'Sign in' }).catch(async (error: unknown) => {
+    if (await visible(device, SIGN_IN_BUTTON, 500)) throw error
+  })
 }
 
 export interface SignInOptions {
   /** The backoff while the form answers busy; `busyRetry.ts`'s by default. */
   busy?: BusyRetryOptions
+  /** How long a tapped field has to take focus; `typeIntoField`'s by default. */
+  focus?: FocusTiming
 }
 
 /**
@@ -130,7 +159,7 @@ export async function signInOnAnySurface(
         if (sent && (await visible(device, mark, 1000))) return true
         await openPasswordForm(device)
         sent = true
-        await sendCredentials(device, account, mark)
+        await sendCredentials(device, account, mark, options.focus)
         if (await visible(device, mark, last ? LAST_TRY_MS : TRY_MS)) {
           return true
         }

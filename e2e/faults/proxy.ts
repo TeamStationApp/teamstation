@@ -36,6 +36,62 @@ export interface FaultProxyOptions {
   delay?: (path: string) => number
   /** Told of each request the proxy handles, with its path. */
   onRequest?: (method: string, path: string) => void
+  /**
+   * Told of each request to a game's events route once it is answered or
+   * its connection closes, whoever answered it (the API, a fault, a gate or
+   * a stand-in), for the fault server's log (`watchEventsRequest`).
+   */
+  logEvents?: (row: EventsRequest) => void
+}
+
+/**
+ * A game's events route, under the API's prefix: `/games/:gameId/events`
+ * in `src/server/routes/events.ts`, where the scoring outbox sends its
+ * edits (POST) and a game's plays are read (GET).
+ */
+export const EVENTS_ROUTE = /^\/api\/v1\/games\/[^/]+\/events$/
+
+/** One request to a game's events route, as the fault server logs it. */
+export interface EventsRequest {
+  /** When it reached the proxy, in ms. */
+  at: number
+  method: string
+  /** Without its query. */
+  path: string
+  /** What it was answered, or 0 when its connection closed unanswered. */
+  status: number
+  /** From its arrival to its answer's end, or to the close. */
+  ms: number
+}
+
+/**
+ * Tells `log` of `req` once `res` is done, when it is for a game's events
+ * route; any other request is left alone.
+ */
+export function watchEventsRequest(
+  req: IncomingMessage,
+  res: ServerResponse,
+  log: (row: EventsRequest) => void,
+  now: () => number = Date.now
+): void {
+  const path = new URL(req.url ?? '/', 'http://proxy').pathname
+  if (!EVENTS_ROUTE.test(path)) return
+  const at = now()
+  res.once('close', () => {
+    log({
+      at,
+      method: req.method ?? 'GET',
+      path,
+      status: res.writableFinished ? res.statusCode : 0,
+      ms: now() - at
+    })
+  })
+}
+
+/** An events request as one short line of the fault server's log: no headers or bodies. */
+export function eventsLogLine(row: EventsRequest): string {
+  const status = row.status === 0 ? 'unanswered' : String(row.status)
+  return `events ${row.method} ${row.path} ${status} ${row.ms}ms at ${new Date(row.at).toISOString()}`
 }
 
 export interface FaultProxy {
@@ -165,6 +221,8 @@ export async function startFaultProxy(
   }
 
   const server: Server = createServer((req, res) => {
+    if (options.logEvents != null)
+      watchEventsRequest(req, res, options.logEvents)
     if (
       options.control?.(req, res) === true ||
       options.scoringOutage?.request(req) === true

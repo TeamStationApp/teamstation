@@ -519,6 +519,51 @@ describe('a fault server with no Places listener', function () {
   })
 })
 
+describe('the fault server’s events log', function () {
+  it("logs each request to a game's events route, and no other, to its log and not to errors", async function () {
+    const api = createServer((req, res) => {
+      res.writeHead(req.method === 'POST' ? 409 : 200, {
+        'content-type': 'application/json'
+      })
+      res.end('{}')
+    })
+    const apiPort = await listen(api)
+    const lines: string[] = []
+    const started = await startFaultServer({
+      listen: { host: '127.0.0.1', port: 0 },
+      target: `http://127.0.0.1:${apiPort}`,
+      token: TOKEN,
+      log: line => lines.push(line)
+    })
+    try {
+      const base = started.proxy.url
+      await (
+        await fetch(`${base}/api/v1/games/gam_1/events`, {
+          method: 'POST',
+          body: '{}'
+        })
+      ).text()
+      await (await fetch(`${base}/api/v1/games/gam_1/events?since=2`)).text()
+      await (await fetch(`${base}/api/v1/teams`)).text()
+      // The line is written once the answer has closed.
+      const until = Date.now() + 2000
+      while (lines.length < 2 && Date.now() < until)
+        await new Promise(resolve => setTimeout(resolve, 20))
+      expect(lines).has.length(2)
+      expect(lines[0]).matches(
+        /^events POST \/api\/v1\/games\/gam_1\/events 409 \d+ms at \d{4}-/
+      )
+      expect(lines[1]).matches(
+        /^events GET \/api\/v1\/games\/gam_1\/events 200 \d+ms at /
+      )
+      expect(started.proxy.errors).deep.equals([])
+    } finally {
+      await started.close()
+      api.close()
+    }
+  })
+})
+
 describe('the fault server’s command line', function () {
   it('reads its options and the token from its file', function () {
     const file = join(mkdtempSync(join(tmpdir(), 'e2e-faults-')), 'token')

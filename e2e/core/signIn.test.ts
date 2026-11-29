@@ -1,7 +1,12 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import { signedInMark, signInOnAnySurface } from './signIn'
+import {
+  EMAIL_FIELD,
+  PASSWORD_FIELD,
+  signedInMark,
+  signInOnAnySurface
+} from './signIn'
 
 const ACCOUNT = {
   email: 'box+c@example.test',
@@ -21,6 +26,16 @@ interface FormOptions {
   codeViewAfterSend?: number
   /** A device with no keyboard to hide (a browser). */
   keyboard?: boolean
+  /**
+   * Android's tree: the fields carry the app's ids and report focus, and a
+   * tap on "Password" by its text lands on the label above the field and
+   * leaves the focus where it was.
+   */
+  android?: boolean
+  /** Hiding the keyboard sends Return, which sends the form (Safari's). */
+  returnSends?: boolean
+  /** The home's account button shows only from this many looks at it on. */
+  lateMark?: number
 }
 
 /**
@@ -57,6 +72,8 @@ function fakeForm(options: FormOptions = {}): {
   }
   const labels = (): string[] => {
     if (state.view === 'home') {
+      const marks = state.looked.filter(text => text.startsWith('^Account'))
+      if (marks.length < (options.lateMark ?? 0)) return ['Your Home']
       return [
         options.layout === 'sidebar' ? 'Home' : 'TeamStation menu',
         `Account, ${ACCOUNT.displayName}`
@@ -112,8 +129,18 @@ function fakeForm(options: FormOptions = {}): {
         throw new Error(`Element not visible: text='${selector.text}'`)
       }
     },
-    tapOn: async (selector: { text: string }) => {
-      const label = find(selector.text)
+    tapOn: async (selector: { text?: string; id?: string }) => {
+      if (selector.id != null) {
+        if (options.android !== true || state.view === 'home')
+          throw new Error(`Element not found: id ${selector.id}`)
+        if (selector.id === EMAIL_FIELD.id) state.focused = 'email'
+        else if (selector.id === PASSWORD_FIELD.id && state.view === 'password')
+          state.focused = 'password'
+        else throw new Error(`Element not found: id ${selector.id}`)
+        return
+      }
+      const label = find(selector.text!)
+      if (options.android === true && label === 'Password') return
       if (label == null) throw new Error(`Element not found: ${selector.text}`)
       if (label === 'E-mail address') state.focused = 'email'
       else if (label === 'Password') state.focused = 'password'
@@ -136,7 +163,34 @@ function fakeForm(options: FormOptions = {}): {
       if (state.focused === 'password') state.password += text
     }
   }
-  if (options.keyboard !== false) device.hideKeyboard = async () => undefined
+  if (options.keyboard !== false) {
+    device.hideKeyboard = async () => {
+      if (options.returnSends === true && state.view === 'password') send()
+    }
+  }
+  if (options.android === true) {
+    device.hierarchy = async () => ({
+      children:
+        state.view === 'home'
+          ? []
+          : [
+              {
+                id: EMAIL_FIELD.id,
+                accessibilityText: EMAIL_FIELD.name,
+                focused: state.focused === 'email'
+              },
+              ...(state.view === 'password'
+                ? [
+                    {
+                      id: PASSWORD_FIELD.id,
+                      accessibilityText: PASSWORD_FIELD.name,
+                      focused: state.focused === 'password'
+                    }
+                  ]
+                : [])
+            ]
+    })
+  }
   return { device, state }
 }
 
@@ -165,6 +219,13 @@ describe('signing in on any surface', function () {
     expect(state.sent).deep.equals([
       { email: ACCOUNT.email, password: ACCOUNT.password }
     ])
+  })
+
+  it('leaves a form Return already sent, though its home shows late', async function () {
+    const { device, state } = fakeForm({ returnSends: true, lateMark: 3 })
+    await signInOnAnySurface(device, ACCOUNT)
+    expect(state.view).equals('home')
+    expect(state.sends).equals(1)
   })
 
   it('signs in through the phone header’s account button', async function () {
@@ -263,6 +324,51 @@ describe('signing in on any surface', function () {
       `Element not visible: text='${signedInMark(ACCOUNT)}'`
     )
     expect(state.sends).equals(3)
+  })
+
+  it('taps each field by its id on Android, where a tap on the Password label leaves the focus in the e-mail field', async function () {
+    const { device, state } = fakeForm({ android: true })
+    const taps: unknown[] = []
+    const tapOn = device.tapOn as (s: unknown) => Promise<void>
+    device.tapOn = async (selector: unknown) => {
+      taps.push(selector)
+      await tapOn(selector)
+    }
+    await signInOnAnySurface(device, ACCOUNT, { busy: NO_WAIT })
+    expect(state.view).equals('home')
+    expect(state.sent).deep.equals([
+      { email: ACCOUNT.email, password: ACCOUNT.password }
+    ])
+    expect(taps).deep.includes({ id: 'login-email' })
+    expect(taps).deep.includes({ id: 'login-password' })
+    expect(taps).not.deep.includes({ text: 'Password' })
+  })
+
+  it('stops before typing when the tapped field never takes focus', async function () {
+    const { device, state } = fakeForm({ android: true })
+    // A field id the build does not have: tapped by its label, which on
+    // Android's tree leaves the e-mail field focused.
+    const hierarchy = device.hierarchy as () => Promise<any>
+    device.hierarchy = async () => {
+      const tree = await hierarchy()
+      for (const node of tree.children) {
+        if (node.id === PASSWORD_FIELD.id) delete node.id
+      }
+      return tree
+    }
+    let failure: Error | undefined
+    try {
+      await signInOnAnySurface(device, ACCOUNT, {
+        busy: NO_WAIT,
+        focus: { focusMs: 20, anyFocusMs: 10 }
+      })
+    } catch (error) {
+      failure = error as Error
+    }
+    expect(failure?.message).matches(/^Password never took focus/)
+    // The password never went into the e-mail field.
+    expect(state.email).equals(ACCOUNT.email)
+    expect(state.sends).equals(0)
   })
 
   it('stops when a try got in after its wait', async function () {
