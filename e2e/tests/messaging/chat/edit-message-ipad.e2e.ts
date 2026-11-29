@@ -76,7 +76,15 @@ export default defineHarness({
   exclusive: true,
   surfaces: {
     'ios-app': {
-      devices: [{ role: 'tablet', needs: ['ipad'], simulator: 'allowed' }]
+      // Hardware Up and Escape need a keyboard: a physical iPad without one
+      // never delivers maestro-d's synthesized Escape to the composer.
+      devices: [
+        {
+          role: 'tablet',
+          needs: ['ipad', 'keyboard-hardware'],
+          simulator: 'allowed'
+        }
+      ]
     }
   },
   services: [],

@@ -6,7 +6,12 @@ import { join } from 'node:path'
 import { JSDOM } from 'jsdom'
 
 import type { Chat2UI } from '../../src/test/chat2Ui'
-import { pngFromJpeg } from '../../src/test/rasterImage'
+import {
+  decodeRaster,
+  pngFromJpeg,
+  type Raster,
+  stillApartFromGlass
+} from '../../src/test/rasterImage'
 import { Chat2Blocked, digest, need } from '../fixtures/chat2Fixture'
 
 export type Args = Record<string, unknown>
@@ -929,6 +934,11 @@ export function iosKeyboardDismissPoint(input: {
   return { x, y }
 }
 
+/** How long a focused composer's keyboard may take to appear on iOS. */
+const KEYBOARD_SHOWS_MS = 30000
+/** How long a dismissal may take to reach its moved-composer layout. */
+const KEYBOARD_CLOSES_MS = 30000
+
 /** Dismiss through one observed gutter, with one observed OS-menu transition. */
 export async function dismissIosChatKeyboard(
   ui: Pick<Chat2UI, 'device' | 'steps' | 'runDir'>,
@@ -968,8 +978,21 @@ export async function dismissIosChatKeyboard(
   ui.steps.push(row)
   const read = async (): Promise<PublicNode[]> =>
     flattenPublicHierarchy(await api.hierarchy(options()))
+  // iOS 27 can leave a closed keyboard in the tree, parked below the
+  // screen (y 869 on an 852-point phone); only one that reaches the screen
+  // is shown.
   const keyboardOf = (nodes: PublicNode[]): PublicNode | undefined => {
-    const matches = nodes.filter(n => /keyboard$/i.test(n.type ?? ''))
+    const screen = Math.max(
+      0,
+      ...nodes
+        .filter(n => /^(Application|Window)$/i.test(n.type ?? ''))
+        .map(n => (n.bounds == null ? 0 : n.bounds.y + n.bounds.height))
+    )
+    const matches = nodes.filter(
+      n =>
+        /keyboard$/i.test(n.type ?? '') &&
+        (n.bounds == null || screen === 0 || n.bounds.y < screen - 1)
+    )
     assert(matches.length <= 1, 'Unique observed iOS keyboard required')
     return matches[0]
   }
@@ -1071,7 +1094,7 @@ export async function dismissIosChatKeyboard(
     expected: { history: Bounds; composer: Bounds },
     kind: 'closed' | 'menu'
   ): Promise<Args> => {
-    let reference: string | undefined
+    let reference: { geometry: string; raster: Raster } | undefined
     let since = Date.now()
     const expectedKeyboard = keyboardOf(nodes)?.bounds
     const eligible = (sample: PublicNode[]): boolean =>
@@ -1107,12 +1130,17 @@ export async function dismissIosChatKeyboard(
         row.movedAcrossScreenshot = Number(row.movedAcrossScreenshot ?? 0) + 1
         continue
       }
-      const signature = JSON.stringify({
-        geometry: after,
-        rawSha256: frame.rawSha256
-      })
-      if (reference !== signature) {
-        reference = signature
+      // Still means the same geometry and the same pixels, apart from the
+      // few levels iOS 27's glass shimmers over unchanged content.
+      const current = {
+        geometry: JSON.stringify(after),
+        raster: decodeRaster(readFileSync(String(frame.rawPath)))
+      }
+      const still =
+        reference?.geometry === current.geometry &&
+        stillApartFromGlass(reference.raster, current.raster)
+      if (!still) {
+        reference = current
         since = Date.now()
       }
       const sample = { ...after, image: frame, stableForMs: Date.now() - since }
@@ -1181,17 +1209,29 @@ export async function dismissIosChatKeyboard(
     let keyboard = keyboardOf(nodes)
     if (keyboard == null) {
       await measured(nodes, 'chat-composer')
-      await api.tapOn({ id: 'chat-composer' }, options())
       row.initialSetup =
         'Ordinary composer focus only; no text or clipboard operation'
-      do {
-        nodes = await read()
-        keyboard = keyboardOf(nodes)
-        if (keyboard == null)
-          await new Promise(resolve =>
-            setTimeout(resolve, Math.min(50, remaining()))
-          )
-      } while (keyboard == null)
+      // The keyboard answers a focus within seconds; a tap that did not
+      // focus is tapped once more, then the step fails saying so instead of
+      // spending the whole dismissal budget.
+      for (const attempt of [1, 2]) {
+        await api.tapOn({ id: 'chat-composer' }, options())
+        const shown = Date.now() + Math.min(KEYBOARD_SHOWS_MS, remaining())
+        do {
+          nodes = await read()
+          keyboard = keyboardOf(nodes)
+          if (keyboard == null)
+            await new Promise(resolve =>
+              setTimeout(resolve, Math.min(50, remaining()))
+            )
+        } while (keyboard == null && Date.now() < shown)
+        if (keyboard != null) break
+        assert(
+          attempt === 1,
+          'iOS keyboard did not appear after focusing chat-composer'
+        )
+      }
+      assert(keyboard != null)
     }
     const menus = nodes.filter(
       n => /MenuItem$/i.test(n.type ?? '') && n.bounds != null
@@ -1199,7 +1239,16 @@ export async function dismissIosChatKeyboard(
     const beforeImage = menus.length > 0 ? await image() : undefined
     let opened = await tap(nodes, keyboard)
     let menuTransitionUsed = false
+    // A closed keyboard answers within seconds; a layout that never matches
+    // fails here, naming it, instead of spending the whole step's budget.
+    const closing = Date.now() + Math.min(KEYBOARD_CLOSES_MS, remaining())
     for (;;) {
+      assert(
+        Date.now() < closing,
+        'iOS keyboard dismissal did not reach the moved-composer layout within ' +
+          KEYBOARD_CLOSES_MS / 1000 +
+          ' s'
+      )
       nodes = await read()
       const current = keyboardOf(nodes)
       const actual = await geometry(nodes)
@@ -1501,6 +1550,25 @@ export async function tapImportedPhoto(
       ',' +
       Math.round(tile.y + tile.height / 2)
   })
+  if (platform !== 'android') return
+  // Google Photos' picker on Android selects, then waits for Done; the
+  // system picker returns at once.
+  const deadline = Date.now() + 3000
+  while (Date.now() < deadline) {
+    const done = flattenPublicHierarchy(await device.hierarchy()).find(
+      node => node.text === 'Done' && node.bounds != null
+    )
+    if (done?.bounds != null) {
+      await device.tapOnPoint({
+        point:
+          Math.round(done.bounds.x + done.bounds.width / 2) +
+          ',' +
+          Math.round(done.bounds.y + done.bounds.height / 2)
+      })
+      return
+    }
+    await new Promise(resolve => setTimeout(resolve, 250))
+  }
 }
 
 /** Measure one scoped Android node from fresh public ancestry without copying text. */

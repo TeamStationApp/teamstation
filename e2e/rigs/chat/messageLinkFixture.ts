@@ -26,7 +26,9 @@ import { TeamStationClient } from '../../../src/common/api'
 import { asUserId } from '../../../src/common/userId'
 import type { SeedTablePerson } from '../../../src/test/chatSeedTable'
 import { testPasswordKdf } from '../../../src/test/passwordFixtures'
+import { BlockedError } from '../../core/result'
 import type { HarnessContext } from '../../core/spec'
+import { stackFetch } from './stackFetch'
 
 interface Account {
   actor: string
@@ -154,6 +156,9 @@ export async function authenticatedActor(
   )
   const client = new TeamStationClient({
     baseUrl: fixture.origin + '/api/v1',
+    // A busy stack can answer later than the app's 10 s offline deadline.
+    requestDeadlineMs: 60_000,
+    fetch: stackFetch,
     passwordKdf: testPasswordKdf
   })
   const { token } = await client.signInWithPassword(
@@ -323,7 +328,16 @@ export async function seedPickerMedia(
   photo: { path: string; width: number; height: number },
   document: string
 ): Promise<NonNullable<ChatLinkFixture['composerPanel']>> {
-  await m.addMedia({ files: [photo.path, document] })
+  await m.addMedia({ files: [photo.path] })
+  // maestro-d puts only pictures and videos on a phone; a document needs a
+  // file push it does not have yet.
+  await m.addMedia({ files: [document] }).catch((error: unknown) => {
+    if (String(error).includes('unsupported media type'))
+      throw new BlockedError(
+        'needs a document in the phone’s Files (Downloads): maestro-d addMedia puts only pictures and videos on a device'
+      )
+    throw error
+  })
   return platform === 'ios'
     ? {
         libraryPhoto: '^Photo, .*',
