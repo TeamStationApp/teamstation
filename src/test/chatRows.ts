@@ -37,8 +37,8 @@ export function chatRowSelector(title: string, within = ''): string {
  * A maestro `text` pattern for the native row of the chat titled `title`.
  * iOS exposes the row as one element named `title, preview, unread`, so the
  * title is matched as its leading part. Android keeps the title's own text
- * node inside the row, which is matched whole, as chat2.e2e matches a
- * preview there.
+ * node inside the row, which is matched whole, as the conversation
+ * scenarios match a preview there.
  */
 export function chatRowText(
   title: string,
