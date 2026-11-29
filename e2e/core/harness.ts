@@ -14,7 +14,7 @@ import {
   deviceMetricsResizer,
   type Emulation
 } from './browserCdp'
-import { placement, REAL_ONLY } from './capabilities'
+import { placement, platformOf, REAL_ONLY } from './capabilities'
 import {
   type AiRuntime,
   Checkpoints,
@@ -423,12 +423,7 @@ export function hubId(id: string, hub: string): string {
   return id.includes('@') ? id : `${id}@${hub}`
 }
 
-/** The maestro-d platform of a device class. */
-export function platformOf(deviceClass: string): string | undefined {
-  if (['ios-phone', 'ipad', 'apple-tv'].includes(deviceClass)) return 'ios'
-  if (deviceClass.startsWith('android-')) return 'android'
-  return undefined
-}
+export { platformOf }
 
 /** The app kind a platform's device launches, among the spec's. */
 function appKindFor(
