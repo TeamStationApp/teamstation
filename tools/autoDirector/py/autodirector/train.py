@@ -18,6 +18,7 @@ from typing import Any, Callable, Iterable
 
 import numpy as np
 
+from .ballpath import read_paths
 from .features import angle_features, window
 from .frames import BatchDetector
 from .scorer import Example
@@ -64,12 +65,16 @@ def detector_rows(
     detector: BatchDetector,
     frames_at: Callable[[Path, float, BatchDetector], list[Any]],
     angles_dir: Path,
+    paths_dir: Path | None = None,
 ) -> Callable[[dict[str, Any], float], np.ndarray]:
-    """Rows from the fine-tuned detector over a window of each angle's video."""
+    """Rows from the fine-tuned detector over a window of each angle's video, with its ball paths."""
+    paths: dict[str, list[dict[str, object]]] = {}
 
     def rows_for(angle: dict[str, Any], at: float) -> np.ndarray:
         frames = frames_at(angles_dir / f"{angle['videoId']}.mp4", at, detector)
-        return angle_features(window(frames, at))
+        if paths_dir is not None and angle["videoId"] not in paths:
+            paths[angle["videoId"]] = read_paths(paths_dir / f"{angle['videoId']}.jsonl")
+        return angle_features(window(frames, at), paths=paths.get(angle["videoId"], []), at_sec=at)
 
     return rows_for
 

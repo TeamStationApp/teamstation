@@ -152,7 +152,7 @@ def _train_scorer(args: argparse.Namespace) -> int:  # pragma: no cover - GPU de
     manifest = _manifest(args)
     moments = [m for m in train.moments_of(pipeline.WORK / "dataset" / "moments.jsonl") if m["split"] != "test"]
     rows_for = train.cached_rows(
-        train.detector_rows(TunedDetector(_engine(args.run)), window_frames, fetch.ANGLES_DIR),
+        train.detector_rows(TunedDetector(_engine(args.run)), window_frames, fetch.ANGLES_DIR, pipeline.WORK / "paths"),
         pipeline.WORK / "rows-cache" / args.run,
     )
     print(json.dumps({"rows": train.warm(moments, manifest, rows_for)}), flush=True)
@@ -180,7 +180,12 @@ def _direct(args: argparse.Namespace) -> int:  # pragma: no cover - GPU
     manifest = _manifest(args)
     game = next(g for g in manifest["games"] if g["gameId"] == args.game)
     only = args.only.split(",") if args.only else None
-    cuts = direct_game(game, _frames_for(game, args.run), scorer.load(MODELS / args.run / "scorer"), only)
+    from . import ballpath, plays
+
+    whole = {angle["videoId"]: [(0.0, float(angle["durationSec"]))] for angle in game["angles"]}
+    plays.run_paths(whole, fetch.ANGLES_DIR, pipeline.WORK / "paths-game")
+    paths = {video: ballpath.read_paths(pipeline.WORK / "paths-game" / f"{video}.jsonl") for video in whole}
+    cuts = direct_game(game, _frames_for(game, args.run), scorer.load(MODELS / args.run / "scorer"), only, paths)
     angles = [a for a in game["angles"] if only is None or a["slot"] in only]
     head = timeline_file.header(game["gameId"], uuid.uuid4().hex[:12], args.run, round(time.time() * 1000), angles)
     text = timeline_file.render(head, cuts)

@@ -20,6 +20,7 @@ from typing import Sequence
 
 import numpy as np
 
+from .ballpath import path_features, path_names
 from .export import CLASSES
 
 FPS = 6
@@ -68,7 +69,7 @@ def feature_names() -> list[str]:
         "picture_motion",
         "frames",
     ]
-    return names
+    return names + path_names()
 
 
 def _centres(frames: Sequence[Frame], cls: int) -> list[tuple[float, float] | None]:
@@ -88,10 +89,15 @@ def _movement(centres: list[tuple[float, float] | None], fps: float) -> float:
     return float(np.mean(steps)) if steps else 0.0
 
 
-def angle_features(frames: Sequence[Frame], fps: float = FPS) -> np.ndarray:
-    """One row for one angle's window; NaN where a quantity was never seen."""
+def angle_features(frames: Sequence[Frame], fps: float = FPS, paths: Sequence[dict[str, object]] = (), at_sec: float | None = None) -> np.ndarray:
+    """One row for one angle's window; NaN where a quantity was never seen.
+
+    The last columns describe the strongest ball path from ``ballpath`` around ``at_sec``
+    (the window's middle when not given).
+    """
     if not frames:
         return np.full(len(feature_names()), np.nan)
+    middle = at_sec if at_sec is not None else (frames[0].sec + frames[-1].sec) / 2
     row: list[float] = []
     for cls in range(len(CLASSES)):
         counts = [sum(1 for d in frame.detections if d.cls == cls) for frame in frames]
@@ -125,7 +131,7 @@ def angle_features(frames: Sequence[Frame], fps: float = FPS) -> np.ndarray:
         float(np.mean([frame.motion for frame in frames])),
         float(len(frames)),
     ]
-    return np.asarray(row, dtype=float)
+    return np.concatenate([np.asarray(row, dtype=float), path_features(paths, middle).astype(float)])
 
 
 def window(frames: Sequence[Frame], at_sec: float, width: float = WINDOW_SEC) -> list[Frame]:

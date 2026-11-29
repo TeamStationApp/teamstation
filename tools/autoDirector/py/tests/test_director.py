@@ -344,3 +344,15 @@ def test_the_new_commands_parse():
     assert args.run_fn is cli._bench and args.streams == "2,4" and args.run == "r2"
     assert cli.parser().parse_args(["train-detector", "--model", "rfdetr"]).model == "rfdetr"
     assert cli._engine("r2").endswith("models/r2/yolo/weights/best.engine")
+
+
+def test_feature_rows_carry_the_ball_path(tmp_path):
+    path = {"startSec": 10.0, "endSec": 10.5, "speed": 960.0, "direction": 0.0, "exit": "right", "frame": [1920, 1080], "points": [[600, 1900, 540]]}
+    (tmp_path / "vid_1.jsonl").write_text(json.dumps(path) + "\n")
+    frames = [Frame(sec=9.0 + i / 6, detections=(), motion=0.0) for i in range(13)]
+    rows_for = train.detector_rows(None, lambda *_: frames, tmp_path, paths_dir=tmp_path)  # type: ignore[arg-type]
+    row = dict(zip(features.feature_names(), rows_for({"videoId": "vid_1"}, 10.0).tolist()))
+    assert row["pathSeen"] == 1.0 and row["pathExit_right"] == 1.0 and abs(row["pathSpeed"] - 0.5) < 1e-6
+    without = dict(zip(features.feature_names(), train.detector_rows(None, lambda *_: frames, tmp_path)({"videoId": "vid_1"}, 10.0).tolist()))  # type: ignore[arg-type]
+    assert without["pathSeen"] == 0.0
+    assert np.isnan(features.angle_features([])).all()
