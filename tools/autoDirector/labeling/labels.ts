@@ -67,10 +67,24 @@ export interface MomentItem {
   angles: Array<{ letter: string; videoId: string; slot: string }>
 }
 
+/** A moment shown as its path picture: each angle's candidate ball paths, numbered from 1. */
+export interface PlayItem {
+  id: string
+  image: string
+  angles: Array<{
+    letter: string
+    videoId: string
+    slot: string
+    paths: number
+  }>
+}
+
+export type BatchKind = 'roles' | 'moments' | 'plays'
+
 export interface Batch {
   batch: string
-  kind: 'roles' | 'moments'
-  items: Array<RoleItem | MomentItem>
+  kind: BatchKind
+  items: Array<RoleItem | MomentItem | PlayItem>
 }
 
 export function readBatch(batchDir: string): Batch {
@@ -184,6 +198,60 @@ function checkMoment(
   }
 }
 
+function checkPlay(
+  item: PlayItem,
+  label: Json,
+  where: string,
+  errors: string[]
+): void {
+  exactKeys(
+    label,
+    ['id', 'state', 'ballZone', 'ballPath', 'pick', 'rule', 'confidence'],
+    where,
+    errors
+  )
+  const letters = item.angles.map(one => one.letter)
+  const oneOf = (field: string, allowed: readonly string[]): void => {
+    if (!allowed.includes(String(label[field]))) {
+      errors.push(
+        `${where}: ${field} ${JSON.stringify(label[field])} is not one of ${allowed.join(', ')}`
+      )
+    }
+  }
+  oneOf('state', STATES)
+  oneOf('ballZone', ZONES)
+  oneOf('rule', RULES)
+  oneOf('pick', letters)
+  const ballPath = label.ballPath
+  if (!isObject(ballPath)) {
+    errors.push(
+      `${where}: ballPath must give each letter a path number or null`
+    )
+  } else {
+    exactKeys(ballPath, letters, `${where} ballPath`, errors)
+    for (const angle of item.angles) {
+      const value = ballPath[angle.letter]
+      if (
+        value !== null &&
+        value !== undefined &&
+        !(
+          Number.isInteger(value) &&
+          Number(value) >= 1 &&
+          Number(value) <= angle.paths
+        )
+      ) {
+        errors.push(
+          `${where}: ballPath ${angle.letter} must be null or a path from 1 to ${angle.paths}`
+        )
+      }
+    }
+  }
+  const confidence = label.confidence
+  if (typeof confidence !== 'number' || confidence < 0 || confidence > 1) {
+    errors.push(`${where}: confidence must be a number from 0 to 1`)
+  }
+}
+
 /** Every reason the labels do not answer the batch; empty when they do. */
 export function validate(batch: Batch, labels: unknown): string[] {
   const errors: string[] = []
@@ -211,6 +279,8 @@ export function validate(batch: Batch, labels: unknown): string[] {
     }
     if (batch.kind === 'roles')
       checkRole(item as RoleItem, label, where, errors)
+    else if (batch.kind === 'plays')
+      checkPlay(item as PlayItem, label, where, errors)
     else checkMoment(item as MomentItem, label, where, errors)
   }
   return errors

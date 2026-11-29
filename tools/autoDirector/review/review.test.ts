@@ -15,7 +15,7 @@ import {
   type Review,
   reviewItems
 } from './gold'
-import { picturePath, startReview } from './server'
+import { byteRange, picturePath, startReview } from './server'
 
 function workspace(): {
   root: string
@@ -283,6 +283,25 @@ describe('the review page', function () {
     expect(printed).deep.equals([{ review: 'http://127.0.0.1:9/' }])
   })
 
+  it('serves a clip whole or by byte range', async function () {
+    mkdirSync(join(w.batches, 'clips'), { recursive: true })
+    writeFileSync(join(w.batches, 'clips', 'r-test.mp4'), '0123456789')
+    const whole = await fetch(`${base}/pictures/clips/r-test.mp4`)
+    expect(whole.status).equals(200)
+    expect(whole.headers.get('content-type')).equals('video/mp4')
+    expect(whole.headers.get('accept-ranges')).equals('bytes')
+    const part = await fetch(`${base}/pictures/clips/r-test.mp4`, {
+      headers: { range: 'bytes=2-4' }
+    })
+    expect(part.status).equals(206)
+    expect(part.headers.get('content-range')).equals('bytes 2-4/10')
+    expect(await part.text()).equals('234')
+    const beyond = await fetch(`${base}/pictures/clips/r-test.mp4`, {
+      headers: { range: 'bytes=20-' }
+    })
+    expect(beyond.status).equals(416)
+  })
+
   it('narrows to a subset file and makes one from the command line', async function () {
     const subset = join(w.root, 'subset.json')
     const printed: unknown[] = []
@@ -410,5 +429,19 @@ describe('confidence and the second opinion', function () {
     expect(subset.cuts).deep.equals(['c0', 'c2', 'c3', 'c5', 'c6', 'c7'])
     expect(pickSubset(items, gold, 0, 2).roles).deep.equals(['r9'])
     expect(pickSubset(items, gold, 20, 20).roles).has.length(10)
+  })
+})
+
+describe('byte ranges', function () {
+  it('reads the range forms a video player sends', function () {
+    expect(byteRange(undefined, 10)).equals(null)
+    expect(byteRange('bytes=-', 10)).equals(null)
+    expect(byteRange('pages=1-2', 10)).equals(null)
+    expect(byteRange('bytes=0-0', 10)).deep.equals({ start: 0, end: 0 })
+    expect(byteRange('bytes=4-', 10)).deep.equals({ start: 4, end: 9 })
+    expect(byteRange('bytes=-3', 10)).deep.equals({ start: 7, end: 9 })
+    expect(byteRange('bytes=5-99', 10)).deep.equals({ start: 5, end: 9 })
+    expect(byteRange('bytes=6-2', 10)).equals('unsatisfiable')
+    expect(byteRange('bytes=10-', 10)).equals('unsatisfiable')
   })
 })

@@ -31,7 +31,24 @@ import {
 const PAGE = join(__dirname, 'page.html')
 const TYPES: Record<string, string> = {
   '.jpg': 'image/jpeg',
-  '.png': 'image/png'
+  '.png': 'image/png',
+  '.mp4': 'video/mp4'
+}
+
+/** One byte range of a file, as a phone's video player asks for it; null serves the whole file. */
+export function byteRange(
+  header: string | undefined,
+  size: number
+): { start: number; end: number } | 'unsatisfiable' | null {
+  const match = /^bytes=(\d*)-(\d*)$/.exec(header ?? '')
+  if (match == null || (match[1] === '' && match[2] === '')) return null
+  const start =
+    match[1] === '' ? Math.max(0, size - Number(match[2])) : Number(match[1])
+  const end =
+    match[1] === '' || match[2] === ''
+      ? size - 1
+      : Math.min(Number(match[2]), size - 1)
+  return start > end || start >= size ? 'unsatisfiable' : { start, end }
 }
 
 export interface ReviewOptions {
@@ -106,13 +123,32 @@ export function reviewHandler(
         )
         if (path == null || !existsSync(path))
           send(response, 404, 'text/plain', 'not found')
-        else
-          send(
-            response,
-            200,
-            TYPES[path.slice(path.lastIndexOf('.'))],
-            readFileSync(path)
-          )
+        else {
+          const bytes = readFileSync(path)
+          const type = TYPES[path.slice(path.lastIndexOf('.'))]
+          const range = byteRange(request.headers.range, bytes.length)
+          if (range === 'unsatisfiable') {
+            response.writeHead(416, {
+              'content-range': `bytes */${bytes.length}`
+            })
+            response.end()
+          } else if (range == null) {
+            response.writeHead(200, {
+              'content-type': type,
+              'accept-ranges': 'bytes',
+              'cache-control': 'no-store'
+            })
+            response.end(bytes)
+          } else {
+            response.writeHead(206, {
+              'content-type': type,
+              'accept-ranges': 'bytes',
+              'content-range': `bytes ${range.start}-${range.end}/${bytes.length}`,
+              'cache-control': 'no-store'
+            })
+            response.end(bytes.subarray(range.start, range.end + 1))
+          }
+        }
       } else if (request.method === 'POST' && url.pathname === '/api/decide') {
         const { id, value } = JSON.parse(await body(request)) as {
           id: string

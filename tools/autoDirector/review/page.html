@@ -9,6 +9,7 @@
   @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --bg: #151515; --fg: #ececea; --muted: #9a9a95; --card: #1f1f1f; --line: #333; --accent: #5aa2ff; --pick: #ffc533; } }
   :root[data-theme="dark"] { --bg: #151515; --fg: #ececea; --muted: #9a9a95; --card: #1f1f1f; --line: #333; --accent: #5aa2ff; --pick: #ffc533; }
   * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
   body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
   header { display: flex; gap: 16px; align-items: baseline; padding: 12px 16px; border-bottom: 1px solid var(--line); }
   header h1 { font-size: 17px; margin: 0; }
@@ -16,6 +17,10 @@
   main { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 16px; padding: 16px; }
   @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
   #frame { position: relative; overflow: hidden; border-radius: 6px; }
+  #clip { width: 100%; display: block; background: #000; }
+  #views { display: flex; gap: 6px; margin-bottom: 6px; }
+  #views:empty { display: none; }
+  #views button { min-height: 34px; padding: 4px 14px; }
   #picture { width: 100%; height: auto; background: #000; display: block; }
   #zoom { position: absolute; top: 6px; width: 42%; aspect-ratio: 1; border: 2px solid #fff; border-radius: 6px; background-color: #000; background-repeat: no-repeat; box-shadow: 0 2px 10px rgba(0, 0, 0, .5); pointer-events: none; overflow: hidden; }
   #zoomBox { position: absolute; outline: 1px solid #ff2bd6; outline-offset: 3px; }
@@ -55,7 +60,7 @@
 <body>
 <header><h1 id="title">Gold Review</h1><span id="progress"></span><label id="flagsOnly"><input type="checkbox" id="onlyFlagged"> Flagged only</label></header>
 <main>
-  <div id="shot"><div id="frame"><img id="picture" alt="The item under review"><div id="mark" hidden></div><div id="zoom" hidden><div id="zoomBox"></div></div></div></div>
+  <div id="shot"><div id="views"></div><div id="frame"><video id="clip" muted playsinline loop controls hidden></video><img id="picture" alt="The item under review"><div id="mark" hidden></div><div id="zoom" hidden><div id="zoomBox"></div></div></div></div>
   <aside>
     <h2 id="heading"></h2>
     <div id="rows"></div>
@@ -115,23 +120,91 @@ function startDraft() {
   }
 }
 
+// Each item may also have its ball-path picture (cut moments) and a three-second clip, made on the GPU
+// Droplet into batches/pathpics and batches/clips; a view is offered only when its file is there.
+const views = {}
+let view = 'still'
+function viewUrls(item) {
+  return {
+    still: `/pictures/${encodeURIComponent(item.batch)}/${encodeURIComponent(item.image)}`,
+    paths: item.kind === 'cut' ? `/pictures/pathpics/${encodeURIComponent(item.id)}.jpg` : null,
+    clip: `/pictures/clips/${encodeURIComponent(item.id)}.mp4`
+  }
+}
+function probeViews(item) {
+  if (views[item.id] != null) return
+  views[item.id] = { still: true }
+  const urls = viewUrls(item)
+  for (const name of ['paths', 'clip']) {
+    if (urls[name] == null) continue
+    fetch(urls[name], { headers: { range: 'bytes=0-0' } }).then(answer => {
+      views[item.id][name] = answer.ok
+      if (answer.ok && current() === item) renderViews(item)
+    }).catch(() => {})
+  }
+}
+function renderViews(item) {
+  const bar = document.getElementById('views')
+  bar.textContent = ''
+  const have = views[item.id] ?? {}
+  const names = ['still', 'paths', 'clip'].filter(name => have[name])
+  if (!have[view]) view = 'still'
+  if (names.length > 1) {
+    for (const name of names) {
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.textContent = { still: 'Still', paths: 'Paths', clip: '▶ Clip' }[name]
+      if (name === view) button.className = 'on'
+      button.addEventListener('click', () => { view = name; showView(item) })
+      bar.appendChild(button)
+    }
+  }
+  showView(item, false)
+}
+function showView(item, again = true) {
+  const urls = viewUrls(item)
+  const picture = document.getElementById('picture')
+  const clip = document.getElementById('clip')
+  clip.hidden = view !== 'clip'
+  picture.hidden = view === 'clip'
+  if (view === 'clip') {
+    if (clip.getAttribute('src') !== urls.clip) clip.src = urls.clip
+    clip.play().catch(() => {})
+  } else {
+    clip.pause()
+    const src = view === 'paths' ? urls.paths : urls.still
+    if (picture.getAttribute('src') !== src) picture.src = src
+  }
+  document.getElementById('mark').style.visibility = view === 'still' ? '' : 'hidden'
+  document.getElementById('zoom').style.visibility = view === 'clip' ? 'hidden' : ''
+  if (again) renderViews(item)
+}
+
 function render() {
   const item = current()
   const rolesLeft = items.filter(one => one.kind === 'role' && !(one.id in gold.roles)).length
   const cutsLeft = items.filter(one => one.kind === 'cut' && !(one.id in gold.cuts)).length
   const flaggedLeft = items.filter(one => flagsOf(one) > 0 && !(one.id in (one.kind === 'role' ? gold.roles : gold.cuts))).length
-  document.getElementById('progress').textContent = `${at + 1} of ${items.length} · ${rolesLeft} role and ${cutsLeft} cut left · ${flaggedLeft} flagged left`
+  document.getElementById('progress').textContent = `${Math.min(at + 1, items.length)} of ${items.length} · ${rolesLeft} role and ${cutsLeft} cut left · ${flaggedLeft} flagged left`
   const rows = document.getElementById('rows')
   rows.textContent = ''
   if (item == null) {
-    document.getElementById('heading').textContent = 'Done'
+    const left = rolesLeft + cutsLeft
+    document.getElementById('heading').textContent = left ? 'End of the list' : 'Done'
     document.getElementById('picture').removeAttribute('src')
-    document.getElementById('keys').textContent = 'Every item has a decision. gold.json is saved.'
+    document.getElementById('picture').hidden = false
+    document.getElementById('clip').hidden = true
+    document.getElementById('views').textContent = ''
+    document.getElementById('keys').textContent = left
+      ? `No ${onlyFlagged() ? 'flagged ' : ''}items left this way; ${left} are still undecided. Go back${onlyFlagged() ? ' or turn off Flagged only' : ''}.`
+      : 'Every item has a decision. gold.json is saved.'
+    document.getElementById('status').textContent = document.getElementById('keys').textContent
     document.getElementById('actions').textContent = ''
     markBox(null)
     return
   }
-  document.getElementById('picture').src = `/pictures/${encodeURIComponent(item.batch)}/${encodeURIComponent(item.image)}`
+  probeViews(item)
+  renderViews(item)
   const decided = item.kind === 'role' ? item.id in gold.roles : item.id in gold.cuts
   document.getElementById('title').textContent = item.kind === 'role' ? 'Role pass' : 'Cut pass'
   if (item.kind === 'role') {
@@ -152,7 +225,7 @@ function render() {
     markBox(item.boxes[box])
     rows.querySelector('.selected')?.scrollIntoView({ block: 'nearest' })
     document.getElementById('keys').innerHTML =
-      '<kbd>1</kbd>–<kbd>9</kbd> box · <kbd>p</kbd> pitcher <kbd>c</kbd> catcher <kbd>b</kbd> batter <kbd>f</kbd> fielder <kbd>r</kbd> runner <kbd>u</kbd> umpire <kbd>h</kbd> coach <kbd>o</kbd> other <kbd>x</kbd> not a person · on a ball, bat or glove <kbd>k</kbd> keeps, <kbd>l</kbd> ball <kbd>t</kbd> bat <kbd>g</kbd> glove, <kbd>x</kbd> rejects<br><kbd>space</kbd> save and next · <kbd>←</kbd> <kbd>→</kbd> move'
+      '<kbd>1</kbd>–<kbd>9</kbd> box · <kbd>p</kbd> pitcher <kbd>c</kbd> catcher <kbd>b</kbd> batter <kbd>f</kbd> fielder <kbd>r</kbd> runner <kbd>u</kbd> umpire <kbd>h</kbd> coach <kbd>o</kbd> other <kbd>x</kbd> not a person · on a ball, bat or glove <kbd>k</kbd> keeps, <kbd>l</kbd> ball <kbd>t</kbd> bat <kbd>g</kbd> glove, <kbd>x</kbd> rejects<br><kbd>space</kbd> save and next · <kbd>←</kbd> <kbd>→</kbd> move · <kbd>v</kbd> still, paths, clip'
   } else {
     const sure = item.confidence == null ? '' : `, ${Math.round(item.confidence * 100)}% sure`
     document.getElementById('heading').textContent = (decided ? 'Angle (decided)' : `Angle (suggested, ${item.rule}${sure})`) + (flagsOf(item) ? ' · ⚑ flagged' : '')
@@ -305,6 +378,12 @@ document.addEventListener('keydown', event => {
   const item = current()
   if (event.key === 'ArrowRight') { move(1); return }
   if (event.key === 'ArrowLeft') { move(-1); return }
+  if (event.key === 'v' && item != null) {
+    const names = ['still', 'paths', 'clip'].filter(name => views[item.id]?.[name])
+    view = names[(names.indexOf(view) + 1) % names.length]
+    showView(item)
+    return
+  }
   if (item == null) return
   if (event.key === ' ') { event.preventDefault(); saveCurrent(); return }
   if (item.kind === 'role') {
