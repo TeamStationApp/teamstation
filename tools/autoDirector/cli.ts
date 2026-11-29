@@ -8,6 +8,8 @@ import * as corpus from './corpus'
 import { type DoApi, doApi, tokenFromEnv } from './doApi'
 import * as gpu from './gpu'
 import { runLabeling } from './labeling/cli'
+import { loadGold, pickSubset, reviewItems } from './review/gold'
+import { startReview } from './review/server'
 
 /**
  * `npm run autodirector -- <group> <command> …`, from the repository root.
@@ -38,6 +40,15 @@ export interface Deps {
   /** Writes a file only its owner can read. */
   writeSecret: (path: string, text: string) => void
   readText: (path: string) => string
+  /** Starts the gold review page and answers its address. */
+  review: (options: {
+    batches: string
+    labels: string
+    gold: string
+    port: number
+    host: string
+    subset?: string
+  }) => Promise<string>
   sleep: (ms: number) => Promise<void>
   now: () => Date
 }
@@ -70,7 +81,9 @@ export const USAGE = [
   'autodirector corpus push <droplet> --manifest <file> --key-file <file>',
   'autodirector labeling init|status --batches <dir> --labels <dir>',
   'autodirector labeling next --batches <dir> --labels <dir> [--count 4] [--reclaim]',
-  'autodirector labeling check <batch>|--all --batches <dir> --labels <dir>'
+  'autodirector labeling check <batch>|--all --batches <dir> --labels <dir>',
+  'autodirector review --batches <dir> --labels <dir> --gold <file> [--subset <file>] [--port 8787] [--host 127.0.0.1]',
+  'autodirector review subset --batches <dir> --labels <dir> --gold <file> --out <file> [--roles 100] [--cuts 600]'
 ].join('\n')
 
 async function waitReady(deps: Deps, name: string): Promise<string> {
@@ -173,6 +186,34 @@ export async function run(args: string[], deps: Deps): Promise<number> {
   }
   if (group === 'corpus') return await runCorpus(command, rest, deps)
   if (group === 'labeling') return runLabeling(command, rest, deps.print)
+  if (group === 'review' && command === 'subset') {
+    const batches = required(rest, 'batches')
+    const labels = required(rest, 'labels')
+    const subset = pickSubset(
+      reviewItems(batches, labels),
+      loadGold(required(rest, 'gold')),
+      Number(option(rest, 'roles', '100')),
+      Number(option(rest, 'cuts', '600'))
+    )
+    writeFileSync(required(rest, 'out'), `${JSON.stringify(subset, null, 1)}\n`)
+    deps.print({
+      subset: { roles: subset.roles.length, cuts: subset.cuts.length }
+    })
+    return 0
+  }
+  if (group === 'review') {
+    const flags = [command ?? '', ...rest]
+    const server = await deps.review({
+      batches: required(flags, 'batches'),
+      labels: required(flags, 'labels'),
+      gold: required(flags, 'gold'),
+      port: Number(option(flags, 'port', '8787')),
+      host: option(flags, 'host', '127.0.0.1') ?? '127.0.0.1',
+      subset: option(flags, 'subset')
+    })
+    deps.print({ review: server })
+    return 0
+  }
   if (group !== 'gpu') {
     deps.print({ usage: USAGE })
     return 2
@@ -413,6 +454,11 @@ export function realDeps(): Deps {
       chmodSync(path, 0o600)
     },
     readText: path => readFileSync(path, 'utf8'),
+    review: async ({ port, host, ...options }) => {
+      const server = await startReview(options, port, host)
+      const address = server.address()
+      return `http://${host}:${typeof address === 'object' && address != null ? address.port : port}/`
+    },
     sleep: async ms => {
       await new Promise(resolve => setTimeout(resolve, ms))
     },
