@@ -10,6 +10,7 @@ is run again picks up where the files say it stopped.
 from __future__ import annotations
 
 import json
+import os
 import random
 from concurrent.futures import Executor, ThreadPoolExecutor
 from dataclasses import asdict
@@ -24,7 +25,9 @@ from .images import angle_headers, composite, overlay
 from .pack import moment_item, role_item, write_batches
 from .prelabel import Detector, detect_frame
 
-WORK = MOUNT / "work"
+# Tens of thousands of small pictures: on the Droplet's own disk where one is
+# named (AUTODIRECTOR_WORK), for the same reason as the angles.
+WORK = Path(os.environ.get("AUTODIRECTOR_WORK", str(MOUNT / "work")))
 SEED = 20261128
 FRAME_WIDTH = 1920
 TILE_WIDTH = 640
