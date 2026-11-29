@@ -389,6 +389,17 @@ async function send(ctx: HarnessContext): Promise<void> {
       }
       const openReport = async (): Promise<void> => {
         if (web != null) {
+          // Away from the live edge the Go to latest control floats over
+          // the newest message; a reader at the edge has none.
+          if (
+            (await web.page.$('[aria-label="Go to latest message"]')) != null
+          ) {
+            await m.tapOn({ css: '[aria-label="Go to latest message"]' })
+            await m.assertNotVisible({
+              css: '[aria-label="Go to latest message"]',
+              timeout: 10000
+            })
+          }
           await m.tapOn({
             css:
               '[data-testid="chat-message-' +

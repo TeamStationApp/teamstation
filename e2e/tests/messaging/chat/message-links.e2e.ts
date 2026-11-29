@@ -18,6 +18,7 @@ import {
 } from '../../../rigs/chat/messageLinkUi'
 import { awayFromApp } from '../../../rigs/chat/receivedPreview'
 import { flattenPublicHierarchy } from '../../../rigs/chat2Maestro'
+import { scriptLiteral } from '../../../rigs/pageScript'
 
 const composer = { id: 'chat-composer' }
 const exact = (s: string): string =>
@@ -36,7 +37,7 @@ async function openExternal(
   const marker = path.pathname + path.search + path.hash
   if (keyboard && web != null) {
     await m.evalBrowserScript({
-      script: `const link = document.querySelector('a[href="' + ${JSON.stringify(url)} + '"]'); link.focus(); return document.activeElement === link`
+      script: `const link = document.querySelector('a[href="' + ${scriptLiteral(url)} + '"]'); link.focus(); return document.activeElement === link`
     })
     await m.pressKey({ key: 'Enter' })
   } else {
@@ -96,7 +97,7 @@ async function showLink(
   }
   await m.evalBrowserScript({
     script: `
-    const link=document.querySelector('a[href="' + ${JSON.stringify(url)} + '"]')
+    const link=document.querySelector('a[href="' + ${scriptLiteral(url)} + '"]')
     if (!link) throw Error('Expected the message link in its chat row')
     link.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'})
     for (let n=0;n<15;n++) {
@@ -139,7 +140,7 @@ async function touchLink(
 ): Promise<void> {
   await m.evalBrowserScript({
     script: `
-    const link = document.querySelector('a[href="' + ${JSON.stringify(url)} + '"]')
+    const link = document.querySelector('a[href="' + ${scriptLiteral(url)} + '"]')
     const rect = link.getClientRects()[0]
     const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2
     function touch(type, dx, end = false) {
@@ -410,7 +411,7 @@ async function verifyWrappedAttention(
     const result = await m.evalBrowserScript({
       script: `
       const list=${history}
-      const body=document.querySelector(${JSON.stringify(selector)})
+      const body=document.querySelector(${scriptLiteral(selector)})
       const band=document.querySelector('[data-testid="chat-composer-band"]')
       const frameTop = document.querySelector('[data-testid="chat-conversation-identity"]').getBoundingClientRect().bottom
       for (let i=0;i<10;i++){
@@ -615,7 +616,7 @@ async function open(ctx: HarnessContext): Promise<void> {
           // A pointer entering the row reveals the desktop ellipsis. The
           // browser callback is scoped to the message the test just sent.
           await m.evalBrowserScript({
-            script: `const row=document.querySelector(${JSON.stringify(row)}); row.dispatchEvent(new PointerEvent('pointerenter')); return true`
+            script: `const row=document.querySelector(${scriptLiteral(row)}); row.dispatchEvent(new PointerEvent('pointerenter')); return true`
           })
           await m.tapOn({
             css: row + ' [aria-label="More message actions"]',

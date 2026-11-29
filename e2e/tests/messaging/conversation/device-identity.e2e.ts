@@ -1,0 +1,58 @@
+import assert from 'node:assert/strict'
+
+import { defineHarness } from '../../../core/spec'
+import { CHECKS, checkScenarios } from './conversationRun'
+
+// Each scenario is one of the conversation checks, which hold its assertions.
+assert(
+  [
+    'full-width-account-key-rotation',
+    'isolated-platform-persistence',
+    'legacy-identity-and-history'
+  ].every(name => name in CHECKS)
+)
+
+export default defineHarness({
+  id: 'messaging/conversation/device-identity',
+  title:
+    'The chat identity and its encrypted history survive the device’s own store',
+  kind: 'e2e',
+  covers: [
+    'src/app/chat/keyStore*',
+    'src/app/chat/keyRecord.ts',
+    'src/app/chat/thisDevice*',
+    'src/app/chat/engine/links.ts',
+    'src/app/chat/ChatCoreGate.tsx'
+  ],
+  stack: 'isolated',
+  fixtures: ['conversation'],
+  exclusive: false,
+  surfaces: {
+    'web-chromium': {
+      devices: [],
+      browser: { role: 'browser', needs: [] }
+    },
+    'ios-app': {
+      devices: [{ role: 'phone', needs: ['ios-phone'], simulator: 'allowed' }]
+    },
+    'android-app': {
+      devices: [
+        { role: 'phone', needs: ['android-phone'], simulator: 'allowed' }
+      ]
+    }
+  },
+  services: [],
+  apps: ['teamstation-ios', 'teamstation-android'],
+  secrets: [],
+  costUsd: 0,
+  minutes: 10,
+  guards: [],
+  faults: [],
+  manual: false,
+  sendsNoMail: true,
+  scenarios: checkScenarios([
+    'legacy-identity-and-history',
+    'full-width-account-key-rotation',
+    'isolated-platform-persistence'
+  ])
+})
