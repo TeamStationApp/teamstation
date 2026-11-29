@@ -139,6 +139,11 @@ const USE_PASSWORD = 'Use a password instead'
 const NOT_NOW = 'Not now'
 /** How long a send waits for that sheet before going on without it. */
 const SAVE_SHEET_MS = 2000
+/** The password form's own button, and how long a look for it may take before it counts as gone. */
+const SIGN_IN = 'Sign in'
+const SIGN_IN_BUTTON_MS = 1000
+/** How long the button may take to scroll into view before it is tapped where it is. */
+const SIGN_IN_SCROLL_MS = 3000
 /**
  * The account button, "Account, <name>" (with ", notifications waiting"
  * while some are): the phone header's opens its menu, whose Account row
@@ -222,8 +227,10 @@ async function dismissSavePassword(device: any): Promise<void> {
 }
 
 /**
- * Types the address and password into fields that may still hold a previous try.
- * A phone keyboard sometimes drops or swaps a key under the driver.
+ * Types the address and password into fields that may still hold a previous
+ * try, and sends the form: the Go key or Return first, then Enter, then the
+ * "Sign in" button while it is still there. A phone keyboard sometimes drops
+ * or swaps a key under the driver.
  */
 async function typeCredentials(
   device: any,
@@ -240,7 +247,31 @@ async function typeCredentials(
     await device.hideKeyboard()
     if (await signedIn(device, signedInText, 2000)) return
   }
-  await device.tapOn({ text: 'Sign in' })
+  // On a slow phone the Go key's submit is still signing in, and the form has
+  // gone: no button to tap. The caller's own wait for the home decides then.
+  if (!(await visible(device, SIGN_IN, SIGN_IN_BUTTON_MS))) return
+  // Enter from the password field sends the form without the button, which a
+  // short window's bottom navigation can cover. A device or field that takes
+  // no key leaves the form up, and the button below sends it.
+  if (typeof device.pressKey === 'function') {
+    await device.pressKey({ key: 'Enter' }).catch(() => undefined)
+    if (await signedIn(device, signedInText, 2000)) return
+    // Sent: Android's save-password sheet can cover the home, as after a tap.
+    if (!(await visible(device, SIGN_IN, SIGN_IN_BUTTON_MS))) {
+      await dismissSavePassword(device)
+      return
+    }
+  }
+  if (typeof device.scrollUntilVisible === 'function') {
+    await device
+      .scrollUntilVisible({
+        element: { text: SIGN_IN },
+        direction: 'DOWN',
+        timeout: SIGN_IN_SCROLL_MS
+      })
+      .catch(() => undefined)
+  }
+  await device.tapOn({ text: SIGN_IN })
   await dismissSavePassword(device)
 }
 

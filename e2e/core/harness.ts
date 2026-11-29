@@ -269,6 +269,27 @@ export function handoffProblem(
   return undefined
 }
 
+/**
+ * The stack control a scenario is given: the same routes, but `setFault`
+ * refuses, before any call, unless the spec is `exclusive`. A fault applies to
+ * the whole stack, and the sweep runs other scenarios on the stack of a spec
+ * that is not exclusive, so its fault would fail them.
+ */
+export function exclusiveFaults(
+  control: StackControl,
+  spec: { id: string; exclusive: boolean }
+): StackControl {
+  if (spec.exclusive) return control
+  return {
+    ...control,
+    setFault: async () => {
+      throw new HarnessError(
+        `${spec.id}: setFault needs \`exclusive: true\`: a fault applies to the whole stack, and the sweep runs other scenarios beside a spec that is not exclusive`
+      )
+    }
+  }
+}
+
 /** How far a scenario's stack raises every sign-in and request limit before it runs. */
 export const SCENARIO_RATE_LIMIT_SCALE = 1000
 
@@ -573,6 +594,10 @@ export async function runScenario(
     })
     const running = checkpoints
 
+    // A fault applies to the whole stack, so only a spec that holds its stack
+    // alone may set one; the runner's own `--fault` uses `control` directly.
+    const scenarioControl =
+      control == null ? undefined : exclusiveFaults(control, spec)
     const stack: HarnessStackHandle = {
       kind: handoff.stack.kind,
       origin: handoff.stack.origin,
@@ -585,13 +610,13 @@ export async function runScenario(
         ? {}
         : { pagesOrigin: handoff.stack.pagesOrigin }),
       serverErrors: async since => await control?.serverLog(since),
-      ...(control == null
+      ...(scenarioControl == null
         ? {}
         : {
-            control,
-            seedWorld: control.seed,
-            setFault: control.setFault,
-            jev: control.jev
+            control: scenarioControl,
+            seedWorld: scenarioControl.seed,
+            setFault: scenarioControl.setFault,
+            jev: scenarioControl.jev
           })
     }
 

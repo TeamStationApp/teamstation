@@ -440,6 +440,55 @@ describe('the harness entry', function () {
     expect(written.detect?.caughtBy).equals('expect')
   })
 
+  it('lets an exclusive spec set a fault, and refuses one that is not before any control call', async function () {
+    const faults: unknown[] = []
+    const fetchFn = (async (url: string, init: any) => {
+      if (url.endsWith('/fault'))
+        faults.push(JSON.parse(String(init.body)).fault)
+      return new Response('{}', { status: 200 })
+    }) as unknown as typeof fetch
+    const withControl = (): Handoff =>
+      handoff({
+        stack: {
+          kind: 'isolated',
+          origin: 'https://stack.example.test',
+          services: [],
+          control: { url: 'https://stack.example.test/__e2e/', token: 't' }
+        }
+      })
+    const setsFaults = async (ctx: any): Promise<void> => {
+      await ctx.stack.setFault('api-hang')
+      await ctx.stack.setFault(null)
+    }
+
+    const exclusive = await runScenario(
+      specWith(setsFaults, { exclusive: true }),
+      'go',
+      withControl(),
+      { maestro: fakeClient([]) },
+      { ...deps, fetchFn }
+    )
+    expect(exclusive.status).equals('passed')
+    expect(faults).deep.equals(['api-hang', null])
+
+    faults.length = 0
+    for (const via of [
+      async (ctx: any) => await ctx.stack.setFault('api-500'),
+      async (ctx: any) => await ctx.stack.control.setFault('api-500')
+    ]) {
+      const shared = await runScenario(
+        specWith(via),
+        'go',
+        withControl(),
+        { maestro: fakeClient([]) },
+        { ...deps, fetchFn }
+      )
+      expect(shared.status).equals('harness-error')
+      expect(shared.reason).contains('setFault needs `exclusive: true`')
+      expect(faults).deep.equals([])
+    }
+  })
+
   it('blocks a proxy fault on a stack with no control routes', async function () {
     const result = await runScenario(
       specWith(async () => undefined),
