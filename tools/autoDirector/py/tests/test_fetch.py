@@ -114,8 +114,9 @@ def test_a_failed_angle_is_counted_and_logged_without_its_secret(tmp_path):
     counts = fetch.fetch_all(store, manifest(), root=tmp_path, log=logged.append, fetch=failing)
     assert counts == {"fetched": 0, "skipped": 0, "failed": 2}
     assert all(SECRET not in line for line in logged)
-    assert "neither video.mp4 nor master.m3u8" in logged[0]
-    assert "videos/vid_new-0123…/x" in logged[1]
+    # Angles run in parallel, so the two lines can come in either order.
+    assert any("neither video.mp4 nor master.m3u8" in line for line in logged)
+    assert any("videos/vid_new-0123…/x" in line for line in logged)
 
 
 def test_a_failed_join_raises(tmp_path):

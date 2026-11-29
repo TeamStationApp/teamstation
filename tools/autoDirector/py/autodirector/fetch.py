@@ -22,6 +22,7 @@ import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
+from threading import Lock
 from typing import Any, Callable, Iterable, Protocol
 
 MOUNT = Path("/mnt/autodirector-corpus")
@@ -181,19 +182,29 @@ def fetch_all(
     splits: set[str] | None = None,
     log: Callable[[str], None] = print,
     fetch: Callable[[Store, Plan, Path], str] = fetch_angle,
+    angle_workers: int = 4,
 ) -> dict[str, int]:
+    """Several angles at once: the Space serves one object at about 26 MB/s
+    however many parts are asked for, so the gain is in parallel objects."""
     counts = {"fetched": 0, "skipped": 0, "failed": 0}
-    for angle in angles_of(manifest, splits):
+    lock = Lock()
+
+    def one(angle: dict[str, Any]) -> None:
         video_id = angle["videoId"]
         try:
             plan = plan_angle(store, video_id, angle["prefix"])
             result = fetch(store, plan, root / f"{video_id}.mp4")
         except Exception as error:  # one bad angle must not stop the rest
-            counts["failed"] += 1
-            log(json.dumps({"video": video_id, "failed": without_secrets(str(error))}, ensure_ascii=False))
-            continue
-        counts[result] += 1
-        log(json.dumps({"video": video_id, "slot": angle["slot"], result: True}))
+            with lock:
+                counts["failed"] += 1
+                log(json.dumps({"video": video_id, "failed": without_secrets(str(error))}, ensure_ascii=False))
+            return
+        with lock:
+            counts[result] += 1
+            log(json.dumps({"video": video_id, "slot": angle["slot"], result: True}))
+
+    with ThreadPoolExecutor(max_workers=angle_workers) as pool:
+        list(pool.map(one, angles_of(manifest, splits)))
     return counts
 
 

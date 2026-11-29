@@ -17,8 +17,9 @@ MANIFEST = fetch.MOUNT / "manifest.json"
 def _fetch(args: argparse.Namespace) -> int:  # pragma: no cover - needs the Space
     manifest = json.loads(Path(args.manifest).read_text())
     splits = set(args.split) if args.split else None
-    counts = fetch.fetch_all(fetch.SpaceStore(Path(args.key_file)), manifest, splits=splits)
-    print(json.dumps({"fetch": counts}))
+    log = lambda line: print(line, flush=True)  # noqa: E731
+    counts = fetch.fetch_all(fetch.SpaceStore(Path(args.key_file)), manifest, splits=splits, log=log)
+    print(json.dumps({"fetch": counts}), flush=True)
     return 1 if counts["failed"] else 0
 
 
