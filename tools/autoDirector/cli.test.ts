@@ -34,6 +34,10 @@ function deps(overrides: Partial<Deps> = {}): {
         status: 0,
         stdout: 'ssh-ed25519 AAAAcopy autodirector-copy\n'
       }),
+      copyTo: () => 0,
+      remote: () => ({ status: 0, stdout: '[]' }),
+      writeSecret: () => {},
+      readText: () => '{}',
       sleep: async () => {},
       now: () => new Date('2026-11-28T20:00:00Z'),
       ...overrides

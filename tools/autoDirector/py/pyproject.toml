@@ -1,0 +1,35 @@
+[project]
+name = "autodirector"
+version = "0.1.0"
+description = "TeamStation auto-director: corpus, labels, training and directing"
+requires-python = ">=3.11"
+dependencies = ["jsonschema>=4.23", "numpy>=2.1", "pillow>=11.0"]
+
+[project.optional-dependencies]
+# What only a GPU Droplet installs. The Mac's unit tests never need these.
+gpu = [
+  "boto3>=1.35",
+  "ultralytics==8.4.220",
+  "opencv-python-headless>=4.10",
+  "lightgbm>=4.5",
+  "rfdetr>=1.3",
+  "tensorrt-cu12>=10.6",
+]
+test = ["pytest>=8.3", "pytest-cov>=6.0"]
+
+[project.scripts]
+autodirector = "autodirector.cli:main"
+
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.coverage.run]
+source = ["autodirector"]
+branch = true
+
+[tool.coverage.report]
+exclude_also = ["if __name__ == .__main__.:", "pragma: no cover"]
