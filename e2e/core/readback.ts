@@ -1,4 +1,8 @@
 import {
+  GAME_SOCKET_PROTOCOL,
+  PROTOCOL_HEADER
+} from '../../src/common/gameSocket'
+import {
   SCORING_FEATURE_HEADER,
   SCORING_FEATURES
 } from '../../src/common/scoring/teamRecord'
@@ -13,10 +17,13 @@ export async function readJson(
   init: RequestInit = {}
 ): Promise<unknown> {
   // It reads as this checkout's app does, naming the scoring records it can
-  // read: the API refuses a game's newer records to a reader that does not.
+  // read and its protocol: the API refuses a game's newer records to a
+  // reader that does not, and a game with override slots to an older app.
   const headers = new Headers(init.headers)
   if (!headers.has(SCORING_FEATURE_HEADER))
     headers.set(SCORING_FEATURE_HEADER, SCORING_FEATURES)
+  if (!headers.has(PROTOCOL_HEADER))
+    headers.set(PROTOCOL_HEADER, String(GAME_SOCKET_PROTOCOL))
   const response = await fetch(new URL(path, origin), { ...init, headers })
   if (!response.ok) {
     throw new Error(

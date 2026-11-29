@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { killApp, refuseUnreachable, styleScript } from '../faults/apply'
 import { FAULTS } from '../faults/catalogue'
 import { openMobileBrowser } from '../rigs/mobileWeb'
+import { signedInAlready } from './accountSession'
 import {
   Checkpoints,
   type CheckpointTarget,
@@ -425,7 +426,9 @@ export async function runScenario(options: RunOptions): Promise<RunOutcome> {
         if (target == null) {
           throw new HarnessError(`Signing in "${role}" has no device to use`)
         }
-        await signInWithPassword(target.device, account)
+        // Safari keeps an earlier run's session: out of it first.
+        if (!(await signedInAlready(surface, target.device, account)))
+          await signInWithPassword(target.device, account)
         return account
       },
       address: label => testAddressFor(requireMailbox(options.settings), label),

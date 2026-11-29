@@ -2,6 +2,10 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 
 import {
+  GAME_SOCKET_PROTOCOL,
+  PROTOCOL_HEADER
+} from '../../src/common/gameSocket'
+import {
   SCORING_FEATURE_HEADER,
   SCORING_FEATURES
 } from '../../src/common/scoring/teamRecord'
@@ -34,20 +38,24 @@ describe('readJson', () => {
       'https://stack.example.test/api/v1/games/g1/events'
     )
     expect(seen[0].headers.get(SCORING_FEATURE_HEADER)).equals(SCORING_FEATURES)
+    expect(seen[0].headers.get(PROTOCOL_HEADER)).equals(
+      String(GAME_SOCKET_PROTOCOL)
+    )
     expect(seen[0].headers.get('authorization')).equals('Bearer t')
   })
 
-  it('keeps a feature list the caller names, and fails on a refusal', async function () {
+  it('keeps a feature list and protocol the caller names, and fails on a refusal', async function () {
     const seen = answering(409)
     let failed: unknown
     try {
       await readJson('https://stack.example.test', '/x', {
-        headers: { [SCORING_FEATURE_HEADER]: 'old' }
+        headers: { [SCORING_FEATURE_HEADER]: 'old', [PROTOCOL_HEADER]: '4' }
       })
     } catch (error) {
       failed = error
     }
     expect(String(failed)).includes('answered 409, not the stored state')
     expect(seen[0].headers.get(SCORING_FEATURE_HEADER)).equals('old')
+    expect(seen[0].headers.get(PROTOCOL_HEADER)).equals('4')
   })
 })
