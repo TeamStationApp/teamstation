@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 from typing import Callable, Sequence
 
-from . import fetch, pipeline
+from . import export, fetch, pipeline
 
 KEY_FILE = Path("/root/.spaces-read")
 MANIFEST = fetch.MOUNT / "manifest.json"
@@ -47,6 +47,18 @@ def _pack(args: argparse.Namespace) -> int:
     return 0
 
 
+def _export(args: argparse.Namespace) -> int:
+    work, labels = Path(args.work), Path(args.labels)
+    detections = json.loads((work / "detections.json").read_text())
+    sizes = {frame_id: found["size"] for frame_id, found in detections.items()}
+    out = work / "dataset"
+    gold_roles = json.loads(Path(args.gold).read_text())["roles"] if args.gold and Path(args.gold).exists() else None
+    roles = export.export_roles(work / "batches", labels, work / "frames", sizes, out, gold_roles)
+    moments = export.export_moments(work / "batches", labels, out)
+    print(json.dumps({"export": {"roles": roles, "moments": moments}}))
+    return 0
+
+
 def _contact_sheet(args: argparse.Namespace) -> int:
     print(json.dumps({"sheet": str(pipeline.contact_sheet(Path(args.work), Path(args.out)))}))
     return 0
@@ -69,6 +81,11 @@ def parser() -> argparse.ArgumentParser:
         step.add_argument("manifest", nargs="?", default=str(MANIFEST))
         step.add_argument("--work", default=str(pipeline.WORK))
         step.set_defaults(run=run)
+    out = commands.add_parser("export", help="labels into the YOLO, COCO and moments datasets")
+    out.add_argument("--work", default=str(pipeline.WORK))
+    out.add_argument("--labels", required=True)
+    out.add_argument("--gold", help="Paul's gold.json; its role answers replace the labeler's on the test frames")
+    out.set_defaults(run=_export)
     sheet = commands.add_parser("contact-sheet", help="a 4×5 sheet of sample overlays and composites")
     sheet.add_argument("--work", default=str(pipeline.WORK))
     sheet.add_argument("--out", required=True)
