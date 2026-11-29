@@ -80,6 +80,31 @@ class FormBusy extends Error {
 }
 
 /**
+ * Google Password Manager's "Save password?" sheet, which Play Services puts
+ * over an Android app on its own schedule after a sign-in, covering the form.
+ */
+const NOT_NOW = 'Not now'
+const FORM_MS = 30000
+
+/**
+ * Waits up to FORM_MS for the form's "Use a password instead", answering
+ * the save-password sheet with "Not now" whenever it is up meanwhile.
+ */
+async function passwordChoiceShown(device: any): Promise<void> {
+  const until = Date.now() + FORM_MS
+  for (;;) {
+    if (await visible(device, USE_PASSWORD, 1000)) return
+    if (await visible(device, NOT_NOW, 500)) {
+      await device.tapOn({ text: NOT_NOW }).catch(() => undefined)
+    }
+    if (Date.now() >= until) {
+      await device.assertVisible({ text: USE_PASSWORD, timeout: 1000 })
+      return
+    }
+  }
+}
+
+/**
  * Puts the form on its password view with both fields empty. On the native
  * iOS app a try can leave it on the code view, where "Password" would find
  * "Use a password instead" and the password would go into the e-mail
@@ -90,7 +115,7 @@ async function openPasswordForm(device: any): Promise<void> {
   if (await visible(device, USE_CODE, 2000)) {
     await device.tapOn({ text: USE_CODE })
   }
-  await device.assertVisible({ text: USE_PASSWORD, timeout: 30000 })
+  await passwordChoiceShown(device)
   await device.tapOn({ text: USE_PASSWORD })
   await device.assertVisible({ text: USE_CODE, timeout: 10000 })
 }

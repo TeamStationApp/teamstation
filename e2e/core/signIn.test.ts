@@ -36,6 +36,8 @@ interface FormOptions {
   returnSends?: boolean
   /** The home's account button shows only from this many looks at it on. */
   lateMark?: number
+  /** Google's save-password sheet covers the form from this many looks on, until "Not now". */
+  saveSheetAfterLooks?: number
 }
 
 /**
@@ -70,7 +72,19 @@ function fakeForm(options: FormOptions = {}): {
     sent: [],
     looked: []
   }
+  let sheetGone = false
+  const sheetUp = (): boolean =>
+    options.saveSheetAfterLooks != null &&
+    !sheetGone &&
+    state.looked.length >= options.saveSheetAfterLooks
   const labels = (): string[] => {
+    if (sheetUp()) {
+      return [
+        'Save password to Google Password Manager?',
+        'Not now',
+        'Continue'
+      ]
+    }
     if (state.view === 'home') {
       const marks = state.looked.filter(text => text.startsWith('^Account'))
       if (marks.length < (options.lateMark ?? 0)) return ['Your Home']
@@ -142,7 +156,8 @@ function fakeForm(options: FormOptions = {}): {
       const label = find(selector.text!)
       if (options.android === true && label === 'Password') return
       if (label == null) throw new Error(`Element not found: ${selector.text}`)
-      if (label === 'E-mail address') state.focused = 'email'
+      if (label === 'Not now') sheetGone = true
+      else if (label === 'E-mail address') state.focused = 'email'
       else if (label === 'Password') state.focused = 'password'
       else if (label === 'Use a password instead') {
         state.view = 'password'
@@ -226,6 +241,13 @@ describe('signing in on any surface', function () {
     await signInOnAnySurface(device, ACCOUNT)
     expect(state.view).equals('home')
     expect(state.sends).equals(1)
+  })
+
+  it('answers a save-password sheet that comes up over the form late', async function () {
+    const { device, state } = fakeForm({ saveSheetAfterLooks: 1 })
+    await signInOnAnySurface(device, ACCOUNT)
+    expect(state.view).equals('home')
+    expect(state.looked).includes('Not now')
   })
 
   it('signs in through the phone header’s account button', async function () {
