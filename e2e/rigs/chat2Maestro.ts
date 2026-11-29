@@ -6,7 +6,13 @@ import { join } from 'node:path'
 import { JSDOM } from 'jsdom'
 
 import type { Chat2UI } from '../../src/test/chat2Ui'
-import { pngFromJpeg } from '../../src/test/rasterImage'
+import {
+  decodeRaster,
+  pngFromJpeg,
+  type Raster,
+  stillApartFromGlass
+} from '../../src/test/rasterImage'
+import { keyboardOnScreen } from '../core/keyboard'
 import { Chat2Blocked, digest, need } from '../fixtures/chat2Fixture'
 
 export type Args = Record<string, unknown>
@@ -929,6 +935,11 @@ export function iosKeyboardDismissPoint(input: {
   return { x, y }
 }
 
+/** How long a focused composer's keyboard may take to appear on iOS. */
+const KEYBOARD_SHOWS_MS = 30000
+/** How long a dismissal may take to reach its moved-composer layout. */
+const KEYBOARD_CLOSES_MS = 30000
+
 /** Dismiss through one observed gutter, with one observed OS-menu transition. */
 export async function dismissIosChatKeyboard(
   ui: Pick<Chat2UI, 'device' | 'steps' | 'runDir'>,
@@ -968,8 +979,19 @@ export async function dismissIosChatKeyboard(
   ui.steps.push(row)
   const read = async (): Promise<PublicNode[]> =>
     flattenPublicHierarchy(await api.hierarchy(options()))
+  // A keyboard counts only on screen (e2e/core/keyboard.ts): iOS 27 leaves
+  // a closed one in the tree, parked below the window.
   const keyboardOf = (nodes: PublicNode[]): PublicNode | undefined => {
-    const matches = nodes.filter(n => /keyboard$/i.test(n.type ?? ''))
+    const windows = nodes
+      .filter(n => /^(Application|Window)$/i.test(n.type ?? ''))
+      .map(n => ({ type: n.type, bounds: n.bounds }))
+    const matches = nodes.filter(
+      n =>
+        /keyboard$/i.test(n.type ?? '') &&
+        keyboardOnScreen({
+          children: [...windows, { type: 'Keyboard', bounds: n.bounds }]
+        })
+    )
     assert(matches.length <= 1, 'Unique observed iOS keyboard required')
     return matches[0]
   }
@@ -1071,7 +1093,8 @@ export async function dismissIosChatKeyboard(
     expected: { history: Bounds; composer: Bounds },
     kind: 'closed' | 'menu'
   ): Promise<Args> => {
-    let reference: string | undefined
+    let reference:
+      { geometry: string; rawSha256: string; raster: Raster } | undefined
     let since = Date.now()
     const expectedKeyboard = keyboardOf(nodes)?.bounds
     const eligible = (sample: PublicNode[]): boolean =>
@@ -1107,12 +1130,20 @@ export async function dismissIosChatKeyboard(
         row.movedAcrossScreenshot = Number(row.movedAcrossScreenshot ?? 0) + 1
         continue
       }
-      const signature = JSON.stringify({
-        geometry: after,
-        rawSha256: frame.rawSha256
-      })
-      if (reference !== signature) {
-        reference = signature
+      // Still means the same geometry and the same pixels, apart from the
+      // few levels iOS 27's glass shimmers over unchanged content. A frame
+      // with the reference's bytes is still without being decoded.
+      const geometryNow = JSON.stringify(after)
+      const rawSha256 = String(frame.rawSha256)
+      let decoded: Raster | undefined
+      const raster = (): Raster =>
+        (decoded ??= decodeRaster(readFileSync(String(frame.rawPath))))
+      const still =
+        reference?.geometry === geometryNow &&
+        (reference.rawSha256 === rawSha256 ||
+          stillApartFromGlass(reference.raster, raster()))
+      if (!still) {
+        reference = { geometry: geometryNow, rawSha256, raster: raster() }
         since = Date.now()
       }
       const sample = { ...after, image: frame, stableForMs: Date.now() - since }
@@ -1181,17 +1212,29 @@ export async function dismissIosChatKeyboard(
     let keyboard = keyboardOf(nodes)
     if (keyboard == null) {
       await measured(nodes, 'chat-composer')
-      await api.tapOn({ id: 'chat-composer' }, options())
       row.initialSetup =
         'Ordinary composer focus only; no text or clipboard operation'
-      do {
-        nodes = await read()
-        keyboard = keyboardOf(nodes)
-        if (keyboard == null)
-          await new Promise(resolve =>
-            setTimeout(resolve, Math.min(50, remaining()))
-          )
-      } while (keyboard == null)
+      // The keyboard answers a focus within seconds; a tap that did not
+      // focus is tapped once more, then the step fails saying so instead of
+      // spending the whole dismissal budget.
+      for (const attempt of [1, 2]) {
+        await api.tapOn({ id: 'chat-composer' }, options())
+        const shown = Date.now() + Math.min(KEYBOARD_SHOWS_MS, remaining())
+        do {
+          nodes = await read()
+          keyboard = keyboardOf(nodes)
+          if (keyboard == null)
+            await new Promise(resolve =>
+              setTimeout(resolve, Math.min(50, remaining()))
+            )
+        } while (keyboard == null && Date.now() < shown)
+        if (keyboard != null) break
+        assert(
+          attempt === 1,
+          'iOS keyboard did not appear after focusing chat-composer'
+        )
+      }
+      assert(keyboard != null)
     }
     const menus = nodes.filter(
       n => /MenuItem$/i.test(n.type ?? '') && n.bounds != null
@@ -1199,7 +1242,16 @@ export async function dismissIosChatKeyboard(
     const beforeImage = menus.length > 0 ? await image() : undefined
     let opened = await tap(nodes, keyboard)
     let menuTransitionUsed = false
+    // A closed keyboard answers within seconds; a layout that never matches
+    // fails here, naming it, instead of spending the whole step's budget.
+    const closing = Date.now() + Math.min(KEYBOARD_CLOSES_MS, remaining())
     for (;;) {
+      assert(
+        Date.now() < closing,
+        'iOS keyboard dismissal did not reach the moved-composer layout within ' +
+          KEYBOARD_CLOSES_MS / 1000 +
+          ' s'
+      )
       nodes = await read()
       const current = keyboardOf(nodes)
       const actual = await geometry(nodes)
@@ -1369,9 +1421,25 @@ export function publicWebNodes(parentId?: string): PublicNode[] {
   })
 }
 
-/** Supports documented normalized nodes and the supported native backends. */
+/**
+ * The buttons of Android's three-button navigation bar (a Galaxy's): they are
+ * the system's, never the app's, and their Back closes the app at its root.
+ */
+export const NAV_BAR_BUTTONS = new Set([
+  'com.android.systemui:id/back',
+  'com.android.systemui:id/home',
+  'com.android.systemui:id/recent_apps'
+])
+
 export function flattenPublicHierarchy(raw: unknown): PublicNode[] {
-  if (Array.isArray(raw)) return raw.flatMap(flattenPublicHierarchy)
+  return readPublicHierarchy(raw).filter(
+    node => !NAV_BAR_BUTTONS.has(node.id ?? '')
+  )
+}
+
+/** Supports documented normalized nodes and the supported native backends. */
+function readPublicHierarchy(raw: unknown): PublicNode[] {
+  if (Array.isArray(raw)) return raw.flatMap(readPublicHierarchy)
   if (typeof raw === 'string') {
     if (raw.trim().startsWith('<')) {
       const dom = new JSDOM(raw, { contentType: 'text/xml' })
@@ -1394,13 +1462,13 @@ export function flattenPublicHierarchy(raw: unknown): PublicNode[] {
       }
     }
     try {
-      return flattenPublicHierarchy(JSON.parse(raw))
+      return readPublicHierarchy(JSON.parse(raw))
     } catch {
       return []
     }
   }
   const n = object(raw)
-  if (Array.isArray(n.nodes)) return n.nodes.flatMap(flattenPublicHierarchy)
+  if (Array.isArray(n.nodes)) return n.nodes.flatMap(readPublicHierarchy)
   if (Object.keys(n).length === 0) return []
   const text = n.text ?? n.label ?? n.value ?? n.name
   return [
@@ -1419,7 +1487,7 @@ export function flattenPublicHierarchy(raw: unknown): PublicNode[] {
       enabled: typeof n.enabled === 'boolean' ? n.enabled : undefined
     },
     ...(Array.isArray(n.children)
-      ? n.children.flatMap(flattenPublicHierarchy)
+      ? n.children.flatMap(readPublicHierarchy)
       : [])
   ]
 }
@@ -1469,7 +1537,8 @@ export async function tapImportedPhoto(
     hierarchy: () => Promise<unknown>
     tapOnPoint: (options: { point: string }) => Promise<unknown>
   },
-  platform: string
+  platform: string,
+  timeout = 10000
 ): Promise<void> {
   let previous: PublicNode | undefined
   const tile = await until(
@@ -1501,6 +1570,30 @@ export async function tapImportedPhoto(
       ',' +
       Math.round(tile.y + tile.height / 2)
   })
+  if (platform !== 'android') return
+  // Google Photos' picker on Android selects, then waits for Done; the
+  // system picker returns at once. A Done is the picker's only while its
+  // photos are on screen: back in the chat, a Galaxy's keyboard key reads
+  // Done too.
+  const deadline = Date.now() + timeout
+  for (;;) {
+    const tree = await device.hierarchy()
+    if (recentPickerPhoto(tree, platform) == null) return
+    const nodes = flattenPublicHierarchy(tree)
+    assert(
+      Date.now() < deadline,
+      'The photo picker must close once its photo is picked'
+    )
+    const done = nodes.find(node => node.text === 'Done' && node.bounds != null)
+    if (done?.bounds != null)
+      await device.tapOnPoint({
+        point:
+          Math.round(done.bounds.x + done.bounds.width / 2) +
+          ',' +
+          Math.round(done.bounds.y + done.bounds.height / 2)
+      })
+    await new Promise(resolve => setTimeout(resolve, 250))
+  }
 }
 
 /** Measure one scoped Android node from fresh public ancestry without copying text. */
@@ -2002,6 +2095,147 @@ export async function until<T>(
 export function code(error: unknown): string | undefined {
   const value = object(error).code
   return typeof value === 'string' ? value : undefined
+}
+
+/**
+ * The app's own Back button, never the system's: Android's three-button
+ * navigation bar lists a Back of its own, and at the app's root screen that
+ * Back closes the app.
+ */
+export function appBack(nodes: PublicNode[]): PublicNode | undefined {
+  return nodes.find(
+    node =>
+      node.text === 'Back' &&
+      node.bounds != null &&
+      !(node.id ?? '').startsWith('com.android.systemui:')
+  )
+}
+
+/**
+ * Taps Select all in an Android text field's selection toolbar. Stock
+ * Android shows it in the toolbar; a Galaxy keeps it behind More options.
+ * Waits for the toolbar to offer either, up to `timeout` ms.
+ */
+export async function tapSelectAll(
+  device: Pick<Chat2Device, 'assertVisible' | 'tapOn'>,
+  timeout = 10000
+): Promise<void> {
+  const shown = async (text: string): Promise<boolean> => {
+    try {
+      await device.assertVisible({ text, timeout: 500 })
+      return true
+    } catch (error) {
+      if (code(error) !== 'COMMAND_FAILED') throw error
+      return false
+    }
+  }
+  const end = Date.now() + timeout
+  let opened = false
+  while (!(await shown('^Select all$'))) {
+    assert(Date.now() < end, 'The text selection toolbar must offer Select all')
+    // More options is opened once: it stays on screen while its menu shows.
+    if (!opened && (await shown('^More options$'))) {
+      await device.tapOn({ text: '^More options$' })
+      opened = true
+    } else await new Promise(resolve => setTimeout(resolve, 100))
+  }
+  await device.tapOn({ text: '^Select all$' })
+}
+
+/**
+ * Taps an entity's section chip. The chips scroll sideways, and a phone that
+ * draws text larger (a Galaxy) leaves the last ones off screen: the row is
+ * swiped left at its own height until the chip is whole; where a swipe leaves
+ * the row where it was, it is dragged instead, at the row's own point. (On
+ * iOS's entity page the largest node is the 982-point scroll container, not
+ * the 852-point screen, so the swipe's share of the height lands just above
+ * the row and the drag reaches it.) The entity's page is read once its chips
+ * are drawn, up to `timeout` ms: the tap that opened it returns before then.
+ */
+export async function tapSectionChip(
+  device: Pick<
+    Chat2Device,
+    'dragAndDrop' | 'hierarchy' | 'swipe' | 'tapOnPoint'
+  >,
+  label: string,
+  timeout = 15000
+): Promise<void> {
+  const sections = ['Videos', 'Schedule', 'Team', 'Stats', label]
+  // The chips sit in the page's top half; the tab bar's Videos and Schedule
+  // are at the bottom.
+  const chips = async (): Promise<{ screen: Bounds; row: PublicNode[] }> => {
+    const nodes = flattenPublicHierarchy(await device.hierarchy())
+    // The screen is the largest node: a Galaxy lists its navigation bar's
+    // frame first.
+    const screen = nodes
+      .map(node => node.bounds)
+      .reduce<Bounds | undefined>(
+        (largest, bounds) =>
+          bounds != null &&
+          (largest == null ||
+            bounds.width * bounds.height > largest.width * largest.height)
+            ? bounds
+            : largest,
+        undefined
+      )
+    assert(screen != null, 'The screen must have bounds')
+    const row = nodes.filter(
+      node =>
+        sections.includes(node.text ?? '') &&
+        node.bounds != null &&
+        node.bounds.y < screen.y + screen.height / 2
+    )
+    return { screen, row }
+  }
+  const drawn = Date.now() + timeout
+  let swiped: number | undefined
+  let drag = false
+  for (let swipes = 0; ; swipes++) {
+    let { screen, row } = await chips()
+    while (row.length === 0 && Date.now() < drawn) {
+      await new Promise(resolve => setTimeout(resolve, 100))
+      ;({ screen, row } = await chips())
+    }
+    assert(row.length > 0, 'The section chips must be on screen')
+    const chip = row.find(node => node.text === label)?.bounds
+    if (
+      chip != null &&
+      chip.x >= screen.x &&
+      chip.x + chip.width <= screen.x + screen.width
+    ) {
+      const x = Math.round(chip.x + chip.width / 2)
+      const y = Math.round(chip.y + chip.height / 2)
+      await device.tapOnPoint({ point: `${x},${y}` })
+      return
+    }
+    assert(swipes < 4, `The ${label} section chip must come into view`)
+    const { bounds } = row[0]
+    assert(bounds != null)
+    if (swiped === bounds.x) drag = true
+    swiped = bounds.x
+    if (drag) {
+      const y = Math.round(bounds.y + bounds.height / 2)
+      const point = (fraction: number): string =>
+        `${Math.round(screen.x + screen.width * fraction)},${y}`
+      await device.dragAndDrop({
+        from: { point: point(0.8) },
+        to: { point: point(0.2) },
+        holdDuration: 10,
+        duration: 400
+      })
+    } else {
+      // maestro's percentages are the whole device's: the largest frame can
+      // start lower down, so its bottom is the device's height.
+      const y = Math.round(
+        ((bounds.y + bounds.height / 2) / (screen.y + screen.height)) * 100
+      )
+      await device.swipe({
+        start: `80%,${y}%`,
+        end: `20%,${y}%`,
+        duration: 400
+      })
+    }
+  }
 }
 export const PNG = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])
 /** The Android RPC backend can return JPEG even when its API promises PNG. */

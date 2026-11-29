@@ -30,6 +30,7 @@ import {
 } from '../../src/app/chat/keyRecord'
 import { TeamStationClient } from '../../src/common/api'
 import { asUserId } from '../../src/common/userId'
+import { stackFetch } from '../rigs/chat/stackFetch'
 
 export const CHAT2_SURFACES = [
   'web-wide',
@@ -759,15 +760,17 @@ export async function fixtureClient(
   const client = new TeamStationClient({
     baseUrl: fixture.apiUrl,
     token,
+    // A busy stack can answer later than the app's 10 s offline deadline.
+    requestDeadlineMs: 60_000,
     ...(signal == null
-      ? {}
+      ? { fetch: stackFetch }
       : {
           fetch: async (
             input: Parameters<typeof fetch>[0] | URL,
             init?: Parameters<typeof fetch>[1]
           ) => {
             signal.throwIfAborted()
-            return await fetch(input, {
+            return await stackFetch(input, {
               ...init,
               signal:
                 init?.signal == null
