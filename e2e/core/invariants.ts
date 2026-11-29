@@ -124,6 +124,8 @@ export interface ServerError {
   method: string
   path: string
   status: number
+  /** Why the proxy answered for a server that never did: the connection error's code. */
+  cause?: string
 }
 
 /**
@@ -228,7 +230,10 @@ export async function checkInvariants(
         : {
             verdict: 'fail',
             detail: split.attributed
-              .map(e => `${e.status} ${e.method} ${e.path}`)
+              .map(
+                e =>
+                  `${e.status} ${e.method} ${e.path}${e.cause == null ? '' : ` (${e.cause})`}`
+              )
               .join(', ')
               .slice(0, 500)
           }

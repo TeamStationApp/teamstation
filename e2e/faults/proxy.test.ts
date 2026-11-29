@@ -123,4 +123,52 @@ describe('the fault proxy', function () {
       api.close()
     }
   }).timeout(10000)
+
+  it('reaches the server on a fresh connection for each request', async function () {
+    let connections = 0
+    const api = createServer((_req, res) => {
+      res.end('ok')
+    })
+    api.on('connection', () => {
+      connections += 1
+    })
+    await new Promise<void>(resolve => api.listen(0, '127.0.0.1', resolve))
+    const { port } = api.address() as AddressInfo
+    const proxy = await startFaultProxy({ target: `http://127.0.0.1:${port}` })
+    try {
+      for (const path of ['/api/v1/analytics/events', '/api/v1/teams']) {
+        const reply = await fetch(`${proxy.url}${path}`, { method: 'POST' })
+        expect(await reply.text()).equals('ok')
+      }
+      expect(connections).equals(2)
+      expect(proxy.errors).deep.equals([])
+    } finally {
+      await proxy.close()
+      api.closeAllConnections()
+      api.close()
+    }
+  }).timeout(10000)
+
+  it('records a 502 with the connection error when the server never answers', async function () {
+    const api = createServer()
+    await new Promise<void>(resolve => api.listen(0, '127.0.0.1', resolve))
+    const { port } = api.address() as AddressInfo
+    await new Promise<void>(resolve =>
+      api.close(() => {
+        resolve()
+      })
+    )
+    const proxy = await startFaultProxy({ target: `http://127.0.0.1:${port}` })
+    try {
+      const reply = await fetch(`${proxy.url}/api/v1/analytics/events`, {
+        method: 'POST'
+      })
+      expect(reply.status).equals(502)
+      expect(proxy.errors.map(e => [e.status, e.method, e.cause])).deep.equals([
+        [502, 'POST', 'ECONNREFUSED']
+      ])
+    } finally {
+      await proxy.close()
+    }
+  }).timeout(10000)
 })
