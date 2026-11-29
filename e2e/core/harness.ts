@@ -724,6 +724,7 @@ export async function runScenario(
         if (handoff.browser == null) {
           throw new BlockedError('no browser: the runner opened none')
         }
+        const browserPlacement = handoff.browser.placement
         const client = live.browser ?? live.maestro
         const name = `web-${randomUUID().slice(0, 8)}`
         const profile = join(runDir, 'browser-profiles', name)
@@ -758,7 +759,11 @@ export async function runScenario(
           const session: WebSession = {
             m,
             page,
-            deviceClass: browserClassOf(await browser.version(), size),
+            deviceClass: browserClassOf(
+              await browser.version(),
+              size,
+              browserPlacement
+            ),
             resize: deviceMetricsResizer(page, emulation),
             close
           }
