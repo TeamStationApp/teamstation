@@ -124,6 +124,7 @@ export const POOL_SERVICES = [
   'mail-capture',
   'push-capture',
   'real-model',
+  'real-dictation',
   'reverse-proxy',
   'log-collector'
 ]
