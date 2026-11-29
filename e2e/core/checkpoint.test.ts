@@ -12,6 +12,13 @@ describe('a checkpoint’s own surface', function () {
       'ios-app'
     )
     expect(surfaceOf({ deviceClass: 'ipad' }, 'web-chromium')).equals('ios-app')
+    // At run time a device's class is its goldens class.
+    expect(
+      surfaceOf({ deviceClass: 'ios-device-393x852-27' }, 'web-chromium')
+    ).equals('ios-app')
+    expect(
+      surfaceOf({ deviceClass: 'android-device-412x915-16' }, 'web-chromium')
+    ).equals('android-app')
     expect(
       surfaceOf({ deviceClass: 'chromium-1280x800' }, 'web-chromium')
     ).equals('web-chromium')
