@@ -14,6 +14,13 @@ import { MODEL_PORT, SPEECH_PATH, SPEECH_PORT } from './standIns'
  * recogniser go to the stand-ins on their own loopback ports. The keys are
  * placeholders the stand-ins never check. Every other setting is left as it
  * was written.
+ *
+ * Narration is off: no stand-in speaks, and `speechSettings` would otherwise
+ * take dictation's placeholder key to xAI's real text to speech, which fails
+ * while `/health` says narration is on. An empty `speech.apiKey` is set, not
+ * left out, since only a missing one falls back to dictation's. So a stack
+ * whose dictation is later put back on xAI (devops' `real-dictation`) must
+ * write `speech` with the real key too, or its narration stays off.
  */
 export function standInConfig(
   config: Record<string, unknown>,
@@ -21,6 +28,7 @@ export function standInConfig(
 ): Record<string, unknown> {
   const model = `http://127.0.0.1:${MODEL_PORT}/v1`
   const dictation = (config.dictation ?? {}) as Record<string, unknown>
+  const speech = (config.speech ?? {}) as Record<string, unknown>
   return {
     ...config,
     googlePlaces: { apiKey: 'stub', baseUrl: `http://${places}` },
@@ -35,7 +43,8 @@ export function standInConfig(
       baseUrl: model,
       sttUrl: `ws://127.0.0.1:${SPEECH_PORT}${SPEECH_PATH}`,
       anthropic: { apiKey: 'stub', baseUrl: model }
-    }
+    },
+    speech: { ...speech, apiKey: '' }
   }
 }
 
