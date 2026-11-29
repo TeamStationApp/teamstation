@@ -268,6 +268,9 @@ export function handoffProblem(
   return undefined
 }
 
+/** How far a scenario's stack raises every sign-in and request limit before it runs. */
+export const SCENARIO_RATE_LIMIT_SCALE = 1000
+
 /** The stack's fault-server control routes, as the `ctx.stack.control` a test calls. */
 export function stackControl(
   control: { url: string; token: string },
@@ -496,6 +499,16 @@ export async function runScenario(
       handoff.stack.control == null
         ? undefined
         : stackControl(handoff.stack.control, fetchFn)
+    // A sweep signs a stack's world accounts in over and over, a few scenarios at
+    // once, for hours: production's sign-in limits would lock them. Each scenario
+    // starts with every limit raised; one that tests a limit sets its own scale,
+    // and holds its stack alone (`exclusive`), so that never reaches another.
+    if (control != null)
+      await control
+        .rateLimits({ scale: SCENARIO_RATE_LIMIT_SCALE })
+        .catch((error: unknown) => {
+          degradations.push(`sign-in limits not raised: ${String(error)}`)
+        })
     let attemptStarted = Date.now()
     const worlds: FixtureManifest[] = []
     const targets: CheckpointTarget[] = []
