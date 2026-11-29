@@ -1,0 +1,217 @@
+import { expect } from 'chai'
+import { describe, it } from 'mocha'
+
+import {
+  appBack,
+  type Args,
+  type Chat2Device,
+  flattenPublicHierarchy,
+  type PublicNode,
+  tapSectionChip,
+  tapSelectAll
+} from './chat2Maestro'
+
+interface Toolbar {
+  taps: string[]
+  device: Pick<Chat2Device, 'assertVisible' | 'tapOn'>
+}
+
+/** A device whose selection toolbar shows `shown` until More options opens `opened`. */
+function toolbar(shown: string[], opened: string[] = []): Toolbar {
+  let visible = shown
+  const taps: string[] = []
+  const missing = (): Error =>
+    Object.assign(new Error('Element not visible'), { code: 'COMMAND_FAILED' })
+  const label = (args: Args): string =>
+    String(args.text).replace(/^\^/, '').replace(/\$$/, '')
+  return {
+    taps,
+    device: {
+      assertVisible: async (args: Args) => {
+        if (!visible.includes(label(args))) throw missing()
+        return {}
+      },
+      tapOn: async (args: Args) => {
+        const name = label(args)
+        if (!visible.includes(name)) throw missing()
+        taps.push(name)
+        if (name === 'More options') visible = opened
+        return {}
+      }
+    }
+  }
+}
+
+describe('Select all in an Android text field', function () {
+  it('taps Select all where the selection toolbar shows it', async function () {
+    const { device, taps } = toolbar(['Cut', 'Copy', 'Select all'])
+    await tapSelectAll(device)
+    expect(taps).to.deep.equal(['Select all'])
+  })
+
+  it('opens More options first where Select all sits behind it, as on a Galaxy', async function () {
+    const { device, taps } = toolbar(
+      ['Cut', 'Copy', 'Translate', 'More options'],
+      ['Select all', 'Paste', 'Share']
+    )
+    await tapSelectAll(device)
+    expect(taps).to.deep.equal(['More options', 'Select all'])
+  })
+
+  it('fails naming the missing action when the toolbar never offers it', async function () {
+    const { device, taps } = toolbar(['Cut', 'Copy'])
+    let failure: unknown
+    try {
+      await tapSelectAll(device, 50)
+    } catch (error) {
+      failure = error
+    }
+    expect(String(failure)).to.include('Select all')
+    expect(taps).to.deep.equal([])
+  })
+
+  it('passes on a driver error that is not a missing element', async function () {
+    const device = {
+      assertVisible: async () => {
+        throw Object.assign(new Error('session lost'), { code: 'DEVICE_ERROR' })
+      },
+      tapOn: async () => ({})
+    }
+    let failure: unknown
+    try {
+      await tapSelectAll(device)
+    } catch (error) {
+      failure = error
+    }
+    expect(String(failure)).to.include('session lost')
+  })
+})
+
+describe("the app's own Back", function () {
+  const bounds = { x: 0, y: 100, width: 80, height: 60 }
+  const systemBack: PublicNode = {
+    id: 'com.android.systemui:id/back',
+    text: 'Back',
+    bounds: { x: 300, y: 2300, width: 100, height: 100 }
+  }
+
+  it("finds the app's Back beside the three-button navigation bar's", function () {
+    const app: PublicNode = { text: 'Back', bounds }
+    expect(appBack([systemBack, app])).to.equal(app)
+  })
+
+  it("finds nothing when only the system's Back is on screen, as at the app's root on a Galaxy", function () {
+    expect(appBack([systemBack, { text: 'Chat', bounds }])).to.equal(undefined)
+  })
+
+  it('finds nothing on a gesture-navigation phone at the root', function () {
+    expect(appBack([{ text: 'Chat', bounds }])).to.equal(undefined)
+  })
+})
+
+describe("reading a Galaxy's screen", function () {
+  it("leaves out the three-button navigation bar's buttons and keeps the status bar", function () {
+    const nodes = flattenPublicHierarchy({
+      type: 'Root',
+      children: [
+        { id: 'com.android.systemui:id/status_bar', type: 'FrameLayout' },
+        { id: 'app-header-back', label: 'Back', type: 'Button' },
+        {
+          id: 'com.android.systemui:id/back',
+          label: 'Back',
+          type: 'ImageView'
+        },
+        {
+          id: 'com.android.systemui:id/home',
+          label: 'Home',
+          type: 'ImageView'
+        },
+        {
+          id: 'com.android.systemui:id/recent_apps',
+          label: 'Recents',
+          type: 'ImageView'
+        }
+      ]
+    })
+    expect(nodes.map(node => node.id)).to.deep.equal([
+      undefined,
+      'com.android.systemui:id/status_bar',
+      'app-header-back'
+    ])
+  })
+})
+
+describe("an entity's section chips", function () {
+  const screen = { x: 0, y: 0, width: 393, height: 852 }
+  const tabBar: PublicNode[] = [
+    { text: 'Videos', bounds: { x: 88, y: 773, width: 85, height: 54 } },
+    { text: 'Schedule', bounds: { x: 152, y: 773, width: 89, height: 54 } }
+  ]
+  /** The chip row scrolled `left` points, as on an iPhone 15 at 393 wide. */
+  const chipRow = (left: number): PublicNode[] =>
+    [
+      ['Videos', 16, 82],
+      ['Schedule', 105, 100],
+      ['Team', 212, 72],
+      ['Stats', 291, 73],
+      ['Chats', 372, 75]
+    ].map(([text, x, width]) => ({
+      text: String(text),
+      bounds: { x: Number(x) - left, y: 241, width: Number(width), height: 48 }
+    }))
+
+  /** A device that shows `screens` in turn, the last one from then on. */
+  function chips(screens: PublicNode[][]): {
+    calls: string[]
+    device: Parameters<typeof tapSectionChip>[0]
+  } {
+    const calls: string[] = []
+    let shown = 0
+    return {
+      calls,
+      device: {
+        hierarchy: async () => {
+          const nodes = screens[Math.min(shown, screens.length - 1)]
+          shown++
+          return [{ text: 'TeamStation', bounds: screen }, ...nodes]
+        },
+        swipe: async args => {
+          calls.push(`swipe ${String(args.start)} ${String(args.end)}`)
+          return {}
+        },
+        tapOnPoint: async args => {
+          calls.push(`tap ${String(args.point)}`)
+          return {}
+        }
+      }
+    }
+  }
+
+  it("waits for the entity's page to draw its chips, past the tab bar's Videos and Schedule", async function () {
+    const { device, calls } = chips([
+      tabBar,
+      tabBar,
+      [...chipRow(80), ...tabBar]
+    ])
+    await tapSectionChip(device, 'Chats', 2000)
+    expect(calls).to.deep.equal(['tap 330,265'])
+  })
+
+  it('swipes the row at its own height until the chip is whole', async function () {
+    const { device, calls } = chips([chipRow(0), chipRow(80)])
+    await tapSectionChip(device, 'Chats', 2000)
+    expect(calls).to.deep.equal(['swipe 80%,31% 20%,31%', 'tap 330,265'])
+  })
+
+  it('fails when the page never draws its chips', async function () {
+    const { device, calls } = chips([tabBar])
+    let failure: unknown
+    try {
+      await tapSectionChip(device, 'Chats', 300)
+    } catch (error) {
+      failure = error
+    }
+    expect(String(failure)).to.include('The section chips must be on screen')
+    expect(calls).to.deep.equal([])
+  })
+})
