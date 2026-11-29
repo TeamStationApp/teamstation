@@ -76,6 +76,7 @@ import {
   type TileBuffer,
   toLeaveOut
 } from './buffering'
+import type { DirectorTimeline } from './directorTimeline'
 import {
   aspectOf,
   dragSlots,
@@ -169,6 +170,12 @@ export interface MultiCamProps {
    * playlist was closed under it (`PlayIntent.isLive`).
    */
   isLive?: (videoId: string) => Promise<boolean>
+  /**
+   * The auto-director's timeline, when the grid is showing it: the angles
+   * take three quadrants and the one on air is drawn in the upper right.
+   * Web only.
+   */
+  director?: DirectorTimeline | null
 }
 
 export interface MultiCamOptions {
