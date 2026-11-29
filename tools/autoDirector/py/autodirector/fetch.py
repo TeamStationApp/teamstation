@@ -27,6 +27,7 @@ from typing import Any, Callable, Iterable, Protocol
 
 MOUNT = Path("/mnt/autodirector-corpus")
 ANGLES_DIR = MOUNT / "angles"
+STAGE = Path("/root/autodirector-stage")
 SECRET_IN_TEXT = re.compile(r"(videos/[^/\s]+?-)([0-9a-f]{4})[0-9a-f]{28}(?=/)")
 
 
@@ -142,16 +143,24 @@ def fetch_angle(
     out: Path,
     run: Callable[[list[str]], int] = lambda command: subprocess.run(command).returncode,
     workers: int = 16,
+    stage: Path = STAGE,
 ) -> str:
-    """Puts one angle at ``out``; ``skipped`` when it is already there unchanged."""
+    """Puts one angle at ``out``; ``skipped`` when it is already there unchanged.
+
+    Everything is put together on the Droplet's own disk and only the finished
+    file is moved onto the volume. The volume is network storage that a few
+    hundred small writes at once bring to a standstill; one sequential copy of
+    the result is what it is good at.
+    """
     if is_done(out, plan):
         return "skipped"
     out.parent.mkdir(parents=True, exist_ok=True)
-    partial = out.with_suffix(".partial.mp4")
+    stage.mkdir(parents=True, exist_ok=True)
+    partial = stage / f"{plan.video_id}.partial.mp4"
     if plan.kind == "mp4":
         store.download(plan.keys[0], partial)
     else:
-        pieces = out.with_suffix(".pieces")
+        pieces = stage / f"{plan.video_id}.pieces"
         pieces.mkdir(exist_ok=True)
         names = [key.rsplit("/", 1)[1] for key in plan.keys]
         with ThreadPoolExecutor(max_workers=workers) as pool:
@@ -161,7 +170,7 @@ def fetch_angle(
         if run(join_command(playlist, partial)) != 0:
             raise RuntimeError(f"ffmpeg could not join {plan.video_id}")
         shutil.rmtree(pieces)
-    partial.replace(out)
+    shutil.move(partial, out)
     done_file(out).write_text(json.dumps({"tag": plan.tag, "bytes": out.stat().st_size}))
     return "fetched"
 

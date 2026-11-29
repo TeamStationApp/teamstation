@@ -69,12 +69,13 @@ def test_plans_a_single_mp4_and_a_fragmented_angle():
 def test_fetches_both_layouts_then_skips_them_on_a_rerun(tmp_path):
     store = FakeStore()
     logged: list[str] = []
-    do = lambda s, plan, out: fetch.fetch_angle(s, plan, out, run=joined, workers=2)
+    do = lambda s, plan, out: fetch.fetch_angle(s, plan, out, run=joined, workers=2, stage=tmp_path / "stage")
     counts = fetch.fetch_all(store, manifest(), root=tmp_path, log=logged.append, fetch=do)
     assert counts == {"fetched": 2, "skipped": 0, "failed": 0}
     assert (tmp_path / "vid_new.mp4").read_text() == "MP4BYTES"
     assert (tmp_path / "vid_old.mp4").read_text() == "IAB"
-    assert not (tmp_path / "vid_old.pieces").exists()
+    assert not (tmp_path / "stage" / "vid_old.pieces").exists()
+    assert not list((tmp_path / "stage").glob("*.partial.mp4"))
 
     store.downloads.clear()
     again = fetch.fetch_all(store, manifest(), root=tmp_path, log=logged.append, fetch=do)
@@ -84,7 +85,7 @@ def test_fetches_both_layouts_then_skips_them_on_a_rerun(tmp_path):
 
 def test_refetches_an_angle_whose_objects_changed(tmp_path):
     store = FakeStore()
-    do = lambda s, plan, out: fetch.fetch_angle(s, plan, out, run=joined)
+    do = lambda s, plan, out: fetch.fetch_angle(s, plan, out, run=joined, stage=tmp_path / "stage")
     fetch.fetch_all(store, manifest(), root=tmp_path, log=lambda _: None, fetch=do)
     store.objects[MP4_PREFIX + "video.mp4"] = "NEWER-BYTES"
     counts = fetch.fetch_all(store, manifest(), root=tmp_path, log=lambda _: None, fetch=do)
@@ -96,7 +97,7 @@ def test_limits_to_the_named_splits(tmp_path):
     store = FakeStore()
     counts = fetch.fetch_all(
         store, manifest(), root=tmp_path, splits={"test"}, log=lambda _: None,
-        fetch=lambda s, p, o: fetch.fetch_angle(s, p, o, run=joined),
+        fetch=lambda s, p, o: fetch.fetch_angle(s, p, o, run=joined, stage=tmp_path / "stage"),
     )
     assert counts["fetched"] == 1
     assert [one["videoId"] for one in fetch.angles_of(manifest(), {"train"})] == ["vid_old"]
@@ -123,7 +124,7 @@ def test_a_failed_join_raises(tmp_path):
     store = FakeStore()
     plan = fetch.plan_angle(store, "vid_old", HLS_PREFIX)
     with pytest.raises(RuntimeError, match="ffmpeg could not join vid_old"):
-        fetch.fetch_angle(store, plan, tmp_path / "vid_old.mp4", run=lambda command: 1)
+        fetch.fetch_angle(store, plan, tmp_path / "vid_old.mp4", run=lambda command: 1, stage=tmp_path / "stage")
 
 
 def test_refuses_playlists_that_do_not_add_up():
