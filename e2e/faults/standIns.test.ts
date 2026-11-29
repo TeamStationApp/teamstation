@@ -24,6 +24,7 @@ import {
   gateEvent,
   logForwarded,
   placesQueryKey,
+  refuseRequest,
   scriptedPlacesAnswer,
   standInRoute,
   type StandIns,
@@ -37,6 +38,7 @@ async function host(
 ): Promise<{ server: Server; url: string }> {
   const server = createServer((req, res) => {
     if (beaconRoute(standIns, req, res)) return
+    if (refuseRequest(standIns, req, res)) return
     if (gateEvent(standIns, req, res, () => res.end())) return
     const url = new URL(req.url ?? '/', 'http://faults')
     const route = url.pathname.slice('/__e2e/'.length)
@@ -246,6 +248,67 @@ describe('the stack stand-ins', function () {
       expect(refused.body.error).matches(/places script|answer is null/)
     }
     expect(standIns.places.size).equals(0)
+  })
+
+  it('answers matching requests with the refusal until it is cleared, and counts them', async function () {
+    const refuse = `${served.url}/__e2e/refuse`
+    expect(
+      (
+        await call(refuse, 'PUT', {
+          method: 'GET',
+          pattern: '^/api/v1/teams/[^/]+/roster$',
+          status: 503
+        })
+      ).body
+    ).deep.equals({
+      refusal: {
+        method: 'GET',
+        pattern: '^/api/v1/teams/[^/]+/roster$',
+        status: 503,
+        hits: 0
+      }
+    })
+    expect(
+      await call(`${served.url}/api/v1/teams/t1/roster`, 'GET')
+    ).deep.equals({
+      status: 503,
+      body: {
+        code: 'unavailable',
+        message: 'The fault server refused this request'
+      }
+    })
+    // Another method or path goes on as before.
+    expect(
+      (await call(`${served.url}/api/v1/teams/t1/roster`, 'PUT', {})).status
+    ).equals(404)
+    expect((await call(`${served.url}/api/v1/teams/t1`, 'GET')).status).equals(
+      404
+    )
+    expect((await call(refuse, 'GET')).body.refusal.hits).equals(1)
+    await call(refuse, 'PUT', {
+      pattern: '^/api/v1/games/g1/events$',
+      status: 400,
+      body: { code: 'badRequest', message: 'edit refused' }
+    })
+    expect(
+      await call(`${served.url}/api/v1/games/g1/events`, 'POST', {})
+    ).deep.equals({
+      status: 400,
+      body: { code: 'badRequest', message: 'edit refused' }
+    })
+    expect((await call(refuse, 'PUT', null)).body).deep.equals({
+      refusal: null
+    })
+    expect(
+      (await call(`${served.url}/api/v1/games/g1/events`, 'POST', {})).status
+    ).equals(404)
+    for (const bad of [
+      { pattern: '/no-anchor', status: 503 },
+      { pattern: '^/x', status: 200 },
+      { method: 'get', pattern: '^/x', status: 503 }
+    ]) {
+      expect((await call(refuse, 'PUT', bad)).status).equals(400)
+    }
   })
 
   it('counts the beacon and lists the requests it forwarded', async function () {
