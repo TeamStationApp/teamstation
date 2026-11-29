@@ -2,6 +2,12 @@ import type { FixtureAccount, FixtureManifest } from '../../core/fixtures'
 import { readJson } from '../../core/readback'
 import { BlockedError } from '../../core/result'
 import type { HarnessContext, Surface, WebSession } from '../../core/spec'
+import {
+  type FocusNode,
+  focusOf,
+  readTextField,
+  readTextFields
+} from '../../core/typeInto'
 import { appLink } from '../app/pointAtStack'
 import { clearSignInLimits, serverKeptOnHubPhone } from '../coach/coachApp'
 import { emptyPitcherTarget } from '../emptyPitcherTarget'
@@ -20,6 +26,8 @@ export interface Node {
   id?: string
   type?: string
   enabled?: boolean
+  /** Where the tree reports focus (Android's does; iOS's and the web's do not). */
+  focused?: boolean
   bounds?: { x: number; y: number; width: number; height: number }
   children?: Node[]
 }
@@ -50,10 +58,20 @@ export function literal(text: string): string {
 }
 
 /**
- * How long a step waits between looks, for a control to be drawn, and for
- * the account page to answer a Sign out.
+ * How long a step waits between looks, for a control to be drawn, for the
+ * account page to answer a Sign out, and for a typed field to settle.
  */
-export const timing = { step: 500, draw: 15000, signOut: 20000 }
+export const timing = {
+  step: 500,
+  draw: 15000,
+  signOut: 20000,
+  /** For a pressed field to take focus while another reports it. */
+  focus: 2000,
+  /** With no node reporting focus (iOS, the web), for the tree to report any. */
+  anyFocus: 500,
+  /** For a typed field's value to read back as typed. */
+  readBack: 1500
+}
 
 export const pause = async (ms = timing.step): Promise<void> => {
   await new Promise(resolve => setTimeout(resolve, ms))
@@ -348,18 +366,95 @@ export function scorerOn(
     }
     throw new Error(`${label} never came clear on screen`)
   }
-  const input = async (label: string, value: string): Promise<void> => {
-    const field = (await nodes())
-      .filter(
-        node =>
-          (textOf(node) === label || node.id === label) &&
-          /TextField|EditText|textbox/i.test(node.type ?? 'TextField')
-      )
-      .at(-1)
-    if (field?.bounds == null) throw new Error(`No field ${label}`)
-    await centre(field)
+  /** Whether `node` is the text field `label` names. */
+  const fieldNamed = (node: Node, label: string): boolean =>
+    (textOf(node) === label || node.id === label) &&
+    /TextField|EditText|textbox/i.test(node.type ?? 'TextField')
+  /**
+   * Presses the field and, where the tree reports focus, waits for it to
+   * hold it: a focus move a Return started can still be under way, and
+   * text typed then goes to the field losing focus.
+   */
+  const focus = async (field: Node, label: string): Promise<void> => {
+    const holds = (node: FocusNode): boolean => fieldNamed(node, label)
+    const focusTiming = {
+      focusMs: timing.focus,
+      anyFocusMs: timing.anyFocus
+    }
+    for (let press = 1; press <= 2; press++) {
+      await centre(field)
+      if ((await focusOf(m, holds, focusTiming)) !== 'elsewhere') return
+    }
+    throw new Error(`${label} never took focus: another field kept it`)
+  }
+  /**
+   * What the field holds once it reads `value`, or by the deadline; nothing
+   * where the surface gives a field no value (Android, the web's tree).
+   */
+  const settled = async (
+    label: string,
+    value: string
+  ): Promise<string | undefined> => {
+    const until = Date.now() + timing.readBack
+    for (;;) {
+      const actual = await readTextField(m, label)
+      if (actual == null || actual === value || Date.now() >= until)
+        return actual
+      await pause(Math.min(timing.step, 100))
+    }
+  }
+  /** Clears the field and types `value`, once it holds focus. */
+  const write = async (
+    field: Node,
+    label: string,
+    value: string
+  ): Promise<void> => {
+    await focus(field, label)
     await m.eraseText({ characters: 200 })
     if (value !== '') await m.inputText({ text: value })
+  }
+  /**
+   * Puts back any other field that typing `label` changed from what it held
+   * in `before`: text typed while a Return's focus move is under way goes
+   * to the field losing focus.
+   */
+  const restoreStrays = async (
+    label: string,
+    before: Map<string, string> | undefined
+  ): Promise<void> => {
+    if (before == null) return
+    const after = await readTextFields(m)
+    for (const [name, held] of before) {
+      const now = after?.get(name)
+      if (name === label || now == null || now === held) continue
+      const stray = (await nodes())
+        .filter(node => fieldNamed(node, name))
+        .at(-1)
+      if (stray?.bounds == null)
+        throw new Error(
+          `${name} went from ${JSON.stringify(held)} to ${JSON.stringify(now)} while typing ${label}`
+        )
+      await write(stray, name, held)
+    }
+  }
+  const input = async (label: string, value: string): Promise<void> => {
+    const field = (await nodes()).filter(node => fieldNamed(node, label)).at(-1)
+    if (field?.bounds == null) throw new Error(`No field ${label}`)
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      await focus(field, label)
+      const before = await readTextFields(m)
+      await m.eraseText({ characters: 200 })
+      if (value !== '') await m.inputText({ text: value })
+      await restoreStrays(label, before)
+      // An empty value is not read back: XCUITest reports a placeholder.
+      if (value === '') return
+      const actual = await settled(label, value)
+      if (actual == null || actual === value) return
+      if (attempt === 2)
+        throw new Error(
+          `${label} holds ${JSON.stringify(actual)} after typing ${JSON.stringify(value)} twice`
+        )
+    }
   }
   const keyboardUp = async (): Promise<boolean> =>
     flat((await m.hierarchy()) as Node).some(node => node.type === 'Keyboard')

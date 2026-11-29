@@ -1,6 +1,13 @@
 import { expect } from 'chai'
 
-import { typeInto, typeIntoField, valueFromHierarchy } from './typeInto'
+import {
+  readTextField,
+  readTextFields,
+  textFieldValue,
+  typeInto,
+  typeIntoField,
+  valueFromHierarchy
+} from './typeInto'
 
 describe('valueFromHierarchy', function () {
   it('reads a JSON field value by its identifier', function () {
@@ -29,6 +36,49 @@ describe('valueFromHierarchy', function () {
       )
     ).equals(undefined)
     expect(valueFromHierarchy('{', 'Password')).equals(undefined)
+  })
+})
+
+describe('textFieldValue', function () {
+  const raw =
+    '<XCUIElementTypeStaticText name="Last Name" value="Last Name"/>' +
+    '<XCUIElementTypeTextField name="Last Name" value="Lopez &amp; Co"/>' +
+    '<XCUIElementTypeStaticText name="Jersey Number" value="Jersey Number"/>' +
+    '<XCUIElementTypeTextField name="Jersey Number"/>' +
+    '<XCUIElementTypeTextField name=""/>'
+
+  it("reads a text field's value past the static label that shares its name", async function () {
+    expect(textFieldValue(raw, 'Last Name')).equals('Lopez & Co')
+    expect(textFieldValue(raw, 'Jersey Number')).equals('')
+    expect(textFieldValue(raw, 'Absent')).equals(undefined)
+    expect(
+      textFieldValue(
+        JSON.stringify({ nodes: [{ identifier: 'Last Name', value: 'x' }] }),
+        'Last Name'
+      )
+    ).equals('x')
+    expect(
+      await readTextField({ hierarchyRaw: async () => raw }, 'Last Name')
+    ).equals('Lopez & Co')
+    expect(await readTextField({}, 'Last Name')).equals(undefined)
+    expect(
+      await readTextField({ hierarchyRaw: async () => ' ' }, 'Last Name')
+    ).equals(undefined)
+  })
+
+  it('reads every named text field, or nothing where none is valued', async function () {
+    const held = await readTextFields({ hierarchyRaw: async () => raw })
+    expect([...(held ?? [])]).deep.equals([
+      ['Last Name', 'Lopez & Co'],
+      ['Jersey Number', '']
+    ])
+    expect(
+      await readTextFields({ hierarchyRaw: async () => '<hierarchy/>' })
+    ).equals(undefined)
+    expect(
+      await readTextFields({ hierarchyRaw: async () => '{"nodes":[]}' })
+    ).equals(undefined)
+    expect(await readTextFields({})).equals(undefined)
   })
 })
 
