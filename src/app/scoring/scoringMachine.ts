@@ -667,7 +667,10 @@ function reduce(state: ScoringState, event: ScoringEvent): ScoringState {
       ),
       ...inningStartOf(state),
       generation: state.generation + 1,
-      ...(event.readOnly === true ? { readOnly: true } : {})
+      ...(event.readOnly === true ? { readOnly: true } : {}),
+      ...(event.keepHistory === true
+        ? { past: state.past, checkpoints: state.checkpoints }
+        : {})
     }
   if (event.type === 'END_GAME')
     return accepted(state, 'End game', next => {

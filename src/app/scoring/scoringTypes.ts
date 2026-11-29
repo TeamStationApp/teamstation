@@ -415,6 +415,11 @@ export type ScoringEvent =
       session: ScoringSessionState
       log: ScoringAction[]
       readOnly?: boolean
+      /**
+       * The log is the screen's own with only a read's reconciled rosters
+       * after it: what was scored here, and its Undo, stand.
+       */
+      keepHistory?: boolean
     }
   | { type: 'SWITCH_SIDE'; side: BatSide }
   /**

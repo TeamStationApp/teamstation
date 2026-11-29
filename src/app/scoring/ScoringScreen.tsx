@@ -2492,6 +2492,7 @@ function ScoringPanel(props: {
     const canAdopt = (): boolean =>
       follow.current.current(generation) &&
       (!deferForInput || (followAllowed.current && !fingerDown.current))
+    const scored = props.game.scoredActions
     const changed = await props.game.reload(canAdopt)
     if (!canAdopt()) {
       stale.current = true
@@ -2519,21 +2520,29 @@ function ScoringPanel(props: {
     // The server's copy can read back differently with the same plays
     // (its players in another order). Then the screen is the game
     // already, and keeps its Undo history; only another scorer's plays
-    // start it again from the server's.
+    // start it again from the server's. A read that only reconciled the
+    // team rosters adds them after the screen's own log, which keeps its
+    // Undo history too.
+    const keepHistory =
+      !oldUnresolved &&
+      sameActions(scored, props.game.scoredActions) &&
+      sameActions(shownLog.current.slice(0, scored.length), scored)
     if (
       changed &&
       !sameActions(shownLog.current, props.game.actions) &&
       canAdopt() &&
-      follow.current.adopt(generation)
+      // Following nobody, the screen stays the scorer's.
+      (keepHistory || follow.current.adopt(generation))
     ) {
       // A remote snapshot is display state, not a newly authored save. In
       // particular opening a decided play can synthesize its close locally.
       refreshedLog.current = refreshed.log
       dispatch({
         type: 'RESET',
-        following: !oldUnresolved,
+        following: !oldUnresolved && !keepHistory,
         session: refreshed.session,
-        log: refreshed.log
+        log: refreshed.log,
+        ...(keepHistory ? { keepHistory } : {})
       })
     }
     // A roster-triggered read may defer behind a save or another read. The
