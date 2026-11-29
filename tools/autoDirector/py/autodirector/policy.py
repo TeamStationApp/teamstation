@@ -3,8 +3,9 @@
 At every step the scorer gives the game state, the ball's zone, and a score
 for each angle. The rule for the state picks a wanted angle:
 
-- ``pitcherCatcher`` — in ``set`` or ``pitch``, the camera behind the plate
-  (``home``) when the game has it, else the angle scoring highest;
+- ``pitcherCatcher`` — in ``set`` or ``pitch``, the camera looking in at the
+  plate from beyond the mound (``home``) when the game has it, else the angle
+  scoring highest;
 - ``ballZone`` — in ``inPlay``, the angle whose camera covers the ball's zone
   best, ties broken by score; the highest-scoring angle when the zone is
   unknown;
@@ -30,10 +31,14 @@ NO_BACK_SEC = 4.0
 LEAD = 0.15
 
 COVERAGE: dict[str, dict[str, int]] = {
-    # How well each camera covers each zone: 2 best, 1 usable, 0 not.
-    "first": {"infieldR": 2, "foulR": 2, "outfieldR": 2, "infieldC": 1, "outfieldC": 1, "home": 1},
-    "third": {"infieldL": 2, "foulL": 2, "outfieldL": 2, "infieldC": 1, "outfieldC": 1, "home": 1},
-    "home": {"home": 2, "infieldC": 2, "outfieldC": 2, "infieldL": 1, "infieldR": 1, "outfieldL": 1, "outfieldR": 1},
+    # How well each camera covers each zone: 2 best, 1 usable, 0 not. The
+    # names are where the rig puts the cameras: `first` and `third` behind
+    # home plate on either side, looking out, so each sees the far side of the
+    # field across the diamond best; `home` beyond the mound, looking in at the
+    # plate, so it sees the pitcher, the batter and plays at home.
+    "first": {"infieldL": 2, "outfieldL": 2, "outfieldC": 2, "foulL": 2, "infieldC": 1, "infieldR": 1, "outfieldR": 1, "foulR": 1},
+    "third": {"infieldR": 2, "outfieldR": 2, "outfieldC": 2, "foulR": 2, "infieldC": 1, "infieldL": 1, "outfieldL": 1, "foulL": 1},
+    "home": {"home": 2, "infieldC": 2, "infieldL": 1, "infieldR": 1},
 }
 
 

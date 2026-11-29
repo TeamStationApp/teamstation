@@ -124,9 +124,10 @@ def test_pitcher_and_catcher_means_home_when_the_game_has_it():
     assert policy.wanted(step(0, "pitch", F=0.9, T=0.1), {"F": "first", "T": "third"}, None) == ("F", "pitcherCatcher")
 
 
-def test_a_ball_to_right_field_goes_to_the_first_base_camera():
-    assert policy.wanted(step(0, "inPlay", "outfieldR", F=0.2, T=0.1, H=0.9), SLOTS, "H") == ("F", "ballZone")
-    assert policy.wanted(step(0, "inPlay", "outfieldL", F=0.2, H=0.9), {"F": "first", "H": "home"}, "F") == ("H", "ballZone")
+def test_a_ball_to_right_field_goes_to_the_third_base_camera_across_the_diamond():
+    assert policy.wanted(step(0, "inPlay", "outfieldR", F=0.2, T=0.1, H=0.9), SLOTS, "H") == ("T", "ballZone")
+    assert policy.wanted(step(0, "inPlay", "outfieldL", F=0.2, H=0.9), {"F": "first", "H": "home"}, "H") == ("F", "ballZone")
+    assert policy.wanted(step(0, "inPlay", "home", F=0.9, H=0.2), {"F": "first", "H": "home"}, "F") == ("H", "ballZone")
     assert policy.wanted(step(0, "inPlay", "unknown", F=0.2, T=0.8, H=0.1), SLOTS, "H") == ("T", "ballZone")
     assert policy.wanted(step(0, "playAtBase", F=0.2, T=0.8, H=0.1), SLOTS, "H") == ("T", "runnerAtBase")
 
@@ -141,7 +142,7 @@ def test_cuts_last_two_and_a_half_seconds_and_never_cut_straight_back():
     series = [
         step(0, "set", F=0.1, T=0.1, H=0.5),
         step(1, "inPlay", "outfieldR"),  # too soon after the first cut
-        step(3, "inPlay", "outfieldR"),  # cut to first
+        step(3, "inPlay", "outfieldR"),  # cut to third, across the diamond
         step(5, "set", F=0.1, T=0.1, H=0.5),  # back to home within 4 s of leaving it? left at 3, so no
         step(7.5, "set", F=0.1, T=0.1, H=0.5),  # now allowed
         step(8, "inPlay", "outfieldL"),  # too soon
@@ -150,11 +151,11 @@ def test_cuts_last_two_and_a_half_seconds_and_never_cut_straight_back():
     cuts = policy.direct(series, SLOTS)
     assert [(c.wall_ms, c.video_id, c.rule) for c in cuts] == [
         (0, "H", "pitcherCatcher"),
-        (3000, "F", "ballZone"),
+        (3000, "T", "ballZone"),
         (7500, "H", "pitcherCatcher"),
-        (10500, "T", "ballZone"),
+        (10500, "F", "ballZone"),
     ]
-    assert policy.on_air_at(cuts, 2999) == "H" and policy.on_air_at(cuts, 3000) == "F" and policy.on_air_at(cuts, -1) is None
+    assert policy.on_air_at(cuts, 2999) == "H" and policy.on_air_at(cuts, 3000) == "T" and policy.on_air_at(cuts, -1) is None
     assert 0 <= cuts[1].confidence <= 1
     assert policy.confidence(policy.Step(0, "set", "home", {"H": 1.0}), "H") == 1.0
 
