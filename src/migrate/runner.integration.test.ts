@@ -119,8 +119,34 @@ describe('migrations', function () {
     expect(second.alreadyApplied.length).equals(migrations.length)
   })
 
-  it('rolls back the group coordinates, the solver limit, the push notifications, the covered administrators, the imported records, scheduling and device sessions, then scoring authorship and the statistics rebuild before scoring mutation and game plans', async () => {
+  it('rolls back the sponsor features, the scoreboard late rows index, the umpire notifications, the refresh notices, the umpire sort, the dropped chat age columns, the umpire availability, the hidden chat history, the league umpire chat, the age bands, the group coordinates, the solver limit, the push notifications, the covered administrators, the imported records, scheduling and device sessions, then scoring authorship and the statistics rebuild before scoring mutation and game plans', async () => {
     await migrateUp(pool, migrations)
+    expect(await migrateDown(pool, migrations)).deep.equals([
+      '131sponsorFeatures'
+    ])
+    expect(await migrateDown(pool, migrations)).deep.equals([
+      '131scoreboardLateRows'
+    ])
+    expect(await migrateDown(pool, migrations)).deep.equals([
+      '130umpireNotifications'
+    ])
+    expect(await migrateDown(pool, migrations)).deep.equals([
+      '130refreshNotices'
+    ])
+    expect(await migrateDown(pool, migrations)).deep.equals(['129umpireSort'])
+    expect(await migrateDown(pool, migrations)).deep.equals([
+      '129dropChatAgeConfirmations'
+    ])
+    expect(await migrateDown(pool, migrations)).deep.equals([
+      '128umpireAvailability'
+    ])
+    expect(await migrateDown(pool, migrations)).deep.equals([
+      '128chatHiddenHistory'
+    ])
+    expect(await migrateDown(pool, migrations)).deep.equals([
+      '127leagueUmpireChat'
+    ])
+    expect(await migrateDown(pool, migrations)).deep.equals(['127ageBands'])
     expect(await migrateDown(pool, migrations)).deep.equals([
       '126groupCoordinates'
     ])
@@ -274,18 +300,34 @@ describe('migrations', function () {
     await migrateUp(pool, migrations)
   })
 
-  it('adds and removes the chat age confirmation columns', async () => {
+  it('adds the chat age confirmation columns, and drops them again with 129', async () => {
     await migrateUp(pool, migrations)
     await migrateDown(pool, migrations, afterCoach.length)
     const before = await schemaSnapshot(pool)
     expect((await migrateUp(pool, migrations)).applied).deep.equals(
       afterCoach.map(item => item.name)
     )
-    const columns = await pool.query<{ column_name: string }>(
-      `select column_name from information_schema.columns
-      where table_name = 'users' and column_name like 'chat_age_%' order by 1`
-    )
-    expect(columns.rows.map(row => row.column_name)).deep.equals([
+    const chatAgeColumns = async (): Promise<string[]> =>
+      (
+        await pool.query<{ column_name: string }>(
+          `select column_name from information_schema.columns
+          where table_name = 'users' and column_name like 'chat_age_%' order by 1`
+        )
+      ).rows.map(row => row.column_name)
+    // Every migration run: the age bands replaced them.
+    expect(await chatAgeColumns()).deep.equals([])
+    // The runner rolls back by name: those named after 129 go down first,
+    // newest name first, then 129 itself.
+    const newer = migrations
+      .map(item => item.name)
+      .filter(name => name > '129dropChatAgeConfirmations')
+      .sort()
+      .reverse()
+    expect(await migrateDown(pool, migrations, newer.length + 1)).deep.equals([
+      ...newer,
+      '129dropChatAgeConfirmations'
+    ])
+    expect(await chatAgeColumns()).deep.equals([
       'chat_age_confirmed_at',
       'chat_age_source'
     ])
@@ -306,9 +348,13 @@ describe('migrations', function () {
         })
     expect(refused).equals(3)
     await pool.query('delete from users where id = $1', [userIdOfGumbo(703)])
-    expect(await migrateDown(pool, migrations, afterCoach.length)).deep.equals(
-      afterCoach.map(item => item.name).reverse()
-    )
+    // 129 and every migration named after it are down already.
+    const left = afterCoach
+      .map(item => item.name)
+      .filter(name => name < '129dropChatAgeConfirmations')
+      .sort()
+      .reverse()
+    expect(await migrateDown(pool, migrations, left.length)).deep.equals(left)
     expect(await schemaSnapshot(pool)).deep.equals(before)
     await migrateUp(pool, migrations)
   })
@@ -677,7 +723,17 @@ for (const history of ['oauth', 'chat', 'deployed'] as const) {
           '123coveredAdmins',
           '124pushNotifications',
           '125solverLimit',
-          '126groupCoordinates'
+          '126groupCoordinates',
+          '127ageBands',
+          '127leagueUmpireChat',
+          '128chatHiddenHistory',
+          '128umpireAvailability',
+          '129dropChatAgeConfirmations',
+          '129umpireSort',
+          '130refreshNotices',
+          '130umpireNotifications',
+          '131scoreboardLateRows',
+          '131sponsorFeatures'
         ])
       expect(result.alreadyApplied).deep.equals(priorNames)
       const { rows } = await pool.query(

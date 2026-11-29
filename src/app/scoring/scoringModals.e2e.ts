@@ -3,10 +3,21 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
 
+import type { Browser } from 'puppeteer'
 import { PerspectiveCamera, Vector3 } from 'three'
 
 import { modalFixture } from '../../../e2e/fixtures/scoringModalsFixture'
+import { emptyPitcherTarget } from '../../../e2e/rigs/emptyPitcherTarget'
+import {
+  installSceneProbe,
+  maestroDriver,
+  setTrajectory,
+  tapFielder
+} from '../../../e2e/rigs/fieldPointer'
 import { turnWheel, wheelAt, wheelValue } from '../../../e2e/rigs/iosWheel'
+import { browserSession } from '../../../e2e/rigs/refinementsMaestro'
+import { recordOf } from '../../common/scoring/gumbo'
+import type { StoredGame } from '../../common/scoring/session'
 import { applyFieldCamera } from '../field/cameraModel'
 import { BASES, createPlayers } from '../field/fieldModel'
 import { runnerTargets } from './runnerDrag'
@@ -23,8 +34,11 @@ const { MaestroD } = clientRequire('maestro-d')
 
 async function main(): Promise<void> {
   const surface = required('SCORING_MODAL_SURFACE')
-  assert(['safari', 'native'].includes(surface))
+  const chromium = surface === 'chromium'
+  assert(['safari', 'native', 'chromium'].includes(surface))
+  if (chromium) assert.equal(process.env.SCORING_MODAL_SECTION, 'endGame')
   const native = surface === 'native'
+  const nativeAppId = process.env.SCORING_APP_ID ?? 'app.teamstation.app'
   const baseline = process.env.SCORING_MODAL_BASELINE === '1'
   const phase = baseline ? 'before' : 'after'
   const artifacts = resolve(required('SCORING_ARTIFACT_DIR'))
@@ -40,28 +54,32 @@ async function main(): Promise<void> {
   const fixture = await modalFixture(assetUrl, fixturePort)
   const daemon = await MaestroD.connect({
     name: daemonName,
-    spawn: false
+    ...(chromium ? { bin: required('MAESTRO_D_BIN') } : { spawn: false })
   }).catch(async (error: unknown) => {
     await fixture.close()
     throw error
   })
-  const m = await daemon
-    .attach({
+  let browser: Browser | undefined
+  const m = await (async () => {
+    if (chromium) {
+      const session = await browserSession(daemon, device, 430, 932, artifacts)
+      browser = session.browser
+      await installSceneProbe(session.page)
+      return session.m
+    }
+    return await daemon.attach({
       device,
       platform: 'ios',
-      appId: native ? 'app.teamstation.app' : 'com.apple.mobilesafari',
+      appId: native ? nativeAppId : 'com.apple.mobilesafari',
       artifacts: 'on-failure',
       waitForIdleTimeout: 500,
       stepDelay: 250
     })
-    .catch(async (error: unknown) => {
-      try {
-        daemon.close()
-      } finally {
-        await fixture.close()
-      }
-      throw error
-    })
+  })().catch(async (error: unknown) => {
+    daemon.close()
+    await fixture.close()
+    throw error
+  })
   interface Node {
     text?: string
     type?: string
@@ -102,12 +120,29 @@ async function main(): Promise<void> {
   }
   const tap = async (text: string): Promise<void> => {
     console.log('Tap', text)
+    if (!native && !chromium && text === 'Assign P') {
+      const window = flat(await m.hierarchy()).find(
+        node => node.type === 'Window'
+      )?.bounds
+      assert(window != null)
+      const { x, y } = emptyPitcherTarget(await m.screenshot(), window.width)
+      await m.tapOn({ point: `${Math.round(x)},${Math.round(y)}` })
+      return
+    }
+    if (chromium) {
+      await m.tapOn({
+        css: `[aria-label="${text}"]:not([aria-disabled="true"])`,
+        timeout: 15000
+      })
+      return
+    }
     if (native) {
       const id = text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
       const defensivePlayer = text.startsWith('Assign P #')
-      if (!defensivePlayer) await m.assertVisible({ id, timeout: 15000 })
+      const label = { text: `^${id}$`, timeout: 15000 }
+      if (!defensivePlayer) await m.assertVisible(label)
       if (text !== 'Create Player' && text !== 'Cancel' && !defensivePlayer) {
-        await m.tapOn({ id, timeout: 15000 })
+        await m.tapOn(label)
         await new Promise(resolve => setTimeout(resolve, 500))
         return
       }
@@ -141,7 +176,19 @@ async function main(): Promise<void> {
           (text.startsWith('Undo ') && node.text?.startsWith(text) === true)) &&
         node.bounds != null
     )
+    const segment = ['Roster', 'Lineup', 'Defense'].includes(text)
+      ? nodes.find(node => node.type !== 'StaticText')
+      : undefined
     const node =
+      segment ??
+      nodes
+        .filter(
+          node =>
+            node.type === 'Button' ||
+            node.type === 'Switch' ||
+            node.type === 'TextField'
+        )
+        .at(-1) ??
       nodes.at(-1) ??
       flat(hierarchy)
         .filter(node => node.text === text && node.bounds != null)
@@ -160,6 +207,10 @@ async function main(): Promise<void> {
     }
   }
   const shown = async (text: string): Promise<void> => {
+    if (chromium) {
+      await m.assertVisible({ text, timeout: 20000 })
+      return
+    }
     if (!native) {
       // Read the browser accessibility tree rather than the driver's cached
       // visibility, which can include clipped or underlying modal controls.
@@ -205,20 +256,25 @@ async function main(): Promise<void> {
     console.log('Captured', state, phase)
   }
   let browserOpened = false
-  const open = async (missing = false): Promise<void> => {
+  const open = async (
+    missing = false,
+    existingGame?: string
+  ): Promise<void> => {
     if (native) {
       await m.stopApp()
       await m.launchApp()
     }
-    const gameId = fixture.reset(missing)
+    const gameId = existingGame ?? fixture.reset(missing)
     const link = native
       ? `teamstation://games/${gameId}/score`
       : `${required('SCORING_TEST_URL')}/games/${gameId}/score?capture=${phase}`
-    if (!native && browserOpened) {
-      await m.tapOn({ id: 'TabBarItemTitle' })
-      await m.eraseText()
-      await m.inputText({ text: link })
-      await m.pressKey('Enter')
+    if (!native && !chromium && browserOpened) {
+      const endpoint = await driver()
+      const result = await m.eval(
+        `http.post(${JSON.stringify(endpoint + '/url')},{body:${JSON.stringify({ url: link, bundleId: 'com.apple.mobilesafari', idleTimeoutMs: 1500 })}})`
+      )
+      assert.equal(result.status, 200)
+      assert(JSON.parse(result.body).value?.error == null)
     } else if (native) {
       const readyUntil = Date.now() + 45000
       while (Date.now() < readyUntil) {
@@ -236,7 +292,7 @@ async function main(): Promise<void> {
       }
       const endpoint = await driver()
       const result = await m.eval(
-        `http.post(${JSON.stringify(endpoint + '/url')},{body:${JSON.stringify({ url: link, bundleId: 'app.teamstation.app', idleTimeoutMs: 1500 })}})`
+        `http.post(${JSON.stringify(endpoint + '/url')},{body:${JSON.stringify({ url: link, bundleId: nativeAppId, idleTimeoutMs: 1500 })}})`
       )
       assert.equal(result.status, 200)
       assert(JSON.parse(result.body).value?.error == null)
@@ -252,7 +308,8 @@ async function main(): Promise<void> {
     )
     await new Promise(resolve => setTimeout(resolve, 1500))
     await shown('^Open scoring menu$')
-    await shown(missing ? 'Assign a pitcher' : '^Ball$')
+    if (existingGame == null)
+      await shown(missing ? 'Assign a pitcher' : '^Ball$')
     console.log('Opened synthetic game', gameId)
   }
   const menu = async (label: string): Promise<void> => {
@@ -266,7 +323,12 @@ async function main(): Promise<void> {
         const nodes = flat(await m.hierarchy())
         const screen = nodes.find(node => node.type === 'Window')?.bounds
         assert(screen != null)
-        const target = nodes.filter(node => node.text === text).at(-1)?.bounds
+        const target = nodes
+          .filter(
+            node =>
+              node.text === text || node.text?.startsWith(text + ',') === true
+          )
+          .at(-1)?.bounds
         if (
           target != null &&
           target.height > 0 &&
@@ -289,17 +351,33 @@ async function main(): Promise<void> {
         const nodes = flat(await m.hierarchy())
         const screen = nodes.find(node => node.type === 'Window')?.bounds
         assert(screen != null)
-        const target = nodes.filter(node => node.text === text).at(-1)?.bounds
+        const target = nodes
+          .filter(
+            node =>
+              node.text === text || node.text?.startsWith(text + ',') === true
+          )
+          .at(-1)?.bounds
+        const rosterFooter = nodes.find(
+          node => node.text === 'Save Rosters'
+        )?.bounds
+        const form = nodes.some(node => node.text === 'First Name')
+        const limit =
+          rosterFooter != null && !form
+            ? rosterFooter.y - 6
+            : screen.height - (text === 'Done' ? 100 : 110)
         if (
           target != null &&
           target.y >= 80 &&
-          target.y + target.height <=
-            screen.height - (text === 'Done' ? 100 : 110)
+          target.y + target.height <= limit
         )
           return
         const endpoint = await driver()
+        const x = Math.round(screen.width * 0.65)
+        const high = 270
+        const low = Math.round(Math.min(screen.height - 200, limit - 45))
+        const above = target != null && target.y < 80
         const result = await m.eval(
-          `http.post(${JSON.stringify(endpoint + '/wda/dragfromtoforduration')}, {body:${JSON.stringify({ fromX: Math.round(screen.width * 0.65), fromY: Math.round(screen.height - 200), toX: Math.round(screen.width * 0.65), toY: 280, duration: 0.001 })}})`
+          `http.post(${JSON.stringify(endpoint + '/wda/dragfromtoforduration')}, {body:${JSON.stringify({ fromX: x, fromY: above ? high : low, toX: x, toY: above ? low : high, duration: 0.001 })}})`
         )
         assert.equal(result.status, 200)
         await new Promise(resolve => setTimeout(resolve, 500))
@@ -307,7 +385,7 @@ async function main(): Promise<void> {
       assert.fail(`Browser action must remain reachable: ${text}`)
     }
     await m.scrollUntilVisible({
-      element: { text: `^${text}$` },
+      element: { text: `^${text}(,.*)?$` },
       direction: 'DOWN',
       timeout: 15000
     })
@@ -332,7 +410,18 @@ async function main(): Promise<void> {
           break
         await m.pressKey('Enter')
       }
-    } else await tap('Done')
+    } else if (flat(await m.hierarchy()).some(node => node.type === 'Keyboard'))
+      await tap('Done')
+  }
+  const exitConfirmation = async (): Promise<void> => {
+    fixture.refuseWrites(true)
+    await tap('Ball')
+    await shown('Fixture scoring edit refused')
+    await menu('Exit Current Game')
+    await shown('Discard and Exit')
+    await capture('exit')
+    await tap('Cancel')
+    fixture.refuseWrites(false)
   }
   const behavior = async (): Promise<void> => {
     await open()
@@ -357,11 +446,14 @@ async function main(): Promise<void> {
     await shown('Undo Ball')
     await tap('Undo Ball')
     await menu('Set Team Rosters')
-    await tap('Home')
-    await tap('Away')
+    await tap('Home Team')
+    await tap('Away Team')
     await tap('Defense')
     await tap('Lineup')
+    await tap('Roster')
+    await reach('Create Player')
     await tap('Create Player')
+    await shown('^First Name$')
     await input('First Name', 'Jose')
     await m.pressKey('Enter')
     await input('Last Name', 'Ramirez')
@@ -386,12 +478,41 @@ async function main(): Promise<void> {
     await finishKeyboard()
     await reach('Create Player')
     await tap('Create Player')
-    await shown('Gerrit Cole')
-    await shown('Jose Ramirez')
+    await reach('Gerrit Cole')
+    await shown(
+      'Gerrit Cole, jersey 12, bats right, throws right, edit settings'
+    )
+    await reach('Jose Ramirez')
+    await shown(
+      'Jose Ramirez, jersey 11, bats switch, throws left, positions P, SS, edit settings'
+    )
     await tap('Save Rosters')
     await shown('Undo Set team roster')
+    // Undo removes the scorer’s confirmation. Reading team membership can
+    // add the new accounts back to the game as an unconfirmed roster action.
+    const savedRoster = (book: StoredGame): boolean =>
+      [
+        ...book.plays,
+        ...(book.currentPlay == null ? [] : [book.currentPlay])
+      ].some(
+        play =>
+          recordOf(play, {
+            away: { id: 'away' },
+            home: { id: 'home' }
+          })?.actions.some(
+            action =>
+              action.type === 'lineup' &&
+              action.kind === 'roster' &&
+              action.confirmed?.includes('away') === true &&
+              action.confirmed.includes('home')
+          ) === true
+      )
+    await waitForBook(savedRoster, 'the saved game roster')
     await menu('Set Team Rosters')
-    await shown('Gerrit Cole')
+    await reach('Gerrit Cole')
+    await shown(
+      'Gerrit Cole, jersey 12, bats right, throws right, edit settings'
+    )
     await tap('Cancel')
     await shown('Undo ')
     const restoredUndo = flat(await m.hierarchy()).find(
@@ -399,8 +520,13 @@ async function main(): Promise<void> {
     )?.text
     assert(restoredUndo != null)
     await tap(restoredUndo)
+    await waitForBook(book => !savedRoster(book), 'the undone game roster')
     await menu('Set Team Rosters')
-    assert(!flat(await m.hierarchy()).some(node => node.text === 'Gerrit Cole'))
+    // Undo reverses the game edit. The created team account still exists.
+    await reach('Gerrit Cole')
+    await shown(
+      'Gerrit Cole, jersey 12, bats right, throws right, edit settings'
+    )
     await tap('Cancel')
     for (const [label, undo] of [
       ['End Half Inning', 'Undo End half inning'],
@@ -414,6 +540,99 @@ async function main(): Promise<void> {
     console.log(
       'PASS settings controls and persistence, pitch/undo boundary, player submit/reset, position pills, roster save/reopen/undo, confirmation/undo'
     )
+  }
+  const waitForBook = async (
+    matches: (game: StoredGame) => boolean,
+    description: string
+  ): Promise<StoredGame> => {
+    const until = Date.now() + 20000
+    do {
+      const book = fixture.stored()
+      if (matches(book)) return book
+      await new Promise(resolve => setTimeout(resolve, 100))
+    } while (Date.now() < until)
+    throw new Error(`Timed out waiting for ${description}`)
+  }
+  const endGameBehavior = async (): Promise<void> => {
+    await open()
+    await tap('Ball')
+    await menu('End Game')
+    await shown('The open at-bat is saved with its pitches')
+    await tap('Cancel')
+    await shown('Undo Ball')
+    await menu('End Game')
+    await tap('Confirm End Game')
+    await waitForBook(
+      game =>
+        game.plays.map(play => play.result.eventType).join(',') ===
+          'ts_at_bat_ended,final_score' && game.currentPlay == null,
+      'the interrupted at-bat and final score'
+    )
+    await tap('Undo End game')
+    await shown('1 balls 0 strikes')
+    await tap('Undo Ball')
+
+    await tap('Swing in Play')
+    await tap('Single')
+    const gameId = fixture.loaded()
+    const live = await waitForBook(
+      game =>
+        Array.isArray(game.currentPlay?.playEvents) &&
+        game.currentPlay.playEvents.some(
+          event => event.details?.isInPlay === true
+        ),
+      'the pitch in play'
+    )
+    await menu('End Game')
+    await shown('The pitch in play is left out of the book')
+    await tap('Confirm End Game')
+    await waitForBook(
+      game =>
+        game.currentPlay == null &&
+        game.plays.length === 1 &&
+        game.plays[0].result.eventType === 'final_score',
+      'a final score with no filed pitch'
+    )
+    await open(false, gameId)
+    await tap('Undo Last play')
+    const restored = await waitForBook(
+      game => game.currentPlay != null && game.plays.length === 0,
+      'the reopened batted ball'
+    )
+    assert.deepEqual(
+      restored.currentPlay?.playEvents,
+      live.currentPlay?.playEvents
+    )
+
+    await openErrorDecision()
+    await tap('End Game')
+    await shown('What is still undecided is left undecided')
+    await tap('Cancel')
+    await shown('Who committed the error')
+    await tap('End Game')
+    await tap('Confirm End Game')
+    const filed = await waitForBook(
+      game => game.currentPlay == null && game.plays.length === 2,
+      'the chosen result and final score'
+    )
+    assert.equal(filed.plays[0].result.eventType, 'field_error')
+
+    await open()
+    await menu('Set Team Rosters')
+    await shown('Roster')
+    await tap('Cancel')
+    await menu('End Game')
+    await shown('End the game at Owls 0, Hawks 0')
+    await tap('Cancel')
+    await tap('More')
+    await tap('Place a Runner (Tiebreaker)')
+    await tap('End Game')
+    await tap('Cancel')
+    await shown('Place runner on base')
+    await tap('End Game')
+    await tap('Confirm End Game')
+    await shown('Game over')
+    console.log('PASS End Game, Cancel and Undo from live scoring decisions')
   }
   const field = async (): Promise<{
     rect: NonNullable<Node['bounds']>
@@ -468,6 +687,40 @@ async function main(): Promise<void> {
     )
     await new Promise(resolve => setTimeout(resolve, 4000))
   }
+  const openErrorDecision = async (): Promise<void> => {
+    await open()
+    await tap('Swing in Play')
+    await tap('Error')
+    if (chromium) {
+      const pointer = maestroDriver(m)
+      await tapFielder(pointer, 'P')
+      await setTrajectory(pointer)
+    } else {
+      const pitchField = await field()
+      const pitcher = createPlayers().find(player => player.id === 'P')!
+      const pitcherPoint = pitchField.project(
+        pitcher.position.x,
+        pitcher.position.z,
+        5
+      )
+      await point(pitcherPoint.x, pitcherPoint.y)
+      await shown('Drag up and down for ball trajectory')
+      await new Promise(resolve => setTimeout(resolve, 2000))
+      await m.dragAndDrop({
+        from: {
+          point: `${Math.round(pitcherPoint.x)},${Math.round(pitcherPoint.y)}`
+        },
+        to: {
+          point: `${Math.round(pitcherPoint.x)},${Math.round(pitcherPoint.y - 15)}`
+        },
+        holdDuration: 100,
+        duration: 500
+      })
+    }
+    await shown('Finish defensive play')
+    await tap('Finish defensive play')
+    await shown('Who committed the error')
+  }
   const advancedSheets = async (): Promise<void> => {
     await open()
     // Safari exposes canvas fallback text even while WebGL renders. These
@@ -514,41 +767,22 @@ async function main(): Promise<void> {
       await capture('runner-out')
       await tap('Cancel')
     }
-    await open()
-    await tap('Swing in Play')
-    await tap('Error')
-    const pitchField = await field()
-    const pitcher = createPlayers().find(player => player.id === 'P')!
-    const pitcherPoint = pitchField.project(
-      pitcher.position.x,
-      pitcher.position.z,
-      5
-    )
-    await point(pitcherPoint.x, pitcherPoint.y)
-    await shown('Drag up and down for ball trajectory')
-    await new Promise(resolve => setTimeout(resolve, 2000))
-    await m.dragAndDrop({
-      from: {
-        point: `${Math.round(pitcherPoint.x)},${Math.round(pitcherPoint.y)}`
-      },
-      to: {
-        point: `${Math.round(pitcherPoint.x)},${Math.round(pitcherPoint.y - 15)}`
-      },
-      holdDuration: 100,
-      duration: 500
-    })
-    await shown('Finish defensive play')
-    await tap('Finish defensive play')
-    await shown('Who committed the error')
+    await openErrorDecision()
     await capture('error-credit')
     await tap('Cancel')
   }
   try {
-    await m.stopApp({
-      appId: native ? 'app.teamstation.app' : 'com.apple.mobilesafari'
-    })
-    await m.launchApp({ stopApp: true })
-    await m.setOrientation({ orientation: 'PORTRAIT' })
+    if (!chromium) {
+      await m.stopApp({
+        appId: native ? nativeAppId : 'com.apple.mobilesafari'
+      })
+      await m.launchApp({ stopApp: true })
+      await m.setOrientation({ orientation: 'PORTRAIT' })
+    }
+    if (process.env.SCORING_MODAL_SECTION === 'endGame') {
+      await endGameBehavior()
+      return
+    }
     if (process.env.SCORING_MODAL_SECTION === 'preview') {
       if (!native)
         await m.openLink({ link: required('SCORING_TEST_URL'), browser: true })
@@ -583,9 +817,16 @@ async function main(): Promise<void> {
       return
     }
     if (
-      !['advanced', 'error'].includes(process.env.SCORING_MODAL_SECTION ?? '')
+      !['advanced', 'error', 'behavior'].includes(
+        process.env.SCORING_MODAL_SECTION ?? ''
+      )
     )
       await open()
+    if (process.env.SCORING_MODAL_SECTION === 'exit') {
+      await exitConfirmation()
+      console.log('PASS permanently refused scoring edit and cancelled exit')
+      return
+    }
     if (process.env.SCORING_MODAL_SECTION === 'overrideNumbers') {
       assert(native, 'This regression requires native layout, not a browser')
       await menu('Overrides')
@@ -693,6 +934,7 @@ async function main(): Promise<void> {
     }
     if (process.env.SCORING_MODAL_SECTION === 'behavior') {
       await behavior()
+      if (!baseline) await endGameBehavior()
       assert.deepEqual(fixture.unexpected, [])
       return
     }
@@ -829,9 +1071,12 @@ async function main(): Promise<void> {
       }
       await menu('Set Team Rosters')
       await shown('^Save Rosters$')
+      await tap('Lineup')
       await capture('roster-lineup')
       await tap('Defense')
       await capture('roster-defense')
+      await tap('Roster')
+      await reach('Create Player')
       await tap('Create Player')
       await shown('^First Name$')
       await capture('create-player')
@@ -865,13 +1110,7 @@ async function main(): Promise<void> {
         await capture(state)
         await tap('Cancel')
       }
-      fixture.pauseWrites(true)
-      await tap('Ball')
-      await menu('Exit Current Game')
-      await shown('Discard and Exit')
-      await capture('exit')
-      await tap('Cancel')
-      fixture.pauseWrites(false)
+      await exitConfirmation()
     }
     if (
       ['basic', 'player', 'additional'].includes(
@@ -907,13 +1146,15 @@ async function main(): Promise<void> {
             JSON.stringify(await m.hierarchy(), null, 2)
           )
         }
-        await m.setOrientation({ orientation: 'PORTRAIT' })
+        if (!chromium) await m.setOrientation({ orientation: 'PORTRAIT' })
       } finally {
+        await browser?.disconnect()
         await m.detach()
       }
     } finally {
       try {
-        daemon.close()
+        if (chromium) await daemon.shutdown()
+        else daemon.close()
       } finally {
         await fixture.close()
       }

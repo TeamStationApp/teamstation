@@ -1,4 +1,10 @@
-import { type Kysely, type RawBuilder, type Selectable, sql } from 'kysely'
+import {
+  type Kysely,
+  type RawBuilder,
+  type Selectable,
+  type SelectQueryBuilder,
+  sql
+} from 'kysely'
 
 import { forbidden, notFound } from '../../common/errors'
 import type { GroupRef } from '../../common/groupCreation'
@@ -6,16 +12,22 @@ import {
   CHAT_DEVICE_APPROVAL,
   type GuardianTerms,
   isSchedulingNews,
+  isUmpireNotice,
   LOCAL_COPY_EXPIRING,
   type Notification,
   type PlayerAddTerms,
-  RECORDING_UPLOAD
+  RECORDING_UPLOAD,
+  UMPIRE_MISSING_SLOTS
 } from '../../common/notifications'
 import type { Role } from '../../common/roles'
-import { adminScopes, guardedRows, roleScopes } from '../access'
+import { adminScopes, guardedRows, guardiansOf, roleScopes } from '../access'
 import { onePerson } from '../admin/people'
 import type { Actor } from '../auth/sessions'
-import type { Database, NotificationEventsTable } from '../db/database'
+import type {
+  Database,
+  GroupRequestsTable,
+  NotificationEventsTable
+} from '../db/database'
 import {
   mayAnswerPlayerAdd,
   rejoinedSince,
@@ -31,9 +43,15 @@ import {
 } from '../groups/requests'
 import { canScheduleFor, currentActor } from '../groups/rights'
 import { heldAt } from '../invites/grants'
+import {
+  isSlotNotice,
+  type SlotNoticeMetadata,
+  slotNoticeText
+} from '../umpires/notices'
 import { shortNamesOf, userNames } from '../users/nameBook'
 import { fullNamesFor, type Reader, readerOf } from '../users/readerNames'
 import { survivorsOf } from '../users/survivors'
+import { pendingInformationWhere, PLAYER_ADD_REJECTED } from './pending'
 import {
   grantInformation,
   type PlayerRemovedMetadata,
@@ -59,7 +77,10 @@ interface PageNames {
   people: ReadonlyMap<string, string>
   /** Each group a grant names, by `kind:id` (`groupNames`). */
   groups: ReadonlyMap<string, string>
-  /** The short name of each player a removal notice names, by user id. */
+  /**
+   * The short name of each player a removal notice names, and of each umpire
+   * a sign-up or withdrawal names, by user id.
+   */
   players: ReadonlyMap<string, string>
   /**
    * Whom of the players the page's notices and requests name, and their
@@ -139,6 +160,17 @@ async function informationFor(
     title = said.title
     description = said.description
   }
+  // An umpire who signed up or withdrew is named as they are now, as this
+  // reader may read them.
+  if (isSlotNotice(event.source_type)) {
+    const slot = event.metadata as SlotNoticeMetadata
+    if (slot.umpireId != null)
+      title = slotNoticeText(
+        event.source_type,
+        names.players.get(slot.umpireId) ?? '',
+        slot
+      )
+  }
   // A reminder waits on its owner until they dismiss it or the upload lands,
   // which settles it the same way. So does the warning that a copy expires.
   const reminder = isReminderType(event.source_type)
@@ -176,9 +208,16 @@ async function informationFor(
   // they dismiss it; there is nothing to do but read it.
   const removal =
     event.source_type === PLAYER_ADD_REJECTED && receipt?.dismissed_at == null
+  // So is the day's missing-umpires digest to the admin it lists games for;
+  // the next day's sweep settles it, with a new digest or with none
+  // (`recordUmpireDigests`).
+  const digest =
+    event.source_type === UMPIRE_MISSING_SLOTS && receipt?.dismissed_at == null
   const row: Listed = {
-    // A removal waits until dismissed, with nothing to do but read it.
-    news: removal,
+    // A removal or a digest waits until dismissed, with nothing to do but
+    // read it. `pendingInformationWhere` (`pending.ts`) lists them too, for
+    // Pending's read and the bell: change both together.
+    news: removal || digest,
     id: event.id,
     requestId: link == null ? event.id : event.source_id,
     type: event.source_type,
@@ -197,6 +236,13 @@ async function informationFor(
     ...(reminder
       ? { gameId: metadata.gameId, liveStreamId: metadata.liveStreamId }
       : {}),
+    ...(isUmpireNotice(event.source_type)
+      ? Object.fromEntries(
+          (['leagueId', 'gameId'] as const)
+            .filter(key => metadata[key] != null)
+            .map(key => [key, metadata[key]])
+        )
+      : {}),
     ...(isSchedulingNews(event.source_type)
       ? Object.fromEntries(
           (['gameId', 'venueId', 'leagueId', 'seasonId', 'teamId'] as const)
@@ -212,8 +258,9 @@ async function informationFor(
  * What a page of notices names, in one read of `users` and one of each kind
  * of group: the actor of every grant and of every claim a person decided,
  * the sender of every request, and the group of every grant; and in one more
- * read of `users`, the player of every removal notice, in full for a reader
- * who may read them in full. Whom the reader reads in full is found once for
+ * read of `users`, the player of every removal notice and the umpire of
+ * every sign-up and withdrawal, in full for a reader who may read them in
+ * full. Whom the reader reads in full is found once for
  * every player the page names, requests' players among them, so no notice
  * asks again.
  */
@@ -240,7 +287,10 @@ async function pageNames(
   const removed = events.flatMap(event =>
     event.source_type === PLAYER_ADD_REJECTED
       ? [(event.metadata as PlayerRemovedMetadata).userId]
-      : []
+      : isSlotNotice(event.source_type) &&
+          (event.metadata as Partial<SlotNoticeMetadata>).umpireId != null
+        ? [(event.metadata as SlotNoticeMetadata).umpireId]
+        : []
   )
   // A notice and a player add name a merged player as his survivor (as
   // `shortNamesOf` does): ask of both. A guardian request names him as he is.
@@ -330,16 +380,16 @@ function compareRows(
 
 /**
  * Whether a notification waits on this person: a request they can answer, or
- * an upload reminder they have not dismissed. These are Pending, and light
- * the bell. A grant or a scheduling notice is accepted when it is recorded,
+ * an upload reminder, removal or missing-umpires digest they have not
+ * dismissed. These are Pending, and light the bell. A grant, a scheduling
+ * notice or an umpire sign-up or withdrawal is accepted when it is recorded,
  * so it is History from the start.
  */
-function isNews(row: Listed): boolean {
+export function isPendingRow(row: Listed): boolean {
   return row.canAct || row.news
 }
 
-/** The notice a team's roster managers get when a player's side rejected an add. */
-export const PLAYER_ADD_REJECTED = 'playerAddRejected'
+export { PLAYER_ADD_REJECTED }
 
 /**
  * A request as this person's notification, or null when it is not theirs.
@@ -559,21 +609,23 @@ function rowsOfPlayers(teamIds: string[]): RawBuilder<string> {
   )`
 }
 
-/** SQL selects candidate requests; live side checks govern disclosure and the pending dot. */
-export async function inbox(
+/**
+ * The requests that may be this person's notifications, as one query: SQL
+ * selects the candidates, and `notificationFor`'s live side checks decide
+ * what each discloses and whether it lights the bell. The inbox and the
+ * badge read the same candidates.
+ */
+export async function candidateRequests(
   db: Kysely<Database>,
   actor: Actor,
-  options: {
-    history?: boolean
-    sent?: boolean
-    cursor?: string
-    limit?: number
-  } = {},
-  clock: Clock = realClock
+  clock: Clock
 ): Promise<{
-  items: Notification[]
-  hasPending: boolean
-  nextCursor: string | null
+  fresh: Actor
+  rows: SelectQueryBuilder<
+    Database,
+    'group_requests',
+    Selectable<GroupRequestsTable>
+  >
 }> {
   const fresh = await currentActor(db, actor)
   const scopes = await adminScopes(db, fresh.userId, fresh.isAdmin)
@@ -734,60 +786,37 @@ export async function inbox(
       ])
     )
   }
+  return { fresh, rows }
+}
+
+/** SQL selects candidate requests; live side checks govern disclosure and the pending dot. */
+export async function inbox(
+  db: Kysely<Database>,
+  actor: Actor,
+  options: {
+    history?: boolean
+    sent?: boolean
+    cursor?: string
+    limit?: number
+  } = {},
+  clock: Clock = realClock
+): Promise<{
+  items: Notification[]
+  hasPending: boolean
+  nextCursor: string | null
+}> {
+  const { fresh, rows } = await candidateRequests(db, actor, clock)
   const found = await rows.orderBy('sent_at', 'asc').orderBy('id').execute()
   // History lists every piece of information; the other tabs read only
-  // undismissed upload reminders, which wait in Pending and light the bell.
-  // Grants and scheduling notices are History from the moment they are
-  // recorded.
+  // undismissed upload reminders, removals and missing-umpires digests, which
+  // wait in Pending and light the bell. Grants, scheduling notices and umpire
+  // sign-ups and withdrawals are History from the moment they are recorded.
   const information = await db
     .selectFrom('notification_events')
     .selectAll()
     .where('source_type', '!=', 'groupRequest')
     .$if(options.history !== true, query =>
-      query.where(eb =>
-        eb.or([
-          eb.and([
-            eb('source_type', '=', CHAT_DEVICE_APPROVAL),
-            eb.exists(
-              eb
-                .selectFrom('chat_links')
-                .innerJoin(
-                  'chat_devices',
-                  'chat_devices.id',
-                  'chat_links.new_device_id'
-                )
-                .select('chat_links.id')
-                .whereRef('chat_links.id', '=', 'notification_events.source_id')
-                .where('chat_links.user_id', '=', fresh.userId)
-                .where('chat_links.box', 'is', null)
-                .where('chat_links.declined_at', 'is', null)
-                .where('chat_links.expires_at', '>', clock.now())
-                .where('chat_devices.revoked_at', 'is', null)
-            )
-          ]),
-          eb.and([
-            eb('source_type', 'in', [
-              RECORDING_UPLOAD,
-              LOCAL_COPY_EXPIRING,
-              PLAYER_ADD_REJECTED
-            ]),
-            eb.not(
-              eb.exists(
-                eb
-                  .selectFrom('notification_receipts')
-                  .select('notification_receipts.event_id')
-                  .whereRef(
-                    'notification_receipts.event_id',
-                    '=',
-                    'notification_events.id'
-                  )
-                  .where('notification_receipts.user_id', '=', fresh.userId)
-                  .where('notification_receipts.dismissed_at', 'is not', null)
-              )
-            )
-          ])
-        ])
-      )
+      query.where(eb => pendingInformationWhere(eb, fresh.userId, clock.now()))
     )
     .where(eb =>
       eb(eb.val(fresh.userId), '=', eb.fn.any('recorded_recipients'))
@@ -816,13 +845,13 @@ export async function inbox(
       { rank: rankOf(b), sentAt: b.sentAt, requestId: b.requestId }
     )
   )
-  const hasPending = projected.some(isNews)
+  const hasPending = projected.some(isPendingRow)
   let visible = projected.filter(row =>
     options.history === true
-      ? row.status !== 'pending' && !isNews(row)
+      ? row.status !== 'pending' && !isPendingRow(row)
       : options.sent === true
         ? row.canWithdraw
-        : isNews(row)
+        : isPendingRow(row)
   )
   if (options.cursor != null) {
     // The last row of the page before, rank and all, so a page that ended
@@ -952,4 +981,236 @@ export async function dismissNotification(
         .doUpdateSet({ viewed_at: now, dismissed_at: now })
     )
     .execute()
+}
+
+/** What the bell shows, and when it may change with nothing written. */
+export interface PendingAnswer {
+  hasPending: boolean
+  /** The next time a pending item expires, or null. */
+  nextExpiry: string | null
+}
+
+/**
+ * Who may answer one request beyond its sides' staff, as `candidateRequests`
+ * finds it for each of them: the owner of a verified address a side names,
+ * everybody it was already recorded for, a player's guardians (and the player
+ * of a player add), and, for a game, the admins of its season (`seasonIds`,
+ * answered as a season side). For the bell's notice, read once per request.
+ */
+export async function requestAnswerers(
+  db: Kysely<Database>,
+  requestId: string
+): Promise<{ userIds: string[]; seasonIds: string[] }> {
+  const request = await db
+    .selectFrom('group_requests')
+    .select(['kind', 'terms'])
+    .where('id', '=', requestId)
+    .executeTakeFirst()
+  if (request == null) return { userIds: [], seasonIds: [] }
+  const terms = (
+    typeof request.terms === 'string'
+      ? JSON.parse(request.terms)
+      : request.terms
+  ) as {
+    playerUserId?: unknown
+    userId?: unknown
+    game?: { seasonId?: unknown }
+  } | null
+  const addresses = (
+    await db
+      .selectFrom('group_request_sides')
+      .select('scope_id')
+      .where('request_id', '=', requestId)
+      .where('scope_type', '=', 'user')
+      .where('scope_id', 'like', 'email:%')
+      .execute()
+  ).map(side => side.scope_id.slice('email:'.length).toLowerCase())
+  const owners =
+    addresses.length === 0
+      ? []
+      : await db
+          .selectFrom('user_emails')
+          .select('user_id')
+          .where('verified_at', 'is not', null)
+          .where(sql<string>`lower(email)`, 'in', addresses)
+          .execute()
+  const recorded = await db
+    .selectFrom('notification_events')
+    .select('recorded_recipients')
+    .where('source_type', '=', 'groupRequest')
+    .where('source_id', '=', requestId)
+    .execute()
+  const player =
+    request.kind === 'guardian'
+      ? terms?.playerUserId
+      : request.kind === 'playerAdd'
+        ? terms?.userId
+        : undefined
+  const players = typeof player === 'string' ? [player] : []
+  const guardians = players.length === 0 ? [] : await guardiansOf(db, players)
+  const season = request.kind === 'game' ? terms?.game?.seasonId : undefined
+  return {
+    userIds: [
+      ...new Set([
+        ...owners.map(row => String(row.user_id)),
+        ...recorded.flatMap(row => row.recorded_recipients.map(String)),
+        ...guardians,
+        ...(request.kind === 'playerAdd' ? players : [])
+      ])
+    ],
+    seasonIds: typeof season === 'string' ? [season] : []
+  }
+}
+
+/** A read for one person, and who still waits on it. */
+interface SharedRead {
+  answer: Promise<PendingAnswer>
+  stop: AbortController
+  waiting: number
+  /** Whether it has begun reading: a caller arriving later waits for the next. */
+  readonly begun: boolean
+}
+
+/**
+ * Each person's read under way, and the one that starts once it ends, which
+ * every caller arriving meanwhile shares: so no caller is answered by a read
+ * that began before it asked, and there are at most two reads a person.
+ */
+const pendingReads = new Map<
+  string,
+  { current: SharedRead; next?: SharedRead }
+>()
+
+/**
+ * Whether anything waits on this person, as `inbox(...).hasPending` answers
+ * it, without building the inbox: pending information first, by the same
+ * clause, then the inbox's own candidate requests, each projected by
+ * `notificationFor`, until one is news. Nothing is named, sorted or paged.
+ * `nextExpiry` is the soonest a device approval or a candidate request still
+ * pending runs out, read whether or not something already waits. Callers
+ * asking for the same person at once share a read that began after they
+ * asked (`pendingReads`), which stops between requests once every caller's
+ * `signal` has aborted.
+ */
+export async function hasPendingNotifications(
+  db: Kysely<Database>,
+  actor: Actor,
+  clock: Clock = realClock,
+  signal?: AbortSignal
+): Promise<PendingAnswer> {
+  const key = actor.userId
+  /** A read that begins once `after` has settled, if it is given. */
+  const startRead = (after?: Promise<unknown>): SharedRead => {
+    const stop = new AbortController()
+    const at = { begun: false }
+    // Callers in the same turn share it: it reads from the next one on.
+    const begin = async (): Promise<PendingAnswer> => {
+      await Promise.resolve()
+      at.begun = true
+      return await pendingNow(db, actor, clock, stop.signal)
+    }
+    const read: SharedRead = {
+      stop,
+      waiting: 0,
+      get begun() {
+        return at.begun
+      },
+      answer:
+        after == null
+          ? begin()
+          : after.then(
+              async () => await begin(),
+              async () => await begin()
+            )
+    }
+    const done = (): void => {
+      const slot = pendingReads.get(key)
+      if (slot?.current !== read) return
+      if (slot.next == null) pendingReads.delete(key)
+      else pendingReads.set(key, { current: slot.next })
+    }
+    read.answer.then(done, done)
+    return read
+  }
+  let slot = pendingReads.get(key)
+  let shared: SharedRead
+  if (slot == null) {
+    shared = startRead()
+    pendingReads.set(key, { current: shared })
+  } else if (!slot.current.begun && !slot.current.stop.signal.aborted)
+    shared = slot.current
+  else if (slot.next != null && !slot.next.stop.signal.aborted)
+    shared = slot.next
+  else {
+    // The read under way began before this caller asked, or every caller
+    // left it: this one waits for the next, which starts when it ends.
+    shared = startRead(slot.current.answer)
+    slot = { current: slot.current, next: shared }
+    pendingReads.set(key, slot)
+  }
+  const read = shared
+  read.waiting++
+  let left = false
+  const leave = (): void => {
+    if (left) return
+    left = true
+    read.waiting--
+    if (read.waiting === 0) read.stop.abort()
+  }
+  if (signal?.aborted === true) leave()
+  else signal?.addEventListener('abort', leave, { once: true })
+  try {
+    return await read.answer
+  } finally {
+    signal?.removeEventListener('abort', leave)
+  }
+}
+
+async function pendingNow(
+  db: Kysely<Database>,
+  actor: Actor,
+  clock: Clock,
+  signal: AbortSignal
+): Promise<PendingAnswer> {
+  const now = clock.now()
+  const { fresh, rows } = await candidateRequests(db, actor, clock)
+  const information = await db
+    .selectFrom('notification_events')
+    .leftJoin('chat_links', join =>
+      join
+        .onRef('chat_links.id', '=', 'notification_events.source_id')
+        .on('notification_events.source_type', '=', CHAT_DEVICE_APPROVAL)
+    )
+    .select([
+      sql<number>`count(*)::int`.as('waiting'),
+      sql<Date | null>`min(chat_links.expires_at)`.as('expiry')
+    ])
+    .where('notification_events.source_type', '!=', 'groupRequest')
+    .where(eb => pendingInformationWhere(eb, fresh.userId, now))
+    .where(eb =>
+      eb(eb.val(fresh.userId), '=', eb.fn.any('recorded_recipients'))
+    )
+    .executeTakeFirstOrThrow()
+  const requestExpiry = await rows
+    .clearSelect()
+    .select(sql<Date | null>`min(expires_at)`.as('expiry'))
+    .where('status', '=', 'pending')
+    .where('expires_at', '>', now)
+    .executeTakeFirstOrThrow()
+  const expiries = [information.expiry, requestExpiry.expiry]
+    .filter((at): at is Date => at != null)
+    .map(at => new Date(at).getTime())
+  const nextExpiry =
+    expiries.length === 0 ? null : new Date(Math.min(...expiries)).toISOString()
+  if (information.waiting > 0) return { hasPending: true, nextExpiry }
+  const found = await rows.orderBy('sent_at', 'asc').orderBy('id').execute()
+  const none = new Map<string, string>()
+  const nobody = new Set<string>()
+  for (const request of found) {
+    if (signal.aborted) break
+    const row = await notificationFor(db, fresh, request, clock, none, nobody)
+    if (row != null && isPendingRow(row))
+      return { hasPending: true, nextExpiry }
+  }
+  return { hasPending: false, nextExpiry }
 }

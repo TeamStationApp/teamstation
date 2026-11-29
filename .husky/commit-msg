@@ -1,0 +1,3 @@
+# Commits carry one author: drop any Co-authored-by trailer a tool added.
+msg=$(grep -vi '^co-authored-by:' "$1" || true)
+printf '%s\n' "$msg" > "$1"

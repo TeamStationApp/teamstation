@@ -6,16 +6,20 @@ import { promisify } from 'node:util'
 
 import { expect } from 'chai'
 import type { Kysely } from 'kysely'
-import { after, before, describe, it } from 'mocha'
+import { after, afterEach, before, describe, it } from 'mocha'
 
 import { makeId } from '../../common/ids'
 import { addGame, addTeam, scratchDatabase } from '../../test/scoreboardKit'
 import type { Database } from '../db/database'
 import { startFakeSpace } from '../dev/fakeSpace'
+import { assignGameLogos } from '../sponsors/logos'
 import { ffmpegEncoders, remuxToHls } from './ffmpeg'
 import { ingestVideoFile, probeVideoFile } from './ingestFile'
+import { presignGetUrl } from './presign'
 import type { SpaceSettings } from './spacesHls'
+import { listSpaceObjectEntries } from './spacesVideo'
 import { boxesInFile, readFragment, readTracks } from './trackStarts'
+import { videoPrefix } from './videoPrefix'
 
 const run = promisify(execFile)
 const FFMPEG = process.env.TS_FFMPEG ?? '/opt/homebrew/bin/ffmpeg'
@@ -79,11 +83,13 @@ describe('a remux of sound whose priming is undeclared, through real ffmpeg', fu
 
   /** How far the sound's first fragment starts after the picture's. */
   async function soundAfterPicture(outDir: string): Promise<number> {
-    const path = join(outDir, 'video.mp4')
     let tracks = readTracks(Buffer.alloc(0))
-    for await (const moov of boxesInFile(path, 'moov'))
+    for await (const moov of boxesInFile(join(outDir, 'init.mp4'), 'moov'))
       tracks = readTracks(moov)
-    for await (const moof of boxesInFile(path, 'moof')) {
+    for await (const moof of boxesInFile(
+      join(outDir, 'seg000000.m4s'),
+      'moof'
+    )) {
       const runs = readFragment(moof, tracks)
       const picture = runs.find(one => one.kind === 'video')
       const sound = runs.find(one => one.kind === 'audio')
@@ -259,5 +265,276 @@ describe('what has to name an ingested video, in the commit that writes it', fun
       .executeTakeFirst()
     expect(row).equals(undefined)
     expect(await objects(videoId)).deep.equals([])
+  })
+
+  describe('U16 the game’s sponsor logo', function () {
+    const takeOf = async (
+      options: Partial<Parameters<typeof ingestVideoFile>[0]>
+    ): Promise<string> =>
+      (
+        await ingestVideoFile({
+          db: db!,
+          space,
+          ffmpegPath: FFMPEG,
+          file: join(dir, 'take.mp4'),
+          gameId,
+          kind: 'program',
+          title: 'Home Plate',
+          startAt: new Date(),
+          startAtSource: 'manual',
+          ...options
+        })
+      ).videoId
+
+    it('is given once the video is written, from when the recording began', async function () {
+      const leagueId = 'lea_ingest_logo'
+      await db!
+        .insertInto('leagues')
+        .values({ id: leagueId, name: 'American League' })
+        .execute()
+      const home = await db!
+        .selectFrom('games')
+        .select('home_team_id')
+        .where('id', '=', gameId)
+        .executeTakeFirstOrThrow()
+      await db!
+        .updateTable('teams')
+        .set({ league_id: leagueId })
+        .where('id', '=', home.home_team_id)
+        .execute()
+      await db!
+        .insertInto('sponsor_media')
+        .values({
+          id: 'smd_ingest_logo',
+          league_id: leagueId,
+          purpose: 'logo',
+          object_key: `sponsors/${leagueId}/smd_ingest_logo.png`,
+          content_type: 'image/png',
+          bytes: 100,
+          sha256: '0'.repeat(64),
+          width: 480,
+          height: 120,
+          created_by: null
+        })
+        .execute()
+      await db!
+        .insertInto('sponsor_logos')
+        .values({
+          id: 'slg_ingest_logo',
+          league_id: leagueId,
+          media_id: 'smd_ingest_logo',
+          name: 'Logo',
+          allocation: 10,
+          position: 1,
+          accepted_at: new Date(Date.now() - 60_000)
+        })
+        .execute()
+      const asked: Array<{ gameId: string; startedAt: Date; seen: number }> = []
+      const videoId = await takeOf({
+        assignLogos: async (trxDb, game, startedAt) => {
+          // Called after the commit: the video is there to be seen.
+          const seen = await trxDb
+            .selectFrom('videos')
+            .select('id')
+            .where('game_id', '=', game)
+            .execute()
+          asked.push({ gameId: game, startedAt, seen: seen.length })
+          return await assignGameLogos(trxDb, game, startedAt)
+        }
+      })
+      const row = await db!
+        .selectFrom('videos')
+        .select('start_at')
+        .where('id', '=', videoId)
+        .executeTakeFirstOrThrow()
+      expect(asked).to.have.length(1)
+      expect(asked[0].gameId).equals(gameId)
+      expect(asked[0].startedAt.getTime()).equals(
+        new Date(row.start_at!).getTime()
+      )
+      expect(asked[0].seen).greaterThan(0)
+      const placed = await db!
+        .selectFrom('game_sponsor_logos')
+        .select(['league_id', 'logo_id'])
+        .where('game_id', '=', gameId)
+        .execute()
+      expect(placed).deep.equals([
+        { league_id: leagueId, logo_id: 'slg_ingest_logo' }
+      ])
+      // The default, the real one, keeps the logo the game has.
+      await takeOf({})
+      expect(
+        await db!
+          .selectFrom('game_sponsor_logos')
+          .select('logo_id')
+          .where('game_id', '=', gameId)
+          .execute()
+      ).to.have.length(1)
+    })
+
+    it('leaves the recording in when giving the logo fails, and says so', async function () {
+      const said: string[] = []
+      const videoId = await takeOf({
+        assignLogos: async () => {
+          throw new Error('no logos today')
+        },
+        log: message => said.push(message)
+      })
+      const row = await db!
+        .selectFrom('videos')
+        .select('status')
+        .where('id', '=', videoId)
+        .executeTakeFirstOrThrow()
+      expect(row.status).equals('ready')
+      expect(said).deep.equals([
+        `ingest ${videoId}: sponsor logos: Error: no logos today`
+      ])
+    })
+  })
+})
+
+describe('an ingested take in the Space, segmented', function () {
+  this.timeout(120000)
+
+  let db: Kysely<Database> | undefined
+  let drop: (() => Promise<void>) | undefined
+  let store: Awaited<ReturnType<typeof startFakeSpace>> | undefined
+  let dir = ''
+  let gameId = ''
+  const space: SpaceSettings = {
+    bucket: 'test',
+    region: 'sfo3',
+    endpoint: '',
+    accessKeyId: 'k',
+    secretAccessKey: 's',
+    pathStyle: true
+  }
+
+  before(async function () {
+    dir = await mkdtemp(join(tmpdir(), 'tsIngestSegmented-'))
+    // Twenty seconds at a keyframe a second: four segments.
+    await run(FFMPEG, [
+      '-loglevel',
+      'error',
+      '-f',
+      'lavfi',
+      '-i',
+      'testsrc=duration=20:size=320x240:rate=30',
+      '-c:v',
+      'libx264',
+      '-g',
+      '30',
+      '-pix_fmt',
+      'yuv420p',
+      join(dir, 'take.mp4')
+    ])
+    ;({ db, drop } = await scratchDatabase('ingest_segmented'))
+    gameId = await addGame(db, {
+      homeTeamId: await addTeam(db, 'Pioneers'),
+      awayTeamId: await addTeam(db, 'Visitors'),
+      startAt: new Date()
+    })
+    store = await startFakeSpace({ space, dir: join(dir, 'space') })
+    space.endpoint = store.url
+  })
+
+  after(async function () {
+    if (store != null) {
+      await new Promise<void>(resolve =>
+        store!.server.close(() => {
+          resolve()
+        })
+      )
+    }
+    await drop?.()
+    if (dir !== '') await rm(dir, { recursive: true, force: true })
+  })
+
+  afterEach(function () {
+    store?.faults.clear()
+  })
+
+  const ingest = async (videoId: string): Promise<void> => {
+    await ingestVideoFile({
+      db: db!,
+      space,
+      ffmpegPath: FFMPEG,
+      file: join(dir, 'take.mp4'),
+      gameId,
+      kind: 'program',
+      title: 'Programme',
+      startAt: new Date(),
+      startAtSource: 'distributor',
+      videoId,
+      log: () => {}
+    })
+  }
+
+  /** Every object of the video, under any of its prefixes, with its size. */
+  const objects = async (
+    videoId: string
+  ): Promise<Array<{ name: string; size: number }>> =>
+    (await listSpaceObjectEntries(space, `videos/${videoId}`)).map(entry => ({
+      name: entry.key.split('/').slice(-1)[0],
+      size: entry.size
+    }))
+
+  it('holds the playlists, init.mp4 and its segments, and no single file', async function () {
+    const videoId = makeId('video')
+    await ingest(videoId)
+    const found = await objects(videoId)
+    const names = found.map(object => object.name).sort()
+    const segments = names.filter(name => /^seg\d{6}\.m4s$/.test(name))
+    expect(segments).deep.equals(
+      segments.map((_, i) => `seg${String(i).padStart(6, '0')}.m4s`)
+    )
+    expect(segments.length).greaterThanOrEqual(3)
+    expect(names).deep.equals(
+      ['init.mp4', 'master.m3u8', ...segments, 'video.m3u8'].sort()
+    )
+    expect(names).does.not.contain('video.mp4')
+
+    // The row's size is what the Space holds for it.
+    const row = await db!
+      .selectFrom('videos')
+      .select(['size_bytes', 'duration_sec', 'space_secret'])
+      .where('id', '=', videoId)
+      .executeTakeFirstOrThrow()
+    expect(Number(row.size_bytes)).equals(
+      found.reduce((sum, object) => sum + object.size, 0)
+    )
+    expect(row.duration_sec).equals(20)
+    const response = await fetch(
+      presignGetUrl({
+        ...space,
+        key: `${videoPrefix({ id: videoId, spaceSecret: row.space_secret })}video.m3u8`,
+        expiresSec: 60
+      })
+    )
+    expect(response.status).equals(200)
+    const playlist = await response.text()
+    expect(playlist).contains('#EXT-X-MAP:URI="init.mp4"')
+    expect(playlist).contains('seg000000.m4s')
+    expect(playlist).does.not.contain('BYTERANGE')
+  })
+
+  it('leaves the Space empty when a put fails after the third', async function () {
+    const videoId = makeId('video')
+    // The fourth object to go up, in upload order: init.mp4, then segments.
+    store!.faults.set({ method: 'PUT', key: /seg000002\.m4s$/, status: 500 })
+    let failure: unknown
+    try {
+      await ingest(videoId)
+    } catch (error) {
+      failure = error
+    }
+    expect(String(failure)).contains('500')
+    expect(await objects(videoId)).deep.equals([])
+    const row = await db!
+      .selectFrom('videos')
+      .select('id')
+      .where('id', '=', videoId)
+      .executeTakeFirst()
+    expect(row).equals(undefined)
   })
 })

@@ -188,7 +188,7 @@ describe('E1: the time each scoring action was taken', function () {
     for (;;) {
       await pause(1500)
       const pending = await probe<boolean>(
-        `document.querySelector('[aria-label="Save status"]') != null`
+        `document.querySelector('[data-testid="scoringSaveStatus"]') != null`
       )
       const held = await storedActions(token, gameId)
       const now = JSON.stringify(held)
@@ -273,8 +273,7 @@ describe('E1: the time each scoring action was taken', function () {
     }
   })
 
-  // Skipped until #362: the pitch buttons can stay disabled after a strikeout.
-  it.skip('stamps every action on the server clock and keeps the times through an Undo and a later correction', async function () {
+  it('stamps every action on the server clock and keeps the times through an Undo and a later correction', async function () {
     console.log(`game ${gameId}`)
     // The lineups are the first action.
     await tap('Open scoring menu')

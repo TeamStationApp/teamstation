@@ -48,7 +48,10 @@ const chatNames = new Set([
   '087loginOffOnly',
   '088chatDirtyQueue',
   '099ChatLinkDecisions',
-  '113chatHistoryRecovery'
+  '113chatHistoryRecovery',
+  '127ageBands',
+  '127leagueUmpireChat',
+  '128chatHiddenHistory'
 ])
 
 async function scratch(

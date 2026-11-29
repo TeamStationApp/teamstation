@@ -140,6 +140,16 @@ import { migration123CoveredAdmins } from './123coveredAdmins'
 import { migration124PushNotifications } from './124pushNotifications'
 import { migration125SolverLimit } from './125solverLimit'
 import { migration126GroupCoordinates } from './126groupCoordinates'
+import { migration127AgeBands } from './127ageBands'
+import { migration127LeagueUmpireChat } from './127leagueUmpireChat'
+import { migration128ChatHiddenHistory } from './128chatHiddenHistory'
+import { migration128UmpireAvailability } from './128umpireAvailability'
+import { migration129DropChatAgeConfirmations } from './129dropChatAgeConfirmations'
+import { migration129UmpireSort } from './129umpireSort'
+import { migration130RefreshNotices } from './130refreshNotices'
+import { migration130UmpireNotifications } from './130umpireNotifications'
+import { migration131ScoreboardLateRows } from './131scoreboardLateRows'
+import { migration131SponsorFeatures } from './131sponsorFeatures'
 
 /** Every migration, in the order they were written. */
 export const migrations: Migration[] = [
@@ -283,5 +293,15 @@ export const migrations: Migration[] = [
   migration123CoveredAdmins,
   migration124PushNotifications,
   migration125SolverLimit,
-  migration126GroupCoordinates
+  migration126GroupCoordinates,
+  migration127AgeBands,
+  migration127LeagueUmpireChat,
+  migration128ChatHiddenHistory,
+  migration128UmpireAvailability,
+  migration129DropChatAgeConfirmations,
+  migration129UmpireSort,
+  migration130RefreshNotices,
+  migration130UmpireNotifications,
+  migration131ScoreboardLateRows,
+  migration131SponsorFeatures
 ]

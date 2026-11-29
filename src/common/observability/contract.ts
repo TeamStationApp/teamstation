@@ -80,6 +80,10 @@ const uuid: Rule = (value): value is string =>
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
     value
   )
+/** A league sponsor's reel, reel placement or sponsored row. */
+const sponsorId: Rule = (value): value is string =>
+  typeof value === 'string' &&
+  /^(?:srl|srp|ser)_[A-Za-z0-9_-]{1,96}$/.test(value)
 // SDK event IDs are opaque 128-bit hex values; native crash IDs need not carry UUID variant bits.
 const eventId: Rule = (value): value is string =>
   typeof value === 'string' &&
@@ -354,6 +358,23 @@ const playbackFetch = {
   n: number(1e6)
 }
 
+const rateTier = choice(
+  'none',
+  'ordinary',
+  'aggregate',
+  'expensive',
+  'rows',
+  'arrival'
+)
+const rateScope = choice(
+  'arrivalIp',
+  'signedInIp',
+  'guestIp',
+  'account',
+  'store'
+)
+const rateCount = number(Number.MAX_SAFE_INTEGER)
+
 /** The property dictionary is positive: unknown fields never leave a client. */
 export const EVENT_RULES = {
   session_started: {},
@@ -419,6 +440,43 @@ export const EVENT_RULES = {
   stream_stopped: system,
   stream_failed: system,
   request_completed: system,
+  api_rate_decisions: {
+    mode: choice('observe', 'enforce'),
+    tier: rateTier,
+    transport: choice('http', 'upgrade', 'search'),
+    backend: choice('shared', 'local'),
+    scope: rateScope,
+    limitingTier: rateTier,
+    decision: choice('refused', 'admitted'),
+    fault: choice(
+      'none',
+      'unavailable',
+      'timeout',
+      'permissions',
+      'readOnly',
+      'cluster',
+      'storeError'
+    ),
+    n: rateCount,
+    units: rateCount,
+    admittedUnits: rateCount,
+    le1: rateCount,
+    le5: rateCount,
+    le20: rateCount,
+    le100: rateCount
+  },
+  api_rate_demand: {
+    mode: choice('observe', 'enforce'),
+    scope: rateScope,
+    tier: rateTier,
+    windowSec: number(60),
+    n: rateCount,
+    p50: rateCount,
+    p95: rateCount,
+    max: rateCount
+  },
+  api_rate_upgrade_identity_missed: { n: rateCount },
+  api_rate_store: { mode: choice('observe', 'enforce'), degradedMs: rateCount },
   export_started: system,
   export_completed: system,
   export_failed: system,
@@ -438,7 +496,19 @@ export const EVENT_RULES = {
   playback_heartbeat: playback,
   playback_bitrate: playback,
   playback_detached: playback,
-  playback_fetch: playbackFetch
+  playback_fetch: playbackFetch,
+  /** Five seconds of one play of a placed reel: `rp` the placement, `rr` the reel. */
+  sponsor_reel_viewed: {
+    rp: sponsorId,
+    rr: sponsorId,
+    gm: id,
+    lg: id,
+    at: number(1e14),
+    lv: boolean
+  },
+  /** A sponsored row five seconds on screen; `dv` the device, signed out only. */
+  sponsor_row_viewed: { er: sponsorId, lg: id, dv: uuid },
+  sponsor_row_tapped: { er: sponsorId, lg: id, dv: uuid }
 } satisfies Record<string, Record<string, Rule>>
 export type EventName = keyof typeof EVENT_RULES
 export const ANONYMOUS_EVENTS = new Set<EventName>([
@@ -454,13 +524,20 @@ export const ANONYMOUS_EVENTS = new Set<EventName>([
   'signup_step_failed',
   'login_started',
   'login_failed',
-  'offline_changed'
+  'offline_changed',
+  // A signed-out visitor sees sponsored rows on a public team page.
+  'sponsor_row_viewed',
+  'sponsor_row_tapped'
 ])
 export const SERVER_EVENTS = new Set<EventName>([
   'account_created',
   'processing_ready',
   'processing_failed',
-  'tess_request'
+  'tess_request',
+  'api_rate_decisions',
+  'api_rate_demand',
+  'api_rate_upgrade_identity_missed',
+  'api_rate_store'
 ])
 /**
  * How OpenSearch stores each property any event may carry. The collector's
@@ -470,6 +547,25 @@ export const SERVER_EVENTS = new Set<EventName>([
 export const PROPERTY_TYPES: Readonly<
   Record<string, 'keyword' | 'double' | 'boolean'>
 > = {
+  mode: 'keyword',
+  tier: 'keyword',
+  transport: 'keyword',
+  backend: 'keyword',
+  scope: 'keyword',
+  limitingTier: 'keyword',
+  decision: 'keyword',
+  fault: 'keyword',
+  units: 'double',
+  admittedUnits: 'double',
+  le1: 'double',
+  le5: 'double',
+  le20: 'double',
+  le100: 'double',
+  windowSec: 'double',
+  p50: 'double',
+  p95: 'double',
+  max: 'double',
+  degradedMs: 'double',
   pg: 'keyword',
   mt: 'keyword',
   sp: 'keyword',
@@ -494,6 +590,11 @@ export const PROPERTY_TYPES: Readonly<
   rk: 'keyword',
   fk: 'keyword',
   oc: 'keyword',
+  rr: 'keyword',
+  er: 'keyword',
+  gm: 'keyword',
+  lg: 'keyword',
+  dv: 'keyword',
   ms: 'double',
   pos: 'double',
   dur: 'double',

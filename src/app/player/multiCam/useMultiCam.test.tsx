@@ -41,6 +41,7 @@ class FakeTile implements TileHandle {
   duration = 600
   paused = true
   muted = false
+  volume = 1
   playbackRate = 1
   readyState = 4
   videoWidth = 1920
@@ -447,6 +448,55 @@ describe('useMultiCam', function () {
     expect(mc().soundBlocked).equals(true)
   })
 
+  it('sets the game’s volume under a reel on the heard tile only, and follows the heard angle (U27)', async function () {
+    const { mc, tiles, rerender } = await grid()
+    expect(mc().heardId).equals('A')
+    await act(async () => {
+      mc().setGameVolume(0.2)
+    })
+    expect([tiles.A.volume, tiles.B.volume]).deep.equals([0.2, 1])
+    expect(mc().gameVolumeSettable()).equals(true)
+    // The sound moved mid-reel: the angle heard now is at the game's volume
+    // at once, and the one left is at full again.
+    await rerender({ audioId: 'B' })
+    expect([tiles.A.volume, tiles.B.volume]).deep.equals([1, 0.2])
+    await act(async () => {
+      mc().setGameVolume(0.6)
+    })
+    expect([tiles.A.volume, tiles.B.volume]).deep.equals([1, 0.6])
+    await rerender({ audioId: 'A' })
+    expect([tiles.A.volume, tiles.B.volume]).deep.equals([0.6, 1])
+    await act(async () => {
+      mc().setGameVolume(1)
+    })
+    expect([tiles.A.volume, tiles.B.volume]).deep.equals([1, 1])
+    await rerender({ audioId: 'B' })
+    expect(mc().gameVolumeSettable()).equals(true)
+    // A tile that reads back 1 whatever it is told, as iOS Safari's does.
+    Object.defineProperty(tiles.B, 'volume', {
+      get: () => 1,
+      set: () => undefined,
+      configurable: true
+    })
+    // Known settable already: asked once a tile.
+    expect(mc().gameVolumeSettable()).equals(true)
+    expect(mc().gameDucked).equals(false)
+    await act(async () => {
+      mc().setGameDucked(true)
+    })
+    expect(mc().gameDucked).equals(true)
+  })
+
+  it('finds a heard tile whose volume cannot be set (U27)', async function () {
+    const { mc, tiles } = await grid()
+    Object.defineProperty(tiles.A, 'volume', {
+      get: () => 1,
+      set: () => undefined,
+      configurable: true
+    })
+    expect(mc().gameVolumeSettable()).equals(false)
+  })
+
   it('holds the sound of the angle heard now, for a prime begun while another was', async function () {
     // B is heard, and its tile's prime takes this render's callback.
     const { mc, rerender } = await grid({ audioId: 'B' })
@@ -521,6 +571,143 @@ describe('useMultiCam', function () {
     })
     expect(mc().slow).equals(0)
     expect(tiles.A.playbackRate).equals(1)
+  })
+
+  it('lets a running camera coast after a seek that landed on an earlier frame', async function () {
+    const { mc, tiles } = await grid()
+    let now = Date.now()
+    const wall = mock.method(Date, 'now', () => now)
+    const clock = mock.method(performance, 'now', () => now)
+    mock.timers.enable({ apis: ['setTimeout'] })
+    let writes = 0
+    Object.defineProperty(tiles.B, 'currentTime', {
+      get: () => 5,
+      set: () => {
+        writes++
+      }
+    })
+    try {
+      await act(async () => {
+        mc().pressStart(1, WIDTH * 0.9, HEIGHT / 2, 0)
+        now += 2000
+        mock.timers.tick(500)
+      })
+      expect(writes).equals(1)
+      await act(async () => {
+        for (let i = 0; i < 120; i++) {
+          now += 250
+          mock.timers.tick(250)
+        }
+        mc().pressEnd(1, WIDTH * 0.9, HEIGHT / 2)
+      })
+      expect(writes).equals(1)
+      // A new explicit seek remains a user command.
+      await act(async () => {
+        mc().goTo(T0 + 250_000)
+      })
+      expect(writes).equals(2)
+    } finally {
+      clock.mock.restore()
+      wall.mock.restore()
+      mock.timers.reset()
+    }
+  })
+
+  for (const duration of [5000, 30000]) {
+    it(`restores both saved rates after a ${duration} ms hold and handles the next tap`, async function () {
+      const { mc, tiles } = await grid()
+      tiles.A.playbackRate = 0.98
+      tiles.B.playbackRate = 1.02
+      let now = 0
+      const clock = mock.method(performance, 'now', () => now)
+      mock.timers.enable({ apis: ['setTimeout'] })
+      const x = WIDTH * 0.9
+      const y = HEIGHT / 2
+      try {
+        await act(async () => {
+          mc().pressStart(1, x, y, 0)
+          mock.timers.tick(500)
+        })
+        expect(tiles.A.playbackRate).equals(SLOW_RATE)
+        const from = mc().atWallMs!
+        // B's player is still landing an earlier seek. Its stale report must
+        // not send it on the same seek again while the viewer holds.
+        tiles.B.seeking = true
+        let reads = 0
+        let writes = 0
+        Object.defineProperty(tiles.B, 'currentTime', {
+          get: () => {
+            reads++
+            return 5
+          },
+          set: () => {
+            writes++
+          }
+        })
+        await act(async () => {
+          for (now = 250; now <= duration - 500; now += 250) {
+            mc().pressMove(1, x + 1, y)
+            mock.timers.tick(250)
+          }
+        })
+        expect(reads).lessThan((duration / 250) * 5)
+        expect(writes).equals(0)
+        // The final fraction of a delayed tick still belongs to the hold.
+        now = duration - 500 + 73
+        await act(async () => {
+          expect(mc().pressEnd(1, x, y)).equals('held')
+        })
+        expect(mc().atWallMs).closeTo(from + now * SLOW_RATE, 0.01)
+        expect([tiles.A.playbackRate, tiles.B.playbackRate]).deep.equals([
+          0.98, 1.02
+        ])
+        expect(mc().slow).equals(0)
+        await act(async () => {
+          expect(mc().pressStart(2, WIDTH / 2, y, 0)).equals(true)
+          expect(mc().pressEnd(2, WIDTH / 2, y)).equals('pending')
+        })
+        expect(mc().playing).equals(false)
+        await act(async () => {
+          mock.timers.tick(1000)
+        })
+        expect(mc().slow).equals(0)
+      } finally {
+        clock.mock.restore()
+        mock.timers.reset()
+      }
+    })
+  }
+
+  it('keeps a replaced camera’s saved rate and restores a newly attached camera on cancellation', async function () {
+    const { mc, tiles } = await grid()
+    tiles.A.playbackRate = 1.04
+    mock.timers.enable({ apis: ['setTimeout'] })
+    try {
+      const replacement = new FakeTile()
+      const arriving = new FakeTile()
+      arriving.playbackRate = 0.96
+      await act(async () => {
+        mc().pressStart(1, WIDTH * 0.9, HEIGHT / 2, 0)
+        mock.timers.tick(500)
+        mc().takeElement('A')(null)
+        mc().takeElement('A')(replacement)
+        mc().takeElement('C')(arriving)
+      })
+      expect([replacement.playbackRate, arriving.playbackRate]).deep.equals([
+        SLOW_RATE,
+        SLOW_RATE
+      ])
+      expect(arriving.muted).equals(true)
+      await act(async () => {
+        mc().pressCancel(1)
+      })
+      expect([replacement.playbackRate, arriving.playbackRate]).deep.equals([
+        1.04, 0.96
+      ])
+      expect(replacement.muted).equals(false)
+    } finally {
+      mock.timers.reset()
+    }
   })
 
   it('leaves the heard tile silent after a crawl when the sound is off', async function () {

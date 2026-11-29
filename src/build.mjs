@@ -1,8 +1,11 @@
 import { createHash } from 'crypto'
 import { build, context } from 'esbuild'
-import { copyFile, mkdir, readFile, rm, writeFile } from 'fs/promises'
+import { copyFile, mkdir, readFile, rename, rm, writeFile } from 'fs/promises'
+import { createRequire } from 'module'
 import path from 'path'
 import { fileURLToPath } from 'url'
+import { promisify } from 'util'
+import { brotliCompress, constants as zlibConstants, gzip } from 'zlib'
 
 import buildInfoTools from '../scripts/build-info.cjs'
 import { buildWasm, findCargo } from '../scripts/chatCryptoBuild.mjs'
@@ -16,6 +19,7 @@ import {
   withCsp,
   withIntegrity
 } from './buildCsp.mjs'
+import { buildIosAppBanner } from './buildIosAppBanner.mjs'
 import { workerOutDir, workerUrl } from './buildWorker.mjs'
 import { ASSET_LOADER } from './esbuildLoaders.mjs'
 
@@ -85,7 +89,8 @@ const policy = cspFor(
     apiBaseUrl,
     process.env.TS_MEDIA_ORIGINS ?? '',
     process.env.TS_SENTRY_DSN ?? ''
-  )
+  ),
+  apiBaseUrl.replace(/\/+$/, '') + '/node/ios-app-banner'
 )
 
 /**
@@ -109,6 +114,19 @@ const wasmBytes = await readFile(buildWasm(found))
 const wasmFile = serve
   ? 'chat-crypto.wasm'
   : `chat-crypto-${createHash('sha256').update(wasmBytes).digest('hex').slice(0, 16)}.wasm`
+
+/**
+ * SQLite as WebAssembly (`@sqlite.org/sqlite-wasm`), which the web's
+ * document cache and outbox run on (`src/app/sync/wasmSqliteExecutor.ts`):
+ * the package's module, copied beside the bundle under a hashed name (plain
+ * `sqlite3.wasm` under `--serve`), and the bundle told where it is.
+ */
+const sqliteWasmBytes = await readFile(
+  createRequire(import.meta.url).resolve('@sqlite.org/sqlite-wasm/sqlite3.wasm')
+)
+const sqliteWasmFile = serve
+  ? 'sqlite3.wasm'
+  : `sqlite3-${createHash('sha256').update(sqliteWasmBytes).digest('hex').slice(0, 16)}.wasm`
 
 /**
  * Reanimated's worklets, and nothing else.
@@ -190,6 +208,33 @@ if (serve) {
   await schedulerContext.watch()
 }
 
+/**
+ * Mediabunny, which shrinks sponsor reels in the browser on WebCodecs
+ * (`src/app/sponsors/prepareMedia.ts`): a module of its own beside the
+ * bundle (plain `mediabunny.js` under `--serve`), which the page imports only
+ * when an administrator picks a reel, so the app's bundle carries none of it.
+ * The bundle is told its address.
+ */
+for (const name of await readdirSafe(out))
+  if (/^mediabunny-[A-Z0-9]+\.js(\.map)?$/i.test(name))
+    await rm(`${out}/${name}`)
+const mediabunnyOptions = {
+  entryPoints: ['src/app/sponsors/mediabunnyModule.ts'],
+  bundle: true,
+  outdir: out,
+  entryNames: serve ? 'mediabunny' : 'mediabunny-[hash]',
+  format: 'esm',
+  target: ['es2021'],
+  minify: !serve,
+  sourcemap: true,
+  metafile: true
+}
+const mediabunnyBuild = await build(mediabunnyOptions)
+const mediabunnyFile = Object.keys(mediabunnyBuild.metafile.outputs).find(
+  name => name.endsWith('.js')
+)
+if (mediabunnyFile == null) throw new Error('Mediabunny build failed')
+
 const options = {
   ...webSettings,
   entryPoints: ['src/app/web/index.tsx'],
@@ -232,6 +277,8 @@ const options = {
       `/${path.basename(schedulerWorkerFile)}`
     ),
     TS_SCHEDULER_WASM_URL: JSON.stringify(`/${schedulerWasmFile}`),
+    TS_MEDIABUNNY_URL: JSON.stringify(`/${path.basename(mediabunnyFile)}`),
+    TS_SQLITE_WASM_URL: JSON.stringify(`/${sqliteWasmFile}`),
     TS_SCHEDULER_WASM_INTEGRITY: JSON.stringify(
       integrityOf(schedulerWasmBytes)
     ),
@@ -242,6 +289,12 @@ const options = {
     TS_DECLARED_AGE_LOWER: JSON.stringify(
       serve && /^-?\d+$/.test(process.env.TS_DECLARED_AGE_LOWER ?? '')
         ? process.env.TS_DECLARED_AGE_LOWER
+        : ''
+    ),
+    // Its upper bound, for an answer of 13 to 15 or 16 to 17; the same rule.
+    TS_DECLARED_AGE_UPPER: JSON.stringify(
+      serve && /^-?\d+$/.test(process.env.TS_DECLARED_AGE_UPPER ?? '')
+        ? process.env.TS_DECLARED_AGE_UPPER
         : ''
     ),
     // Where the app reports crashes; empty reports nothing (src/app/sentry.ts).
@@ -266,9 +319,11 @@ await mkdir(out, { recursive: true })
 // The notifications' service worker, as `sw.js`, with the bundle's defines
 // (`scripts/serviceWorkerBuild.mjs`).
 await buildServiceWorker({ out, serve, define: options.define })
+const banner = await buildIosAppBanner(out, serve, apiBaseUrl)
 const template = withCsp(
   await readFile('src/app/web/index.html', 'utf8'),
-  policy
+  policy,
+  banner.tag
 )
 const mark = await readFile('src/app/assets/teamStationMark.svg', 'utf8')
 const viewBox = /viewBox="([^"]+)"/.exec(mark)
@@ -323,6 +378,15 @@ const withFonts = page =>
 /** Keep the web AudioWorklet at the bundle origin. */
 await copyFile('src/app/scoring/pcm16kWorklet.js', `${out}/pcm16kWorklet.js`)
 
+// The preview frame exchanges bytes with the composer through a private port.
+const previewScript = await readFile('src/app/chat/linkPreviewFrame.js', 'utf8')
+const previewHash = createHash('sha256').update(previewScript).digest('base64')
+const previewPolicy = `default-src 'none'; script-src 'sha256-${previewHash}'; connect-src https: http:; base-uri 'none'; form-action 'none'`
+await writeFile(
+  `${out}/chat-link-preview.html`,
+  `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${previewPolicy}"><meta name="referrer" content="no-referrer"><script>${previewScript}</script>`
+)
+
 // Earlier deploys' modules, then this one's, so exactly one is left.
 for (const name of await readdirSafe(out)) {
   if (/^chat-crypto-[0-9a-f]+\.wasm$/.test(name) && name !== wasmFile) {
@@ -337,6 +401,10 @@ for (const name of await readdirSafe(out))
   )
     await rm(`${out}/${name}`)
 await writeFile(`${out}/${schedulerWasmFile}`, schedulerWasmBytes)
+for (const name of await readdirSafe(out))
+  if (/^sqlite3-[0-9a-f]+\.wasm$/.test(name) && name !== sqliteWasmFile)
+    await rm(`${out}/${name}`)
+await writeFile(`${out}/${sqliteWasmFile}`, sqliteWasmBytes)
 
 if (serve) {
   // No integrity here: the watch rebuilds `app.js` after this page is
@@ -361,11 +429,6 @@ if (serve) {
   console.log(`app on http://${hosts[0] ?? '127.0.0.1'}:${port}`)
   console.log(`talking to ${apiBaseUrl}`)
 } else {
-  // Old hashed bundles would otherwise pile up, one per deploy, for ever.
-  for (const name of await readdirSafe(out)) {
-    if (/^app-[A-Z0-9]+\.js(\.map)?$/i.test(name)) await rm(`${out}/${name}`)
-  }
-
   const result = await build({ ...options, metafile: true })
   const script = Object.keys(result.metafile.outputs).find(
     name => name.endsWith('.js') && !name.endsWith('.map')
@@ -377,15 +440,71 @@ if (serve) {
   // that is what its `no-cache` header is for. It is small and it is the
   // only thing that has to be fetched to learn the current bundle's name.
   // The script tag carries the bundle's hash too (Subresource Integrity).
+  const pendingIndex = `${out}/index-${process.pid}.tmp`
   await writeFile(
-    `${out}/index.html`,
+    pendingIndex,
     withFonts(
       withIntegrity(template.replace('src="/app.js"', `src="/${file}"`), {
         [`/${file}`]: await readFile(`${out}/${file}`)
       })
     )
   )
+  await rename(pendingIndex, `${out}/index.html`)
+  // A failed build must leave the published index and its scripts usable.
+  for (const name of await readdirSafe(out)) {
+    const scriptName = name.replace(/\.map$/, '')
+    if (
+      /^(?:app-|(?:app-)?ios-app-banner-)[A-Z0-9]+\.js$/.test(scriptName) &&
+      scriptName !== file &&
+      scriptName !== banner.name
+    )
+      await rm(`${out}/${name}`)
+  }
+  await writeEncodedCopies(out)
   console.log(`built ${out}/${file}`)
+}
+
+/**
+ * Pre-compressed copies of every JS, CSS and WASM file in `dir`, beside it:
+ * `<file>.br` (brotli, quality 11) and `<file>.gz` (gzip, level 9), for the
+ * server to send as the browser's `Accept-Encoding` allows
+ * (`scripts/serveDist.mjs`, and Caddy's `precompressed` on the seats). A
+ * copy whose original is gone, pruned above, goes with it, and a
+ * content-hashed file that already has both is left as it is. The
+ * originals are unchanged: the page's integrity hashes name them.
+ */
+async function writeEncodedCopies(dir) {
+  const names = await readdirSafe(dir)
+  const present = new Set(names)
+  for (const name of names) {
+    const copy = /^(.+\.(?:js|css|wasm))\.(?:br|gz)$/.exec(name)
+    if (copy != null && !present.has(copy[1])) await rm(`${dir}/${name}`)
+  }
+  await Promise.all(
+    names
+      .filter(name => /\.(?:js|css|wasm)$/.test(name))
+      .map(async name => {
+        // A content-hashed name is its content: copies under it are current.
+        if (
+          /-(?:[A-Z0-9]{8}|[0-9a-f]{16})\.(?:js|css|wasm)$/.test(name) &&
+          present.has(`${name}.br`) &&
+          present.has(`${name}.gz`)
+        )
+          return
+        const bytes = await readFile(`${dir}/${name}`)
+        const [br, gz] = await Promise.all([
+          promisify(brotliCompress)(bytes, {
+            params: {
+              [zlibConstants.BROTLI_PARAM_QUALITY]: 11,
+              [zlibConstants.BROTLI_PARAM_SIZE_HINT]: bytes.length
+            }
+          }),
+          promisify(gzip)(bytes, { level: 9 })
+        ])
+        await writeFile(`${dir}/${name}.br`, br)
+        await writeFile(`${dir}/${name}.gz`, gz)
+      })
+  )
 }
 
 /** `readdir`, treating a missing directory as empty. */

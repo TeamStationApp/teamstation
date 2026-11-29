@@ -9,7 +9,13 @@ import type { Notification } from '../../common/notifications'
 import { userIdOfGumbo } from '../../common/userId'
 import { confirmedChatAgeHooks } from '../../test/chatAgeTesting'
 import { listProps, reachEnd } from '../../test/PagedListStandIn'
+import { NoticesProvider, ScreenNotices } from '../../test/screenNotices'
 import { App } from '../App'
+import { DeviceApprovalContext } from '../chat/DeviceApprovalPrompt'
+import {
+  type DeviceApprovals,
+  EMPTY_APPROVAL_STATE
+} from '../chat/deviceApprovals'
 import { parseRoute } from '../navigation/routes'
 import { showRoute } from '../navigation/useAddressBar'
 import { ThemeProvider } from '../theme/ThemeContext'
@@ -17,6 +23,8 @@ import {
   NotificationDetailScreen,
   NotificationsScreen
 } from './NotificationsScreen'
+
+const notices = new ScreenNotices()
 
 /**
  * Guardian invitations and requests in the inbox. The server words both, so
@@ -43,7 +51,11 @@ async function mount(element: React.ReactElement): Promise<void> {
   document.body.append(host)
   root = createRoot(host)
   await act(async () => {
-    root!.render(<ThemeProvider>{element}</ThemeProvider>)
+    root!.render(
+      <ThemeProvider>
+        <NoticesProvider notices={notices}>{element}</NoticesProvider>
+      </ThemeProvider>
+    )
     await delay(20)
   })
 }
@@ -1043,7 +1055,7 @@ describe('notifications a page at a time', function () {
     pending.splice(5, 0, reminderAt(5))
     reads.length = 0
     await act(async () => {
-      window.dispatchEvent(new window.Event('focus'))
+      notices.notifyNow()
       await delay(20)
     })
     // The held rows read again, from the first page.
@@ -1111,13 +1123,15 @@ describe('notifications a page at a time', function () {
     await act(async () => {
       root!.render(
         <ThemeProvider>
-          <NotificationsScreen
-            client={client}
-            onOpen={() => undefined}
-            onDecided={() => {
-              decided++
-            }}
-          />
+          <NoticesProvider notices={notices}>
+            <NotificationsScreen
+              client={client}
+              onOpen={() => undefined}
+              onDecided={() => {
+                decided++
+              }}
+            />
+          </NoticesProvider>
         </ThemeProvider>
       )
     })
@@ -1242,7 +1256,7 @@ describe('notifications a page at a time', function () {
     )
     fail = true
     await act(async () => {
-      window.dispatchEvent(new window.Event('focus'))
+      notices.notifyNow()
       await delay(20)
     })
     expect(text()).includes('The inbox went away')
@@ -1351,5 +1365,269 @@ describe('notifications a page at a time', function () {
     await press('Retry notifications')
     expect(text()).includes('sent row 1.')
     expect(text()).not.includes('You were signed out')
+  })
+})
+
+describe('umpire notices', function () {
+  // The Shell reads the account's chat age on mount: confirmed here.
+  confirmedChatAgeHooks()
+  const notice = (
+    type: string,
+    title: string,
+    description: string
+  ): Notification => ({
+    ...invitation,
+    id: `evt_${type}`,
+    requestId: `evt_${type}`,
+    type,
+    title,
+    description,
+    status: 'accepted',
+    canAct: false,
+    canReject: false,
+    rejectUntil: null,
+    leagueId: 'lea_demo',
+    gameId: 'gam_00000000000000000001'
+  })
+  const digest = notice(
+    'umpireMissingSlots',
+    '2 games still need umpires',
+    [
+      'Demo Hawks vs Demo Eagles · Mar 2, 4:00 pm · Fall Minors · Field 1 — Plate (1 day out)',
+      'Demo Owls vs Demo Jays · Mar 2, 6:00 pm · Fall Minors · Field 2 — Plate and Base (1 day out)'
+    ].join('\n')
+  )
+  const signUp = notice(
+    'umpireSignUp',
+    'Jordan Ray signed up as Plate for Demo Hawks vs Demo Eagles, Mar 2 4:00 pm',
+    ''
+  )
+  const withdrawal = notice(
+    'umpireWithdraw',
+    'Jordan Ray withdrew from Plate for Demo Hawks vs Demo Eagles, Mar 2 4:00 pm',
+    ''
+  )
+
+  it('keeps the digest in Pending with its games, opens it on a tap, and Dismiss settles it', async function () {
+    const dismissed: string[] = []
+    const viewed: string[] = []
+    const opened: Notification[] = []
+    const client = {
+      notifications: async () => ({
+        items: [digest],
+        hasPending: true,
+        nextCursor: null
+      }),
+      viewNotification: async (id: string) => {
+        viewed.push(id)
+      },
+      dismissNotification: async (id: string) => {
+        dismissed.push(id)
+      }
+    } as unknown as TeamStationClient
+    let dots = 0
+    await mount(
+      <NotificationsScreen
+        client={client}
+        onOpen={() => {
+          throw new Error('an umpire notice has no detail')
+        }}
+        onOpenTarget={item => {
+          opened.push(item)
+        }}
+        onDismissed={() => {
+          dots++
+        }}
+      />
+    )
+    expect(text()).includes(digest.title)
+    for (const line of digest.description.split('\n'))
+      expect(text()).includes(line)
+    expect(text()).includes('Missing umpires')
+    await press(digest.title)
+    expect(opened).deep.equals([digest])
+    expect(viewed).deep.equals(['evt_umpireMissingSlots'])
+    await press(`Dismiss ${digest.title}`)
+    expect(dismissed).deep.equals(['evt_umpireMissingSlots'])
+    expect(dots).equals(1)
+    expect(text()).not.includes(digest.title)
+  })
+
+  it('lists sign-ups and withdrawals in History, each opening the schedule on its game', async function () {
+    const opened: string[] = []
+    const client = {
+      notifications: async ({ history }: { history?: boolean }) => ({
+        items: history === true ? [signUp, withdrawal, digest] : [],
+        hasPending: false,
+        nextCursor: null
+      }),
+      viewNotification: async () => undefined
+    } as unknown as TeamStationClient
+    await mount(
+      <NotificationsScreen
+        client={client}
+        onOpen={() => {
+          throw new Error('an umpire notice has no detail')
+        }}
+        onOpenTarget={item => {
+          opened.push(item.type)
+        }}
+      />
+    )
+    await press('History')
+    expect(text()).includes(signUp.title)
+    expect(text()).includes('Umpire signed up')
+    expect(text()).includes(withdrawal.title)
+    expect(text()).includes('Umpire withdrew')
+    // A sign-up's title says it all: no empty line under it.
+    const row = document.querySelector(
+      '[data-testid="notification-row-evt_umpireSignUp"]'
+    )!
+    expect(
+      [...row.querySelectorAll('[dir="auto"]')].filter(
+        node => node.textContent === ''
+      )
+    ).length(0)
+    // A digest read in History is a row like the others, with no Dismiss.
+    expect(text()).includes('Missing umpires')
+    expect(text()).not.includes('Dismiss')
+    await press(signUp.title)
+    await press(withdrawal.title)
+    await press(digest.title)
+    expect(opened).deep.equals([
+      'umpireSignUp',
+      'umpireWithdraw',
+      'umpireMissingSlots'
+    ])
+  })
+
+  it('opens the league’s umpire schedule on the notice’s game, in the app', async function () {
+    globalThis.fetch = async input => {
+      const url =
+        typeof input === 'string'
+          ? input
+          : input instanceof URL
+            ? input.href
+            : input.url
+      const path = url.split('?')[0]
+      const data = path.endsWith('/auth/me')
+        ? { id: userIdOfGumbo(106), displayName: 'Tim Raines', isAdmin: false }
+        : path.endsWith('/me/roles')
+          ? { teams: {}, guardianOf: [] }
+          : path.endsWith('/me/notifications/summary')
+            ? { hasPending: true }
+            : path.endsWith('/me/notifications')
+              ? { items: [digest], hasPending: true, nextCursor: null }
+              : {}
+      return new Response(JSON.stringify(data), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      })
+    }
+    showRoute(parseRoute('/notifications', ''), true)
+    await mount(<App />)
+    await act(async () => {
+      await delay(50)
+    })
+    await press(digest.title)
+    expect(window.location.pathname).equals('/umpires/lea_demo')
+    expect(
+      Object.fromEntries(new URLSearchParams(window.location.search))
+    ).includes({ view: 'league', game: 'gam_00000000000000000001' })
+  })
+})
+
+describe('inbox reload after an approval read', function () {
+  confirmedChatAgeHooks()
+
+  it('reloads the list and the detail only after the approval revision advances', async () => {
+    const item: Notification = {
+      id: 'event_demo_game',
+      requestId: 'request_demo_game',
+      type: 'game',
+      title: 'Demo Hawks at Demo Owls',
+      description: 'Saturday at the demo field.',
+      sentAt: '2026-10-06T12:00:00Z',
+      expiresAt: '2026-10-20T12:00:00Z',
+      status: 'pending',
+      canAct: false,
+      canWithdraw: false,
+      canResend: false,
+      viewed: true
+    }
+    let inbox = 0
+    let detailReads = 0
+    const client = {
+      notifications: async () => {
+        inbox += 1
+        return { items: [item], hasPending: false, nextCursor: null }
+      },
+      notification: async () => {
+        detailReads += 1
+        return item
+      },
+      viewNotification: async () => undefined
+    } as unknown as TeamStationClient
+    let state = {
+      ...EMPTY_APPROVAL_STATE,
+      dismissed: new Set<string>()
+    }
+    const listeners = new Set<() => void>()
+    const controller = {
+      snapshot: () => state,
+      subscribe: (listener: () => void) => {
+        listeners.add(listener)
+        return () => {
+          listeners.delete(listener)
+        }
+      }
+    } as unknown as DeviceApprovals
+    const publish = (revision: number): void => {
+      state = { ...state, revision }
+      for (const listener of listeners) listener()
+    }
+
+    await mount(
+      <DeviceApprovalContext.Provider value={controller}>
+        <NotificationsScreen client={client} onOpen={() => undefined} />
+      </DeviceApprovalContext.Provider>
+    )
+    const listed = inbox
+    expect(listed).to.be.greaterThan(0)
+    await act(async () => {
+      await delay(40)
+    })
+    expect(inbox).equals(listed)
+    await act(async () => {
+      publish(1)
+      await delay(30)
+    })
+    expect(inbox).to.be.greaterThan(listed)
+
+    await act(async () => {
+      root?.unmount()
+    })
+    root = undefined
+    state = { ...EMPTY_APPROVAL_STATE, dismissed: new Set<string>() }
+    await mount(
+      <DeviceApprovalContext.Provider value={controller}>
+        <NotificationDetailScreen
+          client={client}
+          id={item.id}
+          onChanged={() => undefined}
+        />
+      </DeviceApprovalContext.Provider>
+    )
+    const opened = detailReads
+    expect(opened).to.be.greaterThan(0)
+    await act(async () => {
+      await delay(40)
+    })
+    expect(detailReads).equals(opened)
+    await act(async () => {
+      publish(1)
+      await delay(30)
+    })
+    expect(detailReads).to.be.greaterThan(opened)
   })
 })

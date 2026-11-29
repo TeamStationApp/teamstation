@@ -17,6 +17,7 @@ import {
 import { PLAYER_NAME_PRIVACY } from '../../common/playerNamePrivacy'
 import type { NewRosterPlayer } from '../../common/playerSettings'
 import { FOLD_VERSION } from '../../common/scoring/actions'
+import { FINAL_INDEX } from '../../common/scoring/gumbo'
 import {
   sameScoringMutation,
   type ScoringMutation
@@ -48,6 +49,7 @@ import {
   lineupsKey,
   rosterKey
 } from './documentKeys'
+import { EDITS_PLACE } from './editsPlace'
 import {
   appliedEvents,
   appliedLineups,
@@ -356,8 +358,9 @@ export function preparedWithoutStore(call: QueuedCall, body: unknown): unknown {
   if (field == null || (call.kind !== 'lineups' && call.kind !== 'events'))
     return body
   if (!isJson(body)) return body
-  const { [field]: base, ...rest } = body
-  if (!isLocal(base)) return body
+  const sent = call.kind === 'events' ? withoutMerged(body) : body
+  const { [field]: base, ...rest } = sent
+  if (!isLocal(base)) return sent
   return field === 'base' ? { ...rest, base: '' } : rest
 }
 
@@ -445,9 +448,21 @@ function backgroundOnly(call: QueuedCall): boolean {
 /** The row id of a player's create: what a write naming him waits for. */
 const createRowId = (localId: number): string => `player-${localId}`
 
+/**
+ * The direct sends a swap or a tag behind them wrote onto the documents
+ * (`written`, with the phone's answer to each) or found written as they were
+ * sent (`builtOn`).
+ */
+interface WrittenAhead {
+  written: Array<{ rowId: string; answer: unknown }>
+  builtOn: string[]
+}
+
 /** Why a write waits for good: a player it names was given up on. */
-export const LOST_PLAYER_MESSAGE =
-  'A player this names was not saved, and was taken off this phone.'
+export const LOST_PLAYER_MESSAGE = `A player this names was not saved, and was taken ${EDITS_PLACE.takenOff}.`
+
+/** Why a swap or tag cannot be queued: the game is not stored here yet. */
+export const GAME_NOT_STORED_MESSAGE = `This game is not ${EDITS_PLACE.stored} yet. Try again in a moment.`
 
 const localIdOfRow = (id: string): number | undefined => {
   const match = /^player-(\d+)$/.exec(id)
@@ -490,9 +505,18 @@ export interface OutboxSummary {
    * other sides, or another play generation, than the phone's.
    */
   swaps?: Record<string, number>
+  /**
+   * Direct sends on their way: written onto the documents and not yet
+   * answered, so not in `count` or on the banner. Absent when there are
+   * none. On the web, closing the tab now loses them.
+   */
+  inFlight?: number
 }
 
 export type OutboxListener = (summary: OutboxSummary) => void
+
+/** What a discard came to (`Outbox.discardOutcome`). */
+export type DiscardOutcome = 'inflight' | 'arrived' | 'pending'
 
 /**
  * Something a queued write came to that its screen should say, once it is
@@ -996,6 +1020,112 @@ function ownKey(
     : eventsKey(call.gameId)
 }
 
+/**
+ * The plays a game's saves leave changed, in order: a save with a scoring
+ * identity drops every play at or past its frontier, a removal drops its
+ * play, and a later play of an at-bat replaces the earlier one.
+ */
+function foldedPlays(changes: SaveChange[]): {
+  plays: GumboPlay[]
+  remove: number[]
+} {
+  const plays = new Map<number, GumboPlay>()
+  const remove = new Set<number>()
+  for (const change of changes) {
+    if (change.scoringMutation != null)
+      for (const index of plays.keys())
+        if (index >= change.scoringMutation.frontier) plays.delete(index)
+    for (const index of change.remove ?? []) {
+      plays.delete(index)
+      remove.add(index)
+    }
+    for (const play of change.plays) {
+      plays.set(play.about.atBatIndex, play)
+      remove.delete(play.about.atBatIndex)
+    }
+  }
+  return { plays: [...plays.values()], remove: [...remove] }
+}
+
+/**
+ * A run of a game's queued saves (`pick`) as one save: built on what the
+ * first was built on, and leaving the game as the last leaves it, with
+ * every play the run changed. Its names are all of theirs, a later row's
+ * winning; its log is the last row's.
+ */
+function mergeRun(rows: OutboxRow[]): Extract<QueuedCall, { kind: 'events' }> {
+  const changes = rows.map(row => parsed(row.body))
+  const first = changes[0]
+  const last = changes[changes.length - 1]
+  const fence = changes
+    .map(change => change.fenceDistanceFt)
+    .filter(value => value !== undefined)
+    .at(-1)
+  const body: Json = {
+    ...last,
+    scoringBase: first.scoringBase,
+    ...foldedPlays(changes as unknown as SaveChange[]),
+    ...(fence === undefined ? {} : { fenceDistanceFt: fence })
+  }
+  if (first.lineupsBase === undefined) delete body.lineupsBase
+  else body.lineupsBase = first.lineupsBase
+  const call = callOfRow(rows[rows.length - 1]) as Extract<
+    QueuedCall,
+    { kind: 'events' }
+  >
+  const names = Object.assign({}, ...rows.map(namesOfRow)) as DeviceNames
+  const log = logOfRow(rows[rows.length - 1])
+  return {
+    kind: 'events',
+    gameId: call.gameId,
+    path: call.path,
+    body,
+    ...(Object.keys(names).length === 0 ? {} : { names }),
+    ...(log == null ? {} : { log })
+  }
+}
+
+/** The key a run of saves is sent under: never one a row of it used. */
+const runKey = (rows: OutboxRow[]): string =>
+  `m-${rows[0].idempotencyKey}-${rows[rows.length - 1].idempotencyKey}`
+
+/**
+ * A run a save of plays headed, sent with no answer to say whether the
+ * server took it: its key, and the id of its last row.
+ */
+interface MergedSend {
+  key: string
+  last: string
+}
+
+/** A body without the runs it was sent with. */
+function withoutMerged(body: Json): Json {
+  if (!('merged' in body)) return body
+  const { merged: _merged, ...rest } = body
+  return rest
+}
+
+/** The runs a head's body was sent with and not answered, oldest first. */
+function marksOf(body: Json): MergedSend[] {
+  return Array.isArray(body.merged) ? (body.merged as MergedSend[]) : []
+}
+
+/** `body` marked with `marks`, or with none. */
+function withMarks(body: Json, marks: MergedSend[]): string {
+  return JSON.stringify(
+    marks.length === 0 ? withoutMerged(body) : { ...body, merged: marks }
+  )
+}
+
+/** The run's head's body, marked with the run as it goes under `key` too. */
+function markedHead(run: OutboxRow[], key: string): string {
+  const body = parsed(run[0].body)
+  return withMarks(body, [
+    ...marksOf(body).filter(mark => mark.key !== key),
+    { key, last: run[run.length - 1].id }
+  ])
+}
+
 export class Outbox {
   private readonly options: Required<
     Omit<
@@ -1084,6 +1214,18 @@ export class Outbox {
    */
   private readonly released = new Map<string, ReleasedSend>()
   /**
+   * Chains whose saves sent together the server did not take as one: each
+   * goes alone, as it was queued, until the chain is empty.
+   */
+  private readonly unmerged = new Set<string>()
+  /**
+   * Chains whose run was answered as built on another scorer's write while
+   * its head still holds runs sent before with no answer: those go again
+   * first, newest first, as they went, since one may have landed before
+   * that write.
+   */
+  private readonly recovering = new Set<string>()
+  /**
    * Each chain's requests still out, direct, released or the drain's, by
    * chain, with the key each was sent under: `giveUp` aborts them at its
    * deadline.
@@ -1100,6 +1242,13 @@ export class Outbox {
    * answer to each, as a queued write's would be.
    */
   private readonly ahead = new Map<string, { answer: unknown }>()
+  /**
+   * Of those, the scoring saves written onto the documents as they were
+   * sent, before anything was queued behind them, so a stored read shows a
+   * play whose save is on its way (#358). A refusal of one is undone and
+   * thrown, as for any direct send: the session acts on it.
+   */
+  private readonly aheadAtSend = new Set<string>()
   /** The number of the phone's last queued tag (`nextLocalTagRevision`). */
   private lastTagRevision = 0
 
@@ -1220,6 +1369,8 @@ export class Outbox {
     this.lastNetwork = false
     this.paused = undefined
     this.idle = false
+    this.unmerged.clear()
+    this.recovering.clear()
   }
 
   /**
@@ -1233,17 +1384,27 @@ export class Outbox {
    * chain with a row in flight is left as it is.
    */
   async discard(chain: string): Promise<boolean> {
+    return (await this.discardOutcome(chain)) === 'arrived'
+  }
+
+  /**
+   * `discard`, answering what it came to: `inflight` when a row of the
+   * chain was on its way and nothing was dropped; `arrived` when the rows
+   * went and the server's copy came back; `pending` when they went and it
+   * did not.
+   */
+  async discardOutcome(chain: string): Promise<DiscardOutcome> {
     const store = await this.options.store()
-    if (store == null) return true
+    if (store == null) return 'arrived'
     const reads = await store.atomically(async tx => {
       const rows = await tx.outbox()
       const own = rows.filter(row => row.chain === chain)
       if (own.some(row => row.state === 'inflight')) return undefined
       return await this.drop(tx, droppedWith(rows, chain))
     })
-    if (reads == null) return false
+    if (reads == null) return 'inflight'
     this.notify()
-    return await this.reread(reads)
+    return (await this.reread(reads)) ? 'arrived' : 'pending'
   }
 
   /**
@@ -1378,16 +1539,27 @@ export class Outbox {
             : undefined
         // In queue order, so a save is judged after the one it was built on.
         const lostBefore: ScoringMutation[] = []
-        for (const row of [...given.cut].sort((a, b) => a.seq - b.seq)) {
+        const cut = [...given.cut].sort((a, b) => a.seq - b.seq)
+        const fates = cut.map(row => {
           const fate = cutFate(row, events, lostBefore)
           if (fate === 'lost') {
-            result.lost++
             const own = (parsed(row.body).scoringMutation ?? undefined) as
               ScoringMutation | undefined
             if (own != null) lostBefore.push(own)
           }
-          if (fate === 'unsure') result.unsure++
-        }
+          return fate
+        })
+        // A save the server kept holds the saves queued ahead of it, sent
+        // with it or landed before it.
+        const lastKept = fates.lastIndexOf('kept')
+        fates.forEach((fate, index) => {
+          if (fate === 'lost') result.lost++
+          if (
+            fate === 'unsure' &&
+            !(index < lastKept && callOfRow(cut[index]).kind === 'events')
+          )
+            result.unsure++
+        })
         return result
       }
     } finally {
@@ -1573,12 +1745,14 @@ export class Outbox {
   /** The queue as it stands. */
   async summary(): Promise<OutboxSummary> {
     const store = await this.options.store()
-    const { rows, made } =
+    const { rows, inFlight, made } =
       store == null
-        ? { rows: [], made: new Set<number>() }
+        ? { rows: [], inFlight: 0, made: new Set<number>() }
         : await store.atomically(async tx => ({
             // A direct send in flight is not yet a write the phone holds.
             rows: (await tx.outbox()).filter(row => !this.direct.has(row.id)),
+            inFlight: (await tx.outbox()).filter(row => this.direct.has(row.id))
+              .length,
             made: new Set(
               (await tx.localPlayers())
                 .filter(player => player.serverId != null)
@@ -1597,7 +1771,8 @@ export class Outbox {
       count: rows.length,
       chains: {},
       games: {},
-      teams: {}
+      teams: {},
+      ...(inFlight > 0 ? { inFlight } : {})
     }
     for (const row of rows) {
       summary.chains[row.chain] = (summary.chains[row.chain] ?? 0) + 1
@@ -1719,6 +1894,20 @@ export class Outbox {
         const leaseUntil = this.options.now() + LEASE_MS
         await tx.update(row.id, { state: 'inflight', leaseUntil })
         this.direct.add(row.id)
+        // A play or a lineup on its way is on the phone's documents now, as
+        // a queued one would be, so the screen opened again shows it. One
+        // the documents cannot take is sent as before, written nothing.
+        if (call.kind === 'events' || call.kind === 'lineups') {
+          try {
+            const written = await this.optimistic(tx, callOfRow(row))
+            if (written != null) {
+              this.ahead.set(row.id, { answer: written.answer })
+              this.aheadAtSend.add(row.id)
+            }
+          } catch {
+            // Sent as before.
+          }
+        }
         let settle!: () => void
         this.directSends.set(
           chain,
@@ -1736,6 +1925,8 @@ export class Outbox {
     } catch {
       if (reserving != null) {
         this.direct.delete(reserving.rowId)
+        this.ahead.delete(reserving.rowId)
+        this.aheadAtSend.delete(reserving.rowId)
         this.directSends.delete(chain)
         reserving.settle()
       }
@@ -1774,6 +1965,8 @@ export class Outbox {
     }
     // Its row holds its place: what is queued from here on goes behind it.
     handoff?.taken()
+    // On its way: the web's leave warning counts it (`inFlight`).
+    this.notify()
     try {
       return await this.sendReserved(
         store,
@@ -1786,6 +1979,7 @@ export class Outbox {
       )
     } finally {
       done()
+      this.notify()
     }
   }
 
@@ -1832,16 +2026,38 @@ export class Outbox {
     } catch (error: unknown) {
       // Aborted at `giveUp`'s deadline: let go, however the request ended.
       if (request.signal.aborted) released = true
+      // Written onto the documents as it was sent, and refused: undone, and
+      // thrown below as any direct send's refusal is, for the session to
+      // rebase, take the game as replaced, or say why. Sent again later
+      // (no signal, too old to save), it stays the queue's, as below.
+      let undo = false
+      if (this.aheadAtSend.has(row.id)) {
+        const outcome = released
+          ? { kind: 'retry' }
+          : request.signal.aborted
+            ? { kind: 'retry' }
+            : outcomeOf(error, call)
+        if (outcome.kind !== 'retry' && !isUpdateRequired(error)) {
+          undo = true
+          this.ahead.delete(row.id)
+          this.aheadAtSend.delete(row.id)
+        }
+      }
       // A swap or a tag behind it was written after it onto the phone's
       // documents: it is the queue's now, as a queued write is.
       const ahead = this.ahead.get(row.id)
       if (ahead != null) {
+        // Written as it was sent, and let go: kept for `giveUp` as any
+        // direct send let go is.
+        if (released && sent != null && this.aheadAtSend.has(row.id))
+          this.keepReleased(key, chain, sent)
         try {
           return await this.queuedAhead(store, call, row, body, error, ahead, {
             released
           })
         } finally {
           this.ahead.delete(row.id)
+          this.aheadAtSend.delete(row.id)
           this.direct.delete(row.id)
         }
       }
@@ -1851,6 +2067,7 @@ export class Outbox {
       if (!released && !update && !isRetryable(error, call)) {
         await store
           .atomically(async tx => {
+            if (undo) await this.undoAhead(tx, call, row)
             await tx.remove(row.id)
           })
           .catch(() => undefined)
@@ -1860,20 +2077,7 @@ export class Outbox {
       }
       // Let go by the session, it is no sign of the network; its request is
       // still out, and whether the server took it is kept for `giveUp`.
-      if (released && sent != null)
-        this.released.set(key, {
-          chain,
-          // Let go with its request out: a refusal says the server did not
-          // take it; any other failure (no answer, no signal) says nothing,
-          // and the give-up counts it unsure (`undefined`).
-          kept: sent.then(
-            taken => (taken as Json | null)?.superseded !== true,
-            (failed: unknown) =>
-              failed instanceof HttpError && failed.code !== 'offline'
-                ? false
-                : undefined
-          )
-        })
+      if (released && sent != null) this.keepReleased(key, chain, sent)
       if (update) this.outdated.add(chain)
       else if (!released)
         this.failed(
@@ -1924,6 +2128,7 @@ export class Outbox {
       })
     } finally {
       this.ahead.delete(row.id)
+      this.aheadAtSend.delete(row.id)
       this.direct.delete(row.id)
     }
     // Answered and stored: a give-up waits no more for this send, only
@@ -1984,6 +2189,100 @@ export class Outbox {
   }
 
   /**
+   * A direct send the session let go with its request still out: whether
+   * the server took it, for `giveUp` to count. A refusal says it did not;
+   * any other failure (no answer, no signal) says nothing, and the give-up
+   * counts it unsure (`undefined`).
+   */
+  private keepReleased(
+    key: string,
+    chain: string,
+    sent: Promise<unknown>
+  ): void {
+    this.released.set(key, {
+      chain,
+      kept: sent.then(
+        taken => (taken as Json | null)?.superseded !== true,
+        (failed: unknown) =>
+          failed instanceof HttpError && failed.code !== 'offline'
+            ? false
+            : undefined
+      )
+    })
+  }
+
+  /**
+   * Takes back a direct send written onto the documents as it was sent and
+   * then refused: each document it wrote is the server's copy again, with
+   * what is still queued behind it written over that, or forgotten when the
+   * phone kept no server copy of it.
+   */
+  private async undoAhead(
+    tx: CacheTransaction,
+    call: QueuedCall,
+    row: OutboxRow
+  ): Promise<void> {
+    if (call.kind !== 'events' && call.kind !== 'lineups') return
+    const key = ownKey(call)
+    const held = await tx.read(key)
+    if (held == null) return
+    // A write of its chain queued behind it that writes this document holds
+    // the copy, with its plays, until it lands, as a give-up keeps it; with
+    // none, it is read again. A row that cannot be read is taken to write it.
+    const writesKey = (other: OutboxRow): boolean => {
+      try {
+        return documentsOf(callOfRow(other)).some(doc => doc.key === key)
+      } catch {
+        return true
+      }
+    }
+    const heldBehind = (await tx.outbox()).some(
+      other =>
+        other.id !== row.id && other.chain === row.chain && writesKey(other)
+    )
+    /** Unheld first: `forget` keeps a document a queued write holds. */
+    const reread = async (): Promise<void> => {
+      if (heldBehind) return
+      if (held.pending) await tx.write(key, { ...held, pending: false })
+      await tx.forget(key)
+    }
+    if (held.serverBody == null) {
+      await reread()
+      return
+    }
+    let behind: OutboxRow[]
+    let document: ReturnType<typeof parsed>
+    try {
+      behind = (await tx.outbox()).filter(
+        other =>
+          other.id !== row.id &&
+          other.chain === row.chain &&
+          documentsOf(callOfRow(other)).some(doc => doc.key === key)
+      )
+      document = parsed(held.serverBody)
+      for (const other of behind)
+        document = await this.reapplied(
+          tx,
+          callOfRow(other),
+          key,
+          document,
+          parsed(other.body)
+        )
+    } catch (error) {
+      // A copy that cannot be rebuilt is let be, so the refused write
+      // still goes: left in flight, it would be sent again.
+      console.warn('Could not undo a refused write on the stored copy:', error)
+      await reread()
+      return
+    }
+    await tx.write(key, {
+      ...held,
+      body: JSON.stringify(document),
+      pending: behind.length > 0
+    })
+  }
+
+  /**
    * Before a swap or a tag is queued behind a write of its game still in
    * flight (a direct send, whose row holds its place), that write goes onto
    * the phone's documents as the phone would answer it, so the swap
@@ -1994,20 +2293,38 @@ export class Outbox {
   private async writeAhead(
     tx: CacheTransaction,
     call: QueuedCall
-  ): Promise<void> {
+  ): Promise<WrittenAhead> {
     const chain = chainOf(call)
+    const ahead: WrittenAhead = { written: [], builtOn: [] }
     for (const row of await tx.outbox()) {
-      if (
-        row.chain !== chain ||
-        !this.direct.has(row.id) ||
-        this.ahead.has(row.id)
-      )
+      if (row.chain !== chain || !this.direct.has(row.id)) continue
+      // Written as it was sent: the swap or the tag is built on it now.
+      if (this.ahead.has(row.id)) {
+        ahead.builtOn.push(row.id)
         continue
+      }
       const direct = callOfRow(row)
       if (direct.kind !== 'events' && direct.kind !== 'lineups') continue
       const written = await this.optimistic(tx, direct)
-      if (written != null) this.ahead.set(row.id, { answer: written.answer })
+      if (written != null)
+        ahead.written.push({ rowId: row.id, answer: written.answer })
     }
+    return ahead
+  }
+
+  /**
+   * What `writeAhead` wrote, recorded once nothing in its transaction can
+   * throw: a transaction rolled back leaves each send as it was. With
+   * nothing queued behind them (`queued` false), the sends it wrote are
+   * built on by nothing, so a refusal undoes them as one written at send.
+   */
+  private tookAhead(ahead: WrittenAhead, queued: boolean): void {
+    for (const { rowId, answer } of ahead.written) {
+      this.ahead.set(rowId, { answer })
+      if (!queued) this.aheadAtSend.add(rowId)
+    }
+    if (queued)
+      for (const rowId of ahead.builtOn) this.aheadAtSend.delete(rowId)
   }
 
   /** Writes `call` onto the documents and queues it, in one transaction. */
@@ -2034,10 +2351,7 @@ export class Outbox {
     if (answer === undefined)
       throw cause instanceof Error
         ? cause
-        : new HttpError(
-            'unavailable',
-            'This game is not on the phone yet. Try again in a moment.'
-          )
+        : new HttpError('unavailable', GAME_NOT_STORED_MESSAGE)
     this.idle = false
     this.notify()
     this.wake()
@@ -2068,35 +2382,30 @@ export class Outbox {
         const ancestors = (await tx.outbox()).filter(
           row => row.chain === chainOf(call) && callOfRow(row).kind === 'events'
         )
-        const plays = new Map<number, SaveChange['plays'][number]>()
-        const remove = new Set<number>()
-        for (const change of [
-          ...ancestors.map(row => parsed(row.body) as unknown as SaveChange),
-          body
-        ]) {
-          if (change.scoringMutation != null)
-            for (const index of plays.keys())
-              if (index >= change.scoringMutation.frontier) plays.delete(index)
-          for (const index of change.remove ?? []) {
-            plays.delete(index)
-            remove.add(index)
-          }
-          for (const play of change.plays) {
-            plays.set(play.about.atBatIndex, play)
-            remove.delete(play.about.atBatIndex)
-          }
-        }
         call = {
           ...call,
-          body: { ...body, plays: [...plays.values()], remove: [...remove] }
+          body: {
+            ...body,
+            ...foldedPlays([
+              ...ancestors.map(
+                row => parsed(row.body) as unknown as SaveChange
+              ),
+              body
+            ])
+          }
         }
       }
     }
-    if (alwaysQueued(call)) await this.writeAhead(tx, call)
+    const ahead = alwaysQueued(call)
+      ? await this.writeAhead(tx, call)
+      : { written: [], builtOn: [] }
     const rows = await tx.outbox()
     const dependsOn = await this.dependencies(tx, rows, call.body)
     const written = await this.optimistic(tx, call)
-    if (written == null) return undefined
+    if (written == null) {
+      this.tookAhead(ahead, false)
+      return undefined
+    }
     const log = logOf(call)
     // A game's newest log holds every earlier one: only it is kept.
     if (log != null)
@@ -2122,6 +2431,7 @@ export class Outbox {
       log,
       ...(replaces == null ? {} : { seq: replaces.seq })
     })
+    this.tookAhead(ahead, true)
     return written.answer
   }
 
@@ -2635,8 +2945,24 @@ export class Outbox {
       teamId: call.teamId,
       body: JSON.stringify(entry)
     })
+    // Only the whole names kept (a scoring screen read those): the roster
+    // every other screen reads is theirs without them, so the new player is
+    // listed there too until his create lands.
+    const plainOf = (body: string): string =>
+      JSON.stringify(listOf(body).map(plainEntry))
+    const shownPlain: StoredDocument | undefined =
+      plain ??
+      (full == null
+        ? undefined
+        : {
+            ...full,
+            body: plainOf(full.body),
+            serverDigest: null,
+            serverBody:
+              full.serverBody == null ? null : plainOf(full.serverBody)
+          })
     for (const [key, document, shown] of [
-      [rosterKey(call.teamId), plain, plainEntry(entry)],
+      [rosterKey(call.teamId), shownPlain, plainEntry(entry)],
       [fullRosterKey(call.teamId), full, entry]
     ] as const)
       if (document != null)
@@ -3483,13 +3809,19 @@ export class Outbox {
 
   /**
    * The next row to send, or none, as one transaction: never one of the
-   * chains in `skipped`, which wait out a server that could not answer.
+   * chains in `skipped`, which wait out a server that could not answer. A
+   * save of plays comes with the run of its chain's saves after it, sent
+   * together as one.
    */
   private async pick(
     tx: CacheTransaction,
     skipped: ReadonlySet<string> = new Set()
   ): Promise<{
     row?: OutboxRow
+    /** The saves sent together, the first `row`, each with its sent body. */
+    run?: OutboxRow[]
+    /** The key a run is sent under. */
+    key?: string
     call?: QueuedCall
     body?: unknown
     changed: boolean
@@ -3564,18 +3896,127 @@ export class Outbox {
       if (head.dependsOn.some(id => byId.has(id))) continue
       ready.push(head)
     }
+    // A chain with nothing left sends its saves together again.
+    for (const chain of this.unmerged)
+      if (!heads.has(chain)) this.unmerged.delete(chain)
+    for (const chain of this.recovering)
+      if (!heads.has(chain)) this.recovering.delete(chain)
     const row = ready.sort((a, b) => a.seq - b.seq)[0]
     if (row == null) return { changed, leaseEnds }
     const call = callOfRow(row)
     // The body goes as it went the first time, byte for byte, under its
     // key: built once (the server's ids, the server's digest) and kept on
     // the row. Built again, it is the same request, so the key still is.
-    const text = JSON.stringify(await this.prepared(tx, call, parsed(row.body)))
-    await tx.update(row.id, {
-      state: 'inflight',
-      leaseUntil: now + LEASE_MS,
-      ...(text === row.body ? {} : { body: text })
-    })
+    let text = JSON.stringify(await this.prepared(tx, call, parsed(row.body)))
+    // A save of plays goes with the chain's saves queued after it, each
+    // built on the one before, as one save: a live view gets them in one
+    // update. A chain the server did not take so goes a row at a time.
+    let run = [{ ...row, body: text }]
+    let key: string | undefined
+    const head = parsed(row.body)
+    // The runs the head was sent with and not answered, each kept while
+    // every row of it is still queued after the head, as it went.
+    const own = rows.filter(
+      other => other.chain === row.chain && other.seq >= row.seq
+    )
+    const endOf = (mark: MergedSend): number => {
+      const end = own.findIndex(other => other.id === mark.last)
+      return end > 0 &&
+        own
+          .slice(1, end + 1)
+          .every(
+            other => other.state === 'pending' && !this.direct.has(other.id)
+          )
+        ? end
+        : -1
+    }
+    const marks = marksOf(head).filter(mark => endOf(mark) > 0)
+    if (marks.length !== marksOf(head).length) {
+      text = withMarks(parsed(text), marks)
+      run = [{ ...row, body: text }]
+    }
+    // A head an older build folded is judged on its own first: its runs go
+    // again once it is this build's, and none of them waits in flight on it.
+    const older =
+      call.kind === 'events' &&
+      ((row.foldVersion ?? 0) < FOLD_VERSION || missingScoringBase(row))
+    // Answered as built on another scorer's write: the newest of them goes
+    // again as it went, under its key, and grows by nothing queued since.
+    const replayed =
+      !older && this.recovering.has(row.chain) ? marks.at(-1) : undefined
+    if (replayed != null) {
+      run = [{ ...row, body: text }, ...own.slice(1, endOf(replayed) + 1)]
+      key = replayed.key
+    } else if (!older) this.recovering.delete(row.chain)
+    if (
+      key == null &&
+      call.kind === 'events' &&
+      head.scoringMutation != null &&
+      head.scoringBase !== undefined &&
+      row.foldVersion === FOLD_VERSION &&
+      row.lineupRecovery == null &&
+      !this.released.has(row.idempotencyKey) &&
+      !this.unmerged.has(row.chain)
+    ) {
+      const lineupsBase = parsed(text).lineupsBase
+      for (const next of rows) {
+        if (next.chain !== row.chain || next.seq <= row.seq) continue
+        const previous = parsed(run[run.length - 1].body)
+        const body = parsed(next.body)
+        const own = body.scoringMutation as ScoringMutation | undefined
+        const before = previous.scoringMutation as ScoringMutation
+        if (
+          next.state !== 'pending' ||
+          this.direct.has(next.id) ||
+          next.path !== row.path ||
+          callOfRow(next).kind !== 'events' ||
+          next.foldVersion !== FOLD_VERSION ||
+          next.lineupRecovery != null ||
+          body.generation !== head.generation ||
+          own == null ||
+          body.scoringBase === undefined ||
+          !sameScoringMutation(
+            body.scoringBase as ScoringMutation | null,
+            before
+          ) ||
+          // An Undo that takes plays back goes alone.
+          own.frontier < before.frontier ||
+          (body.plays as GumboPlay[]).some(
+            play => play.about.atBatIndex === FINAL_INDEX
+          ) ||
+          next.dependsOn.some(id => byId.has(id) || unmade(id))
+        )
+          break
+        const prepared = JSON.stringify(
+          await this.prepared(tx, callOfRow(next), body)
+        )
+        if (parsed(prepared).lineupsBase !== lineupsBase) break
+        run.push({ ...next, body: prepared })
+      }
+    }
+    // A head that would go alone while it still holds a run sent before
+    // with no answer goes with that run again first, as it went, under its
+    // key: the server may hold it, and the head's own answer could not say.
+    const unanswered = older ? undefined : marks.at(-1)
+    if (run.length === 1 && key == null && unanswered != null) {
+      run = [run[0], ...own.slice(1, endOf(unanswered) + 1)]
+      key = unanswered.key
+    }
+    // Marked before it goes, beside the runs sent before it: should no
+    // answer ever come, not even after the app stops, the server may hold
+    // any of them.
+    if (run.length > 1 && key == null) {
+      key = runKey(run)
+      run[0] = { ...run[0], body: markedHead(run, key) }
+    }
+    for (const sent of run) {
+      const stored = rows.find(other => other.id === sent.id)!
+      await tx.update(sent.id, {
+        state: 'inflight',
+        leaseUntil: now + LEASE_MS,
+        ...(sent.body === stored.body ? {} : { body: sent.body })
+      })
+    }
     // In the transaction that puts it in flight: a chain being given up
     // waits for it from here.
     let end!: () => void
@@ -3583,7 +4024,17 @@ export class Outbox {
       end = resolve
     })
     this.drainSend = { chain: row.chain, done, end }
-    return { row, call, body: onTheWire(call, JSON.parse(text)), changed }
+    if (run.length === 1)
+      return { row, call, body: onTheWire(call, JSON.parse(text)), changed }
+    const together = mergeRun(run)
+    return {
+      row,
+      run,
+      key: key!,
+      call: together,
+      body: onTheWire(together, together.body),
+      changed
+    }
   }
 
   /** The drain is through with the row it picked. */
@@ -3659,13 +4110,17 @@ export class Outbox {
         if (left != null) this.schedule(left)
         return
       }
+      // The saves sent together, or the row alone, under the key it goes with.
+      const run = picked.run ?? [row]
+      const key = picked.key ?? row.idempotencyKey
       // The session changed while the row was read: it is not the new
       // session's to send, or to read the game for. It waits for its own
       // person's.
       if (this.options.owns?.() === false) {
         await store
           .atomically(async tx => {
-            await tx.update(row.id, { state: 'pending', leaseUntil: null })
+            for (const sent of run)
+              await tx.update(sent.id, { state: 'pending', leaseUntil: null })
           })
           .catch(() => undefined)
         return
@@ -3683,13 +4138,13 @@ export class Outbox {
         continue
       }
       let outcome: Outcome | typeof CUT
-      const request = this.outRequest(row.chain, row.idempotencyKey)
+      const request = this.outRequest(row.chain, key)
       try {
         const sent = this.options.send(
           methodOf(call),
           row.path,
           sentBody(call, picked.body),
-          row.idempotencyKey,
+          key,
           request.signal
         )
         sent.then(request.end, request.end)
@@ -3707,14 +4162,21 @@ export class Outbox {
       if (outcome === CUT) {
         await store
           .atomically(async tx => {
-            await tx.update(row.id, { state: 'pending', leaseUntil: null })
+            for (const sent of run)
+              await tx.update(sent.id, { state: 'pending', leaseUntil: null })
           })
           .catch(() => undefined)
         continue
       }
-      const go = await this.settle(store, row, call, picked.body, outcome)
+      const go =
+        run.length > 1
+          ? await this.settleRun(store, run, key, call, picked.body, outcome)
+          : await this.settle(store, row, call, picked.body, outcome)
       // Answered under its key, the row's own send says what the server did.
-      if (outcome.kind !== 'retry') this.released.delete(row.idempotencyKey)
+      if (outcome.kind !== 'retry') {
+        this.released.delete(key)
+        for (const sent of run) this.released.delete(sent.idempotencyKey)
+      }
       this.notify()
       if (!go) {
         if (outcome.kind !== 'retry' || outcome.network) return
@@ -4172,6 +4634,123 @@ export class Outbox {
       }
     }
   }
+
+  /**
+   * Records what a run of saves sent together (`pick`) came to. Taken, the
+   * run's rows go and the last lands with the answer. Found taken up to one
+   * of its rows already, the rows before it go, it lands with the answer,
+   * and the rest go again together. Refused, or found built on another
+   * scorer's write, every row goes back as it was, and each is sent alone.
+   * Not answered, every row waits as one row would. Whether the drain goes
+   * on.
+   */
+  private async settleRun(
+    store: DocumentStore,
+    run: OutboxRow[],
+    key: string,
+    call: QueuedCall,
+    sent: unknown,
+    outcome: Outcome
+  ): Promise<boolean> {
+    const chain = run[0].chain
+    const marks = marksOf(parsed(run[0].body))
+    // Back to pending, the head keeping `head`: with no answer, every run it
+    // was sent with (`pick`), any of which may have landed.
+    const back = async (head: string, attempted = false): Promise<void> => {
+      await store.atomically(async tx => {
+        for (const row of run)
+          await tx.update(row.id, {
+            state: 'pending',
+            leaseUntil: null,
+            ...(attempted ? { attempts: row.attempts + 1 } : {}),
+            ...(row === run[0] && head !== row.body ? { body: head } : {})
+          })
+      })
+    }
+    switch (outcome.kind) {
+      case 'ok': {
+        const response = (outcome.answer ?? {}) as Json
+        let landing = run.length - 1
+        let own = { call, sent, answer: outcome.answer }
+        if (response.superseded === true) {
+          // The server already holds one of the run's own saves: the rows up
+          // to it had landed, and it lands as it was sent alone.
+          landing = run.findIndex(row =>
+            sameScoringMutation(
+              parsed(row.body).scoringMutation as ScoringMutation | undefined,
+              response.scoringMutation as ScoringMutation | undefined
+            )
+          )
+          if (landing < 0) {
+            // This send's answer is known. A run sent before it with none may
+            // have landed before that write: each goes again first, newest
+            // first. With none left, each row goes alone.
+            const left = marks.filter(mark => mark.key !== key)
+            await back(withMarks(parsed(run[0].body), left))
+            if (left.length > 0) this.recovering.add(chain)
+            else {
+              this.recovering.delete(chain)
+              this.unmerged.add(chain)
+            }
+            return true
+          }
+          const { superseded: _superseded, ...answer } = response
+          own = {
+            call: callOfRow(run[landing]),
+            sent: parsed(run[landing].body),
+            answer
+          }
+        }
+        this.succeeded(chain)
+        // The head lands or goes, and the runs it was sent with with it.
+        this.recovering.delete(chain)
+        const row = run[landing]
+        // The last refusal of scoring a landed row carried is the one told.
+        const rejectedScoring =
+          run
+            .slice(0, landing + 1)
+            .map(taken => taken.rejectedScoring)
+            .filter(rejected => rejected != null)
+            .at(-1) ?? null
+        const told: Landing = { notices: [], reads: [] }
+        await store.atomically(async tx => {
+          for (const taken of run.slice(0, landing)) await tx.remove(taken.id)
+          for (const later of run.slice(landing + 1))
+            await tx.update(later.id, { state: 'pending', leaseUntil: null })
+          await this.landed(
+            tx,
+            own.call,
+            { ...row, rejectedScoring },
+            row.idempotencyKey,
+            own.sent,
+            own.answer,
+            told
+          )
+        })
+        // Answered and stored: a give-up waits no more for this send.
+        this.endDrainSend()
+        await this.told(told)
+        return true
+      }
+      case 'retry':
+        await back(run[0].body, true)
+        this.failed(outcome, chain)
+        return false
+      case 'auth':
+        await back(run[0].body)
+        this.paused = { token: this.options.token() }
+        return false
+      case 'update':
+        await back(run[0].body)
+        this.outdated.add(chain)
+        return true
+      default:
+        await back(withMarks(parsed(run[0].body), []))
+        this.recovering.delete(chain)
+        this.unmerged.add(chain)
+        return true
+    }
+  }
 }
 
 /**
@@ -4231,9 +4810,14 @@ export async function confirmedPlays(
   }
 }
 
-/** A row's body as it is sent: a reset's `effect` and `prepared` stay on the phone. */
+/**
+ * A row's body as it is sent: a reset's `effect` and `prepared`, and the
+ * run a save of plays was last sent with (`merged`), stay on the phone.
+ */
 function onTheWire(call: QueuedCall, body: unknown): unknown {
-  if (call.kind !== 'swapSides' || !isJson(body)) return body
+  if (!isJson(body)) return body
+  if (call.kind === 'events') return withoutMerged(body)
+  if (call.kind !== 'swapSides') return body
   const { effect: _effect, prepared: _prepared, ...rest } = body
   return rest
 }

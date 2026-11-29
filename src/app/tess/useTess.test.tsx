@@ -26,7 +26,12 @@ import type {
   TessScreen,
   TessStreamEvent
 } from './tessTypes'
-import { ANSWERING_POLL_MS, type TessChatState, useTess } from './useTess'
+import {
+  ANSWERING_POLL_MS,
+  AnswerWaiter,
+  type TessChatState,
+  useTess
+} from './useTess'
 
 let clock: ManualClock | undefined
 
@@ -863,6 +868,84 @@ describe('useTess and the chat', function () {
       replies.at(-1)!.querySelectorAll('[data-testid="Tess change"]')
     ).length(3)
     expect(texts('Tess change status')).deep.equals(['Done', 'Failed', 'Done'])
+  })
+
+  it('shows the remaining wait when a pending change first arrives in history', async function () {
+    const api = new FakeTess()
+    await render(<Harness api={api} />)
+    await loaded(api, [
+      HISTORY[0],
+      { ...HISTORY[1], changes: [{ ...CHANGE, retryAfterSec: 120 }] }
+    ])
+    expect(texts('Tess change status')).deep.equals(['Retry in 120s'])
+    expect(byLabel('Hold to confirm').getAttribute('aria-disabled')).equals(
+      'true'
+    )
+  })
+
+  it('keeps a refused row waiting through the report, confirms other rows, then enables it after refill', async function () {
+    const api = new FakeTess()
+    clock = manualClock(600, { intervals: true })
+    const realNow = Date.now
+    let now = realNow()
+    Date.now = () => now
+    try {
+      const later = { ...CHANGE, id: 'c2' }
+      const ordinary = { ...CHANGE, id: 'c3' }
+      await render(<Harness api={api} />)
+      await loaded(api, [
+        HISTORY[0],
+        { ...HISTORY[1], changes: [CHANGE, later, ordinary] }
+      ])
+      await hold()
+      const result: TessChange[] = [
+        { ...CHANGE, status: 'done' },
+        { ...later, retryAfterSec: 5 },
+        ordinary
+      ]
+      await act(async () => {
+        api.confirms[0].tell({ type: 'stored', changes: result, messages: [] })
+      })
+      now += 1000
+      await act(async () => {
+        api.confirms[0].answer.resolve({ changes: result, messages: [] })
+      })
+      expect(texts('Tess change status')).deep.equals([
+        'Done',
+        'Retry in 4s',
+        ''
+      ])
+      await hold()
+      expect(api.confirms[1].ids).deep.equals(['c3'])
+      await act(async () => {
+        api.confirms[1].answer.resolve({
+          changes: [{ ...ordinary, status: 'done' }],
+          messages: []
+        })
+      })
+      expect(byLabel('Hold to confirm').getAttribute('aria-disabled')).equals(
+        'true'
+      )
+      await act(async () => {
+        await latest!.confirmAll(['c2'])
+      })
+      expect(api.confirms).length(2)
+      now += 4000
+      await clock.advance(1000)
+      expect(
+        byLabel('Hold to confirm').getAttribute('aria-disabled')
+      ).not.equals('true')
+      await hold()
+      expect(api.confirms[2].ids).deep.equals(['c2'])
+      await act(async () => {
+        api.confirms[2].answer.resolve({
+          changes: [{ ...later, status: 'done' }],
+          messages: []
+        })
+      })
+    } finally {
+      Date.now = realNow
+    }
   })
 
   it('holds no other change and sends nothing while Tess answers, until the last of it is answered', async function () {
@@ -2156,5 +2239,73 @@ describe('useTess and the chat', function () {
       expect(sentTexts(api)).deep.equals(['First', 'A, now'])
       expect(queuedTexts()).deep.equals([])
     })
+  })
+})
+
+describe('what the chat waits on while Tess answers', function () {
+  const waited = async (
+    waiter: AnswerWaiter,
+    hear: () => void
+  ): Promise<boolean> => {
+    let done = false
+    const wait = waiter.wait().then(() => {
+      done = true
+    })
+    hear()
+    await Promise.race([wait, new Promise(resolve => setTimeout(resolve, 5))])
+    return done
+  }
+
+  it('waits for the tess notice once the topic is held, and once in each outage', async function () {
+    const waiter = new AnswerWaiter()
+    waiter.heard({ type: 'subscribed', afterGap: false })
+    expect(waiter.held).equals(true)
+    expect(
+      await waited(waiter, () => {
+        waiter.heard({ type: 'changed' })
+      })
+    ).equals(true)
+    expect(
+      await waited(waiter, () => {
+        waiter.heard({ type: 'unreachable', outage: 1 })
+      }),
+      'the first word of an outage'
+    ).equals(true)
+    expect(
+      await waited(waiter, () => {
+        waiter.heard({ type: 'unreachable', outage: 1 })
+      }),
+      'the same outage again'
+    ).equals(false)
+    waiter.release()
+    expect(
+      await waited(waiter, () => {
+        waiter.heard({ type: 'subscribed', afterGap: true })
+      }),
+      'back after a gap'
+    ).equals(true)
+    waiter.heard({ type: 'unsupported' })
+    expect(waiter.held, 'an older server').equals(false)
+  })
+
+  it('ends the next wait at once for a notice heard between a read and its wait', async function () {
+    const waiter = new AnswerWaiter()
+    waiter.heard({ type: 'subscribed', afterGap: false })
+    waiter.heard({ type: 'changed' })
+    expect(await waited(waiter, () => undefined), 'the missed notice').equals(
+      true
+    )
+    expect(await waited(waiter, () => undefined), 'taken once').equals(false)
+    waiter.release()
+  })
+
+  it('ends a wait begun before the topic was held on the notice that follows', async function () {
+    const waiter = new AnswerWaiter()
+    expect(
+      await waited(waiter, () => {
+        waiter.heard({ type: 'subscribed', afterGap: false })
+        waiter.heard({ type: 'changed' })
+      })
+    ).equals(true)
   })
 })

@@ -11,13 +11,12 @@ import { makeId } from '../../common/ids'
 import { atomic } from '../db/atomic'
 import type { Database, VideosTable } from '../db/database'
 import { noteGameFigures } from '../socket/syncRevision'
+import { assignGameLogos } from '../sponsors/logos'
 import {
   AAC_PRIMING_SAMPLES,
-  MASTER_PLAYLIST,
   MEDIA_PLAYLIST,
   probeDuration,
-  remuxToHls,
-  VIDEO_FILE
+  remuxToHls
 } from './ffmpeg'
 import type { SpaceSettings } from './spacesHls'
 import {
@@ -309,6 +308,15 @@ export interface IngestOptions {
    * process stopped in between leaves a video on the game that nothing names.
    */
   onWritten?: (trx: Transaction<Database>, videoId: string) => Promise<void>
+  /**
+   * Gives the game its sponsor logos once the row is written, from when the
+   * recording began: `assignGameLogos`, unless a test swaps it.
+   */
+  assignLogos?: (
+    db: Kysely<Database>,
+    gameId: string,
+    startedAt: Date
+  ) => Promise<unknown>
 }
 
 export interface Ingested {
@@ -335,7 +343,8 @@ export async function ingestVideoFile(
     numCameras = 1,
     onStep,
     log = console.error,
-    onWritten
+    onWritten,
+    assignLogos = assignGameLogos
   } = options
   // Made with the id, before anything is uploaded: the video's objects go
   // under its secret path from the first byte, and the row is written with it.
@@ -392,7 +401,9 @@ export async function ingestVideoFile(
     }
 
     onStep?.('uploading')
-    const files = [MASTER_PLAYLIST, MEDIA_PLAYLIST, VIDEO_FILE]
+    // Every file the remux wrote: the two playlists, `init.mp4` and one
+    // object per segment, each small enough that a seek through the CDN is
+    // one cheap miss rather than a range deep inside one huge file.
     // From the first byte copied to the row being written, this video's
     // objects exist with nothing pointing at them. Anything that goes wrong
     // in between has to take them back out: a copy that failed half way
@@ -405,8 +416,7 @@ export async function ingestVideoFile(
         space,
         videoId,
         spaceSecret,
-        dir: work,
-        files
+        dir: work
       })
       const verified = await verifyVideoDirectory({
         space,
@@ -475,6 +485,10 @@ export async function ingestVideoFile(
       await forgetTheCopy(space, videoId, spaceSecret)
       throw error
     }
+    // The recording is in whatever this does: a failure is only said.
+    await assignLogos(db, gameId, firstFrameAt).catch((error: unknown) => {
+      log(`ingest ${videoId}: sponsor logos: ${String(error)}`)
+    })
 
     return {
       videoId,

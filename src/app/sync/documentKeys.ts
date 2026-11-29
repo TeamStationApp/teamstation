@@ -18,8 +18,8 @@ export const HOME_FOLLOWS = 'home.follows'
 export const HOME_GUARDED = 'home.guarded'
 export const HOME_RECENT = 'home.recent'
 export const ME_ROLES = 'me.roles'
-/** Whether this person has unlocked chat: kept, so a confirmed person stays so offline. */
-export const ME_CHAT_AGE = 'me.chatAge'
+/** This person's age band: kept, so chat opens for them offline as online. */
+export const ME_AGE = 'me.age'
 /**
  * The schedule lists an older build kept as documents. The store's upgrade
  * reads them once into the schedule set; nothing writes them now.
@@ -59,6 +59,9 @@ export const PLACEHOLDER_TEAMS = 'placeholder.teams'
 
 /** How many placeholder teams that document keeps. */
 export const PLACEHOLDERS_KEPT = 500
+
+/** The games the phone keeps to score with no signal (`OfflineScoringSet`). */
+export const OFFLINE_SET = 'offline.set'
 
 /** The team a search of `GET /users?forTeam=` is for, or none. */
 export function candidatesTeamOf(path: string): string | undefined {
@@ -108,7 +111,7 @@ const FIXED: Record<string, string> = {
   '/users?guardedBy=me': HOME_GUARDED,
   '/events?played=1&limit=1': HOME_RECENT,
   '/me/roles': ME_ROLES,
-  '/me/account/chat-age': ME_CHAT_AGE
+  '/me/account/age': ME_AGE
 }
 
 /** Requests naming one team or game: the pattern, and the key of its id. */
@@ -134,6 +137,8 @@ const NETWORK_ONLY: RegExp[] = [
   // A stored live list would offer a stream the phone cannot play.
   /^\/live(\/|$)/,
   /^\/me\/(builds|api-keys)(\/|$)/,
+  // Which games to keep is asked anew; the games themselves are stored.
+  /^\/me\/offline-scoring$/,
   // The address expires, and the stream does not play offline.
   /^\/videos\/[^/]+\/(playback|wall-timeline)$/,
   /^\/games\/[^/]+\/scoreboard-timeline$/,

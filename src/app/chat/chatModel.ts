@@ -68,6 +68,7 @@ export function groupChats(chats: ConversationListItem[]): ChatGroup[] {
 
 const SUBGROUP: Record<ConversationListItem['kind'], string> = {
   leagueOrg: 'Org',
+  leagueUmpires: 'Umpires',
   seasonStaff: 'Staff',
   seasonAllStaff: 'All Staff',
   seasonAnnouncements: 'Announcements',
@@ -184,6 +185,7 @@ export const QUICK_REACTIONS = ['❤️', '👍', '👎', '😂', '😮', '😢'
 
 export type MessageAction =
   | 'reply'
+  | 'edit'
   | 'react'
   | 'copy'
   | 'pin'
@@ -222,7 +224,10 @@ export function actionsFor(
   const actions: MessageAction[] = []
   const closed = view.composer === 'closed'
   const posting = view.composer === 'enabled'
-  if (posting) actions.push('reply')
+  if (posting) {
+    actions.push('reply')
+    if (message.mine) actions.push('edit')
+  }
   // Readers of Announcements react too; a locked device cannot send at all.
   if (!closed && view.composer !== 'locked') actions.push('react')
   if (message.body !== '') actions.push('copy')

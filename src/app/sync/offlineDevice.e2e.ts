@@ -58,6 +58,7 @@ import { promisify } from 'node:util'
 import { PNG } from 'pngjs'
 
 import { hashEmailCode } from '../../server/auth/tokens'
+import { navTab } from '../../test/navTab.e2e'
 
 /**
  * The commands that reach the seat and the phone's network: an untracked
@@ -415,6 +416,7 @@ interface Node {
   children?: Node[]
 }
 interface Device {
+  assertVisible: (o: unknown) => Promise<unknown>
   launchApp: (o: unknown) => Promise<unknown>
   openLink: (o: unknown) => Promise<unknown>
   stopApp: (o: unknown) => Promise<unknown>
@@ -545,12 +547,17 @@ const upper =
   (n: Node): boolean =>
     (n.bounds?.y ?? 0) < screen.height * share
 
-async function tab(name: 'Home' | 'Videos' | 'Schedule'): Promise<void> {
-  await tap(new RegExp(`^${name}$`), SLOW, inTabBar)
+async function openTabRoot(id: 'home' | 'videos' | 'schedule'): Promise<void> {
+  const select = async (): Promise<void> => {
+    if (MODE === 'before') {
+      const label = { home: 'Home', videos: 'Videos', schedule: 'Schedule' }[id]
+      await tap(new RegExp(`^${label}$`), SLOW, inTabBar)
+    } else await navTab(m, id)
+  }
+  await select()
   // A second tap pops the tab's stack to its root (a game opened from
   // Schedule stays on Schedule's stack).
-  if ((await find(/^Back$/)) != null)
-    await tap(new RegExp(`^${name}$`), 5000, inTabBar)
+  if ((await find(/^Back$/)) != null) await select()
 }
 async function type(text: string): Promise<void> {
   if (PLATFORM === 'android') {
@@ -744,7 +751,7 @@ async function openFromHome(
   section?: string,
   link?: string
 ): Promise<Node | undefined> {
-  await tab('Home')
+  await openTabRoot('home')
   if ((await waitFor(name, link == null ? SLOW : 8000, aboveTabBar)) == null)
     await m
       .scrollUntilVisible({
@@ -807,7 +814,7 @@ async function openFromHome(
 }
 
 async function openUpcomingEvent(): Promise<boolean> {
-  await tab('Schedule')
+  await openTabRoot('schedule')
   await tryTap(/^Upcoming$/, 10000, upper(0.4))
   const row = await waitFor(/Offline Owls @ Offline Falcons/, SLOW, aboveTabBar)
   if (row == null) return false
@@ -1327,7 +1334,7 @@ function pictureDrawn(
  * Videos section; answers whether the poster is drawn there.
  */
 async function openPastGameVideos(name: string): Promise<boolean> {
-  await tab('Schedule')
+  await openTabRoot('schedule')
   await tryTap(/^Past$/, 10000, upper(0.4))
   const row = await waitFor(/Offline Owls @ Offline Falcons/, SLOW, aboveTabBar)
   if (row == null) {
@@ -1662,7 +1669,7 @@ async function step2(): Promise<void> {
   )
   await signIn()
   if (MODE === 'after') recorderMark = recorded().length
-  await tab('Schedule')
+  await openTabRoot('schedule')
   await tryTap(/^Upcoming$/, 10000, upper(0.4))
   check(
     'Upcoming shows a row online',
@@ -1787,7 +1794,7 @@ async function step5(): Promise<void> {
   await dumpHierarchy('home')
   await checkBanner(homePng)
   // Schedule: Upcoming, Past, All
-  await tab('Schedule')
+  await openTabRoot('schedule')
   for (const [pill, name] of [
     ['Upcoming', 'upcoming'],
     ['Past', 'past'],
@@ -1821,7 +1828,7 @@ async function step5(): Promise<void> {
     await dumpHierarchy(name)
   }
   // Videos
-  await tab('Videos')
+  await openTabRoot('videos')
   const video = await waitFor(
     /video/,
     SLOW,
@@ -1970,8 +1977,10 @@ async function step7(): Promise<void> {
   // the top of the scorer where it draws: a light pill on the dark scorer.
   const lineLit = (png: Buffer): number => {
     const image = PNG.sync.read(png)
-    const top = Math.floor(image.height * 0.065)
-    const bottom = Math.floor(image.height * 0.105)
+    const top = Math.floor(image.height * (MODE === 'before' ? 0.065 : 0.95))
+    const bottom = Math.floor(
+      image.height * (MODE === 'before' ? 0.105 : 0.975)
+    )
     let lit = 0
     let total = 0
     for (let y = top; y < bottom; y += 2)
@@ -1984,8 +1993,10 @@ async function step7(): Promise<void> {
         total++
         if (
           image.data[i] > 215 &&
-          image.data[i + 1] > 215 &&
-          image.data[i + 2] > 205
+          image.data[i + 1] > (MODE === 'before' ? 215 : 185) &&
+          (MODE === 'before'
+            ? image.data[i + 2] > 205
+            : image.data[i + 2] < 125)
         )
           lit++
       }
@@ -2097,8 +2108,9 @@ async function step7(): Promise<void> {
   // the hierarchy; on iOS only its id is.
   const lineNode = (await nodes()).find(
     n =>
-      upper(0.15)(n) &&
-      (label(n) === OFFLINE_LINE || n.id === 'scoringSaveStatus')
+      (MODE === 'before' ? upper(0.15)(n) : inTabBar(n)) &&
+      (label(n) === OFFLINE_LINE ||
+        n.id === (MODE === 'before' ? 'scoringSaveStatus' : 'scoringNotice'))
   )
   log(
     `the lit band is ${lineNode == null ? 'NOT' : `"${label(lineNode)}" (${lineNode.id ?? ''})`}, scoring's own line`

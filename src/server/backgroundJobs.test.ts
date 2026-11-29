@@ -37,9 +37,17 @@ function recordingJobs(
       ran.push('startRsvpReminders')
       return child('rsvpReminders', ran)
     },
+    startUmpireDigests: () => {
+      ran.push('startUmpireDigests')
+      return child('umpireDigests', ran)
+    },
     startChatAttachmentPurge: job('startChatAttachmentPurge'),
     startChatReconciler: job('startChatReconciler'),
     startRosterBumpPrune: job('startRosterBumpPrune'),
+    startSponsorSweeps: () => {
+      ran.push('startSponsorSweeps')
+      return child('sponsorSweeps', ran)
+    },
     startPushSender: () => {
       ran.push('startPushSender')
       return child('pushSender', ran)
@@ -52,7 +60,7 @@ function recordingJobs(
 }
 
 describe('startBackgroundJobs', function () {
-  it('runs each job of the forking path, and stops the reminder sweep and both children at once', async function () {
+  it('runs each job of the forking path, and stops the reminder and umpire digest sweeps and both children at once', async function () {
     const ran: string[] = []
     const said: string[] = []
     const children = startBackgroundJobs(
@@ -69,9 +77,11 @@ describe('startBackgroundJobs', function () {
       'startKeySweep',
       'startLocalCopyWarnings',
       'startRsvpReminders',
+      'startUmpireDigests',
       'startChatAttachmentPurge',
       'startChatReconciler',
       'startRosterBumpPrune',
+      'startSponsorSweeps',
       'startPushSender',
       'startStatsBuilder'
     ])
@@ -80,6 +90,8 @@ describe('startBackgroundJobs', function () {
     await children.stop('SIGTERM')
     expect(ran).deep.equals([
       'stop rsvpReminders SIGTERM',
+      'stop umpireDigests SIGTERM',
+      'stop sponsorSweeps SIGTERM',
       'stop pushSender SIGTERM',
       'stop statsBuilder SIGTERM'
     ])
@@ -94,15 +106,17 @@ describe('startBackgroundJobs', function () {
       'startDiscardSweep',
       'startLocalCopyWarnings',
       'startRsvpReminders',
+      'startUmpireDigests',
       'startChatAttachmentPurge',
       'startChatReconciler',
       'startRosterBumpPrune',
+      'startSponsorSweeps',
       'startPushSender',
       'startStatsBuilder'
     ])
   })
 
-  it('starts the RSVP reminder sweep when on, and not when off', function () {
+  it('starts the RSVP reminder and umpire digest sweeps when on, and not when off', function () {
     for (const enabled of [true, false]) {
       const ran: string[] = []
       startBackgroundJobs(
@@ -112,6 +126,30 @@ describe('startBackgroundJobs', function () {
         () => undefined
       )
       expect(ran.includes('startRsvpReminders')).equals(enabled)
+      expect(ran.includes('startUmpireDigests')).equals(enabled)
+      // Right after the reminders it shares the push queue with.
+      if (enabled)
+        expect(ran.indexOf('startUmpireDigests')).equals(
+          ran.indexOf('startRsvpReminders') + 1
+        )
+    }
+  })
+
+  it('starts the sponsor sweeps once, only when on, and stops them with the children', async function () {
+    for (const enabled of [true, false]) {
+      const ran: string[] = []
+      const children = startBackgroundJobs(
+        enabled,
+        recordingJobs(ran, false),
+        OFF,
+        () => undefined
+      )
+      expect(ran.filter(name => name === 'startSponsorSweeps').length).equals(
+        enabled ? 1 : 0
+      )
+      ran.length = 0
+      await children.stop('SIGTERM')
+      expect(ran.includes('stop sponsorSweeps SIGTERM')).equals(enabled)
     }
   })
 

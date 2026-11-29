@@ -1,19 +1,20 @@
 import type { Kysely } from 'kysely'
 
-import { ageOn } from '../../common/age'
 import { openAddsOf, openArrivalsOf } from '../access'
 import type { ChatKind, Database } from '../db/database'
 import { rowsOfPeople, STAFF_ROLES, survivors } from '../teams/teamStaff'
+import { AGE_COLUMNS, bandOfRow } from '../users/age'
 
 /**
- * Who is in each scope chat: the seven audiences.
+ * Who is in each scope chat: the eight audiences.
  *
  * Every audience is worked out from the roster tables as they stand, never
  * stored: the reconciler diffs it with `chat_members`. Each user id read from
  * a roster table is resolved to its survivor through `merged_into`, and only
- * **eligible** people are kept: an account (unmerged, `login_enabled`) who is
- * not under 13 by the age rule (COPPA; a person with no birth month is not
- * treated as under 13).
+ * **eligible** people are kept: an account (unmerged, `login_enabled`, not
+ * disabled) whose age band is not `under13` (COPPA). An unknown age is
+ * eligible: they are in their chats and can be messaged, and the read gate
+ * (`requireChatAge`) keeps them from reading until they give an age.
  *
  * Direct roles only: a role on a league or season is never a role on its
  * teams here ("only admins of the team, not carried over").
@@ -27,6 +28,7 @@ import { rowsOfPeople, STAFF_ROLES, survivors } from '../teams/teamStaff'
  * | `seasonAllStaff` | season staff, and team staff of every full team in it |
  * | `seasonAnnouncements` | All Staff, every full team's Members, `season_members`, and the league's `league_members` |
  * | `leagueOrg` | any direct role on the league |
+ * | `leagueUmpires` | the league's umpires (`league_umpires`) accepted into it, as their umpire schedule decides (`umpireAcceptance`), while it manages umpires |
  *
  * A team chat exists only for a full, unmerged team; any other team's
  * audience is empty, so a merged team's chats empty out.
@@ -45,7 +47,7 @@ export const SEASON_KINDS: readonly ScopeKind[] = [
   'seasonAllStaff',
   'seasonAnnouncements'
 ]
-export const LEAGUE_KINDS: readonly ScopeKind[] = ['leagueOrg']
+export const LEAGUE_KINDS: readonly ScopeKind[] = ['leagueOrg', 'leagueUmpires']
 
 /** The chats whose shared membership lets one person name another in a DM. */
 export const NAMING_KINDS: readonly ChatKind[] = [
@@ -70,41 +72,39 @@ export function kindsOf(type: ScopeType): readonly ScopeKind[] {
       : LEAGUE_KINDS
 }
 
-/** Under 13 by the age rule; no birth month is never under 13. */
-export function isUnder13(
-  birthYear: number | null,
-  birthMonth: number | null,
-  now: Date
-): boolean {
-  if (birthYear == null || birthMonth == null) return false
-  return ageOn(birthYear, birthMonth, now) < 13
-}
-
 /**
- * Each of these user ids, resolved to its survivor, kept when that survivor
- * is an account and not under 13.
+ * The eligible people among these user ids, as they are (not their
+ * survivors): accounts that can sign in, unmerged and not disabled, whose
+ * band is not `under13`.
  */
-export async function eligibleSurvivors(
+export async function eligibleAccounts(
   db: Kysely<Database>,
   userIds: Iterable<string>,
   now: Date
 ): Promise<Set<string>> {
-  const survivorOf = await survivors(db, [...userIds])
-  const ids = [...new Set(survivorOf.values())]
+  const ids = [...new Set(userIds)]
   if (ids.length === 0) return new Set()
   const rows = await db
     .selectFrom('users')
-    .select(['id', 'birth_year', 'birth_month'])
+    .select(['id', ...AGE_COLUMNS])
     .where('id', 'in', ids)
     .where('merged_into', 'is', null)
     .where('login_enabled', '=', true)
     .where('disabled_at', 'is', null)
     .execute()
   return new Set(
-    rows
-      .filter(row => !isUnder13(row.birth_year, row.birth_month, now))
-      .map(row => row.id)
+    rows.filter(row => bandOfRow(row, now) !== 'under13').map(row => row.id)
   )
+}
+
+/** Each of these user ids, resolved to its survivor, kept when that survivor is eligible. */
+export async function eligibleSurvivors(
+  db: Kysely<Database>,
+  userIds: Iterable<string>,
+  now: Date
+): Promise<Set<string>> {
+  const survivorOf = await survivors(db, [...userIds])
+  return await eligibleAccounts(db, survivorOf.values(), now)
 }
 
 /** Whether one user (as they are, not their survivor) is eligible now. */
@@ -113,15 +113,7 @@ export async function isEligible(
   userId: string,
   now: Date
 ): Promise<boolean> {
-  const row = await db
-    .selectFrom('users')
-    .select(['birth_year', 'birth_month'])
-    .where('id', '=', userId)
-    .where('merged_into', 'is', null)
-    .where('login_enabled', '=', true)
-    .where('disabled_at', 'is', null)
-    .executeTakeFirst()
-  return row != null && !isUnder13(row.birth_year, row.birth_month, now)
+  return (await eligibleAccounts(db, [userId], now)).has(userId)
 }
 
 /** Which of these teams are full and unmerged. */
@@ -415,5 +407,65 @@ export async function audienceOf(
         await leagueRoleIds(db, [scopeId]),
         now
       )
+    case 'leagueUmpires':
+      return await leagueUmpireIds(db, scopeId, now)
   }
+}
+
+/**
+ * The league's umpires who belong in its umpire chat: nobody while it does
+ * not manage umpires; otherwise each holder of its umpire role, resolved to
+ * an eligible survivor, who is accepted into the league as their umpire
+ * schedule decides it. Being one of its administrators gives nothing without
+ * the role.
+ *
+ * Eligibility comes first, so that the acceptance below, which asks who
+ * administers the league, only ever sees accounts that can sign in.
+ */
+async function leagueUmpireIds(
+  db: Kysely<Database>,
+  leagueId: string,
+  now: Date
+): Promise<Set<string>> {
+  const league = await db
+    .selectFrom('leagues')
+    .select('umpire_management')
+    .where('id', '=', leagueId)
+    .executeTakeFirst()
+  if (league?.umpire_management !== true) return new Set()
+  const holders = await db
+    .selectFrom('league_umpires')
+    .select('user_id')
+    .where('league_id', '=', leagueId)
+    .execute()
+  const eligible = await eligibleSurvivors(
+    db,
+    holders.map(row => row.user_id),
+    now
+  )
+  if (eligible.size === 0) return eligible
+  // Loaded here, not imported: the umpire modules reach the DM rules, which
+  // read this module.
+  const { umpireAcceptance } = await import('../umpires/schedule')
+  const { umpireFamily } = await import('../umpires/context')
+  const { canAdminister } = await import('../groups/rights')
+  const accepted = new Set<string>()
+  for (const userId of eligible) {
+    // Membership usually accepts; administration is asked only after.
+    if (
+      (await umpireAcceptance(
+        db,
+        leagueId,
+        await umpireFamily(db, userId),
+        false
+      )) ||
+      (await canAdminister(
+        db,
+        { userId, isAdmin: false, scopes: [] },
+        { kind: 'league', id: leagueId }
+      ))
+    )
+      accepted.add(userId)
+  }
+  return accepted
 }

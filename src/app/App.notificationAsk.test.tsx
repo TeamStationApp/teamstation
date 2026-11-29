@@ -3,18 +3,24 @@ import { after, afterEach, beforeEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
+import type { AgeView } from '../common/age'
 import {
   asSessionUser,
   type ChatConversation,
   TeamStationClient
 } from '../common/api'
-import type { ChatAge } from '../common/chatAge'
 import { asGroupDetail } from '../common/publicGroups'
 import { userIdOfGumbo } from '../common/userId'
-import { chatAgeSheet, pressChatAge } from '../test/chatAgeTesting'
+import {
+  ADULT_AGE,
+  chatAgeSheet,
+  NO_AGE,
+  pressChatAge
+} from '../test/chatAgeTesting'
 import { pageOfGames } from '../test/pageOf'
 import { App } from './App'
 import { AppleAgeOverride } from './chat/DeclaredAgeGate'
+import { setApprovalHoldForTests } from './chat/deviceApprovals'
 import { ChatEngine, type ConversationListItem } from './chat/engine/engine'
 import { askedKey, switchesKey } from './platform/notificationSwitches'
 
@@ -59,11 +65,14 @@ describe('the app’s ask about notifications', function () {
   const global = globalThis as { Notification?: FakeNotification }
   const hadNotification = 'Notification' in global
   const notification = global.Notification
-  let confirmed: ChatAge
+  let confirmed: AgeView
   let asked = 0
   let root: Root | undefined
 
   beforeEach(() => {
+    // The ask waits for this device's approvals to be read; these tests are
+    // about the ask, not the web's two-second hold before that read.
+    setApprovalHoldForTests(0)
     window.localStorage.clear()
     asked = 0
     global.Notification = {
@@ -73,11 +82,7 @@ describe('the app’s ask about notifications', function () {
         return 'default'
       }
     }
-    confirmed = {
-      confirmed: true,
-      source: 'self',
-      confirmedAt: '2027-04-10T12:00:00.000Z'
-    }
+    confirmed = ADULT_AGE
     proto.whoAmI = async () =>
       asSessionUser({ id: ME, displayName: 'Demo User', isAdmin: false })
     proto.myRoles = async () => ({ teams: {}, guardianOf: [] })
@@ -107,13 +112,9 @@ describe('the app’s ask about notifications', function () {
     proto.accountSettings = async () => await new Promise(() => {})
     proto.chatReports = async () => []
     proto.chatLinks = async () => []
-    proto.chatAge = async () => confirmed
-    proto.confirmChatAge = async source => {
-      confirmed = {
-        confirmed: true,
-        source,
-        confirmedAt: '2027-04-12T12:00:00.000Z'
-      }
+    proto.myAge = async () => confirmed
+    proto.setMyAge = async () => {
+      confirmed = ADULT_AGE
       return confirmed
     }
     proto.personProfile = async (kind, id, userId) => ({
@@ -137,6 +138,7 @@ describe('the app’s ask about notifications', function () {
         avatarUrl: null
       } as unknown as Awaited<ReturnType<TeamStationClient['dmCandidates']>>[0]
     ]
+    proto.dmReach = async () => 'direct'
     proto.createDm = async () =>
       ({
         id: 'cnv_exact',
@@ -157,6 +159,7 @@ describe('the app’s ask about notifications', function () {
   afterEach(async () => {
     await act(async () => root?.unmount())
     root = undefined
+    setApprovalHoldForTests(undefined)
     window.history.replaceState(null, '', '/')
     document.body.replaceChildren()
   })
@@ -226,7 +229,7 @@ describe('the app’s ask about notifications', function () {
     expect(ask()).equals(null)
   })
 
-  it('on Continue turns both switches on and asks the browser', async function () {
+  it('on Continue turns all three switches on and asks the browser', async function () {
     await open('/')
     await settle(() => {
       navTab('Chat').click()
@@ -239,7 +242,8 @@ describe('the app’s ask about notifications', function () {
     expect(asked).equals(1)
     expect(JSON.parse(kept(switchesKey(ME)) ?? '{}')).deep.equals({
       messages: true,
-      rsvpEvents: true
+      rsvpEvents: true,
+      leagueManagement: true
     })
   })
 
@@ -319,7 +323,7 @@ describe('the app’s ask about notifications', function () {
   })
 
   it('waits for the age sheet on entering chat, and asks nothing when it is declined', async function () {
-    confirmed = { confirmed: false, source: null, confirmedAt: null }
+    confirmed = NO_AGE
     await open('/schedule')
     await settle(() => {
       navTab('Chat').click()
@@ -327,7 +331,7 @@ describe('the app’s ask about notifications', function () {
     expect(chatAgeSheet()).not.equals(null)
     expect(ask(), 'never stacked on the age sheet').equals(null)
     await settle(() => {
-      pressChatAge('decline')
+      pressChatAge('close')
     })
     expect(chatAgeSheet()).equals(null)
     expect(ask()).equals(null)
@@ -337,7 +341,7 @@ describe('the app’s ask about notifications', function () {
     expect(chatAgeSheet()).not.equals(null)
     expect(ask()).equals(null)
     await settle(() => {
-      pressChatAge('agree')
+      pressChatAge('adult')
     })
     expect(chatAgeSheet()).equals(null)
     // Once the age sheet has finished going, which jsdom never plays: the
@@ -349,7 +353,7 @@ describe('the app’s ask about notifications', function () {
     expect(ask(), 'after the age sheet').not.equals(null)
   })
 
-  it('turns both switches on quietly where notifications are allowed already', async function () {
+  it('turns all three switches on quietly where notifications are allowed already', async function () {
     global.Notification = {
       permission: 'granted',
       requestPermission: async () => 'granted'
@@ -362,7 +366,8 @@ describe('the app’s ask about notifications', function () {
     expect(kept(askedKey(ME))).not.equals(null)
     expect(JSON.parse(kept(switchesKey(ME)) ?? '{}')).deep.equals({
       messages: true,
-      rsvpEvents: true
+      rsvpEvents: true,
+      leagueManagement: true
     })
   })
 })

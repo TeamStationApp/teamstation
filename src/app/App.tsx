@@ -19,17 +19,18 @@ import {
 } from 'react-native'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
 
-import {
-  type InviteInfo,
-  type MyRoles,
-  type SeasonSummary,
-  type Session,
+import type {
+  InviteInfo,
+  MyRoles,
+  SeasonSummary,
+  Session,
   TeamStationClient,
-  type TeamSummary
+  TeamSummary
 } from '../common/api'
 import { asTeamSummary } from '../common/api'
 import { GameSocket, type ScreenScope } from '../common/gameSocket'
 import type { GroupRef } from '../common/groupCreation'
+import { isUmpireNotice } from '../common/notifications'
 import { managesRoster } from '../common/roles'
 import type { UmpireLeague } from '../common/umpireSchedule'
 import type { WalkUpSong } from '../common/walkUpSong'
@@ -40,7 +41,7 @@ import {
   ChatFrameKey,
   type TabCorrection,
   useChatAgeState
-} from './chat/ChatAgeGate'
+} from './chat/AgeGate'
 import { ChatCoreGate } from './chat/ChatCoreGate'
 import { chatCoreLog, chatStartLog } from './chat/chatCoreLog'
 import { ChatDevicesScreen } from './chat/ChatDevicesScreen'
@@ -48,6 +49,7 @@ import { ChatGate } from './chat/ChatGate'
 import { withChatKeyboard } from './chat/ChatHistoryList'
 import { ChatInfoScreen } from './chat/ChatInfoScreen'
 import type { ChatLink } from './chat/ChatLinks'
+import { openChatMessageLink } from './chat/chatMessageLinks'
 import { hasUnread } from './chat/chatModel'
 import { ChatOverlayHost } from './chat/ChatOverlayHost'
 import { ChatWorkspace } from './chat/ChatWorkspace'
@@ -65,7 +67,11 @@ import {
 import { DeviceApprovals } from './chat/deviceApprovals'
 import { ChatEngine, type ConversationListItem } from './chat/engine/engine'
 import { releaseChat } from './chat/engine/links'
-import { entityChats, entityPreviewLoader } from './chat/entityChats'
+import {
+  entityChats,
+  entityPreviewLoader,
+  umpireChatOf
+} from './chat/entityChats'
 import { keyStore } from './chat/keyStore'
 import { LinkDeviceScreen } from './chat/LinkDeviceScreen'
 import { NewDmScreen } from './chat/NewDmScreen'
@@ -84,7 +90,9 @@ import { AppSidebar } from './components/AppSidebar'
 import { PictureDirectoriesContext } from './components/CachedPicture'
 import { ChoiceSheet } from './components/ChoiceSheet'
 import { errorScreen } from './components/ErrorFallback'
+import { HeldEditsSheet } from './components/HeldEditsSheet'
 import { ModalPresenceProvider } from './components/modalPresence'
+import { NavCompactProvider, useNavScroll } from './components/navCompact'
 import { OfflineBanner } from './components/OfflineBanner'
 import { useSidebarWidth } from './components/sidebarLayout'
 import { type SuccessNotice, SuccessToast } from './components/SuccessToast'
@@ -96,8 +104,8 @@ import {
   SearchSocketFactoryContext
 } from './hooks/searchSocketFactory'
 import { useForegroundEntry } from './hooks/useForegroundEntry'
-import { useForegroundRefresh } from './hooks/useForegroundRefresh'
 import { ScreenScopeProvider } from './hooks/useScreenScope'
+import { UserTopicProvider, useUserTopic } from './hooks/useUserTopic'
 import { lstrings, sprintf } from './locales/strings'
 import { routeOfUrl } from './navigation/deepLink'
 import {
@@ -162,6 +170,7 @@ import {
   AnalyticsProvider,
   useAnalytics
 } from './observability/AnalyticsContext'
+import { deviceStorage } from './platform/deviceStorage'
 import { passwordKdf } from './platform/passwordKdf'
 import { askWhenWanted, pushDevice } from './platform/pushDevice'
 import { useInsets } from './platform/safeArea'
@@ -234,22 +243,30 @@ import { UserManagementScreen } from './screens/UserManagementScreen'
 import { VenueScreen } from './screens/VenueScreen'
 import { startSentry, useSentryUser } from './sentry'
 import { ErrorBoundary } from './sentrySdk'
+import {
+  SponsorEventStreamScreen,
+  SponsorFeaturesScreen,
+  SponsorLogosScreen,
+  SponsorReelsScreen
+} from './sponsors/SponsorScreens'
 import { useResumePendingUploads } from './stream/useResumePendingUploads'
+import { openDocumentCache } from './sync/cache'
 import {
   CachingClient,
   OFFLINE_CREATE_MESSAGE,
   type OpenDocumentCache
 } from './sync/cachingClient'
-import type { HeldChain } from './sync/outbox'
 import { watchReachability } from './sync/reachability'
 import { leaveStalledConnections } from './sync/stalledConnections'
 import { timedRequest } from './sync/timedRequests'
 import {
-  heldTeamText,
+  heldEdits,
   offlineBannerText,
   unsentLossText,
+  useHeldNames,
   useOutboxSummary,
-  usePhoneOffline
+  usePhoneOffline,
+  useUnsentEditsWarning
 } from './sync/useOffline'
 import { TessDivider } from './tess/TessDivider'
 import { usePaneAtLeast, useTessWide, useTessWidth } from './tess/tessLayout'
@@ -267,6 +284,7 @@ import {
 } from './theme/ThemeContext'
 import { LeagueUmpiresScreen } from './umpires/LeagueUmpiresScreen'
 import { UmpireLevelsScreen } from './umpires/UmpireLevelsScreen'
+import { UmpireNotificationsScreen } from './umpires/UmpireNotificationsScreen'
 import { UmpireRequirementsScreen } from './umpires/UmpireRequirementsScreen'
 import { UmpireScheduleScreen } from './umpires/UmpireScheduleScreen'
 import { useUmpireLeaveGuard } from './umpires/useUmpireLeaveGuard'
@@ -318,9 +336,10 @@ export interface AppProps {
    */
   forgetSessionCookie?: () => Promise<void>
   /**
-   * Opens a person's document cache. Given (on the phone), the client keeps
-   * the documents it can show offline; the web keeps none and is not given
-   * one.
+   * Opens a person's document cache, where the client keeps the documents
+   * it can show offline and the outbox of edits still to send. By default
+   * `./sync/cache`'s: the phone's SQLite file (`cache.native.ts`), or on
+   * the web an in-memory database of the tab's own (`cache.ts`).
    */
   documentCache?: OpenDocumentCache
   /** Makes the Search tab's socket; a test passes one that opens none. */
@@ -485,9 +504,12 @@ export function App(props: AppProps): React.ReactElement {
         <ErrorBoundary fallback={errorScreen}>
           <AnalyticsProvider
             endpoint={(props.apiBaseUrl ?? '/api/v1') + '/analytics/events'}
+            storage={deviceStorage}
             enabled={props.fieldPreview !== true}
           >
-            <Shell {...props} />
+            <NavCompactProvider>
+              <Shell {...props} />
+            </NavCompactProvider>
           </AnalyticsProvider>
         </ErrorBoundary>
       </ThemeProvider>
@@ -521,36 +543,37 @@ function Shell(props: AppProps): React.ReactElement {
     setBackOverride(() => handler)
   }, [])
 
-  const { initialToken, onToken, onUser, documentCache, forgetSessionCookie } =
-    props
+  const {
+    initialToken,
+    onToken,
+    onUser,
+    documentCache = openDocumentCache,
+    forgetSessionCookie
+  } = props
   /** The phone's cookie jar lets go of the session, whatever else answers. */
   const forgetCookie = async (): Promise<void> => {
     await forgetSessionCookie?.().catch(() => undefined)
   }
   // One client for as long as the app runs, kept across sign-out and the next
-  // sign-in. On the phone it keeps documents, in a file opened only once a
-  // user id is known.
+  // sign-in. It keeps documents and queues edits, in a cache opened only
+  // once a user id is known: a file on the phone, memory on the web.
   const client = useMemo(
     () =>
-      documentCache == null
-        ? new TeamStationClient({
-            baseUrl: apiBaseUrl,
-            token: initialToken,
-            passwordKdf,
-            deviceModel: signInDeviceModel()
-          })
-        : new CachingClient({
-            baseUrl: apiBaseUrl,
-            token: initialToken,
-            passwordKdf,
-            deviceModel: signInDeviceModel(),
-            openCache: documentCache,
-            onDeadlineMissed: leaveStalledConnections,
-            ...(timedRequest == null ? {} : { timedRequest })
-          }),
+      new CachingClient({
+        baseUrl: apiBaseUrl,
+        token: initialToken,
+        passwordKdf,
+        deviceModel: signInDeviceModel(),
+        openCache: documentCache,
+        onDeadlineMissed: leaveStalledConnections,
+        ...(timedRequest == null ? {} : { timedRequest })
+      }),
     [apiBaseUrl, initialToken, documentCache]
   )
   const caching = client instanceof CachingClient ? client : undefined
+  // Only the phone's shell gives the App a cache that outlives it: a tab
+  // keeps nothing past its own life, and keeps no games to score offline.
+  const keepsDocuments = props.documentCache != null
   useEffect(() => {
     client.analyticsApp = analytics?.app
     client.captureAnalytics =
@@ -643,7 +666,6 @@ function Shell(props: AppProps): React.ReactElement {
         setHasPending(false)
     }
   }, [client, notificationUser])
-  useForegroundRefresh(refreshNotifications)
   // A device already allowed to notify registers again for each session it
   // is signed in with, at start and after a sign-in, with the switches it
   // keeps for this person, so the server knows where to wake them.
@@ -887,10 +909,21 @@ function Shell(props: AppProps): React.ReactElement {
     scoringSource.account = signedInAs
   }, [scoringSource, signedInAs])
   /**
-   * Whether this account may see chat: confirmed for its age, or this
-   * device's Apple answer is 13 or more. Every chat surface stands behind it.
+   * Whether this account may see chat: an age band of 13 to 17 or adult, or
+   * this device's Apple answer is 18 or more. Every chat surface stands
+   * behind it. An answer that opens chat reconnects the game socket, which
+   * decides at connect whether it hears chat.
    */
-  const chatAge = useChatAgeState(client, signedInAs, appleAge)
+  const gameSocketRef = useRef<GameSocket | undefined>(undefined)
+  const reconnectForChat = useCallback(() => {
+    gameSocketRef.current?.reconnect()
+  }, [])
+  const chatAge = useChatAgeState(
+    client,
+    signedInAs,
+    appleAge,
+    reconnectForChat
+  )
   const chatOn = chatAge.access === 'allowed'
   /**
    * The ask about notifications, at an RSVP answer and on entering messaging
@@ -949,25 +982,31 @@ function Shell(props: AppProps): React.ReactElement {
   const isAdmin = session?.user.isAdmin === true
   useSentryUser(signedInAs)
   useResumePendingUploads(client, signedInAs)
-  // The phone's banner: the last request could not leave the device, and
-  // what its queue holds. The web's client is never offline here.
+  // The offline banner: the last request could not leave the device, and
+  // what its queue holds, on the phone and the web alike. The page warns
+  // before it unloads while the queue holds an edit.
   const phoneOffline = usePhoneOffline(client)
   const outbox = useOutboxSummary(client, signedInAs)
+  useUnsentEditsWarning(outbox)
   const bannerText =
     signedInAs == null ? undefined : offlineBannerText(phoneOffline, outbox)
   const [createRefused, setCreateRefused] = useState(false)
-  // A team whose new players the server refused: no screen of its own says
-  // so, and the banner offers what can be done.
-  const [askingTeam, setAskingTeam] = useState<
-    { id: string; state: HeldChain['state'] } | undefined
-  >()
-  const heldTeams = Object.entries(outbox?.teams ?? {}).map(([id, held]) => ({
-    key: id,
-    text: heldTeamText(held),
-    onPress: () => {
-      setAskingTeam({ id, state: held.state })
-    }
-  }))
+  // What the server stopped, games and teams: the banner opens the list
+  // online only. Offline its line counts what waits, holds included, as it
+  // always has: the list's Try Again cannot reach the server, and Use
+  // Server's Copy would delete the phone's edits with no copy to read back.
+  const held = useMemo(() => heldEdits(outbox), [outbox])
+  const [heldOpen, setHeldOpen] = useState(false)
+  const heldNames = useHeldNames(client, held, heldOpen)
+  const closeHeld = useCallback(() => {
+    setHeldOpen(false)
+  }, [])
+  const openHeld =
+    held.length > 0 && !phoneOffline
+      ? () => {
+          setHeldOpen(true)
+        }
+      : undefined
   const [bannerHeight, setBannerHeight] = useState(0)
   useEffect(() => {
     if (!phoneOffline) setCreateRefused(false)
@@ -984,12 +1023,12 @@ function Shell(props: AppProps): React.ReactElement {
         : new GameSocket({ baseUrl: apiBaseUrl, token: client.token }),
     [apiBaseUrl, client, signedInAs]
   )
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    gameSocketRef.current = gameSocket
+    return () => {
       gameSocket?.close()
-    },
-    [gameSocket]
-  )
+    }
+  }, [gameSocket])
   /**
    * The server refused a game screen's subscribe, or a save of a game's plays,
    * because this build is older than the socket's protocol. It stays set: no
@@ -1057,8 +1096,8 @@ function Shell(props: AppProps): React.ReactElement {
   /**
    * A session the phone opened on its stored user, because the server could
    * not say who it was (no signal, a restart), is asked about again once the
-   * server answers: the first request that leaves the device, the app coming
-   * to the front, and every half minute until it is settled.
+   * server answers: the first request that leaves the device, and the socket
+   * connecting again.
    */
   useEffect(() => {
     if (caching == null || signedInAs == null) return
@@ -1089,58 +1128,53 @@ function Shell(props: AppProps): React.ReactElement {
     const stop = client.subscribeOffline(offline => {
       if (!offline) confirm()
     })
-    const timer = setInterval(confirm, SESSION_CONFIRM_MS)
-    const foreground = AppState.addEventListener('change', state => {
-      if (state === 'active') confirm()
+    const connected = gameSocket?.onStatus(open => {
+      if (open) confirm()
     })
     return () => {
       live = false
       stop()
-      clearInterval(timer)
-      foreground.remove()
+      connected?.()
     }
-  }, [caching, client, signedInAs, sessionRefusedOnPhone])
+  }, [caching, client, signedInAs, sessionRefusedOnPhone, gameSocket])
   useEffect(() => {
     gameSocket?.setToken(client.token)
   }, [client, gameSocket, session])
-  /**
-   * What the phone needs offline, read after the first Home load of a
-   * sign-in, each time the app comes back to the front, and when the server
-   * answers again after no signal. Home reading again on a notice (every
-   * play of a game somebody is scoring) does not read it all ahead again. It
-   * never holds a screen up.
-   */
-  const prefetchDocuments = useCallback((): void => {
-    if (signedInAs != null) caching?.prefetch().catch(() => undefined)
-  }, [caching, signedInAs])
-  const prefetchedFor = useRef<string | undefined>(undefined)
-  const prefetchAfterHome = useCallback((): void => {
-    if (signedInAs == null || prefetchedFor.current === signedInAs) return
-    prefetchedFor.current = signedInAs
-    prefetchDocuments()
-  }, [signedInAs, prefetchDocuments])
   useEffect(() => {
     if (caching == null || signedInAs == null) return
     const subscription = AppState.addEventListener('change', state => {
-      // The queue sends nothing from the background, and coming back to the
-      // front sends it before the reads.
-      caching.setActive(state === 'active')
-      if (state === 'active' && !caching.offline) prefetchDocuments()
+      // The phone's queue sends nothing from the background, and coming
+      // back to the front sends it before the reads. A hidden tab keeps
+      // sending: its queue is only in this tab's memory, which the browser
+      // may discard while the tab is hidden.
+      caching.setActive(Platform.OS === 'web' || state === 'active')
+      if (state === 'active' && !caching.offline) caching.wakeOutbox(true)
     })
-    // The network back only wakes the queue; its next send finds out.
+    // The network back only wakes the queue; its next send finds out. No
+    // read follows: each screen reads what it shows on its own notices.
     const unwatch = watchReachability(() => {
       caching.wakeOutbox(true)
     })
     // A request that leaves the device again, after none could.
     const reconnected = caching.subscribeOffline(offline => {
-      if (!offline) prefetchDocuments()
+      if (!offline) caching.wakeOutbox(true)
     })
     return () => {
       subscription.remove()
       unwatch()
       reconnected()
     }
-  }, [caching, signedInAs, prefetchDocuments])
+  }, [caching, signedInAs])
+  // The phone keeps the games its person may score with no signal, for as
+  // long as they are signed in.
+  useEffect(() => {
+    if (!keepsDocuments || caching == null || gameSocket == null) return
+    if (signedInAs == null) return
+    const set = caching.startOfflineSet(gameSocket)
+    return () => {
+      set.stop()
+    }
+  }, [keepsDocuments, caching, gameSocket, signedInAs])
   /**
    * The chat engine, for as long as somebody is signed in. It hears the
    * socket's chat hints from the start, so they arrive on every screen; it
@@ -1213,10 +1247,16 @@ function Shell(props: AppProps): React.ReactElement {
       deviceApprovals?.stop()
     }
   }, [deviceApprovals])
-  const refreshApprovals = useCallback(async () => {
-    await deviceApprovals?.refresh()
-  }, [deviceApprovals])
-  useForegroundRefresh(refreshApprovals)
+  // The bell and the device approvals read once now, and again on the
+  // person's `badge` notices: a request, a receipt, a device asking to be
+  // approved, its expiry.
+  const refreshBell = useCallback(async () => {
+    await Promise.all([
+      refreshNotifications(),
+      deviceApprovals?.refresh() ?? Promise.resolve()
+    ])
+  }, [refreshNotifications, deviceApprovals])
+  useUserTopic('badge', refreshBell, gameSocket)
   useEffect(() => {
     let revision = deviceApprovals?.snapshot().revision
     return deviceApprovals?.subscribe(() => {
@@ -1263,6 +1303,9 @@ function Shell(props: AppProps): React.ReactElement {
       unsubscribe()
     }
   }, [chatEngine])
+  /** The umpire schedule's league: the route's, or the reader's first. */
+  const umpireLeagueOf = (id: string): string =>
+    id === '' ? (umpireLeagues[0]?.id ?? '') : id
   const chatsOf = (kind: GroupRef['kind'], id: string): ChatLink[] =>
     entityChats(chatList, { kind, id })
   const loadChatPreviews = useMemo(() => {
@@ -1515,6 +1558,20 @@ function Shell(props: AppProps): React.ReactElement {
         : frameKey(tab, stack, index, screenIdentity)
   }
   const topKey = sceneKeyOf(stack.length - 1)
+  const navScroll = useNavScroll()
+  const canCompact =
+    !isWide &&
+    sidebarWidth === 0 &&
+    !tessLayer &&
+    !immersiveField &&
+    (top == null
+      ? tab !== 'search'
+      : top.name !== 'discover' &&
+        top.name !== 'teamAddPlayer' &&
+        top.name !== 'conversation')
+  React.useLayoutEffect(() => {
+    navScroll.setEnabled(canCompact)
+  }, [navScroll, topKey, canCompact])
   // The tab shown before Chat, where Not Now on the age sheet returns.
   const beforeChat = useRef<NavTabId>('home')
   useEffect(() => {
@@ -1943,6 +2000,7 @@ function Shell(props: AppProps): React.ReactElement {
 
   /** The tab, or — pressed on the tab already showing — that tab's root. */
   const selectTab = (next: NavTabId): void => {
+    navScroll.reset()
     if (
       guardUmpireLeave(() => {
         selectTab(next)
@@ -2370,6 +2428,7 @@ function Shell(props: AppProps): React.ReactElement {
               client={client}
               userId={signedIn.user.id}
               onFailure={reportChatStart}
+              socket={gameSocket}
             >
               {screen}
             </ChatGate>
@@ -2763,6 +2822,14 @@ function Shell(props: AppProps): React.ReactElement {
     return top?.name === 'conversation' || (top == null && tab === 'chat') ? (
       gated(
         <ChatWorkspace
+          apiBaseUrl={apiBaseUrl}
+          onOpenLink={async address => {
+            await openChatMessageLink(address, apiBaseUrl, route => {
+              captureChatLeave(() => {
+                goToRoute(route)
+              })
+            })
+          }}
           engine={chatEngine!}
           userId={signedInAs!}
           state={chatWorkspaceState}
@@ -2807,7 +2874,6 @@ function Shell(props: AppProps): React.ReactElement {
           }}
           onOpenGroup={openGroup}
           onOpenPlayer={openPlayer}
-          onLoaded={prefetchAfterHome}
           onOpenUmpireSchedule={
             umpireLeagues.length === 0
               ? undefined
@@ -3132,10 +3198,7 @@ function Shell(props: AppProps): React.ReactElement {
         key={top.id}
         client={client}
         onBeforeLeave={registerUmpireLeave}
-        route={{
-          ...top,
-          id: top.id === '' ? (umpireLeagues[0]?.id ?? '') : top.id
-        }}
+        route={{ ...top, id: umpireLeagueOf(top.id) }}
         leagues={umpireLeagues}
         onOpenTeam={teamId => {
           push({
@@ -3152,14 +3215,32 @@ function Shell(props: AppProps): React.ReactElement {
           push({ name: 'game', gameId, title: '', tab: 'info' })
         }}
         onOpenPerson={(userId, name) => {
-          const leagueId = top.id === '' ? (umpireLeagues[0]?.id ?? '') : top.id
+          const leagueId = umpireLeagueOf(top.id)
           if (leagueId !== '')
             openPerson({ kind: 'league', id: leagueId }, userId, name)
         }}
+        umpireChat={umpireChatOf(chatList, umpireLeagueOf(top.id))}
+        onOpenChat={chatEngine == null ? undefined : openChat}
+        onRefreshChats={
+          chatEngine == null
+            ? undefined
+            : () => {
+                // The engine's conversations event updates the list, as the
+                // engine it came from stays the one signed in.
+                chatEngine.refresh().catch(() => undefined)
+              }
+        }
         onRoute={route => {
+          // A route opened with no league keeps none while it shows the one
+          // it opened on: its id names the screen's scene, and a changed id
+          // would remount the screen and read its saved filter again.
+          const kept =
+            top.id === '' && route.id === umpireLeagueOf(top.id)
+              ? { ...route, id: top.id }
+              : route
           writeTop(current => ({
             ...current,
-            [tab]: [...current[tab].slice(0, -1), route]
+            [tab]: [...current[tab].slice(0, -1), kept]
           }))
         }}
       />
@@ -3189,6 +3270,8 @@ function Shell(props: AppProps): React.ReactElement {
       />
     ) : top.name === 'umpireLevels' ? (
       <UmpireLevelsScreen key={top.id} client={client} league={top.id} />
+    ) : top.name === 'umpireNotifications' ? (
+      <UmpireNotificationsScreen key={top.id} client={client} league={top.id} />
     ) : top.name === 'umpireRequirements' ||
       top.name === 'umpireRequirementEdit' ? (
       <UmpireRequirementsScreen
@@ -3203,6 +3286,21 @@ function Shell(props: AppProps): React.ReactElement {
         }}
         onApplied={pop}
       />
+    ) : top.name === 'sponsorFeatures' ? (
+      <SponsorFeaturesScreen
+        key={top.id}
+        client={client}
+        league={top.id}
+        onOpen={name => {
+          push({ name, id: top.id })
+        }}
+      />
+    ) : top.name === 'sponsorLogos' ? (
+      <SponsorLogosScreen key={top.id} client={client} league={top.id} />
+    ) : top.name === 'sponsorReels' ? (
+      <SponsorReelsScreen key={top.id} client={client} league={top.id} />
+    ) : top.name === 'sponsorEventStream' ? (
+      <SponsorEventStreamScreen key={top.id} client={client} league={top.id} />
     ) : top.name === 'groupSettings' ? (
       <GroupSettingsScreen
         key={`${top.kind}:${top.id}:${sceneVisit}`}
@@ -3214,6 +3312,9 @@ function Shell(props: AppProps): React.ReactElement {
               ? { name, id: top.id, view: 'league' }
               : { name, id: top.id }
           )
+        }}
+        onSponsors={() => {
+          push({ name: 'sponsorFeatures', id: top.id })
         }}
 
         onAddPeople={group => {
@@ -3418,7 +3519,17 @@ function Shell(props: AppProps): React.ReactElement {
           push({ name: 'notification', id })
         }}
         onOpenTarget={notice => {
-          if (notice.venueId != null)
+          // An umpire notice names a game too, but opens the league's umpire
+          // schedule on it.
+          if (isUmpireNotice(notice.type)) {
+            if (notice.leagueId != null)
+              push({
+                name: 'umpireSchedule',
+                id: notice.leagueId,
+                view: 'league',
+                ...(notice.gameId == null ? {} : { game: notice.gameId })
+              })
+          } else if (notice.venueId != null)
             push({ name: 'venue', venueId: notice.venueId })
           else if (notice.gameId != null)
             push({
@@ -3576,7 +3687,11 @@ function Shell(props: AppProps): React.ReactElement {
     ) : top.name === 'chatDevices' ? (
       locked(signedIn => (
         <ChatCoreGate onUnavailable={reportChatCore}>
-          <ChatDevicesScreen client={client} userId={signedIn.user.id} />
+          <ChatDevicesScreen
+            client={client}
+            userId={signedIn.user.id}
+            socket={gameSocket}
+          />
         </ChatCoreGate>
       ))
     ) : top.name === 'chatReports' ? (
@@ -3589,6 +3704,7 @@ function Shell(props: AppProps): React.ReactElement {
           <LinkDeviceScreen
             client={client}
             userId={signedIn.user.id}
+            socket={gameSocket}
             onDone={() => {
               // Linked or reset: the devices list takes this screen's place,
               // so Back does not return to a finished link.
@@ -3909,6 +4025,7 @@ function Shell(props: AppProps): React.ReactElement {
         socket={gameSocket}
         client={client}
         gameId={top.gameId}
+        onOpenPerson={openPerson}
         onSettings={() => {
           push({ name: 'gameSettings', gameId: top.gameId })
         }}
@@ -4001,6 +4118,7 @@ function Shell(props: AppProps): React.ReactElement {
         socket={gameSocket}
         client={client}
         gameId={top.gameId}
+        onOpenPerson={openPerson}
         onSettings={() => {
           push({ name: 'gameSettings', gameId: top.gameId })
         }}
@@ -4249,8 +4367,7 @@ function Shell(props: AppProps): React.ReactElement {
       />
     </TessFrame>
   )
-  const bannerShown =
-    bannerText != null || createRefused || heldTeams.length > 0
+  const bannerShown = bannerText != null || createRefused
   const bottomBanner = bannerShown ? bannerHeight : 0
   // The offline banner is the last chrome: the bottom strip, on the safe-area
   // inset, under the floating capsule, which sits on top of it. A wide window
@@ -4281,7 +4398,7 @@ function Shell(props: AppProps): React.ReactElement {
         ]}
         text={bannerText}
         refusal={createRefused ? OFFLINE_CREATE_MESSAGE : undefined}
-        held={heldTeams}
+        onOpenHeld={openHeld}
         onLayout={setBannerHeight}
       />
     </>
@@ -4341,143 +4458,138 @@ function Shell(props: AppProps): React.ReactElement {
         <DeviceApprovalContext.Provider value={deviceApprovals}>
           <ChatOverlayHost>
             <TessOverlayProvider active={tessColumn}>
-              <View style={[styles.app, tessColumn && styles.split]}>
-                <View key="pane" style={styles.pane} {...coveredBy(tessLayer)}>
-                  <PaneBesideTess open={tessColumn} sidebarWidth={sidebarWidth}>
-                    <ScreenScopeProvider
-                      socket={gameSocket}
-                      scope={visibleScope}
+              {/* The person's topics reach the pane and Tess's layer beside it. */}
+              <UserTopicProvider socket={gameSocket}>
+                <View style={[styles.app, tessColumn && styles.split]}>
+                  <View
+                    key="pane"
+                    style={styles.pane}
+                    {...coveredBy(tessLayer)}
+                  >
+                    <PaneBesideTess
+                      open={tessColumn}
+                      sidebarWidth={sidebarWidth}
                     >
-                      <StackNavigator
-                        sidebarWidth={sidebarWidth}
-                        sidebar={
-                          sidebarWidth > 0 ? (
-                            <AppSidebar
-                              account={account}
-                              notifications={notifications}
-                              nodeAdministration={nodeAdministration}
-                              selected={tab}
-                              onSelect={selectTab}
-                              unread={chatOn && hasUnread(chatList)}
-                              apiBaseUrl={apiBaseUrl}
-                              buildsClient={
-                                session == null ? undefined : client
-                              }
-                              isAdmin={isAdmin}
-                            />
-                          ) : undefined
-                        }
-                        top={topScene}
-                        retained={retainedScene}
-                        // The field preview is one scene, with nothing beneath.
-                        renderBelow={() =>
-                          props.fieldPreview !== true && stack.length > 0
-                            ? sceneOf(stack.length - 2)
-                            : undefined
-                        }
-                        chrome={chrome}
-                        onForget={key => sceneVisits.current.delete(key)}
-                        onSwipeBack={swipeBack ? popFromDrag : undefined}
-                        intent={navigationIntent}
-                        // Not under Tess's layer: there Back closes the chat
-                        // (`useTessBack`), and must not drag away the screen it
-                        // covers.
-                        predictiveBack={
-                          predictiveBack && !tessLayer && !headerMenuOpen
-                        }
-                        predictiveBackNow={predictiveBackNow}
-                        popPending={popPending}
-                        headerHeight={headerHeight}
-                        navigationHeight={
-                          isWide || sidebarWidth > 0 ? 0 : navigationHeight
-                        }
-                        bannerHeight={bottomBanner}
-                        onHandoff={setHandoff}
-                        onHandoffHeight={setHandoffHeight}
-                        onBackOverride={setBack}
-                      />
-                    </ScreenScopeProvider>
-                    <View
-                      pointerEvents="box-none"
-                      style={[styles.paneOverlay, { left: sidebarWidth }]}
-                    >
-                      <TessOverlayHost />
-                    </View>
-                  </PaneBesideTess>
-                </View>
-                {tessPanel}
-                {/* Over an immersive scene (the scorer) the chrome, and the
+                      <ScreenScopeProvider
+                        socket={gameSocket}
+                        scope={visibleScope}
+                      >
+                        <StackNavigator
+                          sidebarWidth={sidebarWidth}
+                          sidebar={
+                            sidebarWidth > 0 ? (
+                              <AppSidebar
+                                account={account}
+                                notifications={notifications}
+                                nodeAdministration={nodeAdministration}
+                                selected={tab}
+                                onSelect={selectTab}
+                                unread={chatOn && hasUnread(chatList)}
+                                apiBaseUrl={apiBaseUrl}
+                                buildsClient={
+                                  session == null ? undefined : client
+                                }
+                                isAdmin={isAdmin}
+                              />
+                            ) : undefined
+                          }
+                          top={topScene}
+                          retained={retainedScene}
+                          // The field preview is one scene, with nothing beneath.
+                          renderBelow={() =>
+                            props.fieldPreview !== true && stack.length > 0
+                              ? sceneOf(stack.length - 2)
+                              : undefined
+                          }
+                          chrome={chrome}
+                          onForget={key => sceneVisits.current.delete(key)}
+                          onSwipeBack={swipeBack ? popFromDrag : undefined}
+                          intent={navigationIntent}
+                          // Not under Tess's layer: there Back closes the chat
+                          // (`useTessBack`), and must not drag away the screen it
+                          // covers.
+                          predictiveBack={
+                            predictiveBack && !tessLayer && !headerMenuOpen
+                          }
+                          predictiveBackNow={predictiveBackNow}
+                          popPending={popPending}
+                          headerHeight={headerHeight}
+                          navigationHeight={
+                            isWide || sidebarWidth > 0 ? 0 : navigationHeight
+                          }
+                          bannerHeight={bottomBanner}
+                          onHandoff={setHandoff}
+                          onHandoffHeight={setHandoffHeight}
+                          onBackOverride={setBack}
+                        />
+                      </ScreenScopeProvider>
+                      <View
+                        pointerEvents="box-none"
+                        style={[styles.paneOverlay, { left: sidebarWidth }]}
+                      >
+                        <TessOverlayHost />
+                      </View>
+                    </PaneBesideTess>
+                  </View>
+                  {tessPanel}
+                  {/* Over an immersive scene (the scorer) the chrome, and the
                   banner in it, is not drawn: nothing to clear. */}
-                <SuccessToast
-                  notice={successNotice}
-                  bannerHeight={immersiveTop ? 0 : bottomBanner}
-                />
-                {chatOn && <DeviceApprovalPrompt />}
-                <ChatAgeHost
-                  state={chatAge}
-                  topKey={topKey}
-                  chatSurface={isChatSurface(tab, top?.name)}
-                  onLeaveChat={declineChat}
-                />
-                <NotificationAskHost
-                  state={notificationAsk}
-                  client={client}
-                  userId={signedInAs}
-                  chatShown={isChatSurface(tab, top?.name)}
-                />
-                {confirmingSignOut && (
-                  <ChoiceSheet
-                    title="Sign Out?"
-                    choices={[
-                      {
-                        label: 'Sign Out',
-                        detail: unsentLossText(outbox?.count ?? 0),
-                        destructive: true,
-                        onPress: signOutNow
-                      }
-                    ]}
-                    onClose={() => {
-                      setConfirmingSignOut(false)
-                    }}
+                  <SuccessToast
+                    notice={successNotice}
+                    navigationHeight={navigationHeight}
+                    bannerHeight={immersiveTop ? 0 : bottomBanner}
                   />
-                )}
-                {askingTeam != null && caching != null && (
-                  <ChoiceSheet
-                    title="Player Not Saved"
-                    choices={[
-                      ...(askingTeam.state === 'dead'
-                        ? [
-                            {
-                              label: 'Try Again',
-                              onPress: () => {
-                                caching
-                                  .retryTeam(askingTeam.id)
-                                  .catch(() => undefined)
-                              }
-                            }
-                          ]
-                        : []),
-                      {
-                        label: "Use Server's Copy",
-                        detail:
-                          "Takes the player off this phone and shows the team's roster as the server has it.",
-                        destructive: true,
-                        onPress: () => {
-                          caching.discardTeam(askingTeam.id).catch(() => false)
+                  {chatOn && <DeviceApprovalPrompt />}
+                  <ChatAgeHost
+                    state={chatAge}
+                    topKey={topKey}
+                    chatSurface={isChatSurface(tab, top?.name)}
+                    onLeaveChat={declineChat}
+                  />
+                  <NotificationAskHost
+                    state={notificationAsk}
+                    client={client}
+                    userId={signedInAs}
+                    chatShown={isChatSurface(tab, top?.name)}
+                  />
+                  {confirmingSignOut && (
+                    <ChoiceSheet
+                      title="Sign Out?"
+                      choices={[
+                        {
+                          label: 'Sign Out',
+                          detail: unsentLossText(outbox?.count ?? 0),
+                          destructive: true,
+                          onPress: signOutNow
                         }
-                      }
-                    ]}
-                    onClose={() => {
-                      setAskingTeam(undefined)
-                    }}
-                  />
-                )}
-                {updateRequired && (
-                  <UpdateRequiredNotice
-                    onReload={Platform.OS === 'web' ? reloadPage : undefined}
-                  />
-                )}
-              </View>
+                      ]}
+                      onClose={() => {
+                        setConfirmingSignOut(false)
+                      }}
+                    />
+                  )}
+                  {heldOpen && caching != null && (
+                    <HeldEditsSheet
+                      edits={held}
+                      names={heldNames}
+                      actions={{
+                        retry: async edit => {
+                          if (edit.kind === 'game')
+                            await caching.retryGame(edit.id)
+                          else await caching.retryTeam(edit.id)
+                        },
+                        discard: async edit => await caching.discardHeld(edit)
+                      }}
+                      onClose={closeHeld}
+                    />
+                  )}
+                  {updateRequired && (
+                    <UpdateRequiredNotice
+                      onReload={Platform.OS === 'web' ? reloadPage : undefined}
+                    />
+                  )}
+                </View>
+              </UserTopicProvider>
             </TessOverlayProvider>
           </ChatOverlayHost>
         </DeviceApprovalContext.Provider>
@@ -4506,11 +4618,8 @@ function Shell(props: AppProps): React.ReactElement {
 
 /** Loads the page again, and with it the newest web build. */
 function reloadPage(): void {
-  globalThis.location?.reload()
+  ;(globalThis as { location?: { reload: () => void } }).location?.reload()
 }
-
-/** How often a session opened on the stored user is asked about again. */
-export const SESSION_CONFIRM_MS = 30_000
 
 /**
  * Whether `next` is the form for something only the server makes: a team, a
@@ -4536,7 +4645,8 @@ export function screenScopeOf(
 ): ScreenScope | undefined {
   if (top == null) {
     if (tab === 'home') return { scope: 'home' }
-    if (tab === 'schedule') return { scope: 'schedule' }
+    // Videos lists the same games, and hears the same notices.
+    if (tab === 'schedule' || tab === 'videos') return { scope: 'schedule' }
     return undefined
   }
   switch (top.name) {
@@ -4547,6 +4657,14 @@ export function screenScopeOf(
     case 'djGame':
       // Where there is no DJ Game, its address is the game's page.
       return djSupported ? undefined : { scope: 'event', gameId: top.gameId }
+    case 'team':
+      return { scope: 'team', teamId: top.team.id }
+    case 'season':
+      return { scope: 'group', kind: 'season', id: top.season.id }
+    case 'group':
+      return top.kind === 'team'
+        ? { scope: 'team', teamId: top.id }
+        : { scope: 'group', kind: top.kind, id: top.id }
     default:
       return undefined
   }
@@ -5146,7 +5264,8 @@ const getStyles = cacheStyles((theme: Theme) => ({
     position: 'absolute',
     left: 0,
     right: 0,
-    zIndex: 5
+    // UIKit's transparent lower inset overlaps the banner's touch target.
+    zIndex: 6
   }
 }))
 

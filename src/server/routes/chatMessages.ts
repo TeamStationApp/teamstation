@@ -14,8 +14,9 @@ import { asLiteral } from '../../common/asLiteral'
 import { MAX_ATTACHMENTS } from '../../common/chatContent'
 import { isIdentityId, isMessageId } from '../../common/chatCrypto/messageIds'
 import { ENVELOPE_KINDS } from '../../common/chatCrypto/seal'
+import { CHAT_KINDS_HEADER, unreadChatKinds } from '../../common/chatKinds'
 import { notFound } from '../../common/errors'
-import { chatCaller } from '../chat/keys'
+import { chatAgeRequired, chatCaller } from '../chat/keys'
 import {
   type ChatMessageView,
   type ChatObjectStore,
@@ -78,6 +79,7 @@ const asEnvelope = asObject({
   senderIdentityId: asIdentityId,
   targetIds: asOptional(asArray(asMessageId)),
   attachmentIds: asOptional(asArray(asAttachmentId)),
+  previewAttachmentId: asOptional(asAttachmentId),
   nonce: asBase64urlBytes(24),
   ciphertext: asBase64urlBytes(1, MAX_CIPHERTEXT),
   signature: asBase64urlBytes(64)
@@ -85,7 +87,9 @@ const asEnvelope = asObject({
 
 /**
  * A message envelope: `targetIds` on the two delete kinds and nowhere else,
- * `attachmentIds` on posts only, neither repeating an id.
+ * `attachmentIds` on posts only, neither repeating an id. A post or an edit
+ * may name its link preview's thumbnail as `previewAttachmentId`, which is
+ * stored with the message's other attachments.
  */
 const asMessageBody: Cleaner<MessageBody> = raw => {
   const body = asEnvelope(raw)
@@ -117,6 +121,18 @@ const asMessageBody: Cleaner<MessageBody> = raw => {
     throw new TypeError(
       `Expected at most ${MAX_ATTACHMENTS} different attachmentIds`
     )
+  }
+  if (body.previewAttachmentId != null) {
+    if (
+      (body.kind !== 'post' && body.kind !== 'edit') ||
+      attachmentIds.includes(body.previewAttachmentId)
+    )
+      throw new TypeError('Invalid preview attachment')
+    return {
+      ...body,
+      targetIds,
+      attachmentIds: [...attachmentIds, body.previewAttachmentId]
+    }
   }
   return { ...body, targetIds, attachmentIds }
 }
@@ -200,6 +216,7 @@ export function chatMessageRoutes(
 ): Router {
   const router = Router()
   const clock = options.clock ?? (() => new Date())
+  const ageGate = chatAgeRequired(db, clock)
 
   const mustBeMember = async (
     conversationId: string,
@@ -213,6 +230,7 @@ export function chatMessageRoutes(
   router.post(
     '/chat/conversations/:conversationId/messages',
     requireActor,
+    ageGate,
     withAsync(async (req, res) => {
       skipAudit(res.locals)
       const caller = chatCaller(req.actor)
@@ -239,6 +257,7 @@ export function chatMessageRoutes(
   router.get(
     '/chat/conversations/:conversationId/messages',
     requireActor,
+    ageGate,
     withAsync(async (req, res) => {
       const caller = chatCaller(req.actor)
       const id = pathParam(req.params.conversationId)
@@ -258,6 +277,7 @@ export function chatMessageRoutes(
   router.put(
     '/chat/conversations/:conversationId/read',
     requireActor,
+    ageGate,
     withAsync(async (req, res) => {
       skipAudit(res.locals)
       const caller = chatCaller(req.actor)
@@ -290,6 +310,7 @@ export function chatMessageRoutes(
   router.post(
     '/chat/reports',
     requireActor,
+    ageGate,
     withAsync(async (req, res) => {
       const caller = chatCaller(req.actor)
       const body = cleanBody(asReportBody, req.body)
@@ -310,11 +331,15 @@ export function chatMessageRoutes(
     '/admin/chat/reports',
     requireAdmin,
     withAsync(async (req, res) => {
+      // A build from before a kind would fail its whole list on it.
+      const unread = unreadChatKinds(req.get(CHAT_KINDS_HEADER))
       res.json(
-        await reportsFor(db, media.space, {
-          open: req.query.open === 'true' || req.query.open === '1',
-          reader: readerOf(req.actor)
-        })
+        (
+          await reportsFor(db, media.space, {
+            open: req.query.open === 'true' || req.query.open === '1',
+            reader: readerOf(req.actor)
+          })
+        ).filter(report => !unread.has(report.conversation.kind))
       )
     })
   )

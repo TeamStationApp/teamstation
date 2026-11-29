@@ -8,17 +8,23 @@ import { expect } from 'chai'
 import {
   asRosterEntry,
   REQUEST_DEADLINE_MS,
-  type SaveLineupsBody
+  type SaveLineupsBody,
+  TeamStationClient
 } from '../../common/api'
 import { HttpError } from '../../common/errors'
 import type { CreateGroup } from '../../common/groupCreation'
-import type { GumboPlay } from '../../common/gumboPlay'
+import type { CurrentPlay, GumboPlay } from '../../common/gumboPlay'
 import type { NewRosterPlayer } from '../../common/playerSettings'
 import { FOLD_VERSION } from '../../common/scoring/actions'
 import { FINAL_INDEX, recordOf } from '../../common/scoring/gumbo'
 import {
+  sameScoringMutation,
+  type ScoringMutation
+} from '../../common/scoring/scoringMutation'
+import {
   type LineupRecovery,
   type SaveChange,
+  type SaveHandoff,
   ScoringSession,
   type SessionLog
 } from '../../common/scoring/session'
@@ -26,6 +32,7 @@ import { copyState, setupOf } from '../../common/scoring/state'
 import { playForWire } from '../../common/scoring/wireRecord'
 import { userIdOfGumbo } from '../../common/userId'
 import { nodeSqliteExecutor } from '../../test/nodeSqliteExecutor'
+import { prepareOffline } from '../../test/offlineSetTesting'
 import { scoringSession } from '../../test/scoringSession'
 import { candidateNames } from '../scoring/candidateNames'
 import { shortPlayerNames } from '../scoring/currentSetup'
@@ -333,6 +340,181 @@ describe('the phone outbox', function () {
   const bodyOf = (row: Record<string, unknown>): Record<string, unknown> =>
     JSON.parse(String(row.body))
 
+  it('waits a moment for an answer it has nothing stored for, takes one that comes in time, passes on a refusal, and gives up on a stalled one (#358)', async function () {
+    let stalled = false
+    const p = phone(async sent => {
+      if (sent.path === '/teams/home/default-lineup')
+        return { body: { lineup: null, fromGameId: null, setAt: null } }
+      if (sent.path === '/teams/away/default-lineup') {
+        stalled = true
+        return await new Promise<Answer>(() => undefined)
+      }
+      if (sent.path === '/teams/gone/default-lineup')
+        return refusal(404, 'notFound', 'Not found')
+      if (sent.path === '/teams/down/default-lineup')
+        return refusal(503, 'unavailable', 'Down')
+      return 'offline'
+    })
+    const waiting = { storedOrNothing: { gameId: 'g1', waitMs: 200 } }
+    // Answered within the wait: what it opens on, and nothing told later.
+    expect(await p.client.defaultLineup('home', waiting)).deep.include({
+      lineup: null
+    })
+    const told: string[] = []
+    const stop = p.client.onStoredChanged('g1', change => {
+      told.push(change)
+    })
+    await new Promise(resolve => setTimeout(resolve, 20))
+    expect(told).deep.equals([])
+    stop()
+    // A refusal settles at once, and is the server's word: a refused
+    // full-name roster falls back to the plain one as it always has.
+    const refusedAt = Date.now()
+    const codeOf = async (teamId: string): Promise<string> => {
+      try {
+        await p.client.defaultLineup(teamId, waiting)
+      } catch (error) {
+        return (error as HttpError).code
+      }
+      return 'answered'
+    }
+    expect(await codeOf('gone')).equals('notFound')
+    // No signal, or a server that cannot answer now, is nothing stored.
+    expect(await codeOf('none')).equals('notStored')
+    expect(await codeOf('down')).equals('notStored')
+    expect(Date.now() - refusedAt).lessThan(150)
+    let refused: unknown
+    // A stalled one: the wait, then nothing.
+    const started = Date.now()
+    try {
+      await p.client.defaultLineup('away', waiting)
+    } catch (error) {
+      refused = error
+    }
+    expect(stalled).equals(true)
+    expect((refused as HttpError).code).equals('notStored')
+    expect(Date.now() - started).within(180, 1000)
+  })
+
+  it('answers what it stored, or nothing at once, asks the server behind, and tells the game once the answer is stored (#358)', async function () {
+    let answer!: () => void
+    const gate = new Promise<void>(resolve => {
+      answer = resolve
+    })
+    const p = phone(async sent => {
+      if (sent.path === '/teams/away/default-lineup') {
+        await gate
+        return { body: { lineup: null, fromGameId: null, setAt: null } }
+      }
+      return 'offline'
+    })
+    const alone = { storedOrNothing: { gameId: 'g1' } }
+    let refused: unknown
+    try {
+      await p.client.defaultLineup('away', alone)
+    } catch (error) {
+      refused = error
+    }
+    expect((refused as HttpError).code).equals('notStored')
+    // Asked behind, not waited on.
+    expect(p.sent.map(sent => sent.path)).includes('/teams/away/default-lineup')
+    answer()
+    await new Promise(resolve => setTimeout(resolve, 20))
+    // The screen's listener, registered after the answer was stored, hears it.
+    const told: string[] = []
+    const stop = p.client.onStoredChanged('g1', change => {
+      told.push(change)
+    })
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(told).deep.equals(['details'])
+    stop()
+    expect(await p.client.defaultLineup('away', alone)).deep.include({
+      lineup: null
+    })
+    // A plain client reads the server, as before.
+    expect(
+      (
+        await new TeamStationClient({
+          baseUrl: 'http://x/api/v1',
+          fetch: async () =>
+            new Response(
+              JSON.stringify({ lineup: null, fromGameId: null, setAt: null }),
+              { status: 200 }
+            )
+        }).defaultLineup('away', alone)
+      ).lineup
+    ).equals(null)
+  })
+
+  it('asks again, once the signal is back, for what it had nothing stored for and could not ask offline, and tells the screen (2.harness-review.3)', async function () {
+    let online = false
+    const p = phone(async sent => {
+      if (!online) return 'offline'
+      if (sent.path === '/teams/away/default-lineup')
+        return { body: { lineup: null, fromGameId: null, setAt: null } }
+      return { body: {} }
+    })
+    const told: string[] = []
+    const stop = p.client.onStoredChanged('g1', change => {
+      told.push(change)
+    })
+    let refused: unknown
+    try {
+      await p.client.defaultLineup('away', {
+        storedOrNothing: { gameId: 'g1' }
+      })
+    } catch (error) {
+      refused = error
+    }
+    expect((refused as HttpError).code).equals('notStored')
+    await new Promise(resolve => setTimeout(resolve, 20))
+    expect(p.client.offline).equals(true)
+    expect(told).deep.equals([])
+    // The signal back: a read that succeeds says so.
+    online = true
+    await p.client.game('g1').catch(() => undefined)
+    await new Promise(resolve => setTimeout(resolve, 20))
+    expect(p.client.offline).equals(false)
+    expect(told).includes('details')
+    expect(
+      await p.client.defaultLineup('away', {
+        storedOrNothing: { gameId: 'g1' }
+      })
+    ).deep.include({ lineup: null })
+    stop()
+  })
+
+  it('takes no stored plain roster for a full-name one it could not ask for offline, and asks again once the signal is back (4.harness-review.1)', async function () {
+    let online = true
+    const p = phone(async sent => {
+      if (!online) return 'offline'
+      if (sent.path.startsWith('/teams/away/roster')) return { body: [] }
+      return { body: {} }
+    })
+    // The plain roster is on the phone, the full-name one is not.
+    await p.client.roster('away')
+    online = false
+    const told: string[] = []
+    const stop = p.client.onStoredChanged('g1', change => {
+      told.push(change)
+    })
+    let refused: unknown
+    try {
+      await p.client.roster('away', {
+        includeFullNames: true,
+        storedOrNothing: { gameId: 'g1', waitMs: 200 }
+      })
+    } catch (error) {
+      refused = error
+    }
+    expect((refused as HttpError).code).equals('notStored')
+    online = true
+    await p.client.game('g1').catch(() => undefined)
+    await new Promise(resolve => setTimeout(resolve, 20))
+    expect(told).includes('details')
+    stop()
+  })
+
   it('reads what a reset confirms from the server’s copy of the game, whoever reads the file (1.harness-review.4)', async function () {
     const docs: Record<string, { body: string; pending?: boolean }> = {}
     const read = async (key: string): Promise<StoredDocument | undefined> =>
@@ -552,6 +734,41 @@ describe('the phone outbox', function () {
     expect(p.rows()).length(1)
   })
 
+  it('writes a lineup save onto the stored copy as it is sent, with a local digest, and takes the server’s once it lands (#358)', async function () {
+    let answer!: () => void
+    const gate = new Promise<void>(resolve => {
+      answer = resolve
+    })
+    const p = phone(
+      server({ '/games/g1/lineups': lineupsDoc('D0') }, async () => {
+        await gate
+        return { body: lineupsDoc('D1') }
+      })
+    )
+    await p.client.gameLineups('g1')
+    const saving = p.client.saveLineups('g1', lineupSave('D0', [7, 8]))
+    for (let i = 0; i < 200 && p.posts().length === 0; i++)
+      await new Promise(resolve => setTimeout(resolve, 1))
+    // On its way: the stored copy holds it, as a queued save's would, under
+    // a digest of the phone's own until the server names one.
+    const held = p.document(lineupsKey('g1'))!
+    expect(held.pending).equals(1)
+    const stored = JSON.parse(String(held.body)) as {
+      digest: string
+      home: { current: { batters: Array<{ gumboId: number }> } }
+    }
+    expect(stored.digest).match(/^local-/)
+    expect(stored.home.current.batters.map(b => b.gumboId)).deep.equals([7, 8])
+    expect(
+      (await p.client.gameLineups('g1', { storedFirst: true })).digest
+    ).equals(stored.digest)
+    answer()
+    expect((await saving).digest).equals('D1')
+    const landed = p.document(lineupsKey('g1'))!
+    expect([landed.pending, landed.server_digest]).deep.equals([0, 'D1'])
+    expect(p.rows()).deep.equals([])
+  })
+
   it('refuses to queue a game write whose documents the phone does not hold', async function () {
     const p = phone(server({}, () => 'offline'))
     let refused: unknown
@@ -704,6 +921,153 @@ describe('the phone outbox', function () {
     const [events, lineup] = bare.posts()
     expect(events.body).not.have.property('lineupsBase')
     expect((lineup.body as { base: string }).base).equals('')
+  })
+
+  it('lists a player made with only the whole-name roster kept on the plain roster too, until his create lands', async function () {
+    let online = true
+    const p = phone(
+      server(
+        {
+          '/teams/tem_home/roster?includeFullNames=true': [],
+          '/teams/tem_home/roster': []
+        },
+        sent => {
+          if (sent.path === '/teams/tem_home/roster-players')
+            return online
+              ? {
+                  status: 403,
+                  body: { code: 'forbidden', message: 'Not yours' }
+                }
+              : 'offline'
+          return { body: lineupsDoc('D1') }
+        }
+      )
+    )
+    // A scoring screen reads the whole names alone.
+    await p.client.roster('tem_home', { includeFullNames: true })
+    expect(p.document(rosterKey('tem_home'))).equals(undefined)
+    online = false
+    await p.client.createRosterPlayer('tem_home', newPlayer('Held'))
+    const plain = p.document(rosterKey('tem_home'))
+    expect(String(plain?.body), 'listed on the plain roster').includes('Held')
+    expect(String(plain?.body), 'without his whole name').not.includes(
+      'nameDetails'
+    )
+    expect(
+      String(plain?.server_body),
+      'the server’s copy kept beside it, without him'
+    ).equals('[]')
+    // Refused once it is sent, he is still listed where the Team page reads.
+    online = true
+    await p.client.drainOutbox()
+    const read = await p.client.roster('tem_home')
+    expect(
+      read.some(entry => entry.shortName.startsWith('Held')),
+      'listed while held'
+    ).equals(true)
+  })
+
+  it('derives the plain roster with no server copy when the whole-name one has none', async function () {
+    const p = phone(
+      server(
+        {
+          '/teams/tem_home/roster?includeFullNames=true': [],
+          '/teams/tem_home/roster': []
+        },
+        sent =>
+          sent.path === '/teams/tem_home/roster-players'
+            ? 'offline'
+            : { body: lineupsDoc('D1') }
+      )
+    )
+    await p.client.roster('tem_home', { includeFullNames: true })
+    // As an older build left the file: the phone's copy alone.
+    p.sql(
+      `UPDATE documents SET server_body = NULL WHERE key = '${fullRosterKey('tem_home')}'`
+    )
+    await p.client.createRosterPlayer('tem_home', newPlayer('Held'))
+    const plain = p.document(rosterKey('tem_home'))
+    expect(String(plain?.body)).includes('Held')
+    expect(plain?.server_body).equals(null)
+  })
+
+  it('writes no roster for a player made with neither of the team’s rosters kept', async function () {
+    const p = phone(server({}, () => 'offline'))
+    await p.client.createRosterPlayer('tem_home', newPlayer('Held'))
+    expect(p.document(rosterKey('tem_home'))).equals(undefined)
+    expect(p.document(fullRosterKey('tem_home'))).equals(undefined)
+  })
+
+  it('keeps a roster that holds a refused player when the offline set lets its game go', async function () {
+    let chosen = true
+    let online = false
+    const p = phone(
+      server(
+        {
+          '/teams/tem_home/roster': [],
+          '/teams/tem_home/roster?includeFullNames=true': []
+        },
+        sent => {
+          if (sent.path === '/me/offline-scoring')
+            return {
+              body: chosen
+                ? {
+                    games: [
+                      {
+                        id: 'g1',
+                        startAt: new Date(Date.now() + 3_600_000).toISOString(),
+                        homeTeamId: 'tem_home',
+                        awayTeamId: 'tem_away',
+                        started: false
+                      }
+                    ],
+                    nextBoundary: null,
+                    digest: 'one'
+                  }
+                : { games: [], nextBoundary: null, digest: 'none' }
+            }
+          // Made with no signal, the new player is refused once it can be
+          // sent: the queue holds him.
+          if (sent.path === '/teams/tem_home/roster-players')
+            return !online
+              ? 'offline'
+              : {
+                  status: 403,
+                  body: { code: 'forbidden', message: 'Not yours' }
+                }
+          if (sent.path === '/me/roles')
+            return {
+              body: { teams: { tem_home: ['scorekeeper'] }, guardianOf: [] }
+            }
+          return { body: lineupsDoc('D1') }
+        }
+      )
+    )
+    await prepareOffline(p.client)
+    await p.client.roster('tem_home')
+    await p.client.roster('tem_home', { includeFullNames: true })
+    await p.client.createRosterPlayer('tem_home', newPlayer('Held'))
+    expect(
+      String(p.document(rosterKey('tem_home'))?.body),
+      'listed on the phone'
+    ).includes('Held')
+    online = true
+    await p.client.drainOutbox()
+    expect(
+      String(p.document(rosterKey('tem_home'))?.body),
+      'listed while held'
+    ).includes('Held')
+    // The game leaves the set: its documents go, but not the roster the
+    // queue still holds.
+    chosen = false
+    await prepareOffline(p.client)
+    expect(
+      String(p.document(rosterKey('tem_home'))?.body),
+      'still listed'
+    ).includes('Held')
+    expect(p.document('game.g1'), 'the game’s own documents go').equals(
+      undefined
+    )
   })
 
   it('sends a lineup naming two players made on the phone only after both, with their server ids (Local players)', async function () {
@@ -930,6 +1294,22 @@ describe('the phone outbox', function () {
       text: 'ID',
       flag: true,
       nothing: null
+    })
+    // A roster refresh may include both identities of the player whose
+    // creation just landed. Their position in the saved setup stays unique.
+    expect(
+      withServerIds(
+        {
+          tagOrder: [7, 41, 9],
+          teams: { away: { players: [9, 7, 41], battingOrder: [41, 9, 7] } },
+          pitchValues: [41, 9]
+        },
+        new Map([[41, { serverId: 9, userId: null }]])
+      )
+    ).deep.equals({
+      tagOrder: [7, 9],
+      teams: { away: { players: [9, 7], battingOrder: [9, 7] } },
+      pitchValues: [9, 9]
     })
     expect(withServerIds(body, new Map())).equals(body)
     expect(
@@ -2239,6 +2619,63 @@ describe('the phone outbox', function () {
     expect(p.posts().at(-1)!.path).not.equals('/games/g1/lineups')
   })
 
+  it('says what a discard came to: nothing dropped while a send is on its way, the copy back, or the copy not back', async function () {
+    let online = false
+    let reads = true
+    let hold: Promise<never> | undefined
+    const base = server({ '/games/g1/events': eventsDoc('g1', 'D0') }, () =>
+      online
+        ? refusal(409, 'conflict', 'Somebody else changed the lineups', {
+            stale: true
+          })
+        : 'offline'
+    )
+    const p = phone(async sent =>
+      sent.method === 'GET' && !reads
+        ? 'offline'
+        : sent.method !== 'GET' && hold != null
+          ? await hold
+          : await base(sent)
+    )
+    const park = async (): Promise<void> => {
+      online = false
+      await p.client.gameEvents('g1')
+      await p.client.saveGameEvents('g1', { plays: [play(1, 42)], remove: [] })
+      await p.client.drainOutbox()
+      online = true
+      p.client.wakeOutbox(true)
+      await p.client.drainOutbox()
+      expect(p.rows().map(row => row.state)).deep.equals(['parked'])
+    }
+    await park()
+    // Sent again and not answered: the chain has a row on its way.
+    hold = new Promise<never>(() => undefined)
+    p.client.retryGame('g1').catch(() => undefined)
+    for (
+      let i = 0;
+      i < 20 && !p.rows().some(row => row.state === 'inflight');
+      i++
+    )
+      await new Promise(resolve => setTimeout(resolve, 5))
+    expect(await p.client.discardHeld({ kind: 'game', id: 'g1' })).equals(
+      'inflight'
+    )
+    expect(p.rows()).has.length(1)
+    hold = undefined
+    p.sql("UPDATE outbox SET state = 'parked', lease_until = NULL")
+    reads = false
+    expect(await p.client.discardHeld({ kind: 'game', id: 'g1' })).equals(
+      'pending'
+    )
+    expect(p.rows()).deep.equals([])
+    reads = true
+    await park()
+    expect(await p.client.discardHeld({ kind: 'game', id: 'g1' })).equals(
+      'arrived'
+    )
+    expect(p.rows()).deep.equals([])
+  })
+
   it('drops what it gave up even when the server’s copy cannot be read, and says it did not arrive', async function () {
     let online = false
     let reads = true
@@ -3395,7 +3832,7 @@ describe('the phone outbox', function () {
     expect(await p.client.cached(lineupsKey('g1'), raw => raw)).equals(
       undefined
     )
-    await p.client.prefetch()
+    await prepareOffline(p.client)
     // And a write the other session makes goes straight to the server,
     // never into this file's queue.
     await p.client.saveLineups('g1', lineupSave('D0'))
@@ -3770,7 +4207,7 @@ describe('the phone outbox', function () {
     expect(p.rows()).deep.equals([])
   })
 
-  it('sends what is queued before a prefetch reads (push before pull)', async function () {
+  it('sends what is queued once the outbox is woken (push before pull)', async function () {
     let online = false
     const p = phone(
       server(
@@ -3787,7 +4224,8 @@ describe('the phone outbox', function () {
     online = true
     p.client.offline = false
     const from = p.sent.length
-    await p.client.prefetch()
+    p.client.wakeOutbox(true)
+    await p.client.drainOutbox()
     expect(p.sent[from].method).equals('POST')
     expect(p.rows()).deep.equals([])
   })
@@ -5534,6 +5972,12 @@ describe('the phone outbox', function () {
       const committed = new Map<string, Answer>()
       const writing = new Map<string, Promise<void>>()
       let digest = 'D0'
+      // The write commits when the test says so, well past the phone's
+      // deadline however slowly the machine runs.
+      let commit!: () => void
+      const commitAllowed = new Promise<void>(resolve => {
+        commit = resolve
+      })
       const p = phone(
         async sent => {
           if (sent.method === 'GET') return { body: lineupsDoc(digest) }
@@ -5549,8 +5993,7 @@ describe('the phone outbox', function () {
               done = resolve
             })
           )
-          // Committing well past the phone's deadline.
-          await new Promise(resolve => setTimeout(resolve, 80))
+          await commitAllowed
           digest = 'D1'
           committed.set(key, { body: lineupsDoc('D1') })
           done()
@@ -5569,7 +6012,8 @@ describe('the phone outbox', function () {
       p.client.wakeOutbox(true)
       await p.client.drainOutbox()
       expect(p.rows().map(row => row.state)).deep.equals(['pending'])
-      await new Promise(resolve => setTimeout(resolve, 100))
+      commit()
+      await Promise.all(writing.values())
       p.client.wakeOutbox(true)
       await p.client.drainOutbox()
       expect(p.rows()).deep.equals([])
@@ -6161,6 +6605,8 @@ describe('the phone outbox', function () {
           wrap?: (store: DocumentStore) => DocumentStore
           /** Told when a request misses its deadline or a give-up cuts it off. */
           onDeadlineMissed?: () => void
+          /** How long a request may go unanswered before it is given up. */
+          deadlineMs?: number
         } = {}
       ): Promise<{
         g: ReturnType<typeof gameServer>
@@ -6214,7 +6660,7 @@ describe('the phone outbox', function () {
           },
           options.wrap,
           {},
-          undefined,
+          options.deadlineMs,
           options.onDeadlineMissed
         )
         await p.client.game('g1')
@@ -6264,6 +6710,328 @@ describe('the phone outbox', function () {
             plays: Array<{ gumbo: GumboPlay }>
           }
         ).plays
+
+      describe('written onto the documents as it is sent (#358)', function () {
+        /** How many plays of `atBatIndex` the phone's copy of g1 holds. */
+        const copies = (
+          p: ReturnType<typeof phone>,
+          atBatIndex: number
+        ): number =>
+          events(p).filter(row => row.gumbo.about.atBatIndex === atBatIndex)
+            .length
+        const pending = (p: ReturnType<typeof phone>): unknown =>
+          p.document(eventsKey('g1'))?.pending
+
+        it('holds the play on the stored copy while the post is out, reads it the same each time, and takes the server’s answer once it lands', async function () {
+          const h = await heldPost()
+          expect(copies(h.p, 1), 'written as it was sent').equals(1)
+          expect(pending(h.p)).equals(1)
+          const first = await h.p.client.gameEvents('g1', { storedFirst: true })
+          const again = await h.p.client.gameEvents('g1', { storedFirst: true })
+          expect(JSON.stringify(again)).equals(JSON.stringify(first))
+          expect(
+            first.plays.some(row => row.about.atBatIndex === 1),
+            'a stored read shows it'
+          ).equals(true)
+          h.letGo()
+          expect(await h.saving).has.property('answer')
+          expect(copies(h.p, 1)).equals(1)
+          expect(pending(h.p)).equals(0)
+          expect(h.p.rows()).deep.equals([])
+        })
+
+        it('counts it as on its way, not queued, until it is answered, and says so as it goes (3.harness-review.1)', async function () {
+          const h = await heldPost()
+          const told: Array<number | undefined> = []
+          const stop = h.p.client.subscribeOutbox(summary => {
+            told.push(summary.inFlight)
+          })
+          const out = await h.p.client.outboxSummary()
+          expect(out.count, 'not on the banner').equals(0)
+          expect(out.inFlight).equals(1)
+          h.letGo()
+          expect(await h.saving).has.property('answer')
+          await new Promise(resolve => setTimeout(resolve, 20))
+          expect(await h.p.client.outboxSummary()).not.has.property('inFlight')
+          expect(told.at(-1), 'told once answered').equals(undefined)
+          stop()
+        })
+
+        it('takes the write back and throws a refusal to the session, as before, holding nothing (403)', async function () {
+          const h = await heldPost()
+          expect(copies(h.p, 1)).equals(1)
+          h.letGo(refusal(403, 'forbidden', 'Not yours to score'))
+          const done = (await h.saving) as { error?: unknown }
+          expect(done.error).instanceOf(HttpError)
+          expect((done.error as HttpError).code).equals('forbidden')
+          expect(copies(h.p, 1), 'the server’s copy again').equals(0)
+          expect(pending(h.p)).equals(0)
+          expect(h.p.rows()).deep.equals([])
+          expect((await h.p.client.outboxSummary()).games).deep.equals({})
+        })
+
+        it('forgets a refused send’s copy that holds no server body, to be read again, not held by no row (2.harness-review.1)', async function () {
+          const h = await heldPost()
+          h.p.sql(
+            `UPDATE documents SET server_body = NULL WHERE key = '${eventsKey('g1')}'`
+          )
+          h.letGo(refusal(403, 'forbidden', 'Not yours to score'))
+          const done = (await h.saving) as { error?: unknown }
+          expect((done.error as HttpError).code).equals('forbidden')
+          expect(h.p.rows()).deep.equals([])
+          expect(h.p.document(eventsKey('g1'))).equals(undefined)
+        })
+
+        it('keeps a play queued behind a refused send on a copy that holds no server body (4.harness-review.2)', async function () {
+          const h = await heldPost()
+          const behind = h.p.client.saveGameEvents('g1', {
+            plays: [play(1), play(2)],
+            remove: [],
+            lineupsBase: 'D0',
+            generation: 1
+          })
+          await new Promise(resolve => setTimeout(resolve, 20))
+          h.p.sql(
+            `UPDATE documents SET server_body = NULL WHERE key = '${eventsKey('g1')}'`
+          )
+          h.letGo(refusal(403, 'forbidden', 'Not yours to score'))
+          const done = (await h.saving) as { error?: unknown }
+          expect((done.error as HttpError).code).equals('forbidden')
+          expect(states(h.p)).deep.equals([['/games/g1/events', 'pending']])
+          expect(copies(h.p, 2), 'the play behind, still on the copy').equals(1)
+          expect(pending(h.p)).equals(1)
+          await behind.catch(() => undefined)
+        })
+
+        it('forgets a refused send’s copy that holds no server body when only a lineup save of its game is queued behind (5.harness-review.1)', async function () {
+          const h = await heldPost()
+          const behind = h.p.client.saveLineups('g1', lineupSave('D0'))
+          await new Promise(resolve => setTimeout(resolve, 20))
+          h.p.sql(
+            `UPDATE documents SET server_body = NULL WHERE key = '${eventsKey('g1')}'`
+          )
+          h.letGo(refusal(403, 'forbidden', 'Not yours to score'))
+          const done = (await h.saving) as { error?: unknown }
+          expect((done.error as HttpError).code).equals('forbidden')
+          // The lineup save writes only the lineups: it holds nothing of the
+          // plays, so their copy is read again, not kept with the refused play.
+          expect(h.p.document(eventsKey('g1'))).equals(undefined)
+          expect(states(h.p)).deep.equals([['/games/g1/lineups', 'pending']])
+          expect(h.p.document(lineupsKey('g1'))?.pending).equals(1)
+          await behind.catch(() => undefined)
+        })
+
+        it('forgets a refused lineup save’s copy that holds no server body when only plays of its game are queued behind (5.harness-review.1)', async function () {
+          const g = gameServer()
+          g.online.value = true
+          let letGo!: (answer: Answer) => void
+          const gate = new Promise<Answer>(resolve => {
+            letGo = resolve
+          })
+          const p = phone(async sent =>
+            sent.method === 'POST' && sent.path === '/games/g1/lineups'
+              ? await gate
+              : await g.handler(sent)
+          )
+          await p.client.game('g1')
+          await p.client.gameLineups('g1')
+          await p.client.gameEvents('g1')
+          const saving = p.client.saveLineups('g1', lineupSave('D0')).then(
+            answer => ({ answer }),
+            (error: unknown) => ({ error })
+          )
+          for (let i = 0; i < 2000 && p.posts().length === 0; i++)
+            await new Promise(resolve => setTimeout(resolve, 1))
+          const behind = p.client.saveGameEvents('g1', {
+            plays: [play(1)],
+            remove: [],
+            lineupsBase: 'D0',
+            generation: 1
+          })
+          await new Promise(resolve => setTimeout(resolve, 20))
+          p.sql(
+            `UPDATE documents SET server_body = NULL WHERE key = '${lineupsKey('g1')}'`
+          )
+          letGo(refusal(403, 'forbidden', 'Not yours to score'))
+          const done = (await saving) as { error?: unknown }
+          expect((done.error as HttpError).code).equals('forbidden')
+          expect(p.document(lineupsKey('g1'))).equals(undefined)
+          expect(states(p)).deep.equals([['/games/g1/events', 'pending']])
+          expect(p.document(eventsKey('g1'))?.pending).equals(1)
+          await behind.catch(() => undefined)
+        })
+
+        it('still lets go of a refused send whose undo cannot rebuild the stored copy (1.harness-review.3)', async function () {
+          const h = await heldPost()
+          const behind = h.p.client.saveGameEvents('g1', {
+            plays: [play(1), play(2)],
+            remove: [],
+            lineupsBase: 'D0',
+            generation: 1
+          })
+          await new Promise(resolve => setTimeout(resolve, 20))
+          // The save behind cannot be read back onto the server's copy.
+          h.p.sql(`UPDATE outbox SET body = 'not json' WHERE state = 'pending'`)
+          const warn = console.warn
+          const warned: unknown[] = []
+          console.warn = (...args: unknown[]) => {
+            warned.push(args)
+          }
+          try {
+            h.letGo(refusal(403, 'forbidden', 'Not yours to score'))
+            const done = (await h.saving) as { error?: unknown }
+            expect((done.error as HttpError).code).equals('forbidden')
+          } finally {
+            console.warn = warn
+          }
+          expect(warned).length(1)
+          // The refused row is gone, not left in flight to be sent again.
+          expect(states(h.p)).deep.equals([['/games/g1/events', 'pending']])
+          // The row behind still holds the copy (4.harness-review.2).
+          expect(h.p.document(eventsKey('g1'))?.pending).equals(1)
+          await behind.catch(() => undefined)
+        })
+
+        it('takes the write back and throws a stale refusal to the session, which rebases on it, parking nothing (409)', async function () {
+          const h = await heldPost()
+          h.letGo(
+            refusal(409, 'conflict', 'The lineups changed', { stale: true })
+          )
+          const done = (await h.saving) as { error?: unknown }
+          expect((done.error as HttpError).code).equals('conflict')
+          expect(copies(h.p, 1)).equals(0)
+          expect(h.p.rows()).deep.equals([])
+          expect((await h.p.client.outboxSummary()).games).deep.equals({})
+        })
+
+        it('keeps it written once, and queued, when the session lets it go', async function () {
+          const h = await heldPost()
+          h.release()
+          expect(await h.saving).has.property('answer')
+          expect(copies(h.p, 1)).equals(1)
+          expect(states(h.p)).deep.equals([['/games/g1/events', 'pending']])
+          h.letGo()
+        })
+
+        it('requeues it at the request deadline as no signal, still written once', async function () {
+          const h = await heldPost({ deadlineMs: 30 })
+          expect(copies(h.p, 1)).equals(1)
+          expect(await h.saving).has.property('answer')
+          expect(h.p.client.offline).equals(true)
+          expect(copies(h.p, 1), 'the queue’s now, written once').equals(1)
+          expect(pending(h.p)).equals(1)
+          expect(states(h.p)).deep.equals([['/games/g1/events', 'pending']])
+          h.letGo()
+        })
+
+        it('keeps it on the stored copy when a read behind lands while it is out', async function () {
+          const h = await heldPost()
+          // A stored-first read asks the server behind; its answer, without
+          // the play still on its way, lands meanwhile.
+          await h.p.client.gameEvents('g1', { storedFirst: true })
+          await new Promise(resolve => setTimeout(resolve, 30))
+          expect(copies(h.p, 1), 'still written ahead').equals(1)
+          expect(pending(h.p)).equals(1)
+          h.letGo()
+          expect(await h.saving).has.property('answer')
+          expect(copies(h.p, 1)).equals(1)
+          expect(pending(h.p)).equals(0)
+        })
+
+        it('writes it once when a swap behind it writes the send ahead again', async function () {
+          const h = await heldPost()
+          await h.p.client.queueSwap('g1', 'swap')
+          expect(copies(h.p, 1), 'not written twice').equals(1)
+          h.letGo()
+          await h.saving
+          await h.p.client.drainOutbox()
+          expect(writes(h.p)).deep.equals([
+            'POST /games/g1/events',
+            'POST /games/g1/swap-sides'
+          ])
+        })
+
+        it('still undoes a refused send when the swap behind it could not be queued (1.harness-review.6)', async function () {
+          let refuseSwap = true
+          const wrap = (store: DocumentStore): DocumentStore => ({
+            ...store,
+            atomically: async work =>
+              await store.atomically(
+                async tx =>
+                  await work({
+                    ...tx,
+                    enqueue: async row => {
+                      if (refuseSwap && row.path === '/games/g1/swap-sides')
+                        throw new Error('disk full')
+                      return await tx.enqueue(row)
+                    }
+                  })
+              )
+          })
+          const h = await heldPost({ wrap })
+          let failed: unknown
+          try {
+            await h.p.client.queueSwap('g1', 'swap')
+          } catch (error) {
+            failed = error
+          }
+          refuseSwap = false
+          expect(failed, 'the swap was not queued').instanceOf(Error)
+          expect(copies(h.p, 1), 'the swap rolled back, not the send').equals(1)
+          h.letGo(refusal(403, 'forbidden', 'Not yours to score'))
+          const done = (await h.saving) as { error?: unknown }
+          expect((done.error as HttpError).code).equals('forbidden')
+          expect(copies(h.p, 1), 'undone').equals(0)
+          expect(h.p.rows()).deep.equals([])
+          expect((await h.p.client.outboxSummary()).games).deep.equals({})
+        })
+
+        it('sends as before, writing nothing, when the stored copy cannot take it', async function () {
+          const g = gameServer()
+          g.online.value = true
+          const p = phone(g.handler)
+          await p.client.game('g1')
+          await p.client.gameLineups('g1')
+          await p.client.gameEvents('g1')
+          // A copy this build cannot read: the write-ahead throws, and the
+          // send goes out as before.
+          p.sql(
+            `UPDATE documents SET body = '{"plays": 7}' WHERE key = '${eventsKey('g1')}'`
+          )
+          const answer = await p.client.saveGameEvents('g1', {
+            plays: [play(1)],
+            remove: [],
+            lineupsBase: 'D0',
+            generation: 1
+          })
+          expect(answer).to.have.property('playsDigest')
+          expect(writes(p)).deep.equals(['POST /games/g1/events'])
+          expect(p.rows()).deep.equals([])
+        })
+
+        it('writes a pitch saved behind it over it at once, and the server takes both in order', async function () {
+          const h = await heldPost()
+          const behind = h.p.client.saveGameEvents('g1', {
+            plays: [play(1), play(2)],
+            remove: [],
+            lineupsBase: 'D0',
+            generation: 1
+          })
+          await new Promise(resolve => setTimeout(resolve, 20))
+          expect(copies(h.p, 1)).equals(1)
+          expect(copies(h.p, 2), 'behind it, at once').equals(1)
+          h.letGo()
+          await h.saving
+          await behind
+          await h.p.client.drainOutbox()
+          expect(writes(h.p)).deep.equals([
+            'POST /games/g1/events',
+            'POST /games/g1/events'
+          ])
+          expect(copies(h.p, 2)).equals(1)
+          expect(h.p.rows()).deep.equals([])
+        })
+      })
 
       it("writes a post refused while a swap's transaction runs before its requeue ahead once, and queues it in its place (3.harness-review.5)", async function () {
         const hold: { waiting: boolean; release?: () => void } = {
@@ -7235,6 +8003,850 @@ describe('the phone outbox', function () {
       await p.client.drainOutbox()
       expect(p.rows()).deep.equals([])
       expect(tagOf(p.document(eventsKey('g1')))).equals('nice')
+    })
+  })
+
+  describe('a reconnect’s queued pitches sent together (M7)', function () {
+    /** The scoring a save at `at` leaves: the next at-bat is its frontier. */
+    const mutationOf = (at: number): ScoringMutation => ({
+      at,
+      id: `s${at}`,
+      revision: 0,
+      frontier: at + 1
+    })
+    /** Waits for `ready`, letting the drain run between looks. */
+    const until = async (ready: () => boolean): Promise<void> => {
+      for (let tries = 0; !ready() && tries < 200; tries++)
+        await new Promise(resolve => setTimeout(resolve, 2))
+      expect(ready()).equals(true)
+    }
+
+    /**
+     * Games' servers that judge scoring as the real one does: a save built
+     * on the scoring a game holds is taken, one built on any other is
+     * answered with what it holds (`superseded`), and a key sent again with
+     * another body is refused. `answer`, when it gives one, answers a POST
+     * first.
+     */
+    function scoringServer(): {
+      handler: Handler
+      online: { value: boolean }
+      answer: {
+        value?: (sent: Sent) => Answer | undefined | Promise<Answer | undefined>
+      }
+      game: (gameId: string) => {
+        plays: Map<number, GumboPlay>
+        mutation: ScoringMutation | null
+      }
+      take: (gameId: string, body: SaveChange) => void
+      /** Judges and keeps a save as the server does, whatever is answered. */
+      serve: (sent: Sent) => Promise<Answer>
+    } {
+      const online = { value: true }
+      const answer: {
+        value?: (sent: Sent) => Answer | undefined | Promise<Answer | undefined>
+      } = {}
+      const games = new Map<
+        string,
+        {
+          plays: Map<number, GumboPlay>
+          mutation: ScoringMutation | null
+          digest: string
+        }
+      >()
+      const game = (
+        gameId: string
+      ): {
+        plays: Map<number, GumboPlay>
+        mutation: ScoringMutation | null
+        digest: string
+      } => {
+        if (!games.has(gameId))
+          games.set(gameId, {
+            plays: new Map([[0, play(0)]]),
+            mutation: null,
+            digest: 'D0'
+          })
+        return games.get(gameId)!
+      }
+      const events = (gameId: string): Record<string, unknown> => {
+        const held = game(gameId)
+        return {
+          plays: [...held.plays]
+            .sort(([a], [b]) => a - b)
+            .map(([index, gumbo]) => ({ id: `e${index}`, gameId, gumbo })),
+          currentPlay: null,
+          playsDigest: `plays-${held.plays.size}`,
+          lineupsDigest: held.digest,
+          generation: 1,
+          scoringMutation: held.mutation
+        }
+      }
+      const take = (gameId: string, body: SaveChange): void => {
+        const held = game(gameId)
+        const frontier = body.scoringMutation?.frontier
+        if (frontier != null)
+          for (const index of [...held.plays.keys()])
+            if (index >= frontier && index !== FINAL_INDEX)
+              held.plays.delete(index)
+        for (const index of body.remove) held.plays.delete(index)
+        for (const taken of body.plays)
+          held.plays.set(taken.about.atBatIndex, taken)
+        held.mutation = body.scoringMutation ?? held.mutation
+      }
+      const keys = new Map<string, { text: string; answer: Answer }>()
+      const handler: Handler = async sent => {
+        const [, gameId, kind] =
+          /^\/games\/([^/]+)\/(events|lineups)$/.exec(sent.path) ?? []
+        if (gameId == null) return refusal(404, 'notFound', 'Not found')
+        if (sent.method === 'GET')
+          return kind === 'events'
+            ? { body: events(gameId) }
+            : { body: lineupsDoc(game(gameId).digest) }
+        if (!online.value) return 'offline'
+        const forced = await answer.value?.(sent)
+        if (forced !== undefined) return forced
+        return await serve(sent)
+      }
+      const serve = async (sent: Sent): Promise<Answer> => {
+        const [, gameId, kind] =
+          /^\/games\/([^/]+)\/(events|lineups)$/.exec(sent.path) ?? []
+        if (kind === 'lineups') {
+          game(gameId).digest = 'D1'
+          return { body: lineupsDoc('D1') }
+        }
+        const text = JSON.stringify(sent.body)
+        const seen = keys.get(sent.key!)
+        if (seen != null)
+          return seen.text === text
+            ? seen.answer
+            : refusal(
+                409,
+                'idempotencyKeyReused',
+                'This Idempotency-Key was already sent with another request'
+              )
+        const body = sent.body as SaveChange
+        let reply: Answer
+        if (sameScoringMutation(body.scoringBase, game(gameId).mutation)) {
+          take(gameId, body)
+          reply = { body: events(gameId) }
+        } else reply = { body: { ...events(gameId), superseded: true } }
+        keys.set(sent.key!, { text, answer: reply })
+        return reply
+      }
+      return { handler, online, answer, game, take, serve }
+    }
+
+    /** A pitch saved at `at`, built on the one before it. */
+    const pitch = async (
+      p: ReturnType<typeof phone>,
+      at: number,
+      change: Partial<SaveChange> = {},
+      gameId = 'g1',
+      handoff?: SaveHandoff
+    ): Promise<void> => {
+      await p.client.saveGameEvents(
+        gameId,
+        {
+          plays: [play(at)],
+          remove: [],
+          currentPlay: play(at + 1) as unknown as CurrentPlay,
+          scoringBase: at === 1 ? null : mutationOf(at - 1),
+          scoringMutation: mutationOf(at),
+          lineupsBase: 'D0',
+          generation: 1,
+          ...change
+        },
+        handoff
+      )
+    }
+    /** `count` pitches saved with no signal: the keys they were queued with. */
+    const offline = async (
+      p: ReturnType<typeof phone>,
+      s: ReturnType<typeof scoringServer>,
+      count: number,
+      gameId = 'g1'
+    ): Promise<string[]> => {
+      await p.client.gameEvents(gameId)
+      s.online.value = false
+      for (let at = 1; at <= count; at++) await pitch(p, at, {}, gameId)
+      return keysOf(p, gameId)
+    }
+    /** A save the session lets go a moment after it is sent. */
+    const letGo = (): SaveHandoff => ({
+      taken: () => undefined,
+      release: new Promise<void>(resolve => setTimeout(resolve, 5))
+    })
+    const keysOf = (p: ReturnType<typeof phone>, gameId = 'g1'): string[] =>
+      p
+        .rows()
+        .filter(row => row.game_id === gameId)
+        .map(row => String(row.idempotency_key))
+    /** The network back: the queue drains. */
+    const reconnect = async (
+      p: ReturnType<typeof phone>,
+      s: ReturnType<typeof scoringServer>
+    ): Promise<void> => {
+      s.online.value = true
+      p.client.wakeOutbox(true)
+      await p.client.drainOutbox()
+    }
+    /** The keys of the POSTs sent from the `from`th on. */
+    const keysSent = (p: ReturnType<typeof phone>, from: number): string[] =>
+      p
+        .posts()
+        .slice(from)
+        .map(call => call.key!)
+    const atBats = (body: unknown): number[] =>
+      (body as SaveChange).plays.map(sent => sent.about.atBatIndex)
+
+    it('sends four offline saves as one: the first’s bases, the last’s scoring, every play', async function () {
+      const s = scoringServer()
+      const p = phone(s.handler)
+      const notices: OutboxNotice[] = []
+      p.client.subscribeOutboxNotices(notice => notices.push(notice))
+      const [k1, , , k4] = await offline(p, s, 4)
+      // The first went at once and found no signal; the rest queued.
+      expect(keysSent(p, 0)).deep.equals([k1])
+      await reconnect(p, s)
+      expect(keysSent(p, 1)).deep.equals([`m-${k1}-${k4}`])
+      const body = p.posts()[1].body as SaveChange
+      expect(body.scoringBase).equals(null)
+      expect(body.lineupsBase).equals('D0')
+      expect(body.scoringMutation).deep.equals(mutationOf(4))
+      expect(body.currentPlay?.about.atBatIndex).equals(5)
+      expect(body.generation).equals(1)
+      expect(atBats(body)).deep.equals([1, 2, 3, 4])
+      expect(p.rows()).deep.equals([])
+      expect(s.game('g1').mutation).deep.equals(mutationOf(4))
+      expect([...s.game('g1').plays.keys()]).deep.equals([0, 1, 2, 3, 4])
+      expect(notices.filter(notice => notice.reconcileScoring)).deep.equals([
+        { gameId: 'g1', message: '', reconcileScoring: true }
+      ])
+    })
+
+    it('lands the first save the server already holds, then sends the rest together on it', async function () {
+      const s = scoringServer()
+      const p = phone(s.handler)
+      const notices: OutboxNotice[] = []
+      p.client.subscribeOutboxNotices(notice => notices.push(notice))
+      await p.client.gameEvents('g1')
+      // The first save is taken, and its answer lost.
+      s.answer.value = sent => {
+        s.answer.value = undefined
+        s.take('g1', sent.body as SaveChange)
+        return 'offline'
+      }
+      await pitch(p, 1)
+      s.online.value = false
+      for (let at = 2; at <= 4; at++) await pitch(p, at)
+      const [k1, k2, , k4] = keysOf(p)
+      await reconnect(p, s)
+      expect(keysSent(p, 1)).deep.equals([`m-${k1}-${k4}`, `m-${k2}-${k4}`])
+      expect((p.posts()[2].body as SaveChange).scoringBase).deep.equals(
+        mutationOf(1)
+      )
+      // Each queued save carries the plays queued ahead of it.
+      expect(atBats(p.posts()[2].body)).deep.equals([1, 2, 3, 4])
+      expect(p.rows()).deep.equals([])
+      expect(s.game('g1').mutation).deep.equals(mutationOf(4))
+      // Kept, not rejected: nobody else's scoring stands.
+      expect(notices.filter(notice => notice.reconcileScoring)).deep.equals([
+        { gameId: 'g1', message: '', reconcileScoring: true }
+      ])
+    })
+
+    it('lands the saves a send lost in a crash took, when the run has grown since, and never reuses a key', async function () {
+      const s = scoringServer()
+      const first = phone(s.handler)
+      const [k1, k2] = await offline(first, s, 2)
+      // Sent together, taken, and the app stops before the answer.
+      s.answer.value = async sent => {
+        s.take('g1', sent.body as SaveChange)
+        return await new Promise<Answer>(() => undefined)
+      }
+      s.online.value = true
+      first.client.wakeOutbox(true)
+      await until(() => keysSent(first, 0).includes(`m-${k1}-${k2}`))
+      s.answer.value = undefined
+      s.online.value = false
+      // Opened again, the file's lease long run out, with three more saves.
+      const p = phone(s.handler)
+      for (let at = 3; at <= 5; at++) await pitch(p, at)
+      const [, , k3, , k5] = keysOf(p)
+      const sent = p.posts().length
+      await reconnect(p, s)
+      // The grown run finds the first two taken, and the rest go on them.
+      expect(keysSent(p, sent)).deep.equals([`m-${k1}-${k5}`, `m-${k3}-${k5}`])
+      expect(p.posts().some(call => call.key === k1 || call.key === k2)).equals(
+        false
+      )
+      expect(p.rows()).deep.equals([])
+      expect(s.game('g1').mutation).deep.equals(mutationOf(5))
+      expect([...s.game('g1').plays.keys()]).deep.equals([0, 1, 2, 3, 4, 5])
+    })
+
+    it('asks a run with no answer again before its head goes alone, when a later row of it now names a player never made', async function () {
+      const s = scoringServer()
+      const handler: Handler = async sent => {
+        if (sent.path === '/teams/tem_home/roster') return { body: [] }
+        if (!sent.path.endsWith('/roster-players')) return await s.handler(sent)
+        return s.online.value
+          ? { status: 201, body: serverEntry(601, 'Ronald') }
+          : 'offline'
+      }
+      const p = phone(handler)
+      const notices: OutboxNotice[] = []
+      p.client.subscribeOutboxNotices(notice => notices.push(notice))
+      await p.client.gameEvents('g1')
+      s.online.value = false
+      const made = await p.client.createRosterPlayer(
+        'tem_home',
+        newPlayer('Ronald')
+      )
+      await pitch(p, 1)
+      await pitch(p, 2, { plays: [play(2, made.gumboId!)] })
+      const [k1, k2] = keysOf(p)
+      // The create lands; the saves go together, are taken, and the answer
+      // is lost.
+      s.answer.value = async sent => {
+        if (sent.key !== `m-${k1}-${k2}`) return undefined
+        await s.serve(sent)
+        return 'offline'
+      }
+      await reconnect(p, s)
+      expect(keysSent(p, 0)).includes(`m-${k1}-${k2}`)
+      s.answer.value = undefined
+      // The phone no longer holds the player the second save names, so it
+      // would not go with the first again on its own.
+      executors.at(-1)!.db.prepare('DELETE FROM local_players').run()
+      const sent = p.posts().length
+      await reconnect(p, s)
+      // The run goes again as it went and is answered as it was taken: the
+      // first save never goes alone and is not told it was replaced.
+      expect(keysSent(p, sent)).deep.equals([`m-${k1}-${k2}`])
+      expect(p.rows()).deep.equals([])
+      expect(s.game('g1').mutation).deep.equals(mutationOf(2))
+      expect(
+        notices.filter(notice => notice.rejectedScoring != null)
+      ).deep.equals([])
+    })
+
+    for (const lost of ['answer', 'app'] as const)
+      it(`lands a run the server took though its ${lost === 'answer' ? 'answer was lost' : 'app was killed before the answer'}, when the run has grown and another scorer wrote since`, async function () {
+        const s = scoringServer()
+        const first = phone(s.handler)
+        const notices: OutboxNotice[] = []
+        const [k1, k2] = await offline(first, s, 2)
+        s.answer.value = async sent => {
+          await s.serve(sent)
+          return lost === 'answer'
+            ? 'offline'
+            : await new Promise<Answer>(() => undefined)
+        }
+        s.online.value = true
+        first.client.wakeOutbox(true)
+        await until(() => keysSent(first, 0).includes(`m-${k1}-${k2}`))
+        if (lost === 'answer') await first.client.drainOutbox()
+        s.answer.value = undefined
+        s.online.value = false
+        // Killed, the app opens the file again, its lease long run out.
+        const p = lost === 'answer' ? first : phone(s.handler)
+        p.client.subscribeOutboxNotices(notice => notices.push(notice))
+        await pitch(p, 3)
+        await p.client.drainOutbox()
+        const [, , k3] = keysOf(p)
+        const peer = { at: 9, id: 'peer', revision: 0, frontier: 1 }
+        s.game('g1').mutation = peer
+        const sent = p.posts().length
+        await reconnect(p, s)
+        // The grown run finds the other scorer's write; the run sent before
+        // goes again, answered as it was taken; then the third alone.
+        expect(keysSent(p, sent)).deep.equals([
+          `m-${k1}-${k3}`,
+          `m-${k1}-${k2}`,
+          k3
+        ])
+        expect(p.rows()).deep.equals([])
+        expect(notices.filter(notice => notice.reconcileScoring)).deep.equals([
+          {
+            gameId: 'g1',
+            message: '',
+            reconcileScoring: true,
+            rejectedScoring: mutationOf(3)
+          }
+        ])
+      })
+
+    it('judges a run sent with no answer as an older build’s first, after an update, leaving none of it in flight', async function () {
+      const s = scoringServer()
+      const first = phone(s.handler)
+      const [k1, , k3] = await offline(first, s, 3)
+      s.answer.value = async () => await new Promise<Answer>(() => undefined)
+      s.online.value = true
+      first.client.wakeOutbox(true)
+      await until(() => keysSent(first, 0).includes(`m-${k1}-${k3}`))
+      s.answer.value = undefined
+      s.online.value = false
+      // Killed before the answer, the app opens the file again as a build
+      // that folds plays another way, its lease long run out.
+      first.sql(`UPDATE outbox SET fold_version = ${FOLD_VERSION - 1}`)
+      const judged: string[] = []
+      const p = phone(s.handler, undefined, {
+        olderSave: async gameId => {
+          judged.push(gameId)
+          return true
+        }
+      })
+      const sent = p.posts().length
+      await reconnect(p, s)
+      // The head is judged on its own, then the run goes again as it went.
+      expect(judged).deep.equals(['g1'])
+      expect(keysSent(p, sent)).deep.equals([`m-${k1}-${k3}`])
+      expect(p.rows()).deep.equals([])
+      expect(s.game('g1').mutation).deep.equals(mutationOf(3))
+    })
+
+    it('sends each save alone when another scorer’s write stands, ending as one at a time does', async function () {
+      const s = scoringServer()
+      const p = phone(s.handler)
+      const notices: OutboxNotice[] = []
+      p.client.subscribeOutboxNotices(notice => notices.push(notice))
+      const keys = await offline(p, s, 4)
+      const peer = { at: 9, id: 'peer', revision: 0, frontier: 1 }
+      s.game('g1').mutation = peer
+      await reconnect(p, s)
+      expect(keysSent(p, 1)).deep.equals([`m-${keys[0]}-${keys[3]}`, ...keys])
+      expect(p.rows()).deep.equals([])
+      expect(s.game('g1').mutation).deep.equals(peer)
+      expect(notices.filter(notice => notice.reconcileScoring)).deep.equals([
+        {
+          gameId: 'g1',
+          message: '',
+          reconcileScoring: true,
+          rejectedScoring: mutationOf(4)
+        }
+      ])
+    })
+
+    for (const refused of ['stale', 'badRequest'] as const)
+      it(`sends each save alone when the server refuses them together (${refused})`, async function () {
+        const s = scoringServer()
+        const p = phone(s.handler)
+        const keys = await offline(p, s, 4)
+        s.answer.value = sent =>
+          refused === 'stale'
+            ? refusal(409, 'conflict', 'Somebody else changed the lineups', {
+                stale: true
+              })
+            : sent.key!.startsWith('m-')
+              ? refusal(400, 'badRequest', 'Not a save this server takes')
+              : undefined
+        await reconnect(p, s)
+        const merged = `m-${keys[0]}-${keys[3]}`
+        expect(p.rows().map(row => row.state)).not.includes('dead')
+        if (refused === 'stale') {
+          // The first alone is parked as it would be, with all behind it.
+          expect(keysSent(p, 1)).deep.equals([merged, keys[0]])
+          expect(p.rows().map(row => row.state)).deep.equals([
+            'parked',
+            'parked',
+            'parked',
+            'parked'
+          ])
+          expect((await p.client.outboxSummary()).games.g1?.state).equals(
+            'parked'
+          )
+        } else {
+          expect(keysSent(p, 1)).deep.equals([merged, ...keys])
+          expect(p.rows()).deep.equals([])
+          expect(s.game('g1').mutation).deep.equals(mutationOf(4))
+        }
+      })
+
+    it('sends the saves either side of a lineup save together, and the lineup between', async function () {
+      const s = scoringServer()
+      const p = phone(s.handler)
+      await p.client.gameEvents('g1')
+      await p.client.gameLineups('g1')
+      s.online.value = false
+      await pitch(p, 1)
+      await pitch(p, 2)
+      await p.client.saveLineups('g1', lineupSave('D0'))
+      await pitch(p, 3)
+      await pitch(p, 4)
+      const [k1, k2, lineups, k3, k4] = keysOf(p)
+      await reconnect(p, s)
+      expect(
+        p
+          .posts()
+          .slice(1)
+          .map(call => [call.path, call.key])
+      ).deep.equals([
+        ['/games/g1/events', `m-${k1}-${k2}`],
+        ['/games/g1/lineups', lineups],
+        ['/games/g1/events', `m-${k3}-${k4}`]
+      ])
+      // Built on the lineups that landed between.
+      expect((p.posts()[3].body as SaveChange).lineupsBase).equals('D1')
+      expect(p.rows()).deep.equals([])
+      expect(s.game('g1').mutation).deep.equals(mutationOf(4))
+    })
+
+    it('sends a run cut off by a crash again under its key, byte for byte', async function () {
+      const s = scoringServer()
+      const first = phone(s.handler)
+      const [k1, , , k4] = await offline(first, s, 4)
+      s.answer.value = async () => await new Promise<Answer>(() => undefined)
+      s.online.value = true
+      first.client.wakeOutbox(true)
+      await until(() => keysSent(first, 0).includes(`m-${k1}-${k4}`))
+      const before = first.posts().at(-1)!
+      const stored = first.rows().map(row => row.body)
+      s.answer.value = undefined
+      // The app opens the same file again, its lease long run out.
+      const p = phone(s.handler)
+      await reconnect(p, s)
+      const again = p.posts()[0]
+      expect(again.key).equals(`m-${k1}-${k4}`)
+      expect(JSON.stringify(again.body)).equals(JSON.stringify(before.body))
+      expect(stored).has.length(4)
+      expect(p.rows()).deep.equals([])
+      expect(s.game('g1').mutation).deep.equals(mutationOf(4))
+    })
+
+    it('waits out a 5xx with every row of the run, then sends it again under the same key', async function () {
+      const s = scoringServer()
+      const p = phone(s.handler)
+      const [k1, , , k4] = await offline(p, s, 4)
+      s.answer.value = () => {
+        s.answer.value = undefined
+        return refusal(500, 'internal', 'Down')
+      }
+      await reconnect(p, s)
+      expect(p.rows().map(row => [row.state, row.attempts])).deep.equals([
+        ['pending', 1],
+        ['pending', 1],
+        ['pending', 1],
+        ['pending', 1]
+      ])
+      p.clock.now += 2 * BACKOFF_MS[0]
+      p.client.wakeOutbox()
+      await p.client.drainOutbox()
+      expect(keysSent(p, 1)).deep.equals([`m-${k1}-${k4}`, `m-${k1}-${k4}`])
+      expect(p.rows()).deep.equals([])
+    })
+
+    for (const held of ['parked', 'outdated'] as const)
+      it(`sends nothing of a ${held} game while another game’s run drains`, async function () {
+        const s = scoringServer()
+        const p = phone(s.handler)
+        await offline(p, s, 3, 'g1')
+        const [k1, , k3] = await offline(p, s, 3, 'g2')
+        if (held === 'parked')
+          p.sql("UPDATE outbox SET state = 'parked' WHERE game_id = 'g1'")
+        else
+          s.answer.value = sent =>
+            sent.path === '/games/g1/events'
+              ? refusal(400, 'badRequest', 'Update TeamStation', {
+                  reason: 'updateRequired'
+                })
+              : undefined
+        const sent = p.posts().length
+        await reconnect(p, s)
+        const g1 = p.rows().filter(row => row.game_id === 'g1')
+        await reconnect(p, s)
+        const posts = p.posts().slice(sent)
+        expect(
+          posts
+            .filter(call => call.path === '/games/g1/events')
+            .map(call => call.key!.startsWith('m-'))
+        ).deep.equals(held === 'parked' ? [] : [true])
+        expect(
+          posts
+            .filter(call => call.path === '/games/g2/events')
+            .map(call => call.key)
+        ).deep.equals([`m-${k1}-${k3}`])
+        expect(p.rows()).deep.equals(g1)
+        expect(g1.map(row => row.state)).deep.equals(
+          held === 'parked'
+            ? ['parked', 'parked', 'parked']
+            : ['pending', 'pending', 'pending']
+        )
+      })
+
+    it('sends nothing of a game being given up while another game’s run drains', async function () {
+      const s = scoringServer()
+      const p = phone(s.handler)
+      await p.client.gameEvents('g1')
+      // g1's first save is let go with its request still out.
+      s.answer.value = async sent =>
+        sent.path === '/games/g1/events' && sent.key === p.posts()[0].key
+          ? await new Promise<Answer>(() => undefined)
+          : undefined
+      await pitch(p, 1, {}, 'g1', letGo())
+      s.online.value = false
+      await pitch(p, 2, {}, 'g1')
+      const [k1, , k3] = await offline(p, s, 3, 'g2')
+      const given = p.client.giveUpGame('g1')
+      const sent = p.posts().length
+      await reconnect(p, s)
+      expect(
+        p
+          .posts()
+          .slice(sent)
+          .map(call => [call.path, call.key])
+      ).deep.equals([['/games/g2/events', `m-${k1}-${k3}`]])
+      expect(keysOf(p, 'g1')).has.length(2)
+      p.timers
+        .filter(
+          timer => timer.ms === REQUEST_DEADLINE_MS && timer.cleared !== true
+        )
+        .at(-1)!
+        .run()
+      await given
+      expect(p.rows()).deep.equals([])
+    })
+
+    it('counts nothing lost when a give-up cuts off a run the server took', async function () {
+      const s = scoringServer()
+      const p = phone(s.handler)
+      const [k1, , , k4] = await offline(p, s, 4)
+      s.answer.value = async sent => {
+        s.take('g1', sent.body as SaveChange)
+        return await new Promise<Answer>(() => undefined)
+      }
+      s.online.value = true
+      p.client.wakeOutbox(true)
+      const draining = p.client.drainOutbox()
+      await until(() => keysSent(p, 0).includes(`m-${k1}-${k4}`))
+      const given = p.client.giveUpGame('g1')
+      for (let i = 0; i < 20; i++)
+        await new Promise(resolve => setTimeout(resolve, 1))
+      p.timers
+        .filter(
+          timer => timer.ms === REQUEST_DEADLINE_MS && timer.cleared !== true
+        )
+        .at(-1)!
+        .run()
+      expect(await given).deep.equals({ lost: 0, unsure: 0 })
+      await draining
+      expect(p.rows()).deep.equals([])
+    })
+
+    it('sends a let-go first save alone under its key, and the rest together after', async function () {
+      const s = scoringServer()
+      const p = phone(s.handler)
+      await p.client.gameEvents('g1')
+      let out = true
+      s.answer.value = async () => {
+        if (!out) return undefined
+        out = false
+        return await new Promise<Answer>(() => undefined)
+      }
+      await pitch(p, 1, {}, 'g1', letGo())
+      s.online.value = false
+      for (let at = 2; at <= 4; at++) await pitch(p, at)
+      const [k1, k2, , k4] = keysOf(p)
+      const sent = p.posts().length
+      await reconnect(p, s)
+      expect(keysSent(p, sent).filter(key => key !== undefined)).deep.equals([
+        k1,
+        `m-${k2}-${k4}`
+      ])
+      expect(p.rows()).deep.equals([])
+      expect(s.game('g1').mutation).deep.equals(mutationOf(4))
+    })
+
+    for (const ender of [
+      'lineupRecovery',
+      'foldVersion',
+      'frontier',
+      'dependsOn',
+      'final'
+    ] as const)
+      it(`ends a run at a save it cannot go with (${ender})`, async function () {
+        const s = scoringServer()
+        const p = phone(s.handler)
+        await p.client.gameEvents('g1')
+        s.online.value = false
+        await pitch(p, 1)
+        await pitch(p, 2)
+        await pitch(
+          p,
+          3,
+          ender === 'frontier'
+            ? {
+                // An Undo that takes the second play back.
+                plays: [play(1)],
+                remove: [2],
+                currentPlay: play(2) as unknown as CurrentPlay,
+                scoringMutation: { at: 3, id: 's3', revision: 0, frontier: 2 }
+              }
+            : ender === 'final'
+              ? { plays: [play(3), play(FINAL_INDEX)] }
+              : {}
+        )
+        await pitch(p, 4)
+        const [k1, k2, k3] = keysOf(p)
+        const set =
+          ender === 'lineupRecovery'
+            ? `lineup_recovery = '{"attempts":4}'`
+            : ender === 'foldVersion'
+              ? `fold_version = ${FOLD_VERSION - 1}`
+              : ender === 'dependsOn'
+                ? `depends_on = '["player-999"]'`
+                : undefined
+        if (set != null)
+          p.sql(`UPDATE outbox SET ${set} WHERE idempotency_key = '${k3}'`)
+        await reconnect(p, s)
+        const merged = p.posts()[1]
+        expect(merged.key).equals(`m-${k1}-${k2}`)
+        expect(atBats(merged.body)).deep.equals([1, 2])
+        expect(
+          p
+            .posts()
+            .slice(2)
+            .some(call => call.key?.startsWith(`m-${k1}-`) === true)
+        ).equals(false)
+      })
+
+    it('sends a single queued save as it was queued, under its own key', async function () {
+      const s = scoringServer()
+      const p = phone(s.handler)
+      const [k1] = await offline(p, s, 1)
+      const body = JSON.parse(String(p.rows()[0].body)) as unknown
+      await reconnect(p, s)
+      expect(keysSent(p, 1)).deep.equals([k1])
+      expect(p.posts()[1].body).deep.equals(body)
+      expect(p.rows()).deep.equals([])
+    })
+
+    it('sends a real session’s offline pitches through a walk as one run, though the drain tried the first of them during the outage', async function () {
+      const teams = {
+        away: { id: gameFixture.awayTeamId, name: gameFixture.awayTeamName },
+        home: { id: gameFixture.homeTeamId, name: gameFixture.homeTeamName }
+      }
+      let online = true
+      let held: Record<string, unknown> = {
+        plays: [],
+        currentPlay: null,
+        playsDigest: 'plays-0',
+        lineupsDigest: 'D0',
+        generation: 1,
+        scoringMutation: null
+      }
+      const handler: Handler = sent => {
+        if (sent.method === 'GET') {
+          if (sent.path === '/games/g1')
+            return { body: { ...gameFixture, generation: 1 } }
+          if (sent.path === '/games/g1/lineups')
+            return {
+              body: {
+                away: side('away'),
+                home: side('home'),
+                digest: 'D0',
+                generation: 1
+              }
+            }
+          if (sent.path === '/games/g1/events') return { body: held }
+          return refusal(404, 'notFound', 'Not found')
+        }
+        if (!online) return 'offline'
+        // Taken as it comes: no other scorer writes.
+        const body = sent.body as SaveChange
+        const plays = new Map(
+          (held.plays as Array<{ gumbo: GumboPlay }>).map(row => [
+            row.gumbo.about.atBatIndex,
+            row.gumbo
+          ])
+        )
+        for (const index of body.remove) plays.delete(index)
+        for (const taken of body.plays) plays.set(taken.about.atBatIndex, taken)
+        held = {
+          ...held,
+          plays: [...plays.values()].map((gumbo, index) => ({
+            id: `e${index}`,
+            gameId: 'g1',
+            gumbo
+          })),
+          currentPlay: body.currentPlay ?? held.currentPlay,
+          playsDigest: `plays-${String(body.scoringMutation?.id)}`,
+          scoringMutation: body.scoringMutation ?? held.scoringMutation
+        }
+        return { body: held }
+      }
+      const p = phone(handler)
+      await p.client.game('g1')
+      await p.client.gameLineups('g1')
+      await p.client.gameEvents('g1')
+      const session = await ScoringSession.open(
+        {
+          load: async id => await p.client.gameEvents(id),
+          save: async (id, change) => await p.client.saveGameEvents(id, change)
+        },
+        'g1',
+        { gamePk: 'g1', teams, setup: setupOf(scoringSession(gameFixture)) },
+        { setTimer: () => null, clearTimer: () => undefined }
+      )
+      const score = async (
+        action: Parameters<typeof session.apply>[0]
+      ): Promise<void> => {
+        expect(session.apply(action).problems).deep.equals([])
+        await session.flush()
+      }
+      await score({
+        type: 'lineup',
+        kind: 'roster',
+        setup: setupOf(session.state),
+        confirmed: ['away', 'home']
+      })
+      for (const call of ['B', 'B', 'C'] as const)
+        await score({ type: 'pitch', call })
+      // Ball three, a foul, ball four (a walk) and the next batter's first
+      // pitch, with no signal. Between them the backoff runs out, and the
+      // drain tries what is queued.
+      online = false
+      const sent = p.posts().length
+      for (const call of ['B', 'F', 'B', 'C'] as const) {
+        await score({ type: 'pitch', call })
+        p.clock.now += 2 * BACKOFF_MS[1]
+        p.client.wakeOutbox()
+        await p.client.drainOutbox()
+      }
+      const keys = keysOf(p)
+      expect(keys).has.length(4)
+      expect(keysSent(p, sent)).includes(`m-${keys[0]}-${keys[1]}`)
+      const outage = p.posts().length
+      online = true
+      p.client.wakeOutbox(true)
+      await p.client.drainOutbox()
+      // One update for the live view: every save of the outage at once.
+      expect(keysSent(p, outage)).deep.equals([`m-${keys[0]}-${keys[3]}`])
+      expect(p.rows()).deep.equals([])
+      expect(held.scoringMutation).deep.equals(session.observedScoringMutation)
+    })
+
+    it('tells the scoring the head of a run carried was rejected', async function () {
+      const s = scoringServer()
+      const p = phone(s.handler)
+      const notices: OutboxNotice[] = []
+      p.client.subscribeOutboxNotices(notice => notices.push(notice))
+      const [k1] = await offline(p, s, 4)
+      const rejected = { at: 0, id: 'lost', revision: 0, frontier: 1 }
+      p.sql(
+        `UPDATE outbox SET rejected_scoring = '${JSON.stringify(rejected)}' WHERE idempotency_key = '${k1}'`
+      )
+      await reconnect(p, s)
+      expect(p.posts()).has.length(2)
+      expect(notices.filter(notice => notice.reconcileScoring)).deep.equals([
+        {
+          gameId: 'g1',
+          message: '',
+          reconcileScoring: true,
+          rejectedScoring: rejected
+        }
+      ])
     })
   })
 })

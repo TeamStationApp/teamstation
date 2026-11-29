@@ -81,6 +81,22 @@ describe('opening a chat wake on the device', function () {
     expect(calls).deep.equals(['message cnv_wakeDm 7', 'epochs cnv_wakeDm 0'])
   })
 
+  it('shows the original body for inline and fetched private previews', async () => {
+    const inline = named('inlinePreview')
+    const fetched = named('fetchedPreview')
+    for (const item of [inline, fetched]) {
+      const calls: string[] = []
+      expect((await open(item, depsOf(item, calls)))?.body).equals(
+        'Game details https://example.org/game'
+      )
+      expect(calls).deep.equals(
+        item === inline
+          ? ['epochs cnv_wakeDm 0']
+          : ['message cnv_wakeDm 7', 'epochs cnv_wakeDm 0']
+      )
+    }
+  })
+
   it('opens an epoch key it does not hold from its box, or down the chain, and keeps neither', async function () {
     for (const name of ['uncachedEpoch', 'chainedEpoch']) {
       const item = named(name)
@@ -167,12 +183,41 @@ describe('opening a chat wake on the device', function () {
   })
 })
 
+describe('a generic wake', function () {
+  it('says only that there is a new message, fetching nothing, DM or not', async function () {
+    const { wake } = named('dm')
+    const { env: _env, ...bare } = wake
+    for (const dm of [true, false]) {
+      const deps: WakeDeps = {
+        ...depsOf(named('dm')),
+        fetchMessage: async () => {
+          throw new Error('A generic wake fetches nothing')
+        }
+      }
+      expect(
+        await openWake(
+          { ...bare, dm, from: 'Someone', title: null, generic: true },
+          deps
+        )
+      ).deep.equals({
+        title: 'TeamStation',
+        body: 'You have a new message',
+        url: wake.url,
+        tag: `chat:${wake.c}`
+      })
+    }
+  })
+})
+
 describe('the push payload cleaners', function () {
   it('read a wake as the server encodes it, with and without its envelope', function () {
     const { wake } = named('dm')
     expect(asChatWake(JSON.parse(JSON.stringify(wake)))).deep.equals(wake)
     const { env: _env, ...bare } = wake
     expect(asChatWake(JSON.parse(JSON.stringify(bare))).env).equals(undefined)
+    const generic = { ...bare, generic: true as const }
+    expect(asChatWake(JSON.parse(JSON.stringify(generic)))).deep.equals(generic)
+    expect(() => asChatWake({ ...bare, generic: false })).to.throw()
     expect(asPushPayload(JSON.parse(JSON.stringify(wake))).t).equals('chat')
   })
 

@@ -11,12 +11,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import vm from 'node:vm'
+import { brotliDecompressSync, gunzipSync } from 'node:zlib'
 
 import { expect } from 'chai'
 import { after, before, describe, it } from 'mocha'
 
 import {
   cspFor,
+  finishAppBannerScript,
   integrityOf,
   originOf,
   originsFor,
@@ -45,6 +47,64 @@ function policyOf(html: string): string {
     /<meta http-equiv="Content-Security-Policy" content="([^"]*)"/.exec(html)
   if (found == null) throw new Error('no CSP meta')
   return found[1].replace(/&quot;/g, '"').replace(/&amp;/g, '&')
+}
+
+/** Execute the emitted classic script at the place an eligible browser finds it. */
+function checkBanner(
+  html: string,
+  dir: string,
+  api: string,
+  production: boolean
+): void {
+  const tags = [
+    ...html.matchAll(
+      /<script src="\/((?:app-)?ios-app-banner[^"]*)"([^>]*)><\/script>/gi
+    )
+  ]
+  expect(tags).length(1)
+  const [tag] = tags
+  expect(tag[1]).matches(
+    production ? /^app-ios-app-banner-[A-Z0-9]+\.js$/ : /^ios-app-banner\.js$/
+  )
+  expect(tag[2]).not.match(/\b(?:defer|async|type)=?/)
+  expect(tag.index).greaterThan(html.indexOf('Content-Security-Policy'))
+  // Last in the head: the viewport, title and preloads are parsed first.
+  expect(tag.index).greaterThan(html.indexOf('<title>'))
+  expect(tag.index).greaterThan(html.indexOf('</style>'))
+  expect(tag.index).lessThan(html.indexOf('</head>'))
+  const bytes = readFileSync(join(dir, tag[1]))
+  if (production) expect(tag[2]).equals(` integrity="${integrityOf(bytes)}"`)
+  const written: string[] = []
+  const window: { top?: unknown } = {}
+  window.top = window
+  const context = vm.createContext({
+    window,
+    setTimeout,
+    clearTimeout,
+    getComputedStyle: () => ({ getPropertyValue: () => '00123' }),
+    navigator: {
+      platform: 'iPhone',
+      userAgent: 'iPhone Version/18.1 Mobile/14E Safari/604.1'
+    },
+    document: {
+      readyState: 'loading',
+      querySelector: () => null,
+      write: (meta: string) => written.push(meta)
+    }
+  })
+  vm.runInContext(bytes.toString(), context)
+  const callback = /<script>([^<]+)<\/script>/i.exec(html)!
+  expect(callback.index).equals(tag.index + tag[0].length)
+  const finish = callback[1]
+  const policy = directives(policyOf(html))
+  expect(policy['script-src']).includes(`'${integrityOf(finish)}'`)
+  if (api.startsWith('http'))
+    expect(policy['style-src']).includes(api + '/node/ios-app-banner')
+  vm.runInContext(finish, context)
+  expect(written).deep.equals([
+    `<link rel="stylesheet" id="teamstation-ios-app-banner-css" href="${api}/node/ios-app-banner">`,
+    '<meta name="apple-itunes-app" content="app-id=00123">'
+  ])
 }
 
 describe('the web page’s Content-Security-Policy and integrity', function () {
@@ -158,6 +218,18 @@ describe('the web page’s Content-Security-Policy and integrity', function () {
     )
     expect(policyOf(html)).equals(`a 'b' "c" & d`)
     expect(() => withCsp('<html></html>', 'x')).throws(/charset/)
+    expect(
+      withCsp(
+        '<html><head><meta charset="utf-8" /><title>x</title>\n  </head></html>',
+        'p',
+        '<script src="/b.js"></script>'
+      )
+    ).matches(
+      /<title>x<\/title>\n {4}<script src="\/b\.js"><\/script>\n {2}<\/head>/
+    )
+    expect(() =>
+      withCsp('<html><meta charset="utf-8" /></html>', 'p', '<script></script>')
+    ).throws(/<\/head>/)
   })
 
   it('hashes every script it is given, and leaves a hashed one alone', function () {
@@ -192,6 +264,10 @@ describe('the web page’s Content-Security-Policy and integrity', function () {
       // And the HiGHS module and worker the scheduler's replace.
       writeFileSync(join(once, 'highs-0123456789abcdef.wasm'), 'old')
       writeFileSync(join(once, 'highs-worker-ABCDEFGH.js'), 'old')
+      // An earlier deploy's SQLite module, with its encoded copies.
+      writeFileSync(join(once, 'sqlite3-0123456789abcdef.wasm'), 'old')
+      writeFileSync(join(once, 'sqlite3-0123456789abcdef.wasm.br'), 'old')
+      writeFileSync(join(once, 'sqlite3-0123456789abcdef.wasm.gz'), 'old')
       await run(process.execPath, ['src/build.mjs'], {
         cwd: root,
         env: {
@@ -214,6 +290,7 @@ describe('the web page’s Content-Security-Policy and integrity', function () {
 
     it('carries the API, socket and media origins, fonts and the worker rule', function () {
       const html = readFileSync(join(once, 'index.html'), 'utf8')
+      checkBanner(html, once, 'https://devhost1.example-ts.test/api/v1', true)
       const policy = directives(policyOf(html))
       expect(policy['connect-src']).deep.equals([
         "'self'",
@@ -237,14 +314,34 @@ describe('the web page’s Content-Security-Policy and integrity', function () {
       )
     })
 
-    it('hashes every script tag with its file’s sha384', function () {
+    it('describes TeamStation before any script runs, the policy still right after the charset', function () {
+      const html = readFileSync(join(once, 'index.html'), 'utf8')
+      const sentence =
+        'TeamStation is where a team keeps its games, scores, and video.'
+      expect(html).contains(`<meta name="description" content="${sentence}" />`)
+      // In the body: in the head a <noscript> may hold only link, style and meta.
+      const body = html.slice(html.indexOf('<body>')).replace(/\s+/g, ' ')
+      expect(body).contains(
+        `<body> <noscript>${sentence}</noscript> <div id="root"></div>`
+      )
+      expect(html).matches(
+        /<meta charset="utf-8" \/>\n\s*<meta http-equiv="Content-Security-Policy" /
+      )
+    })
+
+    it('checks every external script with SRI and every inline script with CSP', function () {
       const html = readFileSync(join(once, 'index.html'), 'utf8')
       const tags = [
-        ...html.matchAll(/<script src="\/([^"]+)" integrity="([^"]+)"/g)
+        ...html.matchAll(/<script src="\/([^"]+)" integrity="([^"]+)"/gi)
       ]
-      expect(tags.length).equals(
-        [...html.matchAll(/<script\b/g)].length,
-        'every script tag has integrity'
+      const inline = [...html.matchAll(/<script>([^<]*)<\/script>/gi)]
+      expect(tags.length + inline.length).equals(
+        [...html.matchAll(/<script\b/gi)].length,
+        'every script is covered'
+      )
+      expect(inline.map(match => match[1])).deep.equals([finishAppBannerScript])
+      expect(directives(policyOf(html))['script-src']).includes(
+        `'${integrityOf(inline[0][1])}'`
       )
       expect(tags.length).greaterThan(0)
       for (const [, file, integrity] of tags) {
@@ -388,7 +485,9 @@ describe('the web page’s Content-Security-Policy and integrity', function () {
       )
       // WebAssembly's magic number: the real module, not the stale one.
       expect(bytes.subarray(0, 4).toString('hex')).equals('0061736d')
-      const bundle = readdirSync(once).find(name => /^app-.*\.js$/.test(name))
+      const bundle = readdirSync(once).find(name =>
+        /^app-[A-Z0-9]+\.js$/.test(name)
+      )
       const code = readFileSync(join(once, bundle!), 'utf8')
       expect(code).contains(`/${module}`)
       expect(code).contains(integrityOf(bytes))
@@ -396,7 +495,8 @@ describe('the web page’s Content-Security-Policy and integrity', function () {
       const html = readFileSync(join(once, 'index.html'), 'utf8')
       expect(directives(policyOf(html))['script-src']).deep.equals([
         "'self'",
-        "'wasm-unsafe-eval'"
+        "'wasm-unsafe-eval'",
+        `'${integrityOf(finishAppBannerScript)}'`
       ])
     })
 
@@ -411,7 +511,9 @@ describe('the web page’s Content-Security-Policy and integrity', function () {
         'cheer-small',
         'crowd-idle'
       ])
-      const bundle = readdirSync(once).find(name => /^app-.*\.js$/.test(name))
+      const bundle = readdirSync(once).find(name =>
+        /^app-[A-Z0-9]+\.js$/.test(name)
+      )
       const code = readFileSync(join(once, bundle!), 'utf8')
       // Root-relative, so they load from `/games/:id/replay` too.
       for (const sound of sounds) expect(code).contains(`"/${sound}"`)
@@ -420,6 +522,47 @@ describe('the web page’s Content-Security-Policy and integrity', function () {
       expect(directives(policyOf(html))['media-src']).includes("'self'")
       // The bundle's own script is still named from the root, with its hash.
       expect(html).contains(`src="/${bundle}"`)
+    })
+
+    it('ships the SQLite module under its hash, the bundle naming it, and prunes an earlier one', function () {
+      const files = readdirSync(once)
+      const modules = files.filter(name =>
+        /^sqlite3-[0-9a-f]{16}\.wasm$/.test(name)
+      )
+      expect(modules).has.length(1)
+      const bytes = readFileSync(join(once, modules[0]))
+      expect(modules[0]).equals(
+        `sqlite3-${createHash('sha256').update(bytes).digest('hex').slice(0, 16)}.wasm`
+      )
+      const app = files.find(name => /^app-[A-Z0-9]+\.js$/i.test(name))
+      expect(readFileSync(join(once, String(app)), 'utf8')).includes(
+        `/${modules[0]}`
+      )
+      expect(
+        files.filter(name => name.startsWith('sqlite3-0123456789abcdef'))
+      ).deep.equals([])
+    })
+
+    it('writes a brotli and a gzip copy of every JS, CSS and WASM file, each its original’s bytes', function () {
+      const files = readdirSync(once)
+      const originals = files.filter(name => /\.(?:js|css|wasm)$/.test(name))
+      expect(originals.length).greaterThan(5)
+      for (const name of originals) {
+        const bytes = readFileSync(join(once, name))
+        expect(
+          brotliDecompressSync(readFileSync(join(once, `${name}.br`))).equals(
+            bytes
+          ),
+          `${name}.br`
+        ).equals(true)
+        expect(
+          gunzipSync(readFileSync(join(once, `${name}.gz`))).equals(bytes),
+          `${name}.gz`
+        ).equals(true)
+      }
+      // No copy of anything else, and none left of a file that is gone.
+      for (const name of files.filter(name => /\.(?:br|gz)$/.test(name)))
+        expect(originals, name).includes(name.replace(/\.(?:br|gz)$/, ''))
     })
 
     it('ships the notifications’ service worker under its own name, with the bundle’s module', function () {
@@ -432,6 +575,8 @@ describe('the web page’s Content-Security-Policy and integrity', function () {
       expect(worker).contains(integrityOf(readFileSync(join(once, module))))
       expect(readdirSync(once).filter(name => /^sw\b/.test(name))).deep.equals([
         'sw.js',
+        'sw.js.br',
+        'sw.js.gz',
         'sw.js.map'
       ])
       // `pushDevice.ts` registers it from the page, which the policy allows.
@@ -440,7 +585,9 @@ describe('the web page’s Content-Security-Policy and integrity', function () {
     })
 
     it('has no chat bench route in the web bundle', function () {
-      const bundle = readdirSync(once).find(name => /^app-.*\.js$/.test(name))
+      const bundle = readdirSync(once).find(name =>
+        /^app-[A-Z0-9]+\.js$/.test(name)
+      )
       expect(bundle).not.equals(undefined)
       const code = readFileSync(join(once, bundle!), 'utf8')
       expect(code).not.contains('chat-bench')
@@ -477,6 +624,7 @@ describe('the web page’s Content-Security-Policy and integrity', function () {
         })
       })
       const html = readFileSync(join(served, 'index.html'), 'utf8')
+      checkBanner(html, served, 'http://127.0.0.1:9120/api/v1', false)
       expect(html).not.contains('integrity=')
       expect(html).contains('<script src="/app.js"></script>')
       expect(directives(policyOf(html))['connect-src']).deep.equals([

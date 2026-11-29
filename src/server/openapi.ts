@@ -35,7 +35,7 @@ import { MAX_QUERY_LENGTH } from './routes/graphql'
 import { gameApprovalPaths } from './schedule/gameApprovalOpenApi'
 import { schedulingSetupPaths } from './scheduler/schedulingSetupOpenApi'
 import { tessPaths } from './tess/openApi'
-import { umpirePaths } from './umpires/openApi'
+import { umpireAvailabilitySchema, umpirePaths } from './umpires/openApi'
 import { nullableGumboIdSchema, userIdSchema } from './userIdSchema'
 import { venuePaths } from './venues/venuesOpenApi'
 
@@ -419,7 +419,7 @@ const pushSessionOnly = {
   401: { description: 'Not signed in' },
   403: { description: 'An API key, a machine token or Tess: a session only' }
 }
-/** A device's own two switches, as its Account shows them. */
+/** A device's own three switches, as its Account shows them. */
 const pushSwitchProperties = {
   messages: {
     type: 'boolean',
@@ -430,6 +430,12 @@ const pushSwitchProperties = {
     type: 'boolean',
     default: false,
     description: 'Remind this device before the events you said yes to'
+  },
+  leagueManagement: {
+    type: 'boolean',
+    default: true,
+    description:
+      'Push League management notices (umpire notices for league admins) to this device'
   }
 }
 const pushPaths = {
@@ -460,7 +466,7 @@ const pushPaths = {
       security: [{ bearer: [] }],
       summary: "Register this device's push address (signed-in sessions only)",
       description:
-        "An APNs device token, an FCM registration token, or a browser's PushSubscription (its JSON text or the object) from a known push service. The registration belongs to this session and is live while the session is: signing out stops it. The same token, or a subscription with the same endpoint, posted again moves to the posting session and replaces the stored address and switches, and is sent to again if a push service had refused it for good. The two switches are this device's own, as its Account shows them: chat wakes go only to registrations with `messages` on, and RSVP reminders only to those with `rsvpEvents` on. Each person keeps the 20 registrations they posted most recently; a new one past that removes their least recently posted.",
+        "An APNs device token, an FCM registration token, or a browser's PushSubscription (its JSON text or the object) from a known push service. The registration belongs to this session and is live while the session is: signing out stops it. The same token, or a subscription with the same endpoint, posted again moves to the posting session and replaces the stored address and switches, and is sent to again if a push service had refused it for good. The three switches are this device's own, as its Account shows them: chat wakes go only to registrations with `messages` on, RSVP reminders only to those with `rsvpEvents` on, and League management notices (Umpire Management Notifications) only to those with `leagueManagement` on. `messages` and `rsvpEvents` left out are off; `leagueManagement` left out is on. Each person keeps the 20 registrations they posted most recently; a new one past that removes their least recently posted. The newer chat kinds the request names in `x-teamstation-chat-kinds` (`leagueUmpires`) are kept with the registration: a chat of such a kind wakes only registrations that named it, as only their app lists it.",
       requestBody: {
         required: true,
         content: {
@@ -529,7 +535,7 @@ const pushPaths = {
             'application/json': {
               schema: {
                 type: 'object',
-                required: ['id', 'messages', 'rsvpEvents'],
+                required: ['id', 'messages', 'rsvpEvents', 'leagueManagement'],
                 properties: {
                   id: { type: 'string' },
                   ...pushSwitchProperties
@@ -613,20 +619,45 @@ const graphqlPaths = {
     }
   }
 }
-const chatAgeResponse = {
-  description: 'Whether, how and when chat was unlocked',
+const ageResponse = {
+  description: 'The account’s age band, and how and when it was given',
   content: {
     'application/json': {
       schema: {
         type: 'object',
-        required: ['confirmed', 'source', 'confirmedAt'],
+        required: [
+          'band',
+          'birthYear',
+          'birthMonth',
+          'isAdult',
+          'ageSource',
+          'ageSetAt'
+        ],
         properties: {
-          confirmed: { type: 'boolean' },
-          source: { type: ['string', 'null'], enum: ['apple', 'self', null] },
-          confirmedAt: { type: ['string', 'null'], format: 'date-time' }
+          band: {
+            type: 'string',
+            enum: ['unknown', 'under13', 'minor', 'adult']
+          },
+          birthYear: { type: ['integer', 'null'] },
+          birthMonth: { type: ['integer', 'null'], minimum: 1, maximum: 12 },
+          isAdult: { type: 'boolean' },
+          ageSource: {
+            type: ['string', 'null'],
+            enum: ['self', 'apple', 'guardian', 'admin', null]
+          },
+          ageSetAt: { type: ['string', 'null'], format: 'date-time' }
         }
       }
     }
+  }
+}
+const appleRangeSchema = {
+  type: 'object',
+  required: ['lowerBound'],
+  additionalProperties: false,
+  properties: {
+    lowerBound: { type: 'integer', minimum: 0 },
+    upperBound: { type: 'integer', minimum: 0 }
   }
 }
 const accountPaths = {
@@ -671,44 +702,46 @@ const accountPaths = {
       responses: { 200: accountResponse }
     }
   },
-  '/me/account/chat-age': {
+  '/me/account/age': {
     get: {
       security: [{ bearer: [] }],
-      summary:
-        'Read whether your account has unlocked chat (signed-in sessions only)',
+      summary: 'Read your age band (signed-in sessions only)',
       description:
-        'Chat is for people 13 and older. The app opens chat once the account is confirmed, by a shared Apple Declared Age Range of 13 or more (`apple`) or by agreeing to its age sheet (`self`); the chat routes do not read this. API keys and machine actors are refused.',
+        'Every chat permission reads the band: `unknown` (no birth month and not 18 or older) can be messaged but reads no chat until answering; `under13` is in no chat; `minor` (13–17) is limited by the pair rule and, in SafeSport leagues, the second-adult rule; `adult`. A birth month always wins over `isAdult`. API keys and machine actors are refused.',
       responses: {
-        200: chatAgeResponse,
+        200: ageResponse,
         401: { description: 'Not signed in' },
         403: { description: 'An API key or a machine actor' }
       }
     },
     put: {
       security: [{ bearer: [] }],
-      summary: 'Confirm your age for chat (signed-in sessions only)',
+      summary: 'Give your age, once (signed-in sessions only)',
       description:
-        'Records how the account was confirmed. The first confirmation stands: a later call answers the source and time already recorded.',
+        'The first answer only: `{year, month}` (never a day, not in the future), `{adult: true}`, either with the device’s Apple range as `apple`, or `{apple}` alone when its lower bound is 18 or more. An answer outside the Apple range sent with it is 400 `outsideAppleRange` (a lower bound under 18 with no upper bound means up to 17). Once the account has any age (a birth month set by anyone, `isAdult`, or an earlier answer) it is 409 `ageSet`; a guardian or a site administrator changes it through `PUT /people/{userId}/age`. An answer under 13 is kept. Audited.',
       requestBody: {
         required: true,
         content: {
           'application/json': {
             schema: {
               type: 'object',
-              required: ['source'],
               additionalProperties: false,
               properties: {
-                source: { type: 'string', enum: ['apple', 'self'] }
+                year: { type: 'integer', minimum: 1900 },
+                month: { type: 'integer', minimum: 1, maximum: 12 },
+                adult: { type: 'boolean', enum: [true] },
+                apple: appleRangeSchema
               }
             }
           }
         }
       },
       responses: {
-        200: chatAgeResponse,
-        400: { description: 'A missing or unknown source, or another field' },
+        200: ageResponse,
+        400: { description: 'A malformed body, or `outsideAppleRange`' },
         401: { description: 'Not signed in' },
-        403: { description: 'An API key or a machine actor' }
+        403: { description: 'An API key or a machine actor' },
+        409: { description: '`ageSet`: the account already has an age' }
       }
     }
   },
@@ -1584,11 +1617,79 @@ const jevKeyStateSchema = {
  * The node settings as `GET /node/settings` answers them and `PUT` takes and
  * answers them: one copy, so the three cannot drift apart (`asNodeSettings`).
  */
+const sponsorLogoPlacementSchema = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['side', 'top', 'maxWidth', 'maxHeight'],
+  properties: {
+    side: { type: 'number', minimum: 0, exclusiveMaximum: 1 },
+    top: { type: 'number', minimum: 0, exclusiveMaximum: 1 },
+    maxWidth: { type: 'number', exclusiveMinimum: 0, maximum: 1 },
+    maxHeight: { type: 'number', exclusiveMinimum: 0, maximum: 1 }
+  }
+}
+
+const sponsorReelPlacementSchema = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['maxWidth', 'maxHeight'],
+  properties: {
+    maxWidth: { type: 'number', exclusiveMinimum: 0, maximum: 1 },
+    maxHeight: { type: 'number', exclusiveMinimum: 0, maximum: 1 }
+  }
+}
+
+const REEL_LAYOUT_NAMES = [
+  'portrait12',
+  'portrait3',
+  'portrait4',
+  'landscape1',
+  'landscape2',
+  'landscape3',
+  'landscape4'
+]
+
+const sponsorSettingsSchema = {
+  type: 'object',
+  additionalProperties: false,
+  description:
+    'Where sponsor logos and reels sit, and the node’s sample video. A logo’s side and top margins and its largest box are fractions of the video it is on; a reel’s largest box is a fraction of the screen. A save from an older client omits it and keeps what is stored; a read always has it, `sampleKey` included.',
+  required: ['logo', 'reel'],
+  properties: {
+    logo: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['single', 'grid', 'tv', 'portrait'],
+      properties: {
+        single: sponsorLogoPlacementSchema,
+        grid: sponsorLogoPlacementSchema,
+        tv: sponsorLogoPlacementSchema,
+        portrait: sponsorLogoPlacementSchema
+      }
+    },
+    reel: {
+      type: 'object',
+      additionalProperties: false,
+      required: REEL_LAYOUT_NAMES,
+      properties: Object.fromEntries(
+        REEL_LAYOUT_NAMES.map(name => [name, sponsorReelPlacementSchema])
+      )
+    },
+    sampleKey: {
+      type: ['string', 'null'],
+      pattern: '^sponsors/sample/[A-Za-z0-9_-]+\\.mp4$',
+      description:
+        'The uploaded sample video’s object, or null for the default clip at `sponsors/sample/default.mp4`. The sample is its upload’s (`PUT /node/sponsor-sample`): on a save, null puts the default clip back, and a key, or none, leaves the stored sample as it is, so a form read before somebody else’s upload keeps it.'
+    }
+  }
+}
+
 const nodeSettingsSchema = {
   type: 'object',
   additionalProperties: false,
   required: ['scoreboard', 'highlights'],
   properties: {
+    sponsors: sponsorSettingsSchema,
     jev: {
       type: 'object',
       additionalProperties: false,
@@ -1617,7 +1718,7 @@ const nodeSettingsSchema = {
       type: 'object',
       additionalProperties: false,
       description:
-        'Where the about screen sends someone. A save from an older client omits it and keeps the stored URLs. An empty string hides that button. A read always has both.',
+        'The beta links on About and the published App Store link for Safari. Reads always include all three links, iosAppStoreUrl too. Omitting the group or the published link on a save preserves its stored value.',
       required: ['betaBuildsUrl', 'appStoreUrl'],
       properties: {
         betaBuildsUrl: {
@@ -1628,6 +1729,11 @@ const nodeSettingsSchema = {
         appStoreUrl: {
           type: 'string',
           description: 'HTTPS URL of the iOS TestFlight download, or empty.'
+        },
+        iosAppStoreUrl: {
+          type: 'string',
+          description:
+            'An https://apps.apple.com product URL, stored as given: the path is /app/id<digits>, optionally with a two-letter storefront before app and an app name before the ID, then any trailing slashes, and the URL may carry port 443, a query and a fragment. The banner uses the ID from the path. An empty string turns off the Safari banner. Always present on reads; a save may omit it.'
         }
       }
     },
@@ -2256,7 +2362,9 @@ export function openApiDocument(version: string): OpenApiDocument {
       description:
         'Teams, games, videos and the plays underneath them. Every failure ' +
         'answers with the same shape, and every request and response is ' +
-        'checked by a cleaner on both sides.'
+        'checked by a cleaner on both sides. Requests share account and IP rate limits. ' +
+        'A 429 rateLimited response from the API traffic limiter gives the wait in ' +
+        'seconds in Retry-After and details.retryAfterSec.'
     },
     servers: [{ url: '/api/v1' }],
     components: {
@@ -2589,6 +2697,30 @@ export function openApiDocument(version: string): OpenApiDocument {
               type: 'boolean',
               description:
                 'Whether Tess, the assistant, is available on this server'
+            },
+            apiRateLimits: {
+              type: 'object',
+              description:
+                'Worker-local status of the shared budget preflight. During a store fault the worker continues serving with local limits.',
+              properties: {
+                mode: { type: 'string', enum: ['off', 'observe', 'enforce'] },
+                readiness: {
+                  type: 'string',
+                  enum: ['off', 'checking', 'ready', 'degraded', 'failed']
+                },
+                fault: {
+                  type: 'string',
+                  enum: [
+                    'unavailable',
+                    'timeout',
+                    'permissions',
+                    'readOnly',
+                    'cluster',
+                    'storeError'
+                  ]
+                },
+                degradedMs: { type: 'integer', minimum: 0 }
+              }
             },
             replayPitchSec: {
               type: 'integer',
@@ -3441,6 +3573,15 @@ export function openApiDocument(version: string): OpenApiDocument {
                     'into theirs.'
                 }
               }
+            },
+            umpireAvailability: {
+              ...umpireAvailabilitySchema,
+              description:
+                'On a league profile only: the person\u2019s saved umpire ' +
+                'availability filter for the league, null when none is ' +
+                'saved. Present for the person themselves and for the ' +
+                'league\u2019s administrators while the person holds its ' +
+                'umpire role; absent for everyone else.'
             }
           }
         },
@@ -4329,6 +4470,81 @@ export function openApiDocument(version: string): OpenApiDocument {
                       teams: { type: 'array', items: { type: 'object' } },
                       seasons: { type: 'array', items: { type: 'object' } },
                       leagues: { type: 'array', items: { type: 'object' } }
+                    }
+                  }
+                }
+              }
+            },
+            401: errorResponse
+          }
+        }
+      },
+      '/me/offline-scoring': {
+        get: {
+          summary: 'The games this phone keeps to score with no signal',
+          description:
+            'At most three games, across every team, on either side of which ' +
+            'the caller was given the scorekeeper role as such (on the team, ' +
+            'its season or its league; administering a team gives none), ' +
+            'that the caller may see and score in full and that start within ' +
+            'the next 96 hours, soonest first, ties by id. A game named in ' +
+            '`held` that has started stays while under six hours past its ' +
+            'start and not final or cancelled; a started game is never newly ' +
+            'chosen. Each game carries its schedule row. `nextBoundary` is ' +
+            'when the choice next changes with no write; `digest` is its ' +
+            'validator.',
+          security: [{ bearer: [] }],
+          parameters: [
+            {
+              name: 'held',
+              in: 'query',
+              required: false,
+              description: 'The game ids the phone holds now, comma separated',
+              schema: { type: 'string' }
+            }
+          ],
+          responses: {
+            200: {
+              description: 'The chosen games',
+              content: {
+                'application/json': {
+                  schema: {
+                    type: 'object',
+                    required: ['games', 'nextBoundary', 'digest'],
+                    properties: {
+                      games: {
+                        type: 'array',
+                        maxItems: 3,
+                        items: {
+                          type: 'object',
+                          required: [
+                            'id',
+                            'startAt',
+                            'homeTeamId',
+                            'awayTeamId',
+                            'started',
+                            'schedule'
+                          ],
+                          properties: {
+                            id: { type: 'string' },
+                            startAt: { type: 'string', format: 'date-time' },
+                            homeTeamId: { type: 'string' },
+                            awayTeamId: { type: 'string' },
+                            started: { type: 'boolean' },
+                            schedule: {
+                              type: 'object',
+                              nullable: true,
+                              description: 'The game as `GET /events` lists it'
+                            }
+                          }
+                        }
+                      },
+                      nextBoundary: {
+                        type: 'string',
+                        format: 'date-time',
+                        nullable: true
+                      },
+                      digest: { type: 'string' }
                     }
                   }
                 }
@@ -5439,7 +5655,7 @@ export function openApiDocument(version: string): OpenApiDocument {
             '`replayable` is whether anything TeamStation scored is stored ' +
             'for the game — a play carrying its `teamStation` record, or a ' +
             'recorded at-bat in progress — so it can be replayed. ' +
-            '`umpires` is null when league umpire management is off or no positions are required; otherwise it contains positions with stable slot, typeId, typeName, ordinal, required and person (a { userId, name, avatarUrl } or null; a tile\u2019s colour is a hash of `userId` alone). Names are abbreviated.',
+            '`umpires` is null when league umpire management is off or no positions are required; otherwise it contains positions with stable slot, typeId, typeName, ordinal, required and person (a { userId, name, avatarUrl } or null; a tile\u2019s colour is a hash of `userId` alone), and `leagueId`, the game\u2019s league, only for a caller accepted into it (who may open its umpires\u2019 league cards), with `openable: true` on each person who still holds the league\u2019s umpire role (whose card that caller can open). Names are abbreviated.',
           security: [{}, { bearer: [] }],
           parameters: [gameIdParam],
           responses: {
@@ -5779,7 +5995,7 @@ export function openApiDocument(version: string): OpenApiDocument {
         post: {
           summary: "Replace a game's plays",
           description:
-            'Games with deferred lineup records require the header `x-teamstation-scoring: deferred-lineups-v1` for reads and writes; unsupported clients receive 409 and an update message. These records retain version 4 by-team envelopes on the wire instead of being downgraded to version 2. ' +
+            'The x-teamstation-scoring header lists comma-separated capabilities. Reads and writes require deferred-lineups-v1 for deferred lineup changes and live-scoring-v1 for interrupted endings, fielder’s choice calls recorded one runner at a time, and newly recorded dropped-third-strike advances. Unsupported clients receive 409 and an update message. Version 4 and 5 records retain their by-team envelopes on the wire. ' +
             'One body is the whole set. A play is replaced when its ' +
             '`about.atBatIndex` is already stored, and a stored index that is ' +
             'not in the body is deleted, including a legacy line-score-only ' +
@@ -6032,7 +6248,7 @@ export function openApiDocument(version: string): OpenApiDocument {
         get: {
           summary: "A game's plays",
           description:
-            'The stored plays in `atBatIndex` order. Games with deferred lineup records require the header `x-teamstation-scoring: deferred-lineups-v1` for reads and writes; unsupported clients receive 409 and an update message. These records retain version 4 by-team envelopes on the wire instead of being downgraded to version 2. Override-slot or pitcher-less override actions require x-teamstation-protocol 5 or newer; older or missing app versions receive 503 with reason updateRequired. API keys and machine actors are exempt from that protocol-version check.',
+            'The stored plays in `atBatIndex` order. The x-teamstation-scoring header lists comma-separated capabilities. Reads and writes require deferred-lineups-v1 for deferred lineup changes and live-scoring-v1 for interrupted endings, fielder’s choice calls recorded one runner at a time, and newly recorded dropped-third-strike advances. Unsupported clients receive 409 and an update message. Version 4 and 5 records retain their by-team envelopes on the wire. Override-slot or pitcher-less override actions require x-teamstation-protocol 5 or newer; older or missing app versions receive 503 with reason updateRequired. API keys and machine actors are exempt from that protocol-version check.',
           security: [{ bearer: [] }],
           parameters: [
             gameIdParam,
@@ -7251,6 +7467,24 @@ export function openApiDocument(version: string): OpenApiDocument {
                         type: ['string', 'null'],
                         enum: ['left', 'right', null]
                       },
+                      birthMonth: {
+                        type: ['string', 'null'],
+                        description:
+                          '`YYYY-MM`, or null when unset; only for site ' +
+                          'administrators and the person\u2019s guardians'
+                      },
+                      ageBand: {
+                        type: 'string',
+                        enum: ['unknown', 'under13', 'minor', 'adult'],
+                        description:
+                          'Beside `birthMonth`: the band it and 18 or older give'
+                      },
+                      mayClearAge: {
+                        type: 'boolean',
+                        description:
+                          'Beside `birthMonth`: whether the caller may clear ' +
+                          'it (a site administrator)'
+                      },
                       teams: {
                         type: 'array',
                         items: { $ref: '#/components/schemas/PlayerTeam' }
@@ -7509,6 +7743,40 @@ export function openApiDocument(version: string): OpenApiDocument {
           }
         }
       },
+      '/node/ios-app-banner': {
+        get: {
+          summary: 'The App Store product offered by Safari on this website',
+          security: [],
+          responses: {
+            200: {
+              description:
+                'Current product ID, or null when no valid link is set',
+              headers: {
+                'Cache-Control': {
+                  schema: { type: 'string', const: 'no-store' }
+                }
+              },
+              content: {
+                'text/css': {
+                  schema: { type: 'string' },
+                  example: ':root{--teamstation-ios-app-id:123}'
+                },
+                'application/json': {
+                  schema: {
+                    type: 'object',
+                    additionalProperties: false,
+                    required: ['appId'],
+                    properties: {
+                      appId: { type: ['string', 'null'], pattern: '^[0-9]+$' }
+                    }
+                  }
+                }
+              }
+            },
+            503: errorResponse
+          }
+        }
+      },
       '/node/settings': {
         get: {
           summary: 'Every node setting, for a node administrator',
@@ -7553,6 +7821,32 @@ export function openApiDocument(version: string): OpenApiDocument {
             400: errorResponse,
             401: errorResponse,
             403: errorResponse
+          }
+        }
+      },
+      '/node/sponsor-sample': {
+        put: {
+          summary: 'A node administrator replaces the sponsor sample video',
+          description:
+            'The raw bytes of an MP4 the previews of a league with no footage of its own play. The server only checks it, never changes it: H.264 or HEVC, 1920 × 1080, at most 60 fps, 2 minutes and 120 MB. A refusal is a 400 with the sentence the screen shows. Nothing past 120 MB is kept: the rest of a body up to 240 MB is read and dropped before the refusal, and a longer one is cut off. The file is stored at a new key, which becomes `sponsors.sampleKey`. Node administrators only; nobody else’s body is read.',
+          security: [{ bearer: [] }],
+          requestBody: {
+            required: true,
+            content: {
+              'video/mp4': { schema: { type: 'string', format: 'binary' } }
+            }
+          },
+          responses: {
+            200: {
+              description: 'The node’s sponsor settings, with the new sample',
+              content: {
+                'application/json': { schema: sponsorSettingsSchema }
+              }
+            },
+            400: errorResponse,
+            401: errorResponse,
+            403: errorResponse,
+            503: errorResponse
           }
         }
       },
@@ -8284,16 +8578,19 @@ export function openApiDocument(version: string): OpenApiDocument {
           }
         }
       },
-      '/players/{userId}/birth-month': {
+      '/people/{userId}/age': {
         put: {
-          summary: "Set or clear a player's birth month",
+          summary: "Change a person's age",
           description:
-            'A year and a month, never a day: `{year, month}`, or ' +
-            '`{year: null, month: null}` to clear it. Any other field is 400. ' +
-            'For administrators and coaches of a team the player plays on, ' +
-            'and the player’s guardians; they alone see it, as `birthMonth` ' +
-            '`YYYY-MM` on `GET /players/{userId}`. Anybody else gets 404. ' +
-            'Audited. Answers `{userId, birthMonth}`.',
+            'For a site administrator, or one of the person’s guardians; ' +
+            'anybody else gets 404, and only they see the birth month on ' +
+            '`GET /players/{userId}`. `{year, month}` (never a day, not in ' +
+            'the future), `{adult: true}`, or `{year: null, month: null}` to ' +
+            'clear it. A guardian cannot make an adult a minor (403 ' +
+            '`adultToMinor`), cannot clear it (403 `clearNotAllowed`), and ' +
+            'cannot give the first age of somebody who has none (409 ' +
+            '`ageNotSet`). Audited. Answers `{userId, band, birthMonth, ' +
+            'isAdult}`.',
           security: [{ bearer: [] }],
           parameters: [userIdParam],
           requestBody: {
@@ -8302,7 +8599,6 @@ export function openApiDocument(version: string): OpenApiDocument {
               'application/json': {
                 schema: {
                   type: 'object',
-                  required: ['year', 'month'],
                   additionalProperties: false,
                   properties: {
                     year: { type: ['integer', 'null'] },
@@ -8310,17 +8606,20 @@ export function openApiDocument(version: string): OpenApiDocument {
                       type: ['integer', 'null'],
                       minimum: 1,
                       maximum: 12
-                    }
+                    },
+                    adult: { type: 'boolean', enum: [true] }
                   }
                 }
               }
             }
           },
           responses: {
-            200: { description: '`{userId, birthMonth}`' },
+            200: { description: '`{userId, band, birthMonth, isAdult}`' },
             400: errorResponse,
             401: errorResponse,
-            404: errorResponse
+            403: errorResponse,
+            404: errorResponse,
+            409: errorResponse
           }
         }
       },
@@ -8329,7 +8628,8 @@ export function openApiDocument(version: string): OpenApiDocument {
           summary: 'The chats the caller is in',
           description:
             'Scope chats (Staff, Members and Fans of a team; Staff, All Staff ' +
-            'and Announcements of a season; a league’s Org) and DMs, each ' +
+            'and Announcements of a season; a league’s Org and, while it ' +
+            'manages umpires, its Umpires, `leagueUmpires`) and DMs, each ' +
             '`{id, kind, title, scope, scopeName, lastSeq, lastMessageAt, ' +
             'unread, canPost, canModerate, locked, noHolder, closed, ' +
             'memberCount, people}`. `title` and `scopeName` are null for a ' +
@@ -8337,7 +8637,10 @@ export function openApiDocument(version: string): OpenApiDocument {
             'with the caller as `{userId, shortName, left, avatarUrl}` (current ' +
             'members, and those who left after the caller joined), and is ' +
             'empty for a scope chat. `lastMessageAt` is null before the ' +
-            'first message. Somebody who is not an account, or is under ' +
+            'first message. A chat of a kind added since the first eight ' +
+            '(`leagueUmpires`) is listed only when the request names it in ' +
+            '`x-teamstation-chat-kinds` (comma-separated), so a client built ' +
+            'before it never meets a kind it cannot read. Somebody who is not an account, or is under ' +
             '13 by birth month, is in none. Additive `preferences` describes ' +
             'only the caller: `{pinned, muted, manualUnread, manualUnreadRevision}`. ' +
             '`lastPostId`, `lastPostSeq`, `lastPostAt` describe the latest post, ' +
@@ -8513,7 +8816,10 @@ export function openApiDocument(version: string): OpenApiDocument {
             '`shortName`, `affiliations` the line under the name (guarded ' +
             'players, guardians and teams the caller may see, empty when none ' +
             'is). Empty for ' +
-            'somebody whose only tie is following a team.',
+            'somebody whose only tie is following a team, and for a minor ' +
+            '(13–17) who plays on no team and has no guardian; such a minor ' +
+            'is in nobody else’s list either. 403 `ageRequired` for a ' +
+            'caller with no age, `underAge` under 13.',
           security: [{ bearer: [] }],
           parameters: [
             {
@@ -8537,16 +8843,71 @@ export function openApiDocument(version: string): OpenApiDocument {
           }
         }
       },
+      '/chat/dm-reach': {
+        get: {
+          summary: 'How the caller can message a person',
+          description:
+            '`{reach}`: `direct` when the DM rules let the caller start a DM ' +
+            'with `userId`; `proxies` when `userId` is a player who cannot ' +
+            'sign in (no eligible account), whom the caller may name as a ' +
+            'player, and who has somebody the caller can message instead ' +
+            '(`GET /chat/dm-proxies`); null otherwise. Merged identities ' +
+            'resolve to the surviving user.',
+          security: [{ bearer: [] }],
+          parameters: [
+            {
+              name: 'userId',
+              in: 'query',
+              required: true,
+              schema: { type: 'string' }
+            }
+          ],
+          responses: {
+            200: { description: 'The reach' },
+            401: errorResponse,
+            404: errorResponse
+          }
+        }
+      },
+      '/chat/dm-proxies': {
+        get: {
+          summary: 'Whom to message for a player who cannot be messaged',
+          description:
+            '`{player: {userId, shortName}, kind, why, people}`: the guardians ' +
+            'and adult family members of player `userId` the caller can ' +
+            'message (`kind: guardians`), or, with none, the player’s ' +
+            'current coaches the caller can message (`kind: coaches`), never ' +
+            'the caller, each `{userId, shortName, compactName?, avatarUrl, ' +
+            'affiliations}` and ordered by name. `why` is `noAccount` when ' +
+            'the player has no account they can sign in with, and ' +
+            '`tooYoung` when they have one but are under 13. 404 when `GET ' +
+            '/chat/dm-reach` would not answer `proxies` for the player.',
+          security: [{ bearer: [] }],
+          parameters: [
+            {
+              name: 'userId',
+              in: 'query',
+              required: true,
+              schema: { type: 'string' }
+            }
+          ],
+          responses: {
+            200: { description: 'The people' },
+            401: errorResponse,
+            404: errorResponse
+          }
+        }
+      },
       '/chat/included-adults': {
         get: {
-          summary: 'Adults to include beside players (MAAPP)',
+          summary: 'Adults to include beside minors (MAAPP)',
           description:
-            'For players the caller may name (comma-separated `playerIds`); ' +
-            'otherwise 403 `notCandidate`. Without `q`: their guardians, ' +
-            'adult family members and immediate coaches; with `q`: every ' +
-            'included adult (guardians, family, adult team, season and ' +
-            'league staff) whose name holds it. Never the caller. Each is ' +
-            '`{userId, shortName, compactName?, label}`.',
+            'For minors (13–17) the caller may name (comma-separated ' +
+            '`playerIds`); otherwise 403 `notCandidate`. Their included ' +
+            'adults: guardians, adult family members, and the adult ' +
+            'admins, coaches, assistants, owners and managers of the teams ' +
+            'they play on, whose name holds `q` when given. Never the ' +
+            'caller. Each is `{userId, shortName, compactName?, label}`.',
           security: [{ bearer: [] }],
           parameters: [
             {
@@ -8575,10 +8936,14 @@ export function openApiDocument(version: string): OpenApiDocument {
           summary: 'Start a DM',
           description:
             '`{userIds}`: 1 to 19 others (400 `dmSize` otherwise). Each must ' +
-            'be somebody the caller may name, and the DM must keep the pair ' +
-            'rule (403 `notCandidate` with `userIds` or `playerIds`) and, in ' +
-            'a SafeSport LAO league, the MAAPP rule (409 `adultRequired` with ' +
-            '`playerIds`). An open one-to-one between the same two is ' +
+            'be somebody the caller may name (a minor, 13–17, only by their ' +
+            'staff, peers and relatives), and the DM must keep the pair rule: ' +
+            'every other member of a minor’s DM is their team’s admin, ' +
+            'coach, assistant, owner or manager, a player of 13–17 or one no ' +
+            'more than 4 years older sharing a team or season, or their adult ' +
+            'guardian or family (403 `notCandidate` with `userIds` or ' +
+            '`playerIds`); and, in a SafeSport LAO league, the MAAPP rule ' +
+            '(409 `adultRequired` with `playerIds`). An open one-to-one between the same two is ' +
             'answered 200 instead of a new one (201). Answers the chat as ' +
             '`GET /chat/conversations` lists it. Audited.',
           security: [{ bearer: [] }],
@@ -9211,14 +9576,20 @@ export function openApiDocument(version: string): OpenApiDocument {
           summary: 'Post a message',
           description:
             'From a member’s linked device (403 `notHolder`): `{id, epoch, ' +
-            'kind, senderIdentityId, targetIds?, attachmentIds?, nonce, ' +
-            'ciphertext, signature}`. `id` is the client’s `msg_` id: a ' +
+            'kind, senderIdentityId, targetIds?, attachmentIds?, ' +
+            'previewAttachmentId?, nonce, ciphertext, signature}`. `id` is ' +
+            'the client’s `msg_` id: a ' +
             'repeat by the same sender in the same chat answers 200 with the ' +
             'stored row, the id anywhere else is 409 `idTaken`. `kind` is ' +
             '`post`, `reaction`, `edit`, `delete` or `moderatorDelete`; ' +
             '`targetIds` come with the two deletes and nothing else, ' +
             '`attachmentIds` (completed uploads by the sender in this chat, ' +
-            '400 `attachment`) with posts only (400 otherwise). The ' +
+            '400 `attachment`) with posts only (400 otherwise). ' +
+            '`previewAttachmentId` names the link preview’s encrypted ' +
+            'thumbnail, an upload checked the same way, on a `post` or an ' +
+            '`edit` only and not repeating one of its `attachmentIds` (400 ' +
+            '`Invalid preview attachment`); it is stored with the message’s ' +
+            'other attachments and listed among its `attachmentIds`. The ' +
             'ciphertext is at most 64 KiB. 409: `closed`, `staleIdentity` ' +
             '(not the sender’s current identity), `staleEpoch` (not the ' +
             'latest epoch), `locked` (no box for it). In Announcements only ' +
@@ -9372,6 +9743,367 @@ export function openApiDocument(version: string): OpenApiDocument {
           }
         }
       },
+      '/leagues/{leagueId}/sponsors': {
+        get: {
+          summary: "A league's sponsor features",
+          description:
+            'For an administrator of the league (404 for a league that is ' +
+            'not there): `{totals: {logoCredits, reelCredits, eventSlots}, ' +
+            'logos, reels, placements, keptSlots}`. Every league holds 300 ' +
+            'game logo credits, 1,000 reel broadcast credits and 10 event ' +
+            'stream slots. Logos and reels are in the order they were ' +
+            'accepted, inactive ones included; `placements` are the listed ' +
+            'sponsored rows, by start time. Every change below answers this.',
+          security: [{ bearer: [] }],
+          parameters: [pathParam('leagueId')],
+          responses: {
+            200: { description: 'What the league holds' },
+            401: errorResponse,
+            403: errorResponse,
+            404: errorResponse
+          }
+        }
+      },
+      '/leagues/{leagueId}/sponsors/media': {
+        post: {
+          summary: 'Upload a sponsor logo, reel or row picture',
+          description:
+            'The raw bytes of a file the client has already shrunk; the ' +
+            'server only checks it, in order: its size, its magic bytes, ' +
+            'then its dimensions or ffprobe’s reading. A logo is a PNG ' +
+            'within 480 × 270 (at most 1 MB); a reel an H.264 MP4 of 10–15 ' +
+            's, within 640 × 360, at most 30 fps, 1.7 Mbit/s and 3.2 MB; a ' +
+            'row logo a JPEG or PNG of 128 × 128 and a row background one ' +
+            'within 1,920 × 224 (each at most 4 MB). A refusal is a 400 ' +
+            'with the sentence the screen shows. Answers 201 `{mediaId, ' +
+            'url, width, height, durationMs}`; an upload nothing uses ' +
+            'within a day is deleted. For an administrator of the league; ' +
+            'the body is read only once that is known.',
+          security: [{ bearer: [] }],
+          parameters: [
+            pathParam('leagueId'),
+            {
+              name: 'purpose',
+              in: 'query',
+              required: true,
+              schema: {
+                type: 'string',
+                enum: ['logo', 'reel', 'rowLogo', 'rowBackground']
+              }
+            }
+          ],
+          requestBody: {
+            required: true,
+            content: {
+              'application/octet-stream': {
+                schema: { type: 'string', format: 'binary' }
+              }
+            }
+          },
+          responses: {
+            201: { description: 'Stored' },
+            400: errorResponse,
+            401: errorResponse,
+            403: errorResponse,
+            404: errorResponse,
+            503: errorResponse
+          }
+        }
+      },
+      '/leagues/{leagueId}/sponsors/logos': {
+        post: {
+          summary: 'List a sponsor logo',
+          description:
+            '`{mediaId, name, allocation}`: one of the league’s unused logo ' +
+            'uploads, after every logo it has accepted, with `allocation` ' +
+            'game logo credits (a whole number, at least 1, within what the ' +
+            'league has left). A logo’s image never changes: a new image is ' +
+            'a new logo. Answers 201 with the league’s sponsor features.',
+          security: [{ bearer: [] }],
+          parameters: [pathParam('leagueId')],
+          requestBody: keyBody({
+            mediaId: { type: 'string' },
+            name: { type: 'string' },
+            allocation: { type: 'integer', minimum: 1 }
+          }),
+          responses: {
+            201: { description: 'Listed' },
+            400: errorResponse,
+            401: errorResponse,
+            403: errorResponse,
+            404: errorResponse
+          }
+        }
+      },
+      '/sponsors/logos/{logoId}': {
+        patch: {
+          summary: "Change an active sponsor logo's allocation",
+          description:
+            '`{allocation}`: at least what it has used, within the league’s ' +
+            'credits. An inactive logo’s cannot change.',
+          security: [{ bearer: [] }],
+          parameters: [pathParam('logoId')],
+          requestBody: keyBody({ allocation: { type: 'integer', minimum: 1 } }),
+          responses: {
+            200: { description: 'Changed' },
+            400: errorResponse,
+            401: errorResponse,
+            403: errorResponse,
+            404: errorResponse
+          }
+        }
+      },
+      '/sponsors/logos/{logoId}/deactivate': {
+        post: {
+          summary: 'Deactivate a sponsor logo',
+          description:
+            'A logo that has used credits stays, inactive, its allocation ' +
+            'still counted; an unused one is removed and its allocation ' +
+            'returns.',
+          security: [{ bearer: [] }],
+          parameters: [pathParam('logoId')],
+          responses: {
+            200: { description: 'Deactivated' },
+            401: errorResponse,
+            403: errorResponse,
+            404: errorResponse
+          }
+        }
+      },
+      '/leagues/{leagueId}/sponsors/reels': {
+        post: {
+          summary: 'List a sponsor reel',
+          description:
+            '`{mediaId, name, allocation}`, as a logo is listed, with reel ' +
+            'broadcast credits. Answers 201 with the league’s sponsor ' +
+            'features.',
+          security: [{ bearer: [] }],
+          parameters: [pathParam('leagueId')],
+          requestBody: keyBody({
+            mediaId: { type: 'string' },
+            name: { type: 'string' },
+            allocation: { type: 'integer', minimum: 1 }
+          }),
+          responses: {
+            201: { description: 'Listed' },
+            400: errorResponse,
+            401: errorResponse,
+            403: errorResponse,
+            404: errorResponse
+          }
+        }
+      },
+      '/sponsors/reels/{reelId}': {
+        patch: {
+          summary: "Change an active sponsor reel's allocation",
+          description: '`{allocation}`, as for a logo.',
+          security: [{ bearer: [] }],
+          parameters: [pathParam('reelId')],
+          requestBody: keyBody({ allocation: { type: 'integer', minimum: 1 } }),
+          responses: {
+            200: { description: 'Changed' },
+            400: errorResponse,
+            401: errorResponse,
+            403: errorResponse,
+            404: errorResponse
+          }
+        }
+      },
+      '/sponsors/reels/{reelId}/deactivate': {
+        post: {
+          summary: 'Deactivate a sponsor reel',
+          description: 'As for a logo.',
+          security: [{ bearer: [] }],
+          parameters: [pathParam('reelId')],
+          responses: {
+            200: { description: 'Deactivated' },
+            401: errorResponse,
+            403: errorResponse,
+            404: errorResponse
+          }
+        }
+      },
+      '/leagues/{leagueId}/sponsors/rows': {
+        post: {
+          summary: "Place a sponsored row in the league's event stream",
+          description:
+            '`{logoMediaId, backgroundMediaId, title, message, url, ' +
+            'textColor, startsAt}`: the league’s own row logo and ' +
+            'background uploads, a title of at most 20 characters, a ' +
+            'message of at most 90, an https URL, `dark` or `white` text ' +
+            '(dark when left out) and the ISO date-time the row shows at. ' +
+            'Uses one of the league’s event stream slots; refused when none ' +
+            'is left. Answers 201 with the league’s sponsor features.',
+          security: [{ bearer: [] }],
+          parameters: [pathParam('leagueId')],
+          requestBody: keyBody(
+            {
+              logoMediaId: { type: 'string' },
+              backgroundMediaId: { type: 'string' },
+              title: { type: 'string', maxLength: 20 },
+              message: { type: 'string', maxLength: 90 },
+              url: { type: 'string', format: 'uri' },
+              textColor: { type: 'string', enum: ['dark', 'white'] },
+              startsAt: { type: 'string', format: 'date-time' }
+            },
+            [
+              'logoMediaId',
+              'backgroundMediaId',
+              'title',
+              'message',
+              'url',
+              'startsAt'
+            ]
+          ),
+          responses: {
+            201: { description: 'Placed' },
+            400: errorResponse,
+            401: errorResponse,
+            403: errorResponse,
+            404: errorResponse
+          }
+        }
+      },
+      '/sponsors/rows/{rowId}': {
+        patch: {
+          summary: 'Change a sponsored row',
+          description:
+            'Any of the fields a row is placed with, only within 24 hours ' +
+            'of placing it; after that it can only be deleted. A picture ' +
+            'left out keeps the row’s current one.',
+          security: [{ bearer: [] }],
+          parameters: [pathParam('rowId')],
+          requestBody: keyBody(
+            {
+              logoMediaId: { type: 'string' },
+              backgroundMediaId: { type: 'string' },
+              title: { type: 'string', maxLength: 20 },
+              message: { type: 'string', maxLength: 90 },
+              url: { type: 'string', format: 'uri' },
+              textColor: { type: 'string', enum: ['dark', 'white'] },
+              startsAt: { type: 'string', format: 'date-time' }
+            },
+            []
+          ),
+          responses: {
+            200: { description: 'Changed' },
+            400: errorResponse,
+            401: errorResponse,
+            403: errorResponse,
+            404: errorResponse
+          }
+        },
+        delete: {
+          summary: 'Delete a sponsored row',
+          description:
+            'Within 24 hours of placing it the slot returns; after that ' +
+            'the slot stays used.',
+          security: [{ bearer: [] }],
+          parameters: [pathParam('rowId')],
+          responses: {
+            200: { description: 'Deleted' },
+            401: errorResponse,
+            403: errorResponse,
+            404: errorResponse
+          }
+        }
+      },
+      '/leagues/{leagueId}/sponsors/sample': {
+        get: {
+          summary: "The video a league's sponsor previews play",
+          description:
+            'The league’s newest recording with a home-plate angle (a title ' +
+            'with the word “home”), else its newest recording, from a game ' +
+            'in one of its seasons or with one of its teams: `{kind: ' +
+            '"recording", videoId, url, window, overlay}`, `url` as ' +
+            '`/videos/{videoId}/playback` answers it and `window` 30:00–32:00 ' +
+            'of a recording that long, else its first two minutes. Another ' +
+            'league’s footage is never used. With none, `{kind: "node", ' +
+            'url, window: [0, 120], overlay}`, the node’s sample video. ' +
+            '`overlay` places the logo and reel as the node’s settings do.',
+          security: [{ bearer: [] }],
+          parameters: [pathParam('leagueId')],
+          responses: {
+            200: { description: 'The sample video' },
+            401: errorResponse,
+            403: errorResponse,
+            404: errorResponse
+          }
+        }
+      },
+      '/games/{gameId}/sponsors': {
+        get: {
+          summary: "The sponsor logo and reels a game's players draw",
+          description:
+            'For anybody who may watch the game’s video (404 otherwise): ' +
+            '`{leagueId, logo, reels, overlay}`. `logo` is `{url, width, ' +
+            'height}`, the logo the game was given when its first recording ' +
+            'began, or null; `reels` the reel broadcasts on its clock, in ' +
+            'start order, each `{id, reelId, url, width, height, startMs, ' +
+            'durationMs}` with `startMs` on the wall clock in epoch ms; ' +
+            '`overlay` where the node’s settings put them. The league is the ' +
+            'home team’s, or the away team’s when home is in none; null with ' +
+            'no logo and no reels when it gave the game none. Reading it ' +
+            'never charges a credit.',
+          security: [{ bearer: [] }],
+          parameters: [pathParam('gameId')],
+          responses: {
+            200: { description: 'The game’s sponsorship' },
+            401: errorResponse,
+            404: errorResponse
+          }
+        }
+      },
+      '/sponsor-rows': {
+        get: {
+          summary: 'The sponsored rows a Schedule shows',
+          description:
+            'Exactly one of `team`, `season` or `scope=me`: the live ' +
+            'sponsored rows of every league that manages a team in that ' +
+            'Schedule (`teams.league_id`), by start, each `{id, leagueId, ' +
+            'logoUrl, backgroundUrl, title, message, url, textColor, ' +
+            'startsAt}`. A team is read as its Schedule is: by anybody ' +
+            'signed in who may open the team (404 otherwise), and with ' +
+            '`public=1` by anybody, signed out too. A season by its members ' +
+            'and role holders (404 otherwise), and with `public=1` by ' +
+            'anybody. `scope=me` reads the teams of the signed-in person’s ' +
+            'own Schedule: their teams and every team of their seasons.',
+          security: [{}, { bearer: [] }],
+          parameters: [
+            {
+              name: 'team',
+              in: 'query',
+              schema: { type: 'string' },
+              description: 'A team’s Schedule'
+            },
+            {
+              name: 'season',
+              in: 'query',
+              schema: { type: 'string' },
+              description: 'A season’s Schedule'
+            },
+            {
+              name: 'scope',
+              in: 'query',
+              schema: { type: 'string', enum: ['me'] },
+              description: 'The signed-in person’s own Schedule'
+            },
+            {
+              name: 'public',
+              in: 'query',
+              schema: { type: 'string', enum: ['1'] },
+              description:
+                'With `team` or `season`: read as its public page, signed in or not'
+            }
+          ],
+          responses: {
+            200: { description: 'The sponsored rows, by start' },
+            400: errorResponse,
+            401: errorResponse,
+            404: errorResponse
+          }
+        }
+      },
       '/chat/attachments': {
         post: {
           summary: 'Open an encrypted attachment upload',
@@ -9480,7 +10212,9 @@ export function openApiDocument(version: string): OpenApiDocument {
             'unresolved with `open=true`. Each is `{id, conversation: {id, ' +
             'kind, title}, messageId, reporter: {userId, shortName}, sender: ' +
             '{userId, shortName}, kind, sentAt, plaintext, verified, ' +
-            'createdAt, resolvedAt}`.',
+            'createdAt, resolvedAt}`. A report from a chat of a newer kind ' +
+            '(`leagueUmpires`) is listed only when the request names that kind ' +
+            'in `x-teamstation-chat-kinds`.',
           security: [{ bearer: [] }],
           parameters: [
             {
@@ -10503,7 +11237,20 @@ export function openApiDocument(version: string): OpenApiDocument {
               description:
                 'For the level\u2019s administrators, coaches and assistants, ' +
                 'and the person themselves; anybody else gets 404, as does ' +
-                'somebody not on the level\u2019s people list.',
+                'somebody not on the level\u2019s people list.' +
+                (collection === 'leagues'
+                  ? ' A league\u2019s umpires are readable whether or not ' +
+                    'its list holds them: in full, read only, by its ' +
+                    'administrators; and, while the league manages ' +
+                    'umpires, as their card alone (`guardianOf` and ' +
+                    '`sections` empty, `viewer.manages` false), to message ' +
+                    'them from a game, by anybody else accepted into the ' +
+                    'league, its coaches and assistants included. A token ' +
+                    'or Tess opens no card. `umpireAvailability`, the ' +
+                    'person\u2019s saved umpire filter for the league, is ' +
+                    'answered to the person and, while they hold the ' +
+                    'league\u2019s umpire role, to its administrators.'
+                  : ''),
               security: [{ bearer: [] }],
               parameters: [idParam, userIdParam],
               responses: {
@@ -11177,11 +11924,14 @@ export function openApiDocument(version: string): OpenApiDocument {
           summary: "A game's scoreboard as a WebSocket",
           description:
             'No sign-in. Sends the board as it is drawn, `ScoreState` JSON, ' +
-            'on open and after every change from any source. Inbound ' +
+            'on open and after every change from any source. After a radar hit, ' +
+            '`exitReading` holds mph, startedAt and receivedAt (server epoch milliseconds). ' +
+            '`serverNow` is the live delivery time. Historical board states retain ' +
+            'the reading for playback at the corresponding video time. Inbound ' +
             'messages are ignored. Closes with 4404 when there is no such ' +
             'game or its scoreboard is closed, and 1011 while the store is ' +
             'unreachable. With `timeline=1` it sends no boards: it sends ' +
-            "`{ type: 'changed' }` each time the game's board timeline " +
+            "`{ type: 'changed' }` (an exit reading or reset also carries its server time in fromMs) each time the game's board timeline " +
             '(`GET /games/{gameId}/scoreboard-timeline`) changes, once the ' +
             'change has been stored, and it stays open for as long as the ' +
             'game exists, whether or not its scoreboard is open. **Who may ' +
@@ -11228,7 +11978,7 @@ export function openApiDocument(version: string): OpenApiDocument {
         get: {
           summary: 'Search leagues, seasons, teams and people over a WebSocket',
           description:
-            'The search field\u2019s socket. Frames are JSON text of at most ' +
+            'The search field\u2019s socket. Opening a socket can return HTTP 429 with Retry-After. A search refused by the traffic limit closes the socket with 1013 and a wait in seconds. Frames are JSON text of at most ' +
             "4096 bytes. Send `{ type: 'search', seq, text, location, " +
             'mode, forTeam?, forGame? }` on every change to the text or the ' +
             'location pill: `seq` a growing integer, `location` a pill ' +

@@ -73,7 +73,7 @@ import { useSceneReveals, useSceneShown } from '../components/sceneShown'
 import { useScreenBottom } from '../components/Screen'
 import { TabPages } from '../components/TabPages'
 import { usePinnedTabs } from '../components/usePinnedTabs'
-import { useForegroundRefresh } from '../hooks/useForegroundRefresh'
+import { useNoticedRead } from '../hooks/useNoticedRead'
 import { useScreenScope } from '../hooks/useScreenScope'
 import { highlightColumnsFor } from '../layout/grid'
 import { watchLayout, type WatchMode } from '../layout/watch'
@@ -96,6 +96,7 @@ import { markSeek, playbackOf } from '../player/playbackSession'
 import { PlayerSurface } from '../player/PlayerSurface'
 import { pictureRect } from '../player/scoreboardOverlay/overlayLayout'
 import { SinglePlayerReadout } from '../player/SinglePlayerReadout'
+import { useGameSponsors } from '../player/sponsors/useGameSponsors'
 import { isStillLive } from '../player/stillLive'
 import { useVideoAspect } from '../player/useVideoAspect'
 import {
@@ -122,12 +123,13 @@ import {
   MAPPING_WAIT_MS,
   type WallMapping
 } from '../player/wallMapping'
+import { HeldGameNotice } from '../scoring/HeldGameNotice'
 import type { GameRecording } from '../stream/gameRecording'
 import { playById } from '../stream/playById'
 import { StreamFooter } from '../stream/StreamFooter'
 import { useGameRecording } from '../stream/useGameRecording'
 import { StoredFirst } from '../sync/storedFirst'
-import { usePhoneOffline } from '../sync/useOffline'
+import { useHeldGameControl, usePhoneOffline } from '../sync/useOffline'
 import { cacheStyles, useTheme } from '../theme/ThemeContext'
 import type { Theme } from '../theme/types'
 import { BoxScore } from './BoxScore'
@@ -256,6 +258,12 @@ export interface GameScreenProps {
   highlightUntil?: number
   /** Opens one of the two teams, from its name or its mark on the card. */
   onOpenTeam?: (team: TeamSummary) => void
+  /** Opens a person's card at a level: a game umpire's, in the league. */
+  onOpenPerson?: (
+    group: { kind: 'league'; id: string },
+    userId: string,
+    name: string
+  ) => void
   /** Opens one player, from their line in the box score. */
   onOpenPlayer?: (
     userId: string,
@@ -502,6 +510,16 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
       )
         return
       setGame(found)
+      // The video playing takes its fresh entry: a camera that ended reads
+      // as no longer live, and a start the phone corrected is the one an
+      // angle switch maps through.
+      setVideo(current => {
+        if (current == null) return current
+        const listed = found.videos.find(item => item.id === current.id)
+        return listed == null || sameVideos([current], [listed])
+          ? current
+          : listed
+      })
       const projection = JSON.stringify([
         found.id,
         found.homeTeamId,
@@ -618,7 +636,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
   // not a new game.
   const readLatest = useRef(readGame)
   readLatest.current = readGame
-  useForegroundRefresh(readGame)
+  useNoticedRead(readGame)
   useEffect(() => {
     if (game == null) return
     if (game.eventKind === 'event') setTab('info')
@@ -769,6 +787,21 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
   const [playback, setPlayback] = useState<Playback | undefined>(undefined)
   /** A phone whose requests are not leaving it: no playback will come. */
   const offline = usePhoneOffline(client)
+  /**
+   * The edits the server stopped for this game, which freeze the page to
+   * the phone's copy, and the way out. Once the hold is gone, from here or
+   * from the banner's list, the page reads the server's copy, once: this is
+   * the only read a clear makes. Another game's page starts afresh.
+   */
+  const heldGame = useHeldGameControl(client, gameId)
+  const isHeld = heldGame != null
+  const wasHeld = useRef({ gameId, held: isHeld })
+  useEffect(() => {
+    const was = wasHeld.current
+    if (was.gameId === gameId && was.held && !isHeld)
+      readLatest.current().catch(() => undefined)
+    wasHeld.current = { gameId, held: isHeld }
+  }, [gameId, isHeld])
   /**
    * Which video the current playback URL belongs to.
    *
@@ -1968,6 +2001,15 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
     }
   }, [chosen])
 
+  // The game's sponsorship, for the card and the grid of angles alike: the
+  // game's league's, signed in, kept up to date while any angle is live.
+  const { sponsors } = useGameSponsors(
+    client,
+    props.signedIn === true ? gameId : null,
+    video?.status === 'live' ||
+      game?.videos.some(each => each.status === 'live') === true
+  )
+
   if (error != null) {
     // A heading and a reason, not a full stop on its own. A deep link to a
     // game that has gone is the commonest way to land here, and `Not found.`
@@ -2154,7 +2196,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
       </View>
     )
 
-  const scoreboard =
+  const heroCard =
     game.eventKind === 'event' ? (
       <Card testID="event-hero" style={styles.eventHero}>
         <View style={{ flexDirection: 'row', alignItems: 'flex-start' }}>
@@ -2223,6 +2265,29 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
         onOpenHomeTeam={openSide(game.homeTeamId)}
         actions={actionButtons}
       />
+    )
+  // A held game says so above its hero, as the Score and Coach screens do.
+  const scoreboard =
+    heldGame == null ? (
+      heroCard
+    ) : (
+      <View style={styles.heldHead}>
+        <HeldGameNotice
+          held={heldGame}
+          testID="heldGameNotice"
+          // Its hold going re-reads the game (above).
+          onSettled={() => undefined}
+        >
+          <Text
+            accessibilityRole="alert"
+            testID="heldGameMessage"
+            style={styles.heldMessage}
+          >
+            {heldGame.text}
+          </Text>
+        </HeldGameNotice>
+        {heroCard}
+      </View>
     )
 
   const pills = gameTabs({
@@ -2369,6 +2434,8 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
           height={layout.videoHeight}
           active={!showAngles}
           scoreboard={pictureBoard}
+          sponsors={sponsors}
+          gameId={gameId}
           playable={playback?.url != null && playable}
           onOpen={
             playback?.url == null || !playable
@@ -2630,6 +2697,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
     <MultiCamView
       client={client}
       gameId={game.id}
+      sponsors={sponsors}
       videos={game.videos}
       isLive={async videoId => await isStillLive(client, gameId, videoId)}
       order={angles ?? defaultAngles(game.videos)}
@@ -2735,6 +2803,17 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
             eventId={gameId}
             event={game}
             umpires={game.umpires}
+            onOpenPerson={
+              game.umpires?.leagueId == null || props.onOpenPerson == null
+                ? undefined
+                : (userId, name) => {
+                    props.onOpenPerson?.(
+                      { kind: 'league', id: game.umpires!.leagueId! },
+                      userId,
+                      name
+                    )
+                  }
+            }
           />
         )
       ) : (
@@ -2944,6 +3023,13 @@ export function timecode(seconds: number): string {
 
 const getStyles = cacheStyles((theme: Theme) =>
   StyleSheet.create({
+    heldHead: { gap: theme.rem(0.5) },
+    heldMessage: {
+      color: theme.dangerColor,
+      fontFamily: theme.semiBoldTextFont,
+      fontSize: theme.rem(0.875),
+      textAlign: 'center'
+    },
     centre: {
       flex: 1,
       alignItems: 'center',

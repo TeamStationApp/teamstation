@@ -9,10 +9,11 @@ import React, {
 } from 'react'
 import {
   ActivityIndicator,
+  Dimensions,
+  NativeModules,
   Platform,
   Pressable,
   ScrollView,
-  StatusBar,
   Text,
   useWindowDimensions,
   View
@@ -55,17 +56,19 @@ import type { DefaultLineups } from '../../common/scoring/startingSetup'
 import { type GameState, setupOf } from '../../common/scoring/state'
 import type { SwapDocumentsEffect } from '../../common/scoring/swapDocuments'
 import type { WalkUpSong } from '../../common/walkUpSong'
+import { useMotionPreference } from '../components/useMotionPreference'
 import type { BallArcState } from '../field/ballArcModel'
 import { BaseballScreen, FieldKeeper } from '../field/BaseballScreen'
 import type { FieldPlayer } from '../field/fieldModel'
 import { createRelay, type Relay, useRelay } from '../field/fieldPropsRelay'
 import { scoringMenuFrame, WEB_MENU_BUTTON } from '../field/fieldSafeArea'
 import type { BaseProjection } from '../field/fieldTypes'
+import { scoringFrame } from '../field/scoringFrame'
 import { homeRunKind, homeRunLabel } from '../field/stadiumBoundary'
-import { useFieldSurface } from '../field/useFieldSurface'
+import { useFieldInsets, useFieldSurface } from '../field/useFieldSurface'
 import { lstrings } from '../locales/strings'
 import type { Route } from '../navigation/routes'
-import { useInsets } from '../platform/safeArea'
+import { scoringRotation } from '../player/multiCam/orientationLock'
 import { CachingClient, type QueuedSwap } from '../sync/cachingClient'
 import { supersededTag, type TagAcknowledgment } from '../sync/tagRevisions'
 import {
@@ -75,6 +78,7 @@ import {
   useOutboxSummary,
   usePhoneOffline
 } from '../sync/useOffline'
+import { whenBack } from '../sync/whenBack'
 import { useTheme } from '../theme/ThemeContext'
 import {
   NO_WALK_UP_MUSIC,
@@ -112,10 +116,10 @@ import {
   rosterReply
 } from './dictatedRoster'
 import { useDictationControls } from './DictationButton'
+import { EndGameConfirmation, EndGameContext } from './EndGameConfirmation'
 import { ErrorCreditSheet } from './ErrorCreditSheet'
 import { EventTagEditor } from './EventTagEditor'
 import { guestRenames, sendGuestRenames } from './guestRenames'
-import { HeldGameNotice } from './HeldGameNotice'
 import { MoreMenu } from './MoreMenu'
 import { OutcomeControls } from './OutcomeControls'
 import { OverridesEditor } from './OverridesEditor'
@@ -142,6 +146,7 @@ import {
   type RosterMode
 } from './RosterEditor'
 import { type GameChanges, listen, useRosterLive } from './rosterLive'
+import { RotateToPortrait } from './RotateToPortrait'
 import { RunnerControls } from './RunnerControls'
 import type { RunnerDragView } from './runnerDrag'
 import { RunnerDragTargets } from './RunnerDragTargets'
@@ -164,7 +169,14 @@ import {
 } from './scoringMachine'
 import { SCORING_MENU, ScoringMenuButton } from './ScoringMenuAppearance'
 import { scoringFieldPlayers } from './scoringMotion'
+import {
+  type SaveStatus,
+  scoringNotice,
+  useReconnectSaving
+} from './scoringNotice'
+import { ScoringNoticeBar } from './ScoringNoticeBar'
 import { scoringPreferences } from './scoringPreferences'
+import type { OpenedReads } from './scoringReads'
 import { withoutPrivateNames, withPublicNames } from './scoringRosterCache'
 import { rosterStaffSide, scorekeeperSide } from './scoringRosterEdit'
 import {
@@ -178,22 +190,12 @@ import {
 import { ScoringSettings } from './ScoringSettings'
 import { ScoringButton, ScoringError, ScoringSheet } from './ScoringSheet'
 import {
+  DEFAULT_LINEUP_WAIT_MS,
   defaultsOf,
   DevelopmentScoringSource,
   type HeldOpening,
   type ScoringSource
 } from './scoringSource'
-import {
-  type SaveStatus,
-  scoringStatusLine,
-  useReconnectSaving
-} from './scoringStatusLine'
-import {
-  SCORING_OFFLINE_BAND,
-  SCORING_STATUS_MAX_WIDTH,
-  scoringOfflineFrame,
-  scoringStatusFrame
-} from './scoringStatusPlacement'
 import {
   type HistoryEntry,
   type Position,
@@ -204,7 +206,7 @@ import {
 import {
   type GameReplaced,
   type OpenedGame,
-  replacedNotice,
+  replacedReport,
   useGameReplaced
 } from './sidesSwapped'
 import {
@@ -218,9 +220,10 @@ import { useMenuEscape } from './useMenuEscape'
 import { useScoringClock } from './useScoringClock'
 import { useScoringExit } from './useScoringExit'
 import { useTiebreakerSetup } from './useTiebreakerSetup'
-import { type OpenedReads, WebWrites } from './webWrites'
 
 export interface ScoringScreenProps {
+  /** Projected field landmarks in scoring-root points. */
+  onBaseProjection?: (value: BaseProjection) => void
   active?: boolean
   onEditPlayer?: (userId: string, name: string, teamId: string) => void
   onSettingsRefresh?: (refresh: () => void) => () => void
@@ -264,7 +267,21 @@ interface SwappedOpening {
   home: RosterEntry[]
 }
 const NOTHING_LOST: PlaysLost = { atBats: 0, innings: 0 }
+/** A scoring screen that saves was given a client that queues nothing. */
+export const PERSISTENT_NEEDS_QUEUE =
+  'Persistent scoring needs the queued client'
+
 export function ScoringScreen(props: ScoringScreenProps): React.ReactElement {
+  const reducedMotion = useMotionPreference()
+  useEffect(() => {
+    if (props.active === false) return
+    const rotation = scoringRotation(
+      NativeModules.TSOrientation,
+      Dimensions.get('screen')
+    )
+    rotation.allow()
+    return rotation.restore
+  }, [props.active])
   const theme = useTheme()
   const [opened, setOpened] = useState<GameSession>()
   const [visibleDefaults, setVisibleDefaults] = useState<DefaultLineups>({})
@@ -326,18 +343,47 @@ export function ScoringScreen(props: ScoringScreenProps): React.ReactElement {
    */
   const [openedSides, setOpenedSides] = useState<OpenedGame>()
   /** Says, once the game opened again, that its sides were swapped. */
-  const [swapNotice, setSwapNotice] = useState<string>()
+  const [swapNotice, setSwapNotice] =
+    useState<ReturnType<typeof replacedReport>>()
   /** The phone gave up its edits, and the server's copy has not come. */
   const [copyPending, setCopyPending] = useState(false)
-  const surface = useFieldSurface()
+  // Held edits given up while a page is over the scorer (a player's page
+  // shows the banner, whose list can give them up): open the game again,
+  // as the scorer's own notice does, once per clear and per game.
+  // Open, the game is this screen's: the phone's offline set keeps its
+  // documents and leaves its changes to the screen.
+  useEffect(() => {
+    if (!(props.client instanceof CachingClient)) return
+    return props.client.holdGame(props.gameId)
+  }, [props.client, props.gameId])
+  const heldHere = useHeldGameControl(props.client, props.gameId) != null
+  const heldBefore = useRef({ gameId: props.gameId, held: heldHere })
+  useEffect(() => {
+    const before = heldBefore.current
+    if (
+      before.gameId === props.gameId &&
+      before.held &&
+      !heldHere &&
+      props.active === false
+    )
+      setRetry(value => value + 1)
+    heldBefore.current = { gameId: props.gameId, held: heldHere }
+  }, [props.gameId, heldHere, props.active])
+  const surface = useFieldSurface('scoring', props.active !== false)
   const fallback = useMemo(() => new DevelopmentScoringSource(), [])
   const source: ScoringSource = props.source ?? fallback
-  // The web's swaps, sent behind the screen; a phone's go on its queue.
-  const webWrites = useMemo(() => new WebWrites(props.client), [props.client])
+  // A game that saves goes through the queue, on the web as on the phone.
+  if (source.persistent === true && !(props.client instanceof CachingClient))
+    throw new Error(PERSISTENT_NEEDS_QUEUE)
   // Every action is stamped on the server's clock, measured while this is open.
   useEffect(() => source.keepTime?.(), [source])
   /** What the open game was opened on: what a swap of its own opens over. */
   const shownReads = useRef<OpenedReads | undefined>(undefined)
+  /**
+   * The teams whose roster was not on the device when scoring opened: their
+   * records field them (`standInSides`) until a roster read lists them.
+   */
+  const standInTeams = useRef(new Set<string>())
   /** The open a swap of this screen's own made already, read from nothing. */
   const adopted = useRef<number | undefined>(undefined)
   const retryRef = useRef(retry)
@@ -352,9 +398,6 @@ export function ScoringScreen(props: ScoringScreenProps): React.ReactElement {
     const away = reads.rosters[game.awayTeamId]
     const home = reads.rosters[game.homeTeamId]
     shownReads.current = reads
-    // What a swap from this screen is made over.
-    if (!(props.client instanceof CachingClient))
-      webWrites.keep(props.gameId, reads)
     setOpenedSides({
       homeTeamId: game.homeTeamId,
       awayTeamId: game.awayTeamId,
@@ -415,64 +458,100 @@ export function ScoringScreen(props: ScoringScreenProps): React.ReactElement {
     }
     setFailed(false)
     const load = async (): Promise<void> => {
-      const web = !(props.client instanceof CachingClient)
-      // A phone opens again on the documents its queue swapped; the web on
-      // the swapped copy of what it opened on, while the swap is out.
-      const held = web ? webWrites.held(props.gameId) : undefined
-      if (web && held == null) await webWrites.settled()
-      // Every read the screen waits on as it opens is the phone's stored one
-      // when it has one, read from the server behind it.
-      const game =
-        held?.game ??
-        (await props.client.game(props.gameId, { storedFirst: true }))
-      const roles =
-        held != null
-          ? held.roles
-          : await props.client
-              .myRoles({ storedFirst: true })
-              .catch(() => undefined)
-      const rights = held?.rights ?? {
+      // Every read the screen waits on as it opens is the stored one when
+      // there is one (the queue's swapped documents after a swap), read from
+      // the server behind it. Beside the game itself, none waits on the
+      // network: with nothing stored it opens on a stand-in, and hears of
+      // the server's answer once it is stored (#358).
+      // With nothing stored, the server's answer is waited for a moment:
+      // on a working connection it comes first, so a new game starts from
+      // its rosters and defaults; a stalled server costs no more than that.
+      const alone = { gameId: props.gameId, waitMs: DEFAULT_LINEUP_WAIT_MS }
+      const game = await props.client.game(props.gameId, { storedFirst: true })
+      const roles = await props.client
+        .myRoles({ storedOrNothing: alone })
+        .catch(() => undefined)
+      const standInSides: Side[] = []
+      const notStored = (caught: unknown): boolean =>
+        caught instanceof HttpError && caught.code === 'notStored'
+      const rights = {
         [game.awayTeamId]: managesRoster(roles, game.awayTeamId),
         [game.homeTeamId]: managesRoster(roles, game.homeTeamId)
       }
-      const loadRoster = async (teamId: string): Promise<RosterEntry[]> => {
+      // The rosters wait one wait between them: a full-name roster refused
+      // within it falls back to the plain one for what is left of it.
+      const rostersBy = Date.now() + DEFAULT_LINEUP_WAIT_MS
+      const plainRoster = async (
+        teamId: string,
+        side: Side,
+        /** Waited for already, as the full-name roster: what is stored only. */
+        waited = false
+      ): Promise<RosterEntry[]> => {
+        try {
+          return await props.client.roster(teamId, {
+            storedOrNothing: waited
+              ? { gameId: props.gameId }
+              : {
+                  gameId: props.gameId,
+                  waitMs: Math.max(0, rostersBy - Date.now())
+                }
+          })
+        } catch (caught: unknown) {
+          if (!notStored(caught)) throw caught
+          // Not on this device yet: its records field the side until it is.
+          standInSides.push(side)
+          return []
+        }
+      }
+      const loadRoster = async (
+        teamId: string,
+        side: Side
+      ): Promise<RosterEntry[]> => {
         try {
           return await props.client.roster(teamId, {
             includeFullNames: rights[teamId],
-            storedFirst: true
+            storedOrNothing: alone
           })
         } catch (caught: unknown) {
+          if (notStored(caught)) {
+            // Its full names are read behind; the plain roster stands in.
+            if (rights[teamId]) {
+              rights[teamId] = false
+              return withoutPrivateNames(await plainRoster(teamId, side, true))
+            }
+            standInSides.push(side)
+            return []
+          }
           if (
             rights[teamId] &&
             caught instanceof HttpError &&
             ['unauthorized', 'forbidden', 'notFound'].includes(caught.code)
           ) {
             rights[teamId] = false
-            return withoutPrivateNames(
-              await props.client.roster(teamId, { storedFirst: true })
-            )
+            return withoutPrivateNames(await plainRoster(teamId, side))
           }
           // An unavailable roster is not an empty team: reconciliation would
           // otherwise remove the saved lineup and defense. Offer load retry.
           throw caught
         }
       }
-      const [away, home, defaults] =
-        held != null
-          ? [
-              held.rosters[game.awayTeamId],
-              held.rosters[game.homeTeamId],
-              held.defaults
-            ]
-          : await Promise.all([
-              loadRoster(game.awayTeamId),
-              loadRoster(game.homeTeamId),
-              defaultsOf(props.client, game, true)
-            ])
-      const value = await source.open(game, away, home, held, {
-        storedFirst: true
+      const [away, home, defaults] = await Promise.all([
+        loadRoster(game.awayTeamId, 'away'),
+        loadRoster(game.homeTeamId, 'home'),
+        defaultsOf(props.client, game, true, false, alone)
+      ])
+      const value = await source.open(game, away, home, undefined, {
+        storedFirst: true,
+        storedOrNothing: alone,
+        standInSides,
+        defaults
       })
       if (!live) return
+      standInTeams.current = new Set(
+        standInSides.map(side =>
+          side === 'away' ? game.awayTeamId : game.homeTeamId
+        )
+      )
       showOpened(
         {
           game,
@@ -497,7 +576,7 @@ export function ScoringScreen(props: ScoringScreenProps): React.ReactElement {
     }
     // `showOpened` sets state and reads refs, the same each draw.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.client, props.gameId, props.userId, source, retry, webWrites])
+  }, [props.client, props.gameId, props.userId, source, retry])
   /**
    * Reads the person's roles and both teams' rosters again. `quiet`, behind
    * a roster sheet that already lists them: what is shown stays, with the
@@ -569,6 +648,11 @@ export function ScoringScreen(props: ScoringScreenProps): React.ReactElement {
           )
           rightsRef.current = currentRights
           setRosterRights(currentRights)
+          // A roster read lists its side: its records stand in no longer.
+          teams.forEach((id, index) => {
+            if (entries[index].status === 'fulfilled')
+              standInTeams.current.delete(id)
+          })
           setRosters(held =>
             Object.fromEntries(
               teams.map((id, index) => {
@@ -750,11 +834,9 @@ export function ScoringScreen(props: ScoringScreenProps): React.ReactElement {
         return false
       reopenedFrom.current = session
       // Its changes name the old sides, or plays a reset deleted: it saves
-      // nothing more. A swap of this screen's own went behind its changes,
-      // on the phone's queue or the web's, and the phone's queue sends the
-      // writes ahead of a swap before it. The web's own swap owns its
-      // session from the tap: it closes it once its changes land.
-      if (!own || props.client instanceof CachingClient) session.close()
+      // nothing more. A swap of this screen's own went behind its changes on
+      // the queue, which sends the writes ahead of a swap before it.
+      session.close()
       setClosedSession(session)
       if (!own) {
         // Another device's swap or reset was accepted first (#260). A save
@@ -782,7 +864,7 @@ export function ScoringScreen(props: ScoringScreenProps): React.ReactElement {
               const unsaved = session.lostToSwap + session.pending
               const out = session.saving ? unsaved : 0
               setSwapNotice(
-                replacedNotice(change, unsaved - out + lost, out + unsure)
+                replacedReport(change, unsaved - out + lost, out + unsure)
               )
               setRetry(value => value + 1)
             })
@@ -812,7 +894,7 @@ export function ScoringScreen(props: ScoringScreenProps): React.ReactElement {
         waitingForSave.current = stopWaiting
         return false
       }
-      setSwapNotice(replacedNotice(change, 0))
+      setSwapNotice(replacedReport(change, 0))
       if (swapped == null) {
         setRetry(value => value + 1)
         return false
@@ -823,7 +905,16 @@ export function ScoringScreen(props: ScoringScreenProps): React.ReactElement {
       const context = openedContext.current
       source
         .open(swapped.reads.game, swapped.away, swapped.home, swapped.held, {
-          storedFirst: true
+          storedFirst: true,
+          // A side whose roster is still not on the device keeps what its
+          // records field, on its new side.
+          standInSides: (['away', 'home'] as const).filter(side =>
+            standInTeams.current.has(
+              side === 'away'
+                ? swapped.reads.game.awayTeamId
+                : swapped.reads.game.homeTeamId
+            )
+          )
         })
         .then(value => {
           if (openedContext.current !== context) {
@@ -850,15 +941,9 @@ export function ScoringScreen(props: ScoringScreenProps): React.ReactElement {
   const swappedOpening = (
     swapped: QueuedSwap['swapped']
   ): SwappedOpening | undefined => {
-    const web = webWrites.held(props.gameId)
     const shown = shownReads.current
-    const opening: { reads: OpenedReads; held: HeldOpening } | undefined = !(
-      props.client instanceof CachingClient
-    )
-      ? web == null
-        ? undefined
-        : { reads: web, held: web }
-      : swapped == null || shown == null
+    const opening: { reads: OpenedReads; held: HeldOpening } | undefined =
+      swapped == null || shown == null
         ? undefined
         : (() => {
             const defaults = {
@@ -889,17 +974,14 @@ export function ScoringScreen(props: ScoringScreenProps): React.ReactElement {
     if (away == null || home == null) return undefined
     return { ...opening, away, home }
   }
-  // While the web's own swap is out, the game is the copy it swapped.
   const readSides = useCallback(
-    async (): Promise<OpenedGame> =>
-      webWrites.held(props.gameId)?.game ??
-      (await props.client.game(props.gameId)),
-    [props.client, props.gameId, webWrites]
+    async (): Promise<OpenedGame> => await props.client.game(props.gameId),
+    [props.client, props.gameId]
   )
-  // While the phone's queue still holds a swap of this game, the server's
-  // copy has other sides or another play generation than the phone's: a
-  // notice or a read naming them is the server taking up a swap the phone
-  // already made, not another device's. Once the swaps are sent (or the
+  // While the queue still holds a swap of this game, the server's copy has
+  // other sides or another play generation than this device's: a notice or
+  // a read naming them is the server taking up a swap this device already
+  // made, not another device's. Once the swaps are sent (or the
   // queue is held, which says so itself) the game is read again and
   // compared, as when the screen opened.
   const outbox = useOutboxSummary(props.client)
@@ -961,7 +1043,7 @@ export function ScoringScreen(props: ScoringScreenProps): React.ReactElement {
   )
   useEffect(() => {
     if (outboxNotice == null) return
-    setSwapNotice(outboxNotice.text)
+    setSwapNotice({ text: outboxNotice.text })
     // Writes naming a player the server did not take were dropped and the
     // game read again: the session that still holds him opens it again.
     if (outboxNotice.reread) setRetry(value => value + 1)
@@ -1027,38 +1109,11 @@ export function ScoringScreen(props: ScoringScreenProps): React.ReactElement {
   return (
     // The field stays on screen while a game opened again replaces the
     // panel: a swap's own exchanged sides are drawn on it in the next frame.
-    <FieldKeeper>
-      {swapNotice != null && (
-        <View
-          pointerEvents="none"
-          style={{
-            position: 'absolute',
-            // Below the scoreboard, clear of its names.
-            top: '30%',
-            left: 16,
-            right: 16,
-            zIndex: 98,
-            alignItems: 'center'
-          }}
-        >
-          <Text
-            accessibilityLiveRegion="polite"
-            style={{
-              color: theme.scoringSurface.text,
-              backgroundColor: theme.scoringSurface.background,
-              fontFamily: theme.regularTextFont,
-              paddingHorizontal: 16,
-              paddingVertical: 10,
-              borderRadius: 12,
-              overflow: 'hidden'
-            }}
-          >
-            {swapNotice}
-          </Text>
-        </View>
-      )}
+    <FieldKeeper rootStyle={surface.root}>
       <OnVanished relay={vanishing} onVanished={replaceVanished} />
       <ScoringPanel
+        reducedMotion={reducedMotion}
+        eventNotice={swapNotice}
         key={`${String(props.userId ?? 'local-scorer')}:${props.gameId}:${openedAttempt}`}
         onReopen={arrived => {
           setCopyPending(!arrived)
@@ -1079,14 +1134,6 @@ export function ScoringScreen(props: ScoringScreenProps): React.ReactElement {
             swappedOpening(swapped)
           )
         }}
-        webWrites={webWrites}
-        onSwapRefused={message => {
-          // The game opened on the swap's own copy: it saves nothing more,
-          // and is read from the server again.
-          openedContext.current?.session.close()
-          setSwapNotice(message)
-          setRetry(value => value + 1)
-        }}
         openedSides={openedSides}
         game={opened}
         visibleDefaults={visibleDefaults}
@@ -1094,6 +1141,7 @@ export function ScoringScreen(props: ScoringScreenProps): React.ReactElement {
         gameId={props.gameId}
         persistent={source.persistent === true}
         source={source}
+        onBaseProjection={props.onBaseProjection}
         onExit={props.onExit}
         userId={String(props.userId ?? 'local-scorer')}
         rosters={
@@ -1141,51 +1189,23 @@ export function ScoringScreen(props: ScoringScreenProps): React.ReactElement {
   )
 }
 
-/**
- * The sessions whose screens have closed with changes still unsaved, and
- * the web's swaps not yet sent or refused, and the page's warning before
- * unloading while any is: leaving the screen does not wait for them, but
- * reloading or closing the tab would lose them.
- */
-const savingAfterLeave = new Set<object>()
-const warnUnsaved = (event: BeforeUnloadEvent): void => {
-  if (savingAfterLeave.size === 0) return
-  event.preventDefault()
-  // eslint-disable-next-line @typescript-eslint/no-deprecated
-  event.returnValue = ''
-}
-function holdUnload(game: object, held: boolean): void {
-  const before = savingAfterLeave.size
-  if (held) savingAfterLeave.add(game)
-  else savingAfterLeave.delete(game)
-  if (typeof window === 'undefined') return
-  if (before === 0 && savingAfterLeave.size > 0)
-    window.addEventListener('beforeunload', warnUnsaved)
-  else if (before > 0 && savingAfterLeave.size === 0)
-    window.removeEventListener('beforeunload', warnUnsaved)
+/** End Game has exactly one inverse, including when that leaves a batted ball awaiting its result. */
+function undoSavedScoring(
+  game: GameSession,
+  authorship?: ScoringMutation
+): SavedUndone['undone'] {
+  const wasFinal = game.state.final
+  let undone = game.undo(authorship)
+  if (!wasFinal)
+    while (
+      undone.problems.length === 0 &&
+      (awaitingResult(game.state) || actsOnOpening(game.state))
+    )
+      undone = game.undo(authorship)
+  if (undone.problems.length > 0) return undefined
+  return { session: game.state, log: [...game.actions], following: wasFinal }
 }
 
-/**
- * Lets `game` go on sending what it has not saved after its screen has
- * closed, and closes it once that is saved, or the server refused it. Until
- * then the page warns before it unloads.
- */
-function closeOnceSaved(game: GameSession): void {
-  const done = (): boolean =>
-    game.pending === 0 || game.readOnly || game.stopped || game.replaced
-  if (done()) {
-    game.close()
-    return
-  }
-  holdUnload(game, true)
-  const stop = game.subscribe(() => {
-    if (!done()) return
-    stop()
-    holdUnload(game, false)
-    game.close()
-  })
-  game.flush().catch(() => undefined)
-}
 function statusOf(game: GameSession): SaveStatus {
   return {
     pending: game.pending,
@@ -1250,6 +1270,9 @@ function reduceVisible(
 }
 
 function ScoringPanel(props: {
+  reducedMotion: boolean
+  eventNotice?: ReturnType<typeof replacedReport>
+  onBaseProjection?: ScoringScreenProps['onBaseProjection']
   active: boolean
   onEditPlayer?: ScoringScreenProps['onEditPlayer']
   onBeforeLeave?: ScoringScreenProps['onBeforeLeave']
@@ -1323,10 +1346,6 @@ function ScoringPanel(props: {
    * that replaces it.
    */
   vanishing: Relay<GameSession | undefined>
-  /** The web's writes sent behind the screen: its swaps. */
-  webWrites: WebWrites
-  /** The server refused a swap the web sent behind the screen. */
-  onSwapRefused: (message: string) => void
   /**
    * The teams the screen opened on. A guest names its side's team from
    * these, never from a later read, so the server refuses one a swap moved.
@@ -1519,6 +1538,9 @@ function ScoringPanel(props: {
   )
   const state = model.scoring
   const openedLog = useRef(state.log)
+  const [openingChangedLog] = useState(
+    () => !sameActions(state.log, props.game.actions)
+  )
   const refreshedLog = useRef<readonly ScoringAction[] | undefined>(undefined)
   const [status, setStatus] = useState(() => statusOf(props.game))
   // On the phone a save offline is queued and answered at once, so the
@@ -1534,47 +1556,6 @@ function ScoringPanel(props: {
   const reconnecting = useReconnectSaving(
     phoneOffline || status.offline,
     status.pending > 0 || queued > 0
-  )
-  const shownStatus = scoringStatusLine({
-    held,
-    status,
-    phoneOffline,
-    reconnecting
-  })
-  const statusLine = shownStatus?.text
-  // A phone makes room for the offline line across the top; the web's line
-  // already sits above the board (`scoringOfflineFrame`).
-  const topBand =
-    shownStatus?.place === 'top' && Platform.OS !== 'web'
-      ? SCORING_OFFLINE_BAND
-      : 0
-  const atTop = shownStatus?.place === 'top'
-  const statusPill = (
-    <View
-      style={{
-        maxWidth: SCORING_STATUS_MAX_WIDTH,
-        paddingHorizontal: 12,
-        paddingVertical: 4,
-        borderRadius: 12,
-        backgroundColor: theme.backgroundColor
-      }}
-    >
-      <Text
-        accessibilityRole="text"
-        accessibilityLabel="Save status"
-        testID={held == null ? 'scoringSaveStatus' : 'heldGameMessage'}
-        // At the top it is one line in its band, smaller rather than taller.
-        numberOfLines={atTop ? 1 : undefined}
-        adjustsFontSizeToFit={topBand > 0}
-        style={{
-          color: theme.primaryTextColor,
-          fontFamily: theme.regularTextFont,
-          textAlign: 'center'
-        }}
-      >
-        {statusLine}
-      </Text>
-    </View>
   )
   // Another device's change heard on the game socket and not yet read in,
   // and a count that asks the screen to look again whether it can be.
@@ -1693,19 +1674,9 @@ function ScoringPanel(props: {
       return
     takingBack.current = model.savedUndone
     props.game.sync(state.log, [], false, model.authorship ?? null)
-    let undone = props.game.undo(model.authorship)
-    while (
-      undone.problems.length === 0 &&
-      (awaitingResult(props.game.state) || actsOnOpening(props.game.state))
-    )
-      undone = props.game.undo(model.authorship)
     dispatch({
       type: 'SAVED_UNDONE',
-      ...(undone.problems.length === 0
-        ? {
-            undone: { session: props.game.state, log: [...props.game.actions] }
-          }
-        : {})
+      undone: undoSavedScoring(props.game, model.authorship)
     })
   }, [
     props.game,
@@ -1775,7 +1746,6 @@ function ScoringPanel(props: {
   } | null>(null)
   const [menu, setMenu] = useState(false)
   const [menuButton, setMenuButton] = useState(WEB_MENU_BUTTON)
-  const insets = useInsets()
   const [sheet, setSheet] = useState<
     'exit' | 'settings' | 'overrides' | 'half' | 'rosters' | 'swap' | 'game'
   >()
@@ -1783,7 +1753,21 @@ function ScoringPanel(props: {
     if ((model.appliedOverrides ?? 0) > 0)
       setSheet(current => (current === 'overrides' ? undefined : current))
   }, [model.appliedOverrides])
-  const { height: windowHeight } = useWindowDimensions()
+  const { height: windowHeight, width: windowWidth } = useWindowDimensions()
+  const [rootSize, setRootSize] = useState<{ width: number; height: number }>()
+  const fieldInsets = useFieldInsets()
+  const width = rootSize?.width ?? windowWidth
+  const height = rootSize?.height ?? windowHeight
+  const frame = useMemo(
+    () =>
+      scoringFrame({
+        width,
+        height,
+        insets: fieldInsets,
+        platform: Platform.OS
+      }),
+    [width, height, fieldInsets]
+  )
   const [swapProblem, setSwapProblem] = useState<string>()
   /** What the open swap sheet says will be lost. */
   const [swapLoses, setSwapLoses] = useState<PlaysLost>(NOTHING_LOST)
@@ -1954,16 +1938,12 @@ function ScoringPanel(props: {
    * Swaps at once, from what the sheet shows: the scorer confirmed the swap
    * or the reset it names. From the tap the panel takes no input. Once the
    * screen has drawn what came before the tap, the game's last change goes
-   * ahead of the swap: on a phone onto its queue, the swap behind it, both
-   * answered from the phone's documents, and the game opens again on the
-   * documents the swap wrote, read from nothing; on the web the swap is
-   * answered from what the screen loaded, the game opens again at once on
-   * that swapped copy, and the swap is sent behind the screen after the
-   * game's unsaved changes (`WebWrites`). The sheet goes with the panel the
-   * swapped game replaces. A swap the phone cannot queue keeps the sheet
-   * open to say why. Nothing waits on the server: the server's refusal, when
-   * it comes, is the held game's notice on a phone, and on the web a notice
-   * over the game read again.
+   * onto the queue, the swap behind it, both answered from the stored
+   * documents, and the game opens again on the documents the swap wrote,
+   * read from nothing. The sheet goes with the panel the swapped game
+   * replaces. A swap that cannot be queued keeps the sheet open to say why.
+   * Nothing waits on the server: its refusal, when it comes, is the held
+   * game's notice.
    */
   const confirmSwap = (): void => {
     if (!accepting.current) return
@@ -1983,50 +1963,18 @@ function ScoringPanel(props: {
   )
   swapNow.current = async effect => {
     try {
-      let answer: SwapSidesAnswer
-      let swapped: QueuedSwap['swapped']
-      if (props.client instanceof CachingClient) {
-        // The session holds every change the screen drew before the tap:
-        // its last goes on the queue, then the swap behind it. Neither is
-        // sent from here, and neither is waited on: a save already on its
-        // way holds its place, and the swap goes behind it.
-        await props.game.handedOff().catch(() => undefined)
-        ;({ answer, swapped } = await props.client.queueSwap(
-          props.gameId,
-          effect
-        ))
-      } else {
-        const picture = props.game.picture()
-        answer = props.webWrites.queueSwap({
-          gameId: props.gameId,
-          effect,
-          game: {
-            homeTeamId: session.gameData.teams.home.id,
-            awayTeamId: session.gameData.teams.away.id,
-            ...(props.openedSides?.generation == null
-              ? {}
-              : { generation: props.openedSides.generation })
-          },
-          plays: {
-            plays: [...picture.plays.values()],
-            currentPlay: picture.current
-          },
-          session: props.game,
-          onRefused: props.onSwapRefused
-        })
-        // The swap and the changes ahead of it are sent behind the screen,
-        // which the swapped session replaces, with nothing pending of its
-        // own: until they are sent or refused, the page warns before it
-        // unloads, as it does for a game left still saving.
-        const out = {}
-        holdUnload(out, true)
-        props.webWrites
-          .settled()
-          .finally(() => {
-            holdUnload(out, false)
-          })
-          .catch(() => undefined)
-      }
+      // A screen that saves nothing (the field preview) swaps nothing.
+      if (!(props.client instanceof CachingClient))
+        throw new Error(PERSISTENT_NEEDS_QUEUE)
+      // The session holds every change the screen drew before the tap: its
+      // last goes on the queue, then the swap behind it. Neither is sent
+      // from here, and neither is waited on: a save already on its way
+      // holds its place, and the swap goes behind it.
+      await props.game.handedOff().catch(() => undefined)
+      const { answer, swapped } = await props.client.queueSwap(
+        props.gameId,
+        effect
+      )
       if (!swapMounted.current) return
       const replacing = await props.onSwapped(answer, swapped)
       // Still here, the game opens again behind this panel, which takes no
@@ -2048,8 +1996,7 @@ function ScoringPanel(props: {
   const tiebreaker = useTiebreakerSetup(
     state,
     actionsAllowed &&
-      !menu &&
-      sheet == null &&
+      (sheet == null || sheet === 'game') &&
       !defensiveOpen &&
       !outcomeMenu &&
       !historyActive &&
@@ -2118,9 +2065,14 @@ function ScoringPanel(props: {
   // A game that can no longer change its defense here, as when another
   // device ends it, closes the defensive roster this screen has open.
   const defenseEditable = setupEditable(state)
+  const defending = fieldingSide(session)
   useEffect(() => {
-    if (!defenseEditable && defensiveSlot != null) setDefensiveSlot(undefined)
-  }, [defenseEditable, defensiveSlot])
+    if (
+      defensiveSlot != null &&
+      (!defenseEditable || defending !== defensiveSlot.side)
+    )
+      setDefensiveSlot(undefined)
+  }, [defenseEditable, defending, defensiveSlot])
   const { client } = props
   const health = useCallback(async () => await client.health(), [client])
   const socketUrl = useMemo(() => dictationUrl(client.baseUrl), [client])
@@ -2332,18 +2284,9 @@ function ScoringPanel(props: {
     // Scored before this screen opened: the game steps back one action, and
     // on past any step the screen cannot rest on, as an Undo tap does.
     props.game.sync(state.log)
-    let undone = props.game.undo()
-    while (
-      undone.problems.length === 0 &&
-      (awaitingResult(props.game.state) || actsOnOpening(props.game.state))
-    )
-      undone = props.game.undo()
-    if (undone.problems.length > 0) return null
-    dispatch({
-      type: 'RESET',
-      session: props.game.state,
-      log: [...props.game.actions]
-    })
+    const undone = undoSavedScoring(props.game)
+    if (undone == null) return null
+    dispatch({ type: 'RESET', ...undone })
     return {
       removed: state.log.slice(props.game.actions.length),
       before: props.game.state
@@ -2478,11 +2421,10 @@ function ScoringPanel(props: {
   // The walk-up song stops the moment the scorer leaves, not once the save
   // the exit waits on has finished.
   const stopWalkUp = useRef<() => void>(() => undefined)
-  // Leaving never waits on the server. On a phone the game's last change
-  // goes on its queue, a write to the phone's file. On the web the session
-  // goes on sending what it has not saved once the screen has closed, and
-  // closes itself once it has. Only changes the server refused for good, or
-  // a game that keeps nothing (the field preview), ask first.
+  // Leaving never waits on the server: the game's last change goes on the
+  // queue, a write to the device's own store, which sends it from there.
+  // Only changes the server refused for good, or a game that keeps nothing
+  // (the field preview), ask first.
   const leaving = useRef<Promise<boolean> | null>(null)
   const leave = useCallback(async (): Promise<boolean> => {
     if (leaving.current != null) return await leaving.current
@@ -2490,15 +2432,9 @@ function ScoringPanel(props: {
       stopWalkUp.current()
       if (props.persistent) {
         const game = props.game
-        const queued = props.client instanceof CachingClient
-        if (queued) await game.handedOff().catch(() => undefined)
+        await game.handedOff().catch(() => undefined)
         // Changes the server will never take are the only ones to ask about.
-        // The web's session is let go only once leaving is settled: a Cancel
-        // stays on a session that still reads and saves.
-        if ((game.readOnly || game.stopped) && !(await requestConfirmation()))
-          return false
-        if (!queued) closeOnceSaved(game)
-        return true
+        return !(game.readOnly || game.stopped) || (await requestConfirmation())
       } else if (scoredHere.current === 0) return true
       return await requestConfirmation()
     })()
@@ -2508,7 +2444,7 @@ function ScoringPanel(props: {
     } finally {
       if (leaving.current === decision) leaving.current = null
     }
-  }, [props.client, props.game, props.persistent, requestConfirmation])
+  }, [props.game, props.persistent, requestConfirmation])
   const exit = useScoringExit(
     session.gamePk,
     props.persistent ? status.pending > 0 : state.past.length > 0,
@@ -2753,7 +2689,6 @@ function ScoringPanel(props: {
       ((state.phase === 'ready' || state.phase === 'awaitingBatter') &&
         atRest(state))) &&
     (sheet == null || sheet === 'rosters') &&
-    !defensiveOpen &&
     !gestureActive &&
     !outcomeMenu &&
     !moreOpen &&
@@ -2763,10 +2698,10 @@ function ScoringPanel(props: {
     state.dictationQuestion == null
   followAllowed.current = settled
   const following = useRef(false)
-  const followRetry = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const followRetry = useRef<(() => void) | null>(null)
   useEffect(
     () => () => {
-      if (followRetry.current != null) clearTimeout(followRetry.current)
+      followRetry.current?.()
     },
     []
   )
@@ -2807,12 +2742,13 @@ function ScoringPanel(props: {
       .catch(() => {
         again()
         failed = true
-        // A quiet game must recover even if no further socket notice arrives.
+        // A quiet game recovers once the network or the app comes back, even
+        // with no further socket notice; never on a timer.
         if (follow.current.mounted && followRetry.current == null)
-          followRetry.current = setTimeout(() => {
+          followRetry.current = whenBack(() => {
             followRetry.current = null
             if (follow.current.mounted) setStaleCheck(value => value + 1)
-          }, 1000)
+          })
       })
       .finally(() => {
         following.current = false
@@ -2825,13 +2761,11 @@ function ScoringPanel(props: {
   useEffect(() => {
     followStale.current()
   }, [staleCheck, settled])
-  // A read the screen opened on from the phone's store came back from the
-  // server different: read in as another device's change heard on the
-  // socket is.
-  // So is the server's copy once it took the web's own swap, which the game
-  // opened on before it was answered. Roles, rosters and default lineups
-  // the screen opened on are read again too, quietly behind what it shows,
-  // so the rights and players they give follow the server's.
+  // A read the screen opened on from the store came back from the server
+  // different: read in as another device's change heard on the socket is.
+  // Roles, rosters and default lineups the screen opened on are read again
+  // too, quietly behind what it shows, so the rights and players they give
+  // follow the server's.
   const refreshDetailsRef = useRef(props.onRefreshDetails)
   refreshDetailsRef.current = props.onRefreshDetails
   useEffect(() => {
@@ -2845,12 +2779,10 @@ function ScoringPanel(props: {
       if (change === 'details') refreshDetailsRef.current(true)
       follow()
     })
-    const landed = props.webWrites.onLanded(gameId, follow)
     return () => {
       stored()
-      landed()
     }
-  }, [props.client, props.webWrites, persistent, gameId])
+  }, [props.client, persistent, gameId])
   // The microphone goes to the roster sheet on as it was here, and comes
   // back on when the sheet closes, however it closes.
   const rosterMicOn = useDictationHandover(sheet === 'rosters', dictation)
@@ -3385,8 +3317,66 @@ function ScoringPanel(props: {
     tiebreaker.mode === 'bases' || typeof tiebreaker.mode === 'number'
       ? players.filter(player => player.team !== 'defense')
       : players
-  return (
+  // Opening can remove a pitch for redrawing or close a decided award.
+  // Ending before the next edit files the play exactly as it was stored.
+  const endingStoredPlay = state.log === openedLog.current && openingChangedLog
+  const confirmEndGame = (): void => {
+    if (props.game.readOnly || props.game.state.final || session.final) return
+    if (endingStoredPlay)
+      dispatch({
+        type: 'RESET',
+        session: props.game.state,
+        log: [...props.game.actions],
+        following: true
+      })
+    dispatch({ type: 'END_GAME' })
+    closeSheet()
+  }
+  // The sheets read the element from context: it changes only with what it
+  // shows, and confirms with this render's handler.
+  const confirmEndGameRef = useRef(confirmEndGame)
+  confirmEndGameRef.current = confirmEndGame
+  const endGameSession = endingStoredPlay ? props.game.state : session
+  const endGameDisabled = status.readOnly || session.final
+  const endGameConfirmation = useMemo(
+    () => (
+      <EndGameConfirmation
+        session={endGameSession}
+        disabled={endGameDisabled}
+        onConfirm={() => {
+          confirmEndGameRef.current()
+        }}
+      />
+    ),
+    [endGameSession, endGameDisabled]
+  )
+  const notice = scoringNotice({
+    held,
+    status,
+    rosterConflict: sheet === 'rosters' && rosterChanged && rosterLive.conflict,
+    event: props.eventNotice?.text,
+    phoneOffline,
+    reconnecting
+  })
+  const noticeBar = (
+    <ScoringNoticeBar
+      reducedMotion={props.reducedMotion}
+      frame={frame}
+      notice={notice}
+      compact={
+        notice?.text === props.eventNotice?.text
+          ? props.eventNotice?.compact
+          : undefined
+      }
+      held={heldGame}
+      onSettled={props.onReopen}
+    />
+  )
+  const field = (
     <BaseballScreen
+      boxState={session}
+      frame={frame}
+      onRootSize={setRootSize}
       remoteUpdates={
         props.persistent
           ? {
@@ -3397,7 +3387,6 @@ function ScoringPanel(props: {
           : undefined
       }
       suspended={!props.active}
-      topBand={topBand}
       setupToast={
         setupInstruction === 'Insufficient batting lineup.'
           ? {
@@ -3437,7 +3426,10 @@ function ScoringPanel(props: {
             })
             .catch(() => undefined)
         },
-        onBaseProjection: setBaseProjection,
+        onBaseProjection: projection => {
+          setBaseProjection(projection)
+          props.onBaseProjection?.(projection)
+        },
         ...battedBallField(
           state,
           angle,
@@ -3742,7 +3734,7 @@ function ScoringPanel(props: {
       onMenuButton={setMenuButton}
       sound={{ on: sound, onToggle: toggleSound }}
       onMenu={() => {
-        if (fingerDown.current || tiebreaker.active) return
+        if (fingerDown.current) return
         pauseClock()
         setOutcomeMenu(false)
         setMenu(value => !value)
@@ -3925,7 +3917,7 @@ function ScoringPanel(props: {
           problem={tiebreaker.problem}
         />
       )}
-      {tiebreaker.mode === 'bases' && (
+      {tiebreaker.mode === 'bases' && !menu && sheet == null && (
         <TiebreakerBases
           projection={baseProjection}
           occupied={baseIds(session)}
@@ -4005,6 +3997,7 @@ function ScoringPanel(props: {
             style={{ position: 'absolute', inset: 0, zIndex: 99 }}
           />
           <ScrollView
+            testID="scoring-menu"
             style={{
               position: 'absolute',
               ...scoringMenuFrame(menuButton),
@@ -4051,18 +4044,12 @@ function ScoringPanel(props: {
                 }
                 disabled={
                   // Read-only leaves only leaving and settings.
+                  (tiebreaker.active && index !== 6) ||
                   (status.readOnly && [2, 3, 4, 5, 6].includes(index)) ||
                   (index === 5
                     ? !swappable || swapRefusal() != null
                     : index === 6
-                      ? !(
-                          state.phase === 'ready' ||
-                          state.phase === 'awaitingBatter'
-                        ) ||
-                        state.presentation != null ||
-                        state.moreDraft != null ||
-                        state.session.final ||
-                        props.game.atBatOpen
+                      ? session.final
                       : index === 3
                         ? state.phase !== 'ready' ||
                           state.presentation != null ||
@@ -4109,6 +4096,7 @@ function ScoringPanel(props: {
       )}
       {sheet != null && sheet !== 'overrides' && (
         <PanelSheet
+          notice={sheet === 'rosters' ? noticeBar : undefined}
           vanishing={props.vanishing}
           game={props.game}
           visible={props.active || sheet === 'exit'}
@@ -4186,7 +4174,6 @@ function ScoringPanel(props: {
                 guests={[...props.guests, ...createdGuests.current]}
                 unaccepted={lineupsUnaccepted(state, props.visibleDefaults)}
                 onDraftChange={setRosterInitial}
-                conflict={rosterLive.conflict}
                 onDirtyChange={onRosterDirty}
                 onHeldChange={onRosterHeld}
                 onEditPlayer={props.onEditPlayer}
@@ -4321,27 +4308,7 @@ function ScoringPanel(props: {
               />
             </View>
           )}
-          {sheet === 'game' && (
-            <>
-              <Text
-                style={{
-                  color: theme.scoringSurface.text,
-                  fontFamily: theme.regularTextFont
-                }}
-              >
-                End the game at {session.gameData.teams.away.name}{' '}
-                {line.teams.away.runs}, {session.gameData.teams.home.name}{' '}
-                {line.teams.home.runs}? Undo takes it back.
-              </Text>
-              <ScoringButton
-                label="Confirm End Game"
-                onPress={() => {
-                  dispatch({ type: 'END_GAME' })
-                  closeSheet()
-                }}
-              />
-            </>
-          )}
+          {sheet === 'game' && endGameConfirmation}
           {sheet === 'half' && (
             <View testID="Scoring confirmation" style={{ gap: 12 }}>
               <Text
@@ -4364,36 +4331,8 @@ function ScoringPanel(props: {
           )}
         </PanelSheet>
       )}
-      {topBand > 0 && (
-        // The band's fill is dark: the status bar's text goes light over it.
-        <StatusBar barStyle="light-content" />
-      )}
-      {statusLine != null && (
-        // Offline, across the very top in a band the field starts under.
-        // Anything else on the phone above the bottom deck, clear of the
-        // scoreboard and ☰. A held game's line is a button: what to do
-        // about it.
-        <View
-          pointerEvents={heldGame == null ? 'none' : 'box-none'}
-          style={
-            atTop
-              ? scoringOfflineFrame(
-                  Platform.OS !== 'web',
-                  insets,
-                  theme.scoringSurface.background
-                )
-              : scoringStatusFrame(Platform.OS !== 'web', insets)
-          }
-        >
-          {heldGame == null ? (
-            statusPill
-          ) : (
-            <HeldGameNotice held={heldGame} onSettled={props.onReopen}>
-              {statusPill}
-            </HeldGameNotice>
-          )}
-        </View>
-      )}
+      {sheet !== 'rosters' && noticeBar}
+      {props.active && <RotateToPortrait />}
       <PlanSyncNotice
         cards={planCards}
         onRetry={retryPlan}
@@ -4529,6 +4468,13 @@ function ScoringPanel(props: {
         />
       )}
     </BaseballScreen>
+  )
+  return (
+    <EndGameContext.Provider
+      value={status.readOnly || session.final ? null : endGameConfirmation}
+    >
+      {field}
+    </EndGameContext.Provider>
   )
 }
 

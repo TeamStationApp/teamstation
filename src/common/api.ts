@@ -18,15 +18,23 @@ import {
   asAccountEmailPending,
   asAccountSettings
 } from './accountSettings'
+import {
+  type AgeView,
+  type AppleRange,
+  asAgeView,
+  asPersonAge,
+  type PersonAge
+} from './age'
 import { type ApiKey, type ApiKeyCreate, asApiKey, asApiKeys } from './apiKeys'
 import { asLiteral } from './asLiteral'
-import { asChatAge, type ChatAge, type ChatAgeSource } from './chatAge'
 import { asChatBoxCursor } from './chatHistory'
+import { CHAT_KINDS_HEADER, NEWER_CHAT_KINDS } from './chatKinds'
 import { type Approval, asApproval, asBuildsLink } from './distribution'
 import {
   type ApiError,
   asApiError,
   HttpError,
+  isAgeRequired,
   isUpdateRequired
 } from './errors'
 import {
@@ -81,8 +89,11 @@ import {
 import {
   asNodeSettings,
   asScoreboardOverlay,
+  asSponsorSettings,
   type NodeSettings,
-  type ScoreboardOverlay
+  type NodeSettingsSave,
+  type ScoreboardOverlay,
+  type SponsorSettings
 } from './nodeSettings'
 import {
   asNotification,
@@ -190,6 +201,23 @@ import {
   type SeasonScheduleSettings
 } from './seasonScheduling'
 import { type ServerSentEvent, serverSentEvents } from './serverSentEvents'
+import type {
+  GameSponsors,
+  SampleVideo,
+  SponsoredRow,
+  SponsoredTextColor,
+  SponsorMediaPurpose,
+  SponsorRowsQuery,
+  SponsorState,
+  UploadedSponsorMedia
+} from './sponsors/types'
+import {
+  asGameSponsors,
+  asSampleVideo,
+  asSponsoredRows,
+  asSponsorState,
+  asUploadedSponsorMedia
+} from './sponsors/wire'
 import {
   asTvLoginPreview,
   asTvLoginRequest,
@@ -198,23 +226,30 @@ import {
   type TvPlatform
 } from './tvLogin'
 import {
+  asOptionalUmpireAvailability,
+  asUmpireAvailabilityAnswer,
   asUmpireColumn,
+  asUmpireCommitments,
   asUmpireGameRow,
   asUmpireLeaderboard,
   asUmpireLeagues,
   asUmpireLevel,
   asUmpireLevels,
+  asUmpireNotificationSettings,
   asUmpirePeople,
   asUmpireSchedule,
   asUmpireScheduleHead,
   asUmpireSeasons,
   asUmpireSettings,
-  asUmpireTypes
+  asUmpireTypes,
+  withoutAbsentAvailability
 } from './umpireCleaners'
 import type { UmpireEdit } from './umpireEdits'
 import type {
+  UmpireAvailability,
   UmpireCertification,
   UmpireLevel,
+  UmpireNotificationSettings,
   UmpirePerson,
   UmpireSeason,
   UmpireSettings,
@@ -229,6 +264,7 @@ import type {
   UmpireLeague,
   UmpireSchedule
 } from './umpireSchedule'
+import type { UmpireSortKey } from './umpireSort'
 import { asUnrostered } from './unroster'
 import { asGumboId, asUserId } from './userId'
 import {
@@ -394,9 +430,42 @@ export const asChatKind = asLiteral(
   'seasonAllStaff',
   'seasonAnnouncements',
   'leagueOrg',
+  'leagueUmpires',
   'dm'
 )
 export type ChatKindName = ReturnType<typeof asChatKind>
+
+/**
+ * A list of rows that each name a chat kind, keeping only the rows of kinds
+ * this build reads: a kind from a newer server is left out, never a failure
+ * of the whole list.
+ */
+function ofKnownKinds<T>(
+  cleaner: (raw: unknown) => T,
+  kindOf: (row: Record<string, unknown>) => unknown
+): (raw: unknown) => T[] {
+  const known = (kind: string): boolean => {
+    try {
+      asChatKind(kind)
+      return true
+    } catch {
+      return false
+    }
+  }
+  return raw =>
+    asArray(asUnknown)(raw)
+      .filter(row => {
+        const kind = kindOf(
+          typeof row === 'object' && row != null
+            ? (row as Record<string, unknown>)
+            : {}
+        )
+        // Only a kind this build has never heard of; a missing or malformed
+        // one fails in the cleaner, as a broken answer should.
+        return typeof kind !== 'string' || known(kind)
+      })
+      .map(cleaner)
+}
 
 /**
  * Somebody else who was in a DM with the caller, for its name: a current
@@ -551,6 +620,26 @@ export type ChatPerson = Omit<
   compactName?: string
 }
 export const asChatPerson: Cleaner<ChatPerson> = cleanChatPerson
+
+/**
+ * How a reader can message somebody: a DM with them (`direct`), or, for a
+ * player who cannot sign in, through their guardians or coaches (`proxies`).
+ */
+export type MessageReach = 'direct' | 'proxies'
+
+/** Whom to message for a player who cannot sign in (`GET /chat/dm-proxies`). */
+export const asDmProxies = asObject({
+  player: asObject({ userId: asUserId, shortName: asString }),
+  kind: asLiteral('guardians', 'coaches'),
+  /** No account to sign in with, or one, under 13; an older server says neither. */
+  why: asOptional(asLiteral('noAccount', 'tooYoung'), 'noAccount'),
+  people: asArray(asChatPerson)
+})
+export type DmProxies = ReturnType<typeof asDmProxies>
+
+const asDmReach = asObject({
+  reach: asEither(asLiteral(null), asLiteral('direct', 'proxies'))
+})
 
 export const asChatBlock = asObject({
   userId: asUserId,
@@ -970,6 +1059,7 @@ export interface ChatMessageEnvelope {
   senderIdentityId: string
   targetIds?: string[]
   attachmentIds?: string[]
+  previewAttachmentId?: string
   nonce: string
   ciphertext: string
   signature: string
@@ -1110,12 +1200,14 @@ export const asGameDetail = withEventMetadata(
                 asObject({
                   userId: asString,
                   name: asString,
-                  avatarUrl: asOptional(asNullable(asString))
+                  avatarUrl: asOptional(asNullable(asString)),
+                  openable: asOptional(asBoolean)
                 }),
                 asLiteral(null)
               )
             })
-          )
+          ),
+          leagueId: asOptional(asString)
         }),
         asLiteral(null)
       ),
@@ -1865,10 +1957,13 @@ export const asPlayerDetail = asObject({
   throws: asOptional(asThrows, null),
   /**
    * `YYYY-MM`, or null when nobody has set it. Absent for anybody who may
-   * not set it: only the team's administrators and coaches and the
-   * player's guardians see it.
+   * not set it: only site administrators and the player's guardians see it.
    */
   birthMonth: asOptional(asNullable(asString)),
+  /** Beside `birthMonth`: the band it and `is_adult` give. */
+  ageBand: asOptional(asLiteral('unknown', 'under13', 'minor', 'adult')),
+  /** Whether the caller may clear it: a site administrator. */
+  mayClearAge: asOptional(asBoolean, false),
   teams: asArray(asPlayerTeam)
 })
 export type PlayerDetail = ReturnType<typeof asPlayerDetail>
@@ -2235,6 +2330,17 @@ export interface GamesPageQuery {
    * From the `nextCursor` or `prevCursor` of the same list. It carries the
    * list's order, so `order` may be left out, and one that disagrees is a 400.
    */
+  cursor?: string
+  limit?: number
+}
+
+/**
+ * How a page of the umpire schedule opens: on the next game (`next`) or on
+ * one game by its id (the next game when that game is not listed), or from
+ * a cursor of the same read.
+ */
+export interface UmpirePageAsk {
+  around?: 'next' | string
   cursor?: string
   limit?: number
 }
@@ -2896,42 +3002,70 @@ export type ProfileSection = Omit<
  * people list: who they are, the players they are a guardian of there, and
  * what they hold at that level and the ones above it.
  */
-export const asPersonProfile = asObject({
-  context: asObject({ kind: asPeopleLevel, id: asString, name: asString }),
-  person: asObject({
-    userId: asUserId,
-    shortName: asString,
-    /** Their whole name, for a viewer who may read it; otherwise null. */
-    fullName: asNullable(asString),
-    avatarUrl: asNullable(asString),
-    /** Whether they can hold a role: an account that signs in. */
-    canHoldRoles: asBoolean
-  }),
-  /** The players they guard who play at this level, each with a team. */
-  guardianOf: asArray(
-    asObject({
+export const asPersonProfile = withoutAbsentAvailability(
+  asObject({
+    context: asObject({ kind: asPeopleLevel, id: asString, name: asString }),
+    person: asObject({
       userId: asUserId,
       shortName: asString,
+      /** Their whole name, for a viewer who may read it; otherwise null. */
+      fullName: asNullable(asString),
       avatarUrl: asNullable(asString),
-      teamId: asString
-    })
-  ),
-  sections: asArray(asProfileSection),
-  viewer: asObject({
-    /** An administrator, coach or assistant of the level: the role switches. */
-    manages: asBoolean,
-    /** An administrator of it: the Admin row too. */
-    admin: asBoolean,
+      /** Whether they can hold a role: an account that signs in. */
+      canHoldRoles: asBoolean
+    }),
+    /** The players they guard who play at this level, each with a team. */
+    guardianOf: asArray(
+      asObject({
+        userId: asUserId,
+        shortName: asString,
+        avatarUrl: asNullable(asString),
+        teamId: asString
+      })
+    ),
+    sections: asArray(asProfileSection),
+    viewer: asObject({
+      /** An administrator, coach or assistant of the level: the role switches. */
+      manages: asBoolean,
+      /** An administrator of it: the Admin row too. */
+      admin: asBoolean,
+      /**
+       * The signed-in person, including a merged id of theirs. Absent means no.
+       */
+      self: asOptional(asBoolean, false)
+    }),
     /**
-     * The signed-in person, including a merged id of theirs. Absent means no.
+     * On a league profile, the person's saved umpire availability filter for
+     * the league (null when none is saved), for the person themselves and the
+     * league's admins while the person holds its umpire role. Absent for
+     * everyone else and on team and season profiles.
      */
-    self: asOptional(asBoolean, false)
+    umpireAvailability: asOptionalUmpireAvailability
   })
-})
+)
+/** Narrows a league's umpire list by saved availability filters. */
+export interface UmpireAvailabilityQuery {
+  /** An ISO time the game starts. */
+  availableAt?: string
+  durationMinutes?: number
+  /** 0 is Monday … 6 is Sunday; goes with `time`. */
+  day?: number
+  /** `HH:mm`; goes with `day`. */
+  time?: string
+  level?: string
+  /** People with no saved filter are left out. */
+  strict?: boolean
+}
+export type UmpireCommitment = ReturnType<
+  typeof asUmpireCommitments
+>['commitments'][number]
 export type PersonProfile = Omit<
   ReturnType<typeof asPersonProfile>,
-  'sections'
-> & { sections: ProfileSection[] }
+  'sections' | 'umpireAvailability'
+> & {
+  sections: ProfileSection[]
+  umpireAvailability?: UmpireAvailability | null
+}
 
 /** A season's or league's people, and what this viewer may do with them. */
 export const asLevelPeople = asObject({
@@ -3080,6 +3214,14 @@ export const asHealth = asObject({
   version: asString,
   database: asLiteral('ok', 'unreachable'),
   migrations: asNumber,
+  apiRateLimits: asOptional(
+    asObject({
+      mode: asLiteral('off', 'observe', 'enforce'),
+      readiness: asLiteral('off', 'checking', 'ready', 'degraded', 'failed'),
+      fault: asOptional(asString),
+      degradedMs: asNumber
+    })
+  ),
   dictation: asOptional(asBoolean, false),
   dictationModels: asOptional(asArray(asString), []),
   /** Whether the replay's announcer can speak; absent from an older server. */
@@ -3097,8 +3239,9 @@ export const asHealth = asObject({
 })
 export type Health = Omit<
   ReturnType<typeof asHealth>,
-  'narration' | 'tess' | 'replayPitchSec'
+  'narration' | 'tess' | 'replayPitchSec' | 'apiRateLimits'
 > & {
+  apiRateLimits?: ReturnType<typeof asHealth>['apiRateLimits']
   narration?: boolean
   tess?: boolean
   replayPitchSec?: number
@@ -3309,22 +3452,31 @@ const asTessChangeShape = asObject({
    * it, in milliseconds. The app counts from when it received it, since its
    * own clock need not agree with the server's.
    */
-  expiresInMs: asOptional(asNumber)
+  expiresInMs: asOptional(asNumber),
+  /** How long to wait before confirming this pending change again. */
+  retryAfterSec: asOptional(asNumber)
 })
 export type TessChange = Omit<
   ReturnType<typeof asTessChangeShape>,
-  'details' | 'expiresAt' | 'expiresInMs'
-> & { details?: TessChangeDetail[]; expiresAt?: string; expiresInMs?: number }
+  'details' | 'expiresAt' | 'expiresInMs' | 'retryAfterSec'
+> & {
+  details?: TessChangeDetail[]
+  expiresAt?: string
+  expiresInMs?: number
+  retryAfterSec?: number
+}
 /**
  * A change, without `details` when it has none, nor `expiresAt` and
  * `expiresInMs` when none is due.
  */
 export const asTessChange: Cleaner<TessChange> = raw => {
-  const { details, expiresAt, expiresInMs, ...change } = asTessChangeShape(raw)
+  const { details, expiresAt, expiresInMs, retryAfterSec, ...change } =
+    asTessChangeShape(raw)
   return {
     ...change,
     ...(details == null || details.length === 0 ? {} : { details }),
     ...(expiresAt == null ? {} : { expiresAt }),
+    ...(retryAfterSec == null ? {} : { retryAfterSec }),
     ...(expiresInMs == null ? {} : { expiresInMs })
   }
 }
@@ -3589,6 +3741,16 @@ export interface RequestOptions {
    */
   offlineFirst?: boolean
   /**
+   * What the device stored for the read, at once, or `notStored` at once
+   * when it stored nothing; the server is asked behind it either way, and
+   * its answer stored. For the scoring screen as it opens, which waits on
+   * the network for nothing (#358). Once an answer is stored for a read
+   * that had none, the `onStoredChanged` listeners of `gameId` are told
+   * `'details'`. With `waitMs`, nothing stored waits that long for the
+   * server's answer first. A client that stores nothing reads the server.
+   */
+  storedOrNothing?: { gameId: string; waitMs?: number }
+  /**
    * The server's answer, or the failure: never the phone's stored copy in
    * place of an answer that did not come. For the phone's read behind a
    * stored answer, which must know whether the server was reached.
@@ -3626,6 +3788,23 @@ export const SLOWEST_BODY_BYTES_PER_SECOND = 8 * 1024
 export class DeadlinePassed extends Error {}
 
 /**
+ * A body that streams, and the decoder its bytes need: what a browser's or
+ * Node's `fetch` gives and React Native's does not, so typed here for the
+ * phone's build, which has no DOM library.
+ */
+interface StreamedResponse {
+  body?: {
+    getReader?: () => {
+      read: () => Promise<{ done: boolean; value?: Uint8Array }>
+      cancel: () => Promise<void>
+    }
+  } | null
+}
+type BodyDecoder = new () => {
+  decode: (input?: Uint8Array, options?: { stream?: boolean }) => string
+}
+
+/**
  * Reads `response`'s body as text, giving up once nothing of it has arrived
  * for `idleMs`. Where the body streams, each chunk starts the wait again, so
  * a long answer on a slow link is read to its end; where it does not, the
@@ -3636,7 +3815,11 @@ export async function bodyOf(
   response: Response,
   idleMs: number
 ): Promise<string> {
-  const reader = response.body?.getReader?.()
+  const Decoder = (globalThis as { TextDecoder?: BodyDecoder }).TextDecoder
+  const reader =
+    Decoder == null
+      ? undefined
+      : (response as StreamedResponse).body?.getReader?.()
   let timer: ReturnType<typeof setTimeout> | undefined
   const idle = async (ms: number): Promise<never> =>
     await new Promise<never>((_resolve, reject) => {
@@ -3647,7 +3830,7 @@ export async function bodyOf(
       ;(timer as { unref?: () => void }).unref?.()
     })
   try {
-    if (reader == null) {
+    if (reader == null || Decoder == null) {
       const length = Number(response.headers.get('content-length') ?? 0)
       const read = response.text()
       read.catch(() => undefined)
@@ -3661,7 +3844,7 @@ export async function bodyOf(
         )
       ])
     }
-    const decoder = new TextDecoder()
+    const decoder = new Decoder()
     let text = ''
     for (;;) {
       const next = reader.read()
@@ -3687,16 +3870,20 @@ export const UPLOAD_BODY_CHARS = 64 * 1024
  */
 export type StoredChange = 'game' | 'details'
 
-/** How a read takes `storedFirst` or `offlineFirst`, for the screens that ask for one. */
+/** How a read takes `storedFirst`, `offlineFirst` or `storedOrNothing`, for the screens that ask for one. */
 export interface ReadOptions {
   storedFirst?: boolean
   offlineFirst?: boolean
+  storedOrNothing?: { gameId: string; waitMs?: number }
 }
 
 function readOptions(options: ReadOptions | undefined): RequestOptions {
   return {
     ...(options?.storedFirst === true ? { storedFirst: true } : {}),
-    ...(options?.offlineFirst === true ? { offlineFirst: true } : {})
+    ...(options?.offlineFirst === true ? { offlineFirst: true } : {}),
+    ...(options?.storedOrNothing == null
+      ? {}
+      : { storedOrNothing: options.storedOrNothing })
   }
 }
 
@@ -3777,14 +3964,22 @@ class TimedOut extends DeadlinePassed {
   }
 }
 
-/** A device's own two notification switches, as its Account shows them. */
+/** A device's own three notification switches, as its Account shows them. */
 export interface PushSwitches {
   messages: boolean
   rsvpEvents: boolean
+  /** "Notify for league management": League management notices. */
+  leagueManagement: boolean
 }
 
-/** `POST /me/push-registrations`: one device's push address and switches. */
-export interface PushRegistration extends PushSwitches {
+/**
+ * `POST /me/push-registrations`: one device's push address and switches.
+ * `leagueManagement` left out is on.
+ */
+export interface PushRegistration
+  extends
+    Omit<PushSwitches, 'leagueManagement'>,
+    Partial<Pick<PushSwitches, 'leagueManagement'>> {
   platform: 'ios' | 'android' | 'web'
   /** An APNs or FCM token, or a browser's `PushSubscription` as JSON. */
   address: string
@@ -4113,6 +4308,7 @@ export const asWallTimeline: Cleaner<WallTimeline> = asObject({
 export interface BoardStep {
   /** Milliseconds, on the server's clock. */
   at: number
+  /** Includes the last explicit exit reading as of `at`, for playback on the video clock. */
   state: ScoreboardState
 }
 
@@ -4215,6 +4411,18 @@ function statisticsPath(
   return `/games/${encodeURIComponent(gameId)}/box-score?${params}`
 }
 
+/** A sponsored row as an administrator places it. */
+export interface SponsorRowInput {
+  logoMediaId: string
+  backgroundMediaId: string
+  title: string
+  message: string
+  url: string
+  textColor: SponsoredTextColor
+  /** ISO date-time. */
+  startsAt: string
+}
+
 export class TeamStationClient {
   private readonly statisticsRequests = new Map<
     string,
@@ -4284,9 +4492,41 @@ export class TeamStationClient {
     )
   }
 
+  /** The caller's own Umpire Management Notifications for a league they administer. */
+  async umpireNotifications(
+    league: string
+  ): Promise<UmpireNotificationSettings> {
+    return await this.request(
+      'GET',
+      `/leagues/${encodeURIComponent(league)}/umpire-notifications`,
+      asUmpireNotificationSettings
+    )
+  }
+
+  /**
+   * Changes the caller's own Umpire Management Notifications for a league
+   * they administer; a field left out keeps its value. Answers them all.
+   */
+  async setUmpireNotifications(
+    league: string,
+    change: Partial<UmpireNotificationSettings>
+  ): Promise<UmpireNotificationSettings> {
+    return await this.request(
+      'PUT',
+      `/leagues/${encodeURIComponent(league)}/umpire-notifications`,
+      asUmpireNotificationSettings,
+      change
+    )
+  }
+
+  /** `sort` null goes back to the built-in default; `[]` is the empty sort. */
   async setUmpireSettings(
     league: string,
-    settings: { management?: boolean; credits?: boolean }
+    settings: {
+      management?: boolean
+      credits?: boolean
+      sort?: UmpireSortKey[] | null
+    }
   ): Promise<UmpireSettings> {
     return await this.request(
       'PUT',
@@ -4401,6 +4641,24 @@ export class TeamStationClient {
     ).seasons
   }
 
+  /**
+   * Saves the league's season order: `seasonIds`, current and upcoming
+   * seasons first to last. The league's other seasons lose their position.
+   */
+  async setUmpireSeasonPriority(
+    league: string,
+    seasonIds: string[]
+  ): Promise<UmpireSeason[]> {
+    return (
+      await this.request(
+        'PUT',
+        `/leagues/${encodeURIComponent(league)}/umpire-season-priority`,
+        asUmpireSeasons,
+        { seasonIds }
+      )
+    ).seasons
+  }
+
   async setUmpireRequirements(
     league: string,
     requirement: {
@@ -4417,14 +4675,73 @@ export class TeamStationClient {
     )
   }
 
-  async umpirePeople(league: string, query?: string): Promise<UmpirePerson[]> {
+  /**
+   * The league's umpires (admin only), or with `query` the people who could
+   * be made one. `availability` narrows the umpire list by their saved
+   * filters; it is ignored with `query`, whose candidates have none.
+   */
+  async umpirePeople(
+    league: string,
+    query?: string,
+    availability?: UmpireAvailabilityQuery
+  ): Promise<UmpirePerson[]> {
+    const params = new URLSearchParams()
+    for (const [key, value] of Object.entries(availability ?? {}))
+      if (value != null) params.set(key, String(value))
+    const search = params.toString() === '' ? '' : `?${params.toString()}`
     return (
       await this.request(
         'GET',
-        `/leagues/${encodeURIComponent(league)}/${query == null ? 'umpires' : `umpire-candidates?q=${encodeURIComponent(query)}`}`,
+        `/leagues/${encodeURIComponent(league)}/${query == null ? `umpires${search}` : `umpire-candidates?q=${encodeURIComponent(query)}`}`,
         asUmpirePeople
       )
     ).people
+  }
+
+  /** The signed-in person's saved umpire availability filter for a league. */
+  async umpireAvailability(league: string): Promise<UmpireAvailability | null> {
+    return (
+      await this.request(
+        'GET',
+        `/leagues/${encodeURIComponent(league)}/me/umpire-availability`,
+        asUmpireAvailabilityAnswer
+      )
+    ).availability
+  }
+
+  /** Saves the person's filter for a league; null clears it. */
+  async saveUmpireAvailability(
+    league: string,
+    availability: UmpireAvailability | null
+  ): Promise<UmpireAvailability | null> {
+    return (
+      await this.request(
+        'PUT',
+        `/leagues/${encodeURIComponent(league)}/me/umpire-availability`,
+        asUmpireAvailabilityAnswer,
+        { availability }
+      )
+    ).availability
+  }
+
+  /**
+   * An umpire's games from `from` to `to` (ISO times, at most 31 days
+   * apart), in the leagues the caller administers (admin only).
+   */
+  async umpireCommitments(
+    league: string,
+    userId: string,
+    from: string,
+    to: string
+  ): Promise<UmpireCommitment[]> {
+    const params = new URLSearchParams({ from, to })
+    return (
+      await this.request(
+        'GET',
+        `/leagues/${encodeURIComponent(league)}/umpires/${encodeURIComponent(userId)}/commitments?${params.toString()}`,
+        asUmpireCommitments
+      )
+    ).commitments
   }
 
   async saveUmpires(
@@ -4489,7 +4806,7 @@ export class TeamStationClient {
   async umpireSchedulePage(
     league: string,
     query = '',
-    page: Pick<GamesPageQuery, 'around' | 'cursor' | 'limit'> = {}
+    page: UmpirePageAsk = {}
   ): Promise<UmpireSchedulePage> {
     const params = umpireScheduleParams(query)
     params.set('paged', '1')
@@ -4642,7 +4959,7 @@ export class TeamStationClient {
   }
 
   /** A node administrator sets every node setting at once. */
-  async setNodeSettings(settings: NodeSettings): Promise<NodeSettings> {
+  async setNodeSettings(settings: NodeSettingsSave): Promise<NodeSettings> {
     return await this.request('PUT', '/node/settings', asNodeSettings, settings)
   }
 
@@ -4654,6 +4971,25 @@ export class TeamStationClient {
   /** A node administrator removes the Jev API key. */
   async clearJevKey(): Promise<void> {
     await this.request('DELETE', '/node/jev-key', asUnknownOk)
+  }
+
+  /**
+   * A node administrator replaces the sponsor sample video, which the
+   * previews of a league with no footage play. The server only checks it:
+   * one that does not fit is refused with the screen's sentence. Answers the
+   * node's sponsor settings, with the new `sampleKey`.
+   */
+  async uploadSponsorSample(
+    contentType: string,
+    bytes: Uint8Array
+  ): Promise<SponsorSettings> {
+    return await this.request(
+      'PUT',
+      '/node/sponsor-sample',
+      asSponsorSettings,
+      bytes,
+      { headers: { 'content-type': contentType } }
+    )
   }
 
   /** Whether a game's board shows over its videos, and where. */
@@ -4729,6 +5065,11 @@ export class TeamStationClient {
    * reads (`updateRequired`), so the app can say to update it.
    */
   onUpdateRequired?: () => void
+  /**
+   * Told when a chat call is refused because the person has given no age
+   * (`ageRequired`), so the app can read the age again and ask for it.
+   */
+  onAgeRequired?: () => void
 
   constructor(options: ClientOptions) {
     this.baseUrl = options.baseUrl.replace(/\/+$/, '')
@@ -4811,14 +5152,19 @@ export class TeamStationClient {
     id: string,
     change: Partial<PushSwitches>
   ): Promise<PushSwitches> {
-    const { messages, rsvpEvents } = await this.request(
+    const { messages, rsvpEvents, leagueManagement } = await this.request(
       'PATCH',
       `/me/push-registrations/${encodeURIComponent(id)}`,
-      asObject({ messages: asBoolean, rsvpEvents: asBoolean }),
+      asObject({
+        messages: asBoolean,
+        rsvpEvents: asBoolean,
+        // A server from before League management has it on for every device.
+        leagueManagement: asOptional(asBoolean, true)
+      }),
       change,
       { deadline: true, keepsOffline: true }
     )
-    return { messages, rsvpEvents }
+    return { messages, rsvpEvents, leagueManagement }
   }
 
   /**
@@ -4835,16 +5181,23 @@ export class TeamStationClient {
     )
   }
 
-  /** Whether this account has unlocked chat, and how. */
-  async chatAge(): Promise<ChatAge> {
-    return await this.request('GET', '/me/account/chat-age', asChatAge)
+  /** The signed-in person's age band, and how they gave it. */
+  async myAge(): Promise<AgeView> {
+    return await this.request('GET', '/me/account/age', asAgeView)
   }
 
-  /** Unlocks chat for this account; the first confirmation stands. */
-  async confirmChatAge(source: ChatAgeSource): Promise<ChatAge> {
-    return await this.request('PUT', '/me/account/chat-age', asChatAge, {
-      source
-    })
+  /**
+   * The person's first answer: a year and month of birth, 18 or older, or
+   * Apple's range alone when it says 18 or older; each with the device's
+   * Apple range when it has one.
+   */
+  async setMyAge(
+    body:
+      | { year: number; month: number; apple?: AppleRange }
+      | { adult: true; apple?: AppleRange }
+      | { apple: AppleRange }
+  ): Promise<AgeView> {
+    return await this.request('PUT', '/me/account/age', asAgeView, body)
   }
 
   async buildsLink(): Promise<string | undefined> {
@@ -5706,12 +6059,60 @@ export class TeamStationClient {
     )
   }
 
+  /**
+   * The games this phone keeps to score with no signal: at most three, as the
+   * server chooses them, each with its schedule row. `held` names the games
+   * the phone keeps now, so one under way stays kept.
+   */
+  async offlineScoring(held: string[] = []): Promise<{
+    games: Array<{
+      id: string
+      startAt: string
+      homeTeamId: string
+      awayTeamId: string
+      started: boolean
+      schedule: SeasonGame | null
+    }>
+    nextBoundary: string | null
+    digest: string
+  }> {
+    const query =
+      held.length === 0
+        ? ''
+        : `?held=${held.map(id => encodeURIComponent(id)).join(',')}`
+    return await this.request(
+      'GET',
+      `/me/offline-scoring${query}`,
+      asObject({
+        games: asArray(
+          asObject({
+            id: asString,
+            startAt: asString,
+            homeTeamId: asString,
+            awayTeamId: asString,
+            started: asBoolean,
+            schedule: asNullable(asSeasonGame)
+          })
+        ),
+        nextBoundary: asNullable(asString),
+        digest: asString
+      })
+    )
+  }
+
+  /**
+   * Whether anything waits in Notifications. It never changes the client's
+   * `offline` (`keepsOffline`): the bell is one small read, and a slow
+   * answer to it says nothing about the rest of the app's requests.
+   */
   async hasNotifications(): Promise<boolean> {
     return (
       await this.request(
         'GET',
         '/me/notifications/summary',
-        asObject({ hasPending: asBoolean })
+        asObject({ hasPending: asBoolean }),
+        undefined,
+        { keepsOffline: true }
       )
     ).hasPending
   }
@@ -7323,20 +7724,19 @@ export class TeamStationClient {
   }
 
   /**
-   * Sets a player's year and month of birth, never a day, or clears it with
-   * null. Answers the month as `YYYY-MM`, or null.
+   * Changes a person's age, as a guardian or a site administrator: a year and
+   * month of birth (never a day), `{ adult: true }`, or null to clear it.
    */
-  async setBirthMonth(
+  async setAge(
     userId: string,
-    birth: { year: number; month: number } | null
-  ): Promise<string | null> {
-    const answer = await this.request(
+    age: { year: number; month: number } | { adult: true } | null
+  ): Promise<PersonAge> {
+    return await this.request(
       'PUT',
-      `/players/${encodeURIComponent(userId)}/birth-month`,
-      asObject({ birthMonth: asNullable(asString) }),
-      birth ?? { year: null, month: null }
+      `/people/${encodeURIComponent(userId)}/age`,
+      asPersonAge,
+      age ?? { year: null, month: null }
     )
-    return answer.birthMonth
   }
 
   /** Says whether a league is a SafeSport Local Affiliated Organization. */
@@ -7367,7 +7767,7 @@ export class TeamStationClient {
     return await this.request(
       'GET',
       '/chat/conversations',
-      asArray(asChatConversation)
+      ofKnownKinds(asChatConversation, row => row.kind)
     )
   }
 
@@ -7436,6 +7836,29 @@ export class TeamStationClient {
       'GET',
       `/chat/dm-candidates?q=${encodeURIComponent(query)}${userId == null ? '' : `&userId=${encodeURIComponent(userId)}`}`,
       asArray(asChatPerson)
+    )
+  }
+
+  /**
+   * How the signed-in person can message `userId`: `direct`, `proxies` (a
+   * player who cannot sign in, through their guardians or coaches), or null.
+   */
+  async dmReach(userId: string): Promise<MessageReach | null> {
+    return (
+      await this.request(
+        'GET',
+        `/chat/dm-reach?userId=${encodeURIComponent(userId)}`,
+        asDmReach
+      )
+    ).reach
+  }
+
+  /** Whom the signed-in person may message for a player who cannot sign in. */
+  async dmProxies(userId: string): Promise<DmProxies> {
+    return await this.request(
+      'GET',
+      `/chat/dm-proxies?userId=${encodeURIComponent(userId)}`,
+      asDmProxies
     )
   }
 
@@ -7720,7 +8143,15 @@ export class TeamStationClient {
     return await this.request(
       'POST',
       `${chatPath(conversationId)}/messages`,
-      asChatMessage,
+      raw => {
+        try {
+          return asChatMessage(raw)
+        } catch {
+          // A successful POST can already be committed. An unreadable receipt
+          // is retried with the same signed message ID.
+          throw new HttpError('internal', 'Unreadable chat delivery receipt')
+        }
+      },
       envelope
     )
   }
@@ -7842,7 +8273,10 @@ export class TeamStationClient {
     return await this.request(
       'GET',
       `/admin/chat/reports${open ? '?open=true' : ''}`,
-      asArray(asChatReport)
+      ofKnownKinds(
+        asChatReport,
+        row => (row.conversation as { kind?: unknown } | undefined)?.kind
+      )
     )
   }
 
@@ -8546,6 +8980,174 @@ export class TeamStationClient {
     xhr.send(body === undefined ? undefined : JSON.stringify(body))
   }
 
+  /** What a league holds for sponsors, for its administrators. */
+  async sponsorState(leagueId: string): Promise<SponsorState> {
+    return await this.request(
+      'GET',
+      `/leagues/${encodeURIComponent(leagueId)}/sponsors`,
+      asSponsorState
+    )
+  }
+
+  /**
+   * Uploads a shrunk logo, reel or sponsored row picture. The server only
+   * checks it: one that does not fit is refused with the screen's sentence.
+   */
+  async uploadSponsorMedia(
+    leagueId: string,
+    purpose: SponsorMediaPurpose,
+    contentType: string,
+    bytes: Uint8Array
+  ): Promise<UploadedSponsorMedia> {
+    return await this.request(
+      'POST',
+      `/leagues/${encodeURIComponent(leagueId)}/sponsors/media?purpose=${purpose}`,
+      asUploadedSponsorMedia,
+      bytes,
+      { headers: { 'content-type': contentType } }
+    )
+  }
+
+  /** Lists an uploaded logo with `allocation` of the league's credits. */
+  async addSponsorLogo(
+    leagueId: string,
+    logo: { mediaId: string; name: string; allocation: number }
+  ): Promise<SponsorState> {
+    return await this.request(
+      'POST',
+      `/leagues/${encodeURIComponent(leagueId)}/sponsors/logos`,
+      asSponsorState,
+      logo
+    )
+  }
+
+  async setSponsorLogoAllocation(
+    logoId: string,
+    allocation: number
+  ): Promise<SponsorState> {
+    return await this.request(
+      'PATCH',
+      `/sponsors/logos/${encodeURIComponent(logoId)}`,
+      asSponsorState,
+      { allocation }
+    )
+  }
+
+  /** A used logo turns inactive; an unused one is removed. */
+  async deactivateSponsorLogo(logoId: string): Promise<SponsorState> {
+    return await this.request(
+      'POST',
+      `/sponsors/logos/${encodeURIComponent(logoId)}/deactivate`,
+      asSponsorState
+    )
+  }
+
+  /** Lists an uploaded reel with `allocation` of the league's broadcasts. */
+  async addSponsorReel(
+    leagueId: string,
+    reel: { mediaId: string; name: string; allocation: number }
+  ): Promise<SponsorState> {
+    return await this.request(
+      'POST',
+      `/leagues/${encodeURIComponent(leagueId)}/sponsors/reels`,
+      asSponsorState,
+      reel
+    )
+  }
+
+  async setSponsorReelAllocation(
+    reelId: string,
+    allocation: number
+  ): Promise<SponsorState> {
+    return await this.request(
+      'PATCH',
+      `/sponsors/reels/${encodeURIComponent(reelId)}`,
+      asSponsorState,
+      { allocation }
+    )
+  }
+
+  /** A used reel turns inactive; an unused one is removed. */
+  async deactivateSponsorReel(reelId: string): Promise<SponsorState> {
+    return await this.request(
+      'POST',
+      `/sponsors/reels/${encodeURIComponent(reelId)}/deactivate`,
+      asSponsorState
+    )
+  }
+
+  /** Places a sponsored row in the league's event stream, using a slot. */
+  async addSponsorRow(
+    leagueId: string,
+    row: SponsorRowInput
+  ): Promise<SponsorState> {
+    return await this.request(
+      'POST',
+      `/leagues/${encodeURIComponent(leagueId)}/sponsors/rows`,
+      asSponsorState,
+      row
+    )
+  }
+
+  /**
+   * Changes a row within 24 hours of placing it. A picture left out keeps
+   * the row's current one.
+   */
+  async editSponsorRow(
+    rowId: string,
+    patch: Partial<SponsorRowInput>
+  ): Promise<SponsorState> {
+    return await this.request(
+      'PATCH',
+      `/sponsors/rows/${encodeURIComponent(rowId)}`,
+      asSponsorState,
+      patch
+    )
+  }
+
+  /** Deletes a row: its slot returns within 24 hours of placing it. */
+  async deleteSponsorRow(rowId: string): Promise<SponsorState> {
+    return await this.request(
+      'DELETE',
+      `/sponsors/rows/${encodeURIComponent(rowId)}`,
+      asSponsorState
+    )
+  }
+
+  /** The video the league's sponsor previews play, and where they place things. */
+  async sponsorSample(leagueId: string): Promise<SampleVideo> {
+    return await this.request(
+      'GET',
+      `/leagues/${encodeURIComponent(leagueId)}/sponsors/sample`,
+      asSampleVideo
+    )
+  }
+
+  /**
+   * The sponsorship a game's players draw: its league's logo and reels, and
+   * where the node's settings put them.
+   */
+  async gameSponsors(gameId: string): Promise<GameSponsors> {
+    return await this.request(
+      'GET',
+      `/games/${encodeURIComponent(gameId)}/sponsors`,
+      asGameSponsors
+    )
+  }
+
+  /**
+   * The sponsored rows of every league that manages a team in a Schedule: a
+   * team's, a season's, or the signed-in person's own. A team or season read
+   * `public` needs nobody signed in.
+   */
+  async sponsorRows(query: SponsorRowsQuery): Promise<SponsoredRow[]> {
+    const params =
+      'scope' in query
+        ? 'scope=me'
+        : `${'team' in query ? `team=${encodeURIComponent(query.team)}` : `season=${encodeURIComponent(query.season)}`}${query.public === true ? '&public=1' : ''}`
+    return await this.request('GET', `/sponsor-rows?${params}`, asSponsoredRows)
+  }
+
   private async requestUnobserved<T>(
     method: string,
     path: string,
@@ -8556,13 +9158,17 @@ export class TeamStationClient {
     const headers: Record<string, string> = {
       ...options.headers,
       accept: 'application/json',
-      [SCORING_FEATURE_HEADER]: SCORING_FEATURES
+      [SCORING_FEATURE_HEADER]: SCORING_FEATURES,
+      [CHAT_KINDS_HEADER]: NEWER_CHAT_KINDS.join(',')
     }
-    // Bytes (an attachment's part) go as they are; anything else as JSON.
+    // Bytes (an attachment's part, a sponsor upload) go as they are, with
+    // the type the caller names or none in particular; anything else as JSON.
     const bytes = body instanceof Uint8Array ? body : undefined
     if (body !== undefined) {
       headers['content-type'] =
-        bytes != null ? 'application/octet-stream' : 'application/json'
+        bytes != null
+          ? (options.headers?.['content-type'] ?? 'application/octet-stream')
+          : 'application/json'
     }
     if (this.analyticsApp != null)
       headers['x-teamstation-app'] = this.analyticsApp
@@ -8848,6 +9454,7 @@ export class TeamStationClient {
   /** A refusal, after telling `onUpdateRequired` of one this build is too old for. */
   private refusal(error: HttpError): HttpError {
     if (isUpdateRequired(error)) this.onUpdateRequired?.()
+    if (isAgeRequired(error)) this.onAgeRequired?.()
     return error
   }
 }

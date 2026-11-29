@@ -1,12 +1,17 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { installedNativeUrl } from '../test/installedNativeUrl'
 import {
+  appStoreProduct,
   asNodeSettings,
   asNodeSettingsUpdate,
   asScoreboardOverlay,
+  asSponsorSettings,
   defaultNodeSettings,
+  defaultSponsorSettings,
   type NodeSettings,
+  sampleUploadedOn,
   utcStartOf
 } from './nodeSettings'
 
@@ -44,9 +49,215 @@ describe('node settings', function () {
         mergeWithinSec: 5,
         tailSec: 5
       },
-      distribution: { betaBuildsUrl: '', appStoreUrl: '' },
-      jev: { configured: false }
+      distribution: { betaBuildsUrl: '', appStoreUrl: '', iosAppStoreUrl: '' },
+      jev: { configured: false },
+      sponsors: defaultSponsorSettings
     })
+  })
+
+  describe('U39 sponsor settings', function () {
+    it('places every logo 5% in from the top and side within 25%, every reel within a third, and plays the default clip', function () {
+      const logo = { side: 0.05, top: 0.05, maxWidth: 0.25, maxHeight: 0.25 }
+      const reel = { maxWidth: 1 / 3, maxHeight: 1 / 3 }
+      expect(defaultSponsorSettings).deep.equals({
+        logo: { single: logo, grid: logo, tv: logo, portrait: logo },
+        reel: {
+          portrait12: reel,
+          portrait3: reel,
+          portrait4: reel,
+          landscape1: reel,
+          landscape2: reel,
+          landscape3: reel,
+          landscape4: reel
+        },
+        sampleKey: null
+      })
+    })
+
+    it('defaults sponsors for a server from before them, and leaves them out of an older app’s save', function () {
+      const { sponsors: _sponsors, ...older } = defaultNodeSettings
+      expect(asNodeSettings(older).sponsors).deep.equals(defaultSponsorSettings)
+      expect(asNodeSettingsUpdate(older)).not.has.property('sponsors')
+      const placed = with_(settings => {
+        settings.sponsors.logo.grid.side = 0.1
+        settings.sponsors.reel.landscape1.maxWidth = 0.25
+        settings.sponsors.sampleKey = 'sponsors/sample/2026-11-25-smd_a-b_C.mp4'
+      })
+      expect(asNodeSettings(placed)).deep.equals(placed)
+      // A save's sample key is dropped: the sample is the upload's. Only
+      // null, for the default clip, is kept.
+      const { sampleKey: _key, ...overlay } = (placed as NodeSettings).sponsors
+      expect(asNodeSettingsUpdate(placed).sponsors).deep.equals(overlay)
+      expect(
+        asNodeSettingsUpdate({
+          ...(placed as NodeSettings),
+          sponsors: overlay
+        }).sponsors
+      ).deep.equals(overlay)
+      expect(
+        asNodeSettingsUpdate({
+          ...(placed as NodeSettings),
+          sponsors: { ...overlay, sampleKey: null }
+        }).sponsors
+      ).deep.equals({ ...overlay, sampleKey: null })
+    })
+
+    it('refuses a margin of 1.2, a negative width, a missing placement and a sample key outside the samples', function () {
+      expect(
+        refused(
+          with_(settings => {
+            settings.sponsors.logo.single.side = 1.2
+          })
+        )
+      ).equals('single side must be a number from 0 to under 1')
+      expect(
+        refused(
+          with_(settings => {
+            settings.sponsors.logo.tv.maxWidth = -0.1
+          })
+        )
+      ).equals('tv maxWidth must be a number above 0, up to 1')
+      expect(
+        refused(
+          with_(settings => {
+            settings.sponsors.reel.portrait3.maxHeight = -0.5
+          })
+        )
+      ).equals('portrait3 maxHeight must be a number above 0, up to 1')
+      const { landscape4: _gone, ...fewer } = defaultSponsorSettings.reel
+      expect(() =>
+        asSponsorSettings({ ...defaultSponsorSettings, reel: fewer })
+      ).throws('the landscape4 reel must be an object')
+      for (const sampleKey of [
+        'sponsors/lea_a/smd_b.mp4',
+        'sponsors/sample/../secret.mp4',
+        'sponsors/sample/clip.mov',
+        7
+      ])
+        expect(() =>
+          asSponsorSettings({ ...defaultSponsorSettings, sampleKey })
+        ).throws('sponsors.sampleKey must be a sample video object')
+      expect(
+        asSponsorSettings({
+          logo: defaultSponsorSettings.logo,
+          reel: defaultSponsorSettings.reel
+        }).sampleKey
+      ).equals(null)
+    })
+
+    it('reads an uploaded sample’s day from its key, and none from the default', function () {
+      expect(sampleUploadedOn('sponsors/sample/2026-11-25-smd_abc.mp4')).equals(
+        '2026-11-25'
+      )
+      expect(sampleUploadedOn('sponsors/sample/default.mp4')).equals(null)
+      expect(sampleUploadedOn(null)).equals(null)
+    })
+  })
+
+  it('reads the saved full settings document with the native URL implementation', () => {
+    const url = 'HTTPS://APPS.APPLE.COM/us/app/test/id00123/?ref=1#store'
+    const saved = asNodeSettingsUpdate({
+      ...defaultNodeSettings,
+      distribution: { ...defaultNodeSettings.distribution, iosAppStoreUrl: url }
+    })
+    const webUrl = globalThis.URL
+    try {
+      globalThis.URL = installedNativeUrl()
+      expect(asNodeSettings(saved).distribution.iosAppStoreUrl).equals(url)
+      expect(appStoreProduct(url)?.appId).equals('00123')
+    } finally {
+      globalThis.URL = webUrl
+    }
+  })
+
+  it('keeps the full product link and extracts only the final literal path ID', () => {
+    const id = '000123456789012345678901'
+    const base = 'https://apps.apple.com:443/us/app/teamstation/id' + id
+    for (const suffix of [
+      '',
+      '/',
+      '?id=999',
+      '#id333',
+      '/?id=02#id44',
+      '?name=⚾🏟️'
+    ]) {
+      const url = base + suffix
+      expect(appStoreProduct('  ' + url + ' ')).deep.equals({ appId: id, url })
+      expect(
+        asNodeSettingsUpdate({
+          ...defaultNodeSettings,
+          distribution: {
+            ...defaultNodeSettings.distribution,
+            iosAppStoreUrl: url
+          }
+        }).distribution?.iosAppStoreUrl
+      ).equals(url)
+    }
+    for (const port of ['0443', '00000443']) {
+      const url = `https://apps.apple.com:${port}/app/id123`
+      expect(appStoreProduct(url)).deep.equals({ appId: '123', url })
+    }
+    const legacy = {
+      ...defaultNodeSettings,
+      distribution: { appStoreUrl: '', betaBuildsUrl: '' }
+    }
+    expect(asNodeSettings(legacy).distribution.iosAppStoreUrl).equals('')
+    expect(asNodeSettingsUpdate(legacy).distribution).not.have.property(
+      'iosAppStoreUrl'
+    )
+    expect(
+      asNodeSettingsUpdate({ ...legacy, distribution: undefined })
+    ).not.have.property('distribution')
+    for (const blank of ['', '   '])
+      expect(
+        asNodeSettingsUpdate({
+          ...legacy,
+          distribution: {
+            ...defaultNodeSettings.distribution,
+            iosAppStoreUrl: blank
+          }
+        }).distribution?.iosAppStoreUrl
+      ).equals('')
+    for (const value of [
+      null,
+      123,
+      {},
+      'apps.apple.com/app/id123',
+      'https:apps.apple.com/id1',
+      'http://apps.apple.com/app/id1',
+      'https://u@apps.apple.com/app/id1',
+      'https://@apps.apple.com/app/id1',
+      'https://apps.apple.com.example.test/id1',
+      'https://apps.apple.com:444/app/id1',
+      'https://apps.apple.com:000444/app/id1',
+      'https://apps.apple.com/app/name?id=123',
+      'https://apps.apple.com/us/developer/example/id123',
+      'https://apps.apple.com/story/id123',
+      'https://apps.apple.com/id123',
+      base + '/more',
+      base + 'x',
+      base + '?x=%z',
+      base + '?x=a\u0085b',
+      base + '?x=a\u009fb',
+      base + '?x=\uD800',
+      base + '#\uDFFF',
+      'https://apps.apple.com/a\\b/id1',
+      'https://apps.apple.com/a%2Fb/id1',
+      'https://apps.apple.com/a\nb/id1',
+      'https://apps.apple.com/app/%2E%2e/id1',
+      'https://apps.apple.com/%69d1'
+    ]) {
+      expect(appStoreProduct(value)).equals(undefined)
+      expect(() =>
+        asNodeSettingsUpdate({
+          ...legacy,
+          distribution: {
+            ...defaultNodeSettings.distribution,
+            iosAppStoreUrl: value
+          }
+        })
+      ).to.throw(/iOS App Store link.*https:\/\/apps.apple.com/)
+    }
   })
 
   it('says whether a Jev key is set, and nothing from a server before Jev', function () {
@@ -128,7 +339,8 @@ describe('node settings', function () {
     const { distribution: _links, ...withoutLinks } = defaultNodeSettings
     expect(asNodeSettings(withoutLinks).distribution).deep.equals({
       betaBuildsUrl: '',
-      appStoreUrl: ''
+      appStoreUrl: '',
+      iosAppStoreUrl: ''
     })
     expect(
       asNodeSettings({
@@ -140,7 +352,8 @@ describe('node settings', function () {
       }).distribution
     ).deep.equals({
       betaBuildsUrl: 'https://builds.example.test/mason',
-      appStoreUrl: ''
+      appStoreUrl: '',
+      iosAppStoreUrl: ''
     })
     expect(
       refused(

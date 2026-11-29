@@ -1549,7 +1549,7 @@ describe('Coach Game (U25)', function () {
     expect(held.saved).has.length(0)
   })
 
-  it('retries a failed coach play refresh without another notice', async function () {
+  it('retries a failed coach play refresh once the network is back, without another notice', async function () {
     const held = server()
     const changes = new FakeChanges()
     await coach(held, { socket: changes })
@@ -1560,6 +1560,10 @@ describe('Coach Game (U25)', function () {
       return await original(gameId)
     }
     await changes.change('playEdits')
+    await waitFor(() => attempts === 1, 'the failed play read')
+    await act(async () => {
+      window.dispatchEvent(new window.Event('online'))
+    })
     await waitFor(() => attempts === 2, 'the failed play read to retry')
     expect(node('Save Rosters')).not.equals(null)
   })
@@ -2079,6 +2083,10 @@ describe('the coach’s game plan', function () {
     rows.forEach((row, at) => {
       row.getBoundingClientRect = () => box(100 + at * 44, 43)
     })
+    // A lineup keeps its own words for a screen reader.
+    expect(rows[0].getAttribute('aria-roledescription')).equals(
+      'draggable lineup row'
+    )
     document.querySelector<HTMLElement>(
       '[data-testid="Plan sheet area"]'
     )!.getBoundingClientRect = () => box(0, 600)

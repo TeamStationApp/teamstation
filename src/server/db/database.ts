@@ -60,12 +60,14 @@ export interface UsersTable {
   birth_year: number | null
   birth_month: number | null
   /**
-   * When and how chat was unlocked for this account, both or neither
-   * (105chatAgeConfirmations): `apple` from a shared Declared Age Range of 13
-   * or more, `self` from the app's age sheet.
+   * 18 or older without a birth month (127ageBands); a birth month always
+   * wins over it. `ageBandOf` in `common/age.ts` reads the band from these.
    */
-  chat_age_confirmed_at: Timestamp | null
-  chat_age_source: 'apple' | 'self' | null
+  is_adult: Generated<boolean>
+  /** Who set the age most recently. */
+  age_source: 'self' | 'apple' | 'guardian' | 'admin' | null
+  /** When the person first gave their age themselves; kept after later changes. */
+  age_set_at: Timestamp | null
   created_at: Timestamp
   updated_at: Timestamp
 }
@@ -97,6 +99,8 @@ export interface LeaguesTable {
   player_name_privacy: Generated<string | null>
   umpire_management: Generated<boolean>
   umpire_credits: Generated<boolean>
+  /** The umpire schedule's default sort keys; null for the built-in one (129). */
+  umpire_sort: string[] | null
   id: string
   locality: Json | null
   /**
@@ -621,6 +625,10 @@ export interface PushRegistrationsTable {
   messages: Generated<boolean>
   /** This device's "Notify for RSVPed events". */
   rsvp_events: Generated<boolean>
+  /** The newer chat kinds the registering app reads (127): their wakes come here. */
+  chat_kinds: Generated<string[]>
+  /** This device's "Notify for league management" (130), on unless turned off. */
+  league_management: Generated<boolean>
   created_at: Generated<Date>
   seen_at: Generated<Date>
   /**
@@ -1115,7 +1123,7 @@ export interface EventRsvpsTable {
 /** One write to a game's board that was not TeamStation scoring. */
 export interface ScoreboardLogTable {
   /** Explicit positive speeds; measurementOnly marks an older snapshot that
-   * is retained for radar matching but excluded from the board timeline. */
+   * is retained for its readings, independent of its superseded board snapshot. */
   radar: Json
   game_id: string
   /** The Redis write's version for the game. */
@@ -1147,6 +1155,18 @@ export interface LeagueUmpiresTable {
   granted_by: string
   granted_at: Generated<Date>
 }
+/** A person's saved umpire availability filter for a league (128). */
+export interface UmpireAvailabilityTable {
+  user_id: string
+  league_id: string
+  levels: Generated<string[]>
+  /** 0 is Monday … 6 is Sunday. */
+  days: Generated<number[]>
+  from_time: string | null
+  to_time: string | null
+  timezone: string
+  updated_at: Generated<Date>
+}
 export interface UmpireLevelsTable {
   id: string
   league_id: string
@@ -1156,6 +1176,22 @@ export interface UmpireLevelsTable {
 export interface SeasonUmpireRequirementsTable {
   season_id: string
   level_id: string
+}
+/** A season's position in its league's season order, 1 first (129). */
+export interface SeasonUmpirePrioritiesTable {
+  season_id: string
+  position: number
+}
+/** One league admin's own umpire notices for a league (130); none is all off. */
+export interface LeagueUmpireNotificationsTable {
+  league_id: string
+  user_id: string
+  missing_slots: Generated<boolean>
+  /** The digest's window, 1–30 calendar days. */
+  days_before: Generated<number>
+  sign_ups: Generated<boolean>
+  withdrawals: Generated<boolean>
+  updated_at: Generated<Date>
 }
 export interface UmpireCertificationsTable {
   user_id: string
@@ -1429,6 +1465,7 @@ export type ChatKind =
   | 'seasonAllStaff'
   | 'seasonAnnouncements'
   | 'leagueOrg'
+  | 'leagueUmpires'
   | 'dm'
 
 /** A device holding chat keys, bound to the session it signed in with. */
@@ -1525,6 +1562,11 @@ export interface ChatMembersTable {
   joined_at: Generated<Date>
   left_at: Timestamp | null
   created_at: Generated<Date>
+  /**
+   * Messages before this are not served to this member: set when they gave
+   * an age of 13 to 17 after joining and the DM closed (128chatHiddenHistory).
+   */
+  hidden_before: Timestamp | null
 }
 
 /** The hash-chained record of a chat's membership. */
@@ -1690,6 +1732,108 @@ export interface ChatMessagePinsTable {
   pinned_at: Generated<Date>
 }
 
+/** A league's sponsor credits and slots (131sponsorFeatures). */
+export interface LeagueSponsorCreditsTable {
+  league_id: string
+  logo_credits: Generated<number>
+  reel_credits: Generated<number>
+  event_slots: Generated<number>
+  /** Slots whose rows were deleted more than 24 hours after placing. */
+  kept_slots: Generated<number>
+  /** The `position` of the last logo placed on a game, for round-robin. */
+  logo_turn: Generated<number>
+  /** The `position` of the last reel placed. */
+  reel_turn: Generated<number>
+}
+
+export type SponsorMediaPurpose = 'logo' | 'reel' | 'rowLogo' | 'rowBackground'
+
+/** A checked sponsor upload, never changed. */
+export interface SponsorMediaTable {
+  id: string
+  league_id: string
+  purpose: SponsorMediaPurpose
+  object_key: string
+  content_type: string
+  bytes: number
+  sha256: string
+  width: number
+  height: number
+  duration_ms: number | null
+  created_by: string | null
+  created_at: Generated<Date>
+}
+
+/** A sponsor logo or reel with its credits, in acceptance order. */
+export interface SponsorLogosTable {
+  id: string
+  league_id: string
+  media_id: string
+  name: string
+  allocation: number
+  used: Generated<number>
+  active: Generated<boolean>
+  position: number
+  accepted_at: Generated<Date>
+  deactivated_at: Timestamp | null
+}
+
+export interface SponsorReelsTable extends SponsorLogosTable {
+  duration_ms: number
+}
+
+/** The logo a game shows for one of its teams' leagues. */
+export interface GameSponsorLogosTable {
+  game_id: string
+  league_id: string
+  logo_id: string | null
+  media_id: string
+  assigned_at: Generated<Date>
+  settled_at: Timestamp | null
+  charged: Generated<boolean>
+}
+
+/** One broadcast of a reel on a game's clock. */
+export interface GameReelPlacementsTable {
+  id: string
+  game_id: string
+  league_id: string
+  reel_id: string | null
+  media_id: string
+  slot: 'pregame' | 'half'
+  inning: number | null
+  half: 'top' | 'bottom' | null
+  starts_at: Timestamp
+  duration_ms: number
+  placed_at: Generated<Date>
+}
+
+/** A half-inning end the scoring hook has seen. */
+export interface GameHalfEndsTable {
+  game_id: string
+  inning: number
+  half: 'top' | 'bottom'
+  at_bat_index: number
+  state: 'waiting' | 'placed' | 'skipped'
+  fade_at: Timestamp | null
+  created_at: Generated<Date>
+}
+
+/** A sponsored row in a league's event stream. */
+export interface SponsorRowsTable {
+  id: string
+  league_id: string
+  logo_media_id: string
+  background_media_id: string
+  title: string
+  message: string
+  url: string
+  text_color: Generated<'dark' | 'white'>
+  starts_at: Timestamp
+  placed_at: Generated<Date>
+  deleted_at: Timestamp | null
+}
+
 export interface Database {
   umpire_note_types: UmpireLevelsTable
   game_umpire_notes: { game_id: string; note_type_id: string; value: string }
@@ -1703,8 +1847,11 @@ export interface Database {
   }
   umpire_levels: UmpireLevelsTable
   season_umpire_requirements: SeasonUmpireRequirementsTable
+  season_umpire_priorities: SeasonUmpirePrioritiesTable
+  league_umpire_notifications: LeagueUmpireNotificationsTable
   umpire_certifications: UmpireCertificationsTable
   umpire_assignments: UmpireAssignmentsTable
+  umpire_availability: UmpireAvailabilityTable
   game_guest_details: {
     game_id: string
     user_id: string
@@ -1780,6 +1927,9 @@ export interface Database {
   events: EventsTable
   external_ids: ExternalIdsTable
   games: GamesTable
+  game_half_ends: GameHalfEndsTable
+  game_reel_placements: GameReelPlacementsTable
+  game_sponsor_logos: GameSponsorLogosTable
   game_field_warnings: GameFieldWarningsTable
   game_plans: GamePlansTable
   league_schedule_setups: LeagueScheduleSetupsTable
@@ -1793,6 +1943,7 @@ export interface Database {
   invites: InvitesTable
   league_members: LeagueMembersTable
   leagues: LeaguesTable
+  league_sponsor_credits: LeagueSponsorCreditsTable
   live_streams: LiveStreamsTable
   login_requests: LoginRequestsTable
   memberships: MembershipsTable
@@ -1802,6 +1953,10 @@ export interface Database {
   scoreboard_log: ScoreboardLogTable
   season_teams: SeasonTeamsTable
   seasons: SeasonsTable
+  sponsor_logos: SponsorLogosTable
+  sponsor_media: SponsorMediaTable
+  sponsor_reels: SponsorReelsTable
+  sponsor_rows: SponsorRowsTable
   sync_idempotency: SyncIdempotencyTable
   system_settings: SystemSettingsTable
   team_follows: TeamFollowsTable
@@ -1844,16 +1999,29 @@ const STARVATION_REPORT_MS = 5 * 60_000
 /** How often a pool's wait log writes its line. */
 const WAIT_LOG_MS = 60_000
 
+/** Keep the monitored request pool available for reads that must discard a stalled client. */
+export class PooledDatabase extends Kysely<Database> {
+  private closing?: Promise<void>
+
+  constructor(readonly pool: Pool) {
+    super({ dialect: new PostgresDialect({ pool }) })
+  }
+
+  override async destroy(): Promise<void> {
+    // Kysely opens its driver lazily. A direct pool read can be its only use.
+    this.closing ??= super.destroy().then(async () => {
+      if (!this.pool.ending) await this.pool.end()
+    })
+    await this.closing
+  }
+}
+
 export function makeDatabase(
   connectionString: string,
   options: PoolOptions = {}
-): Kysely<Database> {
+): PooledDatabase {
   attachInt8Parser()
-  return new Kysely<Database>({
-    dialect: new PostgresDialect({
-      pool: makePool(connectionString, undefined, options)
-    })
-  })
+  return new PooledDatabase(makePool(connectionString, undefined, options))
 }
 
 /**

@@ -63,8 +63,17 @@ import { TERRAIN } from './terrain'
 import { trajectoryGrip } from './trajectoryGrip'
 import { guideBearing } from './trajectoryGuide'
 
+export type FieldSceneProps = FieldCanvasProps & {
+  /**
+   * The web canvas, which pauses the scene while its page is hidden, lets a
+   * continuing commanded movement use the whole elapsed frame time. Native
+   * keeps the bounded step of every frame.
+   */
+  activeMotionTime?: boolean
+}
+
 /** Scene is renderer-independent. Only the canvas adapter owns browser APIs. */
-export function FieldScene(props: FieldCanvasProps): React.ReactElement {
+export function FieldScene(props: FieldSceneProps): React.ReactElement {
   const {
     players,
     onSelect,
@@ -89,6 +98,7 @@ export function FieldScene(props: FieldCanvasProps): React.ReactElement {
   )
   const textures = useSurfaceTextures()
   const ready = useRef(false)
+  const cardBottom = useRef<number>(undefined)
   const boundsKey = useRef('')
   const catcherRect = useRef<ScreenRect | null>(null)
   const baseKey = useRef('')
@@ -101,7 +111,15 @@ export function FieldScene(props: FieldCanvasProps): React.ReactElement {
             player => player.suppressed !== true && hasPlayerLabel(player)
           )
           .map(player =>
-            projectPlayerLabel(player, camera, size.width, size.height)
+            projectPlayerLabel(
+              player,
+              camera,
+              size.width,
+              size.height,
+              cardBottom.current,
+              undefined,
+              callbacks.current.frame?.cardInterval
+            )
           )
       )
     if (callbacks.current.onBaseProjection != null) {
@@ -206,7 +224,8 @@ export function FieldScene(props: FieldCanvasProps): React.ReactElement {
   const point = useMemo(() => new Vector3(), [])
   useEffect(() => {
     if (!(camera instanceof PerspectiveCamera)) return
-    applyFieldCamera(camera, {
+    cardBottom.current = applyFieldCamera(camera, {
+      frame: props.frame,
       width: size.width,
       height: size.height,
       view,
@@ -225,6 +244,7 @@ export function FieldScene(props: FieldCanvasProps): React.ReactElement {
     cameraTilt,
     cameraHeight,
     props.bottomExtension,
+    props.frame,
     invalidate
   ])
 
@@ -428,7 +448,9 @@ export function FieldScene(props: FieldCanvasProps): React.ReactElement {
                 size.width,
                 size.height,
                 (event.pointer.x * 0.5 + 0.5) * size.width,
-                (0.5 - event.pointer.y * 0.5) * size.height
+                (0.5 - event.pointer.y * 0.5) * size.height,
+                cardBottom.current,
+                callbacks.current.frame?.cardInterval
               )
           )
         : undefined
@@ -443,7 +465,9 @@ export function FieldScene(props: FieldCanvasProps): React.ReactElement {
           size.width,
           size.height,
           pointerX,
-          pointerY
+          pointerY,
+          cardBottom.current,
+          callbacks.current.frame?.cardInterval
         )
       )
     }
@@ -989,6 +1013,7 @@ export function FieldScene(props: FieldCanvasProps): React.ReactElement {
           player={player}
           fabric={textures.cloth}
           onMovementComplete={props.onMovementComplete}
+          activeMotionTime={props.activeMotionTime}
           paused={props.presentationPaused}
           selected={
             preview?.id === player.id &&

@@ -2,7 +2,7 @@ import './sentry/instrument'
 
 import { fork, type ForkOptions } from 'node:child_process'
 import cluster from 'node:cluster'
-import { randomBytes } from 'node:crypto'
+import { createHmac, randomBytes } from 'node:crypto'
 import { availableParallelism } from 'node:os'
 import path from 'node:path'
 
@@ -11,6 +11,8 @@ import express from 'express'
 import { defaultTvAppOrigin } from '../common/tvLogin'
 import { accountCodeSender, deliverSignInCode } from './auth/codeDelivery'
 import { deviceEventControlSecretProblem } from './auth/deviceEventControl'
+import { actorForToken } from './auth/sessions'
+import { sessionToken } from './auth/tokens'
 import {
   type BackgroundJobs,
   skipWhileRunning,
@@ -58,6 +60,7 @@ import { FeedHolder, type MediaContext } from './media/mediaContext'
 import { republishOwnedImages, settlesWithin } from './media/republishImages'
 import { spaceConfigured } from './media/spacesHls'
 import { withApiKeyCeiling } from './middleware/apiKeyCeiling'
+import { apiRateLimits } from './middleware/apiRateLimits'
 import { withAudit } from './middleware/withAudit'
 import { spokenRequests, withActor } from './middleware/withAuth'
 import { withCors } from './middleware/withCors'
@@ -66,6 +69,7 @@ import { recordLocalCopyWarnings } from './notifications/recordingReminders'
 import { oauthRequestLimit, scheduleOAuthPrune } from './oauth/maintenance'
 import { createOAuthProvider } from './oauth/provider'
 import { oauthInteractionRoutes } from './oauth/routes'
+import { rateMetrics } from './observability/apiRateMetrics'
 import { requestLogs, startServerLogging } from './observability/logging'
 import { startAnalytics } from './observability/service'
 import { openApiDocument } from './openapi'
@@ -98,6 +102,7 @@ import { eventRoutes } from './routes/events'
 import { followRoutes } from './routes/follows'
 import { gameApprovalRoutes } from './routes/gameApprovals'
 import { gamePlanRoutes } from './routes/gamePlans'
+import { eachGameWritten } from './routes/gameWritten'
 import { graphqlRoutes } from './routes/graphql'
 import { groupRoutes } from './routes/groups'
 import { guardianRoutes } from './routes/guardians'
@@ -112,6 +117,7 @@ import { meRoutes } from './routes/me'
 import { mediaAuthRoute, mediaRoutes } from './routes/media'
 import { narrationRoutes } from './routes/narrations'
 import { nodeAdministrationRoutes } from './routes/nodeAdministration'
+import { nodeSampleVideoRoutes } from './routes/nodeSampleVideo'
 import { notificationRoutes } from './routes/notifications'
 import { onboardingRoutes } from './routes/onboarding'
 import { peopleRoutes } from './routes/people'
@@ -123,6 +129,7 @@ import { schedulePreviewRoutes } from './routes/schedulePreviews'
 import { schedulingSetupRoutes } from './routes/schedulingSetup'
 import { scoreboardRoutes } from './routes/scoreboard'
 import { seasonRoutes } from './routes/seasons'
+import { sponsorRoutes } from './routes/sponsors'
 import { statsRoutes } from './routes/stats'
 import { teamMemberRoutes } from './routes/teamMembers'
 import { teamRoutes } from './routes/teams'
@@ -141,7 +148,7 @@ import {
   scoreboardPrefix
 } from './scoreboard/scoreboardStore'
 import { warmLocationsInBackground } from './search/locations'
-import { attachSearchSocket } from './search/socket'
+import { attachSearchSocket, upgradeClientIp } from './search/socket'
 import {
   eventControlIssuerOf,
   primaryHost,
@@ -152,6 +159,9 @@ import {
 } from './serverConfig'
 import { bindUpgrades } from './socket/bindUpgrades'
 import { attachGameSocket } from './socket/gameSocket'
+import { supportsUpgrade } from './socket/upgradePaths'
+import { halfInningHook } from './sponsors/reels'
+import { startSponsorSweeps } from './sponsors/sweeps'
 import {
   exitAfterBuilder,
   forceStop,
@@ -166,6 +176,8 @@ import {
 import { stopWorker } from './stopWorker'
 import { rosterCacheOn, startRosterBumpPrune } from './teams/rosterCore'
 import { loopbackOrigin } from './tess/loopback'
+import { startUmpireDigests } from './umpires/notices'
+import { sharedBudgets } from './valkey/apiBudgets'
 
 /**
  * What is actually running, not just what the package says.
@@ -524,6 +536,7 @@ function jobsOn(
       startLocalCopyWarnings(db)
     },
     startRsvpReminders: () => startRsvpReminders(db),
+    startUmpireDigests: () => startUmpireDigests(db, pushEnqueuer(), logError),
     startChatAttachmentPurge: () => {
       startChatAttachmentPurge(db)
     },
@@ -535,6 +548,14 @@ function jobsOn(
         console.log(message)
       })
     },
+    startSponsorSweeps: () =>
+      startSponsorSweeps({
+        db,
+        space: serverConfig.space,
+        redis: serverConfig.redis,
+        databaseUrl: serverConfig.databaseUrl,
+        log: say
+      }),
     // The only process that reads the push keys and sends.
     startPushSender: () =>
       supervise({
@@ -727,6 +748,12 @@ function runWorker(): void {
     databaseUrl: serverConfig.databaseUrl,
     log
   })
+  // After every committed write to a game: its board and timeline notice,
+  // then its half-inning ends, which the sponsor reels are placed after.
+  const onGameWritten = eachGameWritten(
+    scoreboard.onGameWritten,
+    halfInningHook({ db, log })
+  )
   // Team rosters' cores, read through on every roster read outside a write,
   // and the game socket's frames of a live post's edits; without Valkey they
   // are read from Postgres, as before.
@@ -755,8 +782,40 @@ function runWorker(): void {
   // Who is calling, and the ceiling of an API key, then their body, which
   // for a picture is read only when somebody is signed in, then what they
   // changed, then the routes.
+  const mode = serverConfig.apiRateLimitMode
+  log('API rate limit mode: ' + mode)
+  const metrics =
+    mode === 'off'
+      ? undefined
+      : rateMetrics(
+          mode,
+          serverConfig.sentry.dsn === ''
+            ? (event, props) => {
+                log(event + ' ' + JSON.stringify(props))
+              }
+            : undefined
+        )
+  const rateSummary =
+    metrics == null ? undefined : setInterval(metrics.flush, 60000)
+  rateSummary?.unref()
+  const rateStore = sharedBudgets(
+    playlistClient,
+    scoreboardPrefix(serverConfig.redis.prefix, serverConfig.databaseUrl),
+    mode,
+    log,
+    metrics?.storeDegraded
+  )
+  const loopbackKey =
+    mode === 'observe'
+      ? createHmac('sha256', mediaSecret)
+          .update('teamstation/api-rate/observe-parent')
+          .digest('base64url')
+      : undefined
+  const limits = apiRateLimits(rateStore.spend, mode, metrics, loopbackKey)
+  app.use(['/api/v1', '/oauth'], limits.beforeAuth)
   app.use(spokenRequests())
   app.use(withActor(db))
+  app.use(['/api/v1', '/oauth'], limits.afterAuth)
   app.use(withApiKeyCeiling())
   if (serverConfig.oauth?.enabled === true) {
     const provider = createOAuthProvider(db, serverConfig.oauth, publicUrl)
@@ -766,6 +825,7 @@ function runWorker(): void {
     app.use('/oauth', provider.callback())
   }
   app.use(jsonBody)
+  app.post('/api/v1/teams/:teamId/games', limits.scheduleBatch)
   app.use(withAudit(db))
 
   app.get('/api/v1/openapi.json', (req, res) => {
@@ -774,6 +834,7 @@ function runWorker(): void {
   app.use(
     '/api/v1',
     healthRoutes(db, VERSION, {
+      rateStore: rateStore.health,
       narration: speechSettings(serverConfig) != null,
       tess: tessSettings(serverConfig) != null,
       dictation: serverConfig.dictation != null,
@@ -855,10 +916,10 @@ function runWorker(): void {
   app.use(
     '/api/v1',
     gameApprovalRoutes(db, undefined, {
-      onGameWritten: scoreboard.onGameWritten
+      onGameWritten
     })
   )
-  app.use('/api/v1', umpireRoutes(db, mediaContext))
+  app.use('/api/v1', umpireRoutes(db, mediaContext, { push: pushQueue }))
   app.use('/api/v1', notificationRoutes(db))
   app.use('/api/v1', guardianRoutes(db, { sendInvite, publicUrl }))
   app.use('/api/v1', followRoutes(db, mediaContext))
@@ -910,15 +971,24 @@ function runWorker(): void {
       uploadsDir: uploadsDir()
     })
   )
+  // A sponsor upload's body is raw bytes, read by the route's own
+  // `express.raw` once the caller is known to administer the league.
   app.use(
     '/api/v1',
-    scheduleRoutes(db, { onGameWritten: scoreboard.onGameWritten })
+    sponsorRoutes(db, mediaContext, { uploadsDir: uploadsDir() })
   )
+  // Its body streams to a file, counted up to 120 MB, once the caller is a
+  // node administrator.
+  app.use(
+    '/api/v1',
+    nodeSampleVideoRoutes(db, mediaContext, { uploadsDir: uploadsDir() })
+  )
+  app.use('/api/v1', scheduleRoutes(db, { onGameWritten }))
   app.use('/api/v1', teamMemberRoutes(db, mediaContext))
   app.use(
     '/api/v1',
     eventRoutes(db, {
-      onGameWritten: scoreboard.onGameWritten,
+      onGameWritten,
       cache: rosterCache,
       minimumProtocol: serverConfig.gameSocketMinimumProtocol
     })
@@ -926,7 +996,7 @@ function runWorker(): void {
   app.use(
     '/api/v1',
     lineupRoutes(db, {
-      onGameWritten: scoreboard.onGameWritten,
+      onGameWritten,
       cache: rosterCache
     })
   )
@@ -1090,20 +1160,45 @@ function runWorker(): void {
       : (localIpPlaces ?? ipLookupsFrom(process as IpChannel))
   // The search field's socket, for anybody, signed in or not.
   const searchSocket = attachSearchSocket({
+    spendSearch: async (ip, userId, socket) =>
+      await limits.request(ip, userId, 'aggregate', 'search', socket),
     db,
     deps: { space: mediaContext.space, jevBaseUrl: serverConfig.jev.baseUrl },
     allowedOrigins: [...serverConfig.corsOrigins, publicUrl],
     ...(ipPlaces == null ? {} : { ipPlaces })
   })
-  const unbindUpgrades = bindUpgrades(server, [
-    (req, socket, head) => gameSocket.acceptUpgrade(req, socket, head),
-    (req, socket, head) => dictation?.acceptUpgrade(req, socket, head) === true,
-    (req, socket, head) => searchSocket.acceptUpgrade(req, socket, head),
-    (req, socket, head) => {
-      scoreboard.hub.handleUpgrade(req, socket, head)
-      return true
-    }
-  ])
+  const unbindUpgrades = bindUpgrades(
+    server,
+    [
+      (req, socket, head) => gameSocket.acceptUpgrade(req, socket, head),
+      (req, socket, head) =>
+        dictation?.acceptUpgrade(req, socket, head) === true,
+      (req, socket, head) => searchSocket.acceptUpgrade(req, socket, head),
+      (req, socket, head) => {
+        scoreboard.hub.handleUpgrade(req, socket, head)
+        return true
+      }
+    ],
+    mode === 'off'
+      ? undefined
+      : async req =>
+          await limits.upgrade(
+            req.socket,
+            upgradeClientIp(req),
+            supportsUpgrade(req.url, dictation != null)
+              ? async () => {
+                  const token = sessionToken(
+                    req.headers.authorization,
+                    req.headers.cookie
+                  )
+                  return token == null
+                    ? undefined
+                    : (await actorForToken(db, token, { recordUse: false }))
+                        ?.userId
+                }
+              : undefined
+          )
+  )
 
   // Unclustered — one process, which is the whole API. Live ingest is a
   // process of its own, `ingest/main.ts`.
@@ -1132,6 +1227,9 @@ function runWorker(): void {
     stopWorker({
       server,
       destroyDatabase: async () => {
+        rateStore.close()
+        clearInterval(rateSummary)
+        metrics?.flush()
         await stopAnalytics()
         await stopLogging()
         await stopRelay(relay)

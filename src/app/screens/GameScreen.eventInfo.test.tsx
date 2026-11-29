@@ -20,11 +20,14 @@ import {
   heldTimers,
   testClock
 } from '../../test/fakeScreenScope'
+import { NoticesProvider, ScreenNotices } from '../../test/screenNotices'
 import { HeaderSlotProvider } from '../components/headerSlot'
 import { ScreenScopeProvider } from '../hooks/useScreenScope'
 import { lstrings } from '../locales/strings'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { GameScreen } from './GameScreen'
+
+const notices = new ScreenNotices()
 
 let root: Root | undefined
 afterEach(async () => {
@@ -114,9 +117,11 @@ async function render(
   await act(async () => {
     root!.render(
       <ThemeProvider>
-        <GestureHandlerRootView>
-          <GameScreen signedIn {...props} />
-        </GestureHandlerRootView>
+        <NoticesProvider notices={notices}>
+          <GestureHandlerRootView>
+            <GameScreen signedIn {...props} />
+          </GestureHandlerRootView>
+        </NoticesProvider>
       </ThemeProvider>
     )
   })
@@ -132,6 +137,71 @@ async function choose(label: string): Promise<void> {
   })
 }
 describe('the event page’s automatic and explicit sections', () => {
+  it('opens a game umpire’s league card in the league the block names, and none without it', async () => {
+    const block = {
+      positions: [
+        {
+          slot: 'type:1',
+          typeId: 'type',
+          typeName: 'Plate',
+          ordinal: 1,
+          required: true,
+          person: {
+            userId: 'ump',
+            name: 'Mike T',
+            avatarUrl: null,
+            openable: true
+          }
+        }
+      ]
+    }
+    const opened: unknown[] = []
+    const onOpenPerson = (
+      group: { kind: 'league'; id: string },
+      userId: string,
+      name: string
+    ): void => {
+      opened.push([group, userId, name])
+    }
+    const row = (): HTMLElement | null =>
+      document.querySelector<HTMLElement>(
+        '[data-testid="umpire-person-ump"] [role="button"]'
+      )
+    const named = fixture()
+    named.client.game = async () => ({
+      ...named.game,
+      umpires: { ...block, leagueId: 'lea_1' }
+    })
+    await render({ client: named.client, gameId: 'g1', onOpenPerson })
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 20))
+    })
+    expect(row()).not.equals(null)
+    await act(async () => {
+      row()!.click()
+      await Promise.resolve()
+    })
+    expect(opened).deep.equals([
+      [{ kind: 'league', id: 'lea_1' }, 'ump', 'Mike T']
+    ])
+    await act(async () => root?.unmount())
+    document.body.replaceChildren()
+    // A game the phone stored before the league was sent: plain rows.
+    const stored = fixture()
+    stored.client.game = async () => ({
+      ...stored.game,
+      umpires: { ...block, leagueId: undefined }
+    })
+    await render({ client: stored.client, gameId: 'g1', onOpenPerson })
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 20))
+    })
+    expect(
+      document.querySelector('[data-testid="umpire-person-ump"]')
+    ).not.equals(null)
+    expect(row()).equals(null)
+  })
+
   it('keeps hero button dimensions fixed as capabilities change and opens DJ separately', async () => {
     const { client, game } = fixture()
     let dj = 0
@@ -177,9 +247,11 @@ describe('the event page’s automatic and explicit sections', () => {
     await act(async () => {
       root!.render(
         <ThemeProvider>
-          <GestureHandlerRootView>
-            <GameScreen signedIn key="all-actions" {...props} />
-          </GestureHandlerRootView>
+          <NoticesProvider notices={notices}>
+            <GestureHandlerRootView>
+              <GameScreen signedIn key="all-actions" {...props} />
+            </GestureHandlerRootView>
+          </NoticesProvider>
         </ThemeProvider>
       )
     })
@@ -240,7 +312,7 @@ describe('the event page’s automatic and explicit sections', () => {
     expect(visible()).equals(false)
   })
 
-  it('uses the backend LIVE flag and refreshes its decision on foreground', async () => {
+  it('uses the backend LIVE flag and refreshes its decision on its notice', async () => {
     const { client, game } = fixture()
     // Deliberately inconsistent local dates/scoring: the UI must trust the flag.
     game.isGameLive = true
@@ -249,9 +321,7 @@ describe('the event page’s automatic and explicit sections', () => {
       document.querySelector('[aria-label="Live now"]') != null
     expect(visible()).equals(true)
     game.isGameLive = false
-    await act(async () => {
-      window.dispatchEvent(new window.Event('focus'))
-    })
+    await notices.notify()
     expect(visible()).equals(false)
   })
 
@@ -303,14 +373,16 @@ describe('the event page’s automatic and explicit sections', () => {
       await act(async () => {
         root!.render(
           <ThemeProvider>
-            <GestureHandlerRootView>
-              <GameScreen
-                signedIn
-                client={client}
-                gameId="g1"
-                initialTab={initialTab}
-              />
-            </GestureHandlerRootView>
+            <NoticesProvider notices={notices}>
+              <GestureHandlerRootView>
+                <GameScreen
+                  signedIn
+                  client={client}
+                  gameId="g1"
+                  initialTab={initialTab}
+                />
+              </GestureHandlerRootView>
+            </NoticesProvider>
           </ThemeProvider>
         )
       })
@@ -325,9 +397,7 @@ describe('the event page’s automatic and explicit sections', () => {
     game.title = 'Team dinner'
     game.venue = 'Demo Park'
     game.status = 'cancelled'
-    await act(async () => {
-      window.dispatchEvent(new window.Event('focus'))
-    })
+    await notices.notify()
     await show('boxScore')
     expect(selected()).equals('Info')
     expect(document.body.textContent).not.includes('Demo Park')
@@ -409,15 +479,17 @@ describe('the event page’s automatic and explicit sections', () => {
     await act(async () => {
       root!.render(
         <ThemeProvider>
-          <GestureHandlerRootView>
-            <GameScreen
-              signedIn
-              client={client}
-              gameId="g1"
-              initialTab="boxScore"
-              socket={socket}
-            />
-          </GestureHandlerRootView>
+          <NoticesProvider notices={notices}>
+            <GestureHandlerRootView>
+              <GameScreen
+                signedIn
+                client={client}
+                gameId="g1"
+                initialTab="boxScore"
+                socket={socket}
+              />
+            </GestureHandlerRootView>
+          </NoticesProvider>
         </ThemeProvider>
       )
     })
@@ -426,11 +498,13 @@ describe('the event page’s automatic and explicit sections', () => {
   it('changes the default and moves Info last at the scheduled end while remaining mounted', async () => {
     const { client, game } = fixture()
     game.startAt = new Date(Date.now() - 60000).toISOString()
-    game.endAt = new Date(Date.now() + 200).toISOString()
+    // A second ahead: a render on a busy machine can take the 200 ms this
+    // once allowed, and reach the end before the first look.
+    game.endAt = new Date(Date.now() + 1000).toISOString()
     await render({ client, gameId: 'g1' })
     expect(selected()).equals('Info')
     await act(async () => {
-      await new Promise(resolve => setTimeout(resolve, 260))
+      await new Promise(resolve => setTimeout(resolve, 1100))
     })
     expect(selected()).equals('Box score')
     const pills = [...document.querySelectorAll('[role="tab"]')].map(
@@ -477,7 +551,7 @@ describe('the event page’s automatic and explicit sections', () => {
     expect(selected()).equals('Info')
     await act(async () => {
       game.hasScoringEvents = true
-      window.dispatchEvent(new window.Event('focus'))
+      notices.notifyNow()
     })
     expect(selected()).equals('Box score')
   })
@@ -526,14 +600,16 @@ describe('the event page’s automatic and explicit sections', () => {
     await act(async () => {
       root!.render(
         <ThemeProvider>
-          <GestureHandlerRootView>
-            <GameScreen
-              signedIn
-              client={client}
-              gameId="g2"
-              initialTab="boxScore"
-            />
-          </GestureHandlerRootView>
+          <NoticesProvider notices={notices}>
+            <GestureHandlerRootView>
+              <GameScreen
+                signedIn
+                client={client}
+                gameId="g2"
+                initialTab="boxScore"
+              />
+            </GestureHandlerRootView>
+          </NoticesProvider>
         </ThemeProvider>
       )
     })
@@ -545,9 +621,7 @@ describe('the event page’s automatic and explicit sections', () => {
     await render({ client, gameId: 'g1' })
     game.startAt = new Date(Date.now() - 60000).toISOString()
     game.endAt = new Date(Date.now() - 1).toISOString()
-    await act(async () => {
-      window.dispatchEvent(new window.Event('focus'))
-    })
+    await notices.notify()
     expect(selected()).equals('Box score')
     expect(
       [...document.querySelectorAll('[role="tab"]')].at(-1)?.textContent
@@ -572,9 +646,7 @@ describe('the event page’s automatic and explicit sections', () => {
       finish = resolve
     })
     client.gameScheduling = async () => await pending
-    await act(async () => {
-      window.dispatchEvent(new window.Event('focus'))
-    })
+    await notices.notify()
     expect(action.isConnected).equals(true)
     await act(async () => {
       finish({ ...state, withdrawTeamIds: [] })
@@ -632,9 +704,7 @@ describe('the event page’s automatic and explicit sections', () => {
       })
     })
     expect(asks).equals(initial)
-    await act(async () => {
-      window.dispatchEvent(new window.Event('focus'))
-    })
+    await notices.notify()
     expect(asks).equals(initial + 1)
     await act(async () => {
       listener!({ type: 'resync', gameId: 'g1' })
@@ -669,9 +739,7 @@ describe('the event page’s automatic and explicit sections', () => {
     })
     let reads = 0
     client.game = async () => (++reads === 1 ? await held : { ...game })
-    await act(async () => {
-      window.dispatchEvent(new window.Event('focus'))
-    })
+    await notices.notify()
     expect(reads).equals(1)
     await act(async () => {
       listener!({
@@ -728,9 +796,7 @@ describe('the event page’s automatic and explicit sections', () => {
       throw new Error('Offline')
     }
     try {
-      await act(async () => {
-        window.dispatchEvent(new window.Event('focus'))
-      })
+      await notices.notify()
       expect(
         document.querySelector('[data-testid="event-hero"]')?.textContent
       ).includes(
@@ -752,21 +818,23 @@ describe('the event page’s automatic and explicit sections', () => {
     await act(async () => {
       root!.render(
         <ThemeProvider>
-          <HeaderSlotProvider
-            headerHeight={56}
-            onHandoff={node => {
-              handed.push(node)
-            }}
-          >
-            <GestureHandlerRootView>
-              <GameScreen
-                signedIn
-                client={client}
-                gameId="g1"
-                initialTab="info"
-              />
-            </GestureHandlerRootView>
-          </HeaderSlotProvider>
+          <NoticesProvider notices={notices}>
+            <HeaderSlotProvider
+              headerHeight={56}
+              onHandoff={node => {
+                handed.push(node)
+              }}
+            >
+              <GestureHandlerRootView>
+                <GameScreen
+                  signedIn
+                  client={client}
+                  gameId="g1"
+                  initialTab="info"
+                />
+              </GestureHandlerRootView>
+            </HeaderSlotProvider>
+          </NoticesProvider>
         </ThemeProvider>
       )
     })
@@ -781,7 +849,11 @@ describe('the event page’s automatic and explicit sections', () => {
     const headerRoot = createRoot(header)
     await act(async () => {
       headerRoot.render(
-        <ThemeProvider>{handed.filter(Boolean).at(-1)}</ThemeProvider>
+        <ThemeProvider>
+          <NoticesProvider notices={notices}>
+            {handed.filter(Boolean).at(-1)}
+          </NoticesProvider>
+        </ThemeProvider>
       )
     })
     expect(header.textContent).equals('Practice')
@@ -847,15 +919,17 @@ describe('the event page’s screen scope', () => {
     await act(async () => {
       root!.render(
         <ThemeProvider>
-          <GestureHandlerRootView>
-            <ScreenScopeProvider
-              socket={socket}
-              scope={{ scope: 'event', gameId: props.gameId }}
-              timers={clock}
-            >
-              <GameScreen signedIn {...props} />
-            </ScreenScopeProvider>
-          </GestureHandlerRootView>
+          <NoticesProvider notices={notices}>
+            <GestureHandlerRootView>
+              <ScreenScopeProvider
+                socket={socket}
+                scope={{ scope: 'event', gameId: props.gameId }}
+                timers={clock}
+              >
+                <GameScreen signedIn {...props} />
+              </ScreenScopeProvider>
+            </GestureHandlerRootView>
+          </NoticesProvider>
         </ThemeProvider>
       )
     })
@@ -1243,7 +1317,11 @@ describe('the event page’s screen scope', () => {
     const clock = testClock(0)
     const socket = new FakeScopeSocket()
     const { client, game } = fixture()
-    client.cached = (async () => ({ ...game })) as TeamStationClient['cached']
+    // The phone stored the game, and nothing else.
+    client.cached = (async (key: string) =>
+      key === 'game.g1'
+        ? { ...game }
+        : undefined) as TeamStationClient['cached']
     let failure: Error = new HttpError('offline', 'Cannot reach TeamStation.')
     client.game = async () => {
       throw failure

@@ -15,6 +15,9 @@ def observabilityCoverage = System.getenv('TS_OBSERVABILITY_COVERAGE') == '1'
 // Push notification coverage (scripts/push-coverage.mjs): the JUnit run and
 // the emulator run of a debug build are both measured.
 def pushCoverage = System.getenv('TS_PUSH_COVERAGE') == '1'
+// Sponsor media coverage (scripts/sponsor-coverage-native.mjs): the
+// instrumented run of a debug build is measured.
+def sponsorCoverage = System.getenv('TS_SPONSOR_COVERAGE') == '1'
 jacoco { toolVersion = '0.8.13' }
 
 /**
@@ -131,6 +134,11 @@ android {
         versionCode 1
         versionName "1.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        def previewCoverage = providers.gradleProperty("chatPreviewNativeCoverage").orNull == "true"
+        buildConfigField "boolean", "CHAT_PREVIEW_NATIVE_COVERAGE", previewCoverage.toString()
+        if (previewCoverage) {
+            externalNativeBuild.cmake.arguments "-DCHAT_PREVIEW_NATIVE_COVERAGE=ON"
+        }
         buildConfigField "String", "TS_SENTRY_DSN", groovy.json.JsonOutput.toJson(System.getenv("TS_SENTRY_DSN") ?: "")
         manifestPlaceholders += [appLinkHost: appLinkHost,
             googleMapsApiKey: System.getenv("GOOGLE_MAPS_ANDROID_API_KEY") ?: ""]
@@ -146,7 +154,7 @@ android {
     buildTypes {
         debug {
             signingConfig signingConfigs.debug
-            enableAndroidTestCoverage observabilityCoverage || pushCoverage
+            enableAndroidTestCoverage observabilityCoverage || pushCoverage || sponsorCoverage
             enableUnitTestCoverage pushCoverage
         }
         release {
@@ -165,6 +173,51 @@ android {
         }
     }
     testCoverage { jacocoVersion = '0.8.13' }
+}
+
+// Robolectric loads the application classes through an in-memory class loader.
+tasks.withType(Test).configureEach {
+    if (name == 'testDebugUnitTest' && pushCoverage) {
+        jacoco.includeNoLocationClasses = true
+        jacoco.excludes += ['jdk.internal.*']
+    }
+}
+
+tasks.register('chatKeysCoverage', JacocoReport) {
+    dependsOn 'testDebugUnitTest'
+    executionData.from(layout.buildDirectory.file('outputs/unit_test_code_coverage/debugUnitTest/testDebugUnitTest.exec'))
+    executionData.from(layout.buildDirectory.file('jacoco/testDebugUnitTest.exec'))
+    def deviceFile = providers.environmentVariable('TS_CHAT_KEYS_EXEC').getOrNull()
+    if (deviceFile) executionData.from(file(deviceFile))
+    sourceDirectories.from(file('src/main/java'))
+    classDirectories.from(fileTree(layout.buildDirectory.dir('tmp/kotlin-classes/debug')) {
+        include 'app/teamstation/app/MainActivity.class'
+        include 'app/teamstation/app/chat/ChatHardwareKeys*'
+        include 'app/teamstation/app/chat/ChatKeyPress*'
+        include 'app/teamstation/app/chat/ChatComposerKeys*'
+        include 'app/teamstation/app/MainApplication*'
+    })
+    reports {
+        xml.required = true
+        xml.outputLocation = layout.buildDirectory.file('reports/jacoco/chatKeysCoverage/keys.xml')
+    }
+}
+
+// The browser bridge's JUnit coverage, plus optional execution data from the selected device.
+tasks.register('chatBrowserCoverage', JacocoReport) {
+    dependsOn 'testDebugUnitTest'
+    executionData.from(layout.buildDirectory.file('outputs/unit_test_code_coverage/debugUnitTest/testDebugUnitTest.exec'))
+    executionData.from(layout.buildDirectory.file('jacoco/testDebugUnitTest.exec'))
+    def deviceFile = providers.environmentVariable('TS_CHAT_BROWSER_EXEC').getOrNull()
+    if (deviceFile) executionData.from(file(deviceFile))
+    sourceDirectories.from(file('src/main/java'))
+    classDirectories.from(fileTree(layout.buildDirectory.dir('tmp/kotlin-classes/debug')) {
+        include 'app/teamstation/app/browser/ExternalBrowserModule*'
+    })
+    reports {
+        xml.required = true
+        xml.outputLocation = layout.buildDirectory.file('reports/chatBrowser/report.xml')
+    }
 }
 
 // Run instrumentation on the explicitly selected device, then supply its measured execution file.
@@ -226,6 +279,20 @@ tasks.register('pushCoverage', JacocoReport) {
     }
 }
 
+// The sponsor media module's lines from its JVM tests and every execution
+// file in TS_SPONSOR_EXEC (comma-separated), the emulator runs', merged.
+tasks.register('sponsorMediaCoverage', JacocoReport) {
+    executionData.from(layout.buildDirectory.file('jacoco/testDebugUnitTest.exec'))
+    executionData.from(providers.environmentVariable('TS_SPONSOR_EXEC').map { paths ->
+        paths.split(',').findAll { !it.isEmpty() }.collect { file(it) }
+    })
+    sourceDirectories.from(file('src/main/java'))
+    classDirectories.from(fileTree(layout.buildDirectory.dir('tmp/kotlin-classes/debug')) {
+        include 'app/teamstation/app/sponsormedia/**'
+    })
+    reports { xml.required = true }
+}
+
 // The sign-in link filter for the app's link host, added to every variant's
 // manifests only when the build has one, so a build without config claims no
 // https address at all.
@@ -247,6 +314,10 @@ dependencies {
     // Live HLS players get a playlist tracker that waits out a publisher's
     // absence (LivePlaylistPatience), at the same version.
     implementation("androidx.media3:media3-exoplayer-hls:1.9.0")
+    // Sponsor reels are shrunk on the phone before they are uploaded
+    // (SponsorMediaModule), with the same version's Transformer and effects.
+    implementation("androidx.media3:media3-transformer:1.9.0")
+    implementation("androidx.media3:media3-effect:1.9.0")
     // Predictive back's progress (`BackEventCompat` and the dispatcher's
     // started/progressed/cancelled callbacks) for the stack navigator's drag;
     // React Native alone brings 1.7, from before they existed.
@@ -265,6 +336,7 @@ dependencies {
     implementation("com.google.firebase:firebase-messaging")
     // LocalFileIdTest reads the fixtures it shares with localFileId.test.ts.
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.16.1")
     testImplementation("org.json:json:20240303")
     // StalledConnectionsTest, at the OkHttp the app resolves (4.12.0, which
     // streamcore asks for over React Native's 4.9.2).

@@ -46,6 +46,7 @@ import puppeteer, {
 
 import { chatRowText } from '../../test/chatRows'
 import { readSeedTable } from '../../test/chatSeedTable'
+import { navTabId } from '../../test/navTab.e2e'
 import { dismissNotificationAskOn } from '../../test/notificationAsk'
 
 interface Device {
@@ -170,7 +171,11 @@ async function typeIn(
   text: string,
   pieces: 'whole' | 'words' | 'letters'
 ): Promise<void> {
-  await m.tapOn({ text: label })
+  // On iOS by the field's own name: a text match also takes the label above
+  // it, or "Use a password instead" for "Password".
+  await m.tapOn(
+    process.env.CHAT_PLATFORM === 'android' ? { text: label } : { id: label }
+  )
   const parts =
     pieces === 'whole'
       ? [text]
@@ -193,7 +198,7 @@ async function typeIn(
  */
 async function chatTab(m: Device, expect: string): Promise<void> {
   for (const tap of [1, 2]) {
-    const step = (await m.tapOn({ text: 'Chat' })) as {
+    const step = (await m.tapOn({ id: navTabId('chat') })) as {
       element?: { visible?: boolean }
     }
     const covered = step.element?.visible === false
@@ -228,10 +233,21 @@ async function signIn(
       appId: APP,
       clearState: true,
       ...(process.env.CHAT_PLATFORM === 'ios'
-        ? { environment: { TS_DECLARED_AGE_LOWER: '13' } }
+        ? { environment: { TS_DECLARED_AGE_LOWER: '18' } }
         : {})
     })
     await m.tapOn({ text: 'Use a password instead', timeout: 30000 })
+    // A tap in the first second after a cleared launch can be lost (the
+    // first screen draws again when the API answers): again until the form
+    // is the password one.
+    for (let again = 0; again < 4; again++) {
+      try {
+        await m.assertVisible({ text: 'Use a sign-in code', timeout: 3000 })
+        break
+      } catch {
+        await m.tapOn({ text: 'Use a password instead', timeout: 5000 })
+      }
+    }
     await typeIn(m, 'E-mail address', who.email, pieces)
     await typeIn(m, 'Password', who.password, pieces)
     // Putting the keyboard away can press its return key, which signs in
@@ -326,7 +342,7 @@ async function p3(m: Device, run: string, shots: string): Promise<void> {
       await m.assertVisible({ text: 'hello 🎉', timeout: 60000 })
     }
     await m.tapOn({ text: 'Attach' })
-    await m.tapOn({ text: 'Photo library' })
+    await m.tapOn({ text: 'Photos' })
     // The system's picker runs outside the app, where maestro-d sees no
     // names: its grid's first cell, the photo added for this run, by point.
     await new Promise(resolve => setTimeout(resolve, 4000))

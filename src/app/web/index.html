@@ -17,6 +17,7 @@
     <meta name="color-scheme" content="light" />
     <meta name="theme-color" content="#2B4221" />
     <title>TeamStation</title>
+    <meta name="description" content="TeamStation is where a team keeps its games, scores, and video." />
     <link rel="icon" href="/favicon.ico?v=rounded" sizes="16x16 32x32 48x48" />
     <link rel="icon" href="/favicon.png?v=rounded" type="image/png" sizes="256x256" />
     <link rel="icon" href="/favicon.svg?v=rounded" type="image/svg+xml" sizes="any" />
@@ -145,6 +146,25 @@
         display: flex;
       }
 
+      /* Scoring leaves the area exposed by a collapsed toolbar to the field
+         colour on html. Clip the app shell there, including its fixed layers. */
+      html.scoring-viewport {
+        --scoring-viewport-height: 100svh;
+      }
+      @supports not (height: 100svh) {
+        html.scoring-viewport {
+          --scoring-viewport-height: 100dvh;
+        }
+      }
+      html.scoring-viewport body,
+      html.scoring-viewport #root {
+        height: var(--scoring-viewport-height);
+        background-color: inherit;
+      }
+      html.scoring-viewport #root {
+        contain: paint;
+      }
+
       /* React Native Web renders TextInput as a real <input>, which brings the
          browser's own focus ring with it — a blue outline drawn on top of the
          forest border the theme means to show. The theme's focus state is the
@@ -157,6 +177,7 @@
     </style>
   </head>
   <body>
+    <noscript>TeamStation is where a team keeps its games, scores, and video.</noscript>
     <div id="root"></div>
     <script src="/app.js"></script>
   </body>

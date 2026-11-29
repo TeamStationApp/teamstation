@@ -42,7 +42,12 @@ export const asErrorCode = asLiteral(
    * An `Idempotency-Key` already sent with a different request: not a
    * refusal of the change, which may well have landed under that key.
    */
-  'idempotencyKeyReused'
+  'idempotencyKeyReused',
+  /**
+   * A read asked of the device's stored copy alone, which has none: the
+   * server is asked behind it. Like `offline`, no server sends this.
+   */
+  'notStored'
 )
 export type ErrorCode = ReturnType<typeof asErrorCode>
 
@@ -84,7 +89,8 @@ export const errorStatus: Record<ErrorCode, number> = {
   internal: 500,
   unavailable: 503,
   invalidLocation: 422,
-  idempotencyKeyReused: 409
+  idempotencyKeyReused: 409,
+  notStored: 503
 }
 
 /**
@@ -138,6 +144,28 @@ export const forbidden = (
  */
 export const updateRequired = (message: string): HttpError =>
   new HttpError('unavailable', message, { reason: 'updateRequired' })
+
+/** A chat refusal for somebody who has given no age (`ageRequired`). */
+export function isAgeRequired(error: unknown): boolean {
+  if (!(error instanceof HttpError) || error.code !== 'forbidden') return false
+  const details = error.details
+  return (
+    details != null &&
+    typeof details === 'object' &&
+    (details as { reason?: unknown }).reason === 'ageRequired'
+  )
+}
+
+/** A first answer refused because the account already has an age (`ageSet`). */
+export function isAgeSet(error: unknown): boolean {
+  if (!(error instanceof HttpError) || error.code !== 'conflict') return false
+  const details = error.details
+  return (
+    details != null &&
+    typeof details === 'object' &&
+    (details as { reason?: unknown }).reason === 'ageSet'
+  )
+}
 
 /** A refusal `updateRequired` made. */
 export function isUpdateRequired(error: unknown): boolean {
