@@ -58,7 +58,7 @@ describe('chat rows by title', function () {
       'chat-conversation-cnv_e'
     ])
     expect(ids(dom, chatRowSelector('Hawks'))).deep.equals([])
-    // A row with a preview inside the workspace's pane, as chatUiFollowup finds it.
+    // A row with a preview inside the workspace's pane, as the web chat specs find it.
     const pane = chatRowSelector(
       'Hawks Members',
       '[data-testid="chat-list-pane"]'
