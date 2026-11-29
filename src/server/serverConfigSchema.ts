@@ -354,6 +354,11 @@ export const asServerConfig = asObject({
    * through the API.
    */
   serveMediaLocally: asOptional(asBoolean, false),
+  /**
+   * Mounts `GET /games/:gameId/director.jsonl`, the auto-director preview's
+   * timelines from this server's Space. Set on a development seat only.
+   */
+  autoDirectorPreview: asOptional(asBoolean, false),
 
   /**
    * Whether this deployment deletes recordings an upload replaced, once their
