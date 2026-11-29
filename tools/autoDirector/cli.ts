@@ -40,6 +40,7 @@ export interface Deps {
     labels: string
     gold: string
     port: number
+    host: string
   }) => Promise<string>
   sleep: (ms: number) => Promise<void>
   now: () => Date
@@ -73,7 +74,7 @@ export const USAGE = [
   'autodirector labeling init|status --batches <dir> --labels <dir>',
   'autodirector labeling next --batches <dir> --labels <dir> [--count 4] [--reclaim]',
   'autodirector labeling check <batch>|--all --batches <dir> --labels <dir>',
-  'autodirector review --batches <dir> --labels <dir> --gold <file> [--port 8787]'
+  'autodirector review --batches <dir> --labels <dir> --gold <file> [--port 8787] [--host 127.0.0.1]'
 ].join('\n')
 
 async function waitReady(deps: Deps, name: string): Promise<string> {
@@ -102,7 +103,8 @@ export async function run(args: string[], deps: Deps): Promise<number> {
       batches: required(flags, 'batches'),
       labels: required(flags, 'labels'),
       gold: required(flags, 'gold'),
-      port: Number(option(flags, 'port', '8787'))
+      port: Number(option(flags, 'port', '8787')),
+      host: option(flags, 'host', '127.0.0.1') ?? '127.0.0.1'
     })
     deps.print({ review: server })
     return 0
@@ -326,10 +328,10 @@ export function realDeps(): Deps {
       chmodSync(path, 0o600)
     },
     readText: path => readFileSync(path, 'utf8'),
-    review: async ({ port, ...options }) => {
-      const server = await startReview(options, port)
+    review: async ({ port, host, ...options }) => {
+      const server = await startReview(options, port, host)
       const address = server.address()
-      return `http://127.0.0.1:${typeof address === 'object' && address != null ? address.port : port}/`
+      return `http://${host}:${typeof address === 'object' && address != null ? address.port : port}/`
     },
     sleep: async ms => {
       await new Promise(resolve => setTimeout(resolve, ms))

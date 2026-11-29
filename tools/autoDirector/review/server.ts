@@ -18,7 +18,8 @@ import {
 } from './gold'
 
 /**
- * The gold review page, on 127.0.0.1 only.
+ * The gold review page, on 127.0.0.1 unless the caller names another address
+ * (Milk's LAN address, for review over the VPN).
  *
  * It serves the page, the items with the subagents' suggestions and Paul's
  * decisions so far, the batch pictures, and one POST that records a decision.
@@ -130,13 +131,17 @@ export function reviewHandler(
   }
 }
 
-export function startReview(options: ReviewOptions, port = 0): Promise<Server> {
+export function startReview(
+  options: ReviewOptions,
+  port = 0,
+  host = '127.0.0.1'
+): Promise<Server> {
   // One handler for the life of the server, so every decision lands in one gold copy.
   const handle = reviewHandler(options)
   const server = createServer((request, response) => {
     void handle(request, response)
   })
   return new Promise(resolve => {
-    server.listen(port, '127.0.0.1', () => resolve(server))
+    server.listen(port, host, () => resolve(server))
   })
 }

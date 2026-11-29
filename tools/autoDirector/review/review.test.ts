@@ -251,7 +251,8 @@ describe('the review page', function () {
             batches: w.batches,
             labels: w.labels,
             gold: w.gold,
-            port: 0
+            port: 0,
+            host: '127.0.0.1'
           })
           return 'http://127.0.0.1:9/'
         }
