@@ -1,9 +1,10 @@
 import { spawnSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { chmodSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir, hostname } from 'node:os'
 import { join } from 'node:path'
 
-import { cloudInit, READY } from './cloudInit'
+import { cloudInit, MOUNT, READY } from './cloudInit'
+import * as corpus from './corpus'
 import { type DoApi, doApi, tokenFromEnv } from './doApi'
 import * as gpu from './gpu'
 
@@ -20,6 +21,17 @@ export interface Deps {
   callerIp: () => Promise<string>
   publicKey: () => string
   ssh: (target: { ip: string; name: string }, command: string[]) => number
+  /** Copies a local file to a Droplet path; the exit status. */
+  copyTo: (
+    target: { ip: string; name: string },
+    local: string,
+    remote: string
+  ) => number
+  /** Runs one command line on a host over SSH and returns what it printed. */
+  remote: (host: string, command: string) => { status: number; stdout: string }
+  /** Writes a file only its owner can read. */
+  writeSecret: (path: string, text: string) => void
+  readText: (path: string) => string
   sleep: (ms: number) => Promise<void>
   now: () => Date
 }
@@ -43,7 +55,12 @@ export const USAGE = [
   'autodirector gpu status',
   'autodirector gpu ssh <name> [-- <command…>]',
   'autodirector gpu down <name>',
-  'autodirector reap'
+  'autodirector reap',
+  'autodirector corpus manifest --host <ssh host> --out <file> [--config <path>] [--seed <n>] [--max 30]',
+  'autodirector corpus key create --bucket <bucket> --out <file>',
+  'autodirector corpus key delete --key-file <file>',
+  'autodirector corpus keys',
+  'autodirector corpus push <droplet> --manifest <file> --key-file <file>'
 ].join('\n')
 
 async function waitReady(deps: Deps, name: string): Promise<string> {
@@ -64,6 +81,7 @@ export async function run(args: string[], deps: Deps): Promise<number> {
     deps.print({ reaped: await gpu.reap(deps.api, deps.now()) })
     return 0
   }
+  if (group === 'corpus') return await runCorpus(command, rest, deps)
   if (group !== 'gpu') {
     deps.print({ usage: USAGE })
     return 2
@@ -120,7 +138,108 @@ export async function run(args: string[], deps: Deps): Promise<number> {
   }
 }
 
+const PRODUCTION_CONFIG = '/srv/teamstation/serverConfig.json'
+export const REMOTE_MANIFEST = `${MOUNT}/manifest.json`
+export const REMOTE_KEY = '/root/.spaces-read'
+
+function required(args: string[], name: string): string {
+  const value = option(args, name)
+  if (value == null) throw new Error(`--${name} is required`)
+  return value
+}
+
+async function runCorpus(
+  command: string | undefined,
+  rest: string[],
+  deps: Deps
+): Promise<number> {
+  if (command === 'manifest') {
+    const host = required(rest, 'host')
+    const out = required(rest, 'out')
+    const config =
+      option(rest, 'config', PRODUCTION_CONFIG) ?? PRODUCTION_CONFIG
+    const seed = Number(option(rest, 'seed', '20261128'))
+    const max = Number(option(rest, 'max', String(corpus.MAX_GAMES)))
+    const answer = deps.remote(host, corpus.manifestCommand(config))
+    if (answer.status !== 0) {
+      throw new Error(`the manifest query on ${host} exited ${answer.status}`)
+    }
+    const manifest = corpus.buildManifest(
+      corpus.parseRows(answer.stdout),
+      seed,
+      deps.now(),
+      max
+    )
+    deps.writeSecret(out, `${JSON.stringify(manifest, null, 2)}\n`)
+    deps.print({ report: corpus.report(manifest).split('\n') })
+    return 0
+  }
+  if (command === 'key') {
+    const [what] = rest
+    if (what === 'create') {
+      const key = await corpus.createReadKey(
+        deps.api,
+        required(rest, 'bucket'),
+        deps.now()
+      )
+      deps.writeSecret(
+        required(rest, 'out'),
+        `${JSON.stringify(key, null, 2)}\n`
+      )
+      deps.print({ created: key.name, bucket: key.bucket, permission: 'read' })
+      return 0
+    }
+    if (what === 'delete') {
+      const key = JSON.parse(
+        deps.readText(required(rest, 'key-file'))
+      ) as corpus.SpacesKey
+      await corpus.deleteKey(deps.api, key.accessKey)
+      deps.print({ deleted: key.name })
+      return 0
+    }
+  }
+  if (command === 'keys') {
+    deps.print({ readKeysLeft: await corpus.readKeysLeft(deps.api) })
+    return 0
+  }
+  if (command === 'push') {
+    const [name] = rest
+    if (name == null || name.startsWith('--'))
+      throw new Error('corpus push needs a Droplet name')
+    const droplet = await gpu.findDroplet(deps.api, name)
+    const ip = gpu.publicIp(droplet)
+    if (ip == null) throw new Error(`${name} has no public address yet`)
+    const target = { ip, name }
+    for (const [local, remote] of [
+      [required(rest, 'manifest'), REMOTE_MANIFEST],
+      [required(rest, 'key-file'), REMOTE_KEY]
+    ]) {
+      if (deps.copyTo(target, local, remote) !== 0) {
+        throw new Error(`copying to ${name}:${remote} failed`)
+      }
+    }
+    if (deps.ssh(target, ['chmod', '600', REMOTE_MANIFEST, REMOTE_KEY]) !== 0) {
+      throw new Error(`could not restrict the copies on ${name}`)
+    }
+    deps.print({ pushed: name, files: [REMOTE_MANIFEST, REMOTE_KEY] })
+    return 0
+  }
+  deps.print({ usage: USAGE })
+  return 2
+}
+
 /* c8 ignore start: the real world the tests replace */
+const SSH_OPTIONS = (name: string): string[] => [
+  '-o',
+  'StrictHostKeyChecking=accept-new',
+  '-o',
+  `UserKnownHostsFile=${join(homedir(), '.ssh', 'autodirector_known_hosts')}`,
+  '-o',
+  `HostKeyAlias=${name}`,
+  '-o',
+  'ConnectTimeout=10'
+]
+
 export function realDeps(): Deps {
   return {
     api: doApi(tokenFromEnv()),
@@ -137,25 +256,36 @@ export function realDeps(): Deps {
     // tool's own: DigitalOcean reuses addresses, so pinning by address would
     // turn the next Droplet on a recycled address into a "host key changed".
     ssh: ({ ip, name }, command) =>
+      spawnSync('ssh', [...SSH_OPTIONS(name), `root@${ip}`, ...command], {
+        stdio:
+          command.length === 0 ? 'inherit' : ['ignore', 'inherit', 'inherit']
+      }).status ?? 1,
+    copyTo: ({ ip, name }, local, remote) =>
       spawnSync(
-        'ssh',
-        [
-          '-o',
-          'StrictHostKeyChecking=accept-new',
-          '-o',
-          `UserKnownHostsFile=${join(homedir(), '.ssh', 'autodirector_known_hosts')}`,
-          '-o',
-          `HostKeyAlias=${name}`,
-          '-o',
-          'ConnectTimeout=10',
-          `root@${ip}`,
-          ...command
-        ],
+        'scp',
+        [...SSH_OPTIONS(name), '-q', local, `root@${ip}:${remote}`],
         {
-          stdio:
-            command.length === 0 ? 'inherit' : ['ignore', 'inherit', 'inherit']
+          stdio: 'inherit'
         }
       ).status ?? 1,
+    remote: (host, command) => {
+      const answer = spawnSync(
+        'ssh',
+        ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15', host, command],
+        {
+          encoding: 'utf8',
+          maxBuffer: 256 * 1024 * 1024,
+          stdio: ['ignore', 'pipe', 'inherit']
+        }
+      )
+      return { status: answer.status ?? 1, stdout: answer.stdout }
+    },
+    writeSecret: (path, text) => {
+      writeFileSync(path, text, { mode: 0o600 })
+      // `mode` applies only when the file is new; an old one keeps its own.
+      chmodSync(path, 0o600)
+    },
+    readText: path => readFileSync(path, 'utf8'),
     sleep: async ms => {
       await new Promise(resolve => setTimeout(resolve, ms))
     },
