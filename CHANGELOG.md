@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- changed: Test infrastructure: the messaging end-to-end tests run as specs on the test stacks and phones, on Galaxy phones with three-button navigation as well as Pixels and iPhones, and name each scenario they can't run yet by the capability it lacks
+
 ## 1.5.1 (2026-11-30)
 
 - fixed: Sent and History notification tabs stay responsive on accounts with large histories and retain complete pagination

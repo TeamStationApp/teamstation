@@ -30,6 +30,7 @@ import {
 } from '../../src/app/chat/keyRecord'
 import { TeamStationClient } from '../../src/common/api'
 import { asUserId } from '../../src/common/userId'
+import { stackFetch } from '../rigs/chat/stackFetch'
 
 export const CHAT2_SURFACES = [
   'web-wide',
@@ -548,7 +549,6 @@ export function loadChat2Fixture(path: string): Chat2Fixture {
 
 /** The chat2 harness's own files, named because they are its core. */
 const CHAT2_HARNESS_FILES: ReadonlySet<string> = new Set([
-  'src/app/chat/chat2.e2e.ts',
   'e2e/rigs/chat2Maestro.ts',
   'e2e/fixtures/chat2Fixture.ts',
   'src/app/chat/chat2Actions.integration.test.ts',
@@ -561,8 +561,7 @@ const CHAT2_HARNESS_FILES: ReadonlySet<string> = new Set([
   'scripts/chat-history-recovery-link.ts',
   'scripts/chat-history-recovery-native-scenes.ts',
   'scripts/chat-history-recovery-peer.ts',
-  'scripts/chat-history-recovery-relay.ts',
-  'scripts/chat-history-recovery-ui-scenes.ts'
+  'scripts/chat-history-recovery-relay.ts'
 ])
 
 /**
@@ -759,15 +758,17 @@ export async function fixtureClient(
   const client = new TeamStationClient({
     baseUrl: fixture.apiUrl,
     token,
+    // A busy stack can answer later than the app's 10 s offline deadline.
+    requestDeadlineMs: 60_000,
     ...(signal == null
-      ? {}
+      ? { fetch: stackFetch }
       : {
           fetch: async (
             input: Parameters<typeof fetch>[0] | URL,
             init?: Parameters<typeof fetch>[1]
           ) => {
             signal.throwIfAborted()
-            return await fetch(input, {
+            return await stackFetch(input, {
               ...init,
               signal:
                 init?.signal == null

@@ -47,11 +47,6 @@ export interface RecipeContext {
   run: (file: string, invocation: Invocation) => Promise<number>
   /** Restarts the API, without `speech` when `speech` is false. */
   restartApi: (options: { speech: boolean }) => Promise<void>
-  /**
-   * Seeds a chat script's fixture into `artifacts` on a fresh database, as
-   * the sweep does before each chat script, and restarts the API on it.
-   */
-  chatSeed: (artifacts: string) => Promise<void>
   speech: boolean
 }
 
@@ -167,47 +162,6 @@ export function chatReset(cwd: string, artifacts: string): void {
     throw new Error(`chat-e2e-reset failed: ${reset.stderr.slice(-2000)}`)
   }
   forgetSeeds()
-}
-
-/**
- * chat.e2e's E11 media, made once: a photo, and a clip of more than thirty
- * seconds, about 20 MB, that Chrome plays (H.264). Answers their directory.
- */
-export function chatMedia(ffmpeg = process.env.TS_FFMPEG ?? 'ffmpeg'): string {
-  const media = dir('fixtures')
-  const made = (name: string, args: string[]): void => {
-    if (existsSync(join(media, name))) return
-    const run = spawnSync(
-      ffmpeg,
-      ['-loglevel', 'error', '-y', ...args, join(media, name)],
-      { encoding: 'utf8' }
-    )
-    if (run.status !== 0)
-      throw new Error(`making ${name} failed: ${run.stderr.slice(-1000)}`)
-  }
-  made('photo.jpg', [
-    '-f',
-    'lavfi',
-    '-i',
-    'testsrc2=size=1280x720',
-    '-frames:v',
-    '1'
-  ])
-  made('clip.mp4', [
-    '-f',
-    'lavfi',
-    '-i',
-    'testsrc2=size=1280x720:rate=30:duration=40',
-    '-c:v',
-    'libx264',
-    '-pix_fmt',
-    'yuv420p',
-    '-b:v',
-    '4M',
-    '-movflags',
-    '+faststart'
-  ])
-  return media
 }
 
 function scoreboardLog(extra: string[] = []): Recipe {
@@ -387,8 +341,6 @@ export const BLOCKED: Record<string, string> = {
   'scripts/scoring-ui-updates-safari.mjs': NO_PREVIEW,
   'src/app/quietStreamNative.e2e.ts':
     'the bundle app.teamstation.app.quietqa it launches has no build recipe in the repository',
-  'src/app/chat/chat2.e2e.ts':
-    'CHAT2_FIXTURE_FILE needs CHAT_RECOVERY_OWNER_FILE, private server settings nothing in the repository writes',
   'scripts/e2e/observability/run.ts':
     'checks what reaches a deployed log collector: OBSERVABILITY_LOG_URL is that https collector and OBSERVABILITY_SECRETS its credentials, neither of which a local stack has',
   'scripts/e2e/playbackReliability/playbackReliability.e2e.ts':
@@ -529,25 +481,6 @@ export const RECIPES: Record<string, Recipe> = {
         'needs the native gallery fixture app built and installed on a leased device'
     }
   ],
-  'src/app/chat/chat.e2e.ts': async context => [
-    ...(tableRecipe(context.cwd, 'src/app/chat/chat.e2e.ts') ?? [{}]).map(
-      run => ({ ...run, env: { ...run.env, TS_CHAT_FIXTURES: chatMedia() } })
-    )
-  ],
-  // It reads the browser profiles chat.e2e signed in with: chat.e2e runs
-  // first when this sweep has not run it.
-  'src/app/chat/chatHistory.e2e.ts': async context => {
-    const file = 'src/app/chat/chat.e2e.ts'
-    const profiles = join(dir('chat.e2e'), 'profiles')
-    if (!existsSync(profiles)) {
-      await context.chatSeed(dir('chat.e2e'))
-      for (const run of await RECIPES[file](context))
-        await context.run(file, run)
-    }
-    if (!existsSync(profiles))
-      return [{ blocked: 'chat.e2e left no browser profiles to read' }]
-    return tableRecipe(context.cwd, 'src/app/chat/chatHistory.e2e.ts') ?? [{}]
-  },
   'src/test/scoreboardServer.e2e.ts': async () => {
     const state = join(dir('scoreboardServer.e2e'), 'state.json')
     return ['seed', 'e1', 'e2', 'e3', 'e4', 'e5'].map(step => ({
