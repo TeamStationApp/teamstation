@@ -7,6 +7,7 @@ import { cloudInit, MOUNT, READY } from './cloudInit'
 import * as corpus from './corpus'
 import { type DoApi, doApi, tokenFromEnv } from './doApi'
 import * as gpu from './gpu'
+import { runLabeling } from './labeling/cli'
 
 /**
  * `npm run autodirector -- <group> <command> …`, from the repository root.
@@ -60,7 +61,10 @@ export const USAGE = [
   'autodirector corpus key create --bucket <bucket> --out <file>',
   'autodirector corpus key delete --key-file <file>',
   'autodirector corpus keys',
-  'autodirector corpus push <droplet> --manifest <file> --key-file <file>'
+  'autodirector corpus push <droplet> --manifest <file> --key-file <file>',
+  'autodirector labeling init|status --batches <dir> --labels <dir>',
+  'autodirector labeling next --batches <dir> --labels <dir> [--count 4] [--reclaim]',
+  'autodirector labeling check <batch>|--all --batches <dir> --labels <dir>'
 ].join('\n')
 
 async function waitReady(deps: Deps, name: string): Promise<string> {
@@ -82,6 +86,7 @@ export async function run(args: string[], deps: Deps): Promise<number> {
     return 0
   }
   if (group === 'corpus') return await runCorpus(command, rest, deps)
+  if (group === 'labeling') return runLabeling(command, rest, deps.print)
   if (group !== 'gpu') {
     deps.print({ usage: USAGE })
     return 2
