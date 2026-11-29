@@ -11,6 +11,7 @@ import {
   applyEmulation,
   browserFor,
   connectToMaestroChromium,
+  deviceMetricsResizer,
   type Emulation
 } from './browserCdp'
 import { placement, REAL_ONLY } from './capabilities'
@@ -762,9 +763,7 @@ export async function runScenario(
             m,
             page,
             deviceClass: browserClassOf(await browser.version(), size),
-            resize: async next => {
-              await page.setViewport(next)
-            },
+            resize: deviceMetricsResizer(page, emulation),
             close
           }
           sessions.push(session)

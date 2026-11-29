@@ -778,9 +778,11 @@ describe('the harness entry', function () {
   it('opens the local browser through the runner, applies a style fault there, and closes it', async function () {
     const calls: string[] = []
     const page = {
-      setViewport: async (size: unknown) => {
-        calls.push(`viewport ${JSON.stringify(size)}`)
-      }
+      createCDPSession: async () => ({
+        send: async (method: string, params: unknown) => {
+          calls.push(`${method} ${JSON.stringify(params)}`)
+        }
+      })
     }
     const connectPage = (async () => ({
       browser: {
@@ -820,7 +822,12 @@ describe('the harness entry', function () {
     )
     expect(result.status).equals('passed')
     expect(calls[0]).match(/^attach web-[0-9a-f]{8} about:blank#web-/)
-    expect(calls).contains('viewport {"width":800,"height":600}')
+    expect(calls).contains(
+      'Emulation.setDeviceMetricsOverride {"width":800,"height":600,"deviceScaleFactor":1,"mobile":false}'
+    )
+    expect(
+      calls.some(call => call.includes('setTouchEmulationEnabled'))
+    ).equals(false)
     expect(calls).contains('style fault')
     expect(calls.slice(-2)).deep.equals(['disconnect', calls.at(-1)])
     expect(calls.at(-1)).match(/^detach web-/)

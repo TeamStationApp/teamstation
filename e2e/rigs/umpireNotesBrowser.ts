@@ -6,6 +6,7 @@ import type { Page } from 'puppeteer'
 
 import type { TeamStationClient } from '../../src/common/api'
 import type { GroupFixture } from '../../src/test/groupFixtures'
+import { resizeViewport } from '../core/browserCdp'
 import {
   capture,
   contains,
@@ -269,7 +270,7 @@ export async function exerciseUmpireNotes(
     )!.umpireNotes[color.id]
   ).equals('Link saved')
   await m.openBrowser({ url: `${f.h.origin}/umpires/${f.leagueA}?view=league` })
-  await page.setViewport({ width: 390, height: 844 })
+  await resizeViewport(page, { width: 390, height: 844 })
   await click(source.id, color.id)
   await capture(m, artifacts, 'support/notes-narrow.png')
   await page.keyboard.press('Escape')
@@ -278,7 +279,7 @@ export async function exerciseUmpireNotes(
       () => document.documentElement.scrollWidth <= innerWidth
     )
   ).equals(true)
-  await page.setViewport({ width: 1440, height: 900 })
+  await resizeViewport(page, { width: 1440, height: 900 })
   await writeFile(
     join(artifacts, 'keyboard.log'),
     '$ node -r sucrase/register src/app/umpireConfigurable.e2e.ts\nPASS: Enter down and selection, Tab right/wrap, Shift+Tab reverse, boundary exit, Escape, blank clear, failure/retry and edited-draft click-away autosave, optimistic conflict with touch-accessible discard and refresh, blur/click, composing Enter, filters, browser history and team navigation guarded on failed saves, persistence, narrow viewport.\n'

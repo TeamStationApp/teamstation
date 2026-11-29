@@ -9,6 +9,7 @@ import {
   capsuleLabels,
   highlightWidth
 } from '../../../src/app/components/tabBarModel'
+import { resizeViewport } from '../../core/browserCdp'
 import { defineE2e, type E2eContext, type E2eSpec } from '../../core/spec'
 import type { BrowserSession } from '../refinementsMaestro'
 import { apiClient } from '../search/searchRig'
@@ -99,9 +100,16 @@ export async function verifyWebTabLabels(
 ): Promise<void> {
   const viewport = page.viewport()
   assert(viewport != null)
+  // Device metrics only: the caller's touch emulation, and the pointer it
+  // implies, stay as they are (see resizeViewport).
+  const metrics = {
+    height: viewport.height,
+    deviceScaleFactor: viewport.deviceScaleFactor ?? 1,
+    mobile: viewport.isMobile ?? false
+  }
   try {
     for (const width of [393, 320, 280]) {
-      await page.setViewport({ ...viewport, width })
+      await resizeViewport(page, { ...metrics, width })
       await page.evaluate(async () => {
         await document.fonts.ready
       })
@@ -158,6 +166,6 @@ export async function verifyWebTabLabels(
       )
     }
   } finally {
-    await page.setViewport(viewport)
+    await resizeViewport(page, { ...metrics, width: viewport.width })
   }
 }
