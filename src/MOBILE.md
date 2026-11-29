@@ -296,10 +296,10 @@ xcrun simctl install <udid> build-sim/Build/Products/Release-iphonesimulator/Tea
 (cd ../android && TS_CHAT_BENCH=1 ./gradlew assembleRelease)
 ```
 
-then run `src/app/dev/chatBenchPhones.e2e.ts` (its header names the
-variables it needs; maestro-d, whose daemon starts
-from `$HOME` with `MAESTRO_RUNNER_HOME=$HOME/.maestro-d`, or it looks for
-WebDriverAgent under the working directory). It fails under 100 MB/s.
+then run the end-to-end spec `messaging/phone-chat/crypto-bench`
+(`e2e/tests/messaging/phone-chat/crypto-bench.e2e.ts`) from the devops
+runner with that build as the app; with any other build it blocks, naming
+the bench build it needs. It fails under 100 MB/s.
 Compare with `node scripts/chatCryptoBench.mjs`. Like `TS_API_BASE_URL`, the
 variable is an input of Gradle's bundle task, and `metro.config.js` keys
 Metro's cache on both, so a transform made for the bench is never reused by
