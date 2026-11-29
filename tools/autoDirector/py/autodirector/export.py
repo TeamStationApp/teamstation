@@ -145,10 +145,21 @@ def export_roles(
 
 
 def export_moments(batches: Path, labels: Path, out: Path) -> dict[str, int]:
+    """Moments with letters mapped back to video ids.
+
+    A moment relabeled from its ball-path picture (kind ``plays``) takes that label's state, zone,
+    pick and rule, with the pick put first among the angles that show the action.
+    """
     counts: Counter[str] = Counter()
     lines = []
+    plays = {item["id"]: label for item, label in _batches(batches, labels, "plays")}
     for item, label in _batches(batches, labels, "moments"):
         video = {angle["letter"]: angle["videoId"] for angle in item["angles"]}
+        if item["id"] in plays:
+            play = plays[item["id"]]
+            action = [play["pick"]] + [letter for letter in label["actionAngles"] if letter != play["pick"]]
+            label = {**label, **{key: play[key] for key in ("state", "ballZone", "pick", "rule", "confidence")}, "actionAngles": action}
+            counts["relabeledFromPaths"] += 1
         lines.append(
             json.dumps(
                 {
