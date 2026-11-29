@@ -9,6 +9,8 @@ import { after, before, describe, it } from 'mocha'
 import WebSocket from 'ws'
 
 import { googlePlaces } from '../../src/server/location/googlePlaces'
+import { speechSettings } from '../../src/server/replay/speech'
+import { asServerConfig } from '../../src/server/serverConfigSchema'
 import { text } from '../../src/test/fakeAnthropic'
 import { startPlacesStub } from '../core/placesStub'
 import {
@@ -490,6 +492,38 @@ describe('the stack config', function () {
       baseUrl: 'http://127.0.0.1:9301/v1'
     })
     expect(standInConfig({}, 'h:1').dictation).deep.include({ apiKey: 'stub' })
+  })
+
+  /** The narration the server would run with `config`, read through its schema. */
+  const narration = (
+    config: Record<string, unknown>
+  ): ReturnType<typeof speechSettings> =>
+    speechSettings({
+      speech: asServerConfig.shape.speech(config.speech),
+      dictation: asServerConfig.shape.dictation(config.dictation)
+    })
+
+  it('turns narration off, so no placeholder key reaches xAI’s speech', function () {
+    const config = standInConfig(
+      { speech: { voice: 'leo' }, dictation: { apiKey: 'real' } },
+      'h:1'
+    )
+    expect(config.speech).deep.equals({ voice: 'leo', apiKey: '' })
+    expect(narration(config)).equals(null)
+    expect(narration(standInConfig({}, 'h:1'))).equals(null)
+  })
+
+  it('leaves narration off on real dictation until speech gets its key too', function () {
+    // Devops' real-dictation writes its sections over the file afterwards.
+    const dictation = { apiKey: 'xai-key', baseUrl: 'https://api.x.ai/v1' }
+    expect(narration({ ...standInConfig({}, 'h:1'), dictation })).equals(null)
+    expect(
+      narration({
+        ...standInConfig({}, 'h:1'),
+        dictation,
+        speech: { apiKey: 'xai-key' }
+      })
+    ).deep.include({ apiKey: 'xai-key', baseUrl: 'https://api.x.ai/v1' })
   })
 
   it('rewrites the server config file in place', function () {
