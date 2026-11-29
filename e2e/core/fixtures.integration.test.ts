@@ -63,7 +63,7 @@ async function rejection(run: () => Promise<unknown>): Promise<Error> {
 
 interface FakeFormOptions {
   /** The home's mark: the phone header's TeamStation menu, or a wide window's sidebar. */
-  layout?: 'phone' | 'sidebar'
+  layout?: 'phone' | 'sidebar' | 'phone-web'
   /** The send that gets in, counting from 1; every earlier one is refused. */
   acceptedSend?: number
   /** A refused send leaves the form on its code view, as the iOS app's can. */
@@ -72,6 +72,8 @@ interface FakeFormOptions {
   saveSheet?: boolean
   /** The page still holds an earlier run's session, as Safari on a shared iPhone can. */
   startSignedIn?: boolean
+  /** An earlier sign-in's save-password sheet is still up, over the form. */
+  startSheet?: boolean
   /** Signing out asks first, as it does with edits the device has not sent. */
   confirmSignOut?: boolean
 }
@@ -102,7 +104,7 @@ function fakeForm(options: FakeFormOptions = {}): {
       ? 'Earlier Runner'
       : undefined) as string | undefined,
     signOuts: 0,
-    sheet: false,
+    sheet: options.startSheet === true,
     sends: 0,
     sent: [] as string[],
     looks: [] as Array<{ text?: string; id?: string; timeout?: number }>,
@@ -113,7 +115,9 @@ function fakeForm(options: FakeFormOptions = {}): {
   const home = (): string[] => [
     ...(options.layout === 'sidebar'
       ? ['id:navigation-sidebar', 'Home']
-      : ['TeamStation menu']),
+      : options.layout === 'phone-web'
+        ? ['Your Home', 'id:tab-home', 'id:tab-schedule']
+        : ['TeamStation menu']),
     `Account, ${state.signedInAs ?? '?'}`
   ]
   const shown = (): string[] => {
@@ -217,7 +221,11 @@ describe('ctx.signIn', function () {
             throw new Error('still on the form')
           }
           // A phone, with no save-password sheet.
-          if (value.id != null || value.text === 'Not now') {
+          if (
+            value.id != null ||
+            value.text === 'Not now' ||
+            value.text === '^Account, .+$'
+          ) {
             throw new Error('not there')
           }
         },
@@ -238,19 +246,21 @@ describe('ctx.signIn', function () {
       'type',
       'see',
       'see',
+      'see',
       'tap',
       'see',
       'see'
     ])
     expect(calls[4][1]).deep.equals({ text: 'box+c@example.test' })
     expect(calls[7][1]).deep.equals({ text: 'pw' })
-    // Not the phone header's mark yet, nor a wide window's sidebar.
+    // Not the phone header's mark yet, nor a wide window's sidebar, nor the account button.
     expect(calls[9][1]).deep.includes({ id: 'navigation-sidebar' })
-    expect(calls[10][1]).deep.includes({ text: 'Sign in' })
+    expect(calls[10][1]).deep.includes({ text: '^Account, .+$' })
+    expect(calls[11][1]).deep.includes({ text: 'Sign in' })
     // One bounded look for Android's save-password sheet, which is not there.
-    expect(calls[11][1]).deep.equals({ text: 'Not now', timeout: 2000 })
+    expect(calls[12][1]).deep.equals({ text: 'Not now', timeout: 2000 })
     // The home screen's mark is only there once the password was accepted.
-    expect(calls[12][1]).deep.includes({ text: 'TeamStation menu' })
+    expect(calls[13][1]).deep.includes({ text: 'TeamStation menu' })
   })
 
   it('types the password again when the phone drops a key', async function () {
@@ -270,7 +280,12 @@ describe('ctx.signIn', function () {
           // Still on the password view: the form's code view never shows.
           const codeView =
             value.text === 'Use a password instead' && value.timeout === 1000
-          if (value.id != null || value.text === 'Not now' || codeView) {
+          if (
+            value.id != null ||
+            value.text === 'Not now' ||
+            value.text === '^Account, .+$' ||
+            codeView
+          ) {
             throw new Error('not there')
           }
         },
@@ -305,7 +320,11 @@ describe('ctx.signIn', function () {
           menuChecks++
           throw new Error('not signed in')
         }
-        if (value.id != null || value.text === 'Not now') {
+        if (
+          value.id != null ||
+          value.text === 'Not now' ||
+          value.text === '^Account, .+$'
+        ) {
           throw new Error('not there')
         }
       },
@@ -436,6 +455,34 @@ describe('ctx.signIn', function () {
       'Use a password instead'
     ])
     expect(state.signOuts).equals(1)
+    expect(state.signedInAs).equals('Dave Roberts')
+  })
+
+  it('dismisses a save-password sheet an earlier sign-in left over the form, then signs in', async function () {
+    const { device, state } = fakeForm({ startSheet: true })
+    await signInWithPassword(device, {
+      email: 'box+c@example.test',
+      password: 'pw'
+    })
+    expect(state.taps.slice(0, 2)).deep.equals([
+      'Not now',
+      'Use a password instead'
+    ])
+    expect(state.signOuts).equals(0)
+    expect(state.signedInAs).equals('Dave Roberts')
+  })
+
+  it('knows the phone web’s home by its account button, and signs that session out', async function () {
+    const { device, state } = fakeForm({
+      layout: 'phone-web',
+      startSignedIn: true
+    })
+    await signInWithPassword(device, {
+      email: 'box+c@example.test',
+      password: 'pw'
+    })
+    expect(state.signOuts).equals(1)
+    expect(state.taps[0]).equals('Account, Earlier Runner')
     expect(state.signedInAs).equals('Dave Roberts')
   })
 

@@ -172,8 +172,10 @@ async function visible(
 }
 
 /**
- * Whether the home is showing. The default mark is the phone header's, and
- * a wide window's sidebar counts too; a caller's own mark is the only one.
+ * Whether the home is showing. The default mark is the phone header's; a
+ * wide window's sidebar counts too, and so does the account button, which
+ * every signed-in layout shows (the phone web's home among them). A
+ * caller's own mark is the only one.
  */
 async function signedIn(
   device: any,
@@ -182,7 +184,8 @@ async function signedIn(
 ): Promise<boolean> {
   if (await visible(device, signedInText, timeout)) return true
   if (signedInText !== PHONE_MARK) return false
-  return await seen(device, SIDEBAR_MARK, 1000)
+  if (await seen(device, SIDEBAR_MARK, 1000)) return true
+  return await visible(device, ACCOUNT_BUTTON, 1000)
 }
 
 /**
@@ -255,8 +258,13 @@ export async function signInWithPassword(
   // A browser on a shared phone can still hold an earlier run's session,
   // whoever it was: it is signed out, never taken as this account's.
   if (!(await visible(device, USE_PASSWORD, 5000))) {
-    if (await signedIn(device, signedInText, 5000)) await signOutFirst(device)
-    await device.assertVisible({ text: USE_PASSWORD, timeout: 30000 })
+    // Android's save-password sheet from an earlier sign-in outlives the
+    // app's restart (it is Play Services', not the app's) and covers the form.
+    await dismissSavePassword(device)
+    if (!(await visible(device, USE_PASSWORD, 2000))) {
+      if (await signedIn(device, signedInText, 5000)) await signOutFirst(device)
+      await device.assertVisible({ text: USE_PASSWORD, timeout: 30000 })
+    }
   }
   await device.tapOn({ text: USE_PASSWORD })
   // The home screen's mark is only there once the password was accepted.
