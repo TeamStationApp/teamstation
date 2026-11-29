@@ -87,6 +87,11 @@ import { playerEngine } from '../player/engine'
 import { seekTo } from '../player/explicitSeek'
 import { heldSource } from '../player/heldSource'
 import { livePlaybackRetryDelay } from '../player/liveRejoin'
+import {
+  autoOrder,
+  type DirectorTimeline,
+  parseTimeline
+} from '../player/multiCam/directorTimeline'
 import { multiAngleSupported } from '../player/multiCam/support'
 import { angleLabels, defaultAngles } from '../player/multiCam/takes'
 import { MultiCamView } from '../player/MultiCamView'
@@ -384,6 +389,8 @@ function ScoreRow(props: {
  * and one of its entries is not a video at all.
  */
 const ALL_ANGLES = '\u0000allAngles'
+/** The auto-director's pill, which is no camera either. */
+const AUTO_DIRECTOR = '\u0000autoDirector'
 
 const HEADER_SCORE_WIDTH = 201
 
@@ -846,6 +853,23 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
   const [anglesUnavailable, setAnglesUnavailable] = useState(false)
   /** Open while somebody is choosing which angles to watch together. */
   const [picking, setPicking] = useState(false)
+  // The auto-director preview: a game's published timeline, on a seat that
+  // offers one, and whether the grid is showing it. Web only.
+  const [director, setDirector] = useState<DirectorTimeline | null>(null)
+  const [auto, setAuto] = useState(false)
+  useEffect(() => {
+    if (Platform.OS !== 'web' || props.signedIn !== true) return
+    let current = true
+    client
+      .directorTimeline(gameId)
+      .then(text => {
+        if (current) setDirector(text == null ? null : parseTimeline(text))
+      })
+      .catch(() => undefined)
+    return () => {
+      current = false
+    }
+  }, [client, gameId, props.signedIn])
 
   /**
    * Whether the multi-camera view is up, and the single player is not.
@@ -2542,6 +2566,11 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
           <PillTabs
             bleed={false}
             tabs={[
+              // First, at the far left: the auto-director's cut of the
+              // game, where one is published.
+              ...(director != null && !nonMemberView
+                ? [{ id: AUTO_DIRECTOR, label: lstrings.angles_auto }]
+                : []),
               ...game.videos.map(item => {
                 const name = pickerNames.get(item.id) ?? item.title
                 return {
@@ -2561,6 +2590,21 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
             ]}
             selected={video?.id ?? ''}
             onSelect={id => {
+              if (id === AUTO_DIRECTOR && director != null) {
+                if (!anglesOffered) {
+                  setAnglesUnavailable(true)
+                  return
+                }
+                const order = autoOrder(director)
+                const home = director.angles.find(one => one.role === 'home')
+                setAuto(true)
+                onAngles?.({
+                  angles: order,
+                  audio: home?.videoId ?? order[0],
+                  zoom: null
+                })
+                return
+              }
               if (id === ALL_ANGLES) {
                 if (anglesOffered) setPicking(true)
                 else setAnglesUnavailable(true)
@@ -2702,6 +2746,13 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
       isLive={async videoId => await isStillLive(client, gameId, videoId)}
       order={angles ?? defaultAngles(game.videos)}
       audioId={audioId ?? null}
+      director={
+        auto &&
+        director != null &&
+        (angles ?? []).join() === autoOrder(director).join()
+          ? director
+          : null
+      }
       // No zoom for now: the double tap that made one tile fill the screen
       // shared the pictures with the taps that play, pause and skip, and
       // fought them. An address that still names one is ignored.
@@ -2720,6 +2771,11 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
         })
       }}
       onChange={next => {
+        if (
+          director != null &&
+          (next.order ?? []).join() !== autoOrder(director).join()
+        )
+          setAuto(false)
         onAngles?.({
           angles: next.order,
           audio: next.audioId,
@@ -2745,6 +2801,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
         setResumeAt(back)
       }}
       onClose={(atWallMs, playing) => {
+        setAuto(false)
         // The videos page's picture goes back to the moment the player had
         // reached, playing if it was playing and paused if it was paused;
         // what recovers a stalled player follows the same wish.
