@@ -100,3 +100,137 @@ export async function typeInto(
   if (actual == null || holds(actual, text)) return
   await write(device, name, text, true)
 }
+
+/** A form field as a test finds it: by the id the app gives it, and by its label. */
+export interface FieldRef {
+  /** The field's id where the app sets one (its testID, Android's resource id). */
+  id: string
+  /** The field's label, which every surface reads it by. */
+  name: string
+}
+
+/** How long a tapped field has to report focus, where the tree reports focus. */
+export interface FocusTiming {
+  /** For the tapped field to take focus while another field reports it. */
+  focusMs?: number
+  /** With no node reporting focus at all, for the tree to report any. */
+  anyFocusMs?: number
+}
+
+interface FocusNode {
+  id?: string
+  text?: string
+  accessibilityText?: string
+  focused?: boolean
+  children?: FocusNode[]
+}
+
+/** The device's hierarchy, flattened, or nothing when this device has none. */
+async function treeOf(device: any): Promise<FocusNode[] | undefined> {
+  if (typeof device.hierarchy !== 'function') return undefined
+  try {
+    const all: FocusNode[] = []
+    const walk = (node: FocusNode | undefined): void => {
+      if (node == null) return
+      all.push(node)
+      for (const child of node.children ?? []) walk(child)
+    }
+    walk((await device.hierarchy()) as FocusNode)
+    return all
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Whether the tapped field holds focus: `here`, `elsewhere` when another
+ * node reports it, or `unknown` when nothing does (a tree without focus,
+ * as iOS and the web give).
+ */
+async function focusOf(
+  device: any,
+  isField: (node: FocusNode) => boolean,
+  timing: Required<FocusTiming>
+): Promise<'here' | 'elsewhere' | 'unknown'> {
+  const start = Date.now()
+  for (;;) {
+    const nodes = await treeOf(device)
+    if (nodes == null) return 'unknown'
+    const focused = nodes.filter(node => node.focused === true)
+    if (focused.some(isField)) return 'here'
+    const waited = Date.now() - start
+    if (focused.length === 0 && waited >= timing.anyFocusMs) return 'unknown'
+    if (waited >= timing.focusMs) return 'elsewhere'
+    await wait(100)
+  }
+}
+
+/**
+ * Taps `field` by its id when the tree has a node with it, else by its
+ * label, and where the tree reports focus waits for the field to hold it.
+ * A tap that leaves another field focused is tried once more; a second
+ * miss fails, so text never goes into the wrong field unseen. Android's
+ * tree gives a field no value to read back, so this is its only check.
+ */
+async function focusField(
+  device: any,
+  field: FieldRef,
+  timing: Required<FocusTiming>
+): Promise<void> {
+  const byId = ((await treeOf(device)) ?? []).some(node => node.id === field.id)
+  const selector = byId ? { id: field.id } : { text: field.name }
+  const isField = (node: FocusNode): boolean =>
+    byId
+      ? node.id === field.id
+      : node.id === field.name ||
+        node.accessibilityText === field.name ||
+        node.text === field.name
+  for (let tap = 1; tap <= 2; tap++) {
+    await device.tapOn(selector)
+    if ((await focusOf(device, isField, timing)) !== 'elsewhere') return
+  }
+  throw new Error(
+    `${field.name} never took focus: another field kept it after two taps`
+  )
+}
+
+async function writeField(
+  device: any,
+  field: FieldRef,
+  text: string,
+  slowly: boolean,
+  timing: Required<FocusTiming>
+): Promise<void> {
+  await focusField(device, field, timing)
+  if (typeof device.eraseText === 'function') {
+    await device.eraseText({ characters: Math.max(text.length + 8, 80) })
+  }
+  if (!slowly) {
+    await device.inputText({ text })
+    return
+  }
+  for (const character of text) {
+    await device.inputText({ text: character })
+    await wait(150)
+  }
+}
+
+/**
+ * `typeInto` for a field the app gives an id: tapped by that id (by its
+ * label on a build or surface without it), focus confirmed where the tree
+ * reports focus, then typed and, where the driver reports values, read
+ * back by id or label and typed slowly on a miss.
+ */
+export async function typeIntoField(
+  device: any,
+  field: FieldRef,
+  text: string,
+  focus: FocusTiming = {}
+): Promise<void> {
+  const timing = { focusMs: 2000, anyFocusMs: 500, ...focus }
+  await writeField(device, field, text, false, timing)
+  const actual =
+    (await readField(device, field.id)) ?? (await readField(device, field.name))
+  if (actual == null || holds(actual, text)) return
+  await writeField(device, field, text, true, timing)
+}

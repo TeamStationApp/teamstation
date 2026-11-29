@@ -1,6 +1,6 @@
 import { expect } from 'chai'
 
-import { typeInto, valueFromHierarchy } from './typeInto'
+import { typeInto, typeIntoField, valueFromHierarchy } from './typeInto'
 
 describe('valueFromHierarchy', function () {
   it('reads a JSON field value by its identifier', function () {
@@ -116,5 +116,109 @@ describe('typeInto', function () {
       'alex@example.com'
     )
     expect(typed).deep.equals(['alex@example.com'])
+  })
+})
+
+describe('typeIntoField', function () {
+  const FIELD = { id: 'login-email', name: 'E-mail address' }
+
+  it('taps by id when the tree has it, and types once the field holds focus', async function () {
+    const calls: unknown[] = []
+    let looks = 0
+    await typeIntoField(
+      {
+        // Focus comes a look after the tap, as on a slow Android phone.
+        hierarchy: async () => ({
+          children: [{ id: 'login-email', focused: looks++ > 1 }]
+        }),
+        tapOn: async (selector: unknown) => {
+          calls.push(['tap', selector])
+        },
+        eraseText: async () => {
+          calls.push(['erase'])
+        },
+        inputText: async (value: unknown) => {
+          calls.push(['type', value])
+        }
+      },
+      FIELD,
+      'alex@example.com',
+      { focusMs: 1000, anyFocusMs: 1000 }
+    )
+    expect(calls).deep.equals([
+      ['tap', { id: 'login-email' }],
+      ['erase'],
+      ['type', { text: 'alex@example.com' }]
+    ])
+  })
+
+  it('taps by label where the build has no id, and reads the value back by label', async function () {
+    const typed: unknown[] = []
+    const taps: unknown[] = []
+    await typeIntoField(
+      {
+        hierarchy: async () => ({ children: [{ text: 'E-mail address' }] }),
+        hierarchyRaw: async () =>
+          '<XCUIElementTypeTextField name="E-mail address" value="ab"/>',
+        tapOn: async (selector: unknown) => {
+          taps.push(selector)
+        },
+        eraseText: async () => undefined,
+        inputText: async (value: { text: string }) => {
+          typed.push(value.text)
+        }
+      },
+      FIELD,
+      'abc',
+      { focusMs: 20, anyFocusMs: 10 }
+    )
+    expect(taps[0]).deep.equals({ text: 'E-mail address' })
+    // Short on the read-back: typed again, a character at a time.
+    expect(typed).deep.equals(['abc', 'a', 'b', 'c'])
+  })
+
+  it('taps once more when another field keeps focus, then fails without typing', async function () {
+    const calls: unknown[] = []
+    let taps = 0
+    const device = {
+      hierarchy: async () => ({
+        children: [
+          { id: 'login-email', focused: taps < 2 },
+          { id: 'login-password', focused: taps >= 2 }
+        ]
+      }),
+      tapOn: async () => {
+        taps++
+      },
+      eraseText: async () => undefined,
+      inputText: async (value: unknown) => {
+        calls.push(value)
+      }
+    }
+    // The second tap takes.
+    await typeIntoField(
+      device,
+      { id: 'login-password', name: 'Password' },
+      'pw',
+      { focusMs: 20, anyFocusMs: 10 }
+    )
+    expect(taps).equals(2)
+    expect(calls).deep.equals([{ text: 'pw' }])
+    // Neither tap takes.
+    const stuck = { ...device, tapOn: async () => undefined }
+    taps = 0
+    let failure: Error | undefined
+    try {
+      await typeIntoField(
+        stuck,
+        { id: 'login-password', name: 'Password' },
+        'pw',
+        { focusMs: 20, anyFocusMs: 10 }
+      )
+    } catch (error) {
+      failure = error as Error
+    }
+    expect(failure?.message).matches(/^Password never took focus/)
+    expect(calls).has.length(1)
   })
 })

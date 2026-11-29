@@ -49,8 +49,11 @@ export function literal(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
-/** How long a step waits between looks, and for a control to be drawn. */
-export const timing = { step: 500, draw: 15000 }
+/**
+ * How long a step waits between looks, for a control to be drawn, and for
+ * the account page to answer a Sign out.
+ */
+export const timing = { step: 500, draw: 15000, signOut: 20000 }
 
 export const pause = async (ms = timing.step): Promise<void> => {
   await new Promise(resolve => setTimeout(resolve, ms))
@@ -76,8 +79,8 @@ export interface Clearance {
    * draws no bar there, so on a phone a control may reach the window's foot.
    */
   foot?: number
-  /** The swipe's x, as a share of the window. */
-  x?: string
+  /** The swipe's x, as a share of the window's width (0 to 1). */
+  x?: number
 }
 
 export interface Scorer {
@@ -195,11 +198,6 @@ export function clearFoot(
 /** The control Safari draws on the field without naming it to the hierarchy. */
 export const EMPTY_PITCHER = 'Assign P'
 
-/** `y` as a share of `window`'s height, for a swipe. */
-function shareOf(y: number, window: NonNullable<Node['bounds']>): string {
-  return `${Math.round((1000 * (y - window.y)) / window.height) / 10}%`
-}
-
 /**
  * Drives the screen of `m` on `surface`. `origin` is the stack's web build,
  * which a phone browser and the runner's browser open pages on.
@@ -314,7 +312,7 @@ export function scorerOn(
   }
   const reach = async (
     label: string,
-    { top = 80, foot, x = '65%' }: Clearance = {}
+    { top = 80, foot, x = 0.65 }: Clearance = {}
   ): Promise<void> => {
     for (let attempt = 0; attempt < 8; attempt++) {
       const all = flat((await m.hierarchy()) as Node)
@@ -330,14 +328,22 @@ export function scorerOn(
       )
         return
       // The swipe starts above the limit, so a footer never takes it, and
-      // runs back down when the control is above the top.
-      const low = shareOf(
-        Math.min(window.y + window.height * 0.75, limit - 45),
-        window
+      // runs back down when the control is above the top. Points in the
+      // hierarchy's units: maestro-d reads a `start` string as shares.
+      const low = Math.round(
+        Math.min(window.y + window.height * 0.75, limit - 45)
       )
+      const high = Math.round(window.y + window.height * 0.35)
       const [from, to] =
-        target != null && target.y < top ? ['35%', low] : [low, '35%']
-      await m.swipe({ start: `${x},${from}`, end: `${x},${to}`, duration: 400 })
+        target != null && target.y < top ? [high, low] : [low, high]
+      const across = Math.round(window.x + window.width * x)
+      await m.swipe({
+        startX: across,
+        startY: from,
+        endX: across,
+        endY: to,
+        duration: 400
+      })
       await pause()
     }
     throw new Error(`${label} never came clear on screen`)
@@ -411,33 +417,67 @@ export function scorerOn(
   }
 }
 
+/** The heading the account page shows in place of the account when nobody is signed in. */
+export const SIGN_IN_HEADING = 'Sign in to TeamStation'
+
+/** What the account page shows: the sign-in heading, the Sign out control, or neither yet. */
+type AccountPage = 'signed out' | 'signed in' | undefined
+
+/**
+ * Polls the account page for up to `timing.signOut`. Before a Sign out the
+ * first of the heading or the Sign out control answers; after one, Sign out
+ * is drawn until the page has gone, so only the heading answers early, and
+ * Sign out is what the page still shows once the wait is over.
+ */
+async function accountPage(
+  m: any,
+  afterSignOut: boolean
+): Promise<AccountPage> {
+  const seen = async (text: string): Promise<boolean> =>
+    await m.assertVisible({ text, timeout: timing.step * 2 }).then(
+      () => true,
+      () => false
+    )
+  const until = Date.now() + timing.signOut
+  for (;;) {
+    if (await seen(SIGN_IN_HEADING)) return 'signed out'
+    const signOut = await seen('Sign out')
+    if (signOut && !afterSignOut) return 'signed in'
+    if (Date.now() >= until) return signOut ? 'signed in' : undefined
+    await pause()
+  }
+}
+
 /**
  * Signs a phone's browser out of an earlier run's session: Safari cannot be
  * cleared from here, and it keeps the last account signed in. The account
- * page shows the sign-in form when nobody is signed in.
+ * page shows the sign-in form when nobody is signed in. After each Sign out
+ * the page is watched (`timing.signOut`, 20 s) until it shows the sign-in
+ * heading; a slow sign-out is waited for, never tapped again early.
  */
 export async function signedOut(m: any, origin: string): Promise<void> {
-  for (let attempt = 0; attempt < 3; attempt++) {
-    await m.openLink({ link: `${origin}/account`, browser: true })
-    const out: boolean = await m
-      .assertVisible({ text: 'Sign in to TeamStation', timeout: 8000 })
-      .then(
-        () => true,
-        () => false
+  await m.openLink({ link: `${origin}/account`, browser: true })
+  let page = await accountPage(m, false)
+  for (let signOuts = 0; page !== 'signed out'; signOuts++) {
+    if (signOuts === 3)
+      throw new Error(
+        `The account page still shows Sign out ${timing.signOut / 1000} s after each of three Sign outs`
       )
-    if (out) return
     try {
+      // Below the fold on a long account page.
       await m.scrollUntilVisible({
         element: { text: 'Sign out' },
         direction: 'DOWN'
       })
-      await m.tapOn({ text: 'Sign out' })
-      await pause(timing.step * 6)
     } catch {
-      // Not drawn yet: looked for again.
+      if (page == null)
+        throw new Error(
+          `The account page showed neither ${SIGN_IN_HEADING} nor Sign out in ${timing.signOut / 1000} s`
+        )
     }
+    await m.tapOn({ text: 'Sign out' })
+    page = await accountPage(m, true)
   }
-  throw new Error('The browser stays signed in after three Sign outs')
 }
 
 /**

@@ -3,6 +3,7 @@ import { runInNewContext } from 'node:vm'
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { BASES } from '../../src/app/field/fieldModel'
 import { runnerTargets } from '../../src/app/scoring/runnerDrag'
 import {
   aimLanding,
@@ -20,6 +21,7 @@ import {
   placeOffered,
   playerAt,
   pointOf,
+  RUNNER_TARGET_HEIGHT,
   runnerTargetPoint,
   setTrajectory,
   shownAngle,
@@ -211,6 +213,14 @@ describe('fieldPointer', function () {
     expect(await runnerTargetPoint(field, 4, 'Out')).deep.equals(
       centre(0, 'out')
     )
+    // The base is projected where the app anchors its targets, 9 m up.
+    const anchors = field.probes.filter(probe =>
+      probe.includes('const box = three.gl.domElement')
+    )
+    expect(anchors).has.length(3)
+    const { x, z } = BASES[2]
+    expect(anchors[0]).contains(`project(${x}, ${RUNNER_TARGET_HEIGHT}, ${z})`)
+    expect(RUNNER_TARGET_HEIGHT).equals(9)
   })
 
   it('drags a runner onto the target of the base he goes to, stays at or goes back to', async function () {

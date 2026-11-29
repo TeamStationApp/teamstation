@@ -87,15 +87,18 @@ const artifact = (name: string): string => `/run/${name}`
 describe('scorerSheets', function () {
   let step = 0
   let draw = 0
+  let signOut = 0
   beforeEach(function () {
     step = timing.step
     draw = timing.draw
+    signOut = timing.signOut
     timing.step = 1
     timing.draw = 20
   })
   afterEach(function () {
     timing.step = step
     timing.draw = draw
+    timing.signOut = signOut
   })
 
   it('reads nodes, names and the window', function () {
@@ -192,7 +195,10 @@ describe('scorerSheets', function () {
     expect(s.native).equals(true)
     await s.reach('Save')
     expect(steps.filter(row => row[0] === 'swipe')).deep.equals([
-      ['swipe', { start: '65%,75%', end: '65%,35%', duration: 400 }]
+      [
+        'swipe',
+        { startX: 260, startY: 600, endX: 260, endY: 280, duration: 400 }
+      ]
     ])
     await s.input('First Name', 'Jose')
     expect(steps).deep.includes(['inputText', { text: 'Jose' }])
@@ -328,9 +334,15 @@ describe('scorerSheets', function () {
     )
     await b.reach('Done')
     expect(safari.steps.filter(row => row[0] === 'swipe')).deep.equals([
-      ['swipe', { start: '65%,75%', end: '65%,35%', duration: 400 }],
+      [
+        'swipe',
+        { startX: 260, startY: 600, endX: 260, endY: 280, duration: 400 }
+      ],
       // Above the top: back down.
-      ['swipe', { start: '65%,35%', end: '65%,75%', duration: 400 }]
+      [
+        'swipe',
+        { startX: 260, startY: 280, endX: 260, endY: 600, duration: 400 }
+      ]
     ])
     // With the roster sheet open the swipe starts above its footer.
     const roster = device([
@@ -351,7 +363,27 @@ describe('scorerSheets', function () {
     )
     await r.reach('Create Player')
     expect(roster.steps.filter(row => row[0] === 'swipe')).deep.equals([
-      ['swipe', { start: '65%,68.6%', end: '65%,35%', duration: 400 }]
+      [
+        'swipe',
+        { startX: 260, startY: 549, endX: 260, endY: 280, duration: 400 }
+      ]
+    ])
+    // Points, never shares, from a window that does not start at 0,0.
+    const offset: Node = {
+      type: 'Window',
+      bounds: box(100, 50, 200, 400),
+      children: [{ text: 'Save', type: 'Button', bounds: box(110, 440) }]
+    }
+    const moved = device([
+      offset,
+      { ...offset, children: [{ text: 'Save', bounds: box(110, 200) }] }
+    ])
+    await scorerOn(moved.m, 'ios-app', 'x', artifact).reach('Save', { x: 0.5 })
+    expect(moved.steps.filter(row => row[0] === 'swipe')).deep.equals([
+      [
+        'swipe',
+        { startX: 200, startY: 350, endX: 200, endY: 190, duration: 400 }
+      ]
     ])
   })
 
@@ -505,44 +537,86 @@ describe('scorerSheets', function () {
   })
 
   it('signs a phone browser out of an earlier session before signing in', async function () {
-    const steps: unknown[] = []
-    let looks = 0
-    let scrolls = 0
-    const m = {
-      openLink: async (options: unknown) => steps.push(['openLink', options]),
+    timing.signOut = 40
+    /**
+     * An account page that shows Sign out until `signOutsNeeded` Sign outs
+     * have been tapped, then the sign-in heading only after `slowLooks`
+     * further looks at it (a slow sign-out).
+     */
+    const page = (
+      signOutsNeeded: number,
+      slowLooks = 0
+    ): { m: any; steps: unknown[] } => {
+      const steps: unknown[] = []
+      let taps = 0
+      let looksSince = 0
+      const m = {
+        openLink: async (options: unknown) => steps.push(['openLink', options]),
+        assertVisible: async ({ text }: { text: string }) => {
+          const heading = text === 'Sign in to TeamStation'
+          if (heading && taps >= signOutsNeeded) looksSince++
+          const out = taps >= signOutsNeeded && looksSince > slowLooks
+          if (heading === out) return
+          throw new Error(`not shown: ${text}`)
+        },
+        scrollUntilVisible: async () => {
+          steps.push(['scrollUntilVisible'])
+        },
+        tapOn: async (options: unknown) => {
+          taps++
+          looksSince = 0
+          steps.push(['tapOn', options])
+        }
+      }
+      return { m, steps }
+    }
+    const account = [
+      'openLink',
+      { link: 'https://stack.example.test/account', browser: true }
+    ]
+    // Already signed out: nothing tapped.
+    const out = page(0)
+    await signedOut(out.m, 'https://stack.example.test')
+    expect(out.steps).deep.equals([account])
+    // One Sign out, its sign-in page slow to come: waited for, not retapped.
+    const slow = page(1, 3)
+    await signedOut(slow.m, 'https://stack.example.test')
+    expect(slow.steps).deep.equals([
+      account,
+      ['scrollUntilVisible'],
+      ['tapOn', { text: 'Sign out' }]
+    ])
+    // A Sign out that did not take is tapped again once the wait is over.
+    const twice = page(2)
+    await signedOut(twice.m, 'https://stack.example.test')
+    expect(
+      twice.steps.filter(row => (row as unknown[])[0] === 'tapOn')
+    ).has.length(2)
+    // Still signed in after three waited-for Sign outs.
+    const stuck = page(99)
+    await expectThrow(
+      signedOut(stuck.m, 'https://stack.example.test'),
+      'still shows Sign out'
+    )
+    expect(
+      stuck.steps.filter(row => (row as unknown[])[0] === 'tapOn')
+    ).has.length(3)
+    // Neither the heading nor Sign out: said so, nothing tapped.
+    const blank = {
+      openLink: async () => undefined,
       assertVisible: async () => {
-        if (++looks < 3) throw new Error('signed in')
+        throw new Error('blank')
       },
       scrollUntilVisible: async () => {
-        if (++scrolls === 1) throw new Error('not drawn yet')
+        throw new Error('no Sign out')
       },
-      tapOn: async (options: unknown) => steps.push(['tapOn', options])
-    }
-    await signedOut(m, 'https://stack.example.test')
-    expect(steps).deep.equals([
-      [
-        'openLink',
-        { link: 'https://stack.example.test/account', browser: true }
-      ],
-      [
-        'openLink',
-        { link: 'https://stack.example.test/account', browser: true }
-      ],
-      ['tapOn', { text: 'Sign out' }],
-      [
-        'openLink',
-        { link: 'https://stack.example.test/account', browser: true }
-      ]
-    ])
-    const stuck = {
-      ...m,
-      assertVisible: async () => {
-        throw new Error('signed in')
+      tapOn: async () => {
+        throw new Error('tapped')
       }
     }
     await expectThrow(
-      signedOut(stuck, 'https://stack.example.test'),
-      'stays signed in'
+      signedOut(blank, 'https://stack.example.test'),
+      'neither Sign in to TeamStation nor Sign out'
     )
   })
 

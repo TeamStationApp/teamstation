@@ -253,6 +253,14 @@ export async function runnerAt(
 }
 
 /**
+ * How high above the ground the app anchors a runner's Safe and Out targets:
+ * `FieldScene`'s `screenAnchor` (src/app/field/FieldScene.tsx) projects a
+ * base at `new Vector3(x, 9, z)`, not on the ground. The app keeps it as a
+ * literal, so it is named here; change both together.
+ */
+export const RUNNER_TARGET_HEIGHT = 9
+
+/**
  * The centre of the Safe or Out target a runner dragged towards base `to`
  * is dropped on. The screen lays the targets out beside the base the runner
  * is headed for (`runnerTargets`), in the field's own box, so the point is
@@ -271,7 +279,7 @@ export async function runnerTargetPoint(
     ${THREE_STATE}
     if (three == null) throw new Error('No field scene: install the scene probe')
     const box = three.gl.domElement.getBoundingClientRect()
-    const at = project(${x}, 0, ${z})
+    const at = project(${x}, ${RUNNER_TARGET_HEIGHT}, ${z})
     return [at[0] - box.x, at[1] - box.y, box.x, box.y, box.width, box.height]
   })()`)
   const targets = runnerTargets({ x: anchorX, y: anchorY }, width, height, to)

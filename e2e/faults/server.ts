@@ -23,7 +23,7 @@ import {
   PagesStandIn,
   scriptProblem
 } from './pages'
-import { type FaultProxy, startFaultProxy } from './proxy'
+import { eventsLogLine, type FaultProxy, startFaultProxy } from './proxy'
 import { RemuxError, type RemuxHandler, stackRemux } from './remux'
 import {
   beaconRoute,
@@ -68,6 +68,10 @@ import {
  *   PUT  /__e2e/pages  { [path]: page }   scripts the pages stand-in (`pages.ts`)
  *   GET  /__e2e/pages                     the scripted paths
  *   GET  /__e2e/pages/requests?since=<ms> { requests } the pages site served
+ *
+ * Each request to a game's events route (`/api/v1/games/<id>/events`) is a
+ * line of its log, its standard output: method, path, status, time taken
+ * and when it came (`eventsLogLine`), never in `errors`.
  *
  * A request Caddy marks `X-E2E-Site: pages` (the stack's pages port) is the
  * pages stand-in's, whatever its path, and never reaches the API.
@@ -428,6 +432,13 @@ export interface FaultServerOptions {
   remux?: (pages: PagesStandIn) => RemuxHandler
   /** The API's log file, for `api-log`; without it the route answers 501. */
   apiLog?: string
+  /**
+   * The fault server's own log, its standard output by default: one line
+   * for each request to a game's events route (`eventsLogLine`), so how
+   * often the scoring outbox sent an edit, and what it was answered, can be
+   * read back after a run.
+   */
+  log?: (line: string) => void
 }
 
 export async function startFaultServer(
@@ -468,6 +479,9 @@ export async function startFaultServer(
     target: options.target,
     host: options.listen.host,
     port: options.listen.port,
+    logEvents: row => {
+      ;(options.log ?? console.log)(eventsLogLine(row))
+    },
     // The Jev stand-in answers on the Places listener, so only with one.
     control: controlRoutes(
       current,

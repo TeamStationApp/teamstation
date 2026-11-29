@@ -1,10 +1,21 @@
-import { createServer } from 'node:http'
+import { EventEmitter } from 'node:events'
+import {
+  createServer,
+  type IncomingMessage,
+  type ServerResponse
+} from 'node:http'
 import { type AddressInfo, connect, type Socket } from 'node:net'
 
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import { startFaultProxy } from './proxy'
+import {
+  EVENTS_ROUTE,
+  eventsLogLine,
+  type EventsRequest,
+  startFaultProxy,
+  watchEventsRequest
+} from './proxy'
 
 describe('the fault proxy', function () {
   it('closes both sides of an upgraded connection when it closes', async function () {
@@ -171,4 +182,71 @@ describe('the fault proxy', function () {
       await proxy.close()
     }
   }).timeout(10000)
+})
+
+describe("the fault proxy's events log", function () {
+  /** A request and its answer, as far as the log reads them. */
+  function exchange(
+    method: string,
+    url: string
+  ): { req: IncomingMessage; res: ServerResponse & EventEmitter } {
+    const res = Object.assign(new EventEmitter(), {
+      statusCode: 200,
+      writableFinished: false
+    })
+    const req: Partial<IncomingMessage> = { method, url }
+    return {
+      req: req as IncomingMessage,
+      res: res as unknown as ServerResponse & EventEmitter
+    }
+  }
+
+  it("names a game's events route, and nothing else", function () {
+    expect(EVENTS_ROUTE.test('/api/v1/games/gam_1/events')).equals(true)
+    expect(EVENTS_ROUTE.test('/api/v1/games/gam_1/events/x')).equals(false)
+    expect(EVENTS_ROUTE.test('/api/v1/games/gam_1/halves')).equals(false)
+    expect(EVENTS_ROUTE.test('/api/v1/analytics/events')).equals(false)
+  })
+
+  it('logs each events request once it is answered or closes unanswered, with its status and time', function () {
+    const rows: EventsRequest[] = []
+    let clock = 1_000
+    const now = (): number => clock
+    const sent = exchange('POST', '/api/v1/games/gam_1/events?retry=1')
+    watchEventsRequest(sent.req, sent.res, row => rows.push(row), now)
+    clock += 42
+    Object.assign(sent.res, { statusCode: 409, writableFinished: true })
+    sent.res.emit('close')
+    // Held, then dropped: unanswered.
+    const held = exchange('POST', '/api/v1/games/gam_1/events')
+    watchEventsRequest(held.req, held.res, row => rows.push(row), now)
+    clock += 8
+    held.res.emit('close')
+    // Any other route is not logged.
+    const other = exchange('GET', '/api/v1/teams')
+    watchEventsRequest(other.req, other.res, row => rows.push(row), now)
+    other.res.emit('close')
+    expect(rows).deep.equals([
+      {
+        at: 1_000,
+        method: 'POST',
+        path: '/api/v1/games/gam_1/events',
+        status: 409,
+        ms: 42
+      },
+      {
+        at: 1_042,
+        method: 'POST',
+        path: '/api/v1/games/gam_1/events',
+        status: 0,
+        ms: 8
+      }
+    ])
+    expect(eventsLogLine(rows[0])).equals(
+      'events POST /api/v1/games/gam_1/events 409 42ms at 1970-01-01T00:00:01.000Z'
+    )
+    expect(eventsLogLine(rows[1])).equals(
+      'events POST /api/v1/games/gam_1/events unanswered 8ms at 1970-01-01T00:00:01.042Z'
+    )
+  })
 })

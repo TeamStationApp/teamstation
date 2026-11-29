@@ -40,6 +40,8 @@ export interface TextFieldProps {
    * field passes `words` so each word starts with a capital.
    */
   autoCapitalize?: 'none' | 'sentences' | 'words' | 'characters'
+  /** The input's test id, for a form end-to-end tests tap by id. */
+  testID?: string
 }
 
 /**
@@ -97,6 +99,7 @@ export function TextField(props: TextFieldProps): React.ReactElement {
         )}
         <TextInput
           ref={props.inputRef}
+          testID={props.testID}
           accessibilityLabel={label}
           value={value}
           editable={props.disabled !== true && props.locked !== true}
