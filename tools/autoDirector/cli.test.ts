@@ -34,6 +34,7 @@ function deps(overrides: Partial<Deps> = {}): {
       remote: () => ({ status: 0, stdout: '[]' }),
       writeSecret: () => {},
       readText: () => '{}',
+      review: async () => 'http://127.0.0.1:1/',
       sleep: async () => {},
       now: () => new Date('2026-11-28T20:00:00Z'),
       ...overrides
@@ -179,5 +180,31 @@ describe('the autodirector command line', function () {
     expect(await run(['nope'], t.deps)).equals(2)
     expect(await run(['gpu', 'nope'], t.deps)).equals(2)
     expect(JSON.stringify(t.printed[1])).contains('gpu up --size')
+  })
+
+  it('serves the review on loopback, or on the address --host names', async function () {
+    const asked: unknown[] = []
+    const t = deps({
+      review: async options => {
+        asked.push(options)
+        return `http://${options.host}:${options.port}/`
+      }
+    })
+    const flags = ['--batches', 'b', '--labels', 'l', '--gold', 'g']
+    expect(await run(['review', ...flags], t.deps)).equals(0)
+    expect(
+      await run(
+        ['review', ...flags, '--host', '10.0.0.5', '--port', '9'],
+        t.deps
+      )
+    ).equals(0)
+    expect(asked).deep.equals([
+      { batches: 'b', labels: 'l', gold: 'g', port: 8787, host: '127.0.0.1' },
+      { batches: 'b', labels: 'l', gold: 'g', port: 9, host: '10.0.0.5' }
+    ])
+    expect(t.printed).deep.equals([
+      { review: 'http://127.0.0.1:8787/' },
+      { review: 'http://10.0.0.5:9/' }
+    ])
   })
 })
