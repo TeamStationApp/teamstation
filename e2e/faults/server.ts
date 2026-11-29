@@ -30,6 +30,7 @@ import {
   delayFor,
   gateEvent,
   logForwarded,
+  refuseRequest,
   scriptedPlacesAnswer,
   standInRoute,
   type StandIns,
@@ -483,7 +484,9 @@ export async function startFaultServer(
       ? {}
       : {
           scoringOutage: standIns.scoringOutage,
-          gate: (req, res, resume) => gateEvent(standIns, req, res, resume),
+          gate: (req, res, resume) =>
+            refuseRequest(standIns, req, res) ||
+            gateEvent(standIns, req, res, resume),
           delay: path => delayFor(standIns, path),
           onRequest: (method, path) => {
             logForwarded(standIns, method, path)

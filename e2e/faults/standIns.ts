@@ -271,6 +271,8 @@ export interface StandIns {
   delay: { prefix: string; ms: number } | null
   /** Hits on `/__tess/beacon`, which a remote load from rich HTML makes. */
   beaconHits: number
+  /** API requests answered with a status in place of the API, until cleared. */
+  refusal: Refusal | null
   eventGates: Map<
     string,
     {
@@ -309,6 +311,7 @@ export async function startStandIns(
     speech,
     delay: null,
     beaconHits: 0,
+    refusal: null,
     forwarded: [],
     places: new Map(),
     eventGates: new Map(),
@@ -366,6 +369,39 @@ export function gateEvent(
   return true
 }
 
+/** What `refuse` answers in place of the API, and for which requests. */
+export interface Refusal {
+  /** Only this method, or every method when absent. */
+  method?: string
+  /** The request's path (without its query) matches this. */
+  pattern: RegExp
+  /** The pattern as it was given. */
+  source: string
+  status: number
+  body: unknown
+  hits: number
+}
+
+/**
+ * Answers a request the refusal matches with its status and body instead of
+ * forwarding it, and counts it. Answers true when it did.
+ */
+export function refuseRequest(
+  standIns: StandIns,
+  req: IncomingMessage,
+  res: ServerResponse
+): boolean {
+  const refusal = standIns.refusal
+  if (refusal == null) return false
+  if (refusal.method != null && req.method !== refusal.method) return false
+  const path = new URL(req.url ?? '/', 'http://faults').pathname
+  if (!refusal.pattern.test(path)) return false
+  refusal.hits++
+  req.resume()
+  json(res, refusal.status, refusal.body)
+  return true
+}
+
 /** Logs a request the proxy forwards, keeping the newest. */
 export function logForwarded(
   standIns: StandIns,
@@ -401,6 +437,8 @@ async function bodyOf(req: IncomingMessage): Promise<unknown> {
  *   PUT /__e2e/delay         { prefix, ms } | null
  *   PUT /__e2e/places        { query, answer: place | null } | null
  *   GET /__e2e/places        { places: { [query]: place | null } }
+ *   PUT /__e2e/refuse        { method?, pattern, status, body? } | null
+ *   GET /__e2e/refuse        { refusal: { method, pattern, status, hits } | null }
  *   GET /__e2e/beacon        { hits }
  *   GET /__e2e/requests?since=<ms>&path=<prefix>  { requests }
  *
@@ -523,6 +561,55 @@ export function standInRoute(
     })
   } else if (route === 'places' && req.method === 'GET') {
     json(res, 200, scriptedPlaces(standIns))
+  } else if (route === 'refuse' && req.method === 'PUT') {
+    put(body => {
+      if (body == null) {
+        standIns.refusal = null
+        return { refusal: null }
+      }
+      const {
+        method,
+        pattern,
+        status,
+        body: answer
+      } = body as {
+        method?: unknown
+        pattern?: unknown
+        status?: unknown
+        body?: unknown
+      }
+      if (
+        (method != null &&
+          (typeof method !== 'string' || !/^[A-Z]+$/.test(method))) ||
+        typeof pattern !== 'string' ||
+        !pattern.startsWith('^/') ||
+        typeof status !== 'number' ||
+        !Number.isInteger(status) ||
+        status < 400 ||
+        status > 599
+      ) {
+        throw new Error(
+          'the refusal is null or { method?: "GET", pattern: "^/…", status: 400 to 599, body? }'
+        )
+      }
+      standIns.refusal = {
+        ...(method == null ? {} : { method }),
+        pattern: new RegExp(pattern),
+        source: pattern,
+        status,
+        body: answer ?? {
+          code: status < 500 ? 'badRequest' : 'unavailable',
+          message: 'The fault server refused this request'
+        },
+        hits: 0
+      }
+      return { refusal: describeRefusal(standIns.refusal) }
+    })
+  } else if (route === 'refuse' && req.method === 'GET') {
+    json(res, 200, {
+      refusal:
+        standIns.refusal == null ? null : describeRefusal(standIns.refusal)
+    })
   } else if (route === 'beacon' && req.method === 'GET') {
     json(res, 200, { hits: standIns.beaconHits })
   } else if (route === 'requests' && req.method === 'GET') {
@@ -576,4 +663,18 @@ async function listen(
 
 function portOf(server: Server): number {
   return (server.address() as AddressInfo).port
+}
+
+function describeRefusal(refusal: Refusal): {
+  method: string | null
+  pattern: string
+  status: number
+  hits: number
+} {
+  return {
+    method: refusal.method ?? null,
+    pattern: refusal.source,
+    status: refusal.status,
+    hits: refusal.hits
+  }
 }
