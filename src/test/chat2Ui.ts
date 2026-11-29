@@ -1,9 +1,11 @@
 /**
- * The legacy chat2 harness's device runtime: the device, browser and
- * recording it owns for the chat2 legacy modules (`src/app/chat/chat2.e2e.ts`,
- * `chat2Actions.integration.test.ts`). It moved here from
- * `e2e/rigs/chat2Maestro.ts`, which keeps the public-UI readers a harness
- * spec uses; the messaging category's commit converts these modules.
+ * The chat2 UI's readers and actions, which the conversation scenarios
+ * (`e2e/tests/messaging/conversation/conversationScenarios.ts`) drive and
+ * `chat2Actions.integration.test.ts` tests. A harness spec uses it through
+ * `conversationUi.ts`, which replaces its start-up and every step that
+ * reaches past maestro-d; the rest of this file's own start-up and teardown
+ * served the retired chat2 legacy module. It moved here from
+ * `e2e/rigs/chat2Maestro.ts`, which keeps the public-UI readers.
  */
 import assert from 'node:assert/strict'
 import {
@@ -30,6 +32,7 @@ import { basename, dirname, join, resolve } from 'node:path'
 
 import puppeteer, { type Browser, type CDPSession, TargetType } from 'puppeteer'
 
+import { BlockedError } from '../../e2e/core/result'
 import {
   Chat2Blocked,
   type Chat2Fixture,
@@ -182,6 +185,8 @@ export class Chat2UI {
   }
 
   private webZoom?: CaptureViewport
+  /** Whether a large-text variant set the emulated OS text scale. */
+  private osTextScaled = false
   private reportsDir?: string
   private connectCleanup?: () => Promise<Daemon>
   private webClipboardKey?: string
@@ -715,6 +720,17 @@ export class Chat2UI {
       matches,
       'Actual viewport/pointer/pixel scale differs from requested surface'
     )
+    // A mouse surface relies on the app's hover controls, which it shows
+    // only to a browser that reports a fine pointer.
+    if (!metrics.coarse) {
+      const pointer = await this.dom(
+        'return {fine:matchMedia("(any-pointer: fine)").matches}'
+      )
+      if (pointer.fine !== true)
+        throw new BlockedError(
+          'this browser reports no fine pointer ((any-pointer: fine) is false), so the app hides the hover controls a mouse surface uses; it needs a browser with a mouse'
+        )
+    }
     this.webFrame = { ...metrics }
   }
 
@@ -2468,10 +2484,23 @@ export class Chat2UI {
           'Emulation.setEmulatedMedia',
           { features }
         )
-        await need(this.cdp, 'Owned CDP environment required').send(
-          'Emulation.setEmulatedOSTextScale',
-          { scale: name === 'large-text' ? 1.5 : 1 }
-        )
+        // Only large text needs the OS text scale, which only a recent
+        // Chrome emulates; the other variants never touch it.
+        if (name === 'large-text') {
+          try {
+            await need(this.cdp, 'Owned CDP environment required').send(
+              'Emulation.setEmulatedOSTextScale',
+              { scale: 1.5 }
+            )
+          } catch (error) {
+            if (!/setEmulatedOSTextScale.*wasn.t found/.test(String(error)))
+              throw error
+            throw new BlockedError(
+              'this browser does not emulate the OS text scale (CDP Emulation.setEmulatedOSTextScale); large text needs a Chrome that does'
+            )
+          }
+          this.osTextScaled = true
+        }
         const observe = async (): Promise<Args> =>
           await this.dom(
             'const n=document.querySelector(\'[data-testid="chat-composer"]\');return {dark:matchMedia("(prefers-color-scheme:dark)").matches,motion:matchMedia("(prefers-reduced-motion:reduce)").matches,transparency:matchMedia("(prefers-reduced-transparency:reduce)").matches,font:n?parseFloat(getComputedStyle(n).fontSize):0,height:n?.getBoundingClientRect().height,scale:visualViewport?.scale??1,dpr:devicePixelRatio,viewportWidth:visualViewport?.width??innerWidth}'
@@ -2581,7 +2610,10 @@ export class Chat2UI {
           pageScaleFactor: 1
         })
         await this.cdp?.send('Emulation.setEmulatedMedia', { features: [] })
-        await this.cdp?.send('Emulation.setEmulatedOSTextScale', { scale: 1 })
+        if (this.osTextScaled) {
+          await this.cdp?.send('Emulation.setEmulatedOSTextScale', { scale: 1 })
+          this.osTextScaled = false
+        }
         this.webZoom = undefined
       }
       row.restoredAt = new Date().toISOString()
