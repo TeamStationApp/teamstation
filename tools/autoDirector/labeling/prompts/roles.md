@@ -8,8 +8,10 @@ is. You never draw boxes.
 
 The batch is `{{batchDir}}`. Read `{{batchDir}}/batch.json` first: it lists each
 item's `id`, its `image` (a file in the same folder), the camera (`slot`:
-`first` is the first-base line, `third` the third-base line, `home` behind home
-plate) and its numbered `boxes` with the detector's class (`cls`). Then open
+usually `first` and `third` stand behind home plate on the first- and
+third-base sides looking out, and `home` stands beyond the mound looking in at
+home plate; judge from the picture) and its numbered `boxes` with the
+detector's class (`cls`). Then open
 every image with the Read tool and look at it before answering for it.
 
 For every box, give one `label`:

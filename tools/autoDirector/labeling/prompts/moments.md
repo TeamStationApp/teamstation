@@ -3,9 +3,14 @@
 You are labeling training data for TeamStation's auto-director, which cuts
 between the cameras of a youth baseball or softball game. Each picture is one
 **moment** seen by every camera at once: a column per camera, headed with its
-letter and position (`first` is the first-base line, `third` the third-base
-line, `home` behind home plate), and three rows: one second before the moment
-(`t−1s`), the moment itself (`t`), and one second after (`t+1s`).
+letter and name, and three rows: one second before the moment (`t−1s`), the
+moment itself (`t`), and one second after (`t+1s`).
+
+The camera names are where each camera usually stands: `first` and `third` stand
+behind home plate on the first- and third-base sides, looking out at the field,
+and `home` stands out beyond the mound looking in at home plate, so it sees the
+pitcher from behind, the batter and the catcher. Venues differ, so always judge
+from what each picture actually shows, not from the name.
 
 The batch is `{{batchDir}}`. Read `{{batchDir}}/batch.json` first: it lists each
 item's `id`, its `image` (a file in the same folder) and its `angles` by
@@ -16,7 +21,8 @@ The director follows these rules:
 
 1. **pitcherCatcher** — When the pitcher has the ball in hand (getting the sign,
    set, winding up, or the pitch on its way), show the camera that sees both the
-   pitcher and the catcher, if one does (usually `home`).
+   pitcher and the catcher best, if one does (usually `home`, looking in from
+   beyond the mound).
 2. **ballZone** — When the ball has been hit and left that view, show the camera
    that best covers the part of the field where the ball is going.
 3. **runnerAtBase** — When the play is a runner and a throw meeting at a base,
