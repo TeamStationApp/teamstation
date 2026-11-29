@@ -25,11 +25,11 @@ describe('the module-state lint', function () {
         ].join('\n')
       )
     ).deep.equals([
-      "line 2: `let ctx`: a spec's module-level let is shared by every scenario the sweep runs at once; keep it in the scenario",
-      "line 3: `let API`: a spec's module-level let is shared by every scenario the sweep runs at once; keep it in the scenario",
-      "line 4: `var count`: a spec's module-level var is shared by every scenario the sweep runs at once; keep it in the scenario",
-      "line 4: `var total`: a spec's module-level var is shared by every scenario the sweep runs at once; keep it in the scenario",
-      "line 5: `let [first, second]`: a spec's module-level let is shared by every scenario the sweep runs at once; keep it in the scenario"
+      'line 2: `let ctx`: a module-level let is shared by every scenario the sweep runs at once; keep it in the scenario',
+      'line 3: `let API`: a module-level let is shared by every scenario the sweep runs at once; keep it in the scenario',
+      'line 4: `var count`: a module-level var is shared by every scenario the sweep runs at once; keep it in the scenario',
+      'line 4: `var total`: a module-level var is shared by every scenario the sweep runs at once; keep it in the scenario',
+      'line 5: `let [first, second]`: a module-level let is shared by every scenario the sweep runs at once; keep it in the scenario'
     ])
     expect(found('let shot = 0', 'e2e/tests/x/y/view.tsx')).length(1)
   })
@@ -57,9 +57,10 @@ describe('the module-state lint', function () {
     ).deep.equals([])
   })
 
-  it('reads only specs, and none in the streaming freeze', function () {
+  it('reads specs and rigs, and none in the streaming freeze', function () {
     const text = 'let ctx = undefined'
-    expect(found(text, 'e2e/rigs/a/rig.ts')).deep.equals([])
+    expect(found(text, 'e2e/rigs/a/rig.ts')).length(1)
+    expect(found(text, 'e2e/rigs/a/rig.ts', { frozen: true })).deep.equals([])
     expect(found(text, 'e2e/core/run.ts')).deep.equals([])
     expect(
       found(text, 'e2e/tests/streaming/a/b.e2e.ts', { frozen: true })
