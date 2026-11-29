@@ -11469,6 +11469,28 @@ export function openApiDocument(version: string): OpenApiDocument {
           }
         }
       },
+      '/games/{gameId}/director.jsonl': {
+        get: {
+          summary: "A game's auto-director timeline (development seats only)",
+          description:
+            'The JSON Lines timeline the auto-director wrote for the game: a ' +
+            'header line, then one cut per line with `at` in UTC ISO 8601 to ' +
+            "the millisecond and the angle's `videoId`. A `Range` header " +
+            'passes through (206 with `content-range`), so a reader that ' +
+            'holds the start is sent only the lines after it. Mounted only ' +
+            'where `autoDirectorPreview` is set. 404 for no such game or no ' +
+            'timeline; 403 `membersOnly` for somebody who cannot see the game.',
+          security: [{ bearer: [] }],
+          parameters: [gameIdParam],
+          responses: {
+            200: { description: 'The whole timeline, `application/x-ndjson`' },
+            206: { description: 'The lines from the requested byte on' },
+            401: errorResponse,
+            403: errorResponse,
+            404: errorResponse
+          }
+        }
+      },
       '/videos/{videoId}/wall-timeline': {
         get: {
           summary: "Where each moment of a video falls on the server's clock",
