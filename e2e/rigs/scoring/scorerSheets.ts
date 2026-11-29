@@ -4,6 +4,7 @@ import { BlockedError } from '../../core/result'
 import type { HarnessContext, Surface, WebSession } from '../../core/spec'
 import { appLink } from '../app/pointAtStack'
 import { clearSignInLimits, serverKeptOnHubPhone } from '../coach/coachApp'
+import { emptyPitcherTarget } from '../emptyPitcherTarget'
 
 /**
  * The scoring screen's sheets as a scorekeeper drives them, on the surface
@@ -69,6 +70,11 @@ export const PHONE_SIZE = { width: 430, height: 932 }
 /** How far from the screen's top and foot a control must be, and where to swipe. */
 export interface Clearance {
   top?: number
+  /**
+   * In a browser, how far above the window's foot (its toolbar) a control
+   * must end; 100 for Done and 110 for anything else when not given. The app
+   * draws no bar there, so on a phone a control may reach the window's foot.
+   */
   foot?: number
   /** The swipe's x, as a share of the window. */
   x?: string
@@ -120,26 +126,78 @@ export function windowOf(nodes: Node[]): NonNullable<Node['bounds']> {
   return window
 }
 
+/** The roster sheet's tabs, each also the heading of a column below them. */
+export const SEGMENTS = ['Roster', 'Lineup', 'Defense']
+
+/** The kinds of node a person presses, ahead of a label that reads the same. */
+const PRESSABLE = /^(Button|Switch|TextField)$/
+
 /**
- * The last node `label` names: its text, its id, or a row it heads
- * (`label, …`); an Undo button is named by the start of what it reads.
+ * The node `label` names: its text, its id, or a row it heads (`label, …`);
+ * an Undo button is named by the start of what it reads. Where several read
+ * the same, a roster tab is the first that is not plain text (the column it
+ * heads repeats its name below it); anything else is the last button, switch
+ * or text field, else the last node.
  */
 export function named(nodes: Node[], label: string): Node | undefined {
   const undo = label.startsWith('Undo ')
-  return nodes
-    .filter(node => {
-      const text = textOf(node)
-      return (
-        node.bounds != null &&
-        // Safari's own toolbar has a More button of its own.
-        node.id !== 'MoreMenuButton' &&
-        (text === label ||
-          node.id === label ||
-          text?.startsWith(label + ',') === true ||
-          (undo && text?.startsWith(label) === true))
-      )
-    })
-    .at(-1)
+  const matches = nodes.filter(node => {
+    const text = textOf(node)
+    return (
+      node.bounds != null &&
+      // Safari's own toolbar has a More button of its own.
+      node.id !== 'MoreMenuButton' &&
+      (text === label ||
+        node.id === label ||
+        text?.startsWith(label + ',') === true ||
+        (undo && text?.startsWith(label) === true))
+    )
+  })
+  const segment = SEGMENTS.includes(label)
+    ? matches.find(node => node.type != null && node.type !== 'StaticText')
+    : undefined
+  return (
+    segment ??
+    matches.filter(node => PRESSABLE.test(node.type ?? '')).at(-1) ??
+    matches.at(-1)
+  )
+}
+
+/** The roster sheet's footer, drawn over the foot of the list it saves. */
+export const ROSTER_FOOTER = 'Save Rosters'
+
+/** A field only the player form has: open, it covers the roster footer. */
+const PLAYER_FORM = 'First Name'
+
+/**
+ * The lowest a control `label` may reach on screen and still be pressed.
+ * While the roster sheet is open (its footer on screen, no player form over
+ * it), 6 above the footer, on every surface. Otherwise, in the app, the
+ * window's foot, where a sheet's own bottom button sits (Settings' Done); in
+ * a browser, `foot` above it, clear of the toolbar.
+ */
+export function clearFoot(
+  nodes: Node[],
+  window: NonNullable<Node['bounds']>,
+  label: string,
+  native: boolean,
+  foot?: number
+): number {
+  const footer =
+    label === ROSTER_FOOTER ? undefined : named(nodes, ROSTER_FOOTER)?.bounds
+  const form = nodes.some(node => textOf(node) === PLAYER_FORM)
+  if (footer != null && !form) return footer.y - 6
+  const bottom = window.y + window.height
+  if (native) return bottom
+  return bottom - (foot ?? (label === 'Done' ? 100 : 110))
+}
+
+/** The control Safari draws on the field without naming it to the hierarchy. */
+export const EMPTY_PITCHER = 'Assign P'
+
+/** `y` as a share of `window`'s height, for a swipe. */
+function shareOf(y: number, window: NonNullable<Node['bounds']>): string {
+  return `${Math.round((1000 * (y - window.y)) / window.height) / 10}%`
 }
 
 /**
@@ -155,14 +213,27 @@ export function scorerOn(
 ): Scorer {
   const native = surface === 'ios-app' || surface === 'android-app'
   const phoneBrowser = surface === 'web-safari-ios'
-  const nodes = async (): Promise<Node[]> => {
-    const all = flat((await m.hierarchy()) as Node)
+  /** In a phone browser, only the page's own nodes; elsewhere every node. */
+  const pageOf = (all: Node[]): Node[] => {
     if (!phoneBrowser) return all
     const page = all.find(node => node.type === 'WebView')
     return page == null ? all : flat(page)
   }
+  const nodes = async (): Promise<Node[]> =>
+    pageOf(flat((await m.hierarchy()) as Node))
   const find = async (label: string): Promise<Node | undefined> =>
     named(await nodes(), label)
+  /**
+   * What a tap presses: the page's node, or in a phone browser one Safari
+   * draws itself (the keyboard's Done) when the page has none.
+   */
+  const pressable = async (label: string): Promise<Node | undefined> => {
+    const all = flat((await m.hierarchy()) as Node)
+    return (
+      named(pageOf(all), label) ??
+      (phoneBrowser ? named(all, label) : undefined)
+    )
+  }
   const point = async (x: number, y: number): Promise<void> => {
     await m.tapOn({ point: `${Math.round(x)},${Math.round(y)}` })
     await pause()
@@ -204,11 +275,22 @@ export function scorerOn(
   }
   const tap = async (label: string): Promise<void> => {
     await m.waitForAnimationToEnd({ timeout: 3000 })
+    if (phoneBrowser && label === EMPTY_PITCHER) {
+      // Safari leaves the field's painted nameplates out of its
+      // accessibility tree: the empty pitcher's marker, in a screenshot.
+      const window = windowOf(flat((await m.hierarchy()) as Node))
+      const { x, y } = emptyPitcherTarget(
+        Buffer.from(await m.screenshot()),
+        window.width
+      )
+      await point(x, y)
+      return
+    }
     const until = Date.now() + timing.draw
-    let node = await find(label)
+    let node = await pressable(label)
     while (node == null && Date.now() < until) {
       await pause()
-      node = await find(label)
+      node = await pressable(label)
     }
     if (node == null) {
       // Not in the hierarchy by name: maestro-d's own text match.
@@ -232,20 +314,30 @@ export function scorerOn(
   }
   const reach = async (
     label: string,
-    { top = 80, foot = 120, x = '65%' }: Clearance = {}
+    { top = 80, foot, x = '65%' }: Clearance = {}
   ): Promise<void> => {
     for (let attempt = 0; attempt < 8; attempt++) {
-      const all = await nodes()
-      const window = windowOf(flat((await m.hierarchy()) as Node))
-      const target = named(all, label)?.bounds
+      const all = flat((await m.hierarchy()) as Node)
+      const page = pageOf(all)
+      const window = windowOf(all)
+      const target = named(page, label)?.bounds
+      const limit = clearFoot(page, window, label, native, foot)
       if (
         target != null &&
         target.height > 0 &&
         target.y >= top &&
-        target.y + target.height <= window.y + window.height - foot
+        target.y + target.height <= limit
       )
         return
-      await m.swipe({ start: `${x},75%`, end: `${x},35%`, duration: 400 })
+      // The swipe starts above the limit, so a footer never takes it, and
+      // runs back down when the control is above the top.
+      const low = shareOf(
+        Math.min(window.y + window.height * 0.75, limit - 45),
+        window
+      )
+      const [from, to] =
+        target != null && target.y < top ? ['35%', low] : [low, '35%']
+      await m.swipe({ start: `${x},${from}`, end: `${x},${to}`, duration: 400 })
       await pause()
     }
     throw new Error(`${label} never came clear on screen`)
@@ -263,15 +355,19 @@ export function scorerOn(
     await m.eraseText({ characters: 200 })
     if (value !== '') await m.inputText({ text: value })
   }
+  const keyboardUp = async (): Promise<boolean> =>
+    flat((await m.hierarchy()) as Node).some(node => node.type === 'Keyboard')
   const finishKeyboard = async (): Promise<void> => {
-    if (!native) {
-      await tap('Done')
+    if (native) {
+      for (let i = 0; i < 3; i++) {
+        if (!(await keyboardUp())) return
+        await m.pressKey('Enter')
+      }
       return
     }
-    for (let i = 0; i < 3; i++) {
-      if (!(await nodes()).some(node => node.type === 'Keyboard')) return
-      await m.pressKey('Enter')
-    }
+    // A browser's keyboard has a Done of its own; with no keyboard up there
+    // is nothing to finish, and no Done to press.
+    if (await keyboardUp()) await tap('Done')
   }
   const open = async (path: string): Promise<void> => {
     const relative = path.replace(/^\/+/, '')
