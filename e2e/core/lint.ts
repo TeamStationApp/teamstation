@@ -96,7 +96,10 @@ export function lintFile(
   if (isTest(file) && !ASSERTION.test(text)) {
     add('needs-assertion', 'a test must check something')
   }
-  if (isTest(file) && options.frozen !== true) {
+  if (
+    (isTest(file) || file.startsWith('e2e/rigs/')) &&
+    options.frozen !== true
+  ) {
     for (const found of moduleState(file, text)) {
       add('no-module-state', found)
     }
@@ -105,9 +108,10 @@ export function lintFile(
 }
 
 /**
- * `no-module-state`: the sweep imports a spec once and runs several of its
- * scenarios at the same time in one process, so a top-level `let` or `var`
- * is overwritten by whichever scenario started last. Only the declarations
+ * `no-module-state`: the sweep imports a spec, and the rigs it reaches, once
+ * and runs several of its scenarios at the same time in one process, so a
+ * top-level `let` or `var` in either is overwritten by whichever scenario
+ * started last. Only the declarations
  * are read; a write to a module-level object is not.
  */
 function moduleState(file: string, text: string): string[] {
@@ -141,7 +145,7 @@ function moduleState(file: string, text: string): string[] {
         source.getLineAndCharacterOfPosition(declaration.getStart(source))
           .line + 1
       found.push(
-        `line ${line}: \`${kind} ${declaration.name.getText(source)}\`: a spec's module-level ${kind} is shared by every scenario the sweep runs at once; keep it in the scenario`
+        `line ${line}: \`${kind} ${declaration.name.getText(source)}\`: a module-level ${kind} is shared by every scenario the sweep runs at once; keep it in the scenario`
       )
     }
   }
