@@ -11,10 +11,39 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  baseline:
-    name: Test baseline
+  # `npm run precommit` (lint, typecheck, the unit tier) split across machines
+  # that run at once: lint and typecheck on one, the unit tier in two shards
+  # (TS_TEST_SHARD, scripts/run-unit-tests.mjs). "Test baseline", the check
+  # the branch requires, passes only when every part did.
+  checks:
+    name: Lint and typecheck
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm run prepare
+      - run: npm run lint
+        env:
+          NODE_OPTIONS: --max-old-space-size=8192
+      - run: npm run typecheck
+        env:
+          NODE_OPTIONS: --max-old-space-size=8192
+
+  unit:
+    name: Unit tests (${{ matrix.shard }} of 2)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     # The per-commit tier is unit tests only: no database, store or FFmpeg.
     # A unit test that reaches for one fails (scripts/unitTierGuard.cjs).
     steps:
@@ -28,9 +57,22 @@ jobs:
       - run: npm ci
       - run: npm run prepare
       # The larger test suites need more than Node's default 4 GB heap.
-      - run: npm run precommit
+      - run: npm test
         env:
           NODE_OPTIONS: --max-old-space-size=8192
+          TS_TEST_SHARD: ${{ matrix.shard }}/2
+
+  baseline:
+    name: Test baseline
+    needs: [checks, unit]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Every part passed
+        run: |
+          echo "lint and typecheck: ${{ needs.checks.result }}; unit tests: ${{ needs.unit.result }}"
+          test "${{ needs.checks.result }}" = success && test "${{ needs.unit.result }}" = success
 
   portable:
     name: Portable contracts

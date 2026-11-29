@@ -15,6 +15,11 @@
 // default); TS_TEST_JOBS=1 runs one group at a time. A group's output prints
 // when it ends, and the run ends with the totals and the groups that failed.
 //
+// TS_TEST_SHARD=i/n runs only the i-th of n shards: every n-th group of the
+// size-ordered list, from the i-th, so the shards come out about the same
+// size, and n machines together run every group once. The serial files run in
+// the first shard. Unset, it runs every group.
+//
 // The integration files in SERIAL time real FFmpeg writers against the wall
 // clock, so they run after the rest, alone, on a machine nothing else is
 // loading.
@@ -85,6 +90,21 @@ const tasks = [
   }))
 ].sort((a, b) => b.bytes - a.bytes || a.name.localeCompare(b.name))
 
+const shard = shardOf(process.env.TS_TEST_SHARD)
+const mine = tasks.filter((_, index) => index % shard.count === shard.index - 1)
+const serial = shard.index === 1 ? tier.serial : []
+
+/** `i/n` as { index, count }, or the whole run when unset. */
+function shardOf(value) {
+  if (value == null || value === '') return { index: 1, count: 1 }
+  const match = /^(\d+)\/(\d+)$/.exec(value)
+  const index = Number(match?.[1])
+  const count = Number(match?.[2])
+  if (match == null || index < 1 || count < 1 || index > count)
+    throw new Error(`Expected TS_TEST_SHARD to be i/n, got ${value}`)
+  return { index, count }
+}
+
 // Each process's heap is held to its share of the machine's memory: the 8 GB
 // CI gives the one run would let a few processes take more than it has.
 const heapMb = Math.min(
@@ -142,22 +162,23 @@ async function runGroup(task) {
   process.stdout.write(`\n── ${task.name}, ${secs} s\n${text}`)
 }
 
-const queue = [...tasks]
+const queue = [...mine]
 await Promise.all(
   Array.from({ length: Math.min(jobs, queue.length) }, async () => {
     for (let task = queue.shift(); task != null; task = queue.shift())
       await runGroup(task)
   })
 )
-if (tier.serial.length > 0)
+if (serial.length > 0)
   await runGroup({
-    name: `run alone: ${tier.serial.join(', ')}`,
-    files: tier.serial
+    name: `run alone: ${serial.join(', ')}`,
+    files: serial
   })
 
 process.stdout.write(
   `\n${tier.tier}: ${totals.passing} passing, ${totals.failing} failing, ` +
-    `${totals.pending} pending, in ${tasks.length + (tier.serial.length > 0 ? 1 : 0)} groups\n`
+    `${totals.pending} pending, in ${mine.length + (serial.length > 0 ? 1 : 0)} groups` +
+    (shard.count > 1 ? ` (shard ${shard.index} of ${shard.count})\n` : '\n')
 )
 for (const line of failed) process.stdout.write(`failed: ${line}\n`)
 process.exit(failed.length === 0 ? 0 : 1)
