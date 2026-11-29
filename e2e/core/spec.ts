@@ -59,6 +59,8 @@ export const SERVICES = [
   'dictation-model',
   // xAI's real model and recogniser for dictation, with the caller's `speech` key.
   'real-dictation',
+  // A Google Maps JavaScript web key on the stack, from the caller's `googleMaps`.
+  'google-maps',
   'reverse-proxy',
   'oauth-provider',
   'log-collector'
