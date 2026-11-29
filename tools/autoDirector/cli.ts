@@ -1,0 +1,312 @@
+import { spawnSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
+import { homedir, hostname } from 'node:os'
+import { join } from 'node:path'
+
+import { cloudInit, copySourceInit, MOUNT, READY } from './cloudInit'
+import { type DoApi, doApi, tokenFromEnv } from './doApi'
+import * as gpu from './gpu'
+
+/**
+ * `npm run autodirector -- <group> <command> …`, from the repository root.
+ *
+ * Every command prints one JSON line per result on stdout, so a timing log or
+ * an agent can read it back. Nothing here prints the token.
+ */
+
+export interface Deps {
+  api: DoApi
+  print: (line: unknown) => void
+  callerIp: () => Promise<string>
+  publicKey: () => string
+  ssh: (target: { ip: string; name: string }, command: string[]) => number
+  /** Runs one command line on a Droplet and returns what it printed. */
+  sshRead: (
+    target: { ip: string; name: string },
+    command: string
+  ) => { status: number; stdout: string }
+  sleep: (ms: number) => Promise<void>
+  now: () => Date
+}
+
+export function option(
+  args: string[],
+  name: string,
+  fallback?: string
+): string | undefined {
+  const at = args.indexOf(`--${name}`)
+  if (at < 0) return fallback
+  const value = args[at + 1]
+  if (value == null || value.startsWith('--')) {
+    throw new Error(`--${name} needs a value`)
+  }
+  return value
+}
+
+export const USAGE = [
+  'autodirector gpu up --size <slug> [--hours 3] [--branch <branch>] [--wait]',
+  'autodirector gpu status',
+  'autodirector gpu ssh <name> [-- <command…>]',
+  'autodirector gpu down <name>',
+  'autodirector gpu copy <name>',
+  'autodirector reap'
+].join('\n')
+
+async function waitReady(deps: Deps, name: string): Promise<string> {
+  for (let tries = 0; tries < 120; tries++) {
+    const droplet = await gpu.findDroplet(deps.api, name)
+    const ip = gpu.publicIp(droplet)
+    if (droplet.status === 'active' && ip != null) {
+      if (deps.ssh({ ip, name }, ['test', '-f', READY]) === 0) return ip
+    }
+    await deps.sleep(10000)
+  }
+  throw new Error(`${name} did not finish first boot in 20 minutes`)
+}
+
+function keyName(): string {
+  return `${hostname().split('.')[0]} (autodirector)`
+}
+
+/** The key a Droplet uses to read the corpus from a copy source. */
+const COPY_KEY = '/root/.ssh/autodirector-copy'
+
+/**
+ * Brings the corpus to the Droplet's own region when the newest copy is in
+ * another one. A small CPU Droplet attaches the newest volume read-only next
+ * to it; the GPU Droplet pulls from it with rsync, which skips what it already
+ * has, so a rerun after a failure resumes. The source Droplet is destroyed and
+ * the firewall narrowed back to the caller whatever happens.
+ */
+async function copyCorpus(
+  deps: Deps,
+  target: { name: string; ip: string; region: string }
+): Promise<void> {
+  const volumes = await gpu.corpusVolumes(deps.api)
+  const from = gpu.currentVolume(volumes)
+  const to = volumes.find(one => one.region.slug === target.region)
+  if (from == null || to == null || from.id === to.id) {
+    deps.print({ copy: 'not needed', region: target.region })
+    return
+  }
+  const callerIp = await deps.callerIp()
+  const source = await gpu.startCopySource(deps.api, from, {
+    publicKey: deps.publicKey(),
+    keyName: keyName(),
+    userData: copySourceInit(),
+    now: deps.now()
+  })
+  deps.print({ copySource: source.name, region: from.region.slug })
+  try {
+    const sourceIp = await waitReady(deps, source.name)
+    await gpu.ensureFirewall(deps.api, callerIp, [target.ip])
+    const key = deps.sshRead(
+      target,
+      `test -f ${COPY_KEY} || ssh-keygen -q -t ed25519 -N '' -C autodirector-copy -f ${COPY_KEY}; cat ${COPY_KEY}.pub`
+    )
+    const publicKey = key.stdout.trim()
+    if (
+      key.status !== 0 ||
+      !/^ssh-ed25519 [A-Za-z0-9+/=]+ autodirector-copy$/.test(publicKey)
+    ) {
+      throw new Error(`could not make a copy key on ${target.name}`)
+    }
+    const sourceTarget = { ip: sourceIp, name: source.name }
+    if (
+      deps.ssh(sourceTarget, [
+        `echo '${publicKey}' >> /root/.ssh/authorized_keys`
+      ]) !== 0
+    ) {
+      throw new Error(`could not let ${target.name} into ${source.name}`)
+    }
+    const started = deps.now().getTime()
+    const status = deps.ssh(target, [
+      `rsync -a --whole-file --info=stats1 -e 'ssh -i ${COPY_KEY} -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15' root@${sourceIp}:${MOUNT}/ ${MOUNT}/`
+    ])
+    if (status !== 0) {
+      throw new Error(
+        `copying the corpus from ${from.region.slug} to ${target.region} exited ${status}; ` +
+          `\`gpu copy ${target.name}\` resumes it`
+      )
+    }
+    await gpu.markCurrent(deps.api, to, from)
+    deps.print({
+      copied: {
+        from: from.region.slug,
+        to: target.region,
+        minutes: Math.round((deps.now().getTime() - started) / 60000)
+      }
+    })
+  } finally {
+    await gpu.down(deps.api, source.name)
+    await gpu.ensureFirewall(deps.api, callerIp)
+    deps.print({ destroyed: source.name })
+  }
+}
+
+export async function run(args: string[], deps: Deps): Promise<number> {
+  const [group, command, ...rest] = args
+  if (group === 'reap') {
+    deps.print({ reaped: await gpu.reap(deps.api, deps.now()) })
+    return 0
+  }
+  if (group !== 'gpu') {
+    deps.print({ usage: USAGE })
+    return 2
+  }
+  switch (command) {
+    case 'up': {
+      const sizeSlug = option(rest, 'size')
+      if (sizeSlug == null) throw new Error('--size is required')
+      const hours = Number(option(rest, 'hours', '3'))
+      const branch = option(rest, 'branch', 'paul/autoDirectorTraining') ?? ''
+      const made = await gpu.up(deps.api, {
+        sizeSlug,
+        hours,
+        callerIp: await deps.callerIp(),
+        publicKey: deps.publicKey(),
+        keyName: keyName(),
+        userData: cloudInit(branch),
+        now: deps.now()
+      })
+      const { name, id } = made.droplet
+      deps.print({ created: name, id, size: sizeSlug, region: made.region })
+      // The corpus must be in the Droplet's region before anything runs on
+      // it, so a Droplet away from the newest copy always waits and copies.
+      if (made.copyFrom == null && !rest.includes('--wait')) return 0
+      const ip = await waitReady(deps, name)
+      if (made.copyFrom != null) {
+        await copyCorpus(deps, { name, ip, region: made.region })
+      }
+      deps.print({ ready: name, ip })
+      return 0
+    }
+    case 'copy': {
+      const [name] = rest
+      if (name == null) throw new Error('gpu copy needs a Droplet name')
+      const droplet = await gpu.findDroplet(deps.api, name)
+      const region = droplet.region?.slug
+      if (region == null) throw new Error(`${name} has no region yet`)
+      const ip = await waitReady(deps, name)
+      await copyCorpus(deps, { name, ip, region })
+      return 0
+    }
+    case 'status': {
+      const rows = await gpu.status(deps.api, deps.now())
+      for (const row of rows) deps.print(row)
+      if (rows.length === 0) deps.print({ droplets: 0 })
+      return 0
+    }
+    case 'ssh': {
+      const [name, ...more] = rest
+      if (name == null) throw new Error('gpu ssh needs a Droplet name')
+      const droplet = await gpu.findDroplet(deps.api, name)
+      const ip = gpu.publicIp(droplet)
+      if (ip == null) throw new Error(`${name} has no public address yet`)
+      const command = more[0] === '--' ? more.slice(1) : more
+      return deps.ssh({ ip, name }, command)
+    }
+    case 'down': {
+      const [name] = rest
+      if (name == null) throw new Error('gpu down needs a Droplet name')
+      const droplet = await gpu.down(deps.api, name)
+      deps.print({ destroyed: droplet.name })
+      return 0
+    }
+    default:
+      deps.print({ usage: USAGE })
+      return 2
+  }
+}
+
+/* c8 ignore start: the real world the tests replace */
+function lazyApi(): DoApi {
+  let api: DoApi | undefined
+  const real = (): DoApi => (api ??= doApi(tokenFromEnv()))
+  return {
+    get: async path => await real().get(path),
+    post: async (path, body) => await real().post(path, body),
+    put: async (path, body) => await real().put(path, body),
+    del: async path => {
+      await real().del(path)
+    }
+  }
+}
+
+export function realDeps(): Deps {
+  return {
+    // Built on first use, so the labeling and review commands, which never
+    // call DigitalOcean, run without a token.
+    api: lazyApi(),
+    print: line => {
+      process.stdout.write(`${JSON.stringify(line)}\n`)
+    },
+    callerIp: async () => {
+      const response = await fetch('https://api.ipify.org')
+      return (await response.text()).trim()
+    },
+    publicKey: () =>
+      readFileSync(join(homedir(), '.ssh', 'id_ed25519.pub'), 'utf8'),
+    // Each Droplet's host key is pinned under its own name, in a file of the
+    // tool's own: DigitalOcean reuses addresses, so pinning by address would
+    // turn the next Droplet on a recycled address into a "host key changed".
+    ssh: ({ ip, name }, command) =>
+      spawnSync(
+        'ssh',
+        [
+          '-o',
+          'StrictHostKeyChecking=accept-new',
+          '-o',
+          `UserKnownHostsFile=${join(homedir(), '.ssh', 'autodirector_known_hosts')}`,
+          '-o',
+          `HostKeyAlias=${name}`,
+          '-o',
+          'ConnectTimeout=10',
+          `root@${ip}`,
+          ...command
+        ],
+        {
+          stdio:
+            command.length === 0 ? 'inherit' : ['ignore', 'inherit', 'inherit']
+        }
+      ).status ?? 1,
+    sshRead: ({ ip, name }, command) => {
+      const answer = spawnSync(
+        'ssh',
+        [
+          '-o',
+          'StrictHostKeyChecking=accept-new',
+          '-o',
+          `UserKnownHostsFile=${join(homedir(), '.ssh', 'autodirector_known_hosts')}`,
+          '-o',
+          `HostKeyAlias=${name}`,
+          '-o',
+          'ConnectTimeout=10',
+          `root@${ip}`,
+          command
+        ],
+        { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }
+      )
+      return { status: answer.status ?? 1, stdout: answer.stdout }
+    },
+    sleep: async ms => {
+      await new Promise(resolve => setTimeout(resolve, ms))
+    },
+    now: () => new Date()
+  }
+}
+
+if (require.main === module) {
+  run(process.argv.slice(2), realDeps()).then(
+    code => {
+      process.exitCode = code
+    },
+    (error: unknown) => {
+      process.stderr.write(
+        `${error instanceof Error ? error.message : String(error)}\n`
+      )
+      process.exitCode = 1
+    }
+  )
+}
+/* c8 ignore stop */
