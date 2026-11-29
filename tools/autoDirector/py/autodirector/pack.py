@@ -29,7 +29,7 @@ def write_batches(
     first: int = 1,
 ) -> list[Path]:
     """``items[i]["image"]`` names a file in ``pictures``; each batch gets its own copies, numbered from ``first``."""
-    if kind not in ("roles", "moments"):
+    if kind not in ("roles", "moments", "plays"):
         raise ValueError(f"unknown batch kind {kind}")
     written: list[Path] = []
     for number, group in enumerate(chunks(items, size), start=first):
