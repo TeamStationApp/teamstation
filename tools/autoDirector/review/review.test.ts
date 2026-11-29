@@ -106,6 +106,10 @@ describe('the gold set', function () {
     ])
     expect(items[0]).deep.include({
       kind: 'role',
+      boxes: [
+        { n: 1, cls: 'person', xyxy: [0, 0, 1, 1] },
+        { n: 2, cls: 'sports ball', xyxy: [0, 0, 1, 1] }
+      ],
       suggested: { 1: 'pitcher', 2: 'ball' }
     })
     expect(items[1]).deep.include({

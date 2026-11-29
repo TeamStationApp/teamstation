@@ -15,7 +15,9 @@
   #progress { color: var(--muted); }
   main { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 16px; padding: 16px; }
   @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
-  #picture { width: 100%; height: auto; border-radius: 6px; background: #000; display: block; }
+  #frame { position: relative; overflow: hidden; border-radius: 6px; }
+  #picture { width: 100%; height: auto; background: #000; display: block; }
+  #mark { position: absolute; outline: 3px solid #ff2bd6; outline-offset: 3px; box-shadow: 0 0 0 9999px rgba(0, 0, 0, .35); pointer-events: none; }
   aside { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 12px; align-self: start; }
   aside h2 { font-size: 14px; margin: 0 0 8px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
   .row { display: flex; justify-content: space-between; padding: 5px 8px; border-radius: 5px; }
@@ -47,7 +49,7 @@
 <body>
 <header><h1 id="title">Gold Review</h1><span id="progress"></span></header>
 <main>
-  <div id="shot"><img id="picture" alt="The item under review"></div>
+  <div id="shot"><div id="frame"><img id="picture" alt="The item under review"><div id="mark" hidden></div></div></div>
   <aside>
     <h2 id="heading"></h2>
     <div id="rows"></div>
@@ -66,6 +68,8 @@
 <script>
 const ROLE_KEYS = { p: 'pitcher', c: 'catcher', b: 'batter', f: 'fielder', r: 'runner', u: 'umpire', o: 'otherPerson', x: 'notAPerson' }
 const ROLE_LABELS = { pitcher: 'Pitcher', catcher: 'Catcher', batter: 'Batter', fielder: 'Fielder', runner: 'Runner', umpire: 'Umpire', otherPerson: 'Other', notAPerson: 'Not a person' }
+// Every corpus frame is 1920×1080; box coordinates are in frame pixels.
+const FRAME = { width: 1920, height: 1080 }
 const KEEP = { 'sports ball': 'ball', 'baseball bat': 'bat', 'baseball glove': 'glove' }
 let items = [], gold = { roles: {}, cuts: {} }, at = 0, box = 0, draft = {}
 
@@ -96,6 +100,7 @@ function render() {
     document.getElementById('picture').removeAttribute('src')
     document.getElementById('keys').textContent = 'Every item has a decision. gold.json is saved.'
     document.getElementById('actions').textContent = ''
+    markBox(null)
     return
   }
   document.getElementById('picture').src = `/pictures/${encodeURIComponent(item.batch)}/${encodeURIComponent(item.image)}`
@@ -113,6 +118,7 @@ function render() {
     })
     if (item.boxes.length === 0) rows.textContent = 'No boxes in this frame.'
     renderActions(item)
+    markBox(item.boxes[box])
     rows.querySelector('.selected')?.scrollIntoView({ block: 'nearest' })
     document.getElementById('keys').innerHTML =
       '<kbd>1</kbd>–<kbd>9</kbd> box · <kbd>p</kbd> pitcher <kbd>c</kbd> catcher <kbd>b</kbd> batter <kbd>f</kbd> fielder <kbd>r</kbd> runner <kbd>u</kbd> umpire <kbd>o</kbd> other <kbd>x</kbd> not a person · on a ball, bat or glove <kbd>x</kbd> rejects, <kbd>k</kbd> keeps<br><kbd>space</kbd> save and next · <kbd>←</kbd> <kbd>→</kbd> move'
@@ -126,6 +132,7 @@ function render() {
       rows.appendChild(row)
     })
     document.getElementById('actions').textContent = ''
+    markBox(null)
     document.getElementById('keys').innerHTML = '<kbd>1</kbd>–<kbd>3</kbd> show that angle and next · <kbd>space</kbd> keep the highlighted one · <kbd>←</kbd> <kbd>→</kbd> move'
   }
 }
@@ -161,6 +168,34 @@ function renderActions(item) {
     actions.appendChild(button)
   }
 }
+
+function markBox(target) {
+  const mark = document.getElementById('mark')
+  mark.hidden = target == null
+  if (target == null) return
+  const [x1, y1, x2, y2] = target.xyxy
+  mark.style.left = `${(x1 / FRAME.width) * 100}%`
+  mark.style.top = `${(y1 / FRAME.height) * 100}%`
+  mark.style.width = `${((x2 - x1) / FRAME.width) * 100}%`
+  mark.style.height = `${((y2 - y1) / FRAME.height) * 100}%`
+}
+
+// A tap on the picture selects the smallest box under it, so a box whose number is covered can still be chosen.
+document.getElementById('picture').addEventListener('click', event => {
+  const item = current()
+  if (item == null || item.kind !== 'role') return
+  const bounds = event.currentTarget.getBoundingClientRect()
+  const x = ((event.clientX - bounds.left) / bounds.width) * FRAME.width
+  const y = ((event.clientY - bounds.top) / bounds.height) * FRAME.height
+  const slack = 12
+  let best = -1, bestArea = Infinity
+  item.boxes.forEach((one, index) => {
+    const [x1, y1, x2, y2] = one.xyxy
+    const area = (x2 - x1) * (y2 - y1)
+    if (x >= x1 - slack && x <= x2 + slack && y >= y1 - slack && y <= y2 + slack && area < bestArea) { best = index; bestArea = area }
+  })
+  if (best >= 0) selectBox(best)
+})
 
 function selectBox(index) { box = index; render() }
 

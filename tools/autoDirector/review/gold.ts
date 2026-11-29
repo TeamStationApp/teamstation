@@ -24,7 +24,7 @@ export interface RoleReview {
   id: string
   batch: string
   image: string
-  boxes: Array<{ n: number; cls: string }>
+  boxes: Array<{ n: number; cls: string; xyxy: number[] }>
   suggested: Record<number, string>
 }
 
@@ -85,7 +85,8 @@ export function reviewItems(batchesDir: string, labelsDir: string): Review[] {
           image: item.image,
           boxes: (item as RoleItem).boxes.map(box => ({
             n: box.n,
-            cls: box.cls
+            cls: box.cls,
+            xyxy: box.xyxy
           })),
           suggested: Object.fromEntries(boxes.map(box => [box.n, box.label]))
         })
