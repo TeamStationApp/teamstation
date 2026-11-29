@@ -781,6 +781,25 @@ function listLayout(heights: Map<string, number>): {
   }
 }
 
+/**
+ * Holds the wall clock still until the returned release. Legend List keeps
+ * the reader's row as its anchor for 300ms of wall time after the data
+ * changes, and compensates the rows that measure above it meanwhile. A
+ * browser measures a new page's rows a frame or two after it lands; a test
+ * machine under load can spend longer than that between two steps of the
+ * test, and the list then anchors on another row. Timers still run.
+ */
+function holdClock(): () => void {
+  const now = Date.now
+  const at = now()
+  Date.now = () => at
+  const release = (): void => {
+    Date.now = now
+  }
+  stops.push(release)
+  return release
+}
+
 describe('virtualized earlier pages in a browser layout', function () {
   async function earlierPage(
     scrollBeforeSize: boolean,
@@ -864,6 +883,9 @@ describe('virtualized earlier pages in a browser layout', function () {
       await wait()
     })
     expect(release, 'The page request is outstanding').not.equals(undefined)
+    // From the page landing on, as long as its rows may still measure; a
+    // person's own scroll is timed by the real clock.
+    const clock = holdClock()
     await act(async () => {
       release!()
       await wait(0)
@@ -873,6 +895,7 @@ describe('virtualized earlier pages in a browser layout', function () {
       'The page lands with the reader in place'
     ).equals(reading)
     if (scrollBeforeSize) {
+      clock()
       await act(async () => {
         node.dispatchEvent(
           new window.WheelEvent('wheel', { bubbles: true, deltaY: -50 })

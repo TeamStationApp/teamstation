@@ -27,7 +27,7 @@ import {
   openCacheStore,
   type SqlExecutor
 } from '../sync/cacheStore'
-import { CachingClient } from '../sync/cachingClient'
+import { CachingClient, type RefreshTimer } from '../sync/cachingClient'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { gameFixture } from './isUnscoredGame.test'
 import { ScoringScreen } from './ScoringScreen'
@@ -81,7 +81,8 @@ describe('a game under way, read ahead and opened with no signal', function () {
   async function readAhead(
     underWay = true,
     external = false,
-    prefetch = true
+    prefetch = true,
+    refreshTimer?: RefreshTimer
   ): Promise<{
     client: CachingClient
     net: ReturnType<typeof fieldServer>
@@ -116,7 +117,8 @@ describe('a game under way, read ahead and opened with no signal', function () {
         return await openCacheStore(executor)
       },
       outbox: { setTimer: () => 0, clearTimer: () => undefined },
-      refreshRetryMs: REFRESH_RETRY_MS
+      refreshRetryMs: REFRESH_RETRY_MS,
+      refreshTimer
     })
     client.openFor('usr_scorer')
     if (prefetch) await prepareOffline(client)
@@ -430,12 +432,12 @@ describe('a game under way, read ahead and opened with no signal', function () {
     expect(net.requested, 'the plan read again').includes('/games/g1/plans')
   })
 
-  async function coachOffline(): Promise<{
+  async function coachOffline(refreshTimer?: RefreshTimer): Promise<{
     client: CachingClient
     net: ReturnType<typeof fieldServer>
     release: () => void
   }> {
-    const { client, net } = await readAhead()
+    const { client, net } = await readAhead(true, false, true, refreshTimer)
     await client.serverTime().catch(() => undefined)
     net.offline = false
     let release = (): void => undefined
@@ -488,36 +490,53 @@ describe('a game under way, read ahead and opened with no signal', function () {
   })
 
   it('gives a copy the server keeps refusing up after a few tries, each wait longer (3.harness-review.1, 4.harness-review.1)', async function () {
-    const { net, release } = await coachOffline()
+    // The client's retry timer, which the case fires itself: the waits it
+    // asks for, and none of the machine's time between them.
+    const due = new Map<() => void, number>()
+    const timer: RefreshTimer = {
+      set: (run, ms) => {
+        due.set(run, ms)
+        return run
+      },
+      clear: handle => due.delete(handle as () => void)
+    }
+    const { net, release } = await coachOffline(timer)
     net.refused.set('/games/g1/plans', 503)
     net.hold = undefined
+    const plans = (): number =>
+      net.requested.filter(path => path === '/games/g1/plans').length
+    /** Until the read in flight has been refused and its retry is due. */
+    const refusedAgain = async (): Promise<void> => {
+      for (let tick = 0; tick < 400 && due.size === 0; tick++) await settle(5)
+    }
     release()
-    // Watched over the waits of 100, 200 and 400 ms the client takes.
-    await settle(1500)
-    // Each wait, from the first refusal back since the read before set out
-    // to the next read setting out. The reads held before the release set
-    // out together, and their refusals came back only after it.
-    const plans = net.reads.filter(read => read.path === '/games/g1/plans')
-    const waits = plans.slice(1).flatMap((read, index) => {
-      const refused = plans
-        .map(earlier => earlier.refusedAt)
-        .filter(
-          (at): at is number =>
-            at != null && at >= plans[index].sentAt && at <= read.sentAt
-        )
-      return refused.length === 0 ? [] : [read.sentAt - Math.min(...refused)]
-    })
-    expect(waits.length, 'tried again, then given up').within(2, 3)
-    // Each wait twice the one before. A timer fires late on a loaded machine,
-    // never more than a moment early: the first wait is the short one, and
-    // each is at least as long as the client means it to be.
-    expect(waits[0], 'the first wait').below(REFRESH_RETRY_MS * 2)
-    for (let at = 0; at < waits.length; at++)
-      expect(waits[at], `wait ${at + 1}`).at.least(
-        REFRESH_RETRY_MS * 2 ** at - 5
-      )
+    await refusedAgain()
+    // Each retry fired as soon as it is due, until the client asks for no
+    // more: the wait each asked for, and those that read the plan again.
+    const waits: number[] = []
+    const readAfter: number[] = []
+    for (let tries = 0; tries < 10 && due.size > 0; tries++) {
+      const read = plans()
+      const [[run, ms]] = due
+      due.delete(run)
+      waits.push(ms)
+      run()
+      for (let tick = 0; tick < 100 && plans() === read; tick++) await settle(5)
+      if (plans() > read) readAfter.push(ms)
+      await refusedAgain()
+    }
+    // A wait twice the one before, each try, and given up after the last:
+    // the wait the last refusal still asks for reads nothing.
+    expect(readAfter, 'the waits that read again').deep.equals([
+      REFRESH_RETRY_MS,
+      REFRESH_RETRY_MS * 2,
+      REFRESH_RETRY_MS * 4
+    ])
+    expect(waits.length, 'no wait after giving up').at.most(
+      readAfter.length + 1
+    )
     net.requested.length = 0
-    await settle(900)
+    await settle(100)
     expect(net.requested, 'given up').not.includes('/games/g1/plans')
   })
 

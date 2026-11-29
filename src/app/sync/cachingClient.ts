@@ -102,6 +102,26 @@ export interface CachingClientOptions extends ClientOptions {
   pictureFiles?: PictureDirectories
   /** `REFRESH_RETRY_MS` unless a test shortens it. */
   refreshRetryMs?: number
+  /** The refresh retry's timer, swapped out in tests. */
+  refreshTimer?: RefreshTimer
+}
+
+/** Starts and stops the timer a refused read behind waits on. */
+export interface RefreshTimer {
+  set: (run: () => void, ms: number) => unknown
+  clear: (handle: unknown) => unknown
+}
+
+/** Node's and the browser's own timer. */
+const realRefreshTimer: RefreshTimer = {
+  set: (run, ms) => {
+    const handle = setTimeout(run, ms)
+    ;(handle as { unref?: () => void }).unref?.()
+    return handle
+  },
+  clear: handle => {
+    clearTimeout(handle as ReturnType<typeof setTimeout>)
+  }
 }
 
 /**
@@ -367,7 +387,8 @@ export class CachingClient extends TeamStationClient {
   /** The documents whose read behind is out: never sent twice at once. */
   private readonly refreshing = new Set<string>()
 
-  private refreshTimer: ReturnType<typeof setTimeout> | undefined
+  private refreshTimer: unknown
+  private readonly refreshTimers: RefreshTimer
   private readonly refreshRetryMs: number
   private readonly outbox: Outbox
   /** Who hears that a stored-first read came back different, by game. */
@@ -393,6 +414,7 @@ export class CachingClient extends TeamStationClient {
     this.openCache = options.openCache
     this.deleteCache = options.deleteCache ?? deleteDocumentCaches
     this.refreshRetryMs = options.refreshRetryMs ?? REFRESH_RETRY_MS
+    this.refreshTimers = options.refreshTimer ?? realRefreshTimer
     // The signal back: what the phone showed with none is read again.
     this.subscribeOffline(offline => {
       if (!offline) this.refreshUnrefreshed()
@@ -1499,13 +1521,13 @@ export class CachingClient extends TeamStationClient {
   private forgetUnrefreshed(): void {
     this.unrefreshed.clear()
     this.refreshing.clear()
-    if (this.refreshTimer != null) clearTimeout(this.refreshTimer)
+    if (this.refreshTimer != null) this.refreshTimers.clear(this.refreshTimer)
     this.refreshTimer = undefined
   }
 
   /** Reads again every stored answer whose read behind it had no answer. */
   private refreshUnrefreshed(): void {
-    if (this.refreshTimer != null) clearTimeout(this.refreshTimer)
+    if (this.refreshTimer != null) this.refreshTimers.clear(this.refreshTimer)
     this.refreshTimer = undefined
     for (const [key, held] of [...this.unrefreshed]) {
       // Another person's, or no screen's now: nobody to tell.
@@ -1535,14 +1557,13 @@ export class CachingClient extends TeamStationClient {
       1,
       ...[...this.unrefreshed.values()].map(held => held.refused)
     )
-    this.refreshTimer = setTimeout(
+    this.refreshTimer = this.refreshTimers.set(
       () => {
         this.refreshTimer = undefined
         if (!this.offline) this.refreshUnrefreshed()
       },
       this.refreshRetryMs * 2 ** (refused - 1)
     )
-    ;(this.refreshTimer as { unref?: () => void }).unref?.()
   }
 
   /** Whether a screen listens for what a read of `path` changes. */
