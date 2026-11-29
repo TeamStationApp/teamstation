@@ -929,6 +929,9 @@ export function iosKeyboardDismissPoint(input: {
   return { x, y }
 }
 
+/** How long a focused composer's keyboard may take to appear on iOS. */
+const KEYBOARD_SHOWS_MS = 30000
+
 /** Dismiss through one observed gutter, with one observed OS-menu transition. */
 export async function dismissIosChatKeyboard(
   ui: Pick<Chat2UI, 'device' | 'steps' | 'runDir'>,
@@ -1181,17 +1184,29 @@ export async function dismissIosChatKeyboard(
     let keyboard = keyboardOf(nodes)
     if (keyboard == null) {
       await measured(nodes, 'chat-composer')
-      await api.tapOn({ id: 'chat-composer' }, options())
       row.initialSetup =
         'Ordinary composer focus only; no text or clipboard operation'
-      do {
-        nodes = await read()
-        keyboard = keyboardOf(nodes)
-        if (keyboard == null)
-          await new Promise(resolve =>
-            setTimeout(resolve, Math.min(50, remaining()))
-          )
-      } while (keyboard == null)
+      // The keyboard answers a focus within seconds; a tap that did not
+      // focus is tapped once more, then the step fails saying so instead of
+      // spending the whole dismissal budget.
+      for (const attempt of [1, 2]) {
+        await api.tapOn({ id: 'chat-composer' }, options())
+        const shown = Date.now() + Math.min(KEYBOARD_SHOWS_MS, remaining())
+        do {
+          nodes = await read()
+          keyboard = keyboardOf(nodes)
+          if (keyboard == null)
+            await new Promise(resolve =>
+              setTimeout(resolve, Math.min(50, remaining()))
+            )
+        } while (keyboard == null && Date.now() < shown)
+        if (keyboard != null) break
+        assert(
+          attempt === 1,
+          'iOS keyboard did not appear after focusing chat-composer'
+        )
+      }
+      assert(keyboard != null)
     }
     const menus = nodes.filter(
       n => /MenuItem$/i.test(n.type ?? '') && n.bounds != null
