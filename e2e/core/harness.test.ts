@@ -858,6 +858,41 @@ describe('the harness entry', function () {
     expect(broken.reason).equals('no DevToolsActivePort')
   })
 
+  it('gives a Mac-placed browser a class of its own', async function () {
+    const connectPage = (async () => ({
+      browser: {
+        version: async () => 'HeadlessChrome/158.0.8127.0',
+        disconnect: async () => undefined
+      },
+      page: { createCDPSession: async () => ({ send: async () => undefined }) }
+    })) as any
+    const classes: Record<string, string> = {}
+    for (const placement of ['mac', 'droplet'] as const) {
+      const result = await runScenario(
+        specWith(
+          async ctx => {
+            const session = await ctx.browser({ width: 1280, height: 900 })
+            classes[placement] = session.deviceClass
+          },
+          { surfaces: { 'web-chromium': { devices: [] } }, apps: [] }
+        ),
+        'go',
+        handoff({
+          surface: 'web-chromium',
+          devices: {},
+          browser: { daemon: 'local', placement }
+        }),
+        { maestro: fakeClient(['hub']), browser: fakeClient([]) },
+        { ...deps, connectPage }
+      )
+      expect(result.status).equals('passed')
+    }
+    expect(classes).deep.equals({
+      mac: 'chromium-1280x900-158-mac',
+      droplet: 'chromium-1280x900-158'
+    })
+  })
+
   it('runs platform/dump-world/sign-in on its dump world account, in the local browser', async function () {
     const spec = loadSpec('e2e/tests/platform/dump-world/sign-in.e2e.ts', ROOT)
     const seen: string[] = []
