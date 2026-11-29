@@ -938,7 +938,8 @@ describe('fixture worlds', function () {
     let made = 0
     const post = async (files: number): Promise<string> => {
       made += 1
-      const id = `msg_${String(made).padStart(26, 'a')}`
+      // Message ids are base32 (a–z, 2–7), so the count is spelled in letters.
+      const id = `msg_${String.fromCharCode(97 + made).padStart(26, 'a')}`
       await the()
         .transaction()
         .execute(async trx => {
