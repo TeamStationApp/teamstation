@@ -84,21 +84,120 @@ function device(
 
 const artifact = (name: string): string => `/run/${name}`
 
+const PLAYER_FIELDS = ['First Name', 'Last Name', 'Jersey Number']
+
+/**
+ * The player sheet's three fields on a device that moves focus late: the
+ * first text typed after a Return goes to the field that was losing focus.
+ * A field in `deaf` takes no text at all; its typing goes nowhere. With
+ * `reportsFocus` the tree marks the focused field, as Android's does, and
+ * gives no field a value; otherwise it is iOS's, valued and focus-blind,
+ * each field under a static label of the same name. A field in `unlisted`
+ * is left out of the normalized tree.
+ */
+function playerSheet({
+  deaf = [] as string[],
+  unlisted = [] as string[],
+  reportsFocus = false,
+  focusLags = 0
+} = {}): { m: any; values: Record<string, string>; steps: unknown[][] } {
+  const steps: unknown[][] = []
+  const values: Record<string, string> = Object.fromEntries(
+    PLAYER_FIELDS.map(name => [name, ''])
+  )
+  let focused: string | undefined
+  let losing: string | undefined
+  let lag = 0
+  const y = (index: number): number => 100 + index * 60
+  const m = {
+    hierarchy: async (): Promise<Node> => {
+      if (lag > 0) lag--
+      return screen([
+        ...PLAYER_FIELDS.flatMap((name, index): Node[] =>
+          unlisted.includes(name)
+            ? []
+            : [
+                {
+                  text: name,
+                  type: reportsFocus ? 'EditText' : 'TextField',
+                  bounds: box(10, y(index), 200, 40),
+                  ...(reportsFocus && focused === name && lag === 0
+                    ? { focused: true }
+                    : {})
+                }
+              ]
+        ),
+        ...(reportsFocus && lag > 0
+          ? [{ text: 'Other', type: 'EditText', focused: true }]
+          : [])
+      ])
+    },
+    hierarchyRaw: async (): Promise<Buffer> =>
+      Buffer.from(
+        reportsFocus
+          ? '<hierarchy/>'
+          : PLAYER_FIELDS.map(
+              name =>
+                `<XCUIElementTypeStaticText name="${name}" value="${name}"/>` +
+                `<XCUIElementTypeTextField name="${name}"${
+                  values[name] === '' ? '' : ` value="${values[name]}"`
+                }/>`
+            ).join('')
+      ),
+    tapOn: async (options: { point: string }) => {
+      steps.push(['tapOn', options])
+      const at = Number(options.point.split(',')[1])
+      focused = PLAYER_FIELDS.find(
+        (_, index) => at >= y(index) && at < y(index) + 40
+      )
+      lag = focusLags
+    },
+    pressKey: async (key: string) => {
+      steps.push(['pressKey', key])
+      const next = PLAYER_FIELDS.indexOf(focused ?? '') + 1
+      losing = focused
+      focused = PLAYER_FIELDS[next]
+    },
+    eraseText: async (options: unknown) => {
+      steps.push(['eraseText', options])
+      if (focused != null && losing == null) values[focused] = ''
+    },
+    inputText: async ({ text }: { text: string }) => {
+      steps.push(['inputText', { text }])
+      const target = losing ?? focused
+      losing = undefined
+      if (target != null && !deaf.includes(target)) values[target] += text
+    },
+    waitForAnimationToEnd: async () => undefined
+  }
+  return { m, values, steps }
+}
+
 describe('scorerSheets', function () {
   let step = 0
   let draw = 0
   let signOut = 0
+  let focusTimes = { focus: 0, anyFocus: 0, readBack: 0 }
   beforeEach(function () {
     step = timing.step
     draw = timing.draw
     signOut = timing.signOut
+    focusTimes = {
+      focus: timing.focus,
+      anyFocus: timing.anyFocus,
+      readBack: timing.readBack
+    }
     timing.step = 1
     timing.draw = 20
+    timing.focus = 30
+    timing.anyFocus = 5
+    timing.readBack = 20
   })
   afterEach(function () {
     timing.step = step
     timing.draw = draw
     timing.signOut = signOut
+    Object.assign(timing, focusTimes)
   })
 
   it('reads nodes, names and the window', function () {
@@ -212,6 +311,85 @@ describe('scorerSheets', function () {
       { link: 'teamstation-develop://games/g1/score' }
     ])
     await expectThrow(s.reach('Absent'), 'Absent never came clear')
+  })
+
+  it('retypes a field whose text went to the field a Return was leaving', async function () {
+    const { m, values, steps } = playerSheet()
+    const s = scorerOn(m, 'ios-app', 'https://stack.example.test', artifact)
+    await s.input('First Name', 'Jose')
+    await m.pressKey('Enter')
+    await s.input('Last Name', 'Lopez')
+    await m.pressKey('Enter')
+    await s.input('Jersey Number', '11')
+    // Each field holds what was typed into it, the strayed text taken back
+    // out of the field it went to.
+    expect(values).deep.equals({
+      'First Name': 'Jose',
+      'Last Name': 'Lopez',
+      'Jersey Number': '11'
+    })
+    const typed = steps.flatMap(row =>
+      row[0] === 'inputText' ? [(row[1] as { text: string }).text] : []
+    )
+    // Lopez strays, Jose is put back, Lopez is retyped; then 11 strays,
+    // Lopez is put back and 11 is retyped.
+    expect(typed).deep.equals([
+      'Jose',
+      'Lopez',
+      'Jose',
+      'Lopez',
+      '11',
+      'Lopez',
+      '11'
+    ])
+    // An empty value is not read back, and is typed once.
+    await s.input('Jersey Number', '')
+    expect(values['Jersey Number']).equals('')
+  })
+
+  it('fails naming the field and what it holds when the retype misses too', async function () {
+    const { m } = playerSheet({ deaf: ['Last Name'] })
+    const s = scorerOn(m, 'ios-app', 'https://stack.example.test', artifact)
+    await expectThrow(
+      s.input('Last Name', 'Lopez'),
+      'Last Name holds "" after typing "Lopez" twice'
+    )
+  })
+
+  it('fails naming a field that typing changed and that cannot be found to put back', async function () {
+    const { m, values } = playerSheet({ unlisted: ['First Name'] })
+    values['First Name'] = 'Jose'
+    const s = scorerOn(m, 'ios-app', 'https://stack.example.test', artifact)
+    await m.tapOn({ point: '20,120' })
+    await m.pressKey('Enter')
+    await expectThrow(
+      s.input('Last Name', 'Lopez'),
+      'First Name went from "Jose" to "JoseLopez" while typing Last Name'
+    )
+  })
+
+  it('waits for focus where the tree reports it, and types once with no value to read', async function () {
+    const { m, values, steps } = playerSheet({
+      reportsFocus: true,
+      focusLags: 2
+    })
+    const s = scorerOn(m, 'android-app', 'https://stack.example.test', artifact)
+    await s.input('Last Name', 'Lopez')
+    expect(values['Last Name']).equals('Lopez')
+    expect(steps.filter(row => row[0] === 'tapOn')).has.length(1)
+    const stuck = playerSheet({ reportsFocus: true, focusLags: 1000 })
+    const t = scorerOn(
+      stuck.m,
+      'android-app',
+      'https://stack.example.test',
+      artifact
+    )
+    await expectThrow(
+      t.input('Last Name', 'Lopez'),
+      'Last Name never took focus'
+    )
+    expect(stuck.steps.filter(row => row[0] === 'tapOn')).has.length(2)
+    expect(stuck.steps.filter(row => row[0] === 'inputText')).has.length(0)
   })
 
   it('accepts the link prompt and finishes a keyboard that is already away', async function () {

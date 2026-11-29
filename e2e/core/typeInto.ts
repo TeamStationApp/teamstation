@@ -51,6 +51,59 @@ export function valueFromHierarchy(
   return value == null ? undefined : decode(value)
 }
 
+/** XCUITest's kinds of text field, which a label's own static text is not. */
+const TEXT_FIELD =
+  /^<XCUIElementType(?:TextField|SecureTextField|TextView|SearchField)\b/
+
+/**
+ * What the last text field named `name` holds in a raw hierarchy: `''` for
+ * one XCUITest lists without a value, nothing when no such field is listed
+ * (Android's tree, and the web's, give a field no value). A label drawn as
+ * static text above the field shares its name and is passed over.
+ */
+export function textFieldValue(raw: string, name: string): string | undefined {
+  if (raw.trimStart().startsWith('{')) return valueFromHierarchy(raw, name)
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const element = (
+    raw.match(new RegExp(`<[^>]*\\bname="${escaped}"[^>]*>`, 'g')) ?? []
+  )
+    .filter(found => TEXT_FIELD.test(found))
+    .at(-1)
+  if (element == null) return undefined
+  const value = /\bvalue="([^"]*)"/.exec(element)?.[1]
+  return value == null ? '' : decode(value)
+}
+
+/** What the text field `name` holds, where the device's raw tree says. */
+export async function readTextField(
+  device: any,
+  name: string
+): Promise<string | undefined> {
+  const raw = await hierarchyText(device)
+  if (raw == null || raw.trim() === '') return undefined
+  return textFieldValue(raw, name)
+}
+
+/**
+ * What every named XCUITest text field holds, by name (the last of a name),
+ * or nothing where the device's raw tree values no field.
+ */
+export async function readTextFields(
+  device: any
+): Promise<Map<string, string> | undefined> {
+  const raw = await hierarchyText(device)
+  if (raw == null || raw.trimStart().startsWith('{')) return undefined
+  const held = new Map<string, string>()
+  for (const [element] of raw.matchAll(/<[^>]*>/g)) {
+    if (!TEXT_FIELD.test(element)) continue
+    const name = /\bname="([^"]*)"/.exec(element)?.[1]
+    if (name == null || name === '') continue
+    const value = /\bvalue="([^"]*)"/.exec(element)?.[1]
+    held.set(decode(name), value == null ? '' : decode(value))
+  }
+  return held.size === 0 ? undefined : held
+}
+
 async function readField(
   device: any,
   name: string
@@ -117,7 +170,8 @@ export interface FocusTiming {
   anyFocusMs?: number
 }
 
-interface FocusNode {
+/** A node as the normalized tree gives it, as far as focus goes. */
+export interface FocusNode {
   id?: string
   text?: string
   accessibilityText?: string
@@ -147,7 +201,7 @@ async function treeOf(device: any): Promise<FocusNode[] | undefined> {
  * node reports it, or `unknown` when nothing does (a tree without focus,
  * as iOS and the web give).
  */
-async function focusOf(
+export async function focusOf(
   device: any,
   isField: (node: FocusNode) => boolean,
   timing: Required<FocusTiming>
