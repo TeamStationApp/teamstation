@@ -1,0 +1,331 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gold Review</title>
+<style>
+  :root { --bg: #f6f6f4; --fg: #1d1d1b; --muted: #6b6b66; --card: #ffffff; --line: #d9d9d3; --accent: #1f6feb; --pick: #e8a400; }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --bg: #151515; --fg: #ececea; --muted: #9a9a95; --card: #1f1f1f; --line: #333; --accent: #5aa2ff; --pick: #ffc533; } }
+  :root[data-theme="dark"] { --bg: #151515; --fg: #ececea; --muted: #9a9a95; --card: #1f1f1f; --line: #333; --accent: #5aa2ff; --pick: #ffc533; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  header { display: flex; gap: 16px; align-items: baseline; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 17px; margin: 0; }
+  #progress { color: var(--muted); }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 16px; padding: 16px; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  #frame { position: relative; overflow: hidden; border-radius: 6px; }
+  #picture { width: 100%; height: auto; background: #000; display: block; }
+  #zoom { position: absolute; top: 6px; width: 42%; aspect-ratio: 1; border: 2px solid #fff; border-radius: 6px; background-color: #000; background-repeat: no-repeat; box-shadow: 0 2px 10px rgba(0, 0, 0, .5); pointer-events: none; overflow: hidden; }
+  #zoomBox { position: absolute; outline: 1px solid #ff2bd6; outline-offset: 3px; }
+  #mark { position: absolute; outline: 3px solid #ff2bd6; outline-offset: 3px; box-shadow: 0 0 0 9999px rgba(0, 0, 0, .35); pointer-events: none; }
+  aside { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 12px; align-self: start; }
+  aside h2 { font-size: 14px; margin: 0 0 8px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+  .row { display: flex; justify-content: space-between; padding: 5px 8px; border-radius: 5px; }
+  .row.selected { outline: 2px solid var(--accent); }
+  .row.chosen { background: color-mix(in srgb, var(--pick) 25%, transparent); font-weight: 600; }
+  .keys { color: var(--muted); font-size: 13px; margin-top: 12px; line-height: 1.6; }
+  kbd { border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; font: 12px ui-monospace, monospace; background: var(--bg); }
+  #status { margin-top: 8px; min-height: 1.4em; color: var(--muted); }
+  .row.flag { background: color-mix(in srgb, #e5484d 16%, transparent); box-shadow: inset 4px 0 0 #e5484d; }
+  .why { display: block; font-size: 12px; color: #e5484d; font-weight: 600; }
+  #flagsOnly { margin-left: auto; display: flex; align-items: center; gap: 6px; font-size: 14px; white-space: nowrap; }
+  #flagsOnly input { width: 20px; height: 20px; }
+  .row { cursor: pointer; min-height: 40px; align-items: center; -webkit-tap-highlight-color: transparent; }
+  #actions { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 8px; }
+  #actions:empty { display: none; }
+  button { font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; min-height: 44px; padding: 6px 4px; cursor: pointer; touch-action: manipulation; }
+  button.on { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  #bar { position: sticky; bottom: 0; padding: 8px 16px calc(8px + env(safe-area-inset-bottom)); background: var(--bg); border-top: 1px solid var(--line); }
+  #moves { display: grid; grid-template-columns: 1fr 2fr 1fr; gap: 8px; }
+  #bar .primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  @media (max-width: 900px) {
+    header { padding: 8px 12px; flex-wrap: wrap; gap: 4px 12px; }
+    #progress { font-size: 13px; }
+    main { padding: 8px; gap: 8px; }
+    aside { padding: 10px; }
+    #shot { position: sticky; top: 0; z-index: 1; background: var(--bg); padding-bottom: 6px; }
+    #bar { padding: 6px 8px calc(6px + env(safe-area-inset-bottom)); }
+    #actions button, #moves button { min-height: 42px; }
+  }
+  @media (pointer: coarse) { .keys { display: none; } }
+</style>
+</head>
+<body>
+<header><h1 id="title">Gold Review</h1><span id="progress"></span><label id="flagsOnly"><input type="checkbox" id="onlyFlagged"> Flagged only</label></header>
+<main>
+  <div id="shot"><div id="frame"><img id="picture" alt="The item under review"><div id="mark" hidden></div><div id="zoom" hidden><div id="zoomBox"></div></div></div></div>
+  <aside>
+    <h2 id="heading"></h2>
+    <div id="rows"></div>
+    <div class="keys" id="keys"></div>
+    <div id="status" role="status"></div>
+  </aside>
+</main>
+<nav id="bar">
+  <div id="actions"></div>
+  <div id="moves">
+    <button id="back" type="button">‹ Back</button>
+    <button id="save" class="primary" type="button">Save &amp; next</button>
+    <button id="skip" type="button">Skip ›</button>
+  </div>
+</nav>
+<script>
+// Coach scores and trains as otherPerson (export folds it in); it is offered so a coach can be named as one.
+const ROLE_KEYS = { p: 'pitcher', c: 'catcher', b: 'batter', f: 'fielder', r: 'runner', u: 'umpire', h: 'coach', o: 'otherPerson', x: 'notAPerson' }
+const ROLE_LABELS = { pitcher: 'Pitcher', catcher: 'Catcher', batter: 'Batter', fielder: 'Fielder', runner: 'Runner', umpire: 'Umpire', coach: 'Coach', otherPerson: 'Other', notAPerson: 'Not a person' }
+// Every corpus frame is 1920×1080; box coordinates are in frame pixels.
+const FRAME = { width: 1920, height: 1080 }
+const OBJECT_KEYS = { k: 'keep', x: 'reject', l: 'ball', t: 'bat', g: 'glove' }
+// A box or moment is flagged for Paul when either subagent pass was less sure than the threshold
+// (?flag=0.7 in the address changes it), the two passes disagree, or an agent decided the box for Paul to check.
+const FLAG = Math.min(1, Math.max(0, Number(new URLSearchParams(location.search).get('flag') ?? 0.7) || 0.7))
+const SAME = { notBall: 'wrong', coach: 'otherPerson' }
+function sameLabel(a, b) { return (SAME[a] ?? a) === (SAME[b] ?? b) }
+function boxFlag(item, n) {
+  const why = []
+  if (item.flags?.[n]) why.push(item.flags[n])
+  const confidence = item.confidence?.[n]
+  if (confidence != null && confidence < FLAG) why.push(`${Math.round(confidence * 100)}% sure`)
+  const second = item.second?.[n]
+  if (second != null && item.suggested[n] != null && !sameLabel(second, item.suggested[n])) why.push(`2nd opinion: ${second}`)
+  return why
+}
+function flagsOf(item) {
+  if (item == null) return 0
+  if (item.kind === 'cut') return item.confidence != null && item.confidence < FLAG ? 1 : 0
+  return item.boxes.filter(one => boxFlag(item, one.n).length > 0).length
+}
+function onlyFlagged() { return document.getElementById('onlyFlagged').checked }
+const KEEP = { 'sports ball': 'ball', 'baseball bat': 'bat', 'baseball glove': 'glove' }
+let items = [], gold = { roles: {}, cuts: {} }, at = 0, box = 0, draft = {}
+
+function current() { return items[at] }
+
+function startDraft() {
+  const item = current()
+  box = 0
+  if (item == null) return
+  if (item.kind === 'role') {
+    const decided = gold.roles[item.id]
+    draft = {}
+    for (const one of item.boxes) draft[one.n] = (decided && decided[one.n]) || item.suggested[one.n] || (KEEP[one.cls] ?? 'otherPerson')
+  } else {
+    draft = gold.cuts[item.id] || item.suggested
+  }
+}
+
+function render() {
+  const item = current()
+  const rolesLeft = items.filter(one => one.kind === 'role' && !(one.id in gold.roles)).length
+  const cutsLeft = items.filter(one => one.kind === 'cut' && !(one.id in gold.cuts)).length
+  const flaggedLeft = items.filter(one => flagsOf(one) > 0 && !(one.id in (one.kind === 'role' ? gold.roles : gold.cuts))).length
+  document.getElementById('progress').textContent = `${at + 1} of ${items.length} · ${rolesLeft} role and ${cutsLeft} cut left · ${flaggedLeft} flagged left`
+  const rows = document.getElementById('rows')
+  rows.textContent = ''
+  if (item == null) {
+    document.getElementById('heading').textContent = 'Done'
+    document.getElementById('picture').removeAttribute('src')
+    document.getElementById('keys').textContent = 'Every item has a decision. gold.json is saved.'
+    document.getElementById('actions').textContent = ''
+    markBox(null)
+    return
+  }
+  document.getElementById('picture').src = `/pictures/${encodeURIComponent(item.batch)}/${encodeURIComponent(item.image)}`
+  const decided = item.kind === 'role' ? item.id in gold.roles : item.id in gold.cuts
+  document.getElementById('title').textContent = item.kind === 'role' ? 'Role pass' : 'Cut pass'
+  if (item.kind === 'role') {
+    const flagged = flagsOf(item)
+    document.getElementById('heading').textContent = (decided ? 'Boxes (decided)' : 'Boxes (suggested)') + (flagged ? ` · ⚑ ${flagged} flagged` : '')
+    item.boxes.forEach((one, index) => {
+      const row = document.createElement('div')
+      const why = boxFlag(item, one.n)
+      row.className = 'row' + (index === box ? ' selected' : '') + (why.length ? ' flag' : '')
+      row.innerHTML = `<span>${one.n} · ${one.cls}<span class="why"></span></span><span></span>`
+      row.querySelector('.why').textContent = why.length ? `⚑ ${why.join(' · ')}` : ''
+      row.lastChild.textContent = draft[one.n]
+      row.addEventListener('click', () => selectBox(index))
+      rows.appendChild(row)
+    })
+    if (item.boxes.length === 0) rows.textContent = 'No boxes in this frame.'
+    renderActions(item)
+    markBox(item.boxes[box])
+    rows.querySelector('.selected')?.scrollIntoView({ block: 'nearest' })
+    document.getElementById('keys').innerHTML =
+      '<kbd>1</kbd>–<kbd>9</kbd> box · <kbd>p</kbd> pitcher <kbd>c</kbd> catcher <kbd>b</kbd> batter <kbd>f</kbd> fielder <kbd>r</kbd> runner <kbd>u</kbd> umpire <kbd>h</kbd> coach <kbd>o</kbd> other <kbd>x</kbd> not a person · on a ball, bat or glove <kbd>k</kbd> keeps, <kbd>l</kbd> ball <kbd>t</kbd> bat <kbd>g</kbd> glove, <kbd>x</kbd> rejects<br><kbd>space</kbd> save and next · <kbd>←</kbd> <kbd>→</kbd> move'
+  } else {
+    const sure = item.confidence == null ? '' : `, ${Math.round(item.confidence * 100)}% sure`
+    document.getElementById('heading').textContent = (decided ? 'Angle (decided)' : `Angle (suggested, ${item.rule}${sure})`) + (flagsOf(item) ? ' · ⚑ flagged' : '')
+    item.letters.forEach((letter, index) => {
+      const row = document.createElement('div')
+      row.className = 'row' + (letter === draft ? ' chosen' : '')
+      row.textContent = `${index + 1} · ${letter} · ${item.slots[index]}`
+      row.addEventListener('click', () => save(letter))
+      rows.appendChild(row)
+    })
+    document.getElementById('actions').textContent = ''
+    markBox(null)
+    document.getElementById('keys').innerHTML = '<kbd>1</kbd>–<kbd>3</kbd> show that angle and next · <kbd>space</kbd> keep the highlighted one · <kbd>←</kbd> <kbd>→</kbd> move'
+  }
+}
+
+async function save(value) {
+  const item = current()
+  const response = await fetch('/api/decide', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: item.id, value }) })
+  const answer = await response.json()
+  if (!response.ok) { document.getElementById('status').textContent = answer.error; return }
+  if (item.kind === 'role') gold.roles[item.id] = value
+  else gold.cuts[item.id] = value
+  document.getElementById('status').textContent = `Saved ${item.id}`
+  at = nextIndex(at, 1)
+  startDraft()
+  render()
+}
+
+// The next item in a direction; with "Flagged only" on, the next one with a flag.
+function nextIndex(from, by) {
+  let to = from + by
+  if (onlyFlagged()) while (to >= 0 && to < items.length && flagsOf(items[to]) === 0) to += by
+  if (by > 0) return Math.min(to, items.length)
+  return to < 0 ? from : to
+}
+
+function renderActions(item) {
+  const actions = document.getElementById('actions')
+  actions.textContent = ''
+  const target = item.boxes[box]
+  if (target == null) return
+  // A ball, bat or glove box can be renamed to either of the other two (the detector mixes them up) or rejected.
+  const choices = target.cls === 'person'
+    ? Object.values(ROLE_KEYS).map(role => [ROLE_LABELS[role], role])
+    : [['Ball', 'ball'], ['Bat', 'bat'], ['Glove', 'glove'], ['Reject', rejectOf(target)]]
+  actions.style.gridTemplateColumns = `repeat(${target.cls === 'person' ? 3 : 4}, 1fr)`
+  for (const [label, value] of choices) {
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.textContent = label
+    if (draft[target.n] === value) button.className = 'on'
+    button.addEventListener('click', () => setBox(value))
+    actions.appendChild(button)
+  }
+}
+
+// The zoom shows the clean frame (frames/<id>.jpg, no drawn boxes) around the selected box, magnified,
+// in the corner away from it, with a thin outline drawn outside the box so it never hides what it marks.
+const frameLoaded = {}
+function zoomBox(target) {
+  const zoom = document.getElementById('zoom')
+  const item = current()
+  const url = item == null ? '' : `/pictures/frames/${encodeURIComponent(item.id)}.jpg`
+  if (target == null || frameLoaded[url] === false) { zoom.hidden = true; return }
+  if (frameLoaded[url] !== true) {
+    const probe = new Image()
+    probe.onload = () => { frameLoaded[url] = true; if (current() === item) zoomBox(item.boxes[box]) }
+    probe.onerror = () => { frameLoaded[url] = false; zoom.hidden = true }
+    probe.src = url
+    zoom.hidden = true
+    return
+  }
+  const [x1, y1, x2, y2] = target.xyxy
+  const side = Math.max(40, (x2 - x1) * 4, (y2 - y1) * 1.6)
+  const left = Math.min(Math.max((x1 + x2) / 2 - side / 2, 0), FRAME.width - side)
+  const top = Math.min(Math.max((y1 + y2) / 2 - side / 2, 0), FRAME.height - side)
+  zoom.hidden = false
+  zoom.style.left = (x1 + x2) / 2 > FRAME.width / 2 ? '6px' : ''
+  zoom.style.right = (x1 + x2) / 2 > FRAME.width / 2 ? '' : '6px'
+  const px = zoom.clientWidth / side
+  zoom.style.backgroundImage = `url("${url}")`
+  zoom.style.backgroundSize = `${FRAME.width * px}px ${FRAME.height * px}px`
+  zoom.style.backgroundPosition = `${-left * px}px ${-top * px}px`
+  const inner = document.getElementById('zoomBox')
+  inner.style.left = `${(x1 - left) * px}px`
+  inner.style.top = `${(y1 - top) * px}px`
+  inner.style.width = `${(x2 - x1) * px}px`
+  inner.style.height = `${(y2 - y1) * px}px`
+}
+
+function markBox(target) {
+  const mark = document.getElementById('mark')
+  mark.hidden = target == null
+  zoomBox(target)
+  if (target == null) return
+  const [x1, y1, x2, y2] = target.xyxy
+  mark.style.left = `${(x1 / FRAME.width) * 100}%`
+  mark.style.top = `${(y1 / FRAME.height) * 100}%`
+  mark.style.width = `${((x2 - x1) / FRAME.width) * 100}%`
+  mark.style.height = `${((y2 - y1) / FRAME.height) * 100}%`
+}
+
+// A tap on the picture selects the smallest box under it, so a box whose number is covered can still be chosen.
+document.getElementById('picture').addEventListener('click', event => {
+  const item = current()
+  if (item == null || item.kind !== 'role') return
+  const bounds = event.currentTarget.getBoundingClientRect()
+  const x = ((event.clientX - bounds.left) / bounds.width) * FRAME.width
+  const y = ((event.clientY - bounds.top) / bounds.height) * FRAME.height
+  const slack = 12
+  let best = -1, bestArea = Infinity
+  item.boxes.forEach((one, index) => {
+    const [x1, y1, x2, y2] = one.xyxy
+    const area = (x2 - x1) * (y2 - y1)
+    if (x >= x1 - slack && x <= x2 + slack && y >= y1 - slack && y <= y2 + slack && area < bestArea) { best = index; bestArea = area }
+  })
+  if (best >= 0) selectBox(best)
+})
+
+function rejectOf(target) { return target.cls === 'sports ball' ? 'notBall' : 'wrong' }
+
+function selectBox(index) { box = index; render() }
+
+function setBox(value) {
+  const item = current()
+  draft[item.boxes[box].n] = value
+  box = Math.min(box + 1, item.boxes.length - 1)
+  render()
+}
+
+function move(by) { at = Math.max(0, Math.min(nextIndex(at, by), items.length - 1)); startDraft(); render() }
+
+document.getElementById('onlyFlagged').addEventListener('change', () => {
+  if (onlyFlagged() && flagsOf(current()) === 0) at = nextIndex(at, 1)
+  startDraft(); render()
+})
+
+function saveCurrent() {
+  const item = current()
+  if (item == null) return
+  save(item.kind === 'role' && item.boxes.length === 0 ? {} : draft)
+}
+
+document.getElementById('back').addEventListener('click', () => move(-1))
+document.getElementById('skip').addEventListener('click', () => move(1))
+document.getElementById('save').addEventListener('click', saveCurrent)
+
+document.addEventListener('keydown', event => {
+  const item = current()
+  if (event.key === 'ArrowRight') { move(1); return }
+  if (event.key === 'ArrowLeft') { move(-1); return }
+  if (item == null) return
+  if (event.key === ' ') { event.preventDefault(); saveCurrent(); return }
+  if (item.kind === 'role') {
+    if (/^[1-9]$/.test(event.key) && Number(event.key) <= item.boxes.length) { selectBox(Number(event.key) - 1); return }
+    const target = item.boxes[box]
+    if (target == null) return
+    if (target.cls === 'person' && ROLE_KEYS[event.key]) setBox(ROLE_KEYS[event.key])
+    else if (target.cls !== 'person' && OBJECT_KEYS[event.key]) {
+      setBox(OBJECT_KEYS[event.key] === 'reject' ? rejectOf(target) : OBJECT_KEYS[event.key] === 'keep' ? KEEP[target.cls] : OBJECT_KEYS[event.key])
+    }
+  } else if (/^[1-9]$/.test(event.key) && Number(event.key) <= item.letters.length) {
+    save(item.letters[Number(event.key) - 1])
+  }
+})
+
+fetch('/api/items').then(response => response.json()).then(answer => {
+  items = answer.items; gold = answer.gold; at = answer.start
+  if (at >= items.length && items.length > 0) at = items.length
+  startDraft(); render()
+})
+</script>
+</body>
+</html>
