@@ -68,8 +68,9 @@
   </div>
 </nav>
 <script>
-const ROLE_KEYS = { p: 'pitcher', c: 'catcher', b: 'batter', f: 'fielder', r: 'runner', u: 'umpire', o: 'otherPerson', x: 'notAPerson' }
-const ROLE_LABELS = { pitcher: 'Pitcher', catcher: 'Catcher', batter: 'Batter', fielder: 'Fielder', runner: 'Runner', umpire: 'Umpire', otherPerson: 'Other', notAPerson: 'Not a person' }
+// Coach scores and trains as otherPerson (export folds it in); it is offered so a coach can be named as one.
+const ROLE_KEYS = { p: 'pitcher', c: 'catcher', b: 'batter', f: 'fielder', r: 'runner', u: 'umpire', h: 'coach', o: 'otherPerson', x: 'notAPerson' }
+const ROLE_LABELS = { pitcher: 'Pitcher', catcher: 'Catcher', batter: 'Batter', fielder: 'Fielder', runner: 'Runner', umpire: 'Umpire', coach: 'Coach', otherPerson: 'Other', notAPerson: 'Not a person' }
 // Every corpus frame is 1920×1080; box coordinates are in frame pixels.
 const FRAME = { width: 1920, height: 1080 }
 const OBJECT_KEYS = { k: 'keep', x: 'reject', l: 'ball', t: 'bat', g: 'glove' }
@@ -124,7 +125,7 @@ function render() {
     markBox(item.boxes[box])
     rows.querySelector('.selected')?.scrollIntoView({ block: 'nearest' })
     document.getElementById('keys').innerHTML =
-      '<kbd>1</kbd>–<kbd>9</kbd> box · <kbd>p</kbd> pitcher <kbd>c</kbd> catcher <kbd>b</kbd> batter <kbd>f</kbd> fielder <kbd>r</kbd> runner <kbd>u</kbd> umpire <kbd>o</kbd> other <kbd>x</kbd> not a person · on a ball, bat or glove <kbd>k</kbd> keeps, <kbd>l</kbd> ball <kbd>t</kbd> bat <kbd>g</kbd> glove, <kbd>x</kbd> rejects<br><kbd>space</kbd> save and next · <kbd>←</kbd> <kbd>→</kbd> move'
+      '<kbd>1</kbd>–<kbd>9</kbd> box · <kbd>p</kbd> pitcher <kbd>c</kbd> catcher <kbd>b</kbd> batter <kbd>f</kbd> fielder <kbd>r</kbd> runner <kbd>u</kbd> umpire <kbd>h</kbd> coach <kbd>o</kbd> other <kbd>x</kbd> not a person · on a ball, bat or glove <kbd>k</kbd> keeps, <kbd>l</kbd> ball <kbd>t</kbd> bat <kbd>g</kbd> glove, <kbd>x</kbd> rejects<br><kbd>space</kbd> save and next · <kbd>←</kbd> <kbd>→</kbd> move'
   } else {
     document.getElementById('heading').textContent = decided ? 'Angle (decided)' : `Angle (suggested, ${item.rule})`
     item.letters.forEach((letter, index) => {
@@ -162,6 +163,7 @@ function renderActions(item) {
   const choices = target.cls === 'person'
     ? Object.values(ROLE_KEYS).map(role => [ROLE_LABELS[role], role])
     : [['Ball', 'ball'], ['Bat', 'bat'], ['Glove', 'glove'], ['Reject', rejectOf(target)]]
+  actions.style.gridTemplateColumns = `repeat(${target.cls === 'person' ? 3 : 4}, 1fr)`
   for (const [label, value] of choices) {
     const button = document.createElement('button')
     button.type = 'button'
