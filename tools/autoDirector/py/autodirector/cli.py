@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 from typing import Callable, Sequence
 
-from . import fetch
+from . import fetch, pipeline
 
 KEY_FILE = Path("/root/.spaces-read")
 MANIFEST = fetch.MOUNT / "manifest.json"
@@ -22,6 +22,35 @@ def _fetch(args: argparse.Namespace) -> int:  # pragma: no cover - needs the Spa
     return 1 if counts["failed"] else 0
 
 
+def _manifest(args: argparse.Namespace) -> dict:
+    return json.loads(Path(args.manifest).read_text())
+
+
+def _sample(args: argparse.Namespace) -> int:  # pragma: no cover - runs ffmpeg on the corpus
+    from .media import grey_keyframes
+
+    print(json.dumps({"sample": pipeline.run_sample(_manifest(args), grey_keyframes)}))
+    return 0
+
+
+def _prelabel(args: argparse.Namespace) -> int:  # pragma: no cover - needs the GPU
+    from .media import save_frame
+    from .prelabel import YoloDetector
+
+    print(json.dumps({"prelabel": pipeline.run_prelabel(_manifest(args), YoloDetector(), save_frame)}))
+    return 0
+
+
+def _pack(args: argparse.Namespace) -> int:
+    print(json.dumps({"pack": pipeline.run_pack(_manifest(args), Path(args.work))}))
+    return 0
+
+
+def _contact_sheet(args: argparse.Namespace) -> int:
+    print(json.dumps({"sheet": str(pipeline.contact_sheet(Path(args.work), Path(args.out)))}))
+    return 0
+
+
 def parser() -> argparse.ArgumentParser:
     top = argparse.ArgumentParser(prog="autodirector")
     commands = top.add_subparsers(dest="command", required=True)
@@ -30,6 +59,19 @@ def parser() -> argparse.ArgumentParser:
     one.add_argument("--key-file", default=str(KEY_FILE))
     one.add_argument("--split", action="append", choices=["train", "validation", "test"])
     one.set_defaults(run=_fetch)
+    for name, run, about in (
+        ("sample", _sample, "measure motion and choose role frames and moments"),
+        ("prelabel", _prelabel, "cut frames, find boxes, draw overlays and composites"),
+        ("pack", _pack, "put overlays and composites in batches of forty"),
+    ):
+        step = commands.add_parser(name, help=about)
+        step.add_argument("manifest", nargs="?", default=str(MANIFEST))
+        step.add_argument("--work", default=str(pipeline.WORK))
+        step.set_defaults(run=run)
+    sheet = commands.add_parser("contact-sheet", help="a 4×5 sheet of sample overlays and composites")
+    sheet.add_argument("--work", default=str(pipeline.WORK))
+    sheet.add_argument("--out", required=True)
+    sheet.set_defaults(run=_contact_sheet)
     return top
 
 
