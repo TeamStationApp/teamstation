@@ -199,8 +199,22 @@ describe('the autodirector command line', function () {
       )
     ).equals(0)
     expect(asked).deep.equals([
-      { batches: 'b', labels: 'l', gold: 'g', port: 8787, host: '127.0.0.1' },
-      { batches: 'b', labels: 'l', gold: 'g', port: 9, host: '10.0.0.5' }
+      {
+        batches: 'b',
+        labels: 'l',
+        gold: 'g',
+        port: 8787,
+        host: '127.0.0.1',
+        subset: undefined
+      },
+      {
+        batches: 'b',
+        labels: 'l',
+        gold: 'g',
+        port: 9,
+        host: '10.0.0.5',
+        subset: undefined
+      }
     ])
     expect(t.printed).deep.equals([
       { review: 'http://127.0.0.1:8787/' },

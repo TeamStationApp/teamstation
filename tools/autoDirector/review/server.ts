@@ -14,6 +14,7 @@ import {
   loadGold,
   type Review,
   reviewItems,
+  type Subset,
   saveGold
 } from './gold'
 
@@ -37,6 +38,8 @@ export interface ReviewOptions {
   batches: string
   labels: string
   gold: string
+  /** A subset file from `review subset`; without one, every test item is reviewed. */
+  subset?: string
 }
 
 /** The file a picture request names, or null when it would leave the folder. */
@@ -73,7 +76,13 @@ async function body(request: IncomingMessage): Promise<string> {
 export function reviewHandler(
   options: ReviewOptions
 ): (request: IncomingMessage, response: ServerResponse) => Promise<void> {
-  const items: Review[] = reviewItems(options.batches, options.labels)
+  const items: Review[] = reviewItems(
+    options.batches,
+    options.labels,
+    options.subset == null
+      ? undefined
+      : (JSON.parse(readFileSync(options.subset, 'utf8')) as Subset)
+  )
   const gold: Gold = loadGold(options.gold)
   return async (request, response) => {
     const url = new URL(request.url ?? '/', 'http://127.0.0.1')

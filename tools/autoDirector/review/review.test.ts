@@ -6,7 +6,15 @@ import { join } from 'node:path'
 import { after, before, describe, it } from 'mocha'
 
 import { type Deps, run } from '../cli'
-import { decide, firstUndecided, loadGold, reviewItems } from './gold'
+import {
+  type CutReview,
+  decide,
+  firstUndecided,
+  loadGold,
+  pickSubset,
+  type Review,
+  reviewItems
+} from './gold'
 import { picturePath, startReview } from './server'
 
 function workspace(): {
@@ -89,7 +97,15 @@ function workspace(): {
   writeFileSync(
     join(labels, 'moments-0001.json'),
     JSON.stringify({
-      labels: [{ id: 'm-dense', pick: 'B', rule: 'pitcherCatcher' }]
+      labels: [
+        {
+          id: 'm-dense',
+          pick: 'B',
+          rule: 'pitcherCatcher',
+          state: 'set',
+          confidence: 0.65
+        }
+      ]
     })
   )
   return { root, batches, labels, gold: join(root, 'gold.json') }
@@ -256,7 +272,8 @@ describe('the review page', function () {
             labels: w.labels,
             gold: w.gold,
             port: 0,
-            host: '127.0.0.1'
+            host: '127.0.0.1',
+            subset: undefined
           })
           return 'http://127.0.0.1:9/'
         }
@@ -264,5 +281,134 @@ describe('the review page', function () {
     )
     expect(code).equals(0)
     expect(printed).deep.equals([{ review: 'http://127.0.0.1:9/' }])
+  })
+
+  it('narrows to a subset file and makes one from the command line', async function () {
+    const subset = join(w.root, 'subset.json')
+    const printed: unknown[] = []
+    const code = await run(
+      [
+        'review',
+        'subset',
+        '--batches',
+        w.batches,
+        '--labels',
+        w.labels,
+        '--gold',
+        w.gold,
+        '--out',
+        subset,
+        '--roles',
+        '1',
+        '--cuts',
+        '0'
+      ],
+      { print: (line: unknown) => printed.push(line) } as never
+    )
+    expect(code).equals(0)
+    expect(printed).deep.equals([{ subset: { roles: 1, cuts: 1 } }])
+    const narrow = await startReview({
+      batches: w.batches,
+      labels: w.labels,
+      gold: w.gold,
+      subset
+    })
+    const address = narrow.address()
+    const port =
+      typeof address === 'object' && address != null ? address.port : 0
+    const answer = (await (
+      await fetch(`http://127.0.0.1:${port}/api/items`)
+    ).json()) as { items: Array<{ id: string }> }
+    // The decided moment is kept even with no room for cuts.
+    expect(answer.items.map(one => one.id)).deep.equals(['r-test', 'm-dense'])
+    narrow.close()
+  })
+})
+
+describe('confidence and the second opinion', function () {
+  it('gives each box the lower confidence of the two passes and the second pass label, and each moment its confidence', function () {
+    const w = workspace()
+    mkdirSync(join(w.labels, 'second'))
+    writeFileSync(
+      join(w.labels, 'second', 'second-01.json'),
+      JSON.stringify({
+        labels: [
+          {
+            id: 'r-test',
+            boxes: [
+              { n: 1, label: 'catcher', confidence: 0.6 },
+              { n: 2, label: 'ball', confidence: 0.9 }
+            ]
+          },
+          { id: 'r-empty' }
+        ]
+      })
+    )
+    writeFileSync(join(w.labels, 'second', 'notes.txt'), 'ignored')
+    writeFileSync(
+      join(w.labels, 'roles-0001.json'),
+      JSON.stringify({
+        labels: [
+          {
+            id: 'r-test',
+            boxes: [
+              { n: 1, label: 'pitcher', confidence: 0.8 },
+              { n: 2, label: 'ball', confidence: 7 }
+            ]
+          }
+        ]
+      })
+    )
+    const items = reviewItems(w.batches, w.labels)
+    expect(items[0]).deep.include({
+      second: { 1: 'catcher', 2: 'ball' },
+      confidence: { 1: 0.6, 2: 0.9 }
+    })
+    expect(items[1]).deep.include({ state: 'set', confidence: 0.65 })
+    expect(items[2]).deep.include({ state: '', confidence: null })
+  })
+
+  it('picks the decided items, role frames spread evenly, every play and the quiet states shared out', function () {
+    const role = (id: string): Review => ({
+      kind: 'role',
+      id,
+      batch: 'b',
+      image: `${id}.jpg`,
+      boxes: [],
+      suggested: {},
+      second: {},
+      confidence: {}
+    })
+    const cut = (id: string, state: string): CutReview => ({
+      kind: 'cut',
+      id,
+      batch: 'b',
+      image: `${id}.jpg`,
+      letters: ['A'],
+      slots: ['first'],
+      suggested: 'A',
+      rule: '',
+      state,
+      confidence: null
+    })
+    const items: Review[] = [
+      ...Array.from({ length: 10 }, (_, index) => role(`r${index}`)),
+      cut('c0', 'inPlay'),
+      cut('c1', 'between'),
+      cut('c2', 'between'),
+      cut('c3', 'between'),
+      cut('c4', 'set'),
+      cut('c5', 'playAtBase'),
+      cut('c6', 'set'),
+      cut('c7', 'dead'),
+      cut('c8', 'pitch')
+    ]
+    const gold = { roles: { r9: { 1: 'pitcher' } }, cuts: { c2: 'A' } }
+    const subset = pickSubset(items, gold, 3, 6)
+    expect(subset.roles).deep.equals(['r2', 'r6', 'r9'])
+    // c0, c2 (decided), c5 and c7 are kept; the two places left go to the middle of between and of set, none to pitch.
+    expect(subset.cuts).deep.equals(['c0', 'c2', 'c3', 'c5', 'c6', 'c7'])
+    expect(pickSubset(items, gold, 0, 2).roles).deep.equals(['r9'])
+    expect(pickSubset(items, gold, 20, 20).roles).has.length(10)
   })
 })
