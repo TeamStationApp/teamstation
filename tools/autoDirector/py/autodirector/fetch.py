@@ -16,6 +16,7 @@ no message here names one; each angle is named by its video id.
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -26,7 +27,10 @@ from threading import Lock
 from typing import Any, Callable, Iterable, Protocol
 
 MOUNT = Path("/mnt/autodirector-corpus")
-ANGLES_DIR = MOUNT / "angles"
+# The volume keeps the corpus between Droplets; a Droplet works from a copy on
+# its own disk (AUTODIRECTOR_ANGLES), because the network volume answers reads
+# in hundreds of milliseconds once anything is writing to it.
+ANGLES_DIR = Path(os.environ.get("AUTODIRECTOR_ANGLES", str(MOUNT / "angles")))
 STAGE = Path("/root/autodirector-stage")
 SECRET_IN_TEXT = re.compile(r"(videos/[^/\s]+?-)([0-9a-f]{4})[0-9a-f]{28}(?=/)")
 
