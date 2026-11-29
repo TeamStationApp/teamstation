@@ -15,6 +15,13 @@ export const DEVICE_CLASSES = [
 ] as const
 export type DeviceClass = (typeof DEVICE_CLASSES)[number]
 
+/** The maestro-d platform of a device class. */
+export function platformOf(deviceClass: string): string | undefined {
+  if (['ios-phone', 'ipad', 'apple-tv'].includes(deviceClass)) return 'ios'
+  if (deviceClass.startsWith('android-')) return 'android'
+  return undefined
+}
+
 export const FEATURES = [
   'camera',
   'microphone',

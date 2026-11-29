@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
+import { platformOf } from './capabilities'
 import { goldenKey, readGoldenManifest } from './goldens'
 import {
   checkInvariants,
@@ -133,6 +134,24 @@ async function drawnMatches(device: any, css: string): Promise<number[]> {
 }
 
 /** The device a checkpoint looks at, with what its checks need to know about it. */
+/**
+ * The surface a checkpoint's own device shows. On a desktop browser's
+ * scenario (web-chromium) a phone beside the browser runs the native app, so
+ * its screen is judged as the app's (no console logs to read; whether the
+ * app is in front), not the page's. On a phone browser's surface the phone is
+ * the browser, so the scenario's surface stands.
+ */
+export function surfaceOf(
+  target: { deviceClass: string },
+  surface: Surface
+): Surface {
+  if (surface !== 'web-chromium') return surface
+  const platform = platformOf(target.deviceClass)
+  if (platform === 'ios') return 'ios-app'
+  if (platform === 'android') return 'android-app'
+  return surface
+}
+
 export interface CheckpointTarget {
   device: any
   deviceClass: string
@@ -196,7 +215,7 @@ export class Checkpoints {
     }
 
     const outcome = await checkInvariants({
-      surface: env.surface,
+      surface: surfaceOf(target, env.surface),
       appId: target.appId,
       device: target.device,
       serverErrors: env.serverErrors,
