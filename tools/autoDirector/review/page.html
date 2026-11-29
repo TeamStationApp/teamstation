@@ -72,6 +72,7 @@ const ROLE_KEYS = { p: 'pitcher', c: 'catcher', b: 'batter', f: 'fielder', r: 'r
 const ROLE_LABELS = { pitcher: 'Pitcher', catcher: 'Catcher', batter: 'Batter', fielder: 'Fielder', runner: 'Runner', umpire: 'Umpire', otherPerson: 'Other', notAPerson: 'Not a person' }
 // Every corpus frame is 1920×1080; box coordinates are in frame pixels.
 const FRAME = { width: 1920, height: 1080 }
+const OBJECT_KEYS = { k: 'keep', x: 'reject', l: 'ball', t: 'bat', g: 'glove' }
 const KEEP = { 'sports ball': 'ball', 'baseball bat': 'bat', 'baseball glove': 'glove' }
 let items = [], gold = { roles: {}, cuts: {} }, at = 0, box = 0, draft = {}
 
@@ -123,7 +124,7 @@ function render() {
     markBox(item.boxes[box])
     rows.querySelector('.selected')?.scrollIntoView({ block: 'nearest' })
     document.getElementById('keys').innerHTML =
-      '<kbd>1</kbd>–<kbd>9</kbd> box · <kbd>p</kbd> pitcher <kbd>c</kbd> catcher <kbd>b</kbd> batter <kbd>f</kbd> fielder <kbd>r</kbd> runner <kbd>u</kbd> umpire <kbd>o</kbd> other <kbd>x</kbd> not a person · on a ball, bat or glove <kbd>x</kbd> rejects, <kbd>k</kbd> keeps<br><kbd>space</kbd> save and next · <kbd>←</kbd> <kbd>→</kbd> move'
+      '<kbd>1</kbd>–<kbd>9</kbd> box · <kbd>p</kbd> pitcher <kbd>c</kbd> catcher <kbd>b</kbd> batter <kbd>f</kbd> fielder <kbd>r</kbd> runner <kbd>u</kbd> umpire <kbd>o</kbd> other <kbd>x</kbd> not a person · on a ball, bat or glove <kbd>k</kbd> keeps, <kbd>l</kbd> ball <kbd>t</kbd> bat <kbd>g</kbd> glove, <kbd>x</kbd> rejects<br><kbd>space</kbd> save and next · <kbd>←</kbd> <kbd>→</kbd> move'
   } else {
     document.getElementById('heading').textContent = decided ? 'Angle (decided)' : `Angle (suggested, ${item.rule})`
     item.letters.forEach((letter, index) => {
@@ -157,15 +158,15 @@ function renderActions(item) {
   actions.textContent = ''
   const target = item.boxes[box]
   if (target == null) return
+  // A ball, bat or glove box can be renamed to either of the other two (the detector mixes them up) or rejected.
   const choices = target.cls === 'person'
     ? Object.values(ROLE_KEYS).map(role => [ROLE_LABELS[role], role])
-    : [['Keep', KEEP[target.cls]], ['Reject', target.cls === 'sports ball' ? 'notBall' : 'wrong']]
+    : [['Ball', 'ball'], ['Bat', 'bat'], ['Glove', 'glove'], ['Reject', rejectOf(target)]]
   for (const [label, value] of choices) {
     const button = document.createElement('button')
     button.type = 'button'
     button.textContent = label
     if (draft[target.n] === value) button.className = 'on'
-    if (target.cls !== 'person') button.style.gridColumn = 'span 2'
     button.addEventListener('click', () => setBox(value))
     actions.appendChild(button)
   }
@@ -234,6 +235,8 @@ document.getElementById('picture').addEventListener('click', event => {
   if (best >= 0) selectBox(best)
 })
 
+function rejectOf(target) { return target.cls === 'sports ball' ? 'notBall' : 'wrong' }
+
 function selectBox(index) { box = index; render() }
 
 function setBox(value) {
@@ -266,8 +269,8 @@ document.addEventListener('keydown', event => {
     const target = item.boxes[box]
     if (target == null) return
     if (target.cls === 'person' && ROLE_KEYS[event.key]) setBox(ROLE_KEYS[event.key])
-    else if (target.cls !== 'person' && (event.key === 'x' || event.key === 'k')) {
-      setBox(event.key === 'x' ? (target.cls === 'sports ball' ? 'notBall' : 'wrong') : KEEP[target.cls])
+    else if (target.cls !== 'person' && OBJECT_KEYS[event.key]) {
+      setBox(OBJECT_KEYS[event.key] === 'reject' ? rejectOf(target) : OBJECT_KEYS[event.key] === 'keep' ? KEEP[target.cls] : OBJECT_KEYS[event.key])
     }
   } else if (/^[1-9]$/.test(event.key) && Number(event.key) <= item.letters.length) {
     save(item.letters[Number(event.key) - 1])
