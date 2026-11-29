@@ -1,17 +1,21 @@
 import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
+import { PNG } from 'pngjs'
 
 import { BlockedError } from '../../core/result'
 import type { HarnessContext, Surface } from '../../core/spec'
 import {
   appKindOf,
+  begin,
   bookReader,
+  clearFoot,
   flat,
   holdRequests,
   listOf,
   literal,
   named,
   type Node,
+  open,
   openScorer,
   PAGE_TEXT,
   scorerOn,
@@ -19,6 +23,7 @@ import {
   textOf,
   timing,
   until,
+  waitForBook,
   windowOf
 } from './scorerSheets'
 
@@ -39,8 +44,14 @@ function screen(nodes: Node[]): Node {
   return { type: 'Window', bounds: box(0, 0, 400, 800), children: nodes }
 }
 
-/** A device that records each command and shows `screens` in turn, the last kept. */
-function device(screens: Node[]): { m: any; steps: unknown[][] } {
+/**
+ * A device that records each command and shows `screens` in turn, the last
+ * kept; its screenshot is `shot`.
+ */
+function device(
+  screens: Node[],
+  shot: Buffer = Buffer.alloc(0)
+): { m: any; steps: unknown[][] } {
   const steps: unknown[][] = []
   let shown = 0
   const record =
@@ -60,6 +71,7 @@ function device(screens: Node[]): { m: any; steps: unknown[][] } {
     stopApp: record('stopApp'),
     killApp: record('killApp'),
     takeScreenshot: record('takeScreenshot'),
+    screenshot: async () => shot,
     waitForAnimationToEnd: record('waitForAnimationToEnd'),
     extendedWaitUntil: record('extendedWaitUntil'),
     assertVisible: async (options: { text?: string }) => {
@@ -152,7 +164,12 @@ describe('scorerSheets', function () {
       'openLink',
       { link: 'https://stack.example.test/games/g1/score', browser: true }
     ])
+    // No keyboard up: nothing to finish, and no Done pressed.
     await s.finishKeyboard()
+    expect(
+      steps.some(row => row[0] === 'tapOn' && 'text' in (row[1] as object))
+    ).equals(false)
+    await s.tap('Done')
     // Not drawn by name: maestro-d's own match, which Done is not here.
     expect(steps).deep.includes(['tapOn', { text: '^Done$', timeout: 15000 }])
     await s.menu('Settings')
@@ -164,17 +181,19 @@ describe('scorerSheets', function () {
   })
 
   it('scrolls to a control, types in fields and puts the keyboard away in the app', async function () {
-    const low = screen([{ text: 'Save', bounds: box(10, 760) }])
+    const low = screen([{ text: 'Save', bounds: box(10, 790) }])
     const field = screen([
       { text: 'Save', bounds: box(10, 300) },
       { text: 'First Name', type: 'TextField', bounds: box(10, 400) },
       { type: 'Keyboard' }
     ])
-    const { m, steps } = device([low, low, field])
+    const { m, steps } = device([low, field])
     const s = scorerOn(m, 'ios-app', 'https://stack.example.test', artifact)
     expect(s.native).equals(true)
     await s.reach('Save')
-    expect(steps.filter(row => row[0] === 'swipe')).has.length(1)
+    expect(steps.filter(row => row[0] === 'swipe')).deep.equals([
+      ['swipe', { start: '65%,75%', end: '65%,35%', duration: 400 }]
+    ])
     await s.input('First Name', 'Jose')
     expect(steps).deep.includes(['inputText', { text: 'Jose' }])
     await s.input('First Name', '')
@@ -230,6 +249,161 @@ describe('scorerSheets', function () {
     await expectThrow(s.shown('Nowhere', 0), 'Not on screen: Nowhere')
   })
 
+  it('prefers a roster tab, then a button, among nodes that read the same', function () {
+    const nodes: Node[] = [
+      { text: 'Roster', type: 'StaticText', bounds: box(0, 0) },
+      { text: 'Roster', type: 'Button', bounds: box(0, 1) },
+      { text: 'Roster', type: 'StaticText', bounds: box(0, 2) },
+      { text: 'Done', type: 'Button', bounds: box(0, 3) },
+      { text: 'Done', type: 'StaticText', bounds: box(0, 4) },
+      { text: 'Owls', type: 'Switch', bounds: box(0, 5) },
+      { text: 'Owls', bounds: box(0, 6) },
+      { text: 'Lineup', type: 'StaticText', bounds: box(0, 7) },
+      { text: 'Defense', bounds: box(0, 8) }
+    ]
+    // The tab, ahead of the column heading below it that reads the same.
+    expect(named(nodes, 'Roster')?.bounds).deep.equals(box(0, 1))
+    expect(named(nodes, 'Done')?.bounds).deep.equals(box(0, 3))
+    expect(named(nodes, 'Owls')?.bounds).deep.equals(box(0, 5))
+    // Only plain text, or no kind at all: the last.
+    expect(named(nodes, 'Lineup')?.bounds).deep.equals(box(0, 7))
+    expect(named(nodes, 'Defense')?.bounds).deep.equals(box(0, 8))
+  })
+
+  it("puts a control's lower limit at the roster footer only while the roster sheet is open", function () {
+    const window = box(0, 0, 400, 800)!
+    const footer: Node = {
+      text: 'Save Rosters',
+      type: 'Button',
+      bounds: box(0, 700)
+    }
+    const form: Node = {
+      text: 'First Name',
+      type: 'TextField',
+      bounds: box(0, 100)
+    }
+    for (const native of [true, false]) {
+      expect(clearFoot([footer], window, 'Gerrit Cole', native)).equals(694)
+      // The player form covers the footer.
+      expect(
+        clearFoot([footer, form], window, 'Create Placeholder Player', native)
+      ).equals(native ? 800 : 690)
+      // The footer itself is not held above itself.
+      expect(clearFoot([footer], window, 'Save Rosters', native, 50)).equals(
+        native ? 800 : 750
+      )
+    }
+    // In the app a sheet's bottom button may reach the window's foot.
+    expect(clearFoot([], window, 'Done', true, 100)).equals(800)
+    // In a browser, clear of the toolbar.
+    expect(clearFoot([], window, 'Done', false)).equals(700)
+    expect(clearFoot([], window, 'Create Player', false)).equals(690)
+    expect(clearFoot([], window, 'Done', false, 120)).equals(680)
+  })
+
+  it("reaches a sheet's bottom button in the app, and scrolls a browser either way", async function () {
+    // The Settings sheet open, Done at its foot (#224's screen).
+    const settings = screen([
+      { text: 'Done', type: 'Button', bounds: box(17, 758, 359, 30) }
+    ])
+    const app = device([settings])
+    const s = scorerOn(app.m, 'ios-app', 'https://stack.example.test', artifact)
+    await s.reach('Done', { foot: 100 })
+    expect(app.steps.filter(row => row[0] === 'swipe')).has.length(0)
+    // In Safari the same Done sits under the toolbar's band: scrolled up.
+    const page = (nodes: Node[]): Node =>
+      screen([
+        { type: 'WebView', bounds: box(0, 0, 400, 800), children: nodes }
+      ])
+    const safari = device([
+      page([{ text: 'Done', type: 'Button', bounds: box(17, 758, 359, 30) }]),
+      page([{ text: 'Done', type: 'Button', bounds: box(17, 40, 359, 30) }]),
+      page([{ text: 'Done', type: 'Button', bounds: box(17, 500, 359, 30) }])
+    ])
+    const b = scorerOn(
+      safari.m,
+      'web-safari-ios',
+      'https://stack.example.test',
+      artifact
+    )
+    await b.reach('Done')
+    expect(safari.steps.filter(row => row[0] === 'swipe')).deep.equals([
+      ['swipe', { start: '65%,75%', end: '65%,35%', duration: 400 }],
+      // Above the top: back down.
+      ['swipe', { start: '65%,35%', end: '65%,75%', duration: 400 }]
+    ])
+    // With the roster sheet open the swipe starts above its footer.
+    const roster = device([
+      page([
+        { text: 'Create Player', type: 'Button', bounds: box(17, 590) },
+        { text: 'Save Rosters', type: 'Button', bounds: box(232, 600, 146, 36) }
+      ]),
+      page([
+        { text: 'Create Player', type: 'Button', bounds: box(17, 400) },
+        { text: 'Save Rosters', type: 'Button', bounds: box(232, 600, 146, 36) }
+      ])
+    ])
+    const r = scorerOn(
+      roster.m,
+      'web-safari-ios',
+      'https://stack.example.test',
+      artifact
+    )
+    await r.reach('Create Player')
+    expect(roster.steps.filter(row => row[0] === 'swipe')).deep.equals([
+      ['swipe', { start: '65%,68.6%', end: '65%,35%', duration: 400 }]
+    ])
+  })
+
+  it("taps Safari's unnamed pitcher marker, its keyboard's Done and a roster tab", async function () {
+    // A 2x screenshot of a 400-point window: the marker is 40 points square.
+    const image = new PNG({ width: 800, height: 1600 })
+    for (let y = 1000; y < 1080; y++)
+      for (let x = 300; x < 380; x++) {
+        const index = 4 * (y * 800 + x)
+        image.data[index] = 214
+        image.data[index + 1] = 84
+        image.data[index + 2] = 84
+        image.data[index + 3] = 255
+      }
+    const typing = screen([
+      {
+        type: 'WebView',
+        children: [
+          { text: 'Roster', type: 'StaticText', bounds: box(10, 300) },
+          { text: 'Roster', type: 'Button', bounds: box(10, 100) }
+        ]
+      },
+      { type: 'Keyboard', bounds: box(0, 500, 400, 300) },
+      { text: 'Done', type: 'Button', bounds: box(340, 460) }
+    ])
+    const { m, steps } = device([typing], PNG.sync.write(image))
+    const s = scorerOn(
+      m,
+      'web-safari-ios',
+      'https://stack.example.test',
+      artifact
+    )
+    await s.tap('Assign P')
+    expect(steps).deep.includes(['tapOn', { point: '170,520' }])
+    await s.finishKeyboard()
+    expect(steps).deep.includes(['tapOn', { point: '360,470' }])
+    await s.tap('Roster')
+    expect(steps.at(-1)).deep.equals(['tapOn', { point: '30,110' }])
+    // In the runner's browser the marker is named: no screenshot is read.
+    const chromium = device([
+      screen([{ text: 'Assign P', type: 'Button', bounds: box(100, 200) }])
+    ])
+    const c = scorerOn(
+      chromium.m,
+      'web-chromium',
+      'https://stack.example.test',
+      artifact
+    )
+    await c.tap('Assign P')
+    expect(chromium.steps).deep.includes(['tapOn', { point: '120,210' }])
+  })
+
   it('signs the scorer in on each surface', async function () {
     for (const surface of [
       'web-chromium',
@@ -272,6 +446,62 @@ describe('scorerSheets', function () {
           { appId: 'id-of-teamstation-ios', clearState: true }
         ])
     }
+  })
+
+  it("begins a scenario and opens the world's games in turn", async function () {
+    const world = {
+      accounts: { scorer: { email: 'scorer@example.test', password: 'x' } },
+      ids: { readyGames: 'g1,g2', noPitcherGames: 'n1' }
+    }
+    const { m, steps } = device([screen([])])
+    const selectors: string[] = []
+    const page = {
+      waitForSelector: async (selector: string) => {
+        selectors.push(selector)
+      },
+      evaluate: async () => 'Assign a pitcher'
+    }
+    const ctx = {
+      surface: 'web-chromium',
+      stack: {
+        origin: 'https://stack.example.test',
+        control: { rateLimits: async () => ({}) }
+      },
+      artifact,
+      fixture: async (name: string) => {
+        expect(name).equals('scoring-sheets')
+        return world
+      },
+      browser: async () => ({ m, page }),
+      signIn: async () => undefined
+    } as unknown as HarnessContext
+    const run = await begin(ctx)
+    expect(run.ready).deep.equals(['g1', 'g2'])
+    await open(run)
+    expect(run.game).equals('g1')
+    expect(selectors).deep.equals([
+      '[aria-label="Open scoring menu"]',
+      '[aria-label="Ball"]'
+    ])
+    await open(run, true)
+    expect(run.game).equals('n1')
+    await expectThrow(open(run, true), 'no unopened game left')
+    await open(run, false, 'g1')
+    expect(steps.filter(row => row[0] === 'openLink')).has.length(4)
+    run.book = async game => ({ plays: [game], currentPlay: null })
+    expect(
+      (await waitForBook(run, book => book.plays.length === 1, 'a play')).plays
+    ).deep.equals(['g1'])
+    // In the app the menu and pad are read from the hierarchy.
+    const app = device([
+      screen([
+        { text: 'Open scoring menu', bounds: box(0, 0) },
+        { text: 'Ball', bounds: box(0, 40) }
+      ])
+    ])
+    const appRun = { ...run, s: scorerOn(app.m, 'ios-app', 'x', artifact) }
+    await open(appRun)
+    expect(appRun.game).equals('g2')
   })
 
   it('signs a phone browser out of an earlier session before signing in', async function () {
