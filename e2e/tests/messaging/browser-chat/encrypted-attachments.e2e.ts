@@ -84,14 +84,13 @@ async function pictureAndVideo(ctx: HarnessContext): Promise<void> {
       ['File', 'clip.mp4']
     ] as const) {
       await press(parentB, 'Attach')
-      await press(parentB, source)
-      // The source opens the browser's own chooser on a file input;
-      // maestro-d sets the file it would have returned.
-      await parentB.m.uploadFile({
-        css: 'input[type="file"]',
-        path: files[file],
-        timeout: 15000
-      })
+      // The source opens the browser's own chooser on the input it creates
+      // for that pick; the chooser is answered with the file.
+      const [chooser] = await Promise.all([
+        parentB.page.waitForFileChooser({ timeout: 15000 }),
+        press(parentB, source)
+      ])
+      await chooser.accept([files[file]])
       await waitForText(parentB, file)
     }
     await send(parentB, 'Photos from practice')

@@ -35,10 +35,17 @@ async function toggle(
   const value =
     typeof before.data === 'string' ? JSON.parse(before.data) : before.data
   assert.equal(typeof value, 'boolean')
-  if (value !== desired)
+  if (value !== desired) {
     await m.tapOn({
       css: '[aria-label="SafeSport Local Affiliated Organization"]'
     })
+    // Turning it on asks first, since it closes direct messages that do
+    // not meet the rule; turning it off saves at once.
+    if (desired) {
+      await m.assertVisible({ text: '^Turn On SafeSport\\?$', timeout: 10000 })
+      await m.tapOn({ text: '^Turn On$' })
+    }
+  }
   await m.evalBrowserScript({
     script: `for(let n=0;n<100;n++){const r=await fetch(${scriptLiteral(chat.api + '/manage/league/' + league)},{credentials:'include'});if(r.ok&&(await r.json()).scope.safesportLao===${desired})return true;await new Promise(r=>setTimeout(r,50))}throw new Error('Normal league switch not saved')`
   })
