@@ -1,3 +1,5 @@
+import ts from 'typescript'
+
 /** Rules every test and framework file must keep, checked from its source. */
 export interface LintProblem {
   file: string
@@ -21,8 +23,17 @@ function isTest(file: string): boolean {
   return file.startsWith('e2e/tests/')
 }
 
+export interface LintOptions {
+  /** The file is in the streaming freeze, which keeps what it has. */
+  frozen?: boolean
+}
+
 /** Lints one file's text. Rigs and fixtures join in strict mode at the end. */
-export function lintFile(file: string, text: string): LintProblem[] {
+export function lintFile(
+  file: string,
+  text: string,
+  options: LintOptions = {}
+): LintProblem[] {
   const problems: LintProblem[] = []
   const add = (rule: string, detail: string): void => {
     problems.push({ file, rule, detail })
@@ -85,7 +96,56 @@ export function lintFile(file: string, text: string): LintProblem[] {
   if (isTest(file) && !ASSERTION.test(text)) {
     add('needs-assertion', 'a test must check something')
   }
+  if (isTest(file) && options.frozen !== true) {
+    for (const found of moduleState(file, text)) {
+      add('no-module-state', found)
+    }
+  }
   return problems
+}
+
+/**
+ * `no-module-state`: the sweep imports a spec once and runs several of its
+ * scenarios at the same time in one process, so a top-level `let` or `var`
+ * is overwritten by whichever scenario started last. Only the declarations
+ * are read; a write to a module-level object is not.
+ */
+function moduleState(file: string, text: string): string[] {
+  const source = ts.createSourceFile(
+    file,
+    text,
+    ts.ScriptTarget.Latest,
+    false,
+    file.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS
+  )
+  const found: string[] = []
+  for (const statement of source.statements) {
+    if (!ts.isVariableStatement(statement)) continue
+    if (
+      statement.modifiers?.some(
+        modifier => modifier.kind === ts.SyntaxKind.DeclareKeyword
+      ) === true
+    ) {
+      continue
+    }
+    const list = statement.declarationList
+    const kind =
+      (list.flags & ts.NodeFlags.Let) !== 0
+        ? 'let'
+        : (list.flags & ts.NodeFlags.BlockScoped) === 0
+          ? 'var'
+          : undefined
+    if (kind == null) continue
+    for (const declaration of list.declarations) {
+      const line =
+        source.getLineAndCharacterOfPosition(declaration.getStart(source))
+          .line + 1
+      found.push(
+        `line ${line}: \`${kind} ${declaration.name.getText(source)}\`: a spec's module-level ${kind} is shared by every scenario the sweep runs at once; keep it in the scenario`
+      )
+    }
+  }
+  return found
 }
 
 /** The modules a test or rig may not import: each one reaches past maestro-d. */

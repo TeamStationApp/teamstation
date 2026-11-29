@@ -204,7 +204,11 @@ export function validate(
     // A rig only unconverted legacy modules reach is linted once its category converts.
     if (waiting.has(file)) continue
     const text = readFileSync(join(root, file), 'utf8')
-    for (const problem of lintFile(file, text)) {
+    // `no-module-state` reads under --strict only, as the other conversion
+    // rules do, and never inside the freeze.
+    for (const problem of lintFile(file, text, {
+      frozen: !strict || frozen.has(file)
+    })) {
       problems.push(`${problem.file}: ${problem.rule}: ${problem.detail}`)
     }
   }
