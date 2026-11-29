@@ -137,6 +137,125 @@ export async function startSpeech(
   return { server, url: `ws://${host}:${portOf(server)}${SPEECH_PATH}` }
 }
 
+/**
+ * A place a test scripts for one query, in the shape the Places answers in
+ * `e2e/fixtures/placesAnswers.json` give it: `placeDetails`'s, with
+ * `searchText`'s `primaryType` when it has one.
+ */
+export interface ScriptedPlace {
+  id: string
+  displayName: { text: string }
+  formattedAddress: string
+  location: { latitude: number; longitude: number }
+  primaryType?: string
+  addressComponents?: Array<{ longText: string; types: string[] }>
+}
+
+/**
+ * A lookup's query as the scripted answers key it: the text the server
+ * sends (autocomplete's `input`, a text search's or a geocode's
+ * `textQuery`), trimmed, lower-cased and with its spaces collapsed.
+ */
+export function placesQueryKey(query: string): string {
+  return query.trim().replace(/\s+/g, ' ').toLowerCase()
+}
+
+function scriptedPlace(value: unknown): ScriptedPlace {
+  const place = value as Partial<ScriptedPlace> | null
+  const point = place?.location
+  if (
+    place == null ||
+    typeof place.id !== 'string' ||
+    place.id === '' ||
+    typeof place.displayName?.text !== 'string' ||
+    typeof place.formattedAddress !== 'string' ||
+    typeof point?.latitude !== 'number' ||
+    typeof point.longitude !== 'number' ||
+    (place.primaryType != null && typeof place.primaryType !== 'string') ||
+    (place.addressComponents != null &&
+      (!Array.isArray(place.addressComponents) ||
+        place.addressComponents.some(
+          row =>
+            typeof row?.longText !== 'string' ||
+            !Array.isArray(row.types) ||
+            row.types.some(type => typeof type !== 'string')
+        )))
+  ) {
+    throw new Error(
+      'the answer is null or a place: { id, displayName: { text }, formattedAddress, location: { latitude, longitude }, primaryType?, addressComponents? }'
+    )
+  }
+  return {
+    id: place.id,
+    displayName: { text: place.displayName.text },
+    formattedAddress: place.formattedAddress,
+    location: { latitude: point.latitude, longitude: point.longitude },
+    ...(place.primaryType == null ? {} : { primaryType: place.primaryType }),
+    ...(place.addressComponents == null
+      ? {}
+      : { addressComponents: place.addressComponents })
+  }
+}
+
+/** An autocomplete suggestion for `place`: its city, then its region and country. */
+function suggestionOf(place: ScriptedPlace): unknown {
+  const component = (type: string): string | undefined =>
+    place.addressComponents?.find(row => row.types.includes(type))?.longText
+  const secondary = [
+    component('administrative_area_level_1'),
+    component('country')
+  ].filter(part => part != null)
+  return {
+    placePrediction: {
+      placeId: place.id,
+      structuredFormat: {
+        mainText: { text: component('locality') ?? place.displayName.text },
+        ...(secondary.length === 0
+          ? {}
+          : { secondaryText: { text: secondary.join(', ') } })
+      }
+    }
+  }
+}
+
+/**
+ * The scripted answer to a Places request, or undefined for the stand-in's
+ * usual one: an autocomplete or text search (a geocode is one) whose query
+ * has a scripted answer finds that place, or none for null; a details
+ * lookup for a scripted place's id gets that place.
+ */
+export function scriptedPlacesAnswer(
+  scripted: ReadonlyMap<string, ScriptedPlace | null>,
+  method: string,
+  path: string,
+  body: unknown
+): unknown {
+  if (scripted.size === 0) return undefined
+  const pathname = new URL(path, 'http://places').pathname
+  const sent = body as { input?: unknown; textQuery?: unknown } | undefined
+  if (method === 'POST' && pathname === '/v1/places:autocomplete') {
+    if (typeof sent?.input !== 'string') return undefined
+    const key = placesQueryKey(sent.input)
+    if (!scripted.has(key)) return undefined
+    const place = scripted.get(key)
+    return { suggestions: place == null ? [] : [suggestionOf(place)] }
+  }
+  if (method === 'POST' && pathname === '/v1/places:searchText') {
+    if (typeof sent?.textQuery !== 'string') return undefined
+    const key = placesQueryKey(sent.textQuery)
+    if (!scripted.has(key)) return undefined
+    const place = scripted.get(key)
+    return { places: place == null ? [] : [place] }
+  }
+  if (method === 'GET' && pathname.startsWith('/v1/places/')) {
+    const id = decodeURIComponent(pathname.slice('/v1/places/'.length))
+    for (const place of scripted.values()) {
+      if (place?.id === id) return place
+    }
+  }
+  return undefined
+}
+
 /** The API requests the fault server forwarded, newest last. */
 export interface Forwarded {
   at: number
@@ -161,6 +280,8 @@ export interface StandIns {
     }
   >
   forwarded: Forwarded[]
+  /** Scripted Places answers, by `placesQueryKey`; null finds no place. */
+  places: Map<string, ScriptedPlace | null>
   speechUrl: string
   close: () => Promise<void>
 }
@@ -189,6 +310,7 @@ export async function startStandIns(
     delay: null,
     beaconHits: 0,
     forwarded: [],
+    places: new Map(),
     eventGates: new Map(),
     speechUrl: recogniser.url,
     close: async () => {
@@ -277,6 +399,8 @@ async function bodyOf(req: IncomingMessage): Promise<unknown> {
  *   PUT /__e2e/speech        { heard }
  *   GET /__e2e/speech        { heard, begun, said }
  *   PUT /__e2e/delay         { prefix, ms } | null
+ *   PUT /__e2e/places        { query, answer: place | null } | null
+ *   GET /__e2e/places        { places: { [query]: place | null } }
  *   GET /__e2e/beacon        { hits }
  *   GET /__e2e/requests?since=<ms>&path=<prefix>  { requests }
  *
@@ -372,6 +496,33 @@ export function standInRoute(
       standIns.delay = { prefix, ms }
       return { delay: standIns.delay }
     })
+  } else if (route === 'places' && req.method === 'PUT') {
+    put(body => {
+      if (body === null) {
+        standIns.places.clear()
+        return scriptedPlaces(standIns)
+      }
+      const { query, answer } = (body ?? {}) as {
+        query?: unknown
+        answer?: unknown
+      }
+      if (
+        typeof query !== 'string' ||
+        placesQueryKey(query) === '' ||
+        answer === undefined
+      ) {
+        throw new Error(
+          'the places script is null or { query: "…", answer: place | null }'
+        )
+      }
+      standIns.places.set(
+        placesQueryKey(query),
+        answer === null ? null : scriptedPlace(answer)
+      )
+      return scriptedPlaces(standIns)
+    })
+  } else if (route === 'places' && req.method === 'GET') {
+    json(res, 200, scriptedPlaces(standIns))
   } else if (route === 'beacon' && req.method === 'GET') {
     json(res, 200, { hits: standIns.beaconHits })
   } else if (route === 'requests' && req.method === 'GET') {
@@ -386,6 +537,13 @@ export function standInRoute(
     return false
   }
   return true
+}
+
+/** The scripted Places answers, as `/__e2e/places` reports them. */
+function scriptedPlaces(standIns: StandIns): {
+  places: Record<string, ScriptedPlace | null>
+} {
+  return { places: Object.fromEntries(standIns.places) }
 }
 
 /** Answers and counts `/__tess/beacon`; true when the request was it. */

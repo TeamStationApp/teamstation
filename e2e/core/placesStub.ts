@@ -29,15 +29,27 @@ export function placesAnswer(
 }
 
 /**
+ * A test's own answer to a Places request, from its method, path and JSON
+ * body, or undefined for the answer from the file.
+ */
+export type PlacesOverride = (
+  method: string,
+  path: string,
+  body: unknown
+) => unknown
+
+/**
  * Google's Places answers from `file`, and, with `jev`, the Jev stand-in's
  * `POST /v1/systemone` on the same listener, which the stack's
- * `jev.baseUrl` names.
+ * `jev.baseUrl` names. With `override`, a request it answers gets its
+ * answer instead (the fault server's scripted places, `standIns.ts`).
  */
 export async function startPlacesStub(
   host: string,
   file = PLACES_ANSWERS,
   port = 0,
-  jev?: JevStub
+  jev?: JevStub,
+  override?: PlacesOverride
 ): Promise<{ server: Server; url: string }> {
   const answers = JSON.parse(readFileSync(file, 'utf8')) as Record<
     string,
@@ -51,11 +63,32 @@ export async function startPlacesStub(
       jev.handle(req, res)
       return
     }
-    const answer = placesAnswer(answers, req.method ?? 'GET', req.url ?? '/')
-    res.writeHead(answer == null ? 404 : 200, {
-      'content-type': 'application/json'
+    const reply = (body: unknown): void => {
+      const method = req.method ?? 'GET'
+      const path = req.url ?? '/'
+      const answer =
+        override?.(method, path, body) ?? placesAnswer(answers, method, path)
+      res.writeHead(answer == null ? 404 : 200, {
+        'content-type': 'application/json'
+      })
+      res.end(JSON.stringify(answer ?? { error: 'not found' }))
+    }
+    if (override == null) {
+      reply(undefined)
+      return
+    }
+    const chunks: Buffer[] = []
+    req.on('data', (chunk: Buffer) => chunks.push(chunk))
+    req.on('end', () => {
+      let body: unknown
+      try {
+        const text = Buffer.concat(chunks).toString()
+        body = text === '' ? undefined : JSON.parse(text)
+      } catch {
+        body = undefined
+      }
+      reply(body)
     })
-    res.end(JSON.stringify(answer ?? { error: 'not found' }))
   })
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject)

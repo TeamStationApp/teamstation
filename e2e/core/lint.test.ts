@@ -1,0 +1,69 @@
+import { expect } from 'chai'
+import { describe, it } from 'mocha'
+
+import { lintFile } from './lint'
+
+describe('the module-state lint', function () {
+  const SPEC = 'e2e/tests/a/b/c.e2e.ts'
+  const found = (
+    text: string,
+    file = SPEC,
+    options: { frozen?: boolean } = {}
+  ): string[] =>
+    lintFile(file, `ctx.checkpoint()\n${text}`, options)
+      .filter(row => row.rule === 'no-module-state')
+      .map(row => row.detail)
+
+  it('reports each top-level let and var in a spec, by its line', function () {
+    expect(
+      found(
+        [
+          'let ctx: E2eContext | undefined',
+          'export let API = makeClient()',
+          'var count = 0, total = 0',
+          'let [first, second] = pair()'
+        ].join('\n')
+      )
+    ).deep.equals([
+      "line 2: `let ctx`: a spec's module-level let is shared by every scenario the sweep runs at once; keep it in the scenario",
+      "line 3: `let API`: a spec's module-level let is shared by every scenario the sweep runs at once; keep it in the scenario",
+      "line 4: `var count`: a spec's module-level var is shared by every scenario the sweep runs at once; keep it in the scenario",
+      "line 4: `var total`: a spec's module-level var is shared by every scenario the sweep runs at once; keep it in the scenario",
+      "line 5: `let [first, second]`: a spec's module-level let is shared by every scenario the sweep runs at once; keep it in the scenario"
+    ])
+    expect(found('let shot = 0', 'e2e/tests/x/y/view.tsx')).length(1)
+  })
+
+  it('leaves a const, a scenario’s own let and a declare alone', function () {
+    expect(
+      found(
+        [
+          'const SHOTS = new Map<string, number>()',
+          'declare var __coverage__: unknown',
+          'export default {',
+          '  run: async (ctx: unknown) => { let seen = 0; var more = 1; return seen + more }',
+          '}',
+          'function helper(): number {',
+          '  let local = 1',
+          '  return local',
+          '}',
+          'class Page { private state = 0 }',
+          'for (let i = 0; i < 1; i++) SHOTS.set(String(i), i)',
+          '// let commented = 1',
+          "const text = 'let quoted = 1'",
+          'SHOTS.set("written", 1)'
+        ].join('\n')
+      )
+    ).deep.equals([])
+  })
+
+  it('reads only specs, and none in the streaming freeze', function () {
+    const text = 'let ctx = undefined'
+    expect(found(text, 'e2e/rigs/a/rig.ts')).deep.equals([])
+    expect(found(text, 'e2e/core/run.ts')).deep.equals([])
+    expect(
+      found(text, 'e2e/tests/streaming/a/b.e2e.ts', { frozen: true })
+    ).deep.equals([])
+    expect(found(text, 'e2e/tests/streaming/a/b.e2e.ts')).length(1)
+  })
+})

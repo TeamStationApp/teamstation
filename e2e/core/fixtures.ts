@@ -123,15 +123,99 @@ export function findAccount(
   )
 }
 
+/** The phone header's mark of a signed-in home. */
+const PHONE_MARK = 'TeamStation menu'
+/**
+ * A wide window's mark of a signed-in home: its navigation sidebar
+ * (`AppSidebar`'s testID), which replaces the header's TeamStation menu
+ * there and is drawn only in the signed-in shell.
+ */
+const SIDEBAR_MARK = { id: 'navigation-sidebar' }
+const USE_PASSWORD = 'Use a password instead'
+/**
+ * The dismiss button of Android's "Save password to Google Password
+ * Manager?" sheet, which can cover the app once the form is sent.
+ */
+const NOT_NOW = 'Not now'
+/** How long a send waits for that sheet before going on without it. */
+const SAVE_SHEET_MS = 2000
+/**
+ * The account button, "Account, <name>" (with ", notifications waiting"
+ * while some are): the phone header's opens its menu, whose Account row
+ * opens the account page; the wide sidebar's opens the page itself.
+ */
+const ACCOUNT_BUTTON = '^Account, .+$'
+const ACCOUNT_ROW = '^Account$'
+/** The account page's own sign-out, at its foot (`AccountScreen.tsx`). */
+const SIGN_OUT = '^Sign out$'
+/** The app asks first when edits this device has not sent would go with the account. */
+const SIGN_OUT_CONFIRM_TITLE = '^Sign Out\\?$'
+const SIGN_OUT_CONFIRM = '^Sign Out$'
+
+async function seen(
+  device: any,
+  selector: { text?: string; id?: string },
+  timeout: number
+): Promise<boolean> {
+  return await device.assertVisible({ ...selector, timeout }).then(
+    () => true,
+    () => false
+  )
+}
+
 async function visible(
   device: any,
   text: string,
   timeout: number
 ): Promise<boolean> {
-  return await device.assertVisible({ text, timeout }).then(
-    () => true,
-    () => false
-  )
+  return await seen(device, { text }, timeout)
+}
+
+/**
+ * Whether the home is showing. The default mark is the phone header's, and
+ * a wide window's sidebar counts too; a caller's own mark is the only one.
+ */
+async function signedIn(
+  device: any,
+  signedInText: string,
+  timeout: number
+): Promise<boolean> {
+  if (await visible(device, signedInText, timeout)) return true
+  if (signedInText !== PHONE_MARK) return false
+  return await seen(device, SIDEBAR_MARK, 1000)
+}
+
+/**
+ * Signs out whoever the page holds, through the app's own Sign out on the
+ * account page: the app has no sign-out link or parameter to open instead.
+ * It ends on the sign-in form.
+ */
+async function signOutFirst(device: any): Promise<void> {
+  await device.tapOn({ text: ACCOUNT_BUTTON })
+  if (await visible(device, ACCOUNT_ROW, 3000)) {
+    await device.tapOn({ text: ACCOUNT_ROW })
+  }
+  // At the foot of a long page, past every team the account holds.
+  if (typeof device.scrollUntilVisible === 'function') {
+    await device.scrollUntilVisible({
+      element: { text: SIGN_OUT },
+      direction: 'DOWN',
+      timeout: 60000
+    })
+  } else {
+    await device.assertVisible({ text: SIGN_OUT, timeout: 15000 })
+  }
+  await device.tapOn({ text: SIGN_OUT })
+  if (await visible(device, SIGN_OUT_CONFIRM_TITLE, 2000)) {
+    await device.tapOn({ text: SIGN_OUT_CONFIRM })
+  }
+}
+
+/** Taps the save-password sheet's "Not now" when it shows; costs one bounded look when it doesn't. */
+async function dismissSavePassword(device: any): Promise<void> {
+  if (await visible(device, NOT_NOW, SAVE_SHEET_MS)) {
+    await device.tapOn({ text: NOT_NOW })
+  }
 }
 
 /**
@@ -148,31 +232,49 @@ async function typeCredentials(
   // iOS submits from the password field's Go key. Android leaves the keyboard
   // over the button, so it is dismissed and the button is tapped. Hiding the
   // keyboard on iOS sends Return, which submits that same field.
-  if (await visible(device, signedInText, 2000)) return
+  if (await signedIn(device, signedInText, 2000)) return
   if (typeof device.hideKeyboard === 'function') {
     await device.hideKeyboard()
-    if (await visible(device, signedInText, 2000)) return
+    if (await signedIn(device, signedInText, 2000)) return
   }
   await device.tapOn({ text: 'Sign in' })
+  await dismissSavePassword(device)
 }
 
-/** The real password form, on any surface. */
+/**
+ * The real password form, on any surface. A phone shows the header's
+ * TeamStation menu once signed in and a wide window its navigation sidebar;
+ * a caller's own `signedInText` is the only mark it waits for. A page
+ * already signed in, as anyone, is signed out first.
+ */
 export async function signInWithPassword(
   device: any,
   account: Pick<FixtureAccount, 'email' | 'password'>,
-  signedInText = 'TeamStation menu'
+  signedInText = PHONE_MARK
 ): Promise<void> {
-  await device.assertVisible({ text: 'Use a password instead', timeout: 30000 })
-  await device.tapOn({ text: 'Use a password instead' })
+  // A browser on a shared phone can still hold an earlier run's session,
+  // whoever it was: it is signed out, never taken as this account's.
+  if (!(await visible(device, USE_PASSWORD, 5000))) {
+    if (await signedIn(device, signedInText, 5000)) await signOutFirst(device)
+    await device.assertVisible({ text: USE_PASSWORD, timeout: 30000 })
+  }
+  await device.tapOn({ text: USE_PASSWORD })
   // The home screen's mark is only there once the password was accepted.
   // The first two tries cover a key the phone keyboard dropped; the last one reports it.
   for (let attempt = 1; attempt <= 3; attempt++) {
+    // A failed try can leave the form on its code view, where "Password"
+    // would find "Use a password instead"; it goes back to the password view.
+    if (attempt > 1 && (await visible(device, USE_PASSWORD, 1000))) {
+      await device.tapOn({ text: USE_PASSWORD })
+    }
     await typeCredentials(device, account, signedInText)
     if (attempt === 3) {
-      await device.assertVisible({ text: signedInText, timeout: 20000 })
+      if (await signedIn(device, signedInText, 20000)) return
+      // The device's own failure, naming the mark it could not find.
+      await device.assertVisible({ text: signedInText, timeout: 1000 })
       return
     }
-    if (await visible(device, signedInText, 8000)) return
+    if (await signedIn(device, signedInText, 8000)) return
   }
 }
 
