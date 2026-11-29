@@ -76,6 +76,16 @@ interface FakeFormOptions {
   startSheet?: boolean
   /** Signing out asks first, as it does with edits the device has not sent. */
   confirmSignOut?: boolean
+  /**
+   * Hiding the keyboard submits the password field (iOS's Return), and the
+   * form goes at once; the home shows only after this many more looks, as on
+   * a slow phone.
+   */
+  slowSubmitLooks?: number
+  /** A short web window: the bottom navigation's Schedule tab covers "Sign in", so tapping it throws. */
+  signInCovered?: boolean
+  /** The device takes keys, and Enter in the password field sends the form. */
+  enterSubmits?: boolean
 }
 
 /**
@@ -86,7 +96,14 @@ interface FakeFormOptions {
 function fakeForm(options: FakeFormOptions = {}): {
   device: Record<string, (value?: any) => Promise<void>>
   state: {
-    view: 'code' | 'password' | 'home' | 'menu' | 'account' | 'confirm'
+    view:
+      | 'code'
+      | 'password'
+      | 'signing-in'
+      | 'home'
+      | 'menu'
+      | 'account'
+      | 'confirm'
     /** Who the page is signed in as, while it is. */
     signedInAs: string | undefined
     signOuts: number
@@ -95,11 +112,18 @@ function fakeForm(options: FakeFormOptions = {}): {
     sent: string[]
     looks: Array<{ text?: string; id?: string; timeout?: number }>
     taps: string[]
+    keys: string[]
   }
 } {
   const state = {
     view: (options.startSignedIn === true ? 'home' : 'code') as
-      'code' | 'password' | 'home' | 'menu' | 'account' | 'confirm',
+      | 'code'
+      | 'password'
+      | 'signing-in'
+      | 'home'
+      | 'menu'
+      | 'account'
+      | 'confirm',
     signedInAs: (options.startSignedIn === true
       ? 'Earlier Runner'
       : undefined) as string | undefined,
@@ -108,10 +132,24 @@ function fakeForm(options: FakeFormOptions = {}): {
     sends: 0,
     sent: [] as string[],
     looks: [] as Array<{ text?: string; id?: string; timeout?: number }>,
-    taps: [] as string[]
+    taps: [] as string[],
+    keys: [] as string[]
   }
   let focused: 'email' | 'password' | undefined
   let password = ''
+  /** Looks left before a slow submit lands on the home. */
+  let landing = 0
+  const send = (): void => {
+    state.sends++
+    state.sent.push(password)
+    if (state.sends >= (options.acceptedSend ?? 1)) {
+      state.view = 'home'
+      state.signedInAs = 'Dave Roberts'
+      state.sheet = options.saveSheet === true
+    } else if (options.codeViewAfterRefusal === true) {
+      state.view = 'code'
+    }
+  }
   const home = (): string[] => [
     ...(options.layout === 'sidebar'
       ? ['id:navigation-sidebar', 'Home']
@@ -128,6 +166,7 @@ function fakeForm(options: FakeFormOptions = {}): {
       return ['Display name', 'Sign out', 'Delete account']
     }
     if (state.view === 'confirm') return ['Sign Out?', 'Sign Out']
+    if (state.view === 'signing-in') return []
 
     return state.view === 'code'
       ? ['E-mail address', 'Send me a sign-in code', 'Use a password instead']
@@ -140,6 +179,7 @@ function fakeForm(options: FakeFormOptions = {}): {
       timeout?: number
     }) => {
       state.looks.push(value)
+      if (state.view === 'signing-in' && landing-- <= 0) send()
       const label = value.id != null ? `id:${value.id}` : value.text
       if (label == null || find(label) == null) {
         throw new Error(`${label ?? '?'} is not visible`)
@@ -173,17 +213,38 @@ function fakeForm(options: FakeFormOptions = {}): {
       else if (value.text === 'E-mail address') focused = 'email'
       else if (value.text === 'Password') focused = 'password'
       else if (value.text === 'Sign in') {
-        state.sends++
-        state.sent.push(password)
-        if (state.sends >= (options.acceptedSend ?? 1)) {
-          state.view = 'home'
-          state.signedInAs = 'Dave Roberts'
-          state.sheet = options.saveSheet === true
-        } else if (options.codeViewAfterRefusal === true) {
-          state.view = 'code'
+        if (options.signInCovered === true) {
+          state.taps.pop()
+          throw new Error(
+            'Click on text="Sign in" blocked by overlay: <a>Schedule</a>'
+          )
         }
+        send()
       }
     },
+    ...(options.enterSubmits == null
+      ? {}
+      : {
+          pressKey: async (value: { key: string }) => {
+            state.keys.push(value.key)
+            if (
+              options.enterSubmits === true &&
+              value.key === 'Enter' &&
+              state.view === 'password' &&
+              focused === 'password'
+            )
+              send()
+          }
+        }),
+    ...(options.slowSubmitLooks == null
+      ? {}
+      : {
+          hideKeyboard: async () => {
+            if (state.view !== 'password' || focused !== 'password') return
+            state.view = 'signing-in'
+            landing = options.slowSubmitLooks ?? 0
+          }
+        }),
     eraseText: async () => {
       if (focused === 'password') password = ''
     },
@@ -247,6 +308,7 @@ describe('ctx.signIn', function () {
       'see',
       'see',
       'see',
+      'see',
       'tap',
       'see',
       'see'
@@ -256,11 +318,13 @@ describe('ctx.signIn', function () {
     // Not the phone header's mark yet, nor a wide window's sidebar, nor the account button.
     expect(calls[9][1]).deep.includes({ id: 'navigation-sidebar' })
     expect(calls[10][1]).deep.includes({ text: '^Account, .+$' })
-    expect(calls[11][1]).deep.includes({ text: 'Sign in' })
+    // The button is still there, so it is tapped.
+    expect(calls[11][1]).deep.equals({ text: 'Sign in', timeout: 1000 })
+    expect(calls[12][1]).deep.includes({ text: 'Sign in' })
     // One bounded look for Android's save-password sheet, which is not there.
-    expect(calls[12][1]).deep.equals({ text: 'Not now', timeout: 2000 })
+    expect(calls[13][1]).deep.equals({ text: 'Not now', timeout: 2000 })
     // The home screen's mark is only there once the password was accepted.
-    expect(calls[13][1]).deep.includes({ text: 'TeamStation menu' })
+    expect(calls[14][1]).deep.includes({ text: 'TeamStation menu' })
   })
 
   it('types the password again when the phone drops a key', async function () {
@@ -408,6 +472,64 @@ describe('ctx.signIn', function () {
     expect(state.taps.slice(-2)).deep.equals(['Sign in', 'Not now'])
     expect(state.sheet).equals(false)
     expect(state.looks.at(-1)).deep.includes({ text: 'TeamStation menu' })
+  })
+
+  it('taps no "Sign in" when a slow Go-key submit already took the form away, and waits for the home', async function () {
+    // Gone through the 2 s look after the keyboard (three marks) and the
+    // 1 s look for the button, the home lands during the caller's own wait.
+    const { device, state } = fakeForm({ slowSubmitLooks: 4 })
+    await signInWithPassword(device, {
+      email: 'box+c@example.test',
+      password: 'pw'
+    })
+    expect(state.taps).not.includes('Sign in')
+    expect(state.sent).deep.equals(['pw'])
+    expect(state.signedInAs).equals('Dave Roberts')
+    expect(state.looks).deep.includes({ text: 'Sign in', timeout: 1000 })
+    expect(state.looks.at(-1)).deep.equals({
+      text: 'TeamStation menu',
+      timeout: 8000
+    })
+  })
+
+  it('sends the form with Enter when the bottom navigation covers "Sign in"', async function () {
+    const { device, state } = fakeForm({
+      signInCovered: true,
+      enterSubmits: true
+    })
+    await signInWithPassword(device, {
+      email: 'box+c@example.test',
+      password: 'pw'
+    })
+    expect(state.keys).deep.equals(['Enter'])
+    expect(state.taps).not.includes('Sign in')
+    expect(state.sent).deep.equals(['pw'])
+    expect(state.signedInAs).equals('Dave Roberts')
+  })
+
+  it('taps "Not now" on the save-password sheet after Enter sent the form', async function () {
+    const { device, state } = fakeForm({ enterSubmits: true, saveSheet: true })
+    await signInWithPassword(device, {
+      email: 'box+c@example.test',
+      password: 'pw'
+    })
+    expect(state.keys).deep.equals(['Enter'])
+    expect(state.taps.at(-1)).equals('Not now')
+    expect(state.taps).not.includes('Sign in')
+    expect(state.sheet).equals(false)
+    expect(state.signedInAs).equals('Dave Roberts')
+  })
+
+  it('taps "Sign in" when Enter leaves the form up', async function () {
+    const { device, state } = fakeForm({ enterSubmits: false })
+    await signInWithPassword(device, {
+      email: 'box+c@example.test',
+      password: 'pw'
+    })
+    expect(state.keys).deep.equals(['Enter'])
+    expect(state.taps).includes('Sign in')
+    expect(state.sent).deep.equals(['pw'])
+    expect(state.signedInAs).equals('Dave Roberts')
   })
 
   it('costs one look of at most 2 s when no save-password sheet shows', async function () {
