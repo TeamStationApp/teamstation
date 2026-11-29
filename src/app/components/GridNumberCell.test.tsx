@@ -320,12 +320,21 @@ describe('the grid’s spreadsheet number cells', () => {
     })
     await wait()
     expect(calls).deep.equals([[0, 2]])
-    // A cell closed before the tick selects nothing.
+    // A cell closed before the tick selects nothing. The Escape lands in the
+    // same turn as the focus: a loaded machine can let the tick run between
+    // two acts, before the cell has closed.
     const focused = inputProps().onFocus as () => void
     await act(async () => {
       focused()
+      input().dispatchEvent(
+        new window.KeyboardEvent('keydown', {
+          key: 'Escape',
+          bubbles: true,
+          cancelable: true
+        })
+      )
     })
-    await key('Escape')
+    await wait()
     expect(document.querySelector('input')).equals(null)
     expect(calls).deep.equals([[0, 2]])
   })

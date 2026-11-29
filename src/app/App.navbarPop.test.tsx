@@ -87,6 +87,24 @@ const season = asPublicGroup({
   locality: null
 })
 
+/**
+ * Holds Reanimated's clock, performance.now, still until the returned
+ * release: an animation started meanwhile stays at its first frame, however
+ * long the machine takes. Timers still run.
+ */
+function holdAnimationClock(): () => void {
+  const own = Object.getOwnPropertyDescriptor(performance, 'now')
+  const at = performance.now()
+  Object.defineProperty(performance, 'now', {
+    configurable: true,
+    value: () => at
+  })
+  return () => {
+    if (own != null) Object.defineProperty(performance, 'now', own)
+    else delete (performance as { now?: unknown }).now
+  }
+}
+
 describe('a navbar press clears that tab', () => {
   // The Shell reads the account's chat age on mount: confirmed here.
   confirmedChatAgeHooks()
@@ -469,6 +487,7 @@ describe('a navbar press clears that tab', () => {
       name === 'window'
         ? { ...originalGet('window'), width: 390, height: 844 }
         : originalGet(name)
+    let release = (): void => undefined
     const cleanup = await render()
     try {
       await settle(200)
@@ -479,6 +498,10 @@ describe('a navbar press clears that tab', () => {
       ] as const) {
         const before = pill()
         const start = slotX(from)
+        // Reanimated times the slide by performance.now. Held still from the
+        // press to the reading, the new bar shows where it starts; a loaded
+        // machine can otherwise spend half the slide between the two.
+        release = holdAnimationClock()
         await pressNav(to, 0)
         // A new bar, as the screen tree changed, starting where the old
         // one's highlight was: on the old tab, or a little way along if the
@@ -487,6 +510,7 @@ describe('a navbar press clears that tab', () => {
         const end = slotX(to)
         expect(end).not.closeTo(start, 1)
         const along = (pillX() - start) / (end - start)
+        release()
         expect(along, from + ' to ' + to).within(-1e-6, 0.5)
         await settle(400)
         expect(
@@ -498,6 +522,7 @@ describe('a navbar press clears that tab', () => {
         ).equals('true')
       }
     } finally {
+      release()
       await cleanup()
       Dimensions.get = originalGet
       Object.defineProperty(
