@@ -125,6 +125,7 @@ export const POOL_SERVICES = [
   'push-capture',
   'real-model',
   'real-dictation',
+  'google-maps',
   'reverse-proxy',
   'log-collector'
 ]
