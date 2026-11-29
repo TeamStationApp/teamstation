@@ -276,6 +276,7 @@ describe('the corpus commands', function () {
       remote: () => ({ status: 0, stdout: JSON.stringify(games(27, 3)) }),
       writeSecret: (path, text) => written.set(path, text),
       readText: path => written.get(path) ?? '',
+      review: async () => 'http://127.0.0.1:1/',
       sleep: async () => {},
       now: () => NOW,
       ...overrides
