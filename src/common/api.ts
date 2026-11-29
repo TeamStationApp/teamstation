@@ -7356,6 +7356,28 @@ export class TeamStationClient {
   }
 
   /**
+   * A game's auto-director timeline, the JSON Lines text as published, or
+   * null where there is none or the server does not offer it (only a
+   * development seat with `autoDirectorPreview` does).
+   */
+  async directorTimeline(gameId: string): Promise<string | null> {
+    let response: Response
+    try {
+      response = await this.doFetch(
+        `${this.baseUrl}/games/${encodeURIComponent(gameId)}/director.jsonl`,
+        {
+          headers:
+            this.token == null ? {} : { authorization: `Bearer ${this.token}` },
+          credentials: 'include'
+        }
+      )
+    } catch {
+      return null
+    }
+    return response.ok ? await response.text() : null
+  }
+
+  /**
    * A game's stored plays and the at-bat in progress, with the digest of its
    * lineups.
    */

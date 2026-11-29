@@ -21,6 +21,7 @@ import { playerDebug } from './debugFlag'
 import { SeekFlashView, SlowMoBadge } from './GestureFeedback'
 import type { ParkReason } from './multiCam/align'
 import { ExitButton, exitClearance, gridControls } from './multiCam/barParts'
+import { angleQuadrants, PROGRAM_QUADRANT } from './multiCam/directorTimeline'
 import { useFullScreen } from './multiCam/fullScreen'
 import { edgeToEdge, type Rect } from './multiCam/layout'
 import {
@@ -30,6 +31,7 @@ import {
   reelHasPlace,
   topOfAngles
 } from './multiCam/playerLayout'
+import { ProgramQuadrant } from './multiCam/ProgramQuadrant'
 import { tileNotice } from './multiCam/tileNotice'
 import {
   type MultiCamProps,
@@ -144,7 +146,9 @@ export function MultiCamView(props: MultiCamViewProps): React.ReactElement {
   const layoutInput = (natural: Size): PlayerLayoutInput => ({
     screen: { width, height },
     safe,
-    count: board.count,
+    // Auto lays out a full grid: the angles in three quadrants, the program
+    // in the fourth.
+    count: props.director != null ? 4 : board.count,
     aspect: board.aspect,
     landscape,
     settings: board.settings,
@@ -211,12 +215,22 @@ export function MultiCamView(props: MultiCamViewProps): React.ReactElement {
       onCorner: () => {
         close()
       },
-      rects: layout.tiles,
+      rects:
+        props.director != null
+          ? angleQuadrants(layout.tiles, props.order.length)
+          : layout.tiles,
       fallbackMapping: board.mappingOf
     }
   )
   board.follow(mc)
   wallRef.current = mc.wallNow
+  // The auto-director's angle on air, which the program quadrant reports.
+  const [onAirId, setOnAirId] = useState<string | null>(null)
+  const elementsRef = useRef(mc.elementOf)
+  elementsRef.current = mc.elementOf
+  const elementOf = useCallback((id: string) => elementsRef.current(id), [])
+  const onAirIndex =
+    onAirId == null ? -1 : mc.chosen.findIndex(one => one.id === onAirId)
   // The game's sound fades under each reel, on the heard tile.
   const { setGameVolume, gameVolumeSettable, setGameDucked } = mc
   const gameAudio = useMemo<GameAudio>(
@@ -514,6 +528,30 @@ export function MultiCamView(props: MultiCamViewProps): React.ReactElement {
           }}
         />
       ))}
+      {props.director != null && layout.tiles[PROGRAM_QUADRANT] != null ? (
+        <ProgramQuadrant
+          rect={layout.tiles[PROGRAM_QUADRANT]}
+          cuts={props.director.cuts}
+          wallNow={wallNow}
+          elementOf={elementOf}
+          onAir={setOnAirId}
+        />
+      ) : null}
+      {props.director != null && onAirIndex >= 0 ? (
+        <View
+          pointerEvents="none"
+          style={{
+            position: 'absolute',
+            left: mc.shownRects[onAirIndex]?.x ?? 0,
+            top: mc.shownRects[onAirIndex]?.y ?? 0,
+            width: mc.shownRects[onAirIndex]?.w ?? 0,
+            height: mc.shownRects[onAirIndex]?.h ?? 0,
+            borderWidth: 3,
+            borderColor: '#ffc533',
+            zIndex: 3
+          }}
+        />
+      ) : null}
 
       <SponsorReel
         reels={reels ?? []}
