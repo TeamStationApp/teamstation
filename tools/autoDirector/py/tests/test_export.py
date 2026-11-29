@@ -73,6 +73,18 @@ def test_roles_become_yolo_and_coco_without_test_frames_or_unboxed_balls(tmp_pat
     export.export_roles(batches, labels, frames, sizes, out)
 
 
+def test_pauls_gold_answers_replace_the_labelers_on_test_frames(tmp_path):
+    batches, labels, frames, sizes = setup(tmp_path)
+    out = tmp_path / "dataset"
+    gold_roles = {"r-v2-1000": {"1": "pitcher", "2": "glove", "3": "notAPerson"}, "r-v0-1000": {"1": "umpire"}}
+    result = export.export_roles(batches, labels, frames, sizes, out, gold_roles)
+    assert result["frames"]["goldFromPaul"] == 1
+    gold = json.loads((out / "gold" / "roles.json").read_text())
+    assert gold == [{"id": "r-v2-1000", "boxes": [{"cls": "pitcher", "xyxy": [100, 200, 300, 600]}, {"cls": "glove", "xyxy": [960, 540, 970, 550]}]}]
+    # A train frame keeps the labeler's answer even if a gold entry names it.
+    assert (out / "yolo" / "labels" / "train" / "r-v0-1000.txt").read_text().startswith("6 ")
+
+
 def test_moments_carry_video_ids_not_letters(tmp_path):
     batches, labels, _, _ = setup(tmp_path)
     counts = export.export_moments(batches, labels, tmp_path / "dataset")
@@ -91,6 +103,10 @@ def test_the_export_command(tmp_path):
     (work / "detections.json").write_text(json.dumps(detections))
     assert cli.main(["export", "--work", str(work), "--labels", str(labels)]) == 0
     assert (work / "dataset" / "moments.jsonl").exists()
+    gold = work / "gold.json"
+    gold.write_text(json.dumps({"roles": {"r-v2-1000": {"1": "batter"}}, "cuts": {}}))
+    assert cli.main(["export", "--work", str(work), "--labels", str(labels), "--gold", str(gold)]) == 0
+    assert json.loads((work / "dataset" / "gold" / "roles.json").read_text())[0]["boxes"] == [{"cls": "batter", "xyxy": [100, 200, 300, 600]}]
 
 
 def test_a_box_inside_a_larger_box_of_the_same_class_is_one_thing():

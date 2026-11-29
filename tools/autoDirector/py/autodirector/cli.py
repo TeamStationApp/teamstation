@@ -52,7 +52,8 @@ def _export(args: argparse.Namespace) -> int:
     detections = json.loads((work / "detections.json").read_text())
     sizes = {frame_id: found["size"] for frame_id, found in detections.items()}
     out = work / "dataset"
-    roles = export.export_roles(work / "batches", labels, work / "frames", sizes, out)
+    gold_roles = json.loads(Path(args.gold).read_text())["roles"] if args.gold and Path(args.gold).exists() else None
+    roles = export.export_roles(work / "batches", labels, work / "frames", sizes, out, gold_roles)
     moments = export.export_moments(work / "batches", labels, out)
     print(json.dumps({"export": {"roles": roles, "moments": moments}}))
     return 0
@@ -233,6 +234,7 @@ def parser() -> argparse.ArgumentParser:
     out = commands.add_parser("export", help="labels into the YOLO, COCO and moments datasets")
     out.add_argument("--work", default=str(pipeline.WORK))
     out.add_argument("--labels", required=True)
+    out.add_argument("--gold", help="Paul's gold.json; its role answers replace the labeler's on the test frames")
     out.set_defaults(run=_export)
     for name, run, about in (
         ("train-detector", _train_detector, "fine-tune YOLO or RF-DETR on the role labels"),

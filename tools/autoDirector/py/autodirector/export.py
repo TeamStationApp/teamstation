@@ -84,7 +84,14 @@ def _link(source: Path, target: Path) -> None:
     os.symlink(source, target)
 
 
-def export_roles(batches: Path, labels: Path, frames: Path, sizes: dict[str, list[int]], out: Path) -> dict[str, Any]:
+def export_roles(
+    batches: Path, labels: Path, frames: Path, sizes: dict[str, list[int]], out: Path, gold_roles: dict[str, dict[str, str]] | None = None
+) -> dict[str, Any]:
+    """The YOLO and COCO datasets, and the test frames' boxes for scoring the detector.
+
+    A test frame Paul has decided in the gold review is scored against his answer per box,
+    which may rename a box (a "bat" that is a glove); the rest keep the labeler's.
+    """
     yolo, coco_root, gold = out / "yolo", out / "coco", out / "gold"
     counts: Counter[str] = Counter()
     per_class: Counter[str] = Counter()
@@ -95,6 +102,9 @@ def export_roles(batches: Path, labels: Path, frames: Path, sizes: dict[str, lis
     gold_items = []
     for item, label in _batches(batches, labels, "roles"):
         width, height = sizes[item["id"]]
+        if item["split"] == "test" and gold_roles and item["id"] in gold_roles:
+            label = {"boxes": [{"n": int(n), "label": value} for n, value in gold_roles[item["id"]].items()]}
+            counts["goldFromPaul"] += 1
         boxes = role_boxes(item, label)
         if item["split"] == "test":
             gold_items.append({"id": item["id"], "boxes": [{"cls": CLASSES[c], "xyxy": b} for c, b in boxes]})
