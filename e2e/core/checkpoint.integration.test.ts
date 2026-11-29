@@ -232,6 +232,18 @@ describe('invariants', function () {
     expect(unseen.report.apiErrors.verdict).equals('not-available')
   })
 
+  it('names the connection error behind a 502 the proxy answered for the server', async function () {
+    const refused = await checkInvariants(
+      inputs({
+        serverErrors: async () => [
+          { ...ERROR_500, status: 502, cause: 'ECONNRESET' }
+        ]
+      })
+    )
+    expect(refused.report.apiErrors.detail).includes('502 GET')
+    expect(refused.report.apiErrors.detail).includes('(ECONNRESET)')
+  })
+
   it('sends an unattributed seat 5xx to the report and not the scenario', async function () {
     const split = attributeServerErrors(
       [ERROR_500, { ...ERROR_500, path: '/api/v1/games/gam_mine' }],

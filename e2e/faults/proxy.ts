@@ -94,12 +94,17 @@ export async function startFaultProxy(
       path: req.url ?? '/'
     })
   }
-  const record = (req: IncomingMessage, status: number): void => {
+  const record = (
+    req: IncomingMessage,
+    status: number,
+    cause?: string
+  ): void => {
     errors.push({
       at: Date.now(),
       method: req.method ?? 'GET',
       path: req.url ?? '/',
-      status
+      status,
+      ...(cause == null ? {} : { cause })
     })
   }
 
@@ -116,7 +121,11 @@ export async function startFaultProxy(
         port: target.port,
         method: req.method,
         path: req.url,
-        headers
+        headers,
+        // A fresh connection each time: a kept-alive one the server closes
+        // as it idles out (5 s, the app's analytics interval too) fails the
+        // next request sent on it with a 502 nobody caused.
+        agent: false
       },
       reply => {
         const status = reply.statusCode ?? 502
@@ -148,8 +157,8 @@ export async function startFaultProxy(
         })
       }
     )
-    upstream.on('error', () => {
-      record(req, 502)
+    upstream.on('error', (error: NodeJS.ErrnoException) => {
+      record(req, 502, error.code ?? error.message)
       upstreamFailed(res)
     })
     req.pipe(upstream)
