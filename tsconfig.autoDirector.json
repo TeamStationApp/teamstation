@@ -1,0 +1,15 @@
+{
+  // The auto-director tools and their tests, which live outside `src` and run
+  // under Node with sucrase. Checked here so `npm run typecheck` and
+  // `npm run coverage.autoDirector` see the same types.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "rootDir": ".",
+    "module": "commonjs",
+    "target": "es2022",
+    "lib": ["es2023", "dom"]
+  },
+  "include": ["tools/autoDirector/**/*.ts"],
+  "exclude": ["lib", "node_modules"]
+}
