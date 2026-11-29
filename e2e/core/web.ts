@@ -6,6 +6,7 @@ import {
   applyEmulation,
   browserFor,
   connectToMaestroChromium,
+  deviceMetricsResizer,
   type Emulation
 } from './browserCdp'
 import { browserClassOf } from './goldens'
@@ -68,9 +69,7 @@ export async function openWebSession(
       m,
       page,
       deviceClass: browserClassOf(await browser.version(), size),
-      resize: async next => {
-        await page.setViewport(next)
-      },
+      resize: deviceMetricsResizer(page, emulation),
       close
     }
   } catch (error) {
