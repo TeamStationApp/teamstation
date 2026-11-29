@@ -91,3 +91,16 @@ def test_the_export_command(tmp_path):
     (work / "detections.json").write_text(json.dumps(detections))
     assert cli.main(["export", "--work", str(work), "--labels", str(labels)]) == 0
     assert (work / "dataset" / "moments.jsonl").exists()
+
+
+def test_a_box_inside_a_larger_box_of_the_same_class_is_one_thing():
+    item = {"boxes": [
+        {"n": 1, "cls": "person", "xyxy": [100, 100, 200, 400]},
+        {"n": 2, "cls": "person", "xyxy": [110, 110, 190, 300]},  # inside 1, same role
+        {"n": 3, "cls": "person", "xyxy": [120, 120, 180, 200]},  # inside 1, other role
+        {"n": 4, "cls": "baseball glove", "xyxy": [150, 200, 170, 220]},
+    ]}  # fmt: skip
+    label = {"boxes": [{"n": 1, "label": "catcher"}, {"n": 2, "label": "catcher"}, {"n": 3, "label": "umpire"}, {"n": 4, "label": "glove"}]}
+    kept = export.role_boxes(item, label)
+    assert [(export.CLASSES[c], box[0]) for c, box in kept] == [("catcher", 100), ("umpire", 120), ("glove", 150)]
+    assert export._inside([0, 0, 10, 10], [20, 20, 30, 30]) == 0.0

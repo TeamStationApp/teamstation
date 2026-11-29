@@ -41,15 +41,34 @@ def _batches(batches: Path, labels: Path, kind: str) -> list[tuple[dict[str, Any
     return pairs
 
 
+INSIDE = 0.8
+
+
+def _inside(small: list[float], large: list[float]) -> float:
+    """How much of ``small`` lies within ``large``, from 0 to 1."""
+    w = min(small[2], large[2]) - max(small[0], large[0])
+    h = min(small[3], large[3]) - max(small[1], large[1])
+    area = (small[2] - small[0]) * (small[3] - small[1])
+    return 0.0 if w <= 0 or h <= 0 or area <= 0 else w * h / area
+
+
 def role_boxes(item: dict[str, Any], label: dict[str, Any]) -> list[tuple[int, list[float]]]:
+    """The labeled boxes, with rejected ones dropped and doubles merged.
+
+    The detector sometimes boxes one person twice, a part inside the whole, and
+    the labeler rightly names both the same. A box mostly inside a larger box
+    of the same class is the same thing, so only the larger is kept.
+    """
     prior = {box["n"]: box for box in item["boxes"]}
-    out = []
-    for box in label["boxes"]:
-        name = box["label"]
-        if name in DROPPED:
+    kept: list[tuple[int, list[float]]] = []
+    boxes = [(LABEL_CLASS[box["label"]], prior[box["n"]]["xyxy"]) for box in label["boxes"] if box["label"] not in DROPPED]
+    area = lambda xyxy: (xyxy[2] - xyxy[0]) * (xyxy[3] - xyxy[1])  # noqa: E731
+    for cls, xyxy in sorted(boxes, key=lambda one: area(one[1]), reverse=True):
+        if any(other == cls and _inside(xyxy, larger) >= INSIDE for other, larger in kept):
             continue
-        out.append((LABEL_CLASS[name], prior[box["n"]]["xyxy"]))
-    return out
+        kept.append((cls, xyxy))
+    order = {tuple(xyxy): index for index, (_, xyxy) in enumerate(boxes)}
+    return sorted(kept, key=lambda one: order[tuple(one[1])])
 
 
 def yolo_line(cls: int, xyxy: list[float], width: int, height: int) -> str:
