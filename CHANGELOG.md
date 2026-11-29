@@ -67,6 +67,7 @@
 - fixed: Scoring: the field fits between the scoreboard and the pitch buttons on every screen size; home plate is never under the buttons.
 - fixed: The scoreboard keeps its width as scores, player names and radar speeds change
 - fixed: Letting go of slow motion in a multi-camera game restores each camera’s previous speed and the next tap responds immediately
+- fixed: Pending notifications and the notification bell stay responsive after a large history of resolved invitations
 - fixed: The Apple TV sign-in screen says its code is eight letters, entered under Account, TeamStation TV
 - fixed: Tapping a highlight or seeking in a recorded game starts playing at once, instead of hanging on "Camera loading…"
 - fixed: A ball scored on the web just before browser Back is no longer lost
