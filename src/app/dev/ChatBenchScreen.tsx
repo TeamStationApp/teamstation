@@ -39,7 +39,8 @@ export interface ChatBenchScreenProps extends ChatBenchOptions {
  * `vectors ok` or the first mismatch;
  * then the bench, showing `stream MB/s` and `wraps/s`; then the word `done`,
  * which is what
- * `src/app/dev/chatBenchPhones.e2e.ts` waits for before its screenshot.
+ * `e2e/tests/messaging/phone-chat/crypto-bench.e2e.ts` waits for before its
+ * screenshot.
  * `App.tsx` draws it before asking about a session, because it needs no
  * account and no server: the bench build never signs in anywhere. It is at
  * `/dev/chat-bench` in a phone build made with `TS_CHAT_BENCH=1` and in a

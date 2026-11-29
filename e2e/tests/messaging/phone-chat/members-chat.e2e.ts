@@ -1,0 +1,60 @@
+import { defineHarness } from '../../../core/spec'
+import { firstMessage, HELLO, linkDevice } from './membersChat'
+
+/**
+ * P1 and P2 on an iPhone, the coach's or parent's browser page beside it
+ * (`membersChat.ts`).
+ */
+export default defineHarness({
+  id: 'messaging/phone-chat/members-chat',
+  title:
+    'A parent new to chat sends to Members from an iPhone, and a parent who chats on the web links an iPhone by six digits',
+  kind: 'e2e',
+  covers: [
+    'src/app/chat/ChatListScreen.tsx',
+    'src/app/chat/ConversationScreen.tsx',
+    'src/app/chat/Composer.tsx',
+    'src/app/chat/ChatDevicesScreen.tsx',
+    'src/app/chat/LinkDeviceScreen.tsx',
+    'src/app/chat/engine/grants.ts',
+    'src/app/chat/engine/links.ts',
+    'src/server/chat/**'
+  ],
+  stack: 'isolated',
+  fixtures: ['phone-chat'],
+  exclusive: false,
+  surfaces: {
+    // The app on the phone, the other person on the runner's browser.
+    'web-chromium': {
+      devices: [{ role: 'phone', needs: ['ios-phone'], simulator: 'allowed' }],
+      browser: { role: 'browser', needs: [] }
+    }
+  },
+  services: [],
+  apps: ['teamstation-ios'],
+  secrets: [],
+  costUsd: 0,
+  minutes: 8,
+  guards: [],
+  faults: [],
+  manual: false,
+  sendsNoMail: true,
+  scenarios: {
+    'first-message': async ctx => {
+      await firstMessage(ctx, 'ios')
+      await ctx.checkpoint(
+        'members-after-send',
+        { expect: [{ text: HELLO }] },
+        ctx.attached('phone')
+      )
+    },
+    'link-device': async ctx => {
+      await linkDevice(ctx, 'ios')
+      await ctx.checkpoint(
+        'members-after-link',
+        { expect: [{ text: HELLO }] },
+        ctx.attached('phone')
+      )
+    }
+  }
+})
