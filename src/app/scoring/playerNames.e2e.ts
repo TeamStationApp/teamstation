@@ -4,12 +4,11 @@ import { mkdir } from 'node:fs/promises'
 import { expect } from 'chai'
 import pg from 'pg'
 
+import { placeFielder, setTrajectory } from '../../../e2e/rigs/fieldPointer'
 import {
   installSceneProbe,
-  placeFielder,
-  puppeteerDriver,
-  setTrajectory
-} from '../../../e2e/rigs/fieldPointer'
+  puppeteerDriver
+} from '../../../e2e/rigs/fieldPointerLegacy'
 import {
   type BrowserSession,
   browserSession,

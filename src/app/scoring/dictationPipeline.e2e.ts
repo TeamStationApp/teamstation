@@ -12,12 +12,11 @@ import puppeteer, { type Browser, type Page } from 'puppeteer'
 import NodeSocket from 'ws'
 
 import { fakeMicrophone } from '../../../e2e/rigs/fakeMicrophone'
+import { placeFielder, setTrajectory } from '../../../e2e/rigs/fieldPointer'
 import {
   installSceneProbe,
-  placeFielder,
-  puppeteerDriver,
-  setTrajectory
-} from '../../../e2e/rigs/fieldPointer'
+  puppeteerDriver
+} from '../../../e2e/rigs/fieldPointerLegacy'
 import { dictationModelOf } from '../../common/api'
 import { idOfTag } from '../../common/scoring/playerTags'
 import { signInTestAccount } from '../../test/passwordFixtures'

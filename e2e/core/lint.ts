@@ -110,10 +110,11 @@ const DOMAIN =
 /**
  * Names no machine of ours answers to (RFC 2606's, and `example.<tld>` as
  * text a test sends, such as a bare domain to linkify), and public pages a test expects
- * the app to show or link to: the SVG namespace and the App Store.
+ * the app to show or link to: the SVG namespace, the App Store, and edge.app,
+ * the stable public page link previews are tested against.
  */
 const RESERVED_HOST =
-  /(?:^|\.)(?:example|test|invalid|example\.[a-z]+|w3\.org|apps\.apple\.com)$/i
+  /(?:^|\.)(?:example|test|invalid|example\.[a-z]+|w3\.org|apps\.apple\.com|edge\.app)$/i
 const HOST_PORT = /(?:\blocalhost|\b(?:\d{1,3}\.){3}\d{1,3}|\]):\d{2,5}\b/i
 const CODE_PORT = /\bport\s*[:=]\s*\d{2,5}\b/i
 const SERIAL =
