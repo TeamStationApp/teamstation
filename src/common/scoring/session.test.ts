@@ -443,6 +443,86 @@ describe('a scoring session', function () {
     expect(storedChange(change).plays[0]).equals(sent)
   })
 
+  describe('a read that reconciles the team rosters', function () {
+    /**
+     * A session whose reads reconcile the game with team rosters the test
+     * grows: once `grow()` is called, the home team has a bench player more.
+     */
+    async function reconciling(store = new FakeStore()): Promise<{
+      session: ScoringSession
+      store: FakeStore
+      grow: () => void
+    }> {
+      let grown = false
+      const session = await ScoringSession.open(store, 'g1', context, {
+        ...new Clock().options,
+        reconcileSetup: setup => {
+          if (!grown || setup.sides.home.players.includes(9001)) return setup
+          const next = copyState(setup)
+          const like = next.players[next.sides.home.players[0]]
+          next.players[9001] = {
+            ...like,
+            id: 9001,
+            fullName: 'Bench Player',
+            jersey: '99'
+          }
+          next.sides.home.players.push(9001)
+          next.tagOrder.push(9001)
+          return next
+        }
+      })
+      return {
+        session,
+        store,
+        grow: () => {
+          grown = true
+        }
+      }
+    }
+    const rosterActions = (session: ScoringSession): number =>
+      session.actions.filter(
+        action => action.type === 'lineup' && action.kind === 'roster'
+      ).length
+
+    it('keeps what was scored here, and adds only the read’s own roster', async () => {
+      const { session, grow } = await reconciling()
+      expect(session.apply(ball).problems).deep.equals([])
+      await session.flush()
+      expect(session.scoredActions).deep.equals([ball])
+      grow()
+      // Nobody else saved: the read only reconciles the rosters.
+      expect(await session.reload()).equals(true)
+      expect(session.scoredActions).deep.equals([ball])
+      expect(session.actions).has.length(2)
+      expect(rosterActions(session)).equals(1)
+      expect(session.state.gameData.players[9001]?.fullName).equals(
+        'Bench Player'
+      )
+      // The read's roster is nobody's play: Undo takes back the Ball.
+      expect(session.pending).equals(0)
+      expect(session.undo().problems).deep.equals([])
+      expect(session.scoredActions).deep.equals([])
+      // Read again with the rosters as they are, nothing changes.
+      await session.flush()
+      expect(await session.reload()).equals(false)
+    })
+
+    it('answers its log without a roster only the read added at its end', async () => {
+      const store = new FakeStore()
+      const { session: writer } = await reconciling(store)
+      writer.apply(ball)
+      await writer.flush()
+      const { session, grow } = await reconciling(store)
+      grow()
+      expect(await session.reload()).equals(true)
+      expect(session.scoredActions).deep.equals([ball])
+      // Scored on top of it, the read's roster is the game's.
+      session.apply(strike)
+      expect(session.scoredActions).deep.equals(session.actions)
+      expect(rosterActions(session)).equals(1)
+    })
+  })
+
   it('posts nothing when a player is renamed between its load and its save', async () => {
     const { session, store } = await open()
     for (const action of [strike, strike, strike])

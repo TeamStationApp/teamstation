@@ -1070,6 +1070,17 @@ export class ScoringSession {
     return this.log
   }
 
+  /**
+   * The log without the rosters a read added at its end (`reconcileSetup`),
+   * which nobody scored: two reads of a game nobody else changed answer the
+   * same, whatever the team rosters did in between.
+   */
+  get scoredActions(): readonly ScoringAction[] {
+    let length = this.log.length
+    while (length > 0 && this.readActions.has(this.log[length - 1])) length--
+    return this.log.slice(0, length)
+  }
+
   /** Specific Gumbo events available for annotation, in chronological order. */
   get eventTargets(): TagTarget[] {
     const picture = this.picture()
@@ -1495,8 +1506,7 @@ export class ScoringSession {
     })
     if (this.refusal != null)
       return unchanged({ code: 'notNow', message: this.refusal })
-    let length = this.log.length
-    while (length > 0 && this.readActions.has(this.log[length - 1])) length--
+    const length = this.scoredActions.length
     if (length === 0)
       return unchanged({ code: 'notNow', message: 'Nothing to undo' })
     // An Undo puts nothing back, so what it took off within the minute is let
