@@ -17,7 +17,6 @@ const appHelpers = [
 const serverExcluded = [
   ...appHelpers,
   'src/test/scoringBrowser.e2e.ts',
-  'src/test/chatBrowserLegacyActions.e2e.ts',
   'src/test/nativeLocationFailure.ts'
 ]
 const ignore = patterns => patterns.flatMap(p => ['--ignore-pattern', p])

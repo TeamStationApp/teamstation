@@ -68,7 +68,6 @@ export default [
       'src/test/fakeScoreboardSocket.ts',
       'src/test/scoringHelpers.ts',
       'src/test/scoringBrowser.e2e.ts',
-      'src/test/chatBrowserLegacyActions.e2e.ts',
       'src/test/nativeLocationFailure.ts',
       'src/test/responderDrag.ts'
     ],
@@ -131,7 +130,6 @@ export default [
       'scripts/chat-history-recovery-link.ts',
       'scripts/chat-history-recovery-native-scenes.ts',
       'scripts/chat-history-recovery-peer.ts',
-      'scripts/chat-history-recovery-ui-scenes.ts',
       'scripts/chat-history-recovery-chat2.ts',
       'scripts/chat-history-recovery-relay.ts',
       'scripts/pushWakeVectors.ts',
