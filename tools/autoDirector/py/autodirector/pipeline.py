@@ -131,11 +131,13 @@ def run_prelabel(
             continue
         image = Image.open(frames_dir / f"{frame['id']}.jpg")
         boxes = detect_frame(image, detector)
-        detections[frame["id"]] = [
-            {"cls": box.cls, "conf": round(box.conf, 3), "xyxy": [round(v, 1) for v in (box.x1, box.y1, box.x2, box.y2)],
-             "size": [image.width, image.height]}
-            for box in boxes
-        ]  # fmt: skip
+        detections[frame["id"]] = {
+            "size": [image.width, image.height],
+            "boxes": [
+                {"cls": box.cls, "conf": round(box.conf, 3), "xyxy": [round(v, 1) for v in (box.x1, box.y1, box.x2, box.y2)]}
+                for box in boxes
+            ],
+        }
         overlay(image, boxes).save(overlays / f"{frame['id']}.jpg", quality=88)
     found_path.write_text(json.dumps(detections))
     return {"roles": len(samples["roles"]), "moments": len(samples["moments"])}
@@ -149,7 +151,7 @@ def run_pack(manifest: dict[str, Any], work: Path = WORK) -> dict[str, int]:
         role_item(
             frame["id"],
             f"{frame['id']}.jpg",
-            [{"cls": box["cls"], "xyxy": box["xyxy"]} for box in detections[frame["id"]]],
+            [{"cls": box["cls"], "xyxy": box["xyxy"]} for box in detections[frame["id"]]["boxes"]],
             {"split": frame["split"], "gameId": frame["game_id"], "videoId": frame["video_id"], "slot": frame["slot"]},
         )
         for frame in samples["roles"]
