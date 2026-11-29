@@ -155,6 +155,48 @@ describe('checking labels against their batch', function () {
     ])
   })
 
+  it('accepts a play label naming a path per angle, and rejects paths that are not there', function () {
+    const plays: Batch = {
+      batch: 'plays-0001',
+      kind: 'plays',
+      items: [
+        {
+          id: 'm-g-1',
+          image: 'm-g-1.jpg',
+          angles: [
+            { letter: 'A', videoId: 'vid_1', slot: 'first', paths: 3 },
+            { letter: 'B', videoId: 'vid_2', slot: 'home', paths: 0 }
+          ]
+        }
+      ]
+    }
+    const label: Record<string, unknown> = {
+      id: 'm-g-1',
+      state: 'inPlay',
+      ballZone: 'outfieldL',
+      ballPath: { A: 2, B: null },
+      pick: 'A',
+      rule: 'ballZone',
+      confidence: 0.8
+    }
+    const file = { batch: 'plays-0001', kind: 'plays', labels: [label] }
+    expect(validate(plays, file)).deep.equals([])
+    label.ballPath = { A: 4, B: 1, C: null }
+    label.confidence = 2
+    label.pick = 'C'
+    expect(validate(plays, file)).deep.equals([
+      'item 1 (m-g-1): pick "C" is not one of A, B',
+      'item 1 (m-g-1) ballPath: unexpected C',
+      'item 1 (m-g-1): ballPath A must be null or a path from 1 to 3',
+      'item 1 (m-g-1): ballPath B must be null or a path from 1 to 0',
+      'item 1 (m-g-1): confidence must be a number from 0 to 1'
+    ])
+    label.ballPath = 'A'
+    expect(validate(plays, file)).to.include(
+      'item 1 (m-g-1): ballPath must give each letter a path number or null'
+    )
+  })
+
   it('rejects the wrong batch, kind, count, order and shape of file', function () {
     expect(validate(ROLES, null)).deep.equals(['the file is not a JSON object'])
     expect(validate(ROLES, parseLabels('{oops'))).to.include(
