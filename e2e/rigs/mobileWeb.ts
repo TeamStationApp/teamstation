@@ -1,16 +1,111 @@
 import { BlockedError } from '../core/result'
 import type { Surface } from '../core/spec'
 
+const sleep = async (ms: number): Promise<void> => {
+  await new Promise(resolve => setTimeout(resolve, ms))
+}
+
+export const SAFARI = 'com.apple.mobilesafari'
+
 /** The phone browser a web surface runs in, by its app id. */
 export function browserAppOf(surface: Surface): {
   platform: 'ios' | 'android'
   appId: string
 } {
-  if (surface === 'web-safari-ios')
-    return { platform: 'ios', appId: 'com.apple.mobilesafari' }
+  if (surface === 'web-safari-ios') return { platform: 'ios', appId: SAFARI }
   if (surface === 'web-chrome-android')
     return { platform: 'android', appId: 'com.android.chrome' }
   throw new BlockedError(`${surface} is not a phone browser`)
+}
+
+/** The pauses `openInSafari` takes: a test passes zeros. */
+export interface SafariTiming {
+  /** After a tap on the address bar, for its field to take the keyboard. */
+  stepMs?: number
+  /** After the address is sent, before the app in front is looked at. */
+  settleMs?: number
+}
+
+/** The app in front, by its bundle id, or undefined when the driver cannot tell. */
+async function frontApp(m: any): Promise<string | undefined> {
+  if (typeof m.state !== 'function') return undefined
+  try {
+    const state = (await m.state()) as { foregroundApp?: unknown } | undefined
+    return typeof state?.foregroundApp === 'string'
+      ? state.foregroundApp
+      : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Whether Safari's front tab is a private one. Safari names each tab's
+ * document `TabDocument?…&IsPrivate=<bool>&…` in its tree.
+ */
+export async function privateTabInFront(m: any): Promise<boolean> {
+  const walk = (node: any): boolean => {
+    if (node == null) return false
+    if (Array.isArray(node)) return node.some(walk)
+    const id = String(node.id ?? '')
+    if (id.startsWith('TabDocument?') && /[?&]IsPrivate=true(&|$)/.test(id))
+      return true
+    return walk(node.children)
+  }
+  return walk(await m.hierarchy())
+}
+
+/**
+ * Types `url` into Safari's own address bar and sends it. iOS opens a
+ * universal link only when another app hands the address over (maestro-d's
+ * `openLink` on an iPhone is WebDriverAgent's `/url`, the system's handler),
+ * never for an address typed in Safari, so the installed TeamStation app
+ * cannot claim the page.
+ */
+async function typeAddress(m: any, url: string, stepMs: number): Promise<void> {
+  try {
+    // The address capsule at the foot of the window (iOS 26 and later).
+    await m.tapOn({ id: 'TabBarItemTitle', timeout: 3000 })
+  } catch {
+    // The bar is up already, or Safari draws its address field alone.
+    await m.tapOn({ id: 'URL', timeout: 3000 })
+  }
+  await sleep(stepMs)
+  // The tap selects the address there, so what is typed replaces it.
+  await m.inputText({ text: url })
+  await m.pressKey({ key: 'Enter' })
+}
+
+/**
+ * Opens `url` in Safari's front tab, in Safari itself: Safari is brought
+ * forward and the address typed into its bar, so neither a universal link
+ * into an installed app nor another app (Wallet came forward once) takes
+ * the page. A private front tab is refused, not used. When another app is
+ * in front afterwards, Safari is brought back and the address typed once
+ * more; a second time fails, naming the app in front.
+ */
+export async function openInSafari(
+  m: any,
+  url: string,
+  timing: SafariTiming = {}
+): Promise<void> {
+  const { stepMs = 1000, settleMs = 3000 } = timing
+  for (let attempt = 1; ; attempt++) {
+    await m.launchApp({ appId: SAFARI, stopApp: false })
+    await sleep(stepMs)
+    if (await privateTabInFront(m))
+      throw new Error(
+        "Safari's front tab is private: a run keeps to a normal tab, so switch Safari out of Private browsing on this phone"
+      )
+    await typeAddress(m, url, stepMs)
+    await sleep(settleMs)
+    const front = await frontApp(m)
+    if (front == null || front === SAFARI) return
+    if (attempt === 2)
+      throw new Error(
+        `Opening ${url} in Safari left ${front} in front instead, twice`
+      )
+  }
 }
 
 /**
@@ -18,28 +113,31 @@ export function browserAppOf(surface: Surface): {
  * lease names: the browser is brought forward and the address opened in it,
  * so the page is the web app as a person on that phone has it. Driven, as
  * any device is, through maestro-d (`tapOn`, `inputText`, `assertVisible` on
- * the web view's accessibility tree).
+ * the web view's accessibility tree). Safari's address is typed into its
+ * bar (`openInSafari`); Chrome's is handed to it with `openLink`.
  */
 export async function openMobileBrowser(
   surface: Surface,
   attach: (options: Record<string, unknown>) => Promise<any>,
-  url: string
+  url: string,
+  timing: SafariTiming & { firstRunMs?: number } = {}
 ): Promise<any> {
   const { platform, appId } = browserAppOf(surface)
   const m = await attach({ platform, appId })
   // As a phone is held: a shared phone can be left on its side.
   await m.run([{ setOrientation: 'PORTRAIT' }]).catch(() => undefined)
-  // Android's Chrome starts clean, no session or tab of an earlier run
-  // kept; Safari cannot be cleared from here, so a run signs out there.
-  await m.launchApp(
-    platform === 'android'
-      ? { appId, clearState: true }
-      : { appId, stopApp: false }
-  )
+  if (platform === 'ios') {
+    // Safari cannot be cleared from here: whoever it still has signed in is
+    // signed out before a sign-in (`signedInAlready`).
+    await openInSafari(m, url, timing)
+    return m
+  }
+  // Android's Chrome starts clean, no session or tab of an earlier run kept.
+  await m.launchApp({ appId, clearState: true })
   await pastFirstRun(m)
   await m.openLink({ link: url, browser: true })
   // Some of Chrome's questions rise a moment after the page opens.
-  await new Promise(resolve => setTimeout(resolve, 4000))
+  await sleep(timing.firstRunMs ?? 4000)
   await pastFirstRun(m)
   return m
 }
@@ -74,10 +172,6 @@ export async function pastFirstRun(m: any): Promise<void> {
     }
     if (!answered) return
   }
-}
-
-const sleep = async (ms: number): Promise<void> => {
-  await new Promise(resolve => setTimeout(resolve, ms))
 }
 
 /**
@@ -165,8 +259,13 @@ export async function signInOnPhone(
 ): Promise<void> {
   // The browser keeps the last run's session: out of it first, from the
   // account page, which shows the sign-in form instead when there is none.
+  // Safari's addresses are typed into its bar, out of the installed app's reach.
+  const go = async (url: string): Promise<void> => {
+    if (ios) await openInSafari(m, url)
+    else await m.openLink({ link: url, browser: true })
+  }
   for (let attempt = 0; attempt < 3; attempt++) {
-    await m.openLink({ link: `${origin}/account`, browser: true })
+    await go(`${origin}/account`)
     await sleep(3000)
     await pastFirstRun(m)
     const signedOut: boolean = await m
@@ -192,7 +291,7 @@ export async function signInOnPhone(
     }
   }
   // A phone's window can hold the form below the fold.
-  await m.openLink({ link: `${origin}/`, browser: true })
+  await go(`${origin}/`)
   await sleep(2000)
   await pastFirstRun(m)
   await m.scrollUntilVisible({

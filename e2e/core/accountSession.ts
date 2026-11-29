@@ -1,0 +1,131 @@
+import type { Surface } from './spec'
+
+/**
+ * Who a screen has signed in, and signing out whoever else it holds. A
+ * browser or app can keep an earlier run's session: coach-game run 49 went
+ * on as another account, and Safari on a hub iPhone keeps its site data
+ * from one run to the next.
+ */
+
+/** The account button every signed-in layout shows: "Account, <name>". */
+const ACCOUNT_BUTTON = /^Account, (.+?)(, notifications waiting)?$/
+/** What only the sign-in screen shows. */
+const SIGN_IN_FORM: readonly string[] = [
+  'Sign in to TeamStation',
+  'Use a password instead',
+  'Use a sign-in code'
+]
+
+/** A node of maestro-d's normalized hierarchy, as far as a label goes. */
+interface LabelNode {
+  text?: string
+  accessibilityText?: string
+  children?: LabelNode[]
+}
+
+function labelsOf(node: LabelNode | undefined): string[] {
+  if (node == null) return []
+  return [
+    node.accessibilityText ?? node.text ?? '',
+    ...(node.children ?? []).flatMap(labelsOf)
+  ]
+}
+
+/** How long `signedOutUnlessAs` looks at a screen, and between its looks. */
+export interface AccountLook {
+  /** For the sign-in form or the account button to show. */
+  lookMs?: number
+  /** For the sign-in form once Sign out was tapped. */
+  signOutMs?: number
+  pollMs?: number
+}
+
+async function shows(m: any, text: string, timeout: number): Promise<boolean> {
+  return await m.assertVisible({ text, timeout }).then(
+    () => true,
+    () => false
+  )
+}
+
+/**
+ * Who the screen has signed in: the name the account button reads,
+ * `undefined` on the sign-in form or a screen that shows neither, or `''`
+ * when an account button is there and its name cannot be read.
+ */
+export async function signedInName(
+  m: any,
+  timeout: number,
+  pollMs = 500
+): Promise<string | undefined> {
+  const until = Date.now() + timeout
+  for (;;) {
+    const labels = labelsOf((await m.hierarchy()) as LabelNode)
+    if (labels.some(label => SIGN_IN_FORM.includes(label))) return undefined
+    for (const label of labels) {
+      const name = ACCOUNT_BUTTON.exec(label)?.[1]
+      if (name != null) return name
+    }
+    if (Date.now() >= until) break
+    await new Promise(resolve => setTimeout(resolve, pollMs))
+  }
+  // A browser's hierarchy can leave the button's name out: maestro-d's own match.
+  return await m
+    .assertVisible({ text: ACCOUNT_BUTTON.source, timeout: 1000 })
+    .then(
+      () => '',
+      () => undefined
+    )
+}
+
+/**
+ * Leaves the screen on the sign-in form unless `displayName` is the one
+ * signed in: whoever else the account button names is signed out through
+ * the app's own Sign out, from the account page. Answers whether
+ * `displayName` is already signed in, so the form is not looked for; with
+ * no `displayName`, anyone signed in is signed out.
+ */
+export async function signedOutUnlessAs(
+  m: any,
+  displayName: string | undefined,
+  look: AccountLook = {}
+): Promise<boolean> {
+  const { lookMs = 10000, signOutMs = 20000, pollMs = 500 } = look
+  const name = await signedInName(m, lookMs, pollMs)
+  if (name == null) return false
+  if (displayName != null && name === displayName) return true
+  await m.tapOn({ text: ACCOUNT_BUTTON.source })
+  // The phone header's button opens a menu, whose Account row opens the page.
+  if (await shows(m, '^Account$', 3000)) await m.tapOn({ text: '^Account$' })
+  // At the foot of a long page, past every team the account holds.
+  await m.scrollUntilVisible({
+    element: { text: '^Sign out$' },
+    direction: 'DOWN',
+    timeout: 60000
+  })
+  await m.tapOn({ text: '^Sign out$' })
+  // The app asks first when edits this device has not sent would go too.
+  if (await shows(m, '^Sign Out\\?$', 2000))
+    await m.tapOn({ text: '^Sign Out$' })
+  if ((await signedInName(m, signOutMs, pollMs)) != null)
+    throw new Error(
+      `Still signed in as ${name === '' ? 'another account' : name} after Sign out`
+    )
+  return false
+}
+
+/**
+ * Before `ctx.signIn` on a phone's browser: the browser keeps the last
+ * run's site data, so whoever it still has signed in is signed out first,
+ * unless it is `account` itself. Answers whether `account` is signed in
+ * already, so the form need not be filled. Other surfaces start clean (a
+ * cleared app, the runner's own browser) and answer false at once.
+ */
+export async function signedInAlready(
+  surface: Surface,
+  device: any,
+  account: { displayName?: string },
+  look?: AccountLook
+): Promise<boolean> {
+  if (surface !== 'web-safari-ios') return false
+  return await signedOutUnlessAs(device, account.displayName, look)
+}

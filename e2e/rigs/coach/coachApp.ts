@@ -1,3 +1,4 @@
+import { signedOutUnlessAs } from '../../core/accountSession'
 import type { Emulation } from '../../core/browserCdp'
 import type { FixtureAccount, FixtureManifest } from '../../core/fixtures'
 import { BlockedError } from '../../core/result'
@@ -244,97 +245,11 @@ export async function serverKeptOnHubPhone(
   await pointAtStack(m, origin, appId, settleMs)
 }
 
-/** The account button every signed-in layout shows: "Account, <name>". */
-const ACCOUNT_BUTTON = /^Account, (.+?)(, notifications waiting)?$/
-/** What only the sign-in screen shows. */
-const SIGN_IN_FORM: readonly string[] = [
-  'Sign in to TeamStation',
-  'Use a password instead',
-  'Use a sign-in code'
-]
-
-/** How long `signedOutUnlessAs` looks at a screen, and between its looks. */
-export interface AccountLook {
-  /** For the sign-in form or the account button to show. */
-  lookMs?: number
-  /** For the sign-in form once Sign out was tapped. */
-  signOutMs?: number
-  pollMs?: number
-}
-
-async function shows(m: any, text: string, timeout: number): Promise<boolean> {
-  return await m.assertVisible({ text, timeout }).then(
-    () => true,
-    () => false
-  )
-}
-
-/**
- * Who the screen has signed in: the name the account button reads,
- * `undefined` on the sign-in form or a screen that shows neither, or `''`
- * when an account button is there and its name cannot be read.
- */
-export async function signedInName(
-  m: any,
-  timeout: number,
-  pollMs = 500
-): Promise<string | undefined> {
-  const until = Date.now() + timeout
-  for (;;) {
-    const labels = flatten((await m.hierarchy()) as Node).map(labelOf)
-    if (labels.some(label => SIGN_IN_FORM.includes(label))) return undefined
-    for (const label of labels) {
-      const name = ACCOUNT_BUTTON.exec(label)?.[1]
-      if (name != null) return name
-    }
-    if (Date.now() >= until) break
-    await new Promise(resolve => setTimeout(resolve, pollMs))
-  }
-  // A browser's hierarchy can leave the button's name out: maestro-d's own match.
-  return await m
-    .assertVisible({ text: ACCOUNT_BUTTON.source, timeout: 1000 })
-    .then(
-      () => '',
-      () => undefined
-    )
-}
-
-/**
- * Leaves the screen on the sign-in form unless `displayName` is the one
- * signed in. A browser or app can keep an earlier run's session (coach-game
- * run 49 went on as another account): whoever else the account button
- * names is signed out through the app's own Sign out, from the account page.
- * Answers whether `displayName` is already signed in, so the form is not
- * looked for; with no `displayName`, anyone signed in is signed out.
- */
-export async function signedOutUnlessAs(
-  m: any,
-  displayName: string | undefined,
-  look: AccountLook = {}
-): Promise<boolean> {
-  const { lookMs = 10000, signOutMs = 20000, pollMs = 500 } = look
-  const name = await signedInName(m, lookMs, pollMs)
-  if (name == null) return false
-  if (displayName != null && name === displayName) return true
-  await m.tapOn({ text: ACCOUNT_BUTTON.source })
-  // The phone header's button opens a menu, whose Account row opens the page.
-  if (await shows(m, '^Account$', 3000)) await m.tapOn({ text: '^Account$' })
-  // At the foot of a long page, past every team the account holds.
-  await m.scrollUntilVisible({
-    element: { text: '^Sign out$' },
-    direction: 'DOWN',
-    timeout: 60000
-  })
-  await m.tapOn({ text: '^Sign out$' })
-  // The app asks first when edits this device has not sent would go too.
-  if (await shows(m, '^Sign Out\\?$', 2000))
-    await m.tapOn({ text: '^Sign Out$' })
-  if ((await signedInName(m, signOutMs, pollMs)) != null)
-    throw new Error(
-      `Still signed in as ${name === '' ? 'another account' : name} after Sign out`
-    )
-  return false
-}
+export {
+  type AccountLook,
+  signedInName,
+  signedOutUnlessAs
+} from '../../core/accountSession'
 
 /**
  * Opens the surface on the stack's origin and signs `role` in through the

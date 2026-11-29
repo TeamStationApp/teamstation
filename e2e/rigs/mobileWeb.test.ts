@@ -1,0 +1,166 @@
+import { expect } from 'chai'
+import { describe, it } from 'mocha'
+
+import {
+  openInSafari,
+  openMobileBrowser,
+  privateTabInFront,
+  SAFARI
+} from './mobileWeb'
+
+const QUICK = { stepMs: 0, settleMs: 0, firstRunMs: 0 }
+const URL = 'https://e2e-07.example.test/account'
+
+interface PhoneOptions {
+  /** The app in front after each address is sent, in turn; the last repeats. */
+  fronts?: string[]
+  /** Safari's front tab is a private one. */
+  privateTab?: boolean
+  /** Safari's address capsule is not there (its bar is up already). */
+  noCapsule?: boolean
+}
+
+/** An iPhone as maestro-d drives it, keeping each step it was sent. */
+function phone(options: PhoneOptions = {}): { m: any; steps: string[] } {
+  const steps: string[] = []
+  const fronts = options.fronts ?? [SAFARI]
+  let sent = 0
+  let front = 'com.apple.springboard'
+  const m = {
+    run: async () => {
+      steps.push('portrait')
+    },
+    launchApp: async ({
+      appId,
+      stopApp
+    }: {
+      appId: string
+      stopApp?: boolean
+    }) => {
+      steps.push(`launch ${appId} stopApp=${String(stopApp)}`)
+      front = appId
+    },
+    hierarchy: async () => ({
+      type: 'Application',
+      children: [
+        {
+          id: `TabDocument?InReaderMode=false&IsPrivate=${String(options.privateTab === true)}&IsPageLoaded=true`
+        },
+        { id: 'TabBarItemTitle', text: 'Address' }
+      ]
+    }),
+    tapOn: async ({ id }: { id: string }) => {
+      if (id === 'TabBarItemTitle' && options.noCapsule === true)
+        throw new Error('Element not found')
+      steps.push(`tap ${id}`)
+    },
+    inputText: async ({ text }: { text: string }) => {
+      steps.push(`type ${text}`)
+    },
+    pressKey: async ({ key }: { key: string }) => {
+      steps.push(`key ${key}`)
+      front = fronts[Math.min(sent++, fronts.length - 1)]
+    },
+    state: async () => ({ foregroundApp: front }),
+    openLink: async ({ link }: { link: string }) => {
+      steps.push(`openLink ${link}`)
+    }
+  }
+  return { m, steps }
+}
+
+async function failure(promise: Promise<unknown>): Promise<string> {
+  try {
+    await promise
+  } catch (error) {
+    return (error as Error).message
+  }
+  return 'no failure'
+}
+
+describe('Safari on a hub iPhone', function () {
+  it("starts a web-safari-ios scenario in Safari itself, typing the address into Safari's bar", async function () {
+    const { m, steps } = phone()
+    const attached: Array<Record<string, unknown>> = []
+    const opened = await openMobileBrowser(
+      'web-safari-ios',
+      async options => {
+        attached.push(options)
+        return m
+      },
+      URL,
+      QUICK
+    )
+    expect(opened).equals(m)
+    expect(attached).deep.equals([{ platform: 'ios', appId: SAFARI }])
+    // Never openLink: iOS hands that to a universal link's app.
+    expect(steps).deep.equals([
+      'portrait',
+      `launch ${SAFARI} stopApp=false`,
+      'tap TabBarItemTitle',
+      `type ${URL}`,
+      'key Enter'
+    ])
+  })
+
+  it('taps the address field itself when Safari shows no capsule', async function () {
+    const { m, steps } = phone({ noCapsule: true })
+    await openInSafari(m, URL, QUICK)
+    expect(steps).includes('tap URL')
+    expect(steps).includes(`type ${URL}`)
+  })
+
+  it('brings Safari back and types the address again when another app took the front', async function () {
+    const { m, steps } = phone({
+      fronts: ['app.teamstation.develop', SAFARI]
+    })
+    await openInSafari(m, URL, QUICK)
+    expect(steps.filter(step => step.startsWith('launch'))).deep.equals([
+      `launch ${SAFARI} stopApp=false`,
+      `launch ${SAFARI} stopApp=false`
+    ])
+    expect(steps.filter(step => step === `type ${URL}`)).length(2)
+  })
+
+  it('fails naming the app in front when it takes the front twice', async function () {
+    const { m, steps } = phone({ fronts: ['com.apple.Passbook'] })
+    expect(await failure(openInSafari(m, URL, QUICK))).equals(
+      `Opening ${URL} in Safari left com.apple.Passbook in front instead, twice`
+    )
+    expect(steps.filter(step => step === `type ${URL}`)).length(2)
+  })
+
+  it('goes on when the driver cannot tell which app is in front', async function () {
+    const { m, steps } = phone()
+    m.state = async () => {
+      throw new Error('foreground lookup timed out')
+    }
+    await openInSafari(m, URL, QUICK)
+    expect(steps.filter(step => step === `type ${URL}`)).length(1)
+  })
+
+  it('refuses a private front tab instead of using it', async function () {
+    const { m, steps } = phone({ privateTab: true })
+    expect(await failure(openInSafari(m, URL, QUICK))).includes(
+      "Safari's front tab is private"
+    )
+    expect(steps.some(step => step.startsWith('type'))).equals(false)
+    expect(await privateTabInFront(phone().m)).equals(false)
+  })
+
+  it("keeps Chrome's start as it was: cleared, and handed the address", async function () {
+    const { m, steps } = phone()
+    m.assertVisible = async () => {
+      throw new Error('not asked')
+    }
+    m.launchApp = async (options: Record<string, unknown>) => {
+      steps.push(`launch ${JSON.stringify(options)}`)
+    }
+    await openMobileBrowser('web-chrome-android', async () => m, URL, QUICK)
+    expect(steps).deep.equals([
+      'portrait',
+      'launch {"appId":"com.android.chrome","clearState":true}',
+      `openLink ${URL}`
+    ])
+  })
+})
