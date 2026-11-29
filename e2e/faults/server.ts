@@ -30,6 +30,7 @@ import {
   delayFor,
   gateEvent,
   logForwarded,
+  scriptedPlacesAnswer,
   standInRoute,
   type StandIns,
   startStandIns
@@ -72,7 +73,7 @@ import {
  *
  * On a stack it also hosts the stand-ins `standIns.ts` describes, the
  * scripted model and the recogniser on their own ports, with their routes
- * under /__e2e/ (model, speech, delay, beacon, requests) and the public
+ * under /__e2e/ (model, speech, delay, places, beacon, requests) and the public
  * /__tess/beacon.
  */
 const CONTROL = '/__e2e/'
@@ -497,7 +498,11 @@ export async function startFaultServer(
           options.places.host,
           PLACES_ANSWERS,
           options.places.port,
-          jev
+          jev,
+          standIns == null
+            ? undefined
+            : (method, path, body) =>
+                scriptedPlacesAnswer(standIns.places, method, path, body)
         )
   return {
     proxy,

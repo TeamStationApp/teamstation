@@ -61,6 +61,142 @@ async function rejection(run: () => Promise<unknown>): Promise<Error> {
   throw new Error('expected a rejection')
 }
 
+interface FakeFormOptions {
+  /** The home's mark: the phone header's TeamStation menu, or a wide window's sidebar. */
+  layout?: 'phone' | 'sidebar'
+  /** The send that gets in, counting from 1; every earlier one is refused. */
+  acceptedSend?: number
+  /** A refused send leaves the form on its code view, as the iOS app's can. */
+  codeViewAfterRefusal?: boolean
+  /** Android's "Save password to Google Password Manager?" sheet covers the home after the accepted send. */
+  saveSheet?: boolean
+  /** The page still holds an earlier run's session, as Safari on a shared iPhone can. */
+  startSignedIn?: boolean
+  /** Signing out asks first, as it does with edits the device has not sent. */
+  confirmSignOut?: boolean
+}
+
+/**
+ * The sign-in screen as the driver sees it: a selector matches a label (or
+ * a testID) exactly, and while the save-password sheet is up only its own
+ * buttons show. Typing goes to the field last tapped.
+ */
+function fakeForm(options: FakeFormOptions = {}): {
+  device: Record<string, (value?: any) => Promise<void>>
+  state: {
+    view: 'code' | 'password' | 'home' | 'menu' | 'account' | 'confirm'
+    /** Who the page is signed in as, while it is. */
+    signedInAs: string | undefined
+    signOuts: number
+    sheet: boolean
+    sends: number
+    sent: string[]
+    looks: Array<{ text?: string; id?: string; timeout?: number }>
+    taps: string[]
+  }
+} {
+  const state = {
+    view: (options.startSignedIn === true ? 'home' : 'code') as
+      'code' | 'password' | 'home' | 'menu' | 'account' | 'confirm',
+    signedInAs: (options.startSignedIn === true
+      ? 'Earlier Runner'
+      : undefined) as string | undefined,
+    signOuts: 0,
+    sheet: false,
+    sends: 0,
+    sent: [] as string[],
+    looks: [] as Array<{ text?: string; id?: string; timeout?: number }>,
+    taps: [] as string[]
+  }
+  let focused: 'email' | 'password' | undefined
+  let password = ''
+  const home = (): string[] => [
+    ...(options.layout === 'sidebar'
+      ? ['id:navigation-sidebar', 'Home']
+      : ['TeamStation menu']),
+    `Account, ${state.signedInAs ?? '?'}`
+  ]
+  const shown = (): string[] => {
+    if (state.sheet) return ['Not now', 'Continue']
+    if (state.view === 'home') return home()
+    if (state.view === 'menu') return [...home(), 'Account', 'Notifications']
+    if (state.view === 'account') {
+      return ['Display name', 'Sign out', 'Delete account']
+    }
+    if (state.view === 'confirm') return ['Sign Out?', 'Sign Out']
+
+    return state.view === 'code'
+      ? ['E-mail address', 'Send me a sign-in code', 'Use a password instead']
+      : ['E-mail address', 'Password', 'Sign in', 'Use a sign-in code']
+  }
+  const device = {
+    assertVisible: async (value: {
+      text?: string
+      id?: string
+      timeout?: number
+    }) => {
+      state.looks.push(value)
+      const label = value.id != null ? `id:${value.id}` : value.text
+      if (label == null || find(label) == null) {
+        throw new Error(`${label ?? '?'} is not visible`)
+      }
+    },
+    scrollUntilVisible: async (value: { element: { text: string } }) => {
+      if (find(value.element.text) == null) {
+        throw new Error(`${value.element.text} is not on the page`)
+      }
+    },
+    tapOn: async (value: { text: string }) => {
+      const label = find(value.text)
+      if (label == null) {
+        throw new Error(`${value.text} is not there to tap`)
+      }
+      state.taps.push(label)
+      if (label.startsWith('Account, ')) {
+        state.view = options.layout === 'sidebar' ? 'account' : 'menu'
+      } else if (label === 'Account') state.view = 'account'
+      else if (label === 'Sign out' || label === 'Sign Out') {
+        if (label === 'Sign out' && options.confirmSignOut === true) {
+          state.view = 'confirm'
+        } else {
+          state.signOuts++
+          state.signedInAs = undefined
+          state.view = 'code'
+        }
+      } else if (label === 'Use a password instead') state.view = 'password'
+      else if (value.text === 'Use a sign-in code') state.view = 'code'
+      else if (value.text === 'Not now') state.sheet = false
+      else if (value.text === 'E-mail address') focused = 'email'
+      else if (value.text === 'Password') focused = 'password'
+      else if (value.text === 'Sign in') {
+        state.sends++
+        state.sent.push(password)
+        if (state.sends >= (options.acceptedSend ?? 1)) {
+          state.view = 'home'
+          state.signedInAs = 'Dave Roberts'
+          state.sheet = options.saveSheet === true
+        } else if (options.codeViewAfterRefusal === true) {
+          state.view = 'code'
+        }
+      }
+    },
+    eraseText: async () => {
+      if (focused === 'password') password = ''
+    },
+    inputText: async (value: { text: string }) => {
+      if (focused === 'password') password += value.text
+    }
+  }
+  /** The label a selector finds: plain text exactly, a `^…$` one as a regex. */
+  function find(text: string): string | undefined {
+    const regex = text.startsWith('^') ? new RegExp(text) : undefined
+    return shown().find(label =>
+      regex == null ? label === text : regex.test(label)
+    )
+  }
+  return { device, state }
+}
+
 describe('ctx.signIn', function () {
   it('drives the password form with the manifest’s password', async function () {
     const calls: Array<[string, unknown]> = []
@@ -71,10 +207,18 @@ describe('ctx.signIn', function () {
       }
     await signInWithPassword(
       {
-        assertVisible: async (value: { text?: string; timeout?: number }) => {
+        assertVisible: async (value: {
+          text?: string
+          id?: string
+          timeout?: number
+        }) => {
           calls.push(['see', value])
           if (value.text === 'TeamStation menu' && value.timeout === 2000) {
             throw new Error('still on the form')
+          }
+          // A phone, with no save-password sheet.
+          if (value.id != null || value.text === 'Not now') {
+            throw new Error('not there')
           }
         },
         tapOn: record('tap'),
@@ -93,14 +237,20 @@ describe('ctx.signIn', function () {
       'erase',
       'type',
       'see',
+      'see',
       'tap',
+      'see',
       'see'
     ])
     expect(calls[4][1]).deep.equals({ text: 'box+c@example.test' })
     expect(calls[7][1]).deep.equals({ text: 'pw' })
-    expect(calls[9][1]).deep.includes({ text: 'Sign in' })
+    // Not the phone header's mark yet, nor a wide window's sidebar.
+    expect(calls[9][1]).deep.includes({ id: 'navigation-sidebar' })
+    expect(calls[10][1]).deep.includes({ text: 'Sign in' })
+    // One bounded look for Android's save-password sheet, which is not there.
+    expect(calls[11][1]).deep.equals({ text: 'Not now', timeout: 2000 })
     // The home screen's mark is only there once the password was accepted.
-    expect(calls[10][1]).deep.includes({ text: 'TeamStation menu' })
+    expect(calls[12][1]).deep.includes({ text: 'TeamStation menu' })
   })
 
   it('types the password again when the phone drops a key', async function () {
@@ -108,10 +258,20 @@ describe('ctx.signIn', function () {
     let menuChecks = 0
     await signInWithPassword(
       {
-        assertVisible: async (value: { text?: string }) => {
+        assertVisible: async (value: {
+          text?: string
+          id?: string
+          timeout?: number
+        }) => {
           calls.push(['see', value])
           if (value.text === 'TeamStation menu' && menuChecks++ < 3) {
             throw new Error('not signed in')
+          }
+          // Still on the password view: the form's code view never shows.
+          const codeView =
+            value.text === 'Use a password instead' && value.timeout === 1000
+          if (value.id != null || value.text === 'Not now' || codeView) {
+            throw new Error('not there')
           }
         },
         tapOn: async (value: unknown) => {
@@ -140,10 +300,13 @@ describe('ctx.signIn', function () {
   it('still fails when the password never signs in', async function () {
     let menuChecks = 0
     const device = {
-      assertVisible: async (value: { text?: string }) => {
+      assertVisible: async (value: { text?: string; id?: string }) => {
         if (value.text === 'TeamStation menu') {
           menuChecks++
           throw new Error('not signed in')
+        }
+        if (value.id != null || value.text === 'Not now') {
+          throw new Error('not there')
         }
       },
       tapOn: async () => undefined,
@@ -158,7 +321,132 @@ describe('ctx.signIn', function () {
       })
     })
     expect(error.message).equals('not signed in')
-    expect(menuChecks).equals(9)
+    // Three looks a try, then the last one's own failure.
+    expect(menuChecks).equals(10)
+  })
+
+  it('signs in at desktop width, where the sidebar replaces the TeamStation menu', async function () {
+    const { device, state } = fakeForm({ layout: 'sidebar' })
+    await signInWithPassword(device, {
+      email: 'box+c@example.test',
+      password: 'pw'
+    })
+    expect(state.sends).equals(1)
+    expect(state.looks.at(-1)).deep.includes({ id: 'navigation-sidebar' })
+  })
+
+  it('waits only for a caller’s own mark, never the sidebar', async function () {
+    const { device, state } = fakeForm({ layout: 'sidebar' })
+    const error = await rejection(async () => {
+      await signInWithPassword(
+        device,
+        { email: 'box+c@example.test', password: 'pw' },
+        'Streaming home'
+      )
+    })
+    expect(error).instanceOf(Error)
+    expect(state.looks.some(look => look.text === 'Streaming home')).equals(
+      true
+    )
+    expect(state.looks.some(look => look.id != null)).equals(false)
+  })
+
+  it('goes back through "Use a password instead" when a refused try left the code view', async function () {
+    const { device, state } = fakeForm({
+      acceptedSend: 2,
+      codeViewAfterRefusal: true
+    })
+    await signInWithPassword(device, {
+      email: 'box+c@example.test',
+      password: 'pw'
+    })
+    expect(state.sent).deep.equals(['pw', 'pw'])
+    expect(
+      state.taps.filter(tap => tap === 'Use a password instead').length
+    ).equals(2)
+    expect(state.view).equals('home')
+  })
+
+  it('looks for "Use a password instead" again only on a retry, and only briefly', async function () {
+    const { device, state } = fakeForm({ acceptedSend: 2 })
+    await signInWithPassword(device, {
+      email: 'box+c@example.test',
+      password: 'pw'
+    })
+    const looks = state.looks.filter(
+      look => look.text === 'Use a password instead'
+    )
+    expect(looks.map(look => look.timeout)).deep.equals([5000, 1000])
+    expect(state.sends).equals(2)
+  })
+
+  it('taps "Not now" on Android’s save-password sheet before looking for the home', async function () {
+    const { device, state } = fakeForm({ saveSheet: true })
+    await signInWithPassword(device, {
+      email: 'box+c@example.test',
+      password: 'pw'
+    })
+    expect(state.taps.slice(-2)).deep.equals(['Sign in', 'Not now'])
+    expect(state.sheet).equals(false)
+    expect(state.looks.at(-1)).deep.includes({ text: 'TeamStation menu' })
+  })
+
+  it('costs one look of at most 2 s when no save-password sheet shows', async function () {
+    const { device, state } = fakeForm()
+    await signInWithPassword(device, {
+      email: 'box+c@example.test',
+      password: 'pw'
+    })
+    const looks = state.looks.filter(look => look.text === 'Not now')
+    expect(looks).deep.equals([{ text: 'Not now', timeout: 2000 }])
+    expect(state.taps).not.includes('Not now')
+  })
+
+  it('signs out a session an earlier run left, then signs in as the account asked for', async function () {
+    const { device, state } = fakeForm({ startSignedIn: true })
+    await signInWithPassword(device, {
+      email: 'box+c@example.test',
+      password: 'pw'
+    })
+    expect(state.signOuts).equals(1)
+    expect(state.taps.slice(0, 4)).deep.equals([
+      'Account, Earlier Runner',
+      'Account',
+      'Sign out',
+      'Use a password instead'
+    ])
+    expect(state.sent).deep.equals(['pw'])
+    expect(state.signedInAs).equals('Dave Roberts')
+  })
+
+  it('signs out from the wide sidebar’s account button, and confirms when the app asks', async function () {
+    const { device, state } = fakeForm({
+      startSignedIn: true,
+      layout: 'sidebar',
+      confirmSignOut: true
+    })
+    await signInWithPassword(device, {
+      email: 'box+c@example.test',
+      password: 'pw'
+    })
+    expect(state.taps.slice(0, 4)).deep.equals([
+      'Account, Earlier Runner',
+      'Sign out',
+      'Sign Out',
+      'Use a password instead'
+    ])
+    expect(state.signOuts).equals(1)
+    expect(state.signedInAs).equals('Dave Roberts')
+  })
+
+  it('signs nobody out when the form is already showing', async function () {
+    const { device, state } = fakeForm()
+    await signInWithPassword(device, {
+      email: 'box+c@example.test',
+      password: 'pw'
+    })
+    expect(state.signOuts).equals(0)
+    expect(state.taps[0]).equals('Use a password instead')
   })
 
   it('takes a role from the scenario’s worlds first, then baseline', function () {
