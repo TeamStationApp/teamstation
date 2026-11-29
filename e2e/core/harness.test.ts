@@ -23,10 +23,13 @@ import {
   mapService,
   normalizedNeeds,
   platformOf,
+  quietDuringRestarts,
+  RESTART_GRACE_MS,
   runScenario,
   SCENARIO_RATE_LIMIT_SCALE,
   stackControl
 } from './harness'
+import type { ServerError } from './invariants'
 import { Budget } from './judge'
 import { loadSpec, ROOT } from './manifest'
 import type { RunResult } from './result'
@@ -35,7 +38,8 @@ import {
   defineE2e,
   defineHarness,
   type E2eSpec,
-  type HarnessSpec
+  type HarnessSpec,
+  type StackControl
 } from './spec'
 import { needProblems } from './validate'
 
@@ -1485,5 +1489,69 @@ describe('defineHarness', function () {
       }
     })
     expect(spec.id).equals(base.id)
+  })
+})
+
+describe('a stack control around an API restart', function () {
+  const refused = (at: number, cause = 'ECONNREFUSED'): ServerError => ({
+    at,
+    method: 'GET',
+    path: '/api/v1/me/notifications/summary',
+    status: 502,
+    cause
+  })
+
+  it('leaves out the 502s of the API down for a restart the scenario asked for, and keeps every other', async function () {
+    let clock = 10_000
+    let log: ServerError[] = []
+    const inner = {
+      restartApi: async () => {
+        clock = 40_000
+        return { restarted: 'teamstation' }
+      },
+      serverLog: async () => log
+    } as unknown as StackControl
+    const control = quietDuringRestarts(inner, () => clock)
+    log = [refused(9_000)]
+    expect(await control.serverLog(0)).deep.equals(log)
+    expect(await control.restartApi()).deep.equals({ restarted: 'teamstation' })
+    const during = [
+      refused(10_000),
+      refused(25_000, 'ECONNRESET'),
+      refused(40_000 + RESTART_GRACE_MS)
+    ]
+    const counted = [
+      // Before and after the window, past its grace.
+      refused(10_000 - RESTART_GRACE_MS - 1),
+      refused(40_000 + RESTART_GRACE_MS + 1),
+      // Inside it, but not the API being down.
+      { ...refused(20_000), status: 500 },
+      refused(20_000, 'ETIMEDOUT'),
+      { ...refused(20_000), cause: undefined }
+    ]
+    log = [...during, ...counted]
+    expect(await control.serverLog(0)).deep.equals(counted)
+  })
+
+  it('keeps the window of a restart that fails', async function () {
+    let clock = 0
+    const inner = {
+      restartApi: async () => {
+        clock = 5_000
+        throw new Error(
+          "the stack's control answered POST restart-api with 504"
+        )
+      },
+      serverLog: async () => [refused(3_000)]
+    } as unknown as StackControl
+    const control = quietDuringRestarts(inner, () => clock)
+    let thrown: unknown
+    try {
+      await control.restartApi()
+    } catch (error) {
+      thrown = error
+    }
+    expect(String(thrown)).contains('504')
+    expect(await control.serverLog(0)).deep.equals([])
   })
 })

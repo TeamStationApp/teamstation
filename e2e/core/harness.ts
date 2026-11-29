@@ -290,6 +290,45 @@ export function exclusiveFaults(
   }
 }
 
+/** The connection errors behind a 502 the fault proxy answered with no API to reach. */
+const API_DOWN = new Set(['ECONNREFUSED', 'ECONNRESET'])
+/** How far a restart's window reaches either side: the stack's clock stamps its errors. */
+export const RESTART_GRACE_MS = 2000
+
+/**
+ * The stack's control, with the 502s the fault proxy answered while a restart
+ * the scenario asked for (`restartApi`) had the API down left out of its
+ * error log: from the request until the route answered, once the API was
+ * healthy again. Any other error in that window, and any 502 after it, counts.
+ */
+export function quietDuringRestarts(
+  control: StackControl,
+  clock: () => number = Date.now
+): StackControl {
+  const restarts: Array<{ from: number; to: number }> = []
+  const deliberate = (error: ServerError): boolean =>
+    error.status === 502 &&
+    error.cause != null &&
+    API_DOWN.has(error.cause) &&
+    restarts.some(
+      ({ from, to }) =>
+        error.at >= from - RESTART_GRACE_MS && error.at <= to + RESTART_GRACE_MS
+    )
+  return {
+    ...control,
+    restartApi: async () => {
+      const from = clock()
+      try {
+        return await control.restartApi()
+      } finally {
+        restarts.push({ from, to: clock() })
+      }
+    },
+    serverLog: async since =>
+      (await control.serverLog(since)).filter(error => !deliberate(error))
+  }
+}
+
 /** How far a scenario's stack raises every sign-in and request limit before it runs. */
 export const SCENARIO_RATE_LIMIT_SCALE = 1000
 
@@ -520,7 +559,7 @@ export async function runScenario(
     const control =
       handoff.stack.control == null
         ? undefined
-        : stackControl(handoff.stack.control, fetchFn)
+        : quietDuringRestarts(stackControl(handoff.stack.control, fetchFn))
     // A sweep signs a stack's world accounts in over and over, a few scenarios at
     // once, for hours: production's sign-in limits would lock them. Each scenario
     // starts with every limit raised; one that tests a limit sets its own scale,
