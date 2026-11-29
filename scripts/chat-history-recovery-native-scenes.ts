@@ -18,7 +18,7 @@ export interface NativeSceneProvider {
 }
 
 export interface NativeSceneInput {
-  /** The runner's branch, as `chatUiFollowupNative.e2e.ts` is given it. */
+  /** The runner's branch, as the native chat specs (e2e/tests/messaging) are given it. */
   branch: string
   platform: 'ios' | 'android'
   out: string

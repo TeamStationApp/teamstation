@@ -268,7 +268,9 @@ async function attach(ctx: HarnessContext): Promise<void> {
           }
         }
       }
-      const photo = readFileSync('src/app/assets/sports/baseball-192.png')
+      const photo = readFileSync(
+        join(__dirname, '../../../../src/app/assets/sports/baseball-192.png')
+      )
       const imagePath = join(ctx.runDir, 'practice.png')
       const filePath = join(ctx.runDir, filename)
       writeFileSync(imagePath, photo)
