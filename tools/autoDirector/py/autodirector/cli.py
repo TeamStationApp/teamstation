@@ -65,6 +65,44 @@ def _export(args: argparse.Namespace) -> int:
     return 0
 
 
+def _samples(work: Path) -> dict:
+    return json.loads((work / "samples.json").read_text())
+
+
+def _paths(args: argparse.Namespace) -> int:  # pragma: no cover - GPU
+    from . import plays
+
+    work = Path(args.work)
+    windows = plays.path_windows(_manifest(args), _samples(work)["moments"])
+    print(json.dumps({"paths": plays.run_paths(windows, fetch.ANGLES_DIR, work / "paths")}))
+    return 0
+
+
+def _path_pictures(args: argparse.Namespace) -> int:  # pragma: no cover - ffmpeg
+    from . import plays
+
+    work, labels = Path(args.work), Path(args.labels)
+    gold_cuts = json.loads(Path(args.subset).read_text())["cuts"] if args.subset else []
+    chosen = plays.play_moments(_samples(work)["moments"], plays.first_pass(labels), gold_cuts)
+    items = plays.run_path_pictures(_manifest(args), chosen, fetch.ANGLES_DIR, work / "paths", work)
+    batches = plays.write_play_batches(items, work / "pathpics", work / "batches", args.first)
+    print(json.dumps({"pathPictures": len(items), "playBatches": len(batches)}))
+    return 0
+
+
+def _clips(args: argparse.Namespace) -> int:  # pragma: no cover - ffmpeg
+    from . import plays
+
+    work = Path(args.work)
+    subset = json.loads(Path(args.subset).read_text())
+    samples = _samples(work)
+    roles = [frame for frame in samples["roles"] if frame["id"] in set(subset["roles"])]
+    cuts = [moment for moment in samples["moments"] if moment["id"] in set(subset["cuts"])]
+    made = plays.run_clips(_manifest(args), roles, cuts, fetch.ANGLES_DIR, work / "paths", work / "clips")
+    print(json.dumps({"clips": made}))
+    return 0
+
+
 def _contact_sheet(args: argparse.Namespace) -> int:
     print(json.dumps({"sheet": str(pipeline.contact_sheet(Path(args.work), Path(args.out)))}))
     return 0
@@ -94,6 +132,21 @@ def parser() -> argparse.ArgumentParser:
     out.add_argument("--labels", required=True)
     out.add_argument("--gold", help="Paul's gold.json; its role answers replace the labeler's on the test frames")
     out.set_defaults(run=_export)
+    for name, run, about in (
+        ("paths", _paths, "track the ball by motion in windows around every labeled moment"),
+        ("path-pictures", _path_pictures, "draw the paths for each play moment and batch them for relabeling"),
+        ("clips", _clips, "a short clip per gold-review item"),
+    ):
+        step = commands.add_parser(name, help=about)
+        step.add_argument("manifest", nargs="?", default=str(MANIFEST))
+        step.add_argument("--work", default=str(pipeline.WORK))
+        step.set_defaults(run=run)
+        if name == "path-pictures":
+            step.add_argument("--labels", required=True)
+            step.add_argument("--subset")
+            step.add_argument("--first", type=int, default=1, help="number of the first plays batch (after those already labeled)")
+        if name == "clips":
+            step.add_argument("--subset", required=True)
     sheet = commands.add_parser("contact-sheet", help="a 4×5 sheet of sample overlays and composites")
     sheet.add_argument("--work", default=str(pipeline.WORK))
     sheet.add_argument("--out", required=True)
