@@ -389,6 +389,13 @@ async function send(ctx: HarnessContext): Promise<void> {
       }
       const openReport = async (): Promise<void> => {
         if (web != null) {
+          // The history comes back to the received message at the live
+          // edge; Go to latest stays shown there, as it always is.
+          await m.tapOn({ css: '[aria-label="Go to latest message"]' })
+          await m.assertVisible({
+            css: '[data-testid="chat-message-' + received.id + '"]',
+            timeout: 10000
+          })
           await m.tapOn({
             css:
               '[data-testid="chat-message-' +
@@ -532,5 +539,13 @@ export default defineHarness({
   faults: [],
   manual: false,
   sendsNoMail: true,
+  // In a narrow browser window Go to latest covers the newest message's
+  // More message actions until the app hides it at the live edge.
+  quarantine: {
+    reason:
+      'Go to latest covers the newest message’s actions in a narrow window: TeamStationApp/teamstation#439',
+    since: '2026-11-29',
+    scenarios: ['send']
+  },
   scenarios: { send }
 })

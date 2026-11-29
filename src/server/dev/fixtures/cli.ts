@@ -4,12 +4,19 @@ import type { FixtureManifest, WorldContext } from './accounts'
 import { makeNonce } from './accounts'
 import { runAddPeople } from './addPeople'
 import { DUMP_WORLD_MAILBOX, splitMailbox } from './address'
+import { runAgeGate } from './ageGate'
 import { runAutoSchedulerSeason } from './autoSchedulerSeason'
 import { refuseRealAddresses, runBaseline } from './baseline'
+import { runBrowserChat, runBrowserChatFamily } from './browserChat'
+import { runChatBlocks } from './chatBlocks'
+import { runChatLeague, runUmpireChat } from './chatLeague'
+import { runChatRecovery } from './chatRecovery'
 import { runCoachGame } from './coachGame'
 import { runCoachPlan } from './coachPlan'
 import { runConcurrentScoring } from './concurrentScoring'
+import { runConversation } from './conversation'
 import { runDefensiveSetup } from './defensiveSetup'
+import { runDeviceApproval } from './deviceApproval'
 import { runDisplayNames } from './displayNames'
 import {
   runEventGroups,
@@ -44,11 +51,13 @@ import { runLongLists } from './longLists'
 import { runMapVenue } from './mapVenue'
 import { runMessaging, runMessagingDated } from './messaging'
 import { runNamePrivacy } from './namePrivacy'
+import { runNativeChat } from './nativeChat'
 import { runObservabilityFunnel } from './observabilityFunnel'
 import { runOfflineCache } from './offlineCache'
 import { runPackedLeague, runPackedLeagueLimit } from './packedLeague'
 import { runPendingHistory } from './pendingHistory'
 import { runPeopleAffiliations } from './peopleAffiliations'
+import { runPhoneChat } from './phoneChat'
 import { runPlayerLayouts } from './playerLayouts'
 import { runPlayerNames } from './playerNames'
 import { runProductionShape } from './productionShape'
@@ -81,6 +90,7 @@ import { runUmpireDigest, runUmpireNotices } from './umpireNotices'
 import { runUserIds } from './userIds'
 import { runUserManagement } from './userManagement'
 import { runWalkUp } from './walkUp'
+import { runWebChat } from './webChat'
 
 /**
  * Builds a database from nothing:
@@ -116,6 +126,16 @@ export const WORLDS: Record<
   'coach-plan': runCoachPlan,
   'lineup-game': runLineupGame,
   'player-names': runPlayerNames,
+  'browser-chat': runBrowserChat,
+  'browser-chat-family': runBrowserChatFamily,
+  'chat-league': runChatLeague,
+  'umpire-chat': runUmpireChat,
+  'chat-recovery': runChatRecovery,
+  'chat-blocks': runChatBlocks,
+  'device-approval': runDeviceApproval,
+  'phone-chat': runPhoneChat,
+  'age-gate': runAgeGate,
+  conversation: runConversation,
   'packed-league': runPackedLeague,
   'packed-league-limit': runPackedLeagueLimit,
   'refresh-notices': runRefreshNotices,
@@ -128,6 +148,7 @@ export const WORLDS: Record<
   sponsors: runSponsors,
   tess: runTess,
   'walk-up': runWalkUp,
+  'web-chat': runWebChat,
   messaging: runMessaging,
   'messaging-dated': runMessagingDated,
   'replay-games': runReplayGames,
@@ -170,7 +191,8 @@ export const WORLDS: Record<
   'map-venue': runMapVenue,
   'home-live-game': runHomeLiveGame,
   'long-lists': runLongLists,
-  'step-down': runStepDown
+  'step-down': runStepDown,
+  'native-chat': runNativeChat
 }
 
 export function refuseWithoutTestSettings(testSettings: boolean): void {
