@@ -265,9 +265,24 @@ const SSH_OPTIONS = (name: string): string[] => [
   'ConnectTimeout=10'
 ]
 
+function lazyApi(): DoApi {
+  let api: DoApi | undefined
+  const real = (): DoApi => (api ??= doApi(tokenFromEnv()))
+  return {
+    get: async path => await real().get(path),
+    post: async (path, body) => await real().post(path, body),
+    put: async (path, body) => await real().put(path, body),
+    del: async path => {
+      await real().del(path)
+    }
+  }
+}
+
 export function realDeps(): Deps {
   return {
-    api: doApi(tokenFromEnv()),
+    // Built on first use, so the labeling and review commands, which never
+    // call DigitalOcean, run without a token.
+    api: lazyApi(),
     print: line => {
       process.stdout.write(`${JSON.stringify(line)}\n`)
     },
