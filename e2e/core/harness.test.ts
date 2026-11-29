@@ -24,6 +24,7 @@ import {
   normalizedNeeds,
   platformOf,
   runScenario,
+  SCENARIO_RATE_LIMIT_SCALE,
   stackControl
 } from './harness'
 import { Budget } from './judge'
@@ -278,6 +279,29 @@ describe('the harness entry', function () {
     expect(source).contains("import type { MaestroDevice } from './maestro'")
   })
 
+  it('raises the limits before a scenario, and only notes a stack that cannot', async function () {
+    const fetchFn = (async (url: string) =>
+      new Response('no such route', {
+        status: url.endsWith('/rate-limits') ? 404 : 200
+      })) as unknown as typeof fetch
+    const ran = await runScenario(
+      specWith(async () => {}),
+      'go',
+      handoff({
+        stack: {
+          kind: 'isolated',
+          origin: 'https://stack.example.test',
+          services: [],
+          control: { url: 'https://stack.example.test/__e2e', token: 't' }
+        }
+      }),
+      { maestro: fakeClient([]) },
+      { ...deps, fetchFn }
+    )
+    expect(ran.status).equals('passed-degraded')
+    expect(ran.degradations.join('\n')).contains('sign-in limits not raised')
+  })
+
   it('seeds a world through the stack control, and blocks with no seed route', async function () {
     const seen: Array<{ url: string; body: unknown; auth: string }> = []
     const fetchFn = (async (url: string, init: any) => {
@@ -317,6 +341,12 @@ describe('the harness entry', function () {
     expect(seeded.status).equals('passed')
     expect(manifest.ids.game).equals('g')
     expect(seen).deep.equals([
+      // Every limit raised before the scenario runs.
+      {
+        url: 'https://stack.example.test/__e2e/rate-limits',
+        body: { scale: SCENARIO_RATE_LIMIT_SCALE },
+        auth: 'Bearer t'
+      },
       {
         url: 'https://stack.example.test/__e2e/seed',
         body: { world: 'coach-game', mailbox: 'e2e@example.test' },
