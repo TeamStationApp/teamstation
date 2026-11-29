@@ -268,7 +268,8 @@ describe('the DigitalOcean client', function () {
     const seen: string[] = []
     const fetcher = (async (url: string, init: RequestInit) => {
       seen.push(String((init.headers as Record<string, string>).authorization))
-      if (url.endsWith('/droplets/9')) return new Response(null, { status: 204 })
+      if (url.endsWith('/droplets/9'))
+        return new Response(null, { status: 204 })
       if (url.endsWith('/broken'))
         return new Response('not json', { status: 500 })
       return new Response(
