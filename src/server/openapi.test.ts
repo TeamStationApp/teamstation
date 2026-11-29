@@ -21,6 +21,7 @@ import { accountRoutes } from './routes/account'
 import { adminRoutes } from './routes/admin'
 import { apiKeyRoutes } from './routes/apiKeys'
 import { authRoutes } from './routes/auth'
+import { autoDirectorPreviewRoutes } from './routes/autoDirectorPreview'
 import { chatRoutes } from './routes/chat'
 import { chatAttachmentRoutes } from './routes/chatAttachments'
 import { chatEpochRoutes } from './routes/chatEpochs'
@@ -221,6 +222,12 @@ describe('the API document', function () {
       ...routesOf(mediaRoutes(db, media)),
       ...routesOf(liveRoutes(db, live)),
       ...routesOf(directorRoutes(db, live)),
+      ...routesOf(
+        autoDirectorPreviewRoutes({
+          space: media.space,
+          access: async () => 'missing'
+        })
+      ),
       ...routesOf(directorUploadRoutes(db, uploads)),
       ...routesOf(inviteRoutes(db, { sendCode: async () => undefined })),
       ...routesOf(manageRoutes(db, { sendInvite: async () => undefined })),
@@ -297,6 +304,12 @@ describe('the API document', function () {
       ...routesOf(mediaRoutes(db, media)),
       ...routesOf(liveRoutes(db, live)),
       ...routesOf(directorRoutes(db, live)),
+      ...routesOf(
+        autoDirectorPreviewRoutes({
+          space: media.space,
+          access: async () => 'missing'
+        })
+      ),
       ...routesOf(directorUploadRoutes(db, uploads)),
       ...routesOf(inviteRoutes(db, { sendCode: async () => undefined })),
       ...routesOf(manageRoutes(db, { sendInvite: async () => undefined })),
