@@ -168,10 +168,6 @@ const LONG: Record<string, number> = {
   // Its dictated scenarios each wait on the real recogniser and model: just
   // under twenty minutes on a droplet.
   'src/app/scoring/dictationPipeline.e2e.ts': 40 * 60 * 1000,
-  // It reads every chat as each of chat.e2e's profiles until two passes
-  // agree, about twenty minutes a pass on a droplet: a first pass that finds
-  // history locked makes three.
-  'src/app/chat/chatHistory.e2e.ts': 80 * 60 * 1000,
   // Its time-zone, settings and schedule checks run past forty minutes on a
   // busy droplet.
   'src/app/screens/eventInfo2.e2e.ts': 60 * 60 * 1000
@@ -548,11 +544,6 @@ async function main(): Promise<void> {
                   cwd,
                   speech: stack.speech,
                   restartApi: stack.restartApi,
-                  chatSeed: async artifacts => {
-                    chatReset(cwd, artifacts)
-                    stack.reseed()
-                    await stack.restartApi({ speech: stack.speech })
-                  },
                   run: async (path, invocation) =>
                     (await run(path, invocation)).exit
                 })

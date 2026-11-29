@@ -98,3 +98,30 @@ export function roundHalfEven(value: number): number {
   if (gap !== 0.5) return Math.round(value)
   return floor % 2 === 0 ? floor : floor + 1
 }
+
+/**
+ * The most a still glass surface's channels move from one native frame to
+ * the next: iOS 27's glass header and keyboard edge shimmer over unchanged
+ * content (11 levels measured on an iPhone 15); anything that moves changes
+ * far more.
+ */
+export const GLASS_SHIMMER_LEVELS = 16
+
+/**
+ * Whether two frames of one size show the same still screen: every pixel
+ * that differs keeps its alpha and moves at most GLASS_SHIMMER_LEVELS in
+ * each colour channel.
+ */
+export function stillApartFromGlass(a: Raster, b: Raster): boolean {
+  if (a.width !== b.width || a.height !== b.height) return false
+  for (let at = 0; at < a.data.length; at += 4) {
+    if (a.data[at + 3] !== b.data[at + 3]) return false
+    for (let channel = 0; channel < 3; channel++)
+      if (
+        Math.abs(a.data[at + channel] - b.data[at + channel]) >
+        GLASS_SHIMMER_LEVELS
+      )
+        return false
+  }
+  return true
+}

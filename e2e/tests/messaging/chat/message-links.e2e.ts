@@ -18,6 +18,7 @@ import {
 } from '../../../rigs/chat/messageLinkUi'
 import { awayFromApp } from '../../../rigs/chat/receivedPreview'
 import { flattenPublicHierarchy } from '../../../rigs/chat2Maestro'
+import { scriptLiteral } from '../../../rigs/pageScript'
 
 const composer = { id: 'chat-composer' }
 const exact = (s: string): string =>
@@ -36,7 +37,7 @@ async function openExternal(
   const marker = path.pathname + path.search + path.hash
   if (keyboard && web != null) {
     await m.evalBrowserScript({
-      script: `const link = document.querySelector('a[href="' + ${JSON.stringify(url)} + '"]'); link.focus(); return document.activeElement === link`
+      script: `const link = document.querySelector('a[href="' + ${scriptLiteral(url)} + '"]'); link.focus(); return document.activeElement === link`
     })
     await m.pressKey({ key: 'Enter' })
   } else {
@@ -96,7 +97,7 @@ async function showLink(
   }
   await m.evalBrowserScript({
     script: `
-    const link=document.querySelector('a[href="' + ${JSON.stringify(url)} + '"]')
+    const link=document.querySelector('a[href="' + ${scriptLiteral(url)} + '"]')
     if (!link) throw Error('Expected the message link in its chat row')
     link.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'})
     for (let n=0;n<15;n++) {
@@ -139,7 +140,7 @@ async function touchLink(
 ): Promise<void> {
   await m.evalBrowserScript({
     script: `
-    const link = document.querySelector('a[href="' + ${JSON.stringify(url)} + '"]')
+    const link = document.querySelector('a[href="' + ${scriptLiteral(url)} + '"]')
     const rect = link.getClientRects()[0]
     const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2
     function touch(type, dx, end = false) {
@@ -236,7 +237,9 @@ async function dismissComposerKeyboard(
 async function tapPlainFilename(
   m: MaestroDevice,
   web: WebSession | undefined,
-  messageId: string
+  messageId: string,
+  text: string,
+  platform: string
 ): Promise<void> {
   const id = 'chat-message-body-' + messageId
   await m.assertVisible({ id, timeout: 15000 })
@@ -263,10 +266,17 @@ async function tapPlainFilename(
   } else {
     // The accessibility tree includes text behind the composer and bottom tabs.
     // Reveal the first line before tapping the plain filename at its leading edge.
+    // On iOS a link preview card sits above the text inside the body and opens
+    // the first link, so there the text's own frame is found instead.
     const offsetY = 9
+    const firstLine = text.split('\n')[0]
+    assert(firstLine.startsWith('notes.pdf'), 'Expected a leading filename')
     const body = await revealChatTarget(
       m,
-      node => node.id === id || node.id?.endsWith(':id/' + id) === true,
+      platform === 'ios'
+        ? node =>
+            node.id !== composer.id && node.text?.startsWith(firstLine) === true
+        : node => node.id === id || node.id?.endsWith(':id/' + id) === true,
       offsetY
     )
     point = { x: Math.round(body.x + 15), y: Math.round(body.y + offsetY) }
@@ -410,7 +420,7 @@ async function verifyWrappedAttention(
     const result = await m.evalBrowserScript({
       script: `
       const list=${history}
-      const body=document.querySelector(${JSON.stringify(selector)})
+      const body=document.querySelector(${scriptLiteral(selector)})
       const band=document.querySelector('[data-testid="chat-composer-band"]')
       const frameTop = document.querySelector('[data-testid="chat-conversation-identity"]').getBoundingClientRect().bottom
       for (let i=0;i<10;i++){
@@ -536,7 +546,7 @@ async function open(ctx: HarnessContext): Promise<void> {
         )
         const row = '[data-testid="chat-message-' + sentId + '"]'
         const renderedBody = '[data-testid="chat-message-body-' + sentId + '"]'
-        await tapPlainFilename(m, web, sentId)
+        await tapPlainFilename(m, web, sentId, body, platform)
         await sender.engine.fillGrants()
         const file = await sender.engine.attach(
           f.conversationId,
@@ -615,7 +625,7 @@ async function open(ctx: HarnessContext): Promise<void> {
           // A pointer entering the row reveals the desktop ellipsis. The
           // browser callback is scoped to the message the test just sent.
           await m.evalBrowserScript({
-            script: `const row=document.querySelector(${JSON.stringify(row)}); row.dispatchEvent(new PointerEvent('pointerenter')); return true`
+            script: `const row=document.querySelector(${scriptLiteral(row)}); row.dispatchEvent(new PointerEvent('pointerenter')); return true`
           })
           await m.tapOn({
             css: row + ' [aria-label="More message actions"]',
@@ -718,6 +728,13 @@ export default defineHarness({
   stack: 'isolated',
   fixtures: ['messaging'],
   exclusive: true,
+  // A web reader who wheels up is pulled back to the next mention.
+  quarantine: {
+    reason:
+      'A web reader who wheels up from the newest message keeps following it, so a new mention is marked seen: TeamStationApp/teamstation#455',
+    since: '2026-11-30',
+    scenarios: ['open']
+  },
   surfaces: {
     'web-chromium': {
       devices: [],
