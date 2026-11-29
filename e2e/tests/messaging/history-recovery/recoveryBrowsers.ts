@@ -1,0 +1,315 @@
+import assert from 'node:assert/strict'
+import { writeFileSync } from 'node:fs'
+
+import { TeamStationClient } from '../../../../src/common/api'
+import type { FixtureAccount } from '../../../../src/server/dev/fixtures/accounts'
+import { testPasswordKdf } from '../../../../src/test/passwordFixtures'
+import type { MaestroDevice } from '../../../core/maestro'
+import { signedInMark } from '../../../core/signIn'
+import type { HarnessContext, WebSession } from '../../../core/spec'
+import { scriptLiteral } from '../../../rigs/pageScript'
+
+/** One browser profile: a person's own key store, kept for the whole scenario. */
+export interface Profile {
+  key: string
+  label: string
+  m: MaestroDevice
+  web: WebSession
+  /** Whether the application is closed in it (the person is offline). */
+  away: boolean
+}
+
+/**
+ * The `chat-recovery` world on this scenario's stack, and the browsers its
+ * people use. A profile, once made, keeps its key store until the scenario
+ * ends: `close` takes its person offline by leaving the application, and
+ * `attach` with the same label brings them back, the application starting
+ * again from what that profile retained.
+ */
+export interface Recovery {
+  origin: string
+  api: string
+  people: Record<string, FixtureAccount>
+  ids: Record<string, string>
+  /** A signed-in API client of the person `key`, for setup and reading. */
+  as: (key: string) => Promise<TeamStationClient>
+  attach: (key: string, label: string) => Promise<Profile>
+  close: (p: Profile) => Promise<void>
+  /** Closes the browser for good: a device that is replaced, never back. */
+  discard: (p: Profile) => Promise<void>
+  open: (p: Profile, conversationId: string) => Promise<void>
+  body: (p: Profile) => Promise<string>
+  message: (p: Profile, text: string) => Promise<void>
+  send: (p: Profile, text: string) => Promise<void>
+  locked: (p: Profile, texts: string[]) => Promise<void>
+  /** "I can’t reach my other devices", then "Reset chat on this device". */
+  reset: (p: Profile) => Promise<void>
+  /** How many history rows hold each text, in order. */
+  counts: (p: Profile, texts: string[]) => Promise<number[]>
+  writable: (p: Profile) => Promise<boolean>
+  read: (p: Profile, script: string) => Promise<string>
+  shot: (p: Profile, file: string) => Promise<void>
+  record: (file: string, value: unknown) => void
+}
+
+const ROW = '[data-testid^="chat-message-row-"]'
+
+export async function recoveryWorld(ctx: HarnessContext): Promise<Recovery> {
+  const world = await ctx.fixture('chat-recovery')
+  const origin = ctx.stack.origin
+  const api = origin + '/api/v1'
+  const away = ctx.stack.pagesOrigin
+  assert(away != null, 'the stack has no pages stand-in')
+  const profiles = new Map<string, Profile>()
+
+  const as = async (key: string): Promise<TeamStationClient> => {
+    const person = world.accounts[key]
+    assert(person != null, `the chat-recovery world has no ${key}`)
+    const client = new TeamStationClient({
+      baseUrl: api,
+      passwordKdf: testPasswordKdf
+    })
+    await client.signInWithPassword(person.email, person.password)
+    return client
+  }
+  const read = async (p: Profile, script: string): Promise<string> =>
+    String((await p.m.evalBrowserScript({ script })).data)
+  const yes = (value: string): boolean => value === 'true'
+
+  const attach = async (key: string, label: string): Promise<Profile> => {
+    const person = world.accounts[key]
+    assert(person != null, `the chat-recovery world has no ${key}`)
+    const held = profiles.get(label)
+    if (held != null) {
+      assert.equal(held.key, key, 'A profile belongs to one person')
+      assert(held.away, 'The profile is already open')
+      held.away = false
+      await held.m.openLink({ link: origin })
+      await held.m.assertVisible({ text: signedInMark(person), timeout: 30000 })
+      await held.m.openLink({ link: origin + '/chat' })
+      return held
+    }
+    const web = await ctx.browser({ width: 1280, height: 900 })
+    // Every browser is its own chat device, so it gets its own session.
+    const { token } = await new TeamStationClient({
+      baseUrl: api,
+      passwordKdf: testPasswordKdf
+    }).signInWithPassword(person.email, person.password)
+    await web.page.browserContext().setCookie({
+      name: 'ts_session',
+      value: token,
+      domain: new URL(origin).hostname,
+      path: '/',
+      httpOnly: true,
+      secure: true,
+      sameSite: 'Lax'
+    })
+    const p: Profile = { key, label, m: web.m, web, away: false }
+    profiles.set(label, p)
+    await p.m.openLink({ link: origin })
+    await p.m.assertVisible({ text: signedInMark(person), timeout: 30000 })
+    await p.m.openLink({ link: origin + '/chat' })
+    return p
+  }
+  const close = async (p: Profile): Promise<void> => {
+    // A page outside the application: nothing of it runs while away.
+    await p.m.openLink({ link: away + '/offline/' + p.label })
+    await p.m.assertVisible({ text: '/offline/' + p.label, timeout: 15000 })
+    p.away = true
+  }
+  const discard = async (p: Profile): Promise<void> => {
+    await p.web.close()
+    profiles.delete(p.label)
+  }
+  const open = async (p: Profile, id: string): Promise<void> => {
+    await p.m.openLink({ link: origin + '/chat/' + id })
+    await p.m.assertVisible({
+      css: '[data-testid="chat-message-history"]',
+      timeout: 30000
+    })
+  }
+  const body = async (p: Profile): Promise<string> =>
+    await read(p, 'return document.body.innerText')
+  const message = async (p: Profile, text: string): Promise<void> => {
+    const deadline = Date.now() + 30000
+    while (Date.now() < deadline) {
+      const found = await read(
+        p,
+        `return [...document.querySelectorAll('${ROW}')].some(row => row.textContent.includes(${scriptLiteral(text)}))`
+      )
+      if (yes(found)) return
+      await new Promise(resolve => setTimeout(resolve, 100))
+    }
+    throw new Error('Expected message is absent from history: ' + text)
+  }
+  const send = async (p: Profile, text: string): Promise<void> => {
+    await p.m.assertVisible({
+      css: 'textarea[aria-label="Message"]:not([readonly])',
+      timeout: 30000
+    })
+    await p.m.tapOn({ css: 'textarea[aria-label="Message"]' })
+    await p.m.inputText({ text })
+    await p.m.tapOn({ text: 'Send' })
+    await message(p, text)
+  }
+  const locked = async (p: Profile, texts: string[]): Promise<void> => {
+    await p.m.assertVisible({ text: 'Locked message', timeout: 30000 })
+    const shown = await body(p)
+    for (const text of texts)
+      assert(!shown.includes(text), 'Old plaintext exposed before approval')
+  }
+  const reset = async (p: Profile): Promise<void> => {
+    await p.m.assertVisible({ text: 'Link this device', timeout: 30000 })
+    await p.m.tapOn({ text: 'I can’t reach my other devices' })
+    await p.m.tapOn({ text: 'Reset chat on this device' })
+    await p.m.assertVisible({
+      css: '[data-testid="chat-conversation-list"]',
+      timeout: 30000
+    })
+  }
+  const counts = async (p: Profile, texts: string[]): Promise<number[]> =>
+    JSON.parse(
+      await read(
+        p,
+        `return JSON.stringify(${scriptLiteral(texts)}.map(text => [...document.querySelectorAll('${ROW}')].filter(row => row.textContent.includes(text)).length))`
+      )
+    ) as number[]
+  const writable = async (p: Profile): Promise<boolean> =>
+    yes(
+      await read(
+        p,
+        'return !!document.querySelector(\'textarea[aria-label="Message"]:not([readonly]):not([disabled])\')'
+      )
+    )
+  const shot = async (p: Profile, file: string): Promise<void> => {
+    writeFileSync(ctx.artifact(file), await p.m.screenshot())
+  }
+  const record = (file: string, value: unknown): void => {
+    writeFileSync(ctx.artifact(file), JSON.stringify(value, null, 2))
+  }
+  return {
+    origin,
+    api,
+    people: world.accounts,
+    ids: world.ids,
+    as,
+    attach,
+    close,
+    discard,
+    open,
+    body,
+    message,
+    send,
+    locked,
+    reset,
+    counts,
+    writable,
+    read,
+    shot,
+    record
+  }
+}
+
+/** Whether every profile has a conversation list on screen. */
+export async function listed(...ps: Profile[]): Promise<void> {
+  for (const p of ps)
+    await p.m.assertVisible({
+      css: '[data-testid="chat-conversation-list"]',
+      timeout: 30000
+    })
+}
+
+/**
+ * The information panel slides in and loads its members after the safety
+ * words appear: waits until the words hold still and nothing is loading, so
+ * the approval picture shows the whole settled card.
+ */
+export async function settledApproval(
+  r: Recovery,
+  holder: Profile
+): Promise<void> {
+  const deadline = Date.now() + 15000
+  let last = ''
+  let steady = 0
+  while (Date.now() < deadline) {
+    const position = await r.read(
+      holder,
+      "const words=[...document.querySelectorAll('*')].find(node=>node.childElementCount===0&&node.textContent==='OLD SAFETY WORDS');const box=words?.getBoundingClientRect();return JSON.stringify({x:box?.x,y:box?.y,loading:document.body.innerText.includes('Loading…')})"
+    )
+    const state = JSON.parse(position) as { loading: boolean }
+    steady = !state.loading && position === last ? steady + 1 : 0
+    last = position
+    if (steady >= 3) return
+    await new Promise(resolve => setTimeout(resolve, 200))
+  }
+  throw new Error('The approval panel did not settle')
+}
+
+/** Review, then the old safety words, then Approve, on the holder's screen. */
+export async function approve(holder: Profile): Promise<void> {
+  await holder.m.tapOn({ text: 'Review', timeout: 30000 })
+  await holder.m.assertVisible({ text: 'OLD SAFETY WORDS', timeout: 30000 })
+  await holder.m.tapOn({ text: 'Approve', timeout: 30000 })
+}
+
+export const posts = async (
+  client: TeamStationClient,
+  id: string
+): Promise<number> =>
+  (await client.chatMessages(id)).filter(row => row.kind === 'post').length
+
+/** The bodies the segment scenarios send, in their order. */
+export const SEGMENT = {
+  first: 'History from the first segment',
+  second: 'History from the second segment',
+  third: 'Current conversation after reset',
+  during: 'Sending while part of history remains locked'
+}
+
+/**
+ * The original recipient Ha and the first holder Hs enroll; Ha makes a
+ * direct conversation with Hs, Hk and `extra` through the authorized API and
+ * sends the first segment's message through the composer, which Hs reads.
+ * Every message and recovery observation after this goes through the
+ * application's own screens.
+ */
+export async function firstSegment(
+  r: Recovery,
+  extra: string[] = []
+): Promise<{
+  client: TeamStationClient
+  dm: { id: string }
+  old: Profile
+  holderOne: Profile
+}> {
+  const old = await r.attach('Ha', 'recipient-old')
+  const holderOne = await r.attach('Hs', 'first-holder')
+  await listed(holderOne, old)
+  const client = await r.as('Ha')
+  const dm = await client.createDm([
+    r.people.Hs.userId,
+    r.people.Hk.userId,
+    ...extra.map(key => r.people[key].userId)
+  ])
+  await r.open(old, dm.id)
+  await r.send(old, SEGMENT.first)
+  await r.open(holderOne, dm.id)
+  await r.message(holderOne, SEGMENT.first)
+  return { client, dm, old, holderOne }
+}
+
+/**
+ * With both first-segment devices offline, Hk enrolls, finds the history
+ * locked and starts the second segment.
+ */
+export async function secondSegment(
+  r: Recovery,
+  dmId: string
+): Promise<Profile> {
+  const holderTwo = await r.attach('Hk', 'second-holder')
+  await r.open(holderTwo, dmId)
+  await holderTwo.m.assertVisible({ text: 'Locked message', timeout: 30000 })
+  await r.send(holderTwo, SEGMENT.second)
+  assert(!(await r.body(holderTwo)).includes(SEGMENT.first))
+  return holderTwo
+}

@@ -19,7 +19,9 @@ import {
   type Chat2Fixture,
   type Chat2Message,
   fixtureClient,
-  fixtureControl
+  fixtureControl,
+  fixturePeer,
+  requireAfterArchive
 } from '../../../e2e/fixtures/chat2Fixture'
 import {
   androidCaptureImeState,
@@ -46,17 +48,11 @@ import {
   readIosComposerKeyboard,
   recentPickerPhoto
 } from '../../../e2e/rigs/chat2Maestro'
-import { userIdOfGumbo } from '../../common/userId'
-import { Chat2UI } from '../../test/chat2Ui'
-import { encodePng } from '../../test/rasterImage'
-import { backdropOf } from '../components/glassBackdrop'
-import type { GlassViewProps } from '../components/glassViewProps'
-import { tsBallpark } from '../theme/tsBallpark'
-import { tsDark } from '../theme/tsDark'
 import {
   androidMentionHeaderGeometry,
   clearOfTabBar,
   compareIosComposerFrames,
+  type ConversationAccess,
   innermostLabelled,
   iosMentionHeaderGeometry,
   iosSpotlightCaptureGeometry,
@@ -67,11 +63,28 @@ import {
   PHYSICAL_SPOTLIGHT_MS,
   Scenarios,
   submitPasswordSignIn
-} from './chat2.e2e'
+} from '../../../e2e/tests/messaging/conversation/conversationScenarios'
+import { userIdOfGumbo } from '../../common/userId'
+import { Chat2UI } from '../../test/chat2Ui'
+import { encodePng } from '../../test/rasterImage'
+import { backdropOf } from '../components/glassBackdrop'
+import type { GlassViewProps } from '../components/glassViewProps'
+import { tsBallpark } from '../theme/tsBallpark'
+import { tsDark } from '../theme/tsDark'
 import { endsIncomingRun } from './chatMessageRuns'
 import { captureMessageBounds } from './chatMessageSource'
 import { spotlightLayout } from './chatSpotlightModel'
 import { message } from './chatViews.test.helpers'
+
+// Each scenario built here reaches these fakes' fixtures as the private
+// chat2 fixture did.
+const fixtureAccess: ConversationAccess = {
+  peer: fixturePeer,
+  client: fixtureClient,
+  control: fixtureControl,
+  afterArchive: requireAfterArchive,
+  setting: name => process.env[name]
+}
 
 /** Execute the native component at its native bridge boundary, with its own source map. */
 function nativeGlass(
@@ -1714,6 +1727,7 @@ describe('chat native adapter compatibility', function () {
       render()
     }
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui: actual,
       group: 'cnv-group',
       viewerKey: 'Viewer',
@@ -1890,6 +1904,7 @@ describe('chat native adapter compatibility', function () {
       }
     }
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui: actual,
       group: 'cnv-group',
       viewerId,
@@ -2134,6 +2149,7 @@ describe('chat native adapter compatibility', function () {
       }
     }
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui,
       group: 'cnv-resize',
       observations: [],
@@ -2299,6 +2315,7 @@ describe('chat native adapter compatibility', function () {
         editor.value += String(args.text)
     }
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui: actual,
       viewerKey: 'Original',
       observations: [],
@@ -2656,6 +2673,7 @@ describe('chat native adapter compatibility', function () {
       actual,
       calls,
       scenario: Object.assign(Object.create(Scenarios.prototype), {
+        ownAccess: fixtureAccess,
         ui: actual,
         observations: []
       }) as Scenarios
@@ -2740,6 +2758,7 @@ describe('chat native adapter compatibility', function () {
         calls.push(['tap', label])
       }
       const scenario = Object.assign(Object.create(Scenarios.prototype), {
+        ownAccess: fixtureAccess,
         ui: actual
       }) as Scenarios
       await scenario.cancelReply()
@@ -4077,6 +4096,7 @@ describe('chat native adapter compatibility', function () {
       calls.push(id)
     }
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui: actual,
       f: { files: { photo: '/tmp/synthetic-photo.png' } }
     }) as Scenarios
@@ -4108,6 +4128,7 @@ describe('chat native adapter compatibility', function () {
     }
     actual.visible = async () => false
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui: actual,
       f: {
         files: {
@@ -4138,6 +4159,7 @@ describe('chat native adapter compatibility', function () {
     }
     actual.visible = async () => true
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui: actual,
       f: {
         files: {
@@ -4307,6 +4329,7 @@ describe('chat native adapter compatibility', function () {
         calls.push(label)
       }
       const scenario = Object.assign(Object.create(Scenarios.prototype), {
+        ownAccess: fixtureAccess,
         ui: actual,
         observations: []
       }) as Scenarios
@@ -4384,6 +4407,7 @@ describe('chat native adapter compatibility', function () {
       ).not.equals(null)
     }
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui: actual,
       f: { messages: { target } },
       observations: []
@@ -4468,6 +4492,7 @@ describe('chat native adapter compatibility', function () {
           '<div data-testid="chat-message-windowed"><div data-testid="chat-bubble-windowed">Windowed</div></div>'
       }, mountAfter)
     return Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui: actual,
       f: { messages: { target: { id: 'windowed' } } },
       observations: []
@@ -4540,6 +4565,7 @@ describe('chat native adapter compatibility', function () {
       }
     })
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui: actual,
       f: { messages: { target: { id: 'target' } } },
       observations: []
@@ -4631,6 +4657,7 @@ describe('chat native adapter compatibility', function () {
       }
     }
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui: actual,
       f: { messages: { target: { id: 'reader' } } },
       observations: []
@@ -4757,6 +4784,7 @@ describe('chat native adapter compatibility', function () {
       return { element: { text: '👍️' } }
     }
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui: actual,
       viewerId: userIdOfGumbo(1),
       observations: []
@@ -4811,6 +4839,7 @@ describe('chat native adapter compatibility', function () {
           ? [current, end]
           : [current, end, boundary]
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui: actual,
       group: 'conversation',
       viewerId: userIdOfGumbo(1),
@@ -4962,6 +4991,7 @@ describe('chat native adapter compatibility', function () {
     actual.device.assertVisible = async () => {}
     const observations: Array<Record<string, unknown>> = []
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui: actual,
       group: 'conversation',
       observations,
@@ -4996,6 +5026,7 @@ describe('chat native adapter compatibility', function () {
     actual.device.assertVisible = async () => {}
     const observations: Array<Record<string, unknown>> = []
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui: actual,
       group: 'conversation',
       observations,
@@ -5064,6 +5095,7 @@ describe('chat native adapter compatibility', function () {
       if (mode !== 'no-motion') offset -= mode === 'short' ? 10 : 300
     }
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui: actual,
       observations: []
     }) as Scenarios
@@ -5112,6 +5144,7 @@ describe('chat native adapter compatibility', function () {
     let phase = 0
     let reads = 0
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui: actual,
       observations: []
     }) as Scenarios
@@ -6003,6 +6036,7 @@ describe('chat native adapter compatibility', function () {
       calls.push(args)
     }
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui: actual,
       f: { messages: { target: { id: 'synthetic-target' } } },
       group: 'synthetic',
@@ -6050,6 +6084,7 @@ describe('chat native adapter compatibility', function () {
       actual.text = async () => {}
       actual.device.dragAndDrop = async () => {}
       const scenario = Object.assign(Object.create(Scenarios.prototype), {
+        ownAccess: fixtureAccess,
         ui: actual,
         f: { messages: { target: { id: 'synthetic-target' } } },
         group: 'synthetic',
@@ -6165,6 +6200,7 @@ describe('chat native adapter compatibility', function () {
           }
         }
         const scenario = Object.assign(Object.create(Scenarios.prototype), {
+          ownAccess: fixtureAccess,
           ui: actual,
           f: { messages: { target: { id: 'target' } } },
           observations: [],
@@ -6392,6 +6428,7 @@ describe('chat native adapter compatibility', function () {
     let draft = '@Casey L '
     let compactName: string | undefined = 'Casey L'
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui: { draft: async () => draft },
       group: 'group-practice',
       client: async () => ({
@@ -6475,6 +6512,7 @@ describe('chat native adapter compatibility', function () {
       }
     ]
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui: actual,
       viewerId: userIdOfGumbo(9),
       f: {
@@ -6544,6 +6582,7 @@ describe('chat native adapter compatibility', function () {
       return { ...box, y: 100 }
     }
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui: actual,
       viewerId: userIdOfGumbo(9),
       f: {
@@ -6633,6 +6672,7 @@ describe('chat native adapter compatibility', function () {
       }
     }
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui: actual,
       observations: []
     }) as Scenarios
@@ -6667,6 +6707,7 @@ describe('chat native adapter compatibility', function () {
         }
       }
       const scenario = Object.assign(Object.create(Scenarios.prototype), {
+        ownAccess: fixtureAccess,
         ui: actual,
         observations: []
       }) as Scenarios
@@ -6777,6 +6818,7 @@ describe('chat native adapter compatibility', function () {
     }
     actual.shot = async () => {}
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui: actual,
       f: { messages: { target: { id: 'target' } } },
       observations: []
@@ -7058,6 +7100,7 @@ describe('chat native adapter compatibility', function () {
     actual.publicBounds = async () => box
     actual.device.screenshot = async () => captureImages[0]
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui: actual,
       f: { messages: { target: { id: 'target' } } },
       observations: []
@@ -7097,6 +7140,7 @@ describe('chat native adapter compatibility', function () {
       calls.push(args)
     }
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui: actual,
       f: { messages: { long: { id: 'long' } } },
       observations: []
@@ -7167,6 +7211,7 @@ describe('chat native adapter compatibility', function () {
       return box
     }
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui: actual,
       f: { messages: { long: { id: 'long' } } },
       observations: []
@@ -7231,6 +7276,7 @@ describe('chat native adapter compatibility', function () {
         }
         actual.device.assertVisible = async () => ({})
         const scenario = Object.assign(Object.create(Scenarios.prototype), {
+          ownAccess: fixtureAccess,
           ui: actual,
           observations: []
         }) as Scenarios
@@ -7293,6 +7339,7 @@ describe('chat native adapter compatibility', function () {
       height: 56
     })
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui: actual,
       viewerId: userIdOfGumbo(9),
       f: {
@@ -7371,6 +7418,7 @@ describe('chat native adapter compatibility', function () {
       }
     ]
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui: actual,
       viewerId: userIdOfGumbo(9),
       f: {
@@ -8073,6 +8121,7 @@ describe('positive Android IME observations', function () {
     }
     actual.ui.shot = async () => {}
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui: actual.ui,
       observations: []
     }) as Scenarios
@@ -8616,6 +8665,7 @@ describe('identity safety row ownership', () => {
       }
     }) as Chat2UI
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       viewerId: viewer,
       ui,
       observations: [],
@@ -8985,6 +9035,7 @@ describe('native installed legacy reply navigation', () => {
       }
     }) as Chat2UI
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       viewerId: viewer,
       ui,
       observations: [],
@@ -9280,6 +9331,7 @@ describe('I3 native bench cold-link lifecycle', () => {
       }
     }
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui,
       observations: []
     }) as Scenarios
@@ -9366,6 +9418,7 @@ describe('I2 mixed-account legacy reply selection', () => {
     const selected: Chat2Message[] = []
     const stopped = Error('Reply target boundary observed')
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       viewerKey: 'Fresh',
       viewerId: 'usr_11112LJ7YLqvVc8DmhwPNw',
       ui: { surface },
@@ -9658,6 +9711,7 @@ describe('native scenario navigation and mention handoff', function () {
       }
     }) as Chat2UI
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui: actual,
       f: { messages: { target: selected } },
       observations: []
@@ -10013,6 +10067,7 @@ describe('native scenario navigation and mention handoff', function () {
     }) as Chat2UI
     const stopped = Error('Actual I2 append boundary reached')
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui: actual,
       viewerKey: 'Fresh',
       viewerId: freshId,
@@ -10184,6 +10239,7 @@ describe('native scenario navigation and mention handoff', function () {
     }
     const own = { rotateUserKey: async () => 2 }
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       viewerKey: 'Fresh',
       viewerId: freshId,
       group: 'cg-fixture',
@@ -10389,6 +10445,7 @@ describe('iOS spotlight backdrop dismissal', () => {
       }
     }) as Chat2UI
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui,
       observations: []
     }) as Scenarios
@@ -10658,6 +10715,7 @@ describe('web virtualized history target search', function () {
       }
     }) as Chat2UI
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui,
       f: { messages: { target } },
       observations: []
@@ -10984,6 +11042,7 @@ describe('native absent history paging', function () {
       }
     }) as Chat2UI
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui,
       f: { messages: { target } },
       observations: []
@@ -11436,6 +11495,7 @@ describe('native E5 exact old outgoing quote route', function () {
       }
     }
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui: actual,
       viewerId,
       group: 'cnv_quote_unit',
@@ -11671,6 +11731,7 @@ describe('native pinned jump settlement', function () {
       }
     }) as Chat2UI
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui,
       observations: [],
       f: { messages: { target } },
@@ -11985,6 +12046,7 @@ describe('native earlier-control exact-target handoff', function () {
       }
     }) as Chat2UI
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui,
       f: { messages: { target } },
       observations: []
@@ -12187,6 +12249,7 @@ describe('web post-lifecycle continuity public device ownership', function () {
       }
     }) as Chat2UI
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui
     }) as Scenarios
     return {
@@ -12377,6 +12440,7 @@ describe('web post-lifecycle continuity cryptographic preconditions', function (
     }
     return {
       scenario: Object.assign(Object.create(Scenarios.prototype), {
+        ownAccess: fixtureAccess,
         viewerId
       }) as Scenarios,
       state,
@@ -12900,6 +12964,7 @@ describe('E5 exact touch quick-reaction toggle', () => {
       }
     }
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui,
       f: { messages: { target: { id: 'synthetic-target' } } },
       group: 'synthetic',
@@ -13039,6 +13104,7 @@ describe('E8 first sign-in with locked history', () => {
         }
       }
       const scenario = Object.assign(Object.create(Scenarios.prototype), {
+        ownAccess: fixtureAccess,
         ui,
         observations: [],
         accountVisible: async () => {},
@@ -13141,6 +13207,7 @@ describe('I2 descriptor-bound retained target session', () => {
       }
     } as unknown as Chat2UI
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui,
       viewerKey: 'Willie',
       viewerId: userIdOfGumbo(9),
@@ -13311,6 +13378,7 @@ describe('E3 autofocus proof before targeted composer entry', function () {
       }
     }) as Chat2UI
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui,
       observations: [],
       f: { messages: { target: { id: 'msg-reply-fixture' } } },
@@ -13492,6 +13560,7 @@ describe('web large-text zoomed control captures', function () {
     }
     const observations: Array<Record<string, unknown>> = []
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui,
       observations
     }) as Scenarios
@@ -14404,6 +14473,7 @@ describe('native below-reader attention count', function () {
       ]
     })
     return Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui,
       observations: []
     }) as Scenarios
@@ -14710,6 +14780,7 @@ describe('iOS tall source above the reader', function () {
       }
     })
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui,
       observations: [],
       targetBounds: async (id: string) => {
@@ -14760,6 +14831,7 @@ describe('iOS drags that opened message actions', function () {
       }
     })
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui,
       observations: [],
       dismiss: async () => {
@@ -14830,6 +14902,7 @@ describe('native framing that opened message actions', function () {
       }
     })
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui,
       observations: [],
       f: { messages: { target } },
@@ -14882,6 +14955,7 @@ describe('native framing that opened message actions', function () {
       }
     })
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui,
       observations: [],
       f: { messages: { target } },
@@ -15174,6 +15248,7 @@ describe('phone Sign out against the floating tab bar', function () {
     }
     return {
       scenario: Object.assign(Object.create(Scenarios.prototype), {
+        ownAccess: fixtureAccess,
         ui,
         observations: []
       }) as Scenarios,
@@ -15249,6 +15324,7 @@ describe('photo attachment on a phone without a media API', function () {
     }
     return {
       scenario: Object.assign(Object.create(Scenarios.prototype), {
+        ownAccess: fixtureAccess,
         ui,
         observations: [],
         f: {
@@ -15329,6 +15405,7 @@ describe('settled pinned-list row', function () {
     }
     return {
       scenario: Object.assign(Object.create(Scenarios.prototype), {
+        ownAccess: fixtureAccess,
         ui,
         observations: []
       }) as Scenarios,
@@ -15433,6 +15510,7 @@ describe('phone reach of a far native anchor', function () {
     }) as Chat2UI
     return {
       scenario: Object.assign(Object.create(Scenarios.prototype), {
+        ownAccess: fixtureAccess,
         ui,
         observations: []
       }) as Scenarios,
@@ -15627,6 +15705,7 @@ describe('phone climb to an unmounted earlier control', function () {
     })
     return {
       scenario: Object.assign(Object.create(Scenarios.prototype), {
+        ownAccess: fixtureAccess,
         ui,
         observations: []
       }) as Scenarios,
@@ -15743,6 +15822,7 @@ describe('phone climb to an unmounted earlier control', function () {
     })
     return {
       scenario: Object.assign(Object.create(Scenarios.prototype), {
+        ownAccess: fixtureAccess,
         ui,
         observations: []
       }) as Scenarios,
@@ -15855,6 +15935,7 @@ describe('phone search of a loaded newest-page post', function () {
     }
     return {
       scenario: Object.assign(Object.create(Scenarios.prototype), {
+        ownAccess: fixtureAccess,
         ui,
         observations: []
       }) as Scenarios,
@@ -15936,6 +16017,7 @@ describe('phone search of a loaded newest-page post', function () {
     }
     return {
       scenario: Object.assign(Object.create(Scenarios.prototype), {
+        ownAccess: fixtureAccess,
         ui,
         observations: [],
         f: { messages: {} },
@@ -15981,6 +16063,7 @@ describe('chat newest post', function () {
   it("reads a chat's newest post through the protocol peer", async function () {
     const opened: string[] = []
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       protocolPeer: async () => ({
         engine: {
           open: async (conversation: string) => {
@@ -15995,6 +16078,7 @@ describe('chat newest post', function () {
   })
   it('refuses an empty chat', async function () {
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       protocolPeer: async () => ({
         engine: { open: async () => ({ messages: [] }) }
       })
@@ -16066,6 +16150,7 @@ describe('phone whole-point landing margin', function () {
     }) as Chat2UI
     return {
       scenario: Object.assign(Object.create(Scenarios.prototype), {
+        ownAccess: fixtureAccess,
         ui,
         observations: []
       }) as Scenarios,
@@ -16138,6 +16223,7 @@ describe('Android reader-tall slow approach', function () {
       }
     }) as Chat2UI
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui,
       observations: []
     }) as Scenarios
@@ -16168,6 +16254,7 @@ describe('app-header Back on native', function () {
     }
     return {
       scenario: Object.assign(Object.create(Scenarios.prototype), {
+        ownAccess: fixtureAccess,
         ui
       }) as Scenarios,
       calls
@@ -16235,6 +16322,7 @@ describe('phone hold point', function () {
       ]
     }
     return Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui,
       observations: []
     }) as Scenarios
@@ -16261,6 +16349,7 @@ describe('newest-page side of a post', function () {
   ] as const)
     it(`places ${id} on the ${String(side)} side`, async function () {
       const scenario = Object.assign(Object.create(Scenarios.prototype), {
+        ownAccess: fixtureAccess,
         group: 'cnv_group',
         observations: [],
         protocolPeer: async () => ({
@@ -16478,6 +16567,7 @@ describe('Android loaded-row sweep', function () {
       }
     }
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui,
       observations: []
     }) as Scenarios
