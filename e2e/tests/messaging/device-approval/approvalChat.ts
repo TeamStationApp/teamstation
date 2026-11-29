@@ -1,0 +1,195 @@
+import assert from 'node:assert/strict'
+import { mkdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+
+import { navTabId } from '../../../../src/app/components/tabBarModel'
+import { asUserId } from '../../../../src/common/userId'
+import type { SeedTablePerson } from '../../../../src/test/chatSeedTable'
+import type { HarnessContext, WebSession } from '../../../core/spec'
+import {
+  type ChatLinkFixture,
+  providerFor
+} from '../../../rigs/chat/messageLinkFixture'
+import { type ChatDevice, chatLinkUi } from '../../../rigs/chat/messageLinkUi'
+import { flattenPublicHierarchy } from '../../../rigs/chat2Maestro'
+
+/** The window the approval scenarios read the chat in, a large phone's. */
+export const PHONE_WINDOW = { width: 430, height: 932 }
+
+/** The `device-approval` world's season chats start with this title. */
+export const SEASON_TITLE = 'Spring 2027 - Harbor League.*'
+
+export type Provider = Awaited<ReturnType<typeof providerFor>>
+
+export interface ApprovalWorld {
+  f: ChatLinkFixture
+  /** The approver's direct conversation with Lou. */
+  conversationId: string
+  /** The season's Announcements chat. */
+  seasonConversationId: string
+  /** The app's short labels for the two teammates: `Lou G`, `Willie M`. */
+  lou: string
+  willie: string
+  /** Lou's full name, which a direct conversation's identity shows. */
+  louName: string
+}
+
+/** The app's short label for a person: first name and last initial. */
+export function shortLabel(person: SeedTablePerson): string {
+  const [first, ...rest] = person.name.split(' ')
+  const last = rest.join(' ')
+  assert(first !== '' && last !== '', 'a fixture person has two names')
+  return `${first} ${last[0]}`
+}
+
+/**
+ * The `device-approval` world seeded on this scenario's stack: the
+ * approver is the chat's observer and Lou its sender, so a provider for
+ * either holds that person's chat identity under the run directory.
+ */
+export async function approvalWorld(
+  ctx: HarnessContext
+): Promise<ApprovalWorld> {
+  const world = await ctx.fixture('device-approval')
+  const keysDir = join(ctx.runDir, 'chat-keys')
+  mkdirSync(keysDir, { recursive: true, mode: 0o700 })
+  const people: Record<string, SeedTablePerson> = {}
+  for (const actor of ['approver', 'lou', 'willie']) {
+    const account = world.accounts[actor]
+    assert(account != null, `the device-approval world has no ${actor}`)
+    people[actor] = {
+      userId: asUserId(account.userId),
+      name: account.displayName,
+      email: account.email,
+      password: account.password
+    }
+  }
+  const conversationId = world.ids.conversation
+  const seasonConversationId = world.ids.seasonConversation
+  assert(conversationId != null && seasonConversationId != null)
+  return {
+    f: {
+      origin: ctx.stack.origin,
+      people,
+      keysDir,
+      observer: { actor: 'approver', keyFile: join(keysDir, 'approver.json') },
+      sender: { actor: 'lou', keyFile: join(keysDir, 'lou.json') },
+      conversationId
+    },
+    conversationId,
+    seasonConversationId,
+    lou: shortLabel(people.lou),
+    willie: shortLabel(people.willie),
+    louName: people.lou.name
+  }
+}
+
+/** Runs `body` with providers for the approver and Lou, stopped after. */
+export async function withProviders(
+  w: ApprovalWorld,
+  body: (approver: Provider, lou: Provider) => Promise<void>
+): Promise<void> {
+  const approver = await providerFor(w.f, w.f.observer)
+  try {
+    const lou = await providerFor(w.f, w.f.sender)
+    try {
+      await body(approver, lou)
+    } finally {
+      lou.engine.stop()
+      await lou.engine.idle()
+    }
+  } finally {
+    approver.engine.stop()
+    await approver.engine.idle()
+  }
+}
+
+export type ChatPlatform = 'ios' | 'android' | 'web'
+
+export function platformOf(ctx: HarnessContext): ChatPlatform {
+  return ctx.surface === 'ios-app'
+    ? 'ios'
+    : ctx.surface === 'android-app'
+      ? 'android'
+      : 'web'
+}
+
+/**
+ * The approver's chat on this surface, signed in and approved by the
+ * approver's provider, opened at their conversation with Lou. A browser
+ * reads it in a phone-sized window.
+ */
+export async function approvedChat(
+  ctx: HarnessContext,
+  w: ApprovalWorld,
+  approver: Provider
+): Promise<{ m: ChatDevice; web?: WebSession; platform: ChatPlatform }> {
+  const platform = platformOf(ctx)
+  const ui = await chatLinkUi(ctx, w.f, approver, platform)
+  if (ui.web != null) await ui.web.resize(PHONE_WINDOW)
+  await ui.enter()
+  return { m: ui.m, web: ui.web, platform }
+}
+
+/**
+ * A browser signed in as the approver, its session cookie set before its
+ * first page, that has not asked to read the chats yet.
+ */
+export async function unapprovedBrowser(
+  ctx: HarnessContext,
+  w: ApprovalWorld,
+  approver: Provider
+): Promise<{ m: ChatDevice; web: WebSession }> {
+  const ui = await chatLinkUi(ctx, w.f, approver, 'web')
+  assert(ui.web != null)
+  await ui.web.resize(PHONE_WINDOW)
+  return { m: ui.m, web: ui.web }
+}
+
+/**
+ * Runs `script`'s body in the page and answers what it returned, through
+ * maestro-d's `evalBrowserScript`.
+ */
+export async function readPage<T>(m: ChatDevice, script: string): Promise<T> {
+  const result = await m.evalBrowserScript({
+    script: `return JSON.stringify(await (async () => {${script}})())`
+  })
+  return JSON.parse(String(result.data)) as T
+}
+
+/** Answers the app's notification ask Not Now if it comes up within `ms`. */
+export async function dismissNotificationAsk(
+  m: ChatDevice,
+  ms = 10000
+): Promise<void> {
+  try {
+    await m.assertVisible({ id: 'notification-ask-not-now', timeout: ms })
+  } catch {
+    return
+  }
+  // The sheet slides up: a tap while it moves can land beside the button.
+  await delay(800)
+  await m.tapOn({ id: 'notification-ask-not-now', timeout: 5000 })
+}
+
+/**
+ * Brings the phone from a conversation back to the chat list, as a person
+ * does: Back while there is one, then the Chat tab.
+ */
+export async function nativeChatList(m: ChatDevice): Promise<void> {
+  await m.hideKeyboard()
+  for (let depth = 0; depth < 3; depth++) {
+    const nodes = flattenPublicHierarchy(await m.hierarchy())
+    if (!nodes.some(node => node.text === 'Back')) break
+    // A screen on its way out can still list its Back for a moment.
+    try {
+      await m.tapOn({ text: 'Back', timeout: 3000 })
+    } catch (error) {
+      const now = flattenPublicHierarchy(await m.hierarchy())
+      if (now.some(node => node.text === 'Back')) throw error
+      break
+    }
+  }
+  await m.tapOn({ id: navTabId('chat'), timeout: 15000 })
+}
