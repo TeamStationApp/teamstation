@@ -39,6 +39,9 @@ const getContext = HTMLCanvasElement.prototype.getContext
 
 const UNREACHABLE = 'Cannot reach TeamStation'
 
+/** The client's first wait before reading a refused copy again. */
+const REFRESH_RETRY_MS = 100
+
 async function settle(ms = 50): Promise<void> {
   await act(async () => {
     await new Promise(resolve => setTimeout(resolve, ms))
@@ -113,7 +116,7 @@ describe('a game under way, read ahead and opened with no signal', function () {
         return await openCacheStore(executor)
       },
       outbox: { setTimer: () => 0, clearTimer: () => undefined },
-      refreshRetryMs: 100
+      refreshRetryMs: REFRESH_RETRY_MS
     })
     client.openFor('usr_scorer')
     if (prefetch) await prepareOffline(client)
@@ -489,23 +492,30 @@ describe('a game under way, read ahead and opened with no signal', function () {
     net.refused.set('/games/g1/plans', 503)
     net.hold = undefined
     release()
-    // When each read of the plan sets out, watched over the waits of 100,
-    // 200 and 400 ms the client takes.
-    const times: number[] = []
-    const started = Date.now()
-    let seen = 0
-    while (Date.now() - started < 1500) {
-      const count = net.requested.filter(
-        path => path === '/games/g1/plans'
-      ).length
-      for (; seen < count; seen++) times.push(Date.now())
-      await settle(5)
-    }
-    const gaps = times.slice(1).map((at, index) => at - times[index])
-    expect(gaps.length, 'tried again, then given up').within(2, 4)
-    // Each wait longer than the one before.
-    for (let at = 1; at < gaps.length; at++)
-      expect(gaps[at]).greaterThan(gaps[at - 1] * 1.5)
+    // Watched over the waits of 100, 200 and 400 ms the client takes.
+    await settle(1500)
+    // Each wait, from the first refusal back since the read before set out
+    // to the next read setting out. The reads held before the release set
+    // out together, and their refusals came back only after it.
+    const plans = net.reads.filter(read => read.path === '/games/g1/plans')
+    const waits = plans.slice(1).flatMap((read, index) => {
+      const refused = plans
+        .map(earlier => earlier.refusedAt)
+        .filter(
+          (at): at is number =>
+            at != null && at >= plans[index].sentAt && at <= read.sentAt
+        )
+      return refused.length === 0 ? [] : [read.sentAt - Math.min(...refused)]
+    })
+    expect(waits.length, 'tried again, then given up').within(2, 3)
+    // Each wait twice the one before. A timer fires late on a loaded machine,
+    // never more than a moment early: the first wait is the short one, and
+    // each is at least as long as the client means it to be.
+    expect(waits[0], 'the first wait').below(REFRESH_RETRY_MS * 2)
+    for (let at = 0; at < waits.length; at++)
+      expect(waits[at], `wait ${at + 1}`).at.least(
+        REFRESH_RETRY_MS * 2 ** at - 5
+      )
     net.requested.length = 0
     await settle(900)
     expect(net.requested, 'given up').not.includes('/games/g1/plans')
