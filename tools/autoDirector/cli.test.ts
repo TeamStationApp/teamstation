@@ -34,6 +34,7 @@ function deps(overrides: Partial<Deps> = {}): {
       remote: () => ({ status: 0, stdout: '[]' }),
       writeSecret: () => {},
       readText: () => '{}',
+      review: async () => 'http://127.0.0.1:1/',
       sleep: async () => {},
       now: () => new Date('2026-11-28T20:00:00Z'),
       ...overrides
