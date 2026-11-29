@@ -87,6 +87,10 @@ import { adminRoutes } from './routes/admin'
 import { apiKeyRoutes } from './routes/apiKeys'
 import { appLinkRoutes } from './routes/appLinks'
 import { authRoutes } from './routes/auth'
+import {
+  autoDirectorPreviewRoutes,
+  gameAccess
+} from './routes/autoDirectorPreview'
 import { chatRoutes } from './routes/chat'
 import { chatAttachmentRoutes } from './routes/chatAttachments'
 import { chatEpochRoutes } from './routes/chatEpochs'
@@ -1065,6 +1069,15 @@ function runWorker(): void {
     })
   )
   app.use('/api/v1', mediaRoutes(db, mediaContext))
+  if (serverConfig.autoDirectorPreview) {
+    app.use(
+      '/api/v1',
+      autoDirectorPreviewRoutes({
+        space: mediaContext.space,
+        access: gameAccess(db)
+      })
+    )
+  }
   app.use('/api/v1', liveRoutes(db, liveRouteOptions()))
   app.use(
     '/api/v1',
