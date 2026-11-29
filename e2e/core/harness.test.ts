@@ -896,6 +896,14 @@ describe('the needs vocabulary', function () {
     )
     expect(dictation.stack).equals('isolated')
     expect(dictation.services).deep.equals(['real-dictation'])
+    const maps = normalizedNeeds(
+      specWith(async () => undefined, {
+        stack: 'none',
+        services: ['google-maps']
+      })
+    )
+    expect(maps.stack).equals('isolated')
+    expect(maps.services).deep.equals(['google-maps'])
     expect(mapService('web')).equals(undefined)
     const none = normalizedNeeds(
       specWith(async () => undefined, { stack: 'none', services: [] })
