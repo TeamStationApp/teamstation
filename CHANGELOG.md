@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.5.0 (2026-11-28)
+
 - added: The phone tab bar supports dragging between labelled destinations and compacts as you scroll. On iOS 26 and later it uses native Liquid Glass in TeamStation’s theme. Reduced transparency gives the bar an opaque background
 - added: Scoring on an iPad or a wide window: the whole field, with the scoring log and the box score in a column on the right.
 - added: Scorers can end a live game during any play, see what will go in the scorebook, and undo the final after reopening the game
@@ -60,11 +62,10 @@
 - changed: A guardian must be an adult, and coaches no longer see or set players' birth months
 - changed: The 13+ consent sheet is gone, along with the account setting behind it
 - changed: In the iPhone and Android apps, the age modal's birth year and month are wheels, starting 10 years back; on an iPhone, Apple's age range (under 13, 13 to 15, 16 to 17, or 18 and older) skips the modal for an adult and offers a teenager only the years their range allows
-- fixed: The API rate-limit tests no longer fail GitHub Code Quality, which checks merges to develop
+- changed: Test infrastructure: the end-to-end harness has an entry the devops runner calls, with needs, navigation checks, a fault server that can refuse scoring edits and real dictation on pool stacks, and the flaky declared-age, lineup, live roster, soak, rate-limit and Valkey tests are fixed
 - fixed: Live scoring: pitches scored offline reach viewers together when the scorer reconnects, and the live view catches up quickly.
 - fixed: Scoring: the field fits between the scoreboard and the pitch buttons on every screen size; home plate is never under the buttons.
 - fixed: The scoreboard keeps its width as scores, player names and radar speeds change
-- changed: The two-hour streaming test signs in through the same password form as a viewer and pairs the TV from its on-screen code
 - fixed: Letting go of slow motion in a multi-camera game restores each camera’s previous speed and the next tap responds immediately
 - fixed: The Apple TV sign-in screen says its code is eight letters, entered under Account, TeamStation TV
 - fixed: Tapping a highlight or seeking in a recorded game starts playing at once, instead of hanging on "Camera loading…"
@@ -72,12 +73,11 @@
 - fixed: Scoring opens at once from what the phone or tab holds, with a pitch still on its way to the server, instead of waiting on a slow server
 - fixed: A tab or phone left open on a busy schedule no longer reads every game again and again
 - fixed: Closing the scoring screen with no connection no longer keeps asking the server for the time
+- fixed: Web chat opens within a second of signing in, and chat keys saved as the page is left are no longer lost
 - fixed: Web scorers can record the next pitch after a strikeout even when the field redraws slowly
-- fixed: The lineup dictation and live roster end-to-end tests run again, with no false timeout after switching games
 - fixed: Mason builds install Socket CLI 1.16.1: 1.17.0 refused the credential builds without a Socket token use, and every iOS and Android build failed installing dependencies
 - fixed: On Android, a landscape full-screen video with one angle draws the scoreboard at the node's Single camera placement, as iOS and the web do, instead of below the hidden status bar
 - fixed: The scoreboard's ball-strike count stays on one line, "0-0" with the out dots below it, instead of wrapping after its hyphen
-- fixed: The Valkey enqueue tests no longer fail CI when the clock passes a millisecond between setting a command's deadline and giving its first try the time left
 - fixed: The phone build's type check, `npm run typecheck.native`, passes with no errors
 
 ## 1.4.0 (2026-11-21)
