@@ -17,6 +17,8 @@
   @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
   #frame { position: relative; overflow: hidden; border-radius: 6px; }
   #picture { width: 100%; height: auto; background: #000; display: block; }
+  #zoom { position: absolute; top: 6px; width: 42%; aspect-ratio: 1; border: 2px solid #fff; border-radius: 6px; background-color: #000; background-repeat: no-repeat; box-shadow: 0 2px 10px rgba(0, 0, 0, .5); pointer-events: none; overflow: hidden; }
+  #zoomBox { position: absolute; outline: 1px solid #ff2bd6; outline-offset: 3px; }
   #mark { position: absolute; outline: 3px solid #ff2bd6; outline-offset: 3px; box-shadow: 0 0 0 9999px rgba(0, 0, 0, .35); pointer-events: none; }
   aside { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 12px; align-self: start; }
   aside h2 { font-size: 14px; margin: 0 0 8px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
@@ -49,7 +51,7 @@
 <body>
 <header><h1 id="title">Gold Review</h1><span id="progress"></span></header>
 <main>
-  <div id="shot"><div id="frame"><img id="picture" alt="The item under review"><div id="mark" hidden></div></div></div>
+  <div id="shot"><div id="frame"><img id="picture" alt="The item under review"><div id="mark" hidden></div><div id="zoom" hidden><div id="zoomBox"></div></div></div></div>
   <aside>
     <h2 id="heading"></h2>
     <div id="rows"></div>
@@ -169,9 +171,44 @@ function renderActions(item) {
   }
 }
 
+// The zoom shows the clean frame (frames/<id>.jpg, no drawn boxes) around the selected box, magnified,
+// in the corner away from it, with a thin outline drawn outside the box so it never hides what it marks.
+const frameLoaded = {}
+function zoomBox(target) {
+  const zoom = document.getElementById('zoom')
+  const item = current()
+  const url = item == null ? '' : `/pictures/frames/${encodeURIComponent(item.id)}.jpg`
+  if (target == null || frameLoaded[url] === false) { zoom.hidden = true; return }
+  if (frameLoaded[url] !== true) {
+    const probe = new Image()
+    probe.onload = () => { frameLoaded[url] = true; if (current() === item) zoomBox(item.boxes[box]) }
+    probe.onerror = () => { frameLoaded[url] = false; zoom.hidden = true }
+    probe.src = url
+    zoom.hidden = true
+    return
+  }
+  const [x1, y1, x2, y2] = target.xyxy
+  const side = Math.max(40, (x2 - x1) * 4, (y2 - y1) * 1.6)
+  const left = Math.min(Math.max((x1 + x2) / 2 - side / 2, 0), FRAME.width - side)
+  const top = Math.min(Math.max((y1 + y2) / 2 - side / 2, 0), FRAME.height - side)
+  zoom.hidden = false
+  zoom.style.left = (x1 + x2) / 2 > FRAME.width / 2 ? '6px' : ''
+  zoom.style.right = (x1 + x2) / 2 > FRAME.width / 2 ? '' : '6px'
+  const px = zoom.clientWidth / side
+  zoom.style.backgroundImage = `url("${url}")`
+  zoom.style.backgroundSize = `${FRAME.width * px}px ${FRAME.height * px}px`
+  zoom.style.backgroundPosition = `${-left * px}px ${-top * px}px`
+  const inner = document.getElementById('zoomBox')
+  inner.style.left = `${(x1 - left) * px}px`
+  inner.style.top = `${(y1 - top) * px}px`
+  inner.style.width = `${(x2 - x1) * px}px`
+  inner.style.height = `${(y2 - y1) * px}px`
+}
+
 function markBox(target) {
   const mark = document.getElementById('mark')
   mark.hidden = target == null
+  zoomBox(target)
   if (target == null) return
   const [x1, y1, x2, y2] = target.xyxy
   mark.style.left = `${(x1 / FRAME.width) * 100}%`
