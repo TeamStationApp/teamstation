@@ -8,6 +8,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import {
   type GameLineupsResponse,
   REQUEST_DEADLINE_MS,
+  type RosterEntry,
   type TeamStationClient
 } from '../../common/api'
 import { HttpError } from '../../common/errors'
@@ -22,7 +23,8 @@ import {
   ScoringSession as GameSession,
   type StoredGame
 } from '../../common/scoring/session'
-import { setupOf } from '../../common/scoring/state'
+import { appearedIn, reconcileRoster } from '../../common/scoring/startingSetup'
+import { setupOf, type Side } from '../../common/scoring/state'
 import {
   namesIn,
   withNames,
@@ -200,6 +202,11 @@ async function scoring(
     /** The home side's column every inning download answers, if any. */
     homeColumn?: { value: readonly PlanCell[] | null }
     dictation?: boolean
+    /**
+     * The team rosters a read reconciles the game with, as the app's source
+     * does (`reconcileSetup`): the test can change them between reads.
+     */
+    rosters?: { value: Record<Side, RosterEntry[]> }
   } = {}
 ): Promise<{
   /** Each inning column the screen downloaded, as `team inning`. */
@@ -247,12 +254,30 @@ async function scoring(
   }
   const reloads: boolean[] = []
   let opened: GameSession | undefined
+  const rosters = options.rosters
   const open = async (): Promise<GameSession> =>
-    await GameSession.open(store, 'g1', {
-      gamePk: 'g1',
-      teams: teamsOf(gameFixture),
-      setup: startingSetup(gameFixture, scoringRoster(1), scoringRoster(10))
-    })
+    await GameSession.open(
+      store,
+      'g1',
+      {
+        gamePk: 'g1',
+        teams: teamsOf(gameFixture),
+        setup: startingSetup(gameFixture, scoringRoster(1), scoringRoster(10))
+      },
+      rosters == null
+        ? {}
+        : {
+            reconcileSetup: (setup, state) =>
+              reconcileRoster(
+                setup,
+                teamsOf(gameFixture),
+                rosters.value,
+                { away: [], home: [] },
+                { away: [], home: [] },
+                appearedIn(state)
+              )
+          }
+    )
   const source: ScoringSource = {
     persistent: true,
     open: async () => {
@@ -1312,6 +1337,95 @@ describe('the scoring screen on the game socket', function () {
     await click('Undo Set team roster')
     await click('Undo Ball')
     expect(document.body.textContent).includes('0 balls 0 strikes')
+  })
+
+  /** The fixture's rosters, the home side's with a player added to it. */
+  const grownRosters = (): Record<Side, RosterEntry[]> => {
+    const home = scoringRoster(10)
+    return {
+      away: scoringRoster(1),
+      home: [...home, { ...home[8], gumboId: 30, shortName: 'Player 30' }]
+    }
+  }
+
+  it('keeps its Undo when a read only reconciles the team rosters', async function () {
+    const rosters = {
+      value: { away: scoringRoster(1), home: scoringRoster(10) }
+    }
+    const { changes, other, session } = await scoring({ rosters })
+    await click('Ball')
+    await session().flush()
+    expect(shown('Undo Ball')).equals(true)
+    // The home team takes on a player: a read reconciles the game with him.
+    rosters.value = grownRosters()
+    await changes.plays()
+    expect(shown('Undo Ball')).equals(true)
+    expect(shown('Undo Last play')).equals(false)
+    expect(document.body.textContent).includes('1 balls 0 strikes')
+    expect(session().state.gameData.players[30]?.fullName).equals('Player 30')
+    await click('Undo Ball')
+    expect(document.body.textContent).includes('0 balls 0 strikes')
+    await settle()
+    await session().flush()
+    const saved = await other()
+    expect(
+      saved.actions.filter(action => action.type !== 'lineup')
+    ).deep.equals([])
+  })
+
+  it('keeps the Undo of its roster save when a read reconciles the team rosters', async function () {
+    const rosters = {
+      value: { away: scoringRoster(1), home: scoringRoster(10) }
+    }
+    const { changes, session } = await scoring({ rosters })
+    await click('Ball')
+    await click('Open scoring menu')
+    await click('Set Team Rosters')
+    await settle()
+    const last = [
+      ...document.querySelectorAll<HTMLElement>('[aria-label^="Reorder "]')
+    ].at(-1)!
+    for (const key of ['Enter', 'ArrowUp', 'Enter'])
+      await act(async () => {
+        last.dispatchEvent(
+          new window.KeyboardEvent('keydown', { key, bubbles: true })
+        )
+      })
+    await click('Save Rosters')
+    await settle()
+    await session().flush()
+    expect(shown('Undo Set team roster')).equals(true)
+    rosters.value = grownRosters()
+    await changes.plays()
+    expect(shown('Undo Set team roster')).equals(true)
+    await click('Undo Set team roster')
+    await click('Undo Ball')
+    expect(document.body.textContent).includes('0 balls 0 strikes')
+  })
+
+  it('starts again from another scorer’s plays when a read also reconciles the rosters', async function () {
+    const rosters = {
+      value: { away: scoringRoster(1), home: scoringRoster(10) }
+    }
+    const { changes, other, session } = await scoring({ rosters })
+    await click('Ball')
+    await session().flush()
+    const peer = await other()
+    peer.apply({ type: 'pitch', call: 'C' })
+    await peer.flush()
+    rosters.value = grownRosters()
+    await changes.plays()
+    expect(document.body.textContent).includes('1 balls 1 strikes')
+    // The screen starts again from the server's game: its Ball is history.
+    expect(shown('Undo Ball')).equals(false)
+    expect(
+      session()
+        .actions.filter(action => action.type !== 'lineup')
+        .map(action => action)
+    ).deep.equals([
+      { type: 'pitch', call: 'B' },
+      { type: 'pitch', call: 'C' }
+    ])
   })
 
   it('waits for rest: a play being entered, or a sheet open', async function () {
