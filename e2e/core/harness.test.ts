@@ -15,6 +15,7 @@ import { defineSplash, targetFor } from '../rigs/app/splash'
 import { Checkpoints } from './checkpoint'
 import { caughtByLayer, detectRow } from './detectRow'
 import {
+  CONTROL_TIMEOUTS_MS,
   type Handoff,
   handoffProblem,
   HARNESS_VERSION,
@@ -1523,6 +1524,42 @@ describe('the stack control client', function () {
     expect(message).equals(
       "the stack's control answered GET push?since=0 with 404: gone"
     )
+  })
+
+  it('waits out a remux that encodes inside the request, and gives up other calls sooner', async function () {
+    // A stack that takes 60 ms to answer anything, and drops a call whose
+    // client gave up, as a socket closed under it would.
+    const fetchFn = (async (_url: string, init: RequestInit) =>
+      await new Promise<Response>((resolve, reject) => {
+        const answer = setTimeout(() => {
+          resolve(new Response('{}'))
+        }, 60)
+        init.signal?.addEventListener('abort', () => {
+          clearTimeout(answer)
+          reject(init.signal?.reason)
+        })
+      })) as unknown as typeof fetch
+    const control = stackControl({ url: 'https://s/', token: 't' }, fetchFn, {
+      default: 20,
+      remux: 500
+    })
+    expect(
+      await control.remux({ action: 'singleFile', seconds: 600 })
+    ).deep.equals({})
+    // Reached through the generic route too.
+    expect(await control.call('POST', '/remux', { action: 'x' })).deep.equals(
+      {}
+    )
+    let message = ''
+    try {
+      await control.seed('world')
+    } catch (error) {
+      message = (error as Error).message
+    }
+    expect(message).match(/timeout|aborted/i)
+    // The real limits: remux outlasts the stack's own 20-minute FFmpeg limit.
+    expect(CONTROL_TIMEOUTS_MS.default).equals(120_000)
+    expect(CONTROL_TIMEOUTS_MS.remux).greaterThan(20 * 60_000)
   })
 
   it('names the cause of a request that got no answer, and not its token', async function () {

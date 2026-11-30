@@ -335,10 +335,25 @@ export function quietDuringRestarts(
 /** How far a scenario's stack raises every sign-in and request limit before it runs. */
 export const SCENARIO_RATE_LIMIT_SCALE = 1000
 
+/**
+ * How long a control call may take before it is given up, by its route's
+ * first segment. Most answer in moments. `remux` encodes inside the request
+ * (ten minutes of HEVC for a segmented recording), on a stack that may be
+ * encoding other scenarios' broadcasts too: it gets a minute past the stack's
+ * own 20-minute FFmpeg limit, so the stack's answer, done or failed, comes
+ * back.
+ */
+export const CONTROL_TIMEOUTS_MS: { default: number } & Record<string, number> =
+  {
+    default: 120_000,
+    remux: 21 * 60_000
+  }
+
 /** The stack's fault-server control routes, as the `ctx.stack.control` a test calls. */
 export function stackControl(
   control: { url: string; token: string },
-  fetchFn: typeof fetch = fetch
+  fetchFn: typeof fetch = fetch,
+  timeouts: { default: number } & Record<string, number> = CONTROL_TIMEOUTS_MS
 ): StackControl {
   const base = control.url.endsWith('/') ? control.url : `${control.url}/`
   const call = async (
@@ -346,6 +361,7 @@ export function stackControl(
     route: string,
     body?: unknown
   ): Promise<any> => {
+    const first = route.split(/[/?]/, 1)[0]
     const reply = await fetchShowingCause(
       `${base}${route}`,
       {
@@ -355,7 +371,7 @@ export function stackControl(
           'content-type': 'application/json'
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-        signal: AbortSignal.timeout(120_000)
+        signal: AbortSignal.timeout(timeouts[first] ?? timeouts.default)
       },
       fetchFn
     )
