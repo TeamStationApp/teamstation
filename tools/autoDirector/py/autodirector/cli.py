@@ -246,7 +246,7 @@ def _bench(args: argparse.Namespace) -> int:  # pragma: no cover - GPU
 
     manifest = _manifest(args)
     paths = [str(fetch.ANGLES_DIR / f"{a['videoId']}.mp4") for g in manifest["games"] if g["split"] == "test" for a in g["angles"]]
-    detector = TunedDetector(_engine(args.run))
+    detector = TunedDetector(_engine(args.run), track=False)
     results = []
     for streams in (int(n) for n in args.streams.split(",")):
         result = bench.run_step(paths, streams, detector, args.seconds)

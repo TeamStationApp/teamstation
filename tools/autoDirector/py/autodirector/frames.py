@@ -53,6 +53,13 @@ class BatchDetector(Protocol):
     def detect_batch(self, frames: Sequence[np.ndarray]) -> list[list[Detection]]: ...
 
 
+def start_angle(detector: BatchDetector) -> None:
+    """Forgets the tracks of the angle before, for a detector that tracks players."""
+    reset = getattr(detector, "reset", None)
+    if reset is not None:
+        reset()
+
+
 def detect(
     images: Iterator[np.ndarray],
     detector: BatchDetector,
@@ -60,7 +67,8 @@ def detect(
     fps: int = FPS,
     batch: int = 24,
 ) -> list[Frame]:
-    """Every decoded image as a Frame, timed from ``start_sec`` at ``fps``."""
+    """Every decoded image as a Frame, timed from ``start_sec`` at ``fps``; one call is one angle's run."""
+    start_angle(detector)
     out: list[Frame] = []
     held: list[np.ndarray] = []
     motions: list[float] = []
@@ -99,23 +107,44 @@ def whole_frames(path: Path, detector: BatchDetector, realtime: bool = False) ->
 
 
 class TunedDetector:  # pragma: no cover - needs the GPU and the trained engine
-    """The fine-tuned detector, run from its TensorRT engine."""
+    """The fine-tuned detector, run from its TensorRT engine in batches, with ByteTrack ids on its boxes.
 
-    def __init__(self, weights: str, imgsz: int = 1280):
+    One ByteTrack tracker follows the players across one angle's frames, fed the
+    batch's results in order; ``reset`` starts the next angle's tracks afresh.
+    The benchmark, which mixes many streams in one batch, turns tracking off.
+    """
+
+    def __init__(self, weights: str, imgsz: int = 1280, track: bool = True):
         from ultralytics import YOLO
 
         self.model = YOLO(weights, task="detect")
         self.imgsz = imgsz
+        self.track = track
+        self.tracker = None
+
+    def reset(self) -> None:
+        import yaml
+        from ultralytics.trackers.byte_tracker import BYTETracker
+        from ultralytics.utils import ROOT, IterableSimpleNamespace
+
+        settings = IterableSimpleNamespace(**yaml.safe_load((ROOT / "cfg" / "trackers" / "bytetrack.yaml").read_text()))
+        self.tracker = BYTETracker(settings, frame_rate=FPS) if self.track else None
 
     def detect_batch(self, frames: Sequence[np.ndarray]) -> list[list[Detection]]:
+        if self.track and self.tracker is None:
+            self.reset()
         results = self.model.predict(list(frames), imgsz=self.imgsz, conf=0.25, verbose=False, half=True)
         out = []
         for result in results:
             boxes = result.boxes
+            ids = [-1] * len(boxes.cls)
+            if self.tracker is not None:
+                for row in self.tracker.update(boxes.cpu().numpy()):
+                    ids[int(row[-1])] = int(row[4])
             out.append(
                 [
-                    Detection(int(c), float(p), float(x), float(y), float(w), float(h))
-                    for c, p, (x, y, w, h) in zip(boxes.cls, boxes.conf, boxes.xywhn)
+                    Detection(int(c), float(p), float(x), float(y), float(w), float(h), t)
+                    for c, p, (x, y, w, h), t in zip(boxes.cls, boxes.conf, boxes.xywhn, ids)
                 ]
             )
         return out

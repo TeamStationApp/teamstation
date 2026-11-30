@@ -4,8 +4,8 @@ The fine-tuned detector runs on each angle at ``FPS`` frames a second, and a
 window of ``WINDOW_SEC`` centred on the moment becomes one row of numbers:
 how many of each role are in view and where, whether the pitcher and the
 catcher are both in frame, where the ball is, how fast it moves and whether it
-leaves the frame within the window, how much the fielders and runners move,
-and how much the picture changes.
+leaves the frame within the window, who holds the ball (``possession``), how
+much the fielders and runners move, and how much the picture changes.
 
 The same function makes the rows for training (around each labeled moment)
 and for directing a game (around every step), so the scorer never sees
@@ -22,6 +22,7 @@ import numpy as np
 
 from .ballpath import path_features, path_names
 from .export import CLASSES
+from .possession import possession_features, possession_names
 
 FPS = 6
 WINDOW_SEC = 4.0
@@ -36,6 +37,7 @@ class Detection:
     cy: float
     w: float
     h: float
+    track: int = -1  # ByteTrack id across an angle's frames; -1 when untracked
 
 
 @dataclass(frozen=True)
@@ -69,7 +71,7 @@ def feature_names() -> list[str]:
         "picture_motion",
         "frames",
     ]
-    return names + path_names()
+    return names + path_names() + possession_names()
 
 
 def _centres(frames: Sequence[Frame], cls: int) -> list[tuple[float, float] | None]:
@@ -92,8 +94,8 @@ def _movement(centres: list[tuple[float, float] | None], fps: float) -> float:
 def angle_features(frames: Sequence[Frame], fps: float = FPS, paths: Sequence[dict[str, object]] = (), at_sec: float | None = None) -> np.ndarray:
     """One row for one angle's window; NaN where a quantity was never seen.
 
-    The last columns describe the strongest ball path from ``ballpath`` around ``at_sec``
-    (the window's middle when not given).
+    Then come the strongest ball path from ``ballpath`` around ``at_sec`` (the
+    window's middle when not given) and who holds the ball then, from ``possession``.
     """
     if not frames:
         return np.full(len(feature_names()), np.nan)
@@ -131,7 +133,7 @@ def angle_features(frames: Sequence[Frame], fps: float = FPS, paths: Sequence[di
         float(np.mean([frame.motion for frame in frames])),
         float(len(frames)),
     ]
-    return np.concatenate([np.asarray(row, dtype=float), path_features(paths, middle).astype(float)])
+    return np.concatenate([np.asarray(row, dtype=float), path_features(paths, middle).astype(float), possession_features(frames, paths, middle)])
 
 
 def window(frames: Sequence[Frame], at_sec: float, width: float = WINDOW_SEC) -> list[Frame]:
