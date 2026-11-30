@@ -18,6 +18,7 @@ import {
   type Location,
   regionLocationId
 } from '../../common/search/types'
+import { leastCpuMs } from '../../test/cpuTime'
 import {
   catalogPlace,
   findPlaces,
@@ -149,17 +150,6 @@ function scanLocations(text: string, rows: Place[]): FoundLocation[] {
   return best.map((each, at) => ({ ...each, location: labels[at] }))
 }
 
-/** The middle of several timings, in milliseconds. */
-function medianMs(run: () => unknown, times = 9): number {
-  const taken: number[] = []
-  for (let i = 0; i < times; ++i) {
-    const start = performance.now()
-    run()
-    taken.push(performance.now() - start)
-  }
-  return taken.sort((a, b) => a - b)[Math.floor(times / 2)]
-}
-
 const place = (
   id: string,
   city: string,
@@ -230,26 +220,52 @@ describe('search location pills', () => {
         )
     })
 
-    it('takes under 20 ms a search near twenty of a reader’s places', function () {
+    // Twenty points a reader is near, across the United States and Mexico.
+    const twenty = Array.from({ length: 20 }, (_, at) => ({
+      latitude: 25 + at,
+      longitude: -120 + 2 * at
+    }))
+    const regionsAndCountries =
+      new Set(catalog.map(place => `${place[3]}\n${place[2]}`)).size +
+      new Set(catalog.map(place => place[3])).size
+
+    // A count, not a time: a search that read past its index, or past the
+    // grid cells by the reader, would test every place of the catalog, and
+    // one past the areas a word can start every region and country, however
+    // fast the machine.
+    it('tests a small share of the catalog a search, near twenty of a reader’s places or none', function () {
       this.timeout(30_000)
-      const twenty = Array.from({ length: 20 }, (_, at) => ({
-        latitude: 25 + at,
-        longitude: -120 + 2 * at
-      }))
+      for (const [text, near, places] of [
+        ...['sa', 'san d', 'san diego'].map(text => [text, [], 20] as const),
+        ...['an', 'sa', 'san', 'ana', 'spr', 'san d'].map(
+          text => [text, twenty, 10] as const
+        )
+      ]) {
+        const work = { places: 0, areas: 0 }
+        expect(findLocations(text, undefined, near, work), text).not.length(0)
+        expect(work.places, text).lessThan(catalog.length / places)
+        expect(work.areas, text).lessThan(regionsAndCountries / 4)
+      }
+    })
+
+    // CPU time, not wall time: a loaded machine stretches the wall clock,
+    // not the work.
+    it('takes under 20 ms of CPU a search near twenty of a reader’s places', function () {
+      this.timeout(30_000)
       findLocations('warm', undefined, twenty)
       for (const text of ['an', 'sa', 'san', 'ana', 'spr', 'san d'])
         expect(
-          medianMs(() => findLocations(text, undefined, twenty)),
+          leastCpuMs(() => findLocations(text, undefined, twenty)),
           text
         ).lessThan(20)
     })
 
-    it('takes under 20 ms a search on the warm catalog', function () {
+    it('takes under 20 ms of CPU a search on the warm catalog', function () {
       this.timeout(30_000)
       findLocations('warm')
       for (const text of ['h', 'sa', 'san d', 'san diego'])
         expect(
-          medianMs(() => findLocations(text)),
+          leastCpuMs(() => findLocations(text)),
           text
         ).lessThan(20)
     })

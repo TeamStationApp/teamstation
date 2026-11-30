@@ -3,6 +3,7 @@ import { describe, it } from 'mocha'
 
 import { asLocality, localityLabel } from '../../common/locality'
 import { fold } from '../../common/search/match'
+import { leastCpuMs } from '../../test/cpuTime'
 import {
   coordinateColumns,
   findPlaces,
@@ -43,17 +44,6 @@ function scanPlaces(query: string, rows: Place[]): string[] {
 
 const found = (query: string, rows?: Place[]): string[] =>
   findPlaces(query, rows).map(place => place.placeId ?? '')
-
-/** The middle of several timings, in milliseconds. */
-function medianMs(run: () => unknown, times = 9): number {
-  const taken: number[] = []
-  for (let i = 0; i < times; ++i) {
-    const start = performance.now()
-    run()
-    taken.push(performance.now() - start)
-  }
-  return taken.sort((a, b) => a - b)[Math.floor(times / 2)]
-}
 
 const sample: Place[] = [
   ['1', 'Demo City', 'Demo Region', 'US', 20, 30, 'UTC', 1000],
@@ -183,12 +173,25 @@ describe('public locality lookup', () => {
         expect(found(query, many), query).deep.equals(scanPlaces(query, many))
     })
 
-    it('takes under 20 ms a search on the warm catalog', function () {
+    // A count, not a time: a search that read past its index would test
+    // every place of the catalog, however fast the machine.
+    it('tests under a twentieth of the catalog’s places a search', function () {
+      this.timeout(30_000)
+      for (const query of ['h', 'sa', 'san d', 'san diego', 'Zürich', 'ego']) {
+        const work = { places: 0 }
+        expect(findPlaces(query, undefined, [], work), query).not.length(0)
+        expect(work.places, query).lessThan(catalog.length / 20)
+      }
+    })
+
+    // CPU time, not wall time: a loaded machine stretches the wall clock,
+    // not the work.
+    it('takes under 20 ms of CPU a search on the warm catalog', function () {
       this.timeout(30_000)
       found('warm')
       for (const query of ['h', 'sa', 'san d', 'san diego'])
         expect(
-          medianMs(() => findPlaces(query)),
+          leastCpuMs(() => findPlaces(query)),
           query
         ).lessThan(20)
     })
