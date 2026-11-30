@@ -273,6 +273,87 @@ describe('typeIntoField', function () {
   })
 })
 
+describe('typeIntoField when no keyboard comes up', function () {
+  const PASSWORD = { id: 'login-password', name: 'Password' }
+  const NO_KEYBOARD =
+    'inputText: "g": inputText: no keyboard appeared and no element took keyboard focus within 1s'
+
+  /** A phone whose first `refusals` typings find no keyboard up after the tap. */
+  function keyboardless(refusals: number): {
+    device: Record<string, any>
+    calls: unknown[]
+  } {
+    const calls: unknown[] = []
+    let left = refusals
+    const device: Record<string, any> = {
+      tapOn: async (selector: unknown) => {
+        calls.push(['tap', selector])
+      },
+      eraseText: async () => {
+        calls.push(['erase'])
+      },
+      inputText: async (value: { text: string }) => {
+        calls.push(['type', value.text])
+        if (left > 0) {
+          left--
+          throw new Error(NO_KEYBOARD)
+        }
+      }
+    }
+    return { device, calls }
+  }
+  const TIMING = { focusMs: 20, anyFocusMs: 10 }
+
+  it('taps the field again, erases it and types it all once more', async function () {
+    const { device, calls } = keyboardless(1)
+    await typeIntoField(device, PASSWORD, 'pw', TIMING)
+    expect(calls).deep.equals([
+      ['tap', { text: 'Password' }],
+      ['erase'],
+      ['type', 'pw'],
+      ['tap', { text: 'Password' }],
+      ['erase'],
+      ['type', 'pw']
+    ])
+  })
+
+  it('fails as before when the keyboard stays away a second time', async function () {
+    const { device, calls } = keyboardless(2)
+    let failure = ''
+    try {
+      await typeIntoField(device, PASSWORD, 'pw', TIMING)
+    } catch (error) {
+      failure = (error as Error).message
+    }
+    expect(failure).equals(NO_KEYBOARD)
+    expect(calls.filter(call => (call as unknown[])[0] === 'tap')).has.length(2)
+  })
+
+  it('passes any other typing failure straight through, untried again', async function () {
+    const calls: unknown[] = []
+    let failure = ''
+    try {
+      await typeIntoField(
+        {
+          tapOn: async () => {
+            calls.push('tap')
+          },
+          inputText: async () => {
+            throw new Error('LEASE_EXPIRED')
+          }
+        },
+        PASSWORD,
+        'pw',
+        TIMING
+      )
+    } catch (error) {
+      failure = (error as Error).message
+    }
+    expect(failure).equals('LEASE_EXPIRED')
+    expect(calls).deep.equals(['tap'])
+  })
+})
+
 describe('typeIntoField under the keyboard', function () {
   const PASSWORD = { id: 'login-password', name: 'Password' }
   const COVERED =
