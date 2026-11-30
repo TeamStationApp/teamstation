@@ -11,6 +11,13 @@ import {
 } from '../../src/common/scoring/teamRecord'
 import { readJson } from './readback'
 
+/** Node's fetch failing as undici does: "fetch failed", the real error its cause. */
+function fetchFailed(code: string, message: string): TypeError {
+  return new TypeError('fetch failed', {
+    cause: Object.assign(new Error(message), { code })
+  })
+}
+
 describe('readJson', () => {
   const real = globalThis.fetch
   afterEach(() => {
@@ -57,5 +64,20 @@ describe('readJson', () => {
     expect(String(failed)).includes('answered 409, not the stored state')
     expect(seen[0].headers.get(SCORING_FEATURE_HEADER)).equals('old')
     expect(seen[0].headers.get(PROTOCOL_HEADER)).equals('4')
+  })
+
+  it('names the cause of a read-back that got no answer', async function () {
+    globalThis.fetch = async () => {
+      throw fetchFailed('UND_ERR_CONNECT_TIMEOUT', 'Connect Timeout Error')
+    }
+    let failed: unknown
+    try {
+      await readJson('https://stack.example.test', '/x')
+    } catch (error) {
+      failed = error
+    }
+    expect(String(failed)).equals(
+      'TypeError: fetch failed (UND_ERR_CONNECT_TIMEOUT: Connect Timeout Error)'
+    )
   })
 })

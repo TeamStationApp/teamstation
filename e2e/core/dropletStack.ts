@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
 import type { AttachedHandle, StackEntry } from './attach'
+import { fetchShowingCause } from './fetchCause'
 import type { FixtureManifest } from './fixtures'
 import type { ServerError } from './invariants'
 import type { JevControl, JevView } from './jevStub'
@@ -160,15 +161,19 @@ export function faultControl(
     route: string,
     body?: unknown
   ): Promise<unknown> => {
-    const reply = await fetchFn(`${base}${route}`, {
-      method,
-      headers: {
-        authorization: `Bearer ${faults.token}`,
-        'content-type': 'application/json'
+    const reply = await fetchShowingCause(
+      `${base}${route}`,
+      {
+        method,
+        headers: {
+          authorization: `Bearer ${faults.token}`,
+          'content-type': 'application/json'
+        },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        signal: AbortSignal.timeout(15000)
       },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      signal: AbortSignal.timeout(15000)
-    })
+      fetchFn
+    )
     if (!reply.ok) {
       throw new HarnessError(
         `the stack's fault server answered ${method} ${route} with ${reply.status}`

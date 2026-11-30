@@ -23,7 +23,7 @@ import {
   PagesStandIn,
   scriptProblem
 } from './pages'
-import { eventsLogLine, type FaultProxy, startFaultProxy } from './proxy'
+import { type FaultProxy, requestLogLine, startFaultProxy } from './proxy'
 import { RemuxError, type RemuxHandler, stackRemux } from './remux'
 import {
   beaconRoute,
@@ -69,9 +69,10 @@ import {
  *   GET  /__e2e/pages                     the scripted paths
  *   GET  /__e2e/pages/requests?since=<ms> { requests } the pages site served
  *
- * Each request to a game's events route (`/api/v1/games/<id>/events`) is a
- * line of its log, its standard output: method, path, status, time taken
- * and when it came (`eventsLogLine`), never in `errors`.
+ * Each request to a logged route (`LOGGED_ROUTES` in `proxy.ts`: a game's
+ * events and tags, and the app's analytics POSTs) is a line of its log, its
+ * standard output: route, method, path, status (0 when unanswered), time
+ * taken and when it came (`requestLogLine`), never in `errors`.
  *
  * A request Caddy marks `X-E2E-Site: pages` (the stack's pages port) is the
  * pages stand-in's, whatever its path, and never reaches the API.
@@ -434,9 +435,9 @@ export interface FaultServerOptions {
   apiLog?: string
   /**
    * The fault server's own log, its standard output by default: one line
-   * for each request to a game's events route (`eventsLogLine`), so how
-   * often the scoring outbox sent an edit, and what it was answered, can be
-   * read back after a run.
+   * for each request to a logged route (`requestLogLine`), so how often the
+   * scoring outbox sent an edit, a play's tags changed or the app sent
+   * analytics, and what each was answered, can be read back after a run.
    */
   log?: (line: string) => void
 }
@@ -479,8 +480,8 @@ export async function startFaultServer(
     target: options.target,
     host: options.listen.host,
     port: options.listen.port,
-    logEvents: row => {
-      ;(options.log ?? console.log)(eventsLogLine(row))
+    logRequest: row => {
+      ;(options.log ?? console.log)(requestLogLine(row))
     },
     // The Jev stand-in answers on the Places listener, so only with one.
     control: controlRoutes(

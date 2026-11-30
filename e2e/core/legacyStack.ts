@@ -20,6 +20,7 @@ import { connect } from 'node:net'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
+import { fetchErrorMessage } from './fetchCause'
 import { stackServers } from './legacyServers'
 import { loadSettings, readSecret } from './settings'
 import { lanAddress } from './stack'
@@ -114,7 +115,7 @@ async function waitFor(url: string, timeoutMs: number): Promise<void> {
       if (response.ok) return
       last = `status ${response.status}`
     } catch (error) {
-      last = error instanceof Error ? error.message : String(error)
+      last = fetchErrorMessage(error)
     }
     await new Promise(resolve => setTimeout(resolve, 500))
   }
