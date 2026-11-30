@@ -628,7 +628,9 @@ export async function runScenario(
       root,
       settings: {},
       serverErrors: async () => await control?.serverLog(attemptStarted),
-      alone: true,
+      // A spec that is not exclusive shares its stack with the sweep's other
+      // scenarios: their 5xx count against it only when they name its world.
+      alone: spec.exclusive,
       worldIds: () => worldIdsOf(worlds),
       ai,
       ...(handoff.goldensDir == null ? {} : { goldensDir: handoff.goldensDir })
