@@ -387,6 +387,20 @@ describe('confidence and the second opinion', function () {
     expect(items[2]).deep.include({ state: '', confidence: null })
   })
 
+  it('always flags the boxes an agent decided, and reviews their frames outside the subset', function () {
+    const w = workspace()
+    expect(reviewItems(w.batches, w.labels)[0]).deep.include({ flags: {} })
+    writeFileSync(
+      join(w.labels, 'flags.json'),
+      JSON.stringify({ 'r-test': { 1: 'agent set notAPerson; check twice failed' } })
+    )
+    const items = reviewItems(w.batches, w.labels, { roles: [], cuts: ['m-dense'] })
+    expect(items.map(one => one.id)).deep.equal(['r-test', 'm-dense'])
+    expect(items[0]).deep.include({
+      flags: { 1: 'agent set notAPerson; check twice failed' }
+    })
+  })
+
   it('picks the decided items, role frames spread evenly, every play and the quiet states shared out', function () {
     const role = (id: string): Review => ({
       kind: 'role',
@@ -396,7 +410,8 @@ describe('confidence and the second opinion', function () {
       boxes: [],
       suggested: {},
       second: {},
-      confidence: {}
+      confidence: {},
+      flags: {}
     })
     const cut = (id: string, state: string): CutReview => ({
       kind: 'cut',

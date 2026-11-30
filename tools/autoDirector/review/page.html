@@ -84,12 +84,13 @@ const ROLE_LABELS = { pitcher: 'Pitcher', catcher: 'Catcher', batter: 'Batter', 
 const FRAME = { width: 1920, height: 1080 }
 const OBJECT_KEYS = { k: 'keep', x: 'reject', l: 'ball', t: 'bat', g: 'glove' }
 // A box or moment is flagged for Paul when either subagent pass was less sure than the threshold
-// (?flag=0.7 in the address changes it) or the two passes disagree.
+// (?flag=0.7 in the address changes it), the two passes disagree, or an agent decided the box for Paul to check.
 const FLAG = Math.min(1, Math.max(0, Number(new URLSearchParams(location.search).get('flag') ?? 0.7) || 0.7))
 const SAME = { notBall: 'wrong', coach: 'otherPerson' }
 function sameLabel(a, b) { return (SAME[a] ?? a) === (SAME[b] ?? b) }
 function boxFlag(item, n) {
   const why = []
+  if (item.flags?.[n]) why.push(item.flags[n])
   const confidence = item.confidence?.[n]
   if (confidence != null && confidence < FLAG) why.push(`${Math.round(confidence * 100)}% sure`)
   const second = item.second?.[n]

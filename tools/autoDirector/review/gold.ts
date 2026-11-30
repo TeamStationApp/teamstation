@@ -17,6 +17,9 @@ import type { MomentItem, RoleItem } from '../labeling/labels'
  * test moments. A subset file narrows both to what Paul can review in an hour.
  * Each role box carries the lower of the two subagent passes' confidence and
  * the second pass's label, so the page can flag the boxes worth his look.
+ * `labels/flags.json` names boxes an agent settled itself rather than stop the
+ * run (a label that failed its check twice, say); they are always flagged, and
+ * their frames are reviewed even when the subset leaves them out.
  * `gold.json` records only what Paul has decided, item by item,
  * and is rewritten through a temporary file on every decision, so a reload or
  * a crash loses nothing and the page resumes at the first undecided item.
@@ -32,6 +35,8 @@ export interface RoleReview {
   /** The second, independent pass: its label and the lower confidence of the two, per box. */
   second: Record<number, string>
   confidence: Record<number, number>
+  /** Boxes an agent decided on Paul's behalf, each with why; always flagged. */
+  flags: Record<number, string>
 }
 
 export interface CutReview {
@@ -82,6 +87,19 @@ export function secondOpinions(labelsDir: string): Record<string, SecondBox[]> {
   return out
 }
 
+/** Boxes an agent decided for Paul to check: `{ [frame id]: { [box]: why } }` in `labels/flags.json`. */
+export function agentFlags(
+  labelsDir: string
+): Record<string, Record<number, string>> {
+  const file = join(labelsDir, 'flags.json')
+  return existsSync(file)
+    ? (JSON.parse(readFileSync(file, 'utf8')) as Record<
+        string,
+        Record<number, string>
+      >)
+    : {}
+}
+
 function confidenceOf(value: unknown): number | null {
   return typeof value === 'number' && value >= 0 && value <= 1 ? value : null
 }
@@ -106,7 +124,8 @@ export function reviewItems(
   const roles: Review[] = []
   const cuts: Review[] = []
   const seconds = secondOpinions(labelsDir)
-  const keepRole = new Set(subset?.roles)
+  const flags = agentFlags(labelsDir)
+  const keepRole = new Set([...(subset?.roles ?? []), ...Object.keys(flags)])
   const keepCut = new Set(subset?.cuts)
   for (const batch of readdirSync(batchesDir).sort()) {
     const file = join(batchesDir, batch, 'batch.json')
@@ -148,7 +167,8 @@ export function reviewItems(
           })),
           suggested: Object.fromEntries(boxes.map(box => [box.n, box.label])),
           second: Object.fromEntries(second.map(box => [box.n, box.label])),
-          confidence
+          confidence,
+          flags: flags[item.id] ?? {}
         })
       }
       if (
