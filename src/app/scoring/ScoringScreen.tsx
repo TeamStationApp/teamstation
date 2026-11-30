@@ -1248,10 +1248,26 @@ function withoutNameForms(action: ScoringAction): unknown {
 }
 
 /**
- * Whether two logs hold the same actions. One read back from the server lists
- * an action's keys in its cleaner's order (a pinch runner's player before his
- * base), so they compare by key, and writes its players' names in another
- * form, so their names are left out.
+ * Whether two logs hold the same actions, names and all. One read back from
+ * the server lists an action's keys in its cleaner's order (a pinch runner's
+ * player before his base), so they compare by key.
+ */
+export function sameActionsExactly(
+  a: readonly ScoringAction[],
+  b: readonly ScoringAction[]
+): boolean {
+  return (
+    a.length === b.length &&
+    a.every(
+      (action, index) => action === b[index] || sameValue(action, b[index])
+    )
+  )
+}
+
+/**
+ * Whether two logs hold the same plays: the same actions, compared by key, as
+ * `sameActionsExactly` does, with their players' names left out. A read
+ * writes the names in another form, and that is not another scorer's play.
  */
 export function sameActions(
   a: readonly ScoringAction[],
@@ -2554,18 +2570,21 @@ function ScoringPanel(props: {
       props.visibleDefaults
     )
     // The server's copy can read back differently with the same plays
-    // (its players in another order). Then the screen is the game
-    // already, and keeps its Undo history; only another scorer's plays
-    // start it again from the server's. A read that only reconciled the
-    // team rosters adds them after the screen's own log, which keeps its
-    // Undo history too.
+    // (its players in another order, or named in another form). Then the
+    // screen keeps its Undo history; only another scorer's plays start it
+    // again from the server's. A read that only reconciled the team rosters
+    // adds them after the screen's own log, which keeps its Undo history too.
     const keepHistory =
       !oldUnresolved &&
       sameActions(scored, props.game.scoredActions) &&
       sameActions(shownLog.current.slice(0, scored.length), scored)
+    // A read that names the same players in the server's form still resets
+    // the screen to it, keeping its history: otherwise the screen saves its
+    // own form back, and every later read differs from the session's log and
+    // is taken up again, losing the times a correction keeps.
     if (
       changed &&
-      !sameActions(shownLog.current, props.game.actions) &&
+      !sameActionsExactly(shownLog.current, props.game.actions) &&
       canAdopt() &&
       // Following nobody, the screen stays the scorer's.
       (keepHistory || follow.current.adopt(generation))
