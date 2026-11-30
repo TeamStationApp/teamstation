@@ -19,6 +19,7 @@ import {
   type Handoff,
   handoffProblem,
   HARNESS_VERSION,
+  holdScenarioFetch,
   hubId,
   type MaestroClient,
   mapService,
@@ -1667,6 +1668,34 @@ describe('the stack control client', function () {
     }
     expect(failed).equals(true)
     expect(sent).deep.equals(['PUT https://s/fault'])
+  })
+
+  it("sends a scenario's own requests again when they never reached the stack, while any scenario runs", async function () {
+    const plain = globalThis.fetch
+    let stalls = 1
+    const sent: string[] = []
+    const stalling = (async (url: string) => {
+      sent.push(url)
+      if (stalls-- > 0)
+        throw fetchFailed('UND_ERR_CONNECT_TIMEOUT', 'Connect Timeout Error')
+      return new Response('{}')
+    }) as unknown as typeof fetch
+    globalThis.fetch = stalling
+    try {
+      // Two scenarios at once in one sweep: the wrapper stays until the last ends.
+      const first = holdScenarioFetch([1])
+      const second = holdScenarioFetch([1])
+      expect(globalThis.fetch).not.equals(stalling)
+      expect((await fetch('https://s/api/v1/me')).status).equals(200)
+      expect(sent).deep.equals(['https://s/api/v1/me', 'https://s/api/v1/me'])
+      first()
+      first()
+      expect(globalThis.fetch).not.equals(stalling)
+      second()
+      expect(globalThis.fetch).equals(stalling)
+    } finally {
+      globalThis.fetch = plain
+    }
   })
 
   it('names the cause of a request that got no answer, and not its token', async function () {

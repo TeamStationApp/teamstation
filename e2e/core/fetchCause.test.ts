@@ -7,6 +7,7 @@ import {
   fetchErrorMessage,
   fetchShowingCause,
   retryableFetchFailure,
+  retryingFetch,
   withFetchCause
 } from './fetchCause'
 
@@ -147,5 +148,64 @@ describe('a failed fetch sent again', function () {
     expect(retryableFetchFailure(timedOut, 'GET')).equals(false)
     expect(retryableFetchFailure(new Error('nope'), 'GET')).equals(false)
     expect(causeCode(undefined)).equals(undefined)
+  })
+})
+
+describe('a fetch that sends again what never reached the server', function () {
+  /** A fetch that fails with `errors` in turn, then answers 200; it keeps each method it was asked. */
+  function flaky(...errors: Error[]): {
+    fetchFn: typeof fetch
+    methods: string[]
+  } {
+    const methods: string[] = []
+    const fetchFn = (async (_input: unknown, init?: RequestInit) => {
+      methods.push(init?.method ?? 'GET')
+      const next = errors.shift()
+      if (next != null) throw next
+      return new Response('{}')
+    }) as unknown as typeof fetch
+    return { fetchFn, methods }
+  }
+  const timeout = (): TypeError =>
+    fetchFailed('UND_ERR_CONNECT_TIMEOUT', 'Connect Timeout Error')
+
+  it('sends a sign-in again after its connect timed out, and a read after a reset', async function () {
+    const post = flaky(timeout(), timeout())
+    const answer = await retryingFetch(post.fetchFn, [1, 1])(
+      'https://s/api/v1/sessions',
+      { method: 'POST', body: '{}' }
+    )
+    expect(answer.status).equals(200)
+    expect(post.methods).deep.equals(['POST', 'POST', 'POST'])
+    const read = flaky(fetchFailed('ECONNRESET', 'socket hang up'))
+    expect(
+      (await retryingFetch(read.fetchFn, [1])('https://s/x')).status
+    ).equals(200)
+    expect(read.methods).deep.equals(['GET', 'GET'])
+  })
+
+  it('never sends a write twice after a reset, nor a stream body, and gives up when its waits are spent', async function () {
+    const write = flaky(fetchFailed('ECONNRESET', 'socket hang up'))
+    await retryingFetch(write.fetchFn, [1])('https://s/x', {
+      method: 'PUT',
+      body: '{}'
+    }).catch(() => undefined)
+    expect(write.methods).deep.equals(['PUT'])
+    const stream = flaky(timeout())
+    await retryingFetch(stream.fetchFn, [1])('https://s/x', {
+      method: 'POST',
+      body: new ReadableStream()
+    }).catch(() => undefined)
+    expect(stream.methods).deep.equals(['POST'])
+    const spent = flaky(timeout(), timeout())
+    let failure = ''
+    await retryingFetch(
+      spent.fetchFn,
+      [1]
+    )('https://s/x').catch((error: unknown) => {
+      failure = fetchErrorMessage(error)
+    })
+    expect(spent.methods).has.length(2)
+    expect(failure).contains('UND_ERR_CONNECT_TIMEOUT')
   })
 })

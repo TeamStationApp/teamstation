@@ -108,3 +108,56 @@ export function retryableFetchFailure(error: unknown, method: string): boolean {
   if (NEVER_SENT.has(code)) return true
   return method.toUpperCase() === 'GET' && LOST_AFTER_SENDING.has(code)
 }
+
+/** A request body that can be sent again as it is: none, text, bytes, a form or a blob, never a stream. */
+function replayable(input: unknown, init: RequestInit | undefined): boolean {
+  if (
+    typeof Request !== 'undefined' &&
+    input instanceof Request &&
+    input.body != null
+  )
+    return false
+  const body = init?.body
+  return (
+    body == null ||
+    typeof body === 'string' ||
+    body instanceof Uint8Array ||
+    body instanceof ArrayBuffer ||
+    body instanceof URLSearchParams ||
+    (typeof FormData !== 'undefined' && body instanceof FormData) ||
+    (typeof Blob !== 'undefined' && body instanceof Blob)
+  )
+}
+
+/**
+ * `fetchFn`, sending a request again after `waitsMs` when it failed in a way
+ * `retryableFetchFailure` says is safe: never sent, or a read whose
+ * connection was lost. A body that cannot be sent twice (a stream) is not
+ * sent again, and any other failure rejects as it did.
+ */
+export function retryingFetch(
+  fetchFn: typeof fetch,
+  waitsMs: readonly number[]
+): typeof fetch {
+  return async (input: string | URL | Request, init?: RequestInit) => {
+    const method =
+      init?.method ??
+      (typeof Request !== 'undefined' && input instanceof Request
+        ? input.method
+        : 'GET')
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await fetchFn(input, init)
+      } catch (error) {
+        const wait = waitsMs[attempt]
+        if (
+          wait == null ||
+          !replayable(input, init) ||
+          !retryableFetchFailure(error, method)
+        )
+          throw error
+        await new Promise(resolve => setTimeout(resolve, wait))
+      }
+    }
+  }
+}
