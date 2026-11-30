@@ -145,7 +145,12 @@ export function TiebreakerBases({
   const theme = useScoringSheetTheme()
   const target = theme.scoringSurface.baseTarget
   return (
-    <View pointerEvents="box-none" style={{ position: 'absolute', inset: 0 }}>
+    // The field's controls are drawn after it, and on a phone Cancel lies over
+    // their second row, so it draws above them; elsewhere touches pass through.
+    <View
+      pointerEvents="box-none"
+      style={{ position: 'absolute', inset: 0, zIndex: 1 }}
+    >
       {[1, 2, 3].map(base => {
         const point = projection?.bases[base]
         if (point == null) return null
@@ -198,7 +203,12 @@ export function TiebreakerBases({
           alignSelf: 'center',
           minHeight: 44,
           paddingHorizontal: 24,
-          justifyContent: 'center'
+          justifyContent: 'center',
+          // Over the dimmed controls it still reads as its own button.
+          backgroundColor: theme.scoringSurface.background,
+          borderColor: theme.scoringSurface.border,
+          borderWidth: 1,
+          borderRadius: 22
         }}
       >
         <Text
