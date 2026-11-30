@@ -15,6 +15,7 @@ import { defineSplash, targetFor } from '../rigs/app/splash'
 import { Checkpoints } from './checkpoint'
 import { caughtByLayer, detectRow } from './detectRow'
 import {
+  CONTROL_TIMEOUTS_MS,
   type Handoff,
   handoffProblem,
   HARNESS_VERSION,
@@ -491,6 +492,49 @@ describe('the harness entry', function () {
       expect(shared.reason).contains('setFault needs `exclusive: true`')
       expect(faults).deep.equals([])
     }
+  })
+
+  it('fails an exclusive spec for any 5xx on its stack, and a shared one only for its world’s', async function () {
+    // Another scenario's deliberate 500, on an event and user that are not this world's.
+    const other = {
+      at: Date.now(),
+      method: 'PUT',
+      path: '/api/v1/events/evt_other/rsvps/usr_other',
+      status: 500
+    }
+    const fetchFn = (async (url: string) =>
+      new Response(
+        JSON.stringify(url.includes('/errors?') ? { errors: [other] } : {}),
+        { status: 200 }
+      )) as unknown as typeof fetch
+    const run = async (exclusive: boolean): Promise<RunResult> =>
+      await runScenario(
+        specWith(
+          async ctx => {
+            await ctx.checkpoint('home', { expect: [{ text: 'Home' }] })
+          },
+          { exclusive }
+        ),
+        'go',
+        handoff({
+          stack: {
+            kind: 'isolated',
+            origin: 'https://stack.example.test',
+            services: [],
+            control: { url: 'https://stack.example.test/__e2e/', token: 't' }
+          }
+        }),
+        { maestro: fakeClient([]) },
+        { ...deps, fetchFn }
+      )
+
+    const alone = await run(true)
+    expect(alone.status).equals('failed')
+    expect(alone.reason).contains('500 PUT /api/v1/events/evt_other/rsvps')
+
+    const shared = await run(false)
+    expect(shared.status, shared.reason).equals('passed')
+    expect(shared.unattributedServerErrors).deep.equals([other])
   })
 
   it('blocks a proxy fault on a stack with no control routes', async function () {
@@ -1523,6 +1567,42 @@ describe('the stack control client', function () {
     expect(message).equals(
       "the stack's control answered GET push?since=0 with 404: gone"
     )
+  })
+
+  it('waits out a remux that encodes inside the request, and gives up other calls sooner', async function () {
+    // A stack that takes 60 ms to answer anything, and drops a call whose
+    // client gave up, as a socket closed under it would.
+    const fetchFn = (async (_url: string, init: RequestInit) =>
+      await new Promise<Response>((resolve, reject) => {
+        const answer = setTimeout(() => {
+          resolve(new Response('{}'))
+        }, 60)
+        init.signal?.addEventListener('abort', () => {
+          clearTimeout(answer)
+          reject(init.signal?.reason)
+        })
+      })) as unknown as typeof fetch
+    const control = stackControl({ url: 'https://s/', token: 't' }, fetchFn, {
+      default: 20,
+      remux: 500
+    })
+    expect(
+      await control.remux({ action: 'singleFile', seconds: 600 })
+    ).deep.equals({})
+    // Reached through the generic route too.
+    expect(await control.call('POST', '/remux', { action: 'x' })).deep.equals(
+      {}
+    )
+    let message = ''
+    try {
+      await control.seed('world')
+    } catch (error) {
+      message = (error as Error).message
+    }
+    expect(message).match(/timeout|aborted/i)
+    // The real limits: remux outlasts the stack's own 20-minute FFmpeg limit.
+    expect(CONTROL_TIMEOUTS_MS.default).equals(120_000)
+    expect(CONTROL_TIMEOUTS_MS.remux).greaterThan(20 * 60_000)
   })
 
   it('names the cause of a request that got no answer, and not its token', async function () {

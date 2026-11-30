@@ -1,4 +1,4 @@
-import { spawn, spawnSync } from 'node:child_process'
+import { type ChildProcess, spawn, spawnSync } from 'node:child_process'
 import {
   mkdirSync,
   mkdtempSync,
@@ -163,6 +163,24 @@ export type RunTool = (
 /** How the layer streams a tool's raw output: `spawn`, or a stand-in. */
 export type StreamTool = typeof spawn
 
+/**
+ * Reads a child's stderr as it comes and keeps only its last `keep`
+ * characters. A pipe nobody reads fills at 64 KB, and FFmpeg then blocks on
+ * its next log line: reading a long phone recording, whose repeated
+ * timestamps log a line a frame, hung for hours.
+ */
+function stderrTail(child: ChildProcess, keep = 2000): () => string {
+  let tail = ''
+  child.stderr?.on('data', (chunk: Buffer) => {
+    tail = (tail + chunk.toString('utf8')).slice(-keep)
+  })
+  return () => tail.trim()
+}
+
+/** How a streamed FFmpeg run failed: its exit and the end of its log. */
+const exitAndLog = (code: number | null, log: string): string =>
+  `exit ${code}${log === '' ? '' : `: ${log.slice(-300)}`}`
+
 const runTool: RunTool = (file, args, options = {}) => {
   const ran = spawnSync(file, args, {
     encoding: 'utf8',
@@ -305,13 +323,17 @@ export async function frames(
     ],
     { stdio: ['ignore', 'pipe', 'pipe'] }
   )
+  const log = stderrTail(ffmpeg)
   const chunks: Buffer[] = []
   ffmpeg.stdout?.on('data', (chunk: Buffer) => chunks.push(chunk))
   await new Promise<void>((resolve, reject) => {
     ffmpeg.on('error', reject)
     ffmpeg.on('close', code => {
       if (code === 0) resolve()
-      else reject(new Error(`ffmpeg could not read ${file}: exit ${code}`))
+      else
+        reject(
+          new Error(`ffmpeg could not read ${file}: ${exitAndLog(code, log())}`)
+        )
     })
   })
   return splitFrames(Buffer.concat(chunks), strip, height)
@@ -500,6 +522,7 @@ export async function eachGrayFrame(
     ],
     { stdio: ['ignore', 'pipe', 'pipe'] }
   )
+  const log = stderrTail(ffmpeg)
   ffmpeg.stdout?.on('data', (chunk: Buffer) => {
     let offset = 0
     while (offset < chunk.length) {
@@ -517,7 +540,10 @@ export async function eachGrayFrame(
     ffmpeg.on('error', reject)
     ffmpeg.on('close', code => {
       if (code === 0) resolve()
-      else reject(new Error(`ffmpeg could not read ${file}: exit ${code}`))
+      else
+        reject(
+          new Error(`ffmpeg could not read ${file}: ${exitAndLog(code, log())}`)
+        )
     })
   })
   return n
@@ -547,6 +573,7 @@ export async function decodeFirstFrame(
     ],
     { stdio: ['ignore', 'pipe', 'pipe'] }
   )
+  stderrTail(ffmpeg)
   const chunks: Buffer[] = []
   ffmpeg.stdout?.on('data', (chunk: Buffer) => chunks.push(chunk))
   const code = await new Promise<number | null>(resolve => {
