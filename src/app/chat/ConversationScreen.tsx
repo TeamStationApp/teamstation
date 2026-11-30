@@ -3929,7 +3929,10 @@ export function ConversationScreen(
         />
       )}
       {reacting != null && (
-        <View style={styles.reactPicker}>
+        <View
+          testID="chat-reaction-picker"
+          style={[styles.reactPicker, { bottom: viewport.composerBottom }]}
+        >
           <EmojiPicker
             onPick={emoji => {
               react(reacting, emoji)
@@ -3999,10 +4002,10 @@ const getStyles = cacheStyles((theme: Theme) => ({
     color: theme.secondaryTextColor,
     textAlign: 'center'
   },
+  // Its bottom is the composer's, clear of the floating tab bar and keyboard.
   reactPicker: {
     position: 'absolute',
     left: 0,
-    right: 0,
-    bottom: 0
+    right: 0
   }
 }))
