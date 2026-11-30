@@ -26,6 +26,9 @@ function page(name: string | undefined): { m: any; steps: string[] } {
     },
     scrollUntilVisible: async () => {
       steps.push('scroll')
+    },
+    swipe: async () => {
+      steps.push('swipe')
     }
   }
   return { m, steps }
@@ -45,6 +48,10 @@ describe('signedInAlready', function () {
       )
     ).equals(false)
     expect(kept.steps).includes('tap ^Sign out$')
+    // Clear of Safari's bar and the app's tab bar before the tap.
+    expect(kept.steps.indexOf('swipe')).lessThan(
+      kept.steps.indexOf('tap ^Sign out$')
+    )
   })
 
   it('keeps the wanted account, and leaves a signed-out page alone', async function () {

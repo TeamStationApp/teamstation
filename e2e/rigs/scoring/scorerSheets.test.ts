@@ -731,6 +731,8 @@ describe('scorerSheets', function () {
       const m = {
         openLink: async (options: unknown) => steps.push(['openLink', options]),
         assertVisible: async ({ text }: { text: string }) => {
+          if (text !== 'Sign in to TeamStation' && text !== 'Sign out')
+            throw new Error(`not shown: ${text}`)
           const heading = text === 'Sign in to TeamStation'
           if (heading && taps >= signOutsNeeded) looksSince++
           const out = taps >= signOutsNeeded && looksSince > slowLooks
@@ -739,6 +741,9 @@ describe('scorerSheets', function () {
         },
         scrollUntilVisible: async () => {
           steps.push(['scrollUntilVisible'])
+        },
+        swipe: async () => {
+          steps.push(['swipe'])
         },
         tapOn: async (options: unknown) => {
           taps++
@@ -762,6 +767,8 @@ describe('scorerSheets', function () {
     expect(slow.steps).deep.equals([
       account,
       ['scrollUntilVisible'],
+      // Moved clear of the app's tab bar and Safari's bar before the tap.
+      ['swipe'],
       ['tapOn', { text: 'Sign out' }]
     ])
     // A Sign out that did not take is tapped again once the wait is over.
