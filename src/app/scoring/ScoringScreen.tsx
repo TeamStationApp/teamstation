@@ -1214,10 +1214,44 @@ function statusOf(game: GameSession): SaveStatus {
     problem: game.problem
   }
 }
+/** How a setup player's name is written, which a read can give in another form. */
+const NAME_FORMS = [
+  'firstName',
+  'lastName',
+  'compactName',
+  'nameFormat',
+  'compactFormat'
+] as const
+
+/**
+ * An action with its setup players' names left out: the screen holds the
+ * names a scorer wrote (`compactName`, `nameFormat`), and the server answers
+ * the same players by `firstName` and `lastName`.
+ */
+function withoutNameForms(action: ScoringAction): unknown {
+  const setup = (action as { setup?: { players?: Record<string, unknown> } })
+    .setup
+  if (setup?.players == null) return action
+  const players: Record<string, unknown> = {}
+  for (const [id, player] of Object.entries(setup.players)) {
+    if (player == null || typeof player !== 'object') {
+      players[id] = player
+      continue
+    }
+    players[id] = Object.fromEntries(
+      Object.entries(player).filter(
+        ([key]) => !(NAME_FORMS as readonly string[]).includes(key)
+      )
+    )
+  }
+  return { ...action, setup: { ...setup, players } }
+}
+
 /**
  * Whether two logs hold the same actions. One read back from the server lists
  * an action's keys in its cleaner's order (a pinch runner's player before his
- * base), so they compare by key.
+ * base), so they compare by key, and writes its players' names in another
+ * form, so their names are left out.
  */
 export function sameActions(
   a: readonly ScoringAction[],
@@ -1226,7 +1260,9 @@ export function sameActions(
   return (
     a.length === b.length &&
     a.every(
-      (action, index) => action === b[index] || sameValue(action, b[index])
+      (action, index) =>
+        action === b[index] ||
+        sameValue(withoutNameForms(action), withoutNameForms(b[index]))
     )
   )
 }
