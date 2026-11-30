@@ -11,6 +11,7 @@ import {
 
 import { Badge, Button, Screen } from '../components'
 import { useNavListScroll } from '../components/navCompact'
+import { useSceneShown } from '../components/sceneShown'
 import { useBreakpoint } from '../components/useBreakpoint'
 import { edgeMarginRem } from '../layout/margins'
 import { lstrings, sprintf } from '../locales/strings'
@@ -694,6 +695,23 @@ export function ChatListScreen(props: ChatListScreenProps): React.ReactElement {
     )
   }
   restoration.current = restoreList
+  // Mounted covered beneath another screen (Back from a conversation's info
+  // remounts the list under that conversation), a restore can be asked for
+  // before the native scroller has the rows it was measured from: Android
+  // runs the scroll command first, stays at the top and reports nothing, so
+  // the request is never acknowledged and never asked again. Shown, the rows
+  // are there: an unfinished restore asks once more.
+  const shown = useSceneShown()
+  const wasShown = useRef(shown)
+  useEffect(() => {
+    const revealed = shown && !wasShown.current
+    wasShown.current = shown
+    if (!revealed || restored.current) return
+    requested.current = undefined
+    seeking.current = undefined
+    geometryValidation.current()
+    restoration.current()
+  }, [shown])
   const userScrolled = (native = false): void => {
     if (!scrollOwner.current.live || !scrollOwner.current.visible) return
     restored.current = true
