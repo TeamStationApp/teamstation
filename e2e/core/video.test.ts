@@ -15,6 +15,8 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
 import {
+  decodeFirstFrame,
+  eachGrayFrame,
   encode,
   frames,
   framesText,
@@ -30,20 +32,28 @@ import {
 /** A stand-in for spawned FFmpeg: what it was asked, and what it prints. */
 function fakeSpawn(
   stdout: Uint8Array,
-  code = 0
-): { run: any; calls: string[][] } {
+  code = 0,
+  stderr = ''
+): { run: any; calls: string[][]; stderrs: PassThrough[] } {
   const calls: string[][] = []
+  const stderrs: PassThrough[] = []
   const run = ((_command: string, args: string[]) => {
     calls.push(args)
-    const child = new EventEmitter() as EventEmitter & { stdout: PassThrough }
+    const child = new EventEmitter() as EventEmitter & {
+      stdout: PassThrough
+      stderr: PassThrough
+    }
     child.stdout = new PassThrough()
+    child.stderr = new PassThrough()
+    stderrs.push(child.stderr)
     setImmediate(() => {
+      child.stderr.end(stderr)
       child.stdout.end(stdout)
       setImmediate(() => child.emit('close', code))
     })
     return child
   }) as any
-  return { run, calls }
+  return { run, calls, stderrs }
 }
 
 /** A stand-in for `spawnSync`: each call's tool and arguments, and its answer. */
@@ -342,6 +352,35 @@ describe('the video layer: whole frames and their times', function () {
       failed = String(error)
     }
     expect(failed).contains('exit 1')
+  })
+})
+
+describe('the video layer: FFmpeg’s log', function () {
+  it('reads FFmpeg’s log as it comes, and names its end when FFmpeg fails', async function () {
+    const size = { width: 1, height: 1 }
+    // Each streamed read takes FFmpeg's stderr: a pipe nobody reads fills,
+    // and FFmpeg blocks on its next line (video.integration.test.ts).
+    const ok = fakeSpawn(Uint8Array.from([5]), 0, 'a line a frame\n')
+    await eachGrayFrame('a.mp4', size, () => undefined, ok.run)
+    await frames('a.mp4', { ...size, x: 0, y: 0 }, ok.run)
+    await decodeFirstFrame('a.mp4', { pixFmt: 'gray' }, ok.run)
+    expect(ok.stderrs.map(stderr => stderr.readableFlowing)).deep.equals([
+      true,
+      true,
+      true
+    ])
+    let failed = ''
+    try {
+      await eachGrayFrame(
+        'b.mp4',
+        size,
+        () => undefined,
+        fakeSpawn(new Uint8Array(0), 1, 'b.mp4: Invalid data found').run
+      )
+    } catch (error) {
+      failed = String(error)
+    }
+    expect(failed).contains('exit 1: b.mp4: Invalid data found')
   })
 })
 
