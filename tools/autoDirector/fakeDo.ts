@@ -1,5 +1,5 @@
 import type { DoApi } from './doApi'
-import type { Droplet, Size } from './gpu'
+import type { Droplet, Size, Volume } from './gpu'
 
 /**
  * An in-memory DigitalOcean, enough for the GPU commands: it answers the
@@ -9,7 +9,8 @@ export interface FakeState {
   sizes: Size[]
   images: Array<{ slug: string | null; regions: string[] }>
   droplets: Droplet[]
-  volumes: Array<{ id: string; name: string; region: { slug: string } }>
+  volumes: Volume[]
+  tags: string[]
   firewalls: Array<{
     id: string
     name: string
@@ -48,6 +49,7 @@ export function fakeState(): FakeState {
     images: [{ slug: 'gpu-h100x1-base', regions: ['tor1', 'sfo3'] }],
     droplets: [],
     volumes: [],
+    tags: [],
     firewalls: [],
     keys: [{ id: 7, public_key: 'ssh-ed25519 AAAAmilk paul@milk' }]
   }
@@ -71,6 +73,24 @@ export function fakeDo(state: FakeState): { api: DoApi; calls: Call[] } {
     }
     if (method === 'GET' && route === '/volumes')
       return { volumes: state.volumes }
+    if (method === 'GET' && route === '/tags') {
+      return { tags: state.tags.map(name => ({ name })) }
+    }
+    if (method === 'POST' && route === '/tags') {
+      state.tags.push(body.name)
+      return { tag: { name: body.name } }
+    }
+    if (route.startsWith('/tags/') && route.endsWith('/resources')) {
+      const tag = route.split('/')[2]
+      if (!state.tags.includes(tag)) throw new Error(`no tag ${tag}`)
+      for (const { resource_id: id } of body.resources) {
+        const volume = state.volumes.find(one => one.id === id)
+        if (volume == null) throw new Error(`no volume ${id}`)
+        const others = (volume.tags ?? []).filter(one => one !== tag)
+        volume.tags = method === 'POST' ? [...others, tag] : others
+      }
+      return undefined
+    }
     if (method === 'GET' && route === '/firewalls') {
       return { firewalls: state.firewalls }
     }
@@ -81,7 +101,9 @@ export function fakeDo(state: FakeState): { api: DoApi; calls: Call[] } {
       const volume = {
         id: `vol-${nextId++}`,
         name: body.name,
-        region: { slug: body.region }
+        region: { slug: body.region },
+        droplet_ids: [],
+        tags: body.tags
       }
       state.volumes.push(volume)
       return { volume }
@@ -109,6 +131,7 @@ export function fakeDo(state: FakeState): { api: DoApi; calls: Call[] } {
         created_at: '2026-11-28T20:00:00Z',
         size_slug: body.size,
         tags: body.tags,
+        region: { slug: body.region },
         status: 'new'
       }
       state.droplets.push(droplet)
@@ -130,8 +153,8 @@ export function fakeDo(state: FakeState): { api: DoApi; calls: Call[] } {
         answer('POST', path, body) as T,
       put: async <T>(path: string, body: unknown) =>
         answer('PUT', path, body) as T,
-      del: async (path: string) => {
-        answer('DELETE', path)
+      del: async (path: string, body?: unknown) => {
+        answer('DELETE', path, body)
       }
     }
   }
@@ -144,6 +167,7 @@ export function droplet(overrides: Partial<Droplet> = {}): Droplet {
     created_at: '2026-11-28T18:00:00Z',
     size_slug: 'gpu-4000adax1-20gb',
     tags: ['autodirector'],
+    region: { slug: 'tor1' },
     status: 'active',
     networks: { v4: [{ ip_address: '203.0.113.9', type: 'public' }] },
     ...overrides

@@ -12,7 +12,7 @@ export interface DoApi {
   get: <T>(path: string) => Promise<T>
   post: <T>(path: string, body: unknown) => Promise<T>
   put: <T>(path: string, body: unknown) => Promise<T>
-  del: (path: string) => Promise<void>
+  del: (path: string, body?: unknown) => Promise<void>
 }
 
 /** `DIGITALOCEAN_TOKEN`, which the caller sets in memory from the vault. */
@@ -54,8 +54,8 @@ export function doApi(token: string, fetcher: typeof fetch = fetch): DoApi {
       (await call('POST', path, body)) as T,
     put: async <T>(path: string, body: unknown) =>
       (await call('PUT', path, body)) as T,
-    del: async (path: string) => {
-      await call('DELETE', path)
+    del: async (path: string, body?: unknown) => {
+      await call('DELETE', path, body)
     }
   }
 }

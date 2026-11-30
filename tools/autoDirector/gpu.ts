@@ -10,9 +10,17 @@ import type { DoApi } from './doApi'
  * and `reap` — run at the start and end of every session — destroys whatever
  * has outlived it. What must survive a Droplet, the downloaded corpus, lives
  * on a volume instead, which costs a tenth as much and is never touched here.
+ *
+ * GPU stock runs out region by region, so a Droplet goes wherever its size is
+ * offered, preferring the region that holds the current copy of the corpus.
+ * A volume attaches only within its own region; elsewhere the Droplet gets a
+ * volume of the same name there, and `cli.ts` copies the corpus across before
+ * any work starts. The volume holding the newest copy carries `CURRENT_TAG`.
  */
 
-export const REGION = 'tor1'
+/** Where the corpus was first downloaded, and the tiebreak between regions. */
+export const HOME_REGION = 'tor1'
+export const CURRENT_TAG = 'autodirector-corpus-current'
 export const TAG = 'autodirector'
 export const EXPIRES_PREFIX = 'autodirector-expires-'
 export const VOLUME_NAME = 'autodirector-corpus'
@@ -21,6 +29,10 @@ export const FIREWALL_NAME = 'autodirector'
 /** The NVIDIA image DigitalOcean builds for every NVIDIA GPU size. */
 export const IMAGE_SLUG = 'gpu-h100x1-base'
 export const MAX_HOURS = 24
+/** The CPU Droplet that serves a volume's files to a Droplet in another region. */
+export const COPY_SIZE = 's-2vcpu-4gb'
+export const COPY_IMAGE = 'ubuntu-24-04-x64'
+export const COPY_HOURS = 3
 
 export interface Size {
   slug: string
@@ -37,13 +49,16 @@ export interface Droplet {
   size_slug: string
   tags: string[]
   status: string
+  region?: { slug: string }
   networks?: { v4?: Array<{ ip_address: string; type: string }> }
 }
 
-interface Volume {
+export interface Volume {
   id: string
   name: string
   region: { slug: string }
+  droplet_ids?: number[]
+  tags?: string[]
 }
 
 interface Firewall {
@@ -64,21 +79,33 @@ export async function gpuSize(api: DoApi, slug: string): Promise<Size> {
       .join(', ')
     throw new Error(`${slug} is not a GPU size this account has (${offered})`)
   }
-  if (!size.available || !size.regions.includes(REGION)) {
-    throw new Error(`${slug} is not available in ${REGION} right now`)
+  if (!size.available || size.regions.length === 0) {
+    throw new Error(`${slug} is sold out in every region right now`)
   }
   return size
 }
 
-export async function gpuImage(api: DoApi): Promise<string> {
+/**
+ * The region for a new Droplet of this size: the first of `preferred` where
+ * both the size and the NVIDIA image are offered, else any such region.
+ */
+export async function gpuRegion(
+  api: DoApi,
+  size: Size,
+  preferred: string[]
+): Promise<string> {
   const { images } = await api.get<{
     images: Array<{ slug: string | null; regions: string[] }>
   }>('/images?type=distribution&per_page=200')
-  const image = images.find(one => one.slug === IMAGE_SLUG)
-  if (image == null || !image.regions.includes(REGION)) {
-    throw new Error(`the image ${IMAGE_SLUG} is not offered in ${REGION}`)
+  const imageRegions =
+    images.find(one => one.slug === IMAGE_SLUG)?.regions ?? []
+  const offered = size.regions.filter(one => imageRegions.includes(one))
+  if (offered.length === 0) {
+    throw new Error(
+      `the image ${IMAGE_SLUG} is not offered where ${size.slug} is (${size.regions.join(', ')})`
+    )
   }
-  return IMAGE_SLUG
+  return preferred.find(one => offered.includes(one)) ?? offered[0]
 }
 
 export async function listDroplets(api: DoApi): Promise<Droplet[]> {
@@ -100,15 +127,37 @@ export function publicIp(droplet: Droplet): string | undefined {
   return droplet.networks?.v4?.find(one => one.type === 'public')?.ip_address
 }
 
-/** The volume, created on first use; it outlives every Droplet. */
-export async function ensureVolume(api: DoApi): Promise<Volume> {
+/** Every region's corpus volume. */
+export async function corpusVolumes(api: DoApi): Promise<Volume[]> {
   const { volumes } = await api.get<{ volumes: Volume[] }>(
-    `/volumes?name=${VOLUME_NAME}&region=${REGION}`
+    `/volumes?name=${VOLUME_NAME}&per_page=200`
   )
-  if (volumes.length > 0) return volumes[0]
+  return volumes.filter(one => one.name === VOLUME_NAME)
+}
+
+/**
+ * The volume with the newest copy of the corpus: the tagged one, else the
+ * home region's, which held the only copy before there were others.
+ */
+export function currentVolume(volumes: Volume[]): Volume | undefined {
+  return (
+    volumes.find(one => one.tags?.includes(CURRENT_TAG) === true) ??
+    volumes.find(one => one.region.slug === HOME_REGION) ??
+    volumes[0]
+  )
+}
+
+/** The region's volume, created blank on first use; it outlives every Droplet. */
+export async function ensureVolume(
+  api: DoApi,
+  region: string,
+  volumes: Volume[]
+): Promise<Volume> {
+  const found = volumes.find(one => one.region.slug === region)
+  if (found != null) return found
   const { volume } = await api.post<{ volume: Volume }>('/volumes', {
     name: VOLUME_NAME,
-    region: REGION,
+    region,
     size_gigabytes: VOLUME_GB,
     filesystem_type: 'ext4',
     description: 'auto-director corpus, kept between GPU Droplets',
@@ -124,7 +173,9 @@ export async function ensureVolume(api: DoApi): Promise<Volume> {
  */
 export async function ensureFirewall(
   api: DoApi,
-  callerIp: string
+  callerIp: string,
+  /** More addresses let in for the length of a corpus copy. */
+  alsoIps: string[] = []
 ): Promise<Firewall> {
   const spec = {
     name: FIREWALL_NAME,
@@ -132,7 +183,9 @@ export async function ensureFirewall(
       {
         protocol: 'tcp',
         ports: '22',
-        sources: { addresses: [`${callerIp}/32`] }
+        sources: {
+          addresses: [callerIp, ...alsoIps].map(one => `${one}/32`)
+        }
       }
     ],
     outbound_rules: ['tcp', 'udp', 'icmp'].map(protocol => ({
@@ -184,7 +237,15 @@ export interface UpOptions {
   now?: Date
 }
 
-export async function up(api: DoApi, options: UpOptions): Promise<Droplet> {
+export interface UpResult {
+  droplet: Droplet
+  region: string
+  /** Set when the corpus must be copied to `volume` before work starts. */
+  copyFrom?: Volume
+  volume: Volume
+}
+
+export async function up(api: DoApi, options: UpOptions): Promise<UpResult> {
   const { sizeSlug, hours, callerIp, publicKey, keyName, userData } = options
   if (!(hours > 0 && hours <= MAX_HOURS)) {
     throw new Error(`--hours must be more than 0 and at most ${MAX_HOURS}`)
@@ -200,29 +261,91 @@ export async function up(api: DoApi, options: UpOptions): Promise<Droplet> {
         'use it, or `gpu down` it first'
     )
   }
-  const image = await gpuImage(api)
-  const volume = await ensureVolume(api)
+  const volumes = await corpusVolumes(api)
+  const current = currentVolume(volumes)
+  const region = await gpuRegion(api, size, [
+    ...(current == null ? [] : [current.region.slug]),
+    HOME_REGION
+  ])
+  const volume = await ensureVolume(api, region, volumes)
   await ensureFirewall(api, callerIp)
   const keyId = await sshKeyId(api, publicKey, keyName)
   const expires = Math.floor(now.getTime() / 1000 + hours * 3600)
   const name = `autodirector-${size.slug.split('-')[1]}-${Math.floor(now.getTime() / 1000)}`
   const { droplet } = await api.post<{ droplet: Droplet }>('/droplets', {
     name,
-    region: REGION,
+    region,
     size: size.slug,
-    image,
+    image: IMAGE_SLUG,
     ssh_keys: [keyId],
     volumes: [volume.id],
     tags: [TAG, `${EXPIRES_PREFIX}${expires}`],
     user_data: userData,
     monitoring: true
   })
+  const copyFrom =
+    current != null && current.id !== volume.id ? current : undefined
+  return { droplet, region, volume, copyFrom }
+}
+
+/**
+ * A small CPU Droplet with `volume` attached, which serves its files to a
+ * Droplet in another region. It is tagged and expires like a GPU Droplet, so
+ * `reap` clears one a failed copy left behind.
+ */
+export async function startCopySource(
+  api: DoApi,
+  volume: Volume,
+  options: Pick<UpOptions, 'publicKey' | 'keyName' | 'userData' | 'now'>
+): Promise<Droplet> {
+  const attached = (await corpusVolumes(api)).find(
+    one => one.id === volume.id
+  )?.droplet_ids
+  if (attached != null && attached.length > 0) {
+    throw new Error(
+      `the ${volume.region.slug} corpus volume is attached to Droplet ${attached.join(', ')}; ` +
+        '`gpu down` it before copying'
+    )
+  }
+  const now = options.now ?? new Date()
+  const seconds = Math.floor(now.getTime() / 1000)
+  const keyId = await sshKeyId(api, options.publicKey, options.keyName)
+  const { droplet } = await api.post<{ droplet: Droplet }>('/droplets', {
+    name: `autodirector-copy-${seconds}`,
+    region: volume.region.slug,
+    size: COPY_SIZE,
+    image: COPY_IMAGE,
+    ssh_keys: [keyId],
+    volumes: [volume.id],
+    tags: [TAG, `${EXPIRES_PREFIX}${seconds + COPY_HOURS * 3600}`],
+    user_data: options.userData
+  })
   return droplet
+}
+
+/** Moves the newest-copy tag from one volume to another. */
+export async function markCurrent(
+  api: DoApi,
+  to: Volume,
+  from: Volume
+): Promise<void> {
+  const { tags } = await api.get<{ tags: Array<{ name: string }> }>(
+    '/tags?per_page=200'
+  )
+  if (!tags.some(one => one.name === CURRENT_TAG)) {
+    await api.post('/tags', { name: CURRENT_TAG })
+  }
+  const resources = (volume: Volume): unknown => ({
+    resources: [{ resource_id: volume.id, resource_type: 'volume' }]
+  })
+  await api.post(`/tags/${CURRENT_TAG}/resources`, resources(to))
+  await api.del(`/tags/${CURRENT_TAG}/resources`, resources(from))
 }
 
 export interface StatusRow {
   name: string
   size: string
+  region: string
   status: string
   ip: string
   hoursUp: number
@@ -246,6 +369,7 @@ export async function status(
     return {
       name: droplet.name,
       size: droplet.size_slug,
+      region: droplet.region?.slug ?? '',
       status: droplet.status,
       ip: publicIp(droplet) ?? '',
       hoursUp: Math.round(hoursUp * 100) / 100,

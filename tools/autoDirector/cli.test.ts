@@ -30,6 +30,10 @@ function deps(overrides: Partial<Deps> = {}): {
         sshCalls.push({ target, command })
         return 0
       },
+      sshRead: () => ({
+        status: 0,
+        stdout: 'ssh-ed25519 AAAAcopy autodirector-copy\n'
+      }),
       copyTo: () => 0,
       remote: () => ({ status: 0, stdout: '[]' }),
       writeSecret: () => {},
@@ -41,6 +45,165 @@ function deps(overrides: Partial<Deps> = {}): {
     }
   }
 }
+
+/** A tor1 corpus volume, and the GPU size offered only in sfo3. */
+function awayFromCorpus(t: ReturnType<typeof deps>): void {
+  t.state.sizes[0] = { ...t.state.sizes[0], regions: ['sfo3'] }
+  t.state.volumes.push({
+    id: 'vol-tor',
+    name: 'autodirector-corpus',
+    region: { slug: 'tor1' },
+    droplet_ids: [],
+    tags: ['autodirector']
+  })
+  // Every Droplet boots by the first poll, each on its own address.
+  t.deps.sleep = async () => {
+    for (const made of t.state.droplets) {
+      made.status = 'active'
+      made.networks = {
+        v4: [{ ip_address: `203.0.113.${made.id % 250}`, type: 'public' }]
+      }
+    }
+  }
+}
+
+async function failure(promise: Promise<unknown>): Promise<string> {
+  try {
+    await promise
+  } catch (caught) {
+    return (caught as Error).message
+  }
+  throw new Error('expected a failure')
+}
+
+const UP = ['gpu', 'up', '--size', 'gpu-4000adax1-20gb']
+
+describe('gpu up away from the corpus', function () {
+  it('copies the corpus from the newest volume, then tears the source down', async function () {
+    const t = deps()
+    awayFromCorpus(t)
+    const firewallsSeen: string[] = []
+    t.deps.ssh = (target, command) => {
+      t.sshCalls.push({ target, command })
+      firewallsSeen.push(JSON.stringify(t.state.firewalls[0]?.inbound_rules))
+      return 0
+    }
+    expect(await run(UP, t.deps)).equals(0)
+
+    const gpuName = t.printed.map(
+      line => (line as { created?: string }).created
+    )[0]
+    const source = t.printed.find(line => 'copySource' in (line as object)) as {
+      copySource: string
+      region: string
+    }
+    expect(source.region).equals('tor1')
+    const commands = t.sshCalls.map(one => [one.target.name, one.command[0]])
+    expect(commands.map(one => one[0])).deep.equals([
+      gpuName,
+      source.copySource,
+      source.copySource,
+      gpuName
+    ])
+    expect(commands[2][1]).equals(
+      "echo 'ssh-ed25519 AAAAcopy autodirector-copy' >> /root/.ssh/authorized_keys"
+    )
+    const sourceIp = t.sshCalls[1].target.ip
+    expect(commands[3][1]).matches(/^rsync -a /)
+    expect(commands[3][1]).contains(
+      `root@${sourceIp}:/mnt/autodirector-corpus/ /mnt/autodirector-corpus/`
+    )
+    // The GPU Droplet is let in for the copy only.
+    expect(firewallsSeen[3]).contains(`${t.sshCalls[0].target.ip}/32`)
+    expect(JSON.stringify(t.state.firewalls[0].inbound_rules)).not.contains(
+      t.sshCalls[0].target.ip
+    )
+    expect(t.state.droplets.map(one => one.name)).deep.equals([gpuName])
+    const sfo = t.state.volumes.find(one => one.region.slug === 'sfo3')
+    expect(sfo?.tags).contains('autodirector-corpus-current')
+    expect(t.state.volumes[0].tags).not.contains('autodirector-corpus-current')
+    expect(t.printed.slice(-3)).deep.equals([
+      { copied: { from: 'tor1', to: 'sfo3', minutes: 0 } },
+      { destroyed: source.copySource },
+      { ready: gpuName, ip: t.sshCalls[0].target.ip }
+    ])
+  })
+
+  it('destroys the source and narrows the firewall when the copy fails, and keeps tor1 newest', async function () {
+    const t = deps()
+    awayFromCorpus(t)
+    t.deps.ssh = (target, command) => (command[0].startsWith('rsync') ? 23 : 0)
+    const message = await failure(run(UP, t.deps))
+    const gpuName = t.state.droplets[0].name
+    expect(message).equals(
+      `copying the corpus from tor1 to sfo3 exited 23; \`gpu copy ${gpuName}\` resumes it`
+    )
+    expect(t.state.droplets.map(one => one.name)).deep.equals([gpuName])
+    expect(t.state.firewalls[0].inbound_rules).deep.equals([
+      {
+        protocol: 'tcp',
+        ports: '22',
+        sources: { addresses: ['198.51.100.4/32'] }
+      }
+    ])
+    expect(t.state.volumes[0].tags).deep.equals(['autodirector'])
+  })
+
+  it('refuses a copy key that is not one it made, or a source that will not take it', async function () {
+    for (const stdout of [
+      '',
+      'ssh-rsa AAAA x',
+      "ssh-ed25519 AAAA'; rm x autodirector-copy"
+    ]) {
+      const t = deps({ sshRead: () => ({ status: 0, stdout }) })
+      awayFromCorpus(t)
+      expect(await failure(run(UP, t.deps))).contains(
+        'could not make a copy key'
+      )
+      expect(t.state.droplets).has.length(1)
+    }
+    const failed = deps({ sshRead: () => ({ status: 1, stdout: '' }) })
+    awayFromCorpus(failed)
+    expect(await failure(run(UP, failed.deps))).contains(
+      'could not make a copy key'
+    )
+
+    const t = deps()
+    awayFromCorpus(t)
+    t.deps.ssh = (_target, command) => (command[0].startsWith('echo') ? 1 : 0)
+    expect(await failure(run(UP, t.deps))).matches(
+      /could not let .* into autodirector-copy-/
+    )
+  })
+
+  it('copies again for a named Droplet, or says no copy is needed', async function () {
+    const t = deps()
+    awayFromCorpus(t)
+    t.deps.ssh = (_target, command) => (command[0].startsWith('rsync') ? 23 : 0)
+    await failure(run(UP, t.deps))
+    const gpuName = t.state.droplets[0].name
+    t.deps.ssh = () => 0
+    t.printed.length = 0
+    expect(await run(['gpu', 'copy', gpuName], t.deps)).equals(0)
+    expect(t.printed).deep.include({
+      copied: { from: 'tor1', to: 'sfo3', minutes: 0 }
+    })
+    t.printed.length = 0
+    expect(await run(['gpu', 'copy', gpuName], t.deps)).equals(0)
+    expect(t.printed).deep.equals([{ copy: 'not needed', region: 'sfo3' }])
+  })
+
+  it('refuses gpu copy without a name or before a region exists', async function () {
+    const t = deps()
+    t.state.droplets.push(droplet({ region: undefined }))
+    expect(await failure(run(['gpu', 'copy'], t.deps))).equals(
+      'gpu copy needs a Droplet name'
+    )
+    expect(
+      await failure(run(['gpu', 'copy', 'autodirector-4000adax1-1'], t.deps))
+    ).equals('autodirector-4000adax1-1 has no region yet')
+  })
+})
 
 describe('the autodirector command line', function () {
   it('reads an option, its fallback, and refuses one with no value', function () {
@@ -73,7 +236,12 @@ describe('the autodirector command line', function () {
     expect(polls).equals(1)
     const name = t.state.droplets[0].name
     expect(t.printed).deep.equals([
-      { created: name, id: t.state.droplets[0].id, size: 'gpu-4000adax1-20gb' },
+      {
+        created: name,
+        id: t.state.droplets[0].id,
+        size: 'gpu-4000adax1-20gb',
+        region: 'tor1'
+      },
       { ready: name, ip: '203.0.113.20' }
     ])
     expect(t.sshCalls).deep.equals([

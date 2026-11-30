@@ -1,7 +1,7 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import { cloudInit, safeBranch } from './cloudInit'
+import { cloudInit, copySourceInit, safeBranch } from './cloudInit'
 import { doApi, tokenFromEnv } from './doApi'
 import { droplet, fakeDo, fakeState } from './fakeDo'
 import * as gpu from './gpu'
@@ -37,7 +37,9 @@ describe('gpu up', function () {
     const { api } = fakeDo(state)
     const created = await gpu.up(api, upOptions())
 
-    expect(created.name).equals(`autodirector-4000adax1-${NOW_SEC}`)
+    expect(created.region).equals('tor1')
+    expect(created.copyFrom).equals(undefined)
+    expect(created.droplet.name).equals(`autodirector-4000adax1-${NOW_SEC}`)
     const [made] = state.droplets
     expect(made.size_slug).equals('gpu-4000adax1-20gb')
     expect(made.tags).deep.equals([
@@ -131,20 +133,151 @@ describe('gpu up', function () {
     )
   })
 
-  it('refuses a GPU size that is sold out or outside tor1', async function () {
-    const state = fakeState()
-    state.sizes[0] = { ...state.sizes[0], available: false }
-    const { api } = fakeDo(state)
-    const error = await rejects(gpu.up(api, upOptions()))
-    expect(error.message).contains('not available in tor1')
+  it('refuses a GPU size that is sold out everywhere', async function () {
+    for (const sold of [{ available: false }, { regions: [] }]) {
+      const state = fakeState()
+      state.sizes[0] = { ...state.sizes[0], ...sold }
+      const { api } = fakeDo(state)
+      const error = await rejects(gpu.up(api, upOptions()))
+      expect(error.message).equals(
+        'gpu-4000adax1-20gb is sold out in every region right now'
+      )
+    }
   })
 
-  it('refuses when the NVIDIA image is not offered in tor1', async function () {
+  it('refuses when the NVIDIA image is not offered where the size is', async function () {
     const state = fakeState()
     state.images = [{ slug: 'gpu-h100x1-base', regions: ['sfo3'] }]
     const { api } = fakeDo(state)
     const error = await rejects(gpu.up(api, upOptions()))
-    expect(error.message).contains('gpu-h100x1-base is not offered in tor1')
+    expect(error.message).equals(
+      'the image gpu-h100x1-base is not offered where gpu-4000adax1-20gb is (tor1)'
+    )
+    state.images = []
+    expect((await rejects(gpu.up(api, upOptions()))).message).contains(
+      'is not offered where'
+    )
+  })
+
+  it('goes where the size is offered, with a blank volume there and the copy to make', async function () {
+    const state = fakeState()
+    state.sizes[0] = { ...state.sizes[0], regions: ['nyc2', 'sfo3'] }
+    state.images = [{ slug: 'gpu-h100x1-base', regions: ['tor1', 'sfo3'] }]
+    state.volumes.push(corpusVolume('vol-tor', 'tor1'))
+    const { api } = fakeDo(state)
+    const made = await gpu.up(api, upOptions())
+    expect(made.region).equals('sfo3')
+    expect(made.droplet.region).deep.equals({ slug: 'sfo3' })
+    expect(made.copyFrom?.id).equals('vol-tor')
+    expect(made.volume.region.slug).equals('sfo3')
+    expect(state.volumes.map(one => one.region.slug)).deep.equals([
+      'tor1',
+      'sfo3'
+    ])
+  })
+
+  it('prefers the region of the newest copy, then tor1', async function () {
+    const state = fakeState()
+    state.sizes[0] = { ...state.sizes[0], regions: ['tor1', 'sfo3', 'nyc2'] }
+    state.images = [
+      { slug: 'gpu-h100x1-base', regions: ['tor1', 'sfo3', 'nyc2'] }
+    ]
+    state.volumes.push(corpusVolume('vol-tor', 'tor1'), {
+      ...corpusVolume('vol-sfo', 'sfo3'),
+      tags: ['autodirector', 'autodirector-corpus-current']
+    })
+    const { api } = fakeDo(state)
+    const made = await gpu.up(api, upOptions())
+    expect(made.region).equals('sfo3')
+    expect(made.copyFrom).equals(undefined)
+  })
+})
+
+function corpusVolume(id: string, region: string): gpu.Volume {
+  return {
+    id,
+    name: 'autodirector-corpus',
+    region: { slug: region },
+    droplet_ids: [],
+    tags: ['autodirector']
+  }
+}
+
+describe('the corpus volumes', function () {
+  it('takes the tagged volume as newest, else tor1, else any', function () {
+    const tor = corpusVolume('t', 'tor1')
+    const sfo = corpusVolume('s', 'sfo3')
+    const nyc = corpusVolume('n', 'nyc2')
+    expect(gpu.currentVolume([])).equals(undefined)
+    expect(gpu.currentVolume([sfo, tor])).equals(tor)
+    expect(gpu.currentVolume([nyc, sfo])).equals(nyc)
+    const tagged = { ...sfo, tags: ['autodirector-corpus-current'] }
+    expect(gpu.currentVolume([tor, tagged])).equals(tagged)
+  })
+
+  it('lists only volumes with the corpus name', async function () {
+    const state = fakeState()
+    state.volumes.push(corpusVolume('a', 'tor1'), {
+      ...corpusVolume('b', 'tor1'),
+      name: 'other'
+    })
+    const { api } = fakeDo(state)
+    expect((await gpu.corpusVolumes(api)).map(one => one.id)).deep.equals(['a'])
+  })
+
+  it('moves the newest-copy tag, creating the tag once', async function () {
+    const state = fakeState()
+    const tor = corpusVolume('t', 'tor1')
+    const sfo = corpusVolume('s', 'sfo3')
+    state.volumes.push(tor, sfo)
+    const { api, calls } = fakeDo(state)
+    await gpu.markCurrent(api, sfo, tor)
+    expect(sfo.tags).deep.equals([
+      'autodirector',
+      'autodirector-corpus-current'
+    ])
+    expect(tor.tags).deep.equals(['autodirector'])
+    await gpu.markCurrent(api, tor, sfo)
+    expect(tor.tags).deep.equals([
+      'autodirector',
+      'autodirector-corpus-current'
+    ])
+    expect(sfo.tags).deep.equals(['autodirector'])
+    expect(calls.filter(one => one.path === '/tags')).has.length(1)
+  })
+
+  it('starts a read-only copy source in the volume region, and refuses an attached volume', async function () {
+    const state = fakeState()
+    const tor = corpusVolume('t', 'tor1')
+    state.volumes.push(tor)
+    const { api } = fakeDo(state)
+    const options = {
+      publicKey: 'ssh-ed25519 AAAAmilk',
+      keyName: 'milk',
+      userData: 'mount ro',
+      now: NOW
+    }
+    const source = await gpu.startCopySource(api, tor, options)
+    expect(source.name).equals(`autodirector-copy-${NOW_SEC}`)
+    expect(source.region).deep.equals({ slug: 'tor1' })
+    expect(source.size_slug).equals('s-2vcpu-4gb')
+    expect(source.tags).deep.equals([
+      'autodirector',
+      `autodirector-expires-${NOW_SEC + 3 * 3600}`
+    ])
+    tor.droplet_ids = [42]
+    const error = await rejects(gpu.startCopySource(api, tor, options))
+    expect(error.message).contains(
+      'the tor1 corpus volume is attached to Droplet 42'
+    )
+    expect(
+      (
+        await gpu.startCopySource(api, corpusVolume('gone', 'ams3'), {
+          ...options,
+          now: undefined
+        })
+      ).region
+    ).deep.equals({ slug: 'ams3' })
   })
 })
 
@@ -200,6 +333,7 @@ describe('gpu status and down', function () {
       {
         name: 'autodirector-4000adax1-1',
         size: 'gpu-4000adax1-20gb',
+        region: 'tor1',
         status: 'active',
         ip: '203.0.113.9',
         hoursUp: 2.5,
@@ -215,6 +349,7 @@ describe('gpu status and down', function () {
       droplet({
         created_at: '2026-11-28T19:59:00Z',
         networks: undefined,
+        region: undefined,
         size_slug: 'gone'
       })
     )
@@ -223,6 +358,7 @@ describe('gpu status and down', function () {
     expect(row.costSoFar).equals(0)
     expect(row.ip).equals('')
     expect(row.expiresAt).equals('none')
+    expect(row.region).equals('')
   })
 
   it('is empty, without asking for sizes, when nothing runs', async function () {
@@ -313,6 +449,18 @@ describe('the DigitalOcean client', function () {
 })
 
 describe('the first-boot script', function () {
+  it('mounts a copy source read-only and never formats it', function () {
+    const script = copySourceInit()
+    expect(script).contains(
+      'mount -o ro,noload /dev/disk/by-id/scsi-0DO_Volume_autodirector-corpus /mnt/autodirector-corpus'
+    )
+    expect(script).not.contains('mkfs')
+    expect(script).not.contains('fstab')
+    expect(script.trimEnd().endsWith('> /var/lib/autodirector-ready')).equals(
+      true
+    )
+  })
+
   it('mounts the volume, formats it only when blank, and checks out the branch', function () {
     const script = cloudInit('paul/autoDirectorTraining')
     expect(script.startsWith('#!/bin/bash\nset -euxo pipefail\n')).equals(true)

@@ -24,9 +24,11 @@ export function safeBranch(branch: string): string {
   return branch
 }
 
+const DEVICE = `/dev/disk/by-id/scsi-0DO_Volume_${VOLUME_NAME}`
+
 export function cloudInit(branch: string): string {
   const ref = safeBranch(branch)
-  const device = `/dev/disk/by-id/scsi-0DO_Volume_${VOLUME_NAME}`
+  const device = DEVICE
   return [
     '#!/bin/bash',
     'set -euxo pipefail',
@@ -38,12 +40,31 @@ export function cloudInit(branch: string): string {
     `mountpoint -q ${MOUNT} || mount ${MOUNT}`,
     'export DEBIAN_FRONTEND=noninteractive',
     'apt-get update -q',
-    'apt-get install -yq ffmpeg git jq',
+    'apt-get install -yq ffmpeg git jq rsync',
     'curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/usr/local/bin sh',
     `mkdir -p $(dirname ${CHECKOUT})`,
     `[ -d ${CHECKOUT} ] || git clone --depth 1 --filter=blob:none --sparse --branch ${ref} ${REPOSITORY} ${CHECKOUT}`,
     `git -C ${CHECKOUT} sparse-checkout set tools/autoDirector`,
     `if [ -f ${CHECKOUT}/tools/autoDirector/py/pyproject.toml ]; then (cd ${CHECKOUT}/tools/autoDirector/py && uv sync --extra gpu); fi`,
+    `date -u +%FT%TZ > ${READY}`,
+    ''
+  ].join('\n')
+}
+
+/**
+ * First boot for the CPU Droplet that serves a corpus copy: the volume is
+ * mounted read-only, without replaying its journal, and never formatted, so
+ * nothing on this Droplet can change the copy it serves.
+ */
+export function copySourceInit(): string {
+  return [
+    '#!/bin/bash',
+    'set -euxo pipefail',
+    'exec > /var/log/autodirector-init.log 2>&1',
+    `for i in $(seq 1 60); do [ -e ${DEVICE} ] && break; sleep 2; done`,
+    `mkdir -p ${MOUNT}`,
+    `mountpoint -q ${MOUNT} || mount -o ro,noload ${DEVICE} ${MOUNT}`,
+    'command -v rsync || (apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -yq rsync)',
     `date -u +%FT%TZ > ${READY}`,
     ''
   ].join('\n')
