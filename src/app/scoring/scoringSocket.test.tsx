@@ -370,6 +370,50 @@ describe('comparing logs', function () {
     expect(sameActions([tapped], [{ ...tapped, base: '3B' }])).equals(false)
     expect(sameActions([tapped], [])).equals(false)
   })
+
+  it('finds a roster read back with its players named by first and last name the same', function () {
+    const setup = startingSetup(
+      gameFixture,
+      scoringRoster(1),
+      scoringRoster(10)
+    )
+    const id = Object.keys(setup.players)[0]
+    const player = setup.players[Number(id)]
+    // The screen holds the name as written; the server answers its parts.
+    const written: ScoringAction = {
+      type: 'lineup',
+      kind: 'roster',
+      setup: {
+        ...setup,
+        players: {
+          ...setup.players,
+          [id]: { ...player, compactName: 'Player 3', nameFormat: 'full' }
+        }
+      }
+    }
+    const read: ScoringAction = {
+      type: 'lineup',
+      kind: 'roster',
+      setup: {
+        ...setup,
+        players: {
+          ...setup.players,
+          [id]: { ...player, firstName: 'Player', lastName: '3' }
+        }
+      }
+    }
+    expect(sameActions([written], [read])).equals(true)
+    // Another player in his place is another roster.
+    const other: ScoringAction = {
+      type: 'lineup',
+      kind: 'roster',
+      setup: {
+        ...setup,
+        players: { ...setup.players, [id]: { ...player, id: 999_999 } }
+      }
+    }
+    expect(sameActions([written], [other])).equals(false)
+  })
 })
 
 describe('the scoring screen on the game socket', function () {
