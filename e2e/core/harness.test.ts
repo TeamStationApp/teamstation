@@ -1605,6 +1605,70 @@ describe('the stack control client', function () {
     expect(CONTROL_TIMEOUTS_MS.remux).greaterThan(20 * 60_000)
   })
 
+  it('sends a call again that never reached the stack, as on a stack whose CPUs are all encoding', async function () {
+    const sent: string[] = []
+    let stalls = 2
+    const stalling = (async (url: string, init: any) => {
+      sent.push(`${String(init.method)} ${url}`)
+      if (stalls-- > 0)
+        throw fetchFailed('UND_ERR_CONNECT_TIMEOUT', 'Connect Timeout Error')
+      return new Response('{}')
+    }) as unknown as typeof fetch
+    const control = stackControl(
+      { url: 'https://s/', token: 't' },
+      stalling,
+      undefined,
+      [1, 1]
+    )
+    await control.rateLimits()
+    expect(sent).deep.equals(Array(3).fill('POST https://s/rate-limits'))
+    // A third stall, with no wait left: it fails, its cause named.
+    stalls = 3
+    sent.length = 0
+    let message = ''
+    try {
+      await control.seed('world')
+    } catch (error) {
+      message = (error as Error).message
+    }
+    expect(sent).has.length(3)
+    expect(message).equals(
+      'fetch failed (UND_ERR_CONNECT_TIMEOUT: Connect Timeout Error)'
+    )
+  })
+
+  it('reads again after a lost connection, and never writes twice', async function () {
+    const sent: string[] = []
+    let resets = 1
+    const resetting = (async (url: string, init: any) => {
+      sent.push(`${String(init.method)} ${url}`)
+      if (resets-- > 0) throw fetchFailed('ECONNRESET', 'socket hang up')
+      return new Response(JSON.stringify({ errors: [] }))
+    }) as unknown as typeof fetch
+    const control = stackControl(
+      { url: 'https://s/', token: 't' },
+      resetting,
+      undefined,
+      [1, 1]
+    )
+    expect(await control.serverLog(5)).deep.equals([])
+    expect(sent).deep.equals([
+      'GET https://s/errors?since=5',
+      'GET https://s/errors?since=5'
+    ])
+    // A write whose connection went may have been done: it fails at once.
+    resets = 1
+    sent.length = 0
+    let failed = false
+    try {
+      await control.setFault('api-500')
+    } catch {
+      failed = true
+    }
+    expect(failed).equals(true)
+    expect(sent).deep.equals(['PUT https://s/fault'])
+  })
+
   it('names the cause of a request that got no answer, and not its token', async function () {
     const control = stackControl(
       { url: 'https://s/', token: 'secret-token' },

@@ -24,7 +24,7 @@ import {
 } from './checkpoint'
 import { detectRow } from './detectRow'
 import { dumpAccount } from './dumps'
-import { fetchShowingCause } from './fetchCause'
+import { fetchShowingCause, retryableFetchFailure } from './fetchCause'
 import { findAccount, type FixtureManifest, worldIdsOf } from './fixtures'
 import { browserClassOf, deviceClassOf, readGoldenSuite } from './goldens'
 import type { ServerError } from './invariants'
@@ -349,11 +349,21 @@ export const CONTROL_TIMEOUTS_MS: { default: number } & Record<string, number> =
     remux: 21 * 60_000
   }
 
+/**
+ * The waits before a control call is sent again after it failed unsent: no
+ * connection, or a TLS handshake that stalled on a stack whose CPUs are all
+ * encoding. Each costs a lane a whole scenario's rerun, and in finals a pass.
+ * A read whose connection was lost after sending is sent again too
+ * (`retryableFetchFailure`).
+ */
+export const CONTROL_RETRY_WAITS_MS: readonly number[] = [1000, 3000]
+
 /** The stack's fault-server control routes, as the `ctx.stack.control` a test calls. */
 export function stackControl(
   control: { url: string; token: string },
   fetchFn: typeof fetch = fetch,
-  timeouts: { default: number } & Record<string, number> = CONTROL_TIMEOUTS_MS
+  timeouts: { default: number } & Record<string, number> = CONTROL_TIMEOUTS_MS,
+  retryWaitsMs: readonly number[] = CONTROL_RETRY_WAITS_MS
 ): StackControl {
   const base = control.url.endsWith('/') ? control.url : `${control.url}/`
   const call = async (
@@ -362,19 +372,31 @@ export function stackControl(
     body?: unknown
   ): Promise<any> => {
     const first = route.split(/[/?]/, 1)[0]
-    const reply = await fetchShowingCause(
-      `${base}${route}`,
-      {
-        method,
-        headers: {
-          authorization: `Bearer ${control.token}`,
-          'content-type': 'application/json'
+    const send = async (): Promise<Response> =>
+      await fetchShowingCause(
+        `${base}${route}`,
+        {
+          method,
+          headers: {
+            authorization: `Bearer ${control.token}`,
+            'content-type': 'application/json'
+          },
+          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+          signal: AbortSignal.timeout(timeouts[first] ?? timeouts.default)
         },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-        signal: AbortSignal.timeout(timeouts[first] ?? timeouts.default)
-      },
-      fetchFn
-    )
+        fetchFn
+      )
+    let reply: Response
+    for (let attempt = 0; ; attempt++) {
+      try {
+        reply = await send()
+        break
+      } catch (error) {
+        const wait = retryWaitsMs[attempt]
+        if (wait == null || !retryableFetchFailure(error, method)) throw error
+        await new Promise(resolve => setTimeout(resolve, wait))
+      }
+    }
     if (!reply.ok) {
       const text = await reply.text().catch(() => '')
       throw new HarnessError(

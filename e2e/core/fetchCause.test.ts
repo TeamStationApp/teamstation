@@ -2,9 +2,11 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
 import {
+  causeCode,
   describeCause,
   fetchErrorMessage,
   fetchShowingCause,
+  retryableFetchFailure,
   withFetchCause
 } from './fetchCause'
 
@@ -100,5 +102,50 @@ describe('a fetch rejection’s cause', function () {
       async () => new Response('{}')
     )
     expect(ok.status).equals(200)
+  })
+})
+
+describe('a failed fetch sent again', function () {
+  it('sends again what never reached the server, whatever its method', function () {
+    for (const code of [
+      'UND_ERR_CONNECT_TIMEOUT',
+      'ECONNREFUSED',
+      'ENOTFOUND',
+      'EAI_AGAIN'
+    ]) {
+      expect(
+        retryableFetchFailure(fetchFailed(code, 'x'), 'POST'),
+        code
+      ).equals(true)
+    }
+    // A refused connection on every address: an AggregateError, the code on its errors.
+    const refused = new TypeError('fetch failed', {
+      cause: Object.assign(
+        new AggregateError([
+          Object.assign(new Error('connect ECONNREFUSED'), {
+            code: 'ECONNREFUSED'
+          })
+        ]),
+        {}
+      )
+    })
+    expect(causeCode(refused)).equals('ECONNREFUSED')
+    expect(retryableFetchFailure(refused, 'PUT')).equals(true)
+  })
+
+  it('sends a read again after a lost connection, but never a write', function () {
+    const reset = fetchFailed('ECONNRESET', 'socket hang up')
+    expect(retryableFetchFailure(reset, 'GET')).equals(true)
+    expect(retryableFetchFailure(reset, 'POST')).equals(false)
+  })
+
+  it('leaves a timeout of its own, or an error with no cause, as it is', function () {
+    const timedOut = new DOMException(
+      'The operation was aborted due to timeout',
+      'TimeoutError'
+    )
+    expect(retryableFetchFailure(timedOut, 'GET')).equals(false)
+    expect(retryableFetchFailure(new Error('nope'), 'GET')).equals(false)
+    expect(causeCode(undefined)).equals(undefined)
   })
 })

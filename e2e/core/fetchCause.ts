@@ -70,3 +70,41 @@ export async function fetchShowingCause(
     throw withFetchCause(error)
   }
 }
+
+/** The code of the error behind a failed fetch: its cause's, or the first of a refused connection's errors. */
+export function causeCode(error: unknown): string | undefined {
+  const cause = (error as { cause?: unknown } | null)?.cause
+  if (cause == null || typeof cause !== 'object') return undefined
+  const { code, errors } = cause as { code?: unknown; errors?: unknown }
+  if (typeof code === 'string') return code
+  if (Array.isArray(errors)) {
+    const first = (errors[0] as { code?: unknown } | null)?.code
+    if (typeof first === 'string') return first
+  }
+  return undefined
+}
+
+/**
+ * Failures before the request was sent: no connection (refused, unreachable,
+ * no address yet), or a connection whose TLS handshake did not finish in
+ * time, which undici reports as a connect timeout. The server never saw the
+ * request, so sending it again cannot do anything twice.
+ */
+const NEVER_SENT = new Set([
+  'UND_ERR_CONNECT_TIMEOUT',
+  'ECONNREFUSED',
+  'EHOSTUNREACH',
+  'ENETUNREACH',
+  'ENOTFOUND',
+  'EAI_AGAIN'
+])
+/** A connection lost after the request may have been sent: safe to send again only when reading. */
+const LOST_AFTER_SENDING = new Set(['ECONNRESET', 'UND_ERR_SOCKET', 'EPIPE'])
+
+/** Whether a failed fetch may be sent again: never sent, or a read whose connection was lost. */
+export function retryableFetchFailure(error: unknown, method: string): boolean {
+  const code = causeCode(error)
+  if (code == null) return false
+  if (NEVER_SENT.has(code)) return true
+  return method.toUpperCase() === 'GET' && LOST_AFTER_SENDING.has(code)
+}
