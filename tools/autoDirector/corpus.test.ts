@@ -268,6 +268,7 @@ describe('the corpus commands', function () {
         ssh.push(command)
         return 0
       },
+      sshRead: () => ({ status: 0, stdout: '' }),
       copyTo: (_target, local, remote) => {
         copies.push(`${local} -> ${remote}`)
         return 0
