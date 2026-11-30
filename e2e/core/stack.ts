@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { Pool } from 'pg'
 
 import { type FaultProxy, startFaultProxy } from '../faults/proxy'
+import { fetchShowingCause } from './fetchCause'
 import {
   baselineManifestPath,
   runLocalFixture,
@@ -77,7 +78,9 @@ async function warmBundle(
   const url =
     `http://127.0.0.1:${port}/index.bundle?platform=${platform}` +
     '&dev=true&minify=false'
-  const reply = await fetch(url, { signal: AbortSignal.timeout(180000) })
+  const reply = await fetchShowingCause(url, {
+    signal: AbortSignal.timeout(180000)
+  })
   if (!reply.ok) throw new BlockedError('Metro did not serve the bundle')
   await reply.arrayBuffer()
 }

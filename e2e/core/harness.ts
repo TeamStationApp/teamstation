@@ -24,6 +24,7 @@ import {
 } from './checkpoint'
 import { detectRow } from './detectRow'
 import { dumpAccount } from './dumps'
+import { fetchShowingCause } from './fetchCause'
 import { findAccount, type FixtureManifest, worldIdsOf } from './fixtures'
 import { browserClassOf, deviceClassOf, readGoldenSuite } from './goldens'
 import type { ServerError } from './invariants'
@@ -345,15 +346,19 @@ export function stackControl(
     route: string,
     body?: unknown
   ): Promise<any> => {
-    const reply = await fetchFn(`${base}${route}`, {
-      method,
-      headers: {
-        authorization: `Bearer ${control.token}`,
-        'content-type': 'application/json'
+    const reply = await fetchShowingCause(
+      `${base}${route}`,
+      {
+        method,
+        headers: {
+          authorization: `Bearer ${control.token}`,
+          'content-type': 'application/json'
+        },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        signal: AbortSignal.timeout(120_000)
       },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      signal: AbortSignal.timeout(120_000)
-    })
+      fetchFn
+    )
     if (!reply.ok) {
       const text = await reply.text().catch(() => '')
       throw new HarnessError(

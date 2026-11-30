@@ -8,6 +8,13 @@ import {
 } from './dropletStack'
 import { HarnessError } from './result'
 
+/** Node's fetch failing as undici does: "fetch failed", the real error its cause. */
+function fetchFailed(code: string, message: string): TypeError {
+  return new TypeError('fetch failed', {
+    cause: Object.assign(new Error(message), { code })
+  })
+}
+
 const HANDLE = {
   version: 2,
   id: 'e2e-stack-20261116-120000',
@@ -125,6 +132,19 @@ describe('a droplet stack', function () {
     })
     expect(failure).instanceOf(HarnessError)
     expect(String(failure)).includes('PUT fault with 401')
+  })
+
+  it('names the cause of a fault server request that got no answer', async function () {
+    const control = faultControl(HANDLE.faults, async () => {
+      throw fetchFailed('ENOTFOUND', 'getaddrinfo ENOTFOUND e2e-04')
+    })
+    let failure: unknown
+    await control.setFault(null).catch((error: unknown) => {
+      failure = error
+    })
+    expect(String(failure)).equals(
+      'TypeError: fetch failed (getaddrinfo ENOTFOUND e2e-04)'
+    )
   })
 
   it('gives a scenario the fault control and server errors a handle names', async function () {

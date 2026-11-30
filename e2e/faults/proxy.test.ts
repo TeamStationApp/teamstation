@@ -10,11 +10,11 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
 import {
-  EVENTS_ROUTE,
-  eventsLogLine,
-  type EventsRequest,
+  type LoggedRequest,
+  loggedRoute,
+  requestLogLine,
   startFaultProxy,
-  watchEventsRequest
+  watchLoggedRequest
 } from './proxy'
 
 describe('the fault proxy', function () {
@@ -184,7 +184,7 @@ describe('the fault proxy', function () {
   }).timeout(10000)
 })
 
-describe("the fault proxy's events log", function () {
+describe("the fault proxy's request log", function () {
   /** A request and its answer, as far as the log reads them. */
   function exchange(
     method: string,
@@ -201,33 +201,48 @@ describe("the fault proxy's events log", function () {
     }
   }
 
-  it("names a game's events route, and nothing else", function () {
-    expect(EVENTS_ROUTE.test('/api/v1/games/gam_1/events')).equals(true)
-    expect(EVENTS_ROUTE.test('/api/v1/games/gam_1/events/x')).equals(false)
-    expect(EVENTS_ROUTE.test('/api/v1/games/gam_1/halves')).equals(false)
-    expect(EVENTS_ROUTE.test('/api/v1/analytics/events')).equals(false)
+  it("names a game's events and tags and the analytics POST, and nothing else", function () {
+    const name = (method: string, path: string): string | undefined =>
+      loggedRoute(method, path)?.name
+    expect(name('POST', '/api/v1/games/gam_1/events')).equals('events')
+    expect(name('GET', '/api/v1/games/gam_1/events')).equals('events')
+    expect(name('POST', '/api/v1/games/gam_1/events/x')).equals(undefined)
+    expect(name('GET', '/api/v1/games/gam_1/halves')).equals(undefined)
+    expect(name('PUT', '/api/v1/games/gam_1/tags/evt_1')).equals('tags')
+    expect(name('DELETE', '/api/v1/games/gam_1/tags/evt_1')).equals('tags')
+    expect(name('GET', '/api/v1/games/gam_1/tags')).equals('tags')
+    expect(name('PUT', '/api/v1/games/gam_1/tags/evt_1/x')).equals(undefined)
+    expect(name('POST', '/api/v1/analytics/events')).equals('analytics')
+    expect(name('GET', '/api/v1/analytics/events')).equals(undefined)
+    expect(name('GET', '/api/v1/tags')).equals(undefined)
   })
 
-  it('logs each events request once it is answered or closes unanswered, with its status and time', function () {
-    const rows: EventsRequest[] = []
+  it('logs each logged request once it is answered or closes unanswered, with its status and time', function () {
+    const rows: LoggedRequest[] = []
     let clock = 1_000
     const now = (): number => clock
     const sent = exchange('POST', '/api/v1/games/gam_1/events?retry=1')
-    watchEventsRequest(sent.req, sent.res, row => rows.push(row), now)
+    watchLoggedRequest(sent.req, sent.res, row => rows.push(row), now)
     clock += 42
     Object.assign(sent.res, { statusCode: 409, writableFinished: true })
     sent.res.emit('close')
     // Held, then dropped: unanswered.
-    const held = exchange('POST', '/api/v1/games/gam_1/events')
-    watchEventsRequest(held.req, held.res, row => rows.push(row), now)
+    const held = exchange('DELETE', '/api/v1/games/gam_1/tags/evt_1')
+    watchLoggedRequest(held.req, held.res, row => rows.push(row), now)
     clock += 8
     held.res.emit('close')
+    const analytics = exchange('POST', '/api/v1/analytics/events?b=1')
+    watchLoggedRequest(analytics.req, analytics.res, row => rows.push(row), now)
+    clock += 3
+    Object.assign(analytics.res, { statusCode: 204, writableFinished: true })
+    analytics.res.emit('close')
     // Any other route is not logged.
     const other = exchange('GET', '/api/v1/teams')
-    watchEventsRequest(other.req, other.res, row => rows.push(row), now)
+    watchLoggedRequest(other.req, other.res, row => rows.push(row), now)
     other.res.emit('close')
     expect(rows).deep.equals([
       {
+        route: 'events',
         at: 1_000,
         method: 'POST',
         path: '/api/v1/games/gam_1/events',
@@ -235,18 +250,26 @@ describe("the fault proxy's events log", function () {
         ms: 42
       },
       {
+        route: 'tags',
         at: 1_042,
-        method: 'POST',
-        path: '/api/v1/games/gam_1/events',
+        method: 'DELETE',
+        path: '/api/v1/games/gam_1/tags/evt_1',
         status: 0,
         ms: 8
+      },
+      {
+        route: 'analytics',
+        at: 1_050,
+        method: 'POST',
+        path: '/api/v1/analytics/events',
+        status: 204,
+        ms: 3
       }
     ])
-    expect(eventsLogLine(rows[0])).equals(
-      'events POST /api/v1/games/gam_1/events 409 42ms at 1970-01-01T00:00:01.000Z'
-    )
-    expect(eventsLogLine(rows[1])).equals(
-      'events POST /api/v1/games/gam_1/events unanswered 8ms at 1970-01-01T00:00:01.042Z'
-    )
+    expect(rows.map(requestLogLine)).deep.equals([
+      'events POST /api/v1/games/gam_1/events 409 42ms at 1970-01-01T00:00:01.000Z',
+      'tags DELETE /api/v1/games/gam_1/tags/evt_1 0 8ms at 1970-01-01T00:00:01.042Z',
+      'analytics POST /api/v1/analytics/events 204 3ms at 1970-01-01T00:00:01.050Z'
+    ])
   })
 })

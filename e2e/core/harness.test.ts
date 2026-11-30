@@ -1451,6 +1451,13 @@ describe('defineSplash under the harness', function () {
   })
 })
 
+/** Node's fetch failing as undici does: "fetch failed", the real error its cause. */
+function fetchFailed(code: string, message: string): TypeError {
+  return new TypeError('fetch failed', {
+    cause: Object.assign(new Error(message), { code })
+  })
+}
+
 describe('the stack control client', function () {
   it('calls each control route with the token, and names a refusal', async function () {
     const seen: string[] = []
@@ -1516,6 +1523,22 @@ describe('the stack control client', function () {
     expect(message).equals(
       "the stack's control answered GET push?since=0 with 404: gone"
     )
+  })
+
+  it('names the cause of a request that got no answer, and not its token', async function () {
+    const control = stackControl(
+      { url: 'https://s/', token: 'secret-token' },
+      async () => {
+        throw fetchFailed('ECONNRESET', 'socket hang up')
+      }
+    )
+    let message = ''
+    try {
+      await control.seed('world')
+    } catch (error) {
+      message = (error as Error).message
+    }
+    expect(message).equals('fetch failed (ECONNRESET: socket hang up)')
   })
 })
 

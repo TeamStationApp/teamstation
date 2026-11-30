@@ -6,6 +6,7 @@ import {
   SCORING_FEATURE_HEADER,
   SCORING_FEATURES
 } from '../../src/common/scoring/teamRecord'
+import { fetchShowingCause } from './fetchCause'
 
 /**
  * Reads stored state back through the API, so "shown" can be told from "saved". Pass
@@ -24,7 +25,10 @@ export async function readJson(
     headers.set(SCORING_FEATURE_HEADER, SCORING_FEATURES)
   if (!headers.has(PROTOCOL_HEADER))
     headers.set(PROTOCOL_HEADER, String(GAME_SOCKET_PROTOCOL))
-  const response = await fetch(new URL(path, origin), { ...init, headers })
+  const response = await fetchShowingCause(new URL(path, origin), {
+    ...init,
+    headers
+  })
   if (!response.ok) {
     throw new Error(
       `Read-back of ${path} answered ${response.status}, not the stored state`

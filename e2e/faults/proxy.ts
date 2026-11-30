@@ -37,22 +37,59 @@ export interface FaultProxyOptions {
   /** Told of each request the proxy handles, with its path. */
   onRequest?: (method: string, path: string) => void
   /**
-   * Told of each request to a game's events route once it is answered or
-   * its connection closes, whoever answered it (the API, a fault, a gate or
-   * a stand-in), for the fault server's log (`watchEventsRequest`).
+   * Told of each request to a logged route (`LOGGED_ROUTES`) once it is
+   * answered or its connection closes, whoever answered it (the API, a
+   * fault, a gate or a stand-in), for the fault server's log
+   * (`watchLoggedRequest`).
    */
-  logEvents?: (row: EventsRequest) => void
+  logRequest?: (row: LoggedRequest) => void
+}
+
+/** A route whose every request is a line of the fault server's log. */
+export interface LoggedRoute {
+  /** The line's first word. */
+  name: string
+  /** Its path under the API's prefix, without the query. */
+  path: RegExp
+  /** The methods logged; every one when absent. */
+  methods?: string[]
 }
 
 /**
- * A game's events route, under the API's prefix: `/games/:gameId/events`
- * in `src/server/routes/events.ts`, where the scoring outbox sends its
- * edits (POST) and a game's plays are read (GET).
+ * The routes the fault server logs each request to. A game's events route
+ * (`src/server/routes/events.ts`) is where the scoring outbox sends its
+ * edits (POST) and a game's plays are read (GET); a game's tags route, in
+ * the same file, is where a play's tags are put and taken off (PUT and
+ * DELETE `/games/:gameId/tags/:targetId`); the analytics route
+ * (`src/server/observability/routes.ts`) is where the app sends its events.
  */
-export const EVENTS_ROUTE = /^\/api\/v1\/games\/[^/]+\/events$/
+export const LOGGED_ROUTES: LoggedRoute[] = [
+  { name: 'events', path: /^\/api\/v1\/games\/[^/]+\/events$/ },
+  { name: 'tags', path: /^\/api\/v1\/games\/[^/]+\/tags(?:\/[^/]+)?$/ },
+  {
+    name: 'analytics',
+    path: /^\/api\/v1\/analytics\/events$/,
+    methods: ['POST']
+  }
+]
 
-/** One request to a game's events route, as the fault server logs it. */
-export interface EventsRequest {
+/** The logged route a request is for, or undefined for any other. */
+export function loggedRoute(
+  method: string,
+  path: string,
+  routes: LoggedRoute[] = LOGGED_ROUTES
+): LoggedRoute | undefined {
+  return routes.find(
+    route =>
+      route.path.test(path) &&
+      (route.methods == null || route.methods.includes(method))
+  )
+}
+
+/** One request to a logged route, as the fault server logs it. */
+export interface LoggedRequest {
+  /** The logged route's name. */
+  route: string
   /** When it reached the proxy, in ms. */
   at: number
   method: string
@@ -65,22 +102,26 @@ export interface EventsRequest {
 }
 
 /**
- * Tells `log` of `req` once `res` is done, when it is for a game's events
- * route; any other request is left alone.
+ * Tells `log` of `req` once `res` is done, when it is for a logged route;
+ * any other request is left alone.
  */
-export function watchEventsRequest(
+export function watchLoggedRequest(
   req: IncomingMessage,
   res: ServerResponse,
-  log: (row: EventsRequest) => void,
-  now: () => number = Date.now
+  log: (row: LoggedRequest) => void,
+  now: () => number = Date.now,
+  routes: LoggedRoute[] = LOGGED_ROUTES
 ): void {
+  const method = req.method ?? 'GET'
   const path = new URL(req.url ?? '/', 'http://proxy').pathname
-  if (!EVENTS_ROUTE.test(path)) return
+  const route = loggedRoute(method, path, routes)
+  if (route == null) return
   const at = now()
   res.once('close', () => {
     log({
+      route: route.name,
       at,
-      method: req.method ?? 'GET',
+      method,
       path,
       status: res.writableFinished ? res.statusCode : 0,
       ms: now() - at
@@ -88,10 +129,9 @@ export function watchEventsRequest(
   })
 }
 
-/** An events request as one short line of the fault server's log: no headers or bodies. */
-export function eventsLogLine(row: EventsRequest): string {
-  const status = row.status === 0 ? 'unanswered' : String(row.status)
-  return `events ${row.method} ${row.path} ${status} ${row.ms}ms at ${new Date(row.at).toISOString()}`
+/** A logged request as one short line of the fault server's log: no headers or bodies. */
+export function requestLogLine(row: LoggedRequest): string {
+  return `${row.route} ${row.method} ${row.path} ${row.status} ${row.ms}ms at ${new Date(row.at).toISOString()}`
 }
 
 export interface FaultProxy {
@@ -221,8 +261,8 @@ export async function startFaultProxy(
   }
 
   const server: Server = createServer((req, res) => {
-    if (options.logEvents != null)
-      watchEventsRequest(req, res, options.logEvents)
+    if (options.logRequest != null)
+      watchLoggedRequest(req, res, options.logRequest)
     if (
       options.control?.(req, res) === true ||
       options.scoringOutage?.request(req) === true
