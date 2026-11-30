@@ -2,11 +2,12 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { Platform } from 'react-native'
+import { AccessibilityInfo, Animated, Platform } from 'react-native'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
 
 import { userIdOfGumbo } from '../../common/userId'
 import { HeaderSlotProvider } from '../components/headerSlot'
+import { lstrings } from '../locales/strings'
 import {
   ScopedThemeProvider,
   type Theme,
@@ -256,6 +257,7 @@ describe('attention controls and synchronized reading visits', function () {
       let next = 0
       let retry = 0
       const props = {
+        latest: true,
         count: 2,
         loading: false,
         failed: false,
@@ -326,6 +328,149 @@ describe('attention controls and synchronized reading visits', function () {
       )
       expect(surface()).equals(fixed)
     })
+  describe('the attention badge at the live edge', function () {
+    const props = {
+      latest: false,
+      count: 2,
+      loading: false,
+      failed: false,
+      disabled: false,
+      bottom: 144,
+      right: 16,
+      onLatest: () => {},
+      onNext: () => {},
+      onRetry: () => {}
+    }
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- Restored after each case.
+    const reduceMotion = AccessibilityInfo.isReduceMotionEnabled
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- Restored after each case.
+    const subscribe = AccessibilityInfo.addEventListener
+    /** The motion setting the next view hears, with no later change. */
+    const motion = (reduced: boolean): void => {
+      AccessibilityInfo.isReduceMotionEnabled = async () => reduced
+      AccessibilityInfo.addEventListener = () => ({ remove: () => undefined })
+    }
+    afterEach(function () {
+      AccessibilityInfo.isReduceMotionEnabled = reduceMotion
+      AccessibilityInfo.addEventListener = subscribe
+    })
+    /** Where the badge sits above the controls' bottom, after any motion. */
+    const badgeBottom = (): number => {
+      const badge = host!.querySelector<HTMLElement>(
+        '[data-testid="chat-attention-count"]'
+      )!
+      const moved = /translateY\((-?[\d.]+)px\)/.exec(badge.style.transform)
+      return parseFloat(badge.style.bottom) - Number(moved?.[1] ?? 0)
+    }
+    const unmountControls = async (): Promise<void> => {
+      if (root != null)
+        await act(async () => {
+          root!.unmount()
+        })
+      root = undefined
+      host?.remove()
+      host = undefined
+    }
+    const until = async (done: () => boolean): Promise<void> => {
+      for (let tick = 0; tick < 100 && !done(); tick += 1)
+        await act(async () => {
+          await wait(20)
+        })
+    }
+
+    it('builds its motion once, not on every render', async function () {
+      const interpolate = Object.getOwnPropertyDescriptor(
+        Animated.Value.prototype,
+        'interpolate'
+      )!
+      let built = 0
+      Object.defineProperty(Animated.Value.prototype, 'interpolate', {
+        configurable: true,
+        writable: true,
+        value: function (this: Animated.Value, config: never) {
+          built += 1
+          return (interpolate.value as Animated.Value['interpolate']).call(
+            this,
+            config
+          )
+        }
+      })
+      try {
+        await render(<ChatAttentionControl {...props} />)
+        const first = built
+        await render(<ChatAttentionControl {...props} count={3} />)
+        await render(<ChatAttentionControl {...props} count={4} loading />)
+        expect(built, 'no new interpolation per render').equals(first)
+      } finally {
+        Object.defineProperty(
+          Animated.Value.prototype,
+          'interpolate',
+          interpolate
+        )
+      }
+    })
+
+    it("takes Go to latest's place while that button is hidden", async function () {
+      await render(<ChatAttentionControl {...props} />)
+      expect(
+        host!.querySelector('[data-testid="chat-jump-latest"]'),
+        'no Go to latest at the live edge'
+      ).equals(null)
+      const badge = host!.querySelector<HTMLElement>(
+        '[data-testid="chat-attention-count"]'
+      )!
+      expect(badgeBottom(), "the hidden button's bottom inset").equals(2)
+      expect(parseFloat(badge.style.right)).equals(2)
+      expect(parseFloat(badge.style.minWidth)).equals(44)
+      expect(parseFloat(badge.style.minHeight)).equals(44)
+      await render(<ChatAttentionControl {...props} latest />)
+      await until(() => badgeBottom() === 32)
+      expect(badgeBottom(), 'above Go to latest once it shows').equals(32)
+    })
+
+    it('eases to its new place instead of jumping, and moves at once with reduced motion', async function () {
+      const started: Array<{
+        value: Animated.Value
+        config: Animated.TimingAnimationConfig
+      }> = []
+      const timing = Object.getOwnPropertyDescriptor(Animated, 'timing')!
+      Object.defineProperty(Animated, 'timing', {
+        configurable: true,
+        writable: true,
+        value: ((value, config) => {
+          started.push({ value: value as Animated.Value, config })
+          return { start: () => {}, stop: () => {}, reset: () => {} }
+        }) satisfies typeof Animated.timing
+      })
+      try {
+        motion(false)
+        await render(<ChatAttentionControl {...props} latest />)
+        expect(badgeBottom()).equals(32)
+        await render(<ChatAttentionControl {...props} />)
+        const eased = started.at(-1)
+        expect(eased, 'the move is an animation').not.equals(undefined)
+        expect(eased!.config.toValue).equals(0)
+        expect(eased!.config.easing, 'it eases to a stop').a('function')
+        expect(eased!.config.easing!(0.5)).greaterThan(0.5)
+        expect(badgeBottom(), 'not already there: no jump').equals(32)
+        await act(async () => {
+          eased!.value.setValue(0)
+          await wait()
+        })
+        expect(badgeBottom()).equals(2)
+
+        motion(true)
+        await unmountControls()
+        started.length = 0
+        await render(<ChatAttentionControl {...props} />)
+        await render(<ChatAttentionControl {...props} latest />)
+        expect(started, 'reduced motion starts no animation').deep.equals([])
+        expect(badgeBottom(), 'and moves it at once').equals(32)
+      } finally {
+        Object.defineProperty(Animated, 'timing', timing)
+      }
+    })
+  })
   it('waits for this visit fresh read synchronization despite an old cached ready view, and preserves a real zero', async function () {
     const state = fixture(
       view({
@@ -370,7 +515,7 @@ describe('attention controls and synchronized reading visits', function () {
     owner.invalidate()
     expect(owner.attention('cnv_1')).equals(undefined)
   })
-  it('counts below-body targets, consumes actual leading bodies once, excludes occluded bodies and retains the chevron at zero', async function () {
+  it('counts below-body targets, consumes actual leading bodies once, excludes occluded bodies and retains the chevron at zero away from the live edge', async function () {
     const targets = [
       message({ id: 'msg_one', seq: 210, mentions: [userIdOfGumbo(1)] }),
       message({ id: 'msg_two', seq: 220, mentions: [userIdOfGumbo(1)] })
@@ -403,9 +548,8 @@ describe('attention controls and synchronized reading visits', function () {
     )
     expect(owner.attention('cnv_1')!.seen.size).equals(2)
     await click('chat-jump-latest')
-    expect(host!.querySelector('[data-testid="chat-jump-latest"]')).not.equals(
-      null
-    )
+    // Latest puts the reader at the live edge, where it is not offered.
+    expect(host!.querySelector('[data-testid="chat-jump-latest"]')).equals(null)
   })
   it('does not open a hidden photo while discovering an old original, then ordinary Load earlier reveals cached rows after exhaustion', async function () {
     const reply = message({
@@ -1098,6 +1242,10 @@ describe('attention gestures, long quotes and retry intent', function () {
         await click('chat-history-jump-retry')
       }
       await until(() => history.scrollTop === 1144)
+      expect(
+        node.querySelector('[data-testid="chat-jump-latest"]'),
+        'The jump left the reader above the end of the history'
+      ).not.equals(null)
       expect(owner.draft('cnv_1').scrollAnchor).deep.equals({
         id: target.id,
         relativeY: -544,
@@ -1152,9 +1300,22 @@ describe('attention gestures, long quotes and retry intent', function () {
         owner.draft('cnv_1').followNewest,
         'Within the ordinary 48px follow threshold'
       ).equals(true)
+      expect(
+        node.querySelector('[data-testid="chat-jump-latest"]'),
+        'The live edge offers no Latest'
+      ).equals(null)
+      await act(async () => {
+        const callbacks = readingCallbacks(history)
+        callbacks.onScrollBeginDrag()
+        history.scrollTop = 2000
+        callbacks.onScroll(nativeEvent(2000))
+        await wait()
+      })
+      expect(owner.draft('cnv_1').followNewest).equals(false)
       await click('chat-jump-latest')
-      expect(history.scrollTop, 'Latest still reaches the exact end').equals(
-        2156
+      expect(history.scrollTop, 'Latest reaches the exact end').equals(2156)
+      expect(node.querySelector('[data-testid="chat-jump-latest"]')).equals(
+        null
       )
     })
   it('queues Retry while a cancelled old discovery response still owns the history coordinator', async function () {
@@ -3138,5 +3299,194 @@ describe('a chat that could not be opened', function () {
     } finally {
       globalThis.setInterval = realInterval
     }
+  })
+})
+
+describe('Go to latest at the live edge', function () {
+  const latest = (): HTMLElement | null =>
+    host!.querySelector<HTMLElement>('[data-testid="chat-jump-latest"]')
+  /** A browser history of 3000px in an 844px pane, scrolled by `scroll`. */
+  async function mountHistory(
+    owner: ChatDraftOwner,
+    initial = view({
+      ownReadSeq: 230,
+      messages: [
+        message({ id: 'msg_old', seq: 210 }),
+        message({ id: 'msg_mid', seq: 220 }),
+        message({ id: 'msg_new', seq: 230 })
+      ]
+    })
+  ): Promise<{
+    history: HTMLElement
+    state: ReturnType<typeof fixture>
+    wheel: (y: number) => Promise<void>
+  }> {
+    const state = fixture(initial)
+    const node = await render(screen(state.engine, owner))
+    const history = node.querySelector<HTMLElement>(
+      '[data-testid="chat-message-history"]'
+    )!
+    const content = history.firstElementChild as HTMLElement
+    const frame = node.querySelector<HTMLElement>(
+      '[data-testid="chat-viewport"]'
+    )!
+    frame.getBoundingClientRect = () => rect(0, 844)
+    history.getBoundingClientRect = () => rect(0, 844)
+    content.getBoundingClientRect = () => rect(-history.scrollTop, 3000)
+    // The rows measure in the window where the history shows them.
+    const inWindow = (
+      target: HTMLElement,
+      top: () => number,
+      height: number
+    ): void => {
+      Object.defineProperty(target, 'measureInWindow', {
+        configurable: true,
+        get:
+          () =>
+          (done: (x: number, y: number, w: number, h: number) => void) => {
+            done(0, top(), 360, height)
+          },
+        set: () => {}
+      })
+    }
+    inWindow(content, () => -history.scrollTop, 3000)
+    Object.defineProperties(history, {
+      clientWidth: { configurable: true, value: 360 },
+      clientHeight: { configurable: true, value: 844 },
+      scrollHeight: { configurable: true, value: 3000 }
+    })
+    history.scroll = options => {
+      history.scrollTop = Math.min(
+        (options as ScrollToOptions).top ?? 0,
+        history.scrollHeight - history.clientHeight
+      )
+      history.dispatchEvent(new window.Event('scroll', { bubbles: true }))
+    }
+    for (const [id, y] of [
+      ['msg_old', 0],
+      ['msg_mid', 1000],
+      ['msg_new', 2000]
+    ] as const) {
+      const row = node.querySelector<HTMLElement>(
+        `[data-testid="chat-message-row-${id}"]`
+      )
+      if (row == null) continue
+      row.getBoundingClientRect = () => rect(y - history.scrollTop, 1000)
+      inWindow(row, () => y - history.scrollTop, 1000)
+      Object.defineProperties(row, {
+        offsetParent: { configurable: true, value: content },
+        offsetTop: { configurable: true, value: y },
+        offsetWidth: { configurable: true, value: 360 },
+        offsetHeight: { configurable: true, value: 1000 }
+      })
+      await layout(row, y, 1000)
+    }
+    await layout(history, 0, 844)
+    await act(async () => {
+      readingCallbacks(history).onContentSizeChange(360, 3000)
+      await wait()
+    })
+    const wheel = async (y: number): Promise<void> => {
+      await act(async () => {
+        history.dispatchEvent(
+          new window.WheelEvent('wheel', {
+            deltaY: y - history.scrollTop,
+            bubbles: true
+          })
+        )
+        history.scrollTop = y
+        history.dispatchEvent(new window.Event('scroll', { bubbles: true }))
+        readingCallbacks(history).onScroll(nativeEvent(y))
+        await wait()
+      })
+    }
+    return { history, state, wheel }
+  }
+
+  it('hides Latest at the newest message, offers it once the reader scrolls away, and hides it again after Latest', async function () {
+    const owner = new ChatDraftOwner(newChatWorkspaceState())
+    const { history, wheel } = await mountHistory(owner)
+    expect(history.scrollTop, 'a fresh pane follows the newest').equals(2156)
+    expect(latest(), 'nothing to go to at the live edge').equals(null)
+    expect(
+      host!.querySelector(`[aria-label="${lstrings.chat_latest}"]`),
+      'not exposed to accessibility either'
+    ).equals(null)
+    expect(
+      host!.querySelector('[data-testid="chat-latest-surface"]'),
+      'no invisible surface left to intercept clicks'
+    ).equals(null)
+
+    await wheel(1500)
+    expect(owner.draft('cnv_1').followNewest).equals(false)
+    expect(latest(), 'scrolled away from the newest').not.equals(null)
+
+    await click('chat-jump-latest')
+    expect(history.scrollTop).equals(2156)
+    expect(latest(), 'back at the live edge').equals(null)
+
+    await wheel(2130)
+    expect(
+      latest(),
+      'within the ordinary follow threshold is still the live edge'
+    ).equals(null)
+  })
+
+  it("keeps Latest hidden while a following reader's end catches up with a grown message", async function () {
+    const owner = new ChatDraftOwner(newChatWorkspaceState())
+    const { history } = await mountHistory(owner)
+    expect(latest()).equals(null)
+    // A tall message grows the history; the end scroll that follows it lands
+    // after a scroll report from before the growth.
+    const instant = history.scroll.bind(history)
+    const pending: Array<() => void> = []
+    history.scroll = options => {
+      pending.push(() => {
+        instant(options as ScrollToOptions)
+      })
+    }
+    Object.defineProperty(history, 'scrollHeight', {
+      configurable: true,
+      value: 4000
+    })
+    await act(async () => {
+      readingCallbacks(history).onContentSizeChange(360, 4000)
+      await wait()
+    })
+    await act(async () => {
+      readingCallbacks(history).onScroll({
+        nativeEvent: {
+          contentOffset: { x: 0, y: history.scrollTop },
+          contentSize: { width: 360, height: 4000 },
+          layoutMeasurement: { width: 360, height: 844 }
+        }
+      })
+      await wait()
+    })
+    expect(
+      latest(),
+      'a following reader stays at the live edge while its end catches up'
+    ).equals(null)
+    history.scroll = instant
+    await act(async () => {
+      for (const run of pending) run()
+      await wait()
+    })
+    expect(latest()).equals(null)
+  })
+
+  it('offers Latest to a reader restored away from the newest message', async function () {
+    const workspace = newChatWorkspaceState()
+    workspace.drafts.set('cnv_1', {
+      text: '',
+      picked: [],
+      scrollOffset: 400,
+      hasScrollPosition: true,
+      followNewest: false,
+      scrollAnchor: { id: 'msg_old', relativeY: -400 }
+    })
+    const owner = new ChatDraftOwner(workspace)
+    await mountHistory(owner)
+    expect(latest()).not.equals(null)
   })
 })

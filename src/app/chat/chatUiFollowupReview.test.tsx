@@ -1276,6 +1276,360 @@ describe('chat measured chrome reader anchors', function () {
       expect(state.drafts.get('cnv_aurora')!.text).equals('Current unsent body')
     })
 
+  it('hides Go to latest for a reader restored at the end of the history', async function () {
+    const initialY = 56
+
+    const engine = new ReviewEngine()
+    engine.update('cnv_aurora', { messages: [original()], pins: [] })
+    const state = newChatWorkspaceState()
+    state.drafts.set('cnv_aurora', {
+      ...terminalDraft(),
+      scrollOffset: 1800,
+      followNewest: false,
+      scrollAnchor: { id: 'msg_original', relativeY: initialY }
+    })
+    await render(
+      <HeaderSlotProvider
+        headerHeight={48}
+        navigationHeight={0}
+        onHandoff={() => {}}
+      >
+        <ChatOverlayHost>
+          <ChatWorkspace
+            engine={engine}
+            userId={userIdOfGumbo(1)}
+            state={state}
+            conversationId="cnv_aurora"
+            onOpen={() => {}}
+            onMembers={() => {}}
+            onNewMessage={() => {}}
+            onTitle={() => {}}
+          />
+        </ChatOverlayHost>
+      </HeaderSlotProvider>,
+      false
+    )
+    await layout(
+      document.querySelector('[data-testid="chat-workspace"]')!,
+      390,
+      844
+    )
+    const reading = terminalReadingPane()
+    await reading.measure()
+    const row = document.querySelector<HTMLElement>(
+      '[data-testid="chat-message-msg_original"]'
+    )!.parentElement!
+    const contentY = 1800 + initialY
+    Object.defineProperty(row, 'offsetTop', {
+      configurable: true,
+      value: contentY
+    })
+    row.getBoundingClientRect = () =>
+      new window.DOMRect(0, contentY - reading.node.scrollTop, 640, 1000)
+    document.querySelector<HTMLElement>(
+      '[data-testid="chat-bubble-msg_original"]'
+    )!.getBoundingClientRect = () => new window.DOMRect(42, initialY, 210, 1000)
+    await layout(row, 640, 1000, contentY)
+    await act(async () => {
+      await wait(80)
+    })
+    expect(reading.node.scrollTop, 'restored at the end').equals(1800)
+    expect(
+      document.querySelector('[data-testid="chat-jump-latest"]'),
+      'nothing below a reader restored at the end'
+    ).equals(null)
+  })
+
+  it('keeps a reader who pins the newest message from its actions at the live edge', async function () {
+    const initialY = 56
+
+    const engine = new ReviewEngine()
+    engine.update('cnv_aurora', { messages: [original()], pins: [] })
+    const state = newChatWorkspaceState()
+    state.drafts.set('cnv_aurora', {
+      ...terminalDraft(),
+      scrollOffset: 1800,
+      followNewest: true
+    })
+    await render(
+      <HeaderSlotProvider
+        headerHeight={48}
+        navigationHeight={0}
+        onHandoff={() => {}}
+      >
+        <ChatOverlayHost>
+          <ChatWorkspace
+            engine={engine}
+            userId={userIdOfGumbo(1)}
+            state={state}
+            conversationId="cnv_aurora"
+            onOpen={() => {}}
+            onMembers={() => {}}
+            onNewMessage={() => {}}
+            onTitle={() => {}}
+          />
+        </ChatOverlayHost>
+      </HeaderSlotProvider>,
+      false
+    )
+    await layout(
+      document.querySelector('[data-testid="chat-workspace"]')!,
+      390,
+      844
+    )
+    const reading = terminalReadingPane()
+    await reading.measure()
+    const row = document.querySelector<HTMLElement>(
+      '[data-testid="chat-message-msg_original"]'
+    )!.parentElement!
+    const contentY = 1800 + initialY
+    Object.defineProperty(row, 'offsetTop', {
+      configurable: true,
+      value: contentY
+    })
+    row.getBoundingClientRect = () =>
+      new window.DOMRect(0, contentY - reading.node.scrollTop, 640, 1000)
+    document.querySelector<HTMLElement>(
+      '[data-testid="chat-bubble-msg_original"]'
+    )!.getBoundingClientRect = () => new window.DOMRect(42, initialY, 210, 1000)
+    await layout(row, 640, 1000, contentY)
+    await act(async () => {
+      reading.node.scrollTop = 1800
+      reading.node.dispatchEvent(
+        new window.WheelEvent('wheel', { bubbles: true, deltaY: 1 })
+      )
+      await wait()
+    })
+    await reading.deliver(
+      renderedReadingCallbacks(reading.node),
+      'onScroll',
+      1800
+    )
+    await press('More message actions')
+    await act(async () => {
+      button('Pin').click()
+      await wait(20)
+      engine.update('cnv_aurora', {
+        pins: [{ messageId: 'msg_original', pinnedAt: '2027-04-01T17:00:00Z' }]
+      })
+      await wait(20)
+    })
+    await layout(
+      document.querySelector('[data-testid="chat-pinned-band"]')!,
+      640,
+      64
+    )
+    expect(
+      row.getBoundingClientRect().top,
+      'Background remains fixed during exit'
+    ).equals(initialY)
+    await settleChatMessageActions('closed')
+    await act(async () => {
+      await wait(80)
+    })
+    await reading.deliver(
+      renderedReadingCallbacks(reading.node),
+      'onScroll',
+      reading.node.scrollTop
+    )
+    expect(
+      document.querySelector('[data-testid="chat-jump-latest"]'),
+      'A reader still at the newest message has nothing to go to'
+    ).equals(null)
+  })
+
+  it('keeps a reader at the live edge when its pin lands in the same render as its actions closing', async function () {
+    const initialY = 56
+
+    const engine = new ReviewEngine()
+    engine.update('cnv_aurora', { messages: [original()], pins: [] })
+    const state = newChatWorkspaceState()
+    state.drafts.set('cnv_aurora', {
+      ...terminalDraft(),
+      scrollOffset: 1800,
+      followNewest: true
+    })
+    await render(
+      <HeaderSlotProvider
+        headerHeight={48}
+        navigationHeight={0}
+        onHandoff={() => {}}
+      >
+        <ChatOverlayHost>
+          <ChatWorkspace
+            engine={engine}
+            userId={userIdOfGumbo(1)}
+            state={state}
+            conversationId="cnv_aurora"
+            onOpen={() => {}}
+            onMembers={() => {}}
+            onNewMessage={() => {}}
+            onTitle={() => {}}
+          />
+        </ChatOverlayHost>
+      </HeaderSlotProvider>,
+      false
+    )
+    await layout(
+      document.querySelector('[data-testid="chat-workspace"]')!,
+      390,
+      844
+    )
+    const reading = terminalReadingPane()
+    await reading.measure()
+    const row = document.querySelector<HTMLElement>(
+      '[data-testid="chat-message-msg_original"]'
+    )!.parentElement!
+    const contentY = 1800 + initialY
+    Object.defineProperty(row, 'offsetTop', {
+      configurable: true,
+      value: contentY
+    })
+    row.getBoundingClientRect = () =>
+      new window.DOMRect(0, contentY - reading.node.scrollTop, 640, 1000)
+    document.querySelector<HTMLElement>(
+      '[data-testid="chat-bubble-msg_original"]'
+    )!.getBoundingClientRect = () => new window.DOMRect(42, initialY, 210, 1000)
+    await layout(row, 640, 1000, contentY)
+    await act(async () => {
+      reading.node.scrollTop = 1800
+      reading.node.dispatchEvent(
+        new window.WheelEvent('wheel', { bubbles: true, deltaY: 1 })
+      )
+      await wait()
+    })
+    await reading.deliver(
+      renderedReadingCallbacks(reading.node),
+      'onScroll',
+      1800
+    )
+    await press('More message actions')
+    await act(async () => {
+      // The pin's update lands in the same render as the actions closing.
+      button('Pin').click()
+      engine.update('cnv_aurora', {
+        pins: [{ messageId: 'msg_original', pinnedAt: '2027-04-01T17:00:00Z' }]
+      })
+      await wait(20)
+    })
+    await layout(
+      document.querySelector('[data-testid="chat-pinned-band"]')!,
+      640,
+      64
+    )
+    expect(
+      row.getBoundingClientRect().top,
+      'Background remains fixed during exit'
+    ).equals(initialY)
+    await settleChatMessageActions('closed')
+    await act(async () => {
+      await wait(80)
+    })
+    await reading.deliver(
+      renderedReadingCallbacks(reading.node),
+      'onScroll',
+      reading.node.scrollTop
+    )
+    expect(
+      document.querySelector('[data-testid="chat-jump-latest"]'),
+      'A reader still at the newest message has nothing to go to'
+    ).equals(null)
+  })
+
+  it('keeps a reader at the newest message at the live edge when its pin arrives from another device while its actions are open', async function () {
+    const initialY = 56
+
+    const engine = new ReviewEngine()
+    engine.update('cnv_aurora', { messages: [original()], pins: [] })
+    const state = newChatWorkspaceState()
+    state.drafts.set('cnv_aurora', {
+      ...terminalDraft(),
+      scrollOffset: 1800,
+      followNewest: true
+    })
+    await render(
+      <HeaderSlotProvider
+        headerHeight={48}
+        navigationHeight={0}
+        onHandoff={() => {}}
+      >
+        <ChatOverlayHost>
+          <ChatWorkspace
+            engine={engine}
+            userId={userIdOfGumbo(1)}
+            state={state}
+            conversationId="cnv_aurora"
+            onOpen={() => {}}
+            onMembers={() => {}}
+            onNewMessage={() => {}}
+            onTitle={() => {}}
+          />
+        </ChatOverlayHost>
+      </HeaderSlotProvider>,
+      false
+    )
+    await layout(
+      document.querySelector('[data-testid="chat-workspace"]')!,
+      390,
+      844
+    )
+    const reading = terminalReadingPane()
+    await reading.measure()
+    const row = document.querySelector<HTMLElement>(
+      '[data-testid="chat-message-msg_original"]'
+    )!.parentElement!
+    const contentY = 1800 + initialY
+    Object.defineProperty(row, 'offsetTop', {
+      configurable: true,
+      value: contentY
+    })
+    row.getBoundingClientRect = () =>
+      new window.DOMRect(0, contentY - reading.node.scrollTop, 640, 1000)
+    document.querySelector<HTMLElement>(
+      '[data-testid="chat-bubble-msg_original"]'
+    )!.getBoundingClientRect = () => new window.DOMRect(42, initialY, 210, 1000)
+    await layout(row, 640, 1000, contentY)
+    await act(async () => {
+      reading.node.scrollTop = 1800
+      reading.node.dispatchEvent(
+        new window.WheelEvent('wheel', { bubbles: true, deltaY: 1 })
+      )
+      await wait()
+    })
+    await reading.deliver(
+      renderedReadingCallbacks(reading.node),
+      'onScroll',
+      1800
+    )
+    await press('More message actions')
+    await settleChatMessageActions('open')
+    // The reader's other device pins it: the update closes the actions.
+    await act(async () => {
+      engine.update('cnv_aurora', {
+        pins: [{ messageId: 'msg_original', pinnedAt: '2027-04-01T17:00:00Z' }]
+      })
+      await wait(20)
+    })
+    await layout(
+      document.querySelector('[data-testid="chat-pinned-band"]')!,
+      640,
+      64
+    )
+    await settleChatMessageActions('closed')
+    await act(async () => {
+      await wait(80)
+    })
+    await reading.deliver(
+      renderedReadingCallbacks(reading.node),
+      'onScroll',
+      reading.node.scrollTop
+    )
+    expect(
+      document.querySelector('[data-testid="chat-jump-latest"]'),
+      'A reader still at the newest message has nothing to go to'
+    ).equals(null)
+  })
+
   it('holds the actual reader through spotlight opening arrivals composer growth and closing, then leaves new posts below', async function () {
     const engine = new ReviewEngine()
     engine.update('cnv_aurora', { messages: [original()] })

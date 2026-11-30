@@ -158,15 +158,38 @@ function nativeAttention(platform: 'ios' | 'android'): {
   })
   const GlassView = nativeGlass(platform)
   const loaded = new Module(compiled)
+  // The control is called as a function, outside a render: its hooks keep
+  // their first values, and its badge motion never starts.
   const dependencies: Record<string, unknown> = {
-    react: React,
+    react: {
+      ...React,
+      useRef: <T>(value: T) => ({ current: value }),
+      useEffect: () => {},
+      useMemo: <T>(make: () => T) => make()
+    },
     'react-native': {
+      Animated: {
+        Value: class {
+          setValue(): void {}
+          interpolate(): number {
+            return 0
+          }
+        },
+        Text: 'native-animated-text',
+        createAnimatedComponent: (component: unknown) => component,
+        timing: () => ({ start: () => {}, stop: () => {} })
+      },
+      Easing: {
+        out: (curve: unknown) => curve,
+        cubic: (value: number) => value
+      },
       Pressable: 'native-pressable',
       Text: 'native-text',
       View: 'native-view'
     },
     '../components': { Icon: 'native-icon' },
     '../components/GlassView': { GlassView },
+    '../components/useMotionPreference': { useMotionPreference: () => true },
     '../locales/strings': {
       lstrings: { chat_latest: 'Latest' },
       sprintf: (text: string) => text
@@ -196,6 +219,8 @@ function nativeAttention(platform: 'ios' | 'android'): {
     }
   ).ChatAttentionControl
   const node = Control({
+    // Away from the live edge, where Go to latest shows.
+    latest: true,
     count: 0,
     loading: false,
     failed: false,
@@ -2127,6 +2152,10 @@ describe('chat native adapter compatibility', function () {
         if (id === 'chat-attachment-chip') expect(file).equals(true)
         if (id === 'chat-bubble-' + target.id && absent)
           throw Error('Exact public resize row is absent')
+      },
+      // Go to latest goes once the reader is back at the live edge.
+      absent: async (id: string) => {
+        expect(id).equals('chat-jump-latest')
       },
       resize: async (next: number) => {
         resizes.push({ width: next, draft, reply, file })
@@ -10256,90 +10285,103 @@ describe('native scenario navigation and mention handoff', function () {
     expect(model.calls).not.includes('member')
     expect(model.calls).not.includes('append')
   })
-  it('uses the ordinary latest chevron before anchoring the new authenticated incoming file', async () => {
-    const path = mkdtempSync(join(tmpdir(), 'chat-incoming-boundary-'))
-    directories.push(path)
-    const photo = join(path, 'synthetic.png')
-    writeFileSync(photo, captureImages[0])
-    const calls: string[] = []
-    const stopped = Error('Exact incoming anchor boundary reached')
-    const identity = { id: 'cid-synthetic' }
-    let value = ''
-    const incoming = {
-      id: 'msg-mixed-incoming',
-      seq: 240,
-      body: 'Mixed incoming identity 123'
-    }
-    const peer = {
-      client: { whoAmI: async () => ({ id: member.userId }) },
-      engine: { fillGrants: async () => {}, attach: async () => incoming }
-    }
-    const own = { rotateUserKey: async () => 2 }
-    const scenario = Object.assign(Object.create(Scenarios.prototype), {
-      ownAccess: fixtureAccess,
-      viewerKey: 'Fresh',
-      viewerId: freshId,
-      group: 'cg-fixture',
-      observations: [],
-      f: {
-        members: [member],
-        files: { photo },
-        identityCompatibility: { fullWidthActors: ['Fresh'] },
-        actors: { Fresh: { provider: {} } },
-        messages: { target }
-      },
-      ui: {
-        surface: 'android',
-        typeMentionTrigger: async () => {},
-        selectMention: async () => {
-          value = '@Aaron Judge '
-        },
-        appendComposer: async (text: string) => {
-          value += text
-        },
-        append: async (text: string) => {
-          value += text
-        },
-        draft: async () => value,
-        text: async () => {},
-        id: async (id: string) => {
-          calls.push(id)
+  for (const shown of [true, false])
+    it(
+      shown
+        ? 'uses the ordinary latest chevron before anchoring the new authenticated incoming file'
+        : 'anchors the new authenticated incoming file without a chevron when the group opens at the live edge',
+      async () => {
+        const path = mkdtempSync(join(tmpdir(), 'chat-incoming-boundary-'))
+        directories.push(path)
+        const photo = join(path, 'synthetic.png')
+        writeFileSync(photo, captureImages[0])
+        const calls: string[] = []
+        const stopped = Error('Exact incoming anchor boundary reached')
+        const identity = { id: 'cid-synthetic' }
+        let value = ''
+        const incoming = {
+          id: 'msg-mixed-incoming',
+          seq: 240,
+          body: 'Mixed incoming identity 123'
         }
-      },
-      check: async (_label: string, work: () => Promise<void>) => {
-        await work()
-      },
-      client: async () => ({
-        whoAmI: async () => ({ gumboId: null }),
-        myChatKeys: async () => ({ identity }),
-        chatDevices: async () => [
-          { id: 'cd-app', linked: true },
-          { id: 'cd-peer', linked: true }
-        ]
-      }),
-      signIn: async () => {},
-      openGroup: async () => {
-        calls.push('open')
-      },
-      reply: async () => {},
-      attachPhoto: async () => {},
-      protocolPeer: async (key?: string) => (key === 'Fresh' ? own : peer),
-      delivered: async () => ({
-        id: 'msg-sent',
-        senderUserId: freshId,
-        mentions: [member.userId],
-        quote: { id: target.id, authorId: target.authorId },
-        attachments: [{}]
-      }),
-      anchor: async (message: Chat2Message) => {
-        expect(message.id).equals(incoming.id)
-        expect(calls.at(-1)).equals('chat-jump-latest')
-        throw stopped
+        const peer = {
+          client: { whoAmI: async () => ({ id: member.userId }) },
+          engine: { fillGrants: async () => {}, attach: async () => incoming }
+        }
+        const own = { rotateUserKey: async () => 2 }
+        const scenario = Object.assign(Object.create(Scenarios.prototype), {
+          ownAccess: fixtureAccess,
+          viewerKey: 'Fresh',
+          viewerId: freshId,
+          group: 'cg-fixture',
+          observations: [],
+          f: {
+            members: [member],
+            files: { photo },
+            identityCompatibility: { fullWidthActors: ['Fresh'] },
+            actors: { Fresh: { provider: {} } },
+            messages: { target }
+          },
+          ui: {
+            surface: 'android',
+            typeMentionTrigger: async () => {},
+            selectMention: async () => {
+              value = '@Aaron Judge '
+            },
+            appendComposer: async (text: string) => {
+              value += text
+            },
+            append: async (text: string) => {
+              value += text
+            },
+            draft: async () => value,
+            text: async () => {},
+            // Go to latest shows only away from the live edge.
+            visible: async (selector: { id?: string }) => {
+              expect(selector.id).equals('chat-jump-latest')
+              return shown
+            },
+            id: async (id: string) => {
+              calls.push(id)
+            }
+          },
+          check: async (_label: string, work: () => Promise<void>) => {
+            await work()
+          },
+          client: async () => ({
+            whoAmI: async () => ({ gumboId: null }),
+            myChatKeys: async () => ({ identity }),
+            chatDevices: async () => [
+              { id: 'cd-app', linked: true },
+              { id: 'cd-peer', linked: true }
+            ]
+          }),
+          signIn: async () => {},
+          openGroup: async () => {
+            calls.push('open')
+          },
+          reply: async () => {},
+          attachPhoto: async () => {},
+          protocolPeer: async (key?: string) => (key === 'Fresh' ? own : peer),
+          delivered: async () => ({
+            id: 'msg-sent',
+            senderUserId: freshId,
+            mentions: [member.userId],
+            quote: { id: target.id, authorId: target.authorId },
+            attachments: [{}]
+          }),
+          anchor: async (message: Chat2Message) => {
+            expect(message.id).equals(incoming.id)
+            expect(calls.at(-1)).equals(shown ? 'chat-jump-latest' : 'open')
+            throw stopped
+          }
+        }) as Scenarios
+        expect(await captureFailure(scenario.I2())).equals(stopped)
+        expect(calls).deep.equals(
+          shown ? ['open', 'open', 'chat-jump-latest'] : ['open', 'open']
+        )
       }
-    }) as Scenarios
-    expect(await captureFailure(scenario.I2())).equals(stopped)
-    expect(calls).deep.equals(['open', 'open', 'chat-jump-latest'])
-  })
+    )
 })
 
 describe('iOS spotlight backdrop dismissal', () => {

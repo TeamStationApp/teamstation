@@ -141,7 +141,9 @@ function browserLayout(order: () => string[]): {
       this.rnwMeasureLayout = value
     },
     get(this: HTMLElement & { rnwMeasureLayout?: unknown }) {
-      const id = /^chat-message-row-(.+)$/.exec(this.dataset?.testid ?? '')
+      const id = /^chat-(?:message-row|message-body|bubble)-(.+)$/.exec(
+        this.dataset?.testid ?? ''
+      )
       if (id == null || !order().includes(id[1])) return this.rnwMeasureLayout
       return (
         _relative: unknown,
@@ -1650,6 +1652,186 @@ async function jumpSequence(): Promise<void> {
   expect(seen('msg_200'), 'The unheld pin jump landed').equals(true)
   expect(seen('msg_185'), 'The unheld pin jump only flew past it').equals(false)
 }
+
+/**
+ * One reader through every change at the live edge: following an arriving
+ * message, a mention below an older reader, the badge's jump to it at the
+ * end, a pin of that newest message, a tall arrival, and Latest. Go to
+ * latest shows only away from the end, and the badge sits above it, or in
+ * its place when it hides.
+ */
+async function liveEdgeSequence(): Promise<void> {
+  const state = fixture(
+    view({
+      conversation: { ...view().conversation, lastSeq: 129 },
+      ownReadSeq: 129,
+      messages: history(30)
+    })
+  )
+  const order = (): string[] => state.shown.messages.map(item => item.id)
+  const layout = browserLayout(order)
+  // An attention jump measures the mention's body in the window.
+  const inWindow = Object.getOwnPropertyDescriptor(
+    HTMLElement.prototype,
+    'measureInWindow'
+  )
+  Object.defineProperty(HTMLElement.prototype, 'measureInWindow', {
+    configurable: true,
+    set(this: HTMLElement & { rnwMeasureInWindow?: unknown }, value: unknown) {
+      this.rnwMeasureInWindow = value
+    },
+    get(this: HTMLElement & { rnwMeasureInWindow?: unknown }) {
+      const id = /^chat-(?:message-row|message-body|bubble)-(.+)$/.exec(
+        this.dataset?.testid ?? ''
+      )
+      if (id == null || !order().includes(id[1])) return this.rnwMeasureInWindow
+      return (
+        done: (x: number, y: number, width: number, height: number) => void
+      ) => {
+        done(0, layout.rowTop(id[1]) - scroller().scrollTop, 360, ROW)
+      }
+    }
+  })
+  stops.push(() => {
+    if (inWindow == null)
+      Reflect.deleteProperty(HTMLElement.prototype, 'measureInWindow')
+    else
+      Object.defineProperty(HTMLElement.prototype, 'measureInWindow', inWindow)
+  })
+  const end = (): number => TOP + order().length * STEP + 200 - VIEWPORT
+  const workspace = newChatWorkspaceState()
+  workspace.drafts.set('cnv_1', {
+    text: '',
+    picked: [],
+    hasScrollPosition: true,
+    scrollOffset: end(),
+    followNewest: true
+  })
+  const owner = new ChatDraftOwner(workspace)
+  await render(state.engine, owner)
+  scrollExtent(order)
+  await act(async () => {
+    ;(
+      scroller() as HTMLElement & {
+        __reactLayoutHandler: (event: unknown) => void
+      }
+    ).__reactLayoutHandler({
+      nativeEvent: { layout: { x: 0, y: 0, width: 360, height: VIEWPORT } }
+    })
+    await wait()
+  })
+  const content = scroller().firstElementChild as HTMLElement & {
+    __reactLayoutHandler: (event: unknown) => void
+  }
+  const contentLayout = async (): Promise<void> => {
+    await act(async () => {
+      content.__reactLayoutHandler({
+        nativeEvent: {
+          layout: {
+            x: 0,
+            y: 0,
+            width: 360,
+            height: TOP + order().length * STEP + 200
+          }
+        }
+      })
+      await wait(60)
+    })
+  }
+  await contentLayout()
+  const latest = (): HTMLElement | null =>
+    host!.querySelector<HTMLElement>('[data-testid="chat-jump-latest"]')
+  const badge = (): HTMLElement | null =>
+    host!.querySelector<HTMLElement>('[data-testid="chat-attention-count"]')
+  /** Where the badge sits above the controls' bottom, after any motion. */
+  const badgeBottom = (): number => {
+    const moved = /translateY\((-?[\d.]+)px\)/.exec(badge()!.style.transform)
+    return parseFloat(badge()!.style.bottom) - Number(moved?.[1] ?? 0)
+  }
+  const arrive = async (messages: MessageView[]): Promise<void> => {
+    await act(async () => {
+      state.update({
+        ...state.shown,
+        conversation: {
+          ...state.shown.conversation,
+          lastSeq: messages.at(-1)!.seq
+        },
+        messages: [...state.shown.messages, ...messages]
+      })
+      await wait()
+    })
+    await contentLayout()
+  }
+
+  // 1. At the newest message.
+  await settle(() => scroller().scrollTop === end())
+  expect(latest(), '1: at the newest message').equals(null)
+
+  // 2. A message arrives; the following reader follows it.
+  await arrive(history(1, 130))
+  await settle(() => scroller().scrollTop === end())
+  expect(scroller().scrollTop, '2: followed to the new end').equals(end())
+  expect(latest(), '2: still at the live edge').equals(null)
+
+  // 3. The reader reads a little above the end; a mention arrives below.
+  await userScroll(end() - 400)
+  await settle(() => latest() != null)
+  expect(latest(), '3: away from the end').not.equals(null)
+  await arrive([
+    {
+      ...history(1, 131)[0],
+      mentions: [userIdOfGumbo(1)]
+    }
+  ])
+  await settle(() => badge()?.textContent === '1')
+  expect(badge()?.textContent, '3: the mention waits below').equals('1')
+  expect(badgeBottom(), '3: the badge sits above Go to latest').equals(32)
+
+  // 4. The badge jumps to the mention: the newest message, at the end.
+  await act(async () => {
+    badge()!.click()
+    await wait()
+  })
+  await settle(() => latest() == null && badge() == null)
+  expect(scroller().scrollTop, '4: the jump ends at the end').equals(end())
+  expect(latest(), '4: nothing to go to after the jump').equals(null)
+  expect(badge(), '4: the mention was read').equals(null)
+
+  // 5. The newest message is pinned (from the reader's other device).
+  await act(async () => {
+    state.update({
+      ...state.shown,
+      pins: [{ messageId: 'msg_131', pinnedAt: '2027-04-01T17:00:00.000Z' }]
+    })
+    await wait()
+  })
+  await act(async () => {
+    await wait(80)
+  })
+  expect(latest(), '5: the pin leaves the reader at the end').equals(null)
+
+  // 6. A tall arrival; the reader came here by a jump and did not follow.
+  const held = scroller().scrollTop
+  await arrive(history(5, 132))
+  await settle(() => latest() != null)
+  expect(scroller().scrollTop, '6: the reader stays put').equals(held)
+  expect(latest(), '6: newer content below the reader').not.equals(null)
+
+  // 7. Latest.
+  await act(async () => {
+    latest()!.click()
+    await wait()
+  })
+  await settle(() => latest() == null)
+  expect(scroller().scrollTop, '7: at the end').equals(end())
+  expect(latest(), '7: back at the live edge').equals(null)
+}
+
+describe('virtualized live edge', function () {
+  it('shows Go to latest only away from the end through a whole visit', async function () {
+    await liveEdgeSequence()
+  })
+})
 
 describe('virtualized jump past unread targets', function () {
   it('never counts a target an animated jump only flew past as viewed', async function () {

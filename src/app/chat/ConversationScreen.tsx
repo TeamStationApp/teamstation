@@ -180,6 +180,12 @@ const JUMP_LANDING_QUIET_MS = 400
  */
 export const JUMP_SCROLL_START_MAX_MS = 900
 
+/**
+ * How near the end of the history a reader still counts as at its end: the
+ * same 48 the screen's follow checks use.
+ */
+const FOLLOW_THRESHOLD = 48
+
 /** An explicit jump's animated scroll, from its request until it lands. */
 interface JumpLanding {
   target: number
@@ -757,6 +763,37 @@ export function ConversationScreen(
       }
     | undefined
   >(undefined)
+  // The app is taking the reader to the newest message (opening a follower,
+  // Go to latest) and the reader has not moved away since. Holds the live edge
+  // while an animated scroll to the end is still on its way there.
+  const headingToLatest = useRef(atBottom.current)
+  // The reader is at the live edge: the history, which always ends at the
+  // newest message the chat holds, is scrolled to its end, and no jump or
+  // restoration has put the reader elsewhere. Go to latest is hidden there.
+  // Rendered only when it changes, not on every scroll event.
+  const liveEdge = useRef(atBottom.current)
+  const [atLiveEdge, setAtLiveEdge] = useState(atBottom.current)
+  const syncLiveEdge = useCallback((): void => {
+    // Message actions lift the reader without moving it.
+    if (menuReading.current != null) return
+    // atBottom keeps a following reader at the live edge while a grown end's
+    // scroll is still on its way; the reader's own scrolling clears it. A
+    // jump or restoration that settles at the end is there too, though it
+    // does not follow new messages until the reader comes back to the end.
+    const { offset, height, content, hasPosition } = scrolled.current
+    const next =
+      headingToLatest.current ||
+      scrolled.current.followNewest ||
+      atBottom.current ||
+      (hasPosition &&
+        height > 0 &&
+        content > 0 &&
+        offset + height >= content - FOLLOW_THRESHOLD)
+    if (next === liveEdge.current) return
+    liveEdge.current = next
+    setAtLiveEdge(next)
+  }, [])
+  useLayoutEffect(syncLiveEdge)
   const acknowledgeInitialFollow = (): boolean => {
     if (!initialFollow.current || !widthLayoutReady()) return false
     const current = latestView.current
@@ -785,6 +822,7 @@ export function ConversationScreen(
     scrolled.current.height = geometry.height
     scrolled.current.content = geometry.content
     atBottom.current = true
+    syncLiveEdge()
     refreshAttention.current()
     return true
   }
@@ -1057,6 +1095,8 @@ export function ConversationScreen(
     setResolvingJump(false)
     if (measuringJump.current == null) setMountedTarget(undefined)
     atBottom.current = following
+    headingToLatest.current = false
+    syncLiveEdge()
     restoreTarget.current = undefined
     restoreAnchor.current = undefined
     restoringAnchor.current = false
@@ -1067,7 +1107,7 @@ export function ConversationScreen(
     onDraftChange?.(currentDraft())
     explicitRead()
     refreshAttention.current(true)
-  }, [onDraftChange, currentDraft, explicitRead, readingAnchor])
+  }, [onDraftChange, currentDraft, explicitRead, readingAnchor, syncLiveEdge])
   useEffect(
     () =>
       bindUserScroll(
@@ -1383,6 +1423,8 @@ export function ConversationScreen(
     scrolled.current.offset = target
     scrolled.current.hasPosition = true
     scrolled.current.followNewest = false
+    headingToLatest.current = false
+    syncLiveEdge()
     scrolled.current.anchor = anchor
     restoreAnchor.current = anchor
     onDraftChange?.(currentDraft())
@@ -1727,6 +1769,8 @@ export function ConversationScreen(
     // Explicit navigation owns the reader even if its target cannot be loaded.
     scrolled.current.followNewest = false
     atBottom.current = false
+    headingToLatest.current = false
+    syncLiveEdge()
     findOriginal(
       {
         view: engine.view.bind(engine),
@@ -1919,7 +1963,8 @@ export function ConversationScreen(
       scrolled.current.offset + scrolled.current.height >=
       scrolled.current.content - 48
     atBottom.current = scrolled.current.followNewest
-  }, [menu, view?.messages, props.active, theme])
+    syncLiveEdge()
+  }, [menu, view?.messages, props.active, theme, syncLiveEdge])
   const previousClearances = useRef({
     top: viewport.readableTop,
     bottom: viewport.contentBottom
@@ -2010,6 +2055,8 @@ export function ConversationScreen(
     restoringAnchor.current = false
     restoreAnchorDirty.current = false
     atBottom.current = restoreTarget.current == null
+    headingToLatest.current = atBottom.current
+    syncLiveEdge()
     attentionSession.current = draftOwner.attention(conversationId)
     discoveryPaused.current = false
     setAttentionFailed(false)
@@ -2110,7 +2157,7 @@ export function ConversationScreen(
       unsubscribe()
       engine.close(conversationId, visit)
     }
-  }, [engine, conversationId, userId, props.active, draftOwner])
+  }, [engine, conversationId, userId, props.active, draftOwner, syncLiveEdge])
 
   const title = view?.conversation.title
   useEffect(() => {
@@ -2943,6 +2990,8 @@ export function ConversationScreen(
     scrolled.current.followNewest =
       scrolled.current.offset + scrolled.current.height >=
       scrolled.current.content - 48
+    // Arrived: the scroll position itself now says where the reader is.
+    if (scrolled.current.followNewest) headingToLatest.current = false
     scrolled.current.anchor =
       physical == null
         ? readingAnchor(messagePositions.current)
@@ -2983,6 +3032,7 @@ export function ConversationScreen(
     else if (!owned || landing?.held !== true) endJumpLanding(jumpLanding)
     if (owned) userScrolled()
     else refreshAttention.current()
+    syncLiveEdge()
     if (end != null && end === input) nativeUserScroll.current = undefined
     if (end === 'momentum' && input !== 'drag')
       nativeMomentumFromDrag.current = false
@@ -3570,6 +3620,7 @@ export function ConversationScreen(
           }}
         />
         <ChatAttentionControl
+          latest={!atLiveEdge}
           count={attentionCount}
           loading={attentionLoading}
           failed={attentionFailed}
@@ -3587,6 +3638,8 @@ export function ConversationScreen(
             restoreAnchor.current = undefined
             atBottom.current = true
             scrolled.current.followNewest = true
+            headingToLatest.current = true
+            syncLiveEdge()
             keyboard.scrollToEnd(scroller.current, true)
           }}
           onNext={() => {

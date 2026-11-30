@@ -389,9 +389,16 @@ async function send(ctx: HarnessContext): Promise<void> {
       }
       const openReport = async (): Promise<void> => {
         if (web != null) {
-          // The history comes back to the received message at the live
-          // edge; Go to latest stays shown there, as it always is.
-          await m.tapOn({ css: '[aria-label="Go to latest message"]' })
+          // Away from the live edge, Go to latest brings the history back to
+          // the received message; at the live edge it no longer shows.
+          const latest = { css: '[aria-label="Go to latest message"]' }
+          let away = true
+          try {
+            await m.assertVisible({ ...latest, timeout: 2500 })
+          } catch {
+            away = false
+          }
+          if (away) await m.tapOn(latest)
           await m.assertVisible({
             css: '[data-testid="chat-message-' + received.id + '"]',
             timeout: 10000
