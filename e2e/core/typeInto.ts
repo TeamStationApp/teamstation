@@ -316,6 +316,16 @@ async function focusField(
   )
 }
 
+/** maestro-d's refusal to type when no keyboard came up and nothing took focus. */
+const NO_KEYBOARD = /no keyboard appeared/i
+
+/**
+ * Focuses `field`, erases it and types `text`. A tap can leave no keyboard
+ * up, though the field is in plain view: maestro-d then refuses to type
+ * (seen in Safari on a hub iPhone, where the tree reports no focus to wait
+ * for). The field is tapped, erased and typed once more; a second refusal
+ * fails as the first did.
+ */
 async function writeField(
   device: any,
   field: FieldRef,
@@ -323,17 +333,28 @@ async function writeField(
   slowly: boolean,
   timing: Required<FocusTiming>
 ): Promise<void> {
-  await focusField(device, field, timing)
-  if (typeof device.eraseText === 'function') {
-    await device.eraseText({ characters: Math.max(text.length + 8, 80) })
+  const once = async (): Promise<void> => {
+    await focusField(device, field, timing)
+    if (typeof device.eraseText === 'function') {
+      await device.eraseText({ characters: Math.max(text.length + 8, 80) })
+    }
+    if (!slowly) {
+      await device.inputText({ text })
+      return
+    }
+    for (const character of text) {
+      await device.inputText({ text: character })
+      await wait(150)
+    }
   }
-  if (!slowly) {
-    await device.inputText({ text })
-    return
-  }
-  for (const character of text) {
-    await device.inputText({ text: character })
-    await wait(150)
+  try {
+    await once()
+  } catch (error) {
+    if (
+      !NO_KEYBOARD.test(error instanceof Error ? error.message : String(error))
+    )
+      throw error
+    await once()
   }
 }
 
