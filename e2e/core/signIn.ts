@@ -126,7 +126,9 @@ async function openPasswordForm(device: any): Promise<void> {
  * first) and sends the form. iOS submits from the password field's Go key.
  * Android leaves the keyboard over the button, so it is dismissed and the
  * button is tapped. Hiding the keyboard on iOS sends Return, which submits
- * that same field.
+ * that same field. Nothing hides it before the password is in: Return in
+ * the e-mail field sends the form too, so `typeIntoField` hides a keyboard
+ * that covers the password field only on Android, and on iOS scrolls.
  */
 async function sendCredentials(
   device: any,

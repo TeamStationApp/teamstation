@@ -38,6 +38,12 @@ interface FormOptions {
   lateMark?: number
   /** Google's save-password sheet covers the form from this many looks on, until "Not now". */
   saveSheetAfterLooks?: number
+  /**
+   * The keyboard a typed e-mail leaves up covers the password field, and
+   * maestro-d refuses a tap on it until the keyboard is hidden (Android)
+   * or the field is scrolled into view (either).
+   */
+  keyboardCoversPassword?: boolean
 }
 
 /**
@@ -73,6 +79,11 @@ function fakeForm(options: FormOptions = {}): {
     looked: []
   }
   let sheetGone = false
+  let keyboardUp = false
+  const coversPassword = (): boolean =>
+    options.keyboardCoversPassword === true &&
+    keyboardUp &&
+    state.focused === 'email'
   const sheetUp = (): boolean =>
     options.saveSheetAfterLooks != null &&
     !sheetGone &&
@@ -144,6 +155,14 @@ function fakeForm(options: FormOptions = {}): {
       }
     },
     tapOn: async (selector: { text?: string; id?: string }) => {
+      if (
+        coversPassword() &&
+        (selector.id === PASSWORD_FIELD.id || selector.text === 'Password')
+      ) {
+        throw new Error(
+          `tapOn ${selector.id == null ? `text=${selector.text}` : `id=${selector.id}`}: Element found but keyboard is covering it`
+        )
+      }
       if (selector.id != null) {
         if (options.android !== true || state.view === 'home')
           throw new Error(`Element not found: id ${selector.id}`)
@@ -174,13 +193,24 @@ function fakeForm(options: FormOptions = {}): {
       if (state.focused === 'password') state.password = ''
     },
     inputText: async ({ text }: { text: string }) => {
+      keyboardUp = true
       if (state.focused === 'email') state.email += text
       if (state.focused === 'password') state.password += text
     }
   }
   if (options.keyboard !== false) {
     device.hideKeyboard = async () => {
+      keyboardUp = false
+      // Return sends the form from either field (LoginScreen's onSubmitEditing).
       if (options.returnSends === true && state.view === 'password') send()
+    }
+  }
+  device.platformInfo = async () => ({
+    platform: options.android === true ? 'android' : 'ios'
+  })
+  if (options.keyboardCoversPassword === true) {
+    device.scrollUntilVisible = async () => {
+      keyboardUp = false
     }
   }
   if (options.android === true) {
@@ -409,5 +439,37 @@ describe('signing in on any surface', function () {
     await signInOnAnySurface(device, ACCOUNT, { busy: NO_WAIT })
     expect(state.view).equals('home')
     expect(state.sends).equals(1)
+  })
+
+  it('hides the keyboard that covers the password field on Android, then types the password', async function () {
+    const { device, state } = fakeForm({
+      android: true,
+      keyboardCoversPassword: true
+    })
+    const calls: string[] = []
+    const hide = device.hideKeyboard as () => Promise<void>
+    device.hideKeyboard = async () => {
+      calls.push(`hide with password '${state.password}'`)
+      await hide()
+    }
+    await signInOnAnySurface(device, ACCOUNT, { busy: NO_WAIT })
+    expect(state.view).equals('home')
+    expect(calls[0]).equals("hide with password ''")
+    expect(state.sent).deep.equals([
+      { email: ACCOUNT.email, password: ACCOUNT.password }
+    ])
+  })
+
+  it('sends nothing early on iOS when the keyboard covers the password field', async function () {
+    const { device, state } = fakeForm({
+      returnSends: true,
+      keyboardCoversPassword: true
+    })
+    await signInOnAnySurface(device, ACCOUNT, { busy: NO_WAIT })
+    expect(state.view).equals('home')
+    // One send, with the password in: Return never sent a half-filled form.
+    expect(state.sent).deep.equals([
+      { email: ACCOUNT.email, password: ACCOUNT.password }
+    ])
   })
 })

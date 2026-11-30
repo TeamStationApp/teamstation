@@ -219,12 +219,80 @@ export async function focusOf(
   }
 }
 
+/** maestro-d's refusal to tap a field the on-screen keyboard is over. */
+const KEYBOARD_COVERS = /keyboard is covering it/i
+
+function coveredByKeyboard(error: unknown): boolean {
+  return KEYBOARD_COVERS.test(
+    error instanceof Error ? error.message : String(error)
+  )
+}
+
+/** Whether the device says it is Android; a device that cannot say is not. */
+async function isAndroid(device: any): Promise<boolean> {
+  if (typeof device.platformInfo !== 'function') return false
+  try {
+    const info = await device.platformInfo()
+    return String(info?.platform ?? '').toLowerCase() === 'android'
+  } catch {
+    return false
+  }
+}
+
+/** How long a covered field's scroll into view may take. */
+const SCROLL_MS = 10000
+
+/**
+ * Taps `selector`, and when maestro-d refuses because the keyboard is over
+ * the field, gets it out of the way and taps again: on Android by hiding
+ * the keyboard, then, still covered, by scrolling the field into view. On
+ * iOS hiding the keyboard sends Return, and the e-mail field's Return sends
+ * the form before the password is in it, so there it only scrolls. A tap
+ * that is still refused fails with the first refusal.
+ */
+async function tapUncovered(device: any, selector: object): Promise<void> {
+  let covered: unknown
+  try {
+    await device.tapOn(selector)
+    return
+  } catch (error) {
+    if (!coveredByKeyboard(error)) throw error
+    covered = error
+  }
+  if (typeof device.hideKeyboard === 'function' && (await isAndroid(device))) {
+    await device.hideKeyboard().catch(() => undefined)
+    try {
+      await device.tapOn(selector)
+      return
+    } catch (error) {
+      if (!coveredByKeyboard(error)) throw error
+    }
+  }
+  if (typeof device.scrollUntilVisible === 'function') {
+    await device
+      .scrollUntilVisible({
+        element: selector,
+        direction: 'DOWN',
+        timeout: SCROLL_MS
+      })
+      .catch(() => undefined)
+    try {
+      await device.tapOn(selector)
+      return
+    } catch (error) {
+      if (!coveredByKeyboard(error)) throw error
+    }
+  }
+  throw covered
+}
+
 /**
  * Taps `field` by its id when the tree has a node with it, else by its
  * label, and where the tree reports focus waits for the field to hold it.
  * A tap that leaves another field focused is tried once more; a second
  * miss fails, so text never goes into the wrong field unseen. Android's
  * tree gives a field no value to read back, so this is its only check.
+ * A tap the keyboard covers goes through `tapUncovered`.
  */
 async function focusField(
   device: any,
@@ -240,7 +308,7 @@ async function focusField(
         node.accessibilityText === field.name ||
         node.text === field.name
   for (let tap = 1; tap <= 2; tap++) {
-    await device.tapOn(selector)
+    await tapUncovered(device, selector)
     if ((await focusOf(device, isField, timing)) !== 'elsewhere') return
   }
   throw new Error(
