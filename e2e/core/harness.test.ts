@@ -493,6 +493,49 @@ describe('the harness entry', function () {
     }
   })
 
+  it('fails an exclusive spec for any 5xx on its stack, and a shared one only for its world’s', async function () {
+    // Another scenario's deliberate 500, on an event and user that are not this world's.
+    const other = {
+      at: Date.now(),
+      method: 'PUT',
+      path: '/api/v1/events/evt_other/rsvps/usr_other',
+      status: 500
+    }
+    const fetchFn = (async (url: string) =>
+      new Response(
+        JSON.stringify(url.includes('/errors?') ? { errors: [other] } : {}),
+        { status: 200 }
+      )) as unknown as typeof fetch
+    const run = async (exclusive: boolean): Promise<RunResult> =>
+      await runScenario(
+        specWith(
+          async ctx => {
+            await ctx.checkpoint('home', { expect: [{ text: 'Home' }] })
+          },
+          { exclusive }
+        ),
+        'go',
+        handoff({
+          stack: {
+            kind: 'isolated',
+            origin: 'https://stack.example.test',
+            services: [],
+            control: { url: 'https://stack.example.test/__e2e/', token: 't' }
+          }
+        }),
+        { maestro: fakeClient([]) },
+        { ...deps, fetchFn }
+      )
+
+    const alone = await run(true)
+    expect(alone.status).equals('failed')
+    expect(alone.reason).contains('500 PUT /api/v1/events/evt_other/rsvps')
+
+    const shared = await run(false)
+    expect(shared.status, shared.reason).equals('passed')
+    expect(shared.unattributedServerErrors).deep.equals([other])
+  })
+
   it('blocks a proxy fault on a stack with no control routes', async function () {
     const result = await runScenario(
       specWith(async () => undefined),
