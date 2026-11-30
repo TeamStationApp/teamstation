@@ -18,6 +18,8 @@ interface PhoneOptions {
   privateTab?: boolean
   /** Safari's address capsule is not there (its bar is up already). */
   noCapsule?: boolean
+  /** The host the capsule shows after each address is sent, in turn; the last repeats. None: no raw tree. */
+  shown?: string[]
 }
 
 /** An iPhone as maestro-d drives it, keeping each step it was sent. */
@@ -62,6 +64,17 @@ function phone(options: PhoneOptions = {}): { m: any; steps: string[] } {
       front = fronts[Math.min(sent++, fronts.length - 1)]
     },
     state: async () => ({ foregroundApp: front }),
+    ...(options.shown == null
+      ? {}
+      : {
+          hierarchyRaw: async () => {
+            const host =
+              options.shown![
+                Math.max(0, Math.min(sent - 1, options.shown!.length - 1))
+              ]
+            return `<XCUIElementTypeTextField type="XCUIElementTypeTextField" value="\u200e${host}" name="TabBarItemTitle" label="Address"/>`
+          }
+        }),
     openLink: async ({ link }: { link: string }) => {
       steps.push(`openLink ${link}`)
     }
@@ -137,6 +150,25 @@ describe('Safari on a hub iPhone', function () {
     }
     await openInSafari(m, URL, QUICK)
     expect(steps.filter(step => step === `type ${URL}`)).length(1)
+  })
+
+  it("types the address again when Safari stays on another lane's page, and says what it shows the second time", async function () {
+    const stale = phone({
+      shown: ['e2e-04.example.test', 'e2e-07.example.test']
+    })
+    await openInSafari(stale.m, URL, QUICK)
+    expect(stale.steps.filter(step => step.startsWith('type '))).deep.equals([
+      `type ${URL}`,
+      `type ${URL}`
+    ])
+    const stuck = phone({ shown: ['e2e-04.example.test'] })
+    expect(await failure(openInSafari(stuck.m, URL, QUICK))).equals(
+      `Safari still shows e2e-04.example.test, not e2e-07.example.test, after ${URL} was typed in twice`
+    )
+    // The page it asked for, once: nothing typed again.
+    const right = phone({ shown: ['e2e-07.example.test'] })
+    await openInSafari(right.m, URL, QUICK)
+    expect(right.steps.filter(step => step.startsWith('type '))).has.length(1)
   })
 
   it('refuses a private front tab instead of using it', async function () {
