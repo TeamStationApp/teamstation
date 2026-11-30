@@ -24,6 +24,7 @@ import {
   milesToNearest,
   type Place,
   placeCatalog,
+  type PlaceWork,
   runCooperatively,
   runNow,
   warmPlaces
@@ -218,6 +219,15 @@ export async function locationsReady(): Promise<void> {
   await warming?.catch(() => undefined)
 }
 
+/**
+ * What a search for pills did, counted into when its caller passes one in:
+ * `findPlaces`'s `places`, and `areas`, the regions and countries tested
+ * against the typed words.
+ */
+export interface LocationWork extends PlaceWork {
+  areas: number
+}
+
 /** Whether every typed word starts one of the area's words. */
 function startsArea(typed: string[], area: Area): MatchScore | null {
   const score = matchScore(typed, { name: area.name, place: area.short })
@@ -358,7 +368,8 @@ function compareFound(
 export function findLocations(
   text: string,
   rows: Place[] = placeCatalog(),
-  near: readonly NearPoint[] = []
+  near: readonly NearPoint[] = [],
+  work?: LocationWork
 ): FoundLocation[] {
   const typed = wordsOf(text)
   const longest = typed.reduce(
@@ -368,7 +379,7 @@ export function findLocations(
   if (longest.length < 2) return []
   const { byStart, countryWords } = areas(rows)
   const found: FoundLocation[] = []
-  for (const locality of findPlaces(text, rows, near)) {
+  for (const locality of findPlaces(text, rows, near, work)) {
     const place =
       locality.placeId == null
         ? undefined
@@ -390,6 +401,7 @@ export function findLocations(
   // Every typed word must start one of an area's words: the longest can
   // start only those of its first two letters.
   for (const area of byStart.get(longest.slice(0, 2)) ?? []) {
+    if (work != null) work.areas++
     const score = startsArea(typed, area)
     if (score != null)
       found.push({

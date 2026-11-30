@@ -472,6 +472,16 @@ function placesHolding(term: string, search: PlaceSearch): Int32Array {
   return fewest
 }
 
+/**
+ * What a search did, counted into when its caller passes one in: `places`,
+ * the catalog places `findPlaces` tested against the typed terms, from its
+ * index and from the grid by a reader. A test holds a search's work to it,
+ * as no loaded machine stretches it the way it does the clock.
+ */
+export interface PlaceWork {
+  places: number
+}
+
 /** A point on the globe, in degrees. */
 export interface GeoPoint {
   latitude: number
@@ -610,7 +620,8 @@ export function milesToNearest(
 export function findPlaces(
   query: string,
   rows: Place[] = catalogPlaces(),
-  near: readonly GeoPoint[] = []
+  near: readonly GeoPoint[] = [],
+  work?: PlaceWork
 ): Locality[] {
   const terms = fold(query.trim())
     .split(/[\s,]+/)
@@ -624,6 +635,7 @@ export function findPlaces(
   }
   const found: Locality[] = []
   for (const at of candidates) {
+    if (work != null) work.places++
     const text = search.texts[at]
     if (!terms.every(term => text.includes(term))) continue
     found.push(locality(search.ordered[at]))
@@ -640,6 +652,7 @@ export function findPlaces(
   for (const box of near.map(boxAround))
     for (const cell of cellsOf(box))
       for (const at of grid.cells.get(cell) ?? []) {
+        if (work != null) work.places++
         const place = rows[at]
         if (taken.has(place[0]) || !inBox(box, place[4], place[5])) continue
         if (!terms.every(term => grid.names[at].includes(term))) continue
