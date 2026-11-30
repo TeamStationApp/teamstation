@@ -179,4 +179,27 @@ describe('scoring instruction and completion toast', function () {
     )
     expect((host.firstChild as HTMLElement).style.top).equals('101px')
   })
+  it('draws a compact toast above the controls row it lies over', async function () {
+    // At 874×292 the compact toast covers the controls' top row, where the
+    // dictation mic sits under its Finish button.
+    await render(
+      <InstructionToast
+        instruction={CORRECTION_INSTRUCTION}
+        remainingMs={CORRECTION_WINDOW_MS}
+        onFinish={() => undefined}
+        bounds={{ x: 64, y: 8, width: 744, height: 48 }}
+        compact
+      />
+    )
+    expect((host.firstChild as HTMLElement).style.zIndex).equals('1')
+    await render(
+      <InstructionToast
+        instruction={CORRECTION_INSTRUCTION}
+        remainingMs={CORRECTION_WINDOW_MS}
+        onFinish={() => undefined}
+        bounds={{ x: 20, y: 70, width: 340, height: 90 }}
+      />
+    )
+    expect((host.firstChild as HTMLElement).style.zIndex).equals('')
+  })
 })
