@@ -81,7 +81,13 @@ function sheetApp(options: { web?: boolean; shareAt: number; step: number }): {
  */
 function accountScreen(
   name: string | undefined,
-  options: { stuck?: boolean; menu?: boolean; confirm?: boolean } = {}
+  options: {
+    stuck?: boolean
+    menu?: boolean
+    confirm?: boolean
+    // Moved past the top of the screen by the swipe clear of the bar.
+    offTop?: boolean
+  } = {}
 ): { m: any; steps: string[] } {
   const steps: string[] = []
   let signedIn = name
@@ -95,6 +101,8 @@ function accountScreen(
     }),
     assertVisible: async ({ text }: { text: string }) => {
       if (text === '^Account$' && options.menu === true) return
+      if (text === '^Sign out$' && signedIn != null && options.offTop !== true)
+        return
       if (text === '^Sign Out\\?$' && options.confirm === true) return
       throw new Error(`not visible: ${text}`)
     },
@@ -103,8 +111,11 @@ function accountScreen(
       if (text === (options.confirm === true ? '^Sign Out$' : '^Sign out$'))
         if (options.stuck !== true) signedIn = undefined
     },
-    scrollUntilVisible: async () => {
-      steps.push('scroll')
+    scrollUntilVisible: async ({ direction }: { direction: string }) => {
+      steps.push(`scroll ${direction}`)
+    },
+    swipe: async ({ start, end }: { start: string; end: string }) => {
+      steps.push(`swipe ${start} ${end}`)
     }
   }
   return { m, steps }
@@ -145,9 +156,19 @@ describe('the game plan rig', function () {
     expect(other.steps).deep.equals([
       'tap ^Account, (.+?)(, notifications waiting)?$',
       'tap ^Account$',
-      'scroll',
+      'scroll DOWN',
+      // Clear of the tab bar, Safari's bar and the offline banner first.
+      'swipe 50%,60% 50%,35%',
       'tap ^Sign out$',
       'tap ^Sign Out$'
+    ])
+    // A swipe that took Sign out past the top scrolls back to it.
+    const past = accountScreen('Someone Else', { offTop: true })
+    expect(await signedOutUnlessAs(past.m, 'Dave Roberts', QUICK)).equals(false)
+    expect(past.steps.slice(-3)).deep.equals([
+      'swipe 50%,60% 50%,35%',
+      'scroll UP',
+      'tap ^Sign out$'
     ])
     // A role with no name: whoever is in goes.
     const anyone = accountScreen('Dave Roberts')

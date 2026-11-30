@@ -1,3 +1,4 @@
+import { tapSignOut } from '../../core/accountSession'
 import type { FixtureAccount, FixtureManifest } from '../../core/fixtures'
 import { readJson } from '../../core/readback'
 import { BlockedError } from '../../core/result'
@@ -577,7 +578,7 @@ export async function signedOut(m: any, origin: string): Promise<void> {
           `The account page showed neither ${SIGN_IN_HEADING} nor Sign out in ${timing.signOut / 1000} s`
         )
     }
-    await m.tapOn({ text: 'Sign out' })
+    await tapSignOut(m, 'Sign out')
     page = await accountPage(m, true)
   }
 }

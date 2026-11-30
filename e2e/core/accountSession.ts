@@ -1,3 +1,4 @@
+import { clearOfBar } from '../rigs/mobileWeb'
 import type { Surface } from './spec'
 
 /**
@@ -78,6 +79,24 @@ export async function signedInName(
 }
 
 /**
+ * Taps the account page's Sign out (`text`), already scrolled into view. A
+ * scroll stops once it shows, at the screen's foot, under what floats there:
+ * the app's tab bar, Safari's address bar, the offline banner. A tap there
+ * lands on them: it opens the Videos tab, or edits Safari's address. So the
+ * page moves up clear of them first, and back to Sign out if that took it
+ * past. Then the app's ask, when edits this device has not sent
+ * would go too, is answered.
+ */
+export async function tapSignOut(m: any, text: string): Promise<void> {
+  await clearOfBar(m)
+  if (!(await shows(m, text, 1000)))
+    await m.scrollUntilVisible({ element: { text }, direction: 'UP' })
+  await m.tapOn({ text })
+  if (await shows(m, '^Sign Out\\?$', 2000))
+    await m.tapOn({ text: '^Sign Out$' })
+}
+
+/**
  * Leaves the screen on the sign-in form unless `displayName` is the one
  * signed in: whoever else the account button names is signed out through
  * the app's own Sign out, from the account page. Answers whether
@@ -102,10 +121,7 @@ export async function signedOutUnlessAs(
     direction: 'DOWN',
     timeout: 60000
   })
-  await m.tapOn({ text: '^Sign out$' })
-  // The app asks first when edits this device has not sent would go too.
-  if (await shows(m, '^Sign Out\\?$', 2000))
-    await m.tapOn({ text: '^Sign Out$' })
+  await tapSignOut(m, '^Sign out$')
   if ((await signedInName(m, signOutMs, pollMs)) != null)
     throw new Error(
       `Still signed in as ${name === '' ? 'another account' : name} after Sign out`
