@@ -272,3 +272,127 @@ describe('typeIntoField', function () {
     expect(calls).has.length(1)
   })
 })
+
+describe('typeIntoField under the keyboard', function () {
+  const PASSWORD = { id: 'login-password', name: 'Password' }
+  const COVERED =
+    'tapOn id=login-password: Element found but keyboard is covering it'
+  const TIMING = { focusMs: 20, anyFocusMs: 10 }
+
+  /**
+   * A phone whose keyboard covers the password field: a tap on it is
+   * refused while `covered` says so, and `clears` names the step that
+   * takes the keyboard off it.
+   */
+  function coveredPhone(
+    platform: string,
+    clears: 'hide' | 'scroll' | 'never'
+  ): { device: Record<string, any>; calls: unknown[] } {
+    const calls: unknown[] = []
+    let covered = true
+    const device: Record<string, any> = {
+      platformInfo: async () => ({ platform }),
+      tapOn: async (selector: unknown) => {
+        calls.push(['tap', selector])
+        if (covered) throw new Error(COVERED)
+      },
+      hideKeyboard: async () => {
+        calls.push(['hide'])
+        if (clears === 'hide') covered = false
+      },
+      scrollUntilVisible: async (args: unknown) => {
+        calls.push(['scroll', args])
+        if (clears === 'scroll') covered = false
+      },
+      eraseText: async () => undefined,
+      inputText: async (value: unknown) => {
+        calls.push(['type', value])
+      }
+    }
+    return { device, calls }
+  }
+
+  it('hides the keyboard on Android and taps the field again', async function () {
+    const { device, calls } = coveredPhone('android', 'hide')
+    await typeIntoField(device, PASSWORD, 'pw', TIMING)
+    expect(calls).deep.equals([
+      ['tap', { text: 'Password' }],
+      ['hide'],
+      ['tap', { text: 'Password' }],
+      ['type', { text: 'pw' }]
+    ])
+  })
+
+  it('taps by id after hiding, where the tree has the id', async function () {
+    const { device, calls } = coveredPhone('android', 'hide')
+    device.hierarchy = async () => ({
+      children: [{ id: 'login-password', focused: true }]
+    })
+    await typeIntoField(device, PASSWORD, 'pw', TIMING)
+    expect(calls.slice(0, 3)).deep.equals([
+      ['tap', { id: 'login-password' }],
+      ['hide'],
+      ['tap', { id: 'login-password' }]
+    ])
+  })
+
+  it('scrolls the field into view when hiding the keyboard leaves it covered', async function () {
+    const { device, calls } = coveredPhone('android', 'scroll')
+    device.hierarchy = async () => ({
+      children: [{ id: 'login-password', focused: true }]
+    })
+    await typeIntoField(device, PASSWORD, 'pw', TIMING)
+    expect(calls).deep.equals([
+      ['tap', { id: 'login-password' }],
+      ['hide'],
+      ['tap', { id: 'login-password' }],
+      [
+        'scroll',
+        {
+          element: { id: 'login-password' },
+          direction: 'DOWN',
+          timeout: 10000
+        }
+      ],
+      ['tap', { id: 'login-password' }],
+      ['type', { text: 'pw' }]
+    ])
+  })
+
+  it('fails with the first refusal when nothing uncovers the field, typing nothing', async function () {
+    const { device, calls } = coveredPhone('android', 'never')
+    let failure: Error | undefined
+    try {
+      await typeIntoField(device, PASSWORD, 'pw', TIMING)
+    } catch (error) {
+      failure = error as Error
+    }
+    expect(failure?.message).equals(COVERED)
+    expect(calls.filter(call => (call as unknown[])[0] === 'tap')).has.length(3)
+    expect(calls.filter(call => (call as unknown[])[0] === 'type')).deep.equals(
+      []
+    )
+  })
+
+  it('never hides the keyboard on iOS, where Return would send the form, and scrolls instead', async function () {
+    const { device, calls } = coveredPhone('ios', 'scroll')
+    await typeIntoField(device, PASSWORD, 'pw', TIMING)
+    expect(calls).not.deep.includes(['hide'])
+    expect(calls[calls.length - 1]).deep.equals(['type', { text: 'pw' }])
+  })
+
+  it('passes any other tap failure straight through', async function () {
+    const { device, calls } = coveredPhone('android', 'hide')
+    device.tapOn = async () => {
+      throw new Error('Element not found: id login-password')
+    }
+    let failure: Error | undefined
+    try {
+      await typeIntoField(device, PASSWORD, 'pw', TIMING)
+    } catch (error) {
+      failure = error as Error
+    }
+    expect(failure?.message).equals('Element not found: id login-password')
+    expect(calls).deep.equals([])
+  })
+})

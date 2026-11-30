@@ -8,6 +8,7 @@ import { BlockedError } from '../core/result'
 import type { E2eContext } from '../core/spec'
 import { browserAppOf, signInOnPhone } from './mobileWeb'
 import { FixtureEmailRateLimit, scoringFixtureLink } from './scoringFixtureLink'
+import { safeStroke } from './swipeSafety'
 
 /** Use the fixture's real, one-use sign-in email. Check the cookie on the phone. */
 export async function signInViewportScorer(
@@ -166,8 +167,12 @@ export async function hideSafariToolbar(phone: MaestroDevice): Promise<void> {
   const item = nodes.find(node => node.id === 'FindOnPage')?.bounds
   if (screen != null && item != null) {
     const x = Math.round(item.x + item.width / 2)
-    const end = Math.round(Math.max(item.y, screen.y + screen.height * 0.23))
-    const start = Math.round(screen.y + screen.height * 0.82)
+    // Both ends off the edges, where a system gesture would take the swipe.
+    const [start, end] = safeStroke(
+      Math.round(screen.y + screen.height * 0.82),
+      Math.round(Math.max(item.y, screen.y + screen.height * 0.23)),
+      screen
+    )
     const point = (y: number): string =>
       (((x - screen.x) / screen.width) * 100).toFixed(1) +
       '%,' +

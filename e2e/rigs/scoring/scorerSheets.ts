@@ -11,6 +11,7 @@ import {
 import { appLink } from '../app/pointAtStack'
 import { clearSignInLimits, serverKeptOnHubPhone } from '../coach/coachApp'
 import { emptyPitcherTarget } from '../emptyPitcherTarget'
+import { safeSwipe } from '../swipeSafety'
 
 /**
  * The scoring screen's sheets as a scorekeeper drives them, on the surface
@@ -355,13 +356,19 @@ export function scorerOn(
       const [from, to] =
         target != null && target.y < top ? [high, low] : [low, high]
       const across = Math.round(window.x + window.width * x)
-      await m.swipe({
-        startX: across,
-        startY: from,
-        endX: across,
-        endY: to,
-        duration: 400
-      })
+      // Off the edges, where Android's shade and home gesture would take it.
+      await m.swipe(
+        safeSwipe(
+          {
+            startX: across,
+            startY: from,
+            endX: across,
+            endY: to,
+            duration: 400
+          },
+          window
+        )
+      )
       await pause()
     }
     throw new Error(`${label} never came clear on screen`)
