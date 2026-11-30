@@ -42,7 +42,7 @@ import { startingSetup, teamsOf } from './developmentSession'
 import { gameFixture } from './isUnscoredGame.test'
 import type { GameChanges } from './rosterLive'
 import { ScoringFollow } from './scoringFollow'
-import { sameActions, ScoringScreen } from './ScoringScreen'
+import { sameActions, sameActionsExactly, ScoringScreen } from './ScoringScreen'
 import { memoryStore, type ScoringSource } from './scoringSource'
 
 /** The app's game socket, as the screen hears it: the test says what arrives. */
@@ -188,6 +188,35 @@ const order = (): string[] =>
   )
 
 /**
+ * `value` with each roster's players named by `firstName` and `lastName`, as
+ * the server reads them back, in place of the form a scorer wrote.
+ */
+function namedInParts<T>(value: T): T {
+  if (Array.isArray(value)) return value.map(namedInParts) as T
+  if (value == null || typeof value !== 'object') return value
+  const out = Object.fromEntries(
+    Object.entries(value).map(([key, item]) => [key, namedInParts(item)])
+  ) as Record<string, unknown>
+  const setup = out.setup as
+    { players?: Record<string, { fullName: string }> } | undefined
+  if (out.type !== 'lineup' || setup?.players == null) return out as T
+  const players = Object.fromEntries(
+    Object.entries(setup.players).map(([id, player]) => {
+      const {
+        compactName: _compact,
+        nameFormat: _format,
+        compactFormat: _compactFormat,
+        ...rest
+      } = player as Record<string, unknown>
+      const [first, ...last] = player.fullName.split(' ')
+      return [id, { ...rest, firstName: first, lastName: last.join(' ') }]
+    })
+  )
+  const named: unknown = { ...out, setup: { ...setup, players } }
+  return named as T
+}
+
+/**
  * A scoring screen on a saved game, with a second scorer on the same server
  * and the game socket in the test's hands. `reloads` records, for each
  * reload the screen asks of its session, whether a save was out.
@@ -207,6 +236,13 @@ async function scoring(
      * does (`reconcileSetup`): the test can change them between reads.
      */
     rosters?: { value: Record<Side, RosterEntry[]> }
+    /**
+     * Every read names the roster's players by `firstName` and `lastName`,
+     * as the server answers them, whatever form the screen wrote them in.
+     */
+    namesInParts?: boolean
+    /** The session's clock. */
+    now?: () => Date
   } = {}
 ): Promise<{
   /** Each inning column the screen downloaded, as `team inning`. */
@@ -216,6 +252,8 @@ async function scoring(
   other: () => Promise<GameSession>
   session: () => GameSession
   reloads: boolean[]
+  /** Whether each of those reloads took up a game that had changed. */
+  adopted: boolean[]
   digest: { value: string }
 }> {
   const store = memoryStore()
@@ -252,9 +290,15 @@ async function scoring(
     const { load } = store
     store.load = async gameId => ({ ...(await load(gameId)), swap: swap.value })
   }
+  if (options.namesInParts === true) {
+    const { load } = store
+    store.load = async gameId => namedInParts(await load(gameId))
+  }
   const reloads: boolean[] = []
+  const adopted: boolean[] = []
   let opened: GameSession | undefined
   const rosters = options.rosters
+  const clock = options.now == null ? {} : { now: options.now }
   const open = async (): Promise<GameSession> =>
     await GameSession.open(
       store,
@@ -265,8 +309,9 @@ async function scoring(
         setup: startingSetup(gameFixture, scoringRoster(1), scoringRoster(10))
       },
       rosters == null
-        ? {}
+        ? clock
         : {
+            ...clock,
             reconcileSetup: (setup, state) =>
               reconcileRoster(
                 setup,
@@ -286,6 +331,7 @@ async function scoring(
       session.reload = async canAdopt => {
         reloads.push(session.saving)
         const changed = await reload(canAdopt)
+        adopted.push(changed)
         // The server's copy can read back with its players in another order,
         // so a read after a save finds the game changed.
         return options.readsChanged === true || changed
@@ -350,6 +396,7 @@ async function scoring(
     other: open,
     session: () => opened!,
     reloads,
+    adopted,
     digest
   }
 }
@@ -403,6 +450,9 @@ describe('comparing logs', function () {
       }
     }
     expect(sameActions([written], [read])).equals(true)
+    // Compared exactly, the names' forms differ: the screen takes the read's.
+    expect(sameActionsExactly([written], [read])).equals(false)
+    expect(sameActionsExactly([written], [written])).equals(true)
     // Another player in his place is another roster.
     const other: ScoringAction = {
       type: 'lineup',
@@ -1445,6 +1495,145 @@ describe('the scoring screen on the game socket', function () {
     await click('Undo Set team roster')
     await click('Undo Ball')
     expect(document.body.textContent).includes('0 balls 0 strikes')
+  })
+
+  /** Saves the rosters with the last two batters changed places. */
+  async function saveRosters(session: () => GameSession): Promise<void> {
+    await click('Open scoring menu')
+    await click('Set Team Rosters')
+    await settle()
+    const last = [
+      ...document.querySelectorAll<HTMLElement>('[aria-label^="Reorder "]')
+    ].at(-1)!
+    for (const key of ['Enter', 'ArrowUp', 'Enter'])
+      await act(async () => {
+        last.dispatchEvent(
+          new window.KeyboardEvent('keydown', { key, bubbles: true })
+        )
+      })
+    await click('Save Rosters')
+    await settle()
+    await session().flush()
+  }
+
+  /** The names of the first player of each roster the session's log saves. */
+  const rosterNames = (session: GameSession): unknown[] =>
+    session.actions.flatMap(action => {
+      if (action.type !== 'lineup' || !('setup' in action)) return []
+      const player = Object.values(action.setup?.players ?? {})[0]
+      return [{ firstName: player?.firstName, lastName: player?.lastName }]
+    })
+
+  it('takes up the names a read gives its roster once, keeping its Undo', async function () {
+    const { changes, session, adopted } = await scoring({
+      namesInParts: true
+    })
+    await click('Ball')
+    await saveRosters(session)
+    // The server answers the roster's players by first and last name: the
+    // screen takes that form up, and its Undo history with it.
+    await changes.plays()
+    expect(adopted.at(-1)).equals(true)
+    expect(shown('Undo Set team roster')).equals(true)
+    expect(shown('Undo Last play')).equals(false)
+    // The same read again changes nothing.
+    await changes.plays()
+    expect(adopted.at(-1)).equals(false)
+    // The next pitch saves the roster as the server named it, so the read
+    // after it is the session's game already, and is not taken up again.
+    await click('Called Strike')
+    await settle()
+    await session().flush()
+    expect(rosterNames(session())).deep.equals([
+      { firstName: 'Player', lastName: '1' }
+    ])
+    await changes.plays()
+    expect(adopted.at(-1)).equals(false)
+    expect(shown('Undo Called Strike')).equals(true)
+    await click('Undo Called Strike')
+    await click('Undo Set team roster')
+    await click('Undo Ball')
+    expect(document.body.textContent).includes('0 balls 0 strikes')
+  })
+
+  it('keeps the times of a correction made after a read that named its roster’s players', async function () {
+    let ms = Date.parse('2026-09-25T12:00:00Z')
+    const { changes, session } = await scoring({
+      namesInParts: true,
+      now: () => new Date(ms)
+    })
+    /** Taps `label`, saves it, and reads the game back, a second on. */
+    const tap = async (label: string): Promise<void> => {
+      ms += 1000
+      await click(label)
+      await settle()
+      await session().flush()
+      await changes.plays()
+    }
+    await tap('Ball')
+    ms += 1000
+    await saveRosters(session)
+    await changes.plays()
+    for (const label of ['Called Strike', 'Ball', 'Called Strike'])
+      await tap(label)
+    const times = [...session().actionStamps]
+    // A minute and a half on, the scorer takes the pitches back to the first
+    // and enters them again, the first of them corrected.
+    ms += 90_000
+    for (const label of ['Called Strike', 'Ball', 'Called Strike'])
+      await tap(`Undo ${label}`)
+    for (const label of ['Ball', 'Ball', 'Called Strike']) await tap(label)
+    expect([...session().actionStamps]).deep.equals(times)
+  })
+
+  it('closes its own third out when a read during it labels the roster’s players otherwise', async function () {
+    const { changes, session, store, adopted } = await scoring({
+      namesInParts: true
+    })
+    await saveRosters(session)
+    // The server labels each player as his account gives it (`withNames`),
+    // here as the public format writes him, not as the scorer's roster did.
+    const { load } = store
+    store.load = async gameId =>
+      JSON.parse(
+        JSON.stringify(await load(gameId)).replace(
+          /"fullName":"Player (\d+)"/g,
+          '"fullName":"P $1"'
+        )
+      ) as StoredGame
+    /** Lets the field finish every move it is drawing. */
+    const finishMoves = async (): Promise<void> => {
+      for (;;) {
+        const animated = field()
+        const moving = (
+          animated as unknown as {
+            players: Array<{ motion?: { id: string; generation: number } }>
+          }
+        ).players.flatMap(player =>
+          player.motion == null ? [] : [player.motion]
+        )
+        if (moving.length === 0) return
+        for (const motion of moving)
+          await act(async () => {
+            animated.onMovementComplete?.(motion.id, motion.generation)
+          })
+        await settle()
+      }
+    }
+    for (let pitch = 1; pitch <= 9; pitch++) {
+      await click('Called Strike')
+      await settle()
+      await session().flush()
+      // Read while the third out is still drawn: the screen's own plays,
+      // only labelled otherwise, which it takes up without following.
+      if (pitch === 9) await changes.plays()
+      await finishMoves()
+      await session().flush()
+    }
+    expect(adopted.at(-1)).equals(true)
+    expect(shown('Finish at-bat')).equals(false)
+    expect(document.body.textContent).includes('Bottom 1st')
+    expect(shown('Undo Last play')).equals(false)
   })
 
   it('starts again from another scorer’s plays when a read also reconciles the rosters', async function () {
