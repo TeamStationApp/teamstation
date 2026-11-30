@@ -17,6 +17,7 @@ import { readPasswordRecord } from '../../auth/passwords'
 import { preparePreview } from '../../autoScheduler/previews'
 import { type Database, makeDatabase } from '../../db/database'
 import { accountMailEnabled } from '../../email/accountMail'
+import { hasPendingNotifications, inbox } from '../../notifications/inbox'
 import { serverConfig } from '../../serverConfig'
 import { createAccount, type FixtureManifest, makeNonce } from './accounts'
 import { isTestAddress, splitMailbox, testAddress } from './address'
@@ -32,6 +33,7 @@ import { runCoachGame } from './coachGame'
 import { DATED_DAYS, runMessaging, runMessagingDated } from './messaging'
 import { NODE_SETTINGS, UNSET_SETTINGS } from './nodeSettings'
 import { runPackedLeague, runPackedLeagueLimit } from './packedLeague'
+import { runPendingHistory } from './pendingHistory'
 import { runRefreshNotices } from './refreshNotices'
 import {
   hasGroupCoordinates,
@@ -401,6 +403,56 @@ describe('fixture worlds', function () {
       'First Base',
       'Home Plate'
     ])
+  })
+
+  it('pending-history isolates small, empty and paginated inboxes behind resolved history', async function () {
+    const world = await runPendingHistory({
+      db: the(),
+      mailbox: MAILBOX,
+      nonce: makeNonce()
+    })
+    for (const [role, expected] of [
+      ['small', 3],
+      ['empty', 0],
+      ['paged', 30]
+    ] as const) {
+      const actor = {
+        userId: world.accounts[role].userId,
+        isAdmin: false,
+        scopes: []
+      }
+      const page = await inbox(the(), actor, { limit: 100 })
+      expect(page.items).has.length(expected)
+      if (role === 'small') {
+        const removed = page.items.find(
+          row => row.type === 'playerAddRejected'
+        )!
+        expect(removed.title).equals(
+          `A coach of another of their teams removed Mike T from Fixture Owls ${world.nonce} small`
+        )
+        expect(removed.description).equals('Mike T is no longer on it.')
+      }
+      expect((await hasPendingNotifications(the(), actor)).hasPending).equals(
+        expected > 0
+      )
+    }
+    for (const role of ['sent', 'history', 'information', 'inaccessible']) {
+      const actor = {
+        userId: world.accounts[role].userId,
+        isAdmin: false,
+        scopes: []
+      }
+      const pending = await inbox(the(), actor)
+      expect(pending.items.length).equals(
+        role === 'sent' ? 25 : role === 'inaccessible' ? 1 : 0
+      )
+      const sent = await inbox(the(), actor, { sent: true })
+      expect(sent.items.length).equals(role === 'sent' ? 25 : 0)
+      const history = await inbox(the(), actor, { history: true })
+      expect(history.items.length).equals(role === 'inaccessible' ? 0 : 25)
+      expect(history.hasPending).equals(pending.hasPending)
+      expect(history.nextCursor != null).equals(role !== 'inaccessible')
+    }
   })
 
   it("sponsors gives two leagues, four teams with their players, the AL season's two games and the five accounts", async function () {

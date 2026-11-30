@@ -7,6 +7,7 @@ import { refuseRealAddresses, runBaseline } from './baseline'
 import { runCoachGame } from './coachGame'
 import { runMessaging, runMessagingDated } from './messaging'
 import { runPackedLeague, runPackedLeagueLimit } from './packedLeague'
+import { runPendingHistory } from './pendingHistory'
 import { runRefreshNotices } from './refreshNotices'
 import { runReplayGames } from './replayGames'
 import { runScoringGame } from './scoringGame'
@@ -37,6 +38,7 @@ export const WORLDS: Record<
   'packed-league': runPackedLeague,
   'packed-league-limit': runPackedLeagueLimit,
   'refresh-notices': runRefreshNotices,
+  'pending-history': runPendingHistory,
   search: runSearch,
   sponsors: runSponsors,
   tess: runTess,
