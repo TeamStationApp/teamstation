@@ -221,6 +221,40 @@ describe('tiebreaker selection lifecycle', () => {
     })
     expect(canceled).equals(true)
   })
+  it('draws the bases and their Cancel above the controls the field draws after them', async () => {
+    await mount(
+      <TiebreakerBases
+        projection={{
+          width: 390,
+          height: 844,
+          bases: [
+            { x: 0, y: 0 },
+            { x: 280, y: 400 },
+            { x: 195, y: 350 },
+            { x: 110, y: 400 }
+          ]
+        }}
+        occupied={[null, null, null]}
+        onChoose={() => undefined}
+        onCancel={() => undefined}
+      />
+    )
+    const cancel = document.querySelector<HTMLElement>(
+      '[aria-label="Cancel runner placement"]'
+    )!
+    // The overlay is the cancel button's parent: above the controls, and
+    // passing every other touch through to them and the field.
+    const overlay = cancel.parentElement!
+    expect(window.getComputedStyle(overlay).zIndex).equals('1')
+    // box-none, as React Native for Web draws it: the overlay takes no
+    // touch, its buttons do.
+    expect(window.getComputedStyle(overlay).pointerEvents).equals('none')
+    expect(window.getComputedStyle(cancel).pointerEvents).equals('auto')
+    expect(window.getComputedStyle(cancel).backgroundColor).not.equals('')
+    expect(window.getComputedStyle(cancel).backgroundColor).not.equals(
+      'rgba(0, 0, 0, 0)'
+    )
+  })
   it('shows an empty runner roster and actionable setup errors without fabricating a player', async () => {
     const session = scoringSession(gameFixture)
     session.liveData.boxscore.teams.away.battingOrder = []
