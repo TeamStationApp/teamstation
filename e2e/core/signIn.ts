@@ -116,7 +116,12 @@ async function openPasswordForm(device: any): Promise<void> {
     await device.tapOn({ text: USE_CODE })
   }
   await passwordChoiceShown(device)
+  // A tap while Safari's page is still settling can be lost, the form left on
+  // its code view with the link in plain view: it is tapped once more.
   await device.tapOn({ text: USE_PASSWORD })
+  if (await visible(device, USE_CODE, 4000)) return
+  if (await visible(device, USE_PASSWORD, 1000))
+    await device.tapOn({ text: USE_PASSWORD })
   await device.assertVisible({ text: USE_CODE, timeout: 10000 })
 }
 
