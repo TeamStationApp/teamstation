@@ -28,6 +28,10 @@ const codeFiles = new Set([
   'MultiCamView.tsx',
   'StreamingScreen.native.tsx',
   'SentrySetup.swift',
+  // An R8 release build names every Kotlin frame `SourceFile`
+  // (proguard-rules.pro), so these survive only from a debug build. Release
+  // builds with a crash DSN send Java crashes to Sentry, which reads them
+  // through the uploaded mapping; one without sends them here frameless.
   'SentrySetup.kt',
   'MainActivity.kt',
   'RecordingEngine.swift',

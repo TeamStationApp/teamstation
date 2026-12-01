@@ -13,6 +13,7 @@ import {
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
+import type { StageOptions } from '@mason/types'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 
 import {
@@ -46,6 +47,8 @@ import {
   releaseTv,
   SEAT_PARAM,
   seatEnvironment,
+  SENTRY_ANDROID_SECRET,
+  SENTRY_TOKEN_SECRET,
   serverLogDsn,
   setup,
   signAabScript,
@@ -73,6 +76,50 @@ const builder: Builder = async context => {
     file,
     buildNumber: nativeNumber(context.target.platform, context.buildNumber)
   }
+}
+const ANDROID_MAPPING = 'android/app/build/outputs/mapping/release/mapping.txt'
+/** The copy of the mapping that sentry-cli uploads. */
+const ANDROID_MAPPING_UPLOAD =
+  '.mason-tools/sentry-mapping/android/app/mapping.txt'
+/** Where the ProGuard UUID is written, outside the source tree. */
+const ANDROID_DEBUG_META = '.mason-tools/sentry-debug-meta/android/app'
+/** A stand-in for the Mason secret that names the Sentry server and projects. */
+const SENTRY_ANDROID = {
+  url: 'https://sentry.example.test',
+  org: 'example-org',
+  apps: {
+    'app.teamstation.app': {
+      dsn: 'https://0123456789abcdef0123456789abcdef@sentry.example.test/2',
+      project: 'example-app'
+    },
+    'app.teamstation.cameraman': {
+      dsn: 'https://fedcba9876543210fedcba9876543210@sentry.example.test/6',
+      project: 'example-cameraman'
+    }
+  }
+}
+/** The Android compile's secrets: the Sentry token, and the Sentry config. */
+function sentrySecret(name: string): string | undefined {
+  if (name === SENTRY_TOKEN_SECRET) return 'sentry-token'
+  if (name === SENTRY_ANDROID_SECRET) return JSON.stringify(SENTRY_ANDROID)
+  return undefined
+}
+const UUID_V4 =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+/** What R8 writes when Gradle builds the release: a mapping in the workspace. */
+function writeMapping(workspace: string, text: string): void {
+  const file = path.join(workspace, ANDROID_MAPPING)
+  mkdirSync(path.dirname(file), { recursive: true })
+  writeFileSync(file, text)
+}
+/** A workspace holding this checkout's package.json, for a compile to read. */
+function androidWorkspace(): string {
+  const workspace = mkdtempSync(path.join(tmpdir(), 'android-app-'))
+  writeFileSync(
+    path.join(workspace, 'package.json'),
+    readFileSync('package.json', 'utf8')
+  )
+  return workspace
 }
 function environment(): NodeJS.ProcessEnv {
   return {
@@ -327,6 +374,11 @@ describe('TeamStation Mason entrypoint', () => {
 })
 
 describe('TeamStation pipeline Masonfile', () => {
+  const workspaces: string[] = []
+  afterEach(() => {
+    for (const workspace of workspaces.splice(0))
+      rmSync(workspace, { recursive: true, force: true })
+  })
   it('builds iOS on Nomac and signs the Android release on the signing node', async () => {
     const stages: Record<string, unknown> = {}
     const workflows: Record<string, Record<string, unknown>> = {}
@@ -448,7 +500,9 @@ describe('TeamStation pipeline Masonfile', () => {
     ])
     assert.deepEqual(android[0]?.secrets, [
       'GOOGLE_MAPS_ANDROID_API_KEY',
-      GOOGLE_SERVICES_SECRET
+      GOOGLE_SERVICES_SECRET,
+      SENTRY_TOKEN_SECRET,
+      SENTRY_ANDROID_SECRET
     ])
     assert.deepEqual(android[1]?.secrets, [
       RELEASE_KEYSTORE_SECRET,
@@ -474,7 +528,10 @@ describe('TeamStation pipeline Masonfile', () => {
     })
     assert.equal(android.length, 3)
     const commands: string[] = []
+    const workspace = androidWorkspace()
+    workspaces.push(workspace)
     const ctx = {
+      workspace,
       run: {
         branch: 'master',
         commit: '0123456789abcdef0123456789abcdef01234567',
@@ -494,6 +551,9 @@ describe('TeamStation pipeline Masonfile', () => {
         }
       ) {
         commands.push(command)
+        // R8 writes the same mapping for the APK and the bundle.
+        if (command.includes('--init-script mason-version.gradle'))
+          writeMapping(workspace, 'a.b -> Example:\n')
         if (options?.env?.TS_KEYSTORE != null)
           commands.push(
             `signing:${options.env.TS_KEYSTORE}:${options.env.TS_STORE_PASSWORD ?? ''}`
@@ -513,8 +573,16 @@ describe('TeamStation pipeline Masonfile', () => {
         return '26103101'
       },
       secret(name: string) {
+        const sentry = sentrySecret(name)
+        if (sentry != null) return sentry
         assert.equal(name, RELEASE_PASSWORD_SECRET)
         return 'store-password'
+      },
+      log: {
+        info() {},
+        warn(message: string) {
+          commands.push(`warn:${message}`)
+        }
       },
       secretFile(name: string) {
         // A stage outside Mason with no Firebase file: nothing is copied.
@@ -641,8 +709,10 @@ describe('TeamStation pipeline Masonfile', () => {
     assert.match(log, /stash:ios-adhoc:build\/TeamStation\.ipa/)
     assert.match(
       log,
-      /stash:android-release:.*apk\/release\/\*\.apk,.*bundle\/release\/\*\.aab/
+      /stash:android-release:.*apk\/release\/\*\.apk,.*bundle\/release\/\*\.aab,android\/app\/build\/outputs\/mapping\/release\/mapping\.txt/
     )
+    assert.match(log, /node_modules\/\.bin\/sentry-cli upload-proguard --uuid /)
+    assert.equal(log.includes('warn:'), false)
     assert.match(log, /unstash:android-release/)
     assert.equal(log.includes('.local/bin'), false)
     const apkSign = commands.indexOf(
@@ -656,6 +726,7 @@ describe('TeamStation pipeline Masonfile', () => {
       assert.equal(commands[at + 1], 'signing:/private/secret-1:store-password')
     assert.match(log, /save:ios-ipa/)
     assert.match(log, /save:android-apk/)
+    assert.match(log, /save:android-mapping/)
     assert.match(log, /save:android-aab/)
     // Production is explicit, even without injected client configuration.
     assert.match(log, /api:https:\/\/app.teamstation.app\/api\/v1/)
@@ -716,8 +787,10 @@ describe('TeamStation pipeline Masonfile', () => {
         command: string,
         options?: { env?: { TS_API_BASE_URL?: string } }
       ) {
-        if (options?.env?.TS_API_BASE_URL != null)
+        if (options?.env?.TS_API_BASE_URL != null) {
           apis.push(`gradle:${options.env.TS_API_BASE_URL}`)
+          writeMapping(workspace, 'a.b -> Example:\n')
+        }
         if (command.includes('com.google.android.geo.API_KEY'))
           apis.push('maps-key-check')
         return { code: 0, stdout: '', stderr: '' }
@@ -725,6 +798,13 @@ describe('TeamStation pipeline Masonfile', () => {
       getBuildNumber(key: string) {
         published.push(key)
         return '26110301'
+      },
+      secret: (name: string) => sentrySecret(name) ?? '',
+      log: {
+        info() {},
+        warn(message: string) {
+          apis.push(`warn:${message}`)
+        }
       },
       async stash(name: string) {
         apis.push(`stash:${name}`)
@@ -736,8 +816,10 @@ describe('TeamStation pipeline Masonfile', () => {
         published.push(options.app)
       },
       apple: {
-        async archive(options: { env?: { TS_API_BASE_URL?: string } }) {
+        async archive(options: { env?: Record<string, string> }) {
           apis.push(`xcode:${options.env?.TS_API_BASE_URL ?? ''}`)
+          // Only Android builds carry a crash DSN.
+          assert.equal(options.env?.TS_SENTRY_CRASH_DSN, undefined)
           return {
             archive: 'build/TeamStation.xcarchive',
             ipa: 'build/TeamStation.ipa',
@@ -1036,7 +1118,10 @@ describe('TeamStation pipeline Masonfile', () => {
 
   it('fails the Android compile when the APK has no Google Maps key', async () => {
     const commands: string[] = []
+    const workspace = androidWorkspace()
+    workspaces.push(workspace)
     const ctx = {
+      workspace,
       run: {
         branch: 'master',
         commit: '0123456789abcdef0123456789abcdef01234567',
@@ -1051,6 +1136,7 @@ describe('TeamStation pipeline Masonfile', () => {
       getBuildNumber() {
         return '26103101'
       },
+      secret: (name: string) => sentrySecret(name) ?? '',
       secretFile() {
         return ''
       },
@@ -1109,6 +1195,7 @@ describe('TeamStation pipeline Masonfile', () => {
     await signAndroid(develop.ctx)
     assert.deepEqual(develop.commands.slice(1), [
       'save:android-apk',
+      'save:android-mapping',
       `publish:${DEVELOP_APP}`
     ])
 
@@ -1117,12 +1204,13 @@ describe('TeamStation pipeline Masonfile', () => {
       signAndroid(missing.ctx),
       /No release bundle was signed/
     )
-    assert.deepEqual(missing.commands.slice(1, 3), [
+    assert.deepEqual(missing.commands.slice(1, 4), [
       'save:android-apk',
+      'save:android-mapping',
       'publish:app.teamstation.app'
     ])
     assert.equal(
-      missing.commands[3],
+      missing.commands[4],
       signAabScript('android/app/build/outputs/bundle/release')
     )
   })
@@ -1279,7 +1367,7 @@ describe('TeamStation pipeline Masonfile', () => {
       'app.teamstation.develop,app.teamstation.develop.notifications',
       DEVELOP_APP,
       DEVELOP_APP,
-      `GOOGLE_MAPS_ANDROID_API_KEY,${GOOGLE_SERVICES_SECRET}`,
+      `GOOGLE_MAPS_ANDROID_API_KEY,${GOOGLE_SERVICES_SECRET},${SENTRY_TOKEN_SECRET},${SENTRY_ANDROID_SECRET}`,
       STABLE_APP,
       TV_APP,
       DIRECTOR_DEVELOP_APP,
@@ -1607,6 +1695,385 @@ describe('TeamStation pipeline Masonfile', () => {
         }
       })
     }, /No ad hoc IPA was stashed/)
+  })
+})
+
+describe('Android R8 mappings and crash DSNs', () => {
+  const workspaces: string[] = []
+  afterEach(() => {
+    for (const workspace of workspaces.splice(0))
+      rmSync(workspace, { recursive: true, force: true })
+  })
+  /**
+   * A TeamStation Android compile and sign against a fake shell. R8 writes
+   * `apk` for the APK and `bundle` for the bundle (null: no mapping), and the
+   * upload ends as `upload` says.
+   */
+  function androidStage(
+    options: {
+      branch?: string
+      seat?: string
+      apk?: string | null
+      bundle?: string
+      upload?: { code: number; stdout: string; stderr: string } | Error
+    } = {}
+  ): {
+    ctx: Parameters<typeof compileAndroid>[0]
+    commands: string[]
+    gradleEnvs: Array<Record<string, string>>
+    uploads: Array<{ command: string; env?: Record<string, string> }>
+    /** What each upload's copy of the mapping held when sentry-cli ran. */
+    uploaded: string[]
+    uuidAtBuild: string[]
+    saved: string[]
+    stashed: string[]
+    warnings: string[]
+    published: string[]
+    workspace: string
+  } {
+    const workspace = androidWorkspace()
+    workspaces.push(workspace)
+    const run = {
+      commands: [] as string[],
+      gradleEnvs: [] as Array<Record<string, string>>,
+      uploads: [] as Array<{ command: string; env?: Record<string, string> }>,
+      uploaded: [] as string[],
+      uuidAtBuild: [] as string[],
+      saved: [] as string[],
+      stashed: [] as string[],
+      warnings: [] as string[],
+      published: [] as string[],
+      workspace
+    }
+    const ctx = {
+      workspace,
+      run: {
+        branch: options.branch ?? 'master',
+        commit: '0123456789abcdef0123456789abcdef01234567',
+        params: { seat: options.seat ?? 'production' }
+      },
+      async sh(command: string, shOptions?: { env?: Record<string, string> }) {
+        run.commands.push(command)
+        if (command.includes(':app:assembleRelease')) {
+          run.gradleEnvs.push(shOptions?.env ?? {})
+          run.uuidAtBuild.push(
+            readFileSync(
+              path.join(
+                shOptions?.env?.TS_SENTRY_DEBUG_META_DIR ?? '',
+                'sentry-debug-meta.properties'
+              ),
+              'utf8'
+            )
+          )
+          if (options.apk !== null)
+            writeMapping(workspace, options.apk ?? 'a.b -> Example:\n')
+        }
+        if (command.includes(':app:bundleRelease'))
+          writeMapping(workspace, options.bundle ?? 'a.b -> Example:\n')
+        if (command.includes(' upload-proguard ')) {
+          run.uploads.push({ command, env: shOptions?.env })
+          run.uploaded.push(
+            readFileSync(path.join(workspace, ANDROID_MAPPING_UPLOAD), 'utf8')
+          )
+          if (options.upload instanceof Error) throw options.upload
+          return options.upload ?? { code: 0, stdout: '', stderr: '' }
+        }
+        return { code: 0, stdout: '', stderr: '' }
+      },
+      getBuildNumber: () => '26113001',
+      secret(name: string) {
+        const sentry = sentrySecret(name)
+        if (sentry != null) return sentry
+        assert.equal(name, RELEASE_PASSWORD_SECRET)
+        return 'store-password'
+      },
+      secretFile: (name: string) =>
+        name === GOOGLE_SERVICES_SECRET ? '' : '/private/secret-1',
+      log: {
+        info() {},
+        warn(message: string) {
+          run.warnings.push(message)
+        }
+      },
+      async stash(name: string, paths: string | string[]) {
+        run.stashed.push(`${name}:${([] as string[]).concat(paths).join(',')}`)
+      },
+      async unstash() {},
+      artifacts: {
+        async save(name: string) {
+          run.saved.push(name)
+        }
+      },
+      fs: {
+        async glob(pattern: string) {
+          if (pattern.endsWith('.aab'))
+            return ['android/app/build/outputs/bundle/release/app-release.aab']
+          return ['android/app/build/outputs/apk/release/app-release.apk']
+        }
+      },
+      async publish(publish: { app: string }) {
+        run.published.push(publish.app)
+      }
+    }
+    // A develop build rewrites the app id in these files.
+    for (const [file, text] of Object.entries({
+      'android/app/build.gradle': 'applicationId "app.teamstation.app"\n',
+      'android/app/src/main/res/values/strings.xml':
+        '<string name="app_name">TeamStation</string>\n',
+      'ios/TeamStation.xcodeproj/project.pbxproj':
+        'TS_APP_BUNDLE_ID = app.teamstation.app;\nPRODUCT_NAME = TeamStation;\n',
+      'ios/TeamStation/Info.plist':
+        '<key>CFBundleDisplayName</key>\n\t<string>TeamStation</string>\n<key>CFBundleURLName</key>\n\t\t\t<string>app.teamstation.app</string>\n\t\t\t<array>\n\t\t\t\t<string>teamstation</string>\n\t\t\t</array>\n',
+      'android/app/src/main/AndroidManifest.xml':
+        '            <data android:scheme="teamstation" />\n'
+    })) {
+      const full = path.join(workspace, file)
+      mkdirSync(path.dirname(full), { recursive: true })
+      writeFileSync(full, text)
+    }
+    return {
+      ctx: ctx as unknown as Parameters<typeof compileAndroid>[0],
+      ...run
+    }
+  }
+  const uuidOf = (properties: string | undefined): string =>
+    /^io\.sentry\.ProguardUuids=(.*)\n$/.exec(properties ?? '')?.[1] ?? ''
+
+  it('writes a ProGuard UUID before the TeamStation compile', async () => {
+    const run = androidStage()
+    await compileAndroid(run.ctx)
+    assert.equal(run.uuidAtBuild.length, 1)
+    assert.match(uuidOf(run.uuidAtBuild[0]), UUID_V4)
+    // Outside the source tree: only a build given the directory packs it, so
+    // a later build from the same checkout carries no stale UUID.
+    for (const env of run.gradleEnvs)
+      assert.equal(
+        env.TS_SENTRY_DEBUG_META_DIR,
+        path.join(run.workspace, ANDROID_DEBUG_META)
+      )
+    assert.equal(
+      existsSync(path.join(run.workspace, 'android/app/src/main/assets')),
+      false
+    )
+    // Each build gets its own.
+    const again = androidStage()
+    await compileAndroid(again.ctx)
+    assert.notEqual(uuidOf(again.uuidAtBuild[0]), uuidOf(run.uuidAtBuild[0]))
+  })
+
+  it("uploads the mapping to the secret's project under that UUID", async () => {
+    const run = androidStage({ branch: 'develop' })
+    await compileAndroid(run.ctx)
+    const uuid = uuidOf(run.uuidAtBuild[0])
+    assert.deepEqual(run.uploads, [
+      {
+        command: `node_modules/.bin/sentry-cli upload-proguard --uuid ${uuid} ${ANDROID_MAPPING_UPLOAD}`,
+        env: {
+          SENTRY_URL: 'https://sentry.example.test',
+          SENTRY_ORG: 'example-org',
+          SENTRY_PROJECT: 'example-app',
+          SENTRY_AUTH_TOKEN: 'sentry-token'
+        }
+      }
+    ])
+    assert.equal(
+      run.commands.some(line => line.includes('sentry-token')),
+      false
+    )
+    // After the APK is built and checked for its Maps key.
+    const mapsCheck = run.commands.indexOf(MAPS_KEY_CHECK)
+    const upload = run.commands.findIndex(line =>
+      line.includes('upload-proguard')
+    )
+    assert.ok(mapsCheck >= 0 && upload > mapsCheck)
+    assert.deepEqual(run.warnings, [])
+  })
+
+  it('keeps building when the Sentry upload fails', async () => {
+    for (const [upload, reason] of [
+      [
+        { code: 1, stdout: '', stderr: 'error: API request failed\n  401\n' },
+        'error: API request failed'
+      ],
+      [{ code: 2, stdout: '', stderr: '' }, 'sentry-cli exited with code 2'],
+      [new Error('spawn sentry-cli ENOENT'), 'spawn sentry-cli ENOENT']
+    ] as const) {
+      const run = androidStage({ upload })
+      await compileAndroid(run.ctx)
+      assert.deepEqual(run.warnings, [
+        `!! ProGuard mapping not uploaded to Sentry: ${reason}`
+      ])
+      assert.equal(run.stashed.length, 1)
+      await signAndroid(run.ctx)
+      assert.deepEqual(run.published, [STABLE_APP])
+    }
+  })
+
+  it('fails the compile when the release build has no R8 mapping', async () => {
+    const run = androidStage({ apk: null })
+    await assert.rejects(
+      compileAndroid(run.ctx),
+      /^Error: The release build produced no R8 mapping: is minify off\?$/
+    )
+    assert.deepEqual(run.stashed, [])
+    assert.deepEqual(run.uploads, [])
+  })
+
+  it('fails the compile when the R8 mapping is empty', async () => {
+    const run = androidStage({ apk: '' })
+    await assert.rejects(
+      compileAndroid(run.ctx),
+      /The release build produced no R8 mapping: is minify off\?/
+    )
+    assert.deepEqual(run.stashed, [])
+  })
+
+  it("uploads the APK's mapping while the bundle builds", async () => {
+    const run = androidStage({ apk: 'a.b -> Apk:\n', bundle: 'a.b -> Apk:\n' })
+    await compileAndroid(run.ctx)
+    const bundle = run.commands.findIndex(line =>
+      line.includes(':app:bundleRelease')
+    )
+    const upload = run.commands.findIndex(line =>
+      line.includes('upload-proguard')
+    )
+    // The upload starts after the bundle, from a copy R8 cannot rewrite.
+    assert.ok(bundle >= 0 && upload > bundle)
+    assert.deepEqual(run.uploaded, ['a.b -> Apk:\n'])
+    assert.equal(run.stashed.length, 1)
+  })
+
+  it("fails when the bundle's mapping differs from the APK's", async () => {
+    const run = androidStage({ bundle: 'c.d -> Other:\n' })
+    await assert.rejects(
+      compileAndroid(run.ctx),
+      /The bundle's R8 mapping differs from the APK's/
+    )
+    assert.deepEqual(run.stashed, [])
+  })
+
+  it('saves the mapping of every Android build', async () => {
+    const develop = androidStage({ branch: 'develop' })
+    await compileAndroid(develop.ctx)
+    await signAndroid(develop.ctx)
+    assert.deepEqual(develop.stashed, [
+      `android-release:android/app/build/outputs/apk/release/*.apk,${ANDROID_MAPPING}`
+    ])
+    assert.deepEqual(develop.saved, ['android-apk', 'android-mapping'])
+    const stable = androidStage()
+    await compileAndroid(stable.ctx)
+    await signAndroid(stable.ctx)
+    assert.deepEqual(stable.stashed.slice(0, 1), [
+      `android-release:android/app/build/outputs/apk/release/*.apk,android/app/build/outputs/bundle/release/*.aab,${ANDROID_MAPPING}`
+    ])
+    assert.deepEqual(stable.saved, [
+      'android-apk',
+      'android-mapping',
+      'android-aab'
+    ])
+  })
+
+  it('sets the crash DSN on every TeamStation Android build', async () => {
+    for (const [branch, seat] of [
+      ['master', 'production'],
+      ['develop', 'production'],
+      ['paul/example', '3'],
+      ['paul/example', 'e2e-03.teamstation.app']
+    ]) {
+      const run = androidStage({ branch, seat })
+      await compileAndroid(run.ctx)
+      const env = run.gradleEnvs[0] ?? {}
+      assert.equal(
+        env.TS_SENTRY_CRASH_DSN,
+        SENTRY_ANDROID.apps['app.teamstation.app'].dsn
+      )
+      const seated = seatEnvironment({ run: { branch, params: { seat } } })
+      for (const [key, value] of Object.entries(seated))
+        assert.equal(env[key], value, `${branch}/${seat} ${key}`)
+      // seatEnvironment itself carries no crash DSN.
+      assert.equal('TS_SENTRY_CRASH_DSN' in seated, false)
+    }
+  })
+
+  it('leaves the iOS and tvOS environments without a crash DSN', async () => {
+    const workspace = androidWorkspace()
+    workspaces.push(workspace)
+    const environments: Array<Record<string, string> | undefined> = []
+    const xcargs: string[] = []
+    const ctx = {
+      workspace,
+      run: {
+        branch: 'master',
+        commit: '0123456789abcdef0123456789abcdef01234567',
+        params: { seat: 'production' }
+      },
+      async sh() {
+        return { code: 0, stdout: '', stderr: '' }
+      },
+      getBuildNumber: () => '26113001',
+      async stash() {},
+      artifacts: { async save() {} },
+      async publish() {},
+      apple: {
+        async archive(options: {
+          env?: Record<string, string>
+          xcargs?: string[]
+        }) {
+          environments.push(options.env)
+          xcargs.push(...(options.xcargs ?? []))
+          return { archive: 'a.xcarchive', ipa: 'a.ipa', dsyms: 'a.dSYM' }
+        }
+      }
+    } as unknown as Parameters<typeof buildIos>[0]
+    await buildIos(ctx)
+    await buildTv(ctx)
+    assert.equal(environments.length, 2)
+    for (const env of environments) {
+      assert.equal(env?.TS_SENTRY_CRASH_DSN, undefined)
+      assert.equal(env?.TS_BUILD_INFO == null, false)
+    }
+    assert.equal(
+      xcargs.some(arg => arg.includes('SENTRY')),
+      false
+    )
+  })
+
+  it('declares the Sentry token and config only on the compile stages', () => {
+    for (const branch of ['master', 'develop']) {
+      const holders: string[] = []
+      const record = (where: string, stage: { secrets?: string[] }): void => {
+        if (stage.secrets?.includes(SENTRY_TOKEN_SECRET) === true)
+          holders.push(where)
+        if (stage.secrets?.includes(SENTRY_ANDROID_SECRET) === true)
+          holders.push(`${where} config`)
+      }
+      setup({
+        branch,
+        apiVersion() {},
+        buildNumber() {},
+        parallel() {
+          assert.fail('stages belong to a workflow')
+        },
+        workflow(workflow, _options, declare) {
+          declare({
+            stage(name, stage) {
+              record(`${workflow}/${name}`, stage)
+            },
+            parallel(_group, members) {
+              for (const [platform, stages] of Object.entries(members))
+                for (const stage of ([] as StageOptions[]).concat(stages))
+                  record(`${workflow}/${platform}/${stage.name ?? ''}`, stage)
+            }
+          })
+        }
+      })
+      assert.deepEqual(holders, [
+        'build/android/compile',
+        'build/android/compile config',
+        'cameraman/android/compile',
+        'cameraman/android/compile config'
+      ])
+    }
   })
 })
 

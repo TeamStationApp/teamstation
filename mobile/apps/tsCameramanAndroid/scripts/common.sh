@@ -5,8 +5,11 @@
 set -euo pipefail
 
 CAMERAMAN_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-CAMERAMAN_PACKAGE="app.teamstation.cameraman"
-CAMERAMAN_ACTIVITY="$CAMERAMAN_PACKAGE/.MainActivity"
+# CAMERAMAN_PACKAGE names the installed app: Mason's develop build is app.teamstation.cameraman.develop.
+# That build changes only the applicationId, so the activity keeps the app.teamstation.cameraman
+# namespace and is named in full, not as `.MainActivity` under the package.
+CAMERAMAN_PACKAGE="${CAMERAMAN_PACKAGE:-app.teamstation.cameraman}"
+CAMERAMAN_ACTIVITY="$CAMERAMAN_PACKAGE/app.teamstation.cameraman.MainActivity"
 CAMERAMAN_CONTROL_PORT="${CAMERAMAN_CONTROL_PORT:-8766}"
 CAMERAMAN_OUT="${CAMERAMAN_OUT:-$CAMERAMAN_ROOT/build/verify}"
 

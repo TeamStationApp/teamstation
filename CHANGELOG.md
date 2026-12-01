@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- added: Every Android build of TeamStation and TS Cameraman, production included, reports its crashes and app errors to Sentry, where Mason's uploaded R8 mapping turns their Java frames back into readable source
+- changed: TeamStation and TS Cameraman for Android build their releases with R8 in full mode, so their code is optimized and obfuscated
+
 ## 1.5.0 (2026-11-28)
 
 - added: The phone tab bar supports dragging between labelled destinations and compacts as you scroll. On iOS 26 and later it uses native Liquid Glass in TeamStation’s theme. Reduced transparency gives the bar an opaque background

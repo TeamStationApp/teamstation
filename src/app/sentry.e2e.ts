@@ -6,13 +6,17 @@
  *   MAESTRO_D=<daemon> MAESTRO_D_CLIENT_ROOT=<maestro-d npm package>
  *   TS_SENTRY_DEVICE=<udid or adb serial> TS_SENTRY_PLATFORM=ios|android
  *   [TS_SENTRY_APP_FILE=<.app or .apk to install>]
+ *   [TS_SENTRY_APP_ID=<installed app id, default app.teamstation.app>]
  *   TS_E2E_EMAIL=<admin> TS_E2E_PASSWORD=<password>
  *   TS_SENTRY_ARTIFACTS=<directory for screenshots>
  *   node -r sucrase/register src/app/sentry.e2e.ts
  *
- * The build must have been made with TS_SENTRY_DSN, and TS_API_BASE_URL naming
+ * The build must have been made with TS_SENTRY_CRASH_DSN or TS_SENTRY_DSN
+ * (without a crash DSN, the log DSN takes the crashes), and TS_API_BASE_URL naming
  * a server the device can reach where that account exists. Whether the events
- * arrived is checked against the Sentry server afterwards.
+ * arrived is checked against the Sentry server afterwards. TS_SENTRY_APP_ID
+ * names the app to drive, so a Mason develop build (app.teamstation.develop)
+ * can be tested beside the stable app.
  */
 import assert from 'node:assert/strict'
 import { mkdir } from 'node:fs/promises'
@@ -29,7 +33,7 @@ interface Device {
   detach: () => Promise<void>
 }
 
-const APP_ID = 'app.teamstation.app'
+const APP_ID = process.env.TS_SENTRY_APP_ID ?? 'app.teamstation.app'
 
 function required(name: string): string {
   const value = process.env[name]

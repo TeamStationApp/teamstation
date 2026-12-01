@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -33,15 +35,48 @@ import {
   fieldOrigin,
   RELEASE_KEYSTORE_SECRET,
   RELEASE_PASSWORD_SECRET,
+  SENTRY_ANDROID_SECRET,
+  SENTRY_TOKEN_SECRET,
   setup,
   signApkScript,
   signCameraman,
   writeFieldClientConfig
 } from '../../Masonfile'
 
+const CAMERAMAN_MAPPING =
+  'mobile/apps/tsCameramanAndroid/app/build/outputs/mapping/release/mapping.txt'
+const CAMERAMAN_DEBUG_META =
+  '.mason-tools/sentry-debug-meta/mobile/apps/tsCameramanAndroid/app'
+/** A stand-in for the Mason secret that names the Sentry server and projects. */
+const SENTRY_ANDROID = {
+  url: 'https://sentry.example.test',
+  org: 'example-org',
+  apps: {
+    'app.teamstation.app': {
+      dsn: 'https://0123456789abcdef0123456789abcdef@sentry.example.test/2',
+      project: 'example-app'
+    },
+    'app.teamstation.cameraman': {
+      dsn: 'https://fedcba9876543210fedcba9876543210@sentry.example.test/6',
+      project: 'example-cameraman'
+    }
+  }
+}
+const SENTRY_CLI_URL =
+  'https://registry.edge.app/npm/@sentry/cli-linux-x64/-/cli-linux-x64-3.8.0.tgz'
+const SENTRY_CLI = '.mason-tools/sentry-cli/package/bin/sentry-cli'
+const integrityOf = (bytes: Buffer): string =>
+  `sha512-${createHash('sha512').update(bytes).digest('base64')}`
+
 describe('field app builds', function () {
   let dir = ''
+  // Every stage's workspace, since a case may make more than one.
+  const stageDirs: string[] = []
+  const realFetch = globalThis.fetch
   afterEach(function () {
+    globalThis.fetch = realFetch
+    for (const stageDir of stageDirs.splice(0))
+      rmSync(stageDir, { recursive: true, force: true })
     if (dir !== '') rmSync(dir, { recursive: true, force: true })
     dir = ''
   })
@@ -208,7 +243,7 @@ describe('field app builds', function () {
           name: 'compile',
           type: 'do-linux',
           publishes: undefined,
-          secrets: undefined
+          secrets: [SENTRY_TOKEN_SECRET, SENTRY_ANDROID_SECRET]
         },
         {
           name: 'sign',
@@ -231,9 +266,26 @@ describe('field app builds', function () {
     })
   }
 
+  /**
+   * How the fake Cameraman compile behaves: the mapping R8 writes (null for
+   * none), what the registry serves for sentry-cli and what the lockfile pins,
+   * and how the upload ends.
+   */
+  interface AndroidFake {
+    mapping?: string | null
+    /** The Sentry token secret's value, `sentry-token` unless a case says otherwise. */
+    token?: string
+    /** The SENTRY_ANDROID secret's value. */
+    sentry?: string
+    served?: Buffer
+    status?: number
+    lock?: unknown
+    upload?: { code: number; stdout: string; stderr: string }
+  }
   function stage(
     branch: string,
-    archive: { ipa?: string; app?: string } | null
+    archive: { ipa?: string; app?: string } | null,
+    android: AndroidFake = {}
   ): {
     ctx: Stage
     commands: string[]
@@ -244,10 +296,15 @@ describe('field app builds', function () {
       stashed?: string
       unstashed?: string
       signingEnv?: Record<string, string>
+      uuidAtBuild?: string
+      uploadEnv?: Record<string, string>
+      fetched: string[]
+      warnings: string[]
     }
     saved: string[]
   } {
     dir = mkdtempSync(path.join(tmpdir(), 'field-stage-'))
+    stageDirs.push(dir)
     for (const appDir of [
       'mobile/apps/tsDirector/App',
       'mobile/apps/tsCameraman/App',
@@ -295,6 +352,22 @@ describe('field app builds', function () {
       ),
       '<string name="app_name">TS Cameraman</string>\n'
     )
+    // The lockfile pins the tarball the registry serves, unless a case says otherwise.
+    const tarball = Buffer.from('fake sentry-cli tarball')
+    writeFileSync(
+      path.join(dir, 'package-lock.json'),
+      JSON.stringify(
+        android.lock ?? {
+          packages: {
+            'node_modules/@sentry/cli-linux-x64': {
+              version: '3.8.0',
+              resolved: SENTRY_CLI_URL,
+              integrity: integrityOf(tarball)
+            }
+          }
+        }
+      )
+    )
     const commands: string[] = []
     const saved: string[] = []
     const box: {
@@ -304,20 +377,62 @@ describe('field app builds', function () {
       stashed?: string
       unstashed?: string
       signingEnv?: Record<string, string>
-    } = {}
+      uuidAtBuild?: string
+      uploadEnv?: Record<string, string>
+      fetched: string[]
+      warnings: string[]
+    } = { fetched: [], warnings: [] }
+    globalThis.fetch = async (input: string | URL | Request) => {
+      box.fetched.push(input instanceof Request ? input.url : input.toString())
+      return new Response(new Uint8Array(android.served ?? tarball), {
+        status: android.status ?? 200
+      })
+    }
     const ctx = {
       workspace: dir,
       run: { branch, commit: 'a'.repeat(40) },
       async sh(command: string, options?: { env?: Record<string, string> }) {
         commands.push(command)
-        if (options?.env?.MASON_BUILD_NUMBER != null)
+        if (options?.env?.MASON_BUILD_NUMBER != null) {
           box.gradleEnv = options.env
+          box.uuidAtBuild = readFileSync(
+            path.join(
+              options.env.TS_SENTRY_DEBUG_META_DIR ?? '',
+              'sentry-debug-meta.properties'
+            ),
+            'utf8'
+          )
+          if (android.mapping !== null) {
+            const mapping = path.join(dir, CAMERAMAN_MAPPING)
+            mkdirSync(path.dirname(mapping), { recursive: true })
+            writeFileSync(mapping, android.mapping ?? 'a.b -> Example:\n')
+          }
+        }
         if (options?.env?.TS_KEYSTORE != null) box.signingEnv = options.env
+        // What tar unpacks: the binary the next compile can reuse.
+        if (command.startsWith('tar ')) {
+          const cli = path.join(dir, SENTRY_CLI)
+          mkdirSync(path.dirname(cli), { recursive: true })
+          writeFileSync(cli, '')
+        }
+        if (command.includes(' upload-proguard ')) {
+          box.uploadEnv = options?.env
+          return android.upload ?? { code: 0, stdout: '', stderr: '' }
+        }
         return { code: 0, stdout: '', stderr: '' }
       },
       secret(name: string) {
+        if (name === SENTRY_TOKEN_SECRET) return android.token ?? 'sentry-token'
+        if (name === SENTRY_ANDROID_SECRET)
+          return android.sentry ?? JSON.stringify(SENTRY_ANDROID)
         assert.equal(name, RELEASE_PASSWORD_SECRET)
         return 'store-password'
+      },
+      log: {
+        info() {},
+        warn(message: string) {
+          box.warnings.push(message)
+        }
       },
       secretFile(name: string) {
         assert.equal(name, RELEASE_KEYSTORE_SECRET)
@@ -344,8 +459,8 @@ describe('field app builds', function () {
       async publish(options: unknown) {
         box.published = options
       },
-      async stash(name: string, paths: string) {
-        box.stashed = `${name} ${paths}`
+      async stash(name: string, paths: string | string[]) {
+        box.stashed = `${name} ${([] as string[]).concat(paths).join(',')}`
       },
       async unstash(name: string) {
         box.unstashed = name
@@ -559,7 +674,7 @@ describe('field app builds', function () {
     assert.equal(android.box.published, undefined)
     assert.equal(
       android.box.stashed,
-      'cameraman-release mobile/apps/tsCameramanAndroid/app/build/outputs/apk/release/*.apk'
+      `cameraman-release mobile/apps/tsCameramanAndroid/app/build/outputs/apk/release/*.apk,${CAMERAMAN_MAPPING}`
     )
     await signCameraman(android.ctx)
     assert.equal(android.box.unstashed, 'cameraman-release')
@@ -581,7 +696,201 @@ describe('field app builds', function () {
       version: '1.0',
       buildNumber: '26110801'
     })
-    assert.deepEqual(android.saved, ['cameraman-apk'])
+    assert.deepEqual(android.saved, ['cameraman-apk', 'cameraman-mapping'])
+  })
+
+  it("Cameraman uploads to the secret's project with a checked sentry-cli", async function () {
+    const run = stage('develop', { ipa: 'ignored' })
+    await compileCameraman(run.ctx)
+    const uuid = /^io\.sentry\.ProguardUuids=([0-9a-f-]{36})\n$/.exec(
+      run.box.uuidAtBuild ?? ''
+    )?.[1]
+    assert.match(
+      uuid ?? '',
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+    )
+    // The UUID is packed from a directory outside the source tree, which
+    // only a build given TS_SENTRY_DEBUG_META_DIR reads.
+    assert.equal(
+      run.box.gradleEnv?.TS_SENTRY_DEBUG_META_DIR,
+      path.join(dir, CAMERAMAN_DEBUG_META)
+    )
+    assert.equal(
+      existsSync(
+        path.join(dir, 'mobile/apps/tsCameramanAndroid/app/src/main/assets')
+      ),
+      false
+    )
+    // The tarball the lockfile pins, checked, unpacked into the workspace.
+    assert.deepEqual(run.box.fetched, [SENTRY_CLI_URL])
+    assert.equal(
+      readFileSync(
+        path.join(dir, '.mason-tools/sentry-cli/sentry-cli.tgz'),
+        'utf8'
+      ),
+      'fake sentry-cli tarball'
+    )
+    const unpack = run.commands.findIndex(line => line.startsWith('tar '))
+    assert.equal(
+      run.commands[unpack],
+      `tar -xzf .mason-tools/sentry-cli/sentry-cli.tgz -C .mason-tools/sentry-cli package/bin/sentry-cli && chmod +x ${SENTRY_CLI}`
+    )
+    assert.equal(
+      run.commands[unpack + 1],
+      `${SENTRY_CLI} upload-proguard --uuid ${uuid} .mason-tools/sentry-mapping/mobile/apps/tsCameramanAndroid/app/mapping.txt`
+    )
+    assert.deepEqual(run.box.uploadEnv, {
+      SENTRY_URL: 'https://sentry.example.test',
+      SENTRY_ORG: 'example-org',
+      SENTRY_PROJECT: 'example-cameraman',
+      SENTRY_AUTH_TOKEN: 'sentry-token'
+    })
+    assert.deepEqual(run.box.warnings, [])
+
+    // The next compile reuses the binary it checked while the lockfile pins
+    // the same integrity, and fetches again once the pin moves.
+    await compileCameraman(run.ctx)
+    assert.deepEqual(run.box.fetched, [SENTRY_CLI_URL])
+    assert.equal(run.commands.filter(line => line.startsWith('tar ')).length, 1)
+    assert.equal(
+      run.commands.filter(line => line.includes(' upload-proguard ')).length,
+      2
+    )
+    const lockFile = path.join(dir, 'package-lock.json')
+    writeFileSync(
+      lockFile,
+      readFileSync(lockFile, 'utf8').replace(
+        /"integrity":"[^"]*"/,
+        '"integrity":"sha512-moved"'
+      )
+    )
+    await compileCameraman(run.ctx)
+    assert.deepEqual(run.box.fetched, [SENTRY_CLI_URL, SENTRY_CLI_URL])
+
+    // With no token, nothing is fetched and the build goes on.
+    const tokenless = stage('develop', { ipa: 'ignored' }, { token: '' })
+    await compileCameraman(tokenless.ctx)
+    assert.deepEqual(tokenless.box.fetched, [])
+    assert.deepEqual(tokenless.box.warnings, [
+      `!! ProGuard mapping not uploaded to Sentry: the ${SENTRY_TOKEN_SECRET} secret is empty`
+    ])
+    assert.match(tokenless.box.stashed ?? '', /mapping\.txt$/)
+
+    // A tarball that does not match the lockfile never runs, and the build goes on.
+    const tampered = stage(
+      'develop',
+      { ipa: 'ignored' },
+      {
+        served: Buffer.from('another tarball')
+      }
+    )
+    await compileCameraman(tampered.ctx)
+    assert.equal(
+      tampered.commands.some(line => line.includes('upload-proguard')),
+      false
+    )
+    assert.equal(
+      tampered.commands.some(line => line.startsWith('tar ')),
+      false
+    )
+    assert.deepEqual(tampered.box.warnings, [
+      `!! ProGuard mapping not uploaded to Sentry: ${SENTRY_CLI_URL} does not match package-lock.json's integrity`
+    ])
+    assert.match(tampered.box.stashed ?? '', /mapping\.txt$/)
+
+    // A registry that refuses, or a lockfile with no Linux sentry-cli, warns the same way.
+    const refused = stage('develop', { ipa: 'ignored' }, { status: 503 })
+    await compileCameraman(refused.ctx)
+    assert.deepEqual(refused.box.warnings, [
+      `!! ProGuard mapping not uploaded to Sentry: ${SENTRY_CLI_URL} answered HTTP 503`
+    ])
+    const unpinned = stage(
+      'develop',
+      { ipa: 'ignored' },
+      {
+        lock: { packages: {} }
+      }
+    )
+    await compileCameraman(unpinned.ctx)
+    assert.deepEqual(unpinned.box.fetched, [])
+    assert.deepEqual(unpinned.box.warnings, [
+      '!! ProGuard mapping not uploaded to Sentry: package-lock.json pins no checked node_modules/@sentry/cli-linux-x64'
+    ])
+  })
+
+  it('checks the Cameraman build made an R8 mapping', async function () {
+    for (const mapping of [null, '']) {
+      const run = stage('master', { ipa: 'ignored' }, { mapping })
+      await assert.rejects(
+        compileCameraman(run.ctx),
+        /The release build produced no R8 mapping: is minify off\?/
+      )
+      assert.equal(run.box.stashed, undefined)
+    }
+  })
+
+  for (const branch of ['master', 'develop']) {
+    it(`Cameraman carries the crash DSN and no log DSN on ${branch}`, async function () {
+      const run = stage(branch, { ipa: 'ignored' })
+      await compileCameraman(run.ctx)
+      assert.equal(
+        run.box.gradleEnv?.TS_SENTRY_CRASH_DSN,
+        SENTRY_ANDROID.apps['app.teamstation.cameraman'].dsn
+      )
+      assert.equal('TS_SENTRY_DSN' in (run.box.gradleEnv ?? {}), false)
+    })
+  }
+
+  it('refuses a SENTRY_ANDROID secret that names no Cameraman project, without its value', async function () {
+    for (const sentry of [
+      'not json',
+      JSON.stringify({ ...SENTRY_ANDROID, url: 'http://sentry.example.test' }),
+      JSON.stringify({ ...SENTRY_ANDROID, org: 'Bad Org' }),
+      JSON.stringify({ ...SENTRY_ANDROID, apps: {} }),
+      JSON.stringify({
+        ...SENTRY_ANDROID,
+        apps: {
+          [CAMERAMAN_APP]: {
+            dsn: 'https://k@sentry.example.test/6',
+            project: ''
+          }
+        }
+      }),
+      // The apps start nothing on a DSN without a key and a numeric project
+      // path, so Mason refuses one rather than ship a build that reports nothing.
+      ...[
+        'https://sentry.example.test/6',
+        'https://k@sentry.example.test/sentry/6',
+        'https://k@sentry.example.test/6/',
+        'https://k:secret@sentry.example.test/6',
+        'https://k@sentry.example.test/6?x=1'
+      ].map(dsn =>
+        JSON.stringify({
+          ...SENTRY_ANDROID,
+          apps: { [CAMERAMAN_APP]: { dsn, project: 'rejected-dsn' } }
+        })
+      )
+    ]) {
+      const run = stage('master', { ipa: 'ignored' }, { sentry })
+      await assert.rejects(compileCameraman(run.ctx), (error: Error) => {
+        assert.match(error.message, /^The SENTRY_ANDROID secret /)
+        assert.equal(error.message.includes('sentry.example.test'), false)
+        if (sentry.includes('"rejected-dsn"'))
+          assert.equal(
+            error.message,
+            `The SENTRY_ANDROID secret has no dsn for ${CAMERAMAN_APP} with a public key and a numeric project path`
+          )
+        return true
+      })
+      assert.equal(run.box.gradleEnv, undefined)
+    }
+  })
+
+  it('Cameraman saves its mapping', async function () {
+    const run = stage('master', { ipa: 'ignored' })
+    await compileCameraman(run.ctx)
+    await signCameraman(run.ctx)
+    assert.deepEqual(run.saved, ['cameraman-apk', 'cameraman-mapping'])
   })
 
   it('refuses to publish a Cameraman APK that was not signed', async function () {
