@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { readBatch } from './labels'
+import { readBatch, WHY_BELOW } from './labels'
 import {
   check,
   initLedger,
@@ -105,7 +105,10 @@ export function runLabeling(
       break
     }
     case 'panel': {
-      print({ panel: panelBatches(batches, labels) })
+      const below = Number(value(rest, 'below', String(WHY_BELOW)))
+      if (!(below > 0 && below <= 1))
+        throw new Error('--below must be a confidence from 0 to 1')
+      print({ panel: panelBatches(batches, labels, below) })
       print({ added: initLedger(ledger, batches) })
       break
     }

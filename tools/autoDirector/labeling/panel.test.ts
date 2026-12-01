@@ -161,6 +161,11 @@ describe('the panel batches', function () {
     expect([...chooseBoxes(item('r-a-4', 'train'), firstPass('r-a-4', false, 'warmup'), {}).entries()]).deep.equals([[3, 'sceneCheck']])
     expect([...chooseBoxes(item('r-a-5', 'train'), firstPass('r-a-5', false), flags).entries()]).deep.equals([[1, 'agentFlag']])
     expect([...chooseBoxes(item('r-a-2', 'train'), firstPass('r-a-2', false), {}).keys()]).deep.equals([])
+    // A lower cutoff sends only the boxes below it (r-a-1's runner still goes, for the scene check);
+    // test boxes all go.
+    expect([...chooseBoxes(item('r-a-1', 'train'), firstPass('r-a-1', true), {}, 0.5).entries()]).deep.equals([[2, 'sceneCheck']])
+    expect([...chooseBoxes(item('r-a-1', 'train'), firstPass('r-a-1', true), {}, 0.55).entries()]).deep.equals([[2, 'lowConfidence']])
+    expect([...chooseBoxes(item('r-a-3', 'test'), firstPass('r-a-3', false), {}, 0.5).keys()]).deep.equals([1, 2, 3])
 
     const made = panelBatches(batches, labels)
     expect(made).deep.equals({ frames: 4, boxes: { lowConfidence: 1, testGold: 3, sceneCheck: 1, agentFlag: 1 }, batches: 1 })
@@ -222,6 +227,7 @@ describe('the panel commands', function () {
       printed.push(line)
     }
     const flags = ['--batches', batches, '--labels', labels]
+    expect(() => runLabeling('panel', [...flags, '--below', '2'], print)).throws('--below must be')
     expect(runLabeling('panel', flags, print)).equals(0)
     expect(printed[1]).deep.equals({ added: 5 })
     expect(templateName(join(batches, 'panel-story-0001'), 'rolesPanel')).equals('roles-panel-story.md')

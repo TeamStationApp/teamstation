@@ -21,7 +21,8 @@ import { type SceneGame, type SceneLabel, sceneCheck } from './sceneCheck'
 /**
  * The three-method Opus panel for role boxes the first pass was unsure of.
  *
- * `panelBatches` picks the boxes: under 0.7, in a frame the scene check
+ * `panelBatches` picks the boxes: under the cutoff (0.7 unless `below` sets
+ * another), in a frame the scene check
  * flags, named in `labels/flags.json`, or on a test frame (every test box is
  * voted, so the test labels are the Opus gold). Each panel batch of 20 frames
  * is written once per method, `panel-<method>-NNNN`, and each copy goes out
@@ -89,14 +90,15 @@ function answers(labelsDir: string, name: string): Map<string, RoleAnswer> {
 export function chooseBoxes(
   item: Item,
   label: RoleAnswer,
-  flags: Flags
+  flags: Flags,
+  below = WHY_BELOW
 ): Map<number, string> {
   const chosen = new Map<number, string>()
   const pick = (n: number, why: string): void => {
     if (!chosen.has(n)) chosen.set(n, why)
   }
   for (const box of label.boxes) {
-    if (box.confidence < WHY_BELOW) pick(box.n, 'lowConfidence')
+    if (box.confidence < below) pick(box.n, 'lowConfidence')
   }
   for (const broken of sceneCheck(label, item.game)) {
     for (const n of broken.boxes) pick(n, 'sceneCheck')
@@ -113,7 +115,8 @@ function link(from: string, to: string): void {
 /** Writes the panel batches; refuses to write them twice. */
 export function panelBatches(
   batchesDir: string,
-  labelsDir: string
+  labelsDir: string,
+  below = WHY_BELOW
 ): { frames: number; boxes: Record<string, number>; batches: number } {
   const names = readdirSync(batchesDir).sort()
   if (names.some(name => name.startsWith('panel-')))
@@ -127,7 +130,7 @@ export function panelBatches(
     for (const item of batch.items as Item[]) {
       const label = labeled.get(item.id)
       if (label == null) continue
-      const chosen = chooseBoxes(item, label, flags)
+      const chosen = chooseBoxes(item, label, flags, below)
       if (chosen.size === 0) continue
       for (const why of chosen.values()) boxes[why] = (boxes[why] ?? 0) + 1
       picked.push({
