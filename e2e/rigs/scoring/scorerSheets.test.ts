@@ -282,6 +282,44 @@ describe('scorerSheets', function () {
     ])
   })
 
+  it("never presses Safari's own Back for a page's Back the page has not drawn", async function () {
+    const page: Node = {
+      type: 'WebView',
+      children: [{ text: 'Ball', bounds: box(10, 100) }]
+    }
+    // Safari's toolbar Back, outside the page.
+    const safari = screen([{ text: 'Back', bounds: box(34, 770) }, page])
+    const { m, steps } = device([safari, safari])
+    const s = scorerOn(
+      m,
+      'web-safari-ios',
+      'https://stack.example.test',
+      artifact
+    )
+    await expectThrow(s.tap('Back'), 'Back is not on the page')
+    expect(steps.some(row => row[0] === 'tapOn')).equals(false)
+  })
+
+  it("does not count iOS 27's closed keyboard parked below the window as up", async function () {
+    const parked = screen([
+      {
+        type: 'Application',
+        bounds: { x: 0, y: 0, width: 393, height: 852 },
+        children: [
+          { text: 'Save', bounds: box(10, 300) },
+          {
+            type: 'Keyboard',
+            bounds: { x: 0, y: 869, width: 393, height: 292 }
+          }
+        ]
+      }
+    ])
+    const { m, steps } = device([parked])
+    const s = scorerOn(m, 'ios-app', 'https://stack.example.test', artifact)
+    await s.finishKeyboard()
+    expect(steps.some(row => row[0] === 'pressKey')).equals(false)
+  })
+
   it('scrolls to a control, types in fields and puts the keyboard away in the app', async function () {
     const low = screen([{ text: 'Save', bounds: box(10, 790) }])
     const field = screen([

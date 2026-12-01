@@ -1,5 +1,6 @@
 import { tapSignOut } from '../../core/accountSession'
 import type { FixtureAccount, FixtureManifest } from '../../core/fixtures'
+import { keyboardOnScreen } from '../../core/keyboard'
 import { readJson } from '../../core/readback'
 import { BlockedError } from '../../core/result'
 import type { HarnessContext, Surface, WebSession } from '../../core/spec'
@@ -33,6 +34,17 @@ export interface Node {
   bounds?: { x: number; y: number; width: number; height: number }
   children?: Node[]
 }
+
+/** Labels Safari draws itself, which a phone browser's page never has: its keyboard toolbar's. */
+const SAFARI_OWN = new Set(['Done'])
+/** Labels Safari's toolbar draws that a page may have too: never matched outside the page. */
+const SAFARI_TOOLBAR = new Set([
+  'Back',
+  'Forward',
+  'Share',
+  'Tabs',
+  'Bookmarks'
+])
 
 export const flat = (node: Node): Node[] => [
   node,
@@ -243,13 +255,16 @@ export function scorerOn(
     named(await nodes(), label)
   /**
    * What a tap presses: the page's node, or in a phone browser one Safari
-   * draws itself (the keyboard's Done) when the page has none.
+   * draws itself (the keyboard's Done) when the page has none. Only Safari's
+   * own labels go outside the page: Safari's toolbar has a Back of its own,
+   * which would leave the page, so a page label missing from one look is
+   * looked for again, never taken from Safari.
    */
   const pressable = async (label: string): Promise<Node | undefined> => {
     const all = flat((await m.hierarchy()) as Node)
     return (
       named(pageOf(all), label) ??
-      (phoneBrowser ? named(all, label) : undefined)
+      (phoneBrowser && SAFARI_OWN.has(label) ? named(all, label) : undefined)
     )
   }
   const point = async (x: number, y: number): Promise<void> => {
@@ -311,6 +326,11 @@ export function scorerOn(
       node = await pressable(label)
     }
     if (node == null) {
+      // A label Safari's toolbar also draws would match Safari's own there.
+      if (phoneBrowser && SAFARI_TOOLBAR.has(label))
+        throw new Error(
+          `${label} is not on the page after ${timing.draw / 1000} s (Safari's own ${label} is never pressed for it)`
+        )
       // Not in the hierarchy by name: maestro-d's own text match.
       await m.tapOn({ text: `^${literal(label)}$`, timeout: 15000 })
       await pause()
@@ -465,7 +485,7 @@ export function scorerOn(
     }
   }
   const keyboardUp = async (): Promise<boolean> =>
-    flat((await m.hierarchy()) as Node).some(node => node.type === 'Keyboard')
+    keyboardOnScreen((await m.hierarchy()) as Node)
   const finishKeyboard = async (): Promise<void> => {
     if (native) {
       for (let i = 0; i < 3; i++) {
