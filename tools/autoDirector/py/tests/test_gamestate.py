@@ -201,4 +201,6 @@ def test_enrich_command(tmp_path, capsys):
                      "--overlay", str(tmp_path / "overlay.json")]) == 0  # fmt: skip
     assert json.loads(capsys.readouterr().out)["enrich"]["items"] == 4
     assert cli.main(["enrich", "--batches", str(batches), "--out", str(tmp_path / "m9b"),
-                     "--manifest", str(tmp_path / "manifest.json"), "--scorebook", str(tmp_path / "book.json")]) == 0  # fmt: skip
+                     "--manifest", str(tmp_path / "manifest.json"), "--scorebook", str(tmp_path / "book.json"),
+                     "--kinds", "plays"]) == 0  # fmt: skip
+    assert not (tmp_path / "m9b" / "roles-0001").exists() and (tmp_path / "m9b" / "plays-0001").exists()

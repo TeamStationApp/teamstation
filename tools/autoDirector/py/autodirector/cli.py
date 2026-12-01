@@ -77,7 +77,7 @@ def _neighbours(args: argparse.Namespace) -> int:  # pragma: no cover - runs ffm
 def _enrich(args: argparse.Namespace) -> int:
     overlay = json.loads(Path(args.overlay).read_text()) if args.overlay else None
     games = gamestate.build_games(json.loads(Path(args.scorebook).read_text()), overlay)
-    counts = gamestate.enrich(Path(args.batches), Path(args.out), _manifest(args), games)
+    counts = gamestate.enrich(Path(args.batches), Path(args.out), _manifest(args), games, args.kinds.split(","))
     print(json.dumps({"enrich": counts}))
     return 0
 
@@ -350,6 +350,7 @@ def parser() -> argparse.ArgumentParser:
     rich.add_argument("--manifest", required=True)
     rich.add_argument("--scorebook", required=True, help="the file `corpus events` wrote")
     rich.add_argument("--overlay", help="GameChanger pitch times by game and atBatIndex")
+    rich.add_argument("--kinds", default="roles,plays", help="which kinds of batch to copy")
     rich.set_defaults(run=_enrich)
     sheet = commands.add_parser("contact-sheet", help="a 4×5 sheet of sample overlays and composites")
     sheet.add_argument("--work", default=str(pipeline.WORK))
