@@ -1,0 +1,247 @@
+import { expect } from 'chai'
+
+import { eventually } from '../../../core/readback'
+import { defineHarness } from '../../../core/spec'
+import {
+  at,
+  chooseDate,
+  disabled,
+  gone,
+  scrollTo,
+  SEASON_A_WINDOWS,
+  SEASON_ENDS_ON,
+  setDay,
+  setNumber,
+  shown,
+  signedIn,
+  sqlOf,
+  tapLabel,
+  tapText,
+  visit,
+  WORLD,
+  worldNames
+} from '../../../rigs/schedule/schedulerSteps'
+
+/**
+ * The league admin sets a season up for the Auto-Scheduler: two seasons
+ * chosen and their numbers set in the grid, two exhibition teams flagged
+ * and a second window period from June 1 on the season's own screen, and
+ * Field 1 chosen; the early warnings change live as the numbers do, and
+ * Build schedule waits until the season with no field of its size is
+ * removed. The flagged teams list under the season's Exhibition Teams.
+ */
+
+const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday']
+
+export default defineHarness({
+  id: 'schedule/auto-scheduler/season-setup',
+  title:
+    'A league admin sets seasons up in the Auto-Scheduler’s grid and season screen, and the early warnings follow',
+  kind: 'e2e',
+  covers: [
+    'src/app/screens/AutoSchedulerScreen.tsx',
+    'src/app/screens/SeasonScheduleGrid.tsx',
+    'src/app/screens/ScheduleSeasonScreen.tsx',
+    'src/app/screens/SeasonParticipations.tsx',
+    'src/common/schedulingChecks.ts',
+    'src/common/seasonScheduling.ts',
+    'src/common/windowPeriods.ts',
+    'src/server/routes/schedulingSetup.ts'
+  ],
+  stack: 'isolated',
+  fixtures: [WORLD],
+  exclusive: false,
+  surfaces: {
+    'web-chromium': { devices: [], browser: { role: 'browser', needs: [] } }
+  },
+  services: [],
+  apps: [],
+  secrets: [],
+  costUsd: 0,
+  minutes: 8,
+  guards: [],
+  faults: [],
+  manual: false,
+  scenarios: {
+    // Legacy E6.
+    'grid-and-windows': async ctx => {
+      const world = await ctx.fixture(WORLD)
+      const named = worldNames(world.nonce)
+      const { ids } = world
+      const sql = sqlOf(ctx)
+      const regular = named.regular
+      const playoffs = named.playoffs
+      const scheduler = `/groups/league/${ids.gamesLeague}/scheduler`
+      const admin = await signedIn(ctx, 'gamesAdmin')
+      const { m, page } = admin
+      await visit(ctx, admin, scheduler)
+      await shown(page, 'SELECT SEASONS TO AUTO SCHEDULE.')
+      await tapLabel(m, `Auto-schedule ${regular}`)
+      await shown(page, 'SELECT SEASONS TO AUTO SCHEDULE.')
+      await tapLabel(m, `Auto-schedule ${playoffs}`)
+      await tapLabel(m, `${playoffs} Size: 60/90`)
+      await tapLabel(m, '55/80')
+      await tapLabel(m, `${playoffs} Size: 55/80`)
+      await tapText(m, 'Cancel')
+      await tapLabel(m, `${regular} Size: 60/90`)
+      await tapLabel(m, '50/70')
+      await setNumber(m, page, `${regular} Game length in minutes: 120`, '90')
+      await setNumber(
+        m,
+        page,
+        `${regular} Time between games in minutes: 15`,
+        '10'
+      )
+      await setNumber(m, page, `${regular} Regular-season games: 0`, '3')
+      await setNumber(m, page, `${regular} Exhibition games: 0`, '1')
+      await tapLabel(m, `${regular} Doubleheaders: Only if necessary`)
+      await tapLabel(m, 'Only if necessary')
+      // The season's detail: exhibition teams and windows.
+      await tapLabel(m, `${regular}: Change other constraints`)
+      await at(page, /\/scheduler\/seasons\//)
+      await shown(page, 'Check the teams that play only exhibition games')
+      await tapLabel(m, `Field 1, ${named.park}`)
+      for (const name of ['Otters', 'Herons']) {
+        await tapLabel(m, named.team(name))
+        await shown(page, `${named.team(name)} saved.`)
+      }
+      await tapText(m, 'Add another time window')
+      const march = 'Windows from Monday, March 1, 2027'
+      // A season's window ends on a date: the first runs to the season's end.
+      await shown(page, 'Mar 1 – Jul 31')
+      for (const day of WEEKDAYS)
+        await setDay(m, page, march, day, '17:30', '21:00')
+      await setDay(m, page, march, 'Saturday', '08:00', '18:00')
+      await tapText(m, 'Add another time window')
+      await chooseDate(m, page, '2027-06-01')
+      const june = 'Windows from Tuesday, June 1, 2027'
+      await ctx.checkpoint(
+        'june-splits-march',
+        {
+          readBack: async () => {
+            // June 1 splits it: March's window now ends the day before.
+            await shown(page, 'Mar 1 – May 31')
+            await shown(page, 'Jun 1 – Jul 31')
+          }
+        },
+        m
+      )
+      for (const day of WEEKDAYS)
+        await setDay(m, page, june, day, '18:00', '21:00')
+      // SEASON_A_WINDOWS as the season page saves them, each with its end.
+      const windows = [
+        { ...SEASON_A_WINDOWS[0], until: '2027-05-31' },
+        { ...SEASON_A_WINDOWS[1], until: SEASON_ENDS_ON }
+      ]
+      await ctx.checkpoint(
+        'settings-saved',
+        {
+          readBack: async () => {
+            // The last day's save may still be on its way.
+            let saved: Record<string, unknown> = {}
+            await eventually(async () => {
+              const { rows } = await sql(
+                'select * from season_schedule_settings where season_id = $1',
+                [ids.gamesSeason]
+              )
+              saved = rows[0] ?? {}
+              expect(saved.windows).deep.equals(windows)
+            }, 10_000)
+            expect(saved).include({
+              field_size: '50/70',
+              game_minutes: 90,
+              buffer_minutes: 10,
+              regular_games: 3,
+              exhibition_games: 1,
+              doubleheaders: 'ifNecessary'
+            })
+          }
+        },
+        m
+      )
+      // Back to the grid: the warnings, live.
+      await visit(ctx, admin, scheduler)
+      await ctx.checkpoint(
+        'early-warnings',
+        {
+          readBack: async () => {
+            await shown(page, 'EARLY WARNINGS')
+            await shown(
+              page,
+              '7 teams × 3 games is 21 team games, an odd number'
+            )
+            await shown(page, '4 for one, 3 for the other')
+            await shown(
+              page,
+              `Must fix: ${playoffs} has no chosen field that sets up as 55/80.`
+            )
+            expect(await disabled(page, 'Build schedule')).equals(true)
+          }
+        },
+        m
+      )
+      await setNumber(m, page, `${regular} Regular-season games: 3`, '4')
+      await ctx.checkpoint(
+        'odd-total-clears',
+        {
+          readBack: async () => {
+            await gone(page, 'an odd number')
+            await shown(page, '4 for one, 3 for the other')
+            expect(await disabled(page, 'Build schedule')).equals(true)
+          }
+        },
+        m
+      )
+      // Back to the grid's first columns, which the cell taps scrolled past.
+      await m.evalBrowserScript({
+        script: `
+          const grid = document.querySelector('[data-testid="season-schedule-grid"]')
+          if (grid !== null)
+            for (const node of [grid, ...grid.querySelectorAll('div')]) node.scrollLeft = 0
+          return true`
+      })
+      await scrollTo(m, { text: 'SELECT SEASONS TO AUTO SCHEDULE.' }, 'start')
+      await m.takeScreenshot(ctx.artifact('scheduler-grid.png'))
+      await tapLabel(m, `Auto-schedule ${playoffs}`)
+      await ctx.checkpoint(
+        'build-enabled',
+        {
+          readBack: async () => {
+            await gone(page, `${playoffs} has no chosen field`)
+            expect(await disabled(page, 'Build schedule')).equals(false)
+            const { rows } = await sql(
+              'select season_ids, field_ids from league_schedule_setups where league_id = $1',
+              [ids.gamesLeague]
+            )
+            expect(rows[0]).deep.equals({
+              season_ids: [ids.gamesSeason],
+              field_ids: []
+            })
+          }
+        },
+        m
+      )
+      // The season's Teams tab lists the flagged teams as exhibition teams.
+      await visit(ctx, admin, `/groups/season/${ids.gamesSeason}?tab=teams`)
+      await ctx.checkpoint(
+        'exhibition-teams',
+        {
+          readBack: async () => {
+            await shown(page, 'EXHIBITION TEAMS')
+            const heading = String(
+              await page.evaluate(`(() => {
+                const text = String(document.body.textContent)
+                return text.slice(text.indexOf('EXHIBITION TEAMS'))
+              })()`)
+            )
+            for (const name of ['Otters', 'Herons'])
+              expect(heading).includes(named.team(name))
+          }
+        },
+        m
+      )
+      await scrollTo(m, { text: 'EXHIBITION TEAMS' }, 'start')
+      await m.takeScreenshot(ctx.artifact('season-teams-after.png'))
+    }
+  }
+})

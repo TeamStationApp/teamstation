@@ -1,0 +1,281 @@
+import { expect } from 'chai'
+
+import { BlockedError } from '../../../core/result'
+import { defineHarness, type HarnessContext } from '../../../core/spec'
+import {
+  coachToken,
+  controlOf,
+  directions,
+  fill,
+  HARBOR,
+  mapProvider,
+  openMap,
+  pan,
+  PHONE,
+  scriptPlace,
+  teamDinner,
+  WATCH_DIRECTIONS
+} from './mapEvent'
+
+/**
+ * Event places and maps on a pool stack, whose server asks the stack's
+ * Places stand-in (`e2e/core/placesStub.ts`, scripted per query through
+ * `/__e2e/places`) and has no Maps web key, so the event page draws
+ * OpenStreetMap (the old `src/app/googleProviderConsistency.e2e.ts`, E28
+ * and E30's unconfigured case, on loopback servers). A venue search answers
+ * from Google, a chosen place fills the address and keeps a typed venue
+ * name, the event keeps both, and its map pans and gives Google directions.
+ * With the stack's Maps key, the Google map and its failures are
+ * `account/location/map-provider-live`.
+ */
+
+/**
+ * Records, in the page, each press, click, focus change and scroll from here
+ * on, with the labelled control it reached, each change of the address
+ * field's value, and how many keys went where. Plain script: a page callback
+ * cannot use the test transform's helpers.
+ */
+const WATCH_VENUE_FORM = `(() => {
+  const log = []
+  const keys = {}
+  window.__venueForm = { log, keys }
+  const started = performance.now()
+  const labelOf = node => {
+    const held = node instanceof Element ? node.closest('[aria-label]') : null
+    return held === null ? String(node && node.nodeName) : held.getAttribute('aria-label')
+  }
+  const at = () => Math.round(performance.now() - started)
+  document.addEventListener('keydown', event => {
+    const target = labelOf(event.target)
+    keys[target] = (keys[target] || 0) + 1
+  }, true)
+  for (const type of ['pointerdown', 'click', 'focusin', 'focusout', 'scroll']) {
+    document.addEventListener(type, event => {
+      const last = log[log.length - 1]
+      if (type === 'scroll' && last !== undefined && last.type === 'scroll') return
+      log.push({
+        at: at(),
+        type,
+        target: labelOf(event.target),
+        ...(type === 'focusout' ? { to: labelOf(event.relatedTarget) } : {})
+      })
+    }, true)
+  }
+  let last = null
+  const poll = () => {
+    const field = document.querySelector('input[aria-label="Venue address (optional)"]')
+    const value = field === null ? null : field.value
+    if (value !== last) {
+      log.push({ at: at(), type: 'address', value })
+      last = value
+    }
+  }
+  setInterval(poll, 50)
+  poll()
+})()`
+
+/** The address field's value, the focus, the suggestions on show, and what the page recorded. */
+const VENUE_FORM_STATE = `(() => {
+  const field = document.querySelector('input[aria-label="Venue address (optional)"]')
+  const focused = document.activeElement
+  const watched = window.__venueForm || { log: [], keys: {} }
+  return {
+    address: field === null ? null : field.value,
+    focused: focused === null ? null : (focused.getAttribute('aria-label') || focused.nodeName),
+    choices: [...document.querySelectorAll('[aria-label^="Choose "]')].map(node => node.getAttribute('aria-label')),
+    poweredByGoogle: document.body.innerText.includes('Powered by Google'),
+    keys: watched.keys,
+    events: watched.log.slice(-25)
+  }
+})()`
+
+async function opened(ctx: HarnessContext): Promise<{
+  web: Awaited<ReturnType<HarnessContext['browser']>>
+  origin: string
+  team: string
+  token: string
+}> {
+  const world = await ctx.fixture('team-with-roster')
+  const web = await ctx.browser(PHONE, {
+    touch: PHONE,
+    beforeLoad: WATCH_DIRECTIONS
+  })
+  const origin = ctx.stack.origin.replace(/\/+$/, '')
+  await web.m.openLink({ link: `${origin}/sign-in` })
+  await ctx.signIn('coach')
+  return {
+    web,
+    origin,
+    team: world.ids.team,
+    token: await coachToken(ctx, world.accounts.coach)
+  }
+}
+
+export default defineHarness({
+  id: 'account/location/map-provider',
+  title:
+    "An event's venue search answers from Google, keeps a typed venue name, and its map pans and gives directions",
+  kind: 'e2e',
+  covers: [
+    'src/app/components/EventVenueFields.tsx',
+    'src/app/components/EventMap.tsx',
+    'src/app/components/MapFrame.tsx',
+    'src/app/components/eventMapDocument.ts',
+    'src/app/screens/GameFormScreen.tsx',
+    'src/server/location/googlePlaces.ts',
+    'src/server/location/eventGeocoder.ts',
+    'src/server/routes/location.ts',
+    'src/server/routes/eventInfo.ts'
+  ],
+  stack: 'isolated',
+  fixtures: ['team-with-roster'],
+  exclusive: false,
+  surfaces: {
+    'web-chromium': { devices: [], browser: { role: 'browser', needs: [] } }
+  },
+  services: [],
+  apps: [],
+  secrets: [],
+  costUsd: 0,
+  minutes: 5,
+  guards: [],
+  faults: [],
+  manual: false,
+  scenarios: {
+    'google-search-keeps-venue': async ctx => {
+      const control = controlOf(ctx)
+      for (const query of ['Harbor', 'Demo Way'])
+        await scriptPlace(control, query, HARBOR)
+      await scriptPlace(control, 'No match', null)
+      const { web, origin, team } = await opened(ctx)
+      const { m, page } = web
+      await m.openLink({
+        link: `${origin}/groups/team/${encodeURIComponent(team)}/create-game`
+      })
+      await m.assertVisible({ text: 'Other', timeout: 20000 })
+      await m.tapOn({ text: 'Other' })
+      await fill(m, 'Title', 'Team dinner')
+      // `fill` brings the field to the middle, so its suggestions are in
+      // view under it once they come. They are waited for, not scrolled to:
+      // on a form already at its foot, a swipe that cannot scroll is a tap,
+      // and one starting on a suggestion chose it (the address became the
+      // place's, its suggestions gone, before "Powered by Google" showed).
+      await fill(m, 'Venue name (optional)', 'Harbor')
+      await m.assertVisible({ text: 'Choose Harbor Field', timeout: 20000 })
+      await m.tapOn({ text: 'Choose Harbor Field' })
+      await fill(m, 'Venue name (optional)', 'Custom venue')
+      // The address once kept Harbor Field's with no suggestions because the
+      // tap's focus did not hold and every key went to the page (`fill` says
+      // why, and now fails when the focus is elsewhere). Should suggestions
+      // still not come, what the page did from here says where things went.
+      await page.evaluate(WATCH_VENUE_FORM)
+      await fill(m, 'Venue address (optional)', 'Demo Way')
+      const typed = await page.evaluate(VENUE_FORM_STATE)
+      try {
+        await m.assertVisible({ text: 'Powered by Google', timeout: 20000 })
+        await m.assertVisible({ text: 'Choose Harbor Field', timeout: 20000 })
+      } catch (error) {
+        throw new Error(
+          `${String(error)}\nafter typing: ${JSON.stringify(typed)}\nnow: ${JSON.stringify({ ...((await page.evaluate(VENUE_FORM_STATE)) as object), events: undefined })}`
+        )
+      }
+      expect(await page.evaluate(() => document.body.innerText)).not.includes(
+        'OpenStreetMap'
+      )
+      await m.tapOn({ text: 'Choose Harbor Field' })
+      expect(
+        await page.$eval(
+          'input[aria-label="Venue name (optional)"]',
+          node => node.value
+        )
+      ).equals('Custom venue')
+      await m.scrollUntilVisible({
+        element: { text: 'Create event' },
+        direction: 'DOWN',
+        centerElement: true
+      })
+      await m.tapOn({ text: 'Create event', role: 'button' })
+      await ctx.checkpoint('event-made', {
+        expect: [{ id: 'event-info', timeout: 20000 }],
+        readBack: async () => {
+          const { rows } = await control.sql(
+            'SELECT id FROM team_events WHERE team_id = $1',
+            [team]
+          )
+          expect(rows).lengthOf(1)
+          const info = await page.evaluate(async (id: string) => {
+            const response = await fetch(`/api/v1/events/${id}/info`, {
+              credentials: 'include'
+            })
+            return await response.json()
+          }, String(rows[0].id))
+          expect(info.venue).equals('Custom venue')
+          expect(info.address).equals('1 Demo Way, Demo City')
+        }
+      })
+      await m.scrollUntilVisible({
+        element: { id: 'event-location-map' },
+        direction: 'DOWN',
+        centerElement: true
+      })
+      // No Maps key on this stack: the map is OpenStreetMap's.
+      await mapProvider(page, 'openstreetmap')
+      await pan(web)
+      await directions(web)
+      const empty = await page.evaluate(async () => {
+        const response = await fetch(
+          '/api/v1/locations?kind=venue&query=No%20match',
+          { credentials: 'include' }
+        )
+        return await response.json()
+      })
+      expect(empty.provider).equals('google')
+      expect(empty.places).deep.equals([])
+    },
+    'map-without-key': async ctx => {
+      const control = controlOf(ctx)
+      await scriptPlace(control, '1 Demo Way, Demo City', HARBOR)
+      await scriptPlace(control, 'Harbor', HARBOR)
+      const { web, origin, team, token } = await opened(ctx)
+      const event = await teamDinner(
+        ctx,
+        token,
+        team,
+        '2037-04-10T18:00:00.000Z'
+      )
+      await openMap(web, origin, event)
+      await mapProvider(web.page, 'openstreetmap')
+      await pan(web)
+      await directions(web)
+      // The settings page's venue search answers from Google too.
+      await web.m.openLink({
+        link: `${origin}/games/${encodeURIComponent(event)}/settings`
+      })
+      await web.m.assertVisible({ text: 'Venue name', timeout: 20000 })
+      await fill(web.m, 'Venue name (optional)', 'Harbor')
+      await web.m.scrollUntilVisible({
+        element: { text: 'Powered by Google' },
+        direction: 'DOWN',
+        centerElement: true
+      })
+      await ctx.checkpoint('settings-search', {
+        expect: [{ text: 'Powered by Google' }, { text: 'Harbor Field' }]
+      })
+    },
+    'places-unconfigured': async () => {
+      throw new BlockedError(
+        "needs a stack whose server has no Google Places key, to see the event map make no Places call (old E30-unconfigured's stub.calls = 0): a pool stack's server always has the Places stand-in"
+      )
+    },
+    'google-failure-falls-back': async () => {
+      throw new BlockedError(
+        'waiting on lane 0: the Places stand-in needs a failure mode (an answer of 500 for every request) and the stack a geocoder (Photon) stand-in that counts its calls, for the old E29: a failed Google search falls back to OpenStreetMap, the event geocodes through Photon (latitude 35), Google again once it answers (34), the cached Photon point kept, and a 404 with no Photon call when Google finds nothing'
+      )
+    },
+    'no-photon-when-google-answers': async () => {
+      throw new BlockedError(
+        "waiting on lane 0: the stack's geocoder (Photon) stand-in must count its calls, for the old E28's photonCalls = 0 after a Google search, a Google map and an empty Google answer"
+      )
+    }
+  }
+})

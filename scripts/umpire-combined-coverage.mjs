@@ -1,5 +1,11 @@
+// The umpire changed-line gate over the unit counters: `--unit-only` (the
+// umpire UI and server suites) or `--ui-only` (the UI suite, as
+// `coverage.umpires` runs it). Its combined mode, which merged the browser
+// counters the umpire end-to-end modules recorded under TS_UMPIRE_ARTIFACTS,
+// is retired: those modules are specs under e2e/tests/umpires that run in the
+// devops runner and record no counters here.
 import { execFileSync } from 'node:child_process'
-import { existsSync, globSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
 
@@ -52,23 +58,16 @@ const paths = [
         .trim() !== ''
   )
 const uiOnly = process.argv.includes('--ui-only')
-const unitOnly = uiOnly || process.argv.includes('--unit-only')
+if (!uiOnly && !process.argv.includes('--unit-only'))
+  throw new Error(
+    'the combined umpire gate is retired: its specs run in the devops runner; run --unit-only or --ui-only'
+  )
 const unit = createCoverageMap({})
 for (const file of [
   'coverage/umpires/coverage-final.json',
   ...(uiOnly ? [] : ['coverage/umpireServer/coverage-final.json'])
 ])
   unit.merge(JSON.parse(readFileSync(file, 'utf8')))
-const combined = createCoverageMap(JSON.parse(JSON.stringify(unit.toJSON())))
-const artifacts = process.env.TS_UMPIRE_ARTIFACTS
-if (!unitOnly && artifacts == null)
-  throw new Error(
-    'Supply TS_UMPIRE_ARTIFACTS containing measured browser counters'
-  )
-for (const file of unitOnly
-  ? []
-  : globSync(resolve(artifacts, 'support/browser-*.json')))
-  combined.merge(JSON.parse(readFileSync(file, 'utf8')))
 let diff = git(['diff', '--unified=0', base, '--', ...paths])
 for (const file of untracked.filter(p => paths.includes(p))) {
   const lines = readFileSync(file, 'utf8').split('\n').length
@@ -77,10 +76,7 @@ for (const file of untracked.filter(p => paths.includes(p))) {
 const changes = changedLines(diff)
 const results = {}
 const failures = []
-for (const [label, map, min] of [
-  ['unit', unit, 90],
-  ...(unitOnly ? [] : [['combined', combined, 95]])
-]) {
+for (const [label, map, min] of [['unit', unit, 90]]) {
   const counts = {}
   for (const [file, entry] of Object.entries(map.toJSON()))
     counts[resolve(file)] = istanbulCounts(entry)
@@ -122,10 +118,6 @@ for (const [label, map, min] of [
   for (const file of result.missing) failures.push(`${label} missing ${file}`)
   if (result.percent < min) failures.push(`${label} total`)
 }
-writeFileSync(
-  'coverage/umpires/combined-final.json',
-  JSON.stringify(combined.toJSON())
-)
 writeFileSync(
   'coverage/umpires/changed-lines.json',
   JSON.stringify(results, null, 2)
