@@ -354,7 +354,10 @@ export function playsStream(input: PlaysStreamInput): HalfInning[] {
         key,
         inning,
         half: side,
-        label: `${side === 'top' ? 'Top' : 'Bottom'} ${ordinal(inning)}`,
+        label: sprintf(
+          side === 'top' ? lstrings.plays_half_top : lstrings.plays_half_bottom,
+          ordinal(inning)
+        ),
         battingTeam: side === 'top' ? input.away.name : input.home.name,
         lines: []
       }

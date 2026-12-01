@@ -240,6 +240,9 @@ export const enUs = {
   plays_outs_other: '%s outs',
   /** The at-bat in progress: batter, balls, strikes, `1 out`. */
   plays_batting: '%1$s batting, %2$s-%3$s, %4$s',
+  /** A half-inning's label on the Plays tab: `Top 1st`, `Bottom 3rd`. */
+  plays_half_top: 'Top %s',
+  plays_half_bottom: 'Bottom %s',
   /** The volume button's label, on the scoring screen and the replay. */
   sound_mute: 'Mute game sounds',
   sound_unmute: 'Unmute game sounds',
