@@ -46,6 +46,8 @@ interface FormOptions {
   keyboardCoversPassword?: boolean
   /** Taps on "Use a password instead" the page loses, as one while Safari settles. */
   lostPasswordTaps?: number
+  /** Safari's form toolbar is up over the code view: taps on the page are lost until its Done is tapped. */
+  formToolbar?: boolean
 }
 
 /**
@@ -150,6 +152,7 @@ function fakeForm(options: FormOptions = {}): {
       state.password = ''
     }
   }
+  let toolbarUp = options.formToolbar === true
   const device: Record<string, any> = {
     assertVisible: async (selector: { text: string }) => {
       state.looked.push(selector.text)
@@ -157,7 +160,17 @@ function fakeForm(options: FormOptions = {}): {
         throw new Error(`Element not visible: text='${selector.text}'`)
       }
     },
+    hierarchy: async () => ({
+      children: toolbarUp
+        ? [{ id: 'Previous' }, { id: 'Next' }, { id: 'Done' }]
+        : []
+    }),
     tapOn: async (selector: { text?: string; id?: string }) => {
+      if (selector.id === 'Done' && toolbarUp) {
+        toolbarUp = false
+        return
+      }
+      if (toolbarUp && selector.text != null) return
       if (
         coversPassword() &&
         (selector.id === PASSWORD_FIELD.id || selector.text === 'Password')
@@ -310,6 +323,15 @@ describe('signing in on any surface', function () {
 
   it('taps "Use a password instead" once more when the page lost the first tap', async function () {
     const { device, state } = fakeForm({ lostPasswordTaps: 1 })
+    await signInOnAnySurface(device, ACCOUNT)
+    expect(state.view).equals('home')
+    expect(state.sent).deep.equals([
+      { email: ACCOUNT.email, password: ACCOUNT.password }
+    ])
+  })
+
+  it('puts away Safari\'s form toolbar before tapping "Use a password instead"', async function () {
+    const { device, state } = fakeForm({ formToolbar: true })
     await signInOnAnySurface(device, ACCOUNT)
     expect(state.view).equals('home')
     expect(state.sent).deep.equals([
