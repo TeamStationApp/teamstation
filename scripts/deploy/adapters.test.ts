@@ -20,6 +20,7 @@ import { afterEach, beforeEach, describe, it } from 'mocha'
 import {
   android,
   ANDROID_BUNDLE,
+  ANDROID_MAPPING,
   ANDROID_NATIVE_LIBS,
   ANDROID_SOURCE_MAP,
   androidOverride,
@@ -137,6 +138,7 @@ async function fake(command: Command): Promise<string> {
   if (command.file.endsWith('gradlew')) {
     file(path.join(command.cwd, ANDROID_BUNDLE))
     file(path.join(command.cwd, ANDROID_SOURCE_MAP), '{}')
+    file(path.join(command.cwd, ANDROID_MAPPING), 'a.b -> Example:\n')
   }
   if (command.file === 'xcodebuild' && verb === '-help')
     return 'method: release-testing'
@@ -393,13 +395,47 @@ describe('Native build and signing adapters', () => {
 
     calls = []
     context.target = target(app, 'android')
-    await android(context)
+    await android({ ...context, branch: 'paul/feature' })
     assert.deepEqual(uploads()[0].args.slice(2, 6), [
       '--release',
       `${app}@1.2.3+26093004`,
       '--dist',
       '26093004'
     ])
+    // The R8 mapping goes up under the ProGuard UUID Gradle packed.
+    const gradle = calls.find(c => c.file.endsWith('gradlew'))
+    const debugMeta = gradle?.env?.TS_SENTRY_DEBUG_META_DIR ?? ''
+    // A branch build's logs go to its seat, its crashes to the Sentry
+    // project its mapping goes to.
+    assert.equal(
+      gradle?.env?.TS_SENTRY_CRASH_DSN,
+      context.settings.apps[app].sentry?.dsn
+    )
+    assert.notEqual(
+      gradle?.env?.TS_SENTRY_DSN,
+      gradle?.env?.TS_SENTRY_CRASH_DSN
+    )
+    const packed = /^io\.sentry\.ProguardUuids=([0-9a-f-]{36})\n$/.exec(
+      readFileSync(path.join(debugMeta, 'sentry-debug-meta.properties'), 'utf8')
+    )?.[1]
+    assert(packed != null)
+    assert.deepEqual(uploads()[1].args.slice(0, 3), [
+      'upload-proguard',
+      '--uuid',
+      packed
+    ])
+    assert(uploads()[1].args[3].endsWith(ANDROID_MAPPING))
+
+    // A branch with no server of its own reports nothing, crashes included,
+    // so it never sends them to production's project.
+    const apiOrigin = context.settings.apps[app].apiOrigin
+    delete context.settings.apps[app].apiOrigin
+    calls = []
+    await android({ ...context, branch: 'paul/feature' })
+    const silent = calls.find(c => c.file.endsWith('gradlew'))?.env
+    assert.equal(silent?.TS_SENTRY_CRASH_DSN, undefined)
+    assert.equal(silent?.TS_SENTRY_DSN, undefined)
+    context.settings.apps[app].apiOrigin = apiOrigin
 
     calls = []
     context.target = target('app.teamstation.cameraman', 'android')
@@ -414,10 +450,12 @@ describe('Native build and signing adapters', () => {
       { recursive: true }
     )
     await android(context)
-    // A Kotlin app has no JavaScript bundle; its native libraries go up instead.
-    assert.equal(uploads().length, 1)
+    // A Kotlin app has no JavaScript bundle; its native libraries go up
+    // instead, and then its R8 mapping.
+    assert.equal(uploads().length, 2)
     assert.deepEqual(uploads()[0].args.slice(0, 2), ['debug-files', 'upload'])
     assert(uploads()[0].args[2].endsWith(ANDROID_NATIVE_LIBS))
+    assert.equal(uploads()[1].args[0], 'upload-proguard')
 
     // A missing token file stops the deploy before anything is built.
     rmSync(sentry.tokenFile)

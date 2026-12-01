@@ -1,5 +1,11 @@
-import { createSign } from 'node:crypto'
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { createHash, createSign, randomUUID } from 'node:crypto'
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  writeFileSync
+} from 'node:fs'
 import path from 'node:path'
 
 import type { Setup, Stage, WorkflowBuilder } from '@mason/types'
@@ -15,6 +21,9 @@ import type { Setup, Stage, WorkflowBuilder } from '@mason/types'
 // production build also compiles a Play bundle, signs it there with the same
 // key, saves it, and the play stage releases it to Google Play's closed
 // testing track (alpha). One platform failing leaves the other running.
+// Each Android compile, TeamStation's and TS Cameraman's, gives its build a
+// fresh ProGuard UUID and uploads the R8 mapping to Sentry under it, so
+// crash frames come back readable; the sign stage saves the mapping.
 //
 // The `seat` parameter picks the server the app talks to. A development seat
 // N points the app at https://developN.teamstation.app, and a host name
@@ -88,6 +97,113 @@ export function serverLogDsn(apiOrigin: string, project = 101): string {
 }
 const CAMERAMAN_APK_DIR =
   'mobile/apps/tsCameramanAndroid/app/build/outputs/apk/release'
+/**
+ * The Sentry token that uploads R8 mappings. Only the two Android compile
+ * stages declare it.
+ */
+export const SENTRY_TOKEN_SECRET = 'SENTRY_AUTH_TOKEN'
+/**
+ * Where each Android app's native crashes and JS errors go, and where its R8
+ * mapping is uploaded. The Mason secret holds JSON, so the Sentry server's
+ * name and layout stay out of this repository:
+ * `{"url", "org", "apps": {<stable app id>: {"dsn", "project"}}}`. Each
+ * develop app reports to its stable app's project; the environment tells
+ * them apart. Only the two Android compile stages declare it. App logs keep
+ * their own DSN (`serverLogDsn`).
+ */
+export const SENTRY_ANDROID_SECRET = 'SENTRY_ANDROID'
+
+/** One Android app's crash DSN and the Sentry project its mapping goes to. */
+export interface SentryAndroid {
+  url: string
+  org: string
+  dsn: string
+  project: string
+}
+
+/**
+ * The stable app `app`'s entry in the `SENTRY_ANDROID_SECRET` secret. A
+ * missing or malformed secret fails the stage without repeating its value,
+ * on purpose: every Android build, master's production one included, ships
+ * reporting its crashes, and a phone cannot be given a DSN after the fact.
+ * A failed mapping upload only warns (`androidMapping`), because the saved
+ * mapping can still be uploaded by hand.
+ */
+export function sentryAndroid(ctx: Stage, app: string): SentryAndroid {
+  const fail = (what: string): never => {
+    throw new Error(`The ${SENTRY_ANDROID_SECRET} secret ${what}`)
+  }
+  const text = ctx.secret(SENTRY_ANDROID_SECRET)
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(text)
+  } catch {
+    return fail('is not JSON')
+  }
+  const config = parsed as {
+    url?: unknown
+    org?: unknown
+    apps?: Record<string, { dsn?: unknown; project?: unknown } | undefined>
+  }
+  const entry = config?.apps?.[app]
+  const https = (value: unknown): value is string => {
+    try {
+      return typeof value === 'string' && new URL(value).protocol === 'https:'
+    } catch {
+      return false
+    }
+  }
+  // The apps' own rule for a public DSN, `https://<key>@<host>/<project>`:
+  // `NativeSentryPrivacy.start` and `logEndpoint` start nothing on any other,
+  // so a build carrying one would report nothing and say nothing.
+  const dsn = (value: unknown): value is string => {
+    try {
+      if (typeof value !== 'string') return false
+      const url = new URL(value)
+      return (
+        url.protocol === 'https:' &&
+        url.hostname !== '' &&
+        url.password === '' &&
+        url.search === '' &&
+        url.hash === '' &&
+        /^[A-Za-z0-9_-]{1,64}$/.test(url.username) &&
+        /^\/[0-9]{1,20}$/.test(url.pathname)
+      )
+    } catch {
+      return false
+    }
+  }
+  const slug = (value: unknown): value is string =>
+    typeof value === 'string' && /^[a-z0-9][a-z0-9_-]{0,63}$/.test(value)
+  const { url, org } = config ?? {}
+  if (!https(url) || !slug(org)) return fail('names no Sentry url and org')
+  if (!dsn(entry?.dsn))
+    return fail(
+      `has no dsn for ${app} with a public key and a numeric project path`
+    )
+  if (!slug(entry?.project)) return fail(`names no project for ${app}`)
+  return { url, org, dsn: entry.dsn, project: entry.project }
+}
+
+/**
+ * Where a release build's ProGuard UUID file is written, under the workspace
+ * and outside the source tree: Gradle adds the directory to the app's assets
+ * only when `TS_SENTRY_DEBUG_META_DIR` names it, so no later build from the
+ * same checkout packs a stale UUID.
+ */
+const DEBUG_META_ROOT = '.mason-tools/sentry-debug-meta'
+/**
+ * Where the mapping is copied before it is uploaded, so a later Gradle run in
+ * the same stage can rewrite R8's output while the upload still reads.
+ */
+const MAPPING_UPLOAD_ROOT = '.mason-tools/sentry-mapping'
+/** The file the Sentry Android SDK reads the ProGuard UUID from, in the assets. */
+const PROGUARD_UUID_FILE = 'sentry-debug-meta.properties'
+const R8_MAPPING = 'build/outputs/mapping/release/mapping.txt'
+const ANDROID_MAPPING = `android/app/${R8_MAPPING}`
+const CAMERAMAN_MAPPING = `mobile/apps/tsCameramanAndroid/app/${R8_MAPPING}`
+/** The lockfile entry of the Linux sentry-cli Cameraman's stage downloads. */
+const SENTRY_CLI_LINUX = 'node_modules/@sentry/cli-linux-x64'
 const IOS = { type: 'nomac', os: 'macos', arch: 'arm64' } as const
 // Nomac ships one Xcode and cannot install another. 27.0, 27.1, and 27.2
 // all place; the node uses the newest of those it has.
@@ -351,6 +467,8 @@ export function setup(m: Setup): void {
               },
               timeout: '6h',
               buildNumbers: [cameramanApp],
+              // Names the crash DSN and uploads the R8 mapping to Sentry.
+              secrets: [SENTRY_TOKEN_SECRET, SENTRY_ANDROID_SECRET],
               run: compileCameraman
             },
             {
@@ -470,7 +588,14 @@ function buildStages(w: WorkflowBuilder, app: string): void {
           // Gradle reads the Maps key from the environment into the manifest's
           // com.google.android.geo.API_KEY for the native event map, and
           // compileAndroid copies google-services.json into the app for FCM.
-          secrets: [MAPS_KEY_SECRET, GOOGLE_SERVICES_SECRET],
+          // SENTRY_ANDROID names the crash DSN and SENTRY_AUTH_TOKEN uploads
+          // the R8 mapping to Sentry.
+          secrets: [
+            MAPS_KEY_SECRET,
+            GOOGLE_SERVICES_SECRET,
+            SENTRY_TOKEN_SECRET,
+            SENTRY_ANDROID_SECRET
+          ],
           run: compileAndroid
         },
         {
@@ -618,6 +743,159 @@ async function install(ctx: Stage, cwd?: string): Promise<void> {
     throw new Error(`socket npm ci failed with exit code ${scanned.code}`)
   }
   await ctx.sh('npm ci', { cwd })
+}
+
+/** One release build's ProGuard UUID and the R8 mapping Sentry reads it with. */
+export interface AndroidMapping {
+  uuid: string
+  /** Gradle's environment for the build that packs the UUID. */
+  env: { TS_SENTRY_DEBUG_META_DIR: string }
+  /** The mapping, from the workspace root, to stash and save. */
+  path: string
+  /** The mapping's bytes; fails the stage when R8 wrote none. */
+  read: () => Buffer
+  /**
+   * Checks the mapping and copies it for `upload`, so Gradle may run again
+   * while it uploads; returns its bytes.
+   */
+  snapshot: () => Buffer
+  /**
+   * Uploads the snapshot to Sentry under the UUID. An upload that fails only
+   * warns: the saved mapping can be uploaded by hand.
+   */
+  upload: () => Promise<void>
+}
+
+/**
+ * Gives an Android release build a fresh ProGuard UUID, written before Gradle
+ * runs to `sentry-debug-meta.properties` in a directory of its own, which
+ * Gradle packs into the assets when the build's environment carries `env`.
+ * The Sentry SDK puts the UUID on every event, so Sentry can find the mapping
+ * that de-obfuscates the event's frames. `sentryCli` returns the sentry-cli
+ * to upload with, relative to the workspace; it is not fetched when the stage
+ * has no Sentry token.
+ *
+ * The deploy runner does the same for a hand-run deploy
+ * (`scripts/deploy/android.ts` writes the UUID file, `SentryUploader.proguard`
+ * in `scripts/deploy/sentry.ts` uploads), and the two must agree on the file
+ * name, its key and the sentry-cli arguments. They differ on a failed upload
+ * on purpose: this stage warns, since Mason saves the mapping as an artifact
+ * for a later upload by hand, while the runner throws, since its operator is
+ * there to retry. A change to one belongs in the other.
+ */
+export function androidMapping(
+  ctx: Stage,
+  appDir: string,
+  sentry: SentryAndroid,
+  sentryCli: () => Promise<string>
+): AndroidMapping {
+  const uuid = randomUUID()
+  const assets = workspacePath(ctx, path.join(DEBUG_META_ROOT, appDir))
+  mkdirSync(assets, { recursive: true })
+  writeFileSync(
+    path.join(assets, PROGUARD_UUID_FILE),
+    `io.sentry.ProguardUuids=${uuid}\n`
+  )
+  const mapping = path.join(appDir, R8_MAPPING)
+  const read = (): Buffer => {
+    const file = workspacePath(ctx, mapping)
+    const bytes = existsSync(file) ? readFileSync(file) : Buffer.alloc(0)
+    if (bytes.length === 0) {
+      throw new Error(
+        'The release build produced no R8 mapping: is minify off?'
+      )
+    }
+    return bytes
+  }
+  const copy = path.join(MAPPING_UPLOAD_ROOT, appDir, 'mapping.txt')
+  const snapshot = (): Buffer => {
+    const bytes = read()
+    const file = workspacePath(ctx, copy)
+    mkdirSync(path.dirname(file), { recursive: true })
+    writeFileSync(file, bytes)
+    return bytes
+  }
+  const upload = async (): Promise<void> => {
+    let reason: string
+    try {
+      const token = ctx.secret(SENTRY_TOKEN_SECRET)
+      if (token === '')
+        throw new Error(`the ${SENTRY_TOKEN_SECRET} secret is empty`)
+      const uploaded = await ctx.sh(
+        `${await sentryCli()} upload-proguard --uuid ${uuid} ${copy}`,
+        {
+          // The token goes in the environment, never on the command line.
+          env: {
+            SENTRY_URL: sentry.url,
+            SENTRY_ORG: sentry.org,
+            SENTRY_PROJECT: sentry.project,
+            SENTRY_AUTH_TOKEN: token
+          },
+          allowFailure: true
+        }
+      )
+      if (uploaded.code === 0) return
+      const said = `${uploaded.stderr}\n${uploaded.stdout}`
+        .split('\n')
+        .map(line => line.trim())
+        .find(line => line !== '')
+      reason = said ?? `sentry-cli exited with code ${uploaded.code}`
+    } catch (error) {
+      reason = error instanceof Error ? error.message : String(error)
+    }
+    ctx.log.warn(`!! ProGuard mapping not uploaded to Sentry: ${reason}`)
+  }
+  return {
+    uuid,
+    env: { TS_SENTRY_DEBUG_META_DIR: assets },
+    path: mapping,
+    read,
+    snapshot,
+    upload
+  }
+}
+
+/**
+ * The Linux sentry-cli for a stage that installs no dependencies: the
+ * tarball `package-lock.json` pins, so it is the version TeamStation's stage
+ * installs, refused unless its SHA-512 matches the lockfile's integrity. The
+ * extracted binary is kept with the integrity it was checked against, and
+ * reused while the lockfile still pins that integrity.
+ */
+export async function checkedSentryCli(ctx: Stage): Promise<string> {
+  const lock: {
+    packages?: Record<string, { resolved?: string; integrity?: string }>
+  } = JSON.parse(readFileSync(workspacePath(ctx, 'package-lock.json'), 'utf8'))
+  const { resolved, integrity } = lock.packages?.[SENTRY_CLI_LINUX] ?? {}
+  if (resolved == null || integrity?.startsWith('sha512-') !== true) {
+    throw new Error(`package-lock.json pins no checked ${SENTRY_CLI_LINUX}`)
+  }
+  const dir = '.mason-tools/sentry-cli'
+  const cli = `${dir}/package/bin/sentry-cli`
+  const checked = workspacePath(ctx, `${dir}/integrity`)
+  if (
+    existsSync(workspacePath(ctx, cli)) &&
+    existsSync(checked) &&
+    readFileSync(checked, 'utf8') === integrity
+  ) {
+    return cli
+  }
+  const response = await fetch(resolved)
+  if (!response.ok) {
+    throw new Error(`${resolved} answered HTTP ${response.status}`)
+  }
+  const tarball = Buffer.from(await response.arrayBuffer())
+  const digest = createHash('sha512').update(tarball).digest('base64')
+  if (`sha512-${digest}` !== integrity) {
+    throw new Error(`${resolved} does not match package-lock.json's integrity`)
+  }
+  mkdirSync(workspacePath(ctx, dir), { recursive: true })
+  writeFileSync(workspacePath(ctx, `${dir}/sentry-cli.tgz`), tarball)
+  await ctx.sh(
+    `tar -xzf ${dir}/sentry-cli.tgz -C ${dir} package/bin/sentry-cli && chmod +x ${cli}`
+  )
+  writeFileSync(checked, integrity)
+  return cli
 }
 
 /**
@@ -892,6 +1170,13 @@ export async function compileAndroid(ctx: Stage): Promise<void> {
   await install(ctx)
   const app = runApp(ctx)
   if (app === DEVELOP_APP) applyDevelopIdentity(developRoot(ctx))
+  const sentry = sentryAndroid(ctx, STABLE_APP)
+  const mapping = androidMapping(
+    ctx,
+    'android/app',
+    sentry,
+    async () => 'node_modules/.bin/sentry-cli'
+  )
   copyGoogleServices(
     ctx.workspace ?? process.cwd(),
     ctx.secretFile(GOOGLE_SERVICES_SECRET)
@@ -918,6 +1203,9 @@ export async function compileAndroid(ctx: Stage): Promise<void> {
   const gradleEnv = {
     ...rustEnv,
     ...seatEnvironment(ctx),
+    // Every Android build reports its crashes, master's production one too.
+    TS_SENTRY_CRASH_DSN: sentry.dsn,
+    ...mapping.env,
     ...provenanceEnvironment(ctx, version, build),
     MASON_BUILD_NUMBER: build,
     MASON_APP_VERSION: version
@@ -941,20 +1229,32 @@ export async function compileAndroid(ctx: Stage): Promise<void> {
     { cwd: 'android', env: gradleEnv }
   )
   await ctx.sh(MAPS_KEY_CHECK, { cwd: 'android' })
+  const apkMapping = mapping.snapshot()
+  const uploading = mapping.upload()
   if (app !== STABLE_APP) {
-    await ctx.stash('android-release', [APK_GLOB])
+    await uploading
+    await ctx.stash('android-release', [APK_GLOB, mapping.path])
     return
   }
   // Only the stable app has a Play listing. Its bundle carries 32-bit ARM as
   // well, which the development default in android/gradle.properties leaves out.
-  await ctx.sh(
+  // It builds while the APK's mapping uploads from its copy.
+  const bundling = ctx.sh(
     [
       './gradlew --no-daemon --init-script mason-version.gradle :app:bundleRelease',
       `-PreactNativeArchitectures=${PLAY_ARCHITECTURES}`
     ].join(' '),
     { cwd: 'android', env: gradleEnv }
   )
-  await ctx.stash('android-release', [APK_GLOB, AAB_GLOB])
+  const [uploaded, bundled] = await Promise.allSettled([uploading, bundling])
+  if (uploaded.status === 'rejected') throw uploaded.reason
+  if (bundled.status === 'rejected') throw bundled.reason
+  // R8 runs again for the bundle over the same classes. One UUID covers the
+  // APK and the bundle only while both have the mapping already uploaded.
+  if (!mapping.read().equals(apkMapping)) {
+    throw new Error("The bundle's R8 mapping differs from the APK's")
+  }
+  await ctx.stash('android-release', [APK_GLOB, AAB_GLOB, mapping.path])
 }
 
 export async function signAndroid(ctx: Stage): Promise<void> {
@@ -967,6 +1267,7 @@ export async function signAndroid(ctx: Stage): Promise<void> {
   if (apk == null) throw new Error('No release APK was signed')
   const app = runApp(ctx)
   await ctx.artifacts.save('android-apk', apk)
+  await ctx.artifacts.save('android-mapping', ANDROID_MAPPING)
   await ctx.publish({ app, platform: 'android', path: apk })
   if (app !== STABLE_APP) return
   await ctx.sh(signAabScript(path.dirname(AAB_GLOB)), {
@@ -1439,6 +1740,13 @@ export async function compileCameraman(ctx: Stage): Promise<void> {
     applyFieldDevelopIdentity(root, 'cameraman')
   const dir = 'mobile/apps/tsCameramanAndroid'
   writeFieldClientConfig(path.join(root, dir), app)
+  const sentry = sentryAndroid(ctx, CAMERAMAN_APP)
+  const mapping = androidMapping(
+    ctx,
+    `${dir}/app`,
+    sentry,
+    async () => await checkedSentryCli(ctx)
+  )
   const build = ctx.getBuildNumber(app)
   const host = new URL(fieldOrigin(ctx.run.branch)).host
   await ctx.sh(
@@ -1470,13 +1778,21 @@ export async function compileCameraman(ctx: Stage): Promise<void> {
       env: {
         MASON_BUILD_NUMBER: build,
         MASON_APP_VERSION: FIELD_VERSION,
-        TS_PRIMARY_HOST: host
+        TS_PRIMARY_HOST: host,
+        // Crashes only: Mason's Cameraman builds carry no log DSN.
+        TS_SENTRY_CRASH_DSN: sentry.dsn,
+        ...mapping.env
       }
     }
   )
   const apks = await ctx.fs.glob(`${CAMERAMAN_APK_DIR}/*.apk`)
   if (apks[0] == null) throw new Error('No Cameraman release APK was built')
-  await ctx.stash('cameraman-release', `${CAMERAMAN_APK_DIR}/*.apk`)
+  mapping.snapshot()
+  await mapping.upload()
+  await ctx.stash('cameraman-release', [
+    `${CAMERAMAN_APK_DIR}/*.apk`,
+    mapping.path
+  ])
 }
 
 /** Signs the compiled Cameraman APK with the release key and publishes it. */
@@ -1490,6 +1806,7 @@ export async function signCameraman(ctx: Stage): Promise<void> {
   const apk = apks[0]
   if (apk == null) throw new Error('No Cameraman release APK was signed')
   await ctx.artifacts.save('cameraman-apk', apk)
+  await ctx.artifacts.save('cameraman-mapping', CAMERAMAN_MAPPING)
   await ctx.publish({
     app,
     platform: 'android',
