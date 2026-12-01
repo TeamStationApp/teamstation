@@ -1115,7 +1115,8 @@ describe('fixture worlds', function () {
     let made = 0
     const post = async (files: number): Promise<string> => {
       made += 1
-      const id = `msg_${String(made).padStart(26, 'a')}`
+      // Message ids are base 32 (`a`–`z`, `2`–`7`), as migration 052 checks.
+      const id = `msg_${'abcdefghijklmnopqrstuvwxyz234567'[made].padStart(26, 'a')}`
       await the()
         .transaction()
         .execute(async trx => {
