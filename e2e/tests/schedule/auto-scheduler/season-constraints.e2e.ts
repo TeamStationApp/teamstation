@@ -1,0 +1,330 @@
+import { expect } from 'chai'
+
+import { BlockedError } from '../../../core/result'
+import {
+  defineHarness,
+  type HarnessContext,
+  type WebSession
+} from '../../../core/spec'
+import {
+  labelCss,
+  labelled,
+  literal,
+  must,
+  openStageApp,
+  openStageWeb,
+  pageHolds,
+  pageText,
+  stagePaths,
+  storedSettings,
+  tapLabel,
+  tapText
+} from '../../../rigs/schedule/seasonStages'
+
+/**
+ * A season's constraints live in one grid row and its own page (legacy
+ * `src/app/deviceAutoScheduler{,IOS}.e2e.ts`). On the web every season is a
+ * row of one table whose numeric columns save with Tab, whose size and
+ * doubleheader pickers persist and whose weekly maxima refuse what is out of
+ * range; the season's page sets its field size, disabling a field that size
+ * cannot use, and its fields, with none chosen stopping a run; its title
+ * hands off to the header. On an iPad the weekly maximum takes a number from
+ * the keyboard and the season's page adds a dated window period.
+ */
+
+/** Waits for a grid cell to be open with all of its number selected. */
+async function numberSelected(web: WebSession, label: string): Promise<void> {
+  await web.page.waitForFunction(
+    (selector: string) => {
+      const input = document.querySelector(selector)
+      return (
+        input instanceof HTMLInputElement &&
+        document.activeElement === input &&
+        input.value.length > 0 &&
+        input.selectionStart === 0 &&
+        input.selectionEnd === input.value.length
+      )
+    },
+    { timeout: 15000 },
+    `input[aria-label="Edit ${label}"]`
+  )
+}
+
+/** The web half, from the `setup` stage (the legacy E7). */
+async function webConstraints(ctx: HarnessContext): Promise<void> {
+  const { web, ids, names, visit } = await openStageWeb(ctx, 'setup')
+  const paths = stagePaths(ids)
+  const fieldId = must(ids.field, 'Field 1')
+  const regular = names.regular
+  const fieldOne = `Field 1, ${names.park}`
+  const constraints = paths.season(ids.season)
+  // Each screen the change touched opens on what it now shows.
+  for (const [name, path, word] of [
+    ['scheduler', paths.scheduler, 'SELECT SEASONS TO AUTO SCHEDULE.'],
+    // The season's own page: its windows, blackout days, size and fields;
+    // its weekday limits are the grid's since a86703d7e.
+    ['constraints', constraints, 'Times are local to each field.'],
+    ['venue', paths.venue, 'Time Windows'],
+    ['field', paths.field, 'AVAILABILITY']
+  ]) {
+    await visit(path)
+    await pageHolds(web, word)
+    await ctx.checkpoint(`${name}-opens`, { readBack: async () => undefined })
+    await web.m.takeScreenshot(ctx.artifact(`${name}-after.png`))
+  }
+  await visit(paths.scheduler)
+  await pageHolds(web, 'SELECT SEASONS TO AUTO SCHEDULE.')
+  await ctx.checkpoint('one-table', {
+    readBack: async () => {
+      const body = await web.page.evaluate(() => document.body.textContent)
+      expect(body).not.includes('FIELDS FOR THIS RUN')
+      expect(body).not.includes('SCHEDULE SETTINGS')
+      expect(
+        await web.page.evaluate(
+          () =>
+            document.querySelectorAll('[data-testid="season-schedule-grid"]')
+              .length
+        )
+      ).equals(1)
+    }
+  })
+  // Off and on again: the season's checkbox, "Auto-schedule <season>" (a86703d7e).
+  await web.m.tapOn({
+    css: labelCss(`Auto-schedule ${names.playoffs}`),
+    timeout: 15000
+  })
+  await web.m.tapOn({
+    css: labelCss(`Auto-schedule ${names.playoffs}`),
+    timeout: 15000
+  })
+  const rowLabels = [
+    'Game length in minutes',
+    'Time between games in minutes',
+    'Regular-season games',
+    'Exhibition games'
+  ]
+  await web.m.tapOn({
+    css: labelCss(`${regular} Game length in minutes: 90`),
+    timeout: 15000
+  })
+  for (const [index, value] of ['95', '15', '4', '1'].entries()) {
+    await numberSelected(web, `${regular} ${rowLabels[index]}`)
+    await web.m.inputText({ text: value })
+    await web.m.pressKey({ key: 'TAB' })
+  }
+  await web.m.pressKey({ key: 'ESCAPE' })
+  await ctx.checkpoint('columns-saved-with-tab', {
+    readBack: async () => {
+      const saved = await storedSettings(ctx, ids.season)
+      expect([
+        saved?.gameMinutes,
+        saved?.bufferMinutes,
+        saved?.regularGames,
+        saved?.exhibitionGames
+      ]).deep.equals([95, 15, 4, 1])
+    }
+  })
+  await web.m.tapOn({ css: `[aria-label^="${regular} Size:"]`, timeout: 15000 })
+  await tapText(web, '50/70')
+  await web.m.tapOn({
+    css: `[aria-label^="${regular} Doubleheaders:"]`,
+    timeout: 15000
+  })
+  await tapText(web, 'Allowed')
+  await labelled(web, `${regular} Doubleheaders: Allowed`)
+  // The weekly maxima are the table's cells, beside the preferred days.
+  const weekdays = `${regular} Most games a team plays on weekdays in a week`
+  await web.m.tapOn({ css: labelCss(`${weekdays}: 200`), timeout: 15000 })
+  await numberSelected(web, weekdays)
+  await web.m.inputText({ text: '201' })
+  await web.m.pressKey({ key: 'ENTER' })
+  await pageHolds(web, 'Max weekday games: choose 0 to 200.')
+  await web.m.tapOn({
+    css: `input[aria-label="Edit ${weekdays}"]`,
+    timeout: 15000
+  })
+  await web.m.pressKey({ key: 'CTRL+A' })
+  await web.m.inputText({ text: '2' })
+  await web.m.pressKey({ key: 'ENTER' })
+  await labelled(web, `${weekdays}: 2`)
+  await visit(constraints)
+  await pageHolds(web, 'Season Scheduling Constraints')
+  await ctx.checkpoint('maxima-in-the-grid-only', {
+    readBack: async () => {
+      expect(await pageText(web)).not.includes('Max games on weekdays')
+      expect(
+        (await storedSettings(ctx, ids.season))?.maxGamesOnWeekdays
+      ).equals(2)
+    }
+  })
+  await tapLabel(web, 'Required field size 60/90')
+  await pageHolds(web, 'Field size saved.')
+  await ctx.checkpoint('size-disables-field', {
+    readBack: async () => {
+      expect(
+        await web.page.evaluate(
+          (label: string) =>
+            document
+              .querySelector(`[aria-label="${label}"]`)!
+              .getAttribute('aria-disabled'),
+          fieldOne
+        )
+      ).equals('true')
+    }
+  })
+  await tapLabel(web, 'Required field size 50/70')
+  await pageHolds(web, 'Field size saved.')
+  await tapLabel(web, fieldOne)
+  await pageHolds(web, 'Fields saved.')
+  await tapLabel(web, fieldOne)
+  await pageHolds(web, 'Fields saved.')
+  await ctx.checkpoint('no-field-chosen', {
+    readBack: async () => {
+      expect((await storedSettings(ctx, ids.season))?.fieldIds).not.includes(
+        fieldId
+      )
+    }
+  })
+  // An empty field selection stops a run.
+  await visit(paths.scheduler)
+  await pageHolds(web, 'no chosen field')
+  await visit(constraints)
+  await pageHolds(web, 'SELECT FIELDS TO USE')
+  await tapLabel(web, fieldOne)
+  await pageHolds(web, 'Fields saved.')
+  await ctx.checkpoint('field-chosen-again', {
+    readBack: async () => {
+      expect((await storedSettings(ctx, ids.season))?.fieldIds).includes(
+        fieldId
+      )
+    }
+  })
+  // Scrolled down, the page's title hands off to the header.
+  await web.m.scrollUntilVisible({
+    element: { css: labelCss('Add a field from the registry') },
+    direction: 'DOWN',
+    timeout: 20000
+  })
+  await web.page.waitForFunction(
+    () =>
+      [...document.querySelectorAll('div')].some(
+        node =>
+          node.textContent === 'Season Scheduling Constraints' &&
+          node.children.length === 0 &&
+          node.getBoundingClientRect().top >= 0 &&
+          node.getBoundingClientRect().top < 100 &&
+          Number(getComputedStyle(node.parentElement!).opacity) > 0.9
+      ),
+    { timeout: 15000 }
+  )
+  await web.m.takeScreenshot(ctx.artifact('constraints-header-after.png'))
+  // The Auto-Scheduler wide, as a desk shows it.
+  await web.resize({ width: 1200, height: 900 })
+  await visit(paths.scheduler)
+  await pageHolds(web, 'SELECT SEASONS TO AUTO SCHEDULE.')
+  await ctx.checkpoint('scheduler-wide', { readBack: async () => undefined })
+  await web.m.takeScreenshot(ctx.artifact('scheduler-wide.png'))
+}
+
+/** The iPad half, from the `setup` stage. */
+async function tabletConstraints(ctx: HarnessContext): Promise<void> {
+  const { m, ids, names, visit } = await openStageApp(ctx, 'setup', 'tablet')
+  const tap = async (text: string): Promise<void> => {
+    await m.tapOn({ text: literal(text), timeout: 20000 })
+    await m.waitForAnimationToEnd()
+  }
+  const weekdays = `${names.regular} Most games a team plays on weekdays in a week`
+  const weekend = `${names.regular} Most games a team plays on the weekend in a week`
+  await visit(stagePaths(ids).scheduler)
+  await m.assertVisible({ text: literal(`${weekdays}: 200`), timeout: 30000 })
+  await tap(`${weekdays}: 200`)
+  // The number is selected, so what is typed replaces it.
+  await m.inputText({ text: '2' })
+  await m.takeScreenshot(ctx.artifact('constraints-ios-keyboard.png'))
+  await m.hideKeyboard()
+  await tap(`${weekend}: 200`)
+  await m.hideKeyboard()
+  await ctx.checkpoint(
+    'weekday-maximum-saved',
+    { expect: [{ text: literal(`${weekdays}: 2`), timeout: 30000 }] },
+    m
+  )
+  await visit(stagePaths(ids).season(ids.season))
+  await m.assertVisible({
+    text: 'Season Scheduling Constraints',
+    timeout: 30000
+  })
+  await m.takeScreenshot(ctx.artifact('constraints-ios-after.png'))
+  const settings = await storedSettings(ctx, ids.season)
+  expect(settings?.maxGamesOnWeekdays).equals(2)
+  await m.scrollUntilVisible({
+    element: { text: 'Add another time window' },
+    centerElement: true,
+    timeout: 20000
+  })
+  await tap('Add another time window')
+  await m.assertVisible({ text: 'Use date', timeout: 30000 })
+  await tap('Choose 2027-06-02')
+  await m.takeScreenshot(ctx.artifact('constraints-ios-date.png'))
+  await tap('Use date')
+  await ctx.checkpoint(
+    'dated-period-added',
+    {
+      expect: [
+        {
+          text: literal('Remove Windows from Wednesday, June 2, 2027'),
+          timeout: 30000
+        },
+        { text: 'Season Scheduling Constraints' }
+      ],
+      readBack: async () => {
+        const after = await storedSettings(ctx, ids.season)
+        expect(after?.windows.length).greaterThan(settings!.windows.length)
+      }
+    },
+    m
+  )
+  await m.takeScreenshot(ctx.artifact('constraints-ios-header.png'))
+}
+
+export default defineHarness({
+  id: 'schedule/auto-scheduler/season-constraints',
+  title:
+    "A season's constraints save from one grid row and its own page: numbers with Tab, pickers, maxima in range, field size and fields; on an iPad by the keyboard",
+  kind: 'e2e',
+  covers: [
+    'src/app/screens/SeasonScheduleGrid.tsx',
+    'src/app/screens/ScheduleSeasonScreen.tsx',
+    'src/app/screens/AutoSchedulerScreen.tsx',
+    'src/app/components/TimeWindowsEditor.tsx',
+    'src/common/seasonScheduling.ts',
+    'src/server/routes/schedulingSetup.ts'
+  ],
+  stack: 'isolated',
+  fixtures: ['auto-scheduler-season'],
+  exclusive: false,
+  surfaces: {
+    'web-chromium': { devices: [], browser: { role: 'browser', needs: [] } },
+    'ios-app': {
+      devices: [{ role: 'tablet', needs: ['ipad'], simulator: 'allowed' }]
+    }
+  },
+  services: [],
+  apps: ['teamstation-ios'],
+  secrets: [],
+  costUsd: 0,
+  minutes: 8,
+  guards: [],
+  faults: [],
+  manual: false,
+  scenarios: {
+    'grid-and-constraints': async ctx => {
+      if (ctx.surface === 'web-chromium') await webConstraints(ctx)
+      else if (ctx.surface === 'ios-app') await tabletConstraints(ctx)
+      else
+        throw new BlockedError(
+          `runs on web-chromium or ios-app, not ${ctx.surface}`
+        )
+    }
+  }
+})

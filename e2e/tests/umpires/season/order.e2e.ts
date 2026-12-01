@@ -1,0 +1,388 @@
+import { expect } from 'chai'
+
+import type { FixtureManifest } from '../../../core/fixtures'
+import {
+  defineHarness,
+  type HarnessContext,
+  type WebSession
+} from '../../../core/spec'
+import {
+  requirements,
+  schedule,
+  seasonPriority
+} from '../../../rigs/umpires/api'
+import {
+  addFallMinors,
+  insert,
+  newId,
+  stackSql
+} from '../../../rigs/umpires/seed'
+import { moved, openPath, signedIn, WIDE } from '../../../rigs/umpires/session'
+import { focus, tapCss, until } from '../../../rigs/umpires/web'
+
+/**
+ * The league's season order (#348) on the requirements screen: Sort at the
+ * season list's upper right, a reorder mode with grips, a red Cancel and a
+ * Save, a drag that Cancel undoes and Save keeps (stored as 1, 2, 3), the
+ * schedule's Season 1→9 and 9→1 sorts following it, and the same order made
+ * from the keyboard.
+ */
+
+const READ_ORDER = ['Demo Regular', 'Fall Minors', 'Spring Majors']
+const MOVED = ['Fall Minors', 'Demo Regular', 'Spring Majors']
+const KEYED = ['Fall Minors', 'Spring Majors', 'Demo Regular']
+
+interface Opened {
+  world: FixtureManifest
+  web: WebSession
+  seasons: string[]
+  /** Fall Minors' games. */
+  fallGames: string[]
+  requirementsPage: string
+}
+
+/**
+ * Demo League with three current seasons: Demo Regular, Fall Minors (a
+ * requirement and two games) and Spring Majors (no games), its
+ * requirements open.
+ */
+async function openOrder(ctx: HarnessContext): Promise<Opened> {
+  const world = await ctx.fixture('umpire-league')
+  const sql = stackSql(ctx)
+  const { fall, games } = await addFallMinors(sql, world, 2)
+  const spring = newId('sea')
+  await insert(sql, 'seasons', {
+    id: spring,
+    league_id: world.ids.league,
+    name: 'Spring Majors',
+    year: Number(moved(world, '2027')),
+    starts_on: moved(world, '2027-03-02'),
+    ends_on: moved(world, '2027-06-30'),
+    timezone: 'America/Los_Angeles'
+  })
+  const requirementsPage = `/groups/league/${world.ids.league}/umpire-requirements`
+  const web = await signedIn(ctx, world, 'ada', WIDE, {
+    observeNetwork: true,
+    path: requirementsPage
+  })
+  return {
+    world,
+    web,
+    seasons: [world.ids.regular, fall, spring],
+    fallGames: games,
+    requirementsPage
+  }
+}
+
+/** The season list's names, top to bottom. */
+async function seasonNames(web: WebSession): Promise<string[]> {
+  return await web.page.evaluate(() =>
+    Array.from(
+      document.querySelectorAll<HTMLElement>(
+        '[data-testid^="season-requirements-"]'
+      )
+    )
+      .sort(
+        (a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top
+      )
+      .map(n => (n.parentElement!.firstElementChild as HTMLElement).innerText)
+  )
+}
+
+async function priorities(
+  opened: Opened
+): Promise<Array<[string, number | null]>> {
+  return (await requirements(opened.web, opened.world.ids.league))
+    .filter(s => opened.seasons.includes(s.id))
+    .map(s => [s.name, s.priority ?? null])
+}
+
+const sortTap = async (web: WebSession): Promise<void> => {
+  await tapCss(web, '[data-testid="season-priority-sort"]')
+}
+
+async function reorderMode(web: WebSession): Promise<void> {
+  await sortTap(web)
+  await until(
+    web,
+    () => document.querySelectorAll('[data-roster-grip]').length === 3
+  )
+}
+
+async function readMode(web: WebSession): Promise<void> {
+  await until(
+    web,
+    () => document.querySelectorAll('[data-roster-grip]').length === 0
+  )
+}
+
+/** Fall Minors, by its grip, onto the top edge of the first row. */
+async function dragFallToTop(web: WebSession): Promise<void> {
+  const points = await web.page.evaluate(() => {
+    const grip = document
+      .querySelector('[aria-label="Drag Fall Minors"]')!
+      .closest('[data-roster-grip]')!
+      .getBoundingClientRect()
+    const first = document
+      .querySelector('[data-roster-target="season-0"]')!
+      .getBoundingClientRect()
+    return {
+      from: [grip.x + grip.width / 2, grip.y + grip.height / 2],
+      to: [first.x + first.width / 2, first.y + 3]
+    }
+  })
+  await web.m.dragAndDrop({
+    from: { point: points.from.map(Math.round).join(',') },
+    to: { point: points.to.map(Math.round).join(',') },
+    holdDuration: 200,
+    duration: 1000
+  })
+  await until(
+    web,
+    () => document.querySelector('[data-testid="Roster dragged card"]') === null
+  )
+}
+
+/** Saves the order, and waits for its PUT to answer 200 and the list to settle. */
+async function saveOrder(web: WebSession): Promise<void> {
+  const saved = web.page.waitForResponse(
+    r =>
+      r.request().method() === 'PUT' &&
+      r.url().endsWith('/umpire-season-priority')
+  )
+  await tapCss(web, '[data-testid="season-priority-save"]')
+  expect((await saved).status()).equals(200)
+  await readMode(web)
+}
+
+export default defineHarness({
+  id: 'umpires/season/order',
+  title:
+    'A league administrator orders the league’s seasons by drag or keyboard, and the schedule sorts by that order',
+  kind: 'e2e',
+  covers: [
+    'src/app/umpires/UmpireRequirementsScreen.tsx',
+    'src/server/umpires/scheduleOrder.ts',
+    'src/server/umpires/admin.ts'
+  ],
+  stack: 'isolated',
+  fixtures: ['umpire-league'],
+  exclusive: false,
+  surfaces: {
+    'web-chromium': { devices: [], browser: { role: 'browser', needs: [] } }
+  },
+  services: [],
+  apps: [],
+  secrets: [],
+  costUsd: 0,
+  minutes: 4,
+  guards: [],
+  faults: [],
+  manual: false,
+  scenarios: {
+    // 1 and 2: Sort at the list's upper right; its reorder mode.
+    'sort-and-mode': async ctx => {
+      const opened = await openOrder(ctx)
+      const { web } = opened
+      await until(web, () => document.body.innerText.includes('Spring Majors'))
+      expect(await seasonNames(web)).deep.equals(READ_ORDER)
+      expect(await priorities(opened)).deep.equals(
+        READ_ORDER.map(n => [n, null])
+      )
+      const place = await web.page.evaluate(() => {
+        const sort = document
+          .querySelector('[data-testid="season-priority-sort"]')!
+          .getBoundingClientRect()
+        const list = document
+          .querySelector('[data-testid="season-priority-list"]')!
+          .getBoundingClientRect()
+        const first = document
+          .querySelector('[data-testid^="season-requirements-"]')!
+          .getBoundingClientRect()
+        return {
+          sortRight: sort.right,
+          sortBottom: sort.bottom,
+          listRight: list.right,
+          listTop: list.top,
+          firstTop: first.top,
+          label: document.querySelector<HTMLElement>(
+            '[data-testid="season-priority-sort"]'
+          )!.innerText
+        }
+      })
+      expect(place.label).equals('Sort')
+      expect(place.sortBottom).at.most(place.listTop)
+      expect(place.listTop).at.most(place.firstTop)
+      expect(Math.abs(place.sortRight - place.listRight)).at.most(2)
+      await reorderMode(web)
+      const mode = await web.page.evaluate(() => {
+        const sort = document.querySelector<HTMLElement>(
+          '[data-testid="season-priority-sort"]'
+        )!
+        const label = Array.from(
+          sort.querySelectorAll<HTMLElement>('div')
+        ).find(n => n.children.length === 0 && n.innerText === 'Cancel')
+        const save = document.querySelector<HTMLElement>(
+          '[data-testid="season-priority-save"]'
+        )
+        return {
+          sort: sort.innerText,
+          color: label == null ? '' : getComputedStyle(label).color,
+          save: save == null ? '' : save.innerText,
+          saveColor: save == null ? '' : getComputedStyle(save).backgroundColor,
+          saveLeft: save == null ? 0 : save.getBoundingClientRect().left,
+          listLeft: document
+            .querySelector('[data-roster-target="season-0"]')!
+            .getBoundingClientRect().left,
+          checkboxes: document.querySelectorAll('[aria-label^="Select "]')
+            .length
+        }
+      })
+      expect(mode.sort).equals('Cancel')
+      expect(mode.color).equals('rgb(186, 26, 26)')
+      expect(mode.save).equals('Save')
+      expect(mode.saveColor).not.equals('rgba(0, 0, 0, 0)')
+      expect(Math.abs(mode.saveLeft - mode.listLeft)).at.most(2)
+      expect(mode.checkboxes).equals(0)
+      await ctx.checkpoint(
+        'reorder-mode',
+        { expect: [{ text: 'Save' }] },
+        web.m
+      )
+    },
+
+    // 3: a drag, then Cancel: the order read is back, nothing saved.
+    'drag-cancel': async ctx => {
+      const opened = await openOrder(ctx)
+      const { web } = opened
+      await until(web, () => document.body.innerText.includes('Spring Majors'))
+      await reorderMode(web)
+      await dragFallToTop(web)
+      expect(await seasonNames(web)).deep.equals(MOVED)
+      await sortTap(web)
+      await readMode(web)
+      expect(await seasonNames(web)).deep.equals(READ_ORDER)
+      await ctx.checkpoint(
+        'cancelled',
+        {
+          expect: [{ text: 'Sort' }],
+          readBack: async () => {
+            expect(await priorities(opened)).deep.equals(
+              READ_ORDER.map(n => [n, null])
+            )
+          }
+        },
+        web.m
+      )
+    },
+
+    // 4 and 5: a drag, then Save, stored as 1, 2, 3; Season 1→9 puts Fall
+    // Minors' games first, the reverse of the name order before the save,
+    // and 9→1 the reverse.
+    'drag-save-and-schedule': async ctx => {
+      const opened = await openOrder(ctx)
+      const { web, world } = opened
+      const league = world.ids.league
+      await until(web, () => document.body.innerText.includes('Spring Majors'))
+      await reorderMode(web)
+      await dragFallToTop(web)
+      expect(await seasonNames(web)).deep.equals(MOVED)
+      await saveOrder(web)
+      expect(await seasonNames(web)).deep.equals(MOVED)
+      expect(await seasonNames(web)).not.deep.equals(READ_ORDER)
+      expect(await priorities(opened)).deep.equals(
+        MOVED.map((n, i) => [n, i + 1])
+      )
+      const seasonOf = new Map(
+        (await schedule(web, league)).map(g => [g.id, g.seasonName])
+      )
+      const shownDivisions = async (sort: string): Promise<string[]> => {
+        await openPath(ctx, web, `/umpires/${league}?view=league&sort=${sort}`)
+        await until(
+          web,
+          (css: string) => document.querySelector(css) !== null,
+          `[data-testid="umpire-game-${opened.fallGames[0]}"]`
+        )
+        return (
+          await web.page.evaluate(() =>
+            Array.from(
+              document.querySelectorAll<HTMLElement>(
+                '[data-testid^="umpire-game-"]'
+              )
+            )
+              .filter(row => row.getBoundingClientRect().height > 0)
+              .sort(
+                (a, b) =>
+                  a.getBoundingClientRect().top - b.getBoundingClientRect().top
+              )
+              .map(row => row.dataset.testid!.slice('umpire-game-'.length))
+          )
+        )
+          .map(id => seasonOf.get(id))
+          .filter((name): name is string => name != null)
+      }
+      const firstUp = await shownDivisions('seasonPriority')
+      expect(firstUp.lastIndexOf('Fall Minors')).lessThan(
+        firstUp.indexOf('Demo Regular')
+      )
+      const lastUp = await shownDivisions('-seasonPriority')
+      expect(lastUp.lastIndexOf('Demo Regular')).lessThan(
+        lastUp.indexOf('Fall Minors')
+      )
+      await ctx.checkpoint(
+        'schedule-by-order',
+        {
+          expect: [{ text: '.*Demo Regular.*' }],
+          readBack: async () => {
+            const order = (
+              await schedule(web, league, 'view=league&sort=seasonPriority')
+            ).map(g => g.seasonName)
+            expect(order.lastIndexOf('Fall Minors')).lessThan(
+              order.indexOf('Demo Regular')
+            )
+          }
+        },
+        web.m
+      )
+    },
+
+    // 6: from the saved order, Spring Majors grabbed with Space, moved up,
+    // dropped with Enter, and saved.
+    'keyboard-reorder': async ctx => {
+      const opened = await openOrder(ctx)
+      const { web, world, seasons, requirementsPage } = opened
+      const [regular, fall, spring] = seasons
+      await seasonPriority(web, world.ids.league, [fall, regular, spring])
+      await openPath(ctx, web, requirementsPage, 'Spring Majors')
+      expect(await seasonNames(web)).deep.equals(MOVED)
+      await reorderMode(web)
+      await focus(web, '[data-roster-target="season-2"]')
+      await web.m.pressKey({ key: 'space' })
+      await web.m.pressKey({ key: 'up' })
+      await web.m.pressKey({ key: 'enter' })
+      await until(
+        web,
+        (second: string) =>
+          Array.from(
+            document.querySelectorAll('[data-testid^="season-requirements-"]')
+          ).map(n => n.parentElement!.firstElementChild!.textContent)[1] ===
+          second,
+        KEYED[1]
+      )
+      expect(await seasonNames(web)).deep.equals(KEYED)
+      await saveOrder(web)
+      await ctx.checkpoint(
+        'keyed',
+        {
+          expect: [{ text: 'Sort' }],
+          readBack: async () => {
+            expect(await priorities(opened)).deep.equals(
+              KEYED.map((n, i) => [n, i + 1])
+            )
+          }
+        },
+        web.m
+      )
+    }
+  }
+})
