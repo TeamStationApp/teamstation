@@ -325,6 +325,18 @@ export default defineE2e({
       await app.until('the 3rd inning line’s pitches', async () =>
         (await app.pitchRows(third!)).length > 0 ? true : undefined
       )
+
+      // A game stored wholly as imported plays keeps the pill (the server
+      // records each play's ball in play), and none of its lines opens.
+      await openGame(app, games.imported)
+      expect(await app.pills()).includes('Plays')
+      await openPlays(app)
+      const whole = await lineIndexes(app)
+      expect(whole.length).greaterThan(0)
+      for (const index of whole) expect(await opens(app, index)).equals(false)
+      await app.m.tapOn({ css: `[data-testid="plays-line-${whole[0]}"]` })
+      await app.m.waitForAnimationToEnd()
+      expect(await app.pitchRows(whole[0])).deep.equals([])
     },
 
     'members-only': async ctx => {

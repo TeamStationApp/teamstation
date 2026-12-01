@@ -373,7 +373,7 @@ describe('the pills across a game', function () {
       expect(ids(gameTabs({ game, now: atStart }))).includes('plays')
     })
 
-    it('is left out before the first pitch, for a wholly imported game, and for an event', function () {
+    it('is left out before the first pitch, on a final game with no pitch standing, and for an event', function () {
       for (const game of [
         gameWith({ startAt }),
         gameWith({ startAt, hasScoringEvents: false, status: 'final' }),
