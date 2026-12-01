@@ -75,6 +75,7 @@ export const USAGE = [
   'autodirector gpu copy <name>',
   'autodirector reap',
   'autodirector corpus manifest --host <ssh host> --out <file> [--config <path>] [--seed <n>] [--max 30]',
+  'autodirector corpus manifest --host <ssh host> --out <file> --base <manifest> [--add <game>:<split>,…] [--drop <game>,…]',
   'autodirector corpus key create --bucket <bucket> --out <file>',
   'autodirector corpus key delete --key-file <file>',
   'autodirector corpus keys',
@@ -305,16 +306,29 @@ async function runCorpus(
       option(rest, 'config', PRODUCTION_CONFIG) ?? PRODUCTION_CONFIG
     const seed = Number(option(rest, 'seed', '20261128'))
     const max = Number(option(rest, 'max', String(corpus.MAX_GAMES)))
+    const base = option(rest, 'base')
     const answer = deps.remote(host, corpus.manifestCommand(config))
     if (answer.status !== 0) {
       throw new Error(`the manifest query on ${host} exited ${answer.status}`)
     }
-    const manifest = corpus.buildManifest(
-      corpus.parseRows(answer.stdout),
-      seed,
-      deps.now(),
-      max
-    )
+    const rows = corpus.parseRows(answer.stdout)
+    const list = (name: string): string[] =>
+      (option(rest, name) ?? '').split(',').filter(one => one !== '')
+    const manifest =
+      base == null
+        ? corpus.buildManifest(rows, seed, deps.now(), max)
+        : corpus.editManifest(
+            JSON.parse(deps.readText(base)) as corpus.Manifest,
+            rows,
+            list('add').map(one => {
+              const [gameId, split] = one.split(':')
+              if (!['train', 'validation', 'test'].includes(split))
+                throw new Error(`--add wants <game>:<split>, not ${one}`)
+              return { gameId, split: split as corpus.Split }
+            }),
+            list('drop'),
+            deps.now()
+          )
     deps.writeSecret(out, `${JSON.stringify(manifest, null, 2)}\n`)
     deps.print({ report: corpus.report(manifest).split('\n') })
     return 0

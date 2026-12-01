@@ -311,6 +311,43 @@ describe('the corpus commands', function () {
     )
   })
 
+  it('edits an existing manifest: drops games, adds named games in their split, keeps the rest', async function () {
+    const t = deps()
+    await run(['corpus', 'manifest', '--host', 'root@prod', '--out', '/s/m.json'], t.d)
+    const before = JSON.parse(t.written.get('/s/m.json') ?? '{}') as corpus.Manifest
+    const dropped = before.games[0].gameId
+    t.d.remote = () => ({
+      status: 0,
+      stdout: JSON.stringify([...games(27, 3), ...game('gam_new')])
+    })
+    await run(
+      ['corpus', 'manifest', '--host', 'root@prod', '--out', '/s/m2.json', '--base', '/s/m.json',
+        '--add', 'gam_new:test', '--drop', dropped],
+      t.d
+    )
+    const after = JSON.parse(t.written.get('/s/m2.json') ?? '{}') as corpus.Manifest
+    expect(after.games.map(one => one.gameId)).deep.equals([
+      ...before.games.slice(1).map(one => one.gameId),
+      'gam_new'
+    ])
+    expect(after.games.at(-1)).deep.include({ split: 'test' })
+    expect(after.games.slice(0, -1)).deep.equals(before.games.slice(1))
+    expect(after.seed).equals(before.seed)
+    const errors: string[] = []
+    for (const add of ['gam_new:somewhere', `${before.games[1].gameId}:train`, 'gam_none:train']) {
+      try {
+        await run(['corpus', 'manifest', '--host', 'root@prod', '--out', '/s/m3.json', '--base', '/s/m.json', '--add', add], t.d)
+      } catch (caught) {
+        errors.push((caught as Error).message)
+      }
+    }
+    expect(errors).deep.equals([
+      '--add wants <game>:<split>, not gam_new:somewhere',
+      `${before.games[1].gameId} is already in the corpus`,
+      'gam_none has 0 usable angle(s); it needs two or more'
+    ])
+  })
+
   it('stops when the query fails, and needs a host and an output', async function () {
     const t = deps({ remote: () => ({ status: 3, stdout: '' }) })
     const errors: string[] = []

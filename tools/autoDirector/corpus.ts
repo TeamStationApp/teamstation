@@ -241,6 +241,35 @@ export function buildManifest(
   }
 }
 
+/**
+ * An existing corpus with games taken out and named games put in, each in the
+ * split it is given. The other games keep their splits and angles untouched,
+ * so their samples, frames and labels stay valid. A game put in must be
+ * eligible in the same query rows: two or more kept angles stored in Spaces.
+ */
+export function editManifest(
+  base: Manifest,
+  rows: SourceRow[],
+  add: Array<{ gameId: string; split: Split }>,
+  drop: string[],
+  now: Date
+): Manifest {
+  const { games } = anglesByGame(rows)
+  const gone = new Set(drop)
+  const kept = base.games.filter(one => !gone.has(one.gameId))
+  for (const { gameId, split } of add) {
+    if (kept.some(one => one.gameId === gameId))
+      throw new Error(`${gameId} is already in the corpus`)
+    const angles = games.get(gameId) ?? []
+    if (angles.length < 2)
+      throw new Error(
+        `${gameId} has ${angles.length} usable angle(s); it needs two or more`
+      )
+    kept.push({ gameId, split, angles })
+  }
+  return { ...base, createdAt: now.toISOString(), games: kept }
+}
+
 /** What may be shown and logged: counts and game ids, never a prefix. */
 export function report(manifest: Manifest): string {
   const lines = [
