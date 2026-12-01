@@ -85,7 +85,7 @@ def _path_pictures(args: argparse.Namespace) -> int:  # pragma: no cover - ffmpe
     gold_cuts = json.loads(Path(args.subset).read_text())["cuts"] if args.subset else []
     chosen = plays.play_moments(_samples(work)["moments"], plays.first_pass(labels), gold_cuts)
     items = plays.run_path_pictures(_manifest(args), chosen, fetch.ANGLES_DIR, work / "paths", work)
-    batches = plays.write_play_batches(items, work / "pathpics", work / "batches")
+    batches = plays.write_play_batches(items, work / "pathpics", work / "batches", args.first)
     print(json.dumps({"pathPictures": len(items), "playBatches": len(batches)}))
     return 0
 
@@ -323,6 +323,7 @@ def parser() -> argparse.ArgumentParser:
         if name == "path-pictures":
             step.add_argument("--labels", required=True)
             step.add_argument("--subset")
+            step.add_argument("--first", type=int, default=1, help="number of the first plays batch (after those already labeled)")
         if name == "clips":
             step.add_argument("--subset", required=True)
     sheet = commands.add_parser("contact-sheet", help="a 4×5 sheet of sample overlays and composites")

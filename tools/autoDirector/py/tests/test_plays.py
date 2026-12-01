@@ -40,6 +40,9 @@ def test_play_items_and_their_batches(tmp_path):
     written = plays.write_play_batches([item], pictures, tmp_path / "batches")
     assert [folder.name for folder in written] == ["plays-0001"]
     assert json.loads((written[0] / "batch.json").read_text())["kind"] == "plays"
+    later = plays.write_play_batches([item], pictures, tmp_path / "batches", first=70)
+    assert [folder.name for folder in later] == ["plays-0070"]
+    assert (tmp_path / "batches" / "plays-0001" / "batch.json").exists()
 
 
 def test_a_play_label_replaces_the_first_pass_in_the_export(tmp_path):

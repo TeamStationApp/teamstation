@@ -77,8 +77,9 @@ def play_item(moment: dict[str, Any], angles: Sequence[dict[str, Any]], path_cou
     }
 
 
-def write_play_batches(items: Sequence[dict[str, Any]], pictures: Path, batches: Path) -> list[Path]:
-    return write_batches("plays", items, pictures, batches, size=PLAY_BATCH)
+def write_play_batches(items: Sequence[dict[str, Any]], pictures: Path, batches: Path, first: int = 1) -> list[Path]:
+    """The play batches, numbered from ``first`` so games added later follow the batches already labeled."""
+    return write_batches("plays", items, pictures, batches, size=PLAY_BATCH, first=first)
 
 
 def probe(video: Path) -> tuple[float, int, int]:  # pragma: no cover - runs ffprobe
