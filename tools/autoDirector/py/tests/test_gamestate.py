@@ -183,6 +183,10 @@ def test_enrich_adds_state_and_neighbours_and_leaves_out_dropped_games(tmp_path)
     assert "before" not in roles[1] and roles[1]["game"]["betweenInnings"] is True
     assert roles[2]["game"] is None  # gam_c has no scorebook
     assert not (out / "roles-0002").exists()
+    text = (out / "roles-0001" / "batch.json").read_text()
+    assert len(text.splitlines()) == 3 + 2  # head, one line per item (3), closing
+    assert json.loads(text)["batch"] == "roles-0001"
+    assert json.loads(gamestate.batch_json({"batch": "b", "kind": "roles", "items": []})) == {"batch": "b", "kind": "roles", "items": []}
     assert (out / "roles-0001" / "r-vid_a-30000.jpg").is_symlink()
     assert (out / "roles-0001" / "../frames/r-vid_a-30000.before.jpg").read_text() == "jpg"
     plays = json.loads((out / "plays-0001" / "batch.json").read_text())["items"]

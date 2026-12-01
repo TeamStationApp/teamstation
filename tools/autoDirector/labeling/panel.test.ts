@@ -172,6 +172,7 @@ describe('the panel batches', function () {
     for (const method of ['census', 'story', 'skeptic']) {
       const batch = JSON.parse(readFileSync(join(batches, `panel-${method}-0001`, 'batch.json'), 'utf8')) as Batch
       expect(batch).deep.include({ kind: 'rolesPanel', method })
+      expect(readFileSync(join(batches, `panel-${method}-0001`, 'batch.json'), 'utf8').split('\n')).has.length(4 + 2 + 1)
       expect(batch.items.map(one => [one.id, (one as { flagged: number[] }).flagged])).deep.equals([
         ['r-a-1', [2]], ['r-a-3', [1, 2, 3]], ['r-a-4', [3]], ['r-a-5', [1]]
       ])

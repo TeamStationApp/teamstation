@@ -203,6 +203,19 @@ def role_wall_ms(item: dict[str, Any], starts: dict[str, tuple[float, float]]) -
     return start + media_ms - offset * 1000
 
 
+def batch_json(batch: dict[str, Any]) -> str:
+    """A batch file with one item per line.
+
+    Labelers read it with a tool that returns 2,000 lines at a time; indented,
+    a role batch runs to about 10,000 lines and items near a page boundary were
+    skipped. One line per item keeps a whole batch in one read.
+    """
+    head = {key: value for key, value in batch.items() if key != "items"}
+    lines = [json.dumps(item, ensure_ascii=False) for item in batch["items"]]
+    body = ",\n".join(lines)
+    return json.dumps(head, ensure_ascii=False)[:-1] + ', "items": [\n' + body + "\n]}\n"
+
+
 def _link(source: Path, target: Path) -> None:
     if target.is_symlink() or target.exists():
         target.unlink()
@@ -252,7 +265,7 @@ def enrich(batches: Path, out: Path, manifest: dict[str, Any], games: dict[str, 
             target.mkdir(parents=True, exist_ok=True)
             for item in items:
                 _link((folder / item["image"]).resolve(), target / item["image"])
-            (target / "batch.json").write_text(json.dumps({**batch, "items": items}, indent=1, ensure_ascii=False) + "\n")
+            (target / "batch.json").write_text(batch_json({**batch, "items": items}))
             counts["batches"] += 1
             counts["items"] += len(items)
     return counts

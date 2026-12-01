@@ -159,11 +159,22 @@ export function panelBatches(
       }
       writeFileSync(
         join(folder, 'batch.json'),
-        `${JSON.stringify(batch, null, 1)}\n`
+        batchJson(batch)
       )
     }
   }
   return { frames: picked.length, boxes, batches: count }
+}
+
+/**
+ * A batch file with one item per line, so a labeler's file reader (2,000
+ * lines a read) gets the whole batch at once and never skips an item at a
+ * page boundary.
+ */
+export function batchJson(batch: Batch): string {
+  const { items, ...head } = batch
+  const lines = items.map(item => JSON.stringify(item)).join(',\n')
+  return `${JSON.stringify(head).slice(0, -1)}, "items": [\n${lines}\n]}\n`
 }
 
 /** The label a vote counts: `coach` is `otherPerson`, `notBall` is `wrong`. */
