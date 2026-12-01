@@ -81,10 +81,7 @@ export default defineHarness({
           row => row.method === 'GET' && row.path === `${folder}/payload`
         ).length
       }
-      const session = await ctx.browser(
-        { width: 900, height: 600 },
-        { h264: true }
-      )
+      const session = await ctx.browser({ width: 900, height: 600 })
       const { m } = session
       await m.openLink({ link: page })
       let observed = 0
