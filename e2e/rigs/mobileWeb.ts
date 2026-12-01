@@ -83,11 +83,21 @@ async function typeAddress(m: any, url: string, stepMs: number): Promise<void> {
     // keyboard away; Return would send the page's form instead.
     try {
       await m.tapOn({ id: 'Done', timeout: 2000 })
+      await sleep(stepMs)
+      await tapAddress(m)
     } catch {
-      throw error
+      // Or Safari's tab menu is open over a page that hides Safari's bars
+      // (another run's scoring screen): its New Tab opens an empty tab,
+      // and no other run's page stays in front. A new tab may hold its
+      // address ready for typing already, in neither id.
+      try {
+        await m.tapOn({ text: '^New Tab$', timeout: 2000 })
+      } catch {
+        throw error
+      }
+      await sleep(stepMs)
+      await tapAddress(m).catch(() => undefined)
     }
-    await sleep(stepMs)
-    await tapAddress(m)
   }
   await sleep(stepMs)
   // The tap selects the address there, so what is typed replaces it.

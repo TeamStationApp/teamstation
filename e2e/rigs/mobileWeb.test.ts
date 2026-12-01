@@ -20,6 +20,8 @@ interface PhoneOptions {
   noCapsule?: boolean
   /** A page field holds the keyboard: neither address id is there until the toolbar's Done is tapped. */
   keyboardUp?: boolean
+  /** Safari's tab menu is open over a page that hides the bars: neither address id is there until its New Tab is tapped. */
+  tabMenu?: boolean
   /** The host the capsule shows after each address is sent, in turn; the last repeats. None: no raw tree. */
   shown?: string[]
 }
@@ -31,6 +33,7 @@ function phone(options: PhoneOptions = {}): { m: any; steps: string[] } {
   let sent = 0
   let front = 'com.apple.springboard'
   let keyboardUp = options.keyboardUp
+  let tabMenu = options.tabMenu
   const m = {
     run: async () => {
       steps.push('portrait')
@@ -54,7 +57,14 @@ function phone(options: PhoneOptions = {}): { m: any; steps: string[] } {
         { id: 'TabBarItemTitle', text: 'Address' }
       ]
     }),
-    tapOn: async ({ id }: { id: string }) => {
+    tapOn: async ({ id, text }: { id?: string; text?: string }) => {
+      if (text === '^New Tab$') {
+        if (tabMenu !== true) throw new Error('Element not found')
+        tabMenu = false
+        steps.push('tap New Tab')
+        return
+      }
+      if (tabMenu === true) throw new Error('Element not found')
       if (id === 'Done') {
         if (keyboardUp !== true) throw new Error('Element not found')
         keyboardUp = false
@@ -196,6 +206,31 @@ describe('Safari on a hub iPhone', function () {
     expect(await failure(openInSafari(none.m, URL, QUICK))).equals(
       'Element not found: URL'
     )
+  })
+
+  it("opens a new tab from Safari's tab menu when another run's page hides Safari's bars", async function () {
+    const { m, steps } = phone({ tabMenu: true })
+    await openInSafari(m, URL, QUICK)
+    expect(steps).deep.equals([
+      `launch ${SAFARI} stopApp=false`,
+      'tap New Tab',
+      'tap TabBarItemTitle',
+      `type ${URL}`,
+      'key Enter'
+    ])
+    // A new tab that holds its address ready already, in neither id: typed straight in.
+    const ready = phone({ tabMenu: true, noCapsule: true })
+    const tap = ready.m.tapOn
+    ready.m.tapOn = async (selector: { id?: string; text?: string }) => {
+      if (selector.id === 'URL') throw new Error('Element not found')
+      await tap(selector)
+    }
+    await openInSafari(ready.m, URL, QUICK)
+    expect(ready.steps.slice(1)).deep.equals([
+      'tap New Tab',
+      `type ${URL}`,
+      'key Enter'
+    ])
   })
 
   it('refuses a private front tab instead of using it', async function () {
