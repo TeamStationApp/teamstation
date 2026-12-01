@@ -26,12 +26,13 @@ def write_batches(
     pictures: Path,
     out: Path,
     size: int = BATCH_SIZE,
+    first: int = 1,
 ) -> list[Path]:
-    """``items[i]["image"]`` names a file in ``pictures``; each batch gets its own copies."""
+    """``items[i]["image"]`` names a file in ``pictures``; each batch gets its own copies, numbered from ``first``."""
     if kind not in ("roles", "moments", "plays"):
         raise ValueError(f"unknown batch kind {kind}")
     written: list[Path] = []
-    for number, group in enumerate(chunks(items, size), start=1):
+    for number, group in enumerate(chunks(items, size), start=first):
         folder = out / f"{kind}-{number:04d}"
         folder.mkdir(parents=True, exist_ok=True)
         for item in group:

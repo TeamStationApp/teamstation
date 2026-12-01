@@ -276,6 +276,53 @@ def test_sample_prelabel_pack_and_sheet_end_to_end(tmp_path):
     assert cli.main(["contact-sheet", "--work", str(tmp_path), "--out", str(tmp_path / "s2.png")]) == 0
 
 
+def test_games_put_into_an_existing_corpus_leave_the_rest_untouched(tmp_path):
+    m = manifest()
+    for game in m["games"]:
+        for one in game["angles"]:
+            one["durationSec"] = 900.0
+
+    def keyframes(path):
+        return [(float(t), bytes([t % 7]) * media.GREY_BYTES) for t in range(0, 900, 2)]
+
+    small = {"role_total": 40, "role_test": 10, "moment_total": 12, "dense_minutes": 1}
+    pipeline.run_sample(m, keyframes, work=tmp_path, **small)
+    pipeline.run_prelabel(m, FakeDetector(), fake_save, work=tmp_path)
+    pipeline.run_pack(m, work=tmp_path)
+    before = json.loads((tmp_path / "samples.json").read_text())
+    assert any(one["dense"] and one["game_id"] == "t3" for one in before["moments"])
+
+    # The three-angle test game with the dense moments and a train game leave; a train and a test game come in.
+    edited = {"games": [g for g in m["games"] if g["gameId"] not in ("t3", "a2")]}
+    for gid, split in (("n1", "train"), ("n3", "test")):
+        edited["games"].append({"gameId": gid, "split": split, "angles": [angle(f"{gid}_{s}", s, duration=900.0) for s in ("first", "third", "home")]})
+    with pytest.raises(ValueError, match="not in the manifest"):
+        pipeline.run_add_games(edited, ["nope"], keyframes, work=tmp_path)
+    counts = pipeline.run_add_games(edited, ["n1", "n3"], keyframes, work=tmp_path, dense_minutes=1)
+    after = json.loads((tmp_path / "samples.json").read_text())
+    kept = [one for one in before["roles"] if one["game_id"] not in ("t3", "a2")]
+    assert after["roles"][: len(kept)] == kept
+    per_angle = {split: sum(1 for one in kept if one["split"] in splits) // len({one["video_id"] for one in kept if one["split"] in splits})
+                 for split, splits in (("learn", ("train", "validation")), ("test", ("test",)))}  # fmt: skip
+    new_roles = after["roles"][len(kept):]
+    assert sum(1 for one in new_roles if one["game_id"] == "n1") == per_angle["learn"] * 3
+    assert sum(1 for one in new_roles if one["game_id"] == "n3") == per_angle["test"] * 3
+    assert counts["dense"] > 0 and all(one["game_id"] == "n3" for one in after["moments"] if one["dense"] and one not in before["moments"])
+    assert counts["droppedRoles"] == len(before["roles"]) - len(kept)
+    assert counts["droppedMoments"] == sum(1 for one in before["moments"] if one["game_id"] in ("t3", "a2"))
+
+    pipeline.run_prelabel(edited, FakeDetector(), fake_save, work=tmp_path)
+    roles_before = len(list((tmp_path / "batches").glob("roles-*")))
+    path = _write(tmp_path, edited)
+    assert cli.main(["pack", "--work", str(tmp_path), "--games", "n1,n3", str(path)]) == 0
+    added = sorted((tmp_path / "batches").glob("roles-*"))[roles_before:]
+    assert added[0].name == f"roles-{roles_before + 1:04d}"
+    games = {item["gameId"] for folder in added for item in json.loads((folder / "batch.json").read_text())["items"]}
+    assert games == {"n1", "n3"}
+    with pytest.raises(ValueError, match="already in batches"):
+        pipeline.run_pack(edited, work=tmp_path, only=["n1"])
+
+
 def _write(tmp_path: Path, m) -> Path:
     path = tmp_path / "manifest.json"
     path.write_text(json.dumps(m))

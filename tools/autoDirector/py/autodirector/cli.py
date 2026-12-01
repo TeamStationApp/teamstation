@@ -30,6 +30,9 @@ def _manifest(args: argparse.Namespace) -> dict:
 def _sample(args: argparse.Namespace) -> int:  # pragma: no cover - runs ffmpeg on the corpus
     from .media import grey_keyframes
 
+    if args.games:
+        print(json.dumps({"sample": pipeline.run_add_games(_manifest(args), args.games.split(","), grey_keyframes, Path(args.work))}))
+        return 0
     print(json.dumps({"sample": pipeline.run_sample(_manifest(args), grey_keyframes)}))
     return 0
 
@@ -43,7 +46,8 @@ def _prelabel(args: argparse.Namespace) -> int:  # pragma: no cover - needs the 
 
 
 def _pack(args: argparse.Namespace) -> int:
-    print(json.dumps({"pack": pipeline.run_pack(_manifest(args), Path(args.work))}))
+    games = args.games.split(",") if args.games else None
+    print(json.dumps({"pack": pipeline.run_pack(_manifest(args), Path(args.work), games)}))
     return 0
 
 
@@ -275,6 +279,7 @@ def parser() -> argparse.ArgumentParser:
         step.add_argument("--work", default=str(pipeline.WORK))
         step.set_defaults(run=run)
     out = commands.add_parser("export", help="labels into the YOLO, COCO and moments datasets")
+        step.add_argument("--games", help="comma-separated game ids put into an existing corpus: sample and pack only these")
     out.add_argument("--work", default=str(pipeline.WORK))
     out.add_argument("--labels", required=True)
     out.add_argument("--gold", help="Paul's gold.json; its role answers replace the labeler's on the test frames")

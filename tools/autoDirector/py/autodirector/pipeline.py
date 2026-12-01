@@ -15,7 +15,7 @@ import random
 from concurrent.futures import Executor, ThreadPoolExecutor
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Sequence
 
 from PIL import Image
 
@@ -82,6 +82,69 @@ def run_sample(
     return {"roles": len(frames), "moments": len(moments), "dense": len(dense)}
 
 
+def run_add_games(
+    manifest: dict[str, Any],
+    games: Sequence[str],
+    keyframes: Callable[[Path], list[tuple[float, bytes]]],
+    work: Path = WORK,
+    pool: Executor | None = None,
+    seed: int = SEED,
+    dense_games: int = sample.DENSE_GAMES,
+    dense_minutes: int = sample.DENSE_MINUTES,
+) -> dict[str, int]:
+    """Samples for games put into an existing corpus, at the sizes the corpus already has.
+
+    Every other game's samples stay exactly as they are, so their frames and labels stay
+    valid; samples of a game the manifest no longer lists are dropped. A new train or
+    validation angle gets the corpus's mean role frames an angle, a new game its mean
+    moments a game, and a new test game the dense moments a dropped test game left.
+    """
+    existing = json.loads((work / "samples.json").read_text())
+    wanted = set(games)
+    new = [game for game in manifest["games"] if game["gameId"] in wanted]
+    if len(new) != len(wanted):
+        raise ValueError(f"not in the manifest: {sorted(wanted - {game['gameId'] for game in new})}")
+    keep = {game["gameId"] for game in manifest["games"]} - wanted
+    roles = [one for one in existing["roles"] if one["game_id"] in keep]
+    kept_moments = [one for one in existing["moments"] if one["game_id"] in keep]
+    with pool or ThreadPoolExecutor(max_workers=8) as executor:
+        motions = motion_for([angle for game in new for angle in game["angles"]], keyframes, work / "motion", executor)
+    rng = random.Random(f"{seed}:{','.join(sorted(wanted))}")
+
+    def per_angle(splits: set[str]) -> int:
+        frames = [one for one in roles if one["split"] in splits]
+        videos = {one["video_id"] for one in frames}
+        return round(len(frames) / len(videos)) if videos else 0
+
+    def angles_in(splits: set[str]) -> int:
+        return sum(len(game["angles"]) for game in new if game["split"] in splits)
+
+    learn, test = {"train", "validation"}, {"test"}
+    subset = {**manifest, "games": new}
+    frames = sample.role_frames(subset, motions, rng, per_angle(learn) * angles_in(learn), per_angle(test) * angles_in(test))
+    quiet = [one for one in kept_moments if not one["dense"] and one["split"] in learn]
+    quiet_games = {one["game_id"] for one in quiet}
+    each = round(len(quiet) / len(quiet_games)) if quiet_games else 0
+    picked = sample.moments(subset, motions, rng, each * sum(1 for game in new if game["split"] in learn))
+    dense_left = len({one["game_id"] for one in kept_moments if one["dense"]})
+    dense = sample.dense_moments(subset, motions, games=max(0, dense_games - dense_left), minutes=dense_minutes)
+    (work / "samples.json").write_text(
+        json.dumps(
+            {
+                "roles": roles + [asdict(one) for one in frames],
+                "moments": kept_moments + [asdict(one) for one in picked + dense],
+            }
+        )
+    )
+    return {
+        "roles": len(frames),
+        "moments": len(picked),
+        "dense": len(dense),
+        "droppedRoles": sum(1 for one in existing["roles"] if one["game_id"] not in keep | wanted),
+        "droppedMoments": sum(1 for one in existing["moments"] if one["game_id"] not in keep | wanted),
+    }
+
+
 def run_prelabel(
     manifest: dict[str, Any],
     detector: Detector,
@@ -146,8 +209,21 @@ def run_prelabel(
     return {"roles": len(samples["roles"]), "moments": len(samples["moments"])}
 
 
-def run_pack(manifest: dict[str, Any], work: Path = WORK) -> dict[str, int]:
+def _batched_ids(batches: Path) -> dict[str, set[str]]:
+    """The item ids already in each kind's batches."""
+    out: dict[str, set[str]] = {}
+    for file in sorted(batches.glob("*/batch.json")) if batches.exists() else []:
+        batch = json.loads(file.read_text())
+        out.setdefault(batch["kind"], set()).update(item["id"] for item in batch["items"])
+    return out
+
+
+def run_pack(manifest: dict[str, Any], work: Path = WORK, only: Sequence[str] | None = None) -> dict[str, int]:
+    """All the batches; with ``only`` (game ids), only those games' items, numbered after the batches already there."""
     samples = json.loads((work / "samples.json").read_text())
+    if only is not None:
+        wanted = set(only)
+        samples = {kind: [one for one in samples[kind] if one["game_id"] in wanted] for kind in ("roles", "moments")}
     detections = json.loads((work / "detections.json").read_text())
     games = {game["gameId"]: game for game in manifest["games"]}
     roles = [
@@ -169,8 +245,15 @@ def run_pack(manifest: dict[str, Any], work: Path = WORK) -> dict[str, int]:
         for moment in samples["moments"]
     ]
     batches = work / "batches"
-    role_batches = write_batches("roles", roles, work / "overlays", batches)
-    moment_batches = write_batches("moments", moments, work / "composites", batches)
+    first = {"roles": 1, "moments": 1}
+    if only is not None:
+        already = _batched_ids(batches)
+        for kind, items in (("roles", roles), ("moments", moments)):
+            if any(item["id"] in already.get(kind, set()) for item in items):
+                raise ValueError(f"some {kind} of {sorted(only)} are already in batches")
+            first[kind] = len(list(batches.glob(f"{kind}-*/batch.json"))) + 1
+    role_batches = write_batches("roles", roles, work / "overlays", batches, first=first["roles"])
+    moment_batches = write_batches("moments", moments, work / "composites", batches, first=first["moments"])
     return {"roleBatches": len(role_batches), "momentBatches": len(moment_batches)}
 
 
