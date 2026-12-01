@@ -44,7 +44,9 @@ tool (an error means it does not). If it exists, an earlier run was cut off:
 keep its labels for the items it already has, unchanged and in the same order,
 and continue from the first item it lacks. Then, after every 10 items, write the
 whole file again with every label so far, in the shape below, so an
-interruption loses little. The last write holds every item.
+interruption loses little. The last write holds every item: before it,
+go down `batch.json` and check that every item's id is in your answer, once,
+in the same order, and label any you skipped.
 
 Write `{{labelsFile}}` in exactly the shape below. Every box has a label and a
 confidence; flagged boxes also have `why`, one sentence on that box's part in
