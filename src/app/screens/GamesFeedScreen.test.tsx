@@ -690,7 +690,8 @@ describe('the games feed', function () {
           awayScore: null,
           homeScore: null,
           status: 'scheduled',
-          startAt: '2026-12-01T20:00:00.000Z',
+          // A week from now: a fixed date passes and leaves Upcoming empty.
+          startAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
           videoCount: 0
         }),
         game('gam_done')
