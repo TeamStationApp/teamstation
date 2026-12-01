@@ -109,8 +109,18 @@ export interface E2eContext {
   signIn: (role: string, on?: any) => Promise<FixtureAccount>
   /** A fresh `+` address on the test mailbox, for anything that sends mail. */
   address: (label: string) => string
-  /** Waits for what the app really sent to an address. Nothing is kept on disk. */
-  mail: (address: string, from: string) => Promise<ReceivedMail>
+  /**
+   * Waits for what the app really sent to an address from `from`, at or
+   * after `options.since` (the scenario attempt's start by default), and
+   * answers the newest such message: a second sign-in code to the same
+   * address is read by passing `since` as the first one's `at` plus one, or
+   * the time just before asking for it. Nothing is kept on disk.
+   */
+  mail: (
+    address: string,
+    from: string,
+    options?: { since?: number }
+  ) => Promise<ReceivedMail>
   /** Attaches the device in `role` through maestro-d, for the run to detach. */
   attach: (role: string, options: Record<string, unknown>) => Promise<any>
   /**
@@ -129,6 +139,8 @@ export interface E2eContext {
 
 export interface ReceivedMail {
   subject: string
+  /** When the stack's mail capture took it, in ms. */
+  at: number
   /** Reads the whole message, which is in memory only. */
   body: () => string
 }

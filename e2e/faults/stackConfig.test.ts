@@ -1,0 +1,168 @@
+import { X509Certificate } from 'node:crypto'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import { expect } from 'chai'
+import { describe, it } from 'mocha'
+
+import { asServerConfig } from '../../src/server/serverConfigSchema'
+import { MAIL_PORT } from './mailCapture'
+import {
+  captureOf,
+  MAIL_CAPTURE_DIR,
+  MAIL_FROM,
+  makeMailCert,
+  rewriteConfigFile,
+  standInConfig
+} from './stackConfig'
+
+const PLACES = '127.0.0.1:9300'
+
+describe('a stack’s server config, pointed at the captures', function () {
+  const written = {
+    smtp: { host: 'smtp.example.com', port: 587, user: 'u', password: 'p' },
+    push: {
+      apns: { keyId: 'k', teamId: 't', p8Key: 'pem', topic: 'app' },
+      fcm: { projectId: 'p', clientEmail: 'e', privateKey: 'pem' },
+      webPush: { publicKey: 'pub', privateKey: 'priv', subject: 'mailto:x' },
+      chatHoldSeconds: 1
+    }
+  }
+
+  it('sends mail to the capture and pushes to the log, with no APNs or FCM keys', function () {
+    const config = standInConfig(written, PLACES, {
+      caFile: '/srv/e2e/app/.e2eMailCapture/cert.pem',
+      pushLog: '/srv/e2e/log/push.log'
+    })
+    expect(config.smtp).deep.equals({
+      host: '127.0.0.1',
+      port: MAIL_PORT,
+      secure: false,
+      user: '',
+      password: '',
+      fromAddress: MAIL_FROM,
+      fromName: 'TeamStation',
+      caFile: '/srv/e2e/app/.e2eMailCapture/cert.pem'
+    })
+    expect(config.push).deep.equals({
+      webPush: written.push.webPush,
+      chatHoldSeconds: 1,
+      logFile: '/srv/e2e/log/push.log'
+    })
+    // The ref's own schema takes it.
+    const parsed = asServerConfig(config)
+    expect(parsed.smtp.caFile).equals('/srv/e2e/app/.e2eMailCapture/cert.pem')
+    expect(parsed.push?.logFile).equals('/srv/e2e/log/push.log')
+  })
+
+  it('leaves mail and pushes as they were without a capture', function () {
+    const config = standInConfig(written, PLACES)
+    expect(config.smtp).deep.equals(written.smtp)
+    expect(config.push).deep.equals(written.push)
+    expect(standInConfig({}, PLACES, { pushLog: '/l' }).smtp).equals(undefined)
+  })
+
+  it('finds the captures it wired, and none it did not', function () {
+    const all = (): boolean => true
+    const wired = standInConfig({}, PLACES, {
+      caFile: '/srv/e2e/app/.e2eMailCapture/cert.pem',
+      pushLog: '/srv/e2e/log/push.log'
+    })
+    expect(captureOf(wired, '/srv/e2e/app', all)).deep.equals({
+      mail: {
+        port: MAIL_PORT,
+        cert: '/srv/e2e/app/.e2eMailCapture/cert.pem',
+        key: '/srv/e2e/app/.e2eMailCapture/key.pem'
+      },
+      pushLog: '/srv/e2e/log/push.log'
+    })
+    // No certificate on disk, or mail sent elsewhere: no mail capture.
+    expect(captureOf(wired, '/srv/e2e/app', () => false).mail).equals(undefined)
+    expect(
+      captureOf(
+        { ...wired, smtp: { ...(wired.smtp as object), port: 587 } },
+        '/srv/e2e/app',
+        all
+      ).mail
+    ).equals(undefined)
+    // A push log beside real APNs or FCM keys is no capture: they would send too.
+    expect(
+      captureOf(
+        { push: { logFile: 'log/push.log', fcm: written.push.fcm } },
+        '/srv/e2e/app',
+        all
+      )
+    ).deep.equals({})
+    expect(
+      captureOf(
+        { push: { logFile: 'log/push.log', fcm: { projectId: '' } } },
+        '/srv/e2e/app',
+        all
+      ).pushLog
+    ).equals('/srv/e2e/app/log/push.log')
+    expect(captureOf(undefined, '/srv/e2e/app', all)).deep.equals({})
+    expect(captureOf({ push: { logFile: '' } }, '/x', all)).deep.equals({})
+  })
+
+  it('makes a certificate for 127.0.0.1 and its key', function () {
+    const dir = mkdtempSync(join(tmpdir(), 'e2e-mail-cert-'))
+    try {
+      const cert = makeMailCert(join(dir, MAIL_CAPTURE_DIR))
+      expect(cert).equals(join(dir, MAIL_CAPTURE_DIR, 'cert.pem'))
+      expect(existsSync(join(dir, MAIL_CAPTURE_DIR, 'key.pem'))).equals(true)
+      const x509 = new X509Certificate(readFileSync(cert))
+      expect(x509.checkIP('127.0.0.1')).equals('127.0.0.1')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('rewrites the file with the captures beside it, and without mail when no certificate is made', function () {
+    const root = mkdtempSync(join(tmpdir(), 'e2e-stack-config-'))
+    try {
+      const app = join(root, 'app')
+      mkdirSync(app)
+      const file = join(app, 'serverConfig.json')
+      writeFileSync(file, JSON.stringify({ listenPort: 9100 }))
+      const made: string[] = []
+      rewriteConfigFile(file, PLACES, dir => {
+        made.push(dir)
+        return join(dir, 'cert.pem')
+      })
+      const config = JSON.parse(readFileSync(file, 'utf8'))
+      expect(made).deep.equals([join(app, MAIL_CAPTURE_DIR)])
+      expect(config.listenPort).equals(9100)
+      expect(config.googlePlaces.baseUrl).equals(`http://${PLACES}`)
+      expect(config.smtp.caFile).equals(join(app, MAIL_CAPTURE_DIR, 'cert.pem'))
+      expect(config.push).deep.equals({
+        logFile: join(root, 'log', 'push.log')
+      })
+
+      writeFileSync(file, JSON.stringify({ listenPort: 9100 }))
+      const said: unknown[] = []
+      const error = console.error
+      console.error = (...args: unknown[]) => said.push(args.join(' '))
+      try {
+        rewriteConfigFile(file, PLACES, () => {
+          throw new Error('EACCES')
+        })
+      } finally {
+        console.error = error
+      }
+      const without = JSON.parse(readFileSync(file, 'utf8'))
+      expect(without.smtp).equals(undefined)
+      expect(without.push.logFile).equals(join(root, 'log', 'push.log'))
+      expect(String(said[0])).contains('no mail capture')
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+})

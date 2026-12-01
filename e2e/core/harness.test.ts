@@ -749,6 +749,74 @@ describe('the harness entry', function () {
     expect(blocked.reason).equals('this stack has no mail capture to read')
   })
 
+  it('answers the newest mail from the sender, and waits past `since` for a second one', async function () {
+    const asked: number[] = []
+    let sent = 1
+    // Later than the attempt's start, as the capture stamps what it takes.
+    const t = Date.now() + 60_000
+    const fetchFn = (async (url: string) => {
+      if (url.includes('/mail?')) {
+        const since = Number(new URL(url).searchParams.get('since'))
+        asked.push(since)
+        // The capture's answer: every message at or after `since`, oldest first.
+        const all = [
+          {
+            at: t,
+            from: 'TeamStation <noreply@teamstation.test>',
+            subject: '111111 is your code',
+            body: 'one'
+          },
+          {
+            at: t + 50,
+            from: 'someone@else.test',
+            subject: 'other',
+            body: 'x'
+          },
+          {
+            at: t + 100,
+            from: 'TeamStation <noreply@teamstation.test>',
+            subject: '222222 is your code',
+            body: 'two'
+          }
+        ].slice(0, sent === 1 ? 2 : 3)
+        sent++
+        return new Response(
+          JSON.stringify({ messages: all.filter(row => row.at >= since) })
+        )
+      }
+      return new Response(JSON.stringify({ errors: [] }))
+    }) as unknown as typeof fetch
+    const stack = {
+      kind: 'isolated' as const,
+      origin: 'https://stack.example.test',
+      services: [],
+      control: { url: 'https://stack.example.test/__e2e/', token: 't' }
+    }
+    const got = await runScenario(
+      specWith(async ctx => {
+        const first = await ctx.mail('e2e+a@example.test', 'noreply@')
+        expect(first.subject).equals('111111 is your code')
+        expect(first.at).equals(t)
+        // Past the first: the second code, once it is there.
+        const second = await ctx.mail('e2e+a@example.test', 'noreply@', {
+          since: first.at + 1
+        })
+        expect(second.subject).equals('222222 is your code')
+        expect(second.body()).equals('two')
+        // From the attempt's start, both are there: the newest is answered.
+        const newest = await ctx.mail('e2e+a@example.test', 'noreply@')
+        expect(newest.at).equals(t + 100)
+      }),
+      'go',
+      handoff({ stack }),
+      { maestro: fakeClient([]) },
+      { ...deps, fetchFn, mailWaitMs: 5, mailPollMs: 1 }
+    )
+    expect(got.status, got.reason).equals('passed')
+    expect(asked[1]).equals(t + 1)
+    expect(asked.at(-1)).equals(asked[0])
+  })
+
   it('names a role it has no device for, and keeps evidence of a failed checkpoint', async function () {
     const given = handoff()
     const result = await runScenario(
