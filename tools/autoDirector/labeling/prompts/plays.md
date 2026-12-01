@@ -26,8 +26,17 @@ judge from what each picture actually shows.
 
 The batch is `{{batchDir}}`. Read `{{batchDir}}/batch.json` first: it lists each
 item's `id`, its `image` (a file in the same folder) and its `angles`, each with
-its `letter` and how many `paths` are drawn on it. Then open every image with the
-Read tool and look at every camera's paths before answering for it.
+its `letter` and how many `paths` are drawn on it, and the scorebook's `game`
+state at the moment. Then open every image with the Read tool and look at every
+camera's paths before answering for it.
+
+The scene context below is written for labelers naming boxes. Here there are no
+boxes to name: use its scorebook, its phases and its rules on where the game
+ball can be to decide which path is the game ball and what the game is doing.
+A moment the scene context would call `warmup` or `notInGame` is `between` here,
+and none of its paths is the game ball.
+
+{{sceneContext}}
 
 The director follows these rules:
 
