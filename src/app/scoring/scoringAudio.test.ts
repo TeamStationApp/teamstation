@@ -115,6 +115,58 @@ describe('synthesized scoring sound', function () {
       failing.prepare()
     }).not.throws()
   })
+  it('plays the cue of the gesture that unlocks the sound once the context resumes', async function () {
+    const started: string[] = []
+    let finishResume: () => void = () => undefined
+    const context = {
+      state: 'suspended',
+      sampleRate: 8000,
+      destination: {},
+      // A browser resumes later: the pitch's release cue comes first.
+      resume: async () => {
+        await new Promise<void>(resolve => {
+          finishResume = () => {
+            context.state = 'running'
+            resolve()
+          }
+        })
+      },
+      createBuffer: (_channels: number, length: number) => {
+        const samples = new Float32Array(length)
+        return { getChannelData: () => samples, length }
+      },
+      createBufferSource: () => {
+        const source = {
+          connect() {},
+          disconnect() {},
+          start() {
+            started.push(String(source.buffer?.length))
+          },
+          stop() {},
+          buffer: null as { length: number } | null
+        }
+        return source
+      }
+    }
+    const audio = makeScoringAudio(() => context as unknown as AudioContext)
+    audio.prepare()
+    // Before any gesture nothing plays, then or later.
+    audio.cue('pop')
+    audio.unlock()
+    audio.cue('swish')
+    expect(started).deep.equals([])
+    finishResume()
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(started).has.length(1)
+    // A cue waiting on a resume that a stop overtakes is dropped with it.
+    context.state = 'suspended'
+    audio.unlock()
+    audio.cue('bat')
+    audio.stop()
+    finishResume()
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(started).has.length(1)
+  })
   it('contains unlock and playback failures without affecting scoring', function () {
     let attempts = 0
     const audio = makeScoringAudio(() => {

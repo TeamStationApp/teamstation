@@ -8,9 +8,15 @@ export function makeScoringAudio(
 ): ScoringAudio {
   let context: AudioContext | undefined
   let enabled = true
+  // The resume the first gesture started: the press that unlocks the sound
+  // also cues it (a pitch's release), before the context is running.
+  let resuming: Promise<void> | undefined
+  // Bumped by stop, so a cue waiting on that resume is dropped with the rest.
+  let generation = 0
   const voices = new Set<AudioBufferSourceNode>()
   const buffers = new Map<ScoringCue, AudioBuffer>()
   const stop = (): void => {
+    generation++
     for (const voice of voices) {
       try {
         voice.stop()
@@ -31,6 +37,22 @@ export function makeScoringAudio(
     }
     return buffer
   }
+  const play = (kind: ScoringCue, audio: AudioContext): void => {
+    try {
+      if (voices.size >= 4) stop()
+      const source = audio.createBufferSource()
+      source.buffer = bufferOf(kind, audio)
+      source.connect(audio.destination)
+      voices.add(source)
+      source.onended = () => {
+        voices.delete(source)
+        source.disconnect()
+      }
+      source.start()
+    } catch {
+      /* Sound failure never blocks scoring. */
+    }
+  }
   return {
     // A context made without a gesture stays suspended until `unlock`.
     prepare() {
@@ -45,7 +67,7 @@ export function makeScoringAudio(
       try {
         context ??= createContext()
         if (context.state === 'suspended')
-          context.resume().catch(() => undefined)
+          resuming = context.resume().catch(() => undefined)
       } catch {
         /* Retry on a later user gesture. */
       }
@@ -56,21 +78,21 @@ export function makeScoringAudio(
     },
     stop,
     cue(kind) {
-      if (!enabled || context?.state !== 'running') return
-      try {
-        if (voices.size >= 4) stop()
-        const source = context.createBufferSource()
-        source.buffer = bufferOf(kind, context)
-        source.connect(context.destination)
-        voices.add(source)
-        source.onended = () => {
-          voices.delete(source)
-          source.disconnect()
-        }
-        source.start()
-      } catch {
-        /* Sound failure never blocks scoring. */
+      const audio = context
+      if (!enabled || audio == null) return
+      if (audio.state === 'running') {
+        play(kind, audio)
+        return
       }
+      // Only a cue on the unlocking gesture waits for its resume; none plays
+      // before a gesture.
+      const waited = generation
+      resuming
+        ?.then(() => {
+          if (enabled && waited === generation && audio.state === 'running')
+            play(kind, audio)
+        })
+        .catch(() => undefined)
     }
   }
 }
