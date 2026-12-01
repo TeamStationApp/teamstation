@@ -85,11 +85,16 @@ describe('theme tokens', function () {
     }
   })
 
-  it('reads white on the hero’s Replay green in both themes, and on the ballpark’s Live red', function () {
+  it('reads white on the hero’s Live red and Replay green in both themes', function () {
     for (const theme of [tsBallpark, tsDark]) {
-      expect(theme.replayActionColor).match(/^#[0-9A-Fa-f]{6}$/)
-      expect(contrast('#FFFFFF', theme.replayActionColor)).at.least(4.5)
+      for (const fill of [theme.liveActionColor, theme.replayActionColor]) {
+        expect(fill).match(/^#[0-9A-Fa-f]{6}$/)
+        expect(contrast('#FFFFFF', fill)).at.least(4.5)
+      }
     }
-    expect(contrast('#FFFFFF', tsBallpark.liveColor)).at.least(4.5)
+  })
+
+  it('keeps the ballpark’s Live button the red of its live marks', function () {
+    expect(tsBallpark.liveActionColor).equals(tsBallpark.liveColor)
   })
 })

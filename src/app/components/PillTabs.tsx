@@ -405,7 +405,7 @@ const getStyles = cacheStyles((theme: Theme) => ({
     backgroundColor: theme.pillActiveBackground
   },
   pillLive: {
-    backgroundColor: theme.liveColor
+    backgroundColor: theme.liveActionColor
   },
   pillReplay: {
     backgroundColor: theme.replayActionColor

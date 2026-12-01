@@ -109,7 +109,7 @@ describe('the game hero’s Live / Replay button', function () {
       getComputedStyle(labelOf(face)).color
     ])
     expect(colours).deep.equals([
-      [hexToRgb(tsBallpark.liveColor), 'rgb(255, 255, 255)'],
+      [hexToRgb(tsBallpark.liveActionColor), 'rgb(255, 255, 255)'],
       [hexToRgb(tsBallpark.replayActionColor), 'rgb(255, 255, 255)'],
       [
         hexToRgb(tsBallpark.pillActiveBackground),

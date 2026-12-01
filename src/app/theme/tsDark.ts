@@ -132,6 +132,8 @@ export const tsDark: Theme = {
   addEventCardTextColor: '#000000',
   linkTextColor: palette.blue,
   liveColor: palette.coralRed,
+  // Coral is too light for a white label (3.8:1); crimson reads at 6.5:1.
+  liveActionColor: palette.crimson,
   replayActionColor: palette.deepGreen,
   scheduledColor: palette.tsMediumOlive,
 

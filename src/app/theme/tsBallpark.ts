@@ -166,6 +166,7 @@ export const tsBallpark: Theme = {
   addEventCardTextColor: '#FFFFFF',
   linkTextColor: palette.blue,
   liveColor: palette.liveRed,
+  liveActionColor: palette.liveRed,
   replayActionColor: palette.replayGreen,
   scheduledColor: palette.ash,
 
