@@ -41,6 +41,19 @@ export const ZONES = [
   'home',
   'unknown'
 ] as const
+export const PHASES = [
+  'set',
+  'pitch',
+  'inPlay',
+  'playAtBase',
+  'dead',
+  'warmup',
+  'notInGame'
+] as const
+export const METHODS = ['census', 'story', 'skeptic'] as const
+export type Method = (typeof METHODS)[number]
+/** A box under this confidence says why, and goes to the panel. */
+export const WHY_BELOW = 0.7
 export const RULES = [
   'pitcherCatcher',
   'ballZone',
@@ -59,6 +72,10 @@ export interface RoleItem {
   id: string
   image: string
   boxes: Array<{ n: number; cls: string; xyxy: number[] }>
+  gameId?: string
+  split?: string
+  /** On a panel batch: the box numbers in question. */
+  flagged?: number[]
 }
 
 export interface MomentItem {
@@ -79,11 +96,13 @@ export interface PlayItem {
   }>
 }
 
-export type BatchKind = 'roles' | 'moments' | 'plays'
+export type BatchKind = 'roles' | 'rolesPanel' | 'moments' | 'plays'
 
 export interface Batch {
   batch: string
   kind: BatchKind
+  /** A panel batch's method, which picks its prompt. */
+  method?: Method
   items: Array<RoleItem | MomentItem | PlayItem>
 }
 
@@ -109,13 +128,79 @@ function exactKeys(
   if (missing.length > 0) errors.push(`${where}: missing ${missing.join(', ')}`)
 }
 
+function checkConfidence(
+  value: unknown,
+  where: string,
+  errors: string[]
+): void {
+  if (typeof value !== 'number' || value < 0 || value > 1) {
+    errors.push(`${where}: confidence must be a number from 0 to 1`)
+  }
+}
+
+function checkScene(scene: unknown, where: string, errors: string[]): void {
+  if (!isObject(scene)) {
+    errors.push(`${where}: scene must be an object`)
+    return
+  }
+  exactKeys(
+    scene,
+    ['phase', 'infield', 'defenders', 'runners', 'note'],
+    `${where} scene`,
+    errors
+  )
+  if (!(PHASES as readonly string[]).includes(String(scene.phase))) {
+    errors.push(
+      `${where}: scene.phase ${JSON.stringify(scene.phase)} is not one of ${PHASES.join(', ')}`
+    )
+  }
+  for (const count of ['infield', 'defenders', 'runners']) {
+    const value = scene[count]
+    if (!Number.isInteger(value) || Number(value) < 0)
+      errors.push(`${where}: scene.${count} must be a whole number`)
+  }
+  if (typeof scene.note !== 'string')
+    errors.push(`${where}: scene.note must be a sentence`)
+}
+
+function checkUnboxed(value: unknown, where: string, errors: string[]): void {
+  if (!Array.isArray(value)) {
+    errors.push(`${where}: ballsUnboxed must be a list, [] when there are none`)
+    return
+  }
+  for (const [index, ball] of value.entries()) {
+    const at = `${where} ballsUnboxed ${index + 1}`
+    if (!isObject(ball)) {
+      errors.push(`${at}: not an object`)
+      continue
+    }
+    exactKeys(ball, ['point', 'gameBall'], at, errors)
+    const point = ball.point
+    if (
+      !Array.isArray(point) ||
+      point.length !== 2 ||
+      !point.every(v => typeof v === 'number')
+    )
+      errors.push(`${at}: point must be [x, y]`)
+    if (typeof ball.gameBall !== 'boolean')
+      errors.push(`${at}: gameBall must be true or false`)
+  }
+}
+
+/**
+ * A scene-first role answer: the scene, then every box with a label and a
+ * confidence, a `why` under 0.7 (and on every box the panel was asked about),
+ * and `gameBall` on exactly the `ball` boxes.
+ */
 function checkRole(
   item: RoleItem,
   label: Json,
   where: string,
   errors: string[]
 ): void {
-  exactKeys(label, ['id', 'boxes', 'ballUnboxed', 'ballPoint'], where, errors)
+  exactKeys(label, ['id', 'scene', 'boxes', 'ballsUnboxed'], where, errors)
+  checkScene(label.scene, where, errors)
+  const flagged = new Set(item.flagged ?? [])
   const boxes = Array.isArray(label.boxes) ? label.boxes : []
   if (!Array.isArray(label.boxes)) errors.push(`${where}: boxes is not a list`)
   const seen = new Set<number>()
@@ -125,7 +210,14 @@ function checkRole(
       errors.push(`${at}: not an object`)
       continue
     }
-    exactKeys(box, ['n', 'label'], at, errors)
+    const confidence = box.confidence
+    const needsWhy =
+      flagged.has(Number(box.n)) ||
+      (typeof confidence === 'number' && confidence < WHY_BELOW)
+    const keys = ['n', 'label', 'confidence']
+    if (box.label === 'ball') keys.push('gameBall')
+    if (needsWhy || 'why' in box) keys.push('why')
+    exactKeys(box, keys, at, errors)
     const prior = item.boxes.find(one => one.n === box.n)
     if (prior == null) {
       errors.push(`${at}: box ${String(box.n)} is not in the batch`)
@@ -139,24 +231,16 @@ function checkRole(
         `${at}: ${JSON.stringify(box.label)} is not one of ${allowed.join(', ')}`
       )
     }
+    checkConfidence(confidence, at, errors)
+    if (box.label === 'ball' && typeof box.gameBall !== 'boolean')
+      errors.push(`${at}: gameBall must be true or false`)
+    if ('why' in box && typeof box.why !== 'string')
+      errors.push(`${at}: why must be a sentence`)
   }
   const unlabeled = item.boxes.filter(one => !seen.has(one.n)).map(one => one.n)
   if (unlabeled.length > 0)
     errors.push(`${where}: boxes ${unlabeled.join(', ')} have no label`)
-  if (typeof label.ballUnboxed !== 'boolean') {
-    errors.push(`${where}: ballUnboxed must be true or false`)
-  } else if (label.ballUnboxed) {
-    const point = label.ballPoint
-    if (
-      !Array.isArray(point) ||
-      point.length !== 2 ||
-      !point.every(v => typeof v === 'number')
-    ) {
-      errors.push(`${where}: ballPoint must be [x, y] when ballUnboxed is true`)
-    }
-  } else if (label.ballPoint !== null) {
-    errors.push(`${where}: ballPoint must be null when ballUnboxed is false`)
-  }
+  checkUnboxed(label.ballsUnboxed, where, errors)
 }
 
 function checkMoment(
@@ -256,7 +340,16 @@ function checkPlay(
 export function validate(batch: Batch, labels: unknown): string[] {
   const errors: string[] = []
   if (!isObject(labels)) return ['the file is not a JSON object']
-  exactKeys(labels, ['batch', 'kind', 'labels'], 'file', errors)
+  exactKeys(
+    labels,
+    batch.kind === 'rolesPanel'
+      ? ['batch', 'kind', 'method', 'labels']
+      : ['batch', 'kind', 'labels'],
+    'file',
+    errors
+  )
+  if (batch.kind === 'rolesPanel' && labels.method !== batch.method)
+    errors.push(`file: method must be ${String(batch.method)}`)
   if (labels.batch !== batch.batch)
     errors.push(`file: batch must be ${batch.batch}`)
   if (labels.kind !== batch.kind)
@@ -277,7 +370,7 @@ export function validate(batch: Batch, labels: unknown): string[] {
       errors.push(`${where}: id is ${JSON.stringify(label.id)}`)
       continue
     }
-    if (batch.kind === 'roles')
+    if (batch.kind === 'roles' || batch.kind === 'rolesPanel')
       checkRole(item as RoleItem, label, where, errors)
     else if (batch.kind === 'plays')
       checkPlay(item as PlayItem, label, where, errors)

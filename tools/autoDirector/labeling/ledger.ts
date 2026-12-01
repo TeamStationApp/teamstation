@@ -143,7 +143,8 @@ export function renderPrompt(
   name: string,
   batchesDir: string,
   labelsDir: string,
-  entry: Entry
+  entry: Entry,
+  sceneContext = ''
 ): string {
   const retry =
     entry.errors.length === 0
@@ -157,6 +158,7 @@ export function renderPrompt(
           ...entry.errors.slice(0, 40).map(error => `- ${error}`)
         ].join('\n')
   return template
+    .replaceAll('{{sceneContext}}', sceneContext.trim())
     .replaceAll('{{batchDir}}', join(batchesDir, name))
     .replaceAll('{{labelsFile}}', join(labelsDir, `${name}.json`))
     .replaceAll('{{batch}}', name)
