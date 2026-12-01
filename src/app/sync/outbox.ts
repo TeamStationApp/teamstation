@@ -4105,9 +4105,12 @@ export class Outbox {
         else if (waiting.chains.size === 0) this.idle = true
         // A chain a 5xx sent back goes again on its own backoff: nothing
         // else may come to wake it while the app stays open, and another
-        // chain's sends never end it early.
+        // chain's sends never end it early. A wait that ran out while the
+        // pick ran goes now: a timer wakes the queue on a whole millisecond,
+        // which can be a fraction before the wait it was set for is over.
         const left = this.waitingChains(new Set()).soonest
         if (left != null) this.schedule(left)
+        else if (waiting.chains.size > 0) this.schedule(0)
         return
       }
       // The saves sent together, or the row alone, under the key it goes with.

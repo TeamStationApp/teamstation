@@ -213,8 +213,8 @@ describe('the phone outbox', function () {
     handler: Handler,
     /** Stands between the client and its file, when given. */
     wrap?: (store: DocumentStore) => DocumentStore,
-    /** The queue's other options: how it judges an older build's save. */
-    outbox: Pick<OutboxOptions, 'olderSave' | 'rebuildEvents'> = {},
+    /** The queue's other options: an older build's save, the jitter. */
+    outbox: Pick<OutboxOptions, 'olderSave' | 'rebuildEvents' | 'random'> = {},
     /** How long a send waits for an answer to begin, when not the app's. */
     requestDeadlineMs?: number,
     /** Told when a request misses its deadline or a give-up cuts it off. */
@@ -3913,10 +3913,17 @@ describe('the phone outbox', function () {
    */
   async function timersOnly(
     p: ReturnType<typeof phone>,
-    ms: number
+    ms: number,
+    /**
+     * A browser's timers: setTimeout's delay is a whole number, so a timer
+     * goes off in the millisecond its delay was cut down to.
+     */
+    whole = false
   ): Promise<void> {
     const until = p.clock.now + ms
     const ran = new Set<number>()
+    const due = (timer: { ms: number; at: number }): number =>
+      timer.at + (whole ? Math.trunc(timer.ms) : timer.ms)
     const rest = async (): Promise<void> => {
       for (let i = 0; i < 10; i++)
         await new Promise(resolve => setTimeout(resolve, 2))
@@ -3926,11 +3933,11 @@ describe('the phone outbox', function () {
       const live = p.timers
         .map((timer, index) => ({ timer, index }))
         .filter(({ timer, index }) => timer.cleared == null && !ran.has(index))
-        .sort((a, b) => a.timer.at + a.timer.ms - (b.timer.at + b.timer.ms))
+        .sort((a, b) => due(a.timer) - due(b.timer))
       const next = live[0]
-      if (next == null || next.timer.at + next.timer.ms > until) break
+      if (next == null || due(next.timer) > until) break
       ran.add(next.index)
-      p.clock.now = Math.max(p.clock.now, next.timer.at + next.timer.ms)
+      p.clock.now = Math.max(p.clock.now, due(next.timer))
       next.timer.run()
       await rest()
     }
@@ -4167,6 +4174,42 @@ describe('the phone outbox', function () {
         .map(call => call.path)
         .filter(path => path === '/games/g1/events')
     ).length(2)
+  })
+
+  it('resends a refused edit when its retry timer fires just before the wait ends and the pick runs past it', async function () {
+    let failing = true
+    // The page is busy, as when the scoring screen closes: each transaction
+    // ends a millisecond on.
+    let busy = false
+    const p = phone(
+      server({ '/games/g1/events': eventsDoc('g1', 'D0') }, () =>
+        failing
+          ? refusal(500, 'internal', 'It broke')
+          : { body: eventsDoc('g1', 'D1', [play(0), play(1)]) }
+      ),
+      store => ({
+        ...store,
+        atomically: async work => {
+          const result = await store.atomically(work)
+          if (busy) p.clock.now += 1
+          return result
+        }
+      }),
+      // A jitter that makes the wait a fraction of a millisecond longer
+      // than the whole number the browser's timer waits.
+      { random: () => 0.537 }
+    )
+    await p.client.gameEvents('g1')
+    await p.client.saveGameEvents('g1', { plays: [play(1)], remove: [] })
+    await p.client.drainOutbox()
+    expect(p.posts()).length(1)
+    expect(p.rows()).length(1)
+    // The server is back; only the queue's own timers wake it from here.
+    failing = false
+    busy = true
+    await timersOnly(p, BACKOFF_MS[0] * (1 + JITTER) + 50, true)
+    expect(p.posts()).length(2)
+    expect(p.rows()).deep.equals([])
   })
 
   it('ends a wait no signal began once a request works', async function () {
