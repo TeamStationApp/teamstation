@@ -100,6 +100,7 @@ export const SERVER_CODE_FILES = new Set([
   'server/dev/fixtures/pendingHistory.js',
   'server/dev/fixtures/refreshNotices.js',
   'server/dev/fixtures/replayGames.js',
+  'server/dev/fixtures/scoringField.js',
   'server/dev/fixtures/scoringGame.js',
   'server/dev/fixtures/scoringPreview.js',
   'server/dev/fixtures/scoringSheets.js',
