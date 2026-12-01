@@ -16,6 +16,7 @@ import { tsBallpark } from '../theme/tsBallpark'
 import { tsDark } from '../theme/tsDark'
 import { ChatAttentionControl } from './ChatAttentionControl'
 import { ChatConversationIdentity } from './ChatConversationIdentity'
+import * as HistoryList from './ChatHistoryList'
 import { ChatInfoScreen } from './ChatInfoScreen'
 import { ChatListScreen } from './ChatListScreen'
 import { ChatOverlayHost } from './ChatOverlayHost'
@@ -3138,5 +3139,106 @@ describe('a chat that could not be opened', function () {
     } finally {
       globalThis.setInterval = realInterval
     }
+  })
+})
+
+/** A browser's history with a phone list's end: an inset outside the rows. */
+const noEndPadding = (): number => 0
+function usePhoneKeyboard(
+  options: Parameters<typeof HistoryList.useChatHistoryKeyboard>[0]
+): ReturnType<typeof HistoryList.useChatHistoryKeyboard> {
+  return {
+    ...HistoryList.useChatHistoryKeyboard(options),
+    managesEndInset: true,
+    endPadding: noEndPadding
+  }
+}
+describe('a phone reader restored near the end before its end clearance', function () {
+  it('reaches its saved place once the list’s own end inset lands', async function () {
+    // The phone's list keeps the composer and tab bar clearance as its own
+    // scroll inset, which reaches the range after the rows themselves.
+    const savedPlatform = Object.getOwnPropertyDescriptor(Platform, 'OS')!
+    Object.defineProperty(Platform, 'OS', {
+      configurable: true,
+      value: 'android'
+    })
+    restorePlatform = () => {
+      Object.defineProperty(Platform, 'OS', savedPlatform)
+    }
+    restore = measureChatTestViewport({ width: 390, height: 844 })
+    const current = message({ id: 'msg_near_end_reader', seq: 300 })
+    const state = fixture(view({ messages: [current] }))
+    const workspace = newChatWorkspaceState()
+    // Within one end clearance of the last row, as the person left it.
+    const rowY = 2280
+    const saved = { id: current.id, relativeY: 300 }
+    workspace.drafts.set('cnv_1', {
+      text: '',
+      picked: [],
+      scrollOffset: rowY - saved.relativeY,
+      hasScrollPosition: true,
+      followNewest: false,
+      scrollAnchor: saved
+    })
+    const owner = new ChatDraftOwner(workspace)
+    const node = await render(
+      React.cloneElement(screen(state.engine, owner), {
+        historyKeyboard: usePhoneKeyboard
+      })
+    )
+    const history = node.querySelector<HTMLElement>(
+      '[data-testid="chat-message-history"]'
+    )!
+    const content = history.firstElementChild as HTMLElement
+    const row = node.querySelector<HTMLElement>(
+      `[data-testid="chat-message-row-${current.id}"]`
+    )!
+    const composer = node.querySelector<HTMLElement>(
+      '[data-testid="chat-composer-band"]'
+    )!
+    // The rows alone; the end inset is outside the scroll content.
+    const rows = 2600
+    type Measure = (
+      done: (x: number, y: number, width: number, height: number) => void
+    ) => void
+    const windowAt = (target: HTMLElement, top: () => number): void => {
+      Object.defineProperty(target, 'measureInWindow', {
+        configurable: true,
+        get: (): Measure => done => {
+          done(0, top(), 360, 100)
+        },
+        set: () => {}
+      })
+    }
+    windowAt(row, () => rowY - history.scrollTop)
+    windowAt(content, () => -history.scrollTop)
+    const moves: number[] = []
+    history.scroll = options => {
+      const top = Math.max(0, (options as ScrollToOptions).top ?? 0)
+      moves.push(top)
+      history.scrollTop = top
+      readingCallbacks(history).onScroll(nativeEvent(top))
+    }
+    await layout(row, rowY, 100)
+    await act(async () => {
+      readingCallbacks(history).onContentSizeChange(360, rows)
+      await wait()
+    })
+    await layout(history, 0, 844)
+    await until(() => moves.length > 0 && history.scrollTop < rowY - 300)
+    const capped = history.scrollTop
+    expect(
+      capped,
+      'Restored before the composer is measured: short of the saved place'
+    ).lessThan(rowY - saved.relativeY)
+    expect(
+      owner.draft('cnv_1').scrollAnchor,
+      'Held short, the reader keeps its saved place'
+    ).deep.equals(saved)
+    // The composer is measured: the end clearance arrives.
+    await layout(composer, 0, 300)
+    await until(() => history.scrollTop === rowY - saved.relativeY)
+    expect(owner.draft('cnv_1').scrollAnchor).deep.equals(saved)
+    expect(owner.draft('cnv_1').followNewest).equals(false)
   })
 })

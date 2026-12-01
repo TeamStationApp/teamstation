@@ -139,6 +139,8 @@ export interface ConversationScreenProps {
   files?: ConversationFiles
   /** Swipe a message right to reply; on phones by default. */
   swipe?: boolean
+  /** The history's keyboard coordination; the platform's by default. */
+  historyKeyboard?: typeof useChatHistoryKeyboard
   embedded?: boolean
   /** Wide workspaces keep their identity inside the conversation pane. */
   paneHeader?: boolean
@@ -544,7 +546,8 @@ export function ConversationScreen(
   const [reacting, setReacting] = useState<MessageView | undefined>(undefined)
   // Scenes with their own fields (mention search, emoji search) take the
   // keyboard back, so Android resizes the window for them as it did before.
-  const keyboard = useChatHistoryKeyboard({
+  const useKeyboard = props.historyKeyboard ?? useChatHistoryKeyboard
+  const keyboard = useKeyboard({
     closedClearance: viewport.closedClearance,
     keyboardOffset: viewport.keyboardOffset,
     attachmentHandoff: viewport.attachmentHandoff,
@@ -726,6 +729,10 @@ export function ConversationScreen(
   const settlingAnchor = useRef<
     { anchor: { id: string; relativeY: number }; checks: number } | undefined
   >(undefined)
+  // The saved reader a restoration left short of its place, until it lands.
+  const heldShort = useRef<{ id: string; relativeY: number } | undefined>(
+    undefined
+  )
   const lastScrollOffset = useRef(0)
   const exhaustedPageRestorer = useRef<() => void>(() => {})
   const atBottom = useRef(
@@ -1353,14 +1360,22 @@ export function ConversationScreen(
   }
   const rememberPosition = (
     requestedOffset: number,
-    anchor = scrolled.current.anchor
+    anchor = scrolled.current.anchor,
+    saved = false
   ): number => {
     const target = reachableOffset(requestedOffset)
-    if (anchor != null && target !== requestedOffset)
-      anchor = {
-        ...anchor,
-        relativeY: anchor.relativeY + requestedOffset - target
-      }
+    if (saved) heldShort.current = undefined
+    if (anchor != null && target !== requestedOffset) {
+      // A phone's list adds the end clearance (composer, tab bar) as its own
+      // inset, which can reach the recorded range after the rows. A saved
+      // reader cut short keeps its place until that clearance lands.
+      if (saved && managesEndInset) heldShort.current = anchor
+      else
+        anchor = {
+          ...anchor,
+          relativeY: anchor.relativeY + requestedOffset - target
+        }
+    }
     restoreTarget.current = target
     scrolled.current.offset = target
     scrolled.current.hasPosition = true
@@ -1487,7 +1502,8 @@ export function ConversationScreen(
           if (Math.abs(drift) > 1) {
             const target = rememberPosition(
               lastScrollOffset.current + drift,
-              anchor
+              anchor,
+              true
             )
             scroller.current?.scrollTo({ y: target, animated: false })
           }
@@ -1530,7 +1546,8 @@ export function ConversationScreen(
         if (y == null || cancelled() || restoreAnchorDirty.current) return
         const target = rememberPosition(
           Math.max(0, y - anchor.relativeY),
-          anchor
+          anchor,
+          true
         )
         scroller.current?.scrollTo({ y: target, animated: false })
       })
@@ -1900,8 +1917,27 @@ export function ConversationScreen(
     if (
       previous.top === viewport.readableTop &&
       (previous.bottom === viewport.contentBottom || managesEndInset)
-    )
+    ) {
+      // The list's own end inset grew: a saved reader held short of its place
+      // can reach it now. A keyboard or drawer lifts the end on its own.
+      const short = heldShort.current
+      const saved = restoreAnchor.current
+      if (
+        viewport.contentBottom > previous.bottom &&
+        short != null &&
+        saved?.id === short.id &&
+        saved.relativeY === short.relativeY &&
+        !viewport.softwareKeyboardOpen &&
+        !composerOverlay &&
+        mounted.current &&
+        paneActive.current &&
+        menuReading.current == null &&
+        !scrolled.current.followNewest &&
+        !atBottom.current
+      )
+        restoreForGeometry.current()
       return
+    }
     if (!mounted.current || !paneActive.current) return
     if (!scrolled.current.hasPosition) {
       // RNW observes only the content box, so this padding-only change never
@@ -1948,6 +1984,8 @@ export function ConversationScreen(
   }, [
     viewport.readableTop,
     viewport.contentBottom,
+    viewport.softwareKeyboardOpen,
+    composerOverlay,
     theme,
     managesEndInset,
     insetOutsideContent
