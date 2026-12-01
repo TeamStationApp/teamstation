@@ -407,6 +407,38 @@ export async function tapControl(app: PlaysApp, name: string): Promise<void> {
   }
 }
 
+/**
+ * Taps the scorer's control as `tapControl` does and returns the time the
+ * scorer's page took the tap (its `pointerdown`, by the page's clock, which is
+ * this host's: the browser runs beside the runner). That can be well after
+ * the call began: maestro-d waits for the scorer's field to settle after the
+ * last pitch before it taps.
+ */
+export async function tapControlAt(
+  app: PlaysApp,
+  name: string
+): Promise<number> {
+  await app.web.page.evaluate(() => {
+    const page = window as unknown as { tappedAt?: number }
+    page.tappedAt = undefined
+    document.addEventListener(
+      'pointerdown',
+      () => {
+        page.tappedAt = Date.now()
+      },
+      { capture: true, once: true }
+    )
+  })
+  await tapControl(app, name)
+  // No `??` in the page: it has no sucrase helpers.
+  const at = await app.web.page.evaluate(() => {
+    const tapped = (window as unknown as { tappedAt?: number }).tappedAt
+    return typeof tapped === 'number' ? tapped : null
+  })
+  if (at == null) throw new Error(`the scorer's page took no tap on ${name}`)
+  return at
+}
+
 /** The first Undo control's name: `Undo Ball`. */
 export async function undoName(app: PlaysApp): Promise<string> {
   return await app.web.page.evaluate(() => {
@@ -435,6 +467,10 @@ export async function hasControl(
 /**
  * The scorer records a hit up the middle: swing in play, the outcome, the
  * center fielder placed and the offered trajectory, and the at-bat finished.
+ * The correction window finishes the at-bat by itself when its countdown
+ * (`CORRECTION_WINDOW_MS`) runs out, which on a slow host can come before
+ * the tap on "Finish at-bat" lands; the at-bat is recorded either way, so a
+ * tap that finds the window already closed is not a failure.
  */
 export async function scoreHit(
   app: PlaysApp,
@@ -456,8 +492,26 @@ export async function scoreHit(
   const field = maestroDriver(app.m)
   await placeFielder(field, 'CF')
   await setTrajectory(field)
-  await app.until('Finish at-bat', async () =>
-    (await hasControl(app, 'Finish at-bat')) ? true : undefined
+  // Closed: the pitch controls are back, and Finish is gone.
+  const closed = async (): Promise<boolean> =>
+    !(await hasControl(app, 'Finish at-bat')) && (await hasControl(app, 'Ball'))
+  const open = await app.until(
+    'Finish at-bat, or the at-bat closed',
+    async () =>
+      (await hasControl(app, 'Finish at-bat'))
+        ? true
+        : (await closed())
+          ? false
+          : undefined
   )
-  await tapControl(app, 'Finish at-bat')
+  if (open) {
+    try {
+      await tapControl(app, 'Finish at-bat')
+    } catch (error) {
+      if (!(await closed())) throw error
+    }
+  }
+  await app.until('the at-bat closed', async () =>
+    (await closed()) ? true : undefined
+  )
 }

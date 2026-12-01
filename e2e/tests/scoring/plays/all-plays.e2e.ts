@@ -16,6 +16,7 @@ import {
   scoreHit,
   screenRecorder,
   tapControl,
+  tapControlAt,
   undoName,
   wheel,
   WIDE
@@ -449,33 +450,37 @@ export default defineE2e({
           `viewer: Plays open at its end, line ${muncy} in progress with 1 pitch, no button`
         )
 
-        /** A scorer's tap, then the viewer's line until it has `pitches`. */
+        /**
+         * A scorer's tap, then the viewer's line until it has `pitches`: the
+         * time from the tap landing on the scorer's page to the viewer's row,
+         * and how long the tap call waited before it landed.
+         */
         const pitchAndSee = async (
           control: string,
           line: number,
           pitches: number
-        ): Promise<number> => {
-          const tapped = Date.now()
-          await tapControl(scorer, control)
+        ): Promise<{ lag: number; waited: number }> => {
+          const called = Date.now()
+          const tapped = await tapControlAt(scorer, control)
           await viewer.until(
             `pitch ${pitches} on the viewer's line`,
             async () =>
               (await pitchCount(viewer, line)) >= pitches ? true : undefined,
             15000
           )
-          return Date.now() - tapped
+          return { lag: Date.now() - tapped, waited: tapped - called }
         }
         for (const [control, pitches] of [
           ['Ball', 2],
           ['Called Strike', 3]
         ] as const) {
-          const lag = await pitchAndSee(control, muncy, pitches)
+          const { lag, waited } = await pitchAndSee(control, muncy, pitches)
           expect(lag, `${control} reached the viewer`).lessThan(3000)
           await viewer.until('the page at its end', async () =>
             (await atEnd(viewer)) ? true : undefined
           )
           note(
-            `scorer: ${control}; viewer: pitch ${pitches} in ${lag} ms, at the end`
+            `scorer: ${control} (the tap landed ${waited} ms after the call); viewer: pitch ${pitches} in ${lag} ms from the tap, at the end`
           )
         }
 
