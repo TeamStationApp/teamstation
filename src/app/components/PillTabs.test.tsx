@@ -289,6 +289,36 @@ describe('PillTabs', function () {
     )
   })
 
+  it('dims a toned pill while it is pressed, as an unselected one, and not a selected tab', async function () {
+    const container = await render(
+      <>
+        <PillButton label="Live" tone="live" testID="toned" />
+        <PillButton label="Idle" selected={false} testID="idle" />
+        <PillButton label="Selected" testID="selected" />
+      </>
+    )
+    const opacities: string[] = []
+    for (const id of ['toned', 'idle', 'selected']) {
+      const pill = container.querySelector<HTMLElement>(`[data-testid="${id}"]`)
+      if (pill == null) throw new Error(`no ${id} pill`)
+      const mouse = (type: string): void => {
+        pill.dispatchEvent(
+          new window.MouseEvent(type, { bubbles: true, button: 0 })
+        )
+      }
+      // React Native Web holds a press back 50 ms before it shows it.
+      await act(async () => {
+        mouse('mousedown')
+        await new Promise(resolve => setTimeout(resolve, 80))
+      })
+      opacities.push(getComputedStyle(pill).opacity)
+      await act(async () => {
+        mouse('mouseup')
+      })
+    }
+    expect(opacities).deep.equals(['0.85', '0.85', '1'])
+  })
+
   it('keeps its own small inset where nothing pads it', async function () {
     const container = await render(pills)
     const { list, content } = strip(container)
