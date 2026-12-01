@@ -23,6 +23,7 @@ import {
   SHOWN_OVERLAY,
   wallTimelineOf
 } from '../../test/overlayFixtures'
+import { fakeWindowSize, restoreWindowSize } from '../../test/windowSize'
 import { type PaneFrame, PaneFrameProvider } from '../components/useBreakpoint'
 import { lstrings } from '../locales/strings'
 import { ThemeProvider } from '../theme/ThemeContext'
@@ -42,35 +43,13 @@ async function unmount(): Promise<void> {
     root?.unmount()
   })
   root = undefined
-  // Give the window back its own size: a suite run after this one in the
-  // same bundle reads it, and a plan sheet sized for a sideways 1280 laid
-  // out its inning columns for that window instead of a phone's.
-  const html = document.documentElement
-  if (
-    Object.hasOwn(html, 'clientWidth') ||
-    Object.hasOwn(html, 'clientHeight')
-  ) {
-    Reflect.deleteProperty(html, 'clientWidth')
-    Reflect.deleteProperty(html, 'clientHeight')
-    await act(async () => {
-      window.dispatchEvent(new window.Event('resize'))
-    })
-  }
+  await restoreWindowSize()
 }
 
 /** The window, as React Native reads it in a browser. */
 async function windowSize(width: number, height: number): Promise<void> {
-  const html = document.documentElement
-  Object.defineProperty(html, 'clientWidth', {
-    configurable: true,
-    value: width
-  })
-  Object.defineProperty(html, 'clientHeight', {
-    configurable: true,
-    value: height
-  })
   await act(async () => {
-    window.dispatchEvent(new window.Event('resize'))
+    fakeWindowSize(width, height)
   })
 }
 

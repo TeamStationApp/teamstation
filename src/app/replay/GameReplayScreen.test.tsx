@@ -30,6 +30,7 @@ import {
   replaySetup,
   scored
 } from '../../test/replayGameFixture'
+import { fakeWindowSize, restoreWindowSize } from '../../test/windowSize'
 import {
   SCORING_BOTTOM_EXTENSION,
   SCORING_CAMERA
@@ -225,18 +226,7 @@ function gameOf(fields: Partial<GameDetail> = {}): GameDetail {
 }
 
 /** The window React Native for Web measures: the root element's size. */
-function resize(width: number, height: number): void {
-  const root = document.documentElement
-  Object.defineProperty(root, 'clientWidth', {
-    configurable: true,
-    value: width
-  })
-  Object.defineProperty(root, 'clientHeight', {
-    configurable: true,
-    value: height
-  })
-  window.dispatchEvent(new window.Event('resize'))
-}
+const resize = fakeWindowSize
 
 const wait = async (ms: number): Promise<void> => {
   await act(async () => {
@@ -449,17 +439,7 @@ describe('the replay screen', function () {
     container?.remove()
     container = undefined
     root = undefined
-    // Give the window back its own size, which `resize` replaced: a suite
-    // run after this one in the same bundle reads it.
-    const html = document.documentElement
-    if (
-      Object.hasOwn(html, 'clientWidth') ||
-      Object.hasOwn(html, 'clientHeight')
-    ) {
-      Reflect.deleteProperty(html, 'clientWidth')
-      Reflect.deleteProperty(html, 'clientHeight')
-      window.dispatchEvent(new window.Event('resize'))
-    }
+    await restoreWindowSize()
   })
 
   it('lays the box score below the field on a tall window and beside it on a wide one', function () {
