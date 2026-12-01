@@ -16,7 +16,7 @@ import legacyCrossingRunners from '../../test/fixtures/legacyCrossingRunners.jso
 import legacyDroppedThirdStrike from '../../test/fixtures/legacyDroppedThirdStrike.json'
 import { F, game, TEAMS } from '../../test/scoringGames'
 import { expectNamesRoundTrip } from '../../test/storedNamesRoundTrip'
-import { asPostedEdits } from '../api'
+import { asPostedEdits, liveEventsBody } from '../api'
 import { HttpError, updateRequired } from '../errors'
 import { completedPlayTag, historyTargets, withTargetTags } from '../eventTags'
 import { asGumboPlay, type CurrentPlay, type GumboPlay } from '../gumboPlay'
@@ -33,6 +33,11 @@ import {
   overrideOf,
   tiebreakerSetupError
 } from './rules'
+import {
+  sameScoringMutation,
+  scoringFingerprintInput,
+  type ScoringMutation
+} from './scoringMutation'
 import {
   type EventStore,
   type SaveChange,
@@ -196,6 +201,65 @@ class HashedLineupStore extends LineupStore {
     const saved = await super.save(gameId, change)
     this.rehash()
     return { ...saved, lineupsDigest: this.lineups }
+  }
+}
+
+/**
+ * A server that keeps the accepted scoring identity with the fingerprint of
+ * the body that wrote it, and refuses that identity sent again with other
+ * content, as postPlays.ts does. A read the test holds takes its picture
+ * when it is served and answers only when the test lets it.
+ */
+class IdentityStore extends FakeStore {
+  mutation: ScoringMutation | undefined
+  reads = 0
+  private fingerprint: string | undefined
+  private held: Promise<void> | null = null
+
+  /** Holds the next read's answer; the returned call lets it go. */
+  holdNextRead(): () => void {
+    let answer!: () => void
+    this.held = new Promise<void>(resolve => {
+      answer = resolve
+    })
+    return answer
+  }
+
+  override async load(): Promise<StoredGame> {
+    this.reads++
+    const read = JSON.parse(
+      JSON.stringify({
+        ...(await super.load()),
+        scoringMutation: this.mutation
+      })
+    ) as StoredGame
+    const held = this.held
+    this.held = null
+    if (held != null) await held
+    return read
+  }
+
+  override async save(gameId: string, change: SaveChange): Promise<StoredGame> {
+    const sent = change.scoringMutation
+    const fingerprint = scoringFingerprintInput(liveEventsBody(change))
+    const baseMoved =
+      change.scoringBase !== undefined &&
+      !sameScoringMutation(change.scoringBase, this.mutation)
+    const same = sameScoringMutation(sent, this.mutation)
+    if (sent != null && (baseMoved || same)) {
+      if (same && fingerprint !== this.fingerprint)
+        throw new HttpError(
+          'conflict',
+          'Scoring mutation identity was reused for different content'
+        )
+      return { ...(await this.load()), superseded: !same }
+    }
+    const saved = await super.save(gameId, change)
+    if (sent != null) {
+      this.mutation = { ...sent }
+      this.fingerprint = fingerprint
+    }
+    return { ...saved, scoringMutation: this.mutation }
   }
 }
 
@@ -665,6 +729,45 @@ describe('a scoring session', function () {
       item => item.completed === true
     )!
     expect(await session.readEventTag(completed.id)).equals(null)
+  })
+
+  it('reads again when a save is accepted during a read served before it, never authoring that save twice', async () => {
+    let now = Date.parse('2026-09-25T12:00:00Z')
+    const clock = new Clock()
+    clock.options.now = () => new Date(now)
+    const store = new IdentityStore()
+    const { session } = await open(store, clock)
+    const close: ScoringAction = { type: 'gameFlow', kind: 'closePlay' }
+    for (let pitch = 0; pitch < 4; pitch++) {
+      now += 365
+      session.apply(ball)
+      await session.flush()
+    }
+    const walk = store.mutation!
+    expect(walk.revision).equals(0)
+    // A read is served now, the walk not yet closed, and answers late.
+    const answer = store.holdNextRead()
+    const reloading = session.reload()
+    await new Promise(resolve => setTimeout(resolve, 0))
+    // The walk closes itself meanwhile: its close is saved and accepted.
+    now += 1200
+    session.apply(close)
+    await session.flush()
+    expect(store.mutation).deep.include({ id: walk.id, revision: 1 })
+    const reads = store.reads
+    answer()
+    const changed = await reloading
+    // The screen still shows the close, and leaves it as it is.
+    now += 50
+    expect(session.sync([ball, ball, ball, ball, close])).deep.equals([])
+    await session.flush()
+    expect(session.problem).equals(null)
+    expect(session.readOnly).equals(false)
+    expect(store.mutation).deep.include({ id: walk.id, revision: 1 })
+    // Read once more, the session kept the close the server holds.
+    expect(changed).equals(false)
+    expect(store.reads - reads).equals(1)
+    expect(session.actions).deep.equals([ball, ball, ball, ball, close])
   })
 
   for (const peer of [false, true])

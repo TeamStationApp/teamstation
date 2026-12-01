@@ -639,6 +639,8 @@ export class ScoringSession {
   }
 
   private lastAuthoredAt = -1
+  /** Saves the server acknowledged, so a read can tell one overtook it. */
+  private acknowledgedSaves = 0
 
   /** The scoring identity restored with this session's cached picture. */
   get observedScoringMutation(): ScoringMutation | undefined {
@@ -1749,6 +1751,7 @@ export class ScoringSession {
     let fresh: ScoringSession
     for (;;) {
       const snapshot = this.tagSnapshot
+      const acknowledged = this.acknowledgedSaves
       fresh = await ScoringSession.open(
         this.store,
         this.gameId,
@@ -1756,8 +1759,15 @@ export class ScoringSession {
         this.options
       )
       if (!idle()) return false
-      // An acknowledgment or competing reload can land during the read.
-      if (snapshot === this.tagSnapshot) break
+      // An acknowledgment or competing reload can land during the read. A
+      // read served before a save it outlived would take that save back, and
+      // a close authored on it again would reuse the saved identity. Each
+      // further read needs something new to land meanwhile, so this ends.
+      if (
+        snapshot === this.tagSnapshot &&
+        acknowledged === this.acknowledgedSaves
+      )
+        break
     }
     // Plays unchanged, but who is credited with them, or a removal, moved.
     const authorshipMoved = !sameAccepted(
@@ -2973,6 +2983,7 @@ export class ScoringSession {
       }
       this.attemptedSave = undefined
       this.unconfirmedScoring = []
+      this.acknowledgedSaves++
       if (this.authoredMutation === attempt.mutation)
         this.mutationPending = false
       if (answer?.scoringMutation != null)
