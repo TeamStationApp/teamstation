@@ -146,10 +146,11 @@ async function schedule(web: TessWeb): Promise<void> {
 
 /**
  * Space held 800 ms while the microphone hears a sentence: not listening at 300 ms,
- * listening from 500, and what was heard left in the field. Sending it is a
- * separate press, which is what makes the message. Returns when it began listening.
+ * listening from 500, and the field left holding `expected`, the words heard at
+ * the caret and the Space not typed. Nothing is sent. Returns when it began
+ * listening.
  */
-async function holdAndHear(web: TessWeb): Promise<number> {
+async function hold(web: TessWeb, expected: string): Promise<number> {
   const { HEARD } = await import('../../../../src/test/tessFixture')
   const heardBefore = await web.userBubbles(HEARD)
   const down = Date.now()
@@ -166,11 +167,23 @@ async function holdAndHear(web: TessWeb): Promise<number> {
   await space(web, 'keyup')
   await playing
   await eventually(async () => {
-    expect(await web.fieldValue()).equals(HEARD)
+    expect(await web.fieldValue()).equals(expected)
   }, 30000)
+  await web.waitForStatus('Off', 10000)
   expect(await web.userBubbles(HEARD), 'a hold does not send').equals(
     heardBefore
   )
+  return listening
+}
+
+/**
+ * A hold heard into the empty field, then sent with a separate press, which
+ * is what makes the message. Returns when it began listening.
+ */
+async function holdAndHear(web: TessWeb): Promise<number> {
+  const { HEARD } = await import('../../../../src/test/tessFixture')
+  const heardBefore = await web.userBubbles(HEARD)
+  const listening = await hold(web, HEARD)
   await web.m.pressKey({ key: 'Enter' })
   await eventually(async () => {
     expect(await web.userBubbles(HEARD)).greaterThan(heardBefore)
@@ -310,6 +323,31 @@ export default defineHarness({
         await ctx.checkpoint('heard-as-a-message', {
           expect: [{ text: "Your team's settings are here" }],
           golden: TESS_GOLDEN
+        })
+      })
+    },
+    'held-after-a-word-inserts-at-the-caret': async ctx => {
+      await beside(ctx, async web => {
+        const { HEARD } = await import('../../../../src/test/tessFixture')
+        const { m, t } = web
+        const { begun } = await t.dictation()
+        const calls = (await t.modelCalls()).length
+        await m.tapOn({ css: FIELD })
+        await web.type('hello world')
+        await eventually(async () => {
+          expect(await web.fieldValue()).equals('hello world')
+        }, 5000)
+        // The caret back over " world", after "hello".
+        for (let back = 0; back < 6; back++) await m.pressKey({ key: 'Left' })
+        await pause(600)
+        await hold(web, `hello ${HEARD} world`)
+        expect((await t.dictation()).begun).equals(begun + 1)
+        expect((await t.modelCalls()).length, 'nothing sent').equals(calls)
+        await ctx.checkpoint('heard-at-the-caret', {
+          expect: [{ id: 'Dictate' }],
+          readBack: async () => {
+            expect(await web.userBubbles(HEARD), 'never sent').equals(0)
+          }
         })
       })
     },

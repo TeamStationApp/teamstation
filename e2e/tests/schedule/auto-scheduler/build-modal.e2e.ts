@@ -3,6 +3,7 @@ import { writeFileSync } from 'node:fs'
 import { expect } from 'chai'
 
 import { eventually } from '../../../core/readback'
+import { BlockedError } from '../../../core/result'
 import {
   defineHarness,
   type HarnessContext,
@@ -269,6 +270,21 @@ async function preview(web: WebSession, id: string): Promise<Preview> {
   return read.body as Preview
 }
 
+/**
+ * Performance is judged against the same hardware, never a fixed number of
+ * seconds. These two scenarios time the solver against absolute budgets (10 s,
+ * 3 s), so they are blocked, not failed. Typed `boolean` so the code after the
+ * check stays reachable.
+ */
+const ABSOLUTE_TIME_LIMIT: boolean = true
+
+function blockOnAbsoluteTimeLimit(): void {
+  if (ABSOLUTE_TIME_LIMIT)
+    throw new BlockedError(
+      'absolute time limit (Paul: performance is relative)'
+    )
+}
+
 export default defineHarness({
   id: 'schedule/auto-scheduler/build-modal',
   title:
@@ -300,6 +316,7 @@ export default defineHarness({
   manual: false,
   scenarios: {
     'log-and-cancel': async ctx => {
+      blockOnAbsoluteTimeLimit()
       const { web, league } = await openScheduler(ctx)
       await web.m.tapOn({ text: 'Build schedule' })
       const tapped = Date.now()
@@ -412,6 +429,7 @@ export default defineHarness({
     },
 
     'limit-accept': async ctx => {
+      blockOnAbsoluteTimeLimit()
       const { web } = await openScheduler(ctx, {
         world: 'packed-league-limit',
         beforeLoad: WORLD_LIMIT
