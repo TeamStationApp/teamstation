@@ -888,10 +888,10 @@ export function sentenceDefaults(
       // the outfield; an outfielder keeps the model's depth, as every ball
       // does (`depthOf`). The ball comes down where he plays — the
       // catcher's in front of the plate, not in his crouch behind it. A hit
-      // went past the fielder the model named, and keeps its direction.
+      // went past the fielder the model named, and keeps its direction. A
+      // caught foul is his too, but comes down on his side of foul ground.
       const spotOf =
         oneBall &&
-        !ownFoul &&
         (own == null || !HITS.has(own.eventType)) &&
         // His own, not one filled in from the direction above.
         action.fielder != null &&
