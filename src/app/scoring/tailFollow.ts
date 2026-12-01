@@ -109,7 +109,11 @@ export interface PageTailFollow {
   following: boolean
   /** Scroll to the end, animated, and follow again. */
   resume: () => void
-  /** Stop following: the screen's `onScrollBeginDrag`, a finger on the page. */
+  /**
+   * A finger on the page: the screen's `onScrollBeginDrag`. Stops following
+   * unless the page was last told to be at its end, where a drag that stays
+   * there (a bounce, or a page too short to scroll) reports nothing more.
+   */
   pause: () => void
   /** The followed content has laid out again: to its end, while following. */
   onGrow: () => void
@@ -124,8 +128,9 @@ export interface PageTailFollow {
  * view of its own: the Plays tab on a game in progress. `pinned` is read
  * when it is needed, since the head is made after this hook, from the
  * `onPosition` and `followEnd` it hands back. While `enabled` and
- * following, `onGrow` scrolls the page to its end; a drag (`pause`) or a
- * scroll up stops it; reaching the end by hand, or `resume`, starts it again.
+ * following, `onGrow` scrolls the page to its end; a drag (`pause`) away
+ * from the end, or a scroll up, stops it; reaching the end by hand, or
+ * `resume`, starts it again.
  */
 export function usePageTailFollow(options: {
   pinned: React.RefObject<PinnedHead | null>
@@ -136,7 +141,8 @@ export function usePageTailFollow(options: {
   const followingNow = useRef(true)
   const enabledNow = useRef(enabled)
   enabledNow.current = enabled
-  const lastY = useRef<number | undefined>(undefined)
+  /** Where the page was last told to be. */
+  const last = useRef<{ y: number; end: number } | undefined>(undefined)
 
   const set = useCallback((next: boolean): void => {
     if (followingNow.current === next) return
@@ -148,7 +154,11 @@ export function usePageTailFollow(options: {
     pinned.current?.scrollToEnd(true)
   }, [pinned, set])
   const pause = useCallback((): void => {
-    if (enabledNow.current) set(false)
+    if (!enabledNow.current) return
+    const at = last.current
+    // A drag that moves the page up from its end reports that it did.
+    if (at != null && at.y >= at.end - AT_END) return
+    set(false)
   }, [set])
   const onGrow = useCallback((): void => {
     if (enabledNow.current && followingNow.current)
@@ -156,8 +166,8 @@ export function usePageTailFollow(options: {
   }, [pinned])
   const onPosition = useCallback(
     (at: { y: number; end: number }): void => {
-      const before = lastY.current ?? at.y
-      lastY.current = at.y
+      const before = last.current?.y ?? at.y
+      last.current = at
       if (!enabledNow.current) return
       set(
         followAfterScroll(followingNow.current, {

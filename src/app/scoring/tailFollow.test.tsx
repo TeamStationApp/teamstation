@@ -218,6 +218,45 @@ describe('tail follow', function () {
     expect(ends).deep.equals([true, false])
   })
 
+  it('keeps following through a drag at the end, which the head may never report', async function () {
+    const { tail, ends } = await mountPage({ enabled: true })
+    await call(() => {
+      tail().onPosition({ y: 900, end: 900 })
+    })
+    // A bounce at the end, or a page too short to scroll: no report follows.
+    await call(() => {
+      tail().pause()
+    })
+    expect(tail().following).equals(true)
+    await call(() => {
+      tail().onGrow()
+    })
+    expect(ends).deep.equals([false])
+    // Away from the end, a drag stops it.
+    await call(() => {
+      tail().onPosition({ y: 600, end: 900 })
+    })
+    expect(tail().following).equals(false)
+    await call(() => {
+      tail().onPosition({ y: 900, end: 900 })
+    })
+    await call(() => {
+      tail().onPosition({ y: 850, end: 900 })
+    })
+    expect(tail().following).equals(false)
+    await call(() => {
+      tail().onPosition({ y: 899, end: 900 })
+    })
+    expect(tail().following).equals(true)
+    await call(() => {
+      tail().onPosition({ y: 1000, end: 1200 })
+    })
+    await call(() => {
+      tail().pause()
+    })
+    expect(tail().following).equals(false)
+  })
+
   it('stops when the page moves up, and follows again at the end by hand', async function () {
     const { tail, ends } = await mountPage({ enabled: true })
     await call(() => {
