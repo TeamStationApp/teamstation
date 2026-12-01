@@ -1,23 +1,23 @@
-import { execFile } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { promisify } from 'node:util'
 
 import { expect } from 'chai'
 
 import { TeamStationClient } from '../../../../src/common/api'
-import { makeDatabase } from '../../../../src/server/db/database'
 import type { FixtureManifest } from '../../../../src/server/dev/fixtures/accounts'
 import type { CheckpointSpec, ExpectItem } from '../../../core/checkpoint'
-import { nodeDatabaseUrl } from '../../../core/dropletStack'
-import { signInWithPassword } from '../../../core/fixtures'
 import { eventually } from '../../../core/readback'
 import { BlockedError } from '../../../core/result'
-import { defineE2e, type E2eContext, type WebSession } from '../../../core/spec'
-import { appLink, openInApp } from '../../../rigs/app/setServer'
+import {
+  defineHarness,
+  type HarnessContext,
+  type WebSession
+} from '../../../core/spec'
+import { appLink, openInApp } from '../../../rigs/app/pointAtStack'
 import { apiToken } from '../../../rigs/media/recordingSeek'
 import { recordGame } from '../../../rigs/media/sponsorRecordings'
-import { stackHandle } from '../../../rigs/media/stackSpaceLegacy'
+import { stackApi, stackControl } from '../../../rigs/media/stackSpace'
+import { clip, dateTimeKeys, picture, pngSize, probe } from './sponsorMedia'
 
 /**
  * A league administrator sets up Sponsor features (#220) on the real API:
@@ -26,17 +26,19 @@ import { stackHandle } from '../../../rigs/media/stackSpaceLegacy'
  * their 10 slots. The `sponsors` world's American League gets a 40-minute
  * "Home Plate" recording first, so the previews play its 30:00–32:00 window.
  * The web scenarios run on Chrome (`h264`), which plays and encodes H.264;
- * the app scenarios need a branch build on the leased phone, pointed at the
- * stack (`e2e/rigs/app/setServer.ts`).
+ * the app scenarios run the caller's develop app on the leased phone, which
+ * the runner has pointed at the stack. The pictures and clips are made in
+ * memory and by the video layer's encoder (`./sponsorMedia.ts`); the
+ * database is reached through the stack's `sql` route.
+ *
+ * Every scenario first records the game through the shared
+ * `recordGame` (`e2e/rigs/media/sponsorRecordings.ts`), which still reaches
+ * the stack's droplet over SSH: waiting on lane 0 for a `stackMedia`-based
+ * `recordGame`.
  */
 
 const DESKTOP = { width: 1280, height: 800 }
 const PHONE = { width: 375, height: 812 }
-const APP_ID = 'app.teamstation.develop'
-
-const run = promisify(execFile)
-const ffmpeg = (): string => process.env.TS_FFMPEG ?? 'ffmpeg'
-const ffprobe = (): string => process.env.TS_FFPROBE ?? 'ffprobe'
 
 const ADD_INPUT = '[data-testid="sponsor-drop-zone-input"]'
 const LOGO_PREVIEW = 'sponsor-logo-preview'
@@ -54,113 +56,6 @@ const slotsLeft = (left: number): ExpectItem => ({
   text: `${left} of 10 event stream slots left`
 })
 
-/** A still picture made with ffmpeg at `path`. */
-async function picture(
-  path: string,
-  width: number,
-  height: number,
-  color: string
-): Promise<string> {
-  await run(ffmpeg(), [
-    '-hide_banner',
-    '-loglevel',
-    'error',
-    '-y',
-    '-f',
-    'lavfi',
-    '-i',
-    `color=c=${color}:s=${width}x${height}`,
-    '-frames:v',
-    '1',
-    path
-  ])
-  return path
-}
-
-/** A `seconds`-long H.264 test pattern of `width` × `height` at `fps`, with a tone. */
-async function clip(
-  path: string,
-  seconds: number,
-  width: number,
-  height: number,
-  fps = 30
-): Promise<string> {
-  await run(
-    ffmpeg(),
-    [
-      '-hide_banner',
-      '-loglevel',
-      'error',
-      '-y',
-      '-f',
-      'lavfi',
-      '-i',
-      `testsrc2=size=${width}x${height}:rate=${fps}:duration=${seconds}`,
-      '-f',
-      'lavfi',
-      '-i',
-      `sine=frequency=440:sample_rate=48000:duration=${seconds}`,
-      '-c:v',
-      'libx264',
-      '-preset',
-      'ultrafast',
-      '-pix_fmt',
-      'yuv420p',
-      '-c:a',
-      'aac',
-      '-shortest',
-      '-movflags',
-      '+faststart',
-      path
-    ],
-    { maxBuffer: 1 << 24 }
-  )
-  return path
-}
-
-/** What ffprobe says of a video's stream: codec, size, frame rate. */
-async function probe(path: string): Promise<{
-  codec: string
-  width: number
-  height: number
-  fps: number
-}> {
-  const { stdout } = await run(ffprobe(), [
-    '-v',
-    'error',
-    '-select_streams',
-    'v:0',
-    '-show_entries',
-    'stream=codec_name,width,height,avg_frame_rate',
-    '-of',
-    'json',
-    path
-  ])
-  const stream = (
-    JSON.parse(stdout) as {
-      streams: Array<{
-        codec_name: string
-        width: number
-        height: number
-        avg_frame_rate: string
-      }>
-    }
-  ).streams[0]
-  const [num, den] = stream.avg_frame_rate.split('/').map(Number)
-  return {
-    codec: stream.codec_name,
-    width: stream.width,
-    height: stream.height,
-    fps: den > 0 ? num / den : num
-  }
-}
-
-/** A PNG's size, from its header. */
-function pngSize(bytes: Buffer): { width: number; height: number } {
-  expect(bytes.subarray(1, 4).toString('latin1'), 'a PNG').equals('PNG')
-  return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) }
-}
-
 interface League {
   world: FixtureManifest
   league: string
@@ -172,16 +67,18 @@ interface League {
  * American League has the "Home Plate" recording its previews play. The AL
  * admin's client reads back what the screens stored.
  */
-async function league(ctx: E2eContext): Promise<League> {
-  const handle = stackHandle(ctx)
+async function league(ctx: HarnessContext): Promise<League> {
+  const handle = ctx.stack.attached
+  if (handle == null)
+    throw new BlockedError('needs an attached e2e stack to record the game on')
   const world = await ctx.fixture('sponsors')
   await recordGame(handle, {
     gameId: world.ids.yankeesAtRedSox,
     startAt: new Date(Date.now() - 60 * 60_000),
     runDir: join(ctx.runDir, 'recording')
   })
-  const token = await apiToken(handle.api, world.accounts.alAdmin)
-  const api = new TeamStationClient({ baseUrl: handle.api, token })
+  const token = await apiToken(stackApi(ctx), world.accounts.alAdmin)
+  const api = new TeamStationClient({ baseUrl: stackApi(ctx), token })
   return { world, league: world.ids.americanLeague, api }
 }
 
@@ -290,7 +187,7 @@ async function typeInto(
  * `screen`, as an administrator does.
  */
 async function openThroughSettings(
-  ctx: E2eContext,
+  ctx: HarnessContext,
   size: { width: number; height: number },
   setup: League,
   screen:
@@ -311,7 +208,7 @@ async function openThroughSettings(
 
 /** `ctx.checkpoint`, with the screen it checked kept as `<id>.png`. */
 async function checkpoint(
-  ctx: E2eContext,
+  ctx: HarnessContext,
   web: WebSession,
   id: string,
   spec: CheckpointSpec
@@ -353,13 +250,13 @@ async function rowCount(web: WebSession): Promise<number> {
 
 /** The whole logos flow (E1), on a window of `size`. */
 async function logosFlow(
-  ctx: E2eContext,
+  ctx: HarnessContext,
   size: { width: number; height: number }
 ): Promise<void> {
   const setup = await league(ctx)
-  const big = await picture(ctx.artifact('logo-960x540.png'), 960, 540, 'blue')
-  const second = await picture(ctx.artifact('logo-second.png'), 300, 100, 'red')
-  const jpeg = await picture(ctx.artifact('logo.jpg'), 300, 200, 'green')
+  const big = picture(ctx.artifact('logo-960x540.png'), 960, 540, 'blue')
+  const second = picture(ctx.artifact('logo-second.png'), 300, 100, 'red')
+  const jpeg = picture(ctx.artifact('logo.jpg'), 300, 200, 'green')
   const web = await openThroughSettings(ctx, size, setup, 'Sponsor video logos')
 
   await checkpoint(ctx, web, 'logos-empty', {
@@ -440,12 +337,12 @@ async function logosFlow(
 
 /** The whole reels flow (E2), on a window of `size`. */
 async function reelsFlow(
-  ctx: E2eContext,
+  ctx: HarnessContext,
   size: { width: number; height: number }
 ): Promise<void> {
   const setup = await league(ctx)
-  const big = await clip(ctx.artifact('reel-4k-12s.mp4'), 12, 3840, 2160)
-  const long = await clip(ctx.artifact('reel-20s.mp4'), 20, 640, 360)
+  const big = clip(ctx.artifact('reel-4k-12s.mp4'), 12, 3840, 2160, ctx.runDir)
+  const long = clip(ctx.artifact('reel-20s.mp4'), 20, 640, 360, ctx.runDir)
   const web = await openThroughSettings(ctx, size, setup, 'Sponsor video reels')
   await checkpoint(ctx, web, 'reels-empty', {
     expect: [
@@ -517,7 +414,7 @@ async function reelsFlow(
       )
       writeFileSync(stored, bytes)
       expect(bytes.length).at.most(3_200_000)
-      const probed = await probe(stored)
+      const probed = probe(stored)
       expect(probed.codec).equals('h264')
       expect(probed.width).at.most(640)
       expect(probed.height).at.most(360)
@@ -540,12 +437,12 @@ async function fitsTheWindow(web: WebSession): Promise<void> {
 
 /** The whole event-stream flow (E3), on a window of `size`. */
 async function eventStreamFlow(
-  ctx: E2eContext,
+  ctx: HarnessContext,
   size: { width: number; height: number }
 ): Promise<void> {
   const setup = await league(ctx)
-  const logo = await picture(ctx.artifact('row-logo.jpg'), 300, 200, 'orange')
-  const background = await picture(
+  const logo = picture(ctx.artifact('row-logo.jpg'), 300, 200, 'orange')
+  const background = picture(
     ctx.artifact('row-background.jpg'),
     1920,
     300,
@@ -557,9 +454,7 @@ async function eventStreamFlow(
     'rowLogo',
     'image/png',
     new Uint8Array(
-      readFileSync(
-        await picture(join(ctx.runDir, 'old-logo.png'), 128, 128, 'gray')
-      )
+      readFileSync(picture(join(ctx.runDir, 'old-logo.png'), 128, 128, 'gray'))
     )
   )
   const backgroundMedia = await setup.api.uploadSponsorMedia(
@@ -568,7 +463,7 @@ async function eventStreamFlow(
     'image/png',
     new Uint8Array(
       readFileSync(
-        await picture(join(ctx.runDir, 'old-background.png'), 1920, 224, 'gray')
+        picture(join(ctx.runDir, 'old-background.png'), 1920, 224, 'gray')
       )
     )
   )
@@ -581,16 +476,13 @@ async function eventStreamFlow(
     textColor: 'dark',
     startsAt: new Date(Date.now() + 3 * 86_400_000).toISOString()
   })
-  const db = makeDatabase(nodeDatabaseUrl(stackHandle(ctx).databaseUrl))
-  try {
-    await db
-      .updateTable('sponsor_rows')
-      .set({ placed_at: new Date(Date.now() - 25 * 3_600_000) })
-      .where('id', '=', placed.placements[0].id)
-      .execute()
-  } finally {
-    await db.destroy()
-  }
+  await stackControl(ctx).sql(
+    'update sponsor_rows set placed_at = $2 where id = $1',
+    [
+      placed.placements[0].id,
+      new Date(Date.now() - 25 * 3_600_000).toISOString()
+    ]
+  )
 
   const web = await openThroughSettings(
     ctx,
@@ -651,7 +543,10 @@ async function eventStreamFlow(
     'input[aria-label="Website"]',
     'https://example.test/bread'
   )
-  await typeDateTime(web, '120120270530P')
+  await typeDateTime(
+    web,
+    dateTimeKeys({ month: 12, day: 1, year: 2027, hour: 17, minute: 30 })
+  )
   await web.m.tapOn({ text: 'White', timeout: 15_000 })
   await tapButton(web, 'Save')
   await checkpoint(ctx, web, 'rows-added', {
@@ -673,7 +568,10 @@ async function eventStreamFlow(
     each => each.title === 'Bayside Bakery'
   )!.startsAt
   await tapCss(web, '[aria-label="Edit Bayside Bakery"]')
-  await typeDateTime(web, '120320270900A')
+  await typeDateTime(
+    web,
+    dateTimeKeys({ month: 12, day: 3, year: 2027, hour: 9, minute: 0 })
+  )
   await tapButton(web, 'Save')
   await checkpoint(ctx, web, 'rows-moved', {
     expect: [slotsLeft(8)],
@@ -704,70 +602,40 @@ async function eventStreamFlow(
   })
 }
 
-/** The leased phone of an app scenario, refused on another surface. */
+/** The app kind and platform of an app scenario, refused on another surface. */
 function phoneOf(
-  ctx: E2eContext,
+  ctx: HarnessContext,
   surface: 'ios-app' | 'android-app'
-): { platform: 'ios' | 'android'; udid: string } {
+): { platform: 'ios' | 'android'; appId: string } {
   if (ctx.surface !== surface)
     throw new BlockedError(`runs on ${surface}, not ${ctx.surface}`)
   return {
     platform: surface === 'ios-app' ? 'ios' : 'android',
-    udid: ctx.device('phone')
+    appId: ctx.app(
+      surface === 'ios-app' ? 'teamstation-ios' : 'teamstation-android'
+    )
   }
-}
-
-/** Puts `files` in the phone's photo album. */
-async function seedAlbum(
-  phone: { platform: 'ios' | 'android'; udid: string },
-  files: string[]
-): Promise<void> {
-  if (phone.platform === 'ios') {
-    await run('xcrun', ['simctl', 'addmedia', phone.udid, ...files])
-    return
-  }
-  for (const file of files) {
-    const target = `/sdcard/Pictures/${file.replace(/.*\//, '')}`
-    await run('adb', ['-s', phone.udid, 'push', file, target])
-  }
-  await run('adb', [
-    '-s',
-    phone.udid,
-    'shell',
-    'content',
-    'call',
-    '--method',
-    'scan_volume',
-    '--uri',
-    'content://media',
-    '--arg',
-    'external_primary'
-  ])
 }
 
 /**
  * Signs the AL admin in on the phone and opens League Settings, scrolled to
- * its Sponsor features row.
+ * its Sponsor features row. `files` go into the phone's photo album first.
  */
 async function phoneSettings(
-  ctx: E2eContext,
-  phone: { platform: 'ios' | 'android'; udid: string },
-  setup: League
+  ctx: HarnessContext,
+  phone: { platform: 'ios' | 'android'; appId: string },
+  setup: League,
+  files: string[] = []
 ): Promise<any> {
-  const device = await ctx.attach('phone', {
-    platform: phone.platform,
-    appId: APP_ID
-  })
-  await device.launchApp({ appId: APP_ID, stopApp: true })
-  await signInWithPassword(device, setup.world.accounts.alAdmin)
-  await openInApp({
-    platform: phone.platform,
-    udid: phone.udid,
-    appId: APP_ID,
-    link: appLink(`groups/league/${setup.league}/settings`),
+  const device = await ctx.attach('phone', { appId: phone.appId })
+  if (files.length > 0) await device.addMedia({ files })
+  await device.launchApp({ appId: phone.appId, stopApp: true })
+  await ctx.signIn('alAdmin', device)
+  await openInApp(
     device,
-    simulator: true
-  })
+    phone.appId,
+    appLink(`groups/league/${setup.league}/settings`)
+  )
   await device.scrollUntilVisible({
     element: { id: 'sponsor-features-row' },
     timeout: 30_000
@@ -800,7 +668,7 @@ async function pickNewest(
 }
 
 /** E4: League Settings on the iPhone app, with the Premium pill. */
-async function settingsApp(ctx: E2eContext): Promise<void> {
+async function settingsApp(ctx: HarnessContext): Promise<void> {
   const phone = phoneOf(ctx, 'ios-app')
   const setup = await league(ctx)
   const device = await phoneSettings(ctx, phone, setup)
@@ -818,13 +686,12 @@ async function settingsApp(ctx: E2eContext): Promise<void> {
 }
 
 /** E4: a logo picked from the album on the iPhone app, previewed and added. */
-async function logosApp(ctx: E2eContext): Promise<void> {
+async function logosApp(ctx: HarnessContext): Promise<void> {
   const phone = phoneOf(ctx, 'ios-app')
   const setup = await league(ctx)
-  await seedAlbum(phone, [
-    await picture(ctx.artifact('album-logo.png'), 960, 540, 'blue')
+  const device = await phoneSettings(ctx, phone, setup, [
+    picture(ctx.artifact('album-logo.png'), 960, 540, 'blue')
   ])
-  const device = await phoneSettings(ctx, phone, setup)
   await device.tapOn({ id: 'sponsor-features-row' })
   await device.tapOn({ text: 'Sponsor video logos', timeout: 30_000 })
   await device.tapOn({ text: 'Choose from Photos', timeout: 30_000 })
@@ -864,14 +731,16 @@ async function logosApp(ctx: E2eContext): Promise<void> {
   )
 }
 
-/** E4: a 1080p 60 fps clip picked on the Android app, shrunk and added. */
-async function reelsApp(ctx: E2eContext): Promise<void> {
+/**
+ * E4: a 1080p clip picked on the Android app, shrunk and added. The video
+ * layer's encoder makes 30 frames a second, where the legacy clip had 60.
+ */
+async function reelsApp(ctx: HarnessContext): Promise<void> {
   const phone = phoneOf(ctx, 'android-app')
   const setup = await league(ctx)
-  await seedAlbum(phone, [
-    await clip(ctx.artifact('album-reel.mp4'), 12, 1920, 1080, 60)
+  const device = await phoneSettings(ctx, phone, setup, [
+    clip(ctx.artifact('album-reel.mp4'), 12, 1920, 1080, ctx.runDir)
   ])
-  const device = await phoneSettings(ctx, phone, setup)
   await device.tapOn({ id: 'sponsor-features-row' })
   await device.tapOn({ text: 'Sponsor video reels', timeout: 30_000 })
   await device.tapOn({ text: 'Choose from Photos', timeout: 30_000 })
@@ -905,7 +774,7 @@ async function reelsApp(ctx: E2eContext): Promise<void> {
             await (await fetch(state.reels[0].videoUrl)).arrayBuffer()
           )
         )
-        const probed = await probe(stored)
+        const probed = probe(stored)
         expect(probed.width).at.most(640)
         expect(probed.height).at.most(360)
         expect(probed.fps).at.most(30.01)
@@ -921,11 +790,11 @@ async function reelsApp(ctx: E2eContext): Promise<void> {
 
 function web(
   flow: (
-    ctx: E2eContext,
+    ctx: HarnessContext,
     size: { width: number; height: number }
   ) => Promise<void>,
   size: { width: number; height: number }
-): (ctx: E2eContext) => Promise<void> {
+): (ctx: HarnessContext) => Promise<void> {
   return async ctx => {
     if (ctx.surface !== 'web-chromium')
       throw new BlockedError(`runs on web-chromium, not ${ctx.surface}`)
@@ -933,7 +802,7 @@ function web(
   }
 }
 
-export default defineE2e({
+export default defineHarness({
   id: 'schedule/sponsors/admin',
   title:
     'A league administrator sets up sponsor logos, reels and sponsored Schedule rows on the real API, shrinking uploads on the web and on the phones',
@@ -953,17 +822,23 @@ export default defineE2e({
   fixtures: ['packed-league', 'sponsors'],
   exclusive: false,
   surfaces: {
-    'web-chromium': { devices: [] },
+    // The sample game video and the reels play H.264 in the page.
+    'web-chromium': {
+      devices: [],
+      browser: { role: 'browser', needs: ['video'], codecs: ['h264'] }
+    },
+    // A picture picked from the album: no camera, so a simulator will do.
     'ios-app': {
-      devices: [{ role: 'phone', needs: ['ios-phone'], hardware: 'none' }]
+      devices: [{ role: 'phone', needs: ['ios-phone'], simulator: 'allowed' }]
     },
     'android-app': {
-      devices: [{ role: 'phone', needs: ['android-phone'], hardware: 'none' }]
+      devices: [
+        { role: 'phone', needs: ['android-phone'], simulator: 'allowed' }
+      ]
     }
   },
-  services: ['web'],
-  // The phones run a local build of this branch (Devices, in the plan).
-  apps: [],
+  services: [],
+  apps: ['teamstation-ios', 'teamstation-android'],
   secrets: [],
   costUsd: 0,
   sendsNoMail: true,
@@ -980,7 +855,7 @@ export default defineE2e({
       if (ctx.surface !== 'web-chromium')
         throw new BlockedError(`runs on web-chromium, not ${ctx.surface}`)
       const setup = await league(ctx)
-      const reel = await clip(ctx.artifact('reel-12s.mp4'), 12, 1280, 720)
+      const reel = clip(ctx.artifact('reel-12s.mp4'), 12, 1280, 720, ctx.runDir)
       const page = await openThroughSettings(
         ctx,
         DESKTOP,

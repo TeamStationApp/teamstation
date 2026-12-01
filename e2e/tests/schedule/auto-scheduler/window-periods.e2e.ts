@@ -1,0 +1,287 @@
+import { expect } from 'chai'
+
+import { eventLocalFields } from '../../../../src/common/eventTime'
+import type { SchedulePreview } from '../../../../src/common/schedulePreviews'
+import { BlockedError } from '../../../core/result'
+import { defineHarness, type HarnessContext } from '../../../core/spec'
+import {
+  api,
+  labelCss,
+  labelled,
+  literal,
+  nodesOf,
+  openedPreview,
+  openStageApp,
+  openStageWeb,
+  pageHolds,
+  pageText,
+  SEASON_TIMEZONE,
+  stagePaths,
+  storedSettings,
+  tapLabel,
+  tapText
+} from '../../../rigs/schedule/seasonStages'
+
+/**
+ * A season's game windows come in periods (legacy F3 and I4,
+ * `src/app/autoSchedulerFixes{,IOS}.e2e.ts`). On the web a period ends on a
+ * chosen date, the Auto-Scheduler warns of the days after it that no period
+ * covers, a build places no game on them, and another season copies the
+ * periods, asking before a second copy replaces them. On the iPhone the
+ * question comes up in the sheet the source was picked in, iOS presenting
+ * one modal at a time.
+ */
+
+const NO_WINDOWS = 'No time windows. No games can be scheduled.'
+const REPLACE = 'Replace this season’s game windows?'
+
+/** The playoffs' stored periods, as their settings answer them. */
+async function playoffsWindows(
+  web: Parameters<typeof api>[0],
+  playoffs: string
+): Promise<Array<{ from: string; until?: string }>> {
+  return (
+    await api<{
+      settings: { windows: Array<{ from: string; until?: string }> }
+    }>(web, 'GET', `/seasons/${encodeURIComponent(playoffs)}/schedule-settings`)
+  ).settings.windows.map(({ from, until }) => ({ from, until }))
+}
+
+/** F3 on the web, from the `setup` stage. */
+async function webPeriods(ctx: HarnessContext): Promise<void> {
+  const { web, ids, names, visit } = await openStageWeb(ctx, 'setup')
+  const paths = stagePaths(ids)
+  // The Regular season's first period, from Mar 1, ends on May 20. A
+  // season's periods each end on a date (a86703d7e): Mar 1 runs to the day
+  // before Jun 1, and Jun 1 to the season's last day.
+  await visit(paths.season(ids.season))
+  await pageHolds(web, 'Mar 1 – May 31')
+  await pageHolds(web, 'Jun 1 – Jul 31')
+  await tapLabel(web, 'Change the end of Windows from Monday, March 1, 2027')
+  await labelled(web, 'Choose 2027-05-31')
+  await web.m.tapOn({ css: labelCss('Choose 2027-05-20'), timeout: 15000 })
+  await tapText(web, 'Use date')
+  await pageHolds(web, 'Time windows saved.')
+  await visit(paths.season(ids.season))
+  await pageHolds(web, 'Mar 1 – May 20')
+  await pageHolds(web, 'Jun 1 – Jul 31')
+  await ctx.checkpoint('period-ends-may-20', {
+    readBack: async () => {
+      expect(await pageText(web)).not.includes('Mar 1 – May 31')
+      // Each period has its Starts and Ends card, so the section is tall:
+      // with its title just under the header, as the legacy shot framed it,
+      // both periods' headings sit clear of the floating nav bar.
+      const frame = await web.page.evaluate(() => {
+        const box = (text: string): DOMRect =>
+          [...document.querySelectorAll('div, span')]
+            .find(
+              node => node.childElementCount === 0 && node.textContent === text
+            )!
+            .getBoundingClientRect()
+        const nav = document.querySelector('[role="tablist"]:not([aria-label])')
+        const title = box('TIME WINDOWS').top
+        return {
+          // Where each heading is once the title sits 22 px down.
+          first: box('Mar 1 – May 20').top + 22 - title,
+          second: box('Jun 1 – Jul 31').bottom + 22 - title,
+          nav: nav === null ? innerHeight : nav.getBoundingClientRect().top
+        }
+      })
+      expect(frame.first).greaterThan(56)
+      expect(frame.second).lessThan(frame.nav)
+    }
+  })
+  await web.m.takeScreenshot(ctx.artifact('window-periods-after.png'))
+  // The Auto-Scheduler warns of the days no period covers.
+  await visit(paths.scheduler)
+  const gap = `${names.regular} has no game windows May 21 – May 31.`
+  await pageHolds(web, gap)
+  await ctx.checkpoint('gap-warning', {
+    readBack: async () => {
+      const warning = await web.page.evaluate((text: string) => {
+        const list = document.querySelector('[data-testid="early-warnings"]')
+        return list !== null && String(list.textContent).includes(text)
+      }, gap)
+      expect(warning).equals(true)
+    }
+  })
+  await web.m.takeScreenshot(ctx.artifact('window-gap-warning.png'))
+  // A build places no game on those days.
+  await tapText(web, 'Build schedule')
+  await pageHolds(web, 'These seasons already have 2 upcoming games')
+  await tapLabel(web, 'Work around them')
+  const previewId = await openedPreview(web)
+  await pageHolds(web, 'Publish this option')
+  await ctx.checkpoint('no-game-in-gap', {
+    expect: [{ text: 'Publish this option' }],
+    readBack: async () => {
+      const preview = await api<SchedulePreview>(
+        web,
+        'GET',
+        `/schedule-previews/${encodeURIComponent(previewId)}`
+      )
+      const days = preview.options[0].games.map(
+        game => eventLocalFields(game.startAt, SEASON_TIMEZONE).date
+      )
+      expect(days.length).greaterThan(0)
+      expect(
+        days.filter(day => day >= '2027-05-21' && day <= '2027-05-31')
+      ).deep.equals([])
+    }
+  })
+  // The playoffs, with no windows, copy the Regular season's: the seasons
+  // start together, and the June period starts after the playoffs end.
+  await visit(paths.season(ids.playoffs))
+  await pageHolds(web, NO_WINDOWS)
+  await tapText(web, 'Copy from another season')
+  await pageHolds(web, 'Copy game windows from')
+  await labelled(web, names.regular)
+  await pageHolds(web, '2027 · 2 periods')
+  await web.m.takeScreenshot(ctx.artifact('copy-windows-after.png'))
+  await tapLabel(web, names.regular)
+  await pageHolds(web, `Game windows copied from ${names.regular}.`)
+  await pageHolds(web, 'Mar 1 – May 20')
+  const copied = [{ from: '2027-03-01', until: '2027-05-20' }]
+  await ctx.checkpoint('windows-copied', {
+    readBack: async () => {
+      expect(await playoffsWindows(web, ids.playoffs)).deep.equals(copied)
+    }
+  })
+  // A second copy asks before it replaces them.
+  await tapText(web, 'Copy from another season')
+  await tapLabel(web, names.regular)
+  await pageHolds(web, REPLACE)
+  await tapLabel(web, 'Replace game windows')
+  await web.page.waitForFunction(
+    (question: string) => !String(document.body.textContent).includes(question),
+    { timeout: 15000 },
+    REPLACE
+  )
+  await pageHolds(web, `Game windows copied from ${names.regular}.`)
+  await ctx.checkpoint('windows-replaced', {
+    readBack: async () => {
+      expect(await playoffsWindows(web, ids.playoffs)).deep.equals(copied)
+    }
+  })
+}
+
+/** I4 on the iPhone, from the `setup` stage. */
+async function phoneCopy(ctx: HarnessContext): Promise<void> {
+  const { m, ids, names, visit } = await openStageApp(ctx, 'setup')
+  const stored = async (): Promise<Array<{ from: string; until?: string }>> =>
+    (await storedSettings(ctx, ids.playoffs))?.windows ?? []
+  const copiedText = literal(`Game windows copied from ${names.regular}.`)
+  expect(await stored()).deep.equals([])
+  await visit(stagePaths(ids).season(ids.playoffs))
+  await m.assertVisible({ text: literal(NO_WINDOWS), timeout: 20000 })
+  const copy = async (): Promise<void> => {
+    await m.scrollUntilVisible({
+      element: { text: 'Copy from another season' },
+      centerElement: true,
+      timeout: 20000
+    })
+    await m.waitForAnimationToEnd()
+    await m.tapOn({ text: 'Copy from another season', timeout: 15000 })
+    await m.waitForAnimationToEnd()
+    await m.assertVisible({ text: 'Copy game windows from', timeout: 20000 })
+    await m.tapOn({ text: literal(names.regular), timeout: 15000 })
+    await m.waitForAnimationToEnd()
+  }
+  await copy()
+  // The seasons start together, and the Regular season's June period starts
+  // after the playoffs end, so only its first, open-ended period comes
+  // across.
+  const copied = [{ from: '2027-03-01', until: undefined }]
+  await ctx.checkpoint(
+    'windows-copied',
+    {
+      expect: [{ text: copiedText, timeout: 20000 }],
+      readBack: async () => {
+        expect(await stored()).deep.equals(copied)
+      }
+    },
+    m
+  )
+  await m.takeScreenshot(ctx.artifact('copy-windows-first-ios.png'))
+  // Again, over the period the playoffs now have.
+  await copy()
+  await ctx.checkpoint(
+    'replace-asked-in-sheet',
+    {
+      expect: [
+        { text: literal(REPLACE), timeout: 20000 },
+        { text: 'Replace game windows' },
+        { text: 'Copy game windows from', absent: true }
+      ]
+    },
+    m
+  )
+  await m.takeScreenshot(ctx.artifact('copy-windows-replace-ios.png'))
+  await m.tapOn({ text: 'Replace game windows', timeout: 15000 })
+  await m.waitForAnimationToEnd()
+  const until = Date.now() + 15000
+  while ((await nodesOf(m)).some(node => node.text === REPLACE)) {
+    if (Date.now() > until) throw new Error('The question stayed up')
+    await new Promise(resolve => setTimeout(resolve, 500))
+  }
+  // The notice is under the title, above where the second copy scrolled to.
+  await m.scrollUntilVisible({
+    element: { text: copiedText },
+    direction: 'UP',
+    maxScrolls: 10,
+    timeout: 20000
+  })
+  await m.waitForAnimationToEnd()
+  await ctx.checkpoint(
+    'windows-replaced',
+    {
+      expect: [{ text: copiedText }],
+      readBack: async () => {
+        expect(await stored()).deep.equals(copied)
+      }
+    },
+    m
+  )
+  await m.takeScreenshot(ctx.artifact('copy-windows-replaced-ios.png'))
+}
+
+export default defineHarness({
+  id: 'schedule/auto-scheduler/window-periods',
+  title:
+    "A season's game-window periods end on a chosen date, leave no game in the gap, and copy to another season, which asks before replacing its own",
+  kind: 'e2e',
+  covers: [
+    'src/app/components/TimeWindowsEditor.tsx',
+    'src/app/screens/ScheduleSeasonScreen.tsx',
+    'src/app/screens/AutoSchedulerScreen.tsx',
+    'src/common/windowPeriods.ts',
+    'src/server/routes/schedulingSetup.ts'
+  ],
+  stack: 'isolated',
+  fixtures: ['auto-scheduler-season'],
+  exclusive: false,
+  surfaces: {
+    'web-chromium': { devices: [], browser: { role: 'browser', needs: [] } },
+    'ios-app': {
+      devices: [{ role: 'admin', needs: ['ios-phone'], simulator: 'allowed' }]
+    }
+  },
+  services: [],
+  apps: ['teamstation-ios'],
+  secrets: [],
+  costUsd: 0,
+  minutes: 8,
+  guards: [],
+  faults: [],
+  manual: false,
+  scenarios: {
+    'end-and-copy': async ctx => {
+      if (ctx.surface === 'web-chromium') await webPeriods(ctx)
+      else if (ctx.surface === 'ios-app') await phoneCopy(ctx)
+      else
+        throw new BlockedError(
+          `runs on web-chromium or ios-app, not ${ctx.surface}`
+        )
+    }
+  }
+})

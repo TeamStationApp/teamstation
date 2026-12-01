@@ -1,0 +1,829 @@
+import { deflateSync } from 'node:zlib'
+
+import { BlockedError } from '../../core/result'
+import type { HarnessContext, WebSession } from '../../core/spec'
+
+/**
+ * The Season Auto-Scheduler's screens on the web, driven as the legacy
+ * `autoScheduler.e2e.ts` and `schedulerWeekParts.e2e.ts` drove them, for
+ * the specs on the `auto-scheduler-season` world: every tap, scroll and
+ * upload through maestro-d; the page only read. Where the page has several
+ * matches and the legacy module clicked a particular one (the last button
+ * of a text, the one not greyed out), a maestro-d script marks it first and
+ * maestro-d taps the mark.
+ */
+
+export const WORLD = 'auto-scheduler-season'
+/** The legacy module's phone. */
+export const PHONE = { width: 402, height: 874 }
+export const DESKTOP = { width: 1280, height: 800 }
+/** How long a step waits for the screen, as the legacy module did. */
+export const STEP_MS = 15_000
+
+/** The stages of the world (`src/server/dev/fixtures/autoSchedulerSeason.ts`). */
+export type Stage = 'base' | 'park' | 'fields' | 'games' | 'setup'
+
+/**
+ * The names a seed of the world gives, from its nonce; the world's own
+ * `names`, copied, since a spec loads no server code when it is imported.
+ */
+export function worldNames(nonce: string): {
+  league: (stage: Stage) => string
+  neighbour: string
+  regular: string
+  playoffs: string
+  team: (name: string) => string
+  park: string
+  harbor: string
+} {
+  return {
+    league: stage =>
+      `${stage[0].toUpperCase()}${stage.slice(1)} League ${nonce}`,
+    neighbour: `Neighbour League ${nonce}`,
+    regular: `Regular ${nonce}`,
+    playoffs: `Playoffs ${nonce}`,
+    team: name => `${name} ${nonce}`,
+    park: `Example Park ${nonce}`,
+    harbor: `Harbor Field ${nonce}`
+  }
+}
+
+/** Field 1's weekly hours, as the world writes them. */
+export const FIELD_ONE_HOURS = [
+  { weekday: 1, start: '17:00', end: '21:00' },
+  { weekday: 2, start: '17:00', end: '21:00' },
+  { weekday: 3, start: '17:00', end: '21:00' },
+  { weekday: 4, start: '17:00', end: '21:00' },
+  { weekday: 5, start: '17:00', end: '21:00' },
+  { weekday: 6, start: '08:00', end: '18:00' }
+]
+export const SEASON_STARTS_ON = '2027-03-01'
+export const SEASON_ENDS_ON = '2027-07-31'
+/** The Regular season's windows as the setup stage holds them. */
+export const SEASON_A_WINDOWS = [
+  {
+    from: SEASON_STARTS_ON,
+    hours: [
+      ...[1, 2, 3, 4, 5].map(weekday => ({
+        weekday,
+        start: '17:30',
+        end: '21:00'
+      })),
+      { weekday: 6, start: '08:00', end: '18:00' }
+    ]
+  },
+  {
+    from: '2027-06-01',
+    hours: [
+      ...[1, 2, 3, 4, 5].map(weekday => ({
+        weekday,
+        start: '18:00',
+        end: '21:00'
+      })),
+      { weekday: 6, start: '08:00', end: '18:00' }
+    ]
+  }
+]
+export const SEASON_A_SETTINGS = {
+  fieldSize: '50/70',
+  gameMinutes: 90,
+  bufferMinutes: 10,
+  regularGames: 4,
+  exhibitionGames: 1,
+  doubleheaders: 'ifNecessary',
+  maxGamesOnWeekdays: 200,
+  maxGamesOnWeekend: 200,
+  preferGameOn: 'weekend',
+  startsOn: SEASON_STARTS_ON,
+  endsOn: SEASON_ENDS_ON,
+  blackouts: [] as string[],
+  windows: SEASON_A_WINDOWS
+}
+
+/** `text` as a maestro-d regex that matches it exactly. */
+export function literal(text: string): string {
+  return text.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')
+}
+
+/** A checkpoint's selector for an element whose text holds `text`. */
+export function containing(
+  text: string,
+  timeout = STEP_MS
+): { text: string; timeout: number } {
+  return { text: `.*${literal(text)}.*`, timeout }
+}
+
+/** `text` inside a CSS attribute selector's double quotes. */
+export function cssString(text: string): string {
+  return text.replace(/["\\]/g, '\\$&')
+}
+
+export const byLabel = (label: string): string =>
+  `[aria-label="${cssString(label)}"]`
+
+export const BUTTON_ROLES = '[role="button"], [role="radio"], [role="tab"]'
+
+/** Which element a mark finds, as the legacy module's clicks chose it. */
+export interface Target {
+  /** The candidates. */
+  css: string
+  /** Only those whose whole text is this. */
+  text?: string
+  /** Only those not greyed out (`aria-disabled="true"`). */
+  enabled?: boolean
+  /** The last candidate (a sheet's, over the row it slid up from), or the first. */
+  last?: boolean
+}
+
+/**
+ * The script that marks the target with `data-e2e-tap` and answers how many
+ * candidates there were. Plain JavaScript: maestro-d runs it as written.
+ */
+export function markScript(target: Target, token: string): string {
+  return `
+    for (const old of document.querySelectorAll('[data-e2e-tap]')) old.removeAttribute('data-e2e-tap')
+    const target = ${JSON.stringify(target)}
+    const found = [...document.querySelectorAll(target.css)].filter(node =>
+      (target.text == null || node.textContent === target.text) &&
+      (target.enabled !== true || node.getAttribute('aria-disabled') !== 'true'))
+    const node = target.last === true ? found[found.length - 1] : found[0]
+    if (node != null) node.setAttribute('data-e2e-tap', ${JSON.stringify(token)})
+    return String(found.length)`
+}
+
+interface Driver {
+  tapOn: (args: Record<string, unknown>) => Promise<unknown>
+  evalBrowserScript: (args: { script: string }) => Promise<{ data?: unknown }>
+}
+
+/** Taps the target, waiting for it to be there, through maestro-d. */
+export async function tapTarget(
+  m: Driver,
+  target: Target,
+  timeoutMs = STEP_MS,
+  pollMs = 250
+): Promise<void> {
+  const token = `t${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`
+  const until = Date.now() + timeoutMs
+  for (;;) {
+    const result = await m.evalBrowserScript({
+      script: markScript(target, token)
+    })
+    if (Number(result.data) > 0) break
+    if (Date.now() > until)
+      throw new Error(`Nothing to tap: ${JSON.stringify(target)}`)
+    await new Promise(resolve => setTimeout(resolve, pollMs))
+  }
+  await m.tapOn({ css: `[data-e2e-tap="${token}"]`, timeout: STEP_MS })
+}
+
+/** Taps the element with exactly this accessible label. */
+export async function tapLabel(m: Driver, label: string): Promise<void> {
+  await m.tapOn({ css: byLabel(label), timeout: STEP_MS })
+}
+
+/** Taps the last button of exactly this text: the sheet's, over the row's. */
+export async function tapLast(m: Driver, text: string): Promise<void> {
+  await tapTarget(m, { css: '[role="button"]', text, last: true })
+}
+
+/** Taps the last element of these roles and exactly this text, once enabled. */
+export async function tapText(
+  m: Driver,
+  text: string,
+  roles = BUTTON_ROLES
+): Promise<void> {
+  await tapTarget(m, { css: roles, text, enabled: true, last: true })
+}
+
+/** Taps the last element with exactly this label. */
+export async function tapLastLabel(m: Driver, label: string): Promise<void> {
+  await tapTarget(m, { css: byLabel(label), last: true })
+}
+
+interface Reader {
+  evaluate: (script: string) => Promise<unknown>
+  url: () => string
+}
+
+/** Asks the page `expression` until it is true. */
+export async function until(
+  page: Reader,
+  expression: string,
+  timeoutMs = STEP_MS,
+  what = expression,
+  pollMs = 250
+): Promise<void> {
+  const end = Date.now() + timeoutMs
+  for (;;) {
+    if ((await page.evaluate(expression)) === true) return
+    if (Date.now() > end) throw new Error(`Never true: ${what}`)
+    await new Promise(resolve => setTimeout(resolve, pollMs))
+  }
+}
+
+/** Waits until the page's text, as shown, holds `text`. */
+export async function shown(
+  page: Reader,
+  text: string,
+  timeoutMs = STEP_MS
+): Promise<void> {
+  await until(
+    page,
+    `String(document.body.innerText).includes(${JSON.stringify(text)})`,
+    timeoutMs,
+    `"${text}" on the page`
+  )
+}
+
+/** Waits until the page's text no longer holds `text`. */
+export async function gone(
+  page: Reader,
+  text: string,
+  timeoutMs = STEP_MS
+): Promise<void> {
+  await until(
+    page,
+    `!String(document.body.textContent).includes(${JSON.stringify(text)})`,
+    timeoutMs,
+    `"${text}" gone from the page`
+  )
+}
+
+/** Whether the page's text holds `text` now. */
+export async function holds(page: Reader, text: string): Promise<boolean> {
+  return (
+    (await page.evaluate(
+      `String(document.body.textContent).includes(${JSON.stringify(text)})`
+    )) === true
+  )
+}
+
+/** Waits for an element matching `css`, or for none with `absent`. */
+export async function element(
+  page: Reader,
+  css: string,
+  absent = false,
+  timeoutMs = STEP_MS
+): Promise<void> {
+  await until(
+    page,
+    `document.querySelector(${JSON.stringify(css)}) ${absent ? '===' : '!=='} null`,
+    timeoutMs,
+    `${css}${absent ? ' gone' : ''}`
+  )
+}
+
+/** Waits for the address bar's path to match, and answers it. */
+export async function at(
+  page: Reader,
+  path: RegExp,
+  timeoutMs = STEP_MS,
+  pollMs = 250
+): Promise<string> {
+  const end = Date.now() + timeoutMs
+  for (;;) {
+    const now = new URL(page.url()).pathname
+    if (path.test(now)) return now
+    if (Date.now() > end) throw new Error(`Never at ${path}: at ${now}`)
+    await new Promise(resolve => setTimeout(resolve, pollMs))
+  }
+}
+
+/** The last segment of a path, decoded: a venue's, field's or preview's id. */
+export function lastSegment(path: string): string {
+  return decodeURIComponent(path.slice(path.lastIndexOf('/') + 1))
+}
+
+/** The page's text as a reader sees it. */
+export async function pageText(page: Reader): Promise<string> {
+  return String(await page.evaluate('document.body.innerText'))
+}
+
+/** Whether the button of this text, once drawn, is greyed out. */
+export async function disabled(page: Reader, text: string): Promise<boolean> {
+  const buttons = `[...document.querySelectorAll('[role="button"]')].filter(node => node.textContent === ${JSON.stringify(text)})`
+  await until(page, `${buttons}.length > 0`, STEP_MS, `the ${text} button`)
+  return (
+    (await page.evaluate(
+      `${buttons}.some(node => node.getAttribute('aria-disabled') === 'true')`
+    )) === true
+  )
+}
+
+/** The text of each game box the preview's calendar draws. */
+export async function boxTexts(page: Reader): Promise<string[]> {
+  return (await page.evaluate(
+    `[...document.querySelectorAll('[data-testid="preview-game"]')].map(box => box.innerText)`
+  )) as string[]
+}
+
+/** The first `Reject …` label on the preview: a box's ✕. */
+export async function firstRejectLabel(page: Reader): Promise<string> {
+  return String(
+    await page.evaluate(`(() => {
+      const node = document.querySelector('[aria-label^="Reject "]')
+      return node === null ? '' : String(node.getAttribute('aria-label'))
+    })()`)
+  )
+}
+
+interface Scroller {
+  evalBrowserScript: (args: { script: string }) => Promise<unknown>
+}
+
+/**
+ * Scrolls the element whose own text is `text` (or the element `css`) into
+ * view, through maestro-d, and lets it settle: to the middle, or to the top
+ * under the app's header (`start`, 72px down).
+ */
+export async function scrollTo(
+  m: Scroller,
+  target: { text?: string; css?: string },
+  block: 'start' | 'center' = 'center',
+  settleMs = 500
+): Promise<void> {
+  await m.evalBrowserScript({
+    script: `
+      const target = ${JSON.stringify(target)}
+      const found = target.css != null
+        ? document.querySelector(target.css)
+        : [...document.querySelectorAll('div, span')].find(
+            node => node.childElementCount === 0 && node.textContent === target.text)
+      if (found == null) return 'none'
+      found.scrollIntoView({ block: ${JSON.stringify(block)} })
+      if (${JSON.stringify(block)} === 'start') {
+        let scroller = found.parentElement
+        while (scroller !== null && scroller.scrollHeight <= scroller.clientHeight)
+          scroller = scroller.parentElement
+        if (scroller !== null) scroller.scrollTop -= 72
+        else window.scrollBy(0, -72)
+      }
+      return 'scrolled'`
+  })
+  await new Promise(resolve => setTimeout(resolve, settleMs))
+}
+
+/**
+ * What a turn of the wheel under the pointer does, at 70% of the screen's
+ * height: scrolls the nearest scroller there (or the page) by `dy` pixels.
+ * maestro-d's browser `scroll` turns the wheel a fixed 300 pixels, and
+ * `scrollAt` is the desktop's, so the turn is this script, through maestro-d.
+ */
+export function wheelScript(dy: number): string {
+  return `
+    let node = document.elementFromPoint(window.innerWidth / 2, window.innerHeight * 0.7)
+    while (node !== null && node !== document.body) {
+      const style = getComputedStyle(node)
+      if (node.scrollHeight > node.clientHeight && /auto|scroll/.test(style.overflowY)) break
+      node = node.parentElement
+    }
+    const scroller = node === null || node === document.body
+      ? document.scrollingElement || document.documentElement
+      : node
+    scroller.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: ${dy} }))
+    scroller.scrollBy(0, ${dy})
+    return String(scroller.scrollTop)`
+}
+
+/** Turns the wheel by `dy` pixels and lets the page settle. */
+export async function wheel(
+  m: Scroller,
+  dy: number,
+  settleMs = 900
+): Promise<void> {
+  await m.evalBrowserScript({ script: wheelScript(dy) })
+  await new Promise(resolve => setTimeout(resolve, settleMs))
+}
+
+/** An API call as the signed-in page makes it, through maestro-d. */
+export interface PageAnswer {
+  status: number
+  text: string
+  /** The parsed answer, or null for an empty or non-JSON one. */
+  json: any
+}
+
+export function apiScript(
+  method: string,
+  path: string,
+  body?: unknown
+): string {
+  return `
+    const response = await fetch(${JSON.stringify(`/api/v1${path}`)}, {
+      method: ${JSON.stringify(method)},
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      ${body === undefined ? '' : `body: ${JSON.stringify(JSON.stringify(body))},`}
+    })
+    return JSON.stringify({ status: response.status, text: await response.text() })`
+}
+
+export function readAnswer(data: unknown): PageAnswer {
+  const { status, text } = JSON.parse(String(data)) as {
+    status: number
+    text: string
+  }
+  let json: unknown = null
+  try {
+    json = text === '' ? null : JSON.parse(text)
+  } catch {
+    json = null
+  }
+  return { status, text, json }
+}
+
+/** Calls the API from the page, signed in as its person. */
+export async function pageApi(
+  m: Driver,
+  method: string,
+  path: string,
+  body?: unknown
+): Promise<PageAnswer> {
+  const result = await m.evalBrowserScript({
+    script: apiScript(method, path, body)
+  })
+  return readAnswer(result.data)
+}
+
+/** As `pageApi`, failing on anything but a 2xx answer. */
+export async function pageApiOk(
+  m: Driver,
+  method: string,
+  path: string,
+  body?: unknown
+): Promise<any> {
+  const answer = await pageApi(m, method, path, body)
+  if (answer.status < 200 || answer.status > 299)
+    throw new Error(`${method} ${path}: ${answer.status} ${answer.text}`)
+  return answer.json
+}
+
+interface Keys extends Driver {
+  inputText: (args: { text: string }) => Promise<unknown>
+  pressKey: (args: { key: string }) => Promise<unknown>
+}
+
+/**
+ * Sets a number in one of the grid's spreadsheet cells: a tap opens it with
+ * its whole number selected, typing replaces it, and Enter saves.
+ */
+export async function setNumber(
+  m: Keys,
+  page: Reader,
+  cell: string,
+  value: string
+): Promise<void> {
+  const input = `input[aria-label="${cssString(`Edit ${cell.slice(0, cell.lastIndexOf(':'))}`)}"]`
+  await tapLabel(m, cell)
+  await until(
+    page,
+    `(() => {
+      const node = document.querySelector(${JSON.stringify(input)})
+      return node !== null && document.activeElement === node &&
+        node.selectionStart === 0 && node.selectionEnd === node.value.length
+    })()`,
+    STEP_MS,
+    `${input} focused and selected`
+  )
+  await m.inputText({ text: value })
+  await m.pressKey({ key: 'Enter' })
+  await element(page, input, true)
+}
+
+/** Picks a wall time, "HH:MM", in the open time picker. */
+export async function pickTime(m: Driver, time: string): Promise<void> {
+  const hour = Number(time.slice(0, 2))
+  await tapLabel(
+    m,
+    `Hour ${String(hour % 12 === 0 ? 12 : hour % 12).padStart(2, '0')}`
+  )
+  await tapLabel(m, `Minute ${time.slice(3)}`)
+  await tapLabel(m, `Period ${hour < 12 ? 'AM' : 'PM'}`)
+  await tapText(m, 'Use time')
+}
+
+/** Opens a day of a weekly-hours list and sets it open from start to end. */
+export async function setDay(
+  m: Driver,
+  page: Reader,
+  list: string,
+  day: string,
+  start: string,
+  end: string
+): Promise<void> {
+  await m.tapOn({
+    css: `[aria-label^="${cssString(`${list}: ${day}, `)}"]`,
+    timeout: STEP_MS
+  })
+  await shown(page, 'Done')
+  const closed =
+    (await page.evaluate(
+      `document.querySelector('[aria-label^="Opens "]') === null`
+    )) === true
+  if (closed) await tapText(m, 'Open')
+  await m.tapOn({ css: '[aria-label^="Opens "]', timeout: STEP_MS })
+  await pickTime(m, start)
+  await m.tapOn({ css: '[aria-label^="Closes "]', timeout: STEP_MS })
+  await pickTime(m, end)
+  await tapText(m, 'Done')
+  await element(page, '[aria-label^="Opens "]', true)
+}
+
+const MONTHS = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December'
+]
+
+interface Typing extends Driver {
+  inputText: (args: { text: string; css?: string }) => Promise<unknown>
+}
+
+/**
+ * Types `value` into the field labelled `label` (on the top scene when a
+ * pushed screen is over another), clearing it first with its Clear button.
+ */
+export async function fill(
+  m: Typing,
+  page: Reader,
+  label: string,
+  value: string
+): Promise<void> {
+  const bare = `[aria-label="${cssString(label)}"]:is(input, textarea)`
+  const top = `[data-scene-role="top"] ${bare}`
+  const onTop =
+    (await page.evaluate(
+      `document.querySelector(${JSON.stringify(top)}) !== null`
+    )) === true
+  const selector = onTop ? top : bare
+  await m.tapOn({ css: selector, timeout: STEP_MS })
+  const valueIs = (wanted: string): string =>
+    `(() => { const input = document.querySelector(${JSON.stringify(selector)}); return input !== null && input.value === ${JSON.stringify(wanted)} })()`
+  if ((await page.evaluate(valueIs(''))) !== true) {
+    await m.tapOn({ text: `Clear ${label}`, role: 'button', timeout: STEP_MS })
+    await until(page, valueIs(''), STEP_MS, `${label} cleared`)
+    await m.tapOn({ css: selector, timeout: STEP_MS })
+  }
+  await m.inputText({ text: value, css: selector })
+  await until(page, valueIs(value), STEP_MS, `${label} reads ${value}`)
+}
+
+/** Chooses a date in the open calendar picker. */
+export async function chooseDate(
+  m: Typing,
+  page: Reader,
+  date: string
+): Promise<void> {
+  await fill(m, page, 'Year', date.slice(0, 4))
+  await m.tapOn({ css: '[aria-label^="Choose month:"]', timeout: STEP_MS })
+  await tapLabel(m, MONTHS[Number(date.slice(5, 7)) - 1])
+  await tapLabel(m, `Choose ${date}`)
+  await tapText(m, 'Use date')
+}
+
+/**
+ * Moves a range calendar to the month holding `date` (its day's label is
+ * `YYYY-MM-DD`), a month at a time, forwards or back.
+ */
+export async function calendarTo(
+  m: Driver,
+  page: Reader,
+  date: string,
+  back: boolean,
+  maxMonths = 24
+): Promise<void> {
+  for (let month = 0; month < maxMonths; month++) {
+    if (
+      (await page.evaluate(
+        `document.querySelector(${JSON.stringify(byLabel(date))}) !== null`
+      )) === true
+    )
+      return
+    await tapLabel(m, back ? 'Previous month' : 'Next month')
+  }
+  throw new Error(`The calendar never showed ${date}`)
+}
+
+/** Whether `opening` (year × 12 + month) is after October 2026. */
+export function monthsToOctober2026(now: Date): number {
+  return 2026 * 12 + 9 - (now.getFullYear() * 12 + now.getMonth())
+}
+
+/**
+ * A plain PNG of one colour, `width` × `height`: a photo to upload. Built
+ * here, so no tool is needed on the machine running the scenario.
+ */
+export function solidPng(
+  width: number,
+  height: number,
+  rgb: [number, number, number]
+): Buffer {
+  const row = Buffer.alloc(1 + width * 3)
+  for (let x = 0; x < width; x++) row.set(rgb, 1 + x * 3)
+  const raw = Buffer.concat(Array.from({ length: height }, () => row))
+  const chunk = (type: string, data: Buffer): Buffer => {
+    const length = Buffer.alloc(4)
+    length.writeUInt32BE(data.length)
+    const body = Buffer.concat([Buffer.from(type, 'ascii'), data])
+    const crc = Buffer.alloc(4)
+    crc.writeUInt32BE(crc32(body))
+    return Buffer.concat([length, body, crc])
+  }
+  const header = Buffer.alloc(13)
+  header.writeUInt32BE(width, 0)
+  header.writeUInt32BE(height, 4)
+  header.set([8, 2, 0, 0, 0], 8)
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk('IHDR', header),
+    chunk('IDAT', deflateSync(raw)),
+    chunk('IEND', Buffer.alloc(0))
+  ])
+}
+
+function crc32(bytes: Buffer): number {
+  let crc = 0xffffffff
+  for (const byte of bytes) {
+    crc ^= byte
+    for (let bit = 0; bit < 8; bit++)
+      crc = (crc & 1) === 1 ? (crc >>> 1) ^ 0xedb88320 : crc >>> 1
+  }
+  return (crc ^ 0xffffffff) >>> 0
+}
+
+/** The web photo picker's input, which the page adds when Add photo is tapped. */
+export const PHOTO_INPUT =
+  'input[type="file"][aria-label="Choose profile picture"]'
+
+/** The stack's own database, for the reads and setup the legacy module made on it. */
+export type Sql = (
+  text: string,
+  values?: unknown[]
+) => Promise<{ rows: Array<Record<string, any>>; rowCount: number }>
+
+export function sqlOf(ctx: Pick<HarnessContext, 'stack'>): Sql {
+  const control = ctx.stack.control
+  if (control == null)
+    throw new BlockedError(
+      'this stack has no control routes, so its database cannot be read'
+    )
+  return async (text, values) => await control.sql(text, values)
+}
+
+/** A browser at `size`, signed in as the world's `role`. */
+export async function signedIn(
+  ctx: Pick<HarnessContext, 'browser' | 'signIn' | 'stack'>,
+  role: string,
+  size: { width: number; height: number } = PHONE,
+  emulation: Parameters<HarnessContext['browser']>[1] = {}
+): Promise<WebSession> {
+  const web = await ctx.browser(size, emulation)
+  await web.m.openLink({ link: ctx.stack.origin })
+  await ctx.signIn(role, web.m)
+  return web
+}
+
+/** Opens a path of the stack's app. */
+export async function visit(
+  ctx: Pick<HarnessContext, 'stack'>,
+  web: WebSession,
+  path: string
+): Promise<void> {
+  await web.m.openLink({ link: `${ctx.stack.origin}${path}` })
+}
+
+/** One option of a stored preview, as the legacy module read it. */
+export interface StoredOption {
+  games: Array<{
+    key: string
+    seasonId: string
+    homeTeamId: string
+    awayTeamId: string
+    startAt: string
+    endAt: string
+    fieldId: string
+    size: string
+  }>
+  fairness: Array<{
+    teamId: string
+    exhibitionTeam: boolean
+    regularGames: number
+    exhibitionGames: number
+  }>
+  reasons: string[]
+  unmet: Array<{ message: string; cause: string }>
+}
+
+/** A preview as the database holds it. */
+export async function storedPreview(
+  sql: Sql,
+  previewId: string
+): Promise<{
+  options: StoredOption[]
+  blocking: string | null
+  status: string
+}> {
+  const { rows } = await sql(
+    'select options, blocking, status from schedule_previews where id = $1',
+    [previewId]
+  )
+  if (rows.length === 0) throw new Error(`No preview ${previewId}`)
+  const row = rows[0]
+  return {
+    options: (typeof row.options === 'string'
+      ? JSON.parse(row.options)
+      : row.options) as StoredOption[],
+    blocking: row.blocking ?? null,
+    status: String(row.status)
+  }
+}
+
+/** No two scheduled games on a field overlap. */
+export async function overlapsOn(sql: Sql, fieldId: string): Promise<string[]> {
+  const { rows } = await sql(
+    `select id, start_at, end_at from games
+     where field_id = $1 and status = 'scheduled' order by start_at`,
+    [fieldId]
+  )
+  const overlaps: string[] = []
+  for (let i = 1; i < rows.length; i++)
+    if (Date.parse(rows[i].start_at) < Date.parse(rows[i - 1].end_at))
+      overlaps.push(`${rows[i - 1].id} and ${rows[i].id}`)
+  return overlaps
+}
+
+/**
+ * The scheduler engine a device runs between preparing a build and sending
+ * its result: the legacy module's API builds ran it in Node, as here.
+ */
+export interface Engine {
+  buildSchedule: (request: { input: any; limitMs?: number }) => Promise<any>
+  engineResult: (build: any) => unknown
+  /** Loads the addon, throwing how to build it when it is missing. */
+  loadAddon: () => unknown
+}
+
+/**
+ * The engine's Node addon, which `node scripts/schedulerBuild.mjs node`
+ * builds in this checkout; without it the scenario is blocked, naming it.
+ */
+export async function loadEngine(
+  load: () => Promise<Engine> = async () =>
+    await import('../../../src/common/scheduler/engine')
+): Promise<Engine> {
+  try {
+    const engine = await load()
+    engine.loadAddon()
+    return engine
+  } catch (error) {
+    throw new BlockedError(
+      `the scheduler engine's Node addon is not built on this runner (node scripts/schedulerBuild.mjs node): ${error instanceof Error ? error.message : String(error)}`
+    )
+  }
+}
+
+/**
+ * Prepares a build as the page's person and completes it with the engine,
+ * as a device does: the completed preview's answer (status 201), or the
+ * preparation's own when it was refused.
+ */
+export async function prepareAndBuild(
+  m: Driver,
+  engine: Engine,
+  leagueId: string,
+  body: unknown
+): Promise<PageAnswer> {
+  const prepared = await pageApi(
+    m,
+    'POST',
+    `/leagues/${leagueId}/schedule-previews/preparations`,
+    body
+  )
+  if (prepared.status < 200 || prepared.status > 299) return prepared
+  const { id, input, solverLimitMs } = prepared.json as {
+    id: string
+    input: unknown
+    solverLimitMs?: number
+  }
+  const completed = await pageApi(
+    m,
+    'PUT',
+    `/schedule-previews/${id}/result`,
+    engine.engineResult(
+      await engine.buildSchedule({ input, limitMs: solverLimitMs })
+    )
+  )
+  return completed.status >= 200 && completed.status <= 299
+    ? { ...completed, status: 201 }
+    : completed
+}

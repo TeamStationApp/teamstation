@@ -1,0 +1,158 @@
+import { expect } from 'chai'
+
+import { defineHarness } from '../../../core/spec'
+import { request } from './stackApi'
+
+/**
+ * API keys on Account, in a phone-wide browser on the stack (the old
+ * `src/app/apiKeys.e2e.ts`): a key made on Create API key, found on Account,
+ * copied whole, kept through a cancelled delete, and deleted. The team's
+ * coach signs in through the real password form; every tap is maestro-d's,
+ * and the page is only read (its address, a checkbox's state, the
+ * clipboard, the API as the signed-in page).
+ */
+
+const PHONE = { width: 390, height: 844 }
+const NAME = 'Schedule agent'
+const DETAIL = 'Anything using this key stops working.'
+
+export default defineHarness({
+  id: 'account/api-keys/manage',
+  title:
+    'A person makes an API key on Account, copies it, keeps it through a cancelled delete, and deletes it',
+  kind: 'e2e',
+  covers: [
+    'src/app/screens/AccountScreen.tsx',
+    'src/app/screens/ApiKeysSection.tsx',
+    'src/app/screens/NewApiKeyScreen.tsx',
+    'src/server/routes/apiKeys.ts',
+    'src/common/apiKeys.ts'
+  ],
+  stack: 'isolated',
+  fixtures: ['team-with-roster'],
+  exclusive: false,
+  surfaces: {
+    'web-chromium': { devices: [], browser: { role: 'browser', needs: [] } }
+  },
+  services: [],
+  apps: [],
+  secrets: [],
+  costUsd: 0,
+  minutes: 4,
+  guards: [],
+  faults: [],
+  manual: false,
+  scenarios: {
+    'make-copy-delete': async ctx => {
+      const world = await ctx.fixture('team-with-roster')
+      const web = await ctx.browser(PHONE)
+      const { m, page } = web
+      const origin = ctx.stack.origin.replace(/\/+$/, '')
+      await m.openLink({ link: `${origin}/sign-in` })
+      await ctx.signIn('coach')
+      // The Copy button writes the clipboard, which the scenario reads back.
+      await m.grantPermissions({
+        permissions: ['clipboard-read', 'clipboard-write']
+      })
+      const keys = async (): Promise<
+        Array<{ id: string; name: string; secret: string }>
+      > => {
+        const listed = await page.evaluate(async () => {
+          const response = await fetch('/api/v1/me/api-keys', {
+            credentials: 'include'
+          })
+          return await response.json()
+        })
+        return (
+          listed as {
+            keys: Array<{ id: string; name: string; secret: string }>
+          }
+        ).keys
+      }
+
+      await m.openLink({ link: `${origin}/account` })
+      await ctx.checkpoint('account-keys-empty', {
+        expect: [{ text: 'Create API key', timeout: 30000 }],
+        readBack: async () => {
+          expect(await keys()).deep.equals([])
+        }
+      })
+
+      await m.tapOn({ text: 'Create API key', role: 'button', timeout: 10000 })
+      await ctx.checkpoint('create-api-key', {
+        expect: [{ text: 'Umpire management', timeout: 20000 }]
+      })
+      expect(page.url()).equals(`${origin}/account/api-keys/new`)
+      await m.tapOn({ css: 'input[aria-label="Name"]', timeout: 10000 })
+      await m.inputText({ text: NAME })
+      await m.tapOn({
+        text: 'Schedule write',
+        role: 'checkbox',
+        timeout: 10000
+      })
+      const circles = await page.evaluate(() =>
+        ['Schedule read', 'Schedule write'].map(label => {
+          const circle = document.querySelector(`[aria-label="${label}"]`)
+          return circle === null ? null : circle.getAttribute('aria-checked')
+        })
+      )
+      // Write comes with read.
+      expect(circles).deep.equals(['true', 'true'])
+
+      await m.tapOn({ text: 'Create API key', role: 'button', timeout: 10000 })
+      let secret = ''
+      await ctx.checkpoint('key-on-account', {
+        expect: [{ text: NAME, timeout: 20000 }],
+        readBack: async () => {
+          const listed = await keys()
+          expect(listed.map(key => key.name)).deep.equals([NAME])
+          secret = listed[0].secret
+        }
+      })
+      expect(new URL(page.url()).pathname).equals('/account')
+      await m.assertVisible({ text: `${secret.slice(0, 8)}…`, timeout: 10000 })
+
+      await m.tapOn({ text: `Copy ${NAME}`, timeout: 10000 })
+      const clipboard = await page.evaluate(
+        async () => await navigator.clipboard.readText()
+      )
+      // The clipboard holds the whole secret the API gave.
+      expect(clipboard).equals(secret)
+
+      const games = `/teams/${encodeURIComponent(world.ids.team)}/games`
+      await m.tapOn({ text: `Delete ${NAME}`, timeout: 10000 })
+      await ctx.checkpoint('delete-sheet', {
+        expect: [{ text: DETAIL, timeout: 10000 }]
+      })
+      await m.tapOn({ text: 'Cancel', role: 'button', timeout: 10000 })
+      await ctx.checkpoint('kept-after-cancel', {
+        expect: [{ text: NAME }],
+        readBack: async () => {
+          const kept = await request(ctx, secret, 'GET', games)
+          expect(kept.status).equals(200)
+        }
+      })
+
+      await m.tapOn({ text: `Delete ${NAME}`, timeout: 10000 })
+      await m.assertVisible({ text: DETAIL, timeout: 10000 })
+      // The sheet's own Delete, under its detail: the row's is named for the key.
+      await m.tapOn({
+        text: 'Delete',
+        role: 'button',
+        below: { text: DETAIL },
+        timeout: 10000
+      })
+      await ctx.checkpoint('key-deleted', {
+        expect: [
+          { text: NAME, absent: true, timeout: 20000 },
+          { text: 'Create API key' }
+        ],
+        readBack: async () => {
+          expect(await keys()).deep.equals([])
+          const revoked = await request(ctx, secret, 'GET', games)
+          expect(revoked.status).equals(401)
+        }
+      })
+    }
+  }
+})
