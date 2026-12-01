@@ -74,6 +74,14 @@ def test_opencv_blobs_match_the_python_grouping(monkeypatch):
     assert all(abs(f.x - s.x) < 1e-6 and abs(f.y - s.y) < 1e-6 for f, s in zip(fast, slow))
 
 
+def test_link_drops_retired_tracks_that_are_not_worth_keeping():
+    # A one-frame blip at frame 0 retires long before the end; a track still alive at the end is returned either way.
+    per_frame = [[(5.0, 5.0)]] + [[] for _ in range(10)] + [[(50.0, 50.0)]]
+    assert len(ballpath.link(per_frame)) == 2
+    kept = ballpath.link(per_frame, worth=lambda track: len(track.frames) > 1)
+    assert [track.points[0] for track in kept] == [(50.0, 50.0)]
+
+
 def test_link_gives_a_contested_candidate_to_the_nearer_track():
     # Two tracks heading for the same point in frame 2; the nearer prediction takes it, the other starts nothing new.
     tracks = ballpath.link([[(0.0, 0.0), (20.0, 0.0)], [(5.0, 0.0), (15.5, 0.0)], [(10.2, 0.0)]], gate=10.0)

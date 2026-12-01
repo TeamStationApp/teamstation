@@ -140,14 +140,26 @@ def candidates(found: Iterable[Blob]) -> list[tuple[float, float]]:
     ]
 
 
-def link(per_frame: Sequence[Sequence[tuple[float, float]]], max_gap: int = MAX_GAP, gate: float = GATE) -> list[Track]:
-    """Candidates into tracks, each frame's nearest-first, a candidate joining at most one track."""
+def link(
+    per_frame: Sequence[Sequence[tuple[float, float]]],
+    max_gap: int = MAX_GAP,
+    gate: float = GATE,
+    worth: Callable[[Track], bool] | None = None,
+) -> list[Track]:
+    """Candidates into tracks, each frame's nearest-first, a candidate joining at most one track.
+
+    With ``worth``, a track is judged as it retires and dropped at once when it fails, so a whole
+    game's worth of noise tracks never piles up in memory.
+    """
     active: list[Track] = []
     done: list[Track] = []
     for frame, points in enumerate(per_frame):
         still = []
         for track in active:
-            (done if frame - track.frames[-1] > max_gap else still).append(track)
+            if frame - track.frames[-1] <= max_gap:
+                still.append(track)
+            elif worth is None or worth(track):
+                done.append(track)
         active = still
         pairs: list[tuple[int, int]] = []
         if active and len(points):
@@ -242,7 +254,7 @@ def track_frames(frames: Iterable[np.ndarray], mover: Mover = moving_points) -> 
         if len(window) == 3:
             found[window[1][0]] = candidates(blobs(mover(*(one for _, one in window))))
             window.pop(0)
-    return [track for track in link([found.get(index, []) for index in range(count)]) if keep(track)]
+    return [track for track in link([found.get(index, []) for index in range(count)], worth=keep) if keep(track)]
 
 
 EXITS = ("left", "right", "top", "bottom")
