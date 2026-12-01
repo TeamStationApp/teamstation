@@ -213,26 +213,6 @@ describe('PillTabs', function () {
     ])
   })
 
-  it('puts a red dot before a live tab\u2019s label, and only there', async function () {
-    const container = await render(
-      <PillTabs
-        tabs={[
-          ...TABS,
-          { id: 'live', label: 'Live', role: 'button', live: true }
-        ]}
-        selected="past"
-        onSelect={() => undefined}
-      />
-    )
-    const dots = container.querySelectorAll('[data-testid="pill-live-dot"]')
-    expect(dots).length(1)
-    const live = dots[0].closest('[role="button"]')
-    expect(live?.textContent).equals('Live')
-    expect(getComputedStyle(dots[0]).backgroundColor).equals(
-      hexToRgb(tsBallpark.liveColor)
-    )
-  })
-
   it('draws a pill’s icon before its label inside the pill, at the same height, and a pill without one as before', async function () {
     const container = await render(
       <>

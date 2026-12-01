@@ -15,11 +15,8 @@ import { useContentInset } from './contentInset'
 export interface PillTab<Id extends string = string> {
   id: Id
   label: string
-  role?: 'tab' | 'button'
   /** Shown after the label, e.g. a count of videos. */
   badge?: string
-  /** Something happening now: a red dot before the label. */
-  live?: boolean
 }
 
 export interface PillTabsProps<Id extends string = string> {
@@ -124,8 +121,7 @@ export function PillTabs<Id extends string = string>(
           key={tab.id}
           label={tab.label}
           badge={tab.badge}
-          live={tab.live}
-          role={tab.role ?? 'tab'}
+          role="tab"
           selected={tab.id === selected}
           size={size}
           dense={dense}
@@ -158,7 +154,6 @@ export function PillTabs<Id extends string = string>(
 export interface PillFaceProps {
   label: string
   badge?: string
-  live?: boolean
   selected?: boolean
   size?: 'regular' | 'compact' | 'small'
   dense?: boolean
@@ -179,7 +174,6 @@ export interface PillFaceProps {
 export function PillFace({
   label,
   badge,
-  live = false,
   selected = true,
   size = 'compact',
   dense = false,
@@ -206,7 +200,6 @@ export function PillFace({
         toned ?? (selected ? styles.pillActive : styles.pillIdle)
       ]}
     >
-      {live && <View testID="pill-live-dot" style={styles.liveDot} />}
       {icon}
       <Text
         selectable={false}
@@ -248,7 +241,6 @@ export function usePillLabelColor(selected = true): string {
 export function PillButton({
   label,
   badge,
-  live = false,
   selected = true,
   size = 'compact',
   dense = false,
@@ -299,7 +291,6 @@ export function PillButton({
       <PillFace
         label={label}
         badge={badge}
-        live={live}
         selected={selected}
         size={size}
         dense={dense}
@@ -311,12 +302,6 @@ export function PillButton({
 }
 
 const getStyles = cacheStyles((theme: Theme) => ({
-  liveDot: {
-    width: theme.rem(0.5),
-    height: theme.rem(0.5),
-    borderRadius: theme.rem(0.25),
-    backgroundColor: theme.liveColor
-  },
   scrollContent: {
     paddingHorizontal: theme.rem(theme.spaceXsRem),
     // Room for the shadow. Without it the strip's own overflow cuts the lift
