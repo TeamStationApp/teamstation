@@ -105,6 +105,39 @@ async function passwordChoiceShown(device: any): Promise<void> {
 }
 
 /**
+ * Whether Safari's form toolbar (Previous, Next and Done above the
+ * keyboard) is up: a field of the page holds the keyboard, and a tap on
+ * the page can be lost to it. Only that toolbar has all three ids; an
+ * app's own keyboard key named Done would send its form.
+ */
+async function safariFormToolbar(device: any): Promise<boolean> {
+  if (typeof device.hierarchy !== 'function') return false
+  const ids = new Set<string>()
+  const walk = (node: any): void => {
+    if (node == null) return
+    if (Array.isArray(node)) {
+      node.forEach(walk)
+      return
+    }
+    if (node.id != null) ids.add(String(node.id))
+    walk(node.children)
+  }
+  try {
+    walk(await device.hierarchy())
+  } catch {
+    return false
+  }
+  return ids.has('Previous') && ids.has('Next') && ids.has('Done')
+}
+
+/** Taps "Use a password instead", first putting away a keyboard the page's e-mail field holds in Safari. */
+async function tapUsePassword(device: any): Promise<void> {
+  if (await safariFormToolbar(device))
+    await device.tapOn({ id: 'Done' }).catch(() => undefined)
+  await device.tapOn({ text: USE_PASSWORD })
+}
+
+/**
  * Puts the form on its password view with both fields empty. On the native
  * iOS app a try can leave it on the code view, where "Password" would find
  * "Use a password instead" and the password would go into the e-mail
@@ -118,10 +151,9 @@ async function openPasswordForm(device: any): Promise<void> {
   await passwordChoiceShown(device)
   // A tap while Safari's page is still settling can be lost, the form left on
   // its code view with the link in plain view: it is tapped once more.
-  await device.tapOn({ text: USE_PASSWORD })
+  await tapUsePassword(device)
   if (await visible(device, USE_CODE, 4000)) return
-  if (await visible(device, USE_PASSWORD, 1000))
-    await device.tapOn({ text: USE_PASSWORD })
+  if (await visible(device, USE_PASSWORD, 1000)) await tapUsePassword(device)
   await device.assertVisible({ text: USE_CODE, timeout: 10000 })
 }
 

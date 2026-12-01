@@ -56,6 +56,16 @@ export async function privateTabInFront(m: any): Promise<boolean> {
   return walk(await m.hierarchy())
 }
 
+/** Taps Safari's address: the capsule at the window's foot (iOS 26 and later), else its address field. */
+async function tapAddress(m: any): Promise<void> {
+  try {
+    await m.tapOn({ id: 'TabBarItemTitle', timeout: 3000 })
+  } catch {
+    // The bar is up already, or Safari draws its address field alone.
+    await m.tapOn({ id: 'URL', timeout: 3000 })
+  }
+}
+
 /**
  * Types `url` into Safari's own address bar and sends it. iOS opens a
  * universal link only when another app hands the address over (maestro-d's
@@ -65,11 +75,29 @@ export async function privateTabInFront(m: any): Promise<boolean> {
  */
 async function typeAddress(m: any, url: string, stepMs: number): Promise<void> {
   try {
-    // The address capsule at the foot of the window (iOS 26 and later).
-    await m.tapOn({ id: 'TabBarItemTitle', timeout: 3000 })
-  } catch {
-    // The bar is up already, or Safari draws its address field alone.
-    await m.tapOn({ id: 'URL', timeout: 3000 })
+    await tapAddress(m)
+  } catch (error) {
+    // A field of the page in front holds the keyboard (another run's sign-in
+    // form): Safari then draws its address only as a pill above the
+    // keyboard's toolbar, in neither id. The toolbar's Done puts the
+    // keyboard away; Return would send the page's form instead.
+    try {
+      await m.tapOn({ id: 'Done', timeout: 2000 })
+      await sleep(stepMs)
+      await tapAddress(m)
+    } catch {
+      // Or Safari's tab menu is open over a page that hides Safari's bars
+      // (another run's scoring screen): its New Tab opens an empty tab,
+      // and no other run's page stays in front. A new tab may hold its
+      // address ready for typing already, in neither id.
+      try {
+        await m.tapOn({ text: '^New Tab$', timeout: 2000 })
+      } catch {
+        throw error
+      }
+      await sleep(stepMs)
+      await tapAddress(m).catch(() => undefined)
+    }
   }
   await sleep(stepMs)
   // The tap selects the address there, so what is typed replaces it.

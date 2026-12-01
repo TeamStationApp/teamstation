@@ -296,6 +296,19 @@ export function remuxActions(deps: RemuxDeps): RemuxHandler {
 
 const execFileAsync = promisify(execFile)
 
+/**
+ * `file args`, run below the stack's own work: an encode (ten minutes of
+ * HEVC for a programme) fills every CPU of a stack, and at the same priority
+ * Caddy's TLS handshakes and the API's answers queue behind it until a
+ * client's connect times out (one measured 13–18 runnable tasks on 8 vCPUs). `nice` lets them go first; the encode still gets the idle CPU.
+ */
+export function belowTheStack(
+  file: string,
+  args: string[]
+): [string, string[]] {
+  return ['nice', ['-n', '10', file, ...args]]
+}
+
 /** The handler a stack's fault server runs, on its own checkout, database and pages. */
 export function stackRemux(
   checkout: string,
@@ -313,7 +326,7 @@ export function stackRemux(
         ffmpegPath?: string
       },
     run: async (file, args, options) =>
-      await execFileAsync(file, args, {
+      await execFileAsync(...belowTheStack(file, args), {
         ...options,
         maxBuffer: 1 << 26,
         timeout: 1_200_000

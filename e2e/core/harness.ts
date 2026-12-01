@@ -394,6 +394,31 @@ export function holdScenarioFetch(
   }
 }
 
+/** A navigation Chrome gave up on before any page answered: a stack that missed a connection. */
+const NAVIGATION_NEVER_ANSWERED =
+  /net::ERR_(TIMED_OUT|CONNECTION_[A-Z_]+|ADDRESS_UNREACHABLE|NAME_NOT_RESOLVED)/
+
+/**
+ * Makes the browser session's `openLink` navigate once more, `waitMs`
+ * later, when Chrome never reached the stack: a stack busy encoding can
+ * miss a connection, and the scenario then failed at its first page. A
+ * navigation is safe to repeat; any other failure, or a second one, stands.
+ */
+export function retryNavigation(m: any, waitMs = 2000): void {
+  if (typeof m?.openLink !== 'function') return
+  const openLink = m.openLink.bind(m)
+  m.openLink = async (...args: unknown[]): Promise<unknown> => {
+    try {
+      return await openLink(...args)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      if (!NAVIGATION_NEVER_ANSWERED.test(message)) throw error
+      await new Promise(resolve => setTimeout(resolve, waitMs))
+      return await openLink(...args)
+    }
+  }
+}
+
 /** The stack's fault-server control routes, as the `ctx.stack.control` a test calls. */
 export function stackControl(
   control: { url: string; token: string },
@@ -837,6 +862,7 @@ export async function runScenario(
           )
           const { browser, page } = connected
           await applyEmulation(page, emulation)
+          retryNavigation(m)
           const session: WebSession = {
             m,
             page,
