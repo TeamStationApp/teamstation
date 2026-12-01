@@ -178,6 +178,12 @@ describe('safe error reconstruction and rate counters', () => {
     expect(
       safeErrorEvent({ ...raw, release: canary, timestamp: canary }).release
     ).equals(undefined)
+    expect(
+      safeErrorEvent({ ...raw, environment: 'develop8' }).environment
+    ).equals('develop8')
+    expect(
+      safeErrorEvent({ ...raw, environment: 'Develop 8 / a@b.c' }).environment
+    ).equals(undefined)
     for (const input of [
       null,
       [],

@@ -1,5 +1,7 @@
 package app.teamstation.cameraman.sentry
 
+import app.teamstation.observability.NativeSentryPrivacy
+
 /**
  * What a crash report from TS Cameraman may carry: the same rules the TeamStation app and server
  * follow (`src/common/sentry` in the TeamStation repository). Plain Kotlin, so the JVM tests run it.
@@ -10,7 +12,6 @@ package app.teamstation.cameraman.sentry
  */
 object SentryRules {
     const val FILTERED = "[Filtered]"
-    const val PRODUCT_HOST = "app.teamstation.app"
 
     /**
      * Names that may hold a secret. A bare `code` and anything `session` stay in, though they also
@@ -70,18 +71,10 @@ object SentryRules {
 
     /**
      * `production` for the product host, a development seat's own name for its host, and
-     * `development` for anything local; an empty host is the product host.
+     * `development` for anything local; an empty host is the product host. The rule is shared
+     * with TeamStation's native host (`NativeSentryPrivacy.environment`).
      */
-    fun environment(host: String?): String {
-        var name = host?.trim()?.lowercase().orEmpty().ifEmpty { PRODUCT_HOST }
-        if (!name.startsWith("[")) name = name.substringBefore(':')
-        return when {
-            name == "localhost" || name.endsWith(".local") || name.startsWith("[") -> "development"
-            name.all { it.isDigit() || it == '.' } -> "development"
-            name == PRODUCT_HOST -> "production"
-            else -> name.substringBefore('.')
-        }
-    }
+    fun environment(host: String?): String = NativeSentryPrivacy.environment(host)
 
     /** What the `sentryTest` launch extra asks for: `error`, `crash`, or nothing. */
     fun test(extra: String?): String? = extra?.takeIf { it == "error" || it == "crash" }

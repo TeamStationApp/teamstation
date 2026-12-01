@@ -18,6 +18,7 @@ import {
 import { sdkOptions, sentryHost } from './sentrySdk'
 
 const DSN = 'https://public@sentry.example.test/1'
+const CRASH_DSN = 'https://crash@sentry.example.test/2'
 
 interface Recorded {
   options: Array<Record<string, unknown>>
@@ -50,11 +51,69 @@ describe('startSentry', function () {
     resetSentryForTest()
   })
 
-  it('reports nothing without a DSN', function () {
+  it('reports nothing without either DSN', function () {
     const sdk = recordingSdk('app.teamstation.app')
-    expect(startSentry({ dsn: '', sdk })).equals(false)
-    expect(startSentry({ sdk })).equals(false)
+    const logging: string[] = []
+    const startLogging = (dsn: string): void => {
+      logging.push(dsn)
+    }
+    expect(startSentry({ dsn: '', crashDsn: '', sdk, startLogging })).equals(
+      false
+    )
+    expect(startSentry({ sdk, startLogging })).equals(false)
     expect(sdk.options).length(0)
+    expect(logging).length(0)
+  })
+
+  it('starts the SDK on the crash DSN without a log DSN', function () {
+    const sdk = recordingSdk('develop8.teamstation.app')
+    const logging: string[] = []
+    expect(
+      startSentry({
+        dsn: '',
+        crashDsn: CRASH_DSN,
+        sdk,
+        platform: 'android',
+        startLogging: dsn => logging.push(dsn)
+      })
+    ).equals(true)
+    expect(sdk.options).length(1)
+    expect(sdk.options[0]).deep.include({
+      dsn: CRASH_DSN,
+      environment: 'develop8'
+    })
+    expect(logging).length(0)
+  })
+
+  it('logs on the log DSN and reports on the crash DSN', function () {
+    const sdk = recordingSdk('app.teamstation.app')
+    const logging: Array<[string, string, string]> = []
+    startSentry({
+      dsn: DSN,
+      crashDsn: CRASH_DSN,
+      sdk,
+      platform: 'android',
+      startLogging: (dsn, platform, version) =>
+        logging.push([dsn, platform, version])
+    })
+    expect(sdk.options[0]).deep.include({ dsn: CRASH_DSN })
+    expect(logging).deep.equals([
+      [DSN, 'android', buildInfo.version + '+' + buildInfo.buildNumber]
+    ])
+  })
+
+  it('falls back to the log DSN without a crash DSN', function () {
+    const sdk = recordingSdk('app.teamstation.app')
+    const logging: string[] = []
+    startSentry({
+      dsn: DSN,
+      crashDsn: 'not a dsn',
+      sdk,
+      platform: 'ios',
+      startLogging: dsn => logging.push(dsn)
+    })
+    expect(sdk.options[0]).deep.include({ dsn: DSN })
+    expect(logging).deep.equals([DSN])
   })
 
   it('names a web build by its deployed version and its platform', function () {

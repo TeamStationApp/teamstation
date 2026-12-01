@@ -18,10 +18,13 @@ import * as defaultSdk from './sentrySdk'
 /**
  * Crash and error reporting for the app, on the web, iOS and Android.
  *
- * SDK envelopes go to the log collector, which assigns app and environment.
- * Only approved error classes, code locations and release survive the scrub.
- * The public DSN is inlined from `TS_SENTRY_DSN`; an unconfigured build sends
- * nothing.
+ * Two public DSNs, each inlined at build time. `TS_SENTRY_DSN` names the log
+ * collector, which takes app logs and, without a crash DSN, the SDK's
+ * envelopes too. `TS_SENTRY_CRASH_DSN`, which only Android builds carry,
+ * names the Sentry project that takes error and crash events; the native SDK
+ * sends the JS SDK's envelopes there after the scrub. Only approved error
+ * classes, code locations and release survive the scrub. A build with
+ * neither sends nothing.
  */
 
 declare const process: { env: Record<string, string | undefined> }
@@ -35,10 +38,20 @@ let started = false
 
 export function startSentry({
   dsn = process.env.TS_SENTRY_DSN ?? '',
+  crashDsn = process.env.TS_SENTRY_CRASH_DSN ?? '',
   sdk = defaultSdk,
-  platform = Platform.OS
-}: { dsn?: string; sdk?: SentrySdk; platform?: string } = {}): boolean {
-  if (started || logEndpoint(dsn) == null) return false
+  platform = Platform.OS,
+  startLogging = startAppLogging
+}: {
+  dsn?: string
+  crashDsn?: string
+  sdk?: SentrySdk
+  platform?: string
+  startLogging?: typeof startAppLogging
+} = {}): boolean {
+  const logs = logEndpoint(dsn) != null
+  const crashes = logEndpoint(crashDsn) != null
+  if (started || (!logs && !crashes)) return false
   started = true
   // A phone build names itself and its build number; a web build's number is
   // the deploy's whole version, which is what its source maps are uploaded as.
@@ -50,9 +63,13 @@ export function startSentry({
           buildInfo.version,
           buildInfo.buildNumber
         )
+  // With a crash DSN, JS errors go to the crash project with the native
+  // crashes, by design. Mason uploads only the R8 mapping, not the Hermes
+  // source map, so their JS frames from a Mason build stay minified
+  // (`index.android.bundle:1:<col>`); a hand-run deploy uploads both.
   sdk.init({
     ...sdk.sdkOptions,
-    dsn,
+    dsn: crashes ? crashDsn : dsn,
     ...release,
     environment: sentryEnvironment(sdk.sentryHost()),
     sendDefaultPii: false,
@@ -67,13 +84,14 @@ export function startSentry({
   // Set on the scope, not as an initial scope, so the phone SDK copies it to
   // the native layer and a native crash names its platform too.
   sdk.setTag('platform', platform)
-  startAppLogging(
-    dsn,
-    platform,
-    platform === 'web'
-      ? buildInfo.buildNumber
-      : buildInfo.version + '+' + buildInfo.buildNumber
-  )
+  if (logs)
+    startLogging(
+      dsn,
+      platform,
+      platform === 'web'
+        ? buildInfo.buildNumber
+        : buildInfo.version + '+' + buildInfo.buildNumber
+    )
   return true
 }
 

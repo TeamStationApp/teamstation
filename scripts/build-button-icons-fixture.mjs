@@ -23,7 +23,8 @@ await build({
     global: 'globalThis',
     'process.env': '{}',
     'process.env.NODE_ENV': JSON.stringify('development'),
-    'process.env.TS_SENTRY_DSN': JSON.stringify('')
+    'process.env.TS_SENTRY_DSN': JSON.stringify(''),
+    'process.env.TS_SENTRY_CRASH_DSN': JSON.stringify('')
   },
   loader: ASSET_LOADER
 })

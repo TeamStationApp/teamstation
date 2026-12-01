@@ -6,6 +6,13 @@
 source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 cd "$CAMERAMAN_ROOT"
 
+# The unit build carries two distinct DSNs, a log one and a crash one, so the cases that start
+# AppLog and SentrySetup with their BuildConfig defaults can tell which DSN each one used. Both are
+# fake: nothing resolves them, and app/src/test/resources/robolectric.properties keeps
+# CameramanApplication from starting either before a test.
+export TS_SENTRY_DSN=https://log@logs.example.test/101
+export TS_SENTRY_CRASH_DSN=https://crash@sentry.example.test/2
+
 if [ -z "${COVERAGE:-}" ]; then
   log "Running unit tests"
   ./gradlew :app:testDebugUnitTest :streamcore:testDebugUnitTest --console=plain
@@ -20,6 +27,7 @@ TOP="$(git rev-parse --show-toplevel)"
 STREAMCORE_ROOT="$CAMERAMAN_ROOT/../common/android/streamcore"
 APP_SOURCES="$CAMERAMAN_ROOT/app/src/main/kotlin/app/teamstation/cameraman"
 STREAMCORE_SOURCES="$STREAMCORE_ROOT/src/main/kotlin/app/teamstation/streamcore"
+OBSERVABILITY_ROOT="$CAMERAMAN_ROOT/../common/android/observability"
 
 # The GL renderer and the Camera2 session need a device's EGL and camera, and SentryTest's native
 # crash needs the device's library; the gate holds the logic they call into. Device event control
@@ -45,4 +53,15 @@ node "$TOP/scripts/changed-line-check.cjs" \
   --exclude "$STREAMCORE_SOURCES/capture/CameraSession.kt" \
   "$STREAMCORE_ROOT/src/main" \
   || fail "changed lines in streamcore are under 90% covered"
+
+# The observability sources shared with TeamStation's native host (NativeSentryPrivacy) are
+# compiled into the app, so the app's report holds them.
+log "Changed-line coverage: shared observability"
+node "$TOP/scripts/changed-line-check.cjs" \
+  --jacoco "$CAMERAMAN_ROOT/app/build/reports/kover/reportDebug.xml" \
+  --source-root "$OBSERVABILITY_ROOT/src/main/kotlin" \
+  --ext .kt \
+  --allow-empty \
+  "$OBSERVABILITY_ROOT/src/main/kotlin" \
+  || fail "changed lines in the shared observability sources are under 90% covered"
 log "Tests passed"

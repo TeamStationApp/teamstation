@@ -46,7 +46,8 @@ const config = {
     process.env.TS_API_BASE_URL ?? 'production',
     appOrigin(),
     process.env.TS_CHAT_BENCH ?? '',
-    process.env.TS_SENTRY_DSN ?? ''
+    process.env.TS_SENTRY_DSN ?? '',
+    process.env.TS_SENTRY_CRASH_DSN ?? ''
   ]),
   resolver: {
     resolveRequest: (context, moduleName, platform) => {

@@ -30,6 +30,17 @@ class AppLogTest {
         assertTrue(rows[0].contains("service_started"))
         assertTrue(rows[1].contains("service_stopped"))
     }
+    @Test fun `keeps logging on the log DSN`() = runBlocking {
+        AppLog.close()
+        val endpoints = mutableListOf<String>()
+        // The default dsn, in a build carrying both DSNs (scripts/test-unit.sh).
+        AppLog.start(RuntimeEnvironment.getApplication()) { file, endpoint ->
+            endpoints.add(endpoint)
+            LogClient(file, endpoint) { 202 }
+        }
+        AppLog.close()
+        assertEquals(listOf("https://logs.example.test/ingest/101"), endpoints)
+    }
     @Test fun endpointsRequirePublicHttpsRouting() {
         assertEquals("https://logs.example.test/ingest/12", LogEndpoint.from("https://public@logs.example.test/12"))
         for (raw in listOf("", "not a url", "http://key@example.test/1", "https://key:secret@example.test/1", "https://key@example.test/1?q=x", "https://key@example.test/1#x", "https://example.test/1", "https://key@example.test/path/1")) assertNull(LogEndpoint.from(raw))

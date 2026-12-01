@@ -162,6 +162,7 @@ await build({
     ),
     TS_API_BASE_URL: JSON.stringify('/api/v1'),
     'process.env.TS_SENTRY_DSN': JSON.stringify(''),
+    'process.env.TS_SENTRY_CRASH_DSN': JSON.stringify(''),
     'process.env.NODE_ENV': JSON.stringify('test')
   },
   loader: ASSET_LOADER

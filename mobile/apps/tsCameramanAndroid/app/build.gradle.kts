@@ -44,9 +44,14 @@ android {
         buildConfigField("String", "TS_APP_ORIGIN", "\"${appOrigin.replace("\"", "")}\"")
         manifestPlaceholders["appLinkHost"] = appLinkHost
 
-        // Where crashes are reported; empty, the usual local build, reports nothing.
+        // Where app logs are sent, and crashes in a build without a crash DSN; empty, the usual
+        // local build, sends none.
         val sentryDsn = (System.getenv("TS_SENTRY_DSN") ?: "").trim()
         buildConfigField("String", "TS_SENTRY_DSN", "\"${sentryDsn.replace("\"", "")}\"")
+        // Where error and crash events go (one Sentry project); empty sends them to TS_SENTRY_DSN.
+        // App logs keep TS_SENTRY_DSN.
+        val sentryCrashDsn = (System.getenv("TS_SENTRY_CRASH_DSN") ?: "").trim()
+        buildConfigField("String", "TS_SENTRY_CRASH_DSN", "\"${sentryCrashDsn.replace("\"", "")}\"")
         // The `sentryTest` launch extra works only in a build made for testing it
         // (TS_SENTRY_TESTS=1): the launcher activity is exported, and a shipped build must not
         // let another app crash it.
