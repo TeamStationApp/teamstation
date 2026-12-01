@@ -209,6 +209,44 @@ def run_prelabel(
     return {"roles": len(samples["roles"]), "moments": len(samples["moments"])}
 
 
+NEIGHBOUR_SEC = 0.5
+
+
+def run_neighbours(
+    manifest: dict[str, Any],
+    save_frame: Callable[[Path, float, Path, int | None], None],
+    work: Path = WORK,
+    pool: Executor | None = None,
+) -> dict[str, int]:
+    """``frames/<id>.before.jpg`` and ``.after.jpg``, 0.5 s either side of every role frame.
+
+    The panel sees motion from them: a runner moves between frames and a base
+    does not. Only games the manifest lists are cut, a frame too near the
+    angle's start gets no ``before``, and a rerun skips what exists.
+    """
+    samples = json.loads((work / "samples.json").read_text())
+    keep = {game["gameId"] for game in manifest["games"]}
+    frames_dir = work / "frames"
+    frames_dir.mkdir(parents=True, exist_ok=True)
+    counts = {"frames": 0, "written": 0, "atStart": 0}
+
+    def cut(frame: dict[str, Any]) -> None:
+        counts["frames"] += 1
+        for suffix, delta in ((".before.jpg", -NEIGHBOUR_SEC), (".after.jpg", NEIGHBOUR_SEC)):
+            out = frames_dir / f"{frame['id']}{suffix}"
+            if out.exists():
+                continue
+            if frame["sec"] + delta < 0:
+                counts["atStart"] += 1
+                continue
+            save_frame(ANGLES_DIR / f"{frame['video_id']}.mp4", frame["sec"] + delta, out, FRAME_WIDTH)
+            counts["written"] += 1
+
+    with pool or ThreadPoolExecutor(max_workers=8) as executor:
+        list(executor.map(cut, [one for one in samples["roles"] if one["game_id"] in keep]))
+    return counts
+
+
 def _batched_ids(batches: Path) -> dict[str, set[str]]:
     """The item ids already in each kind's batches."""
     out: dict[str, set[str]] = {}
