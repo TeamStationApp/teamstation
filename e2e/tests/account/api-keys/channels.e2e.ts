@@ -47,46 +47,28 @@ async function closeOf(ws: WebSocket): Promise<number | 'open'> {
   })
 }
 
-/** The coach's three keys and a game of the team's, a few minutes off. */
-async function keysAndGames(ctx: HarnessContext): Promise<{
+/**
+ * Three keys of `scoring-game`'s scorer and the world's first game, which
+ * starts as the world is seeded, so its scoreboard is open to a publisher.
+ * (`team-with-roster`'s team plays in no season, so it can schedule no game:
+ * every row of its batch comes back `noSeason`.)
+ */
+async function keysAndGame(ctx: HarnessContext): Promise<{
   socketOrigin: string
   elsewhere: string
   reader: string
   writer: string
   game: string
-  live: string
 }> {
   const keys = await keysOn(ctx)
-  const elsewhere = await keys.make('Teams only', ['team:read'])
-  const reader = await keys.make('Game reader', ['gameEvents:read'])
-  const writer = await keys.make('Game writer', ['gameEvents:write'])
-  const schedule = async (minutes: number): Promise<string> => {
-    // A game starting a few minutes from now, so its scoreboard is open to
-    // a publisher.
-    const scheduled = await keys.api(
-      'POST',
-      `/teams/${encodeURIComponent(keys.team)}/games`,
-      {
-        games: [
-          {
-            opponent: { name: `Demo Owls ${keys.world.nonce}` },
-            side: 'home',
-            startAt: new Date(Date.now() + minutes * 60_000).toISOString()
-          }
-        ]
-      }
-    )
-    expect(scheduled.status).equals(200)
-    return ((await scheduled.json()) as { results: Array<{ gameId: string }> })
-      .results[0].gameId
-  }
+  const game = keys.world.ids.game
+  expect(game, 'scoring-game names its game').to.be.a('string')
   return {
     socketOrigin: ctx.stack.origin.replace(/\/+$/, '').replace(/^http/, 'ws'),
-    elsewhere,
-    reader,
-    writer,
-    game: await schedule(60),
-    live: await schedule(5)
+    elsewhere: await keys.make('Teams only', ['team:read']),
+    reader: await keys.make('Game reader', ['gameEvents:read']),
+    writer: await keys.make('Game writer', ['gameEvents:write']),
+    game
   }
 }
 
@@ -105,7 +87,7 @@ export default defineHarness({
     'src/server/dictation/scopes.ts'
   ],
   stack: 'isolated',
-  fixtures: ['team-with-roster'],
+  fixtures: ['scoring-game'],
   exclusive: false,
   surfaces: { 'web-chromium': { devices: [] } },
   services: [],
@@ -118,7 +100,7 @@ export default defineHarness({
   manual: false,
   scenarios: {
     'game-socket': async ctx => {
-      const { socketOrigin, elsewhere, reader, game } = await keysAndGames(ctx)
+      const { socketOrigin, elsewhere, reader, game } = await keysAndGame(ctx)
       const refused = await upgrade(`${socketOrigin}/socket`, elsewhere)
       expect(refused, 'team read only: upgrade').deep.equals({ status: 403 })
       const opened = await upgrade(`${socketOrigin}/socket`, reader)
@@ -144,9 +126,9 @@ export default defineHarness({
       })
     },
     'scoreboard-hub': async ctx => {
-      const { socketOrigin, elsewhere, reader, writer, live } =
-        await keysAndGames(ctx)
-      const board = `${socketOrigin}/api/v1/scoreboard/${encodeURIComponent(live)}`
+      const { socketOrigin, elsewhere, reader, writer, game } =
+        await keysAndGame(ctx)
+      const board = `${socketOrigin}/api/v1/scoreboard/${encodeURIComponent(game)}`
       for (const [what, path, token, want] of [
         ['game events read: publisher', 'publish', reader, 4403],
         ['game events read: dashboard', 'dashboard', reader, 4403],
@@ -165,7 +147,7 @@ export default defineHarness({
       }
     },
     'dictation-upgrade': async ctx => {
-      const { socketOrigin, reader, writer } = await keysAndGames(ctx)
+      const { socketOrigin, reader, writer } = await keysAndGame(ctx)
       expect(
         await upgrade(`${socketOrigin}/api/v1/dictation`, reader),
         'game events read: upgrade'

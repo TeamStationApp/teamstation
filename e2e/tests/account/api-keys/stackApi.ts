@@ -56,29 +56,25 @@ export async function request(
 
 export interface Keys {
   world: FixtureManifest
-  /** The coach's team. */
-  team: string
-  /** A request as the coach. */
-  api: (method: string, path: string, body?: unknown) => Promise<Response>
   /** Makes a key with these permissions, and answers its secret. */
   make: (name: string, permissions: string[]) => Promise<string>
 }
 
-/** Seeds a team of its own and signs its coach in on the API. */
+/**
+ * Seeds `scoring-game` (a league's season, its two teams and two scheduled
+ * games, the first starting as it is seeded) and signs its `scorer`, a site
+ * administrator, in on the API, so that person's keys can run its games.
+ */
 export async function keysOn(ctx: E2eContext): Promise<Keys> {
-  const world = await ctx.fixture('team-with-roster')
-  const token = await sessionToken(ctx, world.accounts.coach)
-  const api = async (
-    method: string,
-    path: string,
-    body?: unknown
-  ): Promise<Response> => await request(ctx, token, method, path, body)
+  const world = await ctx.fixture('scoring-game')
+  const token = await sessionToken(ctx, world.accounts.scorer)
   return {
     world,
-    team: world.ids.team,
-    api,
     make: async (name, permissions) => {
-      const made = await api('POST', '/me/api-keys', { name, permissions })
+      const made = await request(ctx, token, 'POST', '/me/api-keys', {
+        name,
+        permissions
+      })
       expect(made.status, `key ${name}`).equals(201)
       return ((await made.json()) as { secret: string }).secret
     }

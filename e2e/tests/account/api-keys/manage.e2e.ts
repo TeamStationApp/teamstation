@@ -83,8 +83,11 @@ export default defineHarness({
         expect: [{ text: 'Umpire management', timeout: 20000 }]
       })
       expect(page.url()).equals(`${origin}/account/api-keys/new`)
-      await m.tapOn({ css: 'input[aria-label="Name"]', timeout: 10000 })
-      await m.inputText({ text: NAME })
+      // Account, covered beneath, keeps its own Name field in the DOM with
+      // pointer-events: none, so the field is the top scene's.
+      const nameField = '[data-scene-role="top"] input[aria-label="Name"]'
+      await m.tapOn({ css: nameField, timeout: 10000 })
+      await m.inputText({ text: NAME, css: nameField })
       await m.tapOn({
         text: 'Schedule write',
         role: 'checkbox',
