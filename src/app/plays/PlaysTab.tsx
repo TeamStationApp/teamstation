@@ -12,7 +12,7 @@ import type { GameDetail, TeamStationClient } from '../../common/api'
 import { Button } from '../components/Button'
 import { Icon } from '../components/Icon'
 import { PersonEmblem } from '../components/PersonEmblem'
-import { lstrings, sprintf } from '../locales/strings'
+import { lstrings, plural, sprintf } from '../locales/strings'
 import { MembershipAccess } from '../screens/MembershipAccess'
 import { cacheStyles, useTheme } from '../theme/ThemeContext'
 import type { Theme } from '../theme/types'
@@ -271,10 +271,7 @@ function Line(props: {
   const outs =
     line.outs == null
       ? null
-      : sprintf(
-          line.outs === 1 ? lstrings.plays_outs_one : lstrings.plays_outs_other,
-          line.outs
-        )
+      : plural(line.outs, lstrings.plays_outs_one, lstrings.plays_outs_other)
   const meta = [
     outs,
     line.pitcher == null ? null : sprintf(lstrings.plays_pitcher, line.pitcher)
