@@ -291,7 +291,8 @@ export function PillButton({
         styles.target,
         small && styles.targetSmall,
         hitSlop != null && styles.targetFlush,
-        pressed && !selected && styles.targetPressed,
+        // A toned pill is an action, not a selected tab: it dims when pressed.
+        pressed && (!selected || tone != null) && styles.targetPressed,
         disabled && styles.disabled
       ]}
     >
