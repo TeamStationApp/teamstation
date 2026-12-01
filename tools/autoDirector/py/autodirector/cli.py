@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 from typing import Callable, Sequence
 
-from . import export, fetch, pipeline
+from . import export, fetch, gamestate, pipeline
 
 KEY_FILE = Path("/root/.spaces-read")
 MANIFEST = fetch.MOUNT / "manifest.json"
@@ -62,6 +62,21 @@ def _export(args: argparse.Namespace) -> int:
     roles = export.export_roles(work / "batches", labels, work / "frames", sizes, out, gold_roles, games)
     moments = export.export_moments(work / "batches", labels, out, games)
     print(json.dumps({"export": {"roles": roles, "moments": moments}}))
+    return 0
+
+
+def _neighbours(args: argparse.Namespace) -> int:  # pragma: no cover - runs ffmpeg on the corpus
+    from .media import save_frame
+
+    print(json.dumps({"neighbours": pipeline.run_neighbours(_manifest(args), save_frame, Path(args.work))}))
+    return 0
+
+
+def _enrich(args: argparse.Namespace) -> int:
+    overlay = json.loads(Path(args.overlay).read_text()) if args.overlay else None
+    games = gamestate.build_games(json.loads(Path(args.scorebook).read_text()), overlay)
+    counts = gamestate.enrich(Path(args.batches), Path(args.out), _manifest(args), games)
+    print(json.dumps({"enrich": counts}))
     return 0
 
 
@@ -315,6 +330,7 @@ def parser() -> argparse.ArgumentParser:
         ("paths", _paths, "track the ball by motion in windows around every labeled moment"),
         ("path-pictures", _path_pictures, "draw the paths for each play moment and batch them for relabeling"),
         ("clips", _clips, "a short clip per gold-review item"),
+        ("neighbours", _neighbours, "frames 0.5 s either side of every role frame, for the panel"),
     ):
         step = commands.add_parser(name, help=about)
         step.add_argument("manifest", nargs="?", default=str(MANIFEST))
@@ -325,6 +341,13 @@ def parser() -> argparse.ArgumentParser:
             step.add_argument("--subset")
         if name == "clips":
             step.add_argument("--subset", required=True)
+    rich = commands.add_parser("enrich", help="copy batches for the scene-first labelers, with each item's game state")
+    rich.add_argument("--batches", required=True)
+    rich.add_argument("--out", required=True)
+    rich.add_argument("--manifest", required=True)
+    rich.add_argument("--scorebook", required=True, help="the file `corpus events` wrote")
+    rich.add_argument("--overlay", help="GameChanger pitch times by game and atBatIndex")
+    rich.set_defaults(run=_enrich)
     sheet = commands.add_parser("contact-sheet", help="a 4×5 sheet of sample overlays and composites")
     sheet.add_argument("--work", default=str(pipeline.WORK))
     sheet.add_argument("--out", required=True)
