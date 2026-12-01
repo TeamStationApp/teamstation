@@ -358,6 +358,7 @@ describe('the labeling commands', function () {
     expect(prompt).contains(join(batches, 'roles-0001'))
     expect(prompt).contains('Label who is who')
     expect(prompt).contains('Read the whole scene before any box')
+    expect(prompt).contains('## Save as you go')
     expect(prompt).not.contains('{{')
     writeFileSync(join(labels, 'roles-0001.json'), JSON.stringify(goodRoles()))
     expect(runLabeling('check', ['roles-0001', ...flags], print)).equals(0)

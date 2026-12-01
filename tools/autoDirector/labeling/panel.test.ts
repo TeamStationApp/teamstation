@@ -230,6 +230,7 @@ describe('the panel commands', function () {
     runLabeling('next', [...flags, '--count', '9'], print)
     const prompt = readFileSync(join(labels, 'prompts', 'panel-skeptic-0001.md'), 'utf8')
     expect(prompt).contains('panel: skeptic')
+    expect(prompt).contains('## Save as you go')
     expect(prompt).contains('Read the whole scene before any box')
     expect(prompt).not.contains('{{')
     expect(existsSync(join(labels, 'prompts', 'roles-0002.md'))).equals(true)

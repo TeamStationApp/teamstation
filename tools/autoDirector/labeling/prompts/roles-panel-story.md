@@ -37,6 +37,15 @@ Watch it the way a scorekeeper or a broadcaster would.
    object there at that moment. A bat lying by the plate fits a ball in play;
    a white streak along the third-base line in no one's hands is chalk.
 
+## Save as you go
+
+First check whether `{{labelsFile}}` already exists by reading it with the Read
+tool (an error means it does not). If it exists, an earlier run was cut off:
+keep its labels for the items it already has, unchanged and in the same order,
+and continue from the first item it lacks. Then, after every 10 items, write the
+whole file again with every label so far, in the shape below, so an
+interruption loses little. The last write holds every item.
+
 Write `{{labelsFile}}` in exactly the shape below. Every box has a label and a
 confidence; flagged boxes also have `why`, one sentence on that box's part in
 the story. `scene.note` holds the story in one or two sentences.

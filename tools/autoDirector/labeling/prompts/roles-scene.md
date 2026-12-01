@@ -64,6 +64,15 @@ add `why`: one short sentence naming the two labels you were torn between and
 what in the scene left it open. Do not pad confidence. A low number sends the
 box to three more labelers, which is what it is for.
 
+## Save as you go
+
+First check whether `{{labelsFile}}` already exists by reading it with the Read
+tool (an error means it does not). If it exists, an earlier run was cut off:
+keep its labels for the items it already has, unchanged and in the same order,
+and continue from the first item it lacks. Then, after every 10 items, write the
+whole file again with every label so far, in the shape below, so an
+interruption loses little. The last write holds every item.
+
 ## The answer
 
 Write the answer with the Write tool to `{{labelsFile}}`, exactly this shape
