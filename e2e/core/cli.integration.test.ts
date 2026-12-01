@@ -47,7 +47,18 @@ describe('freeze and validate --strict', function () {
       console.log = log
       console.error = error
     }
-    expect(said.join('\n')).matches(
+    // A rig that loads `three` makes Node print its CJS deprecation warning
+    // once per process, through console.error; that is Node's, not validate's.
+    const own = said
+      .join('\n')
+      .split('\n')
+      .filter(
+        line =>
+          !/^\(node:\d+\) \[[A-Z_]+\] DeprecationWarning:/.test(line) &&
+          !line.startsWith('Replace `const THREE') &&
+          !line.startsWith('(Use `node --trace-deprecation')
+      )
+    expect(own.join('\n')).matches(
       /^validate: \d+ rig\(s\) wait for their legacy category before the lint reads them$/
     )
   })
