@@ -11,6 +11,13 @@ scorer trains on angles and never on positions in a picture.
 
 Test-game items never reach train or validation; they are exported on their
 own, for the gold set.
+
+Role labels are the scene-first pass's, with every box the Opus panel voted on
+taking the vote (``labels/votes.json``, from ``labeling vote``). Every real
+ball is a ``ball``, game ball or not, because the detector cannot see context;
+whether it is the game ball is counted but not a class. A frame where the
+first pass, or two of the panel's three methods, saw a real ball with no box
+is left out.
 """
 
 from __future__ import annotations
@@ -84,14 +91,32 @@ def _link(source: Path, target: Path) -> None:
     os.symlink(source, target)
 
 
+def with_votes(label: dict[str, Any], frame_vote: dict[str, Any] | None) -> tuple[dict[str, Any], int]:
+    """A first-pass role label with the panel's voted boxes laid over it, and how many boxes the vote set."""
+    if not frame_vote:
+        return label, 0
+    voted = frame_vote["boxes"]
+    boxes = []
+    for box in label["boxes"]:
+        won = voted.get(str(box["n"]))
+        if won is None:
+            boxes.append(box)
+            continue
+        boxes.append({"n": box["n"], "label": won["label"], "confidence": won["confidence"],
+                      **({"gameBall": won["gameBall"]} if "gameBall" in won else {})})  # fmt: skip
+    unboxed = label["ballsUnboxed"] or ([{"fromVote": True}] if frame_vote.get("ballsUnboxed") else [])
+    return {**label, "boxes": boxes, "ballsUnboxed": unboxed}, sum(str(box["n"]) in voted for box in label["boxes"])
+
+
 def export_roles(
     batches: Path, labels: Path, frames: Path, sizes: dict[str, list[int]], out: Path, gold_roles: dict[str, dict[str, str]] | None = None,
-    games: set[str] | None = None,
+    games: set[str] | None = None, votes: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """The YOLO and COCO datasets, and the test frames' boxes for scoring the detector.
 
-    A test frame Paul has decided in the gold review is scored against his answer per box,
-    which may rename a box (a "bat" that is a glove); the rest keep the labeler's.
+    A box the panel voted on takes the vote. A test frame Paul decided in the gold review
+    is scored against his answer per box, which wins over the vote and may rename a box
+    (a "bat" that is a glove); the rest keep the labels.
     """
     yolo, coco_root, gold = out / "yolo", out / "coco", out / "gold"
     counts: Counter[str] = Counter()
@@ -106,15 +131,21 @@ def export_roles(
             counts["leftOutGameDropped"] += 1
             continue
         width, height = sizes[item["id"]]
+        label, voted = with_votes(label, (votes or {}).get(item["id"]))
+        if voted:
+            counts["boxesFromVote"] += voted
+        for box in label["boxes"]:
+            if box["label"] == "ball":
+                counts["gameBall" if box.get("gameBall") else "otherBall"] += 1
         if item["split"] == "test" and gold_roles and item["id"] in gold_roles:
-            label = {"boxes": [{"n": int(n), "label": value} for n, value in gold_roles[item["id"]].items()]}
+            label = {**label, "boxes": [{"n": int(n), "label": value} for n, value in gold_roles[item["id"]].items()]}
             counts["goldFromPaul"] += 1
         boxes = role_boxes(item, label)
         if item["split"] == "test":
             gold_items.append({"id": item["id"], "boxes": [{"cls": CLASSES[c], "xyxy": b} for c, b in boxes]})
             counts["gold"] += 1
             continue
-        if label["ballUnboxed"]:
+        if label["ballsUnboxed"]:
             counts["leftOutBallUnboxed"] += 1
             continue
         split = item["split"]

@@ -49,6 +49,8 @@ const MOMENTS: Batch = {
   ]
 }
 
+const SCENE = { phase: 'set', infield: 5, defenders: 8, runners: 0, note: 'Pitcher set.' }
+
 function goodRoles(): Record<string, unknown> {
   return {
     batch: 'roles-0001',
@@ -56,15 +58,20 @@ function goodRoles(): Record<string, unknown> {
     labels: [
       {
         id: 'r-a-1000',
+        scene: SCENE,
         boxes: [
-          { n: 1, label: 'pitcher' },
-          { n: 2, label: 'ball' },
-          { n: 3, label: 'glove' }
+          { n: 1, label: 'pitcher', confidence: 0.95 },
+          { n: 2, label: 'ball', gameBall: true, confidence: 0.6, why: 'Ball or base.' },
+          { n: 3, label: 'glove', confidence: 0.9 }
         ],
-        ballUnboxed: false,
-        ballPoint: null
+        ballsUnboxed: []
       },
-      { id: 'r-a-2000', boxes: [], ballUnboxed: true, ballPoint: [640, 300] }
+      {
+        id: 'r-a-2000',
+        scene: SCENE,
+        boxes: [],
+        ballsUnboxed: [{ point: [640, 300], gameBall: false }]
+      }
     ]
   }
 }
@@ -97,9 +104,9 @@ describe('checking labels against their batch', function () {
     const labels = goodRoles()
     const [first] = labels.labels as Array<{ boxes: unknown[] }>
     first.boxes = [
-      { n: 1, label: 'ball' },
-      { n: 9, label: 'pitcher' },
-      { n: 1, label: 'catcher' },
+      { n: 1, label: 'ball', gameBall: false, confidence: 0.9 },
+      { n: 9, label: 'pitcher', confidence: 0.9 },
+      { n: 1, label: 'catcher', confidence: 0.9 },
       'x'
     ]
     expect(validate(ROLES, labels)).deep.equals([
@@ -111,21 +118,58 @@ describe('checking labels against their batch', function () {
     ])
   })
 
-  it('needs a ball point exactly when the ball is unboxed', function () {
+  it('needs a scene, a confidence per box, a why under 0.7 and gameBall on balls only', function () {
     const labels = goodRoles()
     const [first, second] = labels.labels as Array<Record<string, unknown>>
-    first.ballPoint = [1, 2]
-    second.ballPoint = null
+    first.scene = { ...SCENE, phase: 'nap', infield: -1, note: 3 }
+    first.boxes = [
+      { n: 1, label: 'pitcher', confidence: 0.5 },
+      { n: 2, label: 'ball', confidence: 2 },
+      { n: 3, label: 'glove', gameBall: false, confidence: 0.9, why: 7 }
+    ]
+    second.scene = 'set'
+    second.ballsUnboxed = [{ point: [1], gameBall: 'yes' }, 'x']
     expect(validate(ROLES, labels)).deep.equals([
-      'item 1 (r-a-1000): ballPoint must be null when ballUnboxed is false',
-      'item 2 (r-a-2000): ballPoint must be [x, y] when ballUnboxed is true'
+      'item 1 (r-a-1000): scene.phase "nap" is not one of set, pitch, inPlay, playAtBase, dead, warmup, notInGame',
+      'item 1 (r-a-1000): scene.infield must be a whole number',
+      'item 1 (r-a-1000): scene.note must be a sentence',
+      'item 1 (r-a-1000) box 1: missing why',
+      'item 1 (r-a-1000) box 2: missing gameBall',
+      'item 1 (r-a-1000) box 2: confidence must be a number from 0 to 1',
+      'item 1 (r-a-1000) box 2: gameBall must be true or false',
+      'item 1 (r-a-1000) box 3: unexpected gameBall',
+      'item 1 (r-a-1000) box 3: why must be a sentence',
+      'item 2 (r-a-2000): scene must be an object',
+      'item 2 (r-a-2000) ballsUnboxed 1: point must be [x, y]',
+      'item 2 (r-a-2000) ballsUnboxed 1: gameBall must be true or false',
+      'item 2 (r-a-2000) ballsUnboxed 2: not an object'
     ])
-    second.ballUnboxed = 'yes'
+    second.ballsUnboxed = null
     second.boxes = 'none'
     expect(validate(ROLES, labels)).to.include.members([
       'item 2 (r-a-2000): boxes is not a list',
-      'item 2 (r-a-2000): ballUnboxed must be true or false'
+      'item 2 (r-a-2000): ballsUnboxed must be a list, [] when there are none'
     ])
+  })
+
+  it('checks a panel answer against its method and needs a why on every flagged box', function () {
+    const panel: Batch = {
+      ...ROLES,
+      batch: 'panel-story-0001',
+      kind: 'rolesPanel',
+      method: 'story',
+      items: [{ ...(ROLES.items[0] as object), flagged: [1] } as Batch['items'][number]]
+    }
+    const [first] = goodRoles().labels as unknown[]
+    const answer = { batch: 'panel-story-0001', kind: 'rolesPanel', method: 'census', labels: [first] }
+    expect(validate(panel, answer)).deep.equals([
+      'file: method must be story',
+      'item 1 (r-a-1000) box 1: missing why'
+    ])
+    const fixed = JSON.parse(JSON.stringify(answer))
+    fixed.method = 'story'
+    fixed.labels[0].boxes[0].why = 'The one on the rubber.'
+    expect(validate(panel, fixed)).deep.equals([])
   })
 
   it('rejects angle letters the moment did not have, unknown values and a bad confidence', function () {
@@ -314,6 +358,8 @@ describe('the labeling commands', function () {
     )
     expect(prompt).contains(join(batches, 'roles-0001'))
     expect(prompt).contains('Label who is who')
+    expect(prompt).contains('Read the whole scene before any box')
+    expect(prompt).not.contains('{{')
     writeFileSync(join(labels, 'roles-0001.json'), JSON.stringify(goodRoles()))
     expect(runLabeling('check', ['roles-0001', ...flags], print)).equals(0)
     expect(runLabeling('check', ['--all', ...flags], print)).equals(0)

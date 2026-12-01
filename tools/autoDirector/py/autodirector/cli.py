@@ -59,7 +59,9 @@ def _export(args: argparse.Namespace) -> int:
     gold_roles = json.loads(Path(args.gold).read_text())["roles"] if args.gold and Path(args.gold).exists() else None
     # Frames of games the manifest no longer lists leave every split; with no manifest, nothing is left out.
     games = {game["gameId"] for game in _manifest(args)["games"]} if Path(args.manifest).exists() else None
-    roles = export.export_roles(work / "batches", labels, work / "frames", sizes, out, gold_roles, games)
+    votes_file = Path(args.votes) if args.votes else labels / "votes.json"
+    votes = json.loads(votes_file.read_text()) if votes_file.exists() else None
+    roles = export.export_roles(work / "batches", labels, work / "frames", sizes, out, gold_roles, games, votes)
     moments = export.export_moments(work / "batches", labels, out, games)
     print(json.dumps({"export": {"roles": roles, "moments": moments}}))
     return 0
@@ -301,6 +303,7 @@ def parser() -> argparse.ArgumentParser:
     out.add_argument("--work", default=str(pipeline.WORK))
     out.add_argument("--labels", required=True)
     out.add_argument("--gold", help="Paul's gold.json; its role answers replace the labeler's on the test frames")
+    out.add_argument("--votes", help="the panel's votes.json (default: votes.json in --labels, when there)")
     out.set_defaults(run=_export)
     for name, run, about in (
         ("train-detector", _train_detector, "fine-tune YOLO or RF-DETR on the role labels"),
