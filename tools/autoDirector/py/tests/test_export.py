@@ -29,9 +29,13 @@ def setup(tmp_path):
     write(batches / "roles-0002" / "batch.json", {"batch": "roles-0002", "kind": "roles", "items": []})
     role = lambda item_id, unboxed=False: {
         "id": item_id,
-        "boxes": [{"n": 1, "label": "coach"}, {"n": 2, "label": "ball"}, {"n": 3, "label": "notAPerson"}],
-        "ballUnboxed": unboxed,
-        "ballPoint": [5, 5] if unboxed else None,
+        "scene": {"phase": "set", "infield": 5, "defenders": 8, "runners": 0, "note": "x"},
+        "boxes": [
+            {"n": 1, "label": "coach", "confidence": 0.9},
+            {"n": 2, "label": "ball", "gameBall": True, "confidence": 0.9},
+            {"n": 3, "label": "notAPerson", "confidence": 0.9},
+        ],
+        "ballsUnboxed": [{"point": [5, 5], "gameBall": False}] if unboxed else [],
     }
     write(
         labels / "roles-0001.json",
@@ -57,7 +61,7 @@ def test_roles_become_yolo_and_coco_without_test_frames_or_unboxed_balls(tmp_pat
     batches, labels, frames, sizes = setup(tmp_path)
     out = tmp_path / "dataset"
     result = export.export_roles(batches, labels, frames, sizes, out)
-    assert result["frames"] == {"train": 1, "validation": 1, "gold": 1, "leftOutBallUnboxed": 1}
+    assert result["frames"] == {"train": 1, "validation": 1, "gold": 1, "leftOutBallUnboxed": 1, "gameBall": 4}
     assert result["boxes"] == {"train:ball": 1, "train:otherPerson": 1, "validation:ball": 1, "validation:otherPerson": 1}
     line = (out / "yolo" / "labels" / "train" / "r-v0-1000.txt").read_text().splitlines()
     assert line == ["6 0.104167 0.370370 0.104167 0.370370", "7 0.502604 0.504630 0.005208 0.009259"]
@@ -71,6 +75,26 @@ def test_roles_become_yolo_and_coco_without_test_frames_or_unboxed_balls(tmp_pat
     assert gold == [{"id": "r-v2-1000", "boxes": [{"cls": "otherPerson", "xyxy": [100, 200, 300, 600]}, {"cls": "ball", "xyxy": [960, 540, 970, 550]}]}]
     # A second export replaces the links rather than failing on them.
     export.export_roles(batches, labels, frames, sizes, out)
+
+
+def test_panel_votes_replace_the_boxes_they_settled(tmp_path):
+    batches, labels, frames, sizes = setup(tmp_path)
+    out = tmp_path / "dataset"
+    vote = lambda label, **extra: {"label": label, "confidence": 0.8, "agree": 2, "answers": {}, **extra}  # noqa: E731
+    votes = {
+        "r-v0-1000": {"boxes": {"1": vote("pitcher"), "2": vote("ball", gameBall=False)}, "ballsUnboxed": False},
+        "r-v1-1000": {"boxes": {}, "ballsUnboxed": True},
+        "r-v2-1000": {"boxes": {"3": vote("umpire")}, "ballsUnboxed": False},
+    }
+    result = export.export_roles(batches, labels, frames, sizes, out, votes=votes)
+    assert result["frames"] == {"train": 1, "gold": 1, "leftOutBallUnboxed": 2, "boxesFromVote": 3, "gameBall": 3, "otherBall": 1}
+    assert result["boxes"] == {"train:ball": 1, "train:pitcher": 1}
+    gold = json.loads((out / "gold" / "roles.json").read_text())
+    assert [box["cls"] for box in gold[0]["boxes"]] == ["otherPerson", "ball", "umpire"]
+    # Paul's answer wins over the vote.
+    result = export.export_roles(batches, labels, frames, sizes, out, {"r-v2-1000": {"3": "notAPerson"}}, votes=votes)
+    assert json.loads((out / "gold" / "roles.json").read_text())[0]["boxes"] == []
+    assert export.with_votes({"boxes": [], "ballsUnboxed": []}, None) == ({"boxes": [], "ballsUnboxed": []}, 0)
 
 
 def test_pauls_gold_answers_replace_the_labelers_on_test_frames(tmp_path):
