@@ -1429,6 +1429,12 @@ export const enUs = {
   // Phone streaming
   stream_cameras_title: 'Cameras',
   stream_record_video: 'Record Video',
+  /** The sheet before a person's first recording: the rights they give and hold. */
+  stream_rights_title: 'Before you record',
+  stream_rights_body:
+    'You give TeamStation the right to store and stream the video you record or upload to the people your team, season or league allows. You keep ownership of it.\n\nYou confirm that you have the rights to everything you record or upload, including any permission needed from the people in it or their parents or guardians.',
+  stream_rights_terms: 'Terms of Service',
+  stream_rights_agree: 'I agree',
   stream_prompt_title: 'Name this camera angle',
   stream_prompt_label: 'Camera angle',
   stream_prompt_placeholder: 'i.e., Home, 1st, 3rd, Backstop',

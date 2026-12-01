@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- added: Before a person records or adds their first video, a short sheet asks them to agree that TeamStation may store and stream it, and that they hold the rights to it
+- added: TeamStation Terms of Service, at web.teamstation.app/terms.html
+
 ## 1.5.1 (2026-11-30)
 
 - fixed: Sent and History notification tabs stay responsive on accounts with large histories and retain complete pagination

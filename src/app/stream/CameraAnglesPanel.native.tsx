@@ -35,6 +35,8 @@ import {
 } from './cameraRowRules'
 import { CameraSourceSheet } from './CameraSourceSheet'
 import { ConfirmSheet } from './ConfirmSheet'
+import { type ConsentStorage, useContentRights } from './contentRights'
+import { ContentRightsSheet } from './ContentRightsSheet'
 import { deviceId as installId } from './deviceId'
 import {
   type PhoneRecording,
@@ -89,6 +91,8 @@ export interface CameraAnglesPanelProps {
   appState?: AppStateLike
   /** How long a row's launch may take; a test hands in its own. */
   launchLimitMs?: number
+  /** Where the recording consent is kept; this device's storage by default. */
+  consentStorage?: ConsentStorage
 }
 
 const systemLinks: CameraLinks = {
@@ -102,6 +106,7 @@ const systemLinks: CameraLinks = {
 
 /** The sheet up, or the next once iOS has taken the last away. */
 type SheetStep =
+  | 'rights'
   | 'name'
   | 'source'
   | 'rtmp'
@@ -207,6 +212,7 @@ function SignedInCameraAnglesPanel(
   const [message, setMessage] = useState<string | undefined>(undefined)
   const [sheet, setSheet] = useState<Angle | undefined>(undefined)
   const [step, setStep] = useState<SheetStep | undefined>(undefined)
+  const rights = useContentRights(props.consentStorage)
   /** The step that waits for iOS to finish taking the last sheet away. */
   const [nextStep, setNextStep] = useState<SheetStep | undefined>(undefined)
   /** Bumped each time the prompt opens, so it opens empty. */
@@ -465,6 +471,16 @@ function SignedInCameraAnglesPanel(
 
   const record = (): void => {
     setMessage(undefined)
+    if (rights.agreed !== true) {
+      goTo('rights')
+      return
+    }
+    setPromptKey(key => key + 1)
+    goTo('name')
+  }
+
+  const agreeToRights = (): void => {
+    rights.agree()
     setPromptKey(key => key + 1)
     goTo('name')
   }
@@ -731,6 +747,14 @@ function SignedInCameraAnglesPanel(
         </>
       )}
       {message != null && <Text style={styles.message}>{message}</Text>}
+      <ContentRightsSheet
+        visible={step === 'rights'}
+        onAgree={agreeToRights}
+        onCancel={() => {
+          goTo(undefined)
+        }}
+        onDismiss={sheetGone}
+      />
       <AngleNamePrompt
         key={promptKey}
         visible={step === 'name'}

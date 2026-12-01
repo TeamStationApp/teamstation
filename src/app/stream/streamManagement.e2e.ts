@@ -450,6 +450,13 @@ async function e2(): Promise<void> {
       'Record Video shows'
     )
     await phone.tapOn({ id: 'record-video' })
+    if (
+      (await onPhone.find(node => node.id === 'content-rights-sheet', 3000)) !=
+      null
+    ) {
+      say('$ tapOn content-rights-agree')
+      await phone.tapOn({ id: 'content-rights-agree' })
+    }
     assert(
       (await onPhone.find(node => node.text === 'Name this camera angle')) !=
         null,
@@ -621,6 +628,13 @@ function driving(m: Driver) {
     say(`$ tapOn ${id}`)
     await m.tapOn({ id })
   }
+  /** Record Video, and the consent a phone asks for before its first camera. */
+  const tapRecord = async (): Promise<void> => {
+    await tap('record-video')
+    if ((await find(byId('content-rights-sheet'), 3000)) == null) return
+    await tap('content-rights-agree')
+    assert(await gone(byId('content-rights-sheet')), 'the consent goes')
+  }
   const signIn = async (address: string): Promise<void> => {
     const { link } = await askToSignIn(address)
     say(`$ openLink teamstation://signin/<token> (${address})`)
@@ -689,6 +703,7 @@ function driving(m: Driver) {
     gone,
     shot,
     tap,
+    tapRecord,
     openGame,
     become
   }
@@ -709,7 +724,18 @@ async function setup(): Promise<void> {
   if (artifacts != null) await mkdir(artifacts, { recursive: true })
 
   const ui = driving(m)
-  const { nodes, find, byText, byId, gone, shot, tap, openGame, become } = ui
+  const {
+    nodes,
+    find,
+    byText,
+    byId,
+    gone,
+    shot,
+    tap,
+    tapRecord,
+    openGame,
+    become
+  } = ui
   /**
    * The root; Android's has no bounds of its own, so the largest box there. A
    * page's scrolled content can be taller than the screen on iOS.
@@ -729,7 +755,7 @@ async function setup(): Promise<void> {
   /** Record Video → the pill → the row. Answers once the row was tapped. */
   const named = async (pill: string, row: string): Promise<void> => {
     assert((await find(byId('record-video'), 15000)) != null, 'Record Video')
-    await tap('record-video')
+    await tapRecord()
     assert(
       (await find(byId('angle-name-prompt'))) != null,
       'Record Video slides up the name sheet'
@@ -942,7 +968,7 @@ async function setup(): Promise<void> {
       assert((await find(byText('No videos'), 15000)) != null, 'empty state')
       assert((await find(byId('record-video'))) != null, 'Record Video')
       await shot('videos-empty-after.png')
-      await tap('record-video')
+      await tapRecord()
       const share = await sheetShare('angle-name-prompt')
       say(`observed: the name sheet is ${(share * 100).toFixed(1)}% tall`)
       await tap('angle-suggestion-Home')
@@ -1224,7 +1250,7 @@ async function setup(): Promise<void> {
           await gone(byId('record-video-limit'), 12000),
           'the phone’s reason goes on its next read'
         )
-        await tap('record-video')
+        await tapRecord()
         assert(
           (await find(byId('angle-name-prompt'))) != null,
           'Record Video opens again'
@@ -1378,7 +1404,8 @@ async function rows(): Promise<void> {
   })
   if (artifacts != null) await mkdir(artifacts, { recursive: true })
   const ui = driving(m)
-  const { find, byText, byId, gone, shot, tap, openGame, become } = ui
+  const { find, byText, byId, gone, shot, tap, tapRecord, openGame, become } =
+    ui
   const token = await apiToken(email, (await askToSignIn(email)).code)
   const running: ChildProcess[] = []
 
@@ -1480,7 +1507,7 @@ async function rows(): Promise<void> {
   }
   const named = async (pill: string, row: string): Promise<void> => {
     await reachRecord()
-    await tap('record-video')
+    await tapRecord()
     assert((await find(byId('angle-name-prompt'))) != null, 'the name sheet')
     await tap(`angle-suggestion-${pill}`)
     await tap(row)

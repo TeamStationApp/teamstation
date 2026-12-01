@@ -57,6 +57,16 @@ async function open(
 async function click(page: Page, name: string): Promise<void> {
   await page.locator(id(name)).click()
 }
+/** Record Video, and the consent the browser asks for before its first camera. */
+async function record(page: Page): Promise<void> {
+  await click(page, 'record-video')
+  const asked = await page
+    .waitForSelector(id('content-rights-agree'), { timeout: 3000 })
+    .catch(() => null)
+  if (asked == null) return
+  await click(page, 'content-rights-agree')
+  await page.waitForSelector(id('content-rights-sheet'), { hidden: true })
+}
 async function shot(page: Page, name: string): Promise<void> {
   if (artifacts == null) return
   // The modal exists before its entrance animation has put it on screen.
@@ -64,7 +74,7 @@ async function shot(page: Page, name: string): Promise<void> {
   await page.screenshot({ path: join(artifacts, name + '.png') })
 }
 async function setup(page: Page, mobile = false): Promise<string> {
-  await click(page, 'record-video')
+  await record(page)
   expect(await page.$(id('record-with-phone'))).equals(null)
   expect(
     await page.$eval(id('use-external-camera'), el =>
@@ -317,7 +327,7 @@ describe('web camera management on Videos', function () {
       else request.continue().catch(() => undefined)
     })
     for (const [source, host] of Object.entries(makers)) {
-      await click(page, 'record-video')
+      await record(page)
       await click(page, 'angle-suggestion-Backstop')
       await click(page, 'use-external-camera')
       await Promise.all([
@@ -359,7 +369,7 @@ describe('web camera management on Videos', function () {
     const camera = (await owner.liveStreams(game)).mine[0]
     await owner.endLiveStream(game, camera.id)
     await waitForCameraLimit(page, undefined)
-    await click(page, 'record-video')
+    await record(page)
     await page.waitForSelector(id('angle-name-prompt'))
   })
 })

@@ -26,6 +26,15 @@ import {
 import { CameraAnglesPanel } from './CameraAnglesPanel.native'
 import type { CameraLinks } from './cameraDeepLinks'
 import {
+  type ConsentStorage,
+  CONTENT_RIGHTS_KEY,
+  CONTENT_RIGHTS_VERSION,
+  hasAgreed,
+  recordAgreement,
+  TERMS_URL
+} from './contentRights'
+import { ContentRightsSheet } from './ContentRightsSheet'
+import {
   type FakePhoneStreamModule,
   fakePhoneStreamModule,
   RECORDING
@@ -39,6 +48,11 @@ import type { AppStateLike } from './useResumePendingUploads'
 const DEVICE_ID = '00000000-0000-4000-8000-000000000001'
 
 let root: Root | undefined
+
+/** These suites are about the cameras, so the recording consent is given. */
+function agreeToRecord(): void {
+  globalThis.localStorage.setItem(CONTENT_RIGHTS_KEY, CONTENT_RIGHTS_VERSION)
+}
 
 const delay = async (ms: number): Promise<void> => {
   await new Promise(resolve => setTimeout(resolve, ms))
@@ -358,6 +372,7 @@ function fieldProps(input: Element | null): Record<string, unknown> {
 }
 
 describe('Record Video on a phone', function () {
+  beforeEach(agreeToRecord)
   afterEach(async function () {
     await act(async () => {
       root?.unmount()
@@ -650,6 +665,7 @@ function heldPoll(): { poll: () => Promise<void>; restore: () => void } {
 }
 
 describe('the cameras on a game, on a phone', function () {
+  beforeEach(agreeToRecord)
   afterEach(async function () {
     await act(async () => {
       root?.unmount()
@@ -1219,6 +1235,7 @@ async function toRtmp(fake: FakeClient): Promise<void> {
 const RTMP_URL = 'rtmp://ingest.example.test:1936/live/ts_0000'
 
 describe('the empty state of a game’s Videos tab', function () {
+  beforeEach(agreeToRecord)
   afterEach(async function () {
     await act(async () => {
       root?.unmount()
@@ -1336,6 +1353,7 @@ describe('the empty state of a game’s Videos tab', function () {
 })
 
 describe('what somebody may do changing while the panel is up', function () {
+  beforeEach(agreeToRecord)
   let poll: ReturnType<typeof heldPoll>
   beforeEach(function () {
     poll = heldPoll()
@@ -1849,6 +1867,7 @@ describe('what somebody may do changing while the panel is up', function () {
 })
 
 describe('setting up a camera on a phone', function () {
+  beforeEach(agreeToRecord)
   afterEach(async function () {
     await act(async () => {
       root?.unmount()
@@ -2574,6 +2593,7 @@ describe('setting up a camera on a phone', function () {
 })
 
 describe('camera rows on a phone', function () {
+  beforeEach(agreeToRecord)
   afterEach(async function () {
     await act(async () => {
       root?.unmount()
@@ -3061,6 +3081,7 @@ describe('camera rows on a phone', function () {
 })
 
 describe('web camera management', function () {
+  beforeEach(agreeToRecord)
   async function renderWeb(fake: FakeClient, hasVideo = false): Promise<void> {
     const host = document.createElement('div')
     document.body.appendChild(host)
@@ -3410,6 +3431,7 @@ describe('web camera management', function () {
 })
 
 describe('camera footer session boundary', () => {
+  beforeEach(agreeToRecord)
   for (const Footer of [StreamFooter, NativeStreamFooter]) {
     it(`waits for a session before reading ${Footer === StreamFooter ? 'web' : 'native'} camera access`, async () => {
       const fake = fakeClient()
@@ -3449,4 +3471,148 @@ describe('camera footer session boundary', () => {
       expect(asked).deep.equals(['gam_1'])
     })
   }
+})
+
+describe('the recording consent', function () {
+  afterEach(async function () {
+    await act(async () => {
+      root?.unmount()
+    })
+    root = undefined
+    document.body.replaceChildren()
+  })
+
+  it('asks before the first recording, and Cancel starts nothing', async function () {
+    const fake = fakeClient()
+    await mount(fake)
+    await pressId('record-video')
+    expect(byTestId('content-rights-sheet')).not.equals(null)
+    expect(text()).contains('Before you record')
+    expect(text()).contains('the right to store and stream')
+    expect(text()).contains('you have the rights to everything you record')
+    expect(byTestId('record-with-phone')).equals(null)
+    await pressId('content-rights-cancel')
+    await settle()
+    expect(byTestId('content-rights-sheet')).equals(null)
+    expect(fake.added).deep.equals([])
+    expect(globalThis.localStorage.getItem(CONTENT_RIGHTS_KEY)).equals(null)
+    await pressId('record-video')
+    expect(byTestId('content-rights-sheet')).not.equals(null)
+  })
+
+  it('goes on to the camera once agreed, and does not ask again', async function () {
+    const fake = fakeClient()
+    await mount(fake)
+    await pressId('record-video')
+    await pressId('content-rights-agree')
+    await settle()
+    expect(byTestId('content-rights-sheet')).equals(null)
+    expect(text()).contains('Name this camera angle')
+    expect(globalThis.localStorage.getItem(CONTENT_RIGHTS_KEY)).equals(
+      CONTENT_RIGHTS_VERSION
+    )
+    await pressId('angle-suggestion-Home')
+    await press(button('Record with this phone'))
+    expect(fake.added[0]?.label).equals('Home')
+
+    await act(async () => {
+      root?.unmount()
+    })
+    await mount(fakeClient())
+    await pressId('record-video')
+    expect(byTestId('content-rights-sheet')).equals(null)
+    expect(text()).contains('Name this camera angle')
+  })
+
+  it('asks again when the agreement was to an older wording', async function () {
+    globalThis.localStorage.setItem(CONTENT_RIGHTS_KEY, '2020-01-01')
+    await mount(fakeClient())
+    await pressId('record-video')
+    expect(byTestId('content-rights-sheet')).not.equals(null)
+  })
+
+  it('keeps asking when storage cannot be read or written', async function () {
+    const refusing: ConsentStorage = {
+      getItem: async () => {
+        throw new Error('no storage')
+      },
+      setItem: async () => {
+        throw new Error('no storage')
+      }
+    }
+    expect(await hasAgreed(refusing)).equals(false)
+    await recordAgreement(refusing)
+    const kept = new Map<string, string>()
+    const memory: ConsentStorage = {
+      getItem: async key => kept.get(key) ?? null,
+      setItem: async (key, value) => {
+        kept.set(key, value)
+      }
+    }
+    expect(await hasAgreed(memory)).equals(false)
+    await recordAgreement(memory)
+    expect(await hasAgreed(memory)).equals(true)
+  })
+
+  it('opens the full terms from the sheet', async function () {
+    const opened: string[] = []
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    root = createRoot(host)
+    await act(async () => {
+      root!.render(
+        <ThemeProvider>
+          <ContentRightsSheet
+            visible
+            onAgree={() => undefined}
+            onCancel={() => undefined}
+            openTerms={async url => {
+              opened.push(url)
+            }}
+          />
+        </ThemeProvider>
+      )
+      await delay(20)
+    })
+    await act(async () => {
+      byTestId('content-rights-terms')!.click()
+      await delay(20)
+    })
+    expect(opened).deep.equals([TERMS_URL])
+    expect(TERMS_URL).equals('https://web.teamstation.app/terms.html#content')
+  })
+
+  it('asks on the web before the first camera, too', async function () {
+    const fake = fakeClient()
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    root = createRoot(host)
+    await act(async () => {
+      root!.render(
+        <ThemeProvider>
+          <UserTopicProvider socket={bell}>
+            <StreamFooter
+              signedIn
+              client={fake.client}
+              gameId="gam_1"
+              hasVideo={false}
+            />
+          </UserTopicProvider>
+        </ThemeProvider>
+      )
+      await delay(10)
+    })
+    await pressId('record-video')
+    expect(byTestId('content-rights-sheet')).not.equals(null)
+    await pressId('content-rights-cancel')
+    expect(byTestId('content-rights-sheet')).equals(null)
+    expect(byTestId('angle-suggestion-Home')).equals(null)
+    await pressId('record-video')
+    await pressId('content-rights-agree')
+    expect(byTestId('content-rights-sheet')).equals(null)
+    expect(byTestId('angle-suggestion-Home')).not.equals(null)
+    expect(globalThis.localStorage.getItem(CONTENT_RIGHTS_KEY)).equals(
+      CONTENT_RIGHTS_VERSION
+    )
+  })
 })

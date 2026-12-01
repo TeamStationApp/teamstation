@@ -30,6 +30,8 @@ import {
 } from './cameraRowRules'
 import { CameraSourceSheet } from './CameraSourceSheet'
 import { ConfirmSheet } from './ConfirmSheet'
+import { useContentRights } from './contentRights'
+import { ContentRightsSheet } from './ContentRightsSheet'
 import { RevokeSheet } from './RevokeSheet'
 import { type RtmpTarget, RtmpUrlSheet } from './RtmpUrlSheet'
 import { StreamActionSheet } from './StreamActionSheet'
@@ -39,6 +41,7 @@ import { StreamPill } from './StreamPill'
 import { VideoDetailsSheet } from './VideoDetailsSheet'
 
 type Sheet =
+  | { kind: 'rights' }
   | { kind: 'name' }
   | { kind: 'source'; name: string }
   | { kind: 'rtmp'; target: RtmpTarget }
@@ -59,6 +62,7 @@ export function CameraAnglesPanel({
   const [access, setAccess] = useState<StreamAccess | null>()
   const [streams, setStreams] = useState<GameLiveStreams>()
   const [sheet, setSheet] = useState<Sheet>()
+  const rights = useContentRights()
   const [busy, setBusy] = useState<CameraSource>()
   const [error, setError] = useState<string>()
   const launch = useRef<AbortController | undefined>(undefined)
@@ -206,7 +210,7 @@ export function CameraAnglesPanel({
   const limit = cameraLimit(streams)
   const record = (): void => {
     setError(undefined)
-    setSheet({ kind: 'name' })
+    setSheet({ kind: rights.agreed === true ? 'name' : 'rights' })
   }
   const rtmp = (camera: LiveStream): void => {
     setSheet({ kind: 'rtmp', target: { stream: camera } })
@@ -345,6 +349,16 @@ export function CameraAnglesPanel({
           )}
           {ended.map(row)}
         </>
+      )}
+      {sheet?.kind === 'rights' && (
+        <ContentRightsSheet
+          visible
+          onAgree={() => {
+            rights.agree()
+            setSheet({ kind: 'name' })
+          }}
+          onCancel={close}
+        />
       )}
       {sheet?.kind === 'name' && (
         <AngleNamePrompt

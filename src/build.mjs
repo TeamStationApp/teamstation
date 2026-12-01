@@ -344,6 +344,9 @@ await copyFile('src/app/web/favicon.png', `${out}/favicon.png`)
 // The privacy policy is a plain page, readable without loading the app; the
 // stores link to https://web.teamstation.app/privacy.html.
 await copyFile('src/app/web/privacy.html', `${out}/privacy.html`)
+// The terms of service, plain in the same way, at
+// https://web.teamstation.app/terms.html. The recording consent links here.
+await copyFile('src/app/web/terms.html', `${out}/terms.html`)
 // The page the web maps draw in, on its own URL so that it takes no policy from
 // the app's page (`MapFrame.tsx`).
 await copyFile('src/app/web/mapFrame.html', `${out}/mapFrame.html`)
