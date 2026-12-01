@@ -2,30 +2,39 @@ import { strict as assert } from 'node:assert'
 
 import { navTab } from '../../../../src/test/navTab.e2e'
 import { dismissNotificationAskOn } from '../../../../src/test/notificationAsk'
-import { isHubDevice } from '../../../core/maestro'
-import { iosIsSimulator } from '../../../core/prepare'
-import { defineE2e } from '../../../core/spec'
+import { defineHarness } from '../../../core/spec'
 import { boxOf, flatten, prove } from '../../../rigs/app/keyboardDock'
-import { setServer } from '../../../rigs/app/setServer'
 import {
   chatFixture,
   chatTabPixels,
   dragTab,
   openChatList,
   openTabBar,
+  pointTabBarAt,
   requireSystemTabBar,
   withIosAppearance
 } from '../../../rigs/app/tabBar'
 import { controlBox, longHome, windowBox } from '../../../rigs/app/tabBarLayout'
+import { assertCompactSnap } from '../../../rigs/app/tabBarLogic'
 import {
-  assertCompactSnap,
+  compactSnapCenters,
   recordCompact,
   withReduceMotion
 } from '../../../rigs/app/tabBarMotion'
-import { DEVELOP_APP } from '../../../rigs/coach/coachAppLegacy'
 import { within } from '../../../rigs/search/searchRig'
 
-export default defineE2e({
+/** An origin nothing answers, so the app shows its offline banner. */
+const UNREACHABLE_ORIGIN = 'https://offline.invalid'
+
+/**
+ * A simulator may stand in for the iPhone (`simulator: 'allowed'`): no
+ * scenario needs a camera, push, a GPU or a real keyboard, and
+ * `composer-clearance` reads the software keyboard's frame, which a
+ * simulator draws too. `reduce-motion-compact` records through maestro-d
+ * and `unread-in-dark-appearance` switches the appearance through it, so
+ * which device they get is the runner's placement alone.
+ */
+export default defineHarness({
   id: 'app-shell/tab-bar/system',
   title: 'The iOS system tab bar selects labelled destinations by tap and drag',
   kind: 'e2e',
@@ -39,10 +48,10 @@ export default defineE2e({
   exclusive: false,
   surfaces: {
     'ios-app': {
-      devices: [{ role: 'device', needs: ['ios-phone'], hardware: 'none' }]
+      devices: [{ role: 'device', needs: ['ios-phone'], simulator: 'allowed' }]
     }
   },
-  services: ['api'],
+  services: [],
   apps: ['teamstation-ios'],
   secrets: [],
   costUsd: 0,
@@ -50,22 +59,17 @@ export default defineE2e({
   guards: [],
   faults: [],
   manual: false,
+  sendsNoMail: true,
   scenarios: {
     'reduce-motion-compact': async ctx => {
-      const udid = ctx.device('device')
-      assert(
-        !isHubDevice(udid) && iosIsSimulator(udid),
-        'needs simulator frame recording'
-      )
       const handset = await longHome(ctx)
-      await withReduceMotion(
-        handset,
-        process.env.TS_TAB_APP_ID ?? DEVELOP_APP,
-        async () => {
-          const window = await windowBox(handset)
-          const full = await controlBox(handset, 'tab-home')
-          const file = ctx.artifact('reduce-motion-compact.mp4')
-          const compact = await recordCompact(udid, file, async () => {
+      await withReduceMotion(handset, ctx.app('teamstation-ios'), async () => {
+        const window = await windowBox(handset)
+        const full = await controlBox(handset, 'tab-home')
+        const { file, compact } = await recordCompact(
+          handset,
+          ctx.runDir,
+          async () => {
             await handset.swipe({
               start: '50%, 76%',
               end: '50%, 18%',
@@ -77,17 +81,20 @@ export default defineE2e({
               )
             })
             return await controlBox(handset, 'tab-home')
-          })
-          assertCompactSnap(file, window, full, compact)
-        }
-      )
+          }
+        )
+        assertCompactSnap(
+          await compactSnapCenters(file, window, full, compact),
+          full,
+          compact
+        )
+      })
     },
     'unread-in-dark-appearance': async ctx => {
-      const udid = ctx.device('device')
-      const { person, roomId } = await chatFixture(ctx)
-      const handset = await openTabBar(ctx, 'coach', undefined, person)
+      const { world, roomId } = await chatFixture(ctx)
+      const handset = await openTabBar(ctx, { role: 'coach', world })
       await requireSystemTabBar(handset)
-      await withIosAppearance(udid, async set => {
+      await withIosAppearance(handset, async set => {
         await set('dark')
         await openChatList(handset, roomId)
         const pixels = await chatTabPixels(handset)
@@ -100,8 +107,8 @@ export default defineE2e({
       })
     },
     'composer-clearance': async ctx => {
-      const { person, roomId } = await chatFixture(ctx)
-      const handset = await openTabBar(ctx, 'coach', undefined, person)
+      const { world, roomId } = await chatFixture(ctx)
+      const handset = await openTabBar(ctx, { role: 'coach', world })
       await openChatList(handset, roomId)
       await handset.tapOn({ id: 'chat-conversation-' + roomId })
       await handset.tapOn({ id: 'chat-composer', timeout: 20000 })
@@ -131,17 +138,9 @@ export default defineE2e({
     },
     'offline-banner-clearance': async ctx => {
       const handset = await openTabBar(ctx)
-      const udid = ctx.device('device')
-      const options = {
-        platform: 'ios' as const,
-        device: handset,
-        udid,
-        appId: process.env.TS_TAB_APP_ID ?? DEVELOP_APP,
-        hub: isHubDevice(udid),
-        simulator: !isHubDevice(udid) && iosIsSimulator(udid)
-      }
       try {
-        await setServer({ ...options, origin: 'https://offline.invalid' })
+        // The develop build's own server link, as the runner points it.
+        await pointTabBarAt(ctx, handset, UNREACHABLE_ORIGIN)
         await handset.assertVisible({
           id: 'offlineBanner',
           timeout: 45000
@@ -159,11 +158,7 @@ export default defineE2e({
           handset
         )
       } finally {
-        await setServer({
-          ...options,
-          origin:
-            process.env.TS_TAB_BUILT_ORIGIN == null ? ctx.stack.origin : null
-        })
+        await pointTabBarAt(ctx, handset, ctx.stack.origin)
       }
     },
     'five-tabs': async ctx => {

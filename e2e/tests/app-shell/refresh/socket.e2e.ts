@@ -234,7 +234,7 @@ export default defineHarness({
   ],
   stack: 'isolated',
   fixtures: ['refresh-notices'],
-  exclusive: false,
+  exclusive: true,
   surfaces: {
     'web-chromium': { devices: [], browser: { role: 'browser', needs: [] } }
   },

@@ -9,6 +9,16 @@ import { clearSignInLimits, PHONE_WINDOW } from '../../../rigs/coach/coachApp'
 
 const PENDING = '/api/v1/me/notifications'
 
+/**
+ * The open header menu's row `label`. maestro-d's browser driver ignores
+ * `childOf`, so a text tap took the first "Notifications" on the page: on
+ * Account, pushed over Notifications, that is the covered screen's title,
+ * which takes no pointer events.
+ */
+const menuRow = (label: string): { css: string } => ({
+  css: `[data-testid="header-menu-panel"] [role="button"][aria-label="${label}"]`
+})
+
 export default defineE2e({
   id: 'app-shell/notifications/pending-history',
   title: 'Resolved history leaves Pending and the bell responsive',
@@ -105,10 +115,7 @@ export default defineE2e({
               }
             const open = async (): Promise<void> => {
               await session.m.tapOn({ text: 'Account, .*' })
-              await session.m.tapOn({
-                text: '^Notifications$',
-                childOf: { id: 'header-menu-panel' }
-              })
+              await session.m.tapOn(menuRow('Notifications'))
             }
             await open()
             const first = await read()
@@ -164,10 +171,7 @@ export default defineE2e({
                 expect(active.size).equals(0)
               })
               await session.m.tapOn({ text: 'Account, .*' })
-              await session.m.tapOn({
-                text: '^Account$',
-                childOf: { id: 'header-menu-panel' }
-              })
+              await session.m.tapOn(menuRow('Account'))
               await open()
               await ctx.checkpoint('returned-to-pending', {
                 readBack: async () => {
@@ -350,10 +354,7 @@ export default defineE2e({
               return value
             }
             await session.m.tapOn({ text: 'Account, .*' })
-            await session.m.tapOn({
-              text: '^Notifications$',
-              childOf: { id: 'header-menu-panel' }
-            })
+            await session.m.tapOn(menuRow('Notifications'))
             for (const mode of ['Sent', 'History', 'Pending']) {
               await session.m.tapOn({ text: `^${mode}$` })
               const query =
