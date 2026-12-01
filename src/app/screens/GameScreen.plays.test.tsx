@@ -74,14 +74,19 @@ function fixture(fields: Partial<GameDetail> = {}): {
 
 let stored: StoredGame
 
-async function render(
-  props: Omit<React.ComponentProps<typeof GameScreen>, 'signedIn'> & {
-    signedIn?: boolean | null
-  }
-): Promise<void> {
+type ScreenProps = Omit<React.ComponentProps<typeof GameScreen>, 'signedIn'> & {
+  signedIn?: boolean | null
+}
+
+async function render(props: ScreenProps): Promise<void> {
   const host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
+  await rerender(props)
+}
+
+/** The same screen given new props, as a navigation that reuses it would. */
+async function rerender(props: ScreenProps): Promise<void> {
   await act(async () => {
     root!.render(
       <ThemeProvider>
@@ -547,6 +552,18 @@ describe('the Plays tab of a game being scored', function () {
     await scrollTo(end - 300)
     expect(button()).not.equals(null)
     await scrollTo(end)
+    expect(button()).equals(null)
+  })
+
+  it('opens another game shown on the same screen at its end, following', async () => {
+    const { socket } = fakeSocket()
+    const { client } = await openLive(socket)
+    await scrollTo(contentEnd() - VIEWPORT)
+    expect(button()).not.equals(null)
+    await rerender({ client, gameId: 'g2', initialTab: 'plays', socket })
+    await layOut()
+    expect(scrollTop).equals(contentEnd())
+    await settle(280)
     expect(button()).equals(null)
   })
 

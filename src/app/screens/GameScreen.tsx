@@ -948,10 +948,10 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
   pinnedRef.current = pinned
   // Opening Plays on a live game starts at its end, following, once its
   // stream has first laid out; each layout after that is growth to follow.
-  const playsOpened = useRef(false)
-  useEffect(() => {
-    if (!followPlays) playsOpened.current = false
-  }, [followPlays, gameId])
+  // Which game's plays opened so: another game, on the same screen, opens
+  // at its own end, following, wherever the last one was left.
+  const playsOpened = useRef<string | undefined>(undefined)
+  if (!followPlays) playsOpened.current = undefined
   const {
     resume: resumePlays,
     onGrow: growPlays,
@@ -959,12 +959,12 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
   } = playsTail
   const onPlaysLayout = useCallback((): void => {
     if (!followPlays) return
-    if (playsOpened.current) growPlays()
+    if (playsOpened.current === gameId) growPlays()
     else {
-      playsOpened.current = true
+      playsOpened.current = gameId
       resumePlays()
     }
-  }, [followPlays, growPlays, resumePlays])
+  }, [followPlays, gameId, growPlays, resumePlays])
   useEffect(() => {
     if (game == null || !playsMissing) return
     explicitSelection.current = false
