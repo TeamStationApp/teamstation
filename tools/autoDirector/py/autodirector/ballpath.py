@@ -81,6 +81,10 @@ def blobs(points: np.ndarray) -> list[Blob]:
     """8-connected groups of moving pixels; nothing when the frame is mostly moving."""
     if len(points) == 0 or len(points) > MAX_POINTS:
         return []
+    try:
+        return _opencv_blobs(points)
+    except ImportError:
+        pass
     index = {(int(r), int(c)): i for i, (r, c) in enumerate(points)}
     parent = list(range(len(points)))
 
@@ -110,6 +114,23 @@ def blobs(points: np.ndarray) -> list[Blob]:
     return out
 
 
+def _opencv_blobs(points: np.ndarray) -> list[Blob]:  # pragma: no cover - OpenCV is on the GPU Droplet only
+    """The same 8-connected grouping by OpenCV, over a mask the size of the points' bounding box."""
+    import cv2
+
+    top, left = points.min(axis=0)
+    mask = np.zeros(tuple(points.max(axis=0) - (top, left) + 1), dtype=np.uint8)
+    mask[points[:, 0] - top, points[:, 1] - left] = 1
+    count, _, stats, centroids = cv2.connectedComponentsWithStats(mask, connectivity=8)
+    return [
+        Blob(
+            x=float(centroids[label, 0]) + float(left), y=float(centroids[label, 1]) + float(top),
+            area=int(stats[label, cv2.CC_STAT_AREA]), width=int(stats[label, cv2.CC_STAT_WIDTH]), height=int(stats[label, cv2.CC_STAT_HEIGHT]),
+        )
+        for label in range(1, count)
+    ]  # fmt: skip
+
+
 def candidates(found: Iterable[Blob]) -> list[tuple[float, float]]:
     """Blobs the size and shape of a ball in flight (blur stretches it to about 3:1)."""
     return [
@@ -128,17 +149,18 @@ def link(per_frame: Sequence[Sequence[tuple[float, float]]], max_gap: int = MAX_
         for track in active:
             (done if frame - track.frames[-1] > max_gap else still).append(track)
         active = still
-        pairs = []
-        for t, track in enumerate(active):
-            px, py = track.predict(frame)
-            allowed = gate + 0.5 * track.speed() * (frame - track.frames[-1])
-            for c, (x, y) in enumerate(points):
-                distance = math.hypot(x - px, y - py)
-                if distance <= allowed:
-                    pairs.append((distance, t, c))
+        pairs: list[tuple[int, int]] = []
+        if active and len(points):
+            # Every track against every candidate at once, then nearest first, ties by track then candidate.
+            predicted = np.asarray([track.predict(frame) for track in active])
+            allowed = np.asarray([gate + 0.5 * track.speed() * (frame - track.frames[-1]) for track in active])
+            distance = np.hypot(*(predicted[:, None, :] - np.asarray(points, dtype=float)[None, :, :]).transpose(2, 0, 1))
+            tracks, found = np.nonzero(distance <= allowed[:, None])
+            order = np.lexsort((found, tracks, distance[tracks, found]))
+            pairs = [(int(tracks[i]), int(found[i])) for i in order]
         used_tracks: set[int] = set()
         used_points: set[int] = set()
-        for _, t, c in sorted(pairs):
+        for t, c in pairs:
             if t in used_tracks or c in used_points:
                 continue
             active[t].frames.append(frame)

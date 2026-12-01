@@ -1,3 +1,4 @@
+import pytest
 import math
 
 import numpy as np
@@ -44,6 +45,26 @@ def test_blobs_group_8_connected_pixels_and_give_up_on_a_moving_frame():
     assert [(blob.area, blob.width, blob.height) for blob in found] == [(3, 3, 2), (1, 1, 1)]
     assert ballpath.blobs(np.zeros((0, 2), dtype=int)) == []
     assert ballpath.blobs(np.zeros((ballpath.MAX_POINTS + 1, 2), dtype=int)) == []
+
+
+def test_opencv_blobs_match_the_python_grouping(monkeypatch):
+    cv2 = pytest.importorskip("cv2")
+    assert cv2 is not None
+    rng = np.random.default_rng(7)
+    points = np.unique(rng.integers(100, 400, size=(3000, 2)), axis=0)
+    key = lambda blob: (blob.x, blob.y)
+    fast = sorted(ballpath.blobs(points), key=key)
+    monkeypatch.setitem(__import__("sys").modules, "cv2", None)  # the pure-Python grouping
+    slow = sorted(ballpath.blobs(points), key=key)
+    assert [(b.area, b.width, b.height) for b in fast] == [(b.area, b.width, b.height) for b in slow]
+    assert all(abs(f.x - s.x) < 1e-6 and abs(f.y - s.y) < 1e-6 for f, s in zip(fast, slow))
+
+
+def test_link_gives_a_contested_candidate_to_the_nearer_track():
+    # Two tracks heading for the same point in frame 2; the nearer prediction takes it, the other starts nothing new.
+    tracks = ballpath.link([[(0.0, 0.0), (20.0, 0.0)], [(5.0, 0.0), (15.5, 0.0)], [(10.2, 0.0)]], gate=10.0)
+    owners = [track for track in tracks if 2 in track.frames]
+    assert len(owners) == 1 and owners[0].points[0] == (0.0, 0.0)  # predicted 10.0, against 11.0
 
 
 def test_candidates_are_ball_sized_and_roughly_round():
