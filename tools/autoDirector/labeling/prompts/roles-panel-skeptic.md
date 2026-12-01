@@ -38,6 +38,12 @@ line a bat. For each flagged box:
 5. If two alternatives survive, take the one the scene makes more likely,
    and lower the confidence.
 
+## Keep the written fields short
+
+`note` and every `why` are short plain phrases of at most 15 words: a
+conclusion, not your working. Think it through silently; the answer file holds
+only the answers.
+
 ## Save as you go
 
 First check whether `{{labelsFile}}` already exists by reading it with the Read

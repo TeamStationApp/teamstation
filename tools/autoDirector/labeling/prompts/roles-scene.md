@@ -64,6 +64,12 @@ add `why`: one short sentence naming the two labels you were torn between and
 what in the scene left it open. Do not pad confidence. A low number sends the
 box to three more labelers, which is what it is for.
 
+## Keep the written fields short
+
+`note` and every `why` are short plain phrases of at most 15 words: a
+conclusion, not your working. Think it through silently; the answer file holds
+only the answers.
+
 ## Save as you go
 
 First check whether `{{labelsFile}}` already exists by reading it with the Read
