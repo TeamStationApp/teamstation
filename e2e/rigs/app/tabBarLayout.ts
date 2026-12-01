@@ -10,31 +10,42 @@ import {
   highlightWidth
 } from '../../../src/app/components/tabBarModel'
 import { resizeViewport } from '../../core/browserCdp'
-import { defineE2e, type E2eContext, type E2eSpec } from '../../core/spec'
+import {
+  defineHarness,
+  type HarnessContext,
+  type HarnessSpec
+} from '../../core/spec'
 import type { BrowserSession } from '../refinementsMaestro'
 import { apiClient } from '../search/searchRig'
 import { type Box, boxOf, flatten } from './keyboardDock'
 import { openTabBar } from './tabBar'
 
+/**
+ * The phone tab-bar specs' shared contract. A simulator may stand in for the
+ * phone: no scenario needs a camera, push, a GPU or a real keyboard, and
+ * the bar the software keyboard and the screenshots read is drawn the same.
+ */
 export function phoneTabSpec(
-  spec: Pick<E2eSpec, 'id' | 'title' | 'covers' | 'scenarios'>
-): E2eSpec {
-  return defineE2e({
+  spec: Pick<HarnessSpec, 'id' | 'title' | 'covers' | 'scenarios'>
+): HarnessSpec {
+  return defineHarness({
     kind: 'e2e',
     stack: 'isolated',
     fixtures: ['team-with-roster'],
     exclusive: false,
     surfaces: {
       'ios-app': {
-        devices: [{ role: 'device', needs: ['ios-phone'], hardware: 'none' }]
+        devices: [
+          { role: 'device', needs: ['ios-phone'], simulator: 'allowed' }
+        ]
       },
       'android-app': {
         devices: [
-          { role: 'device', needs: ['android-phone'], hardware: 'none' }
+          { role: 'device', needs: ['android-phone'], simulator: 'allowed' }
         ]
       }
     },
-    services: ['api'],
+    services: [],
     apps: ['teamstation-ios', 'teamstation-android'],
     secrets: [],
     costUsd: 0,
@@ -42,13 +53,14 @@ export function phoneTabSpec(
     guards: [],
     faults: [],
     manual: false,
+    sendsNoMail: true,
     ...spec
   })
 }
 
 export async function longHome(
-  ctx: E2eContext
-): ReturnType<E2eContext['attach']> {
+  ctx: HarnessContext
+): ReturnType<HarnessContext['attach']> {
   const { demoLocality } = await import('../../../src/test/groupFixtures')
   const world = await ctx.fixture('team-with-roster')
   const account = world.accounts.coach
@@ -61,7 +73,7 @@ export async function longHome(
       idempotencyKey: 'tab-' + world.nonce + '-' + i
     })
   }
-  const handset = await openTabBar(ctx, 'coach', undefined, account)
+  const handset = await openTabBar(ctx, { role: 'coach', world })
   await handset.assertVisible({ text: 'More teams', timeout: 16000 })
   await handset.tapOn({ text: 'More teams' })
   return handset

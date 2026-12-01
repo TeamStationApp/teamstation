@@ -1,6 +1,6 @@
 // Measure a supplementary workload before passing its printed receipt to
 // coverage.tabBar -- --supplement FILE. Every run writes into a fresh directory.
-// See e2e/README.md for browser, integration and simulator examples.
+// See e2e/README.md for browser, integration and XCTest examples.
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
@@ -22,18 +22,15 @@ import {
   sourceStamp,
   verifyNodeSources
 } from './tab-bar-line-gates.mjs'
-import {
-  measureNative,
-  measureSimulatorJourney
-} from './tab-bar-native-coverage.mjs'
+import { measureNative } from './tab-bar-native-coverage.mjs'
 
 const [mode, ...args] = process.argv.slice(2)
 if (
   mode !== 'browser-build' &&
-  (!['node', 'browser', 'xctest', 'ios'].includes(mode) || !args.length)
+  (!['node', 'browser', 'xctest'].includes(mode) || !args.length)
 )
   throw new Error(
-    'Supply browser-build, node COMMAND, browser SCENARIO [options], xctest TEST-ID…, or ios COMMAND'
+    'Supply browser-build, node COMMAND, browser SCENARIO [options], or xctest TEST-ID…'
   )
 const source = sourceStamp()
 const reports = resolve('coverage/tabBar')
@@ -126,14 +123,12 @@ if (mode === 'node') {
       .filter(name => name.endsWith('.json'))
       .map(name => jsCounts(readJson(join(maps, name))))
   )
-} else if (mode === 'xctest') {
-  counts = measureNative(coverageBase(), dir, args)
 } else {
-  counts = await measureSimulatorJourney(coverageBase(), dir, args)
+  counts = measureNative(coverageBase(), dir, args)
 }
 if (sourceStamp() !== source)
   throw new Error('Source changed during coverage collection')
-const kind = mode === 'xctest' || mode === 'ios' ? 'native' : 'js'
+const kind = mode === 'xctest' ? 'native' : 'js'
 const receipt = join(dir, 'measured.json')
 writeFileSync(receipt, JSON.stringify(measured(kind, source, counts)), {
   flag: 'wx'

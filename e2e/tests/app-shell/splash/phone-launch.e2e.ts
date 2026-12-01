@@ -32,9 +32,18 @@ export default defineSplash({
     frames,
     dismiss: async (ctx, device, target) => {
       await dismissal(device, target)
-      // React Native's own screen: the booting logo, or the sign-in header.
+      // The app shell in front: the header's mark, which is the About
+      // TeamStation button signed out and the TeamStation menu signed in
+      // (on iOS the button's label stands in for the mark's own, so no node
+      // reads just "TeamStation"), over the floating tab bar's Home tab.
+      // The booting mark can hold the screen while the app asks the stack
+      // about its session, so the mark gets a longer look.
       await ctx.checkpoint('splash-phone-dismissed', {
-        expect: [{ text: '^TeamStation$' }, { id: 'tsSplash', absent: true }]
+        expect: [
+          { text: '^(About TeamStation|TeamStation menu)$', timeout: 15000 },
+          { text: '^Home$' },
+          { id: 'tsSplash', absent: true }
+        ]
       })
     },
     'warm-resume': async (ctx, device, target) => {

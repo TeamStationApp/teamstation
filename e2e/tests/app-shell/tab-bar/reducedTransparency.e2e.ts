@@ -4,22 +4,21 @@ import { writeFileSync } from 'node:fs'
 import { navTab, navTabSelected } from '../../../../src/test/navTab.e2e'
 import { boxOf, flatten } from '../../../rigs/app/keyboardDock'
 import {
-  launchTabBarSimulator,
   openTabBar,
   requireSystemTabBar,
+  tabBarLaunch,
   withIosAppearance
 } from '../../../rigs/app/tabBar'
-import {
-  assertNormalNavigation,
-  assertOpaqueNavigation,
-  navigationPaint
-} from '../../../rigs/app/tabBarContrast'
 import {
   controlBox,
   phoneTabSpec,
   windowBox
 } from '../../../rigs/app/tabBarLayout'
-import { DEVELOP_APP } from '../../../rigs/coach/coachAppLegacy'
+import {
+  assertNormalNavigation,
+  assertOpaqueNavigation,
+  navigationPaint
+} from '../../../rigs/app/tabBarLogic'
 
 /** Read the system switch before changing it, and restore that value on exit. */
 async function openSwitch(
@@ -126,12 +125,8 @@ export default phoneTabSpec({
       mode,
       async ctx => {
         const ios = ctx.surface === 'ios-app'
-        const handset = await openTabBar(
-          ctx,
-          'member',
-          ios && mode === 'capsule' ? 'capsule' : undefined
-        )
-        const appId = process.env.TS_TAB_APP_ID ?? DEVELOP_APP
+        const renderer = ios && mode === 'capsule' ? 'capsule' : undefined
+        const handset = await openTabBar(ctx, { renderer })
         // A cold launch defaults to Home. Keep a different selected tab
         // through both visits to Settings to catch an unintended relaunch.
         await navTab(handset, 'videos')
@@ -152,13 +147,11 @@ export default phoneTabSpec({
               if (appVisible) break
               await handset.pressKey({ key: 'BACK' })
             }
-          } else if (mode === 'capsule') {
-            // simctl activates this task simulator's existing application. WDA's
-            // default permission reset can terminate the background process.
-            await launchTabBarSimulator(ctx.device('device'), appId, 'capsule')
           } else
+            // Foreground the running app, keeping its renderer. WDA's default
+            // permission reset can terminate the background process.
             await handset.launchApp({
-              appId,
+              ...tabBarLaunch(ctx, renderer),
               stopApp: false,
               permissions: { all: 'unset' }
             })
@@ -195,7 +188,7 @@ export default phoneTabSpec({
         }
         try {
           if (ios)
-            await withIosAppearance(ctx.device('device'), async set => {
+            await withIosAppearance(handset, async set => {
               for (const appearance of ['light', 'dark'] as const) {
                 await set(appearance)
                 await measure('-' + appearance, await openSwitch(handset, ios))
@@ -213,7 +206,7 @@ export default phoneTabSpec({
             await handset.tapOn(restore)
           assert.equal(await switchState(handset, ios), original)
           await handset.launchApp({
-            appId,
+            ...tabBarLaunch(ctx, renderer),
             stopApp: false,
             permissions: { all: 'unset' }
           })
