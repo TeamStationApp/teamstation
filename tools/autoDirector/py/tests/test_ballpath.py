@@ -47,6 +47,20 @@ def test_blobs_group_8_connected_pixels_and_give_up_on_a_moving_frame():
     assert ballpath.blobs(np.zeros((ballpath.MAX_POINTS + 1, 2), dtype=int)) == []
 
 
+def test_a_doubled_frame_video_still_tracks_the_ball_at_its_true_times():
+    # Some 720p uploads store every frame twice; three-frame differencing then sees no motion at all.
+    frames, truth = flight()
+    doubled = [frame for frame in frames for _ in (0, 1)]
+    tracks = ballpath.track_frames(doubled)
+    assert len(tracks) == 1
+    track = tracks[0]
+    assert all(index % 2 == 0 for index in track.frames)  # the first of each pair, in the doubled video's own frame numbers
+    x, y = track.points[0]
+    tx, ty = truth[track.frames[0] // 2]
+    assert math.hypot(x - tx, y - ty) < 1.5
+    assert ballpath.repeats(doubled[0], doubled[1]) and not ballpath.repeats(doubled[1], doubled[2])
+
+
 def test_opencv_blobs_match_the_python_grouping(monkeypatch):
     cv2 = pytest.importorskip("cv2")
     assert cv2 is not None

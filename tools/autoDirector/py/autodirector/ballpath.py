@@ -220,16 +220,29 @@ def describe(track: Track, fps: float, width: int, height: int, start_frame: int
 Mover = Callable[[np.ndarray, np.ndarray, np.ndarray], np.ndarray]
 
 
+def repeats(previous: np.ndarray, current: np.ndarray, threshold: int = DIFF) -> bool:
+    """Whether no pixel changed by more than ``threshold``: a doubled frame (some 720p uploads repeat every frame)."""
+    return not bool((np.abs(current.astype(np.int16) - previous.astype(np.int16)) > threshold).any())
+
+
 def track_frames(frames: Iterable[np.ndarray], mover: Mover = moving_points) -> list[Track]:
-    """Kept tracks in a run of grey frames (the first and last frame only serve as neighbours)."""
-    window: list[np.ndarray] = []
-    per_frame: list[list[tuple[float, float]]] = [[]]
-    for frame in frames:
-        window.append(frame)
+    """Kept tracks in a run of grey frames (the first and last frame only serve as neighbours).
+
+    A frame that repeats the one before it is skipped, so the differencing always compares
+    three distinct frames; every frame keeps its own index, so paths keep their true times.
+    """
+    window: list[tuple[int, np.ndarray]] = []
+    found: dict[int, list[tuple[float, float]]] = {}
+    count = 0
+    for index, frame in enumerate(frames):
+        count = index + 1
+        if window and repeats(window[-1][1], frame):
+            continue
+        window.append((index, frame))
         if len(window) == 3:
-            per_frame.append(candidates(blobs(mover(*window))))
+            found[window[1][0]] = candidates(blobs(mover(*(one for _, one in window))))
             window.pop(0)
-    return [track for track in link(per_frame) if keep(track)]
+    return [track for track in link([found.get(index, []) for index in range(count)]) if keep(track)]
 
 
 EXITS = ("left", "right", "top", "bottom")
