@@ -118,7 +118,7 @@ describe('checking labels against their batch', function () {
     ])
   })
 
-  it('needs a scene, a confidence per box, a why under 0.7 and gameBall on balls only', function () {
+  it('needs a scene, a confidence per box and gameBall on balls only; why is optional on the first pass', function () {
     const labels = goodRoles()
     const [first, second] = labels.labels as Array<Record<string, unknown>>
     first.scene = { ...SCENE, phase: 'nap', infield: -1, note: 3 }
@@ -133,7 +133,6 @@ describe('checking labels against their batch', function () {
       'item 1 (r-a-1000): scene.phase "nap" is not one of set, pitch, inPlay, playAtBase, dead, warmup, notInGame',
       'item 1 (r-a-1000): scene.infield must be a whole number',
       'item 1 (r-a-1000): scene.note must be a sentence',
-      'item 1 (r-a-1000) box 1: missing why',
       'item 1 (r-a-1000) box 2: missing gameBall',
       'item 1 (r-a-1000) box 2: confidence must be a number from 0 to 1',
       'item 1 (r-a-1000) box 2: gameBall must be true or false',

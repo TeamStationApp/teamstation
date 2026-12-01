@@ -52,7 +52,7 @@ export const PHASES = [
 ] as const
 export const METHODS = ['census', 'story', 'skeptic'] as const
 export type Method = (typeof METHODS)[number]
-/** A box under this confidence says why, and goes to the panel. */
+/** A box under this confidence goes to the panel; the first pass is asked to say why. */
 export const WHY_BELOW = 0.7
 export const RULES = [
   'pitcherCatcher',
@@ -189,8 +189,8 @@ function checkUnboxed(value: unknown, where: string, errors: string[]): void {
 
 /**
  * A scene-first role answer: the scene, then every box with a label and a
- * confidence, a `why` under 0.7 (and on every box the panel was asked about),
- * and `gameBall` on exactly the `ball` boxes.
+ * confidence, a `why` on every box the panel was asked about (optional
+ * elsewhere), and `gameBall` on exactly the `ball` boxes.
  */
 function checkRole(
   item: RoleItem,
@@ -211,9 +211,10 @@ function checkRole(
       continue
     }
     const confidence = box.confidence
-    const needsWhy =
-      flagged.has(Number(box.n)) ||
-      (typeof confidence === 'number' && confidence < WHY_BELOW)
+    // The panel's answers say why for every box it was asked about. On the
+    // first pass a why under 0.7 is asked for but not required: the panel
+    // never sees it, so a missing one is not worth a relabel.
+    const needsWhy = flagged.has(Number(box.n))
     const keys = ['n', 'label', 'confidence']
     if (box.label === 'ball') keys.push('gameBall')
     if (needsWhy || 'why' in box) keys.push('why')
