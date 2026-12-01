@@ -5,6 +5,7 @@ import { join } from 'node:path'
 
 import { cloudInit, copySourceInit, MOUNT, READY } from './cloudInit'
 import * as corpus from './corpus'
+import * as scorebook from './scorebook'
 import { type DoApi, doApi, tokenFromEnv } from './doApi'
 import * as gpu from './gpu'
 import { runLabeling } from './labeling/cli'
@@ -76,6 +77,7 @@ export const USAGE = [
   'autodirector reap',
   'autodirector corpus manifest --host <ssh host> --out <file> [--config <path>] [--seed <n>] [--max 30]',
   'autodirector corpus manifest --host <ssh host> --out <file> --base <manifest> [--add <game>:<split>,…] [--drop <game>,…]',
+  'autodirector corpus events --host <ssh host> --manifest <file> --out <file> [--config <path>]',
   'autodirector corpus key create --bucket <bucket> --out <file>',
   'autodirector corpus key delete --key-file <file>',
   'autodirector corpus keys',
@@ -331,6 +333,27 @@ async function runCorpus(
           )
     deps.writeSecret(out, `${JSON.stringify(manifest, null, 2)}\n`)
     deps.print({ report: corpus.report(manifest).split('\n') })
+    return 0
+  }
+  if (command === 'events') {
+    const host = required(rest, 'host')
+    const out = required(rest, 'out')
+    const config =
+      option(rest, 'config', PRODUCTION_CONFIG) ?? PRODUCTION_CONFIG
+    const manifest = JSON.parse(
+      deps.readText(required(rest, 'manifest'))
+    ) as corpus.Manifest
+    const ids = manifest.games.map(game => game.gameId)
+    const answer = deps.remote(host, scorebook.eventsCommand(config, ids))
+    if (answer.status !== 0) {
+      throw new Error(`the events query on ${host} exited ${answer.status}`)
+    }
+    const book = scorebook.parseScorebook(answer.stdout)
+    deps.writeSecret(out, `${JSON.stringify(book)}\n`)
+    deps.print({
+      lagSec: book.lagSec,
+      games: scorebook.scorebookReport(book, ids)
+    })
     return 0
   }
   if (command === 'key') {
