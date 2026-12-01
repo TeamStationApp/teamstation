@@ -17,7 +17,7 @@ def setup(tmp_path):
         (frames / f"{item_id}.jpg").write_text("jpg")
         items.append(
             {
-                "id": item_id, "image": f"{item_id}.jpg", "split": split,
+                "id": item_id, "image": f"{item_id}.jpg", "split": split, "gameId": f"g{i}",
                 "boxes": [
                     {"n": 1, "cls": "person", "xyxy": [100, 200, 300, 600]},
                     {"n": 2, "cls": "sports ball", "xyxy": [960, 540, 970, 550]},
@@ -107,6 +107,17 @@ def test_the_export_command(tmp_path):
     gold.write_text(json.dumps({"roles": {"r-v2-1000": {"1": "batter"}}, "cuts": {}}))
     assert cli.main(["export", "--work", str(work), "--labels", str(labels), "--gold", str(gold)]) == 0
     assert json.loads((work / "dataset" / "gold" / "roles.json").read_text())[0]["boxes"] == [{"cls": "batter", "xyxy": [100, 200, 300, 600]}]
+
+
+def test_frames_of_games_the_manifest_dropped_leave_every_split(tmp_path):
+    batches, labels, frames, sizes = setup(tmp_path)
+    (tmp_path / "detections.json").write_text(json.dumps({item_id: {"size": size, "boxes": []} for item_id, size in sizes.items()}))
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(json.dumps({"games": [{"gameId": "g0"}, {"gameId": "g2"}, {"gameId": "g"}]}))
+    assert cli.main(["export", str(manifest), "--work", str(tmp_path), "--labels", str(labels)]) == 0
+    assert sorted(p.name for p in (tmp_path / "dataset" / "yolo" / "labels" / "train").iterdir()) == ["r-v0-1000.txt"]
+    counts = export.export_moments(batches, labels, tmp_path / "d2", {"g"})
+    assert counts == {"train": 1, "leftOutGameDropped": 1}
 
 
 def test_a_box_inside_a_larger_box_of_the_same_class_is_one_thing():

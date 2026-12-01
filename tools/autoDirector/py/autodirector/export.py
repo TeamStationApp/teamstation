@@ -85,7 +85,8 @@ def _link(source: Path, target: Path) -> None:
 
 
 def export_roles(
-    batches: Path, labels: Path, frames: Path, sizes: dict[str, list[int]], out: Path, gold_roles: dict[str, dict[str, str]] | None = None
+    batches: Path, labels: Path, frames: Path, sizes: dict[str, list[int]], out: Path, gold_roles: dict[str, dict[str, str]] | None = None,
+    games: set[str] | None = None,
 ) -> dict[str, Any]:
     """The YOLO and COCO datasets, and the test frames' boxes for scoring the detector.
 
@@ -101,6 +102,9 @@ def export_roles(
     }
     gold_items = []
     for item, label in _batches(batches, labels, "roles"):
+        if games is not None and item["gameId"] not in games:
+            counts["leftOutGameDropped"] += 1
+            continue
         width, height = sizes[item["id"]]
         if item["split"] == "test" and gold_roles and item["id"] in gold_roles:
             label = {"boxes": [{"n": int(n), "label": value} for n, value in gold_roles[item["id"]].items()]}
@@ -144,7 +148,7 @@ def export_roles(
     return {"frames": dict(counts), "boxes": dict(sorted(per_class.items()))}
 
 
-def export_moments(batches: Path, labels: Path, out: Path) -> dict[str, int]:
+def export_moments(batches: Path, labels: Path, out: Path, games: set[str] | None = None) -> dict[str, int]:
     """Moments with letters mapped back to video ids.
 
     A moment relabeled from its ball-path picture (kind ``plays``) takes that label's state, zone,
@@ -154,6 +158,9 @@ def export_moments(batches: Path, labels: Path, out: Path) -> dict[str, int]:
     lines = []
     plays = {item["id"]: label for item, label in _batches(batches, labels, "plays")}
     for item, label in _batches(batches, labels, "moments"):
+        if games is not None and item["gameId"] not in games:
+            counts["leftOutGameDropped"] += 1
+            continue
         video = {angle["letter"]: angle["videoId"] for angle in item["angles"]}
         if item["id"] in plays:
             play = plays[item["id"]]
