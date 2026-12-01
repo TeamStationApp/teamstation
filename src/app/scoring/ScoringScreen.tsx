@@ -1214,8 +1214,15 @@ function statusOf(game: GameSession): SaveStatus {
     problem: game.problem
   }
 }
-/** How a setup player's name is written, which a read can give in another form. */
+/**
+ * How a setup player's name is written, which a read can give in another
+ * form: every key the stored form takes off him (`unnamedPlayer` in
+ * storedNames.ts), his label `fullName` too. A read writes the label from his
+ * account (`withNames`), as the public or this reader reads it, and '' before
+ * it can, so two logs that differ only in these hold the same plays.
+ */
 const NAME_FORMS = [
+  'fullName',
   'firstName',
   'lastName',
   'compactName',
@@ -1225,8 +1232,9 @@ const NAME_FORMS = [
 
 /**
  * An action with its setup players' names left out: the screen holds the
- * names a scorer wrote (`compactName`, `nameFormat`), and the server answers
- * the same players by `firstName` and `lastName`.
+ * names a scorer wrote (`fullName`, `compactName`, `nameFormat`), and the
+ * server answers the same players by the label their accounts give and by
+ * `firstName` and `lastName`.
  */
 function withoutNameForms(action: ScoringAction): unknown {
   const setup = (action as { setup?: { players?: Record<string, unknown> } })
@@ -1248,10 +1256,26 @@ function withoutNameForms(action: ScoringAction): unknown {
 }
 
 /**
- * Whether two logs hold the same actions. One read back from the server lists
- * an action's keys in its cleaner's order (a pinch runner's player before his
- * base), so they compare by key, and writes its players' names in another
- * form, so their names are left out.
+ * Whether two logs hold the same actions, names and all. One read back from
+ * the server lists an action's keys in its cleaner's order (a pinch runner's
+ * player before his base), so they compare by key.
+ */
+export function sameActionsExactly(
+  a: readonly ScoringAction[],
+  b: readonly ScoringAction[]
+): boolean {
+  return (
+    a.length === b.length &&
+    a.every(
+      (action, index) => action === b[index] || sameValue(action, b[index])
+    )
+  )
+}
+
+/**
+ * Whether two logs hold the same plays: the same actions, compared by key, as
+ * `sameActionsExactly` does, with their players' names left out. A read
+ * writes the names in another form, and that is not another scorer's play.
  */
 export function sameActions(
   a: readonly ScoringAction[],
@@ -2554,18 +2578,21 @@ function ScoringPanel(props: {
       props.visibleDefaults
     )
     // The server's copy can read back differently with the same plays
-    // (its players in another order). Then the screen is the game
-    // already, and keeps its Undo history; only another scorer's plays
-    // start it again from the server's. A read that only reconciled the
-    // team rosters adds them after the screen's own log, which keeps its
-    // Undo history too.
+    // (its players in another order, or named in another form). Then the
+    // screen keeps its Undo history; only another scorer's plays start it
+    // again from the server's. A read that only reconciled the team rosters
+    // adds them after the screen's own log, which keeps its Undo history too.
     const keepHistory =
       !oldUnresolved &&
       sameActions(scored, props.game.scoredActions) &&
       sameActions(shownLog.current.slice(0, scored.length), scored)
+    // A read that names the same players in the server's form still resets
+    // the screen to it, keeping its history: otherwise the screen saves its
+    // own form back, and every later read differs from the session's log and
+    // is taken up again, losing the times a correction keeps.
     if (
       changed &&
-      !sameActions(shownLog.current, props.game.actions) &&
+      !sameActionsExactly(shownLog.current, props.game.actions) &&
       canAdopt() &&
       // Following nobody, the screen stays the scorer's.
       (keepHistory || follow.current.adopt(generation))
