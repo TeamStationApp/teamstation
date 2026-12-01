@@ -2881,6 +2881,7 @@ export function ConversationScreen(
       measuringJump.current == null
         ? readMessageScrollPosition(scroller.current, messageRefs.current)
         : undefined
+    const previousOffset = scrolled.current.offset
     scrolled.current.offset = physical?.offset ?? Math.max(0, contentOffset.y)
     if (
       pending != null &&
@@ -2905,6 +2906,15 @@ export function ConversationScreen(
     scrolled.current.followNewest =
       scrolled.current.offset + scrolled.current.height >=
       scrolled.current.content - 48
+    // Follow-end stays set while a growing end runs ahead of the offset, not
+    // once the browser reader has moved up past the threshold. A wheel is
+    // read before it moves, so its own read can still say "at the edge".
+    if (
+      Platform.OS === 'web' &&
+      !scrolled.current.followNewest &&
+      scrolled.current.offset < previousOffset
+    )
+      atBottom.current = false
     scrolled.current.anchor =
       physical == null
         ? readingAnchor(messagePositions.current)
