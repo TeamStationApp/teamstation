@@ -15,6 +15,7 @@ import {
   AWAY_PLAYERS,
   firstActionOfHalf,
   HOME_PLAYERS,
+  inProgressCut,
   MemoryStore,
   type Player,
   REPLAY_TEAMS,
@@ -183,7 +184,7 @@ export async function runPlaysGame(
 
   const inProgress = await score(
     games.inProgress,
-    actions.slice(0, muncysFirstPitch(actions) + 1)
+    actions.slice(0, inProgressCut(actions) + 1)
   )
   await post(db, games.inProgress, inProgress, 'teamstation')
 
@@ -379,17 +380,6 @@ async function readRadar(
       }))
     )
     .execute()
-}
-
-/** Where `inProgressGame` cuts: the first pitch after Stanton moves to center. */
-function muncysFirstPitch(actions: ScoringAction[]): number {
-  return actions.findIndex(
-    (action, i) =>
-      action.type === 'pitch' &&
-      i > 0 &&
-      actions[i - 1].type === 'lineup' &&
-      (actions[i - 1] as { kind?: string }).kind === 'position'
-  )
 }
 
 async function post(

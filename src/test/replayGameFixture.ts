@@ -493,6 +493,20 @@ export async function finalGame(setup = replaySetup()): Promise<StoredGame> {
 }
 
 /**
+ * Where `inProgressGame` cuts the replay's actions: the index of Gil's first
+ * pitch to Muncy, the first pitch after Stanton moves to center.
+ */
+export function inProgressCut(actions: ScoringAction[]): number {
+  return actions.findIndex(
+    (action, i) =>
+      action.type === 'pitch' &&
+      i > 0 &&
+      actions[i - 1].type === 'lineup' &&
+      (actions[i - 1] as { kind?: string }).kind === 'position'
+  )
+}
+
+/**
  * The game in progress: cut in the middle of Muncy's at-bat in the bottom of
  * the 2nd, after Stanton moves to center and Gil's first pitch to Muncy.
  */
@@ -500,14 +514,7 @@ export async function inProgressGame(
   setup = replaySetup()
 ): Promise<StoredGame> {
   const actions = replayActions(setup)
-  const cut = actions.findIndex(
-    (action, i) =>
-      action.type === 'pitch' &&
-      i > 0 &&
-      actions[i - 1].type === 'lineup' &&
-      (actions[i - 1] as { kind?: string }).kind === 'position'
-  )
-  return await scored(actions.slice(0, cut + 1), setup)
+  return await scored(actions.slice(0, inProgressCut(actions) + 1), setup)
 }
 
 /** The finished game, with the last out turned into a single and the game left open. */
