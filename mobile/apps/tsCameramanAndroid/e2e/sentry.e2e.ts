@@ -7,8 +7,9 @@
  *   CAMERAMAN_ANDROID_SERIAL=<adb serial> [CAMERAMAN_APK=<apk to install>]
  *   node -r sucrase/register mobile/apps/tsCameramanAndroid/e2e/sentry.e2e.ts
  *
- * The APK must have been built with TS_SENTRY_DSN and TS_SENTRY_TESTS=1; a build without the
- * second ignores the `sentryTest` extra.
+ * The APK must have been built with TS_SENTRY_CRASH_DSN (or, without one, TS_SENTRY_DSN, which
+ * then takes the crashes too) and TS_SENTRY_TESTS=1; a build without the last ignores the
+ * `sentryTest` extra.
  */
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'

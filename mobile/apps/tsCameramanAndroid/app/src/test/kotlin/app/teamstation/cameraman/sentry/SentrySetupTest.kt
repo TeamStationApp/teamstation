@@ -27,14 +27,39 @@ class SentrySetupTest {
         val context = RuntimeEnvironment.getApplication()
         Sentry.close()
         for (dsn in listOf("", "not a url", "http://public@example.test/1", "https://public:secret@example.test/1", "https://public@example.test/1?x=y", "https://public@example.test/1#x", "https://public@example.test/path/1")) {
-            NativeSentryPrivacy.start(context, dsn, "1.0", "1")
+            NativeSentryPrivacy.start(context, dsn, "1.0", "1", environment = "production")
             assertFalse(Sentry.isEnabled())
         }
         try {
-            NativeSentryPrivacy.start(context, "https://public@logs.example.test/1", "1.0", "1")
+            NativeSentryPrivacy.start(context, "https://public@logs.example.test/1", "1.0", "1", environment = "production")
             assertTrue(Sentry.isEnabled())
         } finally { Sentry.close() }
     }
+    @Test fun `starts with the environment it is given`() {
+        Sentry.close()
+        try {
+            NativeSentryPrivacy.start(RuntimeEnvironment.getApplication(), "https://public@sentry.example.test/1", "1.0", "1", environment = "develop8")
+            assertTrue(Sentry.isEnabled())
+            val options = Sentry.getCurrentScopes().options
+            assertEquals("develop8", options.environment)
+            assertEquals("app.teamstation.app@1.0+1", options.release)
+        } finally { Sentry.close() }
+    }
+
+    @Test fun `starts on the crash DSN, not the log DSN`() {
+        Sentry.close()
+        var dsn: String? = null
+        // The default dsn, in a build carrying both DSNs (scripts/test-unit.sh).
+        SentrySetup.start(RuntimeEnvironment.getApplication()) { options ->
+            options.isEnableNdk = false
+            dsn = options.dsn
+        }
+        try {
+            assertEquals("https://crash@sentry.example.test/2", dsn)
+            assertEquals("https://crash@sentry.example.test/2", Sentry.getCurrentScopes().options.dsn)
+        } finally { Sentry.close() }
+    }
+
     @Test
     fun `a build without a DSN starts nothing`() {
         SentrySetup.start(RuntimeEnvironment.getApplication(), dsn = "")

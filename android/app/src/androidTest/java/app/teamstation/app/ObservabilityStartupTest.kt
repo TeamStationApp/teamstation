@@ -6,6 +6,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import app.teamstation.app.video.LivePlaylistPatience
+import app.teamstation.observability.NativeSentryPrivacy
 import com.brentvatne.common.api.Source
 import io.sentry.Hint
 import io.sentry.Sentry
@@ -31,8 +32,11 @@ class ObservabilityStartupTest {
     @Test fun hostInitializesNativeCrashPrivacy() {
         val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext
         assertTrue(app is MainApplication)
-        assertTrue("Build with a test collector DSN", Sentry.isEnabled())
+        assertTrue("Build with a test crash or log DSN", Sentry.isEnabled())
         val options = Sentry.getCurrentScopes().options
+        // Crash events go to the crash DSN, else the log DSN, named for the server the build talks to.
+        assertEquals(BuildConfig.TS_SENTRY_CRASH_DSN.ifEmpty { BuildConfig.TS_SENTRY_DSN }, options.dsn)
+        assertEquals(NativeSentryPrivacy.environment(BuildConfig.TS_API_HOST), options.environment)
         assertFalse(options.isSendDefaultPii)
         assertEquals(0, options.maxBreadcrumbs)
         val callback = requireNotNull(options.beforeSend)

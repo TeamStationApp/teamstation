@@ -301,6 +301,10 @@ const options = {
     'process.env.TS_SENTRY_DSN': JSON.stringify(
       process.env.TS_SENTRY_DSN ?? ''
     ),
+    // The web app has no crash DSN of its own: only Android builds carry one
+    // (src/app/sentry.ts). Defined away so the browser bundle, which has no
+    // `process`, never reads it.
+    'process.env.TS_SENTRY_CRASH_DSN': '""',
     // `global` is what a React Native runtime calls it and no browser does.
     // Worklets are compiled to code that reaches for it, and React Native Web
     // reaches for it too — stopping an `Animated` timing calls

@@ -11,16 +11,18 @@ import io.sentry.android.core.SentryAndroid
 import io.sentry.android.core.SentryAndroidOptions
 
 /**
- * Crash reporting for TS Cameraman, from the DSN and server host the build was made with
- * (`BuildConfig.TS_SENTRY_DSN`, `BuildConfig.TS_PRIMARY_HOST`). A build without a DSN reports
- * nothing. Java and native (NDK) crashes are both caught; every event goes through `SentryRules`.
+ * Crash reporting for TS Cameraman, from the crash DSN and server host the build was made with
+ * (`BuildConfig.TS_SENTRY_CRASH_DSN`, `BuildConfig.TS_PRIMARY_HOST`). A build without a crash DSN
+ * reports its crashes to the log DSN (`TS_SENTRY_DSN`), where `AppLog` sends app logs; a build
+ * with neither reports nothing. Java and native (NDK) crashes are both caught; every event goes
+ * through `SentryRules`.
  */
 object SentrySetup {
     private const val APP_ID = "app.teamstation.cameraman"
 
     fun start(
         context: Context,
-        dsn: String = BuildConfig.TS_SENTRY_DSN,
+        dsn: String = BuildConfig.TS_SENTRY_CRASH_DSN.ifEmpty { BuildConfig.TS_SENTRY_DSN },
         configure: (SentryAndroidOptions) -> Unit = {},
     ) {
         if (LogEndpoint.from(dsn) == null) return

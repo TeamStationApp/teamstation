@@ -1,5 +1,6 @@
 package app.teamstation.cameraman.sentry
 
+import app.teamstation.observability.NativeSentryPrivacy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -92,6 +93,7 @@ class SentryRulesTest {
         assertEquals("app.teamstation.cameraman@1.0" to null, SentryRules.release("app.teamstation.cameraman", "1.0", ""))
         val cases = listOf(
             "app.teamstation.app" to "production",
+            "web.teamstation.app" to "production",
             "" to "production",
             null to "production",
             "develop6.example.test" to "develop6",
@@ -101,6 +103,25 @@ class SentryRulesTest {
             "host.local" to "development",
         )
         for ((host, environment) in cases) assertEquals(host.toString(), environment, SentryRules.environment(host))
+    }
+
+    @Test
+    fun `names the environment from the host`() {
+        val cases = listOf(
+            "app.teamstation.app" to "production",
+            "" to "production",
+            null to "production",
+            "develop8.teamstation.app" to "develop8",
+            "develop6.example.test" to "develop6",
+            "localhost:9100" to "development",
+            "192.168.1.20" to "development",
+            "[::1]" to "development",
+            "host.local" to "development",
+        )
+        for ((host, environment) in cases) {
+            assertEquals(host.toString(), environment, NativeSentryPrivacy.environment(host))
+            assertEquals(host.toString(), environment, SentryRules.environment(host))
+        }
     }
 
     @Test

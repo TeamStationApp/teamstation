@@ -187,6 +187,7 @@ const bundle = async entry =>
       TS_API_BASE_URL: JSON.stringify('/api/v1'),
       // Tests never report; they hand startSentry a DSN and an SDK of their own.
       'process.env.TS_SENTRY_DSN': JSON.stringify(''),
+      'process.env.TS_SENTRY_CRASH_DSN': JSON.stringify(''),
       'process.env.NODE_ENV': JSON.stringify('test')
     },
     // The crowd's sounds as files beside the bundle, as the web build has them.
