@@ -332,10 +332,18 @@ export async function seedReplay(
     })
     .execute()
 
-  // The game being played starts last, so it is the newest played game and
-  // the home screen's hero shows it live; every other game starts a minute
-  // before it. The scheduled game is never given an event.
+  // The game being played starts last of the played games, so it is the
+  // newest and the home screen's hero shows it live; the others start a
+  // minute before it. The scheduled game starts a day after it and is never
+  // given an event, so by the clock the client reads it has not started,
+  // however long after the seeding the database is used.
   const start = clock()
+  const startOf = (id: string): Date =>
+    id === REPLAY_SEED.games.inProgress
+      ? start
+      : id === REPLAY_SEED.games.scheduled
+        ? new Date(start.getTime() + 24 * 60 * 60_000)
+        : new Date(start.getTime() - 60_000)
   for (const id of GAME_IDS)
     await db
       .insertInto('games')
@@ -344,10 +352,7 @@ export async function seedReplay(
         home_team_id: REPLAY_TEAMS.home.id,
         away_team_id: REPLAY_TEAMS.away.id,
         season_id: REPLAY_SEED.seasonId,
-        start_at:
-          id === REPLAY_SEED.games.inProgress
-            ? start
-            : new Date(start.getTime() - 60_000),
+        start_at: startOf(id),
         venue: 'Replay Field',
         status: 'scheduled'
       })

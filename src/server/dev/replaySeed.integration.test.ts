@@ -221,18 +221,24 @@ describe('replay seed', function () {
     ).equals(false)
   })
 
-  it('starts the game being played last, so it is the newest played game', async function () {
+  it('starts the game being played last of the played games, so it is the newest', async function () {
     const rows = await db!
       .selectFrom('games')
       .select(['id', 'start_at'])
       .where('id', 'in', Object.values(REPLAY_SEED.games))
       .execute()
-    const live = rows.find(row => row.id === REPLAY_SEED.games.inProgress)!
+    const startOf = (id: string): number =>
+      new Date(rows.find(row => row.id === id)!.start_at).getTime()
+    const live = startOf(REPLAY_SEED.games.inProgress)
     for (const row of rows)
-      if (row.id !== live.id)
-        expect(new Date(row.start_at).getTime(), row.id).lessThan(
-          new Date(live.start_at).getTime()
-        )
+      if (
+        row.id !== REPLAY_SEED.games.inProgress &&
+        row.id !== REPLAY_SEED.games.scheduled
+      )
+        expect(new Date(row.start_at).getTime(), row.id).lessThan(live)
+    // The game that has not started starts a day after the seeding's clock,
+    // so a database seeded once keeps one that has not started.
+    expect(startOf(REPLAY_SEED.games.scheduled)).equals(live + 24 * 60 * 60_000)
     // The order the home screen's recent game reads.
     const newest = await db!
       .selectFrom('games')
