@@ -1,7 +1,12 @@
 import type { PlayEditsData } from '../common/gameSocket'
 import type { ScoringAction } from '../common/scoring/actions'
 import type { StoredGame } from '../common/scoring/session'
-import { inProgressGame, replayActions, scored } from './replayGameFixture'
+import {
+  inProgressCut,
+  inProgressGame,
+  replayActions,
+  scored
+} from './replayGameFixture'
 
 /** What a held read of a live game was made from, as the tests name it. */
 export const LIVE_READ = { generation: 1, namesDigest: 'n0' }
@@ -21,15 +26,9 @@ export async function liveGames(): Promise<{
   const actions = replayActions()
   const shown = start.currentPlay?.about.atBatIndex
   if (shown == null) throw new Error('the game in progress has no at-bat')
-  // Where `inProgressGame` cuts: Gil's first pitch to Muncy, after Stanton
-  // moves to center. Muncy then singles; here a called strike comes first.
-  const cut = actions.findIndex(
-    (action, i) =>
-      action.type === 'pitch' &&
-      i > 0 &&
-      actions[i - 1].type === 'lineup' &&
-      (actions[i - 1] as { kind?: string }).kind === 'position'
-  )
+  // Where `inProgressGame` cuts. Muncy then singles; here a called strike
+  // comes first.
+  const cut = inProgressCut(actions)
   const close = actions.findIndex(
     (action, i) =>
       i > cut && action.type === 'gameFlow' && action.kind === 'closePlay'
