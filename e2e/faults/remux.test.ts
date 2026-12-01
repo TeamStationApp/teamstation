@@ -8,6 +8,7 @@ import { after, describe, it } from 'mocha'
 import type { StackDatabase } from './database'
 import { PagesStandIn } from './pages'
 import {
+  belowTheStack,
   programmeArgs,
   remuxActions,
   type RemuxDeps,
@@ -292,6 +293,15 @@ describe('the remux route’s media work', function () {
         )
       ).status
     ).equals(501)
+  })
+
+  it('runs its encodes below Caddy and the API, so a stack busy encoding still answers', function () {
+    expect(
+      belowTheStack('/srv/ffmpeg', ['-i', 'in.mp4', 'out.mp4'])
+    ).deep.equals([
+      'nice',
+      ['-n', '10', '/srv/ffmpeg', '-i', 'in.mp4', 'out.mp4']
+    ])
   })
 
   it('reads the stack’s own server config for its Space and FFmpeg', async function () {
