@@ -93,13 +93,34 @@ export async function runFixture(args: FixtureArgs): Promise<FixtureManifest> {
   }
 }
 
+/**
+ * Runs `run` with `console.log` and `console.info` sent to stderr, so a
+ * world's progress lines (the stats builder's, as `plays-game` drains its
+ * games) never reach stdout, which carries the manifest alone.
+ */
+async function withLogsOnStderr<T>(run: () => Promise<T>): Promise<T> {
+  const { log, info } = console
+  console.log = console.info = (...args: unknown[]) => {
+    console.error(...args)
+  }
+  try {
+    return await run()
+  } finally {
+    console.log = log
+    console.info = info
+  }
+}
+
 /** Prints the manifest, or why there is none, and returns the exit code. */
 export async function runCli(
   argv: string[],
   out: Pick<Console, 'log' | 'error'> = console
 ): Promise<number> {
   try {
-    out.log(JSON.stringify(await runFixture(parseFixtureArgs(argv))))
+    const manifest = await withLogsOnStderr(
+      async () => await runFixture(parseFixtureArgs(argv))
+    )
+    out.log(JSON.stringify(manifest))
     return 0
   } catch (error) {
     out.error(error instanceof Error ? error.message : String(error))

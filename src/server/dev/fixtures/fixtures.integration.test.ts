@@ -1076,6 +1076,39 @@ describe('fixture worlds', function () {
     }
   })
 
+  it('keeps the stats builder off stdout while plays-game drains its games', async function () {
+    const saved = serverConfig.testSettings
+    const savedUrl = serverConfig.databaseUrl
+    const { log, error } = console
+    const stdout: unknown[][] = []
+    const stderr: unknown[][] = []
+    const printed: string[] = []
+    const out = {
+      log: (line: string) => printed.push(line),
+      error: (line: string) => printed.push(`error: ${line}`)
+    }
+    try {
+      serverConfig.testSettings = true
+      serverConfig.databaseUrl = scratchUrl
+      console.log = (...args: unknown[]) => stdout.push(args)
+      console.error = (...args: unknown[]) => stderr.push(args)
+      const argv = ['plays-game', '--json', '--mailbox', MAILBOX]
+      expect(await runCli(argv, out)).equals(0)
+    } finally {
+      console.log = log
+      console.error = error
+      serverConfig.testSettings = saved
+      serverConfig.databaseUrl = savedUrl
+    }
+    expect(stdout).deep.equals([])
+    expect(
+      stderr.some(args => String(args[0]).startsWith('stats builder:'))
+    ).equals(true)
+    expect(printed.length).equals(1)
+    expect(JSON.parse(printed[0]).world).equals('plays-game')
+    expect(console.log).equals(log)
+  })
+
   it('runs through the script guard against the configured database', async function () {
     const saved = serverConfig.testSettings
     const savedUrl = serverConfig.databaseUrl
