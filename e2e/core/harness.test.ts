@@ -27,6 +27,7 @@ import {
   platformOf,
   quietDuringRestarts,
   RESTART_GRACE_MS,
+  retryNavigation,
   runScenario,
   SCENARIO_RATE_LIMIT_SCALE,
   stackControl
@@ -1696,6 +1697,43 @@ describe('the stack control client', function () {
     } finally {
       globalThis.fetch = plain
     }
+  })
+
+  it('navigates a browser session once more when Chrome never reached the stack, and only then', async function () {
+    const opened: string[] = []
+    let failures = [
+      new Error(
+        'openBrowser: Failed to open https://s/games/g1 (net::ERR_TIMED_OUT)'
+      )
+    ]
+    const m: any = {
+      openLink: async ({ link }: { link: string }) => {
+        opened.push(link)
+        const next = failures.shift()
+        if (next != null) throw next
+      }
+    }
+    retryNavigation(m, 1)
+    await m.openLink({ link: 'https://s/games/g1' })
+    expect(opened).deep.equals(['https://s/games/g1', 'https://s/games/g1'])
+    // A refused connection is retried too; a page that answered with an error is not.
+    opened.length = 0
+    failures = [
+      new Error('net::ERR_CONNECTION_RESET'),
+      new Error('net::ERR_CONNECTION_RESET')
+    ]
+    let failure = ''
+    await m.openLink({ link: 'https://s/x' }).catch((error: unknown) => {
+      failure = (error as Error).message
+    })
+    expect([opened.length, failure]).deep.equals([
+      2,
+      'net::ERR_CONNECTION_RESET'
+    ])
+    opened.length = 0
+    failures = [new Error('Element not found: Sign in')]
+    await m.openLink({ link: 'https://s/y' }).catch(() => undefined)
+    expect(opened).has.length(1)
   })
 
   it('names the cause of a request that got no answer, and not its token', async function () {
