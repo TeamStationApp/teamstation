@@ -47,7 +47,13 @@ describe('freeze and validate --strict', function () {
       console.log = log
       console.error = error
     }
-    expect(said.join('\n')).matches(
+    // Node prints a module's one-time DeprecationWarning (three's) through
+    // console.error too, the first time anything loads it: only validate's
+    // own lines are its answer.
+    expect(
+      said.filter(line => String(line).startsWith('validate:'))
+    ).to.have.length(1)
+    expect(said.find(line => String(line).startsWith('validate:'))).matches(
       /^validate: \d+ rig\(s\) wait for their legacy category before the lint reads them$/
     )
   })
