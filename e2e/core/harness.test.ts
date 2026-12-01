@@ -19,6 +19,7 @@ import {
   type Handoff,
   handoffProblem,
   HARNESS_VERSION,
+  holdScenarioFetch,
   hubId,
   type MaestroClient,
   mapService,
@@ -1603,6 +1604,98 @@ describe('the stack control client', function () {
     // The real limits: remux outlasts the stack's own 20-minute FFmpeg limit.
     expect(CONTROL_TIMEOUTS_MS.default).equals(120_000)
     expect(CONTROL_TIMEOUTS_MS.remux).greaterThan(20 * 60_000)
+  })
+
+  it('sends a call again that never reached the stack, as on a stack whose CPUs are all encoding', async function () {
+    const sent: string[] = []
+    let stalls = 2
+    const stalling = (async (url: string, init: any) => {
+      sent.push(`${String(init.method)} ${url}`)
+      if (stalls-- > 0)
+        throw fetchFailed('UND_ERR_CONNECT_TIMEOUT', 'Connect Timeout Error')
+      return new Response('{}')
+    }) as unknown as typeof fetch
+    const control = stackControl(
+      { url: 'https://s/', token: 't' },
+      stalling,
+      undefined,
+      [1, 1]
+    )
+    await control.rateLimits()
+    expect(sent).deep.equals(Array(3).fill('POST https://s/rate-limits'))
+    // A third stall, with no wait left: it fails, its cause named.
+    stalls = 3
+    sent.length = 0
+    let message = ''
+    try {
+      await control.seed('world')
+    } catch (error) {
+      message = (error as Error).message
+    }
+    expect(sent).has.length(3)
+    expect(message).equals(
+      'fetch failed (UND_ERR_CONNECT_TIMEOUT: Connect Timeout Error)'
+    )
+  })
+
+  it('reads again after a lost connection, and never writes twice', async function () {
+    const sent: string[] = []
+    let resets = 1
+    const resetting = (async (url: string, init: any) => {
+      sent.push(`${String(init.method)} ${url}`)
+      if (resets-- > 0) throw fetchFailed('ECONNRESET', 'socket hang up')
+      return new Response(JSON.stringify({ errors: [] }))
+    }) as unknown as typeof fetch
+    const control = stackControl(
+      { url: 'https://s/', token: 't' },
+      resetting,
+      undefined,
+      [1, 1]
+    )
+    expect(await control.serverLog(5)).deep.equals([])
+    expect(sent).deep.equals([
+      'GET https://s/errors?since=5',
+      'GET https://s/errors?since=5'
+    ])
+    // A write whose connection went may have been done: it fails at once.
+    resets = 1
+    sent.length = 0
+    let failed = false
+    try {
+      await control.setFault('api-500')
+    } catch {
+      failed = true
+    }
+    expect(failed).equals(true)
+    expect(sent).deep.equals(['PUT https://s/fault'])
+  })
+
+  it("sends a scenario's own requests again when they never reached the stack, while any scenario runs", async function () {
+    const plain = globalThis.fetch
+    let stalls = 1
+    const sent: string[] = []
+    const stalling = (async (url: string) => {
+      sent.push(url)
+      if (stalls-- > 0)
+        throw fetchFailed('UND_ERR_CONNECT_TIMEOUT', 'Connect Timeout Error')
+      return new Response('{}')
+    }) as unknown as typeof fetch
+    globalThis.fetch = stalling
+    try {
+      // Two scenarios at once in one sweep: the wrapper stays until the last ends.
+      const first = holdScenarioFetch([1])
+      const second = holdScenarioFetch([1])
+      expect(globalThis.fetch).not.equals(stalling)
+      expect((await fetch('https://s/api/v1/me')).status).equals(200)
+      expect(sent).deep.equals(['https://s/api/v1/me', 'https://s/api/v1/me'])
+      first()
+      first()
+      expect(globalThis.fetch).not.equals(stalling)
+      second()
+      expect(globalThis.fetch).equals(stalling)
+    } finally {
+      globalThis.fetch = plain
+    }
   })
 
   it('names the cause of a request that got no answer, and not its token', async function () {

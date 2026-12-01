@@ -1,5 +1,6 @@
 import { BlockedError } from '../core/result'
 import type { Surface } from '../core/spec'
+import { readTextField } from '../core/typeInto'
 
 const sleep = async (ms: number): Promise<void> => {
   await new Promise(resolve => setTimeout(resolve, ms))
@@ -76,6 +77,22 @@ async function typeAddress(m: any, url: string, stepMs: number): Promise<void> {
   await m.pressKey({ key: 'Enter' })
 }
 
+/** Bidirectional marks Safari puts before the host its address bar shows. */
+const MARKS = /[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g
+
+/**
+ * The host or address Safari's bar shows, from the driver's raw tree: the
+ * capsule's value on iOS 26 and later, the address field's before. Nothing
+ * when the driver gives no raw tree or no value, and then nothing is checked.
+ */
+async function shownAddress(m: any): Promise<string | undefined> {
+  const shown =
+    (await readTextField(m, 'TabBarItemTitle')) ??
+    (await readTextField(m, 'URL'))
+  const text = shown?.replace(MARKS, '').trim()
+  return text === '' ? undefined : text
+}
+
 /**
  * Opens `url` in Safari's front tab, in Safari itself: Safari is brought
  * forward and the address typed into its bar, so neither a universal link
@@ -100,7 +117,17 @@ export async function openInSafari(
     await typeAddress(m, url, stepMs)
     await sleep(settleMs)
     const front = await frontApp(m)
-    if (front == null || front === SAFARI) return
+    if (front == null || front === SAFARI) {
+      // A typed address that did not take leaves the tab as it was: another
+      // run's page, on another lane's stack.
+      const shown = await shownAddress(m)
+      if (shown == null || shown.includes(new URL(url).host)) return
+      if (attempt === 2)
+        throw new Error(
+          `Safari still shows ${shown}, not ${new URL(url).host}, after ${url} was typed in twice`
+        )
+      continue
+    }
     if (attempt === 2)
       throw new Error(
         `Opening ${url} in Safari left ${front} in front instead, twice`

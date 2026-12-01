@@ -24,7 +24,11 @@ import {
 } from './checkpoint'
 import { detectRow } from './detectRow'
 import { dumpAccount } from './dumps'
-import { fetchShowingCause } from './fetchCause'
+import {
+  fetchShowingCause,
+  retryableFetchFailure,
+  retryingFetch
+} from './fetchCause'
 import { findAccount, type FixtureManifest, worldIdsOf } from './fixtures'
 import { browserClassOf, deviceClassOf, readGoldenSuite } from './goldens'
 import type { ServerError } from './invariants'
@@ -349,11 +353,53 @@ export const CONTROL_TIMEOUTS_MS: { default: number } & Record<string, number> =
     remux: 21 * 60_000
   }
 
+/**
+ * The waits before a control call is sent again after it failed unsent: no
+ * connection, or a TLS handshake that stalled on a stack whose CPUs are all
+ * encoding. Each costs a lane a whole scenario's rerun, and in finals a pass.
+ * A read whose connection was lost after sending is sent again too
+ * (`retryableFetchFailure`).
+ */
+export const CONTROL_RETRY_WAITS_MS: readonly number[] = [1000, 3000]
+
+/**
+ * While any scenario runs in this process, Node's `fetch` sends a request
+ * again (`CONTROL_RETRY_WAITS_MS`) when it never reached the stack, as the
+ * stack's control calls do: every `TeamStationClient` a rig or test makes
+ * binds `globalThis.fetch` when it is made. A sweep runs several scenarios
+ * in one process, so the first to start installs it and the last to end puts
+ * the plain `fetch` back.
+ */
+let scenarioFetch: { plain: typeof fetch; running: number } | undefined
+
+export function holdScenarioFetch(
+  waitsMs: readonly number[] = CONTROL_RETRY_WAITS_MS
+): () => void {
+  if (scenarioFetch == null) {
+    scenarioFetch = { plain: globalThis.fetch, running: 0 }
+    globalThis.fetch = retryingFetch(
+      scenarioFetch.plain.bind(globalThis),
+      waitsMs
+    )
+  }
+  scenarioFetch.running++
+  let released = false
+  return () => {
+    if (released || scenarioFetch == null) return
+    released = true
+    if (--scenarioFetch.running === 0) {
+      globalThis.fetch = scenarioFetch.plain
+      scenarioFetch = undefined
+    }
+  }
+}
+
 /** The stack's fault-server control routes, as the `ctx.stack.control` a test calls. */
 export function stackControl(
   control: { url: string; token: string },
   fetchFn: typeof fetch = fetch,
-  timeouts: { default: number } & Record<string, number> = CONTROL_TIMEOUTS_MS
+  timeouts: { default: number } & Record<string, number> = CONTROL_TIMEOUTS_MS,
+  retryWaitsMs: readonly number[] = CONTROL_RETRY_WAITS_MS
 ): StackControl {
   const base = control.url.endsWith('/') ? control.url : `${control.url}/`
   const call = async (
@@ -362,19 +408,31 @@ export function stackControl(
     body?: unknown
   ): Promise<any> => {
     const first = route.split(/[/?]/, 1)[0]
-    const reply = await fetchShowingCause(
-      `${base}${route}`,
-      {
-        method,
-        headers: {
-          authorization: `Bearer ${control.token}`,
-          'content-type': 'application/json'
+    const send = async (): Promise<Response> =>
+      await fetchShowingCause(
+        `${base}${route}`,
+        {
+          method,
+          headers: {
+            authorization: `Bearer ${control.token}`,
+            'content-type': 'application/json'
+          },
+          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+          signal: AbortSignal.timeout(timeouts[first] ?? timeouts.default)
         },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-        signal: AbortSignal.timeout(timeouts[first] ?? timeouts.default)
-      },
-      fetchFn
-    )
+        fetchFn
+      )
+    let reply: Response
+    for (let attempt = 0; ; attempt++) {
+      try {
+        reply = await send()
+        break
+      } catch (error) {
+        const wait = retryWaitsMs[attempt]
+        if (wait == null || !retryableFetchFailure(error, method)) throw error
+        await new Promise(resolve => setTimeout(resolve, wait))
+      }
+    }
     if (!reply.ok) {
       const text = await reply.text().catch(() => '')
       throw new HarnessError(
@@ -884,6 +942,7 @@ export async function runScenario(
 
     attemptStarted = Date.now()
     let failure: Error | undefined
+    const releaseFetch = holdScenarioFetch()
     try {
       await run(ctx)
     } catch (error) {
@@ -891,6 +950,8 @@ export async function runScenario(
         throw error
       }
       failure = error instanceof Error ? error : new Error(String(error))
+    } finally {
+      releaseFetch()
     }
     if (failure != null) {
       await keepEvidence(targets, runDir)

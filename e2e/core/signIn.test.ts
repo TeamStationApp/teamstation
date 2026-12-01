@@ -44,6 +44,8 @@ interface FormOptions {
    * or the field is scrolled into view (either).
    */
   keyboardCoversPassword?: boolean
+  /** Taps on "Use a password instead" the page loses, as one while Safari settles. */
+  lostPasswordTaps?: number
 }
 
 /**
@@ -79,6 +81,7 @@ function fakeForm(options: FormOptions = {}): {
     looked: []
   }
   let sheetGone = false
+  let lostTaps = 0
   let keyboardUp = false
   const coversPassword = (): boolean =>
     options.keyboardCoversPassword === true &&
@@ -179,6 +182,7 @@ function fakeForm(options: FormOptions = {}): {
       else if (label === 'E-mail address') state.focused = 'email'
       else if (label === 'Password') state.focused = 'password'
       else if (label === 'Use a password instead') {
+        if ((options.lostPasswordTaps ?? 0) > lostTaps++) return
         state.view = 'password'
         state.password = ''
         state.error = undefined
@@ -302,6 +306,15 @@ describe('signing in on any surface', function () {
     ])
     // The password never went into the e-mail field.
     expect(state.email).equals(ACCOUNT.email)
+  })
+
+  it('taps "Use a password instead" once more when the page lost the first tap', async function () {
+    const { device, state } = fakeForm({ lostPasswordTaps: 1 })
+    await signInOnAnySurface(device, ACCOUNT)
+    expect(state.view).equals('home')
+    expect(state.sent).deep.equals([
+      { email: ACCOUNT.email, password: ACCOUNT.password }
+    ])
   })
 
   it('empties both fields before a try on the password view', async function () {
