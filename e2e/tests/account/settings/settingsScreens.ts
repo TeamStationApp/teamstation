@@ -1,0 +1,399 @@
+/* eslint-disable @typescript-eslint/prefer-nullish-coalescing -- Code that runs in the page is serialized without the test transform's helpers, so it spells out `??` as a ternary. */
+import { expect } from 'chai'
+
+import type { Emulation } from '../../../core/browserCdp'
+import type { FixtureManifest } from '../../../core/fixtures'
+import { BlockedError } from '../../../core/result'
+import type {
+  HarnessContext,
+  StackControl,
+  WebSession
+} from '../../../core/spec'
+
+/**
+ * The settings screens of the `settings-league` world, opened in a browser
+ * on the stack and signed in as one of its people: what the `account/settings/*`
+ * and `schedule/league/teams-card` specs share. Everything that acts goes
+ * through maestro-d; the page is only read (its text, its geometry and its
+ * computed styles, which no selector reaches).
+ */
+
+/** The phone-sized window the legacy settings runs used. */
+export const PHONE = { width: 402, height: 874 }
+export const DESKTOP = { width: 1440, height: 900 }
+/** The settings runs' page clock: two hours before the world's game evening. */
+export const EVENING_CLOCK = '2027-04-10T17:00:00Z'
+
+/** A tiny WebP, copied from `src/test/accountHarness.ts` (`accountTestPicture`). */
+export const TEST_PICTURE_WEBP =
+  'UklGRhwAAABXRUJQVlA4TBAAAAAvD8ADAAcQ/etf/wMR0f8A'
+
+/** Matches `text` exactly as a maestro-d regex, metacharacters and all. */
+export function literal(text: string): string {
+  return text.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')
+}
+
+/** Matches any text that holds `text`. */
+export function containing(text: string): string {
+  return `.*${literal(text)}.*`
+}
+
+export interface Opened {
+  web: WebSession
+  world: FixtureManifest
+  ids: Record<string, string>
+  nonce: string
+  origin: string
+}
+
+/** The stack's control routes, or blocked: these scenarios seed through them. */
+export function control(ctx: HarnessContext): StackControl {
+  const found = ctx.stack.control
+  if (found == null) throw new BlockedError('this stack has no control routes')
+  return found
+}
+
+/**
+ * Seeds `settings-league` (or uses `world`), opens a browser at `size` and
+ * signs `role` in through the real password form.
+ */
+export async function openSettings(
+  ctx: HarnessContext,
+  options: {
+    size?: { width: number; height: number }
+    role?: string
+    emulation?: Emulation
+    world?: FixtureManifest
+  } = {}
+): Promise<Opened> {
+  const world = options.world ?? (await ctx.fixture('settings-league'))
+  const size = options.size ?? PHONE
+  const web = await ctx.browser(size, {
+    touch: size.width < 600 ? size : undefined,
+    ...options.emulation
+  })
+  const origin = ctx.stack.origin.replace(/\/+$/, '')
+  await web.m.openLink({ link: `${origin}/sign-in` })
+  await ctx.signIn(options.role ?? 'admin', web.m)
+  return { web, world, ids: world.ids, nonce: world.nonce, origin }
+}
+
+/** Another browser for `role` on the same world, as a second person's device. */
+export async function openAs(
+  ctx: HarnessContext,
+  opened: Opened,
+  role: string,
+  size = PHONE
+): Promise<WebSession> {
+  const web = await ctx.browser(size, {
+    touch: size.width < 600 ? size : undefined
+  })
+  await web.m.openLink({ link: `${opened.origin}/sign-in` })
+  await ctx.signIn(role, web.m)
+  return web
+}
+
+/**
+ * Waits until the page's visible text holds `text`, as written: a section
+ * header reads in capitals (`SectionHeader` draws `title.toUpperCase()`), so
+ * Account's emails are `EMAIL ADDRESSES`.
+ */
+export async function contains(
+  web: WebSession,
+  text: string,
+  timeout = 20000
+): Promise<void> {
+  try {
+    await web.page.waitForFunction(
+      (wanted: string) => document.body.innerText.includes(wanted),
+      { timeout },
+      text
+    )
+  } catch (error) {
+    const shown = await web.page
+      .evaluate(() => document.body.innerText)
+      .catch(() => '')
+    throw new Error(
+      `"${text}" never showed: ${String(error)}\n${shown.slice(0, 2000)}`
+    )
+  }
+}
+
+/** Waits until the page's visible text no longer holds `text`. */
+export async function gone(
+  web: WebSession,
+  text: string,
+  timeout = 15000
+): Promise<void> {
+  await web.page.waitForFunction(
+    (wanted: string) => !document.body.innerText.includes(wanted),
+    { timeout },
+    text
+  )
+}
+
+/** Whether an element with this accessible label is in the page. */
+export async function labelled(
+  web: WebSession,
+  label: string
+): Promise<boolean> {
+  return await web.page.evaluate(
+    (wanted: string) =>
+      [...document.querySelectorAll('[aria-label]')].some(
+        node => node.getAttribute('aria-label') === wanted
+      ),
+    label
+  )
+}
+
+/** Opens a path of the app and waits for its text. */
+export async function go(
+  opened: Pick<Opened, 'origin'>,
+  web: WebSession,
+  path: string,
+  text: string
+): Promise<void> {
+  await web.m.openLink({ link: `${opened.origin}${path}` })
+  await contains(web, text)
+}
+
+/**
+ * Brings the first drawn match of a label (or a leaf's own text) to the
+ * middle of its scroller, as a person scrolls to it: a script maestro-d runs
+ * in the page.
+ */
+export function bringToMiddle(label: string): string {
+  return `const wanted = ${JSON.stringify(label)};
+    const nodes = [...document.querySelectorAll('*')].filter(node =>
+      node.getAttribute('aria-label') === wanted ||
+      (node.childElementCount === 0 && (node.textContent || '').trim() === wanted))
+    for (const node of nodes) {
+      const box = node.getBoundingClientRect()
+      if (box.width === 0 || box.height === 0) continue
+      node.scrollIntoView({ block: 'center', inline: 'center' })
+      return 'moved'
+    }
+    return 'missing'`
+}
+
+/**
+ * Taps the control named `label`. A control the floating bar or a sticky
+ * header covers is brought to the middle of its scroller first and tapped
+ * again, as a person would.
+ */
+export async function tap(
+  web: WebSession,
+  label: string,
+  role = 'button',
+  timeout = 15000
+): Promise<void> {
+  // With a role, maestro-d matches the whole accessible name exactly (an
+  // accessibility-tree query), never as a pattern: the label goes as it is.
+  const selector = { text: label, role, timeout }
+  try {
+    await web.m.tapOn(selector)
+  } catch (error) {
+    await web.m.evalBrowserScript({ script: bringToMiddle(label) })
+    await web.m.waitForAnimationToEnd().catch(() => undefined)
+    await web.m.tapOn(selector).catch(() => {
+      throw error
+    })
+  }
+}
+
+/** Scrolls until `label` is on screen. */
+export async function near(web: WebSession, label: string): Promise<void> {
+  await web.m.evalBrowserScript({ script: bringToMiddle(label) })
+  await web.m.waitForAnimationToEnd().catch(() => undefined)
+}
+
+/**
+ * Types `value` into the field labelled `label` on the top scene, clearing
+ * what it held with the field's own Clear button first.
+ */
+export async function fill(
+  web: WebSession,
+  label: string,
+  value: string
+): Promise<void> {
+  const bare = `[aria-label="${label}"]:is(input, textarea)`
+  const top = `[data-scene-role="top"] ${bare}`
+  const onTop = await web.page
+    .waitForSelector(top, { timeout: 10000 })
+    .then(() => true)
+    .catch(() => false)
+  const css = onTop ? top : bare
+  await web.m.tapOn({ css, timeout: 10000 })
+  const current = await web.page.$eval(
+    css,
+    node => (node as HTMLInputElement).value
+  )
+  if (current !== '') {
+    await web.m.tapOn({
+      text: `Clear ${label}`,
+      role: 'button',
+      timeout: 10000
+    })
+    await web.page.waitForFunction(
+      (selector: string) => {
+        const input = document.querySelector<HTMLInputElement>(selector)
+        return input !== null && input.value === ''
+      },
+      { timeout: 10000 },
+      css
+    )
+    await web.m.tapOn({ css, timeout: 10000 })
+  }
+  await web.m.inputText({ text: value, css })
+  await web.page.waitForFunction(
+    (selector: string, wanted: string) => {
+      const input = document.querySelector<HTMLInputElement>(selector)
+      return input !== null && input.value === wanted
+    },
+    { timeout: 10000 },
+    css,
+    value
+  )
+}
+
+/** `#rrggbb` as the `rgb(r, g, b)` a computed style reports. */
+export function rgbOf(hex: string): string {
+  return `rgb(${[1, 3, 5].map(at => parseInt(hex.slice(at, at + 2), 16)).join(', ')})`
+}
+
+/** WCAG's contrast ratio between two computed `rgb(…)` colours. */
+export function contrast(foreground: string, background: string): number {
+  const luminance = (color: string): number => {
+    const rgb = (color.match(/\d+(\.\d+)?/g) ?? []).slice(0, 3).map(value => {
+      const channel = Number(value) / 255
+      return channel <= 0.04045
+        ? channel / 12.92
+        : ((channel + 0.055) / 1.055) ** 2.4
+    })
+    return rgb[0] * 0.2126 + rgb[1] * 0.7152 + rgb[2] * 0.0722
+  }
+  const a = luminance(foreground)
+  const b = luminance(background)
+  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
+}
+
+/** The last drawn Cancel's place in its row, its text colour and its height. */
+export async function cancelGeometry(web: WebSession): Promise<{
+  delta: number
+  color: string
+  height: number
+}> {
+  return await web.page.evaluate(() => {
+    const candidates = [
+      ...document.querySelectorAll<HTMLElement>('[role="button"]')
+    ].filter(
+      node =>
+        node.textContent === 'Cancel' && node.getBoundingClientRect().width > 0
+    )
+    const button = candidates[candidates.length - 1]
+    if (button == null) throw new Error('No Cancel on screen')
+    // No `??` in the page: the test transform's helper for it is not there.
+    const text = (
+      button.firstElementChild === null ? button : button.firstElementChild
+    ) as HTMLElement
+    const rect = button.getBoundingClientRect()
+    const parent = (
+      button.parentElement === null ? button : button.parentElement
+    ).getBoundingClientRect()
+    return {
+      delta: Math.abs(rect.x + rect.width / 2 - parent.x - parent.width / 2),
+      color: getComputedStyle(text).color,
+      height: rect.height
+    }
+  })
+}
+
+/** The secondary Cancel's blue, and the red of one beside a destructive action. */
+export const CANCEL_BLUE = 'rgb(21, 101, 192)'
+export const CANCEL_RED = 'rgb(186, 26, 26)'
+
+/**
+ * The Cancel footer every settings dialog shares: centred in its row, a full
+ * touch target, blue beside a destructive action and red otherwise
+ * (`settingsCleanup3`'s `cancelCheck`).
+ */
+export async function expectCancel(
+  web: WebSession,
+  destructive: boolean
+): Promise<void> {
+  const result = await cancelGeometry(web)
+  expect(result.delta, `Cancel centred: ${JSON.stringify(result)}`).at.most(2)
+  expect(result.height, 'Cancel full touch target').at.least(48)
+  expect(result.color).equals(destructive ? CANCEL_BLUE : CANCEL_RED)
+}
+
+/** Runs a statement on the stack's database (setup and read-back only). */
+export async function sql(
+  ctx: HarnessContext,
+  text: string,
+  values: unknown[] = []
+): Promise<Array<Record<string, unknown>>> {
+  return (await control(ctx).sql(text, values)).rows
+}
+
+/** Calls the API as the signed-in page: its status and its JSON. */
+export async function api(
+  web: WebSession,
+  method: string,
+  path: string,
+  body?: unknown
+): Promise<{ status: number; body: any }> {
+  return await web.page.evaluate(
+    async (verb: string, route: string, sent: string | null) => {
+      const response = await fetch(`/api/v1${route}`, {
+        method: verb,
+        credentials: 'include',
+        headers: sent === null ? {} : { 'content-type': 'application/json' },
+        body: sent === null ? undefined : sent
+      })
+      const text = await response.text()
+      return {
+        status: response.status,
+        body: text === '' ? null : JSON.parse(text)
+      }
+    },
+    method,
+    path,
+    body === undefined ? null : JSON.stringify(body)
+  )
+}
+
+/**
+ * The six-digit code the app last mailed to `address` since `since`
+ * (`<code> is your TeamStation sign-in code`), read from the stack's mail
+ * capture. `ctx.mail` answers the first message since the attempt began, and
+ * these scenarios mail one address several codes.
+ */
+export async function mailedCode(
+  ctx: HarnessContext,
+  address: string,
+  since: number,
+  timeoutMs = 60000
+): Promise<string> {
+  const until = Date.now() + timeoutMs
+  for (;;) {
+    const reply = (await control(ctx).mail(address, since)) as {
+      messages?: Array<{ subject: string; body: string }>
+    }
+    const codes = (reply.messages ?? [])
+      .map(message => /\b(\d{6})\b/.exec(message.subject)?.[1])
+      .filter((code): code is string => code != null)
+    const last = codes.at(-1)
+    if (last != null) return last
+    if (Date.now() > until)
+      throw new Error(`No code was mailed to ${address} in ${timeoutMs} ms`)
+    await new Promise(resolve => setTimeout(resolve, 1000))
+  }
+}
+
+/** Clears the sign-in limits a scenario's own retries spend. */
+export async function clearLimits(ctx: HarnessContext): Promise<void> {
+  await control(ctx).rateLimits({
+    clear: ['password', 'passwordParameters', 'emailCode']
+  })
+}

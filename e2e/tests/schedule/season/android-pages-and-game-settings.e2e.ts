@@ -1,0 +1,414 @@
+import { expect } from 'chai'
+
+import { navTab } from '../../../../src/test/navTab.e2e'
+import { eventually } from '../../../core/readback'
+import { BlockedError } from '../../../core/result'
+import { defineHarness, type HarnessContext } from '../../../core/spec'
+import {
+  appLink,
+  openInApp,
+  pointAtStack
+} from '../../../rigs/app/pointAtStack'
+import { gameRow, rows, seasonOf, WORLD, worldCounts } from './seasonWeb'
+
+/**
+ * A season's pages and its game settings in the Android app, on the
+ * `season-refinements` world, as `seasonGameRefinementsNative.e2e.ts`
+ * drove them; the web's are `schedule/season/pages-and-game-settings`.
+ *
+ * - `season-pages` (N1): Search's Discover, the season's pending row
+ *   opening its request, standings with exhibitions, the docked section
+ *   strip and the table scrolling under a fixed name column, and the Teams
+ *   tab's exhibition and unscheduled sections.
+ * - `game-settings` (N2): a swap and a new placeholder opponent cancelled
+ *   with nothing written, then saved as a replacement game the app reads,
+ *   and that game withdrawn.
+ */
+
+/** A hierarchy node of the Android app. */
+interface Node {
+  type?: string
+  text?: string
+  id?: string
+  bounds?: { x: number; y: number; width: number; height: number }
+  children?: Node[]
+}
+
+function flatten(node: Node): Node[] {
+  return [node, ...(node.children ?? []).flatMap(flatten)]
+}
+
+/** The Android app, launched fresh on the stack and signed in as the admin. */
+async function androidApp(
+  ctx: HarnessContext
+): Promise<{ m: any; appId: string }> {
+  const appId = ctx.app('teamstation-android')
+  const m = await ctx.attach('phone', { appId })
+  await m.launchApp({ appId, clearState: true })
+  await pointAtStack(m, ctx.stack.origin, appId)
+  await ctx.signIn('admin', m)
+  return { m, appId }
+}
+
+/** The app's safe band between its header and its tab bar, from the hierarchy. */
+function band(nodes: Node[]): {
+  top: number
+  bottom: number
+  width: number
+  height: number
+} {
+  const width = Math.max(
+    ...nodes.map(n => (n.bounds == null ? 0 : n.bounds.x + n.bounds.width))
+  )
+  const height = Math.max(
+    ...nodes.map(n => (n.bounds == null ? 0 : n.bounds.y + n.bounds.height))
+  )
+  const top = Math.max(
+    0,
+    ...nodes
+      .filter(
+        n =>
+          n.bounds != null &&
+          n.bounds.y < height / 4 &&
+          (n.text === 'Back' || n.text?.startsWith('Account,') === true)
+      )
+      .map(n => n.bounds!.y + n.bounds!.height)
+  )
+  const bottom = Math.min(
+    height,
+    ...nodes
+      .filter(
+        n =>
+          n.bounds != null &&
+          n.bounds.y > height / 2 &&
+          ['Home', 'Videos', 'Schedule', 'Search'].includes(n.text ?? '')
+      )
+      .map(n => n.bounds!.y)
+  )
+  return { top, bottom, width, height }
+}
+
+/** Taps `text` once it sits clear of the header and the tab bar. */
+async function nativeTap(m: any, text: string): Promise<void> {
+  if (text === 'Search') {
+    await m.tapOn({ text, timeout: 15000 })
+    return
+  }
+  try {
+    await m.scrollUntilVisible({
+      element: { text },
+      centerElement: true,
+      maxScrolls: 6,
+      timeout: 7000
+    })
+  } catch {
+    await m.scrollUntilVisible({
+      element: { text },
+      centerElement: true,
+      direction: 'UP',
+      maxScrolls: 20,
+      timeout: 15000
+    })
+  }
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const nodes = flatten(await m.hierarchy())
+    const node = nodes.find(n => n.text === text && n.bounds != null)
+    if (node?.bounds == null) throw new Error('Native action missing: ' + text)
+    const { top, bottom } = band(nodes)
+    const center = node.bounds.y + node.bounds.height / 2
+    if (center < top + 24) {
+      await m.swipe({ start: '50%,35%', end: '50%,75%', duration: 400 })
+      continue
+    }
+    if (center > bottom - 24) {
+      await m.swipe({ start: '50%,75%', end: '50%,35%', duration: 400 })
+      continue
+    }
+    await m.tapOn({ text, timeout: 15000 })
+    return
+  }
+  throw new Error('Native action is obscured by navigation: ' + text)
+}
+
+/** Types into the field under the heading `label`, then checks it held. */
+async function nativeInput(
+  m: any,
+  label: string,
+  value: string
+): Promise<void> {
+  await m.scrollUntilVisible({
+    element: { text: label.toUpperCase() },
+    centerElement: true,
+    timeout: 15000
+  })
+  let focused = false
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const nodes = flatten(await m.hierarchy())
+    const heading = nodes.find(
+      n => n.text === label.toUpperCase() && n.bounds != null
+    )
+    const field = nodes
+      .filter(
+        n =>
+          n.type === 'EditText' &&
+          n.bounds != null &&
+          heading?.bounds != null &&
+          n.bounds.y >= heading.bounds.y
+      )
+      .sort((a, b) => a.bounds!.y - b.bounds!.y)[0]
+    if (field?.bounds == null) throw new Error('Native field missing: ' + label)
+    const { top, bottom, width, height } = band(nodes)
+    const center = field.bounds.y + field.bounds.height / 2
+    if (center > bottom - 40) {
+      await m.swipe({ start: '50%,75%', end: '50%,35%', duration: 400 })
+      continue
+    }
+    if (center < top + 40) {
+      await m.swipe({ start: '50%,35%', end: '50%,75%', duration: 400 })
+      continue
+    }
+    await m.tapOn({
+      point: `${(100 * (field.bounds.x + field.bounds.width / 2)) / width}%,${(100 * center) / height}%`
+    })
+    focused = true
+    break
+  }
+  if (!focused) throw new Error('Native field obscured by navigation: ' + label)
+  await m.eraseText({ characters: 250 })
+  await m.inputText({ text: value })
+  const entered = flatten(await m.hierarchy())
+  expect(
+    entered.some(n => n.type === 'EditText' && n.text === value),
+    'Native field retains input: ' + label
+  ).equals(true)
+  if (entered.some(n => n.id?.includes('inputmethod') === true))
+    await m.hideKeyboard()
+}
+
+export default defineHarness({
+  id: 'schedule/season/android-pages-and-game-settings',
+  title:
+    "A season's pages and its games' settings in the Android app: its schedule, standings, sections and teams, and a game replaced and withdrawn",
+  kind: 'e2e',
+  covers: [
+    'src/app/screens/SeasonPresentation.tsx',
+    'src/app/screens/SeasonStandings.tsx',
+    'src/app/screens/SeasonScreen.tsx',
+    'src/app/screens/EventSettingsScreen.tsx',
+    'src/app/screens/GameFormScreen.tsx',
+    'src/app/screens/PlaceholderTeamForm.tsx',
+    'src/app/screens/NotificationsScreen.tsx'
+  ],
+  stack: 'isolated',
+  fixtures: [WORLD],
+  exclusive: false,
+  surfaces: {
+    'android-app': {
+      devices: [
+        { role: 'phone', needs: ['android-phone'], simulator: 'allowed' }
+      ]
+    }
+  },
+  services: [],
+  apps: ['teamstation-android'],
+  secrets: [],
+  costUsd: 0,
+  minutes: 6,
+  guards: [],
+  faults: [],
+  manual: false,
+  scenarios: {
+    'season-pages': async ctx => {
+      const s = await seasonOf(ctx)
+      const { m, appId } = await androidApp(ctx)
+      const open = async (path: string): Promise<void> => {
+        await openInApp(m, appId, appLink(path))
+      }
+      await m.assertVisible({ text: 'Search', timeout: 15000 })
+      await navTab(m, 'search')
+      await m.assertVisible({ text: 'Discover', timeout: 15000 })
+      await open(`/groups/season/${s.ids.season}`)
+      await m.assertVisible({ text: 'In-Season', timeout: 15000 })
+      await nativeTap(m, 'Schedule')
+      await nativeTap(m, 'Upcoming')
+      await m.assertVisible({ text: 'Pending approval', timeout: 15000 })
+      const pendingAction = flatten(await m.hierarchy()).find(
+        n =>
+          n.text?.includes(s.names.Visitors) === true &&
+          n.text.includes('Pending approval')
+      )
+      if (pendingAction?.text == null)
+        throw new Error('Native pending schedule action is missing')
+      await nativeTap(m, pendingAction.text)
+      await m.assertVisible({ text: 'Withdraw invitation', timeout: 15000 })
+      await open(`/groups/season/${s.ids.season}`)
+      await m.assertVisible({ text: 'In-Season', timeout: 15000 })
+      await m.swipe({ direction: 'UP', duration: 450 })
+      await m.assertVisible({ text: 'Standings', timeout: 15000 })
+      await nativeTap(m, 'Include Exhibitions')
+      await m.assertVisible({ text: '.625', timeout: 15000 })
+      await m.swipe({ direction: 'UP', duration: 450 })
+      const docked = flatten(await m.hierarchy()).find(
+        n => n.id?.endsWith('sticky-season-sections') === true
+      )
+      if (docked?.bounds == null)
+        throw new Error('Native season strip is missing')
+      expect(docked.bounds.y).at.least(250)
+      expect(docked.bounds.y).lessThan(400)
+      const nameBefore = flatten(await m.hierarchy()).find(
+        n => n.text === s.names.Hawks
+      )
+      expect(nameBefore?.bounds).not.equals(undefined)
+      await m.swipe({ direction: 'LEFT', duration: 450 })
+      await m.assertVisible({ text: s.names.Hawks, timeout: 15000 })
+      const afterTable = flatten(await m.hierarchy())
+      const nameAfter = afterTable.find(n => n.text === s.names.Hawks)
+      expect(nameAfter?.bounds).not.equals(undefined)
+      expect(nameAfter?.bounds?.x).equals(nameBefore?.bounds?.x)
+      expect(afterTable.some(n => n.text === 'Away')).equals(true)
+      const strip = docked.bounds
+      await m.swipe({
+        startX: Math.round(strip.x + strip.width * 0.9),
+        endX: Math.round(strip.x + strip.width * 0.1),
+        startY: Math.round(strip.y + strip.height / 2),
+        endY: Math.round(strip.y + strip.height / 2),
+        duration: 450
+      })
+      const teamsTab = flatten(await m.hierarchy()).find(
+        n => n.text === 'Teams'
+      )
+      if (teamsTab?.bounds == null)
+        throw new Error('Native Teams tab is missing after horizontal swipe')
+      expect(teamsTab.bounds.x + teamsTab.bounds.width).at.most(
+        strip.x + strip.width
+      )
+      await nativeTap(m, 'Teams')
+      await m.scrollUntilVisible({
+        element: { text: 'EXHIBITION TEAMS' },
+        centerElement: true,
+        timeout: 15000
+      })
+      await m.assertVisible({ text: 'EXHIBITION TEAMS', timeout: 15000 })
+      await m.scrollUntilVisible({
+        element: { text: 'UNSCHEDULED' },
+        centerElement: true,
+        timeout: 15000
+      })
+      await ctx.checkpoint(
+        'native-team-sections',
+        {
+          expect: [
+            {
+              text: "These teams are in the season but don't have scheduled games."
+            }
+          ]
+        },
+        m
+      )
+    },
+    'game-settings': async ctx => {
+      const s = await seasonOf(ctx)
+      const started = Date.now()
+      const { m, appId } = await androidApp(ctx)
+      const open = async (path: string): Promise<void> => {
+        await openInApp(m, appId, appLink(path))
+      }
+      const game = s.ids.game
+      await open(`/games/${game}/settings`)
+      await m.assertVisible({ text: 'Swap home and away', timeout: 15000 })
+      const before = await gameRow(ctx, game)
+      await nativeTap(m, 'Swap home and away')
+      await nativeTap(m, 'Cancel')
+      expect(await gameRow(ctx, game)).deep.equals(before)
+      await open(`/games/${game}/settings`)
+      await m.scrollUntilVisible({
+        element: { text: 'Save' },
+        centerElement: true,
+        timeout: 15000
+      })
+      await m.assertVisible({ text: 'Save', timeout: 15000 })
+      const count = (await worldCounts(s)).teams
+      const preview = `Demo Native Preview ${s.world.nonce}`
+      await nativeTap(m, s.names.Eagles)
+      await nativeTap(m, 'Create Placeholder Team')
+      await nativeInput(m, 'Team name', preview)
+      await nativeTap(m, 'Continue')
+      await nativeTap(m, 'Skip')
+      await nativeTap(m, 'Skip')
+      await nativeTap(m, 'Cancel')
+      expect((await worldCounts(s)).teams).equals(count)
+      const opponentName = `Demo Native Opponent ${s.world.nonce}`
+      await open(`/games/${game}/settings`)
+      await nativeTap(m, s.names.Eagles)
+      await nativeTap(m, 'Create Placeholder Team')
+      await nativeInput(m, 'Team name', opponentName)
+      await nativeTap(m, 'Continue')
+      await nativeTap(m, 'Skip')
+      await nativeTap(m, 'Skip')
+      await nativeTap(m, 'Save')
+      await m.assertVisible({ text: 'Game changes saved', timeout: 15000 })
+      await m.assertVisible({ text: opponentName, timeout: 15000 })
+      await m.scrollUntilVisible({
+        element: { text: 'Event settings' },
+        direction: 'UP',
+        centerElement: true,
+        timeout: 15000
+      })
+      await m.assertVisible({ text: 'Event settings', timeout: 15000 })
+      const placeholder = await rows(
+        ctx,
+        'select * from teams where name = $1',
+        [opponentName]
+      )
+      expect(placeholder).length(1)
+      expect(placeholder[0]).includes({
+        kind: 'external',
+        custodian_type: 'team',
+        custodian_id: s.ids.Hawks
+      })
+      expect(await gameRow(ctx, game)).includes({
+        status: 'cancelled',
+        cancellation_reason: 'replacement'
+      })
+      const [newGame] = await rows(
+        ctx,
+        'select id from games where away_team_id = $1',
+        [placeholder[0].id]
+      )
+      expect(newGame.id).not.equals(game)
+      // The app read the new game: its read is in the API's log.
+      const apiLog = ctx.stack.control?.apiLog
+      if (apiLog == null)
+        throw new BlockedError(
+          "waiting on lane 0: the stack's control has no api-log route, which the app's read of the new game is checked in (the legacy proxy counted GET /api/v1/games/<id>)"
+        )
+      await eventually(async () => {
+        const lines = await apiLog(started)
+        expect(
+          lines.some(line =>
+            line.text.includes(`/games/${String(newGame.id)}`)
+          ),
+          'the app read the new game'
+        ).equals(true)
+      }, 15000)
+      await m.assertNotVisible({ text: 'Game changes saved', timeout: 8000 })
+      await open(`/games/${String(newGame.id)}/settings`)
+      await nativeTap(m, `Withdraw ${s.names.Hawks} from game`)
+      await nativeTap(m, 'Confirm withdrawal')
+      await ctx.checkpoint(
+        'native-withdrawn',
+        {
+          expect: [{ text: 'Game changes saved' }],
+          readBack: async () => {
+            expect(await gameRow(ctx, String(newGame.id))).includes({
+              status: 'cancelled',
+              cancellation_reason: 'withdrawal',
+              withdrawn_by_team_id: s.ids.Hawks
+            })
+          }
+        },
+        m
+      )
+    }
+  }
+})

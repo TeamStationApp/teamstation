@@ -3,20 +3,22 @@
 // runtime line of `src/**/*.ts(x)` since TS_COVERAGE_BASE is measured, each
 // file and the total, and every file the branch adds on its own.
 //
-//   TS_COVERAGE_BASE=$(git merge-base origin/master HEAD) \
+//   TS_COVERAGE_BASE=$(git merge-base origin/develop HEAD) \
 //     npm run coverage.autoScheduler -- --unit
-//   TS_COVERAGE_BASE=… \
-//     TS_AUTO_SCHEDULER_BROWSER_COVERAGE=coverage/autoScheduler/browser.json \
-//     TS_AUTO_SCHEDULER_SERVER_COVERAGE=coverage/autoScheduler/server \
-//     npm run coverage.autoScheduler
 //
-// `--unit` is the unit gate, at 90%: the `.test.ts` suites in `tsSuites` and
-// the `.test.tsx` suites in `appSuites`, each bundled alone. Without it the
-// gate is the combined one, at 95% per changed file, overall and for each
-// added file: the same unit counters merged with the web end-to-end run's
-// browser coverage (istanbul JSON) and the end-to-end process's V8 coverage
-// (its NODE_V8_COVERAGE directory). Counters are merged, never percentages.
-// A changed file no suite loaded fails.
+// Its gate is `--unit`, at 90%: the `.test.ts` suites in `tsSuites` and the
+// `.test.tsx` suites in `appSuites`, each bundled alone. A changed file no
+// suite loaded fails.
+//
+// The combined gate (95%, the unit counters merged with a web end-to-end
+// run's browser and server counters) is retired for the Auto-Scheduler: its
+// end-to-end tests are the `schedule/auto-scheduler/*` specs, which run in
+// the devops runner and record no counters here, so a run that is neither
+// `--unit` nor manager mode refuses. Manager mode
+// (`TS_MANAGER_COACH_COVERAGE=1`, `scripts/manager-coach-coverage.mjs`) keeps
+// it: it sets TS_AUTO_SCHEDULER_BROWSER_COVERAGE (istanbul JSON) and
+// TS_AUTO_SCHEDULER_SERVER_COVERAGE (a NODE_V8_COVERAGE directory) to its own
+// counters. Counters are merged, never percentages.
 //
 // Migrations are measured: their up and down tests load them. Test code,
 // `src/test/**`, end-to-end files, fixtures, type-only declarations and the
@@ -47,6 +49,13 @@ import { webSettings } from './web-build-settings.mjs'
 
 const unitOnly = process.argv.includes('--unit')
 const minimum = unitOnly ? 90 : 95
+
+if (!unitOnly && process.env.TS_MANAGER_COACH_COVERAGE !== '1') {
+  console.error(
+    'the combined auto-scheduler gate is retired: its specs run in the devops runner; run --unit'
+  )
+  process.exit(1)
+}
 
 /** The `.test.ts` suites, run together under mocha. */
 const tsSuites = [
@@ -255,22 +264,10 @@ if (base == null)
   throw new Error('Set TS_COVERAGE_BASE to the branch base (git merge-base)')
 const manager = process.env.TS_MANAGER_COACH_COVERAGE === '1'
 const reuseUnitRuns = manager && process.argv.includes('--reuse-unit')
-// A combined run reads the browser and server counters the end-to-end run
-// recorded; refuse at once, not after every suite, when they are missing.
+// Manager mode's combined run reads the browser and server counters its
+// end-to-end run recorded.
 const serverCoverage = process.env.TS_AUTO_SCHEDULER_SERVER_COVERAGE
 const browserCoverage = process.env.TS_AUTO_SCHEDULER_BROWSER_COVERAGE
-if (
-  !unitOnly &&
-  !manager &&
-  (browserCoverage == null ||
-    !existsSync(browserCoverage) ||
-    serverCoverage == null ||
-    !existsSync(serverCoverage) ||
-    readdirSync(serverCoverage).length === 0)
-)
-  throw new Error(
-    'Combined coverage requires recorded browser and server counters'
-  )
 const report = resolve(manager ? 'coverage/manager' : 'coverage/autoScheduler')
 const source = coverageSource()
 function verifySource() {
