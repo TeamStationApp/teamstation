@@ -7,6 +7,7 @@ import { createRoot, type Root } from 'react-dom/client'
 
 import {
   type GameLineupsResponse,
+  liveEventsBody,
   REQUEST_DEADLINE_MS,
   type RosterEntry,
   type TeamStationClient
@@ -17,6 +18,11 @@ import type { GameChangeData, GameSocketEvent } from '../../common/gameSocket'
 import { cleanAction, type ScoringAction } from '../../common/scoring/actions'
 import {} from '../../common/scoring/gumbo'
 import { overrideOf } from '../../common/scoring/rules'
+import {
+  sameScoringMutation,
+  scoringFingerprintInput,
+  type ScoringMutation
+} from '../../common/scoring/scoringMutation'
 import {
   type EventStore,
   type SaveChange,
@@ -186,6 +192,83 @@ const order = (): string[] =>
   [...document.querySelectorAll('[aria-label^="Reorder "]')].map(
     node => node.getAttribute('aria-label')?.slice('Reorder '.length) ?? ''
   )
+
+/** Lets the field finish every move it is drawing. */
+async function finishMoves(): Promise<void> {
+  for (;;) {
+    const animated = field()
+    const moving = (
+      animated as unknown as {
+        players: Array<{ motion?: { id: string; generation: number } }>
+      }
+    ).players.flatMap(player => (player.motion == null ? [] : [player.motion]))
+    if (moving.length === 0) return
+    for (const motion of moving)
+      await act(async () => {
+        animated.onMovementComplete?.(motion.id, motion.generation)
+      })
+    await settle()
+  }
+}
+
+/**
+ * Makes `store` keep the accepted scoring identity with the fingerprint of
+ * the body that wrote it, and refuse that identity sent again with other
+ * content, as postPlays.ts does. A read the test holds takes its picture
+ * when it is served and answers only when the test lets it.
+ */
+function checkingIdentity(store: ReturnType<typeof memoryStore>): {
+  accepted: () => ScoringMutation | undefined
+  holdNextRead: () => () => void
+} {
+  const { load, save } = store
+  let mutation: ScoringMutation | undefined
+  let fingerprint: string | undefined
+  let held: Promise<void> | null = null
+  const read = async (gameId: string): Promise<StoredGame> =>
+    JSON.parse(
+      JSON.stringify({ ...(await load(gameId)), scoringMutation: mutation })
+    ) as StoredGame
+  store.load = async gameId => {
+    const answer = await read(gameId)
+    const hold = held
+    held = null
+    if (hold != null) await hold
+    return answer
+  }
+  store.save = async (gameId, change) => {
+    const sent = change.scoringMutation
+    const print = scoringFingerprintInput(liveEventsBody(change))
+    const baseMoved =
+      change.scoringBase !== undefined &&
+      !sameScoringMutation(change.scoringBase, mutation)
+    const same = sameScoringMutation(sent, mutation)
+    if (sent != null && (baseMoved || same)) {
+      if (same && print !== fingerprint)
+        throw new HttpError(
+          'conflict',
+          'Scoring mutation identity was reused for different content'
+        )
+      return { ...(await read(gameId)), superseded: !same }
+    }
+    await save(gameId, change)
+    if (sent != null) {
+      mutation = { ...sent }
+      fingerprint = print
+    }
+    return await read(gameId)
+  }
+  return {
+    accepted: () => mutation,
+    holdNextRead: () => {
+      let answer!: () => void
+      held = new Promise<void>(resolve => {
+        answer = resolve
+      })
+      return answer
+    }
+  }
+}
 
 /**
  * `value` with each roster's players named by `firstName` and `lastName`, as
@@ -1601,25 +1684,6 @@ describe('the scoring screen on the game socket', function () {
           '"fullName":"P $1"'
         )
       ) as StoredGame
-    /** Lets the field finish every move it is drawing. */
-    const finishMoves = async (): Promise<void> => {
-      for (;;) {
-        const animated = field()
-        const moving = (
-          animated as unknown as {
-            players: Array<{ motion?: { id: string; generation: number } }>
-          }
-        ).players.flatMap(player =>
-          player.motion == null ? [] : [player.motion]
-        )
-        if (moving.length === 0) return
-        for (const motion of moving)
-          await act(async () => {
-            animated.onMovementComplete?.(motion.id, motion.generation)
-          })
-        await settle()
-      }
-    }
     for (let pitch = 1; pitch <= 9; pitch++) {
       await click('Called Strike')
       await settle()
@@ -1746,6 +1810,41 @@ describe('the scoring screen on the game socket', function () {
     await settle()
     expect(reloads).deep.equals([false])
     expect(document.body.textContent).includes('0 balls 2 strikes')
+  })
+
+  it('reads again when its walk’s close is accepted during a read served before it, and keeps scoring', async function () {
+    const { changes, session, store } = await scoring()
+    const server = checkingIdentity(store)
+    for (let pitch = 1; pitch <= 3; pitch++) {
+      await click('Ball')
+      await settle()
+      await finishMoves()
+      await session().flush()
+    }
+    // The fourth Ball is saved while the batter is still walking.
+    await click('Ball')
+    await settle()
+    await session().flush()
+    const walk = server.accepted()!
+    expect(walk.revision).equals(0)
+    // A notice: the server serves the read now, the walk not closed, but
+    // its answer comes late.
+    const answer = server.holdNextRead()
+    await changes.reread()
+    // The batter reaches first: the screen closes the walk, and that close
+    // is saved and accepted.
+    await finishMoves()
+    await session().flush()
+    await settle()
+    expect(server.accepted()).deep.include({ id: walk.id, revision: 1 })
+    answer()
+    await settle()
+    await finishMoves()
+    await session().flush()
+    await settle()
+    expect(session().problem).equals(null)
+    expect(session().readOnly).equals(false)
+    expect(server.accepted()).deep.include({ id: walk.id, revision: 1 })
   })
 
   it('puts its pitch on top of a coach’s lineup saved between its read and the pitch', async function () {
