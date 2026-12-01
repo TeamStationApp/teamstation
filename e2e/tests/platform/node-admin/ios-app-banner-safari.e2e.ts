@@ -1,6 +1,6 @@
 import type { NodeSettings } from '../../../../src/common/nodeSettings'
 import { defineHarness } from '../../../core/spec'
-import { apiClient } from '../../../rigs/search/searchRig'
+import { apiAs } from '../../../rigs/platform/existingPlayerNative'
 
 /** Safari owns this action and supplies its label according to installation state. */
 export default defineHarness({
@@ -31,13 +31,20 @@ export default defineHarness({
   scenarios: {
     'native-safari': async ctx => {
       const world = await ctx.fixture('search')
-      const admin = await apiClient(ctx, world.accounts.nodeAdmin)
-      const original: NodeSettings = await admin.nodeSettings()
+      // A session of the node administrator's own, written on the stack: the
+      // app's API client reaches code a cloud phone's scan refuses.
+      const api = await apiAs(ctx, world.accounts.nodeAdmin)
+      const read = async (): Promise<NodeSettings> =>
+        (await api('/node/settings')) as NodeSettings
+      const original = await read()
       const write = async (iosAppStoreUrl: string): Promise<void> => {
-        const settings: NodeSettings = await admin.nodeSettings()
-        await admin.setNodeSettings({
-          ...settings,
-          distribution: { ...settings.distribution, iosAppStoreUrl }
+        const settings = await read()
+        await api('/node/settings', {
+          method: 'PUT',
+          body: {
+            ...settings,
+            distribution: { ...settings.distribution, iosAppStoreUrl }
+          }
         })
       }
       const address = ctx.stack.origin + '/sign-in'
