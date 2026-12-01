@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { describe, it } from 'mocha'
 
 import { runLabeling } from './cli'
-import { type Batch, parseLabels, validate } from './labels'
+import { type Batch, normalizeRejections, parseLabels, validate } from './labels'
 import {
   check,
   initLedger,
@@ -149,6 +149,22 @@ describe('checking labels against their batch', function () {
       'item 2 (r-a-2000): boxes is not a list',
       'item 2 (r-a-2000): ballsUnboxed must be a list, [] when there are none'
     ])
+  })
+
+  it('turns a rejection word from another class into the word of the box class', function () {
+    const labels = goodRoles()
+    const [first] = labels.labels as Array<{ boxes: Array<Record<string, unknown>> }>
+    first.boxes[0] = { n: 1, label: 'wrong', confidence: 0.9 }
+    first.boxes[1] = { n: 2, label: 'notAPerson', gameBall: true, confidence: 0.9 }
+    first.boxes[2] = { n: 3, label: 'notBall', confidence: 0.9 }
+    expect(normalizeRejections(ROLES, labels)).equals(3)
+    expect(first.boxes.map(box => box.label)).deep.equals(['notAPerson', 'notBall', 'wrong'])
+    expect(first.boxes[1]).not.have.property('gameBall')
+    expect(validate(ROLES, labels)).deep.equals([])
+    expect(normalizeRejections(ROLES, labels)).equals(0)
+    expect(normalizeRejections(MOMENTS, labels)).equals(0)
+    expect(normalizeRejections(ROLES, null)).equals(0)
+    expect(normalizeRejections(ROLES, { labels: ['x', { id: 'nope', boxes: [] }, { id: 'r-a-1000', boxes: ['x', { n: 9, label: 'wrong' }] }] })).equals(0)
   })
 
   it('checks a panel answer against its method and needs a why on every flagged box', function () {

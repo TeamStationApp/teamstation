@@ -337,6 +337,43 @@ function checkPlay(
   }
 }
 
+/** Each detector class's word for "this box is not one". */
+const REJECTION: Record<string, string> = {
+  person: 'notAPerson',
+  'sports ball': 'notBall',
+  'baseball bat': 'wrong',
+  'baseball glove': 'wrong'
+}
+const REJECTIONS = new Set(Object.values(REJECTION))
+
+/**
+ * Role labels with a rejection word from another class (`wrong` on a person,
+ * `notAPerson` on a bat) turned into the box's own class's word. They mean the
+ * same, and a relabel for the word alone is not worth a run. Returns how many
+ * boxes it changed.
+ */
+export function normalizeRejections(batch: Batch, labels: unknown): number {
+  if (batch.kind !== 'roles' && batch.kind !== 'rolesPanel') return 0
+  if (!isObject(labels) || !Array.isArray(labels.labels)) return 0
+  const items = new Map(batch.items.map(item => [item.id, item as RoleItem]))
+  let changed = 0
+  for (const label of labels.labels) {
+    if (!isObject(label) || !Array.isArray(label.boxes)) continue
+    const item = items.get(String(label.id))
+    if (item == null) continue
+    for (const box of label.boxes) {
+      if (!isObject(box)) continue
+      const cls = item.boxes.find(one => one.n === box.n)?.cls
+      const own = cls == null ? undefined : REJECTION[cls]
+      if (own == null || box.label === own || !REJECTIONS.has(String(box.label))) continue
+      box.label = own
+      delete box.gameBall
+      changed++
+    }
+  }
+  return changed
+}
+
 /** Every reason the labels do not answer the batch; empty when they do. */
 export function validate(batch: Batch, labels: unknown): string[] {
   const errors: string[] = []

@@ -7,7 +7,13 @@ import {
 } from 'node:fs'
 import { join } from 'node:path'
 
-import { parseLabels, readBatch, validate, type BatchKind } from './labels'
+import {
+  type BatchKind,
+  normalizeRejections,
+  parseLabels,
+  readBatch,
+  validate
+} from './labels'
 
 /**
  * Which batches are labeled, so a stopped run resumes without labeling
@@ -108,12 +114,14 @@ export function check(
   if (entry == null) throw new Error(`${name} is not in the ledger`)
   entry.attempts++
   const file = join(labelsDir, `${name}.json`)
-  const errors = existsSync(file)
-    ? validate(
-        readBatch(join(batchesDir, name)),
-        parseLabels(readFileSync(file, 'utf8'))
-      )
-    : ['no labels file was written']
+  let errors = ['no labels file was written']
+  if (existsSync(file)) {
+    const batch = readBatch(join(batchesDir, name))
+    const labels = parseLabels(readFileSync(file, 'utf8'))
+    if (normalizeRejections(batch, labels) > 0)
+      writeFileSync(file, `${JSON.stringify(labels, null, 1)}\n`)
+    errors = validate(batch, labels)
+  }
   entry.errors = errors
   if (errors.length === 0) entry.status = 'done'
   else entry.status = entry.attempts > RETRIES ? 'aside' : 'invalid'
