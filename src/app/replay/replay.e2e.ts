@@ -536,7 +536,7 @@ async function heroButtonScenario(m: Device): Promise<void> {
     describe('live', read)
     assert.ok(read != null, 'no button on the live game')
     assert.equal(read.label, 'Live')
-    assert.equal(read.background, 'rgb(210, 43, 43)', 'live: liveColor')
+    assert.equal(read.background, 'rgb(210, 43, 43)', 'live: liveActionColor')
     placed('live', read)
     note(`live: pills ${(await noReplayPill(m, 'live')).join(', ')}`)
     await shot(m, `game-live-${phase}`)
