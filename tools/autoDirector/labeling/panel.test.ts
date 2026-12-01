@@ -33,6 +33,23 @@ describe('the scene check', function () {
     expect(sceneCheck(label, { runnersOn: [] })).deep.equals([])
   })
 
+  it('merges a box mostly inside a larger box of the same label before counting', function () {
+    const nested = {
+      scene: scene('set'),
+      boxes: [
+        { n: 1, label: 'pitcher', xyxy: [0, 0, 100, 200] },
+        { n: 2, label: 'pitcher', xyxy: [10, 10, 60, 100] },
+        { n: 3, label: 'catcher', xyxy: [10, 10, 60, 100] }
+      ]
+    }
+    expect(sceneCheck(nested, null)).deep.equals([])
+    // Apart, or without coordinates, they are two pitchers.
+    const apart = { ...nested, boxes: [{ n: 1, label: 'pitcher', xyxy: [0, 0, 10, 10] }, { n: 2, label: 'pitcher', xyxy: [50, 50, 60, 60] }] }
+    expect(sceneCheck(apart, null)[0].boxes).deep.equals([1, 2])
+    expect(sceneCheck({ ...nested, boxes: [box(1, 'pitcher'), box(2, 'pitcher')] }, null)[0].rule).equals('two or more pitchers')
+    expect(sceneCheck({ ...nested, boxes: [{ n: 1, label: 'pitcher', xyxy: [0, 0, 0, 10] }, { n: 2, label: 'pitcher', xyxy: [0, 0, 0, 10] }] }, null)).has.length(1)
+  })
+
   it('names the boxes of each broken rule', function () {
     const twos = { scene: scene('set'), boxes: [box(1, 'pitcher'), box(2, 'pitcher'), box(3, 'runner'), box(4, 'ball', true), box(5, 'ball', true)] }
     expect(sceneCheck(twos, { runnersOn: [] })).deep.equals([

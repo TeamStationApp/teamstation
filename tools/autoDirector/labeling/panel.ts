@@ -86,6 +86,12 @@ function answers(labelsDir: string, name: string): Map<string, RoleAnswer> {
   return new Map((file.labels ?? []).map(label => [label.id, label]))
 }
 
+/** A label with each box's detector coordinates, so the scene check can merge doubles. */
+function withXyxy(item: Item, label: RoleAnswer): RoleAnswer {
+  const at = new Map(item.boxes.map(box => [box.n, box.xyxy]))
+  return { ...label, boxes: label.boxes.map(box => ({ ...box, xyxy: at.get(box.n) })) }
+}
+
 /** The boxes of one first-pass frame the panel should settle, and why. */
 export function chooseBoxes(
   item: Item,
@@ -100,7 +106,7 @@ export function chooseBoxes(
   for (const box of label.boxes) {
     if (box.confidence < below) pick(box.n, 'lowConfidence')
   }
-  for (const broken of sceneCheck(label, item.game)) {
+  for (const broken of sceneCheck(withXyxy(item, label), item.game)) {
     for (const n of broken.boxes) pick(n, 'sceneCheck')
   }
   for (const n of Object.keys(flags[item.id] ?? {})) pick(Number(n), 'agentFlag')
@@ -310,7 +316,7 @@ export function sceneReport(
         const won = settled[String(box.n)]
         return won == null ? box : { ...box, label: won.label, gameBall: won.gameBall }
       })
-      const broken = sceneCheck({ ...label, boxes }, item.game)
+      const broken = sceneCheck(withXyxy(item, { ...label, boxes }), item.game)
       out.frames++
       if (broken.length > 0) out.flagged++
       for (const one of broken) {
