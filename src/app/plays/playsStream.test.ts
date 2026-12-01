@@ -338,13 +338,45 @@ describe('the plays stream', function () {
     ])
   })
 
-  it('drops a lineup change in a half with no turn at bat', function () {
+  it('puts a lineup change in a half with no turn at bat yet onto the line before it', function () {
     const plays = [...final.plays, change(21, 3, 'bottom')]
     const halves = stream(plays)
     expect(halves.map(half => half.key)).not.to.include('bottom-3')
-    expect(lineAt(halves, 20).rows.every(row => row.kind === 'pitch')).equals(
-      true
-    )
+    expect(lineAt(halves, 20).rows.at(-1)).deep.equals({
+      kind: 'event',
+      description: 'Pitching change.'
+    })
+  })
+
+  it('keeps a pitching change made between halves of a live game, and moves it to the next at-bat once it starts', function () {
+    // Live, between halves: the change is stored, the next at-bat not begun.
+    const between = [...live.plays, change(13, 3, 'top')]
+    const before = stream(between, { currentPlay: null, final: false })
+    expect(before.map(half => half.key)).not.to.include('top-3')
+    expect(lines(before).at(-1)!.rows.at(-1)).deep.equals({
+      kind: 'event',
+      description: 'Pitching change.'
+    })
+    // The next at-bat starts: the change opens it instead.
+    const current = copy(live.currentPlay!)
+    current.about.atBatIndex = 14
+    current.about.inning = 3
+    current.about.halfInning = 'top'
+    const after = stream(between, { currentPlay: current, final: false })
+    const opened = after[after.length - 1].lines[0]
+    expect(after[after.length - 1].key).equals('top-3')
+    expect(opened.rows[0]).deep.equals({
+      kind: 'event',
+      description: 'Pitching change.'
+    })
+    expect(
+      lines(after)
+        .slice(0, -1)
+        .flatMap(line => line.rows)
+        .filter(
+          row => row.kind === 'event' && row.description === 'Pitching change.'
+        )
+    ).deep.equals([])
   })
 
   it('shows an imported play with no pitches as a line that does not open', function () {

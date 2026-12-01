@@ -326,11 +326,14 @@ export function playsStream(input: PlaysStreamInput): HalfInning[] {
 
   const halves: HalfInning[] = []
   const byKey = new Map<string, HalfInning>()
-  // Lineup changes wait for the next line of their half.
+  // Lineup changes wait for the next line of their half. With none, they
+  // end the half's last line; in a half with no line yet (a pitching change
+  // between halves, before the next at-bat starts) they end the line
+  // before them, the newest there is.
   let waiting: { key: string; rows: PlayRow[] } | null = null
   const flush = (): void => {
     if (waiting == null) return
-    const half = byKey.get(waiting.key)
+    const half = byKey.get(waiting.key) ?? halves[halves.length - 1]
     const last = half?.lines[half.lines.length - 1]
     if (last != null) last.rows.push(...waiting.rows)
     waiting = null
