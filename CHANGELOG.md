@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 1.5.1 (2026-11-30)
+
+- fixed: Sent and History notification tabs stay responsive on accounts with large histories and retain complete pagination
+- fixed: Pending notifications and the notification bell stay responsive after a large history of resolved invitations
+
 ## 1.5.0 (2026-11-28)
 
 - added: The phone tab bar supports dragging between labelled destinations and compacts as you scroll. On iOS 26 and later it uses native Liquid Glass in TeamStation’s theme. Reduced transparency gives the bar an opaque background
@@ -65,10 +70,8 @@
 - changed: Test infrastructure: the end-to-end harness has an entry the devops runner calls, with needs, navigation checks, a fault server that can refuse scoring edits and real dictation on pool stacks, and the flaky declared-age, lineup, live roster, soak, rate-limit and Valkey tests are fixed
 - fixed: Live scoring: pitches scored offline reach viewers together when the scorer reconnects, and the live view catches up quickly.
 - fixed: Scoring: the field fits between the scoreboard and the pitch buttons on every screen size; home plate is never under the buttons.
-- fixed: Sent and History notification tabs stay responsive on accounts with large histories and retain complete pagination
 - fixed: The scoreboard keeps its width as scores, player names and radar speeds change
 - fixed: Letting go of slow motion in a multi-camera game restores each camera’s previous speed and the next tap responds immediately
-- fixed: Pending notifications and the notification bell stay responsive after a large history of resolved invitations
 - fixed: The Apple TV sign-in screen says its code is eight letters, entered under Account, TeamStation TV
 - fixed: Tapping a highlight or seeking in a recorded game starts playing at once, instead of hanging on "Camera loading…"
 - fixed: A ball scored on the web just before browser Back is no longer lost
