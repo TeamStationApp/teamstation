@@ -5,6 +5,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   writeFileSync
 } from 'node:fs'
 import os from 'node:os'
@@ -68,11 +69,36 @@ export function sentryBuildEnvironment(
   branch?: string,
   apiOrigin?: string
 ): NodeJS.ProcessEnv {
-  if (sentry == null) return {}
+  if (sentry == null || !buildReports(branch, apiOrigin)) return {}
   if (isMasterBranch(branch)) return { TS_SENTRY_DSN: sentry.dsn }
-  if (apiOrigin == null || new URL(apiOrigin).origin === PRODUCTION_ORIGIN)
-    return {}
-  return { TS_SENTRY_DSN: serverLogDsn(apiOrigin, dsnProject(sentry.dsn)) }
+  return {
+    TS_SENTRY_DSN: serverLogDsn(apiOrigin ?? '', dsnProject(sentry.dsn))
+  }
+}
+
+/**
+ * The DSN an Android build sends its crashes to: the configured project, where
+ * its R8 mapping is uploaded, on master and on any branch with a server of its
+ * own (as Mason's builds do). A build `sentryBuildEnvironment` keeps silent
+ * gets none, so a branch built against production's server never reports
+ * crashes or JavaScript errors into production's project.
+ */
+export function sentryCrashDsn(
+  sentry: SentrySettings | undefined,
+  branch?: string,
+  apiOrigin?: string
+): string | undefined {
+  return sentry != null && buildReports(branch, apiOrigin)
+    ? sentry.dsn
+    : undefined
+}
+
+/** Whether a build reports at all: master, or a branch with its own server. */
+function buildReports(branch?: string, apiOrigin?: string): boolean {
+  return (
+    isMasterBranch(branch) ||
+    (apiOrigin != null && new URL(apiOrigin).origin !== PRODUCTION_ORIGIN)
+  )
 }
 
 /** sentry-cli's own variables, the token among them, so none is on a command line. */
@@ -106,6 +132,8 @@ export interface SentryUploader {
   ) => Promise<void>
   /** An Android build's native libraries with their symbols. */
   nativeLibraries: (directory: string) => Promise<void>
+  /** An Android release build's R8 mapping, under the ProGuard UUID it packed. */
+  proguard: (uuid: string, mapping: string) => Promise<void>
 }
 
 export function sentryUploader(
@@ -172,6 +200,13 @@ export function sentryUploader(
       if (!existsSync(directory))
         throw new Error('Sentry upload failed: no native libraries')
       await run('native libraries', ['debug-files', 'upload', directory])
+    },
+    // The same upload as Mason's `androidMapping` (Masonfile.ts), which only
+    // warns when it fails; a hand-run deploy throws so its operator retries.
+    proguard: async (uuid, mapping) => {
+      if (!existsSync(mapping) || statSync(mapping).size === 0)
+        throw new Error('Sentry upload failed: no R8 mapping')
+      await run('R8 mapping', ['upload-proguard', '--uuid', uuid, mapping])
     }
   }
 }

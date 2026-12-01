@@ -165,6 +165,13 @@ android {
         manifestPlaceholders += [appLinkHost: appLinkHost,
             googleMapsApiKey: System.getenv("GOOGLE_MAPS_ANDROID_API_KEY") ?: ""]
     }
+    // A release build whose mapping is uploaded to Sentry packs the ProGuard
+    // UUID it was uploaded under, from a directory outside the source tree
+    // (Masonfile.ts, scripts/deploy/android.ts), so the SDK puts it on events.
+    def sentryDebugMetaDir = System.getenv("TS_SENTRY_DEBUG_META_DIR")
+    if (sentryDebugMetaDir) {
+        sourceSets.main.assets.srcDir(sentryDebugMetaDir)
+    }
     signingConfigs {
         debug {
             storeFile file(System.getenv('TS_ANDROID_DEBUG_KEYSTORE') ?: 'debug.keystore')

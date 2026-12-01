@@ -13,6 +13,7 @@ import {
   relativeSources,
   sentryBuildEnvironment,
   sentryCliEnvironment,
+  sentryCrashDsn,
   sentryRelease,
   type SentrySettings,
   sentryUploader
@@ -131,6 +132,29 @@ describe('Sentry symbol uploads', () => {
     }
     assert.equal(dsnProject('https://abc@logs.example.test/206'), 206)
     assert.equal(dsnProject('https://abc@logs.example.test/'), 101)
+  })
+
+  it('gives an Android build the crash DSN only when its build reports', () => {
+    const api = 'https://api.example.test:8443'
+    assert.equal(sentryCrashDsn(undefined, 'master', api), undefined)
+    for (const branch of [undefined, '', 'master']) {
+      assert.equal(sentryCrashDsn({ ...settings() }, branch), DSN)
+      assert.equal(sentryCrashDsn({ ...settings() }, branch, api), DSN)
+    }
+    for (const branch of ['develop', 'paul/feature']) {
+      // A branch with a server of its own sends crashes to the mapping's project.
+      assert.equal(sentryCrashDsn({ ...settings() }, branch, api), DSN)
+      // With none, or with production's, it sends nothing to production's.
+      assert.equal(sentryCrashDsn({ ...settings() }, branch), undefined)
+      assert.equal(
+        sentryCrashDsn(
+          { ...settings() },
+          branch,
+          'https://app.teamstation.app/'
+        ),
+        undefined
+      )
+    }
   })
 
   it('reads the token from its private file and refuses one for another server', () => {
@@ -290,6 +314,32 @@ describe('Sentry symbol uploads', () => {
     )
   })
 
+  it('uploads an R8 mapping under its ProGuard UUID, and names the step that failed', async () => {
+    const mapping = path.join(root, 'mapping.txt')
+    writeFileSync(mapping, 'a.b -> Example:\n')
+    await uploader().proguard('0f1e2d3c-4b5a-6978-8091-a2b3c4d5e6f7', mapping)
+    assert.deepEqual(calls[0].args, [
+      'upload-proguard',
+      '--uuid',
+      '0f1e2d3c-4b5a-6978-8091-a2b3c4d5e6f7',
+      mapping
+    ])
+    // R8 off, or a mapping it left empty, is refused before sentry-cli runs.
+    const empty = path.join(root, 'empty.txt')
+    writeFileSync(empty, '')
+    for (const missing of [path.join(root, 'none.txt'), empty])
+      await assert.rejects(
+        uploader().proguard('0f1e2d3c-4b5a-6978-8091-a2b3c4d5e6f7', missing),
+        /^Error: Sentry upload failed: no R8 mapping$/
+      )
+    assert.equal(calls.length, 1)
+    fail = true
+    await assert.rejects(
+      uploader().proguard('0f1e2d3c-4b5a-6978-8091-a2b3c4d5e6f7', mapping),
+      /^Error: Sentry upload failed: R8 mapping$/
+    )
+  })
+
   it('reads an app sentry block, resolving its token file beside the settings', () => {
     const config = fixtureSettings(root) as {
       apps: Record<string, Record<string, unknown>>
@@ -441,6 +491,9 @@ describe('Sentry symbol uploads', () => {
       },
       nativeLibraries: async (d: string) => {
         seen.push(`libs ${d}`)
+      },
+      proguard: async (uuid: string, mapping: string) => {
+        seen.push(`proguard ${uuid} ${mapping}`)
       },
       bundle: async (
         b: string,

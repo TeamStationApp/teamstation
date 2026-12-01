@@ -14,6 +14,7 @@ export const buildStages = [
   'sentry.dsyms',
   'sentry.source-map',
   'sentry.native-libraries',
+  'sentry.r8-mapping',
   'package.retain'
 ] as const
 export type BuildStage = (typeof buildStages)[number]
@@ -74,6 +75,8 @@ const publicMessages = new Set([
   'Sentry upload failed: no dSYMs',
   'Sentry upload failed: no bundle or source map',
   'Sentry upload failed: no native libraries',
+  'Sentry upload failed: R8 mapping',
+  'Sentry upload failed: no R8 mapping',
   'Expected one built app',
   'Selected app is absent from this branch',
   'A locked JavaScript dependency graph is required',

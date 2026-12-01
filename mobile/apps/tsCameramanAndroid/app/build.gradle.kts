@@ -107,6 +107,10 @@ android {
         getByName("main") {
             java.srcDirs("src/main/kotlin")
             java.srcDirs("../../common/android/observability/src/main/kotlin")
+            // A release build whose mapping is uploaded to Sentry packs the ProGuard UUID it was
+            // uploaded under, from a directory outside the source tree (Masonfile.ts,
+            // scripts/deploy/android.ts), so the SDK puts it on events.
+            System.getenv("TS_SENTRY_DEBUG_META_DIR")?.takeIf { it.isNotBlank() }?.let { assets.srcDir(it) }
         }
         getByName("test") {
             java.srcDirs("src/test/kotlin")
