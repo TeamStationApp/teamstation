@@ -941,7 +941,8 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
     ready: game != null,
     tab,
     anchorOnRow: false,
-    onPosition: playsTail.onPosition,
+    // Asked only while it is followed: every other tab scrolls untold.
+    onPosition: followPlays ? playsTail.onPosition : undefined,
     followEnd: playsTail.followEnd
   })
   pinnedRef.current = pinned
