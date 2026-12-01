@@ -2651,6 +2651,466 @@ describe('attention public browser scroll ordering', function () {
       'A programmatic move that actually exposes the body still counts'
     ).equals(true)
   })
+  it('keeps a reader who wheels up from the live edge in place when the content resizes before the scroll lands', async function () {
+    const earlier = message({
+      id: 'msg_wheel_earlier',
+      seq: 290,
+      senderUserId: userIdOfGumbo(1)
+    })
+    const tail = message({
+      id: 'msg_wheel_tail',
+      seq: 300,
+      senderUserId: userIdOfGumbo(1)
+    })
+    const mention = message({
+      id: 'msg_wheel_mention',
+      seq: 310,
+      mentions: [userIdOfGumbo(1)]
+    })
+    const initial = view({
+      conversation: { ...view().conversation, lastSeq: 300 },
+      ownReadSeq: 300,
+      messages: [earlier, tail]
+    })
+    const state = fixture(initial)
+    const owner = new ChatDraftOwner(newChatWorkspaceState())
+    const node = await render(screen(state.engine, owner))
+    const history = node.querySelector<HTMLElement>(
+      '[data-testid="chat-message-history"]'
+    )!
+    const frame = node.querySelector<HTMLElement>(
+      '[data-testid="chat-viewport"]'
+    )!
+    let extent = 3000
+    Object.defineProperties(history, {
+      clientHeight: { configurable: true, value: 844 },
+      scrollHeight: { configurable: true, get: () => extent }
+    })
+    frame.getBoundingClientRect = () => rect(0, 844)
+    history.getBoundingClientRect = () => rect(0, 844)
+    history.scroll = options => {
+      history.scrollTop = Math.min(
+        (options as ScrollToOptions).top ?? 0,
+        extent - 844
+      )
+      readingCallbacks(history).onScroll(nativeEvent(history.scrollTop))
+    }
+    const place = async (id: string, y: number): Promise<void> => {
+      const row = node.querySelector<HTMLElement>(
+        `[data-testid="chat-message-row-${id}"]`
+      )!
+      row.getBoundingClientRect = () => rect(y - history.scrollTop, 100)
+      Object.defineProperty(row, 'measureLayout', {
+        configurable: true,
+        get:
+          () =>
+          (
+            _parent: unknown,
+            done: (x: number, y: number, width: number, height: number) => void
+          ) => {
+            done(0, y, 360, 100)
+          },
+        set: () => {}
+      })
+      const body = node.querySelector<HTMLElement>(
+        `[data-testid="chat-message-body-${id}"]`
+      )!
+      body.getBoundingClientRect = () => rect(y - history.scrollTop, 100)
+      await layout(row, y, 100)
+    }
+    await place(earlier.id, 2000)
+    await place(tail.id, 2800)
+    await layout(history, 0, 844)
+    await act(async () => {
+      readingCallbacks(history).onContentSizeChange(360, extent)
+      await wait()
+    })
+    expect(history.scrollTop, 'The reader opens at the live edge').equals(2156)
+    await act(async () => {
+      // The wheel is read before it moves the history, still at the edge.
+      history.dispatchEvent(
+        new window.WheelEvent('wheel', { deltaY: -320, bubbles: true })
+      )
+      // A card grows before the browser delivers the wheel's scroll.
+      extent = 3020
+      history.scrollTop = 1856
+      history.dispatchEvent(new window.Event('scroll', { bubbles: true }))
+      await wait(160)
+    })
+    expect(
+      extent - 844 - history.scrollTop,
+      'The wheel lands well above the live edge'
+    ).to.be.at.least(260)
+    expect(owner.draft('cnv_1').followNewest).equals(false)
+    extent = 3120
+    await act(async () => {
+      state.update(
+        view({
+          conversation: { ...view().conversation, lastSeq: 310 },
+          ownReadSeq: 300,
+          messages: [earlier, tail, mention]
+        })
+      )
+      await wait()
+    })
+    await place(mention.id, 2950)
+    await act(async () => {
+      readingCallbacks(history).onContentSizeChange(360, extent)
+      await wait(160)
+    })
+    expect(
+      history.scrollTop,
+      'The new message does not pull the reader back to the live edge'
+    ).equals(1856)
+    expect(owner.attention('cnv_1')!.seen.has(mention.id)).equals(false)
+    await until(
+      () =>
+        node.querySelector('[data-testid="chat-attention-count"]')
+          ?.textContent === '1'
+    )
+  })
+
+  // Only the end padding shrinks, which no content size callback reports,
+  // and the browser clamps the offset up by as much.
+  for (const [change, shrink] of [
+    ['the keyboard closes at phone width', 300],
+    ['a reply chip over 48 tall is cancelled', 60]
+  ] as const)
+    it(`keeps a reader at the live edge following when ${change}`, async function () {
+      const earlier = message({
+        id: 'msg_clearance_earlier',
+        seq: 290,
+        senderUserId: userIdOfGumbo(1)
+      })
+      const tail = message({
+        id: 'msg_clearance_tail',
+        seq: 300,
+        senderUserId: userIdOfGumbo(1)
+      })
+      const arriving = message({
+        id: 'msg_clearance_arriving',
+        seq: 310,
+        senderUserId: userIdOfGumbo(1)
+      })
+      const initial = view({
+        conversation: { ...view().conversation, lastSeq: 300 },
+        ownReadSeq: 300,
+        messages: [earlier, tail]
+      })
+      const state = fixture(initial)
+      const owner = new ChatDraftOwner(newChatWorkspaceState())
+      const node = await render(screen(state.engine, owner))
+      const history = node.querySelector<HTMLElement>(
+        '[data-testid="chat-message-history"]'
+      )!
+      const frame = node.querySelector<HTMLElement>(
+        '[data-testid="chat-viewport"]'
+      )!
+      let extent = 3000
+      Object.defineProperties(history, {
+        clientHeight: { configurable: true, value: 844 },
+        offsetHeight: { configurable: true, value: 844 },
+        scrollHeight: { configurable: true, get: () => extent }
+      })
+      frame.getBoundingClientRect = () => rect(0, 844)
+      history.getBoundingClientRect = () => rect(0, 844)
+      history.scroll = options => {
+        history.scrollTop = Math.min(
+          (options as ScrollToOptions).top ?? 0,
+          extent - 844
+        )
+        history.dispatchEvent(new window.Event('scroll', { bubbles: true }))
+      }
+      const place = async (id: string, y: number): Promise<void> => {
+        const row = node.querySelector<HTMLElement>(
+          `[data-testid="chat-message-row-${id}"]`
+        )!
+        row.getBoundingClientRect = () => rect(y - history.scrollTop, 100)
+        Object.defineProperty(row, 'measureLayout', {
+          configurable: true,
+          get:
+            () =>
+            (
+              _parent: unknown,
+              done: (
+                x: number,
+                y: number,
+                width: number,
+                height: number
+              ) => void
+            ) => {
+              done(0, y, 360, 100)
+            },
+          set: () => {}
+        })
+        const body = node.querySelector<HTMLElement>(
+          `[data-testid="chat-message-body-${id}"]`
+        )!
+        body.getBoundingClientRect = () => rect(y - history.scrollTop, 100)
+        await layout(row, y, 100)
+      }
+      await place(earlier.id, 2000)
+      await place(tail.id, 2800)
+      await layout(history, 0, 844)
+      await act(async () => {
+        readingCallbacks(history).onContentSizeChange(360, extent)
+        await wait()
+      })
+      expect(history.scrollTop, 'The reader opens at the live edge').equals(
+        2156
+      )
+      await act(async () => {
+        extent = 3000 - shrink
+        history.scrollTop = 2156 - shrink
+        history.dispatchEvent(new window.Event('scroll', { bubbles: true }))
+      })
+      await until(() => owner.draft('cnv_1').scrollOffset === 2156 - shrink)
+      expect(
+        node.querySelector('[data-testid="chat-jump-latest"]'),
+        'Still at the live edge'
+      ).equals(null)
+      extent = 3000
+      await act(async () => {
+        state.update(
+          view({
+            conversation: { ...view().conversation, lastSeq: 310 },
+            ownReadSeq: 300,
+            messages: [earlier, tail, arriving]
+          })
+        )
+        await wait()
+      })
+      await place(arriving.id, 2800)
+      await act(async () => {
+        readingCallbacks(history).onContentSizeChange(360, extent)
+        await wait()
+      })
+      await until(() => history.scrollTop === 2156)
+    })
+})
+
+describe('a browser reader at the live edge as its end clearance changes', function () {
+  // Phone width: the history's 844 point viewport, a 300 point keyboard
+  // clearance kept as content padding. A padding-only change reaches no
+  // content size callback; the browser clamps the offset itself.
+  const KEYBOARD = 300
+  async function livePane(extentAtOpen: number): Promise<{
+    node: HTMLElement
+    history: HTMLElement
+    owner: ChatDraftOwner
+    arrive: (seq: number, extent: number, settles?: boolean) => Promise<void>
+    resize: (extent: number, top: number) => Promise<void>
+    scrollTo: (top: number) => Promise<void>
+    setExtent: (extent: number) => void
+    latestShown: () => boolean
+    badgeShown: () => boolean
+  }> {
+    const rows = [
+      message({ id: 'msg_edge_290', seq: 290, senderUserId: userIdOfGumbo(1) }),
+      message({ id: 'msg_edge_300', seq: 300, senderUserId: userIdOfGumbo(1) })
+    ]
+    const state = fixture(
+      view({
+        conversation: { ...view().conversation, lastSeq: 300 },
+        ownReadSeq: 300,
+        messages: rows
+      })
+    )
+    const owner = new ChatDraftOwner(newChatWorkspaceState())
+    const node = await render(screen(state.engine, owner))
+    const history = node.querySelector<HTMLElement>(
+      '[data-testid="chat-message-history"]'
+    )!
+    const frame = node.querySelector<HTMLElement>(
+      '[data-testid="chat-viewport"]'
+    )!
+    let extent = extentAtOpen
+    Object.defineProperties(history, {
+      clientHeight: { configurable: true, value: 844 },
+      offsetHeight: { configurable: true, value: 844 },
+      scrollHeight: { configurable: true, get: () => extent }
+    })
+    frame.getBoundingClientRect = () => rect(0, 844)
+    history.getBoundingClientRect = () => rect(0, 844)
+    history.scroll = options => {
+      history.scrollTop = Math.min(
+        (options as ScrollToOptions).top ?? 0,
+        extent - 844
+      )
+      history.dispatchEvent(new window.Event('scroll', { bubbles: true }))
+    }
+    const place = async (id: string, y: number): Promise<void> => {
+      const row = node.querySelector<HTMLElement>(
+        `[data-testid="chat-message-row-${id}"]`
+      )!
+      row.getBoundingClientRect = () => rect(y - history.scrollTop, 100)
+      Object.defineProperty(row, 'measureLayout', {
+        configurable: true,
+        get:
+          () =>
+          (
+            _parent: unknown,
+            done: (x: number, y: number, width: number, height: number) => void
+          ) => {
+            done(0, y, 360, 100)
+          },
+        set: () => {}
+      })
+      const body = node.querySelector<HTMLElement>(
+        `[data-testid="chat-message-body-${id}"]`
+      )!
+      body.getBoundingClientRect = () => rect(y - history.scrollTop, 100)
+      await layout(row, y, 100)
+    }
+    let last = 2800
+    await place(rows[0].id, 2000)
+    await place(rows[1].id, last)
+    await layout(history, 0, 844)
+    await act(async () => {
+      readingCallbacks(history).onContentSizeChange(360, extent)
+      await wait()
+    })
+    await until(() => history.scrollTop === extent - 844)
+    const shown = { rows }
+    return {
+      node,
+      history,
+      owner,
+      arrive: async (seq, grown, settles = false) => {
+        const next = message({
+          id: `msg_edge_${seq}`,
+          seq,
+          senderUserId: userIdOfGumbo(1)
+        })
+        shown.rows = [...shown.rows, next]
+        extent = grown
+        await act(async () => {
+          state.update(
+            view({
+              conversation: { ...view().conversation, lastSeq: seq },
+              ownReadSeq: 300,
+              messages: shown.rows
+            })
+          )
+          await wait()
+        })
+        last += 100
+        await place(next.id, last)
+        // The browser's scroll settles (react-native-web reports the last
+        // scroll again 100 ms after it), reading the grown extent before the
+        // list's content size callback.
+        if (settles)
+          await act(async () => {
+            history.dispatchEvent(new window.Event('scroll', { bubbles: true }))
+            await wait()
+          })
+        await act(async () => {
+          readingCallbacks(history).onContentSizeChange(360, extent)
+          await wait()
+        })
+      },
+      resize: async (grown, top) => {
+        await act(async () => {
+          extent = grown
+          history.scrollTop = top
+          history.dispatchEvent(new window.Event('scroll', { bubbles: true }))
+        })
+        await until(() => owner.draft('cnv_1').scrollOffset === top)
+      },
+      scrollTo: async top => {
+        await act(async () => {
+          history.scrollTop = top
+          history.dispatchEvent(new window.Event('scroll', { bubbles: true }))
+        })
+        await until(() => owner.draft('cnv_1').scrollOffset === top)
+      },
+      setExtent: grown => {
+        extent = grown
+      },
+      latestShown: () =>
+        node.querySelector('[data-testid="chat-jump-latest"]') != null,
+      badgeShown: () =>
+        node.querySelector('[data-testid="chat-attention-count"]') != null
+    }
+  }
+
+  it('keeps following through a keyboard that closes after a message, a swipe up and back to the end', async function () {
+    // The keyboard is open: its clearance is in the content.
+    const pane = await livePane(3000)
+    const step = (name: string, following: boolean): void => {
+      expect(pane.owner.draft('cnv_1').followNewest, name).equals(following)
+      expect(pane.latestShown(), `${name}: Go to latest`).equals(!following)
+      expect(pane.badgeShown(), `${name}: no badge`).equals(false)
+    }
+    step('Opened at the live edge', true)
+    await pane.arrive(310, 3100)
+    await until(() => pane.history.scrollTop === 3100 - 844)
+    step('A message arrives and is followed', true)
+    // The keyboard is dismissed: the clearance shrinks, the browser clamps.
+    await pane.resize(3100 - KEYBOARD, 3100 - 844 - KEYBOARD)
+    step('The keyboard closes at the live edge', true)
+    // A screen up, then back to the real end.
+    await pane.scrollTo(3100 - 844 - KEYBOARD - 844)
+    step('A screen up', false)
+    await pane.scrollTo(3100 - 844 - KEYBOARD)
+    step('Back at the live edge', true)
+    await pane.arrive(320, 3100 - KEYBOARD + 100)
+    await until(() => pane.history.scrollTop === 3100 - KEYBOARD + 100 - 844)
+    step('The next message is followed', true)
+  })
+
+  it('keeps following a reader back at the end when the scroll settles after a message grew it', async function () {
+    const pane = await livePane(3000)
+    const end = 3000 - 844
+    await pane.scrollTo(end - 844)
+    expect(pane.owner.draft('cnv_1').followNewest, 'A screen up').equals(false)
+    await pane.scrollTo(end)
+    expect(pane.owner.draft('cnv_1').followNewest, 'Back at the end').equals(
+      true
+    )
+    // A message lands before the reader's scroll has settled.
+    await pane.arrive(310, 3100, true)
+    await until(() => pane.history.scrollTop === 3100 - 844)
+    expect(pane.owner.draft('cnv_1').followNewest).equals(true)
+    expect(pane.latestShown(), 'Go to latest').equals(false)
+  })
+
+  it('keeps a reader above the end from following when the keyboard opens before they scroll down', async function () {
+    // The keyboard is closed; the reader is a screen above the end.
+    const pane = await livePane(3000 - KEYBOARD)
+    const end = 3000 - KEYBOARD - 844
+    await pane.scrollTo(end - 844)
+    expect(pane.owner.draft('cnv_1').followNewest, 'A screen up').equals(false)
+    // The keyboard opens: the clearance grows with no content size callback.
+    // Near the old end the reader is still a keyboard above the real one.
+    pane.setExtent(3000)
+    await pane.scrollTo(end - 20)
+    expect(
+      pane.owner.draft('cnv_1').followNewest,
+      'A keyboard above the end'
+    ).equals(false)
+    expect(pane.latestShown()).equals(true)
+  })
+
+  it('stops following a reader above the end once the keyboard has opened', async function () {
+    // The keyboard is closed at the live edge.
+    const pane = await livePane(3000 - KEYBOARD)
+    const end = 3000 - KEYBOARD - 844
+    // It opens: the clearance grows with no content size callback, and the
+    // reader, now a keyboard above the real end, moves a little up.
+    pane.setExtent(3000)
+    await pane.scrollTo(end - 26)
+    expect(
+      pane.owner.draft('cnv_1').followNewest,
+      'A keyboard and more above the end'
+    ).equals(false)
+    expect(pane.latestShown()).equals(true)
+    await pane.arrive(310, 3100)
+    expect(
+      pane.history.scrollTop,
+      'The next message does not pull the reader down'
+    ).equals(end - 26)
+  })
 })
 
 describe('attention composer overlay visibility', function () {

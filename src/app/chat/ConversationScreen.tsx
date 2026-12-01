@@ -3074,6 +3074,7 @@ export function ConversationScreen(
       measuringJump.current == null
         ? readMessageScrollPosition(scroller.current, messageRefs.current)
         : undefined
+    const previousOffset = scrolled.current.offset
     scrolled.current.offset = physical?.offset ?? Math.max(0, contentOffset.y)
     if (
       pending != null &&
@@ -3095,11 +3096,40 @@ export function ConversationScreen(
     // onLayout height while still recording the actual scroll offset.
     if (scrolled.current.height <= 0)
       scrolled.current.height = layoutMeasurement.height
+    // A browser's end clearance can change as padding alone (a keyboard, a
+    // reply chip), which reaches no content size callback: the live extent
+    // is the one the reader scrolls in.
+    if (physical?.geometry != null) {
+      scrolled.current.height = physical.geometry.height
+      // A browser reports a scroll again once it settles, reading the live
+      // extent. Rows that grew it since are the list's content size
+      // callback's to record: it follows them down for a reader who was
+      // following and hasn't moved up.
+      const grewUnderReader =
+        scrolled.current.followNewest &&
+        scrolled.current.offset >= previousOffset &&
+        physical.geometry.content > scrolled.current.content
+      if (!grewUnderReader) scrolled.current.content = physical.geometry.content
+    }
     scrolled.current.followNewest =
       scrolled.current.offset + scrolled.current.height >=
       scrolled.current.content - 48
     // Arrived: the scroll position itself now says where the reader is.
     if (scrolled.current.followNewest) headingToLatest.current = false
+    // Follow-end stays set while a growing end runs ahead of the offset, not
+    // once the browser reader has moved up past the threshold. A wheel is
+    // read before it moves, so its own read can still say "at the edge". The
+    // packet's own geometry decides: an end clearance that shrinks (a closing
+    // keyboard, a cancelled reply) clamps the offset up without a content
+    // size callback, so the recorded content is stale.
+    if (
+      Platform.OS === 'web' &&
+      !scrolled.current.followNewest &&
+      scrolled.current.offset < previousOffset &&
+      contentOffset.y + layoutMeasurement.height <
+        (event.nativeEvent.contentSize?.height ?? 0) - FOLLOW_THRESHOLD
+    )
+      atBottom.current = false
     scrolled.current.anchor =
       physical == null
         ? readingAnchor(messagePositions.current)
