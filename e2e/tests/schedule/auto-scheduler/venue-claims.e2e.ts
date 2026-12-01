@@ -60,6 +60,29 @@ async function claimsPassAWeek(
 interface Inbox {
   hasPending: boolean
   items: Array<{ type: string; title: string; venueId?: string }>
+  nextCursor: string | null
+}
+
+/**
+ * Every item of a person's Pending, page by page. A site administrator's
+ * Pending (and its `hasPending`) spans the whole stack, which other
+ * scenarios share, so a scenario reads its own items there.
+ */
+async function pendingItems(
+  m: Parameters<typeof pageApiOk>[0]
+): Promise<Inbox['items']> {
+  const items: Inbox['items'] = []
+  let cursor: string | null = null
+  do {
+    const page = (await pageApiOk(
+      m,
+      'GET',
+      `/me/notifications?limit=100${cursor == null ? '' : `&cursor=${encodeURIComponent(cursor)}`}`
+    )) as Inbox
+    items.push(...page.items)
+    cursor = page.nextCursor
+  } while (cursor != null)
+  return items
 }
 
 export default defineHarness({
@@ -167,8 +190,13 @@ export default defineHarness({
               'GET',
               '/me/notifications?history=1'
             )) as Inbox
-            // A claim is History from the start: it lights no bell on its own.
-            expect(inbox.hasPending).equals(false)
+            // A claim is History from the start: it lights no bell on its
+            // own, so it is nowhere in the site administrator's Pending.
+            expect(
+              (await pendingItems(site.m)).filter(
+                item => item.venueId === venueId
+              )
+            ).deep.equals([])
             expect(
               inbox.items.some(
                 item => item.type === 'venueClaim' && item.venueId === venueId

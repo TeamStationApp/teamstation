@@ -34,7 +34,7 @@ const PICTURE_INPUT = 'input[aria-label="Choose profile picture"]'
 async function openAccount(ctx: HarnessContext, size = PHONE): Promise<Opened> {
   const opened = await openSettings(ctx, { size })
   await opened.web.m.openLink({ link: `${opened.origin}/account` })
-  await contains(opened.web, 'Email addresses')
+  await contains(opened.web, 'EMAIL ADDRESSES')
   return opened
 }
 
@@ -58,7 +58,7 @@ async function choosePicture(
 async function reopenAccount(opened: Opened): Promise<void> {
   await opened.web.m.tapOn({ text: '^Account, .*', role: 'button' })
   await tap(opened.web, 'Account')
-  await contains(opened.web, 'Email addresses')
+  await contains(opened.web, 'EMAIL ADDRESSES')
 }
 
 export default defineHarness({
@@ -128,15 +128,15 @@ export default defineHarness({
         )
       )
       await ctx.checkpoint('account-after-reload', {
-        expect: [{ text: 'Mookie Betts' }, { text: 'Email addresses' }]
+        expect: [{ text: 'Mookie Betts' }, { text: 'EMAIL ADDRESSES' }]
       })
       await tap(web, 'Back')
       // The picture stays on Account, so only the page going says Back landed.
-      await gone(web, 'Email addresses')
+      await gone(web, 'EMAIL ADDRESSES')
       await web.page.waitForSelector('[aria-label^="Account, Mookie Betts"]')
       await reopenAccount(opened)
       await ctx.checkpoint('name-and-photo-stored', {
-        expect: [{ text: 'Email addresses' }],
+        expect: [{ text: 'EMAIL ADDRESSES' }],
         readBack: async () => {
           const player = await api(web, 'GET', `/players/${admin.userId}`)
           expect(player.status).equals(200)
@@ -174,7 +174,7 @@ export default defineHarness({
       const opened = await openAccount(ctx)
       const { web } = opened
       await ctx.checkpoint('account-top', {
-        expect: [{ text: 'Email addresses' }]
+        expect: [{ text: 'EMAIL ADDRESSES' }]
       })
       expect(
         await web.page.evaluate(() => document.body.textContent)

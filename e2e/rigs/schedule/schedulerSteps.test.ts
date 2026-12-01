@@ -14,8 +14,10 @@ import {
   BUTTON_ROLES,
   byLabel,
   calendarTo,
+  centerScript,
   chooseDate,
   containing,
+  COVERED,
   cssString,
   disabled,
   element,
@@ -54,6 +56,7 @@ import {
   tapLastLabel,
   tapTarget,
   tapText,
+  tapUncovered,
   until,
   visit,
   wheel,
@@ -229,6 +232,73 @@ describe('scheduler steps: selectors', function () {
     expect(scripts[1]).includes('"enabled":true')
     expect(scripts[2]).includes('"css":"[role=\\"tab\\"]"')
     expect(scripts[3]).includes('[aria-label=\\"Hawks 1\\"]')
+  })
+})
+
+describe('scheduler steps: a covered control', function () {
+  it('centres a control the tab bar covers, and taps it again', async function () {
+    const calls: Call[] = []
+    let refusals = 1
+    const m = {
+      tapOn: async (args: unknown) => {
+        calls.push(['tapOn', args])
+        if (refusals-- > 0)
+          throw new Error(
+            'Click on css="[aria-label="Field"]" blocked by overlay (<div> "Schedule")'
+          )
+      },
+      evalBrowserScript: async (args: { script: string }) => {
+        calls.push(['evalBrowserScript', args.script])
+        return { data: 'centered' }
+      }
+    }
+    await tapUncovered(m, '[aria-label="Field"]', 5000, 0)
+    expect(calls.map(([name]) => name)).deep.equals([
+      'tapOn',
+      'evalBrowserScript',
+      'tapOn'
+    ])
+    expect(calls[2][1]).deep.equals({
+      css: '[aria-label="Field"]',
+      timeout: 5000
+    })
+    expect(String(calls[1][1])).includes('[aria-label=\\"Field\\"]')
+  })
+
+  it('passes any other refusal on, untouched', async function () {
+    const calls: string[] = []
+    const m = {
+      tapOn: async () => {
+        calls.push('tapOn')
+        throw new Error('element not found')
+      },
+      evalBrowserScript: async () => {
+        calls.push('evalBrowserScript')
+        return { data: '' }
+      }
+    }
+    let message = ''
+    await tapUncovered(m, 'p', 5000, 0).catch((error: unknown) => {
+      message = (error as Error).message
+    })
+    expect(message).equals('element not found')
+    expect(calls).deep.equals(['tapOn'])
+  })
+
+  it('brings the first match to the middle, or says there is none', function () {
+    const web = domPage('<div id="a" class="x"></div><div class="x"></div>')
+    const window = web.dom.window
+    const centred: string[] = []
+    window.HTMLElement.prototype.scrollIntoView = function (
+      this: HTMLElement,
+      options: ScrollIntoViewOptions
+    ) {
+      centred.push(`${this.id}:${options.block}:${options.inline}`)
+    }
+    expect(web.run(centerScript('.x'))).equals('centered')
+    expect(centred).deep.equals(['a:center:nearest'])
+    expect(web.run(centerScript('.none'))).equals('none')
+    expect('Click blocked by overlay (<div>)').includes(COVERED)
   })
 })
 

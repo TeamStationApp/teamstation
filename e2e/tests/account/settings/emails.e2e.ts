@@ -75,7 +75,7 @@ export default defineHarness({
       const replaced = ctx.address('settings-replaced')
       await clearLimits(ctx)
       await web.m.openLink({ link: `${origin}/account` })
-      await contains(web, 'Email addresses')
+      await contains(web, 'EMAIL ADDRESSES')
       await tap(web, 'Add email address')
       await fill(web, 'New email address', added)
       const sent = Date.now()

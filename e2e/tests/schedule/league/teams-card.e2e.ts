@@ -38,7 +38,8 @@ interface League extends Opened {
 async function league(ctx: HarnessContext): Promise<League> {
   const opened = await openSettings(ctx, { size: SIZE })
   const { web, ids, nonce } = opened
-  await go(opened, web, '/account', 'Email addresses')
+  // SectionHeader draws its title in capitals (`title.toUpperCase()`).
+  await go(opened, web, '/account', 'EMAIL ADDRESSES')
   const kept = `Willow Woods Westward Wanderers ${nonce}`
   const made = await api(web, 'POST', '/teams', {
     kind: 'team',

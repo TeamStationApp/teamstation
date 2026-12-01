@@ -93,7 +93,11 @@ export async function openAs(
   return web
 }
 
-/** Waits until the page's visible text holds `text`. */
+/**
+ * Waits until the page's visible text holds `text`, as written: a section
+ * header reads in capitals (`SectionHeader` draws `title.toUpperCase()`), so
+ * Account's emails are `EMAIL ADDRESSES`.
+ */
 export async function contains(
   web: WebSession,
   text: string,

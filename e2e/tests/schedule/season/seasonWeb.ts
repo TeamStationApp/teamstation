@@ -95,6 +95,62 @@ export async function rows(
   return await sql(ctx, text, values)
 }
 
+/** The seeded world, as a season scenario reads it. */
+export interface Season {
+  ctx: HarnessContext
+  world: FixtureManifest
+  ids: Record<string, string>
+  names: Names
+  /** A legacy calendar day, moved as the world moved its dates. */
+  day: (iso: string) => string
+  seasonPath: string
+}
+
+/** Seeds the world for a scenario. */
+export async function seasonOf(ctx: HarnessContext): Promise<Season> {
+  const world = await ctx.fixture(WORLD)
+  return {
+    ctx,
+    world,
+    ids: world.ids,
+    names: namesOf(world),
+    day: iso => dayOf(world, iso),
+    seasonPath: `/groups/season/${world.ids.season}`
+  }
+}
+
+/** The world's teams and requests, for counts no parallel scenario moves. */
+export async function worldCounts(
+  s: Season
+): Promise<{ teams: number; requests: number; games: number }> {
+  const teamIds = Object.keys(s.names)
+    .filter(key => s.ids[key] != null)
+    .map(key => s.ids[key])
+  const [teams] = await rows(
+    s.ctx,
+    `select count(*)::int as n from teams
+     where id = any($1) or (custodian_type = 'team' and custodian_id = any($1))
+       or (custodian_type = 'season' and custodian_id = $2)`,
+    [teamIds, s.ids.season]
+  )
+  const [requests] = await rows(
+    s.ctx,
+    `select count(*)::int as n from group_requests
+     where kind = 'game' and sender_scope_id = any($1)`,
+    [[...teamIds, s.ids.season, s.ids.seasonB]]
+  )
+  const [games] = await rows(
+    s.ctx,
+    'select count(*)::int as n from games where home_team_id = any($1) or away_team_id = any($1)',
+    [teamIds]
+  )
+  return {
+    teams: Number(teams.n),
+    requests: Number(requests.n),
+    games: Number(games.n)
+  }
+}
+
 /** The game row as it is stored now. */
 export async function gameRow(
   ctx: HarnessContext,
@@ -141,11 +197,19 @@ export async function visit(
 
 /** Waits for `text` among what the page shows (its innerText). */
 export async function contains(web: WebSession, text: string): Promise<void> {
-  await web.page.waitForFunction(
-    (wanted: string) => document.body.innerText.includes(wanted),
-    { timeout: 30000 },
-    text
-  )
+  try {
+    await web.page.waitForFunction(
+      (wanted: string) => document.body.innerText.includes(wanted),
+      { timeout: 30000 },
+      text
+    )
+  } catch (error) {
+    // Which text never came, and what the page showed instead.
+    const shown = await pageText(web).catch(() => '')
+    throw new Error(
+      `"${text}" never showed: ${String(error)}\n${shown.slice(0, 1500)}`
+    )
+  }
 }
 
 /** `text` is nowhere in the page, shown or not. */

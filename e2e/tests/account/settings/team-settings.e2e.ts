@@ -81,7 +81,7 @@ async function harbor(ctx: HarnessContext): Promise<Harbor> {
   ])
   const invited = ctx.address('settings-invite')
   await web.m.openLink({ link: `${opened.origin}/account` })
-  await contains(web, 'Email addresses')
+  await contains(web, 'EMAIL ADDRESSES')
   const sent = await api(web, 'POST', `/manage/team/${ids.teamA}/people`, {
     email: invited,
     admin: false,

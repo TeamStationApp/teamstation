@@ -56,7 +56,7 @@ async function openWatched(
         leaks.push(`${request.method()} ${new URL(request.url()).pathname}`)
   })
   await opened.web.m.openLink({ link: `${opened.origin}/account` })
-  await contains(opened.web, 'Email addresses')
+  await contains(opened.web, 'EMAIL ADDRESSES')
   return { opened, leaks }
 }
 
@@ -88,7 +88,7 @@ async function login(
     { timeout: 30000 }
   )
   await web.m.openLink({ link: `${opened.origin}/account` })
-  await contains(web, 'Email addresses')
+  await contains(web, 'EMAIL ADDRESSES')
 }
 
 export default defineHarness({
@@ -173,9 +173,9 @@ export default defineHarness({
       )
       await web.m.tapOn({ text: '^Account, .*', role: 'button' })
       await tap(web, 'Account')
-      await contains(web, 'Email addresses')
+      await contains(web, 'EMAIL ADDRESSES')
       await ctx.checkpoint('code-sign-in-kept', {
-        expect: [{ text: 'Email addresses' }]
+        expect: [{ text: 'EMAIL ADDRESSES' }]
       })
       expect(leaks, 'requests carrying a password').deep.equals([])
     },
@@ -190,7 +190,7 @@ export default defineHarness({
         '$2b$11$legacy-synthetic-fixture'
       ])
       await web.m.openLink({ link: `${opened.origin}/account` })
-      await contains(web, 'Email addresses')
+      await contains(web, 'EMAIL ADDRESSES')
       const verifying = Date.now()
       await tap(web, 'Verify email and set password')
       await contains(web, 'Enter the code sent')
@@ -235,7 +235,7 @@ export default defineHarness({
       await login(opened, admin.email, next)
       expect(await labelled(web, 'Change password')).equals(true)
       await ctx.checkpoint('two-stage-record', {
-        expect: [{ text: 'Email addresses' }],
+        expect: [{ text: 'EMAIL ADDRESSES' }],
         readBack: async () => {
           const { readPasswordRecord } =
             await import('../../../../src/server/auth/passwords')

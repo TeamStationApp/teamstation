@@ -310,6 +310,25 @@ async function align(
   )
 }
 
+/**
+ * The ticker's line reads wider than its box: cut with an ellipsis where it
+ * does not pan (reduced motion), its text as long as it reads in full. A
+ * browser's range reads that full extent even where the line is cut.
+ */
+async function tickerCut(web: WebSession): Promise<void> {
+  await until(web, () => {
+    const node = document.querySelector('[data-testid="ticker-text"]')!
+    const text = node.querySelector('[data-testid="ticker-text-content"]')!
+    const range = document.createRange()
+    range.selectNodeContents(text)
+    return (
+      range.getBoundingClientRect().width >
+        node.getBoundingClientRect().width + 1 &&
+      text.getBoundingClientRect().width <= node.getBoundingClientRect().width
+    )
+  })
+}
+
 /** The ticker's text overflows its box. */
 async function tickerOverflows(web: WebSession): Promise<void> {
   await until(web, () => {
@@ -429,14 +448,16 @@ export default defineHarness({
       })
     },
 
-    // With reduced motion the overflowing label stays at its start.
+    // With reduced motion the overflowing label stays at its start: since
+    // TickerText (71db50e08) it is the box's own line, cut with an
+    // ellipsis, rather than a line wider than the box that does not pan.
     'reduced-motion': async ctx => {
       const it = await laid(ctx)
       await renameUma(stackSql(ctx), it.world)
       const web = await browser(ctx, it, 'ada', { reducedMotion: true })
       await openSchedule(ctx, web, it)
       await element(web, row(it.world.ids.game))
-      await tickerOverflows(web)
+      await tickerCut(web)
       await new Promise(resolve => setTimeout(resolve, 1000))
       await ctx.checkpoint(
         'ticker-still',
@@ -554,6 +575,14 @@ export default defineHarness({
       )
       await align(web, 'body', 650)
       const note = `umpire-note-${ids.game}-${it.layout.color}`
+      // The filtered list opens on the game, at its scroller's top, under the
+      // stuck tabs and headings: it is brought into view, as a reader would,
+      // before the tap. Only vertically, so the table stays at 650.
+      await script(
+        web,
+        `document.querySelector('[data-testid="${note}"]').scrollIntoView({ block: 'center', inline: 'nearest' })`
+      )
+      await align(web, 'body', 650)
       await tapCss(web, `[data-testid="${note}"]`)
       await web.m.inputText({
         text: 'Blue',
@@ -1288,6 +1317,15 @@ export default defineHarness({
       const { ids } = it.world
       const web = await browser(ctx, it, 'ada')
       await renameUma(stackSql(ctx), it.world)
+      // Every game, read through the page before the schedule is watched:
+      // this read is the page's own fetch, which the watch would count as a
+      // page of the schedule's.
+      const everyGame = await sorted(
+        web,
+        ids.league,
+        'schedule',
+        'season,certification'
+      )
       const pages: string[][] = []
       web.page.on('response', (response: HTTPResponse) => {
         const url = new URL(response.url())
@@ -1304,12 +1342,6 @@ export default defineHarness({
       })
       await openSchedule(ctx, web, it, '?view=league&sort=season,certification')
       await element(web, '[data-testid^="umpire-game-"]')
-      const everyGame = await sorted(
-        web,
-        ids.league,
-        'schedule',
-        'season,certification'
-      )
       // A scroll at a time, as a reader scrolls, down to the end and back up
       // to the start, until every game is read or nothing more comes.
       for (const direction of ['down', 'up']) {

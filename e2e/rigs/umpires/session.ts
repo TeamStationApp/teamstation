@@ -31,7 +31,10 @@ export type SignInContext = Pick<E2eContext, 'browser' | 'signIn' | 'stack'>
 /**
  * Opens a browser of `size`, signs `role` in through the password form, and
  * opens `path` (Home by default). `clock: false` leaves the page on the real
- * clock; by default it reads `browserNow`.
+ * clock; by default it reads `browserNow`. The page is in Los Angeles unless
+ * `timeZone` names another zone: the legacy modules ran on a Mac there, and
+ * the world's game is Saturday 5:00 pm there (a droplet's browser is in UTC,
+ * where it is Sunday 12:00 am).
  */
 export async function signedIn(
   ctx: SignInContext,
@@ -40,9 +43,10 @@ export async function signedIn(
   size: { width: number; height: number },
   options: Omit<Emulation, 'clock'> & { clock?: false; path?: string } = {}
 ): Promise<WebSession> {
-  const { clock, path, ...emulation } = options
+  const { clock, path, timeZone = LOS_ANGELES, ...emulation } = options
   const web = await ctx.browser(size, {
     ...emulation,
+    timeZone,
     ...(clock === false ? {} : { clock: world.ids.browserNow })
   })
   await web.m.openLink({ link: `${ctx.stack.origin}/sign-in` })

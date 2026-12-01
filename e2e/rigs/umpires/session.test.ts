@@ -54,7 +54,7 @@ describe('the umpire world session', function () {
     )
   })
 
-  it('signs a person in on the world’s clock and opens a page', async function () {
+  it('signs a person in on the world’s clock, in Los Angeles unless told, and opens a page', async function () {
     const { ctx, opened, links, signedInAs } = fakeContext()
     await signedIn(ctx, WORLD, 'uma', NARROW, {
       timeZone: 'America/Los_Angeles',
@@ -73,8 +73,15 @@ describe('the umpire world session', function () {
       'https://stack.example.test/umpires/lea_1'
     ])
     await signedIn(ctx, WORLD, 'ada', NARROW, { clock: false })
-    expect(opened[1].emulation).deep.equals({})
-    expect(links).lengthOf(3)
+    expect(opened[1].emulation).deep.equals({
+      timeZone: 'America/Los_Angeles'
+    })
+    await signedIn(ctx, WORLD, 'ada', NARROW, {
+      clock: false,
+      timeZone: 'America/Chicago'
+    })
+    expect(opened[2].emulation).deep.equals({ timeZone: 'America/Chicago' })
+    expect(links).lengthOf(4)
   })
 
   it('opens a path and waits for its text', async function () {

@@ -2,21 +2,13 @@
 import { expect } from 'chai'
 
 import { makeId } from '../../../../src/common/ids'
-import { navTab, navTabCss } from '../../../../src/test/navTab.e2e'
-import type { FixtureManifest } from '../../../core/fixtures'
-import { eventually } from '../../../core/readback'
-import { BlockedError } from '../../../core/result'
+import { navTabCss } from '../../../../src/test/navTab.e2e'
 import {
   defineHarness,
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
 import type { HTTPRequest, HTTPResponse } from '../../../core/web'
-import {
-  appLink,
-  openInApp,
-  pointAtStack
-} from '../../../rigs/app/pointAtStack'
 import {
   absent,
   apiAs,
@@ -25,14 +17,11 @@ import {
   chooseTimezone,
   contains,
   dateOf,
-  dayOf,
   fieldValue,
   fill,
   gameRow,
   holding,
   labelWhere,
-  type Names,
-  namesOf,
   pageText,
   pathMatches,
   pathOf,
@@ -41,16 +30,19 @@ import {
   pickZone,
   rows,
   scrollTo,
+  type Season,
+  seasonOf,
   signedIn,
   storedGame,
   tap,
   visit,
-  WORLD
+  WORLD,
+  worldCounts
 } from './seasonWeb'
 
 /**
  * A season's pages, its standings and its game settings, on the
- * `season-refinements` world, in browsers and on the Android app:
+ * `season-refinements` world, in browsers:
  *
  * - `public-scheduled-game`, `public-withdrawn-game`,
  *   `public-replaced-game`, `public-recorded-game`: a signed-out visitor
@@ -74,8 +66,10 @@ import {
  *   `replacement-accepted` and `replacement-declined-replay` (B7),
  *   `immediate-save`, `team-origin-exhibition` and `host-only-proposal`
  *   (B8): the game settings screen and the approvals it starts.
- * - `android-season-pages` (N1) and `android-game-settings` (N2): the same
- *   pages and settings in the Android app.
+ *
+ * The same pages and settings in the Android app (N1, N2) are
+ * `schedule/season/android-pages-and-game-settings`, a spec of that
+ * surface alone.
  *
  * The server's clock is real: the world moved every legacy date by whole
  * days to the day it was seeded, and the dates typed here move with it.
@@ -87,32 +81,9 @@ const WIDE = { width: 1440, height: 1000 }
 const MEDIUM = { width: 1000, height: 900 }
 const PHONE = { width: 390, height: 844 }
 
-interface Season {
-  ctx: HarnessContext
-  world: FixtureManifest
-  ids: Record<string, string>
-  names: Names
-  /** A legacy calendar day, moved as the world moved its dates. */
-  day: (iso: string) => string
-  seasonPath: string
-}
-
-/** Seeds the world for a scenario of `surface`, refused on any other. */
-async function seed(
-  ctx: HarnessContext,
-  surface: 'web-chromium' | 'android-app' = 'web-chromium'
-): Promise<Season> {
-  if (ctx.surface !== surface)
-    throw new BlockedError(`runs on ${surface}, not ${ctx.surface}`)
-  const world = await ctx.fixture(WORLD)
-  return {
-    ctx,
-    world,
-    ids: world.ids,
-    names: namesOf(world),
-    day: iso => dayOf(world, iso),
-    seasonPath: `/groups/season/${world.ids.season}`
-  }
+/** Seeds the world for a scenario. */
+async function seed(ctx: HarnessContext): Promise<Season> {
+  return await seasonOf(ctx)
 }
 
 /** Demo Eagles leave the season's consent: the opponent must approve now. */
@@ -122,38 +93,6 @@ async function eaglesOutside(s: Season): Promise<void> {
     'update season_teams set active = false where season_id = $1 and team_id = $2',
     [s.ids.season, s.ids.Eagles]
   )
-}
-
-/** The world's teams and requests, for counts no parallel scenario moves. */
-async function worldCounts(
-  s: Season
-): Promise<{ teams: number; requests: number; games: number }> {
-  const teamIds = Object.keys(s.names)
-    .filter(key => s.ids[key] != null)
-    .map(key => s.ids[key])
-  const [teams] = await rows(
-    s.ctx,
-    `select count(*)::int as n from teams
-     where id = any($1) or (custodian_type = 'team' and custodian_id = any($1))
-       or (custodian_type = 'season' and custodian_id = $2)`,
-    [teamIds, s.ids.season]
-  )
-  const [requests] = await rows(
-    s.ctx,
-    `select count(*)::int as n from group_requests
-     where kind = 'game' and sender_scope_id = any($1)`,
-    [[...teamIds, s.ids.season, s.ids.seasonB]]
-  )
-  const [games] = await rows(
-    s.ctx,
-    'select count(*)::int as n from games where home_team_id = any($1) or away_team_id = any($1)',
-    [teamIds]
-  )
-  return {
-    teams: Number(teams.n),
-    requests: Number(requests.n),
-    games: Number(games.n)
-  }
 }
 
 async function openSettings(
@@ -363,176 +302,23 @@ async function publicGame(
   await ctx.checkpoint(`public-game-${state}`, {
     expect: [{ text: holding(s.names.Hawks) }],
     readBack: async () => {
-      expect(privateRequests, 'member-only reads').deep.equals([])
-      expect(failedGameReads, 'failed game reads').deep.equals([])
+      // The paths in the message: chai prints an array of them as Array(n).
+      expect(
+        privateRequests,
+        `member-only reads: ${JSON.stringify(privateRequests)}`
+      ).deep.equals([])
+      expect(
+        failedGameReads,
+        `failed game reads: ${JSON.stringify(failedGameReads)}`
+      ).deep.equals([])
     }
   })
-}
-
-/** A hierarchy node of the Android app. */
-interface Node {
-  type?: string
-  text?: string
-  id?: string
-  bounds?: { x: number; y: number; width: number; height: number }
-  children?: Node[]
-}
-
-function flatten(node: Node): Node[] {
-  return [node, ...(node.children ?? []).flatMap(flatten)]
-}
-
-/** The Android app, launched fresh on the stack and signed in as the admin. */
-async function androidApp(
-  ctx: HarnessContext
-): Promise<{ m: any; appId: string }> {
-  const appId = ctx.app('teamstation-android')
-  const m = await ctx.attach('phone', { appId })
-  await m.launchApp({ appId, clearState: true })
-  await pointAtStack(m, ctx.stack.origin, appId)
-  await ctx.signIn('admin', m)
-  return { m, appId }
-}
-
-/** The app's safe band between its header and its tab bar, from the hierarchy. */
-function band(nodes: Node[]): {
-  top: number
-  bottom: number
-  width: number
-  height: number
-} {
-  const width = Math.max(
-    ...nodes.map(n => (n.bounds == null ? 0 : n.bounds.x + n.bounds.width))
-  )
-  const height = Math.max(
-    ...nodes.map(n => (n.bounds == null ? 0 : n.bounds.y + n.bounds.height))
-  )
-  const top = Math.max(
-    0,
-    ...nodes
-      .filter(
-        n =>
-          n.bounds != null &&
-          n.bounds.y < height / 4 &&
-          (n.text === 'Back' || n.text?.startsWith('Account,') === true)
-      )
-      .map(n => n.bounds!.y + n.bounds!.height)
-  )
-  const bottom = Math.min(
-    height,
-    ...nodes
-      .filter(
-        n =>
-          n.bounds != null &&
-          n.bounds.y > height / 2 &&
-          ['Home', 'Videos', 'Schedule', 'Search'].includes(n.text ?? '')
-      )
-      .map(n => n.bounds!.y)
-  )
-  return { top, bottom, width, height }
-}
-
-/** Taps `text` once it sits clear of the header and the tab bar. */
-async function nativeTap(m: any, text: string): Promise<void> {
-  if (text === 'Search') {
-    await m.tapOn({ text, timeout: 15000 })
-    return
-  }
-  try {
-    await m.scrollUntilVisible({
-      element: { text },
-      centerElement: true,
-      maxScrolls: 6,
-      timeout: 7000
-    })
-  } catch {
-    await m.scrollUntilVisible({
-      element: { text },
-      centerElement: true,
-      direction: 'UP',
-      maxScrolls: 20,
-      timeout: 15000
-    })
-  }
-  for (let attempt = 0; attempt < 4; attempt++) {
-    const nodes = flatten(await m.hierarchy())
-    const node = nodes.find(n => n.text === text && n.bounds != null)
-    if (node?.bounds == null) throw new Error('Native action missing: ' + text)
-    const { top, bottom } = band(nodes)
-    const center = node.bounds.y + node.bounds.height / 2
-    if (center < top + 24) {
-      await m.swipe({ start: '50%,35%', end: '50%,75%', duration: 400 })
-      continue
-    }
-    if (center > bottom - 24) {
-      await m.swipe({ start: '50%,75%', end: '50%,35%', duration: 400 })
-      continue
-    }
-    await m.tapOn({ text, timeout: 15000 })
-    return
-  }
-  throw new Error('Native action is obscured by navigation: ' + text)
-}
-
-/** Types into the field under the heading `label`, then checks it held. */
-async function nativeInput(
-  m: any,
-  label: string,
-  value: string
-): Promise<void> {
-  await m.scrollUntilVisible({
-    element: { text: label.toUpperCase() },
-    centerElement: true,
-    timeout: 15000
-  })
-  let focused = false
-  for (let attempt = 0; attempt < 5; attempt++) {
-    const nodes = flatten(await m.hierarchy())
-    const heading = nodes.find(
-      n => n.text === label.toUpperCase() && n.bounds != null
-    )
-    const field = nodes
-      .filter(
-        n =>
-          n.type === 'EditText' &&
-          n.bounds != null &&
-          heading?.bounds != null &&
-          n.bounds.y >= heading.bounds.y
-      )
-      .sort((a, b) => a.bounds!.y - b.bounds!.y)[0]
-    if (field?.bounds == null) throw new Error('Native field missing: ' + label)
-    const { top, bottom, width, height } = band(nodes)
-    const center = field.bounds.y + field.bounds.height / 2
-    if (center > bottom - 40) {
-      await m.swipe({ start: '50%,75%', end: '50%,35%', duration: 400 })
-      continue
-    }
-    if (center < top + 40) {
-      await m.swipe({ start: '50%,35%', end: '50%,75%', duration: 400 })
-      continue
-    }
-    await m.tapOn({
-      point: `${(100 * (field.bounds.x + field.bounds.width / 2)) / width}%,${(100 * center) / height}%`
-    })
-    focused = true
-    break
-  }
-  if (!focused) throw new Error('Native field obscured by navigation: ' + label)
-  await m.eraseText({ characters: 250 })
-  await m.inputText({ text: value })
-  const entered = flatten(await m.hierarchy())
-  expect(
-    entered.some(n => n.type === 'EditText' && n.text === value),
-    'Native field retains input: ' + label
-  ).equals(true)
-  if (entered.some(n => n.id?.includes('inputmethod') === true))
-    await m.hideKeyboard()
 }
 
 export default defineHarness({
   id: 'schedule/season/pages-and-game-settings',
   title:
-    "A season's public and member pages, standings, teams and people, and its games' settings and approvals, on the web and the Android app",
+    "A season's public and member pages, standings, teams and people, and its games' settings and approvals, on the web",
   kind: 'e2e',
   covers: [
     'src/app/screens/SeasonPresentation.tsx',
@@ -552,15 +338,10 @@ export default defineHarness({
   fixtures: [WORLD],
   exclusive: false,
   surfaces: {
-    'web-chromium': { devices: [], browser: { role: 'browser', needs: [] } },
-    'android-app': {
-      devices: [
-        { role: 'phone', needs: ['android-phone'], simulator: 'allowed' }
-      ]
-    }
+    'web-chromium': { devices: [], browser: { role: 'browser', needs: [] } }
   },
   services: [],
-  apps: ['teamstation-android'],
+  apps: [],
   secrets: [],
   costUsd: 0,
   minutes: 12,
@@ -674,9 +455,16 @@ export default defineHarness({
       await tap(admin, 'Retry season')
       // Retrying the season removes its error panel and moves the standings
       // retry control: wait for that reflow before finding the second one.
-      await admin.page.waitForFunction(
-        () => !String(document.body.textContent).includes('Retry season')
-      )
+      await admin.page
+        .waitForFunction(
+          () => !String(document.body.textContent).includes('Retry season'),
+          { timeout: 30000 }
+        )
+        .catch((error: unknown) => {
+          throw new Error(
+            `"Retry season" stayed after its tap: ${String(error)}`
+          )
+        })
       await admin.m.waitForAnimationToEnd()
       await tap(admin, 'Retry standings')
       await contains(admin, '.500')
@@ -1411,198 +1199,6 @@ export default defineHarness({
           }
         },
         admin.m
-      )
-    },
-    'android-season-pages': async ctx => {
-      const s = await seed(ctx, 'android-app')
-      const { m, appId } = await androidApp(ctx)
-      const open = async (path: string): Promise<void> => {
-        await openInApp(m, appId, appLink(path))
-      }
-      await m.assertVisible({ text: 'Search', timeout: 15000 })
-      await navTab(m, 'search')
-      await m.assertVisible({ text: 'Discover', timeout: 15000 })
-      await open(`/groups/season/${s.ids.season}`)
-      await m.assertVisible({ text: 'In-Season', timeout: 15000 })
-      await nativeTap(m, 'Schedule')
-      await nativeTap(m, 'Upcoming')
-      await m.assertVisible({ text: 'Pending approval', timeout: 15000 })
-      const pendingAction = flatten(await m.hierarchy()).find(
-        n =>
-          n.text?.includes(s.names.Visitors) === true &&
-          n.text.includes('Pending approval')
-      )
-      if (pendingAction?.text == null)
-        throw new Error('Native pending schedule action is missing')
-      await nativeTap(m, pendingAction.text)
-      await m.assertVisible({ text: 'Withdraw invitation', timeout: 15000 })
-      await open(`/groups/season/${s.ids.season}`)
-      await m.assertVisible({ text: 'In-Season', timeout: 15000 })
-      await m.swipe({ direction: 'UP', duration: 450 })
-      await m.assertVisible({ text: 'Standings', timeout: 15000 })
-      await nativeTap(m, 'Include Exhibitions')
-      await m.assertVisible({ text: '.625', timeout: 15000 })
-      await m.swipe({ direction: 'UP', duration: 450 })
-      const docked = flatten(await m.hierarchy()).find(
-        n => n.id?.endsWith('sticky-season-sections') === true
-      )
-      if (docked?.bounds == null)
-        throw new Error('Native season strip is missing')
-      expect(docked.bounds.y).at.least(250)
-      expect(docked.bounds.y).lessThan(400)
-      const nameBefore = flatten(await m.hierarchy()).find(
-        n => n.text === s.names.Hawks
-      )
-      expect(nameBefore?.bounds).not.equals(undefined)
-      await m.swipe({ direction: 'LEFT', duration: 450 })
-      await m.assertVisible({ text: s.names.Hawks, timeout: 15000 })
-      const afterTable = flatten(await m.hierarchy())
-      const nameAfter = afterTable.find(n => n.text === s.names.Hawks)
-      expect(nameAfter?.bounds).not.equals(undefined)
-      expect(nameAfter?.bounds?.x).equals(nameBefore?.bounds?.x)
-      expect(afterTable.some(n => n.text === 'Away')).equals(true)
-      const strip = docked.bounds
-      await m.swipe({
-        startX: Math.round(strip.x + strip.width * 0.9),
-        endX: Math.round(strip.x + strip.width * 0.1),
-        startY: Math.round(strip.y + strip.height / 2),
-        endY: Math.round(strip.y + strip.height / 2),
-        duration: 450
-      })
-      const teamsTab = flatten(await m.hierarchy()).find(
-        n => n.text === 'Teams'
-      )
-      if (teamsTab?.bounds == null)
-        throw new Error('Native Teams tab is missing after horizontal swipe')
-      expect(teamsTab.bounds.x + teamsTab.bounds.width).at.most(
-        strip.x + strip.width
-      )
-      await nativeTap(m, 'Teams')
-      await m.scrollUntilVisible({
-        element: { text: 'EXHIBITION TEAMS' },
-        centerElement: true,
-        timeout: 15000
-      })
-      await m.assertVisible({ text: 'EXHIBITION TEAMS', timeout: 15000 })
-      await m.scrollUntilVisible({
-        element: { text: 'UNSCHEDULED' },
-        centerElement: true,
-        timeout: 15000
-      })
-      await ctx.checkpoint(
-        'native-team-sections',
-        {
-          expect: [
-            {
-              text: "These teams are in the season but don't have scheduled games."
-            }
-          ]
-        },
-        m
-      )
-    },
-    'android-game-settings': async ctx => {
-      const s = await seed(ctx, 'android-app')
-      const started = Date.now()
-      const { m, appId } = await androidApp(ctx)
-      const open = async (path: string): Promise<void> => {
-        await openInApp(m, appId, appLink(path))
-      }
-      const game = s.ids.game
-      await open(`/games/${game}/settings`)
-      await m.assertVisible({ text: 'Swap home and away', timeout: 15000 })
-      const before = await gameRow(ctx, game)
-      await nativeTap(m, 'Swap home and away')
-      await nativeTap(m, 'Cancel')
-      expect(await gameRow(ctx, game)).deep.equals(before)
-      await open(`/games/${game}/settings`)
-      await m.scrollUntilVisible({
-        element: { text: 'Save' },
-        centerElement: true,
-        timeout: 15000
-      })
-      await m.assertVisible({ text: 'Save', timeout: 15000 })
-      const count = (await worldCounts(s)).teams
-      const preview = `Demo Native Preview ${s.world.nonce}`
-      await nativeTap(m, s.names.Eagles)
-      await nativeTap(m, 'Create Placeholder Team')
-      await nativeInput(m, 'Team name', preview)
-      await nativeTap(m, 'Continue')
-      await nativeTap(m, 'Skip')
-      await nativeTap(m, 'Skip')
-      await nativeTap(m, 'Cancel')
-      expect((await worldCounts(s)).teams).equals(count)
-      const opponentName = `Demo Native Opponent ${s.world.nonce}`
-      await open(`/games/${game}/settings`)
-      await nativeTap(m, s.names.Eagles)
-      await nativeTap(m, 'Create Placeholder Team')
-      await nativeInput(m, 'Team name', opponentName)
-      await nativeTap(m, 'Continue')
-      await nativeTap(m, 'Skip')
-      await nativeTap(m, 'Skip')
-      await nativeTap(m, 'Save')
-      await m.assertVisible({ text: 'Game changes saved', timeout: 15000 })
-      await m.assertVisible({ text: opponentName, timeout: 15000 })
-      await m.scrollUntilVisible({
-        element: { text: 'Event settings' },
-        direction: 'UP',
-        centerElement: true,
-        timeout: 15000
-      })
-      await m.assertVisible({ text: 'Event settings', timeout: 15000 })
-      const placeholder = await rows(
-        ctx,
-        'select * from teams where name = $1',
-        [opponentName]
-      )
-      expect(placeholder).length(1)
-      expect(placeholder[0]).includes({
-        kind: 'external',
-        custodian_type: 'team',
-        custodian_id: s.ids.Hawks
-      })
-      expect(await gameRow(ctx, game)).includes({
-        status: 'cancelled',
-        cancellation_reason: 'replacement'
-      })
-      const [newGame] = await rows(
-        ctx,
-        'select id from games where away_team_id = $1',
-        [placeholder[0].id]
-      )
-      expect(newGame.id).not.equals(game)
-      // The app read the new game: its read is in the API's log.
-      const apiLog = ctx.stack.control?.apiLog
-      if (apiLog == null)
-        throw new BlockedError(
-          "waiting on lane 0: the stack's control has no api-log route, which the app's read of the new game is checked in (the legacy proxy counted GET /api/v1/games/<id>)"
-        )
-      await eventually(async () => {
-        const lines = await apiLog(started)
-        expect(
-          lines.some(line =>
-            line.text.includes(`/games/${String(newGame.id)}`)
-          ),
-          'the app read the new game'
-        ).equals(true)
-      }, 15000)
-      await m.assertNotVisible({ text: 'Game changes saved', timeout: 8000 })
-      await open(`/games/${String(newGame.id)}/settings`)
-      await nativeTap(m, `Withdraw ${s.names.Hawks} from game`)
-      await nativeTap(m, 'Confirm withdrawal')
-      await ctx.checkpoint(
-        'native-withdrawn',
-        {
-          expect: [{ text: 'Game changes saved' }],
-          readBack: async () => {
-            expect(await gameRow(ctx, String(newGame.id))).includes({
-              status: 'cancelled',
-              cancellation_reason: 'withdrawal',
-              withdrawn_by_team_id: s.ids.Hawks
-            })
-          }
-        },
-        m
       )
     }
   }

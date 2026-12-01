@@ -56,7 +56,7 @@ async function people(ctx: HarnessContext): Promise<People> {
      values ($1, $2, $3, 'member', true)`,
     [makeId('membership'), noEmail, ids.teamA]
   )
-  await go(opened, web, '/account', 'Email addresses')
+  await go(opened, web, '/account', 'EMAIL ADDRESSES')
   const role = await api(
     web,
     'PUT',

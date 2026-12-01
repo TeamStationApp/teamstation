@@ -61,6 +61,11 @@ import {
 /** A build that asks for more than the field holds searches longest. */
 const BUILD_MS = 180_000
 const TAB = '[role="tab"]'
+/**
+ * The preview's own Schedule and Fairness tabs: the floating tab bar's
+ * Schedule tab (`AppNavCapsule`) is a tab of that text too, after them.
+ */
+const SECTION = '[aria-label="Preview sections"] [role="tab"]'
 
 /** Builds from the Auto-Scheduler, answering the existing-games question. */
 async function buildFromScheduler(
@@ -360,10 +365,10 @@ export default defineHarness({
       )
       await m.takeScreenshot(ctx.artifact('preview-phone-scrolled.png'))
       await wheel(m, -5000)
-      await tapText(m, 'Fairness', TAB)
+      await tapText(m, 'Fairness', SECTION)
       await shown(page, 'regular-season games')
       await m.takeScreenshot(ctx.artifact('preview-fairness.png'))
-      await tapText(m, 'Schedule', TAB)
+      await tapText(m, 'Schedule', SECTION)
       if (stored.options.length > 1) {
         expect(stored.options[1].reasons.length).greaterThan(0)
         await tapText(m, 'Option 2', '[role="tab"], [role="button"]')
@@ -499,14 +504,19 @@ export default defineHarness({
       const outside = await signedIn(ctx, 'outsideAdmin')
       await visit(ctx, outside, '/notifications')
       await tapText(outside.m, 'History')
+      const told = `${named.regular} schedule updated for ${named.team('Visitors')}`
+      // History lists oldest first and draws only the rows near the window:
+      // the publication's game invitations come before its notice, so the
+      // notice is at the end, where a person scrolls to it.
+      for (let turn = 0; turn < 15; turn++) {
+        if (await holds(outside.page, told)) break
+        await wheel(outside.m, 1500)
+      }
       await ctx.checkpoint(
         'outside-team-told',
         {
           readBack: async () => {
-            await shown(
-              outside.page,
-              `${named.regular} schedule updated for ${named.team('Visitors')}`
-            )
+            await shown(outside.page, told)
           }
         },
         outside.m

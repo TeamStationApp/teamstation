@@ -130,22 +130,21 @@ export default defineHarness({
           )!
         const details = leaf('LEAGUE DETAILS')
         const umpire = leaf('UMPIRE MANAGEMENT')
+        const section = umpire.parentElement!.parentElement!
         return {
           last:
             leaf('LEAGUE MANAGEMENT').compareDocumentPosition(umpire) &
             Node.DOCUMENT_POSITION_FOLLOWING,
           detailsGap: getComputedStyle(details.parentElement!.parentElement!)
             .gap,
-          umpireGap: getComputedStyle(umpire.parentElement!.parentElement!).gap,
+          umpireGap: getComputedStyle(section).gap,
+          // From the section above it: SafeSport's, since the league's
+          // SafeSport switch came between League Management and it.
           sectionGap:
-            umpire.parentElement!.parentElement!.getBoundingClientRect().top -
-            leaf(
-              'LEAGUE MANAGEMENT'
-            ).parentElement!.parentElement!.getBoundingClientRect().bottom,
+            section.getBoundingClientRect().top -
+            section.previousElementSibling!.getBoundingClientRect().bottom,
           expectedSectionGap: parseFloat(
-            getComputedStyle(
-              umpire.parentElement!.parentElement!.parentElement!
-            ).gap
+            getComputedStyle(section.parentElement!).gap
           ),
           rowColor: getComputedStyle(leaf('Manage Umpire Levels')).color
         }
@@ -356,9 +355,11 @@ export default defineHarness({
             )
             const column = Math.ceil(Math.max(98, measured) + 16)
             const date = game.children[0].getBoundingClientRect().width
-            const field = game.children[4].getBoundingClientRect().width
+            const field = game.children[5].getBoundingClientRect().width
+            // Seven fixed columns (Date, Division, Home and Away team,
+            // Venue, Field, Notes), Plate, Field and the conflicts column.
             return (
-              game.children.length === 9 &&
+              game.children.length === 10 &&
               Math.abs(date - column) < 1 &&
               Math.abs(field - column) < 1
             )
@@ -592,8 +593,9 @@ export default defineHarness({
         (css: string) => {
           const game = document.querySelector(css)!
           const date = game.children[0].getBoundingClientRect().width
-          const field = game.children[4].getBoundingClientRect().width
-          return game.children.length === 10 && Math.abs(field - date) < 1
+          const field = game.children[5].getBoundingClientRect().width
+          // Field 2 is the one more column.
+          return game.children.length === 11 && Math.abs(field - date) < 1
         },
         row
       )

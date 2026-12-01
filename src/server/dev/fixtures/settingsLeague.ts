@@ -34,7 +34,8 @@ import {
  *
  * `admin` is a node administrator, as the legacy fixture's account 101 was
  * made for the settings runs. `member` (Tim Raines) belongs to no group: the
- * node and team-people screens find him by his address.
+ * node and team-people screens find him by his address. Every person's
+ * address is confirmed.
  */
 
 const WORLD = 'settings-league'
@@ -586,6 +587,21 @@ export async function runSettingsLeague(
     first: 'Mookie',
     last: 'Betts'
   })
+  // Every address is confirmed, as the legacy settings runs' accounts were
+  // (`src/test/accountHarness.ts`): node administration grants a role only
+  // to an account with a confirmed address.
+  await db
+    .updateTable('user_emails')
+    .set({ verified_at: new Date() })
+    .where('user_id', 'in', [
+      admin.userId,
+      visitor.userId,
+      coach.userId,
+      player.userId,
+      member.userId,
+      slugger.userId
+    ])
+    .execute()
   const groups = await seedGroups(db, nonce, { admin, visitor, coach, player })
   const mudcats = await seedMudcats(db, nonce, Date.now(), { admin, slugger })
   const watch = await seedWatchGame(db, nonce, admin)

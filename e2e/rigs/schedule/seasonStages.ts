@@ -3,6 +3,7 @@ import type { FixtureManifest } from '../../core/fixtures'
 import { BlockedError } from '../../core/result'
 import type { E2eContext, HarnessContext, WebSession } from '../../core/spec'
 import { appLink, openInApp } from '../app/pointAtStack'
+import { tapUncovered } from './schedulerSteps'
 
 /**
  * The `auto-scheduler-season` world's leagues, one per start state, for the
@@ -402,7 +403,7 @@ export async function tapLast(
       throw new Error(`Nothing to tap: ${selector} named ${name ?? '(any)'}`)
     await sleep(250)
   }
-  await web.m.tapOn({ css: `[${TAP_MARK}="tap"]`, timeout })
+  await tapUncovered(web.m, `[${TAP_MARK}="tap"]`, timeout)
 }
 
 /** A button, radio or tab with exactly this text or label: the last one. */

@@ -10,7 +10,8 @@ import {
   insert,
   newId,
   rows,
-  stackSql
+  stackSql,
+  update
 } from '../../../rigs/umpires/seed'
 import { openPath, signedIn, WIDE } from '../../../rigs/umpires/session'
 import { notesState } from '../../../rigs/umpires/setups'
@@ -87,7 +88,16 @@ export default defineHarness({
       const admin = await signedIn(ctx, world, 'ada', WIDE, {
         path: `/umpires/${ids.league}?view=league`
       })
+      // A new type is required once in every season with requirements; as
+      // legacy's requirements screen did, Demo Regular asks one more, an
+      // optional 1st, so its two 1st slots read "1st 1" and "1st 2".
       const first = await addType(admin, ids.league, '1st')
+      await update(
+        sql,
+        'season_umpire_type_requirements',
+        { optional_count: 1 },
+        { season_id: ids.regular, type_id: first.id }
+      )
       await certify(sql, accounts.uma.userId, ids.majors, first.id)
       await saveNote(admin, ids.game, notes.contact, '', 'Gate A')
       const web = await signedIn(ctx, world, 'uma', WIDE, {

@@ -42,7 +42,7 @@ interface Rows extends Opened {
 async function rows(ctx: HarnessContext): Promise<Rows> {
   const opened = await openSettings(ctx)
   const { web, ids, nonce } = opened
-  await go(opened, web, '/account', 'Email addresses')
+  await go(opened, web, '/account', 'EMAIL ADDRESSES')
   const long = `Willow Woods Westward Wanderers ${nonce}`
   const made = await api(web, 'POST', '/teams', {
     kind: 'team',

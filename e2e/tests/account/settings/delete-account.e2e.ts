@@ -64,15 +64,18 @@ export default defineHarness({
   manual: false,
   scenarios: {
     'slide-to-delete': async ctx => {
-      const opened = await openSettings(ctx, { size: SIZE })
+      // Tim Raines (`member`) runs no group: the server refuses to delete
+      // the last administrator of one (src/server/account/deleteAccount.ts),
+      // and the world's admin runs several. The legacy run's account ran none.
+      const opened = await openSettings(ctx, { size: SIZE, role: 'member' })
       const { web, origin } = opened
-      const admin = opened.world.accounts.admin
+      const member = opened.world.accounts.member
       await web.m.openLink({ link: `${origin}/account` })
       await contains(web, 'Delete account')
       const addresses = await sql(
         ctx,
         'select email from user_emails where user_id = $1',
-        [admin.userId]
+        [member.userId]
       )
       expect(addresses.length).greaterThan(0)
       // The entry is the last control, at the foot of the page.
@@ -101,7 +104,7 @@ export default defineHarness({
       const [kept] = await sql(
         ctx,
         'select login_enabled from users where id = $1',
-        [admin.userId]
+        [member.userId]
       )
       expect(kept.login_enabled).equals(true)
 
@@ -146,7 +149,7 @@ export default defineHarness({
           const [row] = await sql(
             ctx,
             'select display_name, password_hash, login_enabled from users where id = $1',
-            [admin.userId]
+            [member.userId]
           )
           expect(row).deep.equals({
             display_name: 'Deleted user',
@@ -155,7 +158,7 @@ export default defineHarness({
           })
           expect(
             await sql(ctx, 'select email from user_emails where user_id = $1', [
-              admin.userId
+              member.userId
             ])
           ).deep.equals([])
         }

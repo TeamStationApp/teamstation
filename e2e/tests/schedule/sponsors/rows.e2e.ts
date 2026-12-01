@@ -1,25 +1,21 @@
-import { readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
-
 import { expect } from 'chai'
 
-import { TeamStationClient } from '../../../../src/common/api'
 import { makeId } from '../../../../src/common/ids'
-import type {
-  FixtureAccount,
-  FixtureManifest
-} from '../../../../src/server/dev/fixtures/accounts'
+import type { FixtureAccount } from '../../../../src/server/dev/fixtures/accounts'
 import { eventually } from '../../../core/readback'
-import { BlockedError } from '../../../core/result'
 import {
   defineHarness,
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
-import { appLink, openInApp } from '../../../rigs/app/pointAtStack'
-import { apiToken } from '../../../rigs/media/recordingSeek'
-import { stackApi, stackControl } from '../../../rigs/media/stackSpace'
-import { picture } from './sponsorMedia'
+import {
+  AL_ROW,
+  AL_TITLE,
+  HOUR,
+  NL_ROW,
+  NL_TITLE,
+  sponsoredWorld
+} from './sponsoredRows'
 
 /**
  * E12 and E13, sponsored rows in Schedules (#220): on the `sponsors` world,
@@ -30,121 +26,13 @@ import { picture } from './sponsorMedia'
  * and leaves it at its time when a game moves past it; a person on the
  * Yankees and the Dodgers sees both rows on their own Schedule; the AL
  * season's Schedule shows both, since the Dodgers play in it; a signed-out
- * visitor sees the AL row on the public Yankees page; the iPhone app shows it
- * on the team Schedule. Tapping a row opens its https address: a new tab on
- * the web, Safari on the iPhone. The web scenarios take the after pictures of
- * the plan's before ones, on the same window and pages.
+ * visitor sees the AL row on the public Yankees page. Tapping a row opens its
+ * https address in a new tab. The scenarios take the after pictures of the
+ * plan's before ones, on the same window and pages. The iPhone app's row,
+ * and Safari opening it, are `schedule/sponsors/phone-rows`.
  */
 
 const DESKTOP = { width: 1280, height: 800 }
-const HOUR = 3_600_000
-
-const AL_ROW = {
-  title: 'Bayside Bakery',
-  message: 'Fresh bread after every game.',
-  url: 'https://example.test/bread'
-}
-const NL_ROW = {
-  title: 'Pacific Diner',
-  message: 'Breakfast all day for every team.',
-  url: 'https://example.test/diner'
-}
-
-/** The rows' titles, as a checkpoint finds them on the page. */
-const AL_TITLE = AL_ROW.title
-const NL_TITLE = NL_ROW.title
-
-interface Rows {
-  world: FixtureManifest
-  /** A statement on the stack's own database, through its `sql` route. */
-  sql: (text: string, values?: unknown[]) => Promise<unknown>
-  /** When Yankees @ Red Sox starts, as the world seeded it. */
-  firstGame: Date
-}
-
-/** One league's row, placed by its admin through the API at `startsAt`. */
-async function placeRow(
-  ctx: HarnessContext,
-  world: FixtureManifest,
-  role: 'alAdmin' | 'nlAdmin',
-  row: typeof AL_ROW,
-  textColor: 'dark' | 'white',
-  startsAt: Date,
-  color: string
-): Promise<void> {
-  const league =
-    role === 'alAdmin' ? world.ids.americanLeague : world.ids.nationalLeague
-  const api = new TeamStationClient({
-    baseUrl: stackApi(ctx),
-    token: await apiToken(stackApi(ctx), world.accounts[role])
-  })
-  const upload = async (
-    purpose: 'rowLogo' | 'rowBackground',
-    width: number,
-    height: number,
-    tint: string
-  ): Promise<string> =>
-    (
-      await api.uploadSponsorMedia(
-        league,
-        purpose,
-        'image/png',
-        new Uint8Array(
-          readFileSync(
-            picture(
-              join(ctx.runDir, `${role}-${purpose}.png`),
-              width,
-              height,
-              tint
-            )
-          )
-        )
-      )
-    ).mediaId
-  await api.addSponsorRow(league, {
-    logoMediaId: await upload('rowLogo', 128, 128, color),
-    backgroundMediaId: await upload('rowBackground', 1920, 224, 'pattern'),
-    ...row,
-    textColor,
-    startsAt: startsAt.toISOString()
-  })
-}
-
-/**
- * The `sponsors` world with the AL row 6 hours after Yankees @ Red Sox and
- * the NL row 12 hours after it, both before Dodgers @ Yankees a day later.
- */
-async function sponsoredWorld(ctx: HarnessContext): Promise<Rows> {
-  const world = await ctx.fixture('sponsors')
-  const control = stackControl(ctx)
-  const sql = async (text: string, values: unknown[] = []): Promise<unknown> =>
-    await control.sql(text, values)
-  const {
-    rows: [first]
-  } = await control.sql('select start_at from games where id = $1', [
-    world.ids.yankeesAtRedSox
-  ])
-  const firstGame = new Date(String(first.start_at))
-  await placeRow(
-    ctx,
-    world,
-    'alAdmin',
-    AL_ROW,
-    'white',
-    new Date(firstGame.getTime() + 6 * HOUR),
-    'orange'
-  )
-  await placeRow(
-    ctx,
-    world,
-    'nlAdmin',
-    NL_ROW,
-    'white',
-    new Date(firstGame.getTime() + 12 * HOUR),
-    'teal'
-  )
-  return { world, sql, firstGame }
-}
 
 /** `account` signed in on the web through the password form. */
 async function signedInWeb(
@@ -251,14 +139,8 @@ async function shot(
   await web.m.takeScreenshot({ path: ctx.artifact(name) })
 }
 
-function onWeb(ctx: HarnessContext): void {
-  if (ctx.surface !== 'web-chromium')
-    throw new BlockedError(`runs on web-chromium, not ${ctx.surface}`)
-}
-
 /** E12: the Yankees Schedule, and a game moved past its row. */
 async function teamWeb(ctx: HarnessContext): Promise<void> {
-  onWeb(ctx)
   const { world, sql, firstGame } = await sponsoredWorld(ctx)
   const web = await signedInWeb(ctx, world.accounts.yankeesPlayer)
   const path = `/teams/${world.ids.yankees}?tab=schedule`
@@ -284,7 +166,6 @@ async function teamWeb(ctx: HarnessContext): Promise<void> {
 
 /** E12: the combined Schedule of a person on the Yankees and the Dodgers. */
 async function combinedWeb(ctx: HarnessContext): Promise<void> {
-  onWeb(ctx)
   const { world, sql } = await sponsoredWorld(ctx)
   await sql(
     'insert into memberships (id, user_id, team_id, is_player) values ($1, $2, $3, true)',
@@ -314,7 +195,6 @@ async function combinedWeb(ctx: HarnessContext): Promise<void> {
 
 /** E12: the AL season's Schedule, which the Dodgers play in. */
 async function seasonWeb(ctx: HarnessContext): Promise<void> {
-  onWeb(ctx)
   const { world } = await sponsoredWorld(ctx)
   const web = await signedInWeb(ctx, world.accounts.alAdmin)
   await shows(
@@ -336,7 +216,6 @@ async function seasonWeb(ctx: HarnessContext): Promise<void> {
 
 /** E12: the public Yankees page, signed out. */
 async function publicSignedOut(ctx: HarnessContext): Promise<void> {
-  onWeb(ctx)
   const { world } = await sponsoredWorld(ctx)
   const web = await ctx.browser(DESKTOP)
   await shows(ctx, web, `/teams/${world.ids.yankees}?tab=schedule`, [
@@ -352,73 +231,9 @@ async function publicSignedOut(ctx: HarnessContext): Promise<void> {
   await web.close()
 }
 
-/** The leased iPhone, signed in as the Yankees player on the team Schedule. */
-async function teamOnPhone(
-  ctx: HarnessContext,
-  world: FixtureManifest
-): Promise<any> {
-  if (ctx.surface !== 'ios-app')
-    throw new BlockedError(`runs on ios-app, not ${ctx.surface}`)
-  const appId = ctx.app('teamstation-ios')
-  const device = await ctx.attach('phone', { appId })
-  await device.launchApp({ appId, stopApp: true })
-  await ctx.signIn('yankeesPlayer', device)
-  await openInApp(
-    device,
-    appId,
-    appLink(`teams/${world.ids.yankees}?tab=schedule`)
-  )
-  await device.scrollUntilVisible({
-    element: { id: 'sponsored-schedule-row' },
-    timeout: 60_000
-  })
-  return device
-}
-
-/** E12: the team Schedule's row on the iPhone app. */
-async function teamIosApp(ctx: HarnessContext): Promise<void> {
-  if (ctx.surface !== 'ios-app')
-    throw new BlockedError(`runs on ios-app, not ${ctx.surface}`)
-  const { world } = await sponsoredWorld(ctx)
-  const device = await teamOnPhone(ctx, world)
-  await ctx.checkpoint(
-    'app-team-schedule-row',
-    {
-      // The row is one link to the phone's accessibility, named for its
-      // title, with its words inside it.
-      expect: [
-        { id: 'sponsored-schedule-row' },
-        { text: `Sponsored: ${AL_TITLE}` },
-        { text: '@ Red Sox' },
-        { text: 'vs Dodgers' }
-      ]
-    },
-    device
-  )
-  writeFileSync(
-    ctx.artifact('team-schedule-ios-after.png'),
-    Buffer.from(await device.screenshot())
-  )
-}
-
-/** E13: a tap opens the row's address, in a new tab or in Safari. */
+/** E13: a tap opens the row's address in a new tab. */
 async function tapOpensUrl(ctx: HarnessContext): Promise<void> {
   const { world } = await sponsoredWorld(ctx)
-  if (ctx.surface === 'ios-app') {
-    const device = await teamOnPhone(ctx, world)
-    await device.tapOn({ id: 'sponsored-schedule-row' })
-    // Safari comes forward with the address in its bar.
-    await device.assertVisible({
-      text: '.*example\\.test.*',
-      timeout: 30_000
-    })
-    writeFileSync(
-      ctx.artifact('tap-opens-url-ios.png'),
-      Buffer.from(await device.screenshot())
-    )
-    return
-  }
-  onWeb(ctx)
   const web = await signedInWeb(ctx, world.accounts.yankeesPlayer)
   await shows(ctx, web, `/teams/${world.ids.yankees}?tab=schedule`, [
     '@ Red Sox',
@@ -464,13 +279,10 @@ export default defineHarness({
   exclusive: false,
   surfaces: {
     // Schedules and their sponsored rows: no video plays.
-    'web-chromium': { devices: [], browser: { role: 'browser', needs: [] } },
-    'ios-app': {
-      devices: [{ role: 'phone', needs: ['ios-phone'], simulator: 'allowed' }]
-    }
+    'web-chromium': { devices: [], browser: { role: 'browser', needs: [] } }
   },
   services: [],
-  apps: ['teamstation-ios'],
+  apps: [],
   secrets: [],
   costUsd: 0,
   sendsNoMail: true,
@@ -483,7 +295,6 @@ export default defineHarness({
     'combined-web': combinedWeb,
     'season-web': seasonWeb,
     'public-signed-out': publicSignedOut,
-    'team-ios-app': teamIosApp,
     'tap-opens-url': tapOpensUrl
   }
 })

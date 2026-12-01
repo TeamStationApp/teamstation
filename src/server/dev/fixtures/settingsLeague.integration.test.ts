@@ -84,7 +84,7 @@ describe('settings-league world', function () {
     }
   })
 
-  it('makes its six people, each signing in with a password, the admin a node administrator', async function () {
+  it('makes its six people, each signing in with a password at a confirmed address, the admin a node administrator', async function () {
     expect(world.world).equals(WORLD)
     expect(Object.keys(world.accounts).sort()).deep.equals(
       ['admin', 'coach', 'member', 'player', 'slugger', 'visitor'].sort()
@@ -96,10 +96,16 @@ describe('settings-league world', function () {
       const user = await the()
         .selectFrom('users')
         .innerJoin('user_emails', 'user_emails.user_id', 'users.id')
-        .select(['users.password_hash', 'users.is_admin', 'user_emails.email'])
+        .select([
+          'users.password_hash',
+          'users.is_admin',
+          'user_emails.email',
+          'user_emails.verified_at'
+        ])
         .where('users.id', '=', account.userId)
         .executeTakeFirstOrThrow()
       expect(user.email).equals(account.email)
+      expect(user.verified_at, `${account.role} confirmed`).not.equals(null)
       expect(user.email).matches(/^testmailbox\+settings-league-/)
       expect(user.is_admin, account.role).equals(account.role === 'admin')
       const record = readPasswordRecord(user.password_hash)

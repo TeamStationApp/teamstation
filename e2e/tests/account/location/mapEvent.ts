@@ -111,13 +111,24 @@ export async function teamDinner(
   return ((await response.json()) as { id: string }).id
 }
 
-/** Clears a field by its label and types `value`. */
+/**
+ * Clears a field by its label and types `value`. The field is brought to the
+ * middle of its scroller first, as a person scrolls to it: one at the foot of
+ * a phone's form sits under the floating tab bar.
+ */
 export async function fill(
   m: any,
   label: string,
   value: string
 ): Promise<void> {
   const css = `input[aria-label="${label}"]`
+  await m.evalBrowserScript({
+    script: `const field = document.querySelector(${JSON.stringify(css)})
+      if (field === null) return 'missing'
+      field.scrollIntoView({ block: 'center', inline: 'center' })
+      return 'moved'`
+  })
+  await m.waitForAnimationToEnd().catch(() => undefined)
   await m.tapOn({ css, timeout: 10000 })
   await m.eraseText({ characters: 200 })
   await m.inputText({ text: value })

@@ -113,8 +113,15 @@ export default defineHarness({
         opened,
         opened.web,
         `/groups/season/${opened.ids.seasonA}/settings/time-frame`,
-        'Use this range'
+        'Custom'
       )
+      // The date range picker opens under Custom (SeasonTimeFrameScreen),
+      // whose row names the range only when it is no season's.
+      await opened.web.m.tapOn({
+        text: `${literal('Custom')}(, .*)?`,
+        role: 'button',
+        timeout: 15000
+      })
       await audit(ctx, opened, 'date-range', 'Use this range')
     },
     'stat-filter': async ctx => {
@@ -137,7 +144,7 @@ export default defineHarness({
     promote: async ctx => {
       const opened = await phone(ctx)
       const { web, ids, nonce } = opened
-      await go(opened, web, '/account', 'Email addresses')
+      await go(opened, web, '/account', 'EMAIL ADDRESSES')
       const made = await api(web, 'POST', '/teams', {
         kind: 'team',
         name: `Willow Woods Westward Wanderers ${nonce}`,
@@ -163,6 +170,19 @@ export default defineHarness({
       })
       await web.page.waitForSelector('[aria-label="Search by name or city"]')
       await fill(web, 'Search by name or city', other)
+      // The list answers each typed prefix after a pause, so a card found
+      // early moves once the whole name's answer lands; tap it once that
+      // answer, the one group, is the list.
+      await web.page.waitForFunction(
+        (wanted: string) => {
+          const cards = [
+            ...document.querySelectorAll('[aria-label^="Choose "]')
+          ].map(node => node.getAttribute('aria-label'))
+          return cards.length > 0 && cards.every(label => label === wanted)
+        },
+        { timeout: 20000 },
+        `Choose ${other}`
+      )
       await tap(web, `Choose ${other}`)
       await audit(ctx, opened, 'group-link', 'Send invitation')
     },
@@ -240,7 +260,12 @@ export default defineHarness({
         css: '[aria-label^="Choose Away Team,"]',
         timeout: 15000
       })
-      await tap(web, 'Create Placeholder Team')
+      // The row's label carries its subtitle (ListRow: `title, subtitle`).
+      await web.m.tapOn({
+        text: `${literal('Create Placeholder Team')}, .*`,
+        role: 'button',
+        timeout: 15000
+      })
       await audit(ctx, opened, 'placeholder', 'Continue')
     },
     'location-error': async ctx => {

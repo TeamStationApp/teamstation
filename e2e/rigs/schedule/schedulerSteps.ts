@@ -174,12 +174,51 @@ export async function tapTarget(
       throw new Error(`Nothing to tap: ${JSON.stringify(target)}`)
     await new Promise(resolve => setTimeout(resolve, pollMs))
   }
-  await m.tapOn({ css: `[data-e2e-tap="${token}"]`, timeout: STEP_MS })
+  await tapUncovered(m, `[data-e2e-tap="${token}"]`)
+}
+
+/** maestro-d's refusal of a tap whose point another element covers. */
+export const COVERED = 'blocked by overlay'
+
+/**
+ * The script that brings the first element `css` finds to the middle of its
+ * scrollers, as a person scrolls a control out from under the floating tab
+ * bar. Plain JavaScript: maestro-d runs it as written.
+ */
+export function centerScript(css: string): string {
+  return `
+    const node = document.querySelector(${JSON.stringify(css)})
+    if (node == null) return 'none'
+    node.scrollIntoView({ block: 'center', inline: 'nearest' })
+    return 'centered'`
+}
+
+/**
+ * Taps the element `css` finds through maestro-d. maestro-d scrolls a
+ * control only until it is in the window, where the app's floating tab bar
+ * can still cover it; a tap it refuses for that is made again once the
+ * control is in the middle, as a person would.
+ */
+export async function tapUncovered(
+  m: Driver,
+  css: string,
+  timeoutMs = STEP_MS,
+  settleMs = 500
+): Promise<void> {
+  try {
+    await m.tapOn({ css, timeout: timeoutMs })
+  } catch (error) {
+    const said = error instanceof Error ? error.message : String(error)
+    if (!said.includes(COVERED)) throw error
+    await m.evalBrowserScript({ script: centerScript(css) })
+    await new Promise(resolve => setTimeout(resolve, settleMs))
+    await m.tapOn({ css, timeout: timeoutMs })
+  }
 }
 
 /** Taps the element with exactly this accessible label. */
 export async function tapLabel(m: Driver, label: string): Promise<void> {
-  await m.tapOn({ css: byLabel(label), timeout: STEP_MS })
+  await tapUncovered(m, byLabel(label))
 }
 
 /** Taps the last button of exactly this text: the sheet's, over the row's. */
