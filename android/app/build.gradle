@@ -104,9 +104,12 @@ tasks.withType(com.facebook.react.tasks.BundleHermesCTask).configureEach {
 }
 
 /**
- * Set this to true to Run Proguard on Release builds to minify the Java bytecode.
+ * R8 shrinks, optimizes and obfuscates the release build. Play receives the
+ * mapping in the bundle, and Mason uploads it to Sentry, so stack traces read
+ * as the original code. Resources are not shrunk: React Native looks up bundle
+ * images, fonts and sounds by name, which the resource shrinker cannot see.
  */
-def enableProguardInReleaseBuilds = false
+def enableProguardInReleaseBuilds = true
 
 /**
  * The preferred build flavor of JavaScriptCore (JSC)
