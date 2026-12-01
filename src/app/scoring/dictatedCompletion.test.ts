@@ -1,7 +1,10 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import type { DictatedAction as ScoringAction } from '../../common/scoring/actions'
+import type {
+  DictatedAction as ScoringAction,
+  Direction
+} from '../../common/scoring/actions'
 import { nextDecision } from '../../common/scoring/rules'
 import { scoringSession } from '../../test/scoringSession'
 import {
@@ -17,6 +20,7 @@ import {
 } from './dictatedCompletion'
 import { fielderSpot } from './dictatedGeometry'
 import { gameFixture } from './isUnscoredGame.test'
+import { describePlay } from './playDescription'
 import { atRest, initialScoringState, scoringReducer } from './scoringMachine'
 import { playerRef } from './scoringSelectors'
 import type { DictationQuestion, ScoringState } from './scoringTypes'
@@ -3114,6 +3118,75 @@ describe('a ball a named fielder took, with no place said', function () {
       'Ground ball single past the shortstop.'
     )
     expect(inPlay).deep.include({ direction: 'left' })
+  })
+
+  describe('a caught foul', function () {
+    const foulOut: ScoringAction = {
+      type: 'result',
+      eventType: 'field_out',
+      outBy: 'catch',
+      foulCaught: true
+    }
+    const pop = (fielder: number, direction: Direction): ScoringAction[] => [
+      fly(fielder, { trajectory: 'popup', direction, depth: 'shallow' }),
+      foulOut
+    ]
+    /** The play as the Undo line reads it. */
+    const line = (
+      said: string,
+      actions: ScoringAction[]
+    ): string | undefined => {
+      const before = game()
+      const after = settle(sayAs(said, before, ...actions))
+      return describePlay(
+        before.session,
+        after.log.slice(before.log.length),
+        after.session
+      )?.primary
+    }
+
+    it("comes down on his side of foul ground, not where the model's direction sent it", function () {
+      // The words and the model's reply from an end-to-end clip.
+      const said = 'Foul ball caught by the first baseman.'
+      const [inPlay] = playDefaults(
+        game().session,
+        pop(FIRST_BASEMAN, 'right'),
+        said
+      )
+      expect(inPlay).deep.include({ fielder: FIRST_BASEMAN })
+      expect(inPlay).not.have.property('direction')
+      const { x, z } = landing([inPlay])
+      expect(Math.abs(x)).greaterThan(-z)
+      expect(x).greaterThan(0)
+      expect(line(said, pop(FIRST_BASEMAN, 'right'))).match(
+        / fouls out to first$/
+      )
+    })
+
+    it('keeps a direction the words say', function () {
+      for (const [said, fielder, direction] of [
+        [
+          'Fouls out to the third baseman on the left side.',
+          THIRD_BASEMAN,
+          'left'
+        ],
+        [
+          'Foul pop caught by the first baseman down the right field line.',
+          FIRST_BASEMAN,
+          'right'
+        ]
+      ] as const) {
+        const [inPlay] = playDefaults(
+          game().session,
+          pop(fielder, direction),
+          said
+        )
+        expect(inPlay, said).deep.include({ fielder, direction })
+        expect(line(said, pop(fielder, direction)), said).match(
+          new RegExp(` fouls out to ${direction}$`)
+        )
+      }
+    })
   })
 
   it('reads "right" beside the plate or a fielder, and a side retired, as no place', function () {
