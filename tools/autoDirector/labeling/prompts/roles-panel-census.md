@@ -44,7 +44,10 @@ tool (an error means it does not). If it exists, an earlier run was cut off:
 keep its labels for the items it already has, unchanged and in the same order,
 and continue from the first item it lacks. Then, after every 10 items, write the
 whole file again with every label so far, in the shape below, so an
-interruption loses little. The last write holds every item: before it,
+interruption loses little. Each save must hold every item labeled so far,
+including the one you just finished: after each save, read the file back and
+check that its last id is that item's and that it has as many labels as items
+you have done. The last write holds every item: before it,
 go down `batch.json` and check that every item's id is in your answer, once,
 in the same order, and label any you skipped.
 
