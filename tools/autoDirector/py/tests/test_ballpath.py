@@ -59,6 +59,10 @@ def test_a_doubled_frame_video_still_tracks_the_ball_at_its_true_times():
     tx, ty = truth[track.frames[0] // 2]
     assert math.hypot(x - tx, y - ty) < 1.5
     assert ballpath.repeats(doubled[0], doubled[1]) and not ballpath.repeats(doubled[1], doubled[2])
+    # One entry per frame, in order, so frame numbers (and times) never drift; repeats and the two ends get none.
+    streamed = list(ballpath.frame_candidates(doubled))
+    assert len(streamed) == len(doubled)
+    assert streamed[0] == [] and streamed[1] == [] and streamed[-1] == [] and streamed[2] != []
 
 
 def test_opencv_blobs_match_the_python_grouping(monkeypatch):

@@ -141,7 +141,7 @@ def candidates(found: Iterable[Blob]) -> list[tuple[float, float]]:
 
 
 def link(
-    per_frame: Sequence[Sequence[tuple[float, float]]],
+    per_frame: Iterable[Sequence[tuple[float, float]]],
     max_gap: int = MAX_GAP,
     gate: float = GATE,
     worth: Callable[[Track], bool] | None = None,
@@ -237,24 +237,37 @@ def repeats(previous: np.ndarray, current: np.ndarray, threshold: int = DIFF) ->
     return not bool((np.abs(current.astype(np.int16) - previous.astype(np.int16)) > threshold).any())
 
 
-def track_frames(frames: Iterable[np.ndarray], mover: Mover = moving_points) -> list[Track]:
-    """Kept tracks in a run of grey frames (the first and last frame only serve as neighbours).
+def frame_candidates(frames: Iterable[np.ndarray], mover: Mover = moving_points) -> Iterator[list[tuple[float, float]]]:
+    """Each frame's candidates, in frame order, as soon as they are known (the first and last frame only serve as neighbours).
 
-    A frame that repeats the one before it is skipped, so the differencing always compares
-    three distinct frames; every frame keeps its own index, so paths keep their true times.
+    A frame that repeats the one before it gets none and is skipped, so the differencing always
+    compares three distinct frames; every frame keeps its own index, so paths keep their true times.
+    Only the three-frame window and the frames waiting for it are held, never the whole video.
     """
     window: list[tuple[int, np.ndarray]] = []
-    found: dict[int, list[tuple[float, float]]] = {}
-    count = 0
+    ready: dict[int, list[tuple[float, float]]] = {}
+    emitted = count = 0
     for index, frame in enumerate(frames):
         count = index + 1
         if window and repeats(window[-1][1], frame):
-            continue
-        window.append((index, frame))
-        if len(window) == 3:
-            found[window[1][0]] = candidates(blobs(mover(*(one for _, one in window))))
-            window.pop(0)
-    return [track for track in link([found.get(index, []) for index in range(count)], worth=keep) if keep(track)]
+            ready[index] = []
+        else:
+            window.append((index, frame))
+            if index == 0:
+                ready[index] = []
+            if len(window) == 3:
+                ready[window[1][0]] = candidates(blobs(mover(*(one for _, one in window))))
+                window.pop(0)
+        while emitted in ready:
+            yield ready.pop(emitted)
+            emitted += 1
+    for index in range(emitted, count):
+        yield ready.pop(index, [])
+
+
+def track_frames(frames: Iterable[np.ndarray], mover: Mover = moving_points) -> list[Track]:
+    """Kept tracks in a run of grey frames, linked as the frames stream past."""
+    return [track for track in link(frame_candidates(frames, mover), worth=keep) if keep(track)]
 
 
 EXITS = ("left", "right", "top", "bottom")
