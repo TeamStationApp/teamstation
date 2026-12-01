@@ -7,6 +7,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler'
 
 import { userIdOfGumbo } from '../../common/userId'
 import { HeaderSlotProvider } from '../components/headerSlot'
+import { lstrings } from '../locales/strings'
 import {
   ScopedThemeProvider,
   type Theme,
@@ -256,6 +257,7 @@ describe('attention controls and synchronized reading visits', function () {
       let next = 0
       let retry = 0
       const props = {
+        latest: true,
         count: 2,
         loading: false,
         failed: false,
@@ -370,7 +372,7 @@ describe('attention controls and synchronized reading visits', function () {
     owner.invalidate()
     expect(owner.attention('cnv_1')).equals(undefined)
   })
-  it('counts below-body targets, consumes actual leading bodies once, excludes occluded bodies and retains the chevron at zero', async function () {
+  it('counts below-body targets, consumes actual leading bodies once, excludes occluded bodies and retains the chevron at zero away from the live edge', async function () {
     const targets = [
       message({ id: 'msg_one', seq: 210, mentions: [userIdOfGumbo(1)] }),
       message({ id: 'msg_two', seq: 220, mentions: [userIdOfGumbo(1)] })
@@ -403,9 +405,8 @@ describe('attention controls and synchronized reading visits', function () {
     )
     expect(owner.attention('cnv_1')!.seen.size).equals(2)
     await click('chat-jump-latest')
-    expect(host!.querySelector('[data-testid="chat-jump-latest"]')).not.equals(
-      null
-    )
+    // Latest puts the reader at the live edge, where it is not offered.
+    expect(host!.querySelector('[data-testid="chat-jump-latest"]')).equals(null)
   })
   it('does not open a hidden photo while discovering an old original, then ordinary Load earlier reveals cached rows after exhaustion', async function () {
     const reply = message({
@@ -1098,6 +1099,10 @@ describe('attention gestures, long quotes and retry intent', function () {
         await click('chat-history-jump-retry')
       }
       await until(() => history.scrollTop === 1144)
+      expect(
+        node.querySelector('[data-testid="chat-jump-latest"]'),
+        'The jump left the reader above the end of the history'
+      ).not.equals(null)
       expect(owner.draft('cnv_1').scrollAnchor).deep.equals({
         id: target.id,
         relativeY: -544,
@@ -1152,9 +1157,22 @@ describe('attention gestures, long quotes and retry intent', function () {
         owner.draft('cnv_1').followNewest,
         'Within the ordinary 48px follow threshold'
       ).equals(true)
+      expect(
+        node.querySelector('[data-testid="chat-jump-latest"]'),
+        'The live edge offers no Latest'
+      ).equals(null)
+      await act(async () => {
+        const callbacks = readingCallbacks(history)
+        callbacks.onScrollBeginDrag()
+        history.scrollTop = 2000
+        callbacks.onScroll(nativeEvent(2000))
+        await wait()
+      })
+      expect(owner.draft('cnv_1').followNewest).equals(false)
       await click('chat-jump-latest')
-      expect(history.scrollTop, 'Latest still reaches the exact end').equals(
-        2156
+      expect(history.scrollTop, 'Latest reaches the exact end').equals(2156)
+      expect(node.querySelector('[data-testid="chat-jump-latest"]')).equals(
+        null
       )
     })
   it('queues Retry while a cancelled old discovery response still owns the history coordinator', async function () {
@@ -3138,5 +3156,133 @@ describe('a chat that could not be opened', function () {
     } finally {
       globalThis.setInterval = realInterval
     }
+  })
+})
+
+describe('Go to latest at the live edge', function () {
+  const latest = (): HTMLElement | null =>
+    host!.querySelector<HTMLElement>('[data-testid="chat-jump-latest"]')
+  /** A browser history of 3000px in an 844px pane, scrolled by `scroll`. */
+  async function mountHistory(
+    owner: ChatDraftOwner,
+    initial = view({
+      ownReadSeq: 230,
+      messages: [
+        message({ id: 'msg_old', seq: 210 }),
+        message({ id: 'msg_mid', seq: 220 }),
+        message({ id: 'msg_new', seq: 230 })
+      ]
+    })
+  ): Promise<{
+    history: HTMLElement
+    state: ReturnType<typeof fixture>
+    wheel: (y: number) => Promise<void>
+  }> {
+    const state = fixture(initial)
+    const node = await render(screen(state.engine, owner))
+    const history = node.querySelector<HTMLElement>(
+      '[data-testid="chat-message-history"]'
+    )!
+    const content = history.firstElementChild as HTMLElement
+    const frame = node.querySelector<HTMLElement>(
+      '[data-testid="chat-viewport"]'
+    )!
+    frame.getBoundingClientRect = () => rect(0, 844)
+    history.getBoundingClientRect = () => rect(0, 844)
+    content.getBoundingClientRect = () => rect(-history.scrollTop, 3000)
+    Object.defineProperties(history, {
+      clientWidth: { configurable: true, value: 360 },
+      clientHeight: { configurable: true, value: 844 },
+      scrollHeight: { configurable: true, value: 3000 }
+    })
+    history.scroll = options => {
+      history.scrollTop = Math.min(
+        (options as ScrollToOptions).top ?? 0,
+        history.scrollHeight - history.clientHeight
+      )
+      history.dispatchEvent(new window.Event('scroll', { bubbles: true }))
+    }
+    for (const [id, y] of [
+      ['msg_old', 0],
+      ['msg_mid', 1000],
+      ['msg_new', 2000]
+    ] as const) {
+      const row = node.querySelector<HTMLElement>(
+        `[data-testid="chat-message-row-${id}"]`
+      )
+      if (row == null) continue
+      row.getBoundingClientRect = () => rect(y - history.scrollTop, 1000)
+      Object.defineProperties(row, {
+        offsetParent: { configurable: true, value: content },
+        offsetTop: { configurable: true, value: y },
+        offsetWidth: { configurable: true, value: 360 },
+        offsetHeight: { configurable: true, value: 1000 }
+      })
+      await layout(row, y, 1000)
+    }
+    await layout(history, 0, 844)
+    await act(async () => {
+      readingCallbacks(history).onContentSizeChange(360, 3000)
+      await wait()
+    })
+    const wheel = async (y: number): Promise<void> => {
+      await act(async () => {
+        history.dispatchEvent(
+          new window.WheelEvent('wheel', {
+            deltaY: y - history.scrollTop,
+            bubbles: true
+          })
+        )
+        history.scrollTop = y
+        history.dispatchEvent(new window.Event('scroll', { bubbles: true }))
+        readingCallbacks(history).onScroll(nativeEvent(y))
+        await wait()
+      })
+    }
+    return { history, state, wheel }
+  }
+
+  it('hides Latest at the newest message, offers it once the reader scrolls away, and hides it again after Latest', async function () {
+    const owner = new ChatDraftOwner(newChatWorkspaceState())
+    const { history, wheel } = await mountHistory(owner)
+    expect(history.scrollTop, 'a fresh pane follows the newest').equals(2156)
+    expect(latest(), 'nothing to go to at the live edge').equals(null)
+    expect(
+      host!.querySelector(`[aria-label="${lstrings.chat_latest}"]`),
+      'not exposed to accessibility either'
+    ).equals(null)
+    expect(
+      host!.querySelector('[data-testid="chat-latest-surface"]'),
+      'no invisible surface left to intercept clicks'
+    ).equals(null)
+
+    await wheel(1500)
+    expect(owner.draft('cnv_1').followNewest).equals(false)
+    expect(latest(), 'scrolled away from the newest').not.equals(null)
+
+    await click('chat-jump-latest')
+    expect(history.scrollTop).equals(2156)
+    expect(latest(), 'back at the live edge').equals(null)
+
+    await wheel(2130)
+    expect(
+      latest(),
+      'within the ordinary follow threshold is still the live edge'
+    ).equals(null)
+  })
+
+  it('offers Latest to a reader restored away from the newest message', async function () {
+    const workspace = newChatWorkspaceState()
+    workspace.drafts.set('cnv_1', {
+      text: '',
+      picked: [],
+      scrollOffset: 400,
+      hasScrollPosition: true,
+      followNewest: false,
+      scrollAnchor: { id: 'msg_old', relativeY: -400 }
+    })
+    const owner = new ChatDraftOwner(workspace)
+    await mountHistory(owner)
+    expect(latest()).not.equals(null)
   })
 })

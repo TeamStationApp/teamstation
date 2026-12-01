@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- fixed: In a chat, Go to latest message shows only when you are away from the newest message, so it no longer covers the newest message’s Reply, React and More actions
+
 ## 1.5.0 (2026-11-28)
 
 - added: The phone tab bar supports dragging between labelled destinations and compacts as you scroll. On iOS 26 and later it uses native Liquid Glass in TeamStation’s theme. Reduced transparency gives the bar an opaque background

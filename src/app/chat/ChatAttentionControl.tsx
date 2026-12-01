@@ -6,8 +6,14 @@ import { GlassView } from '../components/GlassView'
 import { lstrings, sprintf } from '../locales/strings'
 import { useTheme } from '../theme/ThemeContext'
 
-/** Separate sibling targets keep latest navigation independent of attention. */
+/**
+ * Separate sibling targets keep latest navigation independent of attention.
+ * Go to latest is offered only while the reader is away from the live edge:
+ * at the newest message it would cover that message's actions for nothing.
+ */
 export function ChatAttentionControl(props: {
+  /** Offer Go to latest (the reader is away from the newest message). */
+  latest: boolean
   count: number
   loading: boolean
   failed: boolean
@@ -32,28 +38,35 @@ export function ChatAttentionControl(props: {
         height: 76
       }}
     >
-      <GlassView
-        testID="chat-latest-surface"
-        radius={24}
-        style={{ position: 'absolute', right: 0, bottom: 0, borderRadius: 24 }}
-      >
-        <Pressable
-          testID="chat-jump-latest"
-          accessibilityRole="button"
-          accessibilityLabel={lstrings.chat_latest}
-          onPress={props.onLatest}
+      {props.latest && (
+        <GlassView
+          testID="chat-latest-surface"
+          radius={24}
           style={{
-            minHeight: 48,
-            minWidth: 48,
-            alignItems: 'center',
-            justifyContent: 'center'
+            position: 'absolute',
+            right: 0,
+            bottom: 0,
+            borderRadius: 24
           }}
         >
-          <View style={{ transform: [{ rotate: '90deg' }] }}>
-            <ButtonIcon name="chevron_right" color={theme.primaryTextColor} />
-          </View>
-        </Pressable>
-      </GlassView>
+          <Pressable
+            testID="chat-jump-latest"
+            accessibilityRole="button"
+            accessibilityLabel={lstrings.chat_latest}
+            onPress={props.onLatest}
+            style={{
+              minHeight: 48,
+              minWidth: 48,
+              alignItems: 'center',
+              justifyContent: 'center'
+            }}
+          >
+            <View style={{ transform: [{ rotate: '90deg' }] }}>
+              <ButtonIcon name="chevron_right" color={theme.primaryTextColor} />
+            </View>
+          </Pressable>
+        </GlassView>
+      )}
       {props.loading ? (
         <Text
           testID="chat-attention-loading"
