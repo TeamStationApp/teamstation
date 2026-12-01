@@ -257,6 +257,21 @@ describe('tail follow', function () {
     expect(tail().following).equals(false)
   })
 
+  it('stops when told to, even at the end', async function () {
+    const { tail, ends } = await mountPage({ enabled: true })
+    await call(() => {
+      tail().onPosition({ y: 900, end: 900 })
+    })
+    await call(() => {
+      tail().stop()
+    })
+    expect(tail().following).equals(false)
+    await call(() => {
+      tail().onGrow()
+    })
+    expect(ends).deep.equals([])
+  })
+
   it('stops when the page moves up, and follows again at the end by hand', async function () {
     const { tail, ends } = await mountPage({ enabled: true })
     await call(() => {
@@ -293,6 +308,7 @@ describe('tail follow', function () {
       tail().onPosition({ y: 900, end: 900 })
       tail().onPosition({ y: 100, end: 900 })
       tail().pause()
+      tail().stop()
       tail().onGrow()
     })
     expect(tail().following).equals(true)

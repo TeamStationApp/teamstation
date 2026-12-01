@@ -43,6 +43,8 @@ export interface PlaysTabProps {
   onSignIn: () => void
   /** The stream's layout, which changes as lines are added or opened. */
   onLayout?: (event: LayoutChangeEvent) => void
+  /** The viewer opened or shut a stored line. */
+  onToggleLine?: (atBatIndex: number) => void
   /** The game socket, to follow the plays as they are scored. */
   socket?: Pick<GameSocket, 'subscribe'>
 }
@@ -136,6 +138,7 @@ export function PlaysTab(props: PlaysTabProps): React.ReactElement {
     )
 
   const toggle = (atBatIndex: number): void => {
+    props.onToggleLine?.(atBatIndex)
     setOpen(current => {
       const next = new Set(current)
       if (next.has(atBatIndex)) next.delete(atBatIndex)

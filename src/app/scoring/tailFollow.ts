@@ -115,6 +115,8 @@ export interface PageTailFollow {
    * there (a bounce, or a page too short to scroll) reports nothing more.
    */
   pause: () => void
+  /** Stop following wherever the page is: the viewer opened a line to read. */
+  stop: () => void
   /** The followed content has laid out again: to its end, while following. */
   onGrow: () => void
   /** For the pinned head's options: where the page is, after each scroll. */
@@ -160,6 +162,9 @@ export function usePageTailFollow(options: {
     if (at != null && at.y >= at.end - AT_END) return
     set(false)
   }, [set])
+  const stop = useCallback((): void => {
+    if (enabledNow.current) set(false)
+  }, [set])
   const onGrow = useCallback((): void => {
     if (enabledNow.current && followingNow.current)
       pinned.current?.scrollToEnd(false)
@@ -184,6 +189,7 @@ export function usePageTailFollow(options: {
     following,
     resume,
     pause,
+    stop,
     onGrow,
     onPosition,
     followEnd: enabled && following

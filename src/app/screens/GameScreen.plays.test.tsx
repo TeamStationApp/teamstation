@@ -555,6 +555,31 @@ describe('the Plays tab of a game being scored', function () {
     expect(button()).equals(null)
   })
 
+  it('stays put, and stops following, when the viewer opens a line at the end', async () => {
+    const { socket, send } = fakeSocket()
+    await openLive(socket)
+    const end = contentEnd()
+    expect(scrollTop).equals(end)
+    const stored = [
+      ...document.querySelectorAll<HTMLElement>('[aria-expanded="false"]')
+    ].at(-1)
+    expect(stored, 'a stored line that opens').not.equals(undefined)
+    await act(async () => {
+      stored!.click()
+    })
+    await layOut()
+    expect(stored!.getAttribute('aria-expanded')).equals('true')
+    // The page grew under the line opened, and did not go after it.
+    expect(contentEnd()).greaterThan(end)
+    expect(scrollTop).equals(end)
+    await settle(280)
+    expect(button()).not.equals(null)
+    // Nor after the next play, until the viewer asks.
+    await send(playEdits(editsBetween(games.start, games.pitched)))
+    await layOut()
+    expect(scrollTop).equals(end)
+  })
+
   it('opens another game shown on the same screen at its end, following', async () => {
     const { socket } = fakeSocket()
     const { client } = await openLive(socket)

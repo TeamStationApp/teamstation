@@ -955,7 +955,8 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
   const {
     resume: resumePlays,
     onGrow: growPlays,
-    pause: handlePlaysDrag
+    pause: handlePlaysDrag,
+    stop: stopPlays
   } = playsTail
   const onPlaysLayout = useCallback((): void => {
     if (!followPlays) return
@@ -965,6 +966,11 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
       resumePlays()
     }
   }, [followPlays, gameId, growPlays, resumePlays])
+  // A line opened to read stays where the viewer opened it: the page stops
+  // following rather than carry it up and away to the new end.
+  const onPlaysLineToggle = useCallback((): void => {
+    if (followPlays) stopPlays()
+  }, [followPlays, stopPlays])
   useEffect(() => {
     if (game == null || !playsMissing) return
     explicitSelection.current = false
@@ -2886,6 +2892,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
             onSignIn={() => props.onSignIn?.()}
             socket={props.socket}
             onLayout={onPlaysLayout}
+            onToggleLine={onPlaysLineToggle}
           />
         )
       ) : (
