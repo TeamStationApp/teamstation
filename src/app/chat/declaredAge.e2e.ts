@@ -742,7 +742,7 @@ const BLOCKED = 'Notifications are blocked by this device'
  * Answers iOS's notification question with Allow. It is SpringBoard's: while
  * it is up the app's hierarchy is hidden, so its Allow is tapped where an
  * iPhone shows it, again until the app's switch is back (as
- * `mobile/test/teamStationAppNotifications.e2e.ts` does). A phone that
+ * `e2e/rigs/push/phonePush.ts` does). A phone that
  * allowed the app before is not asked again.
  */
 async function allowIos(m: Device): Promise<void> {
