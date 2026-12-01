@@ -36,6 +36,13 @@ export interface HeadState {
 
 export const AT_REST: HeadState = { y: 0, collapse: 0 }
 
+/**
+ * How close to its end a page counts as at it: fractional offsets and
+ * overscroll. One rule for the pinned head's reports and the tails that
+ * follow them.
+ */
+export const AT_END = 2
+
 /** The head after the page has scrolled to `y`. */
 export function scrolled(state: HeadState, y: number): HeadState {
   'worklet'

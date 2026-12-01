@@ -20,6 +20,7 @@ import {
 
 import {
   anchored,
+  AT_END,
   AT_REST,
   cardOffset,
   type HeadState,
@@ -39,9 +40,6 @@ export type { PinnedHead, PinnedHeadOptions }
  * two and the room then shrinks to what it needs.
  */
 const PROVISIONAL_ROOM = 20000
-
-/** How close to the end counts as at it, as `tailFollow`'s rule has it. */
-const AT_END = 2
 
 /** Where the last scroll left the page, as `onPosition` is told. */
 const UNPLACED = 0

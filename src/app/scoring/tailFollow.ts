@@ -2,7 +2,7 @@ import type React from 'react'
 import { useCallback, useMemo, useRef, useState } from 'react'
 import type { ScrollView, ScrollViewProps } from 'react-native'
 
-import type { PinnedHead } from '../components/pinnedHead'
+import { AT_END, type PinnedHead } from '../components/pinnedHead'
 
 /**
  * A scroll that follows its newest line, like the tail of a file: content
@@ -29,9 +29,6 @@ export interface TailFollow {
   >
 }
 
-/** How close to the end counts as at it: fractional offsets and overscroll. */
-export const AT_BOTTOM = 2
-
 /** Where a scroll left the page, and where it was before. */
 export interface ScrollPosition {
   /** The offset now, and at the scroll before. */
@@ -44,14 +41,14 @@ export interface ScrollPosition {
 
 /**
  * The rule a tail follows by: a scroll that reaches the end (within
- * `AT_BOTTOM`) follows, one that moves up stops following, and any other —
+ * `AT_END`) follows, one that moves up stops following, and any other —
  * down, short of the end — leaves it as it was.
  */
 export function followAfterScroll(
   following: boolean,
   at: ScrollPosition
 ): boolean {
-  if (at.y + at.viewport >= at.content - AT_BOTTOM) return true
+  if (at.y + at.viewport >= at.content - AT_END) return true
   if (at.y < at.lastY - 1) return false
   return following
 }
