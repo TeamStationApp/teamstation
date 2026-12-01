@@ -3,8 +3,6 @@ import { join } from 'node:path'
 
 import { expect } from 'chai'
 
-import { TeamStationClient } from '../../../../src/common/api'
-import type { FixtureManifest } from '../../../../src/server/dev/fixtures/accounts'
 import type { CheckpointSpec, ExpectItem } from '../../../core/checkpoint'
 import { eventually } from '../../../core/readback'
 import { BlockedError } from '../../../core/result'
@@ -13,23 +11,21 @@ import {
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
-import { appLink, openInApp } from '../../../rigs/app/pointAtStack'
-import { apiToken } from '../../../rigs/media/recordingSeek'
-import { recordGame } from '../../../rigs/media/sponsorRecordings'
-import { stackApi, stackControl } from '../../../rigs/media/stackSpace'
+import { stackControl } from '../../../rigs/media/stackSpace'
+import { type League, league, LOGO_PREVIEW, REEL_PREVIEW } from './sponsorAdmin'
 import { clip, dateTimeKeys, picture, pngSize, probe } from './sponsorMedia'
 
 /**
- * A league administrator sets up Sponsor features (#220) on the real API:
- * logos and reels with their credits, shrunk in the page (or on the phone)
+ * A league administrator sets up Sponsor features (#220) on the real API
+ * in the browser: logos and reels with their credits, shrunk in the page
  * before upload and checked by the server, and sponsored Schedule rows with
  * their 10 slots. The `sponsors` world's American League gets a 40-minute
  * "Home Plate" recording first, so the previews play its 30:00–32:00 window.
- * The web scenarios run on Chrome (`h264`), which plays and encodes H.264;
- * the app scenarios run the caller's develop app on the leased phone, which
- * the runner has pointed at the stack. The pictures and clips are made in
- * memory and by the video layer's encoder (`./sponsorMedia.ts`); the
- * database is reached through the stack's `sql` route.
+ * The scenarios run on Chrome (`h264`), which plays and encodes H.264. The
+ * pictures and clips are made in memory and by the video layer's encoder
+ * (`./sponsorMedia.ts`); the database is reached through the stack's `sql`
+ * route. The phone apps' screens are `schedule/sponsors/ios-admin` and
+ * `schedule/sponsors/android-admin`.
  *
  * Every scenario first records the game through the shared
  * `recordGame` (`e2e/rigs/media/sponsorRecordings.ts`), which still reaches
@@ -41,8 +37,6 @@ const DESKTOP = { width: 1280, height: 800 }
 const PHONE = { width: 375, height: 812 }
 
 const ADD_INPUT = '[data-testid="sponsor-drop-zone-input"]'
-const LOGO_PREVIEW = 'sponsor-logo-preview'
-const REEL_PREVIEW = 'sponsor-reel-preview'
 const NO_WEBCODECS =
   "This browser can't shrink videos. Upload reels from the TeamStation mobile app."
 
@@ -55,32 +49,6 @@ const reelsLeft = (left: string): ExpectItem => ({
 const slotsLeft = (left: number): ExpectItem => ({
   text: `${left} of 10 event stream slots left`
 })
-
-interface League {
-  world: FixtureManifest
-  league: string
-  api: TeamStationClient
-}
-
-/**
- * Seeds the `sponsors` world and records its Yankees @ Red Sox game, so the
- * American League has the "Home Plate" recording its previews play. The AL
- * admin's client reads back what the screens stored.
- */
-async function league(ctx: HarnessContext): Promise<League> {
-  const handle = ctx.stack.attached
-  if (handle == null)
-    throw new BlockedError('needs an attached e2e stack to record the game on')
-  const world = await ctx.fixture('sponsors')
-  await recordGame(handle, {
-    gameId: world.ids.yankeesAtRedSox,
-    startAt: new Date(Date.now() - 60 * 60_000),
-    runDir: join(ctx.runDir, 'recording')
-  })
-  const token = await apiToken(stackApi(ctx), world.accounts.alAdmin)
-  const api = new TeamStationClient({ baseUrl: stackApi(ctx), token })
-  return { world, league: world.ids.americanLeague, api }
-}
 
 /**
  * The password form, on a window of any width. `ctx.signIn` waits for the
@@ -602,192 +570,6 @@ async function eventStreamFlow(
   })
 }
 
-/** The app kind and platform of an app scenario, refused on another surface. */
-function phoneOf(
-  ctx: HarnessContext,
-  surface: 'ios-app' | 'android-app'
-): { platform: 'ios' | 'android'; appId: string } {
-  if (ctx.surface !== surface)
-    throw new BlockedError(`runs on ${surface}, not ${ctx.surface}`)
-  return {
-    platform: surface === 'ios-app' ? 'ios' : 'android',
-    appId: ctx.app(
-      surface === 'ios-app' ? 'teamstation-ios' : 'teamstation-android'
-    )
-  }
-}
-
-/**
- * Signs the AL admin in on the phone and opens League Settings, scrolled to
- * its Sponsor features row. `files` go into the phone's photo album first.
- */
-async function phoneSettings(
-  ctx: HarnessContext,
-  phone: { platform: 'ios' | 'android'; appId: string },
-  setup: League,
-  files: string[] = []
-): Promise<any> {
-  const device = await ctx.attach('phone', { appId: phone.appId })
-  if (files.length > 0) await device.addMedia({ files })
-  await device.launchApp({ appId: phone.appId, stopApp: true })
-  await ctx.signIn('alAdmin', device)
-  await openInApp(
-    device,
-    phone.appId,
-    appLink(`groups/league/${setup.league}/settings`)
-  )
-  await device.scrollUntilVisible({
-    element: { id: 'sponsor-features-row' },
-    timeout: 30_000
-  })
-  return device
-}
-
-/**
- * Picks the album's newest item, the first cell of the system photo
- * picker's grid, tapping again while the picker is still up.
- */
-async function pickNewest(
-  device: any,
-  platform: 'ios' | 'android'
-): Promise<void> {
-  const shown = platform === 'ios' ? 'Collections' : 'Photos'
-  await device.assertVisible({ text: shown, timeout: 30_000 })
-  for (let attempt = 0; attempt < 4; attempt++) {
-    // The grid's cells fill in after the picker slides up.
-    await new Promise(resolve => setTimeout(resolve, 2500))
-    // Android's picker first shows its "only the photos you select" card
-    // above the grid, which a fresh install always has.
-    await device.tapOn({ point: platform === 'ios' ? '16%,23%' : '16%,58%' })
-    const still: boolean = await device
-      .assertVisible({ text: shown, timeout: 2_000 })
-      .then(() => true)
-      .catch(() => false)
-    if (!still) return
-  }
-}
-
-/** E4: League Settings on the iPhone app, with the Premium pill. */
-async function settingsApp(ctx: HarnessContext): Promise<void> {
-  const phone = phoneOf(ctx, 'ios-app')
-  const setup = await league(ctx)
-  const device = await phoneSettings(ctx, phone, setup)
-  await ctx.checkpoint(
-    'app-settings-row',
-    {
-      expect: [{ text: 'Sponsor features' }, { id: 'sponsor-premium-pill' }]
-    },
-    device
-  )
-  writeFileSync(
-    ctx.artifact('league-settings-ios-app.png'),
-    Buffer.from(await device.screenshot())
-  )
-}
-
-/** E4: a logo picked from the album on the iPhone app, previewed and added. */
-async function logosApp(ctx: HarnessContext): Promise<void> {
-  const phone = phoneOf(ctx, 'ios-app')
-  const setup = await league(ctx)
-  const device = await phoneSettings(ctx, phone, setup, [
-    picture(ctx.artifact('album-logo.png'), 960, 540, 'blue')
-  ])
-  await device.tapOn({ id: 'sponsor-features-row' })
-  await device.tapOn({ text: 'Sponsor video logos', timeout: 30_000 })
-  await device.tapOn({ text: 'Choose from Photos', timeout: 30_000 })
-  await pickNewest(device, phone.platform)
-  await device.assertVisible({ id: LOGO_PREVIEW, timeout: 60_000 })
-  await device.tapOn({ text: 'Credits for this logo' })
-  await device.inputText({ text: '50' })
-  await device.hideKeyboard().catch(() => undefined)
-  await device.tapOn({ text: 'Accept' })
-  // The balance is under the table, below the fold on a phone.
-  await device.scrollUntilVisible({
-    element: { text: 'Remaining game logo credits: 250 of 300' },
-    timeout: 120_000
-  })
-  await ctx.checkpoint(
-    'app-logo-added',
-    {
-      expect: [
-        { text: 'Remaining game logo credits: 250 of 300', timeout: 60_000 }
-      ],
-      readBack: async () => {
-        const state = await setup.api.sponsorState(setup.league)
-        expect(state.logos).has.length(1)
-        const stored = Buffer.from(
-          await (await fetch(state.logos[0].imageUrl)).arrayBuffer()
-        )
-        const size = pngSize(stored)
-        expect(size.width).at.most(480)
-        expect(size.height).at.most(270)
-      }
-    },
-    device
-  )
-  writeFileSync(
-    ctx.artifact('sponsor-logos-ios.png'),
-    Buffer.from(await device.screenshot())
-  )
-}
-
-/**
- * E4: a 1080p clip picked on the Android app, shrunk and added. The video
- * layer's encoder makes 30 frames a second, where the legacy clip had 60.
- */
-async function reelsApp(ctx: HarnessContext): Promise<void> {
-  const phone = phoneOf(ctx, 'android-app')
-  const setup = await league(ctx)
-  const device = await phoneSettings(ctx, phone, setup, [
-    clip(ctx.artifact('album-reel.mp4'), 12, 1920, 1080, ctx.runDir)
-  ])
-  await device.tapOn({ id: 'sponsor-features-row' })
-  await device.tapOn({ text: 'Sponsor video reels', timeout: 30_000 })
-  await device.tapOn({ text: 'Choose from Photos', timeout: 30_000 })
-  await pickNewest(device, phone.platform)
-  await device.assertVisible({ id: REEL_PREVIEW, timeout: 180_000 })
-  await device.tapOn({ text: 'Broadcasts for this reel' })
-  await device.inputText({ text: '100' })
-  await device.hideKeyboard().catch(() => undefined)
-  await device.tapOn({ text: 'Accept' })
-  // The balance is under the table, below the fold on a phone.
-  await device.scrollUntilVisible({
-    element: { text: 'Remaining reel broadcast credits: 900 of 1,000' },
-    timeout: 120_000
-  })
-  await ctx.checkpoint(
-    'app-reel-added',
-    {
-      expect: [
-        {
-          text: 'Remaining reel broadcast credits: 900 of 1,000',
-          timeout: 60_000
-        }
-      ],
-      readBack: async () => {
-        const state = await setup.api.sponsorState(setup.league)
-        expect(state.reels).has.length(1)
-        const stored = join(ctx.runDir, 'stored-app-reel.mp4')
-        writeFileSync(
-          stored,
-          Buffer.from(
-            await (await fetch(state.reels[0].videoUrl)).arrayBuffer()
-          )
-        )
-        const probed = probe(stored)
-        expect(probed.width).at.most(640)
-        expect(probed.height).at.most(360)
-        expect(probed.fps).at.most(30.01)
-      }
-    },
-    device
-  )
-  writeFileSync(
-    ctx.artifact('sponsor-reels-android.png'),
-    Buffer.from(await device.screenshot())
-  )
-}
-
 function web(
   flow: (
     ctx: HarnessContext,
@@ -805,7 +587,7 @@ function web(
 export default defineHarness({
   id: 'schedule/sponsors/admin',
   title:
-    'A league administrator sets up sponsor logos, reels and sponsored Schedule rows on the real API, shrinking uploads on the web and on the phones',
+    'A league administrator sets up sponsor logos, reels and sponsored Schedule rows on the real API, shrinking uploads in the browser',
   kind: 'e2e',
   covers: [
     'src/app/sponsors/**',
@@ -814,9 +596,7 @@ export default defineHarness({
     'src/app/navigation/routes.ts',
     'src/common/sponsors/**',
     'src/server/routes/sponsors.ts',
-    'src/server/sponsors/**',
-    'ios/TeamStation/SponsorMedia/**',
-    'android/app/src/main/java/app/teamstation/app/sponsormedia/**'
+    'src/server/sponsors/**'
   ],
   stack: 'isolated',
   fixtures: ['packed-league', 'sponsors'],
@@ -826,23 +606,14 @@ export default defineHarness({
     'web-chromium': {
       devices: [],
       browser: { role: 'browser', needs: ['video'], codecs: ['h264'] }
-    },
-    // A picture picked from the album: no camera, so a simulator will do.
-    'ios-app': {
-      devices: [{ role: 'phone', needs: ['ios-phone'], simulator: 'allowed' }]
-    },
-    'android-app': {
-      devices: [
-        { role: 'phone', needs: ['android-phone'], simulator: 'allowed' }
-      ]
     }
   },
   services: [],
-  apps: ['teamstation-ios', 'teamstation-android'],
+  apps: [],
   secrets: [],
   costUsd: 0,
   sendsNoMail: true,
-  minutes: 12,
+  minutes: 9,
   guards: [],
   faults: ['blank-screen', 'hidden-element'],
   manual: false,
@@ -880,9 +651,6 @@ export default defineHarness({
         .catch(() => undefined)
     },
     'event-stream-desktop': web(eventStreamFlow, DESKTOP),
-    'event-stream-phone': web(eventStreamFlow, PHONE),
-    'logos-ios-app': logosApp,
-    'reels-android-app': reelsApp,
-    'settings-ios-app': settingsApp
+    'event-stream-phone': web(eventStreamFlow, PHONE)
   }
 })

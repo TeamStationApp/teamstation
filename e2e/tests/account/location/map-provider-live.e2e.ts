@@ -1,5 +1,6 @@
 import { expect } from 'chai'
 
+import { BlockedError } from '../../../core/result'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import {
   coachToken,
@@ -52,6 +53,16 @@ function sdk(mode: MapMode): string {
     window.google={maps:{importLibrary:async name=>{if(mode==='initialization')throw Error('Synthetic SDK failure');return name==='maps'?{Map}:{AdvancedMarkerElement}}}};
     setTimeout(()=>{if(mode==='authentication')window.gm_authFailure();else window.initEventMap()},0);
   })();`
+}
+
+/**
+ * Blocks `live-places` before it reaches Google: its lookups need a stack
+ * service that sends them with the caller's key, which lane 0 has not added.
+ */
+function placesServiceMissing(): never {
+  throw new BlockedError(
+    'waiting on lane 0: no stack service sends Places lookups to Google with a caller key (google-maps sets only the web map key); E31 searched "park Austin Texas" live for venues and looked up Austin, Texas at latitude 29–31'
+  )
 }
 
 async function eventPage(ctx: HarnessContext): Promise<{
@@ -154,6 +165,7 @@ export default defineHarness({
       await fallsBack(ctx, 'timeout')
     },
     'live-places': async ctx => {
+      placesServiceMissing()
       // The old `--live`: Google's real Text Search and a coordinate
       // lookup, through the server's own client, with the caller's key.
       const { googlePlaces } =

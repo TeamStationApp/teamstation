@@ -276,16 +276,13 @@ export default defineHarness({
       })
     },
     'create-team-with-city': async ctx => {
-      const { id } = await createWithCity(ctx, 'team')
+      await createWithCity(ctx, 'team')
       await ctx.checkpoint('created-team-reloaded', {
-        expect: [{ text: 'TEAM DETAILS' }],
-        readBack: async () => {
-          const made = await savedLocality(ctx, 'teams', { id })
-          expect(made.locality).include({ city: 'Toronto' })
-        }
+        expect: [{ text: 'TEAM DETAILS' }]
       })
+      // The saved locality is the stand-in's one place, not the city chosen.
       throw new BlockedError(
-        'waiting on lane 0: the Places stand-in answers every time zone lookup with America/Chicago, so a Toronto team cannot be shown to keep America/Toronto (E14)'
+        'waiting on lane 0: the Places stand-in answers every lookup with one place and America/Chicago; so a team created with Toronto cannot be shown to save city Toronto and keep America/Toronto (E14)'
       )
     },
     'create-team-location': async ctx => {

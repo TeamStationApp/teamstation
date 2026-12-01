@@ -1,75 +1,29 @@
 import { expect } from 'chai'
 
 import { makeId } from '../../../../src/common/ids'
-import { readJson } from '../../../core/readback'
 import { BlockedError } from '../../../core/result'
-import { defineHarness, type HarnessContext } from '../../../core/spec'
+import { defineHarness } from '../../../core/spec'
 import {
-  api,
   contrast,
   go,
   literal,
   openAs,
-  type Opened,
-  openSettings,
   sql
 } from '../../account/settings/settingsScreens'
+import { type League, league, navigationAndLeave, SIZE } from './teamsCard'
 
 /**
- * A league's Teams card (`leagueTeamsSharedCard.e2e.ts`): the same card as
- * a team's Parent Organizations, its rows a team's name over its seasons,
- * readable, with full-size controls; Add and Create open their screens, a
- * team and its season open their pages, and Leave asks first, its Cancel
- * writing nothing. A visitor and an empty league show no Leave. The legacy
- * run drew the card on a page of its own over a stubbed client; here it is
- * the league of the `settings-league` world on the stack.
+ * A league's Teams card (`leagueTeamsSharedCard.e2e.ts`) in the desktop
+ * browser: the same card as a team's Parent Organizations, its rows a
+ * team's name over its seasons, readable, with full-size controls; Add and
+ * Create open their screens, a team and its season open their pages, and
+ * Leave asks first, its Cancel writing nothing. A visitor and an empty
+ * league show no Leave. The legacy run drew the card on a page of its own
+ * over a stubbed client; here it is the league of the `settings-league`
+ * world on the stack. The geometry scenarios read computed styles, which
+ * only the desktop browser exposes; navigation and Leave in Safari on the
+ * iPhone are `schedule/league/safari-teams-card`.
  */
-
-const SIZE = { width: 390, height: 844 }
-
-interface League extends Opened {
-  team: string
-  league: string
-  season: string
-  kept: string
-}
-
-/** The world's league, with an external team it keeps beside Winter Wolves. */
-async function league(ctx: HarnessContext): Promise<League> {
-  const opened = await openSettings(ctx, { size: SIZE })
-  const { web, ids, nonce } = opened
-  // SectionHeader draws its title in capitals (`title.toUpperCase()`).
-  await go(opened, web, '/account', 'EMAIL ADDRESSES')
-  const kept = `Willow Woods Westward Wanderers ${nonce}`
-  const made = await api(web, 'POST', '/teams', {
-    kind: 'team',
-    name: kept,
-    external: true,
-    custodian: { kind: 'league', id: ids.leagueA },
-    idempotencyKey: `kept-team-${nonce}`
-  })
-  expect(made.status, JSON.stringify(made.body)).equals(201)
-  await sql(
-    ctx,
-    'insert into season_teams (season_id, team_id, active) values ($1, $2, true)',
-    [ids.seasonA, made.body.id as string]
-  )
-  return {
-    ...opened,
-    team: `Winter Wolves ${nonce}`,
-    league: `Willow Woods ${nonce}`,
-    season: `Winter Weekends ${nonce}`,
-    kept
-  }
-}
-
-/** Only the desktop browser exposes the computed styles these scenarios read. */
-function desktopOnly(ctx: HarnessContext): void {
-  if (ctx.surface !== 'web-chromium')
-    throw new BlockedError(
-      'needs the desktop browser: this scenario reads computed styles and geometry, which a phone browser through maestro-d does not expose'
-    )
-}
 
 /** The Parent Organizations card on the team's settings: the reference. */
 async function referenceCard(
@@ -111,22 +65,18 @@ export default defineHarness({
   fixtures: ['settings-league'],
   exclusive: false,
   surfaces: {
-    'web-chromium': { devices: [], browser: { role: 'browser', needs: [] } },
-    'web-safari-ios': {
-      devices: [{ role: 'phone', needs: ['ios-phone'], simulator: 'allowed' }]
-    }
+    'web-chromium': { devices: [], browser: { role: 'browser', needs: [] } }
   },
   services: [],
   apps: [],
   secrets: [],
   costUsd: 0,
-  minutes: 8,
+  minutes: 7,
   guards: [],
   faults: [],
   manual: false,
   scenarios: {
     'card-matches-parent-card': async ctx => {
-      desktopOnly(ctx)
       const opened = await league(ctx)
       const { web, ids } = opened
       const reference = await referenceCard(opened)
@@ -244,7 +194,6 @@ export default defineHarness({
       })
     },
     'season-participants-card': async ctx => {
-      desktopOnly(ctx)
       const opened = await league(ctx)
       const reference = await referenceCard(opened)
       const { web, ids } = opened
@@ -278,7 +227,6 @@ export default defineHarness({
       })
     },
     'readonly-and-empty': async ctx => {
-      desktopOnly(ctx)
       const opened = await league(ctx)
       const { ids, nonce, world } = opened
       // A visitor sees the league's teams and no Leave.
@@ -339,67 +287,13 @@ export default defineHarness({
       )
     },
     'navigation-and-leave': async ctx => {
-      const opened = await league(ctx)
-      const { ids, origin, world } = opened
-      const teamsTab = `${origin}/groups/league/${ids.leagueA}?tab=teams`
-      const phone = ctx.surface === 'web-safari-ios'
-      const m = phone
-        ? await ctx.mobileBrowser('phone', `${origin}/sign-in`)
-        : opened.web.m
-      if (phone) await ctx.signIn('admin', m)
-      const open = async (): Promise<void> => {
-        await m.openLink({
-          link: teamsTab,
-          ...(phone ? { browser: true } : {})
-        })
-        await m.assertVisible({
-          text: literal(`Open ${opened.team}`),
-          timeout: 20000
-        })
-      }
-      const visible = async (text: string): Promise<void> => {
-        await m.assertVisible({ text, timeout: 15000 })
-      }
-      await open()
-      await m.tapOn({ text: 'Add team' })
-      await visible('.*Search by name or city.*')
-      await open()
-      await m.tapOn({ text: 'Create team' })
-      await visible('.*Placeholder team.*')
-      await open()
-      await m.tapOn({ text: literal(`Open ${opened.team}`) })
-      await visible(`.*${literal(opened.team)}.*`)
-      await m.assertNotVisible({ text: literal(`Open ${opened.team}`) })
-      await open()
-      await m.tapOn({ text: literal(`Open ${opened.season}`) })
-      await visible(`.*${literal(opened.season)}.*`)
-      await open()
-      const leave = literal(`Leave ${opened.team} from ${opened.league}`)
-      await m.tapOn({ text: leave })
-      await visible('.*Review relationship changes.*')
-      await m.tapOn({ text: 'Cancel' })
-      await visible(literal(`Open ${opened.team}`))
-      const { signInTestAccount } =
-        await import('../../../../src/test/passwordFixtures')
-      const token = await signInTestAccount(
-        `${origin}/api/v1`,
-        world.accounts.admin
-      )
-      const parents = async (): Promise<string[]> =>
-        (
-          (await readJson(origin, `/api/v1/teams/${ids.teamA}`, {
-            headers: { authorization: `Bearer ${token}` }
-          })) as { parents: Array<{ id: string }> }
-        ).parents.map(row => row.id)
-      expect(await parents()).includes(ids.leagueA)
-      await m.tapOn({ text: leave })
-      await m.tapOn({ text: 'Break relationship' })
+      const { m, team, leagueId, parents } = await navigationAndLeave(ctx)
       await ctx.checkpoint(
         'team-left-league',
         {
-          expect: [{ text: literal(`Open ${opened.team}`), absent: true }],
+          expect: [{ text: literal(`Open ${team}`), absent: true }],
           readBack: async () => {
-            expect(await parents()).not.includes(ids.leagueA)
+            expect(await parents()).not.includes(leagueId)
           }
         },
         m
