@@ -71,6 +71,13 @@ export function safeErrorEvent(input: unknown): Bag & { type: undefined } {
       )
         ? raw.release
         : undefined,
+    // The environment names the server host's tier (develop8, production),
+    // so a phone's JS errors split the same way as its native crashes.
+    environment:
+      typeof raw.environment === 'string' &&
+      /^[a-z0-9-]{1,64}$/.test(raw.environment)
+        ? raw.environment
+        : undefined,
     level: raw.level === 'fatal' ? 'fatal' : 'error',
     exception: {
       values: [

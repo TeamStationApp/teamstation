@@ -77,6 +77,7 @@ for (const phase of ['before', 'after']) {
       __DEV__: 'false',
       'process.env.NODE_ENV': '"production"',
       'process.env.TS_SENTRY_DSN': '""',
+      'process.env.TS_SENTRY_CRASH_DSN': '""',
       'process.env.TS_BUILD_INFO': 'undefined',
       TS_FIELD_PREVIEW: 'false',
       TS_PASSWORD_WORKER_URL: '""',

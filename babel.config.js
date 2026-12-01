@@ -35,6 +35,7 @@ module.exports = {
           'TS_BUILD_INFO',
           'TS_CREATION_NATIVE_LOCATION_FAILURE',
           'TS_SENTRY_DSN',
+          'TS_SENTRY_CRASH_DSN',
           'TS_CHAT_BENCH'
         ]
       }

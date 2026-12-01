@@ -221,7 +221,8 @@ async function play(
       global: 'globalThis',
       'process.env': '{}',
       'process.env.NODE_ENV': '"development"',
-      'process.env.TS_SENTRY_DSN': '""'
+      'process.env.TS_SENTRY_DSN': '""',
+      'process.env.TS_SENTRY_CRASH_DSN': '""'
     },
     loader: { '.png': 'dataurl', '.jpg': 'dataurl', '.svg': 'dataurl' }
   })

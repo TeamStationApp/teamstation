@@ -69,6 +69,7 @@ await build({
     __DEV__: 'true',
     TS_API_BASE_URL: JSON.stringify('/api/v1'),
     'process.env.TS_SENTRY_DSN': '""',
+    'process.env.TS_SENTRY_CRASH_DSN': '""',
     'process.env.TS_API_BASE_URL': '"https://app.example.test/api/v1"',
     'process.env.NODE_ENV': '"test"'
   },
