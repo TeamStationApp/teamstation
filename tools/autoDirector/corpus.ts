@@ -243,9 +243,11 @@ export function buildManifest(
 
 /**
  * An existing corpus with games taken out and named games put in, each in the
- * split it is given. The other games keep their splits and angles untouched,
- * so their samples, frames and labels stay valid. A game put in must be
- * eligible in the same query rows: two or more kept angles stored in Spaces.
+ * split it is given. The other games keep their splits and angles, so their
+ * samples, frames and labels stay valid; only an angle's storage prefix is
+ * taken from the query, because production moves media and rotates secrets.
+ * A game put in must be eligible in the same query rows: two or more kept
+ * angles stored in Spaces.
  */
 export function editManifest(
   base: Manifest,
@@ -256,7 +258,18 @@ export function editManifest(
 ): Manifest {
   const { games } = anglesByGame(rows)
   const gone = new Set(drop)
-  const kept = base.games.filter(one => !gone.has(one.gameId))
+  const prefixes = new Map(
+    [...games.values()].flat().map(angle => [angle.videoId, angle.prefix])
+  )
+  const kept = base.games
+    .filter(one => !gone.has(one.gameId))
+    .map(one => ({
+      ...one,
+      angles: one.angles.map(angle => ({
+        ...angle,
+        prefix: prefixes.get(angle.videoId) ?? angle.prefix
+      }))
+    }))
   for (const { gameId, split } of add) {
     if (kept.some(one => one.gameId === gameId))
       throw new Error(`${gameId} is already in the corpus`)

@@ -316,6 +316,11 @@ describe('the corpus commands', function () {
     await run(['corpus', 'manifest', '--host', 'root@prod', '--out', '/s/m.json'], t.d)
     const before = JSON.parse(t.written.get('/s/m.json') ?? '{}') as corpus.Manifest
     const dropped = before.games[0].gameId
+    // Production moved one angle's media since: the edit takes the new prefix and nothing else.
+    const fresh = before.games[1].angles[0].prefix
+    const stale = JSON.parse(JSON.stringify(before)) as corpus.Manifest
+    stale.games[1].angles[0].prefix = 'videos/moved/'
+    t.written.set('/s/m.json', JSON.stringify(stale))
     t.d.remote = () => ({
       status: 0,
       stdout: JSON.stringify([...games(27, 3), ...game('gam_new')])
@@ -333,6 +338,15 @@ describe('the corpus commands', function () {
     expect(after.games.at(-1)).deep.include({ split: 'test' })
     expect(after.games.slice(0, -1)).deep.equals(before.games.slice(1))
     expect(after.seed).equals(before.seed)
+    expect(after.games[0].angles[0].prefix).equals(fresh)
+    const orphan = corpus.editManifest(
+      { ...before, games: [{ gameId: 'gam_old', split: 'train', angles: [{ ...before.games[1].angles[0], videoId: 'vid_gone', prefix: 'videos/kept/' }] }] },
+      [],
+      [],
+      [],
+      NOW
+    )
+    expect(orphan.games[0].angles[0].prefix).equals('videos/kept/')
     const errors: string[] = []
     for (const add of ['gam_new:somewhere', `${before.games[1].gameId}:train`, 'gam_none:train']) {
       try {
