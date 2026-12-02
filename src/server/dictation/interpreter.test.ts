@@ -118,6 +118,12 @@ describe('rules given only to the sentences that call for them', function () {
     expect(given("Fielder's choice, runner out at second")).deep.equals([
       "A FIELDER'S CHOICE AND NO KIND OF BALL"
     ])
+    for (const caught of [
+      'The runner on second tags up to third on the foul popout.',
+      'Foul pop up, caught.',
+      'He flies out in foul territory, foul ball caught.'
+    ])
+      expect(given(caught), caught).deep.equals(['A CAUGHT FOUL AND NO PLACE'])
     for (const plain of [
       'Ball one.',
       'Wild pitch, he steals third',
@@ -125,7 +131,10 @@ describe('rules given only to the sentences that call for them', function () {
       'Single to deep right center',
       "Ground ball to the third baseman for a fielder's choice. The batter is safe at first.",
       'Sky high pop fly, center field, but the center fielder drops it, and it is an error.',
-      'Routine fly ball, caught by the center fielder.'
+      'Routine fly ball, caught by the center fielder.',
+      'Foul ball.',
+      'Foul ball, strike two.',
+      'Foul pop to the left of third, caught.'
     ])
       expect(given(plain), plain).deep.equals([])
   })
@@ -139,6 +148,12 @@ describe('rules given only to the sentences that call for them', function () {
     )
     expect(sentenceRules('pop fly caught by the pitcher')).match(
       /"Flies out to the pitcher" is trajectory fly_ball, the pitcher,\s+and result field_out with outBy catch, with no direction/
+    )
+    expect(sentenceRules('the foul popout')).match(
+      /ballInPlay with trajectory popup and no\s+direction, depth or fielder, then result field_out with outBy catch and\s+foulCaught/
+    )
+    expect(sentenceRules('the foul popout')).match(
+      /The out is that result call, never a gameFlow call/
     )
     expect(sentenceRules("fielder's choice")).match(
       /ballInPlay with contact swing and no trajectory, result fielders_choice/
