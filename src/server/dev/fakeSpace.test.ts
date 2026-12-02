@@ -158,6 +158,10 @@ describe('the stand-in Space', function () {
     expect(pathOfKey(dir, chatKey)).equals(
       join(dir, 'chat', 'cnv_one', 'cat_two')
     )
+    expect(pathOfKey(dir, 'e2e-media/abc/index.json')).equals(
+      join(dir, 'e2e-media', 'abc', 'index.json')
+    )
+    expect(pathOfKey(dir, 'e2e-fixtures/index.json')).equals(undefined)
     const ranged = await fetch(signed(video), {
       headers: { range: 'bytes=0-3' }
     })

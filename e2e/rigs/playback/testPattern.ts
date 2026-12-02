@@ -85,12 +85,19 @@ export interface EncodeOptions {
   durationSec: number
   /** A file, or an `rtmp://` URL to send the pattern to live. */
   out: string
-  fontfile: string
+  /** The font drawn with; none takes FFmpeg's fontconfig default, as a droplet has. */
+  fontfile?: string
   /**
    * `hevc_videotoolbox` on a Mac, as the uploads were made; `libx265`
    * where there is no VideoToolbox, such as a stack's droplet.
    */
   encoder?: 'hevc_videotoolbox' | 'libx265'
+  /** `<width>x<height>`: 1920x1080, the uploads', unless a live send asks for less. */
+  size?: string
+  /** Pictures a second: `PATTERN_FPS` unless asked; the keyframes stay 2 s apart. */
+  fps?: number
+  /** libx265's thread pool and the filters' threads, to hold an encode to a share of a machine. */
+  threads?: number
 }
 
 /** drawtext's own escaping for text that contains `:` and `\`. */
@@ -108,7 +115,17 @@ export function patternArgs(options: EncodeOptions): string[] {
   // Live, the pattern goes out at its own pace as FLV, which names HEVC
   // itself and refuses the hvc1 tag a file needs for Safari.
   const live = /^rtmps?:\/\//.test(options.out)
-  const font = `fontfile=${options.fontfile}:fontcolor=white`
+  const font =
+    options.fontfile == null || options.fontfile === ''
+      ? 'fontcolor=white'
+      : `fontfile=${options.fontfile}:fontcolor=white`
+  const fps = options.fps ?? PATTERN_FPS
+  const threads = options.threads
+  const x265 = [
+    'log-level=none',
+    'bframes=0',
+    ...(threads == null ? [] : [`pools=${threads}`])
+  ].join(':')
   const epochSec = (options.startMs / 1000).toFixed(3)
   const filter = [
     'noise=alls=12:allf=t',
@@ -126,10 +143,11 @@ export function patternArgs(options: EncodeOptions): string[] {
     '-loglevel',
     'error',
     ...(live ? ['-re'] : []),
+    ...(threads == null ? [] : ['-filter_threads', String(threads)]),
     '-f',
     'lavfi',
     '-i',
-    `testsrc2=size=1920x1080:rate=${PATTERN_FPS}`,
+    `testsrc2=size=${options.size ?? '1920x1080'}:rate=${fps}`,
     '-f',
     'lavfi',
     '-i',
@@ -141,7 +159,7 @@ export function patternArgs(options: EncodeOptions): string[] {
     '-c:v',
     options.encoder ?? 'hevc_videotoolbox',
     ...((options.encoder ?? 'hevc_videotoolbox') === 'libx265'
-      ? ['-preset', 'ultrafast', '-x265-params', 'log-level=none:bframes=0']
+      ? ['-preset', 'ultrafast', '-x265-params', x265]
       : ['-profile:v', 'main', ...(live ? ['-realtime', '1'] : [])]),
     ...(live ? [] : ['-tag:v', 'hvc1']),
     '-b:v',
@@ -151,7 +169,7 @@ export function patternArgs(options: EncodeOptions): string[] {
     '-bufsize',
     '5.6M',
     '-g',
-    String(GOP_FRAMES),
+    String(2 * fps),
     '-c:a',
     'aac',
     '-b:a',

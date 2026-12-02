@@ -135,6 +135,10 @@ export function probeArgs(file: string): string[] {
   ]
 }
 
+/** `rtmp://host[:port]/<app>/<key>`, as the API answers a camera. */
+export const CAMERA_URL =
+  /^rtmps?:\/\/[^/\s]+\/([A-Za-z0-9_-]{1,64})\/([A-Za-z0-9._~-]{1,200})$/
+
 const ID = /^[A-Za-z0-9_-]{1,64}$/
 const PATH = /^\/[A-Za-z0-9._/-]{1,200}$/
 const MAX_SECONDS = 3600
@@ -371,6 +375,19 @@ export function belowTheStack(
   return ['nice', ['-n', '10', file, ...args]]
 }
 
+/** `file args` below the stack's own work, given the stack's FFmpeg limit of 20 minutes. */
+export async function runBelowTheStack(
+  file: string,
+  args: string[],
+  options: { cwd?: string } = {}
+): Promise<{ stdout: string }> {
+  return await execFileAsync(...belowTheStack(file, args), {
+    ...options,
+    maxBuffer: 1 << 26,
+    timeout: 1_200_000
+  })
+}
+
 /** The checkout's own server config, as the stack's API reads it. */
 export function stackServerConfig(checkout: string): {
   space?: SpaceSettings
@@ -397,12 +414,7 @@ export function stackRemux(
     ...(database == null ? {} : { database }),
     pages,
     config: () => stackServerConfig(checkout),
-    run: async (file, args, options) =>
-      await execFileAsync(...belowTheStack(file, args), {
-        ...options,
-        maxBuffer: 1 << 26,
-        timeout: 1_200_000
-      }),
+    run: runBelowTheStack,
     remux: remuxToHls,
     put: putObjectFile,
     list: listSpaceObjectEntries,

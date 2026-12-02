@@ -32,6 +32,11 @@ import {
 } from './server'
 import { MAIL_FROM, makeMailCert, standInConfig } from './stackConfig'
 
+const messageOf = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error)
+const statusOf = (error: unknown): unknown =>
+  (error as { status?: unknown }).status
+
 const TOKEN = 'a'.repeat(64)
 
 async function listen(server: Server): Promise<number> {
@@ -862,6 +867,28 @@ describe('the fault server’s command line', function () {
     expect(await act({ action: 'ingest-files', videoId: 'vid_1' })).deep.equals(
       { live: { port: 1936 }, names: [], master: '' }
     )
+    // The media family's actions are the route's too.
+    const refusal = await act({ action: 'none' }).catch(messageOf)
+    for (const action of [
+      'test-pattern',
+      'test-pattern-live',
+      'recording',
+      'media-job',
+      'still',
+      'clip',
+      'blob',
+      'broadcast-status',
+      'broadcast-stop'
+    ]) {
+      expect(refusal).contains(action)
+    }
+    // A broadcast's id the live test pattern does not know is the broadcaster's.
+    expect(
+      await act({ action: 'broadcast-status', id: 'bc1' }).catch(statusOf)
+    ).equals(404)
+    expect(
+      await act({ action: 'test-pattern', gameId: 'g' }).catch(statusOf)
+    ).equals(400)
   })
 
   it('reads its options and the token from its file', function () {

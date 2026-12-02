@@ -24,6 +24,7 @@ import {
   type StackDatabase,
   stackDatabase
 } from './database'
+import { stackGeneratedMedia } from './generatedMedia'
 import {
   MailStore,
   signInLogger,
@@ -39,12 +40,20 @@ import {
 import { type FaultProxy, requestLogLine, startFaultProxy } from './proxy'
 import { PushCapture } from './pushCapture'
 import {
+  type RemuxActions,
   RemuxError,
   type RemuxHandler,
+  runBelowTheStack,
   stackRemux,
   stackServerConfig
 } from './remux'
 import { captureOf } from './stackConfig'
+import {
+  indexReader,
+  type MediaCatalogue,
+  readCatalogue,
+  stackCatalogueMedia
+} from './stackMedia'
 import {
   beaconRoute,
   delayFor,
@@ -56,6 +65,7 @@ import {
   type StandIns,
   startStandIns
 } from './standIns'
+import { stackTestPatternLive } from './testPatternLive'
 
 /**
  * The fault server a droplet stack runs between Caddy and its API, with the
@@ -771,9 +781,47 @@ export function parseFaultServerArgs(
         checkout,
         database,
         pages,
-        stackBroadcasts(checkout, () => stackServerConfig(checkout))
+        stackMediaFamily(checkout, database, env, pages)
       ),
     ...capturesFromConfig(checkout)
+  }
+}
+
+/**
+ * The `remux` route's actions beside its own: the fake broadcaster
+ * (`broadcast.ts`), the catalogue's test pattern and recordings
+ * (`stackMedia.ts`), the test pattern sent live (`testPatternLive.ts`, which
+ * answers `broadcast-status` and `broadcast-stop` for its own ids too), and
+ * small generated files (`generatedMedia.ts`).
+ */
+export function stackMediaFamily(
+  checkout: string,
+  database: StackDatabase | undefined,
+  env: { DATABASE_URL?: string; E2E_MEDIA_BUCKET?: string },
+  pages: PagesStandIn
+): RemuxActions {
+  const databaseUrl = env.DATABASE_URL
+  const config = (): ReturnType<typeof stackServerConfig> =>
+    stackServerConfig(checkout)
+  const catalogue = (): MediaCatalogue =>
+    readCatalogue(checkout, env.E2E_MEDIA_BUCKET)
+  const index = indexReader(
+    catalogue,
+    async (input, init) => await fetch(input, init)
+  )
+  const broadcasts = stackBroadcasts(checkout, config)
+  return {
+    ...broadcasts,
+    ...stackCatalogueMedia({
+      catalogue,
+      config,
+      ...(database == null ? {} : { database }),
+      ...(databaseUrl == null || databaseUrl === '' ? {} : { databaseUrl }),
+      index,
+      run: runBelowTheStack
+    }),
+    ...stackGeneratedMedia({ pages, config, run: runBelowTheStack }),
+    ...stackTestPatternLive({ catalogue, index, config, broadcasts })
   }
 }
 

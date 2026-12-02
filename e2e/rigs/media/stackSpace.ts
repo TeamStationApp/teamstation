@@ -51,6 +51,33 @@ import type { HarnessContext, StackControl } from '../../core/spec'
  *   ingest-files { videoId }           the ingest's own disk for a live
  *                                      video, and its live settings
  *                                      → { live, names, master }
+ *   test-pattern { gameId, label, startAt, title?, seconds?, layout?, wait? }
+ *                                      one angle of the test pattern, copied
+ *                                      from the media catalogue (never encoded
+ *                                      on the stack) and its program video row;
+ *                                      a ready one of the game's of that title
+ *                                      is answered as it is
+ *                                      → TestPatternVideo, or { job }
+ *   test-pattern-live { url, label, seconds, mode?, size?, fps? }
+ *                                      the angle sent live to the camera's
+ *                                      app and key; `broadcast-status` and
+ *                                      `broadcast-stop` take its id
+ *                                      → { id, mode, label, t0, events, ... }
+ *   recording    { gameId, title, startAt, seconds, wait? }
+ *                                      the catalogue's 640x360 recording cut
+ *                                      to `seconds` and taken in by the app's
+ *                                      own ingest, as an upload is
+ *                                      → { videoId, durationSec, bytes }, or { job }
+ *   media-job    { id }                a `wait: false` action's progress
+ *                                      → MediaJob
+ *   still        { width, height, source, path }   a PNG, on the pages stand-in
+ *   clip         { width, height, fps, seconds, path, sound? }   an H.264 MP4
+ *   blob         { bytes, path }       that many zero bytes
+ *                                      each → { path, bytes }
+ *
+ * The long ones (`test-pattern`, `recording`) are asked for with `wait:
+ * false` here and polled through `media-job` until they end, so no control
+ * call waits on a copy: the wait is on the job moving, not on a clock.
  */
 export interface StackMedia {
   programme: (options: {
@@ -102,6 +129,144 @@ export interface StackMedia {
   broadcastStop: (id: string) => Promise<BroadcastStatus>
   /** What the ingest keeps on its own disk for a live video. */
   ingestFiles: (videoId: string) => Promise<IngestFiles>
+  /**
+   * One angle of the test pattern as a program video of the game, copied
+   * into the stack's Space from the media catalogue and polled until done.
+   */
+  testPattern: (options: TestPatternOptions) => Promise<TestPatternVideo>
+  /**
+   * The angle sent live to a camera's `rtmp://` URL for `seconds`, answered
+   * once it has sent its first pictures. Stop it with `broadcastStop`.
+   */
+  testPatternLive: (options: TestPatternLiveOptions) => Promise<Broadcast>
+  /** A recording of the game taken in by the app's own ingest, as an upload is. */
+  recording: (options: RecordingOptions) => Promise<RecordedVideo>
+  /** A long action's progress. */
+  mediaJob: (id: string) => Promise<MediaJob>
+  /** A PNG of a lavfi source, on the pages stand-in. */
+  still: (options: {
+    width: number
+    height: number
+    source: string
+    path: string
+  }) => Promise<Served>
+  /** An H.264 MP4 of the moving pattern, on the pages stand-in. */
+  clip: (options: {
+    width: number
+    height: number
+    fps: number
+    seconds: number
+    path: string
+    sound?: boolean
+  }) => Promise<Served>
+  /** A file of `bytes` zero bytes, on the pages stand-in. */
+  blob: (options: { bytes: number; path: string }) => Promise<Served>
+}
+
+/** A file the stack made, served on its pages stand-in at `path`. */
+export interface Served {
+  path: string
+  bytes: number
+}
+
+export interface TestPatternOptions {
+  gameId: string
+  /** The angle: one of `ANGLES` (`rigs/playback/testPattern.ts`). */
+  label: string
+  /** ISO time the recording began. */
+  startAt: string
+  /** The video's title; the label unless given. */
+  title?: string
+  /** `segments` (an upload's today, the default) or `single-file`. */
+  layout?: 'segments' | 'single-file'
+}
+
+export interface TestPatternVideo {
+  videoId: string
+  layout: 'segments' | 'single-file'
+  durationSec: number
+  bytes: number
+  objects: number
+  /** A ready video of that game and title was there already. */
+  reused: boolean
+  /** Catalogue objects this call first copied into the stack's Space. */
+  staged: number
+  /** Objects copied for this video. */
+  copied: number
+}
+
+export interface TestPatternLiveOptions {
+  /** The camera's `rtmp://` URL as the API answered it. */
+  url: string
+  label: string
+  seconds: number
+  /** `copy` (the catalogue's angle as it is, the default) or `encode` (libx265 on the stack). */
+  mode?: 'copy' | 'encode'
+  /** An encode's `<width>x<height>` and rate: 640x360 at 30 unless given. */
+  size?: string
+  fps?: number
+}
+
+export interface RecordingOptions {
+  gameId: string
+  title: string
+  startAt: string
+  seconds: number
+}
+
+export interface RecordedVideo {
+  videoId: string
+  durationSec: number
+  bytes: number
+}
+
+export interface MediaJob {
+  id: string
+  action: string
+  state: 'running' | 'done' | 'failed'
+  done: number
+  total: number
+  result?: unknown
+  error?: string
+  startedAt: number
+  /** When it last moved. */
+  updatedAt: number
+}
+
+/** How long a job may stand still (no step done) before the wait gives up. */
+export const MEDIA_JOB_STALL_MS = 5 * 60_000
+
+/**
+ * Polls a media job until it is done, answering its result, or throws
+ * naming `what` when it fails or stops moving: its `updatedAt` unchanged
+ * for `stallMs`. A long copy that keeps moving is waited for, however long.
+ */
+export async function untilMediaJob(
+  media: Pick<StackMedia, 'mediaJob'>,
+  id: string,
+  what: string,
+  options: { stallMs?: number; everyMs?: number } = {}
+): Promise<unknown> {
+  const stallMs = options.stallMs ?? MEDIA_JOB_STALL_MS
+  let last: { updatedAt: number; seenAt: number } | undefined
+  for (;;) {
+    const job = await media.mediaJob(id)
+    if (job.state === 'done') return job.result
+    if (job.state === 'failed') {
+      throw new Error(
+        `${what} failed on the stack: ${job.error ?? 'no reason'}`
+      )
+    }
+    const now = Date.now()
+    if (last?.updatedAt !== job.updatedAt) {
+      last = { updatedAt: job.updatedAt, seenAt: now }
+    } else if (now - last.seenAt >= stallMs) {
+      throw new Error(
+        `${what} stopped moving on the stack: ${job.done} of ${job.total} done, nothing for ${Math.round(stallMs / 1000)} s`
+      )
+    }
+    await new Promise(resolve => setTimeout(resolve, options.everyMs ?? 2000))
+  }
 }
 
 /** A stretch of a broadcast: `at` seconds in, for `seconds`. */
@@ -211,11 +376,18 @@ export function stackApi(ctx: HarnessContext): string {
   return `${ctx.stack.origin.replace(/\/+$/, '')}/api/v1`
 }
 
-/** The media actions above, over the stack's `remux` route. */
-export function stackMedia(control: Pick<StackControl, 'remux'>): StackMedia {
+/**
+ * The media actions above, over the stack's `remux` route. A media job is
+ * polled every `jobEveryMs` (2 s).
+ */
+export function stackMedia(
+  control: Pick<StackControl, 'remux'>,
+  options: { jobEveryMs?: number } = {}
+): StackMedia {
+  const every = { everyMs: options.jobEveryMs ?? 2000 }
   const call = async (action: string, body: object): Promise<any> =>
     await control.remux({ action, ...body })
-  return {
+  const media: StackMedia = {
     programme: async options => await call('programme', options),
     singleFile: async options => await call('single-file', options),
     segment: async args =>
@@ -235,6 +407,36 @@ export function stackMedia(control: Pick<StackControl, 'remux'>): StackMedia {
       await call('broadcast-group', { broadcasts }),
     broadcastStatus: async id => await call('broadcast-status', { id }),
     broadcastStop: async id => await call('broadcast-stop', { id }),
-    ingestFiles: async videoId => await call('ingest-files', { videoId })
+    ingestFiles: async videoId => await call('ingest-files', { videoId }),
+    testPattern: async options => {
+      const { job } = (await call('test-pattern', {
+        ...options,
+        wait: false
+      })) as { job: string }
+      return (await untilMediaJob(
+        media,
+        job,
+        `the test pattern's ${options.label}`,
+        every
+      )) as TestPatternVideo
+    },
+    testPatternLive: async options => await call('test-pattern-live', options),
+    recording: async options => {
+      const { job } = (await call('recording', {
+        ...options,
+        wait: false
+      })) as { job: string }
+      return (await untilMediaJob(
+        media,
+        job,
+        `the recording ${options.title}`,
+        every
+      )) as RecordedVideo
+    },
+    mediaJob: async id => await call('media-job', { id }),
+    still: async options => await call('still', options),
+    clip: async options => await call('clip', options),
+    blob: async options => await call('blob', options)
   }
+  return media
 }

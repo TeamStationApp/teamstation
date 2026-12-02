@@ -16,7 +16,7 @@ import { BlockedError } from '../../../core/result'
 import { defineE2e, type E2eContext, type WebSession } from '../../../core/spec'
 import { appLink, openInApp } from '../../../rigs/app/setServer'
 import { apiToken } from '../../../rigs/media/recordingSeek'
-import { recordGame } from '../../../rigs/media/sponsorRecordings'
+import { recordGameOverSsh } from '../../../rigs/media/sponsorRecordingsLegacy'
 import { stackHandle } from '../../../rigs/media/stackSpaceLegacy'
 
 /**
@@ -175,7 +175,7 @@ interface League {
 async function league(ctx: E2eContext): Promise<League> {
   const handle = stackHandle(ctx)
   const world = await ctx.fixture('sponsors')
-  await recordGame(handle, {
+  await recordGameOverSsh(handle, {
     gameId: world.ids.yankeesAtRedSox,
     startAt: new Date(Date.now() - 60 * 60_000),
     runDir: join(ctx.runDir, 'recording')
