@@ -139,14 +139,20 @@ async function tileTints(opened: Opened): Promise<string[]> {
 }
 
 /**
- * The tints of the `WW` tiles in the row labelled `label` (or `label, …`,
- * as a row whose name repeats says where it is), or null with no such row.
- * Runs in the page.
+ * The tints of the `WW` tiles in the search result card whose open button is
+ * labelled `label` (or `label, …`, as a row whose name repeats says where it
+ * is), or null with no such card. The labelled button is an empty target
+ * laid over the card; the tile is drawn beside it, inside the card
+ * (`SearchResultRow`'s `search-result-row`). Runs in the page.
  */
 function rowTints(label: string): string[] | null {
-  const row = document.querySelector<HTMLElement>(
+  const target = document.querySelector<HTMLElement>(
     `[aria-label=${JSON.stringify(label)}], [aria-label^=${JSON.stringify(label + ',')}]`
   )
+  const row =
+    target === null
+      ? null
+      : target.closest<HTMLElement>('[data-testid="search-result-row"]')
   if (row === null) return null
   return [...row.querySelectorAll<HTMLElement>('*')]
     .filter(node => node.children.length === 0 && node.textContent === 'WW')
@@ -177,7 +183,7 @@ async function discoveryTile(
   } catch (error) {
     const seen = await opened.web.page.evaluate(read).catch(() => 'unreadable')
     throw new Error(
-      `The discovery results never drew "${label}" with its WW tile on ${tint} within ${timeout} ms (the row's WW tints: ${JSON.stringify(seen)}): ${(error as Error).message}`
+      `The discovery results never drew a search-result-row card holding "${label}" with a WW tile on ${tint} within ${timeout} ms (that card's WW tints, null for no card: ${JSON.stringify(seen)}): ${(error as Error).message}`
     )
   }
 }
