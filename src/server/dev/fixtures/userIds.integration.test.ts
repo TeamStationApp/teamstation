@@ -6,8 +6,8 @@ import { Pool } from 'pg'
 import { passwordBytes } from '../../../common/passwordProtocol'
 import { gumboOfUserId, userIdOfGumbo } from '../../../common/userId'
 import { migrations } from '../../../migrate/migrations'
-import { migrateUp } from '../../../migrate/runner'
 import {
+  createMigratedDatabase,
   dropScratchDatabase,
   testDatabaseUrl
 } from '../../../migrate/testDatabase'
@@ -48,10 +48,9 @@ describe('user-ids world', function () {
       this.skip()
       return
     }
-    await adminPool.query(`create database ${scratchName}`)
-    const pool = new Pool({ connectionString: scratchUrl })
-    await migrateUp(pool, migrations)
-    await pool.end()
+    // A copy of the migrated template, as the repo's other database tests make
+    // theirs: the gate runs many integration files at once on one cluster.
+    await createMigratedDatabase(adminPool, scratchName, migrations)
     db = makeDatabase(scratchUrl)
     world = await runUserIds({ db, mailbox: MAILBOX, nonce: makeNonce() })
   })
