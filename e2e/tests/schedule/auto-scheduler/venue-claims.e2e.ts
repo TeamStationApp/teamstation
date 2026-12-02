@@ -64,12 +64,15 @@ interface Inbox {
 }
 
 /**
- * Every item of a person's Pending, page by page. A site administrator's
- * Pending (and its `hasPending`) spans the whole stack, which other
- * scenarios share, so a scenario reads its own items there.
+ * Every item of a person's Pending (or History), page by page. A site
+ * administrator's inbox (and its `hasPending`) spans the whole stack, which
+ * other scenarios share, and a page holds the oldest items first
+ * (`compareKeys` in `src/server/notifications/inboxPage.ts`), so a scenario
+ * reads all of it and picks its own items there.
  */
-async function pendingItems(
-  m: Parameters<typeof pageApiOk>[0]
+async function inboxItems(
+  m: Parameters<typeof pageApiOk>[0],
+  history = false
 ): Promise<Inbox['items']> {
   const items: Inbox['items'] = []
   let cursor: string | null = null
@@ -77,7 +80,7 @@ async function pendingItems(
     const page = (await pageApiOk(
       m,
       'GET',
-      `/me/notifications?limit=100${cursor == null ? '' : `&cursor=${encodeURIComponent(cursor)}`}`
+      `/me/notifications?limit=100${history ? '&history=1' : ''}${cursor == null ? '' : `&cursor=${encodeURIComponent(cursor)}`}`
     )) as Inbox
     items.push(...page.items)
     cursor = page.nextCursor
@@ -185,22 +188,19 @@ export default defineHarness({
           readBack: async () => {
             await shown(admin.page, 'Claim pending')
             await shown(admin.page, 'approved automatically on')
-            const inbox = (await pageApiOk(
-              site.m,
-              'GET',
-              '/me/notifications?history=1'
-            )) as Inbox
             // A claim is History from the start: it lights no bell on its
             // own, so it is nowhere in the site administrator's Pending.
             expect(
-              (await pendingItems(site.m)).filter(
+              (await inboxItems(site.m)).filter(
                 item => item.venueId === venueId
               )
             ).deep.equals([])
+            const history = await inboxItems(site.m, true)
             expect(
-              inbox.items.some(
+              history.some(
                 item => item.type === 'venueClaim' && item.venueId === venueId
-              )
+              ),
+              `a venueClaim for ${venueId} among the site administrator's ${history.length} History items`
             ).equals(true)
           }
         },
@@ -263,12 +263,8 @@ export default defineHarness({
         {
           readBack: async () => {
             await shown(admin.page, `${named.neighbour}: declined.`)
-            const told = (await pageApiOk(
-              neighbour.m,
-              'GET',
-              '/me/notifications?history=1'
-            )) as Inbox
-            expect(told.items.map(item => item.title)).includes(
+            const told = await inboxItems(neighbour.m, true)
+            expect(told.map(item => item.title)).includes(
               `${named.park}: request declined`
             )
           }

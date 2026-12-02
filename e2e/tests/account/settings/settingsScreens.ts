@@ -146,6 +146,38 @@ export async function labelled(
   )
 }
 
+/**
+ * Whether a button named `label` is drawn: by its `aria-label` when it has
+ * one, else by its own text (the shared `Button` sets no `aria-label` unless
+ * given one), the way the legacy module's `press` found buttons.
+ */
+export async function hasButton(
+  web: WebSession,
+  label: string,
+  timeout = 10000
+): Promise<boolean> {
+  return await web.page
+    .waitForFunction(
+      (wanted: string) =>
+        [
+          ...document.querySelectorAll<HTMLElement>(
+            '[role="button"]:not([aria-hidden="true"] *)'
+          )
+        ].some(
+          node =>
+            (node.hasAttribute('aria-label')
+              ? node.getAttribute('aria-label')
+              : node.textContent) === wanted
+        ),
+      { timeout },
+      label
+    )
+    .then(
+      () => true,
+      () => false
+    )
+}
+
 /** Opens a path of the app and waits for its text. */
 export async function go(
   opened: Pick<Opened, 'origin'>,

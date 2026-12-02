@@ -111,6 +111,14 @@ describe('the season-refinements world', function () {
         .executeTakeFirstOrThrow()
       expect(user.onboarding_step).equals('complete')
       expect(user.display_name).equals(account.displayName)
+      // Confirmed, so Add people and an administrator invitation find it.
+      const address = await the()
+        .selectFrom('user_emails')
+        .select(['email', 'verified_at'])
+        .where('user_id', '=', account.userId)
+        .executeTakeFirstOrThrow()
+      expect(address.email).equals(account.email)
+      expect(address.verified_at, `${account.role} confirmed`).not.equals(null)
       const record = readPasswordRecord(user.password_hash)
       expect(record).not.equals(null)
       const clientHash = await nativeArgon(

@@ -9,7 +9,7 @@ import {
   clearLimits,
   contains,
   fill,
-  labelled,
+  hasButton,
   literal,
   mailedCode,
   type Opened,
@@ -237,7 +237,11 @@ export default defineHarness({
         expect: [{ text: '.*Use an email code.*' }]
       })
       await login(opened, admin.email, next)
-      expect(await labelled(web, 'Change password')).equals(true)
+      // A password is set: the button offers to change it, not to verify.
+      expect(
+        await hasButton(web, 'Change password'),
+        'the "Change password" button after signing in with the new password'
+      ).equals(true)
       await ctx.checkpoint('two-stage-record', {
         expect: [{ text: 'EMAIL ADDRESSES' }],
         readBack: async () => {

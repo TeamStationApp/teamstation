@@ -125,6 +125,21 @@ export async function runSeasonRefinements(
   for (const [role, person] of Object.entries(PEOPLE))
     accounts[role] = await createAccount(context, WORLD, role, person)
   const { admin, opponent, visitors, child } = accounts
+  // Every address is confirmed, as the legacy fixture's accounts were
+  // (`src/test/accountHarness.ts`): an address names an account to Add people
+  // and to an administrator invitation, and makes one's own invitation a
+  // Save, only once confirmed (`accountForAddress` in
+  // `src/server/invites/grants.ts`, `src/server/routes/groups.ts`,
+  // `PromoteExternalScreen.tsx`).
+  await db
+    .updateTable('user_emails')
+    .set({ verified_at: now })
+    .where(
+      'user_id',
+      'in',
+      Object.values(accounts).map(account => account.userId)
+    )
+    .execute()
   const ids: Record<string, string> = {
     referenceDay: dateOf(`${REFERENCE_DAY}T00:00:00Z`)
       .toISOString()
