@@ -39,6 +39,52 @@ function flatten(node: Node): Node[] {
   return [node, ...(node.children ?? []).flatMap(flatten)]
 }
 
+/** The season strip and the standings legend, the page's last line, where shown. */
+async function stripAndEnd(
+  m: any
+): Promise<{ strip: Node | undefined; end: Node | undefined }> {
+  const all = flatten(await m.hierarchy())
+  return {
+    strip: all.find(n => n.id?.endsWith('sticky-season-sections') === true),
+    end: all.find(n => n.text?.startsWith('W: wins') === true)
+  }
+}
+
+/**
+ * Scrolls the season page up until its section strip docks: the strip stops
+ * while the page goes on moving under it. A page that ends first, with the
+ * strip still below where it docks, is shorter than this phone's screen
+ * leaves room for (a taller cloud phone than the legacy's Pixel 8), so the
+ * docking cannot be shown there.
+ */
+async function dockSeasonStrip(
+  m: any
+): Promise<Node & { bounds: NonNullable<Node['bounds']> }> {
+  let before = await stripAndEnd(m)
+  for (let swipe = 1; swipe <= 6; swipe++) {
+    await m.swipe({ direction: 'UP', duration: 450 })
+    const after = await stripAndEnd(m)
+    if (after.strip?.bounds == null)
+      throw new Error('Native season strip is missing')
+    const stripMoved = after.strip.bounds.y !== before.strip?.bounds?.y
+    const pageMoved =
+      after.end?.bounds == null || after.end.bounds.y !== before.end?.bounds?.y
+    if (!stripMoved && pageMoved)
+      return after.strip as Node & { bounds: NonNullable<Node['bounds']> }
+    if (!pageMoved) {
+      if (after.strip.bounds.y < 400)
+        return after.strip as Node & { bounds: NonNullable<Node['bounds']> }
+      throw new BlockedError(
+        `this phone's screen is taller than the season page needs, so the section strip cannot dock: the page ended with the strip at y ${after.strip.bounds.y} (docks below 400)`
+      )
+    }
+    before = after
+  }
+  throw new Error(
+    'The season page went on scrolling and the strip never docked'
+  )
+}
+
 /**
  * A container a tap is confined to, by its resource id: maestro-d's
  * `childOf` keeps the elements whose bounds lie inside the container's.
@@ -284,12 +330,7 @@ export default defineHarness({
       await m.assertVisible({ text: 'Standings', timeout: 15000 })
       await nativeTap(m, 'Include Exhibitions')
       await m.assertVisible({ text: '.625', timeout: 15000 })
-      await m.swipe({ direction: 'UP', duration: 450 })
-      const docked = flatten(await m.hierarchy()).find(
-        n => n.id?.endsWith('sticky-season-sections') === true
-      )
-      if (docked?.bounds == null)
-        throw new Error('Native season strip is missing')
+      const docked = await dockSeasonStrip(m)
       expect(docked.bounds.y).at.least(250)
       expect(docked.bounds.y).lessThan(400)
       const nameBefore = flatten(await m.hierarchy()).find(

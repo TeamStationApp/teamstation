@@ -1,7 +1,7 @@
 import { expect } from 'chai'
 
 import { retryWhileBusy } from '../../../core/busyRetry'
-import { launchAppFresh } from '../../../core/cloudPhone'
+import { launchAppFresh, onCloudPhone } from '../../../core/cloudPhone'
 import type { FixtureAccount } from '../../../core/fixtures'
 import { BlockedError } from '../../../core/result'
 import {
@@ -27,12 +27,24 @@ import {
  * native hash and this machine's agree, through the real API and database.
  */
 
+/**
+ * The cloud Android phones this run attached. On one, Appium's hideKeyboard
+ * sends the app behind the launcher (Device Farm Pixels), so the keyboard is
+ * put away by dragging the page, which Screen's keyboardDismissMode="on-drag"
+ * answers.
+ */
+const cloudAndroid = new WeakSet<object>()
+
 /** Clears a field by its label, types `value`, and puts the keyboard away. */
 async function fill(m: any, label: string, value: string): Promise<void> {
   await m.tapOn({ text: label })
   await m.eraseText({ characters: 100 })
   await m.inputText({ text: value })
-  await m.hideKeyboard()
+  if (cloudAndroid.has(m)) {
+    await m.swipe({ start: '50%,45%', end: '50%,35%', duration: 400 })
+  } else {
+    await m.hideKeyboard()
+  }
 }
 
 function controlOf(ctx: HarnessContext): StackControl {
@@ -58,6 +70,7 @@ async function openPasswordForm(
     ctx.surface === 'ios-app' ? 'teamstation-ios' : 'teamstation-android'
   )
   const m = await ctx.attach('user', { appId })
+  if (ctx.surface === 'android-app' && onCloudPhone(m)) cloudAndroid.add(m)
   await launchAppFresh(m, { appId })
   await pointAtStack(m, ctx.stack.origin, appId)
   await ctx.signIn('player')
