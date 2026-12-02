@@ -146,10 +146,10 @@ async function keysUnder(prefix: string): Promise<string[]> {
 }
 
 /**
- * A key prefix of this run's own, outside `ts-test:`. The scoreboard suites
- * drop every `ts-test:` key when they finish, and another checkout's run on
- * the same Valkey does that in the middle of these cases, so an entry stored
- * here would go before the read that should hit it and be stored again.
+ * A key prefix of this run's own, outside `ts-test:`. A checkout whose
+ * scoreboard suites still drop every `ts-test:` key when they finish may run
+ * on the same Valkey in the middle of these cases, and an entry stored here
+ * would go before the read that should hit it and be stored again.
  */
 function testPrefix(): string {
   return `ts-roster-test:${randomBytes(6).toString('hex')}`

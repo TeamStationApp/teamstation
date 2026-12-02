@@ -198,7 +198,7 @@ describe('the scoreboard log', function () {
   })
 
   after(async function () {
-    await dropPrefix('ts-test')
+    if (prefix !== '') await dropPrefix(prefix)
     await drop?.()
   })
 

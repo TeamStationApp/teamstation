@@ -396,7 +396,7 @@ describe('the board timeline', function () {
   })
 
   after(async function () {
-    await dropPrefix('ts-test')
+    if (prefix !== '') await dropPrefix(prefix)
     await drop?.()
   })
 

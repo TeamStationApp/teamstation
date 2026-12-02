@@ -163,7 +163,7 @@ describe('the scoreboard over HTTP', function () {
     server?.close()
     if (client?.isOpen) await client.close()
     if (offline?.isOpen) await offline.close().catch(() => undefined)
-    await dropPrefix('ts-test')
+    if (prefix !== '') await dropPrefix(prefix)
     await drop?.()
   })
 

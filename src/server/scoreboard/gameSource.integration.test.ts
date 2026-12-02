@@ -75,6 +75,7 @@ describe('the game as a scoreboard source', function () {
   let db: Kysely<Database>
   let drop: () => Promise<void>
   let client: ScoreboardClient
+  let prefix = ''
   let store: ScoreboardStore
   let home = ''
   let away = ''
@@ -139,7 +140,8 @@ describe('the game as a scoreboard source', function () {
   before(async function () {
     await requireRedis()
     ;({ db, drop } = await scratchDatabase('scoreboard_source'))
-    ;({ client, store } = await testStore(testPrefix()))
+    prefix = testPrefix()
+    ;({ client, store } = await testStore(prefix))
     const now = new Date()
     home = (
       await db
@@ -188,7 +190,7 @@ describe('the game as a scoreboard source', function () {
 
   after(async function () {
     if (client?.isOpen) await client.close()
-    await dropPrefix('ts-test')
+    if (prefix !== '') await dropPrefix(prefix)
     await drop?.()
   })
 
