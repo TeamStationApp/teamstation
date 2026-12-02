@@ -111,10 +111,64 @@ export async function teamDinner(
   return ((await response.json()) as { id: string }).id
 }
 
+/** The field `css` finds: its value, and whether it holds the focus (or what does). */
+async function fieldState(
+  m: any,
+  css: string
+): Promise<{ value: string | null; focused: boolean; active: string }> {
+  const result = (await m.evalBrowserScript({
+    script: `const field = document.querySelector(${JSON.stringify(css)})
+      const active = document.activeElement
+      return JSON.stringify({
+        value: field === null ? null : field.value,
+        focused: field !== null && active === field,
+        active: active === null ? 'nothing' : (active.getAttribute('aria-label') || active.nodeName)
+      })`
+  })) as { data?: unknown }
+  return JSON.parse(String(result.data))
+}
+
+/** Waits up to `timeout` for the field's value to be `value`. */
+async function waitForValue(
+  m: any,
+  css: string,
+  label: string,
+  value: string,
+  timeout = 10000
+): Promise<void> {
+  const until = Date.now() + timeout
+  for (;;) {
+    const state = await fieldState(m, css)
+    if (state.value === value) return
+    if (Date.now() > until)
+      throw new Error(
+        `${label} holds ${JSON.stringify(state.value)}, not ${JSON.stringify(value)} (focus on ${state.active})`
+      )
+    await new Promise(resolve => setTimeout(resolve, 100))
+  }
+}
+
+/** Taps the field, and says whether it still holds the focus once the page has settled. */
+async function tapToFocus(m: any, css: string): Promise<boolean> {
+  await m.tapOn({ css, timeout: 10000 })
+  await m.waitForAnimationToEnd().catch(() => undefined)
+  return (await fieldState(m, css)).focused
+}
+
 /**
- * Clears a field by its label and types `value`. The field is brought to the
- * middle of its scroller first, as a person scrolls to it: one at the foot of
- * a phone's form sits under the floating tab bar.
+ * Empties a field by its label and types `value`, as the old module's fill
+ * did (`e2e/rigs/refinementsMaestro.ts`): tap the field, tap its Clear
+ * button when it holds something, tap the field again, type. The field is
+ * brought to the middle of its scroller first, as a person scrolls to it:
+ * one at the foot of a phone's form sits under the floating tab bar.
+ *
+ * The first tap need not keep the focus. Focusing one place field hides the
+ * other's suggestions (`EventVenueFields`' onFocus), the form gets shorter,
+ * and a page scrolled to its foot scrolls up to fit; react-native-web's
+ * ScrollView dismisses the keyboard on any scroll (`Screen`'s
+ * `keyboardDismissMode="on-drag"`), so the field is blurred at once and the
+ * keys go to the page. The second tap is on a settled form. Typing waits
+ * until the field holds the focus, and fails naming what holds it instead.
  */
 export async function fill(
   m: any,
@@ -129,9 +183,19 @@ export async function fill(
       return 'moved'`
   })
   await m.waitForAnimationToEnd().catch(() => undefined)
-  await m.tapOn({ css, timeout: 10000 })
-  await m.eraseText({ characters: 200 })
+  let focused = await tapToFocus(m, css)
+  if ((await fieldState(m, css)).value !== '') {
+    await m.tapOn({ text: `Clear ${label}`, role: 'button', timeout: 10000 })
+    await waitForValue(m, css, label, '')
+    focused = false
+  }
+  if (!focused) focused = await tapToFocus(m, css)
+  if (!focused)
+    throw new Error(
+      `${label} never kept the focus after two taps: the focus is on ${(await fieldState(m, css)).active}, so typing would go there`
+    )
   await m.inputText({ text: value })
+  await waitForValue(m, css, label, value)
 }
 
 /** The map frame on show: a covered screen keeps its frame, hidden. */

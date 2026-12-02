@@ -184,12 +184,14 @@ export default defineHarness({
           const leaf = (text: string): DOMRect =>
             node(text, document).getBoundingClientRect()
           const name = leaf(team)
-          const line = leaf(season)
-          // The team row's own emblem: the league's hero shows "WW" too.
+          // The team row's own emblem and season: the league's hero shows
+          // "WW" too, and the kept placeholder team plays the same season,
+          // its row first, the season beside "Placeholder team".
           const teamRow = node(team, document).closest(
             '[data-testid="relationship-action-row"]'
           )
           if (teamRow == null) throw new Error(`No row for ${team}`)
+          const line = node(season, teamRow).getBoundingClientRect()
           return {
             nameLeft: name.left,
             seasonLeft: line.left,
