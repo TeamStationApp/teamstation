@@ -1,3 +1,5 @@
+import { launchAppFresh } from '../core/cloudPhone'
+import { formToolbarUp } from '../core/keyboard'
 import { BlockedError } from '../core/result'
 import type { Surface } from '../core/spec'
 import { readTextField } from '../core/typeInto'
@@ -74,6 +76,14 @@ async function tapAddress(m: any): Promise<void> {
  * cannot claim the page.
  */
 async function typeAddress(m: any, url: string, stepMs: number): Promise<void> {
+  // A run cut off mid-typing leaves Safari editing a half-typed address,
+  // with the keyboard's toolbar up and neither address id there; every later
+  // run's tap on the address then failed (2026-12-01). The toolbar's Done puts
+  // it away first, as it does a keyboard a page's field holds.
+  if (await formToolbarUp(m)) {
+    await m.tapOn({ id: 'Done', timeout: 2000 }).catch(() => undefined)
+    await sleep(stepMs)
+  }
   try {
     await tapAddress(m)
   } catch (error) {
@@ -188,7 +198,7 @@ export async function openMobileBrowser(
     return m
   }
   // Android's Chrome starts clean, no session or tab of an earlier run kept.
-  await m.launchApp({ appId, clearState: true })
+  await launchAppFresh(m, { appId })
   await pastFirstRun(m)
   await m.openLink({ link: url, browser: true })
   // Some of Chrome's questions rise a moment after the page opens.

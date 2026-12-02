@@ -20,6 +20,7 @@ import type {
 import { userIdOfGumbo } from '../../common/userId'
 import { testDatabaseUrl } from '../../migrate/testDatabase'
 import { type AccountHarness, accountHarness } from '../../test/accountHarness'
+import { eventually } from '../../test/testTime'
 import { deleteAccount } from '../account/deleteAccount'
 import { jsonBody } from '../jsonBody'
 import { withActor } from '../middleware/withAuth'
@@ -665,14 +666,21 @@ describe('analytics PostgreSQL and HTTP isolation', function () {
       [randomUUID()]
     )
     const stop = startAnalytics(express(), h.db, undefined, 5)
-    await new Promise(resolve => setTimeout(resolve, 40))
-    await stop()
-    expect(
-      (
-        await owner.query(
-          "SELECT count(*) FROM analytics.events WHERE occurred_at<now()-interval '180 days'"
-        )
-      ).rows[0].count
-    ).equals(0)
+    // The 5 ms timer prunes on its own schedule: wait until it has, not a
+    // fixed time a slower machine can miss.
+    try {
+      await eventually(
+        'the analytics prune of rows past 180 days',
+        async () =>
+          (
+            await owner.query(
+              "SELECT count(*) FROM analytics.events WHERE occurred_at<now()-interval '180 days'"
+            )
+          ).rows[0].count,
+        count => Number(count) === 0
+      )
+    } finally {
+      await stop()
+    }
   })
 })

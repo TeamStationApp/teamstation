@@ -205,17 +205,22 @@ describe('typeIntoField', function () {
   it('taps by label where the build has no id, and reads the value back by label', async function () {
     const typed: unknown[] = []
     const taps: unknown[] = []
+    // The whole string drops a key; one at a time, every key lands.
+    let held = ''
     await typeIntoField(
       {
         hierarchy: async () => ({ children: [{ text: 'E-mail address' }] }),
         hierarchyRaw: async () =>
-          '<XCUIElementTypeTextField name="E-mail address" value="ab"/>',
+          `<XCUIElementTypeTextField name="E-mail address" value="${held}"/>`,
         tapOn: async (selector: unknown) => {
           taps.push(selector)
         },
-        eraseText: async () => undefined,
+        eraseText: async () => {
+          held = ''
+        },
         inputText: async (value: { text: string }) => {
           typed.push(value.text)
+          held += value.text.length > 1 ? value.text.slice(0, -1) : value.text
         }
       },
       FIELD,
@@ -270,6 +275,96 @@ describe('typeIntoField', function () {
     }
     expect(failure?.message).matches(/^Password never took focus/)
     expect(calls).has.length(1)
+  })
+})
+
+describe('typeIntoField on a field that never takes text', function () {
+  const PASSWORD = { id: 'login-password', name: 'Password' }
+  const SECRET = 'pw-123456789'
+
+  /** An iOS field that keeps showing nothing whatever is typed, each key a slow round trip. */
+  function deaf(keyMs: number): {
+    device: Record<string, any>
+    keys: string[]
+  } {
+    const keys: string[] = []
+    return {
+      keys,
+      device: {
+        hierarchy: async () => ({ children: [{ id: 'login-password' }] }),
+        hierarchyRaw: async () =>
+          '<XCUIElementTypeSecureTextField name="login-password" value=""/>',
+        tapOn: async () => undefined,
+        eraseText: async () => undefined,
+        inputText: async (value: { text: string }) => {
+          keys.push(value.text)
+          await new Promise(resolve => setTimeout(resolve, keyMs))
+        }
+      }
+    }
+  }
+
+  async function failureOf(work: Promise<void>): Promise<Error | undefined> {
+    try {
+      await work
+    } catch (error) {
+      return error as Error
+    }
+    return undefined
+  }
+
+  it('gives up on typing one key at a time once its budget is spent', async function () {
+    const { device, keys } = deaf(40)
+    const started = Date.now()
+    const failure = await failureOf(
+      typeIntoField(device, PASSWORD, SECRET, {
+        focusMs: 20,
+        anyFocusMs: 10,
+        slowTypingMs: 300
+      })
+    )
+    expect(failure?.message).matches(
+      /^Password never took the text typed into it: typing it one key at a time ran past 0[.]3 s, [0-9]+ of 12 keys in$/
+    )
+    expect(failure?.message).not.contains(SECRET)
+    // The whole string once, then fewer than all its keys one at a time.
+    expect(keys[0]).equals(SECRET)
+    expect(keys.length - 1).lessThan(SECRET.length)
+    expect(Date.now() - started).lessThan(2000)
+  })
+
+  it('gives up on a key the driver never answers, within the budget', async function () {
+    const { device } = deaf(0)
+    let keys = 0
+    device.inputText = async () => {
+      // The whole string returns; the first single key never does.
+      if (keys++ > 0) await new Promise(() => undefined)
+    }
+    const started = Date.now()
+    const failure = await failureOf(
+      typeIntoField(device, PASSWORD, SECRET, {
+        focusMs: 20,
+        anyFocusMs: 10,
+        slowTypingMs: 200
+      })
+    )
+    expect(failure?.message).matches(/ran past 0[.]2 s, 0 of 12 keys in$/)
+    expect(Date.now() - started).lessThan(2000)
+  })
+
+  it('fails, naming the field and not the text, when it still reads short after the slow typing', async function () {
+    const { device, keys } = deaf(0)
+    const failure = await failureOf(
+      typeIntoField(device, PASSWORD, SECRET, {
+        focusMs: 20,
+        anyFocusMs: 10,
+        slowTypingMs: 10000
+      })
+    )
+    expect(keys).length(1 + SECRET.length)
+    expect(failure?.message).equals(
+      'Password never took the text typed into it: after typing it one key at a time it reads back 0 characters, not the 12 typed'
+    )
   })
 })
 

@@ -13,6 +13,7 @@ import { after, before, describe, it } from 'mocha'
 
 import { defineSplash, targetFor } from '../rigs/app/splash'
 import { Checkpoints } from './checkpoint'
+import { onCloudPhone } from './cloudPhone'
 import { caughtByLayer, detectRow } from './detectRow'
 import {
   CONTROL_TIMEOUTS_MS,
@@ -260,6 +261,59 @@ describe('the harness entry', function () {
     // Only the simulator gets the demo status bar.
     expect(calls).contains('setStatusBar PHONE-B@hub-b demo')
     expect(calls).not.contains('setStatusBar PHONE-A@hub-a:7001 demo')
+  })
+
+  it('tells a scenario which roles are on cloud phones, by the runner’s word or a Device Farm id, and marks their devices', async function () {
+    const seen: Record<string, unknown> = {}
+    const result = await runScenario(
+      specWith(async ctx => {
+        for (const role of ['coach', 'player']) {
+          seen[role] = ctx.cloud(role)
+          seen[`${role} device`] = onCloudPhone(ctx.attached(role))
+        }
+        expect(() => ctx.cloud('umpire')).throws('no device for role "umpire"')
+      }),
+      'go',
+      handoff({
+        devices: {
+          coach: {
+            id: 'PHONE-A',
+            deviceClass: 'ios-phone',
+            real: true,
+            cloud: true
+          },
+          player: {
+            id: 'df-0a1b2c3d@hub-a',
+            deviceClass: 'ios-phone',
+            real: true
+          }
+        }
+      }),
+      { maestro: fakeClient([]) },
+      deps
+    )
+    expect(result.status).equals('passed')
+    expect(seen).deep.equals({
+      coach: true,
+      'coach device': true,
+      player: true,
+      'player device': true
+    })
+  })
+
+  it('keeps a bench phone and a simulator off the cloud', async function () {
+    const seen: unknown[] = []
+    await runScenario(
+      specWith(async ctx => {
+        seen.push(ctx.cloud('coach'), ctx.cloud('player'))
+        seen.push(onCloudPhone(ctx.attached('coach')))
+      }),
+      'go',
+      handoff(),
+      { maestro: fakeClient([]) },
+      deps
+    )
+    expect(seen).deep.equals([false, false, false])
   })
 
   it('makes no lease, install or device-create call, and loads no maestro-d library itself', async function () {
@@ -1060,6 +1114,8 @@ describe('the harness entry', function () {
       // The form's password view, from whichever view it shows.
       'open https://stack.example.test/',
       'see Use a sign-in code',
+      'see Use a password instead',
+      // The link, still there, before it is tapped.
       'see Use a password instead',
       'see Use a sign-in code',
       `type ${String(coach.email)}`,

@@ -1,5 +1,6 @@
 import { routePath } from '../../src/app/navigation/routes'
 import { HEARD, tessScript } from '../../src/test/tessFixture'
+import { launchAppFresh } from '../core/cloudPhone'
 import type { FixtureAccount } from '../core/fixtures'
 import { eventually } from '../core/readback'
 import { BlockedError } from '../core/result'
@@ -324,11 +325,7 @@ export async function withTessNative(
   if (options.landscape === true)
     await m.setOrientation({ orientation: 'LANDSCAPE' })
   // A clean launch forgets any server a link kept, so the stack is set after it.
-  await m.launchApp({
-    appId,
-    clearState: true,
-    ...options.launch
-  })
+  await launchAppFresh(m, { appId, ...options.launch })
   await pointAtStack(m, ctx.stack.origin, appId)
   await ctx.signIn('admin', m)
   await show('TeamStation menu', 60000)

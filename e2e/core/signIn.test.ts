@@ -48,6 +48,13 @@ interface FormOptions {
   lostPasswordTaps?: number
   /** Safari's form toolbar is up over the code view: taps on the page are lost until its Done is tapped. */
   formToolbar?: boolean
+  /**
+   * A server-rendered page in Safari that runs its script only after this
+   * long: taps until then do nothing, and an address typed before then is
+   * not the page's, so "Send me a sign-in code" stays disabled until one is
+   * typed after.
+   */
+  liveAfterMs?: number
 }
 
 /**
@@ -84,6 +91,13 @@ function fakeForm(options: FormOptions = {}): {
   }
   let sheetGone = false
   let lostTaps = 0
+  const created = Date.now()
+  const live = (): boolean =>
+    options.liveAfterMs == null || Date.now() - created >= options.liveAfterMs
+  /** The address as the running page has it. */
+  let pageEmail = ''
+  /** When each tap on "Use a password instead" came, from the start. */
+  const passwordTaps: number[] = []
   let keyboardUp = false
   const coversPassword = (): boolean =>
     options.keyboardCoversPassword === true &&
@@ -195,6 +209,8 @@ function fakeForm(options: FormOptions = {}): {
       else if (label === 'E-mail address') state.focused = 'email'
       else if (label === 'Password') state.focused = 'password'
       else if (label === 'Use a password instead') {
+        passwordTaps.push(Date.now() - created)
+        if (!live()) return
         if ((options.lostPasswordTaps ?? 0) > lostTaps++) return
         state.view = 'password'
         state.password = ''
@@ -207,13 +223,34 @@ function fakeForm(options: FormOptions = {}): {
     },
     eraseText: async () => {
       if (state.focused === 'email') state.email = ''
+      if (state.focused === 'email' && live()) pageEmail = ''
       if (state.focused === 'password') state.password = ''
     },
     inputText: async ({ text }: { text: string }) => {
       keyboardUp = true
       if (state.focused === 'email') state.email += text
+      if (state.focused === 'email' && live()) pageEmail += text
       if (state.focused === 'password') state.password += text
-    }
+    },
+    passwordTaps
+  }
+  if (options.liveAfterMs != null) {
+    device.hierarchy = async () => ({
+      children: [
+        { id: 'URL' },
+        ...(toolbarUp
+          ? [{ id: 'Previous' }, { id: 'Next' }, { id: 'Done' }]
+          : []),
+        ...(state.view === 'code'
+          ? [
+              {
+                accessibilityText: 'Send me a sign-in code',
+                enabled: live() && pageEmail.length > 3
+              }
+            ]
+          : [])
+      ]
+    })
   }
   if (options.keyboard !== false) {
     device.hideKeyboard = async () => {
@@ -328,6 +365,66 @@ describe('signing in on any surface', function () {
     expect(state.sent).deep.equals([
       { email: ACCOUNT.email, password: ACCOUNT.password }
     ])
+  })
+
+  it('waits for a server-rendered page to be live before tapping "Use a password instead"', async function () {
+    const { device, state } = fakeForm({ liveAfterMs: 300 })
+    await signInOnAnySurface(device, ACCOUNT, {
+      busy: NO_WAIT,
+      formBackoffMs: [100, 200, 400, 800]
+    })
+    expect(state.view).equals('home')
+    expect(state.sent).deep.equals([
+      { email: ACCOUNT.email, password: ACCOUNT.password }
+    ])
+    // Not one tap went to the page before it was live.
+    expect(device.passwordTaps.length).greaterThan(0)
+    expect(Math.min(...device.passwordTaps)).at.least(300)
+  })
+
+  it('taps "Use a password instead" again, backing off, while the page loses the taps', async function () {
+    const { device, state } = fakeForm({ lostPasswordTaps: 3 })
+    // How long each look for the code view after a tap was given.
+    const waits: number[] = []
+    const assertVisible = device.assertVisible as (s: {
+      text: string
+      timeout: number
+    }) => Promise<void>
+    device.assertVisible = async (selector: {
+      text: string
+      timeout: number
+    }) => {
+      if (selector.text === 'Use a sign-in code' && state.sends === 0)
+        waits.push(selector.timeout)
+      await assertVisible(selector)
+    }
+    await signInOnAnySurface(device, ACCOUNT, {
+      busy: NO_WAIT,
+      formBackoffMs: [100, 200, 400, 800]
+    })
+    expect(state.view).equals('home')
+    expect(state.sends).equals(1)
+    expect(device.passwordTaps).length(4)
+    // The first look is for a form left on its password view; then one per tap, each longer.
+    expect(waits.slice(1)).deep.equals([100, 200, 400, 800])
+  })
+
+  it('gives up on a form that never takes the tap once the backoff is spent', async function () {
+    const { device, state } = fakeForm({ lostPasswordTaps: 100 })
+    let failure: Error | undefined
+    try {
+      await signInOnAnySurface(device, ACCOUNT, {
+        busy: NO_WAIT,
+        formBackoffMs: [50, 100]
+      })
+    } catch (error) {
+      failure = error as Error
+    }
+    expect(failure?.message).equals(
+      "Element not visible: text='Use a sign-in code'"
+    )
+    expect(device.passwordTaps).length(2)
+    expect(state.sends).equals(0)
   })
 
   it('puts away Safari\'s form toolbar before tapping "Use a password instead"', async function () {
@@ -493,6 +590,58 @@ describe('signing in on any surface', function () {
     expect(state.sent).deep.equals([
       { email: ACCOUNT.email, password: ACCOUNT.password }
     ])
+  })
+
+  it('hides no keyboard on Android that is not up, where the hide is Back and takes the app away', async function () {
+    const { device, state } = fakeForm({ android: true })
+    // The keyboard goes down by itself once the password is in.
+    let keyboard = false
+    let backgrounded = false
+    const inputText = device.inputText as (v: unknown) => Promise<void>
+    device.inputText = async (value: unknown) => {
+      keyboard = true
+      await inputText(value)
+      if (state.focused === 'password') keyboard = false
+    }
+    device.keyboardVisible = async () => ({ data: { visible: keyboard } })
+    const hides: boolean[] = []
+    device.hideKeyboard = async () => {
+      hides.push(keyboard)
+      if (!keyboard) backgrounded = true
+      keyboard = false
+    }
+    for (const name of ['assertVisible', 'tapOn']) {
+      const real = device[name] as (s: unknown) => Promise<void>
+      device[name] = async (selector: unknown) => {
+        if (backgrounded) throw new Error('the app is in the background')
+        await real(selector)
+      }
+    }
+    await signInOnAnySurface(device, ACCOUNT, { busy: NO_WAIT })
+    expect(hides).deep.equals([])
+    expect(state.view).equals('home')
+    expect(state.sent).deep.equals([
+      { email: ACCOUNT.email, password: ACCOUNT.password }
+    ])
+  })
+
+  it('still hides a keyboard that is up on Android before tapping Sign in', async function () {
+    const { device, state } = fakeForm({ android: true })
+    let keyboard = false
+    const inputText = device.inputText as (v: unknown) => Promise<void>
+    device.inputText = async (value: unknown) => {
+      keyboard = true
+      await inputText(value)
+    }
+    device.keyboardVisible = async () => ({ data: { visible: keyboard } })
+    const hides: boolean[] = []
+    device.hideKeyboard = async () => {
+      hides.push(keyboard)
+      keyboard = false
+    }
+    await signInOnAnySurface(device, ACCOUNT, { busy: NO_WAIT })
+    expect(hides).deep.equals([true])
+    expect(state.view).equals('home')
   })
 
   it('sends nothing early on iOS when the keyboard covers the password field', async function () {

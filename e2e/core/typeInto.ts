@@ -119,39 +119,111 @@ function holds(actual: string, expected: string): boolean {
   return actual.length === expected.length && /^[•●*]+$/u.test(actual)
 }
 
+/**
+ * How long typing a field again one key at a time may take, all its keys
+ * together. A field that never takes text (seen on Device Farm iPhones: the
+ * placeholder stays and no keyboard comes up) otherwise costs a driver round
+ * trip and more per key, minutes for an address and a password.
+ */
+export const SLOW_TYPING_MS = 30_000
+
+/** When typing one key at a time gives up: at `until`, a budget of `ms`. */
+interface SlowTyping {
+  until: number
+  ms: number
+}
+
+function slowTyping(ms: number): SlowTyping {
+  return { until: Date.now() + ms, ms }
+}
+
+/** The failure of a field that would not take what was typed into it. Never names the text. */
+function neverTookText(name: string, why: string): Error {
+  return new Error(`${name} never took the text typed into it: ${why}`)
+}
+
+/** `promise`, or `late()`'s error once `ms` pass first. */
+async function within<T>(
+  promise: Promise<T>,
+  ms: number,
+  late: () => Error
+): Promise<T> {
+  // Settled late, its outcome is no one's.
+  promise.catch(() => undefined)
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(
+          () => {
+            reject(late())
+          },
+          Math.max(0, ms)
+        )
+      })
+    ])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/** Types `text` one key at a time, and gives the field up once `slow` runs out. */
+async function typeSlowly(
+  device: any,
+  name: string,
+  text: string,
+  slow: SlowTyping
+): Promise<void> {
+  let typed = 0
+  const late = (): Error =>
+    neverTookText(
+      name,
+      `typing it one key at a time ran past ${slow.ms / 1000} s, ${typed} of ${text.length} keys in`
+    )
+  for (const character of text) {
+    if (Date.now() >= slow.until) throw late()
+    await within(
+      Promise.resolve(device.inputText({ text: character })),
+      slow.until - Date.now(),
+      late
+    )
+    typed++
+    await wait(150)
+  }
+}
+
 async function write(
   device: any,
   name: string,
   text: string,
-  slowly: boolean
+  slow: SlowTyping | undefined
 ): Promise<void> {
   await device.tapOn({ text: name })
   if (typeof device.eraseText === 'function') {
     await device.eraseText({ characters: Math.max(text.length + 8, 80) })
   }
-  if (!slowly) {
+  if (slow == null) {
     await device.inputText({ text })
     return
   }
-  for (const character of text) {
-    await device.inputText({ text: character })
-    await wait(150)
-  }
+  await typeSlowly(device, name, text, slow)
 }
 
 /**
  * Replaces whatever `name` holds with `text`. When the driver reports the
- * field's value and the first try is short, types one character at a time.
+ * field's value and the first try is short, types one character at a time,
+ * for up to SLOW_TYPING_MS.
  */
 export async function typeInto(
   device: any,
   name: string,
   text: string
 ): Promise<void> {
-  await write(device, name, text, false)
+  await write(device, name, text, undefined)
   const actual = await readField(device, name)
   if (actual == null || holds(actual, text)) return
-  await write(device, name, text, true)
+  await write(device, name, text, slowTyping(SLOW_TYPING_MS))
 }
 
 /** A form field as a test finds it: by the id the app gives it, and by its label. */
@@ -168,6 +240,12 @@ export interface FocusTiming {
   focusMs?: number
   /** With no node reporting focus at all, for the tree to report any. */
   anyFocusMs?: number
+}
+
+/** `typeIntoField`'s timing: the focus's, and the slow typing's. */
+export interface TypingTiming extends FocusTiming {
+  /** For typing the field again one key at a time; SLOW_TYPING_MS by default. */
+  slowTypingMs?: number
 }
 
 /** A node as the normalized tree gives it, as far as focus goes. */
@@ -330,7 +408,7 @@ async function writeField(
   device: any,
   field: FieldRef,
   text: string,
-  slowly: boolean,
+  slow: SlowTyping | undefined,
   timing: Required<FocusTiming>
 ): Promise<void> {
   const once = async (): Promise<void> => {
@@ -338,14 +416,11 @@ async function writeField(
     if (typeof device.eraseText === 'function') {
       await device.eraseText({ characters: Math.max(text.length + 8, 80) })
     }
-    if (!slowly) {
+    if (slow == null) {
       await device.inputText({ text })
       return
     }
-    for (const character of text) {
-      await device.inputText({ text: character })
-      await wait(150)
-    }
+    await typeSlowly(device, field.name, text, slow)
   }
   try {
     await once()
@@ -362,18 +437,32 @@ async function writeField(
  * `typeInto` for a field the app gives an id: tapped by that id (by its
  * label on a build or surface without it), focus confirmed where the tree
  * reports focus, then typed and, where the driver reports values, read
- * back by id or label and typed slowly on a miss.
+ * back by id or label and typed slowly on a miss. The slow typing has
+ * `slowTypingMs` in all, and a field still short after it fails, naming
+ * the field and how much of the text it shows, never the text.
  */
 export async function typeIntoField(
   device: any,
   field: FieldRef,
   text: string,
-  focus: FocusTiming = {}
+  focus: TypingTiming = {}
 ): Promise<void> {
-  const timing = { focusMs: 2000, anyFocusMs: 500, ...focus }
-  await writeField(device, field, text, false, timing)
-  const actual =
+  const timing = {
+    focusMs: 2000,
+    anyFocusMs: 500,
+    slowTypingMs: SLOW_TYPING_MS,
+    ...focus
+  }
+  const readBack = async (): Promise<string | undefined> =>
     (await readField(device, field.id)) ?? (await readField(device, field.name))
+  await writeField(device, field, text, undefined, timing)
+  const actual = await readBack()
   if (actual == null || holds(actual, text)) return
-  await writeField(device, field, text, true, timing)
+  await writeField(device, field, text, slowTyping(timing.slowTypingMs), timing)
+  const after = await readBack()
+  if (after == null || holds(after, text)) return
+  throw neverTookText(
+    field.name,
+    `after typing it one key at a time it reads back ${after.length} characters, not the ${text.length} typed`
+  )
 }

@@ -1,7 +1,11 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import { type KeyboardNode, keyboardOnScreen } from './keyboard'
+import {
+  type KeyboardNode,
+  keyboardOnScreen,
+  keyboardShowing
+} from './keyboard'
 
 const app = (...children: KeyboardNode[]): KeyboardNode => ({
   type: 'Application',
@@ -36,5 +40,92 @@ describe('keyboardOnScreen', function () {
     expect(keyboardOnScreen(app({ type: 'Keyboard' }))).equals(true)
     expect(keyboardOnScreen({ children: [{ type: 'Keyboard' }] })).equals(true)
     expect(keyboardOnScreen(app({ type: 'Button' }))).equals(false)
+  })
+})
+
+describe('keyboardShowing', function () {
+  const up = app({
+    type: 'Keyboard',
+    bounds: { x: 0, y: 560, width: 393, height: 292 }
+  })
+  const parked = app({
+    type: 'Keyboard',
+    bounds: { x: 0, y: 869, width: 393, height: 292 }
+  })
+  /** Android's tree, which never holds the keyboard. */
+  const android = app({ type: 'EditText' })
+  const says = (visible: unknown) => async () => ({ data: { visible } })
+
+  it('trusts a keyboard the tree shows on screen', async function () {
+    expect(
+      await keyboardShowing({
+        hierarchy: async () => up,
+        keyboardVisible: says(false)
+      })
+    ).equals(true)
+  })
+
+  it("takes the device's own answer where the tree holds no keyboard, as Android's never does", async function () {
+    for (const visible of [true, false]) {
+      expect(
+        await keyboardShowing({
+          hierarchy: async () => android,
+          keyboardVisible: says(visible)
+        })
+      ).equals(visible)
+    }
+    // The answer at the top level, as another driver gives it.
+    expect(
+      await keyboardShowing({
+        hierarchy: async () => android,
+        keyboardVisible: async () => ({ visible: false })
+      })
+    ).equals(false)
+  })
+
+  it("overrules the device's yes for iOS 27's keyboard parked below the window", async function () {
+    expect(
+      await keyboardShowing({
+        hierarchy: async () => parked,
+        keyboardVisible: says(true)
+      })
+    ).equals(false)
+    expect(await keyboardShowing({ hierarchy: async () => parked })).equals(
+      false
+    )
+  })
+
+  it('cannot tell without a keyboard in the tree or an answer from the device', async function () {
+    expect(await keyboardShowing({ hierarchy: async () => android })).equals(
+      undefined
+    )
+    expect(
+      await keyboardShowing({
+        hierarchy: async () => {
+          throw new Error('no tree')
+        },
+        keyboardVisible: async () => {
+          throw new Error('UNSUPPORTED')
+        }
+      })
+    ).equals(undefined)
+    expect(
+      await keyboardShowing({
+        hierarchy: async () => android,
+        keyboardVisible: says('maybe')
+      })
+    ).equals(undefined)
+    expect(await keyboardShowing({})).equals(undefined)
+  })
+
+  it('answers from the device when the tree cannot be read', async function () {
+    expect(
+      await keyboardShowing({
+        hierarchy: async () => {
+          throw new Error('no tree')
+        },
+        keyboardVisible: says(true)
+      })
+    ).equals(true)
   })
 })

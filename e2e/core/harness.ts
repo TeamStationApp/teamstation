@@ -22,6 +22,7 @@ import {
   type CheckpointTarget,
   statusFromCheckpoints
 } from './checkpoint'
+import { isCloudDeviceId, markCloudPhone } from './cloudPhone'
 import { detectRow } from './detectRow'
 import { dumpAccount } from './dumps'
 import {
@@ -73,7 +74,16 @@ export interface Handoff {
   hub: string
   /** The surface the scenario runs on. */
   surface: Surface
-  devices: Record<string, { id: string; deviceClass: string; real: boolean }>
+  devices: Record<
+    string,
+    {
+      id: string
+      deviceClass: string
+      real: boolean
+      /** A phone the runner leased in the cloud (AWS Device Farm); its `runner.cloud`. */
+      cloud?: boolean
+    }
+  >
   /** App kind → the app id the caller passed. */
   apps: Record<string, string>
   /** The local maestro-d daemon that owns this machine's browser. */
@@ -530,6 +540,14 @@ export function hubId(id: string, hub: string): string {
 
 export { platformOf }
 
+/**
+ * Whether the runner leased a handoff's device in the cloud: it says so
+ * (`cloud`), or the id is a Device Farm phone's, for a runner that does not.
+ */
+export function onCloud(given: { id: string; cloud?: boolean }): boolean {
+  return given.cloud === true || isCloudDeviceId(given.id)
+}
+
 /** The app kind a platform's device launches, among the spec's. */
 function appKindFor(
   apps: string[],
@@ -696,6 +714,7 @@ export async function runScenario(
       detaches.unshift(async () => {
         await device.detach()
       })
+      if (onCloud(given)) markCloudPhone(device)
       if (!given.real && typeof device.setStatusBar === 'function') {
         // A simulator's status bar reads the same every run, so a golden can include it.
         await device.setStatusBar('demo').catch((error: unknown) => {
@@ -799,6 +818,12 @@ export async function runScenario(
         if (given == null)
           throw new BlockedError(`no device for role "${role}"`)
         return hubId(given.id, handoff.hub)
+      },
+      cloud: role => {
+        const given = handoff.devices[role]
+        if (given == null)
+          throw new BlockedError(`no device for role "${role}"`)
+        return onCloud(given)
       },
       attached: role => {
         const target = byRole.get(role)

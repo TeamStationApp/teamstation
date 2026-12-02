@@ -4,7 +4,8 @@ import {
 } from '../../src/app/screens/loginFieldIds'
 import type { FixtureAccount } from '../../src/server/dev/fixtures/accounts'
 import { type BusyRetryOptions, retryWhileBusy } from './busyRetry'
-import { type FieldRef, type FocusTiming, typeIntoField } from './typeInto'
+import { formToolbarUp, keyboardShowing } from './keyboard'
+import { type FieldRef, typeIntoField, type TypingTiming } from './typeInto'
 
 /**
  * The password form, on any surface and at any width: the native apps, a
@@ -22,8 +23,9 @@ const USE_CODE = 'Use a sign-in code'
 const BUSY = 'Password verification is busy'
 
 /**
- * The form's fields, by the ids the app gives them on Android
- * (`src/app/screens/loginFieldIds.ts`) and by their labels elsewhere.
+ * The form's fields, by the ids the phone apps give them
+ * (`src/app/screens/loginFieldIds.ts`), and by their labels on the web and
+ * on a build from before the ids.
  */
 export const EMAIL_FIELD: FieldRef = {
   id: LOGIN_EMAIL_ID,
@@ -105,36 +107,91 @@ async function passwordChoiceShown(device: any): Promise<void> {
 }
 
 /**
- * Whether Safari's form toolbar (Previous, Next and Done above the
- * keyboard) is up: a field of the page holds the keyboard, and a tap on
- * the page can be lost to it. Only that toolbar has all three ids; an
- * app's own keyboard key named Done would send its form.
+ * Taps "Use a password instead" while it shows, first putting away a
+ * keyboard the page's e-mail field holds in Safari (#463).
  */
-async function safariFormToolbar(device: any): Promise<boolean> {
-  if (typeof device.hierarchy !== 'function') return false
-  const ids = new Set<string>()
-  const walk = (node: any): void => {
-    if (node == null) return
-    if (Array.isArray(node)) {
-      node.forEach(walk)
-      return
-    }
-    if (node.id != null) ids.add(String(node.id))
-    walk(node.children)
-  }
-  try {
-    walk(await device.hierarchy())
-  } catch {
-    return false
-  }
-  return ids.has('Previous') && ids.has('Next') && ids.has('Done')
+async function tapUsePassword(device: any): Promise<void> {
+  if (await formToolbarUp(device))
+    await device.tapOn({ id: 'Done' }).catch(() => undefined)
+  if (await visible(device, USE_PASSWORD, 500))
+    await device.tapOn({ text: USE_PASSWORD })
 }
 
-/** Taps "Use a password instead", first putting away a keyboard the page's e-mail field holds in Safari. */
-async function tapUsePassword(device: any): Promise<void> {
-  if (await safariFormToolbar(device))
-    await device.tapOn({ id: 'Done' }).catch(() => undefined)
-  await device.tapOn({ text: USE_PASSWORD })
+/** The code view's button, which an address of more than three characters enables. */
+const SEND_CODE = 'Send me a sign-in code'
+
+/**
+ * The waits between taps on "Use a password instead", and between looks at
+ * whether the form is live: 15 s in all.
+ */
+export const FORM_BACKOFF_MS: readonly number[] = [1000, 2000, 4000, 8000]
+
+/** A node of the tree, as far as liveness goes. */
+interface FormNode {
+  id?: string
+  text?: string
+  accessibilityText?: string
+  enabled?: boolean
+  children?: FormNode[]
+}
+
+function nodesOf(node: FormNode | undefined): FormNode[] {
+  if (node == null) return []
+  return [node, ...(node.children ?? []).flatMap(nodesOf)]
+}
+
+/** The phone browsers' address bars, by id: Safari's capsule or field, Chrome's bar. */
+const BROWSER_BAR = /^(TabBarItemTitle|URL)$|url_bar$/
+
+/**
+ * Whether "Send me a sign-in code" is enabled, on a phone browser's page
+ * whose tree says: `undefined` in an app, or wherever the tree gives the
+ * button no enabled state, as nothing there can be told.
+ */
+async function sendCodeEnabled(device: any): Promise<boolean | undefined> {
+  if (typeof device.hierarchy !== 'function') return undefined
+  let nodes: FormNode[]
+  try {
+    nodes = nodesOf((await device.hierarchy()) as FormNode)
+  } catch {
+    return undefined
+  }
+  if (!nodes.some(node => node.id != null && BROWSER_BAR.test(node.id)))
+    return undefined
+  const button = nodes.find(
+    node => (node.accessibilityText ?? node.text) === SEND_CODE
+  )
+  return typeof button?.enabled === 'boolean' ? button.enabled : undefined
+}
+
+/**
+ * Waits for a phone browser's sign-in page to be live: a server-rendered
+ * page shows the form before its script runs, and a tap on it then does
+ * nothing (Safari on an iPhone, 2026-12-01). The page's own signal is the
+ * address enabling "Send me a sign-in code", which only the running page
+ * does, so the address is typed (again, as one typed before the page was
+ * live is not the page's) until the button is enabled, backing off per
+ * `backoff`. Where nothing can be told it returns at once; a page never
+ * live is left to the taps that follow.
+ */
+async function formLive(
+  device: any,
+  email: string,
+  backoff: readonly number[]
+): Promise<void> {
+  if ((await sendCodeEnabled(device)) !== false) return
+  for (const ms of backoff) {
+    await device.tapOn({ text: EMAIL_FIELD.name })
+    if (typeof device.eraseText === 'function')
+      await device.eraseText({ characters: Math.max(email.length + 8, 80) })
+    await device.inputText({ text: email })
+    const until = Date.now() + ms
+    for (;;) {
+      if ((await sendCodeEnabled(device)) !== false) return
+      if (Date.now() >= until) break
+      await new Promise(resolve => setTimeout(resolve, Math.min(250, ms)))
+    }
+  }
 }
 
 /**
@@ -142,19 +199,25 @@ async function tapUsePassword(device: any): Promise<void> {
  * iOS app a try can leave it on the code view, where "Password" would find
  * "Use a password instead" and the password would go into the e-mail
  * field; from the password view it goes to the code view and back, which
- * empties the password and drops the last error.
+ * empties the password and drops the last error. The first tap waits for
+ * a live form (`formLive`); a tap still lost is tried again, backing off,
+ * until the code view's "Use a sign-in code" shows.
  */
-async function openPasswordForm(device: any): Promise<void> {
+async function openPasswordForm(
+  device: any,
+  email: string,
+  backoff: readonly number[]
+): Promise<void> {
   if (await visible(device, USE_CODE, 2000)) {
     await device.tapOn({ text: USE_CODE })
   }
   await passwordChoiceShown(device)
-  // A tap while Safari's page is still settling can be lost, the form left on
-  // its code view with the link in plain view: it is tapped once more.
-  await tapUsePassword(device)
-  if (await visible(device, USE_CODE, 4000)) return
-  if (await visible(device, USE_PASSWORD, 1000)) await tapUsePassword(device)
-  await device.assertVisible({ text: USE_CODE, timeout: 10000 })
+  await formLive(device, email, backoff)
+  for (const ms of backoff) {
+    await tapUsePassword(device)
+    if (await visible(device, USE_CODE, ms)) return
+  }
+  await device.assertVisible({ text: USE_CODE, timeout: 1000 })
 }
 
 /**
@@ -166,17 +229,23 @@ async function openPasswordForm(device: any): Promise<void> {
  * that same field. Nothing hides it before the password is in: Return in
  * the e-mail field sends the form too, so `typeIntoField` hides a keyboard
  * that covers the password field only on Android, and on iOS scrolls.
+ * Only a keyboard that is up is hidden: with none up, Android's hide is
+ * Back, which takes the app off the screen. One that cannot be told is
+ * hidden, as before.
  */
 async function sendCredentials(
   device: any,
   account: Pick<FixtureAccount, 'email' | 'password'>,
   mark: string,
-  focus: FocusTiming | undefined
+  focus: TypingTiming | undefined
 ): Promise<void> {
   await typeIntoField(device, EMAIL_FIELD, account.email, focus)
   await typeIntoField(device, PASSWORD_FIELD, account.password, focus)
   if (await visible(device, mark, 2000)) return
-  if (typeof device.hideKeyboard === 'function') {
+  if (
+    typeof device.hideKeyboard === 'function' &&
+    (await keyboardShowing(device)) !== false
+  ) {
     await device.hideKeyboard()
     if (await visible(device, mark, 2000)) return
   }
@@ -194,8 +263,10 @@ async function sendCredentials(
 export interface SignInOptions {
   /** The backoff while the form answers busy; `busyRetry.ts`'s by default. */
   busy?: BusyRetryOptions
-  /** How long a tapped field has to take focus; `typeIntoField`'s by default. */
-  focus?: FocusTiming
+  /** How long a tapped field has to take focus, and its slow typing; `typeIntoField`'s by default. */
+  focus?: TypingTiming
+  /** The waits for a live form and between taps on "Use a password instead"; FORM_BACKOFF_MS by default. */
+  formBackoffMs?: readonly number[]
 }
 
 /**
@@ -221,7 +292,11 @@ export async function signInOnAnySurface(
       async () => {
         // A try that got in after its wait has nothing left to do.
         if (sent && (await visible(device, mark, 1000))) return true
-        await openPasswordForm(device)
+        await openPasswordForm(
+          device,
+          account.email,
+          options.formBackoffMs ?? FORM_BACKOFF_MS
+        )
         sent = true
         await sendCredentials(device, account, mark, options.focus)
         if (await visible(device, mark, last ? LAST_TRY_MS : TRY_MS)) {
