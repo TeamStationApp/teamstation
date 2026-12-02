@@ -589,10 +589,39 @@ async function typeWholeOnCloud(
 }
 
 /**
+ * A retype for a field that dropped keys while it redrew on its first one
+ * (the app's TextField switches style and mounts its Clear button as it
+ * goes from empty to filled, and keys typed meanwhile are lost; measured on
+ * iOS 26 and 27): the first key alone, a wait until the field shows it,
+ * then the rest whole into a field that no longer changes. Answers whether
+ * the field then holds the text; a miss goes on to one key at a time.
+ */
+async function typeFirstKeyThenRest(
+  device: any,
+  field: FieldRef,
+  text: string,
+  timing: Required<TypingTiming>,
+  readBack: () => Promise<string | undefined>
+): Promise<boolean> {
+  if (text.length < 2) return false
+  await writeField(device, field, text.slice(0, 1), undefined, timing)
+  const first = await readBackWithin(
+    readBack,
+    text.slice(0, 1),
+    timing.readBackMs
+  )
+  if (first == null || !holds(first, text.slice(0, 1))) return false
+  await device.inputText({ text: text.slice(1) })
+  const held = await readBackWithin(readBack, text, timing.readBackMs)
+  return held == null || holds(held, text)
+}
+
+/**
  * `typeInto` for a field the app gives an id: tapped by that id (by its
  * label on a build or surface without it), focus confirmed where the tree
  * reports focus, then typed and, where the driver reports values, read
- * back by id or label and typed slowly on a miss. The slow typing has
+ * back by id or label; on a miss the first key is typed alone and the rest
+ * whole (`typeFirstKeyThenRest`), and only then slowly. The slow typing has
  * `slowTypingMs` in all, and a field still short after it fails, naming
  * the field and how much of the text it shows, never the text. On a cloud
  * phone a miss is typed whole again instead (`typeWholeOnCloud`).
@@ -619,7 +648,15 @@ export async function typeIntoField(
   await writeField(device, field, text, undefined, timing)
   const actual = await readBack()
   if (actual == null || holds(actual, text)) return
-  await writeField(device, field, text, slowTyping(timing.slowTypingMs), timing)
+  // The retry and the slow typing share one budget: slowTypingMs in all.
+  const slow = slowTyping(timing.slowTypingMs)
+  const retried = await within(
+    typeFirstKeyThenRest(device, field, text, timing, readBack),
+    slow.until - Date.now(),
+    () => new Error('first key, then the rest: out of time')
+  ).catch(() => false)
+  if (retried) return
+  await writeField(device, field, text, slow, timing)
   const after = await readBack()
   if (after == null || holds(after, text)) return
   throw neverTookText(

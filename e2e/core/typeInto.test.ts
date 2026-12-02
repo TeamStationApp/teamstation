@@ -230,8 +230,42 @@ describe('typeIntoField', function () {
       { focusMs: 20, anyFocusMs: 10 }
     )
     expect(taps[0]).deep.equals({ text: 'E-mail address' })
-    // Short on the read-back: typed again, a character at a time.
-    expect(typed).deep.equals(['abc', 'a', 'b', 'c'])
+    // Short on the read-back: the first key alone and the rest whole, still
+    // short, so typed again a character at a time.
+    expect(typed).deep.equals(['abc', 'a', 'bc', 'a', 'b', 'c'])
+  })
+
+  it('types the first key alone and the rest whole when the empty field dropped the keys after its first', async function () {
+    const typed: string[] = []
+    let held = ''
+    await typeIntoField(
+      {
+        hierarchy: async () => ({ children: [{ text: 'E-mail address' }] }),
+        hierarchyRaw: async () =>
+          `<XCUIElementTypeTextField name="E-mail address" value="${held}"/>`,
+        tapOn: async () => undefined,
+        eraseText: async () => {
+          held = ''
+        },
+        // The field redraws on its first key and loses the next three.
+        inputText: async (value: { text: string }) => {
+          typed.push(value.text)
+          held +=
+            held === '' && value.text.length > 1
+              ? value.text.slice(0, 1) + value.text.slice(4)
+              : value.text
+        }
+      },
+      FIELD,
+      'probe.typing@example.com',
+      { focusMs: 20, anyFocusMs: 10 }
+    )
+    expect(held).equals('probe.typing@example.com')
+    expect(typed).deep.equals([
+      'probe.typing@example.com',
+      'p',
+      'robe.typing@example.com'
+    ])
   })
 
   it('taps once more when another field keeps focus, then fails without typing', async function () {
@@ -363,7 +397,9 @@ describe('typeIntoField on a field that never takes text', function () {
         slowTypingMs: 10000
       })
     )
-    expect(keys).length(1 + SECRET.length)
+    // The whole string, the first key alone (never shown, so not the rest),
+    // then every key.
+    expect(keys).length(2 + SECRET.length)
     expect(failure?.message).equals(
       'Password never took the text typed into it: after typing it one key at a time it reads back 0 characters, not the 12 typed'
     )
@@ -726,6 +762,8 @@ describe('typeIntoField on a cloud phone', function () {
       'abc',
       TIMING
     )
-    expect(keys).deep.equals(['abc', 'a', 'b', 'c'])
+    // The first key alone does not read back as itself, so the rest is
+    // never sent whole: one key at a time.
+    expect(keys).deep.equals(['abc', 'a', 'a', 'b', 'c'])
   })
 })
