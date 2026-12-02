@@ -1,7 +1,10 @@
+import { onCloudPhone } from './cloudPhone'
+
 /**
  * Typing on a phone. WebDriverAgent drops or swaps a key when a field redraws
  * under a whole string, so a value that can be read back is checked, and a
- * miss is typed one character at a time.
+ * miss is typed one character at a time. A cloud phone retypes the whole
+ * string instead (`typeWholeOnCloud`).
  */
 
 const wait = async (ms: number): Promise<void> => {
@@ -72,6 +75,41 @@ export function textFieldValue(raw: string, name: string): string | undefined {
   if (element == null) return undefined
   const value = /\bvalue="([^"]*)"/.exec(element)?.[1]
   return value == null ? '' : decode(value)
+}
+
+/** What a text field holds, and the placeholder it shows while empty. */
+export interface FieldState {
+  value: string
+  placeholder?: string
+}
+
+/**
+ * What the last text field named `name` holds in a raw hierarchy, with its
+ * placeholder where XCUITest gives one: an empty React Native field on an
+ * iPhone reports its placeholder as its value. Nothing when no such field
+ * is listed.
+ */
+export function textFieldState(
+  raw: string,
+  name: string
+): FieldState | undefined {
+  if (raw.trimStart().startsWith('{')) {
+    const value = valueFromHierarchy(raw, name)
+    return value == null ? undefined : { value }
+  }
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const element = (
+    raw.match(new RegExp(`<[^>]*\\bname="${escaped}"[^>]*>`, 'g')) ?? []
+  )
+    .filter(found => TEXT_FIELD.test(found))
+    .at(-1)
+  if (element == null) return undefined
+  const value = /\bvalue="([^"]*)"/.exec(element)?.[1]
+  const placeholder = /\bplaceholderValue="([^"]*)"/.exec(element)?.[1]
+  return {
+    value: value == null ? '' : decode(value),
+    ...(placeholder == null ? {} : { placeholder: decode(placeholder) })
+  }
 }
 
 /** What the text field `name` holds, where the device's raw tree says. */
@@ -260,6 +298,8 @@ export interface FocusTiming {
 export interface TypingTiming extends FocusTiming {
   /** For typing the field again one key at a time; SLOW_TYPING_MS by default. */
   slowTypingMs?: number
+  /** On a cloud phone, for the field to read back what was typed; CLOUD_READ_BACK_MS by default. */
+  readBackMs?: number
 }
 
 /** A node as the normalized tree gives it, as far as focus goes. */
@@ -423,13 +463,15 @@ async function writeField(
   field: FieldRef,
   text: string,
   slow: SlowTyping | undefined,
-  timing: Required<FocusTiming>
+  timing: Required<FocusTiming>,
+  beforeTyping?: () => Promise<void>
 ): Promise<void> {
   const once = async (): Promise<void> => {
     await focusField(device, field, timing)
     if (typeof device.eraseText === 'function') {
       await device.eraseText({ characters: Math.max(text.length + 8, 80) })
     }
+    if (beforeTyping != null) await beforeTyping()
     if (slow == null) {
       await device.inputText({ text })
       return
@@ -448,12 +490,106 @@ async function writeField(
 }
 
 /**
+ * How long a cloud phone's field has to read back the whole string it was
+ * given, read again every READ_BACK_POLL_MS. On a Device Farm iPhone the
+ * first read after typing already held the final value (each read takes
+ * about 0.6 s), so this only covers a slow frame.
+ */
+export const CLOUD_READ_BACK_MS = 2000
+const READ_BACK_POLL_MS = 200
+
+/** What `readBack` gives once the field holds `text`, or after `ms` the last it read. */
+async function readBackWithin(
+  readBack: () => Promise<string | undefined>,
+  text: string,
+  ms: number
+): Promise<string | undefined> {
+  const start = Date.now()
+  for (;;) {
+    const held = await readBack()
+    if (held == null || holds(held, text) || Date.now() - start >= ms) {
+      return held
+    }
+    await wait(READ_BACK_POLL_MS)
+  }
+}
+
+/** What the field holds, by its id and else by its label, placeholder and all. */
+async function readFieldState(
+  device: any,
+  field: FieldRef
+): Promise<FieldState | undefined> {
+  const raw = await hierarchyText(device)
+  if (raw == null || raw.trim() === '') return undefined
+  return textFieldState(raw, field.id) ?? textFieldState(raw, field.name)
+}
+
+/**
+ * Empties the focused field when it still holds text after `eraseText`:
+ * maestro-d 3.4.7's Appium driver erases nothing under Appium 3 (Device
+ * Farm's iPhones), so a retyped address went in beside the first and read
+ * back twice as long. The keyboard's delete key, typed as text in one
+ * `inputText`, empties it; a field showing only its placeholder is empty.
+ */
+async function emptyLeftovers(device: any, field: FieldRef): Promise<void> {
+  const state = await readFieldState(device, field)
+  if (state == null || state.value === '' || state.value === state.placeholder)
+    return
+  await device.inputText({ text: '\b'.repeat(state.value.length + 8) })
+}
+
+/**
+ * Typing on a cloud phone (`onCloudPhone`): every call is a round trip to
+ * AWS, a single key costing about 2.6 s on a Device Farm iPhone, so 30 s
+ * fits ten keys of a 48-character address and typing one key at a time can
+ * never finish. The whole string goes in instead (about 3 s), and the
+ * driver retypes characters a redrawn field dropped. The field is read back
+ * until it holds the text or `readBackMs` pass, and a field still
+ * short is emptied and given the whole string again, for up to
+ * `slowTypingMs`. A field that never takes it fails, naming the field and
+ * what it reads back, never the text.
+ */
+async function typeWholeOnCloud(
+  device: any,
+  field: FieldRef,
+  text: string,
+  timing: Required<TypingTiming>,
+  readBack: () => Promise<string | undefined>
+): Promise<void> {
+  const attempt = async (): Promise<string | undefined> => {
+    await writeField(device, field, text, undefined, timing, async () => {
+      await emptyLeftovers(device, field)
+    })
+    return await readBackWithin(readBack, text, timing.readBackMs)
+  }
+  let tries = 1
+  let held = await attempt()
+  if (held == null || holds(held, text)) return
+  const until = Date.now() + timing.slowTypingMs
+  const late = (): Error =>
+    neverTookText(
+      field.name,
+      `typing it whole again ran past ${timing.slowTypingMs / 1000} s, ${tries} tries in`
+    )
+  while (Date.now() < until) {
+    tries++
+    held = await within(attempt(), until - Date.now(), late)
+    if (held == null || holds(held, text)) return
+  }
+  throw neverTookText(
+    field.name,
+    `typed whole ${tries} times, it reads back ${held?.length ?? 0} characters, not the ${text.length} typed`
+  )
+}
+
+/**
  * `typeInto` for a field the app gives an id: tapped by that id (by its
  * label on a build or surface without it), focus confirmed where the tree
  * reports focus, then typed and, where the driver reports values, read
  * back by id or label and typed slowly on a miss. The slow typing has
  * `slowTypingMs` in all, and a field still short after it fails, naming
- * the field and how much of the text it shows, never the text.
+ * the field and how much of the text it shows, never the text. On a cloud
+ * phone a miss is typed whole again instead (`typeWholeOnCloud`).
  */
 export async function typeIntoField(
   device: any,
@@ -465,10 +601,15 @@ export async function typeIntoField(
     focusMs: 2000,
     anyFocusMs: 500,
     slowTypingMs: SLOW_TYPING_MS,
+    readBackMs: CLOUD_READ_BACK_MS,
     ...focus
   }
   const readBack = async (): Promise<string | undefined> =>
     (await readField(device, field.id)) ?? (await readField(device, field.name))
+  if (onCloudPhone(device)) {
+    await typeWholeOnCloud(device, field, text, timing, readBack)
+    return
+  }
   await writeField(device, field, text, undefined, timing)
   const actual = await readBack()
   if (actual == null || holds(actual, text)) return

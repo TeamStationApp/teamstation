@@ -4,6 +4,7 @@ import {
 } from '../../src/app/screens/loginFieldIds'
 import type { FixtureAccount } from '../../src/server/dev/fixtures/accounts'
 import { type BusyRetryOptions, retryWhileBusy } from './busyRetry'
+import { onCloudPhone } from './cloudPhone'
 import { formToolbarUp, keyboardShowing } from './keyboard'
 import { type FieldRef, typeIntoField, type TypingTiming } from './typeInto'
 
@@ -255,7 +256,13 @@ async function sendCredentials(
   if (!(await visible(device, SIGN_IN_BUTTON, 1000))) return
   // Plain text: a browser looks among its buttons first, where a regex
   // would find the header's own "Sign in" title before the form's button.
-  await device.tapOn({ text: 'Sign in' }).catch(async (error: unknown) => {
+  // A cloud phone's Appium driver takes the first element labelled so,
+  // which on an iPhone is the title above the form (maestro-d 3.4.7), so
+  // there the button is the "Sign in" below the password field.
+  const button = onCloudPhone(device)
+    ? { text: 'Sign in', below: { id: PASSWORD_FIELD.id } }
+    : { text: 'Sign in' }
+  await device.tapOn(button).catch(async (error: unknown) => {
     if (await visible(device, SIGN_IN_BUTTON, 500)) throw error
   })
 }
