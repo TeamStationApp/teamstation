@@ -417,18 +417,12 @@ export const BLOCKED: Record<string, string> = {
   'scripts/scoring-safari.mjs': NO_PREVIEW,
   'scripts/scoring-teams-bunts-safari.mjs': NO_PREVIEW,
   'scripts/scoring-ui-updates-safari.mjs': NO_PREVIEW,
-  'mobile/test/teamStationAppSignInLink.e2e.ts':
-    'needs a seat: its TS_API_BASE_URL is a seat reached through a Mason build',
   'src/app/quietStreamNative.e2e.ts':
     'the bundle app.teamstation.app.quietqa it launches has no build recipe in the repository',
   'src/app/chat/chat2.e2e.ts':
     'CHAT2_FIXTURE_FILE needs CHAT_RECOVERY_OWNER_FILE, private server settings nothing in the repository writes',
   'src/app/uiFixes.e2e.ts':
     'needs a copy of production in the database (game gam_demo000000000001), which this task does not have',
-  'src/app/passwordForm.e2e.ts':
-    'the benchmark app PASSWORD_BENCHMARK_APP names has no build recipe in the repository',
-  'src/app/passwordNative.e2e.ts':
-    'the benchmark app PASSWORD_BENCHMARK_APP names has no build recipe in the repository',
   'scripts/e2e/observability/run.ts':
     'checks what reaches a deployed log collector: OBSERVABILITY_LOG_URL is that https collector and OBSERVABILITY_SECRETS its credentials, neither of which a local stack has',
   'scripts/e2e/playbackReliability/playbackReliability.e2e.ts':
@@ -614,7 +608,6 @@ export const RECIPES: Record<string, Recipe> = {
     (await scoreboardLog()(context)).map(run =>
       run.blocked == null ? { ...run, needs: 'hevc' } : run
     ),
-  'src/app/autoScheduler.e2e.ts': async () => [{ args: [] }],
   // The scoreboard seed's open game, and its scorer's token in a private file
   // (never the synced artifacts).
   'src/app/screens/homeCoalesce.e2e.ts': async context => {
