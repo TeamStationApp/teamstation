@@ -107,7 +107,10 @@ export interface E2eContext {
   fixture: (name: string) => Promise<FixtureManifest>
   /** Signs a role in through the surface's real password form. */
   signIn: (role: string, on?: any) => Promise<FixtureAccount>
-  /** A fresh `+` address on the test mailbox, for anything that sends mail. */
+  /**
+   * A fresh `+` address on the test mailbox, for anything that sends mail: a
+   * new one every call, the same label too. Keep the one returned.
+   */
   address: (label: string) => string
   /**
    * Waits for what the app really sent to an address from `from`, at or

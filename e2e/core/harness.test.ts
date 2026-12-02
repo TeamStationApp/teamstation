@@ -729,9 +729,12 @@ describe('the harness entry', function () {
 
   it('waits for mail through the stack control, and blocks with no control', async function () {
     let asks = 0
+    const askedFor: Array<string | null> = []
+    let given = ''
     const fetchFn = (async (url: string) => {
       if (url.includes('/mail?')) {
         asks++
+        askedFor.push(new URL(url).searchParams.get('to'))
         return new Response(
           JSON.stringify({
             messages:
@@ -758,7 +761,13 @@ describe('the harness entry', function () {
     const got = await runScenario(
       specWith(async ctx => {
         const address = ctx.address('invite')
-        expect(address).equals('e2e+invite@example.test')
+        // Fresh each call, the label kept: a label asked for again, here or
+        // by another run on the stack, never reads another's mail.
+        expect(address).matches(/^e2e\+invite-[0-9a-f]{6}-1@example\.test$/)
+        const again = ctx.address('invite')
+        expect(again).not.equals(address)
+        expect(again).equals(address.replace(/-1@/, '-2@'))
+        given = address
         const mail = await ctx.mail(address, 'noreply@')
         expect(mail.subject).equals('Hi')
         expect(mail.body()).equals('Welcome')
@@ -770,6 +779,7 @@ describe('the harness entry', function () {
     )
     expect(got.status).equals('passed')
     expect(asks).equals(2)
+    expect(askedFor).deep.equals([given, given])
     const late = await runScenario(
       specWith(async ctx => {
         await ctx.mail('x@example.test', 'noreply@')

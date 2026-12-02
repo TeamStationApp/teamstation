@@ -89,7 +89,7 @@ npm run fixtures -- <world> --json --mailbox <mailbox>
 The script refuses unless `serverConfig.testSettings` is true, which production never sets, and refuses a database holding any address but a `+` address on the mailbox or one on `example.test`.
 
 - `ctx.signIn(role)` uses the surface's real password form, and sends no mail. It fails unless the person ends up signed in.
-- `ctx.address(label)` returns a fresh `+` address on the test mailbox. Lint rejects any other address in a test, unless it is on `example.test` in a spec marked `sendsNoMail: true`.
+- `ctx.address(label)` returns a fresh `+` address on the test mailbox: the label, then the run's nonce and the call's count, so every call gives a new one (`ctx.address('invite')` twice is two addresses). Keep the one you were given to type it in or read its mail. Lint rejects any other address in a test, unless it is on `example.test` in a spec marked `sendsNoMail: true`.
 - `ctx.mail(address, from, { since? })` waits for what the app really sent, read from the stack's mail capture, and answers the newest message from `from` at or after `since` (the attempt's start by default; pass the first one's `at + 1` to wait for a second code). Nothing it reads goes to the run directory.
 
 ## Coverage

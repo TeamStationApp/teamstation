@@ -18,6 +18,7 @@ import {
 } from './fixtures'
 import { lintFile } from './lint'
 import {
+  freshAddresses,
   gogRunner,
   parseSearch,
   readMail,
@@ -716,6 +717,30 @@ describe('ctx.address', function () {
     )
     expect(() => testAddressFor('box+x@example.test', 'invite')).to.throw()
     expect(() => testAddressFor('box', 'invite')).to.throw()
+  })
+
+  it('gives a new address on every call, even for a label asked for again', function () {
+    const address = freshAddresses('box@example.test', 'a1b2c3')
+    const first = address('invite')
+    const second = address('invite')
+    expect(first).equals('box+invite-a1b2c3-1@example.test')
+    expect(second).equals('box+invite-a1b2c3-2@example.test')
+    expect(address('Guardian')).equals('box+guardian-a1b2c3-3@example.test')
+    // Another run's nonce: the same label and count, another address.
+    expect(freshAddresses('box@example.test', 'd4e5f6')('invite')).equals(
+      'box+invite-d4e5f6-1@example.test'
+    )
+    const runs = new Set(
+      Array.from({ length: 20 }, () =>
+        freshAddresses('box@example.test')('invite')
+      )
+    )
+    expect(runs.size).equals(20)
+    // A label too long for the local part is cut; the nonce and count stay.
+    const long = address('x'.repeat(100))
+    expect(long.split('@')[0]).has.length(64)
+    expect(long).matches(/^box\+x+-a1b2c3-4@example\.test$/)
+    expect(() => freshAddresses('box+x@example.test')).to.throw()
   })
 })
 

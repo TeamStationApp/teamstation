@@ -3,7 +3,6 @@ import { randomUUID } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { testAddress } from '../../src/server/dev/fixtures/address'
 import { crashApp, refuseUnreachable, styleScript } from '../faults/apply'
 import { FAULTS } from '../faults/catalogue'
 import { openMobileBrowser } from '../rigs/mobileWeb'
@@ -35,6 +34,7 @@ import { browserClassOf, deviceClassOf, readGoldenSuite } from './goldens'
 import type { ServerError } from './invariants'
 import { Budget, judgeHasAuthority } from './judge'
 import type { MaestroDevice } from './maestro'
+import { freshAddresses } from './mail'
 import { ROOT } from './manifest'
 import {
   BlockedError,
@@ -936,7 +936,7 @@ export async function runScenario(
           await signInOnAnySurface(target.device, account)
         return account
       },
-      address: label => testAddress(HARNESS_MAILBOX, label),
+      address: freshAddresses(HARNESS_MAILBOX),
       mail: async (address, from, options = {}) => {
         if (control == null) {
           throw new BlockedError('this stack has no mail capture to read')
