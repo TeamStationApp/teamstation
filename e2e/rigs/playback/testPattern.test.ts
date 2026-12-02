@@ -26,6 +26,17 @@ describe('playback probe: test pattern', function () {
     assert.equal(args[args.length - 1], 'out.mp4')
   })
 
+  it("escapes a name's backslashes before its colons, for drawtext", function () {
+    const text = patternArgs({
+      label: 'a\\b:c',
+      startMs: 0,
+      durationSec: 60,
+      out: 'out.mp4',
+      fontfile: 'font.ttc'
+    }).join(' ')
+    assert.ok(text.includes("text='a\\\\\\\\b\\:c'"))
+  })
+
   it('sends it live as FLV, and encodes it with libx265 where there is no VideoToolbox', function () {
     const live = patternArgs({
       label: 'Home',

@@ -95,7 +95,7 @@ export interface EncodeOptions {
 
 /** drawtext's own escaping for text that contains `:` and `\`. */
 function drawText(text: string): string {
-  return text.replace(/\\/g, '\\\\\\\\').replace(/:/g, '\\:')
+  return text.replace(/[\\:]/g, char => (char === '\\' ? '\\\\\\\\' : '\\:'))
 }
 
 /**
