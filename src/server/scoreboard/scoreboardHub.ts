@@ -111,6 +111,9 @@ interface Room {
   recheck?: ReturnType<typeof setTimeout>
 }
 
+/** The upgrade header that names a socket's worker on an e2e stack (TS_E2E_WORKER_HEADER=1). */
+export const WORKER_HEADER = 'x-teamstation-worker'
+
 export interface ScoreboardHubOptions {
   db: Kysely<Database>
   store: ScoreboardStore
@@ -189,6 +192,13 @@ export function makeScoreboardHub(
   const holdReader = setInterval(readHold, SETTINGS_MS)
   holdReader.unref?.()
   const wss = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024 })
+  // On an e2e stack (TS_E2E_WORKER_HEADER=1) a socket's upgrade names the
+  // worker process that holds it, so a test can tell the API's workers apart.
+  if (process.env.TS_E2E_WORKER_HEADER === '1') {
+    wss.on('headers', headers => {
+      headers.push(`${WORKER_HEADER}: ${process.pid}`)
+    })
+  }
   const rooms = new Map<string, Room>()
   const everyone = new Set<Member>()
   /** One hold per game, armed only by a publisher's own pitch speed. */

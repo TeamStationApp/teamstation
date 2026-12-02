@@ -1,4 +1,4 @@
-import { createServer, type Server } from 'node:http'
+import { createServer, type IncomingHttpHeaders, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 
 import { expect } from 'chai'
@@ -25,7 +25,7 @@ import {
 import type { Database } from '../db/database'
 import { attachScoreboard } from './attachScoreboard'
 import { computeBoardTimeline, makeBoardTimelineCache } from './boardTimeline'
-import { makeScoreboardHub } from './scoreboardHub'
+import { makeScoreboardHub, WORKER_HEADER } from './scoreboardHub'
 import { logScoreboard } from './scoreboardLog'
 import {
   makeScoreboardStore,
@@ -344,6 +344,28 @@ describe('the scoreboard log', function () {
     if (process.env.SCOREBOARD_EXIT_PROOF === '1') {
       for (const exchange of proof) console.log(JSON.stringify(exchange))
     }
+  })
+
+  it('names the worker in a socket upgrade on an e2e stack, and only there', async () => {
+    const headersOf = async (probe: Probe): Promise<IncomingHttpHeaders> =>
+      await new Promise(resolve =>
+        probe.socket.once('upgrade', response => {
+          resolve(response.headers)
+        })
+      )
+    const gameId = await newGame()
+    const plain = await startWorker()
+    const quiet = connect(`${plain.url}/${gameId}/socket`)
+    expect((await headersOf(quiet))[WORKER_HEADER]).equals(undefined)
+    process.env.TS_E2E_WORKER_HEADER = '1'
+    let named: Worker
+    try {
+      named = await startWorker()
+    } finally {
+      delete process.env.TS_E2E_WORKER_HEADER
+    }
+    const told = connect(`${named.url}/${gameId}/socket`)
+    expect((await headersOf(told))[WORKER_HEADER]).equals(String(process.pid))
   })
 
   it('announces a committed exit reading when refreshing the scored pitch fails', async () => {

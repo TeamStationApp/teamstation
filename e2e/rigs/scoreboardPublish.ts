@@ -262,3 +262,81 @@ export async function override(
     { type: 'overrides', data: overrides }
   ])
 }
+
+/**
+ * The upgrade header an e2e stack's API puts on a scoreboard socket, naming
+ * the worker process that holds it (TS_E2E_WORKER_HEADER=1, the server's
+ * WORKER_HEADER).
+ */
+export const STACK_WORKER_HEADER = 'x-teamstation-worker'
+
+/** A scoreboard socket the harness opened, the API worker holding it, and what it has been sent. */
+export interface WorkerSocket {
+  socket: WebSocket
+  /** The worker, from the upgrade's header; undefined on a stack that names none. */
+  worker: string | undefined
+  messages: unknown[]
+}
+
+/**
+ * Opens a scoreboard socket from the harness (not a browser, which cannot
+ * read an upgrade's headers) and resolves once it is open, with the worker
+ * that took it. A refused upgrade rejects with its status.
+ */
+export async function openOnWorker(
+  url: string,
+  token = ''
+): Promise<WorkerSocket> {
+  const socket = new WebSocket(url, {
+    headers: token === '' ? {} : { authorization: `Bearer ${token}` }
+  })
+  const opened: WorkerSocket = { socket, worker: undefined, messages: [] }
+  socket.on('message', data => {
+    opened.messages.push(JSON.parse((data as Buffer).toString('utf8')))
+  })
+  socket.on('upgrade', response => {
+    const header = response.headers[STACK_WORKER_HEADER]
+    opened.worker = Array.isArray(header) ? header[0] : header
+  })
+  await new Promise<void>((resolve, reject) => {
+    socket.once('open', () => {
+      resolve()
+    })
+    socket.once('unexpected-response', (_request, response) => {
+      reject(new Error(`${url} refused the socket: ${response.statusCode}`))
+    })
+    socket.once('error', reject)
+  })
+  return opened
+}
+
+/**
+ * Opens sockets to `url` until one is held by a worker that is not `not`,
+ * closing the ones that landed on it; at most `tries` sockets. The API's
+ * workers share connections round-robin, so a second worker comes within a
+ * few tries on a stack with more than one; a stack whose sockets name no
+ * worker, or only one, fails naming what it saw.
+ */
+export async function openOnOtherWorker(
+  url: string,
+  token: string,
+  not: string,
+  tries = 16
+): Promise<WorkerSocket> {
+  const seen = new Set<string>()
+  for (let i = 0; i < tries; i++) {
+    const opened = await openOnWorker(url, token)
+    if (opened.worker == null) {
+      opened.socket.close()
+      throw new Error(
+        `${url}: the socket names no worker (no ${STACK_WORKER_HEADER} header: is the stack's API started with TS_E2E_WORKER_HEADER=1?)`
+      )
+    }
+    if (opened.worker !== not) return opened
+    seen.add(opened.worker)
+    opened.socket.close()
+  }
+  throw new Error(
+    `${url}: ${tries} sockets all landed on worker ${[...seen].join(', ')}, never another`
+  )
+}
