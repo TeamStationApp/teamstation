@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 
 import { retryWhileBusy } from '../../../core/busyRetry'
+import { launchAppFresh } from '../../../core/cloudPhone'
 import type { FixtureAccount } from '../../../core/fixtures'
 import { BlockedError } from '../../../core/result'
 import {
@@ -57,7 +58,7 @@ async function openPasswordForm(
     ctx.surface === 'ios-app' ? 'teamstation-ios' : 'teamstation-android'
   )
   const m = await ctx.attach('user', { appId })
-  await m.launchApp({ appId, clearState: true })
+  await launchAppFresh(m, { appId })
   await pointAtStack(m, ctx.stack.origin, appId)
   await ctx.signIn('player')
   await control.sql('UPDATE users SET password_hash = NULL WHERE id = $1', [

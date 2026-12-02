@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 
 import { navTab } from '../../../../src/test/navTab.e2e'
+import { launchAppFresh } from '../../../core/cloudPhone'
 import { eventually } from '../../../core/readback'
 import { BlockedError } from '../../../core/result'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
@@ -44,7 +45,7 @@ async function androidApp(
 ): Promise<{ m: any; appId: string }> {
   const appId = ctx.app('teamstation-android')
   const m = await ctx.attach('phone', { appId })
-  await m.launchApp({ appId, clearState: true })
+  await launchAppFresh(m, { appId })
   await pointAtStack(m, ctx.stack.origin, appId)
   await ctx.signIn('admin', m)
   return { m, appId }

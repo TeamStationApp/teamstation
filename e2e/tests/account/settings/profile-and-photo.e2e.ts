@@ -3,7 +3,6 @@ import { writeFile } from 'node:fs/promises'
 import { expect } from 'chai'
 
 import { eventually } from '../../../core/readback'
-import { BlockedError } from '../../../core/result'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { stackMedia } from '../../../rigs/media/stackSpace'
 import {
@@ -32,17 +31,6 @@ import {
 
 const PICTURE_INPUT = 'input[aria-label="Choose profile picture"]'
 
-/**
- * Stops the scenario at its upload, which waits on maestro-d: everything
- * before it runs and is checked, and the upload after it runs once the fix
- * lands and this goes.
- */
-function uploadWaitsOnLane0(): void {
-  throw new BlockedError(
-    'waiting on lane 0: maestro-d browser uploadFile does not intercept the file chooser (headless Chromium cancels it, so the hidden input is gone)'
-  )
-}
-
 async function openAccount(ctx: HarnessContext, size = PHONE): Promise<Opened> {
   const opened = await openSettings(ctx, { size })
   await opened.web.m.openLink({ link: `${opened.origin}/account` })
@@ -57,8 +45,9 @@ async function choosePicture(
 ): Promise<void> {
   const file = ctx.artifact('profile.webp')
   await writeFile(file, Buffer.from(TEST_PICTURE_WEBP, 'base64'))
+  // The tap opens the input's chooser, which maestro-d holds open (3.4.7),
+  // so the input stays in the page for the upload to fill.
   await tap(opened.web, 'Add Photo')
-  uploadWaitsOnLane0()
   await opened.web.m.uploadFile({
     css: PICTURE_INPUT,
     path: file,

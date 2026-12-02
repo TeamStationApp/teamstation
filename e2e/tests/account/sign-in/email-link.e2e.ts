@@ -1,5 +1,6 @@
 import { expect } from 'chai'
 
+import { launchAppFresh } from '../../../core/cloudPhone'
 import { BlockedError } from '../../../core/result'
 import { EMAIL_FIELD, signedInMark } from '../../../core/signIn'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
@@ -36,7 +37,7 @@ async function signedOutApp(
     ctx.surface === 'ios-app' ? 'teamstation-ios' : 'teamstation-android'
   )
   const m = await ctx.attach('user', { appId })
-  await m.launchApp({ appId, clearState: true })
+  await launchAppFresh(m, { appId })
   await pointAtStack(m, ctx.stack.origin, appId)
   await m.extendedWaitUntil({
     visible: { text: 'Sign in to TeamStation' },
