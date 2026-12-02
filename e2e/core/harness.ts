@@ -7,6 +7,7 @@ import { crashApp, refuseUnreachable, styleScript } from '../faults/apply'
 import { FAULTS } from '../faults/catalogue'
 import { openMobileBrowser } from '../rigs/mobileWeb'
 import { signedInAlready } from './accountSession'
+import { appLinksFor } from './appLinks'
 import {
   applyEmulation,
   browserFor,
@@ -14,6 +15,7 @@ import {
   deviceMetricsResizer,
   type Emulation
 } from './browserCdp'
+import { browserPermissions } from './browserPermission'
 import { placement, platformOf, REAL_ONLY } from './capabilities'
 import {
   type AiRuntime,
@@ -808,6 +810,25 @@ export async function runScenario(
       }
     }
 
+    const permissions = browserPermissions({
+      surface,
+      origin: handoff.stack.origin,
+      degrade: reason => {
+        degradations.push(reason)
+      }
+    })
+    const appLinks = (role?: string): ReturnType<HarnessContext['appLinks']> =>
+      appLinksFor(
+        {
+          specId: spec.id,
+          surface,
+          kinds: needs.apps,
+          apps: handoff.apps,
+          devices: handoff.devices
+        },
+        role
+      )
+
     const ctx: HarnessContext = {
       scenarioId: id,
       surface,
@@ -876,6 +897,7 @@ export async function runScenario(
         let connected:
           Awaited<ReturnType<typeof connectToMaestroChromium>> | undefined
         const close = async (): Promise<void> => {
+          permissions.closed(m)
           await connected?.browser.disconnect().catch(() => undefined)
           await m.detach().catch(() => undefined)
         }
@@ -899,6 +921,7 @@ export async function runScenario(
             resize: deviceMetricsResizer(page, emulation),
             close
           }
+          await permissions.opened(session, browser)
           sessions.push(session)
           watch(m, { deviceClass: session.deviceClass })
           return session
@@ -907,6 +930,14 @@ export async function runScenario(
           throw error
         }
       },
+      browserPermission: permissions.set,
+      get appLinkOrigin() {
+        return appLinks().origin
+      },
+      get appLinkScheme() {
+        return appLinks().scheme
+      },
+      appLinks,
       lastDevice: () => {
         const target = targets[targets.length - 1]
         if (target == null) throw new HarnessError('No device is attached yet')

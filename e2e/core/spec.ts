@@ -265,6 +265,78 @@ export interface HarnessContext extends E2eContext {
   app: (kind: string) => string
   /** A dump world's testing account for `role`. */
   account: (role: string) => DumpAccount
+  /**
+   * Sets a browser permission for the stack's origin, as a person's answer
+   * to the browser's question would: `prompt` is not yet asked, and is every
+   * browser's state until set. CDP `Browser.setPermission` on the connection
+   * the harness holds to the Chromium maestro-d opened; for `notifications`,
+   * the page's `Notification.permission` reads `granted`, `denied` or
+   * `default`, and `push` follows it.
+   *
+   * Given `on` (a browser `ctx.browser` returned, or its `m`), that browser
+   * alone, on any surface. Without it, the surface's own browser: on
+   * `web-chromium`, every browser `ctx.browser` opened and every one it opens
+   * later in the scenario, before its first page, so a scenario may set it
+   * before opening one. Safari on an iPhone, Chrome on an Android phone and
+   * the apps have no way to set it: the run is blocked, naming the surface
+   * ("notification permission is not settable on web-safari-ios"), unless
+   * `optional`, which degrades the run with that reason and answers false.
+   * Answers true once set. `e2e/core/browserPermission.ts`.
+   */
+  browserPermission: (
+    permission: BrowserPermission,
+    setting: PermissionSetting,
+    options?: PermissionOptions
+  ) => Promise<boolean>
+  /**
+   * The https origin the installed phone build claims for its app links
+   * (iOS universal links and Android App Links): the `TS_APP_ORIGIN` its
+   * Mason build was made with (`Masonfile.ts`), found by the app id the
+   * caller passed; `https://develop.teamstation.app` for every develop build,
+   * whichever server it talks to. The surface's build, as `appLinks()`; a
+   * spec or run without one throws, saying why.
+   */
+  readonly appLinkOrigin: string
+  /**
+   * The custom scheme only the installed phone build claims, as a link's
+   * start: `teamstation-develop://` for the develop app (the stable app's is
+   * `teamstation://`). As `appLinks()`.
+   */
+  readonly appLinkScheme: string
+  /**
+   * The app links of the phone build installed for `role`, or without one
+   * the surface's (`ios-app` and `web-safari-ios` the iOS kind's,
+   * `android-app` and `web-chrome-android` the Android kind's; on
+   * `web-chromium`, what every phone kind the spec declares agrees on).
+   * Blocks for an app id no phone build has, or an Apple TV's role.
+   * `e2e/core/appLinks.ts`.
+   */
+  appLinks: (role?: string) => AppLinks
+}
+
+/** A browser permission `ctx.browserPermission` sets, by its CDP descriptor name. */
+export type BrowserPermission = 'notifications'
+
+/** A person's answer to a browser's permission question; `prompt` is none yet. */
+export type PermissionSetting = 'granted' | 'denied' | 'prompt'
+
+export interface PermissionOptions {
+  /** A browser `ctx.browser` returned, or its `m`; the surface's own browser when absent. */
+  on?: unknown
+  /** Degrades the run, answering false, where the surface cannot set it, rather than blocking. */
+  optional?: boolean
+}
+
+/** The links a TeamStation phone build answers, from its Mason build config. */
+export interface AppLinks {
+  /** The app id the caller passed for the build. */
+  appId: string
+  /** Its universal links' and App Links' https origin, without a trailing slash. */
+  origin: string
+  /** Its own custom scheme, as a link's start (`teamstation-develop://`). */
+  scheme: string
+  /** Every custom scheme it claims, without `://`; `scheme` is the last. */
+  schemes: string[]
 }
 
 export type HarnessScenario = (ctx: HarnessContext) => Promise<void>
