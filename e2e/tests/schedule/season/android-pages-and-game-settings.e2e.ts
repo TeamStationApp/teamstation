@@ -39,6 +39,37 @@ function flatten(node: Node): Node[] {
   return [node, ...(node.children ?? []).flatMap(flatten)]
 }
 
+/**
+ * A container a tap is confined to, by its resource id: maestro-d's
+ * `childOf` keeps the elements whose bounds lie inside the container's.
+ */
+interface Scope {
+  id: string
+}
+
+/**
+ * The season's own section strip (`StickySectionLayout.native.tsx` gives it
+ * this test id; `SeasonPresentation.tsx` puts its `PillTabs` in it). Its
+ * Schedule and Videos tabs share their names with the app's tab bar, which
+ * comes first in the hierarchy, so a season tab is always tapped inside it.
+ */
+const SEASON_SECTIONS: Scope = { id: 'sticky-season-sections' }
+
+/** The nodes inside `scope`'s bounds, as maestro-d's `childOf` keeps them. */
+function inside(nodes: Node[], scope: Scope | undefined): Node[] {
+  if (scope == null) return nodes
+  const outer = nodes.find(n => n.id === scope.id && n.bounds != null)?.bounds
+  if (outer == null) throw new Error('Native container missing: ' + scope.id)
+  return nodes.filter(
+    n =>
+      n.bounds != null &&
+      n.bounds.x >= outer.x &&
+      n.bounds.y >= outer.y &&
+      n.bounds.x + n.bounds.width <= outer.x + outer.width &&
+      n.bounds.y + n.bounds.height <= outer.y + outer.height
+  )
+}
+
 /** The Android app, launched fresh on the stack and signed in as the admin. */
 async function androidApp(
   ctx: HarnessContext
@@ -82,29 +113,32 @@ function band(nodes: Node[]): {
         n =>
           n.bounds != null &&
           n.bounds.y > height / 2 &&
-          ['Home', 'Videos', 'Schedule', 'Search'].includes(n.text ?? '')
+          // The tab bar by its test id (`AppNavCapsule.tsx`): its labels are
+          // also the season strip's Schedule and Videos tabs.
+          n.id === 'tab-bar-capsule'
       )
       .map(n => n.bounds!.y)
   )
   return { top, bottom, width, height }
 }
 
-/** Taps `text` once it sits clear of the header and the tab bar. */
-async function nativeTap(m: any, text: string): Promise<void> {
-  if (text === 'Search') {
-    await m.tapOn({ text, timeout: 15000 })
-    return
-  }
+/**
+ * Taps `text` once it sits clear of the header and the tab bar; with
+ * `scope`, only the `text` inside that container (a season tab, never the
+ * tab bar's item of the same name).
+ */
+async function nativeTap(m: any, text: string, scope?: Scope): Promise<void> {
+  const element = scope == null ? { text } : { text, childOf: scope }
   try {
     await m.scrollUntilVisible({
-      element: { text },
+      element,
       centerElement: true,
       maxScrolls: 6,
       timeout: 7000
     })
   } catch {
     await m.scrollUntilVisible({
-      element: { text },
+      element,
       centerElement: true,
       direction: 'UP',
       maxScrolls: 20,
@@ -113,7 +147,9 @@ async function nativeTap(m: any, text: string): Promise<void> {
   }
   for (let attempt = 0; attempt < 4; attempt++) {
     const nodes = flatten(await m.hierarchy())
-    const node = nodes.find(n => n.text === text && n.bounds != null)
+    const node = inside(nodes, scope).find(
+      n => n.text === text && n.bounds != null
+    )
     if (node?.bounds == null) throw new Error('Native action missing: ' + text)
     const { top, bottom } = band(nodes)
     const center = node.bounds.y + node.bounds.height / 2
@@ -125,7 +161,7 @@ async function nativeTap(m: any, text: string): Promise<void> {
       await m.swipe({ start: '50%,75%', end: '50%,35%', duration: 400 })
       continue
     }
-    await m.tapOn({ text, timeout: 15000 })
+    await m.tapOn({ ...element, timeout: 15000 })
     return
   }
   throw new Error('Native action is obscured by navigation: ' + text)
@@ -230,7 +266,7 @@ export default defineHarness({
       await m.assertVisible({ text: 'Discover', timeout: 15000 })
       await open(`/groups/season/${s.ids.season}`)
       await m.assertVisible({ text: 'In-Season', timeout: 15000 })
-      await nativeTap(m, 'Schedule')
+      await nativeTap(m, 'Schedule', SEASON_SECTIONS)
       await nativeTap(m, 'Upcoming')
       await m.assertVisible({ text: 'Pending approval', timeout: 15000 })
       const pendingAction = flatten(await m.hierarchy()).find(
@@ -275,15 +311,20 @@ export default defineHarness({
         endY: Math.round(strip.y + strip.height / 2),
         duration: 450
       })
+      // The strip's own Teams tab, in its row, wherever the swipe left it.
       const teamsTab = flatten(await m.hierarchy()).find(
-        n => n.text === 'Teams'
+        n =>
+          n.text === 'Teams' &&
+          n.bounds != null &&
+          n.bounds.y >= strip.y &&
+          n.bounds.y + n.bounds.height <= strip.y + strip.height
       )
       if (teamsTab?.bounds == null)
         throw new Error('Native Teams tab is missing after horizontal swipe')
       expect(teamsTab.bounds.x + teamsTab.bounds.width).at.most(
         strip.x + strip.width
       )
-      await nativeTap(m, 'Teams')
+      await nativeTap(m, 'Teams', SEASON_SECTIONS)
       await m.scrollUntilVisible({
         element: { text: 'EXHIBITION TEAMS' },
         centerElement: true,
