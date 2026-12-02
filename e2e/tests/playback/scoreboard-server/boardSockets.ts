@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 import { WebSocket } from 'ws'
 
+import { withNamedSides } from '../../../../src/common/openSides'
 import type { ScoreboardState } from '../../../../src/common/scoreboard'
 import type { FixtureManifest } from '../../../../src/server/dev/fixtures/accounts'
 import type { HarnessContext } from '../../../core/spec'
@@ -188,7 +189,7 @@ export async function scoringSession(
   const { startingSetup, teamsOf } =
     await import('../../../../src/common/scoring/startingSetup')
   const client = new TeamStationClient({ baseUrl: apiOf(ctx), token })
-  const game = await client.game(gameId)
+  const game = withNamedSides(await client.game(gameId))
   const [away, home] = await Promise.all([
     client.roster(game.awayTeamId),
     client.roster(game.homeTeamId)
