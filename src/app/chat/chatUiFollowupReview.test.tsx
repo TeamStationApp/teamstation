@@ -6287,8 +6287,14 @@ async function stationaryHoldPane(): Promise<{
   target: HTMLElement
   pulses: number[]
   engine: ReviewEngine
-  scroll: (x: number, y: number, height?: number) => void
+  scroll: (
+    x: number,
+    y: number,
+    height?: number,
+    platform?: 'ios' | 'android'
+  ) => void
   drag: () => void
+  momentum: (platform: 'ios' | 'android') => void
 }> {
   const engine = new ReviewEngine()
   engine.update('cnv_aurora', { messages: [original()] })
@@ -6337,6 +6343,7 @@ async function stationaryHoldPane(): Promise<{
     reading.node
   ) as ScrollCallbacks & {
     onScrollBeginDrag: () => void
+    onMomentumScrollBegin: () => void
   }
   await act(async () => {
     await wait(150)
@@ -6353,7 +6360,7 @@ async function stationaryHoldPane(): Promise<{
     target,
     engine,
     pulses,
-    scroll: (x, y, height = 2200) => {
+    scroll: (x, y, height = 2200, platform = 'ios') => {
       const descriptor = Object.getOwnPropertyDescriptor(
         ReactNative.Platform,
         'OS'
@@ -6361,7 +6368,7 @@ async function stationaryHoldPane(): Promise<{
       try {
         Object.defineProperty(ReactNative.Platform, 'OS', {
           ...descriptor,
-          value: 'ios'
+          value: platform
         })
         callbacks.onScroll!({
           nativeEvent: {
@@ -6376,6 +6383,21 @@ async function stationaryHoldPane(): Promise<{
     },
     drag: () => {
       callbacks.onScrollBeginDrag()
+    },
+    momentum: platform => {
+      const descriptor = Object.getOwnPropertyDescriptor(
+        ReactNative.Platform,
+        'OS'
+      )!
+      try {
+        Object.defineProperty(ReactNative.Platform, 'OS', {
+          ...descriptor,
+          value: platform
+        })
+        callbacks.onMomentumScrollBegin()
+      } finally {
+        Object.defineProperty(ReactNative.Platform, 'OS', descriptor)
+      }
     }
   }
 }
@@ -6535,6 +6557,40 @@ describe('stationary message hold after scrolling', function () {
         document.querySelector('[data-testid="chat-message-spotlight"]')
       ).equals(null)
     })
+
+  it('keeps an Android hold while an older page moves the offset and holds the rows still', async function () {
+    const { target, scroll, pulses } = await stationaryHoldPane()
+    const callbacks = renderedPressCallbacks(target)
+    await nativePress(callbacks, 'onPressIn', contact(1000))
+    await act(async () => {
+      // Android keeps the on-screen rows still for a page added above them by
+      // moving the offset itself: 300 more content, 300 further down.
+      scroll(0, 1000, 2500, 'android')
+    })
+    await nativePress(callbacks, 'onLongPress', contact(1550))
+    expect(pulses, 'The list moving itself is not the reader').deep.equals([8])
+    expect(
+      document.querySelector('[data-testid="chat-message-spotlight"]')
+    ).not.equals(null)
+    await settleChatMessageActions('open')
+    expect(button('Reply')).not.equals(undefined)
+  })
+
+  it('cancels an armed Android hold when the reader starts momentum or a wheel', async function () {
+    const { target, momentum, scroll, pulses } = await stationaryHoldPane()
+    const callbacks = renderedPressCallbacks(target)
+    await nativePress(callbacks, 'onPressIn', contact(1000))
+    await act(async () => {
+      // Android sends a wheel's offset first, then its momentum begin.
+      scroll(0, 760, 2200, 'android')
+      momentum('android')
+    })
+    await nativePress(callbacks, 'onLongPress', contact(1500))
+    expect(pulses).deep.equals([])
+    expect(
+      document.querySelector('[data-testid="chat-message-spotlight"]')
+    ).equals(null)
+  })
 
   it('cancels an armed hold on explicit drag before the offset changes', async function () {
     const { target, drag, pulses } = await stationaryHoldPane()
