@@ -1792,25 +1792,6 @@
       "needs": "android-phone"
     }
   ],
-  "mobile/test/teamStationAppSignInLink.e2e.ts": [
-    {
-      "label": "E5-ios",
-      "env": {
-        "TS_E2E_PLATFORM": "ios"
-      },
-      "needs": "ios-sim",
-      "blocked": "TS_API_BASE_URL must be a seat: 'whose TS_API_BASE_URL is the seat: a Mason build'"
-    },
-    {
-      "label": "E6-android",
-      "env": {
-        "TS_E2E_PLATFORM": "android",
-        "APP_LINKS_USER_SELECTION": "1"
-      },
-      "needs": "android-phone",
-      "blocked": "same seat"
-    }
-  ],
   "mobile/test/teamStationAppSceneLifecycle.e2e.ts": [
     {
       "label": "phone",
@@ -2075,46 +2056,6 @@
       "blocked": "same"
     }
   ],
-  "src/app/autoSchedulerFixes.e2e.ts": [
-    {
-      "label": "full-pass",
-      "args": [
-        "--only",
-        "F10"
-      ],
-      "needs": "web"
-    }
-  ],
-  "src/app/deviceAutoSchedulerIOS.e2e.ts": [
-    {
-      "label": "ipad",
-      "needs": "ipad-sim",
-      "env": {
-        "TS_AUTO_SCHEDULER_IOS_PORT": "8095"
-      }
-    }
-  ],
-  "src/app/autoSchedulerFixesIOS.e2e.ts": [
-    {
-      "label": "I1-I3-I4",
-      "args": [
-        "--only",
-        "I1,I3,I4"
-      ],
-      "needs": "ios-phone"
-    },
-    {
-      "label": "I2",
-      "args": [
-        "--only",
-        "I2"
-      ],
-      "env": {
-        "TS_AUTO_SCHEDULER_IOS_RELEASE": "1"
-      },
-      "needs": "ios-phone"
-    }
-  ],
   "src/app/stream/streamManagement.e2e.ts": [
     {
       "label": "E2",
@@ -2153,74 +2094,6 @@
       "needs": "android-phone"
     }
   ],
-  "src/app/settingsCleanup.e2e.ts": [
-    {
-      "label": "account",
-      "needs": "web"
-    },
-    {
-      "label": "E14",
-      "args": [
-        "E14"
-      ],
-      "needs": "web"
-    },
-    {
-      "label": "E11",
-      "args": [
-        "E11"
-      ],
-      "needs": "web"
-    },
-    {
-      "label": "E8",
-      "args": [
-        "E8"
-      ],
-      "needs": "web"
-    },
-    {
-      "label": "E4",
-      "args": [
-        "E4"
-      ],
-      "needs": "web"
-    },
-    {
-      "label": "E27-live",
-      "args": [
-        "E27"
-      ],
-      "needs": "web"
-    }
-  ],
-  "src/app/googleProviderConsistency.e2e.ts": [
-    {
-      "label": "default",
-      "needs": "web"
-    },
-    {
-      "label": "live",
-      "args": [
-        "--live"
-      ],
-      "needs": "web"
-    }
-  ],
-  "src/server/umpires/leaderboardPages.e2e.ts": [
-    {
-      "label": "default",
-      "needs": "none"
-    },
-    {
-      "label": "tess-index",
-      "args": [
-        "--tess-index"
-      ],
-      "needs": "none"
-    }
-  ],
-  "src/test/apiKeyChannels.e2e.ts": [],
   "src/app/screens/homeCoalesce.e2e.ts": [
     {
       "label": "coalesce",
@@ -3065,12 +2938,6 @@
       "needs": "android-phone"
     }
   ],
-  "src/app/screens/signInReturn.e2e.ts": [
-    {
-      "label": "ios-sim",
-      "needs": "ios-sim"
-    }
-  ],
   "src/app/screens/statsMembership.e2e.ts": [
     {
       "label": "ios-sim",
@@ -3161,12 +3028,6 @@
       "needs": "ios-phone"
     }
   ],
-  "src/app/seasonGameRefinementsNative.e2e.ts": [
-    {
-      "label": "android-phone",
-      "needs": "android-phone"
-    }
-  ],
   "src/app/scoring/gameRosterLayout.e2e.ts": [
     {
       "label": "phone-width",
@@ -3198,13 +3059,6 @@
       }
     }
   ],
-  "src/app/userIds.e2e.ts": [
-    {
-      "label": "web",
-      "needs": "web",
-      "blocked": "TS_USER_IDS_FIXTURE (player and scorer ids, game, team and password files) has no producer in the repository"
-    }
-  ],
   "mobile/test/teamStationTvDeepLink.e2e.ts": [
     {
       "label": "ios-phone",
@@ -3225,15 +3079,6 @@
         "grid"
       ],
       "needs": "mac-display"
-    }
-  ],
-  "src/app/umpireBefore.e2e.ts": [
-    {
-      "label": "web",
-      "needs": "web",
-      "env": {
-        "TS_UMPIRE_WEB": "dist"
-      }
     }
   ],
   "src/app/scoring/scoringOverrides.e2e.ts": [
@@ -3297,12 +3142,6 @@
     }
   ],
   "src/app/player/liveOutage.e2e.ts": [
-    {
-      "label": "web",
-      "needs": "hevc"
-    }
-  ],
-  "src/app/settingsCleanup2.e2e.ts": [
     {
       "label": "web",
       "needs": "hevc"
