@@ -13,6 +13,10 @@ import { join } from 'node:path'
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import {
+  checkWebPush,
+  type WebPushSettings
+} from '../../src/server/push/webPush'
 import { asServerConfig } from '../../src/server/serverConfigSchema'
 import { MAIL_PORT } from './mailCapture'
 import {
@@ -21,7 +25,9 @@ import {
   MAIL_FROM,
   makeMailCert,
   rewriteConfigFile,
-  standInConfig
+  standInConfig,
+  vapidPair,
+  WEB_PUSH_SUBJECT
 } from './stackConfig'
 
 const PLACES = '127.0.0.1:9300'
@@ -61,6 +67,39 @@ describe('a stack’s server config, pointed at the captures', function () {
     const parsed = asServerConfig(config)
     expect(parsed.smtp.caFile).equals('/srv/e2e/app/.e2eMailCapture/cert.pem')
     expect(parsed.push?.logFile).equals('/srv/e2e/log/push.log')
+  })
+
+  it('gives a stack without a complete webPush a VAPID pair the server signs with', function () {
+    const made = standInConfig(
+      { push: { webPush: { publicKey: 'pub' } } },
+      PLACES,
+      {
+        pushLog: '/l'
+      }
+    )
+    const webPush = (made.push as { webPush: WebPushSettings }).webPush
+    expect(webPush.subject).equals(WEB_PUSH_SUBJECT)
+    expect(WEB_PUSH_SUBJECT).equals(`mailto:${MAIL_FROM}`)
+    checkWebPush(webPush)
+    // A fresh pair for each stack, and the server's schema takes it.
+    const other = standInConfig({}, PLACES, { pushLog: '/l' })
+    expect(
+      (other.push as { webPush: WebPushSettings }).webPush.publicKey
+    ).not.equals(webPush.publicKey)
+    expect(asServerConfig(made).push?.webPush?.publicKey).equals(
+      webPush.publicKey
+    )
+    // The pair maker is the one given.
+    const given = standInConfig({}, PLACES, { pushLog: '/l' }, () => ({
+      publicKey: 'p',
+      privateKey: 'k'
+    }))
+    expect((given.push as { webPush: unknown }).webPush).deep.equals({
+      publicKey: 'p',
+      privateKey: 'k',
+      subject: WEB_PUSH_SUBJECT
+    })
+    expect(vapidPair().publicKey).length(87)
   })
 
   it('leaves mail and pushes as they were without a capture', function () {
@@ -142,9 +181,9 @@ describe('a stack’s server config, pointed at the captures', function () {
       expect(config.listenPort).equals(9100)
       expect(config.googlePlaces.baseUrl).equals(`http://${PLACES}`)
       expect(config.smtp.caFile).equals(join(app, MAIL_CAPTURE_DIR, 'cert.pem'))
-      expect(config.push).deep.equals({
-        logFile: join(root, 'log', 'push.log')
-      })
+      expect(config.push.logFile).equals(join(root, 'log', 'push.log'))
+      // No webPush in the written config: the stack makes a pair of its own.
+      checkWebPush(config.push.webPush)
 
       writeFileSync(file, JSON.stringify({ listenPort: 9100 }))
       const said: unknown[] = []
