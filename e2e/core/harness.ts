@@ -486,6 +486,9 @@ export function stackControl(
       })) as FixtureManifest,
     rateLimits: async body => await call('POST', 'rate-limits', body ?? {}),
     restartApi: async () => await call('POST', 'restart-api', {}),
+    valkey: async key =>
+      await call('GET', `valkey?key=${encodeURIComponent(key)}`),
+    store: async state => await call('POST', 'store', { state }),
     serverLog: async since =>
       (
         (await call('GET', `errors?since=${since}`)) as {

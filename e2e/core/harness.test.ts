@@ -1786,6 +1786,8 @@ describe('the stack control client', function () {
     )
     await control.rateLimits()
     await control.restartApi()
+    await control.valkey('scoreboard:g 1')
+    await control.store('down')
     expect(await control.serverLog(5)).deep.equals([{ status: 500 }])
     expect(await control.apiLog!(6)).deep.equals([
       { at: 6, text: 'worker 1 listening' }
@@ -1803,6 +1805,8 @@ describe('the stack control client', function () {
     expect(seen).deep.equals([
       'POST https://s/__e2e/rate-limits',
       'POST https://s/__e2e/restart-api',
+      'GET https://s/__e2e/valkey?key=scoreboard%3Ag%201',
+      'POST https://s/__e2e/store',
       'GET https://s/__e2e/errors?since=5',
       'GET https://s/__e2e/api-log?since=6',
       'GET https://s/__e2e/jev',

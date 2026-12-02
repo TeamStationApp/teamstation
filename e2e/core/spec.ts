@@ -208,6 +208,22 @@ export interface StackControl {
   seed: (world: string) => Promise<FixtureManifest>
   rateLimits: (body?: unknown) => Promise<unknown>
   restartApi: () => Promise<unknown>
+  /**
+   * One key of the stack's Valkey (`GET valkey?key=`): its TYPE, its value
+   * by type and its PTTL in ms (-1 no expiry, -2 missing).
+   */
+  valkey: (key: string) => Promise<{
+    key: string
+    type: string
+    value: unknown
+    pttl: number
+  }>
+  /**
+   * A store outage (`POST store`): `down` stops the stack's Valkey and
+   * answers once it refuses connections, `up` starts it and answers once it
+   * answers PING again.
+   */
+  store: (state: 'down' | 'up') => Promise<unknown>
   serverLog: (since: number) => Promise<ServerError[]>
   /**
    * The API's log lines the fault server read at or after `since`
