@@ -133,6 +133,13 @@ export interface ScoreboardHubOptions {
    * setting, read again every `SETTINGS_MS`.
    */
   speedHoldMs?: number
+  /**
+   * Called when a socket has been admitted and joined its game's room, from
+   * which point it is sent what the room is sent. A timeline socket is sent
+   * nothing on joining, so a test waits on this before writing what it
+   * should hear about.
+   */
+  onAdmitted?: (gameId: string, kind: string, timeline: boolean) => void
 }
 
 export interface ScoreboardHub {
@@ -623,6 +630,7 @@ export function makeScoreboardHub(
         return { gameId, record, members: new Set(), chain: Promise.resolve() }
       }
       const room = join(gameId, record, member)
+      options.onAdmitted?.(gameId, kind, member.timeline)
       if (kind !== 'publisher' && !member.timeline) {
         enqueue(room, async () => {
           try {

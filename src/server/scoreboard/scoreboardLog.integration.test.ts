@@ -45,6 +45,8 @@ const HOUR = 3_600_000
 interface Worker {
   url: string
   store: ScoreboardStore
+  /** The sockets the hub has admitted, as `gameId kind[ timeline]`. */
+  admitted: string[]
   /** What each of the store's publisher and override writes returned. */
   results: WriteResult[]
   close: () => Promise<void>
@@ -89,13 +91,17 @@ describe('the scoreboard log', function () {
     store.mergeWatcher = recorded(store.mergeWatcher)
     store.writeOverrides = recorded(store.writeOverrides)
     store.resetScoreboard = recorded(store.resetScoreboard)
+    const admitted: string[] = []
     const hub = makeScoreboardHub({
       db: options.db ?? db,
       store,
       subscriber,
       log: line => logged.push(line),
       now,
-      speedHoldMs: options.speedHoldMs
+      speedHoldMs: options.speedHoldMs,
+      onAdmitted: (gameId, kind, timeline) => {
+        admitted.push(`${gameId} ${kind}${timeline ? ' timeline' : ''}`)
+      }
     })
     const server: Server = createServer((req, res) => {
       res.statusCode = 404
@@ -109,6 +115,7 @@ describe('the scoreboard log', function () {
       url: `ws://127.0.0.1:${port}/api/v1/scoreboard`,
       store,
       results,
+      admitted,
       close: async () => {
         await close()
         server.closeAllConnections()
@@ -367,6 +374,11 @@ describe('the scoreboard log', function () {
       runner
     )
     await listener.opened
+    // A timeline socket is sent nothing on joining; a pitch written before
+    // the hub has admitted it announces to nobody.
+    await until('the listener admitted', () =>
+      worker.admitted.includes(`${gameId} viewer timeline`)
+    )
     send(phone, { exitVelocity: 55 })
     await until('timeline notice', () =>
       listener.messages.some(message => message.fromMs === clock)
