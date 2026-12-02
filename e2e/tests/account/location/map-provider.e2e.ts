@@ -95,20 +95,18 @@ export default defineHarness({
       await m.assertVisible({ text: 'Other', timeout: 20000 })
       await m.tapOn({ text: 'Other' })
       await fill(m, 'Title', 'Team dinner')
+      // `fill` brings the field to the middle, so its suggestions are in
+      // view under it once they come. They are waited for, not scrolled to:
+      // on a form already at its foot, a swipe that cannot scroll is a tap,
+      // and one starting on a suggestion chose it (the address became the
+      // place's, its suggestions gone, before "Powered by Google" showed).
       await fill(m, 'Venue name (optional)', 'Harbor')
-      await m.scrollUntilVisible({
-        element: { text: 'Harbor Field' },
-        direction: 'DOWN',
-        centerElement: true
-      })
+      await m.assertVisible({ text: 'Choose Harbor Field', timeout: 20000 })
       await m.tapOn({ text: 'Choose Harbor Field' })
       await fill(m, 'Venue name (optional)', 'Custom venue')
       await fill(m, 'Venue address (optional)', 'Demo Way')
-      await m.scrollUntilVisible({
-        element: { text: 'Powered by Google' },
-        direction: 'DOWN',
-        centerElement: true
-      })
+      await m.assertVisible({ text: 'Powered by Google', timeout: 20000 })
+      await m.assertVisible({ text: 'Choose Harbor Field', timeout: 20000 })
       expect(await page.evaluate(() => document.body.innerText)).not.includes(
         'OpenStreetMap'
       )

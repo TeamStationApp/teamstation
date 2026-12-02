@@ -187,7 +187,9 @@ export async function tap(
   role = 'button',
   timeout = 15000
 ): Promise<void> {
-  const selector = { text: literal(label), role, timeout }
+  // With a role, maestro-d matches the whole accessible name exactly (an
+  // accessibility-tree query), never as a pattern: the label goes as it is.
+  const selector = { text: label, role, timeout }
   try {
     await web.m.tapOn(selector)
   } catch (error) {
@@ -228,7 +230,7 @@ export async function fill(
   )
   if (current !== '') {
     await web.m.tapOn({
-      text: literal(`Clear ${label}`),
+      text: `Clear ${label}`,
       role: 'button',
       timeout: 10000
     })

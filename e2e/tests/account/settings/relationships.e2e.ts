@@ -140,6 +140,13 @@ export default defineHarness({
       await tap(web, 'Cancel')
       expect(await active(ctx, ids.seasonA, ids.teamA)).equals(true)
       await tap(web, end)
+      // Escape closes the sheet on show: pressed before it has opened, it
+      // reaches no sheet, and the sheet then opens and stays.
+      await web.page.waitForSelector(
+        '[aria-label="Confirm end participation"]',
+        { visible: true }
+      )
+      await web.m.waitForAnimationToEnd().catch(() => undefined)
       await web.m.pressKey({ key: 'Escape' })
       await web.page.waitForSelector(
         '[aria-label="Confirm end participation"]',

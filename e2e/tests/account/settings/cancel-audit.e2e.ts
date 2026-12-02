@@ -116,10 +116,11 @@ export default defineHarness({
         'Custom'
       )
       // The date range picker opens under Custom (SeasonTimeFrameScreen),
-      // whose row names the range only when it is no season's.
+      // whose row (ListRow: `title, subtitle`) names the range only when it
+      // is no season's. A role with text matches the whole accessible name
+      // exactly, never as a pattern, so the row is found by its label.
       await opened.web.m.tapOn({
-        text: `${literal('Custom')}(, .*)?`,
-        role: 'button',
+        css: '[role="button"]:is([aria-label="Custom"], [aria-label^="Custom, "])',
         timeout: 15000
       })
       await audit(ctx, opened, 'date-range', 'Use this range')
@@ -260,10 +261,10 @@ export default defineHarness({
         css: '[aria-label^="Choose Away Team,"]',
         timeout: 15000
       })
-      // The row's label carries its subtitle (ListRow: `title, subtitle`).
+      // The row's label carries its subtitle (ListRow: `title, subtitle`),
+      // which says why when it is disabled; by its label's start.
       await web.m.tapOn({
-        text: `${literal('Create Placeholder Team')}, .*`,
-        role: 'button',
+        css: '[role="button"][aria-label^="Create Placeholder Team, "]',
         timeout: 15000
       })
       await audit(ctx, opened, 'placeholder', 'Continue')

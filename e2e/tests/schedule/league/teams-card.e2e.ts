@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/prefer-optional-chain -- Serialized page callbacks cannot capture Sucrase's generated helper functions. */
 import { expect } from 'chai'
 
 import { makeId } from '../../../../src/common/ids'
@@ -116,7 +117,8 @@ export default defineHarness({
               '[aria-label="League settings"] *'
             )
           ].find(node => node.children.length === 0)
-          if (gearGlyph?.parentElement == null)
+          // No `?.` in the page: the test transform's helper is not there.
+          if (gearGlyph == null || gearGlyph.parentElement == null)
             throw new Error('No League settings gear')
           return {
             labels: [team, season, 'Leave'].map(
@@ -277,9 +279,12 @@ export default defineHarness({
       )
       expect(await web.page.$('[data-testid="league-teams-card"]')).equals(null)
       expect(await web.page.$('[aria-label^="Leave "]')).equals(null)
-      await ctx.checkpoint('empty', {
-        expect: [{ text: '.*No teams in this league yet.*' }]
-      })
+      // The admin's window: the visitor's, opened after it, is the default.
+      await ctx.checkpoint(
+        'empty',
+        { expect: [{ text: '.*No teams in this league yet.*' }] },
+        web.m
+      )
     },
     'dark-and-large-text': async () => {
       throw new BlockedError(

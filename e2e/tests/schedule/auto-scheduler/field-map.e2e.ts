@@ -131,6 +131,10 @@ async function webMap(ctx: HarnessContext): Promise<void> {
     readBack: async () => {
       expect(dragged.latitude).greaterThan(start.latitude)
       expect(dragged.longitude).greaterThan(start.longitude)
+      // The saved pin is where the map starts now, and a new start is a new
+      // document (PinMap's frame is keyed by it): its marker comes once
+      // Google's script has drawn it again.
+      await waitInMapFrame(web.page, 'window.pinMarker != null')
       const marker = await inMapFrame<Marker>(web.page, MARKER)
       expect({ lat: marker.lat, lng: marker.lng }).deep.equals({
         lat: dragged.latitude,

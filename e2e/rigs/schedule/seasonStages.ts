@@ -447,8 +447,9 @@ export async function fillLabel(
   const css = `${labelCss(label)}:is(input, textarea)`
   await web.m.tapOn({ css, timeout })
   if (((await fieldValue(web, label)) ?? '') !== '') {
+    // With a role, maestro-d matches the whole name exactly, not as a pattern.
     await web.m.tapOn({
-      text: literal(`Clear ${label}`),
+      text: `Clear ${label}`,
       role: 'button',
       timeout
     })

@@ -551,10 +551,8 @@ export async function setDay(
   start: string,
   end: string
 ): Promise<void> {
-  await m.tapOn({
-    css: `[aria-label^="${cssString(`${list}: ${day}, `)}"]`,
-    timeout: STEP_MS
-  })
+  // A day low in the list can sit under the floating tab bar.
+  await tapUncovered(m, `[aria-label^="${cssString(`${list}: ${day}, `)}"]`)
   await shown(page, 'Done')
   const closed =
     (await page.evaluate(

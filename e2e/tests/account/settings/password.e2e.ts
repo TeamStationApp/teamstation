@@ -171,7 +171,11 @@ export default defineHarness({
         `[aria-label^="Account, ${admin.displayName}"]`,
         { timeout: 30000 }
       )
-      await web.m.tapOn({ text: '^Account, .*', role: 'button' })
+      // A role with text matches the whole name exactly: by its label's start.
+      await web.m.tapOn({
+        css: '[role="button"][aria-label^="Account, "]',
+        timeout: 15000
+      })
       await tap(web, 'Account')
       await contains(web, 'EMAIL ADDRESSES')
       await ctx.checkpoint('code-sign-in-kept', {

@@ -9,6 +9,7 @@ import {
   type WebSession
 } from '../../../core/spec'
 import type { HTTPRequest, HTTPResponse } from '../../../core/web'
+import { stackControl, stackMedia } from '../../../rigs/media/stackSpace'
 import {
   absent,
   apiAs,
@@ -235,13 +236,17 @@ async function publicGame(
     ]
   )
   const recording = makeId('video')
+  // A ready recording of 30 seconds, as the legacy row was, but with its
+  // media in the stack's Space: the page asks for its poster, a still cut
+  // from it (stills/15.jpg), which a row with no media answers with a 404.
   if (state === 'recorded')
-    await rows(
-      ctx,
-      `insert into videos (id, game_id, title, kind, status, storage, duration_sec)
-       values ($1, $2, 'Demo recording', 'program', 'ready', 'local', 30)`,
-      [recording, game]
-    )
+    await stackMedia(stackControl(ctx)).singleFile({
+      videoId: recording,
+      gameId: game,
+      title: 'Demo recording',
+      startAt: new Date().toISOString(),
+      seconds: 30
+    })
   const guest = await ctx.browser(MEDIUM, { observeNetwork: true })
   const privateRequests: string[] = []
   const failedGameReads: string[] = []
@@ -442,20 +447,27 @@ export default defineHarness({
       await contains(admin, 'Demo C')
       await tap(admin, 'Videos', 'tab')
       await contains(admin, 'No recorded games here yet.')
-      await admin.m.blockNetwork({
+      // The web app keeps what it read (CachingClient), and a schedule read
+      // that cannot reach the server answers from it: this browser has read
+      // the season's games, so its season would load. A fresh browser, its
+      // reads blocked before it signs in, has nothing kept.
+      const fresh = await ctx.browser(WIDE)
+      await fresh.m.openLink({ link: ctx.stack.origin })
+      await fresh.m.blockNetwork({
         patterns: [
           `*/api/v1/events?season=${encodeURIComponent(s.ids.season)}*`,
           `*/api/v1/seasons/${s.ids.season}/standings*`
         ]
       })
-      await visit(ctx, admin, `/seasons/${s.ids.season}?tab=standings`)
-      await contains(admin, 'Retry season')
-      await contains(admin, 'Retry standings')
-      await admin.m.clearNetworkMocks()
-      await tap(admin, 'Retry season')
+      await ctx.signIn('admin', fresh.m)
+      await visit(ctx, fresh, `/seasons/${s.ids.season}?tab=standings`)
+      await contains(fresh, 'Retry season')
+      await contains(fresh, 'Retry standings')
+      await fresh.m.clearNetworkMocks()
+      await tap(fresh, 'Retry season')
       // Retrying the season removes its error panel and moves the standings
       // retry control: wait for that reflow before finding the second one.
-      await admin.page
+      await fresh.page
         .waitForFunction(
           () => !String(document.body.textContent).includes('Retry season'),
           { timeout: 30000 }
@@ -465,11 +477,11 @@ export default defineHarness({
             `"Retry season" stayed after its tap: ${String(error)}`
           )
         })
-      await admin.m.waitForAnimationToEnd()
-      await tap(admin, 'Retry standings')
-      await contains(admin, '.500')
-      await absent(admin, 'Retry season')
-      await absent(admin, 'Retry standings')
+      await fresh.m.waitForAnimationToEnd()
+      await tap(fresh, 'Retry standings')
+      await contains(fresh, '.500')
+      await absent(fresh, 'Retry season')
+      await absent(fresh, 'Retry standings')
       const publicView = await ctx.browser(WIDE, { observeNetwork: true })
       const publicRequests: string[] = []
       publicView.page.on('request', (request: HTTPRequest) => {

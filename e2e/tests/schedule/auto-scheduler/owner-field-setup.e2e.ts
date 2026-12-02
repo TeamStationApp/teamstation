@@ -2,6 +2,7 @@ import { writeFileSync } from 'node:fs'
 
 import { expect } from 'chai'
 
+import { BlockedError } from '../../../core/result'
 import { defineHarness } from '../../../core/spec'
 import {
   at,
@@ -35,6 +36,17 @@ import {
  */
 
 const BLACKOUT = 'Remove blackout Saturday, April 17, 2027'
+
+/**
+ * Stops the scenario at its first upload, which waits on maestro-d:
+ * everything before it runs and is checked, and the uploads after it run
+ * once the fix lands and this goes.
+ */
+function uploadWaitsOnLane0(): void {
+  throw new BlockedError(
+    'waiting on lane 0: maestro-d browser uploadFile does not intercept the file chooser (headless Chromium cancels it, so the hidden input is gone)'
+  )
+}
 
 export default defineHarness({
   id: 'schedule/auto-scheduler/owner-field-setup',
@@ -80,6 +92,7 @@ export default defineHarness({
           role: 'button',
           timeout: STEP_MS
         })
+        uploadWaitsOnLane0()
         await admin.m.uploadFile({
           css: PHOTO_INPUT,
           path: photo,

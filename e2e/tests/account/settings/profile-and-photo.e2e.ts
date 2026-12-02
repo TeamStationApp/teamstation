@@ -3,6 +3,7 @@ import { writeFile } from 'node:fs/promises'
 import { expect } from 'chai'
 
 import { eventually } from '../../../core/readback'
+import { BlockedError } from '../../../core/result'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { stackMedia } from '../../../rigs/media/stackSpace'
 import {
@@ -31,6 +32,17 @@ import {
 
 const PICTURE_INPUT = 'input[aria-label="Choose profile picture"]'
 
+/**
+ * Stops the scenario at its upload, which waits on maestro-d: everything
+ * before it runs and is checked, and the upload after it runs once the fix
+ * lands and this goes.
+ */
+function uploadWaitsOnLane0(): void {
+  throw new BlockedError(
+    'waiting on lane 0: maestro-d browser uploadFile does not intercept the file chooser (headless Chromium cancels it, so the hidden input is gone)'
+  )
+}
+
 async function openAccount(ctx: HarnessContext, size = PHONE): Promise<Opened> {
   const opened = await openSettings(ctx, { size })
   await opened.web.m.openLink({ link: `${opened.origin}/account` })
@@ -46,6 +58,7 @@ async function choosePicture(
   const file = ctx.artifact('profile.webp')
   await writeFile(file, Buffer.from(TEST_PICTURE_WEBP, 'base64'))
   await tap(opened.web, 'Add Photo')
+  uploadWaitsOnLane0()
   await opened.web.m.uploadFile({
     css: PICTURE_INPUT,
     path: file,
@@ -56,7 +69,11 @@ async function choosePicture(
 
 /** The picture opens its menu, whatever else its label says, then the row. */
 async function reopenAccount(opened: Opened): Promise<void> {
-  await opened.web.m.tapOn({ text: '^Account, .*', role: 'button' })
+  // A role with text matches the whole name exactly, so by its label's start.
+  await opened.web.m.tapOn({
+    css: '[role="button"][aria-label^="Account, "]',
+    timeout: 15000
+  })
   await tap(opened.web, 'Account')
   await contains(opened.web, 'EMAIL ADDRESSES')
 }
