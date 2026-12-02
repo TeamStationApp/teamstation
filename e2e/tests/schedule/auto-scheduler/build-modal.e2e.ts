@@ -271,12 +271,10 @@ async function preview(web: WebSession, id: string): Promise<Preview> {
 }
 
 /**
- * Paul, 2026-12-01: performance is relative to the same hardware, never a fixed
- * number of seconds (~/.cursor/rules/performance-relative-not-absolute.mdc), and
- * no performance goldens are built. These two scenarios time the solver against
- * absolute budgets (10 s, 3 s), so they are blocked, not failed; the case is
- * logged in ~/.cursor/logs/performance-suspects.md. Typed `boolean` so the code
- * after the check stays reachable.
+ * Performance is judged against the same hardware, never a fixed number of
+ * seconds. These two scenarios time the solver against absolute budgets (10 s,
+ * 3 s), so they are blocked, not failed. Typed `boolean` so the code after the
+ * check stays reachable.
  */
 const ABSOLUTE_TIME_LIMIT: boolean = true
 

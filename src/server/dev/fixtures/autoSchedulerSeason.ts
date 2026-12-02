@@ -704,8 +704,8 @@ export async function runAutoSchedulerSeason(
   const accounts: Record<string, FixtureAccount> = {}
   const ids: Record<string, string> = {}
   const neighbourAdmin = await createAccount(context, WORLD, 'neighbourAdmin', {
-    first: 'Gavin',
-    last: 'Lux'
+    first: 'Freddie',
+    last: 'Freeman'
   })
   const outsideAdmin = await createAccount(context, WORLD, 'outsideAdmin', {
     first: 'Mike',
