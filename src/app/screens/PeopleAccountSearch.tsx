@@ -75,13 +75,18 @@ export function PeopleAccountSearch({
   useEffect(() => {
     if (!isOpen) return
     const unbind = bindPopupKeys(field.current, close, false)
-    const back = BackHandler.addEventListener('hardwareBackPress', () => {
-      close()
-      return true
-    })
+    // Hardware Back exists only on Android; react-native-web's BackHandler
+    // logs an error when it is subscribed.
+    const back =
+      Platform.OS === 'android'
+        ? BackHandler.addEventListener('hardwareBackPress', () => {
+            close()
+            return true
+          })
+        : undefined
     return () => {
       unbind()
-      back.remove()
+      back?.remove()
     }
   }, [isOpen, close])
   useEffect(() => {

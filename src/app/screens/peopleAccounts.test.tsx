@@ -1,7 +1,7 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
-import { Dimensions, Keyboard } from 'react-native'
+import { BackHandler, Dimensions, Keyboard, Platform } from 'react-native'
 
 import { asAddedPerson, TeamStationClient } from '../../common/api'
 import { userIdOfGumbo } from '../../common/userId'
@@ -45,8 +45,87 @@ function client(): TeamStationClient {
     })
   return api
 }
+/**
+ * Opens the account results with Platform.OS as `os` and console.error
+ * recorded. BackHandler.addEventListener is recorded too; on web it still
+ * calls react-native-web's own, which logs an error when used.
+ */
+async function openResultsOn(
+  os: 'web' | 'android',
+  work: (seen: {
+    backs: Array<() => boolean | null | undefined>
+    removed: () => number
+    errors: unknown[][]
+  }) => Promise<void>
+): Promise<void> {
+  const originalOS = Platform.OS
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- Restored below.
+  const originalBack = BackHandler.addEventListener
+  const originalError = console.error
+  const backs: Array<() => boolean | null | undefined> = []
+  const errors: unknown[][] = []
+  let removed = 0
+  Object.defineProperty(Platform, 'OS', { value: os, configurable: true })
+  BackHandler.addEventListener = (event, handler) => {
+    backs.push(() => handler({ type: 'hardwareBackPress', timeStamp: 0 }))
+    const own =
+      os === 'web' ? originalBack.call(BackHandler, event, handler) : undefined
+    return {
+      remove: () => {
+        removed++
+        own?.remove()
+      }
+    }
+  }
+  console.error = (...args: unknown[]) => {
+    errors.push(args)
+  }
+  try {
+    await mount(
+      <AddPeopleScreen
+        client={client()}
+        group={group}
+        scopeName="Demo"
+        onDone={() => {}}
+        onCancel={() => {}}
+      />
+    )
+    await fill('Search users', 'M')
+    await settle()
+    expect(find('Select Mookie B')).not.equals(undefined)
+    await work({ backs, removed: () => removed, errors })
+  } finally {
+    await unmount()
+    Object.defineProperty(Platform, 'OS', {
+      value: originalOS,
+      configurable: true
+    })
+    BackHandler.addEventListener = originalBack
+    console.error = originalError
+  }
+}
 describe('account selection screen', () => {
   afterEach(unmount)
+  it('adds no hardware Back listener and logs no error when the results open on web', async () => {
+    await openResultsOn('web', async ({ backs, errors }) => {
+      expect(backs).lengthOf(0)
+      expect(errors).deep.equals([])
+    })
+  })
+  it('closes the results with hardware Back on Android', async () => {
+    await openResultsOn('android', async ({ backs, removed }) => {
+      expect(backs).lengthOf(1)
+      let handled: boolean | null | undefined
+      await act(async () => {
+        handled = backs[0]()
+      })
+      expect(handled).equals(true)
+      expect(
+        document.querySelector('[data-testid="account-search-results"]')
+      ).equals(null)
+      expect(removed()).equals(1)
+    })
+  })
   it('bounds results above an already-open keyboard and updates after keyboard changes', async () => {
     const getDimensions = Dimensions.get.bind(Dimensions)
     Dimensions.get = () => ({ width: 375, height: 667, scale: 1, fontScale: 1 })
