@@ -729,9 +729,12 @@ describe('the harness entry', function () {
 
   it('waits for mail through the stack control, and blocks with no control', async function () {
     let asks = 0
+    const askedFor: Array<string | null> = []
+    let given = ''
     const fetchFn = (async (url: string) => {
       if (url.includes('/mail?')) {
         asks++
+        askedFor.push(new URL(url).searchParams.get('to'))
         return new Response(
           JSON.stringify({
             messages:
@@ -758,7 +761,13 @@ describe('the harness entry', function () {
     const got = await runScenario(
       specWith(async ctx => {
         const address = ctx.address('invite')
-        expect(address).equals('e2e+invite@example.test')
+        // Fresh each call, the label kept: a label asked for again, here or
+        // by another run on the stack, never reads another's mail.
+        expect(address).matches(/^e2e\+invite-[0-9a-f]{6}-1@example\.test$/)
+        const again = ctx.address('invite')
+        expect(again).not.equals(address)
+        expect(again).equals(address.replace(/-1@/, '-2@'))
+        given = address
         const mail = await ctx.mail(address, 'noreply@')
         expect(mail.subject).equals('Hi')
         expect(mail.body()).equals('Welcome')
@@ -770,6 +779,7 @@ describe('the harness entry', function () {
     )
     expect(got.status).equals('passed')
     expect(asks).equals(2)
+    expect(askedFor).deep.equals([given, given])
     const late = await runScenario(
       specWith(async ctx => {
         await ctx.mail('x@example.test', 'noreply@')
@@ -1059,6 +1069,132 @@ describe('the harness entry', function () {
       mac: 'chromium-1280x900-158-mac',
       droplet: 'chromium-1280x900-158'
     })
+  })
+
+  it("sets a browser's notification permission for the stack's origin, before and after it opens", async function () {
+    const calls: string[] = []
+    const connectPage = (async () => ({
+      browser: {
+        version: async () => 'HeadlessChrome/153.0.8010.36',
+        setPermission: async (
+          origin: string,
+          ...permissions: Array<{ permission: { name: string }; state: string }>
+        ) => {
+          for (const { permission, state } of permissions) {
+            calls.push(`setPermission ${origin} ${permission.name} ${state}`)
+          }
+        },
+        disconnect: async () => {
+          calls.push('disconnect')
+        }
+      },
+      page: { createCDPSession: async () => ({ send: async () => undefined }) }
+    })) as any
+    const result = await runScenario(
+      specWith(
+        async ctx => {
+          expect(await ctx.browserPermission('notifications', 'denied')).equals(
+            true
+          )
+          calls.push('opening')
+          const web = await ctx.browser({ width: 390, height: 844 })
+          calls.push('opened')
+          await ctx.browserPermission('notifications', 'granted', { on: web })
+          await web.close()
+          await ctx.browserPermission('notifications', 'prompt')
+        },
+        { surfaces: { 'web-chromium': { devices: [] } }, apps: [] }
+      ),
+      'go',
+      handoff({
+        surface: 'web-chromium',
+        devices: {},
+        browser: { daemon: 'local', placement: 'droplet' }
+      }),
+      { maestro: fakeClient(['hub']), browser: fakeClient([]) },
+      { ...deps, connectPage }
+    )
+    expect(result.status).equals('passed')
+    expect(calls).deep.equals([
+      'opening',
+      'setPermission https://stack.example.test notifications denied',
+      'opened',
+      'setPermission https://stack.example.test notifications granted',
+      // Closed by the scenario, then by the run's end: set no more.
+      'disconnect',
+      'disconnect'
+    ])
+  })
+
+  it('blocks a notification permission on Safari, naming the surface, and degrades an optional one', async function () {
+    const spec = specWith(
+      async ctx => {
+        await ctx.browserPermission('notifications', 'granted', {
+          optional: true
+        })
+        await ctx.browserPermission('notifications', 'granted')
+      },
+      {
+        surfaces: {
+          'web-safari-ios': {
+            devices: [{ role: 'coach', needs: ['ios-phone'] }]
+          }
+        }
+      }
+    )
+    const result = await runScenario(
+      spec,
+      'go',
+      handoff({
+        surface: 'web-safari-ios',
+        devices: {
+          coach: { id: 'PHONE-A', deviceClass: 'ios-phone', real: true }
+        }
+      }),
+      { maestro: fakeClient([]) },
+      deps
+    )
+    expect(result.status).equals('blocked')
+    expect(result.reason).equals(
+      'notification permission is not settable on web-safari-ios'
+    )
+    expect(result.degradations).deep.equals([
+      'notification permission is not settable on web-safari-ios'
+    ])
+  })
+
+  it("gives the installed phone build's app-link origin and scheme, from its app id", async function () {
+    const seen: string[] = []
+    const result = await runScenario(
+      specWith(async ctx => {
+        seen.push(ctx.appLinkOrigin, ctx.appLinkScheme)
+        seen.push(ctx.appLinks('coach').appId)
+      }),
+      'go',
+      handoff({ apps: { 'teamstation-ios': 'app.teamstation.develop' } }),
+      { maestro: fakeClient([]) },
+      deps
+    )
+    expect(result.status).equals('passed')
+    expect(seen).deep.equals([
+      'https://develop.teamstation.app',
+      'teamstation-develop://',
+      'app.teamstation.develop'
+    ])
+
+    const unknown = await runScenario(
+      specWith(async ctx => {
+        seen.push(ctx.appLinkOrigin)
+      }),
+      'go',
+      handoff(),
+      { maestro: fakeClient([]) },
+      deps
+    )
+    expect(unknown.status).equals('blocked')
+    expect(unknown.reason).equals(
+      'teamstation-ios is app.example.ios, which no TeamStation phone build in Masonfile.ts publishes, so its app links are unknown'
+    )
   })
 
   it('runs platform/dump-world/sign-in on its dump world account, in the local browser', async function () {

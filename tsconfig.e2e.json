@@ -1,6 +1,7 @@
 {
   // The end-to-end suite, typechecked whole by the commit gate. It emits nothing,
-  // and reaches into `src` for what its fixtures share with the server.
+  // and reaches into `src` for what its fixtures share with the server, and into
+  // `Masonfile.ts` for what the phone builds are made with (`e2e/core/appLinks.ts`).
   "extends": "./tsconfig.json",
   "compilerOptions": {
     "noEmit": true,
@@ -8,5 +9,5 @@
     "moduleResolution": "bundler",
     "lib": ["es2023", "dom", "dom.iterable"]
   },
-  "include": ["e2e/**/*.ts", "e2e/**/*.tsx"]
+  "include": ["e2e/**/*.ts", "e2e/**/*.tsx", "types/mason-pipeline.d.ts"]
 }

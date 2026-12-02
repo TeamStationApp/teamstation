@@ -40,6 +40,9 @@ npm run -s e2e -- coverage-merge <dir> --out <file>
 
 A scenario takes a `HarnessContext`: `ctx.attached(role)` is the maestro-d device the runner leased for the role, `ctx.app(kind)` the caller's app id, `ctx.browser(size, emulation)` a page in this machine's browser, `ctx.stack.origin` the stack's web build and API, `ctx.stack.pagesOrigin` its pages stand-in, and `ctx.stack.control` its control routes (`seed`, `rateLimits`, `restartApi`, `serverLog`, `setFault`, `jev`, `remux`, `mail`, `push`, `pages`). `ctx.runDir` is the only place a scenario writes.
 
+- `ctx.browserPermission('notifications', 'granted' | 'denied' | 'prompt', { on?, optional? })` answers the browser's permission question for the stack's origin (CDP `Browser.setPermission`, on the connection the harness holds to the Chromium maestro-d opened); the page's `Notification.permission` then reads `granted`, `denied` or `default`, and `push` follows it. Without `on`, on `web-chromium` it sets every browser `ctx.browser` opened and each one it opens later, before its first page; `on` (a browser `ctx.browser` returned, or its `m`) sets that one alone, on any surface. Safari on an iPhone, Chrome on an Android phone and the apps cannot: the run is blocked, "notification permission is not settable on web-safari-ios", unless `optional: true`, which degrades it with that reason and answers false.
+- `ctx.appLinkOrigin` is the https origin the installed phone build claims for its universal links and App Links, and `ctx.appLinkScheme` the custom scheme only that build claims, as a link's start. Both come from the build's config in `Masonfile.ts`, by the app id the caller passed: the develop app (`app.teamstation.develop`) is `https://develop.teamstation.app` and `teamstation-develop://`, whichever server it talks to; the stable app is `https://app.teamstation.app` and `teamstation://`. They are the surface's build; `ctx.appLinks(role)` answers a role's (`{ appId, origin, scheme, schemes }`). An app id no phone build has blocks the run, naming it.
+
 - Name a test for the behaviour it proves, never its project.
 - Importing a spec has no side effects: load server code inside the scenario.
 - A scenario sets up its own state and depends on no other scenario.
@@ -89,7 +92,7 @@ npm run fixtures -- <world> --json --mailbox <mailbox>
 The script refuses unless `serverConfig.testSettings` is true, which production never sets, and refuses a database holding any address but a `+` address on the mailbox or one on `example.test`.
 
 - `ctx.signIn(role)` uses the surface's real password form, and sends no mail. It fails unless the person ends up signed in.
-- `ctx.address(label)` returns a fresh `+` address on the test mailbox. Lint rejects any other address in a test, unless it is on `example.test` in a spec marked `sendsNoMail: true`.
+- `ctx.address(label)` returns a fresh `+` address on the test mailbox: the label, then the run's nonce and the call's count, so every call gives a new one (`ctx.address('invite')` twice is two addresses). Keep the one you were given to type it in or read its mail. Lint rejects any other address in a test, unless it is on `example.test` in a spec marked `sendsNoMail: true`.
 - `ctx.mail(address, from, { since? })` waits for what the app really sent, read from the stack's mail capture, and answers the newest message from `from` at or after `since` (the attempt's start by default; pass the first one's `at + 1` to wait for a second code). Nothing it reads goes to the run directory.
 
 ## Coverage

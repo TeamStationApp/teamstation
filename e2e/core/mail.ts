@@ -1,7 +1,10 @@
 import { execFileSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 
-import { testAddress } from '../../src/server/dev/fixtures/address'
+import {
+  splitMailbox,
+  testAddress
+} from '../../src/server/dev/fixtures/address'
 import { BlockedError, HarnessError } from './result'
 import type { LocalSettings } from './settings'
 
@@ -21,6 +24,30 @@ export type GogRunner = (args: string[]) => string
 /** A fresh address on the mailbox, as the fixtures make theirs. */
 export function testAddressFor(mailbox: string, label: string): string {
   return testAddress(mailbox, `${label}-${randomBytes(4).toString('hex')}`)
+}
+
+/** The longest local part an address may have (RFC 5321). */
+const LOCAL_PART_MAX = 64
+
+/**
+ * A run's `ctx.address`: each call a new `+` address on the mailbox, its
+ * label first so it reads, then the run's nonce and the call's count, so a
+ * label asked for twice, or by two runs on one stack's mail capture, never
+ * gives an address already used. A label too long for the local part is cut.
+ * A caller that needs the same address again keeps the one it was given.
+ */
+export function freshAddresses(
+  mailbox: string,
+  nonce: string = randomBytes(3).toString('hex')
+): (label: string) => string {
+  const { local } = splitMailbox(mailbox)
+  let made = 0
+  return label => {
+    made += 1
+    const suffix = `-${nonce}-${made}`
+    const room = LOCAL_PART_MAX - local.length - 1 - suffix.length
+    return testAddress(mailbox, `${label.slice(0, Math.max(0, room))}${suffix}`)
+  }
 }
 
 export function gogRunner(settings: LocalSettings): GogRunner {

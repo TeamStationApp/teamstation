@@ -8,8 +8,12 @@ import { runCoachGame } from './coachGame'
 import { runMessaging, runMessagingDated } from './messaging'
 import { runPackedLeague, runPackedLeagueLimit } from './packedLeague'
 import { runPendingHistory } from './pendingHistory'
+import { runPlayerLayouts } from './playerLayouts'
+import { runProductionShape } from './productionShape'
 import { runRefreshNotices } from './refreshNotices'
 import { runReplayGames } from './replayGames'
+import { runReplayLeague } from './replayLeague'
+import { runScoreboardGames } from './scoreboardGames'
 import { runScoringGame } from './scoringGame'
 import { runScoringPreview } from './scoringPreview'
 import { runRosterEdit, runScoringSheets } from './scoringSheets'
@@ -38,6 +42,10 @@ export const WORLDS: Record<
   'packed-league': runPackedLeague,
   'packed-league-limit': runPackedLeagueLimit,
   'refresh-notices': runRefreshNotices,
+  'player-layouts': runPlayerLayouts,
+  'production-shape': runProductionShape,
+  'replay-league': runReplayLeague,
+  'scoreboard-games': runScoreboardGames,
   'pending-history': runPendingHistory,
   search: runSearch,
   sponsors: runSponsors,

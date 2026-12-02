@@ -105,3 +105,52 @@ export async function publishUserNotice(
   })
   await sql`select pg_notify(${USER_NOTICES_CHANNEL}, ${payload})`.execute(db)
 }
+
+/** What `133badgeNoticesHold`'s triggers read. */
+const BADGE_NOTICES_HELD = 'teamstation.badge_notices_held'
+
+/** Whom a held write tells once: people by id, and the staff of the scopes a request's sides ask. */
+export interface BadgeAudience {
+  users: readonly string[]
+  sides?: ReadonlyArray<
+    readonly ['league' | 'season' | 'team' | 'user', string]
+  >
+}
+
+/**
+ * Runs writes of many requests, request sides or notification events with
+ * their row-by-row bell notices (`130refreshNotices`) held back, then tells
+ * `audience` once, as the triggers would: when the transaction commits, and
+ * never when it rolls back. `audience` names everybody the held rows would
+ * have. The hold ends with `work`, so the rest of the transaction tells as
+ * usual.
+ */
+export async function holdingBadgeNotices<T>(
+  trx: Kysely<Database>,
+  audience: BadgeAudience,
+  work: () => Promise<T>
+): Promise<T> {
+  if (!trx.isTransaction)
+    throw new Error('A badge notice hold lasts for a transaction')
+  await sql`select set_config(${BADGE_NOTICES_HELD}, 'on', true)`.execute(trx)
+  const result = await work()
+  await sql`select set_config(${BADGE_NOTICES_HELD}, 'off', true)`.execute(trx)
+  const users = [...new Set(audience.users)]
+  const sides = audience.sides ?? []
+  // At most 100 people a notice, as the triggers' `notify_users` sends them;
+  // the sides go with the first.
+  for (let first = 0; first === 0 || first < users.length; first += 100) {
+    const named = users.slice(first, first + 100)
+    const asked = first === 0 ? sides : []
+    if (named.length === 0 && asked.length === 0) break
+    const payload = JSON.stringify({
+      t: 'badge',
+      u: named,
+      ...(asked.length === 0 ? {} : { s: asked })
+    })
+    await sql`select pg_notify(${USER_NOTICES_CHANNEL}, ${payload})`.execute(
+      trx
+    )
+  }
+  return result
+}

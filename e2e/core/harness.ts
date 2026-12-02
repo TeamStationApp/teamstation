@@ -3,11 +3,11 @@ import { randomUUID } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { testAddress } from '../../src/server/dev/fixtures/address'
 import { crashApp, refuseUnreachable, styleScript } from '../faults/apply'
 import { FAULTS } from '../faults/catalogue'
 import { openMobileBrowser } from '../rigs/mobileWeb'
 import { signedInAlready } from './accountSession'
+import { appLinksFor } from './appLinks'
 import {
   applyEmulation,
   browserFor,
@@ -15,6 +15,7 @@ import {
   deviceMetricsResizer,
   type Emulation
 } from './browserCdp'
+import { browserPermissions } from './browserPermission'
 import { placement, platformOf, REAL_ONLY } from './capabilities'
 import {
   type AiRuntime,
@@ -35,6 +36,7 @@ import { browserClassOf, deviceClassOf, readGoldenSuite } from './goldens'
 import type { ServerError } from './invariants'
 import { Budget, judgeHasAuthority } from './judge'
 import type { MaestroDevice } from './maestro'
+import { freshAddresses } from './mail'
 import { ROOT } from './manifest'
 import {
   BlockedError,
@@ -808,6 +810,25 @@ export async function runScenario(
       }
     }
 
+    const permissions = browserPermissions({
+      surface,
+      origin: handoff.stack.origin,
+      degrade: reason => {
+        degradations.push(reason)
+      }
+    })
+    const appLinks = (role?: string): ReturnType<HarnessContext['appLinks']> =>
+      appLinksFor(
+        {
+          specId: spec.id,
+          surface,
+          kinds: needs.apps,
+          apps: handoff.apps,
+          devices: handoff.devices
+        },
+        role
+      )
+
     const ctx: HarnessContext = {
       scenarioId: id,
       surface,
@@ -876,6 +897,7 @@ export async function runScenario(
         let connected:
           Awaited<ReturnType<typeof connectToMaestroChromium>> | undefined
         const close = async (): Promise<void> => {
+          permissions.closed(m)
           await connected?.browser.disconnect().catch(() => undefined)
           await m.detach().catch(() => undefined)
         }
@@ -899,6 +921,7 @@ export async function runScenario(
             resize: deviceMetricsResizer(page, emulation),
             close
           }
+          await permissions.opened(session, browser)
           sessions.push(session)
           watch(m, { deviceClass: session.deviceClass })
           return session
@@ -907,6 +930,14 @@ export async function runScenario(
           throw error
         }
       },
+      browserPermission: permissions.set,
+      get appLinkOrigin() {
+        return appLinks().origin
+      },
+      get appLinkScheme() {
+        return appLinks().scheme
+      },
+      appLinks,
       lastDevice: () => {
         const target = targets[targets.length - 1]
         if (target == null) throw new HarnessError('No device is attached yet')
@@ -936,7 +967,7 @@ export async function runScenario(
           await signInOnAnySurface(target.device, account)
         return account
       },
-      address: label => testAddress(HARNESS_MAILBOX, label),
+      address: freshAddresses(HARNESS_MAILBOX),
       mail: async (address, from, options = {}) => {
         if (control == null) {
           throw new BlockedError('this stack has no mail capture to read')
