@@ -1,5 +1,6 @@
 import { signedOutUnlessAs } from '../../core/accountSession'
 import type { Emulation } from '../../core/browserCdp'
+import { launchAppFresh } from '../../core/cloudPhone'
 import type { FixtureAccount, FixtureManifest } from '../../core/fixtures'
 import { BlockedError } from '../../core/result'
 import {
@@ -313,7 +314,7 @@ export async function openCoachApp(
   }
   const appId = ctx.app(COACH_APP)
   const m = ctx.attached('device')
-  await m.launchApp({ appId, clearState: true })
+  await launchAppFresh(m, { appId })
   // A clear forgets the server: the link points the app back at the stack.
   await serverKeptOnHubPhone(m, appId, origin)
   if (!(await signedOutUnlessAs(m, displayName))) await ctx.signIn(role, m)

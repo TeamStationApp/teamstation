@@ -12,6 +12,7 @@ import {
   type GroupFixture,
   groupFixture
 } from '../../test/groupFixtures'
+import { scaledBudgetMs } from '../../test/testTime'
 import {
   mayAnswerPlayerAdd,
   rejoinedSince,
@@ -27,8 +28,12 @@ import * as wording from './requestInformation'
 const coverageTimings =
   process.env.TS_NOTIFICATION_COVERAGE_ONLY === '1' &&
   process.env.NODE_V8_COVERAGE != null
+// A page within a fixed wall-clock budget is what these tests check, so the
+// budget stays, scaled by TS_TEST_TIME_SCALE for a slower machine (the
+// commit gate's droplet sets 2).
+const PAGE_BUDGET_MS = scaledBudgetMs(2000)
 function withinLocalBudget(ms: number): void {
-  if (!coverageTimings) expect(ms).lessThan(2000)
+  if (!coverageTimings) expect(ms).lessThan(PAGE_BUDGET_MS)
 }
 
 /** Scale is synthetic; each budget counts real PostgreSQL round trips. */

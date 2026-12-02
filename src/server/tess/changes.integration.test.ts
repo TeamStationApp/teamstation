@@ -17,6 +17,7 @@ import {
   type TessWorld,
   tessWorld
 } from '../../test/tessFakes'
+import { eventually } from '../../test/testTime'
 import { API_ADMISSION_HEADER } from '../middleware/apiRateLimits'
 import {
   CHANGE_TTL_MS,
@@ -853,6 +854,9 @@ describe("Tess's changes", function () {
     )
     expect(ran.map(({ change }) => change.status)).deep.equals(['done', 'done'])
     expect(ran[1].note).match(/^The user confirmed the change "Follow/)
+    // withAudit writes each row once its response has gone, so the second
+    // one can land after runChanges returns: wait for it.
+    await eventually('both follow writes audited', followWrites, n => n >= 2)
     expect(await followWrites()).equals(2)
   })
 

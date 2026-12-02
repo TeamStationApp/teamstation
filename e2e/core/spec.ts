@@ -253,6 +253,11 @@ export interface HarnessContext extends E2eContext {
   stack: HarnessStackHandle
   /** The maestro-d device attached for `role`. */
   attached: (role: string) => any
+  /**
+   * Whether the device in `role` is a cloud phone (AWS Device Farm), which
+   * comes freshly installed and refuses a clear of the app's state.
+   */
+  cloud: (role: string) => boolean
   /** The app id the caller passed for `kind`. */
   app: (kind: string) => string
   /** A dump world's testing account for `role`. */

@@ -8,6 +8,7 @@ import type { NavTabId } from '../../../src/app/components/tabBarModel'
 import { TeamStationClient } from '../../../src/common/api'
 import { navTab, navTabId, navTabSelected } from '../../../src/test/navTab.e2e'
 import { testPasswordKdf } from '../../../src/test/passwordFixtures'
+import { launchAppFresh } from '../../core/cloudPhone'
 import { type FixtureAccount, signInWithPassword } from '../../core/fixtures'
 import { isHubDevice } from '../../core/maestro'
 import { iosIsSimulator } from '../../core/prepare'
@@ -53,7 +54,7 @@ export async function openTabBar(
   const builtOrigin = process.env.TS_TAB_BUILT_ORIGIN
   if (builtOrigin != null && builtOrigin !== ctx.stack.origin)
     throw new Error('The test build and scenario must point to the same stack')
-  await handset.launchApp({ appId, clearState: true })
+  await launchAppFresh(handset, { appId })
   if (builtOrigin == null)
     await setServer({
       origin: ctx.stack.origin,

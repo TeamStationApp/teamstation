@@ -24,6 +24,12 @@ interface PhoneOptions {
   tabMenu?: boolean
   /** The host the capsule shows after each address is sent, in turn; the last repeats. None: no raw tree. */
   shown?: string[]
+  /**
+   * A run cut off mid-typing left Safari editing a half-typed address, the
+   * keyboard's toolbar (Previous, Next, Done) up: neither address id is
+   * there until Done is tapped.
+   */
+  editingAddress?: string
 }
 
 /** An iPhone as maestro-d drives it, keeping each step it was sent. */
@@ -34,6 +40,7 @@ function phone(options: PhoneOptions = {}): { m: any; steps: string[] } {
   let front = 'com.apple.springboard'
   let keyboardUp = options.keyboardUp
   let tabMenu = options.tabMenu
+  let editing = options.editingAddress
   const m = {
     run: async () => {
       steps.push('portrait')
@@ -54,10 +61,24 @@ function phone(options: PhoneOptions = {}): { m: any; steps: string[] } {
         {
           id: `TabDocument?InReaderMode=false&IsPrivate=${String(options.privateTab === true)}&IsPageLoaded=true`
         },
-        { id: 'TabBarItemTitle', text: 'Address' }
+        ...(editing == null
+          ? [{ id: 'TabBarItemTitle', text: 'Address' }]
+          : [
+              { id: 'Address', text: editing },
+              { id: 'Previous' },
+              { id: 'Next' },
+              { id: 'Done' }
+            ])
       ]
     }),
     tapOn: async ({ id, text }: { id?: string; text?: string }) => {
+      if (editing != null) {
+        steps.push(`try ${id ?? text}`)
+        if (id !== 'Done') throw new Error(`Element not found: id ${id}`)
+        editing = undefined
+        steps.push('tap Done')
+        return
+      }
       if (text === '^New Tab$') {
         if (tabMenu !== true) throw new Error('Element not found')
         tabMenu = false
@@ -206,6 +227,19 @@ describe('Safari on a hub iPhone', function () {
     expect(await failure(openInSafari(none.m, URL, QUICK))).equals(
       'Element not found: URL'
     )
+  })
+
+  it('puts away a half-typed address another run left, with Done, before tapping the address at all', async function () {
+    const { m, steps } = phone({ editingAddress: 'https://e2e-07.exam' })
+    await openInSafari(m, URL, QUICK)
+    expect(steps).deep.equals([
+      `launch ${SAFARI} stopApp=false`,
+      'try Done',
+      'tap Done',
+      'tap TabBarItemTitle',
+      `type ${URL}`,
+      'key Enter'
+    ])
   })
 
   it("opens a new tab from Safari's tab menu when another run's page hides Safari's bars", async function () {

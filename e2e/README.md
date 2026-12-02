@@ -45,6 +45,7 @@ A scenario takes a `HarnessContext`: `ctx.attached(role)` is the maestro-d devic
 - A scenario sets up its own state and depends on no other scenario.
 - Drive the UI through maestro-d. `ctx.browser`'s `page` is for reading, never acting; its types come from `core/web.ts`.
 - A device's own steps are maestro-d commands: `setStatusBar`, `startRecording`/`stopRecording`, `setNetworkConditions`, `setAirplaneMode`, `openLink`, `clearState`, `launchApp`, `keyboardVisible`, `pressKey`. The runner points the app at the stack before the scenario; after its own `clearState`, a scenario calls `pointAtStack` (`rigs/app/pointAtStack.ts`).
+- A rig or spec launches the app fresh with `launchAppFresh` (`core/cloudPhone.ts`), never `clearState` itself: a cloud phone (AWS Device Farm, `ctx.cloud(role)`) comes freshly installed and refuses the clear, so its first fresh launch goes without one, and the devops runner keeps off the cloud any spec whose source, or a rig it imports outside `core/`, names `clearState`.
 - Which app is in front is a hierarchy assertion: the expected content is on screen, and no node id carries `ctx.app(kind) + ':id/'`.
 - A page a device or browser must open (a link destination, a download) is scripted on the stack's pages stand-in, `ctx.stack.control.pages.script({ [path]: { type, body, headers, holdMs, probe } })`, and linked at `ctx.stack.pagesOrigin`. An unscripted path answers a page that prints its own path, query and fragment; `pages.requests(since)` lists what it served.
 

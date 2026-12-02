@@ -1,4 +1,5 @@
 import { tapSignOut } from '../../core/accountSession'
+import { launchAppFresh } from '../../core/cloudPhone'
 import type { FixtureAccount, FixtureManifest } from '../../core/fixtures'
 import { keyboardOnScreen } from '../../core/keyboard'
 import { readJson } from '../../core/readback'
@@ -631,7 +632,7 @@ export async function openScorer(
   }
   const appId = ctx.app(appKindOf(ctx.surface))
   const m = ctx.attached(SCORER_ROLE)
-  await m.launchApp({ appId, clearState: true })
+  await launchAppFresh(m, { appId })
   // A clear forgets the server: the link points the app back at the stack.
   await serverKeptOnHubPhone(m, appId, origin)
   await ctx.signIn(role, m)

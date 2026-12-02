@@ -501,10 +501,20 @@ describe('collector durable HTTP and provider boundary', function () {
           ) as LogDocument[]
         ).every(r => r.A === 'TS web')
       ).equals(true)
-      for (let i = 0; i < 125; i++) await post('/ingest/demo', 'bad')
-      const limited = await post('/ingest/demo', 'bad', {
-        origin: config.origins[0]
-      })
+      // The limit counts each wall-clock minute (RateLimit), so a run that
+      // spans a minute's turn starts counting again. Rather than a fixed
+      // count, post until the limit answers: within the first window's 120,
+      // or the next's when the minute turned on the way.
+      let limited: Response | undefined
+      for (let sent = 0; sent < 2 * 121 && limited == null; sent++) {
+        const answer = await post('/ingest/demo', 'bad', {
+          origin: config.origins[0]
+        })
+        if (answer.status === 429) limited = answer
+        else expect(answer.status).equals(400)
+      }
+      if (limited == null)
+        throw new Error('The collector never limited 242 posts in a row')
       expect(limited.status).equals(429)
       expect(limited.headers.get('access-control-allow-origin')).equals(
         config.origins[0]

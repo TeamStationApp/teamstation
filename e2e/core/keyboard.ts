@@ -31,3 +31,72 @@ export function keyboardOnScreen(root: KeyboardNode): boolean {
     return box.y < screen.y + screen.height && box.y + box.height > screen.y
   })
 }
+
+/** Whether any Keyboard node is in the tree, on screen or parked below it. */
+function holdsKeyboardNode(root: KeyboardNode): boolean {
+  return nodesOf(root).some(node => node.type === 'Keyboard')
+}
+
+/** maestro-d's own `keyboardVisible`, or nothing where the driver cannot answer it. */
+async function deviceSaysKeyboard(device: any): Promise<boolean | undefined> {
+  if (typeof device.keyboardVisible !== 'function') return undefined
+  try {
+    const answer = (await device.keyboardVisible()) as
+      { visible?: unknown; data?: { visible?: unknown } } | undefined
+    const visible = answer?.data?.visible ?? answer?.visible
+    return typeof visible === 'boolean' ? visible : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Whether a soft keyboard is up on `device`, or nothing when it cannot be
+ * told. A keyboard the tree shows on screen is up. Otherwise maestro-d's
+ * own `keyboardVisible` answers (dumpsys on Android, whose tree never holds
+ * the keyboard), except that its yes is overruled by a tree that holds a
+ * keyboard only parked below the window (iOS 27, `keyboardOnScreen`).
+ */
+export async function keyboardShowing(
+  device: any
+): Promise<boolean | undefined> {
+  let tree: KeyboardNode | undefined
+  if (typeof device.hierarchy === 'function') {
+    try {
+      tree = (await device.hierarchy()) as KeyboardNode
+    } catch {
+      tree = undefined
+    }
+  }
+  if (tree != null && keyboardOnScreen(tree)) return true
+  const parked = tree != null && holdsKeyboardNode(tree)
+  const said = await deviceSaysKeyboard(device)
+  if (said === false || parked) return false
+  return said
+}
+
+/**
+ * Whether a browser's form toolbar (Previous, Next and Done above the
+ * keyboard, Safari's) is up: a field holds the keyboard, and a tap on the
+ * page or Safari's address can be lost to it. Only that toolbar has all
+ * three ids; an app's own keyboard key named Done would send its form.
+ */
+export async function formToolbarUp(device: any): Promise<boolean> {
+  if (typeof device.hierarchy !== 'function') return false
+  const ids = new Set<string>()
+  const walk = (node: any): void => {
+    if (node == null) return
+    if (Array.isArray(node)) {
+      node.forEach(walk)
+      return
+    }
+    if (node.id != null) ids.add(String(node.id))
+    walk(node.children)
+  }
+  try {
+    walk(await device.hierarchy())
+  } catch {
+    return false
+  }
+  return ids.has('Previous') && ids.has('Next') && ids.has('Done')
+}

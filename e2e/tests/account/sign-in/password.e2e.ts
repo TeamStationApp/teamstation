@@ -1,5 +1,6 @@
 import { expect } from 'chai'
 
+import { launchAppFresh } from '../../../core/cloudPhone'
 import { signInWithPassword } from '../../../core/fixtures'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { pointAtStack } from '../../../rigs/app/pointAtStack'
@@ -19,7 +20,7 @@ async function openSignIn(ctx: HarnessContext): Promise<void> {
     ctx.surface === 'ios-app' ? 'teamstation-ios' : 'teamstation-android'
   )
   const m = await ctx.attach('user', { appId })
-  await m.launchApp({ appId, clearState: true })
+  await launchAppFresh(m, { appId })
   await pointAtStack(m, ctx.stack.origin, appId)
 }
 
