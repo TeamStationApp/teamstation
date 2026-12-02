@@ -1558,6 +1558,22 @@ export class Interpretation {
       }
       const action = this.onlyDefenders(cleaned.action)
       if (action.type === 'gameFlow' && action.kind === 'closePlay') continue
+      // An override that sets nothing scores nothing: sent for a play, it
+      // would lose the play without a word, so it goes back as a problem.
+      if (
+        action.type === 'gameFlow' &&
+        action.kind === 'override' &&
+        Object.entries(action).every(
+          ([key, value]) => key === 'type' || key === 'kind' || value == null
+        )
+      ) {
+        this.dropped.push({
+          code: 'malformed',
+          message: 'An override that sets nothing was ignored'
+        })
+        kept++
+        continue
+      }
       // A runner's move is the same move for the same runner, base and
       // outcome, whatever fielders it names.
       const move = moveOf(action)

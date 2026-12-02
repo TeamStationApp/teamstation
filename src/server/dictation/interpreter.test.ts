@@ -489,6 +489,26 @@ describe('dictation interpreter', function () {
     ])
   })
 
+  it('drops an override that sets nothing, so the play is not lost silently', async function () {
+    const empty = provider([call('c1', 'gameFlow', { kind: 'override' })])
+    const turn = await new Interpretation(
+      config(empty.fetch),
+      'ctx',
+      'Wild pitch, the runner at third scores.'
+    ).start()
+    expect(turn.kind).equals('error')
+    expect(turn.kind === 'error' && turn.message).match(
+      /^Nothing usable came back: An override that sets nothing/
+    )
+    const set = provider([
+      call('c1', 'gameFlow', { kind: 'override', outs: 2 })
+    ])
+    const kept = await new Interpretation(config(set.fetch), 'ctx', 'x').start()
+    expect(kept.kind === 'actions' && kept.actions).deep.equals([
+      { type: 'gameFlow', kind: 'override', outs: 2 }
+    ])
+  })
+
   it('says why when nothing usable comes back', async function () {
     const none = provider([])
     expect(
