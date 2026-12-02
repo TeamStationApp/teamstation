@@ -10,6 +10,11 @@ import {
   waitInMapFrame
 } from '../../../rigs/eventWeb'
 import {
+  openMapRequests,
+  PIN_MAP_WATCH,
+  pinMapSettled
+} from '../../../rigs/schedule/schedulerSteps'
+import {
   api,
   literal,
   must,
@@ -138,7 +143,7 @@ function recordTimeline(page: Parameters<typeof inMapFrame>[0]): {
 /** F8's drag on the web, from the `fields` stage (the legacy E3). */
 async function webMap(ctx: HarnessContext): Promise<void> {
   const { web, ids, visit } = await openStageWeb(ctx, 'fields', {
-    emulation: { observeNetwork: true }
+    emulation: { observeNetwork: true, beforeLoad: PIN_MAP_WATCH }
   })
   const timeline = recordTimeline(web.page)
   try {
@@ -162,6 +167,7 @@ async function dragAndReopen(
   const venueId = must(ids.venue, 'venue')
   const fieldId = must(ids.field, 'Field 1')
   const seen: Seen[] = []
+  const openRequests = openMapRequests(web.page)
   web.page.on('request', request => {
     const url = request.url()
     const frame = request.frame()
@@ -220,11 +226,16 @@ async function dragAndReopen(
       })
     }
   })
+  // The saved pin's new frame is still loading Google's map: leaving the
+  // page now cuts its loader off, and it throws into the console.
+  await pinMapSettled(web.page, openRequests)
+  mark('map-settled')
   // Reopened, the map opens on the dragged pin.
   mark('reopen')
   await visit(path)
   await pageHolds(web, 'WHERE IT IS')
   await waitInMapFrame(web.page, 'window.pinMarker != null')
+  await pinMapSettled(web.page, openRequests)
   mark('pin-reopens-there')
   await ctx.checkpoint('pin-reopens-there', {
     readBack: async () => {

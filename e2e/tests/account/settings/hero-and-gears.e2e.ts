@@ -138,6 +138,50 @@ async function tileTints(opened: Opened): Promise<string[]> {
   )
 }
 
+/**
+ * The tints of the `WW` tiles in the row labelled `label` (or `label, …`,
+ * as a row whose name repeats says where it is), or null with no such row.
+ * Runs in the page.
+ */
+function rowTints(label: string): string[] | null {
+  const row = document.querySelector<HTMLElement>(
+    `[aria-label=${JSON.stringify(label)}], [aria-label^=${JSON.stringify(label + ',')}]`
+  )
+  if (row === null) return null
+  return [...row.querySelectorAll<HTMLElement>('*')]
+    .filter(node => node.children.length === 0 && node.textContent === 'WW')
+    .map(node =>
+      node.parentElement === null
+        ? ''
+        : getComputedStyle(node.parentElement).backgroundColor
+    )
+}
+
+/**
+ * Waits until the search results hold `team`'s row with its `WW` tile on
+ * `tint`, as the page draws it, and names what it saw if it never does.
+ */
+async function discoveryTile(
+  opened: Opened,
+  team: string,
+  tint: string,
+  timeout = 30000
+): Promise<void> {
+  const label = `Open ${team}`
+  const read = `(${rowTints.toString()})(${JSON.stringify(label)})`
+  try {
+    await opened.web.page.waitForFunction(
+      `(() => { const tints = ${read}; return tints !== null && tints.includes(${JSON.stringify(tint)}) })()`,
+      { timeout }
+    )
+  } catch (error) {
+    const seen = await opened.web.page.evaluate(read).catch(() => 'unreadable')
+    throw new Error(
+      `The discovery results never drew "${label}" with its WW tile on ${tint} within ${timeout} ms (the row's WW tints: ${JSON.stringify(seen)}): ${(error as Error).message}`
+    )
+  }
+}
+
 export default defineHarness({
   id: 'account/settings/hero-and-gears',
   title:
@@ -342,15 +386,16 @@ export default defineHarness({
       ] as const) {
         await go(opened, web, path, text)
         if (name === 'discovery-team-tiles') {
-          // The search socket answers with the result row; the name is this
-          // world's, so no other world's Winter Wolves is among them.
+          // The search socket answers with the result row. The legacy module
+          // typed "Winter" and waited for Orchard Owls to leave the list;
+          // here the name carries the world's nonce, a word every team of
+          // the world shares, so Orchard Owls is a match too and is listed
+          // whenever it makes the engine's 20 teams (`PER_KIND`,
+          // src/server/search/gather.ts), which turns on the stack's other
+          // worlds. What the step reads is Winter Wolves' own row, drawn with
+          // its tile.
           await fill(web, 'Search leagues, seasons, teams and people', team)
-          await web.page.waitForSelector(`[aria-label^="Open ${team}"]`)
-          await web.page.waitForFunction(
-            (other: string) => !document.body.innerText.includes(other),
-            {},
-            `Orchard Owls ${nonce}`
-          )
+          await discoveryTile(opened, team, tint)
         }
         expect(
           await tileTints(opened),

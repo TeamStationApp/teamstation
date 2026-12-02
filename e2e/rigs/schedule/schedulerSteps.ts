@@ -1,7 +1,10 @@
 import { deflateSync } from 'node:zlib'
 
+import { eventually } from '../../core/readback'
 import { BlockedError } from '../../core/result'
 import type { HarnessContext, WebSession } from '../../core/spec'
+import type { HTTPRequest, Page } from '../../core/web'
+import { inMapFrame, waitInMapFrame } from '../eventWeb'
 
 /**
  * The Season Auto-Scheduler's screens on the web, driven as the legacy
@@ -863,4 +866,99 @@ export async function prepareAndBuild(
   return completed.status >= 200 && completed.status <= 299
     ? { ...completed, status: 201 }
     : completed
+}
+
+/**
+ * Marks, in each `/mapFrame.html` document, when Google's pin map has drawn
+ * its tiles and gone idle. `pinMapDocument` hears `tilesloaded` only for
+ * itself, so this hooks its `window.pinMap` from the frame's first script,
+ * before the map exists, and listens to the same map. A browser takes it as
+ * its `beforeLoad`; it does nothing in any other document.
+ */
+export const PIN_MAP_WATCH = `(() => {
+  if (!location.pathname.endsWith('/mapFrame.html')) return
+  const watch = { tiles: false, idle: false }
+  let map
+  window.e2ePinMapWatch = watch
+  Object.defineProperty(window, 'pinMap', {
+    configurable: true,
+    get: () => map,
+    set: value => {
+      map = value
+      value.addListener('tilesloaded', () => { watch.tiles = true })
+      value.addListener('idle', () => { watch.idle = true })
+    }
+  })
+})()`
+
+/** Whether a request comes from a map frame, or a frame inside one. */
+function fromMapFrame(request: HTTPRequest): boolean {
+  for (let frame = request.frame(); frame != null; frame = frame.parentFrame())
+    if (frame.url().endsWith('/mapFrame.html')) return true
+  return false
+}
+
+/**
+ * Follows the page's map frames' requests (the page must observe its
+ * network), and answers the ones still open, from frames still attached.
+ */
+export function openMapRequests(page: Page): () => string[] {
+  const open = new Set<HTTPRequest>()
+  page.on('request', request => {
+    if (/^https?:/.test(request.url()) && fromMapFrame(request))
+      open.add(request)
+  })
+  const closed = (request: HTTPRequest): void => {
+    open.delete(request)
+  }
+  page.on('requestfinished', closed)
+  page.on('requestfailed', closed)
+  return () =>
+    [...open]
+      .filter(request => request.frame()?.detached !== true)
+      .map(request => request.url())
+}
+
+/**
+ * Waits until Google's pin map in the shown map frame has drawn its tiles,
+ * gone idle, and has no request open, as its own events and the browser's
+ * network report them. Leaving the page before then cuts off Google's
+ * loader, which throws (`Could not load "onion"`, `Unable to fetch
+ * configuration for mapId`) into the console.
+ */
+export async function pinMapSettled(
+  page: Page,
+  openRequests: () => string[],
+  timeoutMs = 30000
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs
+  try {
+    await waitInMapFrame(
+      page,
+      'window.e2ePinMapWatch != null && window.e2ePinMapWatch.tiles && window.e2ePinMapWatch.idle',
+      timeoutMs
+    )
+  } catch (error) {
+    const watch = await inMapFrame<unknown>(
+      page,
+      'window.e2ePinMapWatch'
+    ).catch(() => null)
+    throw new Error(
+      `Google's pin map never reported tilesloaded and idle within ${timeoutMs} ms (${
+        watch == null
+          ? 'no PIN_MAP_WATCH in the map frame: give it as the browser’s beforeLoad'
+          : `seen: ${JSON.stringify(watch)}`
+      }): ${(error as Error).message}`
+    )
+  }
+  await eventually(
+    async () => {
+      const open = openRequests()
+      if (open.length > 0)
+        throw new Error(
+          `Google's pin map was idle but its frame still had ${open.length} request(s) open after ${timeoutMs} ms: ${open.join(', ')}`
+        )
+    },
+    Math.max(0, deadline - Date.now())
+  )
 }

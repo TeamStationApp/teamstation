@@ -3,6 +3,9 @@ import { expect } from 'chai'
 import { eventually } from '../../../core/readback'
 import { defineHarness, type WebSession } from '../../../core/spec'
 import {
+  openMapRequests,
+  PIN_MAP_WATCH,
+  pinMapSettled,
   shown,
   signedIn,
   sqlOf,
@@ -95,7 +98,11 @@ export default defineHarness({
         }
       }
       expect(await stored()).deep.equals(START)
-      const admin = await signedIn(ctx, 'fieldsAdmin')
+      const admin = await signedIn(ctx, 'fieldsAdmin', undefined, {
+        observeNetwork: true,
+        beforeLoad: PIN_MAP_WATCH
+      })
+      const openRequests = openMapRequests(admin.page)
       await visit(ctx, admin, `/venues/${venueId}/fields/${fieldId}`)
       let from: { x: number; y: number } | null = null
       const until = Date.now() + 30_000
@@ -129,8 +136,12 @@ export default defineHarness({
         admin.m
       )
       await admin.m.takeScreenshot(ctx.artifact('field-screen-photo-pin.png'))
+      // The saved pin's new frame is still loading Google's map: leaving the
+      // page now cuts its loader off, and it throws into the console.
+      await pinMapSettled(admin.page, openRequests)
       // The pin is where it was dropped after a reload.
       await visit(ctx, admin, `/venues/${venueId}/fields/${fieldId}`)
+      await pinMapSettled(admin.page, openRequests)
       await ctx.checkpoint(
         'pin-kept',
         {
