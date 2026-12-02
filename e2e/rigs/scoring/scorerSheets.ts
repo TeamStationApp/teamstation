@@ -9,7 +9,8 @@ import {
   type FocusNode,
   focusOf,
   readTextField,
-  readTextFields
+  readTextFields,
+  typeKeys
 } from '../../core/typeInto'
 import { appLink } from '../app/pointAtStack'
 import { clearSignInLimits, serverKeptOnHubPhone } from '../coach/coachApp'
@@ -228,6 +229,21 @@ export function clearFoot(
   return bottom - (foot ?? (label === 'Done' ? 100 : 110))
 }
 
+/** Whether the middle of `bounds`, where a tap presses, lies outside `window`. */
+export function offWindow(
+  bounds: NonNullable<Node['bounds']>,
+  window: NonNullable<Node['bounds']>
+): boolean {
+  const x = bounds.x + bounds.width / 2
+  const y = bounds.y + bounds.height / 2
+  return (
+    x < window.x ||
+    x > window.x + window.width ||
+    y < window.y ||
+    y > window.y + window.height
+  )
+}
+
 /** The control Safari draws on the field without naming it to the hierarchy. */
 export const EMPTY_PITCHER = 'Assign P'
 
@@ -261,12 +277,19 @@ export function scorerOn(
    * which would leave the page, so a page label missing from one look is
    * looked for again, never taken from Safari.
    */
-  const pressable = async (label: string): Promise<Node | undefined> => {
+  const pressable = async (
+    label: string
+  ): Promise<{
+    node: Node | undefined
+    window: NonNullable<Node['bounds']>
+  }> => {
     const all = flat((await m.hierarchy()) as Node)
-    return (
-      named(pageOf(all), label) ??
-      (phoneBrowser && SAFARI_OWN.has(label) ? named(all, label) : undefined)
-    )
+    return {
+      node:
+        named(pageOf(all), label) ??
+        (phoneBrowser && SAFARI_OWN.has(label) ? named(all, label) : undefined),
+      window: windowOf(all)
+    }
   }
   const point = async (x: number, y: number): Promise<void> => {
     await m.tapOn({ point: `${Math.round(x)},${Math.round(y)}` })
@@ -321,12 +344,12 @@ export function scorerOn(
       return
     }
     const until = Date.now() + timing.draw
-    let node = await pressable(label)
-    while (node == null && Date.now() < until) {
+    let look = await pressable(label)
+    while (look.node == null && Date.now() < until) {
       await pause()
-      node = await pressable(label)
+      look = await pressable(label)
     }
-    if (node == null) {
+    if (look.node == null) {
       // A label Safari's toolbar also draws would match Safari's own there.
       if (phoneBrowser && SAFARI_TOOLBAR.has(label))
         throw new Error(
@@ -337,7 +360,16 @@ export function scorerOn(
       await pause()
       return
     }
-    await centre(node)
+    if (offWindow(look.node.bounds!, look.window)) {
+      // Drawn past the window's edge (a row a list grew by pushed it below
+      // the fold): scrolled into view and looked for again, never pressed
+      // off screen, where maestro-d refuses the point.
+      await reach(label)
+      look = await pressable(label)
+      if (look.node == null || offWindow(look.node.bounds!, look.window))
+        throw new Error(`${label} is drawn off screen, even once reached`)
+    }
+    await centre(look.node)
   }
   const tapStarts = async (prefix: string): Promise<string> => {
     await m.waitForAnimationToEnd({ timeout: 3000 })
@@ -466,6 +498,14 @@ export function scorerOn(
       await write(stray, name, held)
     }
   }
+  /**
+   * Replaces what the field holds with `value`, typed whole, and where the
+   * surface reads a field back, checks it. A miss is typed again one key
+   * at a time (`typeKeys`, at most SLOW_TYPING_MS): the app's controlled
+   * field drops the keys of a whole string that arrive while it redraws
+   * ("Jose" read back "Je"). Text that strayed into another field is put
+   * back after each try.
+   */
   const input = async (label: string, value: string): Promise<void> => {
     const field = (await nodes()).filter(node => fieldNamed(node, label)).at(-1)
     if (field?.bounds == null) throw new Error(`No field ${label}`)
@@ -473,7 +513,10 @@ export function scorerOn(
       await focus(field, label)
       const before = await readTextFields(m)
       await m.eraseText({ characters: 200 })
-      if (value !== '') await m.inputText({ text: value })
+      if (value !== '') {
+        if (attempt === 1) await m.inputText({ text: value })
+        else await typeKeys(m, label, value)
+      }
       await restoreStrays(label, before)
       // An empty value is not read back: XCUITest reports a placeholder.
       if (value === '') return
@@ -481,7 +524,7 @@ export function scorerOn(
       if (actual == null || actual === value) return
       if (attempt === 2)
         throw new Error(
-          `${label} holds ${JSON.stringify(actual)} after typing ${JSON.stringify(value)} twice`
+          `${label} holds ${JSON.stringify(actual)} after typing ${JSON.stringify(value)} whole, then one key at a time`
         )
     }
   }
@@ -547,11 +590,35 @@ export const SIGN_IN_HEADING = 'Sign in to TeamStation'
 /** What the account page shows: the sign-in heading, the Sign out control, or neither yet. */
 type AccountPage = 'signed out' | 'signed in' | undefined
 
+/** What `signedOut` reads the account page by. */
+const SIGN_OUT = 'Sign out'
+
+/**
+ * Which of the sign-in heading and Sign out the page holds anywhere in the
+ * hierarchy, drawn or not: a long account page keeps Sign out below the
+ * fold, where `assertVisible` never sees it. A look that fails (a slow
+ * page's source read) holds neither.
+ */
+async function accountTexts(
+  m: any
+): Promise<{ heading: boolean; signOut: boolean }> {
+  try {
+    const texts = flat((await m.hierarchy()) as Node).map(textOf)
+    return {
+      heading: texts.includes(SIGN_IN_HEADING),
+      signOut: texts.includes(SIGN_OUT)
+    }
+  } catch {
+    return { heading: false, signOut: false }
+  }
+}
+
 /**
  * Polls the account page for up to `timing.signOut`. Before a Sign out the
  * first of the heading or the Sign out control answers; after one, Sign out
  * is drawn until the page has gone, so only the heading answers early, and
- * Sign out is what the page still shows once the wait is over.
+ * Sign out is what the page still shows once the wait is over. Each look
+ * reads the page's hierarchy, then, holding neither, asks maestro-d.
  */
 async function accountPage(
   m: any,
@@ -564,24 +631,34 @@ async function accountPage(
     )
   const until = Date.now() + timing.signOut
   for (;;) {
-    if (await seen(SIGN_IN_HEADING)) return 'signed out'
-    const signOut = await seen('Sign out')
+    const held = await accountTexts(m)
+    if (held.heading || (await seen(SIGN_IN_HEADING))) return 'signed out'
+    const signOut = held.signOut || (await seen(SIGN_OUT))
     if (signOut && !afterSignOut) return 'signed in'
     if (Date.now() >= until) return signOut ? 'signed in' : undefined
     await pause()
   }
 }
 
+/** How long the scroll to the account page's Sign out may take: a long page's every look is slow in Safari. */
+const SIGN_OUT_SCROLL_MS = 60000
+
 /**
  * Signs a phone's browser out of an earlier run's session: Safari cannot be
  * cleared from here, and it keeps the last account signed in. The account
- * page shows the sign-in form when nobody is signed in. After each Sign out
- * the page is watched (`timing.signOut`, 20 s) until it shows the sign-in
- * heading; a slow sign-out is waited for, never tapped again early.
+ * page shows the sign-in form when nobody is signed in. A page that shows
+ * neither the form nor Sign out (`timing.signOut`, 20 s) is opened once
+ * more before that fails. After each Sign out the page is watched
+ * (`timing.signOut`) until it shows the sign-in heading; a slow sign-out is
+ * waited for, never tapped again early.
  */
 export async function signedOut(m: any, origin: string): Promise<void> {
-  await m.openLink({ link: `${origin}/account`, browser: true })
-  let page = await accountPage(m, false)
+  const openPage = async (): Promise<AccountPage> => {
+    await m.openLink({ link: `${origin}/account`, browser: true })
+    return await accountPage(m, false)
+  }
+  let page = await openPage()
+  page ??= await openPage()
   for (let signOuts = 0; page !== 'signed out'; signOuts++) {
     if (signOuts === 3)
       throw new Error(
@@ -590,16 +667,17 @@ export async function signedOut(m: any, origin: string): Promise<void> {
     try {
       // Below the fold on a long account page.
       await m.scrollUntilVisible({
-        element: { text: 'Sign out' },
-        direction: 'DOWN'
+        element: { text: SIGN_OUT },
+        direction: 'DOWN',
+        timeout: SIGN_OUT_SCROLL_MS
       })
     } catch {
       if (page == null)
         throw new Error(
-          `The account page showed neither ${SIGN_IN_HEADING} nor Sign out in ${timing.signOut / 1000} s`
+          `The account page showed neither ${SIGN_IN_HEADING} nor Sign out in ${timing.signOut / 1000} s, opened twice`
         )
     }
-    await tapSignOut(m, 'Sign out')
+    await tapSignOut(m, SIGN_OUT)
     page = await accountPage(m, true)
   }
 }

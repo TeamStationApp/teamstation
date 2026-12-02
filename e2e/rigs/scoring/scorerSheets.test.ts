@@ -15,6 +15,7 @@ import {
   literal,
   named,
   type Node,
+  offWindow,
   open,
   openScorer,
   PAGE_TEXT,
@@ -93,11 +94,15 @@ const PLAYER_FIELDS = ['First Name', 'Last Name', 'Jersey Number']
  * `reportsFocus` the tree marks the focused field, as Android's does, and
  * gives no field a value; otherwise it is iOS's, valued and focus-blind,
  * each field under a static label of the same name. A field in `unlisted`
- * is left out of the normalized tree.
+ * is left out of the normalized tree. A field in `redraws` drops the keys
+ * of a whole string that arrive while it redraws after the first: it keeps
+ * the first and last of them ("Jose" reads "Je"), and each key typed on
+ * its own.
  */
 function playerSheet({
   deaf = [] as string[],
   unlisted = [] as string[],
+  redraws = [] as string[],
   reportsFocus = false,
   focusLags = 0
 } = {}): { m: any; values: Record<string, string>; steps: unknown[][] } {
@@ -166,7 +171,11 @@ function playerSheet({
       steps.push(['inputText', { text }])
       const target = losing ?? focused
       losing = undefined
-      if (target != null && !deaf.includes(target)) values[target] += text
+      if (target == null || deaf.includes(target)) return
+      values[target] +=
+        redraws.includes(target) && text.length > 2
+          ? text[0] + text[text.length - 1]
+          : text
     },
     waitForAnimationToEnd: async () => undefined
   }
@@ -369,16 +378,21 @@ describe('scorerSheets', function () {
     const typed = steps.flatMap(row =>
       row[0] === 'inputText' ? [(row[1] as { text: string }).text] : []
     )
-    // Lopez strays, Jose is put back, Lopez is retyped; then 11 strays,
-    // Lopez is put back and 11 is retyped.
+    // Lopez strays, Jose is put back, Lopez is retyped a key at a time;
+    // then 11 strays, Lopez is put back and 11 is retyped.
     expect(typed).deep.equals([
       'Jose',
       'Lopez',
       'Jose',
-      'Lopez',
+      'L',
+      'o',
+      'p',
+      'e',
+      'z',
       '11',
       'Lopez',
-      '11'
+      '1',
+      '1'
     ])
     // An empty value is not read back, and is typed once.
     await s.input('Jersey Number', '')
@@ -390,8 +404,19 @@ describe('scorerSheets', function () {
     const s = scorerOn(m, 'ios-app', 'https://stack.example.test', artifact)
     await expectThrow(
       s.input('Last Name', 'Lopez'),
-      'Last Name holds "" after typing "Lopez" twice'
+      'Last Name holds "" after typing "Lopez" whole, then one key at a time'
     )
+  })
+
+  it('types a field again one key at a time when it drops keys of a whole string', async function () {
+    const { m, values, steps } = playerSheet({ redraws: ['First Name'] })
+    const s = scorerOn(m, 'ios-app', 'https://stack.example.test', artifact)
+    await s.input('First Name', 'Jose')
+    expect(values['First Name']).equals('Jose')
+    const typed = steps.flatMap(row =>
+      row[0] === 'inputText' ? [(row[1] as { text: string }).text] : []
+    )
+    expect(typed).deep.equals(['Jose', 'J', 'o', 's', 'e'])
   })
 
   it('fails naming a field that typing changed and that cannot be found to put back', async function () {
@@ -601,6 +626,45 @@ describe('scorerSheets', function () {
         { startX: 200, startY: 350, endX: 200, endY: 190, duration: 400 }
       ]
     ])
+  })
+
+  it('reaches a control drawn below the window before tapping it, never off screen', async function () {
+    // The roster sheet once a created player has joined its list: Create
+    // Player is pushed below the window (roster-tiebreaker-tags#appearance
+    // taps it again with no reach; maestro-d refused 197,1308).
+    const roster = (createY: number): Node =>
+      screen([
+        {
+          text: 'Create Player',
+          type: 'Button',
+          bounds: box(24, createY, 345, 78)
+        },
+        {
+          text: 'Save Rosters',
+          type: 'Button',
+          bounds: box(232, 746, 145, 36)
+        }
+      ])
+    const below = roster(1269)
+    const scrolled = roster(500)
+    expect(offWindow(below.children![0].bounds!, below.bounds!)).equals(true)
+    expect(offWindow(scrolled.children![0].bounds!, scrolled.bounds!)).equals(
+      false
+    )
+    const { m, steps } = device([below, below, scrolled])
+    const s = scorerOn(m, 'ios-app', 'https://stack.example.test', artifact)
+    await s.tap('Create Player')
+    expect(steps.filter(row => row[0] === 'swipe')).has.length(1)
+    expect(steps.filter(row => row[0] === 'tapOn')).deep.equals([
+      ['tapOn', { point: '197,539' }]
+    ])
+    // Still below once reached: said so, nothing pressed.
+    const stuck = device([below])
+    await expectThrow(
+      scorerOn(stuck.m, 'ios-app', 'x', artifact).tap('Create Player'),
+      'Create Player never came clear'
+    )
+    expect(stuck.steps.filter(row => row[0] === 'tapOn')).has.length(0)
   })
 
   it("taps Safari's unnamed pitcher marker, its keyboard's Done and a roster tab", async function () {
@@ -841,6 +905,94 @@ describe('scorerSheets', function () {
       signedOut(blank, 'https://stack.example.test'),
       'neither Sign in to TeamStation nor Sign out'
     )
+  })
+
+  it('reads a long account page by its hierarchy, and opens a blank one once more', async function () {
+    timing.signOut = 40
+    const steps: unknown[] = []
+    let scrolled = false
+    let signedIn = true
+    const page = (nodes: Node[]): Node => ({
+      type: 'Application',
+      bounds: box(0, 0, 393, 852),
+      children: [
+        { type: 'WebView', bounds: box(0, 59, 393, 695), children: nodes }
+      ]
+    })
+    // Signed in on a page so long that Sign out is below the fold, where
+    // maestro-d's assertVisible does not see it, and its scroll ran out of
+    // time with Sign out only just drawn.
+    const long = {
+      openLink: async (options: unknown) => steps.push(['openLink', options]),
+      hierarchy: async () =>
+        page(
+          signedIn
+            ? [
+                {
+                  text: 'Sign out',
+                  type: 'Button',
+                  bounds: box(163, 1500, 66, 48)
+                }
+              ]
+            : [
+                {
+                  text: 'Sign in to TeamStation',
+                  bounds: box(20, 200, 300, 30)
+                }
+              ]
+        ),
+      assertVisible: async ({ text }: { text: string }) => {
+        if (text === 'Sign out' && signedIn && scrolled) return
+        throw new Error(`not shown: ${text}`)
+      },
+      scrollUntilVisible: async (options: unknown) => {
+        steps.push(['scrollUntilVisible', options])
+        scrolled = true
+        throw new Error('Element not found: Sign out')
+      },
+      swipe: async () => {
+        steps.push(['swipe'])
+      },
+      tapOn: async (options: unknown) => {
+        steps.push(['tapOn', options])
+        signedIn = false
+      }
+    }
+    await signedOut(long, 'https://stack.example.test')
+    expect(steps).deep.equals([
+      [
+        'openLink',
+        { link: 'https://stack.example.test/account', browser: true }
+      ],
+      [
+        'scrollUntilVisible',
+        { element: { text: 'Sign out' }, direction: 'DOWN', timeout: 60000 }
+      ],
+      ['swipe'],
+      ['tapOn', { text: 'Sign out' }]
+    ])
+    // A page that showed neither at first (its source read failing) is
+    // opened again, and its second look answers.
+    let opened = 0
+    const blankFirst = {
+      openLink: async () => {
+        opened++
+      },
+      hierarchy: async () => {
+        if (opened < 2) throw new Error('source read timed out')
+        return page([
+          { text: 'Sign in to TeamStation', bounds: box(20, 200, 300, 30) }
+        ])
+      },
+      assertVisible: async () => {
+        throw new Error('blank')
+      },
+      tapOn: async () => {
+        throw new Error('tapped')
+      }
+    }
+    await signedOut(blankFirst, 'https://stack.example.test')
+    expect(opened).equals(2)
   })
 
   it('reads a book back, holds requests and polls until a value holds', async function () {

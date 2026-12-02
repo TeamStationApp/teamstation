@@ -193,6 +193,20 @@ async function typeSlowly(
   }
 }
 
+/**
+ * Types `text` into the focused field `name` one key at a time, for up to
+ * `ms` in all: a field that redraws under a whole string keeps each key
+ * typed on its own. Past `ms` it fails, naming the field, never the text.
+ */
+export async function typeKeys(
+  device: any,
+  name: string,
+  text: string,
+  ms: number = SLOW_TYPING_MS
+): Promise<void> {
+  await typeSlowly(device, name, text, slowTyping(ms))
+}
+
 async function write(
   device: any,
   name: string,
