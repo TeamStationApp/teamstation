@@ -132,12 +132,18 @@ async function shownAddress(m: any): Promise<string | undefined> {
 }
 
 /**
- * Opens `url` in Safari's front tab, in Safari itself: Safari is brought
- * forward and the address typed into its bar, so neither a universal link
+ * Opens `url` in Safari's front tab, in Safari itself: Safari is started
+ * afresh and the address typed into its bar, so neither a universal link
  * into an installed app nor another app (Wallet came forward once) takes
  * the page. A private front tab is refused, not used. When another app is
- * in front afterwards, Safari is brought back and the address typed once
+ * in front afterwards, Safari is started again and the address typed once
  * more; a second time fails, naming the app in front.
+ *
+ * Safari is stopped before each launch (its tabs and cookies stay). One
+ * kept running from run to run reached a state where XCUITest read every
+ * element of the page as not displayed and a tap on one did nothing, while
+ * a tap at its point worked; a Safari started afresh was rid of it (an
+ * iPhone on iOS 26.5, 2026-12-02).
  */
 export async function openInSafari(
   m: any,
@@ -146,7 +152,7 @@ export async function openInSafari(
 ): Promise<void> {
   const { stepMs = 1000, settleMs = 3000 } = timing
   for (let attempt = 1; ; attempt++) {
-    await m.launchApp({ appId: SAFARI, stopApp: false })
+    await m.launchApp({ appId: SAFARI, stopApp: true })
     await sleep(stepMs)
     if (await privateTabInFront(m))
       throw new Error(

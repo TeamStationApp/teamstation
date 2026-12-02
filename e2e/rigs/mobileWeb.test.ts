@@ -130,7 +130,7 @@ async function failure(promise: Promise<unknown>): Promise<string> {
 }
 
 describe('Safari on a hub iPhone', function () {
-  it("starts a web-safari-ios scenario in Safari itself, typing the address into Safari's bar", async function () {
+  it("starts a web-safari-ios scenario in Safari itself, started afresh, typing the address into Safari's bar", async function () {
     const { m, steps } = phone()
     const attached: Array<Record<string, unknown>> = []
     const opened = await openMobileBrowser(
@@ -144,10 +144,12 @@ describe('Safari on a hub iPhone', function () {
     )
     expect(opened).equals(m)
     expect(attached).deep.equals([{ platform: 'ios', appId: SAFARI }])
-    // Never openLink: iOS hands that to a universal link's app.
+    // Never openLink: iOS hands that to a universal link's app. Safari is
+    // stopped first: one kept running from earlier runs left its page's
+    // elements untappable.
     expect(steps).deep.equals([
       'portrait',
-      `launch ${SAFARI} stopApp=false`,
+      `launch ${SAFARI} stopApp=true`,
       'tap TabBarItemTitle',
       `type ${URL}`,
       'key Enter'
@@ -167,8 +169,8 @@ describe('Safari on a hub iPhone', function () {
     })
     await openInSafari(m, URL, QUICK)
     expect(steps.filter(step => step.startsWith('launch'))).deep.equals([
-      `launch ${SAFARI} stopApp=false`,
-      `launch ${SAFARI} stopApp=false`
+      `launch ${SAFARI} stopApp=true`,
+      `launch ${SAFARI} stopApp=true`
     ])
     expect(steps.filter(step => step === `type ${URL}`)).length(2)
   })
@@ -213,7 +215,7 @@ describe('Safari on a hub iPhone', function () {
     const { m, steps } = phone({ keyboardUp: true })
     await openInSafari(m, URL, QUICK)
     expect(steps).deep.equals([
-      `launch ${SAFARI} stopApp=false`,
+      `launch ${SAFARI} stopApp=true`,
       'tap Done',
       'tap TabBarItemTitle',
       `type ${URL}`,
@@ -233,7 +235,7 @@ describe('Safari on a hub iPhone', function () {
     const { m, steps } = phone({ editingAddress: 'https://e2e-07.exam' })
     await openInSafari(m, URL, QUICK)
     expect(steps).deep.equals([
-      `launch ${SAFARI} stopApp=false`,
+      `launch ${SAFARI} stopApp=true`,
       'try Done',
       'tap Done',
       'tap TabBarItemTitle',
@@ -246,7 +248,7 @@ describe('Safari on a hub iPhone', function () {
     const { m, steps } = phone({ tabMenu: true })
     await openInSafari(m, URL, QUICK)
     expect(steps).deep.equals([
-      `launch ${SAFARI} stopApp=false`,
+      `launch ${SAFARI} stopApp=true`,
       'tap New Tab',
       'tap TabBarItemTitle',
       `type ${URL}`,
