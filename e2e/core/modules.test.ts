@@ -130,6 +130,12 @@ describe('moduleOf', function () {
       async () => await main(['list', '--category', 'scoring'])
     )
     expect(scoring.some(line => line.startsWith('legacy '))).equals(true)
+    // A converted category lists its specs and no legacy paths.
+    const playback = await capture(
+      async () => await main(['list', '--category', 'playback'])
+    )
+    expect(playback.length).is.greaterThan(0)
+    expect(playback.some(line => line.startsWith('legacy '))).equals(false)
     const json = await capture(async () => await main(['list', '--json']))
     expect(json.some(line => line.includes('legacy '))).equals(false)
     expect(MODULES).includes('scoring')
