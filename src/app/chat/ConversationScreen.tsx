@@ -549,7 +549,25 @@ export function ConversationScreen(
   const jumpLanding = useRef<JumpLanding | undefined>(undefined)
   const gestureGeneration = useRef(0)
   const keyboardDragStart = useRef<number | undefined>(undefined)
-  const gestureOffset = useRef({ x: 0, y: 0 })
+  const gestureOffset = useRef<{
+    x: number
+    y: number
+    content: number
+    first: string | undefined
+  }>({ x: 0, y: 0, content: 0, first: undefined })
+  // Android: the last offset move only kept the rows still while older rows
+  // arrived above them (the first message changed and the offset moved by
+  // exactly what they added), or, later in the same touch, while those rows
+  // measured their real sizes. That move, and momentum after it, are the
+  // list's own; every other move under a finger cancels its hold or tap.
+  const listHeldRows = useRef(false)
+  // Android: the first message when the finger on the list came down.
+  const touchFirst = useRef<string | undefined>(undefined)
+  // Android: the last offset move was the list's own, by what the content
+  // changed (rows added or measured above), not the reader's.
+  const listMovedItself = useRef(false)
+  // Android: the last offset move went up and was not the list's own.
+  const movedUp = useRef(false)
   const nativeUserScroll = useRef<'drag' | 'momentum' | undefined>(undefined)
   const nativeMomentumFromDrag = useRef(false)
   const messagePositions = useRef(new Map<string, number>())
@@ -3546,27 +3564,55 @@ export function ConversationScreen(
             }
           ]}
           keyboardShouldPersistTaps="handled"
-          onTouchEnd={
-            Platform.OS !== 'web' && attachmentPanel
-              ? () => {
-                  setComposerPicker(undefined)
-                }
-              : undefined
-          }
+          onTouchStart={() => {
+            if (Platform.OS === 'android')
+              touchFirst.current = latestView.current?.messages[0]?.id
+          }}
+          onTouchEnd={() => {
+            touchFirst.current = undefined
+            if (Platform.OS !== 'web' && attachmentPanel)
+              setComposerPicker(undefined)
+          }}
+          onTouchCancel={() => {
+            touchFirst.current = undefined
+          }}
           onScroll={event => {
             const { x = 0, y } = event.nativeEvent.contentOffset
+            const content = event.nativeEvent.contentSize?.height ?? 0
+            const first = latestView.current?.messages[0]?.id
             const previous = gestureOffset.current
-            // Web motion is observed before RNW throttles notifications. Native
-            // packets still cancel on actual motion or uncertain coordinates.
+            const moved = x !== previous.x || y !== previous.y
+            if (Platform.OS === 'android' && moved) {
+              // A page that landed during this touch moves the list again as
+              // its rows measure; a following reader's end scroll grows the
+              // content by as much, but below the rows, so it never counts.
+              const following =
+                initialFollow.current ||
+                headingToLatest.current ||
+                scrolled.current.followNewest ||
+                atBottom.current
+              listMovedItself.current =
+                content !== previous.content &&
+                Math.abs(y - previous.y - (content - previous.content)) <= 1
+              movedUp.current = y < previous.y && !listMovedItself.current
+              listHeldRows.current =
+                listMovedItself.current &&
+                (first !== previous.first ||
+                  (touchFirst.current !== undefined &&
+                    first !== touchFirst.current &&
+                    !following))
+            }
+            // Web motion is observed before RNW throttles notifications.
+            // Native packets cancel on actual motion or uncertain coordinates,
+            // except Android's list holding the rows still for an older page.
             if (
               Platform.OS !== 'web' &&
               (!Number.isFinite(x) ||
                 !Number.isFinite(y) ||
-                x !== previous.x ||
-                y !== previous.y)
+                (moved && !(Platform.OS === 'android' && listHeldRows.current)))
             )
               gestureGeneration.current += 1
-            gestureOffset.current = { x, y }
+            gestureOffset.current = { x, y, content, first }
             rememberNativeScroll(event)
           }}
           // A throttled Android stream need not send its last edge offset.
@@ -3579,6 +3625,26 @@ export function ConversationScreen(
             rememberNativeScroll(event, 'momentum')
           }}
           onMomentumScrollBegin={() => {
+            // A wheel starts no drag on Android, only this momentum. The list's
+            // own momentum, after it held the rows still for an older page,
+            // is not the reader.
+            if (
+              Platform.OS === 'android' &&
+              (nativeMomentumFromDrag.current || !listHeldRows.current)
+            )
+              gestureGeneration.current += 1
+            // Its offset first, then this: a wheel or trackpad moving up away
+            // from the end is the reader leaving it. The list's own moves (a
+            // closing keyboard's frames, rows held still) start no momentum.
+            if (
+              Platform.OS === 'android' &&
+              !nativeMomentumFromDrag.current &&
+              movedUp.current &&
+              !scrolled.current.followNewest
+            ) {
+              atBottom.current = false
+              syncLiveEdge()
+            }
             if (
               Platform.OS !== 'web' &&
               mounted.current &&

@@ -3963,6 +3963,184 @@ function usePhoneKeyboard(
     endPadding: noEndPadding
   }
 }
+describe('an Android wheel or trackpad above the list’s own end inset', function () {
+  // The phone's list keeps the composer and tab bar clearance as its own
+  // scroll inset: a scroll event's content size is the rows alone, and the
+  // scroll range reaches the inset past them. At 390×844 with a 300 point
+  // composer band the screen measures that clearance as 415.
+  const ROWS = 2600
+  const INSET = 415
+  async function insetPane(): Promise<{
+    history: HTMLElement
+    owner: ChatDraftOwner
+    end: number
+    inset: number
+    wheel: (top: number) => Promise<void>
+    closeKeyboard: (by: number, steps: number[]) => Promise<void>
+    arrive: () => Promise<void>
+    moves: number[]
+    latestShown: () => boolean
+    badgeShown: () => boolean
+  }> {
+    const savedPlatform = Object.getOwnPropertyDescriptor(Platform, 'OS')!
+    Object.defineProperty(Platform, 'OS', {
+      configurable: true,
+      value: 'android'
+    })
+    restorePlatform = () => {
+      Object.defineProperty(Platform, 'OS', savedPlatform)
+    }
+    restore = measureChatTestViewport({ width: 390, height: 844 })
+    const current = message({ id: 'msg_inset_last', seq: 300 })
+    const state = fixture(view({ messages: [current] }))
+    const owner = new ChatDraftOwner(newChatWorkspaceState())
+    const node = await render(
+      React.cloneElement(screen(state.engine, owner), {
+        historyKeyboard: usePhoneKeyboard
+      })
+    )
+    const history = node.querySelector<HTMLElement>(
+      '[data-testid="chat-message-history"]'
+    )!
+    const composer = node.querySelector<HTMLElement>(
+      '[data-testid="chat-composer-band"]'
+    )!
+    let rows = ROWS
+    let inset = INSET
+    Object.defineProperties(history, {
+      clientHeight: { configurable: true, value: 844 },
+      offsetHeight: { configurable: true, value: 844 },
+      scrollHeight: { configurable: true, get: () => rows + inset }
+    })
+    const packet = (top: number): unknown => ({
+      nativeEvent: {
+        contentOffset: { x: 0, y: top },
+        contentSize: { width: 360, height: rows },
+        layoutMeasurement: { width: 360, height: 844 }
+      }
+    })
+    const moves: number[] = []
+    history.scroll = options => {
+      // The scroll view clamps a request to its range.
+      const top = Math.min(
+        Math.max(0, (options as ScrollToOptions).top ?? 0),
+        rows + inset - 844
+      )
+      moves.push(top)
+      history.scrollTop = top
+      setTimeout(() => {
+        if (history.isConnected) readingCallbacks(history).onScroll(packet(top))
+      }, 0)
+    }
+    await layout(composer, 0, 300)
+    await act(async () => {
+      readingCallbacks(history).onContentSizeChange(360, rows)
+      await wait()
+    })
+    await layout(history, 0, 844)
+    const end = ROWS + INSET - 844
+    await until(() => history.scrollTop === end)
+    return {
+      history,
+      owner,
+      end,
+      inset: INSET,
+      moves,
+      // Android sends a wheel's offset first, then its momentum begin; no drag.
+      wheel: async top => {
+        await act(async () => {
+          history.scrollTop = top
+          readingCallbacks(history).onScroll(packet(top))
+          readingCallbacks(history).onMomentumScrollBegin()
+          await wait()
+        })
+      },
+      // The list scrolls the end up a frame at a time as the keyboard closes,
+      // with no momentum, while the screen still holds the open clearance;
+      // the clearance shrinks once the keyboard has hidden.
+      closeKeyboard: async (by, steps) => {
+        for (const shift of steps)
+          await act(async () => {
+            history.scrollTop = end - shift
+            readingCallbacks(history).onScroll(packet(end - shift))
+            await wait()
+          })
+        inset -= by
+        await layout(composer, 0, 300 - by)
+      },
+      arrive: async () => {
+        rows += 100
+        await act(async () => {
+          state.update(
+            view({
+              messages: [current, message({ id: 'msg_inset_next', seq: 310 })]
+            })
+          )
+          await wait()
+          readingCallbacks(history).onContentSizeChange(360, rows)
+          await wait()
+        })
+      },
+      latestShown: () =>
+        node.querySelector('[data-testid="chat-jump-latest"]') != null,
+      badgeShown: () =>
+        node.querySelector('[data-testid="chat-attention-count"]') != null
+    }
+  }
+
+  for (const band of ['within the inset', 'past the inset'] as const)
+    it(`stops following a reader who wheels up ${band}, and follows again back at the end`, async function () {
+      const pane = await insetPane()
+      const step = (name: string, following: boolean): void => {
+        expect(pane.owner.draft('cnv_1').followNewest, name).equals(following)
+        expect(pane.latestShown(), `${name}: Go to latest`).equals(!following)
+        expect(pane.badgeShown(), `${name}: no badge`).equals(false)
+      }
+      step('At the end', true)
+      const notch = band === 'within the inset' ? 100 : pane.inset + 100
+      await pane.wheel(pane.end - notch)
+      step('Wheeled up', false)
+      const before = pane.moves.length
+      await pane.arrive()
+      expect(
+        pane.moves.length,
+        'The next message does not pull the reader down'
+      ).equals(before)
+      await pane.wheel(pane.end + 100)
+      step('Back at the end', true)
+    })
+
+  it('keeps following through the keyboard closing at the end', async function () {
+    const pane = await insetPane()
+    const step = (name: string): void => {
+      expect(pane.latestShown(), `${name}: Go to latest`).equals(false)
+      expect(pane.badgeShown(), `${name}: no badge`).equals(false)
+    }
+    step('At the end, the keyboard open')
+    const closing = [20, 60, 120, 200]
+    for (const [index, shift] of closing.entries()) {
+      await pane.closeKeyboard(0, [shift])
+      step(`The keyboard closing, frame ${index + 1}`)
+    }
+    await pane.closeKeyboard(200, [])
+    step('The keyboard hidden')
+    const before = pane.moves.length
+    await pane.arrive()
+    await until(() => pane.moves.length > before)
+    step('The next message is followed')
+  })
+
+  it('keeps following a wheel notch smaller than the threshold at the end', async function () {
+    const pane = await insetPane()
+    await pane.wheel(pane.end - 30)
+    expect(pane.owner.draft('cnv_1').followNewest).equals(true)
+    expect(pane.latestShown()).equals(false)
+    const before = pane.moves.length
+    await pane.arrive()
+    await until(() => pane.moves.length > before)
+  })
+})
+
 describe('a phone reader restored near the end before its end clearance', function () {
   // Android reports offsets in device pixels over the density, a fraction
   // off the offset the screen asked for.

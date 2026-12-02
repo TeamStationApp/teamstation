@@ -72,7 +72,9 @@ export interface ChatHistoryListProps<T> {
   style: StyleProp<ViewStyle>
   contentContainerStyle: StyleProp<ViewStyle>
   keyboardShouldPersistTaps: 'handled'
+  onTouchStart?: () => void
   onTouchEnd?: () => void
+  onTouchCancel?: () => void
   onScroll: ScrollHandler
   onScrollBeginDrag: ScrollHandler
   onScrollEndDrag: ScrollHandler
