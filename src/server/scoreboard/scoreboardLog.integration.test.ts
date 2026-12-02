@@ -353,9 +353,12 @@ describe('the scoreboard log', function () {
     })
     const worker = await startWorker({ db: brokenRefresh })
     const announce = worker.store.announceTimeline
+    // Only the scored pitch's notice arms the failure: a game write announces
+    // too (gameSource, with no fromMs), and arming on it would fail the
+    // listener's own first board.
     worker.store.announceTimeline = async (gameId, fromMs) => {
       await announce(gameId, fromMs)
-      failRefresh = true
+      if (fromMs === clock) failRefresh = true
     }
     const gameId = await newGame()
     const phone = await publisher(worker, gameId)
