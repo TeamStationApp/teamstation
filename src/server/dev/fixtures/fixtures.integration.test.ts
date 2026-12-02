@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { expect } from 'chai'
 import { type Kysely, sql } from 'kysely'
 import { after, before, describe, it } from 'mocha'
-import { Pool } from 'pg'
+import { Client, Pool } from 'pg'
 
 import { buildSchedule } from '../../../common/scheduler/engine'
 import { migrations } from '../../../migrate/migrations'
@@ -19,6 +19,10 @@ import { type Database, makeDatabase } from '../../db/database'
 import { accountMailEnabled } from '../../email/accountMail'
 import { hasPendingNotifications, inbox } from '../../notifications/inbox'
 import { serverConfig } from '../../serverConfig'
+import {
+  USER_NOTICES_CHANNEL,
+  type UserNoticePayload
+} from '../../socket/userNotices'
 import { createAccount, type FixtureManifest, makeNonce } from './accounts'
 import { isTestAddress, splitMailbox, testAddress } from './address'
 import { refuseRealAddresses, runBaseline } from './baseline'
@@ -406,11 +410,54 @@ describe('fixture worlds', function () {
   })
 
   it('pending-history isolates small, empty and paginated inboxes behind resolved history', async function () {
-    const world = await runPendingHistory({
-      db: the(),
-      mailbox: MAILBOX,
-      nonce: makeNonce()
-    })
+    // What a shared stack's API workers hear while the world is seeded.
+    const heard: UserNoticePayload[] = []
+    let barrier: (() => void) | undefined
+    const listener = new Client({ connectionString: scratchUrl })
+    await listener.connect()
+    let world: FixtureManifest
+    try {
+      listener.on('notification', message => {
+        if (message.channel === 'fixture_notices_barrier') barrier?.()
+        else if (message.payload != null)
+          heard.push(JSON.parse(message.payload) as UserNoticePayload)
+      })
+      await listener.query(`listen ${USER_NOTICES_CHANNEL}`)
+      await listener.query('listen fixture_notices_barrier')
+      world = await runPendingHistory({
+        db: the(),
+        mailbox: MAILBOX,
+        nonce: makeNonce()
+      })
+      // Notices arrive in commit order: once this one has, so has the seed's.
+      const arrived = new Promise<void>(resolve => {
+        barrier = resolve
+      })
+      await sql`select pg_notify('fixture_notices_barrier', '')`.execute(the())
+      await arrived
+    } finally {
+      await listener.end()
+    }
+    // Some 60,000 rows, told a role at a time: never a notice a row, which
+    // starved a shared stack's pool as each worker asked who to tell.
+    expect(heard.filter(notice => notice.r != null).length).equals(0)
+    expect(heard.length).lessThan(100)
+    const told = (userId: string): boolean =>
+      heard.some(
+        notice => notice.t === 'badge' && notice.u?.includes(userId) === true
+      )
+    for (const role of Object.keys(world.accounts))
+      expect(told(world.accounts[role].userId), role).equals(true)
+    for (const role of ['small', 'empty', 'paged', 'sent', 'history'])
+      expect(
+        heard.some(
+          notice =>
+            notice.s?.some(
+              ([kind, id]) => kind === 'team' && id === world.ids[`${role}Team`]
+            ) === true
+        ),
+        role
+      ).equals(true)
     for (const [role, expected] of [
       ['small', 3],
       ['empty', 0],

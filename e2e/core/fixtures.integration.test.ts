@@ -665,6 +665,20 @@ describe('ctx.signIn', function () {
 
   it('claims a seat’s errors by every id its worlds made', function () {
     expect(worldIdsOf([WORLD]).sort()).deep.equals(['tem_1', 'usr_c'])
+    // A list gives each id; an empty list and a count give none.
+    expect(
+      worldIdsOf([
+        {
+          ...WORLD,
+          ids: {
+            games: 'gam_1,gam_2',
+            smallActive: '',
+            informationCount: '10000',
+            pagedHistoryCount: '1000'
+          }
+        }
+      ]).sort()
+    ).deep.equals(['gam_1', 'gam_2', 'usr_c'])
   })
 
   it('asks the seat command to seed, and blocks with no command', function () {

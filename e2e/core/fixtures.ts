@@ -317,10 +317,18 @@ export async function signInWithPassword(
   }
 }
 
-/** Every id a world made, so a seat's 5xx can be claimed by the scenario it names. */
+/**
+ * Every id a world made, so a seat's 5xx can be claimed by the scenario it
+ * names. A list (`a,b`) gives each of its ids; a count (a `…Count` key, such
+ * as pending-history's `informationCount`) and an empty list give none: an
+ * empty id is in every path, and a count names nothing of this world's.
+ */
 export function worldIdsOf(worlds: FixtureManifest[]): string[] {
   return worlds.flatMap(manifest => [
-    ...Object.values(manifest.ids),
+    ...Object.entries(manifest.ids)
+      .filter(([key]) => !key.endsWith('Count'))
+      .flatMap(([, value]) => value.split(','))
+      .filter(id => id !== ''),
     ...Object.values(manifest.accounts).map(account => account.userId)
   ])
 }

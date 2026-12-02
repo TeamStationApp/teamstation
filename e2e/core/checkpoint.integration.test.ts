@@ -261,6 +261,34 @@ describe('invariants', function () {
     expect(outcome.report.apiErrors.verdict).equals('pass')
     expect(outcome.unattributed).deep.equals([ERROR_500])
   })
+
+  it('claims a seat 5xx only by a whole id in its path, never by part of one', function () {
+    const at = (path: string): ServerError => ({ ...ERROR_500, path })
+    const split = attributeServerErrors(
+      [
+        at('/api/v1/players/42'),
+        at('/api/v1/players/4217'),
+        at('/api/v1/teams/tem_12/roster'),
+        at('/api/v1/notifications?team=tem_1&limit=25'),
+        at('/api/v1/games?ids=gam_x%2Cgam_y'),
+        at('/media/vid_a.mp4'),
+        at('/api/v1/games/gam_other')
+      ],
+      // An empty id, as a world with an empty list once gave, is in no path.
+      { alone: false, worldIds: ['42', 'tem_1', 'gam_y', 'vid_a', ''] }
+    )
+    expect(split.attributed.map(e => e.path)).deep.equals([
+      '/api/v1/players/42',
+      '/api/v1/notifications?team=tem_1&limit=25',
+      '/api/v1/games?ids=gam_x%2Cgam_y',
+      '/media/vid_a.mp4'
+    ])
+    expect(split.unattributed.map(e => e.path)).deep.equals([
+      '/api/v1/players/4217',
+      '/api/v1/teams/tem_12/roster',
+      '/api/v1/games/gam_other'
+    ])
+  })
 })
 
 function clean(): NodeJS.ProcessEnv {

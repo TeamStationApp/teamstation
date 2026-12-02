@@ -1,11 +1,18 @@
 import { randomUUID } from 'node:crypto'
 
+import type { Kysely } from 'kysely'
+
 import {
   RECORDING_UPLOAD,
   UMPIRE_MISSING_SLOTS
 } from '../../../common/notifications'
+import type { Database } from '../../db/database'
 import { PLAYER_ADD_REJECTED } from '../../notifications/pending'
 import type { PlayerRemovedMetadata } from '../../notifications/requestInformation'
+import {
+  type BadgeAudience,
+  holdingBadgeNotices
+} from '../../socket/userNotices'
 import { createTeam } from '../../teams/createTeam'
 import {
   createAccount,
@@ -19,6 +26,19 @@ export async function runPendingHistory(
 ): Promise<FixtureManifest> {
   const { db, nonce } = context
   const world = 'pending-history'
+  // Some 60,000 rows: one notice a row would have every API worker of a
+  // shared stack ask the database who to tell, tens of thousands of times,
+  // and starve its pool. Each role's rows tell their people once instead.
+  const heldBadges = async (
+    audience: BadgeAudience,
+    write: (trx: Kysely<Database>) => Promise<void>
+  ): Promise<void> => {
+    await db.transaction().execute(async trx => {
+      await holdingBadgeNotices(trx, audience, async () => {
+        await write(trx)
+      })
+    })
+  }
   const sender = await createAccount(context, world, 'sender', {
     first: 'Mike',
     last: 'Trout'
@@ -48,26 +68,28 @@ export async function runPendingHistory(
     )
     ids[`${role}Team`] = team.id
     if (role === 'information') {
-      for (let at = 0; at < 10000; at += 100) {
-        await db
-          .insertInto('notification_events')
-          .values(
-            Array.from({ length: 100 }, (_, i) => ({
-              id: randomUUID(),
-              source_type: 'schedulePublished',
-              source_id: randomUUID(),
-              revision: 1,
-              actor_id: null,
-              metadata: JSON.stringify({
-                title: 'Synthetic schedule update',
-                description: 'Historical notification fixture'
-              }),
-              recorded_recipients: [reader.userId],
-              created_at: new Date(now.getTime() - 60000 + at + i)
-            }))
-          )
-          .execute()
-      }
+      await heldBadges({ users: [reader.userId] }, async trx => {
+        for (let at = 0; at < 10000; at += 100) {
+          await trx
+            .insertInto('notification_events')
+            .values(
+              Array.from({ length: 100 }, (_, i) => ({
+                id: randomUUID(),
+                source_type: 'schedulePublished',
+                source_id: randomUUID(),
+                revision: 1,
+                actor_id: null,
+                metadata: JSON.stringify({
+                  title: 'Synthetic schedule update',
+                  description: 'Historical notification fixture'
+                }),
+                recorded_recipients: [reader.userId],
+                created_at: new Date(now.getTime() - 60000 + at + i)
+              }))
+            )
+            .execute()
+        }
+      })
       ids.informationCount = '10000'
       continue
     }
@@ -104,40 +126,48 @@ export async function runPendingHistory(
       initiating_team_id: null,
       supersedes_id: null
     }))
-    for (let at = 0; at < rows.length; at += 100) {
-      const batch = rows.slice(at, at + 100)
-      await db.insertInto('group_requests').values(batch).execute()
-      await db
-        .insertInto('group_request_sides')
-        .values(
-          batch.map((row, i) => ({
-            request_id: row.id,
-            scope_type: 'team' as const,
-            scope_id:
-              role === 'inaccessible' && at + i < resolved
-                ? randomUUID()
-                : team.id,
-            approved_by: null,
-            approved_at: null
-          }))
-        )
-        .execute()
-      if (role === 'inaccessible')
-        await db
-          .insertInto('notification_events')
+    // Each request names its sender and asks the reader's team (or, for the
+    // inaccessible history, a team nobody holds), and its notice the reader.
+    const audience: BadgeAudience = {
+      users: [reader.userId, sender.userId],
+      sides: [['team', team.id]]
+    }
+    await heldBadges(audience, async trx => {
+      for (let at = 0; at < rows.length; at += 100) {
+        const batch = rows.slice(at, at + 100)
+        await trx.insertInto('group_requests').values(batch).execute()
+        await trx
+          .insertInto('group_request_sides')
           .values(
-            batch.map(row => ({
-              id: randomUUID(),
-              source_type: 'groupRequest',
-              source_id: row.id,
-              revision: 1,
-              metadata: '{}',
-              recorded_recipients: [reader.userId],
-              created_at: row.sent_at
+            batch.map((row, i) => ({
+              request_id: row.id,
+              scope_type: 'team' as const,
+              scope_id:
+                role === 'inaccessible' && at + i < resolved
+                  ? randomUUID()
+                  : team.id,
+              approved_by: null,
+              approved_at: null
             }))
           )
           .execute()
-    }
+        if (role === 'inaccessible')
+          await trx
+            .insertInto('notification_events')
+            .values(
+              batch.map(row => ({
+                id: randomUUID(),
+                source_type: 'groupRequest',
+                source_id: row.id,
+                revision: 1,
+                metadata: '{}',
+                recorded_recipients: [reader.userId],
+                created_at: row.sent_at
+              }))
+            )
+            .execute()
+      }
+    })
     ids[`${role}Active`] = rows
       .slice(resolved)
       .map(row => row.id)

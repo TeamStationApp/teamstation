@@ -128,19 +128,34 @@ export interface ServerError {
   cause?: string
 }
 
+/** A request path's segments, query values and list items, decoded, an extension apart. */
+export function pathTokens(path: string): string[] {
+  let decoded = path
+  try {
+    decoded = decodeURIComponent(path.replace(/\+/g, ' '))
+  } catch {
+    // A malformed escape: the path as it was sent.
+  }
+  return decoded.split(/[/?&=,;#. ]/).filter(token => token !== '')
+}
+
 /**
  * A seat serves several scenarios at once, so its 5xx fails this one only when it ran
- * alone or the request names one of its world's ids. Anything else goes to the report.
+ * alone or the request names one of its world's ids, as a whole path segment or query
+ * value (`/videos/<id>.mp4` too): `/players/42` names gumbo id 42, `/players/4217`
+ * does not. The proxy's log has nothing else that tells one scenario's requests from
+ * another's: no user, session or header. Anything else goes to the report.
  */
 export function attributeServerErrors(
   errors: ServerError[],
   options: { alone: boolean; worldIds: string[] }
 ): { attributed: ServerError[]; unattributed: ServerError[] } {
   if (options.alone) return { attributed: errors, unattributed: [] }
+  const ids = new Set(options.worldIds.filter(id => id !== ''))
   const attributed: ServerError[] = []
   const unattributed: ServerError[] = []
   for (const error of errors) {
-    const named = options.worldIds.some(id => error.path.includes(id))
+    const named = pathTokens(error.path).some(token => ids.has(token))
     ;(named ? attributed : unattributed).push(error)
   }
   return { attributed, unattributed }
