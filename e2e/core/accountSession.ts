@@ -96,6 +96,13 @@ export async function tapSignOut(m: any, text: string): Promise<void> {
     await m.tapOn({ text: '^Sign Out$' })
 }
 
+/** Opens the account page: the account button, then the phone header's menu row, when it shows one. */
+async function openAccountPage(m: any): Promise<void> {
+  await m.tapOn({ text: ACCOUNT_BUTTON.source })
+  // The phone header's button opens a menu, whose Account row opens the page.
+  if (await shows(m, '^Account$', 3000)) await m.tapOn({ text: '^Account$' })
+}
+
 /**
  * Leaves the screen on the sign-in form unless `displayName` is the one
  * signed in: whoever else the account button names is signed out through
@@ -112,15 +119,25 @@ export async function signedOutUnlessAs(
   const name = await signedInName(m, lookMs, pollMs)
   if (name == null) return false
   if (displayName != null && name === displayName) return true
-  await m.tapOn({ text: ACCOUNT_BUTTON.source })
-  // The phone header's button opens a menu, whose Account row opens the page.
-  if (await shows(m, '^Account$', 3000)) await m.tapOn({ text: '^Account$' })
-  // At the foot of a long page, past every team the account holds.
-  await m.scrollUntilVisible({
-    element: { text: '^Sign out$' },
-    direction: 'DOWN',
-    timeout: 60000
-  })
+  await openAccountPage(m)
+  // At the foot of a long page, past every team the account holds. A tap
+  // that lands while a screen is still sliding away is lost, the old screen
+  // left with its account button: then the page is opened once more.
+  try {
+    await m.scrollUntilVisible({
+      element: { text: '^Sign out$' },
+      direction: 'DOWN',
+      timeout: 15000
+    })
+  } catch (error) {
+    if (!(await shows(m, ACCOUNT_BUTTON.source, 1000))) throw error
+    await openAccountPage(m)
+    await m.scrollUntilVisible({
+      element: { text: '^Sign out$' },
+      direction: 'DOWN',
+      timeout: 60000
+    })
+  }
   await tapSignOut(m, '^Sign out$')
   if ((await signedInName(m, signOutMs, pollMs)) != null)
     throw new Error(

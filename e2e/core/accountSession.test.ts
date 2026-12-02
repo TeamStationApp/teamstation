@@ -54,6 +54,33 @@ describe('signedInAlready', function () {
     )
   })
 
+  it('opens the account page once more when its first tap was lost to a screen sliding away', async function () {
+    const lost = page('Earlier Run')
+    let scrolls = 0
+    lost.m.scrollUntilVisible = async () => {
+      lost.steps.push('scroll')
+      // The first look for Sign out finds the old screen, its account button still up.
+      if (scrolls++ === 0) throw new Error('Element not found after scrolling')
+    }
+    lost.m.assertVisible = async ({ text }: { text: string }) => {
+      if (!text.startsWith('^Account, '))
+        throw new Error(`not visible: ${text}`)
+    }
+    expect(
+      await signedInAlready(
+        'web-safari-ios',
+        lost.m,
+        { displayName: 'Dave Roberts' },
+        QUICK
+      )
+    ).equals(false)
+    const taps = lost.steps.filter(step => step.startsWith('tap ^Account, '))
+    expect(taps).has.length(2)
+    // Two looks for Sign out (the lost one and the one after the re-tap), then tapSignOut's own.
+    expect(lost.steps.filter(step => step === 'scroll')).has.length(3)
+    expect(lost.steps).includes('tap ^Sign out$')
+  })
+
   it('keeps the wanted account, and leaves a signed-out page alone', async function () {
     const same = page('Dave Roberts')
     expect(
