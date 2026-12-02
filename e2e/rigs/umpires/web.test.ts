@@ -23,7 +23,8 @@ import {
   script,
   tap,
   tapCss,
-  textOf
+  textOf,
+  umpireGolden
 } from './web'
 
 /**
@@ -248,5 +249,12 @@ describe('the umpire web rig', function () {
       'Period AM',
       'Use time'
     ])
+  })
+
+  it("masks every drawn emblem after the golden's own masks", function () {
+    const ticker = { css: '[data-testid="ticker-text"]' }
+    const emblems = { css: '[data-testid="emblem"]', every: true }
+    expect(umpireGolden()).deep.equals({ mask: [emblems] })
+    expect(umpireGolden(ticker)).deep.equals({ mask: [ticker, emblems] })
   })
 })

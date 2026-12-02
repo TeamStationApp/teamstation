@@ -33,6 +33,7 @@ import {
   script,
   tap,
   tapCss,
+  umpireGolden,
   until
 } from '../../../rigs/umpires/web'
 
@@ -137,8 +138,38 @@ async function toTop(web: WebSession): Promise<void> {
 
 const SAVE_FILTER = '[data-testid="umpire-save-filter"]'
 
-/** A golden of the table leaves out the ticker, which moves while it overflows. */
-const TICKER_MASKED = { mask: [{ css: '[data-testid="ticker-text"]' }] }
+/**
+ * A golden of the table leaves out the ticker, which moves while it
+ * overflows, and the id-tinted emblems.
+ */
+const TICKER_MASKED = umpireGolden({ css: '[data-testid="ticker-text"]' })
+
+/**
+ * Narrow, the bottom bar compacts once a scroll has travelled 48 points
+ * down from a sample the app has seen (`nextCompact` in navCompact.tsx).
+ * One jump of the table's scroller can arrive as one sample or several, so
+ * after `scrollDown` the bar was expanded in one run and compact in
+ * another. Once that jump's samples are in (React Native Web reports a
+ * scroll's end 100 ms after its last event), one more jump of 60 always
+ * travels far enough, and the bar is waited for until it has eased to its
+ * compact size: the screen a reader has after scrolling the table down.
+ */
+async function compactNav(web: WebSession): Promise<void> {
+  await new Promise(resolve => setTimeout(resolve, 300))
+  await script(
+    web,
+    `${SCROLLER}
+    (node || document.scrollingElement).scrollBy({ top: 60 })`
+  )
+  await until(web, () => {
+    // The platter fills the bar's shell, which eases its width and height.
+    const platter = document.querySelector('[data-testid="tab-bar-platter"]')
+    if (platter === null) return false
+    const box = platter.getBoundingClientRect()
+    // NAV_COMPACT_WIDTH and NAV_COMPACT_HEIGHT (tabBarDimensions.json).
+    return Math.abs(box.width - 228) < 0.5 && Math.abs(box.height - 52) < 0.5
+  })
+}
 
 const filterLabel = async (web: WebSession): Promise<string> =>
   await web.page.$eval(
@@ -533,6 +564,7 @@ export default defineHarness({
       await tap(web, 'Umpire Schedule')
       await element(web, row(ids.game))
       await scrollDown(web, true)
+      await compactNav(web)
       await ctx.checkpoint(
         'schedule-narrow',
         { expect: [{ text: '.*Umpire.*' }], golden: TICKER_MASKED },
@@ -614,7 +646,7 @@ export default defineHarness({
       await tap(web, 'Schedule filters')
       await ctx.checkpoint(
         'filters',
-        { expect: [{ text: 'Apply filters' }], golden: {} },
+        { expect: [{ text: 'Apply filters' }], golden: umpireGolden() },
         web.m
       )
       expect(await present(web, '[aria-label="Prior seasons"]')).equals(true)
@@ -645,7 +677,7 @@ export default defineHarness({
       await contains(web, 'COMPLETED GAMES')
       await ctx.checkpoint(
         'leaderboard',
-        { expect: [{ text: 'COMPLETED GAMES' }], golden: {} },
+        { expect: [{ text: 'COMPLETED GAMES' }], golden: umpireGolden() },
         web.m
       )
       expect(
@@ -701,7 +733,7 @@ export default defineHarness({
         await contains(web, text)
         await ctx.checkpoint(
           state,
-          { expect: [{ text: `.*${text}.*` }], golden: {} },
+          { expect: [{ text: `.*${text}.*` }], golden: umpireGolden() },
           web.m
         )
       }

@@ -33,6 +33,7 @@ import {
   tap,
   tapCss,
   textOf,
+  umpireGolden,
   type Web
 } from '../../../rigs/umpires/web'
 
@@ -162,26 +163,26 @@ export default defineHarness({
       await openPath(ctx, wide, '/', 'Home')
       await ctx.checkpoint(
         'header-wide',
-        { expect: [{ text: 'Home' }], golden: {} },
+        { expect: [{ text: 'Home' }], golden: umpireGolden() },
         wide.m
       )
       await openPath(ctx, wide, `${leaguePath(world)}/settings`, 'Save name')
       await ctx.checkpoint(
         'league-settings',
-        { expect: [{ text: 'Save name' }], golden: {} },
+        { expect: [{ text: 'Save name' }], golden: umpireGolden() },
         wide.m
       )
       await openPath(ctx, wide, `/games/${game}`, 'Demo Hawks')
       await ctx.checkpoint(
         'game-screen',
-        { expect: [{ text: 'Demo Hawks' }], golden: {} },
+        { expect: [{ text: 'Demo Hawks' }], golden: umpireGolden() },
         wide.m
       )
       const narrow = await open(ctx, world, 'ada', NARROW)
       await openPath(ctx, narrow, '/', 'Home')
       await ctx.checkpoint(
         'header-narrow',
-        { expect: [{ text: 'Home' }], golden: {} },
+        { expect: [{ text: 'Home' }], golden: umpireGolden() },
         narrow.m
       )
     },
@@ -194,7 +195,7 @@ export default defineHarness({
       await openPath(ctx, web, `${schedulePath(world)}?view=league`, 'Sign Up')
       await ctx.checkpoint(
         'schedule',
-        { expect: [{ text: 'Sign Up' }], golden: {} },
+        { expect: [{ text: 'Sign Up' }], golden: umpireGolden() },
         web.m
       )
       const row = await web.page.$eval(GAME_ROW(world), el => ({
@@ -251,7 +252,7 @@ export default defineHarness({
       await aligned(web)
       await ctx.checkpoint(
         'requirements',
-        { expect: [{ text: 'Select seasons' }], golden: {} },
+        { expect: [{ text: 'Select seasons' }], golden: umpireGolden() },
         web.m
       )
       await openPath(
@@ -263,7 +264,10 @@ export default defineHarness({
       await aligned(web)
       await ctx.checkpoint(
         'requirements-edit',
-        { expect: [{ text: 'Apply umpire requirements.*' }], golden: {} },
+        {
+          expect: [{ text: 'Apply umpire requirements.*' }],
+          golden: umpireGolden()
+        },
         web.m
       )
       await openPath(ctx, web, `${base}/umpire-requirements`, 'Select seasons')
@@ -303,14 +307,14 @@ export default defineHarness({
       await openPath(ctx, web, schedulePath(world), 'Sign Up')
       await ctx.checkpoint(
         'schedule-umpire',
-        { expect: [{ text: 'Sign Up.*' }], golden: {} },
+        { expect: [{ text: 'Sign Up.*' }], golden: umpireGolden() },
         web.m
       )
       await tap(web, 'Conflict')
       await contains(web, 'playing')
       await ctx.checkpoint(
         'conflicts',
-        { expect: [{ text: '.*playing.*' }], golden: {} },
+        { expect: [{ text: '.*playing.*' }], golden: umpireGolden() },
         web.m
       )
       expect(await allText(web)).contains('Apr 3')
@@ -319,7 +323,7 @@ export default defineHarness({
       await contains(web, 'Confirm')
       await ctx.checkpoint(
         'signup',
-        { expect: [{ text: 'Confirm' }], golden: {} },
+        { expect: [{ text: 'Confirm' }], golden: umpireGolden() },
         web.m
       )
       await tap(web, 'Cancel')
@@ -371,7 +375,7 @@ export default defineHarness({
       await reveal(web, '[data-testid="game-umpires"]')
       await ctx.checkpoint(
         'attendance',
-        { expect: [{ text: 'UMPIRES' }], golden: {} },
+        { expect: [{ text: 'UMPIRES' }], golden: umpireGolden() },
         web.m
       )
       const groups = await web.page.$$eval(
@@ -392,7 +396,7 @@ export default defineHarness({
         expect(await allText(web)).contains('UMP')
         await ctx.checkpoint(
           name,
-          { expect: [{ text: '.*Field 1.*' }], golden: {} },
+          { expect: [{ text: '.*Field 1.*' }], golden: umpireGolden() },
           web.m
         )
       }
@@ -455,7 +459,7 @@ export default defineHarness({
         if (name !== 'schedule-narrow') await aligned(web)
         await ctx.checkpoint(
           name,
-          { expect: [{ text: `.*${text}.*` }], golden: {} },
+          { expect: [{ text: `.*${text}.*` }], golden: umpireGolden() },
           web.m
         )
       }
@@ -504,7 +508,7 @@ export default defineHarness({
           name,
           {
             expect: [{ text: '.*First and Third Base: 1 required.*' }],
-            golden: {}
+            golden: umpireGolden()
           },
           web.m
         )
