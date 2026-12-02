@@ -10,6 +10,7 @@ import {
   SCORING_FEATURES
 } from '../../src/common/scoring/teamRecord'
 import { readJson } from './readback'
+import { isAssertion } from './result'
 
 /** Node's fetch failing as undici does: "fetch failed", the real error its cause. */
 function fetchFailed(code: string, message: string): TypeError {
@@ -62,6 +63,8 @@ describe('readJson', () => {
       failed = error
     }
     expect(String(failed)).includes('answered 409, not the stored state')
+    // A refusal the read-back saw is a failed check, not a broken test.
+    expect(isAssertion(failed as Error)).equals(true)
     expect(seen[0].headers.get(SCORING_FEATURE_HEADER)).equals('old')
     expect(seen[0].headers.get(PROTOCOL_HEADER)).equals('4')
   })

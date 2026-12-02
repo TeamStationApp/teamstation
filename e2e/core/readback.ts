@@ -30,9 +30,14 @@ export async function readJson(
     headers
   })
   if (!response.ok) {
-    throw new Error(
+    // The read-back layer saw the API refuse: a failed check, not a broken
+    // test (`isAssertion`). A fetch that got no answer at all still throws
+    // as it came, from fetchShowingCause.
+    const refused = new Error(
       `Read-back of ${path} answered ${response.status}, not the stored state`
     )
+    refused.name = 'AssertionError'
+    throw refused
   }
   return await response.json()
 }

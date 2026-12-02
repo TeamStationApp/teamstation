@@ -41,6 +41,7 @@ import { ROOT } from './manifest'
 import {
   BlockedError,
   HarnessError,
+  isAssertion,
   type RunResult,
   type Status,
   writeResult
@@ -558,15 +559,6 @@ function appKindFor(
   if (platform == null) return undefined
   const kinds = apps.filter(kind => kind.endsWith(`-${platform}`))
   return kinds.length === 1 ? kinds[0] : undefined
-}
-
-/** A check that failed, as opposed to the test itself breaking. */
-function isAssertion(error: Error): boolean {
-  return (
-    error.name === 'AssertionError' ||
-    error.name === 'MaestroError' ||
-    error.message.startsWith('Checkpoint "')
-  )
 }
 
 async function keepEvidence(
