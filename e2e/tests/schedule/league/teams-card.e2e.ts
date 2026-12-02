@@ -93,10 +93,12 @@ export default defineHarness({
           const card = document.querySelector<HTMLElement>(
             '[data-testid="league-teams-card"]'
           )
-          const divider = document.querySelector<HTMLElement>(
+          if (card == null) throw new Error('No teams card')
+          // The card's own Leave separator, as the legacy page measured it.
+          const divider = card.querySelector<HTMLElement>(
             '[data-testid="relationship-action-divider"]'
           )
-          if (card == null || divider == null) throw new Error('No teams card')
+          if (divider == null) throw new Error('No Leave separator in the card')
           const leaf = (text: string): HTMLElement => {
             const found = [...card.querySelectorAll<HTMLElement>('*')].find(
               node => node.children.length === 0 && node.textContent === text
@@ -110,7 +112,15 @@ export default defineHarness({
               '[data-testid="relationship-action-row"]'
             )
           ]
-          const row = rows[0].getBoundingClientRect()
+          // The separator against its own row: the legacy card listed the
+          // leaving team first, but LeaguePage sorts by name
+          // (`a.name.localeCompare(b.name)`), so here the kept placeholder
+          // team, which has no Leave, comes first.
+          const owner = divider.closest<HTMLElement>(
+            '[data-testid="relationship-action-row"]'
+          )
+          if (owner == null) throw new Error('Leave separator outside a row')
+          const row = owner.getBoundingClientRect()
           const line = divider.getBoundingClientRect()
           const gearGlyph = [
             ...document.querySelectorAll<HTMLElement>(
@@ -150,11 +160,11 @@ export default defineHarness({
         expect(contrast(color, geometry.surface), shown).at.least(4.5)
       // A control's icon needs 3:1 against what it sits on.
       expect(contrast(geometry.gear[0], geometry.gear[1]), shown).at.least(3)
-      expect(geometry.rows).equals(2)
-      expect(geometry.children).equals(3)
-      expect(geometry.surface).equals(reference.surface)
-      expect(geometry.radius).equals(reference.radius)
-      expect(geometry.padding).equals('0px')
+      expect(geometry.rows, shown).equals(2)
+      expect(geometry.children, shown).equals(3)
+      expect(geometry.surface, shown).equals(reference.surface)
+      expect(geometry.radius, shown).equals(reference.radius)
+      expect(geometry.padding, shown).equals('0px')
       expect(Math.abs(geometry.ratio - 0.8), shown).lessThan(0.02)
       expect(
         geometry.top > 0 && geometry.bottom > 0 && !geometry.overflow,
@@ -164,20 +174,27 @@ export default defineHarness({
       // Two lines: the team's name, then its seasons starting under the name.
       const shape = await web.page.evaluate(
         (team: string, season: string, kept: string) => {
-          const leaf = (text: string): DOMRect => {
-            const found = [...document.querySelectorAll<HTMLElement>('*')].find(
-              node => node.children.length === 0 && node.textContent === text
+          const node = (text: string, within: ParentNode): HTMLElement => {
+            const found = [...within.querySelectorAll<HTMLElement>('*')].find(
+              each => each.children.length === 0 && each.textContent === text
             )
             if (found == null) throw new Error(`No ${text}`)
-            return found.getBoundingClientRect()
+            return found
           }
+          const leaf = (text: string): DOMRect =>
+            node(text, document).getBoundingClientRect()
           const name = leaf(team)
           const line = leaf(season)
+          // The team row's own emblem: the league's hero shows "WW" too.
+          const teamRow = node(team, document).closest(
+            '[data-testid="relationship-action-row"]'
+          )
+          if (teamRow == null) throw new Error(`No row for ${team}`)
           return {
             nameLeft: name.left,
             seasonLeft: line.left,
             seasonBelowName: line.top >= name.bottom,
-            emblemRight: leaf('WW').right,
+            emblemRight: node('WW', teamRow).getBoundingClientRect().right,
             gap: line.top - name.bottom,
             standardGap: leaf('Placeholder team').top - leaf(kept).bottom
           }
@@ -186,9 +203,11 @@ export default defineHarness({
         opened.season,
         opened.kept
       )
-      expect(Math.abs(shape.nameLeft - shape.seasonLeft)).at.most(1)
+      const outline = JSON.stringify(shape)
+      expect(Math.abs(shape.nameLeft - shape.seasonLeft), outline).at.most(1)
       expect(
-        shape.seasonBelowName && shape.seasonLeft > shape.emblemRight
+        shape.seasonBelowName && shape.seasonLeft > shape.emblemRight,
+        outline
       ).equals(true)
       expect(shape.gap, `gap ${shape.gap}`).at.most(shape.standardGap + 2)
       await ctx.checkpoint('league-teams-card', {

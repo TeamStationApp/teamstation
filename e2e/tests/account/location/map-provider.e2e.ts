@@ -29,6 +29,56 @@ import {
  * `account/location/map-provider-live`.
  */
 
+/**
+ * Records, in the page, each press, click and key from here on, with the
+ * labelled control it reached, and each change of the address field's value.
+ * Plain script: a page callback cannot use the test transform's helpers.
+ */
+const WATCH_VENUE_FORM = `(() => {
+  const log = []
+  window.__venueForm = log
+  const started = performance.now()
+  const labelOf = node => {
+    const held = node instanceof Element ? node.closest('[aria-label]') : null
+    return held === null ? String(node && node.nodeName) : held.getAttribute('aria-label')
+  }
+  for (const type of ['pointerdown', 'touchstart', 'click', 'keydown', 'focusin']) {
+    document.addEventListener(type, event => {
+      log.push({
+        at: Math.round(performance.now() - started),
+        type,
+        key: event.key === undefined ? undefined : event.key,
+        trusted: event.isTrusted,
+        target: labelOf(event.target)
+      })
+    }, true)
+  }
+  let last = null
+  const poll = () => {
+    const field = document.querySelector('input[aria-label="Venue address (optional)"]')
+    const value = field === null ? null : field.value
+    if (value !== last) {
+      log.push({ at: Math.round(performance.now() - started), type: 'address', value })
+      last = value
+    }
+  }
+  setInterval(poll, 50)
+  poll()
+})()`
+
+/** The address field, the focused control and the suggestions on show. */
+const VENUE_FORM_STATE = `(() => {
+  const field = document.querySelector('input[aria-label="Venue address (optional)"]')
+  const focused = document.activeElement
+  return {
+    address: field === null ? null : field.value,
+    focused: focused === null ? null : (focused.getAttribute('aria-label') || focused.nodeName),
+    choices: [...document.querySelectorAll('[aria-label^="Choose "]')].map(node => node.getAttribute('aria-label')),
+    poweredByGoogle: document.body.innerText.includes('Powered by Google'),
+    events: (window.__venueForm || []).slice(-60)
+  }
+})()`
+
 async function opened(ctx: HarnessContext): Promise<{
   web: Awaited<ReturnType<HarnessContext['browser']>>
   origin: string
@@ -104,9 +154,20 @@ export default defineHarness({
       await m.assertVisible({ text: 'Choose Harbor Field', timeout: 20000 })
       await m.tapOn({ text: 'Choose Harbor Field' })
       await fill(m, 'Venue name (optional)', 'Custom venue')
+      // Twice the address ended as Harbor Field's with no suggestions: a
+      // suggestion chosen, or keys that never reached the field, look alike
+      // on the screenshot. What the page did from here tells them apart.
+      await page.evaluate(WATCH_VENUE_FORM)
       await fill(m, 'Venue address (optional)', 'Demo Way')
-      await m.assertVisible({ text: 'Powered by Google', timeout: 20000 })
-      await m.assertVisible({ text: 'Choose Harbor Field', timeout: 20000 })
+      const typed = await page.evaluate(VENUE_FORM_STATE)
+      try {
+        await m.assertVisible({ text: 'Powered by Google', timeout: 20000 })
+        await m.assertVisible({ text: 'Choose Harbor Field', timeout: 20000 })
+      } catch (error) {
+        throw new Error(
+          `${String(error)}\nafter typing: ${JSON.stringify(typed)}\nnow: ${JSON.stringify(await page.evaluate(VENUE_FORM_STATE))}`
+        )
+      }
       expect(await page.evaluate(() => document.body.innerText)).not.includes(
         'OpenStreetMap'
       )

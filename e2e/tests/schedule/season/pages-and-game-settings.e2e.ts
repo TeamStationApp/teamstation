@@ -447,21 +447,38 @@ export default defineHarness({
       await contains(admin, 'Demo C')
       await tap(admin, 'Videos', 'tab')
       await contains(admin, 'No recorded games here yet.')
-      // The web app keeps what it read (CachingClient), and a schedule read
-      // that cannot reach the server answers from it: this browser has read
-      // the season's games, so its season would load. A fresh browser, its
-      // reads blocked before it signs in, has nothing kept.
-      const fresh = await ctx.browser(WIDE)
+      // "Retry season" stands for the season's own reads (SeasonPresentation:
+      // `shownError`, the season's teams or the list on show). Its games
+      // cannot raise it on the web: a first page of a schedule read with no
+      // signal answers from what CachingClient stored, an empty page when
+      // nothing was (`storedAnswer` / `chainOf`), never an error. The
+      // season's teams (`/seasons/:id/teams`, no stored document) fail as
+      // they are blocked. A fresh browser, its reads blocked before it signs
+      // in, has nothing of the season kept.
+      const fresh = await ctx.browser(WIDE, { observeNetwork: true })
+      const failedReads: string[] = []
+      fresh.page.on('requestfailed', (request: HTTPRequest) => {
+        failedReads.push(
+          `${request.url()} ${String(request.failure()?.errorText)}`
+        )
+      })
       await fresh.m.openLink({ link: ctx.stack.origin })
       await fresh.m.blockNetwork({
         patterns: [
+          `*/api/v1/seasons/${s.ids.season}/teams*`,
           `*/api/v1/events?season=${encodeURIComponent(s.ids.season)}*`,
           `*/api/v1/seasons/${s.ids.season}/standings*`
         ]
       })
       await ctx.signIn('admin', fresh.m)
       await visit(ctx, fresh, `/seasons/${s.ids.season}?tab=standings`)
-      await contains(fresh, 'Retry season')
+      await contains(fresh, 'Retry season').catch((error: unknown) => {
+        // Which reads the block failed, to tell a block that missed from a
+        // read the app answered another way.
+        throw new Error(
+          `${String(error)}\nfailed requests: ${JSON.stringify(failedReads)}`
+        )
+      })
       await contains(fresh, 'Retry standings')
       await fresh.m.clearNetworkMocks()
       await tap(fresh, 'Retry season')

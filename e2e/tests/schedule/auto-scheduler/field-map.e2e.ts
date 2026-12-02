@@ -1,3 +1,5 @@
+import { writeFileSync } from 'node:fs'
+
 import { expect } from 'chai'
 
 import { BlockedError } from '../../../core/result'
@@ -79,11 +81,84 @@ interface Seen {
   fromMap: boolean
 }
 
+/**
+ * What the page's frames did, in order, for `field-map-timeline.json`: each
+ * console error and uncaught error with the frame it came from, each failed
+ * request, and each frame that navigated or went away. Google's script has
+ * logged a different error each run (`Unable to fetch configuration for
+ * mapId DEMO_MAP_ID`, `Could not load "onion"`), each only at the reopen,
+ * after the saved pin made a new map frame and the field was visited again;
+ * this tells a request cut off by a frame going away from one that failed
+ * on a live map.
+ */
+function recordTimeline(page: Parameters<typeof inMapFrame>[0]): {
+  entries: Array<Record<string, unknown>>
+  mark: (step: string) => void
+} {
+  const started = Date.now()
+  const timeline: Array<Record<string, unknown>> = []
+  const at = (): number => Date.now() - started
+  const frameOf = (frame: { url: () => string } | null | undefined): string =>
+    frame == null ? 'none' : frame.url().slice(0, 120)
+  page.on('console', message => {
+    if (message.type() !== 'error') return
+    timeline.push({
+      at: at(),
+      event: 'console',
+      text: message.text().slice(0, 300),
+      from: message.location().url?.slice(0, 160)
+    })
+  })
+  page.on('pageerror', error => {
+    timeline.push({ at: at(), event: 'pageerror', text: String(error) })
+  })
+  page.on('requestfailed', request => {
+    timeline.push({
+      at: at(),
+      event: 'requestfailed',
+      url: request.url().slice(0, 160),
+      reason: request.failure()?.errorText,
+      frame: frameOf(request.frame())
+    })
+  })
+  page.on('framenavigated', frame => {
+    timeline.push({ at: at(), event: 'framenavigated', frame: frameOf(frame) })
+  })
+  page.on('framedetached', frame => {
+    timeline.push({ at: at(), event: 'framedetached', frame: frameOf(frame) })
+  })
+  return {
+    entries: timeline,
+    mark: step => {
+      timeline.push({ at: at(), event: 'step', step })
+    }
+  }
+}
+
 /** F8's drag on the web, from the `fields` stage (the legacy E3). */
 async function webMap(ctx: HarnessContext): Promise<void> {
   const { web, ids, visit } = await openStageWeb(ctx, 'fields', {
     emulation: { observeNetwork: true }
   })
+  const timeline = recordTimeline(web.page)
+  try {
+    await dragAndReopen(ctx, web, ids, visit, timeline.mark)
+  } finally {
+    writeFileSync(
+      ctx.artifact('field-map-timeline.json'),
+      JSON.stringify(timeline.entries, null, 1) + '\n'
+    )
+  }
+}
+
+/** The drag, the save and the reopen, each step marked on the timeline. */
+async function dragAndReopen(
+  ctx: HarnessContext,
+  web: Awaited<ReturnType<typeof openStageWeb>>['web'],
+  ids: Awaited<ReturnType<typeof openStageWeb>>['ids'],
+  visit: Awaited<ReturnType<typeof openStageWeb>>['visit'],
+  mark: (step: string) => void
+): Promise<void> {
   const venueId = must(ids.venue, 'venue')
   const fieldId = must(ids.field, 'Field 1')
   const seen: Seen[] = []
@@ -106,6 +181,7 @@ async function webMap(ctx: HarnessContext): Promise<void> {
     timeout: 20000
   })
   await waitInMapFrame(web.page, 'window.pinMarker != null')
+  mark('google-map-with-pin')
   await ctx.checkpoint('google-map-with-pin', {
     readBack: async () => {
       expect(await inMapFrame<Marker>(web.page, MARKER)).deep.equals({
@@ -118,6 +194,7 @@ async function webMap(ctx: HarnessContext): Promise<void> {
   })
   await web.m.takeScreenshot(ctx.artifact('field-map-web-after.png'))
   // Drag the pin up and to the right: north and east.
+  mark('drag')
   const pin = await pointInMapFrame(web.page, 'gmp-advanced-marker')
   await web.m.dragAndDrop({
     from: { point: `${Math.round(pin.x)},${Math.round(pin.y)}` },
@@ -127,6 +204,7 @@ async function webMap(ctx: HarnessContext): Promise<void> {
   })
   await pageHolds(web, 'Pin saved.')
   const dragged = await fieldPoint(web, venueId, fieldId)
+  mark('pin-saved')
   await ctx.checkpoint('pin-saved', {
     readBack: async () => {
       expect(dragged.latitude).greaterThan(start.latitude)
@@ -143,9 +221,11 @@ async function webMap(ctx: HarnessContext): Promise<void> {
     }
   })
   // Reopened, the map opens on the dragged pin.
+  mark('reopen')
   await visit(path)
   await pageHolds(web, 'WHERE IT IS')
   await waitInMapFrame(web.page, 'window.pinMarker != null')
+  mark('pin-reopens-there')
   await ctx.checkpoint('pin-reopens-there', {
     readBack: async () => {
       expect(await inMapFrame<Marker>(web.page, MARKER)).deep.equals({
