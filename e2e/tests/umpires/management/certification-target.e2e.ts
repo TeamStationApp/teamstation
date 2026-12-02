@@ -53,22 +53,42 @@ export default defineHarness({
       await element(web, '[data-testid="umpire-management-table"]')
       for (const width of [1440, 390]) {
         await web.resize({ width, height: 900 })
+        // The name column's width is the page's state, set from the table's
+        // onLayout (`umpireNameWidth`), which lands after the resize: until
+        // then a wide table still draws the narrow 240-point column, fits
+        // without scrolling, and squeezes Uma's affiliation. So wide, wait
+        // for the header row to span the table, the column recomputed.
+        const settled =
+          width < 500
+            ? 'a certification circle drawn'
+            : 'a certification circle drawn and the header row spanning the table without scrolling'
         await until(
           web,
-          (expected: number) => {
+          (wide: boolean) => {
             const table = document.querySelector(
               '[data-testid="umpire-management-table"]'
             )!
-            const row = table.querySelector(
+            const circle = table.querySelector(
               '[data-testid="umpire-certification-circle"]'
             )
+            if (circle === null) return false
+            if (!wide) return true
+            // No `?.` in the page: the test transform's helper is not there.
+            const heading = table.querySelector(
+              '[data-testid^="umpire-level-heading-"]'
+            )
+            const header = heading === null ? null : heading.parentElement
+            if (header === null) return false
+            const row = header.getBoundingClientRect().width
             return (
-              row !== null &&
-              (expected < 500 || table.scrollWidth <= table.clientWidth + 1)
+              table.scrollWidth <= table.clientWidth + 1 &&
+              Math.abs(row - table.getBoundingClientRect().width) <= 1
             )
           },
-          width
-        )
+          width >= 500
+        ).catch((error: unknown) => {
+          throw new Error(`At ${width} px, never ${settled}: ${String(error)}`)
+        })
         const geometry = await web.page.evaluate(() => {
           const table = document.querySelector(
             '[data-testid="umpire-management-table"]'
@@ -93,20 +113,31 @@ export default defineHarness({
             innerCircle: String(circle.textContent).includes('○'),
             width: table.clientWidth,
             scroll: table.scrollWidth,
-            affiliationFits:
-              text.getBoundingClientRect().width <=
-              viewport.getBoundingClientRect().width
+            affiliation: text.getBoundingClientRect().width,
+            column: viewport.getBoundingClientRect().width
           }
         })
-        expect(geometry.circle).equals(30)
-        expect(geometry.target).equals(48)
-        expect(geometry.targetHeight).equals(48)
-        expect(geometry.center).lessThan(1)
-        expect(geometry.innerCircle).equals(false)
+        const at = `at ${width} px ${JSON.stringify(geometry)}`
+        expect(geometry.circle, `circle 30 wide ${at}`).equals(30)
+        expect(geometry.target, `target 48 wide ${at}`).equals(48)
+        expect(geometry.targetHeight, `target 48 tall ${at}`).equals(48)
+        expect(
+          geometry.center,
+          `target centred over its caption ${at}`
+        ).lessThan(1)
+        expect(geometry.innerCircle, `no inner ring ${at}`).equals(false)
         if (width === 1440) {
-          expect(geometry.scroll).at.most(geometry.width + 1)
-          expect(geometry.affiliationFits).equals(true)
-        } else expect(geometry.scroll).greaterThan(geometry.width)
+          expect(geometry.scroll, `table fits without scrolling ${at}`).at.most(
+            geometry.width + 1
+          )
+          expect(
+            geometry.affiliation,
+            `the first affiliation line fits its column ${at}`
+          ).at.most(geometry.column)
+        } else
+          expect(geometry.scroll, `table scrolls narrow ${at}`).greaterThan(
+            geometry.width
+          )
       }
       await web.resize({ width: 1440, height: 900 })
       // The league's administrator reads its umpire in full.
@@ -123,7 +154,11 @@ export default defineHarness({
           document.querySelector(css)!.getAttribute('aria-pressed') !== old,
         control,
         before
-      )
+      ).catch((error: unknown) => {
+        throw new Error(
+          `The corner tap never toggled ${control} from aria-pressed ${String(before)}: ${String(error)}`
+        )
+      })
       await tap(web, 'Save')
       await saveSettled(web)
       await ctx.checkpoint(
@@ -137,7 +172,10 @@ export default defineHarness({
               [accounts.uma.userId, ids.majors, ids.plate]
             )
             const enabled = held.length > 0 && held[0].enabled === true
-            expect(enabled).equals(before !== 'true')
+            expect(
+              enabled,
+              `Uma's majors Plate certification saved as ${String(before !== 'true')}, rows ${JSON.stringify(held)}`
+            ).equals(before !== 'true')
           }
         },
         web.m

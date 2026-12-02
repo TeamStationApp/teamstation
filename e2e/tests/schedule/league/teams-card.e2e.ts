@@ -184,15 +184,33 @@ export default defineHarness({
           const leaf = (text: string): DOMRect =>
             node(text, document).getBoundingClientRect()
           const name = leaf(team)
-          // The team row's own emblem and season: the league's hero shows
+          // The team row's own emblem and seasons: the league's hero shows
           // "WW" too, and the kept placeholder team plays the same season,
           // its row first, the season beside "Placeholder team".
           const teamRow = node(team, document).closest(
             '[data-testid="relationship-action-row"]'
           )
           if (teamRow == null) throw new Error(`No row for ${team}`)
-          const line = node(season, teamRow).getBoundingClientRect()
+          // The line's first link, whichever season it is: Winter Wolves
+          // plays Winter Weekends and Spring Playoffs, and the server lists
+          // a team's seasons by id (`publicSummary.ts`, `seasonIds.sort()`),
+          // random per world. GroupRelationshipRow puts the first link's
+          // text at the title's left edge, the rest after it.
+          const links = [
+            ...teamRow.querySelectorAll<HTMLElement>('[aria-label^="Open "]')
+          ].filter(link => link.getAttribute('aria-label') !== `Open ${team}`)
+          if (
+            !links.some(
+              link => link.getAttribute('aria-label') === `Open ${season}`
+            )
+          )
+            throw new Error(`No ${season} link in the row for ${team}`)
+          // No `??` in the page either: the same missing helper.
+          const first = links[0]
+          const label = String(first.getAttribute('aria-label')).slice(5)
+          const line = node(label, first).getBoundingClientRect()
           return {
+            firstSeason: label,
             nameLeft: name.left,
             seasonLeft: line.left,
             seasonBelowName: line.top >= name.bottom,
