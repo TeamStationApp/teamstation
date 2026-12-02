@@ -1,4 +1,4 @@
-import { onCloudPhone } from './cloudPhone'
+import { onCloudAndroid, onCloudPhone } from './cloudPhone'
 
 /**
  * Typing on a phone. WebDriverAgent drops or swaps a key when a field redraws
@@ -377,7 +377,7 @@ const SCROLL_MS = 10000
 /**
  * Taps `selector`, and when maestro-d refuses because the keyboard is over
  * the field, gets it out of the way and taps again: on Android by hiding
- * the keyboard, then, still covered, by scrolling the field into view. On
+ * the keyboard (except on a cloud phone), then, still covered, by scrolling the field into view. On
  * iOS hiding the keyboard sends Return, and the e-mail field's Return sends
  * the form before the password is in it, so there it only scrolls. A tap
  * that is still refused fails with the first refusal.
@@ -391,7 +391,13 @@ async function tapUncovered(device: any, selector: object): Promise<void> {
     if (!coveredByKeyboard(error)) throw error
     covered = error
   }
-  if (typeof device.hideKeyboard === 'function' && (await isAndroid(device))) {
+  // Not on a cloud Android phone, where hideKeyboard sends the app behind
+  // the launcher (onCloudAndroid): there the field is scrolled into view.
+  if (
+    typeof device.hideKeyboard === 'function' &&
+    (await isAndroid(device)) &&
+    !(await onCloudAndroid(device))
+  ) {
     await device.hideKeyboard().catch(() => undefined)
     try {
       await device.tapOn(selector)

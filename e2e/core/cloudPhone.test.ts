@@ -5,9 +5,12 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
 import {
+  foregroundApp,
   isCloudDeviceId,
+  keepAppInFront,
   launchAppFresh,
   markCloudPhone,
+  onCloudAndroid,
   onCloudPhone
 } from './cloudPhone'
 import { ROOT } from './manifest'
@@ -99,6 +102,90 @@ describe('cloud phones', function () {
     markCloudPhone(device)
     await launchAppFresh(device, { appId: 'app.example', clearState: false })
     expect(launches).deep.equals([{ appId: 'app.example', clearState: false }])
+  })
+
+  it('tells a cloud Android phone from a cloud iPhone and a bench Android phone', async function () {
+    const android = { platformInfo: async () => ({ platform: 'Android' }) }
+    expect(await onCloudAndroid(android)).equals(false)
+    markCloudPhone(android)
+    expect(await onCloudAndroid(android)).equals(true)
+    const iphone = { platformInfo: async () => ({ platform: 'ios' }) }
+    markCloudPhone(iphone)
+    expect(await onCloudAndroid(iphone)).equals(false)
+    const mute = {
+      platformInfo: async () => {
+        throw new Error('no session')
+      }
+    }
+    markCloudPhone(mute)
+    expect(await onCloudAndroid(mute)).equals(false)
+    expect(await onCloudAndroid({})).equals(false)
+  })
+
+  it('reads the app in front, and nothing from a device that cannot say', async function () {
+    expect(
+      await foregroundApp({ state: async () => ({ foregroundApp: 'a' }) })
+    ).equals('a')
+    expect(
+      await foregroundApp({ state: async () => ({ foregroundApp: '' }) })
+    ).equals(undefined)
+    expect(await foregroundApp({ state: async () => ({}) })).equals(undefined)
+    expect(
+      await foregroundApp({
+        state: async () => {
+          throw new Error('gone')
+        }
+      })
+    ).equals(undefined)
+    expect(await foregroundApp({})).equals(undefined)
+  })
+
+  it('brings the app back in front only on a cloud phone that has something else there', async function () {
+    let front = 'launcher'
+    const launches: unknown[] = []
+    const device = {
+      state: async () => ({ foregroundApp: front }),
+      launchApp: async (options: unknown) => {
+        launches.push(options)
+        front = 'app.test'
+      }
+    }
+    expect(await keepAppInFront(device, 'app.test')).equals(false)
+    markCloudPhone(device)
+    expect(await keepAppInFront(device, undefined)).equals(false)
+    expect(await keepAppInFront(device, 'app.test')).equals(true)
+    expect(await keepAppInFront(device, 'app.test')).equals(false)
+    expect(launches).deep.equals([{ appId: 'app.test', stopApp: false }])
+  })
+
+  it('checks a cloud launch put the app in front, launching once more, and names what stayed there', async function () {
+    let front = 'launcher'
+    const launches: unknown[] = []
+    const device = {
+      state: async () => ({ foregroundApp: front }),
+      launchApp: async (options: Record<string, unknown>) => {
+        launches.push(options)
+        if (launches.length === 2) front = 'app.test'
+      }
+    }
+    markCloudPhone(device)
+    await launchAppFresh(device, { appId: 'app.test', clearState: true })
+    expect(launches).deep.equals([
+      { appId: 'app.test' },
+      { appId: 'app.test', stopApp: false }
+    ])
+    const stuck = {
+      state: async () => ({ foregroundApp: 'launcher' }),
+      launchApp: async () => undefined
+    }
+    markCloudPhone(stuck)
+    let error: unknown
+    await launchAppFresh(stuck, { appId: 'app.test' }).catch((e: unknown) => {
+      error = e
+    })
+    expect(String(error)).includes(
+      'app.test did not come to the front after its launch on a cloud phone: launcher is in front'
+    )
   })
 
   it('leaves the clear out of every rig, so the devops scanner keeps none of their specs off the cloud', function () {

@@ -339,6 +339,70 @@ describe('signing in on any surface', function () {
     ])
   })
 
+  it('sends the form with the keyboard’s action key on a cloud Android phone, never hiding the keyboard', async function () {
+    const { device, state } = fakeForm({
+      cloud: true,
+      android: true,
+      returnSends: true
+    })
+    let hides = 0
+    device.hideKeyboard = async () => {
+      hides++
+    }
+    const keys: unknown[] = []
+    device.pressKey = async (key: unknown) => {
+      keys.push(key)
+      // The password field's action key sends the form (onSubmitEditing).
+      if (state.view === 'password') {
+        state.view = 'home'
+        state.sends++
+      }
+    }
+    let front = 'app.test'
+    device.state = async () => ({ foregroundApp: front })
+    const launches: unknown[] = []
+    device.launchApp = async (options: unknown) => {
+      launches.push(options)
+      front = 'app.test'
+    }
+    await signInOnAnySurface(device, ACCOUNT)
+    expect(state.view).equals('home')
+    expect(hides).equals(0)
+    expect(keys).deep.equals([{ key: 'Enter' }])
+    expect(launches).deep.equals([])
+  })
+
+  it('brings the app back in front before a try on a cloud phone that sent it behind', async function () {
+    const { device, state } = fakeForm({ cloud: true })
+    let front = 'app.test'
+    device.state = async () => ({ foregroundApp: front })
+    const launches: unknown[] = []
+    device.launchApp = async (options: unknown) => {
+      launches.push(options)
+      front = 'app.test'
+    }
+    const tapOn = device.tapOn
+    let first = true
+    device.tapOn = async (selector: { text?: string; below?: unknown }) => {
+      // The first try's tap on the button puts the launcher in front
+      // instead of sending the form.
+      if (first && selector.text === 'Sign in' && selector.below != null) {
+        first = false
+        front = 'launcher'
+        return
+      }
+      return tapOn(selector)
+    }
+    const look = device.assertVisible
+    device.assertVisible = async (selector: { text: string }) => {
+      if (front !== 'app.test') throw new Error('Element not visible')
+      return look(selector)
+    }
+    await signInOnAnySurface(device, ACCOUNT)
+    expect(state.view).equals('home')
+    expect(launches).deep.equals([{ appId: 'app.test', stopApp: false }])
+  })
+
   it('taps "Sign in" by its text alone on a phone that is not in the cloud', async function () {
     const { device, state } = fakeForm()
     await signInOnAnySurface(device, ACCOUNT)

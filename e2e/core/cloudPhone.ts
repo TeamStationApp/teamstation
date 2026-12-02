@@ -54,6 +54,7 @@ export async function launchAppFresh(
     const asInstalled = { ...options }
     delete asInstalled.clearState
     await device.launchApp(asInstalled)
+    await inFrontAfterCloudLaunch(device, options.appId)
     return
   }
   try {
@@ -65,4 +66,73 @@ export async function launchAppFresh(
       { cause: error }
     )
   }
+}
+
+/**
+ * After a launch on a cloud phone, the app it launched must be in front: a
+ * Device Farm launch has left the launcher there. One more launch, without
+ * a stop or a clear, brings it up; still behind, the launch fails naming
+ * what is in front, rather than the scenario's first step failing later.
+ */
+async function inFrontAfterCloudLaunch(
+  device: any,
+  appId: unknown
+): Promise<void> {
+  if (typeof appId !== 'string') return
+  if (!(await keepAppInFront(device, appId))) return
+  const front = await foregroundApp(device)
+  if (front != null && front !== appId) {
+    throw new Error(
+      `${appId} did not come to the front after its launch on a cloud phone: ${front} is in front`
+    )
+  }
+}
+
+/**
+ * Whether `device` is a cloud phone running Android. On one, Appium's
+ * hideKeyboard sent the app behind the launcher even with the keyboard up
+ * (Device Farm Pixels), so the harness never hides the keyboard there: the
+ * form is sent with the keyboard's action key or its button instead.
+ */
+export async function onCloudAndroid(device: any): Promise<boolean> {
+  if (!onCloudPhone(device) || typeof device.platformInfo !== 'function') {
+    return false
+  }
+  try {
+    const info = await device.platformInfo()
+    return String(info?.platform ?? '').toLowerCase() === 'android'
+  } catch {
+    return false
+  }
+}
+
+/** The app the device says is in front, or undefined when it cannot say. */
+export async function foregroundApp(device: any): Promise<string | undefined> {
+  if (typeof device.state !== 'function') return undefined
+  try {
+    const state = (await device.state()) as { foregroundApp?: unknown }
+    return typeof state?.foregroundApp === 'string' &&
+      state.foregroundApp !== ''
+      ? state.foregroundApp
+      : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * On a cloud phone, brings `appId` back in front when something sent it
+ * behind (the launcher): launches it without stopping or clearing it, so
+ * the screen it was on comes back. Answers whether it had to. A device that
+ * is not in the cloud, or cannot say what is in front, is left alone.
+ */
+export async function keepAppInFront(
+  device: any,
+  appId: string | undefined
+): Promise<boolean> {
+  if (appId == null || !onCloudPhone(device)) return false
+  const front = await foregroundApp(device)
+  if (front == null || front === appId) return false
+  await device.launchApp({ appId, stopApp: false })
+  return true
 }

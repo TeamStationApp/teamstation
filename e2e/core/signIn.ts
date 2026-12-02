@@ -4,7 +4,12 @@ import {
 } from '../../src/app/screens/loginFieldIds'
 import type { FixtureAccount } from '../../src/server/dev/fixtures/accounts'
 import { type BusyRetryOptions, retryWhileBusy } from './busyRetry'
-import { onCloudPhone } from './cloudPhone'
+import {
+  foregroundApp,
+  keepAppInFront,
+  onCloudAndroid,
+  onCloudPhone
+} from './cloudPhone'
 import { formToolbarUp, keyboardShowing } from './keyboard'
 import { type FieldRef, typeIntoField, type TypingTiming } from './typeInto'
 
@@ -243,7 +248,15 @@ async function sendCredentials(
   await typeIntoField(device, EMAIL_FIELD, account.email, focus)
   await typeIntoField(device, PASSWORD_FIELD, account.password, focus)
   if (await visible(device, mark, 2000)) return
-  if (
+  if (await onCloudAndroid(device)) {
+    // Appium's hideKeyboard sends the app behind the launcher on a Device
+    // Farm Android phone; the keyboard's action key in the password field
+    // sends the form (LoginScreen's onSubmitEditing) and hides nothing.
+    if (typeof device.pressKey === 'function') {
+      await device.pressKey({ key: 'Enter' }).catch(() => undefined)
+      if (await visible(device, mark, 2000)) return
+    }
+  } else if (
     typeof device.hideKeyboard === 'function' &&
     (await keyboardShowing(device)) !== false
   ) {
@@ -291,12 +304,16 @@ export async function signInOnAnySurface(
   options: SignInOptions = {}
 ): Promise<void> {
   const mark = signedInMark(account)
+  // On a cloud phone the app may be sent behind the launcher mid-form; the
+  // app in front now is the one each try brings back first.
+  const app = onCloudPhone(device) ? await foregroundApp(device) : undefined
   let sent = false
   for (let attempt = 1; attempt <= TRIES; attempt++) {
     const last = attempt === TRIES
     const signedIn = await retryWhileBusy(
       'Signing in through the password form',
       async () => {
+        await keepAppInFront(device, app)
         // A try that got in after its wait has nothing left to do.
         if (sent && (await visible(device, mark, 1000))) return true
         await openPasswordForm(
