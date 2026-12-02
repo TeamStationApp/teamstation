@@ -1,5 +1,11 @@
 import { EventEmitter } from 'node:events'
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -8,15 +14,22 @@ import { PassThrough } from 'node:stream'
 
 import { expect } from 'chai'
 import { after, before, describe, it } from 'mocha'
+import { createTransport } from 'nodemailer'
 
+import { transportOptions } from '../../src/server/email/sendMail'
+import { logTransport } from '../../src/server/push/log'
+import { stackControl } from '../core/harness'
 import { stackDatabase } from './database'
+import { MAIL_PORT } from './mailCapture'
 import {
+  capturesFromConfig,
   fixtureSeeder,
   hostPort,
   parseFaultServerArgs,
   PROXY_FAULTS,
   startFaultServer
 } from './server'
+import { MAIL_FROM, makeMailCert, standInConfig } from './stackConfig'
 
 const TOKEN = 'a'.repeat(64)
 
@@ -75,7 +88,11 @@ describe('the fault server', function () {
   }
 
   it('answers its health with no token, and nothing else without the right one', async function () {
-    expect((await control('GET', 'health', undefined, null)).status).equals(200)
+    // It captures nothing, so it names no service.
+    expect(await control('GET', 'health', undefined, null)).deep.equals({
+      status: 200,
+      body: { ok: true, services: [] }
+    })
     expect((await control('GET', 'fault', undefined, null)).status).equals(401)
     expect(
       (await control('GET', 'fault', undefined, 'b'.repeat(64))).status
@@ -495,6 +512,245 @@ describe('the fault server’s API log route', function () {
       expect(reply.body.error).equals('this fault server reads no API log')
     } finally {
       await none.close()
+    }
+  })
+})
+
+describe('the fault server’s mail and push captures', function () {
+  let dir: string
+  let apiLog: string
+  let pushLog: string
+  let caFile: string
+  let started: Awaited<ReturnType<typeof startFaultServer>>
+  let control: ReturnType<typeof stackControl>
+
+  before(async function () {
+    dir = mkdtempSync(join(tmpdir(), 'e2e-faults-captures-'))
+    apiLog = join(dir, 'api.log')
+    pushLog = join(dir, 'push.log')
+    writeFileSync(apiLog, 'worker 1 listening\n')
+    caFile = makeMailCert(join(dir, 'mail'))
+    started = await startFaultServer({
+      listen: { host: '127.0.0.1', port: 0 },
+      target: 'http://127.0.0.1:1',
+      token: TOKEN,
+      apiLog,
+      mail: {
+        port: 0,
+        tls: {
+          cert: readFileSync(caFile),
+          key: readFileSync(join(dir, 'mail', 'key.pem'))
+        }
+      },
+      pushLog
+    })
+    control = stackControl({ url: `${started.proxy.url}/__e2e/`, token: TOKEN })
+  })
+
+  after(async function () {
+    await started.close()
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  /** Sends as the stack's server does: its own transport options, at the capture. */
+  const send = async (
+    to: string,
+    subject: string,
+    text: string
+  ): Promise<void> => {
+    const transport = createTransport(
+      transportOptions({
+        host: '127.0.0.1',
+        port: started.mailPort!,
+        secure: false,
+        user: '',
+        password: '',
+        fromAddress: MAIL_FROM,
+        fromName: 'TeamStation',
+        caFile
+      })
+    )
+    try {
+      await transport.sendMail({
+        from: `TeamStation <${MAIL_FROM}>`,
+        to,
+        subject,
+        text,
+        html: `<p>${text}</p>`
+      })
+    } finally {
+      transport.close()
+    }
+  }
+
+  it('names both in its health, with no token', async function () {
+    const reply = await fetch(`${started.proxy.url}/__e2e/health`)
+    expect(await reply.json()).deep.equals({
+      ok: true,
+      services: ['mail-capture', 'push-capture']
+    })
+  })
+
+  it('answers the mail an address was sent since a time, through the harness’s stack control', async function () {
+    const since = Date.now()
+    await send('e2e+other@example.test', 'Not yours', 'Hello')
+    await send(
+      'e2e+invite@example.test',
+      'Ichiro has invited you to watch Demo Hawks',
+      'Open this to accept: https://s1.teamstation.app/invite/x'
+    )
+    const reply = (await control.mail('e2e+invite@example.test', since)) as {
+      messages: Array<Record<string, unknown>>
+    }
+    expect(reply.messages).has.length(1)
+    expect(reply.messages[0]).deep.include({
+      from: `TeamStation <${MAIL_FROM}>`,
+      to: ['e2e+invite@example.test'],
+      subject: 'Ichiro has invited you to watch Demo Hawks',
+      body: 'Open this to accept: https://s1.teamstation.app/invite/x'
+    })
+    expect(reply.messages[0].at).at.least(since)
+    // As `ctx.mail` finds it: by who it is from.
+    expect(String(reply.messages[0].from)).contains('noreply@')
+    expect(
+      (
+        (await control.mail(
+          'e2e+invite@example.test',
+          Date.now() + 60_000
+        )) as {
+          messages: unknown[]
+        }
+      ).messages
+    ).deep.equals([])
+    // The token guards it.
+    expect(
+      (await fetch(`${started.proxy.url}/__e2e/mail?to=x&since=0`)).status
+    ).equals(401)
+  })
+
+  it('writes a captured sign-in code to the API’s log, where rigs read it', async function () {
+    await send(
+      'e2e+fx@example.test',
+      '654321 is your TeamStation sign-in code',
+      'Tap to sign in: https://s1.teamstation.app/signin/tok-1 Or type the code instead.'
+    )
+    const log = readFileSync(apiLog, 'utf8')
+    expect(log).contains(
+      '[mail capture] sign-in code for e2e+fx@example.test: 654321\n[mail capture] link: https://s1.teamstation.app/signin/tok-1\n'
+    )
+    // And the API log route reads it back.
+    const lines = (await control.apiLog!(0)).map(line => line.text)
+    expect(lines).includes(
+      '[mail capture] sign-in code for e2e+fx@example.test: 654321'
+    )
+  })
+
+  it('answers the pushes the server logged since a time, through the harness’s stack control', async function () {
+    const log = logTransport(pushLog, () => new Date(Date.now() + 1000))
+    const since = Date.now()
+    await log.send(
+      {
+        id: 'reg-1',
+        userId: 'user-1',
+        platform: 'android',
+        address: 'token-android',
+        environment: 'production'
+      },
+      {
+        platform: 'android',
+        priority: 'high',
+        data: {
+          payload: JSON.stringify({ t: 'event', u: 'user-1', tag: 'event:e1' })
+        }
+      }
+    )
+    const reply = (await control.push(since)) as {
+      pushes: Array<Record<string, unknown>>
+    }
+    expect(reply.pushes).has.length(1)
+    expect(reply.pushes[0]).deep.include({
+      via: 'fcm',
+      to: 'token-android',
+      tag: 'event:e1',
+      payload: { t: 'event', u: 'user-1', tag: 'event:e1' }
+    })
+    expect(reply.pushes[0].at).at.least(since)
+    expect(
+      ((await control.push(Date.now() + 60_000)) as { pushes: unknown[] })
+        .pushes
+    ).deep.equals([])
+  })
+
+  it('answers 501 for each capture it does not have', async function () {
+    const none = await startFaultServer({
+      listen: { host: '127.0.0.1', port: 0 },
+      target: 'http://127.0.0.1:1',
+      token: TOKEN
+    })
+    try {
+      const bare = stackControl(
+        { url: `${none.proxy.url}/__e2e/`, token: TOKEN },
+        fetch,
+        { default: 5000 },
+        []
+      )
+      let mail: unknown
+      await bare.mail('x@example.test', 0).catch((error: unknown) => {
+        mail = error
+      })
+      expect(String(mail)).contains(
+        '501: {"error":"this fault server captures no mail"}'
+      )
+      let push: unknown
+      await bare.push(0).catch((error: unknown) => {
+        push = error
+      })
+      expect(String(push)).contains('this fault server captures no pushes')
+    } finally {
+      await none.close()
+    }
+  })
+})
+
+describe('the captures a stack’s server config is wired to', function () {
+  it('starts the mail capture with its certificate, and the push capture on its log, as stackConfig.ts wrote them', function () {
+    const checkout = mkdtempSync(join(tmpdir(), 'e2e-faults-checkout-'))
+    try {
+      expect(capturesFromConfig(checkout)).deep.equals({})
+      const caFile = makeMailCert(join(checkout, '.e2eMailCapture'))
+      writeFileSync(
+        join(checkout, 'serverConfig.json'),
+        JSON.stringify(
+          standInConfig({}, '127.0.0.1:9300', {
+            caFile,
+            pushLog: join(checkout, 'push.log')
+          })
+        )
+      )
+      const wired = capturesFromConfig(checkout)
+      expect(wired.mail?.port).equals(MAIL_PORT)
+      expect(wired.mail?.tls?.cert).equals(readFileSync(caFile, 'utf8'))
+      expect(String(wired.mail?.tls?.key)).contains('PRIVATE KEY')
+      expect(wired.pushLog).equals(join(checkout, 'push.log'))
+      // A key that cannot be read starts no mail capture.
+      const said: unknown[] = []
+      const error = console.error
+      console.error = (...args: unknown[]) => said.push(args.join(' '))
+      try {
+        expect(
+          capturesFromConfig(checkout, file => {
+            if (file.endsWith('key.pem')) throw new Error('EACCES')
+            return readFileSync(file, 'utf8')
+          })
+        ).deep.equals({ pushLog: join(checkout, 'push.log') })
+        writeFileSync(join(checkout, 'serverConfig.json'), '{')
+        expect(capturesFromConfig(checkout)).deep.equals({})
+      } finally {
+        console.error = error
+      }
+      expect(said).has.length(2)
+    } finally {
+      rmSync(checkout, { recursive: true, force: true })
     }
   })
 })

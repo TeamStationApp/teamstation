@@ -239,6 +239,11 @@ export const asServerConfig = asObject({
    * code is only written to the log — which is fine in development and is a
    * locked door in production, since many of the migrated accounts have no
    * password and a code is their only way in.
+   *
+   * `caFile` is a PEM file of the certificates the relay's is checked
+   * against, in place of the system's: for a relay whose certificate no
+   * public authority signed, such as an end-to-end stack's mail capture
+   * (`e2e/faults/mailCapture.ts`). Empty, the system's are used.
    */
   smtp: asOptional(
     asObject({
@@ -248,7 +253,8 @@ export const asServerConfig = asObject({
       user: asOptional(asString, ''),
       password: asOptional(asString, ''),
       fromAddress: asOptional(asString, ''),
-      fromName: asOptional(asString, 'TeamStation')
+      fromName: asOptional(asString, 'TeamStation'),
+      caFile: asOptional(asString, '')
     }),
     {
       host: '',
@@ -257,7 +263,8 @@ export const asServerConfig = asObject({
       user: '',
       password: '',
       fromAddress: '',
-      fromName: 'TeamStation'
+      fromName: 'TeamStation',
+      caFile: ''
     }
   ),
 

@@ -912,20 +912,32 @@ export async function runScenario(
         return account
       },
       address: label => testAddress(HARNESS_MAILBOX, label),
-      mail: async (address, from) => {
+      mail: async (address, from, options = {}) => {
         if (control == null) {
           throw new BlockedError('this stack has no mail capture to read')
         }
+        const since = options.since ?? attemptStarted
         const until = Date.now() + (deps.mailWaitMs ?? 120_000)
         for (;;) {
-          const reply = (await control.mail(address, attemptStarted)) as {
-            messages?: Array<{ from: string; subject: string; body: string }>
+          const reply = (await control.mail(address, since)) as {
+            messages?: Array<{
+              at?: number
+              from: string
+              subject: string
+              body: string
+            }>
           }
-          const found = (reply.messages ?? []).find(row =>
+          // The capture answers oldest first: the newest is the one wanted,
+          // a second code to the same address over the first.
+          const found = (reply.messages ?? []).findLast(row =>
             row.from.includes(from)
           )
           if (found != null) {
-            return { subject: found.subject, body: () => found.body }
+            return {
+              subject: found.subject,
+              at: found.at ?? since,
+              body: () => found.body
+            }
           }
           if (Date.now() > until) {
             throw new Error(`No mail from ${from} reached ${address}`)

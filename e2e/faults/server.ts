@@ -1,6 +1,12 @@
 import { spawn } from 'node:child_process'
 import { timingSafeEqual } from 'node:crypto'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -18,13 +24,21 @@ import {
   stackDatabase
 } from './database'
 import {
+  MailStore,
+  signInLogger,
+  type SmtpCapture,
+  startSmtpCapture
+} from './mailCapture'
+import {
   isPagesRequest,
   type PageScript,
   PagesStandIn,
   scriptProblem
 } from './pages'
 import { type FaultProxy, requestLogLine, startFaultProxy } from './proxy'
+import { PushCapture } from './pushCapture'
 import { RemuxError, type RemuxHandler, stackRemux } from './remux'
+import { captureOf } from './stackConfig'
 import {
   beaconRoute,
   delayFor,
@@ -50,7 +64,9 @@ import {
  * matched routes while a fault is set. Its control routes, under /__e2e/,
  * need the stack's token as a bearer, except the health check:
  *
- *   GET  /__e2e/health                    no token
+ *   GET  /__e2e/health                    no token: { ok, services }, the
+ *                                         services it supplies (`mail-capture`,
+ *                                         `push-capture`) when they are wired
  *   GET  /__e2e/fault                     { fault }
  *   PUT  /__e2e/fault  { fault | null }   a proxy fault from the catalogue, or none
  *   GET  /__e2e/errors?since=<ms>         { errors } newer than `since`
@@ -68,6 +84,11 @@ import {
  *   PUT  /__e2e/pages  { [path]: page }   scripts the pages stand-in (`pages.ts`)
  *   GET  /__e2e/pages                     the scripted paths
  *   GET  /__e2e/pages/requests?since=<ms> { requests } the pages site served
+ *   GET  /__e2e/mail?to=<a>&since=<ms>    { messages } every one the mail capture
+ *                                         took for that address since then,
+ *                                         newest last (`mailCapture.ts`)
+ *   GET  /__e2e/push?since=<ms>           { pushes } the server sent
+ *                                         (`pushCapture.ts`)
  *
  * Each request to a logged route (`LOGGED_ROUTES` in `proxy.ts`: a game's
  * events and tags, and the app's analytics POSTs) is a line of its log, its
@@ -312,6 +333,52 @@ function apiLogRoute(
   json(res, 200, { lines })
 }
 
+/** What the stack's server sent, as the fault server captured it. */
+export interface Captures {
+  mail?: MailStore
+  push?: PushCapture
+}
+
+/** The services the captures supply, as the health check names them. */
+export function capturedServices(captures: Captures | undefined): string[] {
+  return [
+    ...(captures?.mail == null ? [] : ['mail-capture']),
+    ...(captures?.push == null ? [] : ['push-capture'])
+  ]
+}
+
+/** GET /__e2e/mail and /__e2e/push: what was captured since `since`, or why nothing is. */
+function captureRoute(
+  route: 'mail' | 'push',
+  res: ServerResponse,
+  captures: Captures | undefined,
+  url: URL,
+  since: number
+): void {
+  const from = Number.isFinite(since) ? since : 0
+  if (route === 'mail') {
+    if (captures?.mail == null) {
+      json(res, 501, { error: 'this fault server captures no mail' })
+      return
+    }
+    json(res, 200, {
+      messages: captures.mail.since(from, url.searchParams.get('to') ?? '')
+    })
+    return
+  }
+  if (captures?.push == null) {
+    json(res, 501, { error: 'this fault server captures no pushes' })
+    return
+  }
+  try {
+    json(res, 200, { pushes: captures.push.since(from) })
+  } catch (error) {
+    json(res, 503, {
+      error: `the push log at ${captures.push.path} cannot be read: ${(error as NodeJS.ErrnoException).code ?? (error as Error).message}`
+    })
+  }
+}
+
 /** The /__e2e/ routes, for `startFaultProxy`'s `control`. */
 export function controlRoutes(
   proxy: () => FaultProxy,
@@ -322,7 +389,8 @@ export function controlRoutes(
   pages?: PagesStandIn,
   database?: StackDatabase,
   remux?: RemuxHandler,
-  apiLog?: ApiLogTail
+  apiLog?: ApiLogTail,
+  captures?: Captures
 ): (req: IncomingMessage, res: ServerResponse) => boolean {
   return (req, res) => {
     if (pages != null && isPagesRequest(req)) {
@@ -334,7 +402,7 @@ export function controlRoutes(
     if (!url.pathname.startsWith(CONTROL)) return false
     const route = url.pathname.slice(CONTROL.length)
     if (route === 'health' && req.method === 'GET') {
-      json(res, 200, { ok: true })
+      json(res, 200, { ok: true, services: capturedServices(captures) })
       return true
     }
     if (!authorized(req, token)) {
@@ -367,6 +435,8 @@ export function controlRoutes(
       })
     } else if (route === 'api-log' && req.method === 'GET') {
       apiLogRoute(res, apiLog, since)
+    } else if ((route === 'mail' || route === 'push') && req.method === 'GET') {
+      captureRoute(route, res, captures, url, since)
     } else if (route === 'seed' && req.method === 'POST') {
       seedRoute(req, res, seed)
     } else if (
@@ -434,6 +504,22 @@ export interface FaultServerOptions {
   /** The API's log file, for `api-log`; without it the route answers 501. */
   apiLog?: string
   /**
+   * The mail capture's SMTP listener and the certificate its STARTTLS
+   * offers (`mailCapture.ts`); without it `mail` answers 501 and the health
+   * check names no `mail-capture`. A captured sign-in code is also written
+   * to `apiLog`, as the server logged it before it had mail to send.
+   */
+  mail?: {
+    host?: string
+    port: number
+    tls?: { cert: string | Buffer; key: string | Buffer }
+  }
+  /**
+   * The server's push log (`push.logFile`), for `push`; without it the route
+   * answers 501 and the health check names no `push-capture`.
+   */
+  pushLog?: string
+  /**
    * The fault server's own log, its standard output by default: one line
    * for each request to a logged route (`requestLogLine`), so how often the
    * scoring outbox sent an edit, a play's tags changed or the app sent
@@ -451,6 +537,9 @@ export async function startFaultServer(
   jev?: JevStub
   standIns?: StandIns
   pages: PagesStandIn
+  captures: Captures
+  /** The mail capture's port, when it listens. */
+  mailPort?: number
   close: () => Promise<void>
 }> {
   if (options.token.length < 32) throw new Error('the stack token is too short')
@@ -476,6 +565,27 @@ export async function startFaultServer(
   const pages = new PagesStandIn()
   const apiLog =
     options.apiLog == null ? undefined : new ApiLogTail(options.apiLog)
+  const captures: Captures = {}
+  let smtp: SmtpCapture | undefined
+  if (options.mail != null) {
+    const store = new MailStore()
+    try {
+      smtp = await startSmtpCapture({
+        host: options.mail.host ?? '127.0.0.1',
+        port: options.mail.port,
+        ...(options.mail.tls == null ? {} : { tls: options.mail.tls }),
+        store,
+        ...(options.apiLog == null
+          ? {}
+          : { onMail: signInLogger(options.apiLog) })
+      })
+      captures.mail = store
+    } catch (error) {
+      // The rest of the fault server still serves; its health names no mail capture.
+      console.error(`mail capture: not listening: ${String(error)}`)
+    }
+  }
+  if (options.pushLog != null) captures.push = new PushCapture(options.pushLog)
   const proxy = await startFaultProxy({
     target: options.target,
     host: options.listen.host,
@@ -493,7 +603,8 @@ export async function startFaultServer(
       pages,
       options.database,
       options.remux?.(pages),
-      apiLog
+      apiLog,
+      captures
     ),
     ...(standIns == null
       ? {}
@@ -527,8 +638,12 @@ export async function startFaultServer(
     ...(places == null ? {} : { placesUrl: places.url, jev }),
     ...(standIns == null ? {} : { standIns }),
     pages,
+    captures,
+    ...(smtp == null ? {} : { mailPort: smtp.port }),
     close: async () => {
       apiLog?.close()
+      captures.push?.close()
+      await smtp?.close()
       places?.server.close()
       await standIns?.close()
       await options.database?.close()
@@ -551,11 +666,52 @@ export function hostPort(
 }
 
 /**
+ * The captures the checkout's `serverConfig.json` is wired to, as
+ * `stackConfig.ts` wrote it (`captureOf`), with the mail capture's
+ * certificate and key read: none for a checkout with no such config, or
+ * one whose files cannot be read, which is said on standard error.
+ */
+export function capturesFromConfig(
+  checkout: string,
+  read: (file: string) => string = file => readFileSync(file, 'utf8')
+): Pick<FaultServerOptions, 'mail' | 'pushLog'> {
+  const file = join(checkout, 'serverConfig.json')
+  if (!existsSync(file)) return {}
+  let config: unknown
+  try {
+    config = JSON.parse(read(file))
+  } catch (error) {
+    console.error(`captures: ${file} cannot be read: ${String(error)}`)
+    return {}
+  }
+  const wired = captureOf(config, checkout)
+  let mail: FaultServerOptions['mail']
+  if (wired.mail != null) {
+    try {
+      mail = {
+        port: wired.mail.port,
+        tls: { cert: read(wired.mail.cert), key: read(wired.mail.key) }
+      }
+    } catch (error) {
+      console.error(
+        `mail capture: its certificate cannot be read: ${String(error)}`
+      )
+    }
+  }
+  return {
+    ...(mail == null ? {} : { mail }),
+    ...(wired.pushLog == null ? {} : { pushLog: wired.pushLog })
+  }
+}
+
+/**
  * The command line's options. With `DATABASE_URL` set, the seed route seeds
  * that database from the checkout the server runs from (`--checkout`, by
  * default the working directory). The API's log is `--api-log`, by default
  * `log/api.log` beside the checkout, where a pool stack's API unit appends
- * its output (`/srv/e2e/log/api.log` beside `/srv/e2e/app`).
+ * its output (`/srv/e2e/log/api.log` beside `/srv/e2e/app`). The mail and
+ * push captures are whatever the checkout's `serverConfig.json` sends to
+ * (`capturesFromConfig`).
  */
 export function parseFaultServerArgs(
   argv: string[],
@@ -603,7 +759,8 @@ export function parseFaultServerArgs(
           database
         }),
     // The media work reads the checkout's own server config, for its Space and FFmpeg.
-    remux: pages => stackRemux(checkout, database, pages)
+    remux: pages => stackRemux(checkout, database, pages),
+    ...capturesFromConfig(checkout)
   }
 }
 
@@ -611,7 +768,7 @@ if (require.main === module) {
   startFaultServer(parseFaultServerArgs(process.argv.slice(2))).then(
     started => {
       console.log(
-        `fault server on ${started.proxy.url}${started.placesUrl == null ? '' : `, Places and Jev on ${started.placesUrl}`}`
+        `fault server on ${started.proxy.url}${started.placesUrl == null ? '' : `, Places and Jev on ${started.placesUrl}`}${started.mailPort == null ? '' : `, mail capture on ${started.mailPort}`}${started.captures.push == null ? '' : `, push capture from ${started.captures.push.path}`}`
       )
     },
     (error: unknown) => {

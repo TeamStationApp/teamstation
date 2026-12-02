@@ -432,7 +432,7 @@ export async function runScenario(options: RunOptions): Promise<RunOutcome> {
         return account
       },
       address: label => testAddressFor(requireMailbox(options.settings), label),
-      mail: async (address, from) => {
+      mail: async (address, from, mailOptions = {}) => {
         const mailbox = requireMailbox(options.settings)
         const run = gogRunner(options.settings)
         const message = await waitForMail({
@@ -440,10 +440,11 @@ export async function runScenario(options: RunOptions): Promise<RunOutcome> {
           mailbox,
           to: address,
           from,
-          since: attemptStarted
+          since: mailOptions.since ?? attemptStarted
         })
         return {
           subject: message.subject,
+          at: message.date.getTime(),
           body: () => readMail(run, mailbox, message.id)
         }
       },
