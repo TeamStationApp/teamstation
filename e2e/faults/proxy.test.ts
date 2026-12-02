@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events'
 import {
   createServer,
+  get as httpGet,
   type IncomingMessage,
   type ServerResponse
 } from 'node:http'
@@ -58,6 +59,40 @@ describe('the fault proxy', function () {
       expect(ended).equals(true)
     } finally {
       client.destroy()
+      api.closeAllConnections()
+      api.close()
+    }
+  }).timeout(10000)
+
+  it("forwards the request's own Host, which the server's app links answer by", async function () {
+    const seen: Array<string | undefined> = []
+    const api = createServer((req, res) => {
+      seen.push(req.headers.host)
+      res.end('ok')
+    })
+    await new Promise<void>(resolve => api.listen(0, '127.0.0.1', resolve))
+    const { port } = api.address() as AddressInfo
+    const proxy = await startFaultProxy({ target: `http://127.0.0.1:${port}` })
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const asked = httpGet(
+          {
+            host: '127.0.0.1',
+            port: proxy.port,
+            path: '/tv-login?code=x',
+            headers: { host: 'e2e-17.teamstation.app' },
+            agent: false
+          },
+          reply => {
+            reply.resume()
+            reply.on('end', resolve)
+          }
+        )
+        asked.on('error', reject)
+      })
+      expect(seen).deep.equals(['e2e-17.teamstation.app'])
+    } finally {
+      await proxy.close()
       api.closeAllConnections()
       api.close()
     }

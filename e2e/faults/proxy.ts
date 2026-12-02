@@ -209,7 +209,9 @@ export async function startFaultProxy(
     res: ServerResponse,
     alter: boolean
   ): void => {
-    const headers = { ...req.headers, host: target.host }
+    // The app's own Host goes through: the server reads it for app links
+    // (/tv-login, the association files), which answer only for their host.
+    const headers = { ...req.headers, host: req.headers.host ?? target.host }
     if (alter) delete headers['accept-encoding']
     const upstream = httpRequest(
       {
