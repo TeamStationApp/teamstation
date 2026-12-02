@@ -3,6 +3,7 @@ import { writeFileSync } from 'node:fs'
 import { expect } from 'chai'
 
 import { eventually } from '../../../core/readback'
+import { BlockedError } from '../../../core/result'
 import {
   defineHarness,
   type HarnessContext,
@@ -269,6 +270,22 @@ async function preview(web: WebSession, id: string): Promise<Preview> {
   return read.body as Preview
 }
 
+/**
+ * Paul, 2026-12-01: the solver's speed is checked against develop's
+ * performance golden on the same droplet size (fail when more than about 5%
+ * slower than its median), never against a fixed number of seconds. Until lane
+ * 0's performance goldens exist, the two timed scenarios are blocked, not
+ * failed. Typed `boolean` so the code after the check stays reachable.
+ */
+const PERFORMANCE_GOLDENS_PENDING: boolean = true
+
+function blockUntilPerformanceGoldens(): void {
+  if (PERFORMANCE_GOLDENS_PENDING)
+    throw new BlockedError(
+      "waiting on performance goldens (our gap, lane 0): the solver is timed against develop's golden on the same droplet size, not a fixed budget"
+    )
+}
+
 export default defineHarness({
   id: 'schedule/auto-scheduler/build-modal',
   title:
@@ -300,6 +317,7 @@ export default defineHarness({
   manual: false,
   scenarios: {
     'log-and-cancel': async ctx => {
+      blockUntilPerformanceGoldens()
       const { web, league } = await openScheduler(ctx)
       await web.m.tapOn({ text: 'Build schedule' })
       const tapped = Date.now()
@@ -412,6 +430,7 @@ export default defineHarness({
     },
 
     'limit-accept': async ctx => {
+      blockUntilPerformanceGoldens()
       const { web } = await openScheduler(ctx, {
         world: 'packed-league-limit',
         beforeLoad: WORLD_LIMIT
