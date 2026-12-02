@@ -5,6 +5,8 @@ import { createRoot, type Root } from 'react-dom/client'
 import { Platform } from 'react-native'
 
 import { asRosterEntry, asSessionUser, TeamStationClient } from '../common/api'
+import { AnalyticsClient } from '../common/observability/analyticsClient'
+import type { Property } from '../common/observability/contract'
 import { asGroupDetail, asPublicGroup } from '../common/publicGroups'
 import type {
   Location,
@@ -319,6 +321,70 @@ describe('the Search tab', () => {
     expect(server.last!.text).equals('')
     expect(rows()).deep.equals([])
     expect(text()).not.includes('Nothing matches.')
+  })
+
+  it('counts each answered search once as search_submitted, with how many it found and not what was typed', async () => {
+    const emit = Object.getOwnPropertyDescriptor(
+      AnalyticsClient.prototype,
+      'emit'
+    )!
+    const sent: Array<{ event: string; properties: Record<string, Property> }> =
+      []
+    AnalyticsClient.prototype.emit = async function (
+      event,
+      properties = {}
+    ): Promise<void> {
+      sent.push({ event, properties })
+    }
+    try {
+      const server = new FakeSearchServer()
+      await openSearch(server)
+      const searches = (): Array<Record<string, Property>> =>
+        sent
+          .filter(one => one.event === 'search_submitted')
+          .map(one => one.properties)
+
+      await type('sa')
+      await type('san')
+      const [sa, san] = server.frames
+      // An answer to older typing is not this search.
+      await act(async () => {
+        server.reply({ results: [ownTeam] }, { frame: sa })
+      })
+      expect(searches()).deep.equals([])
+      await act(async () => {
+        server.reply(
+          { results: [hawks, season, league, person] },
+          { frame: san }
+        )
+      })
+      expect(searches()).deep.equals([{ n: 4 }])
+      // Jev's order for the same search counts nothing more.
+      await act(async () => {
+        server.reply(
+          { results: [person, league, hawks, season] },
+          { frame: san, stage: 'jev' }
+        )
+      })
+      expect(searches()).deep.equals([{ n: 4 }])
+
+      await type('zzz')
+      await act(async () => {
+        server.reply({ results: [] })
+      })
+      expect(searches()).deep.equals([{ n: 4 }, { n: 0 }])
+
+      // Emptying the field asks nothing to count.
+      await type('')
+      await act(async () => {
+        server.reply({ results: [] })
+      })
+      expect(searches()).deep.equals([{ n: 4 }, { n: 0 }])
+      for (const typed of ['sa', 'san', 'zzz'])
+        expect(JSON.stringify(sent)).not.includes(`"${typed}"`)
+    } finally {
+      Object.defineProperty(AnalyticsClient.prototype, 'emit', emit)
+    }
   })
 
   it('puts a chosen location pill in the field, clearing the text, and takes it out with its X', async () => {

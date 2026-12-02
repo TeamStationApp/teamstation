@@ -25,6 +25,7 @@ import {
   openSearchSocket,
   type SearchSocketFactory
 } from '../hooks/searchSocketFactory'
+import { useAnalytics } from '../observability/AnalyticsContext'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { dismissKeyboard } from './SearchDock'
 import {
@@ -139,6 +140,14 @@ export function SearchScreen({
   const [followError, setFollowError] = useState('')
   const [dockHeight, setDockHeight] = useState(SEARCH_FIELD_HEIGHT)
   const latest = useRef(0)
+  // Each answered search is counted once, as `search_submitted` with how
+  // many it found and never what was typed: what the HTTP search recorded
+  // through `observeApi` before Search moved onto this socket.
+  const analytics = useAnalytics()
+  const analyticsRef = useRef(analytics)
+  analyticsRef.current = analytics
+  const latestBlank = useRef(true)
+  const counted = useRef(0)
 
   useEffect(() => {
     let made: SearchSocket
@@ -161,6 +170,19 @@ export function SearchScreen({
       made.onResults(results => {
         // Only the latest ask is answered: one resent after a reconnect too.
         latest.current = Math.max(latest.current, results.seq)
+        // Its first answer counts it; Jev's reordering is the same search.
+        if (
+          results.seq === latest.current &&
+          results.seq !== counted.current &&
+          !latestBlank.current
+        ) {
+          counted.current = results.seq
+          analyticsRef.current
+            ?.emit('search_submitted', {
+              n: Math.min(1000000, results.results.length)
+            })
+            .catch(() => {})
+        }
         setAnswer(results)
         setError('')
       }),
@@ -168,6 +190,8 @@ export function SearchScreen({
         setError(refused.message)
       })
     ]
+    // A new socket numbers its asks afresh.
+    counted.current = 0
     setSocket(made)
     return () => {
       for (const stop of stops) stop()
@@ -182,6 +206,7 @@ export function SearchScreen({
     // Nothing asked yet and nothing to ask: no frame.
     if (empty && socket.latestSeq === 0) return
     latest.current = socket.search({ text, location, mode: 'all' })
+    latestBlank.current = empty
     setError('')
     // Shown again after a page pushed over this one: ask afresh, so a follow
     // changed there shows here.

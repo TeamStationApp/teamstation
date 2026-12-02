@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- fixed: Searches on the Search tab are counted in the product analytics again, as how many results each found, never what was typed
+
 ## 1.5.1 (2026-11-30)
 
 - fixed: Sent and History notification tabs stay responsive on accounts with large histories and retain complete pagination
