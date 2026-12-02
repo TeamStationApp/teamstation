@@ -46,9 +46,10 @@ import { teamsOfRow } from '../../common/teamLists'
 import { lockPlayerEdits } from '../admin/people'
 import type { ValkeyCache } from '../cache/valkeyCache'
 import { lockGameTeams } from '../db/advisoryLocks'
-import { atomic } from '../db/atomic'
+import { afterCommit, atomic } from '../db/atomic'
 import type { Database, EventsTable } from '../db/database'
 import { resolvedFenceDistance } from '../games/fenceDistance'
+import { requireNamedSides } from '../games/namedSides'
 import { scoringActivitySql } from '../games/scoringActivity'
 import { radarSettings } from '../nodeSettings'
 import { assertStoredScoringRoles } from '../scoring/mergeConflicts'
@@ -298,7 +299,7 @@ export async function postGamePlays<A extends PostAnswer = 'all'>(
     // The game row stays locked until this post commits, so a second
     // post to the same game waits and then sees the plays, the final
     // status and the scoring owner this one leaves behind.
-    const game = await trx
+    const row = await trx
       .selectFrom('games')
       .select([
         'home_team_id',
@@ -326,7 +327,8 @@ export async function postGamePlays<A extends PostAnswer = 'all'>(
       .where('id', '=', gameId)
       .forUpdate()
       .executeTakeFirst()
-    if (game == null) throw notFound()
+    if (row == null) throw notFound()
+    const game = requireNamedSides(row)
     // Stored by team: a record posted by side, as an app not yet updated
     // sends it, is turned to the game's teams.
     const body = bodyFromWire(sentBody, teamsOfRow(game))
@@ -1189,8 +1191,18 @@ export async function postGamePlays<A extends PostAnswer = 'all'>(
     return answer
   })
     .then(async result => {
-      if (refreshDelay != null && !db.isTransaction)
-        scheduleRadarRefresh(db, gameId, refreshDelay)
+      if (refreshDelay != null) {
+        const delay = refreshDelay
+        if (!db.isTransaction) scheduleRadarRefresh(db, gameId, delay)
+        // In a caller's transaction, as the first post on a game with an
+        // open side runs in the one that filled it: once that commits. One
+        // `atomic` did not open (a seed's) queues nothing, and refreshes
+        // nothing, as before.
+        else
+          await afterCommit(db, async outside => {
+            scheduleRadarRefresh(outside, gameId, delay)
+          }).catch(() => undefined)
+      }
       // Before the first pitch the at-bat is folded as `GET /events` folds
       // it, from what the post read: the replay runs after the commit, or,
       // in a caller's transaction, once this post's part of it is done.
@@ -1587,8 +1599,8 @@ export interface ListFields {
   linescore: unknown
   currentPlay: unknown
   start_at: Date
-  home_team_id: string
-  away_team_id: string
+  home_team_id: string | null
+  away_team_id: string | null
   venue: string | null
   field_id: string | null
   cancellation_reason: string | null

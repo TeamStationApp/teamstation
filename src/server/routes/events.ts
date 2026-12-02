@@ -29,8 +29,8 @@ import {
   type ScoringMutation
 } from '../../common/scoring/scoringMutation'
 import {
+  readsEveryScoringRecord,
   SCORING_FEATURE_HEADER,
-  SCORING_FEATURES,
   supportsScoringRecords
 } from '../../common/scoring/teamRecord'
 import { teamsOfRow } from '../../common/teamLists'
@@ -65,8 +65,15 @@ import { requireVisibleGame } from '../events/requireVisibleGame'
 import { namedScoringAuthorship } from '../events/scoringAuthorship'
 import { storedLineupsDigest } from '../events/teamLineups'
 import { playForWire } from '../events/wireRecords'
+import { type GameSideIds, requireNamedSides } from '../games/namedSides'
+import {
+  type FilledSides,
+  fillSeenOpenSides,
+  withOpenSidesFilled
+} from '../games/openSides'
 import { swapOrReset } from '../games/resetSwap'
 import { gameSwapEffect } from '../games/swapEffect'
+import { realClock } from '../groups/requests'
 import { requireActor } from '../middleware/withAuth'
 import { withAsync } from '../middleware/withErrors'
 import { namedScoringGame, type ReaderNames } from '../scoring/openRow'
@@ -74,7 +81,7 @@ import { notifyPlaysChanged } from '../socket/gameChanges'
 import { noteScopeChange } from '../socket/syncRevision'
 import { modelNames } from '../users/nameBook'
 import { isSpoken, type Reader, readerOf } from '../users/readerNames'
-import { tellGameWritten } from './gameWritten'
+import { tellGameWritten, tellGameWrittenOnCommit } from './gameWritten'
 
 export interface EventRouteOptions {
   onGameWritten?: (gameId: string) => void
@@ -240,13 +247,14 @@ export function eventRoutes(
           {
             write: async claim =>
               await atomic(db, async trx => {
-                const game = await trx
+                const found = await trx
                   .selectFrom('games')
                   .select(['home_team_id', 'away_team_id'])
                   .where('id', '=', gameId)
                   .forUpdate()
                   .executeTakeFirst()
-                if (game == null) throw notFound()
+                if (found == null) throw notFound()
+                const game = requireNamedSides(found)
                 const scopes = await roleScopes(
                   trx,
                   actor.userId,
@@ -337,147 +345,174 @@ export function eventRoutes(
       // Only whether the game can be seen is settled here. Everything the
       // write depends on is read from the locked row.
       await requireVisibleGame(db, actor.userId, actor.isAdmin, gameId)
+      // A game with an open side is given its TBD placeholders first, in the
+      // post's transaction, and the plays are posted on the filled game: a
+      // post refused takes the placeholders back with it. The fill never
+      // replays a held key: a key is held only for a game its first post
+      // already filled, and a racer with the same key waits at the fill's
+      // `game:<id>` lock, finds the game named, and posts outside the fill.
       let wrote = false
-      const answer = await answerOnce(db, call, {
-        write: async claim => {
-          const response = await postGamePlays(
-            db,
+      const answer = await withOpenSidesFilled(
+        db,
+        gameId,
+        async trx =>
+          await fillSeenOpenSides(
+            trx,
             gameId,
-            body,
-            async (trx, game) => {
-              const features = req.get(SCORING_FEATURE_HEADER)
-              if (features !== SCORING_FEATURES) {
-                // This callback runs with the game row locked, before writes.
-                const held = await trx
-                  .selectFrom('games')
-                  .select(['currentPlay', 'pregame'])
-                  .where('id', '=', gameId)
-                  .executeTakeFirstOrThrow()
-                const plays = await readPlays(trx, gameId)
-                if (
-                  !supportsScoringRecords(features, [
-                    held.currentPlay,
-                    { teamStation: held.pregame },
-                    ...plays.map(play => play.gumbo),
-                    body.currentPlay,
-                    ...body.plays,
-                    ...(body.scoringHistory ?? [])
-                  ])
-                )
-                  throw conflict(
-                    'Update TeamStation to score this game; its scoring records require a newer app.'
-                  )
-              }
-              // A scorekeeper of either team, which an administrator of it is.
-              const scorers = await roleScopes(trx, actor.userId, actor.isAdmin)
-              if (
-                !canScore(scorers, game.home_team_id) &&
-                !canScore(scorers, game.away_team_id)
-              ) {
-                throw forbidden(
-                  'Only someone who can score this game may change its plays'
-                )
-              }
-            },
-            // Every play of the game is too much to keep per post: the key
-            // keeps the two digests that are this post's own, as it commits.
-            claim == null
-              ? undefined
-              : async (trx, posted) => {
-                  const kept: LivePostDigests = {
-                    superseded: posted.superseded,
-                    priorPlaysDigest: posted.priorPlaysDigest,
-                    lineupsDigest: posted.lineupsDigest,
-                    ...(posted.imported == null
-                      ? {}
-                      : { imported: posted.imported })
+            actor,
+            realClock,
+            req.get(SCORING_FEATURE_HEADER)
+          ),
+        async db =>
+          await answerOnce(db, call, {
+            write: async claim => {
+              const response = await postGamePlays(
+                db,
+                gameId,
+                body,
+                async (trx, game) => {
+                  const features = req.get(SCORING_FEATURE_HEADER)
+                  if (!readsEveryScoringRecord(features)) {
+                    // This callback runs with the game row locked, before writes.
+                    const held = await trx
+                      .selectFrom('games')
+                      .select(['currentPlay', 'pregame'])
+                      .where('id', '=', gameId)
+                      .executeTakeFirstOrThrow()
+                    const plays = await readPlays(trx, gameId)
+                    if (
+                      !supportsScoringRecords(features, [
+                        held.currentPlay,
+                        { teamStation: held.pregame },
+                        ...plays.map(play => play.gumbo),
+                        body.currentPlay,
+                        ...body.plays,
+                        ...(body.scoringHistory ?? [])
+                      ])
+                    )
+                      throw conflict(
+                        'Update TeamStation to score this game; its scoring records require a newer app.'
+                      )
                   }
-                  await claim(trx, {
-                    status: 200,
-                    resultId: JSON.stringify(kept)
-                  })
-                },
-            {
-              scoringAuthor: true,
-              scoringUserId: actor.userId,
-              expectedGeneration: body.generation,
-              halves: async (trx, game) =>
-                lineupTeams(
-                  await roleScopes(trx, actor.userId, actor.isAdmin),
-                  game
-                ),
-              answer: edits ? 'edits' : 'all',
-              listFullNamesFor: readerOf(actor),
-              cache: options.cache,
-              replaceFinal: body.replaceFinal === true
-            }
-          )
-          wrote = response.superseded !== true
-          return { status: 200, body: response }
-        },
-        keepsAnswer: false,
-        // The game's plays as they stand, which hold this post's, with the
-        // digests it was answered: a later lineups change by somebody else
-        // still shows as stale to the queue's next post. Asked for its edits,
-        // the post answers every play as a put, which its sender already
-        // holds or takes up.
-        rebuild: async held => {
-          const kept = JSON.parse(held.resultId!) as LivePostDigests
-          // What a swap does, and the book's digest, are the read's, not a
-          // post's answer.
-          const {
-            swap: _swap,
-            namesDigest: _names,
-            ...current
-          } = await folded(
-            await db
-              .transaction()
-              .setIsolationLevel('repeatable read')
-              .execute(
-                async trx =>
-                  await storedGameRead(
+                  // A scorekeeper of either team, which an administrator of it is.
+                  const scorers = await roleScopes(
                     trx,
-                    gameId,
-                    async game =>
-                      lineupTeams(
-                        await roleScopes(trx, actor.userId, actor.isAdmin),
-                        game
-                      ),
-                    // Edits are the shared record: nobody is named apart.
-                    edits ? undefined : readerOf(actor)
+                    actor.userId,
+                    actor.isAdmin
                   )
+                  if (
+                    !canScore(scorers, game.home_team_id) &&
+                    !canScore(scorers, game.away_team_id)
+                  ) {
+                    throw forbidden(
+                      'Only someone who can score this game may change its plays'
+                    )
+                  }
+                },
+                // Every play of the game is too much to keep per post: the key
+                // keeps the two digests that are this post's own, as it commits.
+                claim == null
+                  ? undefined
+                  : async (trx, posted) => {
+                      const kept: LivePostDigests = {
+                        superseded: posted.superseded,
+                        priorPlaysDigest: posted.priorPlaysDigest,
+                        lineupsDigest: posted.lineupsDigest,
+                        ...(posted.imported == null
+                          ? {}
+                          : { imported: posted.imported })
+                      }
+                      await claim(trx, {
+                        status: 200,
+                        resultId: JSON.stringify(kept)
+                      })
+                    },
+                {
+                  scoringAuthor: true,
+                  scoringUserId: actor.userId,
+                  expectedGeneration: body.generation,
+                  halves: async (trx, game) =>
+                    lineupTeams(
+                      await roleScopes(trx, actor.userId, actor.isAdmin),
+                      game
+                    ),
+                  answer: edits ? 'edits' : 'all',
+                  listFullNamesFor: readerOf(actor),
+                  cache: options.cache,
+                  replaceFinal: body.replaceFinal === true
+                }
               )
-          )
-          // Acceptance belongs to the original transaction. A peer may
-          // have advanced its accepted result before this reply is retried.
-          const superseded = kept.superseded === true
-          if (superseded)
-            return {
-              status: 200,
-              body: {
-                ...current,
-                priorPlaysDigest: current.playsDigest,
-                superseded: true
+              wrote = response.superseded !== true
+              return { status: 200, body: response }
+            },
+            keepsAnswer: false,
+            // The game's plays as they stand, which hold this post's, with the
+            // digests it was answered: a later lineups change by somebody else
+            // still shows as stale to the queue's next post. Asked for its edits,
+            // the post answers every play as a put, which its sender already
+            // holds or takes up.
+            rebuild: async held => {
+              const kept = JSON.parse(held.resultId!) as LivePostDigests
+              const read = async (
+                trx: Kysely<Database>
+              ): ReturnType<typeof storedGameRead> =>
+                await storedGameRead(
+                  trx,
+                  gameId,
+                  async game =>
+                    lineupTeams(
+                      await roleScopes(trx, actor.userId, actor.isAdmin),
+                      game
+                    ),
+                  // Edits are the shared record: nobody is named apart.
+                  edits ? undefined : readerOf(actor)
+                )
+              // What a swap does, and the book's digest, are the read's, not a
+              // post's answer. Read in the fill's transaction, which holds the
+              // game's row, or in one of its own.
+              const {
+                swap: _swap,
+                namesDigest: _names,
+                ...current
+              } = await folded(
+                db.isTransaction
+                  ? await read(db)
+                  : await db
+                      .transaction()
+                      .setIsolationLevel('repeatable read')
+                      .execute(read)
+              )
+              // Acceptance belongs to the original transaction. A peer may
+              // have advanced its accepted result before this reply is retried.
+              const superseded = kept.superseded === true
+              if (superseded)
+                return {
+                  status: 200,
+                  body: {
+                    ...current,
+                    priorPlaysDigest: current.playsDigest,
+                    superseded: true
+                  }
+                }
+              if (!edits) return { status: 200, body: { ...current, ...kept } }
+              const {
+                plays,
+                currentPlay,
+                readerNames: _readerNames,
+                ...digests
+              } = current
+              return {
+                status: 200,
+                body: {
+                  edits: plays.map(play => ({ op: 'put', play })),
+                  currentPlay,
+                  ...digests,
+                  ...kept
+                }
               }
             }
-          if (!edits) return { status: 200, body: { ...current, ...kept } }
-          const {
-            plays,
-            currentPlay,
-            readerNames: _readerNames,
-            ...digests
-          } = current
-          return {
-            status: 200,
-            body: {
-              edits: plays.map(play => ({ op: 'put', play })),
-              currentPlay,
-              ...digests,
-              ...kept
-            }
-          }
-        }
-      })
+          })
+      )
       if (wrote) tellGameWritten(options.onGameWritten, gameId)
       res.status(answer.status).json(answer.body)
     })
@@ -588,7 +623,7 @@ export function eventRoutes(
       const actor = req.actor
       if (actor == null) throw unauthorized()
       const gameId = pathParam(req.params.gameId)
-      const read = cleanBody(asSwapSidesBody, req.body)
+      const asked = cleanBody(asSwapSidesBody, req.body)
       await requireVisibleGame(db, actor.userId, actor.isAdmin, gameId)
       const answerOf = (done: {
         homeTeamId: string
@@ -610,72 +645,98 @@ export function eventRoutes(
       // after a deadline: a resend of a swap that committed is told what the
       // swap committed, never the sides or lineups as they stand since, nor
       // swapped again after another device swapped back.
-      const answer = await answerOnce(db, idempotentCallOf(req, actor.userId), {
-        write: async claim => {
-          const done = await atomic(db, async trx => {
-            await lockKeys(trx, ['creation:parent-graph', `game:${gameId}`])
-            await lockPlayerEdits(trx)
-            const game = await trx
-              .selectFrom('games')
-              .select([
-                'id',
-                'home_team_id',
-                'away_team_id',
-                'currentPlay',
-                'pregame',
-                'lineups_digest',
-                'play_generation'
-              ])
-              .where('id', '=', gameId)
-              .forUpdate()
-              .executeTakeFirst()
-            if (game == null) throw notFound()
-            const scorers = await roleScopes(trx, actor.userId, actor.isAdmin)
-            if (
-              !canScore(scorers, game.home_team_id) &&
-              !canScore(scorers, game.away_team_id)
-            )
-              throw forbidden(
-                'Only someone who can score this game may swap it'
-              )
-            const unchanged = { atBats: 0, innings: 0 }
-            if (
-              game.home_team_id === read.awayTeamId &&
-              game.away_team_id === read.homeTeamId
-            )
-              return {
-                ...read.swapped,
-                generation: game.play_generation,
-                reset: unchanged,
-                lineupsDigest: await storedLineupsDigest(trx, game),
-                swapped: false
-              }
-            if (
-              game.home_team_id !== read.homeTeamId ||
-              game.away_team_id !== read.awayTeamId
-            )
+      // A game with an open side is given its TBD placeholders first, in the
+      // swap's transaction: a swap refused takes them back with it. Its
+      // caller read the open side as `''`: a side this call filled is read
+      // as its new team, so the swap passes and swaps the filled game. A
+      // side another write filled first is still refused as changed.
+      const answer = await withOpenSidesFilled(
+        db,
+        gameId,
+        async trx =>
+          await fillSeenOpenSides(
+            trx,
+            gameId,
+            actor,
+            realClock,
+            req.get(SCORING_FEATURE_HEADER)
+          ),
+        async (db, filled) => {
+          const read = filled == null ? asked : filledSwapBody(asked, filled)
+          return await answerOnce(db, idempotentCallOf(req, actor.userId), {
+            write: async claim => {
+              const done = await atomic(db, async trx => {
+                await lockKeys(trx, ['creation:parent-graph', `game:${gameId}`])
+                await lockPlayerEdits(trx)
+                const found = await trx
+                  .selectFrom('games')
+                  .select([
+                    'id',
+                    'home_team_id',
+                    'away_team_id',
+                    'currentPlay',
+                    'pregame',
+                    'lineups_digest',
+                    'play_generation'
+                  ])
+                  .where('id', '=', gameId)
+                  .forUpdate()
+                  .executeTakeFirst()
+                if (found == null) throw notFound()
+                const game = requireNamedSides(found)
+                const scorers = await roleScopes(
+                  trx,
+                  actor.userId,
+                  actor.isAdmin
+                )
+                if (
+                  !canScore(scorers, game.home_team_id) &&
+                  !canScore(scorers, game.away_team_id)
+                )
+                  throw forbidden(
+                    'Only someone who can score this game may swap it'
+                  )
+                const unchanged = { atBats: 0, innings: 0 }
+                if (
+                  game.home_team_id === read.awayTeamId &&
+                  game.away_team_id === read.homeTeamId
+                )
+                  return {
+                    ...read.swapped,
+                    generation: game.play_generation,
+                    reset: unchanged,
+                    lineupsDigest: await storedLineupsDigest(trx, game),
+                    swapped: false
+                  }
+                if (
+                  game.home_team_id !== read.homeTeamId ||
+                  game.away_team_id !== read.awayTeamId
+                )
+                  throw conflict("This game's teams changed. Open it again.")
+                const swap = await swapOrReset(trx, gameId, actor.userId, read)
+                const done = {
+                  ...read.swapped,
+                  generation: game.play_generation + (swap.reset ? 1 : 0),
+                  reset: swap.lost,
+                  lineupsDigest: swap.lineupsDigest,
+                  swapped: true
+                }
+                // The key is claimed with the answer, in the swap's own
+                // transaction.
+                await claim?.(trx, { answer: answerOf(done) })
+                return done
+              })
+              if (done.swapped)
+                await tellGameWrittenOnCommit(db, options.onGameWritten, gameId)
+              return answerOf(done)
+            },
+            // Every claim here keeps its answer.
+            rebuild: async () => {
               throw conflict("This game's teams changed. Open it again.")
-            const swap = await swapOrReset(trx, gameId, actor.userId, read)
-            const done = {
-              ...read.swapped,
-              generation: game.play_generation + (swap.reset ? 1 : 0),
-              reset: swap.lost,
-              lineupsDigest: swap.lineupsDigest,
-              swapped: true
             }
-            // The key is claimed with the answer, in the swap's own
-            // transaction.
-            await claim?.(trx, { answer: answerOf(done) })
-            return done
           })
-          if (done.swapped) tellGameWritten(options.onGameWritten, gameId)
-          return answerOf(done)
-        },
-        // Every claim here keeps its answer.
-        rebuild: async () => {
-          throw conflict("This game's teams changed. Open it again.")
         }
-      })
+      )
       res.status(answer.status).json(answer.body)
     })
   )
@@ -706,6 +767,35 @@ function asSwapSidesBody(raw: unknown): {
     awayTeamId,
     generation,
     playsDigest,
+    swapped: { homeTeamId: awayTeamId, awayTeamId: homeTeamId }
+  }
+}
+
+/**
+ * A swap's body once `fillOpenSides` filled the game: each side it names
+ * `''` that was open takes the side's new team, and the sides it makes are
+ * those exchanged.
+ */
+function filledSwapBody(
+  asked: ReturnType<typeof asSwapSidesBody>,
+  filled: FilledSides
+): ReturnType<typeof asSwapSidesBody> {
+  const side = (named: string, before: string | null, after: string): string =>
+    named === '' && before == null ? after : named
+  const homeTeamId = side(
+    asked.homeTeamId,
+    filled.before.home,
+    filled.after.home
+  )
+  const awayTeamId = side(
+    asked.awayTeamId,
+    filled.before.away,
+    filled.after.away
+  )
+  return {
+    ...asked,
+    homeTeamId,
+    awayTeamId,
     swapped: { homeTeamId: awayTeamId, awayTeamId: homeTeamId }
   }
 }
@@ -762,10 +852,9 @@ interface StoredGameAnswer {
 async function storedGameRead(
   db: Kysely<Database>,
   gameId: string,
-  halves: (game: {
-    home_team_id: string
-    away_team_id: string
-  }) => Promise<readonly string[]>,
+  halves: (
+    game: GameSideIds & { season_id: string | null }
+  ) => Promise<readonly string[]>,
   reader: Reader | undefined,
   held?: StoredPlay[]
 ): Promise<{
@@ -779,6 +868,7 @@ async function storedGameRead(
     .select([
       'home_team_id',
       'away_team_id',
+      'season_id',
       'currentPlay',
       'pregame',
       'lineups_digest',

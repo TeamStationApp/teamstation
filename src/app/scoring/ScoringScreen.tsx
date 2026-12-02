@@ -21,6 +21,7 @@ import {
 
 import {
   type DictationModel,
+  type GameDetail,
   REQUEST_DEADLINE_MS,
   type RosterEntry,
   type SwapSidesAnswer,
@@ -121,6 +122,7 @@ import { ErrorCreditSheet } from './ErrorCreditSheet'
 import { EventTagEditor } from './EventTagEditor'
 import { guestRenames, sendGuestRenames } from './guestRenames'
 import { MoreMenu } from './MoreMenu'
+import { OpenSideGate } from './OpenSideGate'
 import { OutcomeControls } from './OutcomeControls'
 import { OverridesEditor } from './OverridesEditor'
 import { addPlaceholderPlayers } from './placeholderPlayers'
@@ -194,6 +196,9 @@ import {
   defaultsOf,
   DevelopmentScoringSource,
   type HeldOpening,
+  namedSides,
+  OpenSidesError,
+  scoredGame,
   type ScoringSource
 } from './scoringSource'
 import {
@@ -205,6 +210,7 @@ import {
 } from './scoringTypes'
 import {
   type GameReplaced,
+  type GameSidesRead,
   type OpenedGame,
   replacedReport,
   useGameReplaced
@@ -234,6 +240,11 @@ export interface ScoringScreenProps {
   gameId: string
   userId?: string | number
   onExit: () => void
+  /**
+   * Opens Game Settings for the game: offered when one of its sides is
+   * still open (TBD), so the team can be chosen before scoring.
+   */
+  onOpenGameSettings?: () => void
   source?: ScoringSource
   /**
    * The phone's music, for the batter's walk-up note. The web's has nothing
@@ -333,6 +344,8 @@ export function ScoringScreen(props: ScoringScreenProps): React.ReactElement {
     | undefined
   >(undefined)
   const [failed, setFailed] = useState(false)
+  /** The game read, when one of its sides is open: not scored here yet. */
+  const [openSide, setOpenSide] = useState<GameDetail>()
   const [retry, setRetry] = useState(0)
   /** The open `opened` came from: the scoring panel is that open's. */
   const [openedAttempt, setOpenedAttempt] = useState(0)
@@ -457,6 +470,7 @@ export function ScoringScreen(props: ScoringScreenProps): React.ReactElement {
       setKeeperSide(undefined)
     }
     setFailed(false)
+    setOpenSide(undefined)
     const load = async (): Promise<void> => {
       // Every read the screen waits on as it opens is the stored one when
       // there is one (the queue's swapped documents after a swap), read from
@@ -467,7 +481,10 @@ export function ScoringScreen(props: ScoringScreenProps): React.ReactElement {
       // on a working connection it comes first, so a new game starts from
       // its rosters and defaults; a stalled server costs no more than that.
       const alone = { gameId: props.gameId, waitMs: DEFAULT_LINEUP_WAIT_MS }
-      const game = await props.client.game(props.gameId, { storedFirst: true })
+      // A game with an open side is not scored here yet: the gate shows.
+      const game = scoredGame(
+        await props.client.game(props.gameId, { storedFirst: true })
+      )
       const roles = await props.client
         .myRoles({ storedOrNothing: alone })
         .catch(() => undefined)
@@ -564,12 +581,13 @@ export function ScoringScreen(props: ScoringScreenProps): React.ReactElement {
         attempt
       )
     }
-    load().catch(() => {
+    load().catch((caught: unknown) => {
       if (!live) return
       // What was on screen is not this game any more: the failure shows.
       openedContext.current = undefined
       setOpened(undefined)
-      setFailed(true)
+      if (caught instanceof OpenSidesError) setOpenSide(caught.game)
+      else setFailed(true)
     })
     return () => {
       live = false
@@ -942,8 +960,10 @@ export function ScoringScreen(props: ScoringScreenProps): React.ReactElement {
     swapped: QueuedSwap['swapped']
   ): SwappedOpening | undefined => {
     const shown = shownReads.current
+    const game = swapped?.game
+    // A swap names the sides of the game this screen opened: never open.
     const opening: { reads: OpenedReads; held: HeldOpening } | undefined =
-      swapped == null || shown == null
+      swapped == null || shown == null || game == null || !namedSides(game)
         ? undefined
         : (() => {
             const defaults = {
@@ -957,7 +977,7 @@ export function ScoringScreen(props: ScoringScreenProps): React.ReactElement {
             return {
               reads: {
                 ...shown,
-                game: swapped.game,
+                game,
                 rights: rightsRef.current,
                 // As the screen holds them now: a player added since is on.
                 rosters: Object.fromEntries(
@@ -975,7 +995,7 @@ export function ScoringScreen(props: ScoringScreenProps): React.ReactElement {
     return { ...opening, away, home }
   }
   const readSides = useCallback(
-    async (): Promise<OpenedGame> => await props.client.game(props.gameId),
+    async (): Promise<GameSidesRead> => await props.client.game(props.gameId),
     [props.client, props.gameId]
   )
   // While the queue still holds a swap of this game, the server's copy has
@@ -1049,6 +1069,21 @@ export function ScoringScreen(props: ScoringScreenProps): React.ReactElement {
     if (outboxNotice.reread) setRetry(value => value + 1)
     outboxNotice.dismiss()
   }, [outboxNotice])
+  if (openSide != null)
+    return (
+      <View style={[surface.root, { backgroundColor: theme.backgroundColor }]}>
+        <OpenSideGate
+          client={props.client}
+          game={openSide}
+          purpose="score"
+          onChooseTeam={props.onOpenGameSettings}
+          onFilled={() => {
+            setRetry(value => value + 1)
+          }}
+          onCancel={props.onExit}
+        />
+      </View>
+    )
   if (
     failed ||
     opened == null ||

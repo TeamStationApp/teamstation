@@ -8,6 +8,7 @@ import {
 import { TeamStationClient } from '../../../../src/common/api'
 import { HttpError } from '../../../../src/common/errors'
 import { makeId } from '../../../../src/common/ids'
+import { withNamedSides } from '../../../../src/common/openSides'
 import { NO_OVERRIDES } from '../../../../src/common/scoreboard'
 import type { ScoringAction } from '../../../../src/common/scoring/actions'
 import { fieldingSide } from '../../../../src/common/scoring/lineup'
@@ -233,7 +234,7 @@ async function scorer(
   gameId: string
 ): Promise<ScoringSession> {
   const { client } = pw
-  const game = await client.game(gameId)
+  const game = withNamedSides(await client.game(gameId))
   const [away, home] = await Promise.all([
     client.roster(game.awayTeamId),
     client.roster(game.homeTeamId)

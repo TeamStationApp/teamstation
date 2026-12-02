@@ -147,6 +147,58 @@ describe('the pills across a game', function () {
     ])
   })
 
+  it('offers Score on a game with an open side to whoever the server lets start scoring it', function () {
+    const none = { away: [], home: [] }
+    // A season scorekeeper or a site administrator holds no role on either
+    // team: on "Herons vs TBD" and on a game whose teams are both TBD, the
+    // server's canScore (mayScoreOpenSide) is what offers Score.
+    for (const sides of [
+      { awayTeamId: null, awayTeamName: 'TBD' },
+      { homeTeamId: null, homeTeamName: 'TBD' },
+      {
+        awayTeamId: null,
+        awayTeamName: 'TBD',
+        homeTeamId: null,
+        homeTeamName: 'TBD'
+      }
+    ]) {
+      expect(
+        gameActions({
+          game: gameWith({ ...sides, canScore: true, assignedRoles: none })
+        })
+      ).deep.equals([{ id: 'score', label: 'Score' }])
+      // A coach of the named team who may not score is offered none.
+      expect(
+        ids(
+          gameActions({
+            game: gameWith({
+              ...sides,
+              canScore: false,
+              assignedRoles: { away: ['coach'], home: ['coach'] }
+            })
+          })
+        )
+      ).not.includes('score')
+      // Nor once the game is final, with nothing to take up.
+      expect(
+        gameActions({
+          game: gameWith({
+            ...sides,
+            canScore: true,
+            assignedRoles: none,
+            status: 'final',
+            homeScore: 3,
+            awayScore: 4
+          })
+        })
+      ).deep.equals([])
+    }
+    // A named game still asks for the assigned role.
+    expect(
+      gameActions({ game: gameWith({ canScore: true, assignedRoles: none }) })
+    ).deep.equals([])
+  })
+
   it('offers Record with a camera recording controller', function () {
     const actions = gameActions({
       game: gameWith({ canDj: true }),

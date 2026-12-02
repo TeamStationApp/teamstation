@@ -1,6 +1,11 @@
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, rmSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
+
+const { serverExcludes } = createRequire(import.meta.url)(
+  './changed-coverage-excludes.cjs'
+)
 
 // Line coverage of the server, common and migration files this branch
 // changes, from the tests in those trees: the app's own `.ts` tests need the
@@ -78,12 +83,7 @@ const check = spawnSync(
     resolve(report, 'coverage-final.json'),
     '--ext',
     '.ts',
-    '--exclude',
-    'src/server/index.ts',
-    '--exclude',
-    'src/server/statsBuilder/start.ts',
-    '--exclude',
-    'src/migrate/cli.ts',
+    ...serverExcludes.flatMap(glob => ['--exclude', glob]),
     'src/server',
     'src/common',
     'src/migrate'

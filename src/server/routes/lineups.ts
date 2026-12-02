@@ -64,9 +64,12 @@ import {
   setupOf,
   type Side
 } from '../../common/scoring/state'
+import { SCORING_FEATURE_HEADER } from '../../common/scoring/teamRecord'
 import { asGumboId, asUserId } from '../../common/userId'
 import {
+  canCoach,
   canKeepSongs,
+  canManageRoster,
   canSeeGame,
   canSeeTeam,
   lineupTeams,
@@ -100,12 +103,20 @@ import {
   type GuestRenamed,
   renameGuestPlayer
 } from '../games/guestPlayers'
+import { requireNamedSides } from '../games/namedSides'
+import {
+  fillSeenOpenSides,
+  namedSideMay,
+  withOpenSidesFilled,
+  withVisibleOpenSidesFilled
+} from '../games/openSides'
 import {
   type GameAvailability,
   gameAvailability
 } from '../games/rosterAvailability'
 import { setRostered, unrosteredNow } from '../games/unroster'
 import { publicNames } from '../groups/playerNamePrivacy'
+import { realClock } from '../groups/requests'
 import { cleanBody } from '../jsonBody'
 import { setAudit, skipAudit } from '../middleware/withAudit'
 import { requireActor } from '../middleware/withAuth'
@@ -114,7 +125,7 @@ import { scoringUsers } from '../scoring/gumboIds'
 import { resolveScoringGame } from '../scoring/openRow'
 import { contextOf } from '../scoring/replayContext'
 import { type Reader, readerOf } from '../users/readerNames'
-import { tellGameWritten } from './gameWritten'
+import { tellGameWritten, tellGameWrittenOnCommit } from './gameWritten'
 import { teamWalkUpSongs } from './walkUpSongs'
 
 type Trx = Kysely<Database>
@@ -206,34 +217,52 @@ export function lineupRoutes(
       if (actor == null) throw unauthorized()
       const gameId = pathParam(req.params.gameId)
       const body = cleanBody(asUnrosterBody, req.body)
-      // Once for each request key, claimed in the write's transaction: a
-      // late copy of a send the phone gave up on writes nothing, and is
-      // answered the lists as they stand now, which the phone keeps as the
-      // server's, not as they stood when the first was answered.
-      let wrote = false
-      const answer = await answerOnce(db, idempotentCallOf(req, actor.userId), {
-        write: async claim => {
-          const result = await setRostered(
+      // A game with an open side is given its TBD placeholders first, in the
+      // write's transaction. A coach of the named side, who may change its
+      // availability, fills it by changing it, as by saving its lineup.
+      const answer = await withVisibleOpenSidesFilled(
+        db,
+        actor,
+        gameId,
+        req.get(SCORING_FEATURE_HEADER),
+        async db => {
+          // Once for each request key, claimed in the write's transaction: a
+          // late copy of a send the phone gave up on writes nothing, and is
+          // answered the lists as they stand now, which the phone keeps as
+          // the server's, not as they stood when the first was answered.
+          let wrote = false
+          const answer = await answerOnce(
             db,
-            actor,
-            gameId,
-            body,
-            options.cache,
-            async trx => {
-              await claim?.(trx, { status: 200 })
+            idempotentCallOf(req, actor.userId),
+            {
+              write: async claim => {
+                const result = await setRostered(
+                  db,
+                  actor,
+                  gameId,
+                  body,
+                  options.cache,
+                  async trx => {
+                    await claim?.(trx, { status: 200 })
+                  }
+                )
+                wrote = true
+                return { status: 200, body: result }
+              },
+              rebuild: async () => ({
+                status: 200,
+                body: await unrosteredNow(db, gameId)
+              }),
+              keepsAnswer: false
             }
           )
-          wrote = true
-          return { status: 200, body: result }
+          if (wrote)
+            await tellGameWrittenOnCommit(db, options.onGameWritten, gameId)
+          return answer
         },
-        rebuild: async () => ({
-          status: 200,
-          body: await unrosteredNow(db, gameId)
-        }),
-        keepsAnswer: false
-      })
+        namedSideMay(body.side, canCoach)
+      )
       res.status(answer.status).json(answer.body)
-      if (wrote) tellGameWritten(options.onGameWritten, gameId)
     })
   )
 
@@ -271,54 +300,66 @@ export function lineupRoutes(
                     })
               }
             }
-      const answer = await answerOnce(db, idempotentCallOf(req, actor.userId), {
-        write: async claim => {
-          const claimed = async (
-            trx: Transaction<Database>,
-            answer: Answer
-          ): Promise<void> => {
-            await claim?.(trx, { answer })
-          }
-          if ('existing' in asked) {
-            // An existing player for this game only: at once with a notice
-            // to their side, or, after one was rejected, as a request they
-            // accept.
-            let answer: Answer | undefined
-            await addExistingGuest(
-              db,
-              actor,
-              gameId,
-              side,
-              asked.existing,
-              teamId,
-              undefined,
-              async (trx, added) => {
-                answer = answerOf(added)
-                await claimed(trx, answer)
+      // A game with an open side is given its TBD placeholders first, in the
+      // write's transaction.
+      const answer = await withVisibleOpenSidesFilled(
+        db,
+        actor,
+        gameId,
+        req.get(SCORING_FEATURE_HEADER),
+        async db =>
+          await answerOnce(db, idempotentCallOf(req, actor.userId), {
+            write: async claim => {
+              const claimed = async (
+                trx: Transaction<Database>,
+                answer: Answer
+              ): Promise<void> => {
+                await claim?.(trx, { answer })
               }
-            )
-            return answer!
-          }
-          let answer: Answer | undefined
-          await createGuestPlayer(
-            db,
-            actor,
-            gameId,
-            side,
-            asked.player,
-            teamId,
-            async (trx, entry) => {
-              answer = { status: 201, body: entry }
-              await claimed(trx, answer)
+              if ('existing' in asked) {
+                // An existing player for this game only: at once with a notice
+                // to their side, or, after one was rejected, as a request they
+                // accept.
+                let answer: Answer | undefined
+                await addExistingGuest(
+                  db,
+                  actor,
+                  gameId,
+                  side,
+                  asked.existing,
+                  teamId,
+                  undefined,
+                  async (trx, added) => {
+                    answer = answerOf(added)
+                    await claimed(trx, answer)
+                  }
+                )
+                return answer!
+              }
+              let answer: Answer | undefined
+              await createGuestPlayer(
+                db,
+                actor,
+                gameId,
+                side,
+                asked.player,
+                teamId,
+                async (trx, entry) => {
+                  answer = { status: 201, body: entry }
+                  await claimed(trx, answer)
+                }
+              )
+              return answer!
+            },
+            // Each write stores its answer as it claims its key.
+            rebuild: async () => {
+              throw conflict('The player was added; open the game again')
             }
-          )
-          return answer!
-        },
-        // Each write stores its answer as it claims its key.
-        rebuild: async () => {
-          throw conflict('The player was added; open the game again')
-        }
-      })
+          }),
+        // A roster manager of the named side, who may add its guest, fills
+        // it by adding one, as by saving its lineup.
+        namedSideMay(side, canManageRoster)
+      )
       res.status(answer.status).json(answer.body)
     })
   )
@@ -333,9 +374,23 @@ export function lineupRoutes(
       if (actor == null) throw unauthorized()
       const gameId = pathParam(req.params.gameId)
       const body = cleanBody(asExternalGuestsBody, req.body)
-      res.json({
-        guests: await ensureExternalGuests(db, actor, gameId, body.guests)
-      })
+      // A game with an open side is given its TBD placeholders first, in the
+      // write's transaction.
+      const guests = await withVisibleOpenSidesFilled(
+        db,
+        actor,
+        gameId,
+        req.get(SCORING_FEATURE_HEADER),
+        async db => await ensureExternalGuests(db, actor, gameId, body.guests),
+        // A roster manager of the named side fills it by seating that side's
+        // guests, and only that side's.
+        (roles, game) =>
+          body.guests.length > 0 &&
+          body.guests.every(guest =>
+            namedSideMay(guest.side, canManageRoster)(roles, game)
+          )
+      )
+      res.json({ guests })
     })
   )
 
@@ -349,26 +404,37 @@ export function lineupRoutes(
       const userId = userIdParam(req.params.userId)
       const name = cleanBody(asPlayerSettingsName, req.body)
       // Once for each request key, claimed in the write's transaction: a
-      // late copy of a send the phone gave up on writes nothing.
+      // late copy of a send the phone gave up on writes nothing. A game with
+      // an open side is given its TBD placeholders first, in that
+      // transaction; the game is told of the rename once it commits, below.
       let renamed: GuestRenamed | undefined
-      const answer = await answerOnce(db, idempotentCallOf(req, actor.userId), {
-        write: async claim => {
-          renamed = await renameGuestPlayer(
-            db,
-            actor,
-            gameId,
-            userId,
-            name,
-            async (trx, done) => {
-              await claim?.(trx, { answer: { status: 200, body: done.entry } })
+      const answer = await withVisibleOpenSidesFilled(
+        db,
+        actor,
+        gameId,
+        req.get(SCORING_FEATURE_HEADER),
+        async db =>
+          await answerOnce(db, idempotentCallOf(req, actor.userId), {
+            write: async claim => {
+              renamed = await renameGuestPlayer(
+                db,
+                actor,
+                gameId,
+                userId,
+                name,
+                async (trx, done) => {
+                  await claim?.(trx, {
+                    answer: { status: 200, body: done.entry }
+                  })
+                }
+              )
+              return { status: 200, body: renamed.entry }
+            },
+            rebuild: async () => {
+              throw conflict('The player was renamed; open the game again')
             }
-          )
-          return { status: 200, body: renamed.entry }
-        },
-        rebuild: async () => {
-          throw conflict('The player was renamed; open the game again')
-        }
-      })
+          })
+      )
       // A name the account already has, or a key already answered, changed
       // nothing to audit or tell.
       const done = renamed
@@ -459,87 +525,114 @@ export function lineupRoutes(
       if (actor == null) throw unauthorized()
       const gameId = pathParam(req.params.gameId)
       const body = cleanBody(asSaveLineupsBody, req.body)
-      await requireVisibleGame(db, actor.userId, actor.isAdmin, gameId)
-      // The side's coach or assistant, or a scorekeeper of either team. Asked before
-      // the game is replayed, so a save with nothing to change is refused
-      // too, and again on the locked row the save is written against.
-      const mayPost = async (
-        reader: Trx,
-        game: { home_team_id: string; away_team_id: string }
-      ): Promise<void> => {
-        const roles = await roleScopes(reader, actor.userId, actor.isAdmin)
-        const teamId =
-          body.side === 'home' ? game.home_team_id : game.away_team_id
-        if (!lineupTeams(roles, game).includes(teamId))
-          throw forbidden(
-            "Only the team's coach, an assistant or a scorekeeper may save its lineup"
-          )
-      }
-      const teams = await db
-        .selectFrom('games')
-        .select(['home_team_id', 'away_team_id'])
-        .where('id', '=', gameId)
-        .executeTakeFirst()
-      if (teams == null) throw notFound()
-      await mayPost(db, teams)
-      // A team's default lineup is only for somebody who may see the team.
-      const scopes = await visibleScopes(db, actor.userId, actor.isAdmin)
-      const sees = (teamId: string): boolean => canSeeTeam(scopes, teamId)
-      // Both sides as they stand, with the digest the save left.
-      const answerFor = async (digest: string): Promise<Answer> => {
-        const game = await db
+      // The save, on the game as filled, in the transaction that filled it.
+      const saveLineupsOf = async (db: Kysely<Database>): Promise<Answer> => {
+        // The side's coach or assistant, or a scorekeeper of either team. Asked before
+        // the game is replayed, so a save with nothing to change is refused
+        // too, and again on the locked row the save is written against.
+        const mayPost = async (
+          reader: Trx,
+          game: { home_team_id: string; away_team_id: string }
+        ): Promise<void> => {
+          const roles = await roleScopes(reader, actor.userId, actor.isAdmin)
+          const teamId =
+            body.side === 'home' ? game.home_team_id : game.away_team_id
+          if (!lineupTeams(roles, game).includes(teamId))
+            throw forbidden(
+              "Only the team's coach, an assistant or a scorekeeper may save its lineup"
+            )
+        }
+        const teams = await db
           .selectFrom('games')
-          .select([
-            'home_team_id',
-            'away_team_id',
-            'currentPlay',
-            'pregame',
-            'lineups_digest',
-            'play_generation',
-            'guests',
-            'unrostered'
-          ])
+          .select(['home_team_id', 'away_team_id'])
           .where('id', '=', gameId)
-          .executeTakeFirstOrThrow()
-        return {
-          status: 200,
-          body: {
-            ...(await lineupsAnswer(db, { id: gameId, ...game })),
-            digest
+          .executeTakeFirst()
+        if (teams == null) throw notFound()
+        await mayPost(db, requireNamedSides(teams))
+        // A team's default lineup is only for somebody who may see the team.
+        const scopes = await visibleScopes(db, actor.userId, actor.isAdmin)
+        const sees = (teamId: string): boolean => canSeeTeam(scopes, teamId)
+        // Both sides as they stand, with the digest the save left.
+        const answerFor = async (digest: string): Promise<Answer> => {
+          const game = await db
+            .selectFrom('games')
+            .select([
+              'home_team_id',
+              'away_team_id',
+              'currentPlay',
+              'pregame',
+              'lineups_digest',
+              'play_generation',
+              'guests',
+              'unrostered'
+            ])
+            .where('id', '=', gameId)
+            .executeTakeFirstOrThrow()
+          return {
+            status: 200,
+            body: {
+              ...(await lineupsAnswer(db, { id: gameId, ...game })),
+              digest
+            }
           }
         }
+        return await answerOnce(db, idempotentCallOf(req, actor.userId), {
+          write: async claim => {
+            let saved: SideSaved | undefined
+            for (let attempt = 0; ; attempt++) {
+              if (attempt === SAVE_ATTEMPTS)
+                // Nothing is wrong with the save: sent again, it goes.
+                throw conflict('The game changed while saving; try again', {
+                  retry: true
+                })
+              const outcome = await saveSide(
+                db,
+                gameId,
+                body,
+                mayPost,
+                sees,
+                options,
+                claim
+              )
+              if (outcome.outcome === 'moved') continue
+              saved = outcome
+              break
+            }
+            if (saved.outcome === 'saved') {
+              await options.afterSave?.(gameId)
+              await tellGameWrittenOnCommit(db, options.onGameWritten, gameId)
+            }
+            return await answerFor(saved.digest)
+          },
+          // The side was saved and its answer never stored: read it again.
+          rebuild: async held => await answerFor(held.resultId!)
+        })
       }
-      const answer = await answerOnce(db, idempotentCallOf(req, actor.userId), {
-        write: async claim => {
-          let saved: SideSaved | undefined
-          for (let attempt = 0; ; attempt++) {
-            if (attempt === SAVE_ATTEMPTS)
-              // Nothing is wrong with the save: sent again, it goes.
-              throw conflict('The game changed while saving; try again', {
-                retry: true
-              })
-            const outcome = await saveSide(
-              db,
-              gameId,
-              body,
-              mayPost,
-              sees,
-              options,
-              claim
-            )
-            if (outcome.outcome === 'moved') continue
-            saved = outcome
-            break
-          }
-          if (saved.outcome === 'saved') {
-            await options.afterSave?.(gameId)
-            tellGameWritten(options.onGameWritten, gameId)
-          }
-          return await answerFor(saved.digest)
-        },
-        // The side was saved and its answer never stored: read it again.
-        rebuild: async held => await answerFor(held.resultId!)
-      })
+      await requireVisibleGame(db, actor.userId, actor.isAdmin, gameId)
+      const features = req.get(SCORING_FEATURE_HEADER)
+      // A game with an open side is given its TBD placeholders first, in the
+      // save's transaction, and the save runs on the filled game: a save
+      // refused (a lineup without every available player, a stale base)
+      // takes the placeholders back with it, and the game stays open.
+      // Whoever may save the named side's lineup, a coach of it among them,
+      // fills it by saving that lineup.
+      const answer = await withOpenSidesFilled(
+        db,
+        gameId,
+        async trx =>
+          await fillSeenOpenSides(
+            trx,
+            gameId,
+            actor,
+            realClock,
+            features,
+            (roles, game) =>
+              namedSideMay(body.side, (roles, teamId) =>
+                lineupTeams(roles, game).includes(teamId)
+              )(roles, game)
+          ),
+        async db => await saveLineupsOf(db)
+      )
       res.status(answer.status).json(answer.body)
     })
   )
@@ -691,68 +784,74 @@ async function saveSide(
   /** Keeps the digest on the request's key, in the transaction that saves. */
   claim?: ClaimKey
 ): Promise<SideSaved> {
-  // The plays and the game row as one moment.
-  const read = await db
-    .transaction()
-    .setIsolationLevel('repeatable read')
-    .execute(async trx => {
-      const game = await trx
-        .selectFrom('games')
-        .select([
-          'home_team_id',
-          'away_team_id',
-          'currentPlay',
-          'pregame',
-          'lineups_digest',
-          'play_generation',
-          'guests',
-          'unrostered',
-          'updated_at'
-        ])
-        .where('id', '=', gameId)
-        .executeTakeFirst()
-      if (game == null) throw notFound()
-      const rows = await readPlays(trx, gameId)
-      const stored: StoredGame = await resolveScoringGame(
-        trx,
-        {
-          plays: rows.map(row => row.gumbo as GumboPlay),
-          currentPlay: atBatOf(game, rows.length > 0) as CurrentPlay | null
-        },
-        { gameId }
-      )
-      const context =
-        (await contextOf(trx, gameId, game, stored)) ??
-        (await startingContext(trx, gameId, game, sees))
-      const availability = await gameAvailability(
-        trx,
-        { id: gameId, ...game },
-        { roster: true }
-      )
-      return {
-        stored,
-        context,
-        availability,
-        guests: availability.guests[body.side].filter(
-          id =>
-            !availability.roster[body.side].some(
-              row => row.isPlayer && row.gumboId === id
-            )
-        ),
-        roster: availability.roster[body.side].filter(
-          person =>
-            person.isPlayer &&
-            !availability.unrostered[body.side].includes(
-              asGumboId(person.gumboId)
-            )
-        ),
-        snapshot: snapshotOf(game, rows),
-        digest: await storedLineupsDigest(trx, { id: gameId, ...game }),
-        // Every write of the game sets it: no action stored was received
-        // after it.
-        received: new Date(game.updated_at).getTime()
-      }
-    })
+  // The plays and the game row as one moment: in the transaction that
+  // filled the game's open sides, which holds its row, or in one of its own.
+  const moment = async <T>(read: (trx: Trx) => Promise<T>): Promise<T> =>
+    db.isTransaction
+      ? await read(db)
+      : await db
+          .transaction()
+          .setIsolationLevel('repeatable read')
+          .execute(read)
+  const read = await moment(async trx => {
+    const found = await trx
+      .selectFrom('games')
+      .select([
+        'home_team_id',
+        'away_team_id',
+        'currentPlay',
+        'pregame',
+        'lineups_digest',
+        'play_generation',
+        'guests',
+        'unrostered',
+        'updated_at'
+      ])
+      .where('id', '=', gameId)
+      .executeTakeFirst()
+    if (found == null) throw notFound()
+    const game = requireNamedSides(found)
+    const rows = await readPlays(trx, gameId)
+    const stored: StoredGame = await resolveScoringGame(
+      trx,
+      {
+        plays: rows.map(row => row.gumbo as GumboPlay),
+        currentPlay: atBatOf(game, rows.length > 0) as CurrentPlay | null
+      },
+      { gameId }
+    )
+    const context =
+      (await contextOf(trx, gameId, game, stored)) ??
+      (await startingContext(trx, gameId, game, sees))
+    const availability = await gameAvailability(
+      trx,
+      { id: gameId, ...game },
+      { roster: true }
+    )
+    return {
+      stored,
+      context,
+      availability,
+      guests: availability.guests[body.side].filter(
+        id =>
+          !availability.roster[body.side].some(
+            row => row.isPlayer && row.gumboId === id
+          )
+      ),
+      roster: availability.roster[body.side].filter(
+        person =>
+          person.isPlayer &&
+          !availability.unrostered[body.side].includes(
+            asGumboId(person.gumboId)
+          )
+      ),
+      snapshot: snapshotOf(game, rows),
+      digest: await storedLineupsDigest(trx, { id: gameId, ...game }),
+      // Every write of the game sets it: no action stored was received
+      // after it.
+      received: new Date(game.updated_at).getTime()
+    }
+  })
 
   let failure: Error | undefined
   // The digest the save left, read in the transaction that wrote it.

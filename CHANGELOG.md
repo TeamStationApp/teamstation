@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- added: Create Game can leave a team as TBD: the game is scheduled with TBD on that side, and the team is chosen later in Game Settings.
+- added: Scoring a game whose team is still TBD plays it against a placeholder team named TBD.
+
 ## 1.5.1 (2026-11-30)
 
 - fixed: Sent and History notification tabs stay responsive on accounts with large histories and retain complete pagination

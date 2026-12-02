@@ -9,6 +9,7 @@ import {
   teamsOf
 } from '../../src/app/scoring/developmentSession'
 import { type BoardStep, TeamStationClient } from '../../src/common/api'
+import { withNamedSides } from '../../src/common/openSides'
 import {
   type DashboardOverrides,
   NO_OVERRIDES
@@ -269,7 +270,7 @@ export async function scorer(
   gameId: string
 ): Promise<ScoringSession> {
   const { client } = stack
-  const game = await client.game(gameId)
+  const game = withNamedSides(await client.game(gameId))
   const [away, home] = await Promise.all([
     client.roster(game.awayTeamId),
     client.roster(game.homeTeamId)
