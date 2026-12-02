@@ -30,7 +30,8 @@ import {
  * the Harbor Hawks visiting the Valley Pines, the replay fixture's game
  * stored four ways (final, in progress, imported then scored, and imported
  * whole with its pitches), the short rally game whose grand slam scores
- * three runners, and the seed's five people:
+ * three runners, a game that has not started (scheduled for the next day,
+ * with no events), and the seed's five people:
  *
  * - `team`, a member of the Pines; `scorer`, a member who keeps their score;
  * - `season`, a member of the season; `league`, a member of the league;
@@ -166,8 +167,21 @@ export async function runReplayLeague(
     inProgressGame: makeId('game'),
     importedThenScoredGame: makeId('game'),
     importedGame: makeId('game'),
-    rallyGame: makeId('game')
+    rallyGame: makeId('game'),
+    notStartedGame: makeId('game')
   }
+  // The game being played starts last of the played games, so it is the
+  // league's newest and the home screen's hero shows it live; the others
+  // start a minute before it. The game that has not started starts a day
+  // after it and is never given an event, so it has not started however
+  // long after the seeding the world is used.
+  const start = new Date()
+  const startOf = (id: string): Date =>
+    id === games.inProgressGame
+      ? start
+      : id === games.notStartedGame
+        ? new Date(start.getTime() + 24 * 60 * 60_000)
+        : new Date(start.getTime() - 60_000)
   for (const id of Object.values(games))
     await db
       .insertInto('games')
@@ -176,7 +190,7 @@ export async function runReplayLeague(
         home_team_id: home,
         away_team_id: away,
         season_id: season,
-        start_at: new Date(),
+        start_at: startOf(id),
         venue: 'Replay Field',
         status: 'scheduled'
       })
