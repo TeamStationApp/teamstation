@@ -4,6 +4,8 @@ import { eventually } from '../../../core/readback'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import {
   apiAs,
+  apiGet,
+  apiSend,
   bodyText,
   chooseTbd,
   chooseTeam,
@@ -14,8 +16,8 @@ import {
   onWeb,
   open,
   openSide,
+  painted,
   ravensGameWithAwayTbd,
-  RequestLog,
   saveToGame,
   seasonTeams,
   seeded,
@@ -91,7 +93,6 @@ async function teamPage(ctx: HarnessContext): Promise<void> {
   onWeb(ctx)
   const world = await seeded(ctx)
   const { ravens, ravensName } = world.ids
-  const log = new RequestLog(ctx.artifact('api-open-side.log'))
   const web = await signedIn(ctx, 'ravensCoach')
   // Ravens holds Home on a team page: that row opens no selector.
   await open(
@@ -131,55 +132,61 @@ async function teamPage(ctx: HarnessContext): Promise<void> {
       ).length
   )
   expect(tbdLinks, 'links to the open side').equals(0)
+  await painted(web)
   await ctx.checkpoint('team-schedule-tbd', { expect: [{ text: TBD }] })
-  await new Promise(resolve => setTimeout(resolve, 1500))
   await web.m.takeScreenshot({ path: ctx.artifact('team-schedule-tbd.png') })
 
-  // The game as the server answers it: Away is `''`, an open side, not a team.
-  const game = (await log.get(
-    api,
-    `/games/${encodeURIComponent(gameId)}`
-  )) as Record<string, unknown>
-  expect([game.homeTeamId, game.awayTeamId]).deep.equals([ravens, ''])
-  expect(game.awayTeamName).equals(TBD)
-  // The same proposal the scene sent, a day later, through the API: Away
-  // is null, and it is accepted at once with no other team to ask.
-  const proposal = await log.send(api, 'POST', '/game-requests', {
-    sender: { kind: 'team', id: ravens },
-    initiatingTeamId: ravens,
-    idempotencyKey: `tbd-opponent-${world.nonce}`,
-    game: {
-      homeTeamId: ravens,
-      awayTeamId: null,
-      seasonId: null,
-      startAt: new Date(
-        new Date(String(game.startAt)).getTime() + 86_400_000
-      ).toISOString(),
-      timezone: 'America/Los_Angeles',
-      venue: world.ids.venueName,
-      outsideTournament: null,
-      exhibition: true,
-      status: 'scheduled'
+  // The game as the server answers it: Away is `''`, an open side, not a
+  // team. The same proposal the scene sent, a day later, through the API:
+  // Away is null, and it is accepted at once with no other team to ask. The
+  // team's list carries both with Away open.
+  await ctx.checkpoint('api-open-side', {
+    expect: [{ text: TBD }],
+    readBack: async () => {
+      const game = (await apiGet(
+        api,
+        `/games/${encodeURIComponent(gameId)}`
+      )) as Record<string, unknown>
+      expect([game.homeTeamId, game.awayTeamId]).deep.equals([ravens, ''])
+      expect(game.awayTeamName).equals(TBD)
+      const proposal = await apiSend(api, 'POST', '/game-requests', {
+        sender: { kind: 'team', id: ravens },
+        initiatingTeamId: ravens,
+        idempotencyKey: `tbd-opponent-${world.nonce}`,
+        game: {
+          homeTeamId: ravens,
+          awayTeamId: null,
+          seasonId: null,
+          startAt: new Date(
+            new Date(String(game.startAt)).getTime() + 86_400_000
+          ).toISOString(),
+          timezone: 'America/Los_Angeles',
+          venue: world.ids.venueName,
+          outsideTournament: null,
+          exhibition: true,
+          status: 'scheduled'
+        }
+      })
+      expect(proposal.status).equals(201)
+      const answer = proposal.answer as { status: string; gameId: string }
+      expect(answer.status).equals('accepted')
+      expect(await sides(api, answer.gameId)).deep.equals({
+        home: ravens,
+        away: null
+      })
+      const rows = (await apiGet(
+        api,
+        `/teams/${encodeURIComponent(ravens)}/games`
+      )) as Array<Record<string, unknown>>
+      for (const id of [gameId, answer.gameId]) {
+        const row = rows.find(each => each.id === id)
+        expect(row, `the game ${id} in the team’s list`).not.equals(undefined)
+        expect(row?.homeTeamId).equals(ravens)
+        expect(row?.awayTeamId).equals('')
+        expect(row?.awayTeamName).equals(TBD)
+      }
     }
   })
-  expect(proposal.status).equals(201)
-  const answer = proposal.answer as { status: string; gameId: string }
-  expect(answer.status).equals('accepted')
-  expect(await sides(api, answer.gameId)).deep.equals({
-    home: ravens,
-    away: null
-  })
-  const rows = (await log.get(
-    api,
-    `/teams/${encodeURIComponent(ravens)}/games`
-  )) as Array<Record<string, unknown>>
-  for (const id of [gameId, answer.gameId]) {
-    const row = rows.find(each => each.id === id)
-    expect(row, `the game ${id} in the team’s list`).not.equals(undefined)
-    expect(row?.homeTeamId).equals(ravens)
-    expect(row?.awayTeamId).equals('')
-    expect(row?.awayTeamName).equals(TBD)
-  }
 }
 
 /**
@@ -234,10 +241,10 @@ async function assignLater(ctx: HarnessContext): Promise<void> {
   )
   await sees(heronsCoach, ravensName, 45_000)
   expect(await bodyText(heronsCoach)).not.includes(TBD)
+  await painted(heronsCoach)
   await ctx.checkpoint('team-schedule-assigned', {
     expect: [{ text: ravensName }, { text: TBD, absent: true }]
   })
-  await new Promise(resolve => setTimeout(resolve, 1500))
   await heronsCoach.m.takeScreenshot({
     path: ctx.artifact('team-schedule-assigned.png')
   })
@@ -300,8 +307,8 @@ async function seasonBothOpen(ctx: HarnessContext): Promise<void> {
     const text = await bodyText(web)
     expect(text.split(TBD).length - 1, 'TBD on the season schedule').gte(2)
   }, 45_000)
+  await painted(web)
   await ctx.checkpoint('season-both-tbd', { expect: [{ text: TBD }] })
-  await new Promise(resolve => setTimeout(resolve, 1500))
   await web.m.takeScreenshot({ path: ctx.artifact('season-both-tbd.png') })
 
   await open(
@@ -323,9 +330,18 @@ async function seasonBothOpen(ctx: HarnessContext): Promise<void> {
   )
   await sees(web, ravensName, 45_000)
   await sees(web, TBD)
-  expect(await seasonTeams(api, season), 'the season’s teams').deep.equals(
-    teamsBefore
-  )
+  await ctx.checkpoint('season-home-named', {
+    expect: [{ text: ravensName }, { text: TBD }],
+    readBack: async () => {
+      expect(await sides(api, gameId)).deep.equals({
+        home: ravens,
+        away: null
+      })
+      expect(await seasonTeams(api, season), 'the season’s teams').deep.equals(
+        teamsBefore
+      )
+    }
+  })
 }
 
 export default defineHarness({

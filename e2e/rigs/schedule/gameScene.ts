@@ -1,5 +1,3 @@
-import { appendFileSync, writeFileSync } from 'node:fs'
-
 import { expect } from 'chai'
 
 import type { TeamStationClient } from '../../../src/common/api'
@@ -84,57 +82,31 @@ export async function seasonTeams(
   }
 }
 
-/**
- * A `$ …` log of what a scenario asked the server, each request as the curl
- * that would make it and its answer. The bearer token is never written.
- */
-export class RequestLog {
-  constructor(private readonly path: string) {
-    writeFileSync(path, '')
-  }
+/** Sends `body` to `path` as the API's person, and returns its answer. */
+export async function apiSend(
+  api: StackApi,
+  method: 'POST' | 'PUT',
+  path: string,
+  body: unknown
+): Promise<{ status: number; answer: unknown }> {
+  const response = await fetch(`${api.base}${path}`, {
+    method,
+    headers: {
+      authorization: `Bearer ${api.token}`,
+      'content-type': 'application/json'
+    },
+    body: JSON.stringify(body)
+  })
+  return { status: response.status, answer: await response.json() }
+}
 
-  write(command: string, output: unknown): void {
-    appendFileSync(
-      this.path,
-      `$ ${command}\n${typeof output === 'string' ? output : JSON.stringify(output, null, 2)}\n\n`
-    )
-  }
-
-  /** Sends `body` as the API's person, and writes it with its answer. */
-  async send(
-    api: StackApi,
-    method: 'POST' | 'PUT',
-    path: string,
-    body: unknown
-  ): Promise<{ status: number; answer: unknown }> {
-    const response = await fetch(`${api.base}${path}`, {
-      method,
-      headers: {
-        authorization: `Bearer ${api.token}`,
-        'content-type': 'application/json'
-      },
-      body: JSON.stringify(body)
-    })
-    const answer: unknown = await response.json()
-    this.write(
-      `curl -X ${method} "$API${path}" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '${JSON.stringify(body)}'`,
-      `${response.status} ${JSON.stringify(answer, null, 2)}`
-    )
-    return { status: response.status, answer }
-  }
-
-  /** Reads `path` as the API's person, and writes it with its answer. */
-  async get(api: StackApi, path: string): Promise<unknown> {
-    const response = await fetch(`${api.base}${path}`, {
-      headers: { authorization: `Bearer ${api.token}` }
-    })
-    const body: unknown = await response.json()
-    this.write(
-      `curl "$API${path}" -H "Authorization: Bearer $TOKEN"`,
-      `${response.status} ${JSON.stringify(body, null, 2)}`
-    )
-    return body
-  }
+/** Reads `path` as the API's person. */
+export async function apiGet(api: StackApi, path: string): Promise<unknown> {
+  const response = await fetch(`${api.base}${path}`, {
+    headers: { authorization: `Bearer ${api.token}` }
+  })
+  expect(response.status, `GET ${path}`).equals(200)
+  return await response.json()
 }
 
 /** A phone-width Chromium signed in as `role` through the password form. */
@@ -159,6 +131,83 @@ export async function sees(
 ): Promise<void> {
   await eventually(async () => {
     expect(await bodyText(web), `"${text}" on the page`).includes(text)
+  }, timeout)
+}
+
+/**
+ * Waits for the page to be drawn as it will stay: its fonts and images
+ * loaded, no web animation running, and two frames painted since.
+ */
+export async function painted(web: WebSession): Promise<void> {
+  await eventually(async () => {
+    const settled = await web.page.evaluate(
+      async () =>
+        await new Promise<boolean>(resolve => {
+          const still = (): boolean =>
+            document.fonts.status === 'loaded' &&
+            [...document.images].every(image => image.complete) &&
+            document
+              .getAnimations()
+              .every(animation => animation.playState !== 'running')
+          if (!still()) {
+            resolve(false)
+            return
+          }
+          requestAnimationFrame(() => {
+            requestAnimationFrame(() => {
+              resolve(still())
+            })
+          })
+        })
+    )
+    expect(settled, 'the page drawn and still').equals(true)
+  }, 15_000)
+}
+
+/**
+ * Waits for the element at `css` to be on the page and in place: at the same
+ * spot across two painted frames, so a sheet or scene sliding in has stopped.
+ */
+export async function inPlace(
+  web: WebSession,
+  css: string,
+  timeout = 20_000
+): Promise<void> {
+  await eventually(async () => {
+    const still = await web.page.evaluate(
+      async (selector: string) =>
+        await new Promise<boolean>(resolve => {
+          const where = (): string => {
+            const node = document.querySelector(selector)
+            if (node == null) return ''
+            const rect = node.getBoundingClientRect()
+            return [rect.x, rect.y, rect.width, rect.height].join(',')
+          }
+          const before = where()
+          requestAnimationFrame(() => {
+            requestAnimationFrame(() => {
+              resolve(before !== '' && where() === before)
+            })
+          })
+        }),
+      css
+    )
+    expect(still, `${css} on the page and in place`).equals(true)
+  }, timeout)
+}
+
+/** Waits for nothing on the page to match `css`. */
+export async function gone(
+  web: WebSession,
+  css: string,
+  timeout = 20_000
+): Promise<void> {
+  await eventually(async () => {
+    const present = await web.page.evaluate(
+      (selector: string) => document.querySelector(selector) != null,
+      css
+    )
+    expect(present, `${css} gone`).equals(false)
   }, timeout)
 }
 
@@ -196,6 +245,7 @@ export async function tapCss(web: WebSession, css: string): Promise<void> {
     script: `const target = document.querySelector(${JSON.stringify(css)})
       if (target != null) target.scrollIntoView({ block: 'center' })`
   })
+  await inPlace(web, css)
   await web.m.tapOn({ css, timeout: 15_000 })
 }
 
@@ -262,7 +312,7 @@ export async function toTop(web: WebSession): Promise<void> {
     )
     expect(scrolled, 'scrolled to the top').equals(false)
   }, 10_000)
-  await new Promise(resolve => setTimeout(resolve, 500))
+  await painted(web)
 }
 
 /**
@@ -280,7 +330,26 @@ export async function footShot(
   await web.m.evalBrowserScript({
     script: `for (const node of document.querySelectorAll('[role="button"]')) if (node.textContent === ${JSON.stringify(label)}) { node.scrollIntoView({ block: 'end', behavior: 'instant' }); break }; ${bar('hidden')}`
   })
-  await new Promise(resolve => setTimeout(resolve, 500))
+  await eventually(async () => {
+    const framed = await web.page.evaluate((wanted: string) => {
+      const node = [...document.querySelectorAll('[role="button"]')].find(
+        each => each.textContent === wanted
+      )
+      if (node == null) return false
+      const rect = node.getBoundingClientRect()
+      return (
+        rect.top >= 0 &&
+        rect.bottom <= window.innerHeight &&
+        [
+          ...document.querySelectorAll<HTMLElement>(
+            '[data-testid="tab-bar-capsule"]'
+          )
+        ].every(bar => getComputedStyle(bar).visibility === 'hidden')
+      )
+    }, label)
+    expect(framed, `${label} in view with the tab bar hidden`).equals(true)
+  }, 10_000)
+  await painted(web)
   await web.m.takeScreenshot({ path })
   await web.m.evalBrowserScript({ script: bar('') })
 }
@@ -359,7 +428,7 @@ export async function openSide(
     })
     expect(loading, 'the selector is open and loaded').equals(false)
   }, 30_000)
-  await new Promise(resolve => setTimeout(resolve, 800))
+  await inPlace(web, '[data-testid="team-selector"]')
 }
 
 async function selectorClosed(web: WebSession): Promise<void> {
