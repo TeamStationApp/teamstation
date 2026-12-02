@@ -130,6 +130,13 @@ export interface Theme {
   addEventCardTextColor: string
   linkTextColor: string
   liveColor: string
+  /**
+   * The Live button on a game's hero: white on it, at least 4.5:1. Its own
+   * token, so the small live marks drawn in `liveColor` keep their red.
+   */
+  liveActionColor: string
+  /** The Replay button on a game's hero: white on it, at least 4.5:1. */
+  replayActionColor: string
   scheduledColor: string
 
   /**

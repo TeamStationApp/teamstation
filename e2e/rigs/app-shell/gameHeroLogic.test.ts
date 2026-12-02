@@ -2,6 +2,7 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
 import {
+  actionShare,
   cardTextProblems,
   flattenTree,
   type HeroCard,
@@ -55,66 +56,175 @@ describe('lineCount', function () {
   })
 })
 
-function row(overrides: Partial<RowMeasurement> = {}): RowMeasurement {
-  // 360 wide, 16 padding, 8 gap: four slots of 76.
+/** One measured action, `left` from the window's edge. */
+function measured(
+  label: string,
+  left: number,
+  overrides: Partial<RowMeasurement['buttons'][number]> = {}
+): RowMeasurement['buttons'][number] {
   return {
-    width: 390,
-    rowWidth: 360,
-    padding: 16,
-    gap: 8,
-    slots: [0, 1, 2, 3].map(() => ({ top: 100, width: 76 })),
-    buttons: [
-      { label: 'Score', width: 76, textWidth: 40, padding: 12, color: 'x' },
-      { label: 'Coach', width: 76, textWidth: 42, padding: 12, color: 'y' }
-    ],
+    label,
+    left,
+    top: 100,
+    width: 76,
+    textWidth: 40,
+    padding: 12,
+    color: '',
     ...overrides
   }
 }
 
+function row(overrides: Partial<RowMeasurement> = {}): RowMeasurement {
+  // 360 wide at 15, 16 padding, 8 gap: quarters of 76, so Score and Coach
+  // centred lie at 115 and 199, 84 in from each side.
+  const buttons = overrides.buttons ?? [
+    measured('Score', 115),
+    measured('Coach', 199)
+  ]
+  return {
+    width: 390,
+    left: 15,
+    rowWidth: 360,
+    padding: 16,
+    gap: 8,
+    slots: buttons.map(button => ({ top: button.top, width: button.width })),
+    buttons,
+    ...overrides
+  }
+}
+
+describe('actionShare', function () {
+  it('takes a quarter of the row where four fit, and a half where they do not', function () {
+    expect(actionShare(row())).deep.equals({ width: 76, perLine: 4 })
+    // 320 - 32 = 288 holds no four of 72 and three gaps of 8 (312).
+    expect(actionShare(row({ rowWidth: 320 }))).deep.equals({
+      width: 140,
+      perLine: 2
+    })
+    // 344 - 32 = 312 just does.
+    expect(actionShare(row({ rowWidth: 344 })).perLine).equals(4)
+  })
+})
+
 describe('heroRowProblems', function () {
-  it('passes equal quarters whose labels fit', function () {
+  it('passes equal quarters centred in the row whose labels fit', function () {
     expect(heroRowProblems(row(), ['Score', 'Coach'])).deep.equals([])
+    // One, three and four, each a quarter, centred.
+    expect(
+      heroRowProblems(row({ buttons: [measured('Score', 157)] }), ['Score'])
+    ).deep.equals([])
+    expect(
+      heroRowProblems(
+        row({
+          buttons: [
+            measured('Score', 73),
+            measured('Record', 157, { color: 'rgb(210, 43, 43)' }),
+            measured('Coach', 241)
+          ]
+        }),
+        ['Score', 'Record', 'Coach']
+      )
+    ).deep.equals([])
+    expect(
+      heroRowProblems(
+        row({
+          buttons: [
+            measured('Score', 31),
+            measured('Record', 115, { color: 'rgb(210, 43, 43)' }),
+            measured('Coach', 199),
+            measured('DJ', 283, { color: 'rgb(91, 33, 182)' })
+          ]
+        }),
+        ['Score', 'Record', 'Coach', 'DJ']
+      )
+    ).deep.equals([])
   })
 
   it('names the wrong actions, a slot of another width and a label that spills', function () {
     const problems = heroRowProblems(
       row({
-        buttons: [
-          { label: 'Score', width: 70, textWidth: 60, padding: 12, color: '' }
-        ]
+        buttons: [measured('Score', 160, { width: 70, textWidth: 60 })]
       }),
       ['Coach']
     )
     expect(problems).deep.equals([
       'the actions are ["Score"], not ["Coach"]',
-      'Score is 70 wide, not an equal share (76.0) of the row',
+      'Score is 70 wide, not a quarter (76.0) of the row',
       "Score does not fit inside its pill's padding"
     ])
   })
 
-  it('takes two to a line as halves', function () {
-    // 256 wide: two slots of (256 - 32 - 8) / 2 = 108 a line.
+  it('names actions left in the row with spaces after them', function () {
+    // The four slots of old: Score and Coach first, two spaces after.
+    const left = row({
+      buttons: [measured('Score', 31), measured('Coach', 115)],
+      slots: [0, 1, 2, 3].map(() => ({ top: 100, width: 76 }))
+    })
+    expect(heroRowProblems(left, ['Score', 'Coach'])).deep.equals([
+      'the row holds 4 slots for 2 actions',
+      "Score, Coach sit 0.0 from the row's left and 168.0 from its right, not centred"
+    ])
+  })
+
+  it('takes two to a line as halves, each line centred', function () {
+    // 320 wide at 0: halves of (320 - 32 - 8) / 2 = 140 from 16 and 164.
+    const half = { width: 140 }
     const halves = row({
-      rowWidth: 256,
-      slots: [100, 100, 152, 152].map(top => ({ top, width: 108 })),
+      left: 0,
+      rowWidth: 320,
       buttons: [
-        { label: 'Score', width: 108, textWidth: 40, padding: 12, color: '' }
+        measured('Score', 16, half),
+        measured('Record', 164, { ...half, color: 'rgb(210, 43, 43)' }),
+        measured('Coach', 90, { ...half, top: 152 })
       ]
     })
-    expect(heroRowProblems(halves, ['Score'])).deep.equals([])
+    expect(heroRowProblems(halves, ['Score', 'Record', 'Coach'])).deep.equals(
+      []
+    )
+    // Two halves on one line at 320.
+    expect(
+      heroRowProblems(
+        row({
+          left: 0,
+          rowWidth: 320,
+          buttons: [measured('Score', 16, half), measured('Coach', 164, half)]
+        }),
+        ['Score', 'Coach']
+      )
+    ).deep.equals([])
+    // The lone third left at the start of its line, and three on a line.
+    const astray = row({
+      left: 0,
+      rowWidth: 320,
+      buttons: [
+        measured('Score', 16, half),
+        measured('Record', 164, { ...half, color: 'rgb(210, 43, 43)' }),
+        measured('Coach', 16, { ...half, top: 152 })
+      ]
+    })
+    expect(heroRowProblems(astray, ['Score', 'Record', 'Coach'])).deep.equals([
+      "Coach sit 0.0 from the row's left and 148.0 from its right, not centred"
+    ])
+    const crowded = row({
+      left: 0,
+      rowWidth: 320,
+      buttons: [
+        measured('Score', 16, half),
+        measured('Coach', 164, half),
+        measured('DJ', 312, { ...half, color: 'rgb(91, 33, 182)' })
+      ]
+    })
+    expect(heroRowProblems(crowded, ['Score', 'Coach', 'DJ'])).deep.equals([
+      'the actions lie [3] to a line, not [2,1]',
+      "Score, Coach, DJ sit 0.0 from the row's left and -148.0 from its right, not centred"
+    ])
   })
 
   it('holds the coloured actions to their colours', function () {
     const coloured = row({
       buttons: [
-        {
-          label: 'Record',
-          width: 76,
-          textWidth: 40,
-          padding: 12,
-          color: 'rgb(210, 43, 43)'
-        },
-        { label: 'DJ', width: 76, textWidth: 16, padding: 12, color: 'red' }
+        measured('Record', 115, { color: 'rgb(210, 43, 43)' }),
+        measured('DJ', 199, { textWidth: 16, color: 'red' })
       ]
     })
     expect(heroRowProblems(coloured, ['Record', 'DJ'])).deep.equals([
@@ -122,7 +232,7 @@ describe('heroRowProblems', function () {
     ])
   })
 
-  it('takes an empty row as having no slot width', function () {
+  it('takes an empty row as having nothing wrong', function () {
     expect(heroRowProblems(row({ slots: [], buttons: [] }), [])).deep.equals([])
   })
 })
@@ -225,7 +335,13 @@ describe('the hierarchy', function () {
         { text: 'DJ', bounds: { x: 20, y: 360, width: 90, height: 48 } },
         { text: 'Score', bounds: { x: 0, y: 0, width: 0, height: 0 } },
         { text: 'Record' },
-        { text: 'Box score', bounds: { x: 0, y: 0, width: 9, height: 9 } }
+        { text: 'Box score', bounds: { x: 0, y: 0, width: 9, height: 9 } },
+        // Under the section pills the page lists a coach as "Coach".
+        {
+          accessibilityText: 'Game sections',
+          bounds: { x: 0, y: 420, width: 402, height: 56 }
+        },
+        { text: 'Coach', bounds: { x: 87, y: 1226, width: 430, height: 190 } }
       ]
     }
     expect(
@@ -236,6 +352,18 @@ describe('the hierarchy', function () {
       ['DJ', 20]
     ])
     expect(shownActions(undefined)).deep.equals([])
+    // Nobody offered an action: the attendance's Coach is not one.
+    expect(
+      shownActions({
+        children: [
+          {
+            accessibilityText: 'Game sections',
+            bounds: { x: 0, y: 327, width: 393, height: 56 }
+          },
+          { text: 'Coach', bounds: { x: 87, y: 1226, width: 43, height: 19 } }
+        ]
+      })
+    ).deep.equals([])
   })
 
   it('judges the actions a phone shows', function () {
@@ -243,17 +371,28 @@ describe('the hierarchy', function () {
       label: string,
       x: number,
       width = 90,
-      height = 48
+      height = 48,
+      y = 300
     ): ShownAction => ({
       label,
-      rect: { x, y: 300, width, height }
+      rect: { x, y, width, height }
     })
+    // 402 wide: two of 90 and a gap of 8, 107 in from each side.
     expect(
       shownActionProblems(
-        [at('Score', 20), at('Coach', 120)],
+        [at('Score', 107), at('Coach', 205)],
         ['Score', 'Coach'],
         402
       )
+    ).deep.equals([])
+    // Safari's whole points: Score 76 and Coach 77, both a quarter of 76.25.
+    expect(
+      shownActionProblems(
+        [at('Score', 33, 76), at('Coach', 116, 77), at('DJ', 201, 76)],
+        ['Score', 'Coach', 'DJ'],
+        393,
+        76
+      ).filter(problem => problem.includes('wide'))
     ).deep.equals([])
     expect(
       shownActionProblems([at('Coach', 380, 80, 40)], ['Score'], 402, 90)
@@ -261,7 +400,19 @@ describe('the hierarchy', function () {
       'the actions are ["Coach"], not ["Score"]',
       'Coach is 40 high',
       'Coach leaves the screen',
-      'Coach is 80 wide, not 90'
+      'Coach is 80 wide, not 90',
+      "Coach sit 380 from the screen's left and -58 from its right, not centred"
+    ])
+    // Left at the start of the row, as before the group was centred; a
+    // second line is judged on its own.
+    expect(
+      shownActionProblems(
+        [at('Score', 33), at('Coach', 131), at('DJ', 156, 90, 48, 360)],
+        ['Score', 'Coach', 'DJ'],
+        402
+      )
+    ).deep.equals([
+      "Score, Coach sit 33 from the screen's left and 181 from its right, not centred"
     ])
     expect(shownActionProblems([], [], 402)).deep.equals([])
   })

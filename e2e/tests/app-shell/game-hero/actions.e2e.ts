@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 
 import type { FixtureManifest } from '../../../core/fixtures'
+import { eventually } from '../../../core/readback'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import {
   clearSignInLimits,
@@ -26,8 +27,9 @@ import {
 
 /**
  * The hero's actions on the real game page, one account per role: which
- * actions each person is offered, that each takes an equal slot of the row
- * whoever holds it, that its whole label fits inside its pill, and where
+ * actions each person is offered, that each is a quarter of the row (half,
+ * two to a line, where four cannot fit) whoever holds it, that fewer sit as
+ * a centred group, that its whole label fits inside its pill, and where
  * each one goes. In a phone-sized browser window, and in Safari on an
  * iPhone, where what is read is the page's accessibility hierarchy.
  */
@@ -121,18 +123,17 @@ async function openAs(
   }
 }
 
-/** The reading once its actions are `labels`, or the last after ten seconds. */
+/**
+ * The reading once its actions are `labels` and in place, or the last one
+ * when they never are: the checkpoint names what is wrong with it.
+ */
 async function settled(page: HeroPage, labels: string[]): Promise<Reading> {
-  const end = Date.now() + 10000
-  for (;;) {
-    const reading = await page.read()
-    if (
-      JSON.stringify(reading.labels) === JSON.stringify(labels) ||
-      Date.now() > end
-    )
-      return reading
-    await new Promise(resolve => setTimeout(resolve, 200))
-  }
+  let reading = await page.read()
+  await eventually(async () => {
+    reading = await page.read()
+    expect(reading.problems(labels)).deep.equals([])
+  }).catch(() => undefined)
+  return reading
 }
 
 /** The phone's Safari on a phone surface; nothing on the desktop browser. */
@@ -253,7 +254,7 @@ export default defineHarness({
         await check(ctx, world, role, phone, async (page, reading) => {
           const labels = wanted(world, role)
           if (labels.length !== 1) return
-          // One action takes the same slot it has among all four.
+          // One action is the width it has among all of them, centred.
           expect(reading.problems(labels, all.width)).deep.equals([])
           await follow(ctx, page, labels[0])
         })
@@ -277,8 +278,7 @@ export default defineHarness({
         for (const width of SWEEP_WIDTHS) {
           await session.resize({ width, height: PHONE.size.height })
           let problems: string[] = []
-          const end = Date.now() + 10000
-          for (;;) {
+          await eventually(async () => {
             const { innerWidth, pills } = await measurePills(
               session.page,
               labels
@@ -293,9 +293,8 @@ export default defineHarness({
                 ? ['the hero has no actions']
                 : heroRowProblems(row, labels))
             ]
-            if (problems.length === 0 || Date.now() > end) break
-            await new Promise(resolve => setTimeout(resolve, 200))
-          }
+            expect(problems).deep.equals([])
+          }).catch(() => undefined)
           await ctx.checkpoint(`actions-${width}`, {
             expect: labels.map(label => ({ text: `^${label}$` })),
             readBack: async () => {

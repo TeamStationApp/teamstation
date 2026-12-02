@@ -62,6 +62,7 @@ import {
   useContentInset
 } from '../components/contentInset'
 import { EventTagText } from '../components/EventTagText'
+import type { HeroReplayButtonProps } from '../components/HeroReplayButton'
 import { PagedList } from '../components/PagedList'
 import {
   CardBand,
@@ -136,7 +137,7 @@ import { BoxScore } from './BoxScore'
 import { EventInfoTab } from './EventInfoTab'
 import { defaultEventTab, eventEndTime } from './eventTabPolicy'
 import { gameStatusLine, winnerOf } from './format'
-import { gameActions, gameTabs, heroCoachSides } from './gameTabs'
+import { gameActions, gameTabs, heroCoachSides, heroReplay } from './gameTabs'
 import { GameWatchLayout } from './GameWatchLayout'
 import { watchHandoff } from './gameWatchLayoutProps'
 import { showVideoLivePill } from './livePillPolicy'
@@ -765,7 +766,11 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
     props.signedIn
   ])
   const [video, setVideo] = useState<VideoSummary | undefined>(undefined)
-  const [membershipWarning, setMembershipWarning] = useState(false)
+  // Which members-only thing a viewer reached for: the game's videos, or its
+  // live game and replay from the hero's button.
+  const [membershipWarning, setMembershipWarning] = useState<
+    'videos' | 'replay' | null
+  >(null)
   const [highlights, setHighlights] = useState<Highlight[]>([])
   const [withheld, setWithheld] = useState<string | null>(null)
   const [dropped, setDropped] = useState(0)
@@ -893,7 +898,6 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
    * highlight column leaves the same room in portrait and landscape.
    */
   const [tabsHeight, setTabsHeight] = useState(0)
-  const [sectionPillsHeight, setSectionPillsHeight] = useState(0)
   /**
    * How tall the camera-angle buttons are, so the picture can leave room.
    *
@@ -954,8 +958,6 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
     height,
     // The picture leaves room for the section pills pinned below the header.
     chromeHeight: headerHeight + tabsHeight,
-    // Conditional actions must not feed back into the decision to show them.
-    shortChromeHeight: headerHeight + sectionPillsHeight,
     // The camera-angle buttons are pegged with the picture and have to stay
     // on the screen with it. Twice the small space as well: `onLayout`
     // measures the card and not the margin above it, and the second keeps the
@@ -1885,7 +1887,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
   const jumpTo = (highlight: Highlight): void => {
     if (props.signedIn === null) return
     if (nonMemberView || !props.signedIn) {
-      setMembershipWarning(true)
+      setMembershipWarning('videos')
       return
     }
     setActiveEventId(highlight.eventId)
@@ -2103,23 +2105,37 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
   }
 
   const actionShellHeight = theme.rem(1.5)
-  // The actions keep the four slots the full set takes, so a button is the
-  // same size whatever its person may do. Where four in a row cannot hold the
-  // longest label and its half-height padding, as at 320 points, the four go
-  // two to a row: the web cannot shrink a label to fit.
+  // A button is a quarter of the row inside its inset, the share each of the
+  // full set of four takes, so it is the same size whatever its person may
+  // do. Where four in a row cannot hold the longest label and its
+  // half-height padding, as at 320 points, the buttons go two to a row at
+  // half the row: the web cannot shrink a label to fit.
+  const actionGap = theme.rem(theme.spaceSmRem)
+  const actionsInside =
+    heroRowWidth == null
+      ? undefined
+      : heroRowWidth - 2 * theme.rem(theme.cardContentInsetRem)
   const twoRows =
-    heroRowWidth != null &&
-    heroRowWidth - 2 * theme.rem(theme.cardContentInsetRem) <
-      4 * theme.rem(4.5) + 3 * theme.rem(theme.spaceSmRem)
+    actionsInside != null && actionsInside < 4 * theme.rem(4.5) + 3 * actionGap
   // Two to a row: half the row, less half the gap between.
   const slot = twoRows ? { flexBasis: '40%' as const } : null
+  /**
+   * The hero's actions: a group centred like the Live / Replay button under
+   * them, each line of it too: a button grows to its share and no further.
+   * Until the row is measured that share is unknown, so the row waits unseen
+   * rather than draw a button of another size first.
+   */
   const actionButtons =
     heroActions.length === 0 ? undefined : (
       <View
         testID="game-hero-actions"
         style={[
           styles.heroActions,
-          twoRows ? { flexWrap: 'wrap', rowGap: theme.rem(0.25) } : null
+          twoRows ? { flexWrap: 'wrap', rowGap: theme.rem(0.25) } : null,
+          {
+            justifyContent: 'center',
+            opacity: actionsInside == null ? 0 : 1
+          }
         ]}
         onLayout={event => {
           setHeroRowWidth(event.nativeEvent.layout.width)
@@ -2134,7 +2150,17 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
             accessibilityState={{
               disabled: action.id === 'record' && recording.busy === true
             }}
-            style={[styles.heroAction, slot]}
+            style={[
+              styles.heroAction,
+              slot,
+              actionsInside != null
+                ? {
+                    maxWidth: twoRows
+                      ? (actionsInside - actionGap) / 2
+                      : (actionsInside - 3 * actionGap) / 4
+                  }
+                : null
+            ]}
             onPress={() => {
               if (action.id === 'score') {
                 const player = playerRef.current
@@ -2190,11 +2216,33 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
             )}
           </Pressable>
         ))}
-        {Array.from({ length: 4 - heroActions.length }, (_, index) => (
-          <View key={`space-${index}`} style={[styles.heroAction, slot]} />
-        ))}
       </View>
     )
+
+  // Live / Replay, for every viewer once something TeamStation scored is
+  // stored. A member's tap opens it; anybody else's opens the membership
+  // sheet, and the replay itself still refuses them by link.
+  const openReplay = (): void => {
+    if (props.signedIn === null) return
+    if (nonMemberView || !props.signedIn) {
+      setMembershipWarning('replay')
+      return
+    }
+    props.onReplay?.()
+  }
+  const replay = props.onReplay == null ? null : heroReplay(game)
+  const replayButton: HeroReplayButtonProps | null =
+    replay == null
+      ? null
+      : {
+          kind: replay.kind,
+          label: replay.label,
+          onPress: openReplay,
+          disabled: props.signedIn === null,
+          // On the web the game's video plays under the card on Videos, and
+          // any movement over it costs Chrome the picture (`LivePill`).
+          still: Platform.OS === 'web' && tab === 'watch'
+        }
 
   const heroCard =
     game.eventKind === 'event' ? (
@@ -2242,6 +2290,12 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
         homeScore={game.homeScore}
         status={game.status === 'scheduled' ? '' : gameStatusLine(game)}
         live={game.isGameLive === true}
+        // The hero's Live button stands in for the inline label. A game the
+        // server calls live that gets no button (a scheduled game with
+        // scoring events, one only an importer followed) keeps the label.
+        // Held sideways on Videos the button moves to the pill strip, but
+        // there is no hero there to label.
+        liveLabel={replayButton == null}
         winner={winnerOf(game)}
         compact
         awayRecord={game.awayRecord}
@@ -2264,6 +2318,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
         onOpenAwayTeam={openSide(game.awayTeamId)}
         onOpenHomeTeam={openSide(game.homeTeamId)}
         actions={actionButtons}
+        replay={replayButton ?? undefined}
       />
     )
   // A held game says so above its hero, as the Score and Coach screens do.
@@ -2290,11 +2345,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
       </View>
     )
 
-  const pills = gameTabs({
-    game,
-    now: clockNow,
-    onReplay: props.onReplay
-  })
+  const pills = gameTabs({ game, now: clockNow })
   // Which way a section change slides: by the pills' order.
   const tabIndex = pills.findIndex(item => item.id === tab)
   const tabs = (
@@ -2302,10 +2353,6 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
       tabs={pills}
       selected={tab}
       onSelect={next => {
-        if (next === 'replay') {
-          props.onReplay?.()
-          return
-        }
         if (next !== 'info' && next !== 'boxScore' && next !== 'watch') return
         selectSection(next)
       }}
@@ -2398,7 +2445,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
             busy: props.signedIn === null
           }}
           onPress={() => {
-            if (props.signedIn !== null) setMembershipWarning(true)
+            if (props.signedIn !== null) setMembershipWarning('videos')
           }}
           style={{
             width: layout.videoWidth,
@@ -2613,16 +2660,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
         setTabsHeight(event.nativeEvent.layout.height)
       }}
     >
-      <PillStripInset none={short}>
-        {short && tab === 'watch' ? actionButtons : null}
-        <View
-          onLayout={event => {
-            setSectionPillsHeight(event.nativeEvent.layout.height)
-          }}
-        >
-          {tabs}
-        </View>
-      </PillStripInset>
+      <PillStripInset none={short}>{tabs}</PillStripInset>
     </View>
   )
 
@@ -2922,9 +2960,10 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
           </View>
         </View>
       </LivePillHeld>
-      {membershipWarning && props.signedIn !== null && (
+      {membershipWarning != null && props.signedIn !== null && (
         <VideoMembershipSheet
           client={client}
+          resource={membershipWarning}
           signedIn={props.signedIn}
           teams={[
             { id: game.homeTeamId, name: game.homeTeamName },
@@ -2934,7 +2973,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
             props.onSignIn?.()
           }}
           onClose={() => {
-            setMembershipWarning(false)
+            setMembershipWarning(null)
           }}
         />
       )}

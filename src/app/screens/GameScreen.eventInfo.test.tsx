@@ -237,9 +237,10 @@ describe('the event page’s automatic and explicit sections', () => {
     await render(props)
     const size = dimensions('Score')
     expect(size[0]).equals('1')
+    // Only the buttons there are: no spaces holding the other slots.
     expect(
       document.querySelector('[data-testid="game-hero-actions"]')!.children
-    ).has.length(4)
+    ).has.length(2)
     expect(size[1]).equals('24px')
     expect(dimensions('Record')).deep.equals(size)
     game.coachSides = ['home']
@@ -277,7 +278,88 @@ describe('the event page’s automatic and explicit sections', () => {
       })
     expect([dj, coach, record]).deep.equals([1, 1, 1])
   })
-  it('updates the game LIVE pill for scoring, undo and finalization through the socket', async () => {
+  it('centres one to four actions at a quarter of the row, and each line of two where four cannot fit', async () => {
+    const { client, game } = fixture()
+    const props = {
+      client,
+      gameId: 'g1',
+      onCoachGame: () => undefined,
+      onDjGame: () => undefined,
+      recording: { open: () => undefined }
+    }
+    const row = (): HTMLElement =>
+      document.querySelector<HTMLElement>('[data-testid="game-hero-actions"]')!
+    // JSDOM lays nothing out: deliver the row's width as React Native web does.
+    const layOut = async (width: number): Promise<void> => {
+      const handler = (
+        row() as unknown as {
+          __reactLayoutHandler: (event: {
+            nativeEvent: { layout: { width: number } }
+          }) => void
+        }
+      ).__reactLayoutHandler
+      await act(async () => {
+        handler({ nativeEvent: { layout: { width } } })
+      })
+    }
+    const buttons = (): HTMLElement[] =>
+      Array.from(row().querySelectorAll<HTMLElement>('[role="button"]'))
+    const sets: Array<[string[], Partial<GameDetail>]> = [
+      [['Score'], { assignedRoles: { away: [], home: ['scorekeeper'] } }],
+      [['Score', 'Record'], {}],
+      [['Score', 'Record', 'Coach'], { coachSides: ['home'] }],
+      [
+        ['Score', 'Record', 'Coach', 'DJ'],
+        { coachSides: ['home'], canDj: true }
+      ]
+    ]
+    for (const [labels, changes] of sets) {
+      client.game = async () => ({ ...game, ...changes })
+      await render(props)
+      // Unmeasured, the row waits unseen rather than draw another size.
+      expect(getComputedStyle(row()).opacity).equals('0')
+      // 390 wide, inset 16 each side and gaps of 8: quarters of 83.5.
+      await layOut(390)
+      expect(getComputedStyle(row()).opacity).equals('1')
+      expect(getComputedStyle(row()).justifyContent).equals('center')
+      expect(getComputedStyle(row()).flexWrap).not.equals('wrap')
+      expect(row().children).has.length(labels.length)
+      expect(
+        buttons().map(button => button.getAttribute('aria-label'))
+      ).deep.equals(labels)
+      for (const button of buttons()) {
+        expect(getComputedStyle(button).flexGrow).equals('1')
+        expect(getComputedStyle(button).maxWidth).equals('83.5px')
+      }
+      // 320 wide holds no four 72-point pills: two to a line, each line
+      // centred, each button half the row less half the gap, 140.
+      await layOut(320)
+      expect(getComputedStyle(row()).flexWrap).equals('wrap')
+      expect(getComputedStyle(row()).justifyContent).equals('center')
+      expect(row().children).has.length(labels.length)
+      for (const button of buttons()) {
+        expect(getComputedStyle(button).flexBasis).equals('40%')
+        expect(getComputedStyle(button).maxWidth).equals('140px')
+      }
+      await act(async () => root?.unmount())
+      root = undefined
+      document.body.replaceChildren()
+    }
+  })
+  // These pages open no replay, so the hero draws no Live button and keeps
+  // its inline live label (`GameScreen.replayButton.test.tsx` covers the
+  // button standing in for it). The server's flag drives the label, through
+  // the socket and on a notice.
+  const heroLive = (): boolean => {
+    const hero = document.querySelector('[data-testid="event-hero"]')!
+    return hero.querySelector('[aria-label="Live now"]') != null
+  }
+  const heroSays = (words: string): boolean =>
+    (
+      document.querySelector('[data-testid="event-hero"]')!.textContent ?? ''
+    ).includes(words)
+
+  it('follows the game’s live flag for scoring, undo and finalization through the socket', async () => {
     const { client, game } = fixture()
     game.startAt = new Date(Date.now() - 60000).toISOString()
     game.endAt = new Date(Date.now() + 60000).toISOString()
@@ -293,36 +375,36 @@ describe('the event page’s automatic and explicit sections', () => {
         }
       }
     })
-    const visible = (): boolean =>
-      document.querySelector('[aria-label="Live now"]') != null
-    expect(visible()).equals(false)
+    expect(heroSays('IN PROGRESS')).equals(true)
     for (const hasScoringEvents of [true, false, true]) {
       await act(async () => {
         game.hasScoringEvents = hasScoringEvents
         game.isGameLive = hasScoringEvents
         listener!({ type: 'resync', gameId: 'g1' })
       })
-      expect(visible()).equals(hasScoringEvents)
+      expect(heroSays('IN PROGRESS')).equals(!hasScoringEvents)
+      expect(heroLive()).equals(hasScoringEvents)
     }
     await act(async () => {
       game.status = 'final'
       game.isGameLive = false
       listener!({ type: 'resync', gameId: 'g1' })
     })
-    expect(visible()).equals(false)
+    expect(heroLive()).equals(false)
   })
 
   it('uses the backend LIVE flag and refreshes its decision on its notice', async () => {
     const { client, game } = fixture()
     // Deliberately inconsistent local dates/scoring: the UI must trust the flag.
+    game.status = 'inProgress'
     game.isGameLive = true
     await render({ client, gameId: 'g1' })
-    const visible = (): boolean =>
-      document.querySelector('[aria-label="Live now"]') != null
-    expect(visible()).equals(true)
+    expect(heroLive()).equals(true)
+    expect(heroSays('IN PROGRESS')).equals(false)
     game.isGameLive = false
     await notices.notify()
-    expect(visible()).equals(false)
+    expect(heroLive()).equals(false)
+    expect(heroSays('IN PROGRESS')).equals(true)
   })
 
   it('catches a start crossed during the game request while its end is still future', async () => {

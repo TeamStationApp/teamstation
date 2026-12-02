@@ -85,9 +85,10 @@ function topmost(selector: string): string {
 }
 
 /**
- * The hero's action row: its width, padding and gap, every slot's top and
- * width, and each button's label, width, label width, pill padding and
- * colour. Null while the page has no row (nobody may act on the game).
+ * The hero's action row: where it starts, its width, padding and gap,
+ * every child's top and width, and each button's label, place, width,
+ * label width, pill padding and colour. Null while the page has no row
+ * (nobody may act on the game).
  */
 export async function measureRow(
   page: WebSession['page']
@@ -110,17 +111,22 @@ export async function measureRow(
         textWidth = range.getBoundingClientRect().width;
       }
       const shellStyle = shell === null ? null : getComputedStyle(shell);
+      const box = button.getBoundingClientRect();
       return {
         label: button.getAttribute('aria-label') || '',
-        width: button.getBoundingClientRect().width,
+        left: box.left,
+        top: box.top,
+        width: box.width,
         textWidth,
         padding: shellStyle === null ? 0 : parseFloat(shellStyle.paddingLeft),
         color: shellStyle === null ? '' : shellStyle.backgroundColor
       };
     });
+    const rowBox = row.getBoundingClientRect();
     return {
       width: innerWidth,
-      rowWidth: row.getBoundingClientRect().width,
+      left: rowBox.left,
+      rowWidth: rowBox.width,
       padding: parseFloat(style.paddingLeft),
       gap: parseFloat(style.columnGap) || parseFloat(style.gap) || 0,
       slots,
