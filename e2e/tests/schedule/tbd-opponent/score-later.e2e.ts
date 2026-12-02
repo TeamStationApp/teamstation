@@ -10,15 +10,17 @@ import {
   apiAs,
   bodyText,
   chooseTeam,
+  gone,
+  inPlace,
   labelled,
   onWeb,
   open,
   openSide,
+  painted,
   pitchesOn,
   playHalves,
   proposed,
   ravensGameWithAwayTbd,
-  RequestLog,
   seasonTeams,
   seeded,
   sees,
@@ -60,16 +62,29 @@ async function openScore(
   await open(ctx, web, `/games/${encodeURIComponent(gameId)}/score`)
 }
 
-/** Waits for the scoring pad, ready for a pitch. */
-async function padReady(web: WebSession): Promise<void> {
+/**
+ * Waits for the scoring pad to take a pitch: its Ball button enabled and in
+ * place, and no save in flight.
+ */
+async function padIdle(web: WebSession, timeout = 30_000): Promise<void> {
   await eventually(async () => {
     const ready = await web.page.evaluate(() => {
       const ball = document.querySelector('[aria-label="Ball"]')
-      return ball != null && ball.getAttribute('aria-disabled') !== 'true'
+      return (
+        ball != null &&
+        ball.getAttribute('aria-disabled') !== 'true' &&
+        document.querySelector('[data-testid="scoringSaveStatus"]') == null
+      )
     })
-    expect(ready, 'the pad’s Ball button').equals(true)
-  }, 60_000)
-  await new Promise(resolve => setTimeout(resolve, 1500))
+    expect(ready, 'the pad’s Ball button, with no save in flight').equals(true)
+  }, timeout)
+  await inPlace(web, '[aria-label="Ball"]')
+}
+
+/** Waits for the scoring screen: its 3D field drawn, and the pad idle. */
+async function padReady(web: WebSession): Promise<void> {
+  await inPlace(web, 'canvas[data-field-ready="true"]', 60_000)
+  await padIdle(web, 60_000)
 }
 
 /**
@@ -77,12 +92,11 @@ async function padReady(web: WebSession): Promise<void> {
  * screen's Set Lineup, and saves its lineup.
  */
 async function placeholderLineup(web: WebSession): Promise<void> {
+  // Each tap waits for its target to be in place: the editor and the
+  // player sheet slide in.
   await tapCss(web, labelled('Set Lineup'))
-  await new Promise(resolve => setTimeout(resolve, 1500))
   await tapCss(web, '[aria-label="Roster"][aria-selected]')
-  await new Promise(resolve => setTimeout(resolve, 800))
   await tapCss(web, labelled('Create Player'))
-  await new Promise(resolve => setTimeout(resolve, 800))
   // An outside team's roster is placeholders: the count picker opens at once.
   await tapCss(web, labelled('Player count 9'))
   await eventually(async () => {
@@ -94,15 +108,17 @@ async function placeholderLineup(web: WebSession): Promise<void> {
     expect(chosen, 'nine players chosen').equals('true')
   }, 10_000)
   await tapCss(web, labelled('Create'))
-  await new Promise(resolve => setTimeout(resolve, 1500))
-  // Each placeholder, tapped on the Lineup tab, bats in that order.
+  // The sheet closes once the nine are made.
+  await gone(web, labelled('Player count 9'))
+  // Each placeholder, tapped on the Lineup tab, bats in that order, and
+  // leaves the bench once it is in the lineup.
   await tapCss(web, '[aria-label="Lineup"][aria-selected]')
   for (const letter of 'ABCDEFGHI') {
     await tapCss(web, labelled(`Add TBD ${letter} to Lineup`))
-    await new Promise(resolve => setTimeout(resolve, 300))
+    await gone(web, labelled(`Add TBD ${letter} to Lineup`))
   }
   await tapCss(web, labelled('Save Rosters'))
-  await new Promise(resolve => setTimeout(resolve, 1500))
+  await gone(web, labelled('Save Rosters'), 30_000)
 }
 
 /** Calls `count` balls on the pad, each saved before the next. */
@@ -118,7 +134,7 @@ async function balls(
     await eventually(async () => {
       expect(await pitchesOn(api, gameId), 'the pitch on the server').gt(before)
     }, 30_000)
-    await new Promise(resolve => setTimeout(resolve, 600))
+    await padIdle(web)
   }
 }
 
@@ -133,27 +149,30 @@ async function scoreAgainstTbd(ctx: HarnessContext): Promise<void> {
   onWeb(ctx)
   const world = await seeded(ctx)
   const { ravens, herons, heronsName } = world.ids
-  const log = new RequestLog(ctx.artifact('scoring-fills-tbd.log'))
   const coach = await signedIn(ctx, 'ravensCoach')
   const gameId = await ravensGameWithAwayTbd(ctx, coach, world)
   const api = await apiAs(ctx, world.accounts.ravensScorekeeper)
-  await log.get(api, `/games/${encodeURIComponent(gameId)}`)
 
   const web = await signedIn(ctx, 'ravensScorekeeper')
   await openScore(ctx, web, gameId)
   await sees(web, 'The opponent is TBD', 60_000)
   await sees(web, 'Choose the team in Game Settings before you score.')
+  await painted(web)
   await ctx.checkpoint('scoring-gate', {
     expect: [
       { text: 'The opponent is TBD' },
       { text: 'Score against TBD' },
       { text: 'Choose team' }
-    ]
+    ],
+    // The card alone writes nothing.
+    readBack: async () => {
+      expect(await sides(api, gameId)).deep.equals({
+        home: ravens,
+        away: null
+      })
+    }
   })
-  await new Promise(resolve => setTimeout(resolve, 800))
   await web.m.takeScreenshot({ path: ctx.artifact('scoring-gate.png') })
-  // The card alone writes nothing.
-  expect(await sides(api, gameId)).deep.equals({ home: ravens, away: null })
 
   await tapButton(web, 'Score against TBD')
   await sees(web, 'Insufficient batting lineup.', 60_000)
@@ -162,23 +181,21 @@ async function scoreAgainstTbd(ctx: HarnessContext): Promise<void> {
   const filled = await sides(api, gameId)
   expect(filled.home).equals(ravens)
   expect(filled.away, 'the Away placeholder').not.equals(null)
-  // The gate's write, the first lineup save, as the server now holds it,
-  // and the team it put on Away.
-  await log.get(api, `/games/${encodeURIComponent(gameId)}/lineups`)
-  await log.get(api, `/games/${encodeURIComponent(gameId)}`)
-  await log.get(api, `/teams/${encodeURIComponent(filled.away!)}`)
-  expect(await teamFacts(api, filled.away!)).deep.include({
-    id: filled.away,
-    name: TBD,
-    external: true,
-    custodian: { kind: 'team', id: ravens }
-  })
   await sees(web, TBD)
 
   // Two pitches, then balls until four walks force in Away's run.
   await balls(web, api, gameId, 2)
   await ctx.checkpoint('scoring-against-tbd', {
-    expect: [{ text: TBD }, { text: 'Ball' }]
+    expect: [{ text: TBD }, { text: 'Ball' }],
+    // The gate's write put one placeholder named TBD, kept by Ravens, on Away.
+    readBack: async () => {
+      expect(await teamFacts(api, filled.away!)).deep.include({
+        id: filled.away,
+        name: TBD,
+        external: true,
+        custodian: { kind: 'team', id: ravens }
+      })
+    }
   })
   await web.m.takeScreenshot({
     path: ctx.artifact('scoring-against-tbd.png')
@@ -190,7 +207,6 @@ async function scoreAgainstTbd(ctx: HarnessContext): Promise<void> {
   }, 30_000)
   // Every play is in the top half: Away, the placeholder, batting.
   const halves = await playHalves(api, gameId)
-  log.write(`curl "$API/games/${gameId}/events" (each play's half)`, halves)
   expect(halves.length, 'plays stored').gt(0)
   expect(new Set(halves)).deep.equals(new Set(['top']))
 
@@ -206,7 +222,12 @@ async function scoreAgainstTbd(ctx: HarnessContext): Promise<void> {
   await chooseTeam(settings, heronsName, herons)
   await tapButton(settings, 'Save')
   await sees(settings, 'Keep played games on their original teams')
-  expect(await sides(api, gameId)).deep.equals(filled)
+  await ctx.checkpoint('played-away-kept', {
+    expect: [{ text: 'Keep played games on their original teams' }],
+    readBack: async () => {
+      expect(await sides(api, gameId)).deep.equals(filled)
+    }
+  })
 }
 
 /**
@@ -220,10 +241,8 @@ async function seasonBothScored(ctx: HarnessContext): Promise<void> {
   onWeb(ctx)
   const world = await seeded(ctx)
   const { season } = world.ids
-  const log = new RequestLog(ctx.artifact('season-both-scored.log'))
   const admin = await apiAs(ctx, world.accounts.seasonAdmin)
   const gameId = await proposed(
-    log,
     admin,
     world,
     { kind: 'season', id: season },
@@ -248,7 +267,6 @@ async function seasonBothScored(ctx: HarnessContext): Promise<void> {
   expect(filled.away).not.equals(null)
   expect(filled.home).not.equals(filled.away)
   for (const team of [filled.home!, filled.away!]) {
-    await log.get(scorer, `/teams/${encodeURIComponent(team)}`)
     expect(await teamFacts(scorer, team)).deep.equals({
       id: team,
       name: TBD,
@@ -295,10 +313,6 @@ async function seasonBothScored(ctx: HarnessContext): Promise<void> {
       defense: Object.fromEntries(POSITIONS.map((position, i) => [position, i]))
     }
     const saved = await scorer.client.saveLineups(gameId, body)
-    log.write(
-      `curl -X POST "$API/games/${gameId}/lineups" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '${JSON.stringify(body)}'`,
-      `200 ${JSON.stringify({ [side]: saved[side].teamId, digest: saved.digest })}`
-    )
     expect(saved[side].teamId).equals(
       side === 'home' ? filled.home : filled.away
     )
@@ -309,7 +323,13 @@ async function seasonBothScored(ctx: HarnessContext): Promise<void> {
     expect: [{ text: TBD }, { text: 'Ball' }]
   })
   await balls(web, scorer, gameId, 1)
-  expect(await sides(scorer, gameId)).deep.equals(filled)
+  await ctx.checkpoint('season-both-pitch', {
+    expect: [{ text: TBD }],
+    readBack: async () => {
+      expect(await pitchesOn(scorer, gameId), 'the pitch kept').gt(0)
+      expect(await sides(scorer, gameId)).deep.equals(filled)
+    }
+  })
 }
 
 /**
@@ -321,12 +341,9 @@ async function namedGame(ctx: HarnessContext): Promise<void> {
   onWeb(ctx)
   const world = await seeded(ctx)
   const { season, ravens, herons } = world.ids
-  const log = new RequestLog(ctx.artifact('named-game-unchanged.log'))
   const admin = await apiAs(ctx, world.accounts.seasonAdmin)
   const teamsBefore = await seasonTeams(admin, season)
-  await log.get(admin, `/seasons/${encodeURIComponent(season)}`)
   const gameId = await proposed(
-    log,
     admin,
     world,
     { kind: 'season', id: season },
@@ -339,18 +356,22 @@ async function namedGame(ctx: HarnessContext): Promise<void> {
   expect(await bodyText(web)).not.includes('The opponent is TBD')
   const scorer = await apiAs(ctx, world.accounts.ravensScorekeeper)
   await balls(web, scorer, gameId, 1)
-  // The lineups and the pitch, as the server holds them after the scoring
-  // screen's writes, on the game's own two teams.
-  await log.get(scorer, `/games/${encodeURIComponent(gameId)}/lineups`)
-  await log.get(scorer, `/games/${encodeURIComponent(gameId)}`)
-  expect(await sides(scorer, gameId)).deep.equals({
-    home: ravens,
-    away: herons
+  // The pitch, as the server holds it after the scoring screen's writes, on
+  // the game's own two teams, and the season with no team made.
+  await ctx.checkpoint('named-game-scored', {
+    expect: [{ text: 'Ball' }, { text: 'The opponent is TBD', absent: true }],
+    readBack: async () => {
+      expect(await pitchesOn(scorer, gameId), 'the pitch kept').gt(0)
+      expect(await sides(scorer, gameId)).deep.equals({
+        home: ravens,
+        away: herons
+      })
+      expect(
+        await seasonTeams(admin, season),
+        'the season’s teams'
+      ).deep.equals(teamsBefore)
+    }
   })
-  await log.get(admin, `/seasons/${encodeURIComponent(season)}`)
-  expect(await seasonTeams(admin, season), 'the season’s teams').deep.equals(
-    teamsBefore
-  )
 }
 
 export default defineHarness({
