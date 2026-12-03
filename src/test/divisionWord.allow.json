@@ -392,5 +392,6 @@
   "src/test/teamScheduleFixture.ts:37",
   "src/test/tessFixture.ts:373",
   "src/test/tessFixture.ts:377",
-  "src/test/tessFixture.ts:407"
+  "src/test/tessFixture.ts:407",
+  "src/common/gameRules/**"
 ]
