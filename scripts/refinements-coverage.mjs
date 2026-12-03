@@ -72,7 +72,7 @@ const uiOnly = process.env.TS_REFINEMENTS_UI_ONLY === '1'
 if (uiOnly && serverOnly)
   throw new Error('UI-only coverage requires the finished phase')
 const m1Suites = [
-  'src/migrate/divisionGameRefinements.integration.test.ts',
+  'src/migrate/seasonGameRefinements.integration.test.ts',
   'src/server/schedule/gameRefinements.integration.test.ts',
   'src/server/schedule/gameScopeSocket.integration.test.ts',
   'src/server/schedule/gameApprovals.integration.test.ts',

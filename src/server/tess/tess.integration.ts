@@ -185,7 +185,7 @@ const CASES: Case[] = [
   },
   {
     name: 'a stats question reads the API',
-    text: 'How many runs has Demo Hawks scored in its games this division?',
+    text: 'How many runs has Demo Hawks scored in its games this season?',
     check: turn =>
       toolsUsed(turn).includes('api_get') ? null : 'api_get was not called'
   },
