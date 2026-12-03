@@ -715,16 +715,24 @@ export function makeScoreboardHub(
       })
       if (signedIn.length === 0) return
       const game = await gameScopeOf(room.gameId)
-      const scopes =
-        game == null
-          ? undefined
-          : await visibleScopesForUsers(
-              db,
-              signedIn.map(member => member.userId!)
-            )
+      // A game that has gone takes its timeline viewers with it, as closed:
+      // nobody is refused anything, there is nothing left to see.
+      if (game == null) {
+        for (const member of signedIn)
+          shut(
+            member.socket,
+            SCOREBOARD_CLOSE.closed,
+            'The scoreboard is closed'
+          )
+        return
+      }
+      const scopes = await visibleScopesForUsers(
+        db,
+        signedIn.map(member => member.userId!)
+      )
       for (const member of signedIn) {
-        const seen = scopes?.get(member.userId!)
-        if (game == null || seen == null || !canSeeGame(seen, game))
+        const seen = scopes.get(member.userId!)
+        if (seen == null || !canSeeGame(seen, game))
           shut(
             member.socket,
             SCOREBOARD_CLOSE.notAllowed,
