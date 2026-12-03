@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { markCloudPhone } from './cloudPhone'
 import {
   EMAIL_FIELD,
   PASSWORD_FIELD,
@@ -55,6 +56,12 @@ interface FormOptions {
    * typed after.
    */
   liveAfterMs?: number
+  /**
+   * A Device Farm iPhone (a cloud phone): its Appium driver's tap on the
+   * text "Sign in" lands on the screen's title, and only a tap on the
+   * "Sign in" below the password field reaches the button.
+   */
+  cloud?: boolean
 }
 
 /**
@@ -72,6 +79,8 @@ interface FormState {
   /** The address and password as each send had them. */
   sent: Array<{ email: string; password: string }>
   looked: string[]
+  /** The selectors of the taps that found the form's "Sign in". */
+  signInTaps: unknown[]
 }
 
 function fakeForm(options: FormOptions = {}): {
@@ -87,7 +96,8 @@ function fakeForm(options: FormOptions = {}): {
     error: undefined,
     sends: 0,
     sent: [],
-    looked: []
+    looked: [],
+    signInTaps: []
   }
   let sheetGone = false
   let lostTaps = 0
@@ -179,7 +189,11 @@ function fakeForm(options: FormOptions = {}): {
         ? [{ id: 'Previous' }, { id: 'Next' }, { id: 'Done' }]
         : []
     }),
-    tapOn: async (selector: { text?: string; id?: string }) => {
+    tapOn: async (selector: {
+      text?: string
+      id?: string
+      below?: unknown
+    }) => {
       if (selector.id === 'Done' && toolbarUp) {
         toolbarUp = false
         return
@@ -219,7 +233,12 @@ function fakeForm(options: FormOptions = {}): {
         state.view = 'code'
         state.password = ''
         state.error = undefined
-      } else if (label === 'Sign in' && state.view === 'password') send()
+      } else if (label === 'Sign in' && state.view === 'password') {
+        state.signInTaps.push(selector)
+        // The title above the form, on a cloud iPhone.
+        if (options.cloud === true && selector.below == null) return
+        send()
+      }
     },
     eraseText: async () => {
       if (state.focused === 'email') state.email = ''
@@ -290,6 +309,7 @@ function fakeForm(options: FormOptions = {}): {
             ]
     })
   }
+  if (options.cloud === true) markCloudPhone(device)
   return { device, state }
 }
 
@@ -307,6 +327,87 @@ describe('signing in on any surface', function () {
     expect(odd.test('Account, A. (Bo) Smith+')).equals(true)
     expect(odd.test('Account, AX (Bo) Smith')).equals(false)
     expect(new RegExp(signedInMark({})).test('Account, Anyone')).equals(true)
+  })
+
+  it('taps the button below the password field on a cloud phone, not the title', async function () {
+    const { device, state } = fakeForm({ cloud: true })
+    await signInOnAnySurface(device, ACCOUNT)
+    expect(state.view).equals('home')
+    expect(state.sends).equals(1)
+    expect(state.signInTaps).deep.equals([
+      { text: 'Sign in', below: { id: PASSWORD_FIELD.id } }
+    ])
+  })
+
+  it('sends the form with the keyboard’s action key on a cloud Android phone, never hiding the keyboard', async function () {
+    const { device, state } = fakeForm({
+      cloud: true,
+      android: true,
+      returnSends: true
+    })
+    let hides = 0
+    device.hideKeyboard = async () => {
+      hides++
+    }
+    const keys: unknown[] = []
+    device.pressKey = async (key: unknown) => {
+      keys.push(key)
+      // The password field's action key sends the form (onSubmitEditing).
+      if (state.view === 'password') {
+        state.view = 'home'
+        state.sends++
+      }
+    }
+    let front = 'app.test'
+    device.state = async () => ({ foregroundApp: front })
+    const launches: unknown[] = []
+    device.launchApp = async (options: unknown) => {
+      launches.push(options)
+      front = 'app.test'
+    }
+    await signInOnAnySurface(device, ACCOUNT)
+    expect(state.view).equals('home')
+    expect(hides).equals(0)
+    expect(keys).deep.equals([{ key: 'Enter' }])
+    expect(launches).deep.equals([])
+  })
+
+  it('brings the app back in front before a try on a cloud phone that sent it behind', async function () {
+    const { device, state } = fakeForm({ cloud: true })
+    let front = 'app.test'
+    device.state = async () => ({ foregroundApp: front })
+    const launches: unknown[] = []
+    device.launchApp = async (options: unknown) => {
+      launches.push(options)
+      front = 'app.test'
+    }
+    const tapOn = device.tapOn
+    let first = true
+    device.tapOn = async (selector: { text?: string; below?: unknown }) => {
+      // The first try's tap on the button puts the launcher in front
+      // instead of sending the form.
+      if (first && selector.text === 'Sign in' && selector.below != null) {
+        first = false
+        front = 'launcher'
+        return
+      }
+      return tapOn(selector)
+    }
+    const look = device.assertVisible
+    device.assertVisible = async (selector: { text: string }) => {
+      if (front !== 'app.test') throw new Error('Element not visible')
+      return look(selector)
+    }
+    await signInOnAnySurface(device, ACCOUNT)
+    expect(state.view).equals('home')
+    expect(launches).deep.equals([{ appId: 'app.test', stopApp: false }])
+  })
+
+  it('taps "Sign in" by its text alone on a phone that is not in the cloud', async function () {
+    const { device, state } = fakeForm()
+    await signInOnAnySurface(device, ACCOUNT)
+    expect(state.view).equals('home')
+    expect(state.signInTaps).deep.equals([{ text: 'Sign in' }])
   })
 
   it('signs in at 1280 px, where the sidebar replaces the TeamStation menu', async function () {

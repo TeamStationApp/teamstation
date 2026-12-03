@@ -41,6 +41,7 @@ import { ROOT } from './manifest'
 import {
   BlockedError,
   HarnessError,
+  isAssertion,
   type RunResult,
   type Status,
   writeResult
@@ -486,6 +487,9 @@ export function stackControl(
       })) as FixtureManifest,
     rateLimits: async body => await call('POST', 'rate-limits', body ?? {}),
     restartApi: async () => await call('POST', 'restart-api', {}),
+    valkey: async key =>
+      await call('GET', `valkey?key=${encodeURIComponent(key)}`),
+    store: async state => await call('POST', 'store', { state }),
     serverLog: async since =>
       (
         (await call('GET', `errors?since=${since}`)) as {
@@ -558,15 +562,6 @@ function appKindFor(
   if (platform == null) return undefined
   const kinds = apps.filter(kind => kind.endsWith(`-${platform}`))
   return kinds.length === 1 ? kinds[0] : undefined
-}
-
-/** A check that failed, as opposed to the test itself breaking. */
-function isAssertion(error: Error): boolean {
-  return (
-    error.name === 'AssertionError' ||
-    error.name === 'MaestroError' ||
-    error.message.startsWith('Checkpoint "')
-  )
 }
 
 async function keepEvidence(

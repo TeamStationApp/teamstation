@@ -6,7 +6,7 @@ import { createInterface } from 'node:readline'
 import type { Readable } from 'node:stream'
 
 import { liveVideoDir } from '../../src/server/live/controller'
-import { RemuxError } from './remux'
+import { CAMERA_URL, RemuxError } from './remux'
 
 /**
  * The fake broadcaster on the stack: a camera publishing into the stack's own
@@ -171,9 +171,6 @@ export interface MemberPlan {
 }
 
 const ID = /^[A-Za-z0-9_-]{1,64}$/
-/** `rtmp://host[:port]/<app>/<key>`, as the API answers a camera. */
-const CAMERA_URL =
-  /^rtmps?:\/\/[^/\s]+\/([A-Za-z0-9_-]{1,64})\/([A-Za-z0-9._~-]{1,200})$/
 const SIZE = /^\d{2,4}x\d{2,4}$/
 const MAX_SECONDS = 3600
 /** The events kept for a broadcast: a long one prints one line a stretch, far fewer. */

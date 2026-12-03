@@ -111,6 +111,9 @@ interface Room {
   recheck?: ReturnType<typeof setTimeout>
 }
 
+/** The upgrade header that names a socket's worker on an e2e stack (TS_E2E_WORKER_HEADER=1). */
+export const WORKER_HEADER = 'x-teamstation-worker'
+
 export interface ScoreboardHubOptions {
   db: Kysely<Database>
   store: ScoreboardStore
@@ -133,6 +136,13 @@ export interface ScoreboardHubOptions {
    * setting, read again every `SETTINGS_MS`.
    */
   speedHoldMs?: number
+  /**
+   * Called when a socket has been admitted and joined its game's room, from
+   * which point it is sent what the room is sent. A timeline socket is sent
+   * nothing on joining, so a test waits on this before writing what it
+   * should hear about.
+   */
+  onAdmitted?: (gameId: string, kind: string, timeline: boolean) => void
 }
 
 export interface ScoreboardHub {
@@ -182,6 +192,13 @@ export function makeScoreboardHub(
   const holdReader = setInterval(readHold, SETTINGS_MS)
   holdReader.unref?.()
   const wss = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024 })
+  // On an e2e stack (TS_E2E_WORKER_HEADER=1) a socket's upgrade names the
+  // worker process that holds it, so a test can tell the API's workers apart.
+  if (process.env.TS_E2E_WORKER_HEADER === '1') {
+    wss.on('headers', headers => {
+      headers.push(`${WORKER_HEADER}: ${process.pid}`)
+    })
+  }
   const rooms = new Map<string, Room>()
   const everyone = new Set<Member>()
   /** One hold per game, armed only by a publisher's own pitch speed. */
@@ -623,6 +640,7 @@ export function makeScoreboardHub(
         return { gameId, record, members: new Set(), chain: Promise.resolve() }
       }
       const room = join(gameId, record, member)
+      options.onAdmitted?.(gameId, kind, member.timeline)
       if (kind !== 'publisher' && !member.timeline) {
         enqueue(room, async () => {
           try {

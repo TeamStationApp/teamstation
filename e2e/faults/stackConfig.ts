@@ -1,3 +1,4 @@
+import { createECDH } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 
@@ -30,14 +31,17 @@ import { MODEL_PORT, SPEECH_PATH, SPEECH_PORT } from './standIns'
  * captures, never on to anybody: `smtp` to the mail capture on the loopback
  * (`mailCapture.ts`), from `MAIL_FROM`, its certificate checked against
  * `capture.caFile`; and `push` through the log transport to
- * `capture.pushLog` (`pushCapture.ts`), with no APNs or FCM keys. A
- * `webPush` section is left as it was: it needs no provider's account, and
- * without one no browser can subscribe.
+ * `capture.pushLog` (`pushCapture.ts`), with no APNs or FCM keys. Web Push
+ * needs no provider's account, so a complete `webPush` section is kept; a
+ * stack whose config has none gets a VAPID pair of its own (`makeVapid`),
+ * made on the stack and never written anywhere else, since without one no
+ * browser can subscribe.
  */
 export function standInConfig(
   config: Record<string, unknown>,
   places: string,
-  capture: { caFile?: string; pushLog?: string } = {}
+  capture: { caFile?: string; pushLog?: string } = {},
+  makeVapid: () => { publicKey: string; privateKey: string } = vapidPair
 ): Record<string, unknown> {
   const model = `http://127.0.0.1:${MODEL_PORT}/v1`
   const dictation = (config.dictation ?? {}) as Record<string, unknown>
@@ -75,13 +79,44 @@ export function standInConfig(
     ...(capture.pushLog == null
       ? {}
       : {
-          push: { ...withoutProviders(config.push), logFile: capture.pushLog }
+          push: {
+            ...withoutProviders(config.push),
+            webPush: stackWebPush(config.push, makeVapid),
+            logFile: capture.pushLog
+          }
         })
   }
 }
 
+/** A fresh VAPID pair on P-256, base64url, as the server's Web Push signs with. */
+export function vapidPair(): { publicKey: string; privateKey: string } {
+  const ecdh = createECDH('prime256v1')
+  ecdh.generateKeys()
+  return {
+    publicKey: ecdh.getPublicKey('base64url'),
+    privateKey: ecdh.getPrivateKey('base64url')
+  }
+}
+
+/** The config's `webPush` when complete, else a pair of the stack's own. */
+function stackWebPush(
+  push: unknown,
+  makeVapid: () => { publicKey: string; privateKey: string }
+): Record<string, unknown> {
+  const given = ((push ?? {}) as Record<string, unknown>).webPush as
+    Record<string, unknown> | undefined
+  const whole = ['publicKey', 'privateKey', 'subject'].every(
+    name => typeof given?.[name] === 'string' && given[name] !== ''
+  )
+  if (whole) return given!
+  return { ...makeVapid(), subject: WEB_PUSH_SUBJECT }
+}
+
 /** Who a stack's mail is from: the address `ctx.mail` callers name. */
 export const MAIL_FROM = 'noreply@teamstation.test'
+
+/** Who a stack's Web Push says it is, to the push services. */
+export const WEB_PUSH_SUBJECT = `mailto:${MAIL_FROM}`
 
 /** The mail capture's certificate and key, in this folder beside the server config. */
 export const MAIL_CAPTURE_DIR = '.e2eMailCapture'

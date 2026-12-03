@@ -5,11 +5,16 @@ import { BlockedError } from '../../core/result'
 import type { HarnessContext } from '../../core/spec'
 import {
   type BroadcastStatus,
+  type MediaJob,
   stackApi,
   stackControl,
   stackMedia,
-  untilBroadcast
+  untilBroadcast,
+  untilMediaJob
 } from './stackSpace'
+
+const messageOf = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error)
 
 describe('the stack’s media actions', function () {
   it('sends each action to the remux route and answers what it said', async function () {
@@ -157,5 +162,139 @@ describe('waiting on a broadcast', function () {
         'timed out waiting for the publish'
       )
     }
+  })
+})
+
+describe('the stack’s catalogue and generated media', function () {
+  const job = (over: Partial<MediaJob>): MediaJob => ({
+    id: 'mj1',
+    action: 'test-pattern',
+    state: 'running',
+    done: 0,
+    total: 4,
+    startedAt: 1,
+    updatedAt: 1,
+    ...over
+  })
+
+  it('asks for a long action without waiting, then follows its job to its result', async function () {
+    const sent: Array<Record<string, unknown>> = []
+    const jobs = [
+      job({}),
+      job({ done: 2, updatedAt: 2 }),
+      job({
+        state: 'done',
+        done: 4,
+        updatedAt: 3,
+        result: { videoId: 'vid_1' }
+      })
+    ]
+    const media = stackMedia(
+      {
+        remux: async body => {
+          sent.push(body as Record<string, unknown>)
+          const { action } = body as { action: string }
+          if (action === 'media-job') return jobs.shift()
+          if (action === 'test-pattern' || action === 'recording')
+            return { job: 'mj1' }
+          return { path: '/x', bytes: 1, id: 'tp1' }
+        }
+      },
+      { jobEveryMs: 1 }
+    )
+    expect(
+      await media.testPattern({
+        gameId: 'gam_1',
+        label: 'Home',
+        startAt: '2026-12-02T00:00:00Z'
+      })
+    ).deep.equals({ videoId: 'vid_1' })
+    jobs.push(
+      job({
+        state: 'done',
+        result: { videoId: 'vid_2', durationSec: 120, bytes: 9 }
+      })
+    )
+    expect(
+      await media.recording({
+        gameId: 'gam_1',
+        title: 'Home Plate',
+        startAt: '2026-12-02T00:00:00Z',
+        seconds: 120
+      })
+    ).deep.equals({ videoId: 'vid_2', durationSec: 120, bytes: 9 })
+    expect(sent[0]).deep.equals({
+      action: 'test-pattern',
+      gameId: 'gam_1',
+      label: 'Home',
+      startAt: '2026-12-02T00:00:00Z',
+      wait: false
+    })
+    expect(sent[1]).deep.equals({ action: 'media-job', id: 'mj1' })
+    expect(sent.find(one => one.action === 'recording')).deep.include({
+      wait: false
+    })
+
+    await media.testPatternLive({
+      url: 'rtmp://x/live/k',
+      label: 'Home',
+      seconds: 60
+    })
+    await media.still({
+      width: 1,
+      height: 1,
+      source: 'testsrc2',
+      path: '/s.png'
+    })
+    await media.clip({
+      width: 2,
+      height: 2,
+      fps: 1,
+      seconds: 1,
+      path: '/c.mp4'
+    })
+    await media.blob({ bytes: 3, path: '/b' })
+    expect(sent.slice(-4).map(one => one.action)).deep.equals([
+      'test-pattern-live',
+      'still',
+      'clip',
+      'blob'
+    ])
+  })
+
+  it('names a job that failed, and one that stopped moving', async function () {
+    const failed = await untilMediaJob(
+      { mediaJob: async () => job({ state: 'failed', error: 'no Space' }) },
+      'mj1',
+      'the test pattern’s Home'
+    ).catch(messageOf)
+    expect(failed).equals(
+      'the test pattern’s Home failed on the stack: no Space'
+    )
+    const stuck = await untilMediaJob(
+      { mediaJob: async () => job({ done: 1 }) },
+      'mj1',
+      'the recording Home Plate',
+      { stallMs: 5, everyMs: 2 }
+    ).catch(messageOf)
+    expect(stuck).equals(
+      'the recording Home Plate stopped moving on the stack: 1 of 4 done, nothing for 0 s'
+    )
+  })
+
+  it('waits as long as the job keeps moving', async function () {
+    let at = 0
+    const answer = await untilMediaJob(
+      {
+        mediaJob: async () =>
+          ++at < 5
+            ? job({ updatedAt: at })
+            : job({ state: 'done', result: 'ok' })
+      },
+      'mj1',
+      'the copy',
+      { stallMs: 1, everyMs: 2 }
+    )
+    expect(answer).equals('ok')
   })
 })

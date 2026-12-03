@@ -11,6 +11,8 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { createClient } from 'redis'
+
 import { asJevControl, JevStub } from '../core/jevStub'
 import { PLACES_ANSWERS, startPlacesStub } from '../core/placesStub'
 import { ApiLogTail } from './apiLog'
@@ -24,6 +26,7 @@ import {
   type StackDatabase,
   stackDatabase
 } from './database'
+import { stackGeneratedMedia } from './generatedMedia'
 import {
   MailStore,
   signInLogger,
@@ -39,12 +42,20 @@ import {
 import { type FaultProxy, requestLogLine, startFaultProxy } from './proxy'
 import { PushCapture } from './pushCapture'
 import {
+  type RemuxActions,
   RemuxError,
   type RemuxHandler,
+  runBelowTheStack,
   stackRemux,
   stackServerConfig
 } from './remux'
 import { captureOf } from './stackConfig'
+import {
+  indexReader,
+  type MediaCatalogue,
+  readCatalogue,
+  stackCatalogueMedia
+} from './stackMedia'
 import {
   beaconRoute,
   delayFor,
@@ -56,6 +67,7 @@ import {
   type StandIns,
   startStandIns
 } from './standIns'
+import { stackTestPatternLive } from './testPatternLive'
 
 /**
  * The fault server a droplet stack runs between Caddy and its API, with the
@@ -386,6 +398,113 @@ function captureRoute(
   }
 }
 
+/** One key of the stack's Valkey, as `GET /__e2e/valkey?key=` reads it. */
+export interface ValkeyKey {
+  key: string
+  /** Valkey's TYPE: `string`, `hash`, `list`, `set`, `zset`, or `none` for a missing key. */
+  type: string
+  /** The value by its type (a hash as an object, a list or set as an array); null when missing. */
+  value: unknown
+  /** PTTL: milliseconds left, -1 with no expiry, -2 for a missing key. */
+  pttl: number
+}
+
+/** Reads keys of the stack's Valkey for the `valkey` route. */
+export interface ValkeyReader {
+  read: (key: string) => Promise<ValkeyKey>
+  close: () => Promise<void>
+}
+
+/** How long a read waits for a reconnecting Valkey client to be ready. */
+const READY_WAIT_MS = 3000
+
+/**
+ * A reader on the Valkey at `url` (the stack's, from its server config),
+ * connected on its first read. While Valkey is stopped (a store outage) a
+ * read fails within READY_WAIT_MS and the route says so; just after it is
+ * back, a read waits for the client's reconnect instead of failing.
+ */
+export function valkeyReader(url: string): ValkeyReader {
+  let client: ReturnType<typeof createClient> | undefined
+  const connected = async (): Promise<ReturnType<typeof createClient>> => {
+    if (client == null) {
+      client = createClient({
+        url,
+        disableOfflineQueue: true,
+        socket: { connectTimeout: 2000, reconnectStrategy: () => 500 }
+      })
+      // A stopped Valkey is expected during an outage; reads report it.
+      client.on('error', () => undefined)
+      await client.connect()
+    }
+    return client
+  }
+  return {
+    read: async key => {
+      const c = await connected()
+      // Just after a store outage the client is still reconnecting, and with
+      // no offline queue a command fails at once: give it a moment.
+      if (!c.isReady) {
+        await new Promise<void>(resolve => {
+          const timer = setTimeout(resolve, READY_WAIT_MS)
+          c.once('ready', () => {
+            clearTimeout(timer)
+            resolve()
+          })
+        })
+      }
+      const type = await c.type(key)
+      const value =
+        type === 'string'
+          ? await c.get(key)
+          : type === 'hash'
+            ? await c.hGetAll(key)
+            : type === 'list'
+              ? await c.lRange(key, 0, -1)
+              : type === 'set'
+                ? await c.sMembers(key)
+                : type === 'zset'
+                  ? await c.zRangeWithScores(key, 0, -1)
+                  : null
+      return { key, type, value, pttl: await c.pTTL(key) }
+    },
+    close: async () => {
+      await client?.quit().catch(() => undefined)
+      client = undefined
+    }
+  }
+}
+
+/** GET /__e2e/valkey?key=: one key of the stack's Valkey, or why it can't be read. */
+function valkeyRoute(
+  res: ServerResponse,
+  url: URL,
+  valkey: ValkeyReader | undefined
+): void {
+  const key = url.searchParams.get('key')
+  if (key == null || key === '') {
+    json(res, 400, { error: 'valkey needs ?key=' })
+    return
+  }
+  if (valkey == null) {
+    json(res, 501, {
+      error:
+        "this fault server has no Valkey: its checkout's serverConfig.json names no redis.url"
+    })
+    return
+  }
+  valkey.read(key).then(
+    read => {
+      json(res, 200, read)
+    },
+    (error: unknown) => {
+      json(res, 503, {
+        error: `the stack's Valkey did not answer: ${error instanceof Error ? error.message : String(error)}`
+      })
+    }
+  )
+}
+
 /** The /__e2e/ routes, for `startFaultProxy`'s `control`. */
 export function controlRoutes(
   proxy: () => FaultProxy,
@@ -397,7 +516,8 @@ export function controlRoutes(
   database?: StackDatabase,
   remux?: RemuxHandler,
   apiLog?: ApiLogTail,
-  captures?: Captures
+  captures?: Captures,
+  valkey?: ValkeyReader
 ): (req: IncomingMessage, res: ServerResponse) => boolean {
   return (req, res) => {
     if (pages != null && isPagesRequest(req)) {
@@ -444,6 +564,8 @@ export function controlRoutes(
       apiLogRoute(res, apiLog, since)
     } else if ((route === 'mail' || route === 'push') && req.method === 'GET') {
       captureRoute(route, res, captures, url, since)
+    } else if (route === 'valkey' && req.method === 'GET') {
+      valkeyRoute(res, url, valkey)
     } else if (route === 'seed' && req.method === 'POST') {
       seedRoute(req, res, seed)
     } else if (
@@ -510,6 +632,8 @@ export interface FaultServerOptions {
   remux?: (pages: PagesStandIn) => RemuxHandler
   /** The API's log file, for `api-log`; without it the route answers 501. */
   apiLog?: string
+  /** The stack's Valkey, for `valkey`; without it the route answers 501. */
+  valkey?: ValkeyReader
   /**
    * The mail capture's SMTP listener and the certificate its STARTTLS
    * offers (`mailCapture.ts`); without it `mail` answers 501 and the health
@@ -611,7 +735,8 @@ export async function startFaultServer(
       options.database,
       options.remux?.(pages),
       apiLog,
-      captures
+      captures,
+      options.valkey
     ),
     ...(standIns == null
       ? {}
@@ -654,6 +779,7 @@ export async function startFaultServer(
       places?.server.close()
       await standIns?.close()
       await options.database?.close()
+      await options.valkey?.close()
       await proxy.close()
     }
   }
@@ -711,6 +837,22 @@ export function capturesFromConfig(
   }
 }
 
+/** The stack's Valkey, as its checkout's serverConfig.json names it (`redis.url`), or none. */
+export function valkeyFromConfig(checkout: string): { valkey?: ValkeyReader } {
+  let url: unknown
+  try {
+    const config = JSON.parse(
+      readFileSync(join(checkout, 'serverConfig.json'), 'utf8')
+    ) as { redis?: { url?: unknown } }
+    url = config.redis?.url
+  } catch {
+    return {}
+  }
+  return typeof url === 'string' && url !== ''
+    ? { valkey: valkeyReader(url) }
+    : {}
+}
+
 /**
  * The command line's options. With `DATABASE_URL` set, the seed route seeds
  * that database from the checkout the server runs from (`--checkout`, by
@@ -759,6 +901,7 @@ export function parseFaultServerArgs(
       : { places: hostPort(values['--places'], '--places') }),
     token: readFileSync(values['--token-file'], 'utf8').trim(),
     apiLog: values['--api-log'] ?? join(checkout, '..', 'log', 'api.log'),
+    ...valkeyFromConfig(checkout),
     ...(database == null
       ? {}
       : {
@@ -771,9 +914,47 @@ export function parseFaultServerArgs(
         checkout,
         database,
         pages,
-        stackBroadcasts(checkout, () => stackServerConfig(checkout))
+        stackMediaFamily(checkout, database, env, pages)
       ),
     ...capturesFromConfig(checkout)
+  }
+}
+
+/**
+ * The `remux` route's actions beside its own: the fake broadcaster
+ * (`broadcast.ts`), the catalogue's test pattern and recordings
+ * (`stackMedia.ts`), the test pattern sent live (`testPatternLive.ts`, which
+ * answers `broadcast-status` and `broadcast-stop` for its own ids too), and
+ * small generated files (`generatedMedia.ts`).
+ */
+export function stackMediaFamily(
+  checkout: string,
+  database: StackDatabase | undefined,
+  env: { DATABASE_URL?: string; E2E_MEDIA_BUCKET?: string },
+  pages: PagesStandIn
+): RemuxActions {
+  const databaseUrl = env.DATABASE_URL
+  const config = (): ReturnType<typeof stackServerConfig> =>
+    stackServerConfig(checkout)
+  const catalogue = (): MediaCatalogue =>
+    readCatalogue(checkout, env.E2E_MEDIA_BUCKET)
+  const index = indexReader(
+    catalogue,
+    async (input, init) => await fetch(input, init)
+  )
+  const broadcasts = stackBroadcasts(checkout, config)
+  return {
+    ...broadcasts,
+    ...stackCatalogueMedia({
+      catalogue,
+      config,
+      ...(database == null ? {} : { database }),
+      ...(databaseUrl == null || databaseUrl === '' ? {} : { databaseUrl }),
+      index,
+      run: runBelowTheStack
+    }),
+    ...stackGeneratedMedia({ pages, config, run: runBelowTheStack }),
+    ...stackTestPatternLive({ catalogue, index, config, broadcasts })
   }
 }
 

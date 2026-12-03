@@ -433,6 +433,29 @@ export const SENTENCE_RULES: ReadonlyArray<{
   say still wins.`
   },
   {
+    name: 'A CAUGHT FOUL AND NO PLACE',
+    // "On the foul popout" with nowhere said. "Foul" alone opens the place
+    // section, whose fouls all have a direction: the model gave the catch
+    // one it made up (the left fielder credited), or sent the out as an
+    // empty gameFlow override (e2e dictation E21, 3 of 7 runs).
+    said: transcript =>
+      /\bfoul\b/i.test(transcript) &&
+      /\b(?:pop ?outs?|popups?|pop(?:s|ped)? (?:up|out)|fl(?:y|ies|ied) out|caught|catch(?:es)?)\b/i.test(
+        transcript
+      ) &&
+      !/\b(?:left|right|center|centre|middle|line|side|shy|deep|shallow|past|warning|track|seats|stands|fence|wall|pitcher|catcher|baseman|shortstop|fielder)\b/i.test(
+        transcript
+      ),
+    rule: `- A caught foul the scorer does not place (no part of the field, no base
+  it came down near, no fielder) is ballInPlay with trajectory popup and no
+  direction, depth or fielder, then result field_out with outBy catch and
+  foulCaught, then any runner's move. Never invent a direction: the game
+  credits the catch. The out is that result call, never a gameFlow call.
+  "The runner on second tags up to third on the foul popout" is ballInPlay
+  popup, result field_out with outBy catch and foulCaught, and
+  runnerMovement of the "On second" runner to 3B.`
+  },
+  {
     name: "A FIELDER'S CHOICE AND NO KIND OF BALL",
     said: transcript =>
       /\bfielder['’]?s? choice\b/i.test(transcript) &&
@@ -1558,6 +1581,22 @@ export class Interpretation {
       }
       const action = this.onlyDefenders(cleaned.action)
       if (action.type === 'gameFlow' && action.kind === 'closePlay') continue
+      // An override that sets nothing scores nothing: sent for a play, it
+      // would lose the play without a word, so it goes back as a problem.
+      if (
+        action.type === 'gameFlow' &&
+        action.kind === 'override' &&
+        Object.entries(action).every(
+          ([key, value]) => key === 'type' || key === 'kind' || value == null
+        )
+      ) {
+        this.dropped.push({
+          code: 'malformed',
+          message: 'An override that sets nothing was ignored'
+        })
+        kept++
+        continue
+      }
       // A runner's move is the same move for the same runner, base and
       // outcome, whatever fielders it names.
       const move = moveOf(action)

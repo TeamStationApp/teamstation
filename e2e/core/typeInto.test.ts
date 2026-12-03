@@ -1,8 +1,10 @@
 import { expect } from 'chai'
 
+import { markCloudPhone } from './cloudPhone'
 import {
   readTextField,
   readTextFields,
+  textFieldState,
   textFieldValue,
   typeInto,
   typeIntoField,
@@ -228,8 +230,42 @@ describe('typeIntoField', function () {
       { focusMs: 20, anyFocusMs: 10 }
     )
     expect(taps[0]).deep.equals({ text: 'E-mail address' })
-    // Short on the read-back: typed again, a character at a time.
-    expect(typed).deep.equals(['abc', 'a', 'b', 'c'])
+    // Short on the read-back: the first key alone and the rest whole, still
+    // short, so typed again a character at a time.
+    expect(typed).deep.equals(['abc', 'a', 'bc', 'a', 'b', 'c'])
+  })
+
+  it('types the first key alone and the rest whole when the empty field dropped the keys after its first', async function () {
+    const typed: string[] = []
+    let held = ''
+    await typeIntoField(
+      {
+        hierarchy: async () => ({ children: [{ text: 'E-mail address' }] }),
+        hierarchyRaw: async () =>
+          `<XCUIElementTypeTextField name="E-mail address" value="${held}"/>`,
+        tapOn: async () => undefined,
+        eraseText: async () => {
+          held = ''
+        },
+        // The field redraws on its first key and loses the next three.
+        inputText: async (value: { text: string }) => {
+          typed.push(value.text)
+          held +=
+            held === '' && value.text.length > 1
+              ? value.text.slice(0, 1) + value.text.slice(4)
+              : value.text
+        }
+      },
+      FIELD,
+      'probe.typing@example.com',
+      { focusMs: 20, anyFocusMs: 10 }
+    )
+    expect(held).equals('probe.typing@example.com')
+    expect(typed).deep.equals([
+      'probe.typing@example.com',
+      'p',
+      'robe.typing@example.com'
+    ])
   })
 
   it('taps once more when another field keeps focus, then fails without typing', async function () {
@@ -361,7 +397,9 @@ describe('typeIntoField on a field that never takes text', function () {
         slowTypingMs: 10000
       })
     )
-    expect(keys).length(1 + SECRET.length)
+    // The whole string, the first key alone (never shown, so not the rest),
+    // then every key.
+    expect(keys).length(2 + SECRET.length)
     expect(failure?.message).equals(
       'Password never took the text typed into it: after typing it one key at a time it reads back 0 characters, not the 12 typed'
     )
@@ -570,5 +608,162 @@ describe('typeIntoField under the keyboard', function () {
     }
     expect(failure?.message).equals('Element not found: id login-password')
     expect(calls).deep.equals([])
+  })
+})
+
+describe('textFieldState', function () {
+  it("reads a field's value and the placeholder an empty one shows", function () {
+    expect(
+      textFieldState(
+        '<XCUIElementTypeTextField value="parent@example.com" name="login-email" label="E-mail address" placeholderValue="parent@example.com"/>',
+        'login-email'
+      )
+    ).deep.equals({
+      value: 'parent@example.com',
+      placeholder: 'parent@example.com'
+    })
+    expect(
+      textFieldState(
+        '<XCUIElementTypeSecureTextField name="login-password" placeholderValue=""/>',
+        'login-password'
+      )
+    ).deep.equals({ value: '', placeholder: '' })
+    expect(textFieldState('<XCUIElementTypeButton name="x"/>', 'x')).equals(
+      undefined
+    )
+    expect(
+      textFieldState(
+        JSON.stringify({
+          nodes: [{ identifier: 'E-mail address', value: 'a' }]
+        }),
+        'E-mail address'
+      )
+    ).deep.equals({ value: 'a' })
+  })
+})
+
+describe('typeIntoField on a cloud phone', function () {
+  const EMAIL = { id: 'login-email', name: 'E-mail address' }
+  const ADDRESS = 'e2e+team-example.test-coach@example.tst'
+  const PLACEHOLDER = 'parent@example.com'
+  const TIMING = {
+    focusMs: 20,
+    anyFocusMs: 10,
+    slowTypingMs: 5000,
+    readBackMs: 300
+  }
+
+  /**
+   * A Device Farm iPhone's e-mail field under maestro-d 3.4.7: eraseText
+   * erases nothing, typing appends, `\b` deletes, and `drops` says how
+   * many characters each whole string loses, by try.
+   */
+  function cloudField(options: { held?: string; drops?: number[] } = {}): {
+    device: Record<string, any>
+    typed: string[]
+  } {
+    let value = options.held ?? ''
+    let tries = 0
+    const typed: string[] = []
+    const device: Record<string, any> = {
+      hierarchy: async () => ({ children: [{ id: EMAIL.id }] }),
+      hierarchyRaw: async () =>
+        `<XCUIElementTypeTextField value="${value === '' ? PLACEHOLDER : value}" name="login-email" placeholderValue="${PLACEHOLDER}"/>`,
+      tapOn: async () => undefined,
+      eraseText: async () => undefined,
+      inputText: async ({ text }: { text: string }) => {
+        typed.push(text)
+        if (text !== '' && text.replaceAll('\b', '') === '') {
+          value = value.slice(0, Math.max(0, value.length - text.length))
+          return
+        }
+        const drop = options.drops?.[tries++] ?? 0
+        value += text.slice(0, text.length - drop)
+      }
+    }
+    markCloudPhone(device)
+    return { device, typed }
+  }
+
+  it('types the whole string once when the field takes it', async function () {
+    const { device, typed } = cloudField()
+    await typeIntoField(device, EMAIL, ADDRESS, TIMING)
+    expect(typed).deep.equals([ADDRESS])
+  })
+
+  it('empties a field the driver did not erase before typing', async function () {
+    const { device, typed } = cloudField({ held: ADDRESS })
+    await typeIntoField(device, EMAIL, ADDRESS, TIMING)
+    expect(typed).deep.equals(['\b'.repeat(ADDRESS.length + 8), ADDRESS])
+  })
+
+  it('retypes the whole string, never one key at a time, when it read back short', async function () {
+    const { device, typed } = cloudField({ drops: [2, 0] })
+    await typeIntoField(device, EMAIL, ADDRESS, TIMING)
+    expect(typed).deep.equals([
+      ADDRESS,
+      '\b'.repeat(ADDRESS.length - 2 + 8),
+      ADDRESS
+    ])
+  })
+
+  it('waits for a read-back that lags, without typing again', async function () {
+    const { device, typed } = cloudField()
+    let reads = 0
+    const raw = device.hierarchyRaw as () => Promise<string>
+    device.hierarchyRaw = async () => {
+      reads++
+      // The first reads after typing still show the placeholder.
+      return reads <= 3
+        ? `<XCUIElementTypeTextField value="${PLACEHOLDER}" name="login-email" placeholderValue="${PLACEHOLDER}"/>`
+        : await raw()
+    }
+    await typeIntoField(device, EMAIL, ADDRESS, TIMING)
+    expect(typed).deep.equals([ADDRESS])
+    expect(reads).greaterThan(3)
+  })
+
+  it('fails within its budget, naming the field and not the text, when every try is short', async function () {
+    const { device, typed } = cloudField({ drops: Array(50).fill(3) })
+    const started = Date.now()
+    let failure: Error | undefined
+    try {
+      await typeIntoField(device, EMAIL, ADDRESS, {
+        ...TIMING,
+        slowTypingMs: 300,
+        readBackMs: 50
+      })
+    } catch (error) {
+      failure = error as Error
+    }
+    expect(failure?.message).matches(
+      /^E-mail address never took the text typed into it: (typed whole [0-9]+ times, it reads back 36 characters, not the 39 typed|typing it whole again ran past 0[.]3 s, [0-9]+ tries in)$/
+    )
+    expect(failure?.message).not.contains(ADDRESS)
+    expect(typed.filter(text => text.length === 1)).deep.equals([])
+    expect(Date.now() - started).lessThan(5000)
+  })
+
+  it('leaves a phone that is not in the cloud typing one key at a time', async function () {
+    const keys: string[] = []
+    let reads = 0
+    await typeIntoField(
+      {
+        hierarchy: async () => ({ children: [{ id: EMAIL.id }] }),
+        hierarchyRaw: async () =>
+          `<XCUIElementTypeTextField value="${reads++ === 0 ? 'ab' : 'abc'}" name="login-email"/>`,
+        tapOn: async () => undefined,
+        eraseText: async () => undefined,
+        inputText: async ({ text }: { text: string }) => {
+          keys.push(text)
+        }
+      },
+      EMAIL,
+      'abc',
+      TIMING
+    )
+    // The first key alone does not read back as itself, so the rest is
+    // never sent whole: one key at a time.
+    expect(keys).deep.equals(['abc', 'a', 'a', 'b', 'c'])
   })
 })

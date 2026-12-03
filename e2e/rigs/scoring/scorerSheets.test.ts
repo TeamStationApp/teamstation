@@ -223,6 +223,25 @@ describe('scorerSheets', function () {
       box(0, 0, 9, 9)
     )
     expect(() => windowOf([{}])).throws('no bounds')
+    // Android: no Window node, and the status bar may come first.
+    expect(
+      windowOf([
+        {},
+        {
+          id: 'com.android.systemui:id/status_bar',
+          bounds: box(0, 0, 1080, 132)
+        },
+        { bounds: box(0, 0, 1080, 2400) },
+        { text: 'Open scoring menu', bounds: box(900, 132, 126, 126) }
+      ])
+    ).deep.equals(box(0, 0, 1080, 2400))
+    // A Window node wins over a larger node.
+    expect(
+      windowOf([
+        { bounds: box(0, 0, 99, 99) },
+        { type: 'Window', bounds: box(0, 0, 9, 9) }
+      ])
+    ).deep.equals(box(0, 0, 9, 9))
     const nodes: Node[] = [
       { text: 'Done', bounds: box(0, 0) },
       { id: 'MoreMenuButton', text: 'More', bounds: box(0, 0) },

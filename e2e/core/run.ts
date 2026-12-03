@@ -35,6 +35,7 @@ import {
   BlockedError,
   exitCodeFor,
   HarnessError,
+  isAssertion,
   type RunResult,
   type Status,
   writeResult
@@ -113,18 +114,6 @@ async function keepEvidence(
 
 /** A checkpoint the scenario recorded as failed, without throwing. */
 class CheckpointFailure extends Error {}
-
-/**
- * A check that failed, as opposed to the test itself breaking. A crash under a fault
- * goes red without proving any layer saw it.
- */
-function isAssertion(error: Error): boolean {
-  return (
-    error.name === 'AssertionError' ||
-    error.name === 'MaestroError' ||
-    error.message.startsWith('Checkpoint "')
-  )
-}
 
 /** Breaks the screen just before a checkpoint looks at it. */
 async function applyFault(

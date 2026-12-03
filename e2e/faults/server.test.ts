@@ -22,6 +22,7 @@ import { stackControl } from '../core/harness'
 import { stackDatabase } from './database'
 import { MAIL_PORT } from './mailCapture'
 import { PagesStandIn } from './pages'
+import type { ValkeyReader } from './server'
 import {
   capturesFromConfig,
   fixtureSeeder,
@@ -31,6 +32,11 @@ import {
   startFaultServer
 } from './server'
 import { MAIL_FROM, makeMailCert, standInConfig } from './stackConfig'
+
+const messageOf = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error)
+const statusOf = (error: unknown): unknown =>
+  (error as { status?: unknown }).status
 
 const TOKEN = 'a'.repeat(64)
 
@@ -862,12 +868,34 @@ describe('the fault server’s command line', function () {
     expect(await act({ action: 'ingest-files', videoId: 'vid_1' })).deep.equals(
       { live: { port: 1936 }, names: [], master: '' }
     )
+    // The media family's actions are the route's too.
+    const refusal = await act({ action: 'none' }).catch(messageOf)
+    for (const action of [
+      'test-pattern',
+      'test-pattern-live',
+      'recording',
+      'media-job',
+      'still',
+      'clip',
+      'blob',
+      'broadcast-status',
+      'broadcast-stop'
+    ]) {
+      expect(refusal).contains(action)
+    }
+    // A broadcast's id the live test pattern does not know is the broadcaster's.
+    expect(
+      await act({ action: 'broadcast-status', id: 'bc1' }).catch(statusOf)
+    ).equals(404)
+    expect(
+      await act({ action: 'test-pattern', gameId: 'g' }).catch(statusOf)
+    ).equals(400)
   })
 
   it('reads its options and the token from its file', function () {
     const file = join(mkdtempSync(join(tmpdir(), 'e2e-faults-')), 'token')
     writeFileSync(file, `${TOKEN}\n`)
-    const { remux, ...parsed } = parseFaultServerArgs(
+    const { remux, valkey, ...parsed } = parseFaultServerArgs(
       [
         '--listen',
         '127.0.0.1:9200',
@@ -881,6 +909,9 @@ describe('the fault server’s command line', function () {
       {}
     )
     expect(typeof remux).equals('function')
+    // The Valkey reader comes from the checkout's serverConfig.json when it
+    // names redis.url (valkeyFromConfig's own test); it connects on its first read.
+    expect(valkey == null || typeof valkey.read === 'function').equals(true)
     expect(parsed).deep.equals({
       listen: { host: '127.0.0.1', port: 9200 },
       target: 'http://127.0.0.1:9100',
@@ -1240,5 +1271,116 @@ describe('the fault server’s database routes', function () {
     expect(closed).equals(1)
     // A query after closing opens a pool again.
     await database.query('SELECT 2', [])
+  })
+})
+
+describe('the fault server’s Valkey route', function () {
+  const ask = async (
+    url: string,
+    valkey?: ValkeyReader
+  ): Promise<{ status: number; body: any }> => {
+    const { controlRoutes } = await import('./server')
+    const route = controlRoutes(
+      () => {
+        throw new Error('unused')
+      },
+      TOKEN,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      valkey
+    )
+    const req = Object.assign(new PassThrough(), {
+      url,
+      method: 'GET',
+      headers: { authorization: `Bearer ${TOKEN}` }
+    })
+    return await new Promise(resolve => {
+      let status = 0
+      const res = {
+        writeHead: (code: number) => {
+          status = code
+        },
+        end: (text: string) => {
+          resolve({ status, body: JSON.parse(text) })
+        }
+      }
+      route(req as never, res as never)
+    })
+  }
+  const reader = (read: ValkeyReader['read']): ValkeyReader => ({
+    read,
+    close: async () => undefined
+  })
+
+  it('reads one key: its type, value and PTTL', async function () {
+    const keys: string[] = []
+    const answer = await ask(
+      '/__e2e/valkey?key=scoreboard%3Ag1',
+      reader(async key => {
+        keys.push(key)
+        return { key, type: 'hash', value: { homeScore: '8' }, pttl: 7199000 }
+      })
+    )
+    expect(keys).deep.equals(['scoreboard:g1'])
+    expect(answer).deep.equals({
+      status: 200,
+      body: {
+        key: 'scoreboard:g1',
+        type: 'hash',
+        value: { homeScore: '8' },
+        pttl: 7199000
+      }
+    })
+  })
+
+  it('asks for a key, says when it has no Valkey, and 503s a Valkey that is down', async function () {
+    expect(
+      (
+        await ask(
+          '/__e2e/valkey',
+          reader(async () => await Promise.reject(new Error('x')))
+        )
+      ).status
+    ).equals(400)
+    const none = await ask('/__e2e/valkey?key=k')
+    expect(none.status).equals(501)
+    expect(none.body.error).includes('no Valkey')
+    const down = await ask(
+      '/__e2e/valkey?key=k',
+      reader(
+        async () => await Promise.reject(new Error('connect ECONNREFUSED'))
+      )
+    )
+    expect(down.status).equals(503)
+    expect(down.body.error).includes('ECONNREFUSED')
+  })
+
+  it('takes the stack’s Valkey from its checkout’s server config, or none', async function () {
+    const { valkeyFromConfig } = await import('./server')
+    const { mkdtempSync, writeFileSync, rmSync } = await import('node:fs')
+    const { tmpdir } = await import('node:os')
+    const path = await import('node:path')
+    const join = path.join.bind(path)
+    const dir = mkdtempSync(join(tmpdir(), 'valkey-config-'))
+    try {
+      expect(valkeyFromConfig(dir)).deep.equals({})
+      writeFileSync(join(dir, 'serverConfig.json'), JSON.stringify({}))
+      expect(valkeyFromConfig(dir)).deep.equals({})
+      writeFileSync(
+        join(dir, 'serverConfig.json'),
+        JSON.stringify({ redis: { url: 'redis://127.0.0.1:6379' } })
+      )
+      const found = valkeyFromConfig(dir)
+      expect(found.valkey).not.equals(undefined)
+      await found.valkey?.close()
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })

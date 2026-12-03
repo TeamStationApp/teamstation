@@ -86,6 +86,8 @@ interface Worker {
   base: string
   ws: string
   store: ScoreboardStore
+  /** The sockets the hub has admitted, as `gameId kind[ timeline]`. */
+  admitted: string[]
   close: () => Promise<void>
 }
 
@@ -132,6 +134,7 @@ describe('the board timeline', function () {
     const subscriber = makeScoreboardSubscriber(client, quiet)
     await subscriber.connect()
     const store = makeScoreboardStore({ client, prefix, now })
+    const admitted: string[] = []
     const hub = makeScoreboardHub({
       db: options.db ?? db,
       store,
@@ -142,7 +145,10 @@ describe('the board timeline', function () {
       speedHoldMs: HOUR,
       checkMs: options.checkMs,
       starvedCheckMs: options.starvedCheckMs,
-      starvedCloseMs: options.starvedCloseMs
+      starvedCloseMs: options.starvedCloseMs,
+      onAdmitted: (gameId, kind, timeline) => {
+        admitted.push(`${gameId} ${kind}${timeline ? ' timeline' : ''}`)
+      }
     })
     const app = express()
     app.use(withActor(db))
@@ -161,6 +167,7 @@ describe('the board timeline', function () {
       base: `http://127.0.0.1:${port}/api/v1`,
       ws: `ws://127.0.0.1:${port}/api/v1/scoreboard`,
       store,
+      admitted,
       close: async () => {
         await close()
         server.closeAllConnections()
@@ -396,7 +403,7 @@ describe('the board timeline', function () {
   })
 
   after(async function () {
-    await dropPrefix('ts-test')
+    if (prefix !== '') await dropPrefix(prefix)
     await drop?.()
   })
 
@@ -1383,6 +1390,9 @@ describe('the board timeline', function () {
         `${one.ws}/${gameId}/socket?timeline=1`,
         runner
       )
+      await until('the listener admitted', () =>
+        one.admitted.includes(`${gameId} viewer timeline`)
+      )
 
       const score = await scorer(gameId, overHttp(two))
       clock += 1000
@@ -1402,6 +1412,11 @@ describe('the board timeline', function () {
       const orphan = await opened(
         `${one.ws}/${doomed}/socket?timeline=1`,
         runner
+      )
+      // Deleted once it is in: mid-admission, it would be refused (4403)
+      // as a game it may not see, not closed with its game.
+      await until('the orphan admitted', () =>
+        one.admitted.includes(`${doomed} viewer timeline`)
       )
       await db.deleteFrom('games').where('id', '=', doomed).execute()
       expect(await orphan.closed).equals(4404)

@@ -58,6 +58,7 @@ describe('the scoreboard store', function () {
   let subscriber: ScoreboardClient
   let heard: string[] = []
   const opened: ScoreboardClient[] = []
+  const prefixes: string[] = []
 
   before(async function () {
     await requireRedis()
@@ -65,6 +66,7 @@ describe('the scoreboard store', function () {
 
   beforeEach(async function () {
     prefix = testPrefix()
+    prefixes.push(prefix)
     S = Math.floor(Date.now() / 1000) * 1000
     clock = S
     ;({ client, store } = await testStore(prefix, () => clock))
@@ -79,7 +81,7 @@ describe('the scoreboard store', function () {
 
   after(async function () {
     for (const one of opened) if (one.isOpen) await one.close()
-    await dropPrefix('ts-test')
+    for (const one of prefixes) await dropPrefix(one)
   })
 
   /** Every message published so far, once they have all arrived. */

@@ -154,11 +154,23 @@ export interface Scorer {
   texts: () => Promise<string[]>
 }
 
-/** The screen's own window, in the hierarchy's units. */
+/**
+ * The screen's own window, in the hierarchy's units: the `Window` node, or,
+ * in a tree with none (Android's), the largest bounded node. Android lists
+ * its windows in no fixed order, and the first may be the status bar
+ * (1080×132), which would put every control below it off the window.
+ */
 export function windowOf(nodes: Node[]): NonNullable<Node['bounds']> {
-  const window =
-    nodes.find(node => node.type === 'Window')?.bounds ??
-    nodes.find(node => node.bounds != null)?.bounds
+  const named = nodes.find(node => node.type === 'Window')?.bounds
+  if (named != null) return named
+  let window: Node['bounds']
+  for (const node of nodes) {
+    const b = node.bounds
+    if (b == null) continue
+    if (window == null || b.width * b.height > window.width * window.height) {
+      window = b
+    }
+  }
   if (window == null) throw new Error('The screen has no bounds')
   return window
 }

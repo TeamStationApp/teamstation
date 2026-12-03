@@ -84,11 +84,12 @@ export async function createMigratedDatabase(
   schema: Migration[]
 ): Promise<void> {
   const template = await templateFor(admin, schema)
-  // Copying the files is about twice as fast as the WAL_LOG default for a
-  // database this small, and leaves one that drops faster too.
-  await admin.query(
-    `create database ${name} template ${template} strategy file_copy`
-  )
+  // WAL_LOG, Postgres's default, copies through the WAL. FILE_COPY forces two
+  // checkpoints of the whole cluster for each copy, and on a cluster the other
+  // test workers keep busy each one takes seconds: a copy of the migrated
+  // schema took 6 s there (15 s at worst) against WAL_LOG's 0.35 s, and 0.11 s
+  // against 0.08 s on an idle one.
+  await admin.query(`create database ${name} template ${template}`)
   // A copy holds its template's rows, the roster cache's epoch among them, as
   // a restored database does. Like one, it gets an epoch of its own
   // (`roster-cache-epoch`), or two copies would read each other's cache.
@@ -163,11 +164,36 @@ async function dropOrphanTemplates(admin: Pool): Promise<void> {
     'select datname from pg_database where starts_with(datname, $1)',
     [TEMPLATE_PREFIX]
   )
-  for (const { datname } of rows) {
-    const match = /_([0-9a-f]{6})_(\d+)$/.exec(datname)
-    if (match?.[1] !== host || processIsAlive(Number(match[2]))) continue
-    await admin.query(`drop database if exists ${datname} with (force)`)
-  }
+  const orphans = rows
+    .map(row => row.datname)
+    .filter(datname => {
+      const match = /_([0-9a-f]{6})_(\d+)$/.exec(datname)
+      return match?.[1] === host && !processIsAlive(Number(match[2]))
+    })
+  // Every test process that has exited leaves its templates here.
+  await dropDatabases(admin, orphans)
+}
+
+/**
+ * Drops these databases, terminating their sessions, a few at a time. Each
+ * DROP DATABASE waits for a checkpoint of its own, and on a cluster the other
+ * test workers keep busy one takes seconds: one after another, a dozen drops
+ * outlasted a 30 s hook. Asked for together, they wait on the same few
+ * checkpoints, and a few at a time leave the cluster's connections to the
+ * other workers.
+ */
+export async function dropDatabases(
+  admin: Pool,
+  names: readonly string[],
+  atOnce = 8
+): Promise<void> {
+  const queue = [...names]
+  await Promise.all(
+    Array.from({ length: Math.min(atOnce, queue.length) }, async () => {
+      for (let name = queue.shift(); name != null; name = queue.shift())
+        await admin.query(`drop database if exists ${name} with (force)`)
+    })
+  )
 }
 
 function processIsAlive(pid: number): boolean {

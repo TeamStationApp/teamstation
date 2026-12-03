@@ -1,21 +1,15 @@
-import { execFile } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { promisify } from 'node:util'
 
-import { makeDatabase } from '../../../src/server/db/database'
-import { ingestVideoFile } from '../../../src/server/media/ingestFile'
 import type { AttachedHandle } from '../../core/attach'
-import { nodeDatabaseUrl } from '../../core/dropletStack'
+import type { StackControl } from '../../core/spec'
 import { requireStreamingHandle } from '../../core/streamingStack'
 import {
   DropletPublisher,
   requirePublisher
 } from '../streaming/dropletPublisher'
 import { rtmpUrl } from '../streaming/streamingSession'
-import { stackSpace } from './stackSpaceLegacy'
-
-const run = promisify(execFile)
+import { stackMedia } from './stackSpace'
 
 /**
  * The recordings the sponsor scenarios and captures play, made on the
@@ -40,9 +34,6 @@ export const SPONSOR_ANGLES: readonly RecordedAngle[] = [
   { title: 'Third Base', durationSec: 10 * 60 },
   { title: 'Outfield', durationSec: 10 * 60 }
 ]
-
-/** The pinned build's name on this Mac, or `TS_FFMPEG`. */
-const ffmpegPath = (): string => process.env.TS_FFMPEG ?? 'ffmpeg'
 
 /**
  * A synthetic clip: the moving test pattern (its own counter is the burned-in
@@ -88,54 +79,33 @@ export function syntheticClipArgs(
 }
 
 /**
- * An uploaded recording of `gameId`: each angle made here, then taken in by
- * `ingestVideoFile` against the stack's database and Space, as an upload
- * is, from `startAt`. Answers each angle's video id by title.
+ * An uploaded recording of `gameId`, made on the stack through its control
+ * route alone: for each angle, the stack's `recording` action cuts the
+ * media catalogue's 640x360 recording to the angle's length (no encode) and
+ * takes it in with the app's own `ingestVideoFile`, as an upload is, from
+ * `startAt`, so the game is given its sponsor logos as an upload's is.
+ * Answers each angle's video id by title. `stackControl(ctx)` is the control.
  */
 export async function recordGame(
-  handle: AttachedHandle,
+  control: Pick<StackControl, 'remux'>,
   options: {
     gameId: string
     startAt: Date
-    runDir: string
     angles?: readonly RecordedAngle[]
   }
 ): Promise<Record<string, string>> {
-  const streaming = requireStreamingHandle(handle)
-  const space = await stackSpace(streaming)
-  const db = makeDatabase(nodeDatabaseUrl(streaming.databaseUrl))
-  const angles = options.angles ?? SPONSOR_ANGLES
-  mkdirSync(options.runDir, { recursive: true })
-  try {
-    const videos: Record<string, string> = {}
-    for (const [index, angle] of angles.entries()) {
-      const file = join(
-        options.runDir,
-        `${angle.title.replace(/\W+/g, '-').toLowerCase()}.mp4`
-      )
-      await run(
-        ffmpegPath(),
-        syntheticClipArgs(angle.durationSec, file, 440 + index * 110),
-        { maxBuffer: 1 << 24 }
-      )
-      const ingested = await ingestVideoFile({
-        db,
-        space,
-        ffmpegPath: ffmpegPath(),
-        file,
-        gameId: options.gameId,
-        kind: 'program',
-        title: angle.title,
-        startAt: options.startAt,
-        startAtSource: 'manual',
-        log: () => undefined
-      })
-      videos[angle.title] = ingested.videoId
-    }
-    return videos
-  } finally {
-    await db.destroy()
+  const media = stackMedia(control)
+  const videos: Record<string, string> = {}
+  for (const angle of options.angles ?? SPONSOR_ANGLES) {
+    const made = await media.recording({
+      gameId: options.gameId,
+      title: angle.title,
+      startAt: options.startAt.toISOString(),
+      seconds: angle.durationSec
+    })
+    videos[angle.title] = made.videoId
   }
+  return videos
 }
 
 /** The four labels the publisher droplet has fixtures for. */

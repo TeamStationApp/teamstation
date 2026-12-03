@@ -17,9 +17,9 @@ import { type SenderDeps, settleEntry } from '../server/push/sender/main'
 import { quiet, requireRedis, testRedisUrl } from './scoreboardKit'
 
 /**
- * A key prefix of this run's own, outside `ts-test:`: the scoreboard suites
- * drop every `ts-test:` key when they finish, in the middle of these cases
- * when they run beside them.
+ * A key prefix of this run's own, outside `ts-test:`: a checkout whose
+ * scoreboard suites still drop every `ts-test:` key when they finish may share
+ * this Valkey.
  */
 export function pushTestPrefix(): string {
   return `ts-push-test:${randomBytes(6).toString('hex')}`

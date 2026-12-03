@@ -61,4 +61,25 @@ describe('playback probe: test pattern', function () {
     assert.match(stack, /-tag:v hvc1/)
     assert.doesNotMatch(stack, /-profile:v/)
   })
+
+  it('sends a smaller, slower picture on a share of the machine, with the default font', function () {
+    const args = patternArgs({
+      label: 'Home',
+      startMs: 0,
+      durationSec: 60,
+      out: 'rtmp://ingest.example.test/live/key',
+      encoder: 'libx265',
+      size: '1280x720',
+      fps: 30,
+      threads: 2
+    }).join(' ')
+    assert.match(
+      args,
+      /-re -filter_threads 2 -f lavfi -i testsrc2=size=1280x720:rate=30 /
+    )
+    assert.match(args, /-x265-params log-level=none:bframes=0:pools=2/)
+    assert.match(args, /-g 60 /)
+    assert.match(args, /drawtext=fontcolor=white:text=/)
+    assert.doesNotMatch(args, /fontfile/)
+  })
 })
