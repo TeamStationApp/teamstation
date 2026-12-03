@@ -1037,7 +1037,11 @@ function candidatesOf(
 }
 
 /** The engine's actions whose sentence names the pitcher, and the batter. */
-const PITCHER_ACTIONS: ReadonlySet<string> = new Set(['balk', 'wild_pitch'])
+const PITCHER_ACTIONS: ReadonlySet<string> = new Set([
+  'balk',
+  'illegal_pitch',
+  'wild_pitch'
+])
 const BATTER_ACTIONS: ReadonlySet<string> = new Set([
   'intent_walk',
   'catcher_interf',

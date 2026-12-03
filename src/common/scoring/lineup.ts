@@ -75,6 +75,28 @@ export function ordinal(number: number): string {
   return `${number}${number % 100 >= 11 && number % 100 <= 13 ? 'th' : (['th', 'st', 'nd', 'rd'][number % 10] ?? 'th')}`
 }
 
+/**
+ * The count a new plate appearance and a new half start from: the game's
+ * start count (0-0 in baseball), with no courtesy foul used.
+ */
+export function resetCount(state: GameState): void {
+  const { startBalls, startStrikes } = rulesOf(state).rules
+  state.liveData.linescore.balls = startBalls
+  state.liveData.linescore.strikes = startStrikes
+  resetCourtesyFouls(state)
+}
+
+/**
+ * No courtesy foul used yet. The field is kept only in a game that gives
+ * courtesy fouls, so another game's linescore never holds it.
+ */
+export function resetCourtesyFouls(state: GameState): void {
+  const line = state.liveData.linescore
+  if (typeof rulesOf(state).rules.twoStrikeFoul === 'object')
+    line.courtesyFoulsUsed = 0
+  else delete line.courtesyFoulsUsed
+}
+
 /** Removed roster identities cannot carry announcements into later appearances. */
 function prunePendingLineupEvents(state: GameState): void {
   if (state.pendingLineupEvents == null) return
@@ -1271,7 +1293,10 @@ export function overrideOf(state: GameState): Override {
   }
 }
 
-/** Sets the inning, the score, the count, the batter, the pitcher and the bases. */
+/**
+ * Sets the inning, the score, the count, the batter, the pitcher and the
+ * bases. The count stays short of the game's walk and strikeout.
+ */
 export function applyOverride(
   state: GameState,
   draft: Override
@@ -1281,17 +1306,17 @@ export function applyOverride(
     min: number,
     max = Number.MAX_SAFE_INTEGER
   ): boolean => Number.isSafeInteger(n) && n >= min && n <= max
+  const { ballsForWalk, strikesForOut } = rulesOf(state).rules
   if (
     !bounded(draft.inning, 1) ||
     !bounded(draft.awayScore, 0) ||
     !bounded(draft.homeScore, 0) ||
-    !bounded(draft.balls, 0, 3) ||
-    !bounded(draft.strikes, 0, 2) ||
+    !bounded(draft.balls, 0, ballsForWalk - 1) ||
+    !bounded(draft.strikes, 0, strikesForOut - 1) ||
     !bounded(draft.outs, 0, 2)
   )
     return {
-      error:
-        'Use whole numbers: inning 1 or higher, scores 0 or higher, balls 0–3, strikes 0–2, outs 0–2.'
+      error: `Use whole numbers: inning 1 or higher, scores 0 or higher, balls 0–${ballsForWalk - 1}, strikes 0–${strikesForOut - 1}, outs 0–2.`
     }
   const next = copyState(state)
   const side: Side = draft.top ? 'away' : 'home'
@@ -1351,8 +1376,11 @@ export function applyOverride(
   }
   updateDefense(next)
   const play = next.liveData.plays.currentPlay
-  if (play == null || changedHalf) startAppearance(next)
-  else {
+  if (play == null || changedHalf) {
+    // A new appearance: the count is the override's, with no courtesy foul used.
+    resetCourtesyFouls(next)
+    startAppearance(next)
+  } else {
     if (play.matchup.batter.id !== draft.batter)
       play.matchup.batSide.code =
         next.gameData.players[draft.batter].bats === 'left' ? 'L' : 'R'
@@ -1476,6 +1504,7 @@ export function freshGame(
     final: false,
     meta: { sequence: 0, tagOrder: [...setup.tagOrder] }
   }
+  resetCount(state)
   state.awaitingBatter = startAppearance(state)
   return state
 }

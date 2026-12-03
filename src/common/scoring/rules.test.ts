@@ -1,10 +1,24 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import { after, ball, F, game, strike, walk } from '../../test/scoringGames'
+import {
+  after,
+  ball,
+  close,
+  F,
+  game,
+  strike,
+  TEAMS,
+  walk
+} from '../../test/scoringGames'
+import { rulesForGame } from '../gameRules/forGame'
+import { type PresetId, PRESETS } from '../gameRules/presets'
+import type { GameRules } from '../gameRules/types'
+import { userIdOfGumbo } from '../userId'
 import type { ScoringAction } from './actions'
 import { applyAction } from './apply'
-import { BASEBALL_GAME_RULES } from './gameRules'
+import { BASEBALL_GAME_RULES, type GameRulesForGame } from './gameRules'
+import { freshGame, newSetup } from './lineup'
 import { homeRunKind, isFair, PARK } from './park'
 import {
   ADVANCE_OUT_REASONS,
@@ -19,10 +33,14 @@ import {
   DID_NOT_TAG_UP,
   hasEligiblePitch,
   MAX_LAUNCH_ANGLE,
+  type MoreAction,
   moreEligibility,
   nextDecision,
   outcomeAvailable,
+  playEligibility,
   previousRunnerError,
+  RULED_OUT,
+  ruledOut,
   runnerOutReason,
   runnerReasons,
   STATIONARY_OUT_REASONS,
@@ -36,6 +54,36 @@ import {
   positionsFor,
   setupOf
 } from './state'
+
+/** A preset's rules on both sides, with `change` over its switches. */
+function rulesFor(
+  presetId: PresetId,
+  change: Partial<GameRules> = {}
+): GameRulesForGame {
+  const chain = { presetId, rules: { ...PRESETS[presetId].rules, ...change } }
+  return rulesForGame({ homeRules: chain, awayRules: chain })
+}
+const IPRIDE_C = rulesFor('ipride.C')
+
+/** The kit's nine a side (visitors 1-9, the home side 10-18) under `rules`. */
+function gameUnder(rules: GameRulesForGame): GameState {
+  const side = (
+    start: number
+  ): Array<{ userId: string; gumboId: number; shortName: string }> =>
+    Array.from({ length: 9 }, (_, i) => ({
+      userId: userIdOfGumbo(start + i),
+      gumboId: start + i,
+      shortName: `Player ${i + 1}`
+    }))
+  const rosters = { away: side(1), home: side(10) }
+  return freshGame(
+    'g1',
+    TEAMS,
+    newSetup(TEAMS, rosters, false, rules.rules),
+    undefined,
+    rules
+  )
+}
 
 describe('the park', function () {
   it('calls a ball over the fence out of the park and one on it in play', function () {
@@ -160,6 +208,137 @@ describe('what the game allows between pitches', function () {
     expect(moreEligibility(nobody, 'Hit by Pitch')).equals(
       'Choose the next batter first'
     )
+  })
+
+  it('rules out the More actions a game’s rules turn off', function () {
+    const twoStrikes = after(gameUnder(IPRIDE_C), strike)
+    expect(twoStrikes.liveData.linescore.strikes).equals(2)
+    expect(playEligibility(twoStrikes, 'Dropped Third Strike')).equals(
+      undefined
+    )
+    expect(moreEligibility(twoStrikes, 'Dropped Third Strike')).equals(
+      RULED_OUT
+    )
+    const onFirst = after(gameUnder(IPRIDE_C), ball, ball, ball, close, ball)
+    expect(playEligibility(onFirst, 'Wild Pitch')).equals(undefined)
+    for (const action of ['Wild Pitch', 'Passed Ball', 'Balk'] as const)
+      expect(moreEligibility(onFirst, action), action).equals(RULED_OUT)
+    expect(RULED_OUT).equals("Not used under this game's rules")
+    const empty = gameUnder(IPRIDE_C)
+    expect(moreEligibility(empty, 'Illegal Pitch')).equals(undefined)
+    expect(moreEligibility(onFirst, 'Illegal Pitch')).equals(undefined)
+    expect(moreEligibility(empty, 'Hit by Pitch')).equals(undefined)
+    const nobody = gameUnder(IPRIDE_C)
+    nobody.liveData.plays.currentPlay = null
+    expect(moreEligibility(nobody, 'Illegal Pitch')).equals(
+      'Choose the next batter first'
+    )
+  })
+
+  it('answers as it did for baseball, and rules out the illegal pitch', function () {
+    const states = [
+      game(),
+      after(game(), strike, strike),
+      walk(game()),
+      after(walk(game()), ball)
+    ]
+    const actions: MoreAction[] = [
+      'Wild Pitch',
+      'Passed Ball',
+      'Balk',
+      'Put Batter on Base',
+      'Batter Out — Other',
+      'Place a Runner (Tiebreaker)',
+      'Hit by Pitch',
+      'Intentional Walk',
+      "Catcher's Interference",
+      'Dropped Third Strike'
+    ]
+    for (const state of states) {
+      for (const action of actions)
+        expect(moreEligibility(state, action), action).equals(
+          playEligibility(state, action)
+        )
+      expect(moreEligibility(state, 'Illegal Pitch')).equals(RULED_OUT)
+    }
+  })
+
+  it('says why the state allows no play, under any rules', function () {
+    const empty = gameUnder(IPRIDE_C)
+    expect(playEligibility(empty, 'Balk')).equals('No runners on base')
+    expect(playEligibility(empty, 'Wild Pitch')).equals(
+      'Record an eligible pitch first'
+    )
+    expect(playEligibility(empty, 'Dropped Third Strike')).equals(
+      'Requires two strikes and first empty or two outs'
+    )
+    expect(playEligibility(empty, 'Illegal Pitch')).equals(undefined)
+    expect(playEligibility(game(), 'Illegal Pitch')).equals(undefined)
+  })
+
+  it('lists the baseball plays a game’s rules turn off', function () {
+    expect(ruledOut(BASEBALL_GAME_RULES.rules)).deep.equals([])
+    expect(ruledOut(IPRIDE_C.rules)).deep.equals([
+      'Steal',
+      'Caught Stealing',
+      'Defensive Indifference',
+      'Picked Off',
+      'Safe from Pickoff',
+      'Wild Pitch',
+      'Passed Ball',
+      'Balk',
+      'Dropped Third Strike'
+    ])
+    expect(
+      ruledOut({ ...BASEBALL_GAME_RULES.rules, stealing: false })
+    ).deep.equals(['Steal', 'Caught Stealing', 'Defensive Indifference'])
+  })
+
+  it('offers the runner reasons a game’s rules allow', function () {
+    const reasons = (
+      move: Parameters<typeof runnerReasons>[0],
+      rules: GameRulesForGame
+    ): string[] => [...runnerReasons(move, rules)]
+    expect(reasons({ decision: 'safe', from: 1, to: 2 }, IPRIDE_C)).deep.equals(
+      ['Throwing Error', 'Fielding Error', 'Other']
+    )
+    for (const move of [
+      { decision: 'out', from: 1, to: 2 },
+      { decision: 'out', from: 1, to: 1 },
+      { from: 1, to: 1 }
+    ] as const)
+      expect(reasons(move, IPRIDE_C), JSON.stringify(move)).deep.equals([
+        'Offensive Interference',
+        'Out on Appeal',
+        'Left Base Early',
+        'Other'
+      ])
+    expect(
+      runnerReasons(
+        { decision: 'out', from: 1, to: 1, caughtBall: true },
+        IPRIDE_C
+      )
+    ).equals(CAUGHT_BALL_RETURN_OUT_REASONS)
+    // Baseball's lists are the lists themselves.
+    expect(
+      runnerReasons({ decision: 'safe', from: 1, to: 2 }, BASEBALL_GAME_RULES)
+    ).equals(ADVANCE_SAFE_REASONS)
+    expect(
+      runnerReasons({ decision: 'out', from: 1, to: 2 }, BASEBALL_GAME_RULES)
+    ).equals(ADVANCE_OUT_REASONS)
+    expect(
+      runnerReasons({ decision: 'out', from: 1, to: 1 }, BASEBALL_GAME_RULES)
+    ).equals(STATIONARY_OUT_REASONS)
+    const noEarlyNoPickoff = rulesFor('baseball', {
+      outReasons: [],
+      pickoffs: false
+    })
+    expect(
+      reasons({ decision: 'out', from: 1, to: 1 }, noEarlyNoPickoff)
+    ).deep.equals(['Offensive Interference', 'Out on Appeal', 'Other'])
+    expect(
+      reasons({ decision: 'out', from: 1, to: 2 }, noEarlyNoPickoff)
+    ).deep.equals([...ADVANCE_OUT_REASONS])
   })
 
   it('lets the batter change sides only before the first pitch', function () {

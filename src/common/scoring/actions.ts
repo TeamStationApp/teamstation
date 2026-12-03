@@ -8,11 +8,13 @@ import {
 } from 'cleaners'
 
 import { asLiteral } from '../asLiteral'
+import { rulesSummary } from '../gameRules/summary'
 import type { PlayerNamePrivacy } from '../playerNamePrivacy'
 import { DEPTHS, FOUL_DEPTHS, FOUL_SIDES } from './depth'
 import { type GameRulesForGame, rulesOf } from './gameRules'
 import { PITCH_DATA_CLEANERS, PITCH_DATA_TOOL_FIELDS } from './pitchLocation'
 import { idOfWrittenTag, positionSaid, tagOf, writtenTag } from './playerTags'
+import { reasonsUnder, ruledOut } from './rules'
 import {
   asChoiceCall,
   asFielderRef,
@@ -152,7 +154,10 @@ export const RUNNER_REASONS = [
   'Passed Commitment Line'
 ] as const
 export type RunnerReason = (typeof RUNNER_REASONS)[number]
-/** The reasons only a game rule allows, which dictation does not offer yet. */
+/**
+ * The reasons only a game rule allows. Dictation offers one only under the
+ * rule that allows it; today that is Left Base Early (`outReasons`).
+ */
 export const RULE_REASONS: readonly RunnerReason[] = [
   'Left Base Early',
   'Look-Back Violation',
@@ -197,7 +202,13 @@ export const BASE_RUNNING_KINDS = [
 ] as const
 export type BaseRunningKind = (typeof BASE_RUNNING_KINDS)[number]
 
-export const BATTERY_KINDS = ['wild_pitch', 'passed_ball', 'balk'] as const
+/** `illegal_pitch` is softball's: a ball, and a base for each runner as the rules say. */
+export const BATTERY_KINDS = [
+  'wild_pitch',
+  'passed_ball',
+  'balk',
+  'illegal_pitch'
+] as const
 export type BatteryKind = (typeof BATTERY_KINDS)[number]
 
 export const ERROR_KINDS = ['fielding', 'throwing'] as const
@@ -263,7 +274,8 @@ export const PRODUCED_EVENT_TYPES = [
   'ts_courtesy_runner',
   'ts_at_bat_ended',
   'final_score',
-  // Softball's, under its rules; nothing folds them yet.
+  // Softball's, under its rules: the engine folds illegal_pitch; the others
+  // wait for the milestones that score them.
   'ts_hr_over_limit',
   'illegal_pitch',
   'ts_automatic_out',
@@ -326,7 +338,13 @@ const actionCleaners = {
     outBy: asOptional(asOneOf(OUT_KINDS)),
     advance: asOptional(asOneOf(ADVANCE_KINDS)),
     base: asOptional(asOneOf(BASES)),
-    foulCaught: asOptional(asBoolean)
+    foulCaught: asOptional(asBoolean),
+    /**
+     * For a hit batter where the rules count him a ball or a strike: the
+     * pitch that hit him was in his strike zone, a strike. Not
+     * `pitchLocation.inZone`.
+     */
+    inZone: asOptional(asBoolean)
   }),
   fieldingPlay: asObject({
     type: asLiteral('fieldingPlay'),
@@ -573,14 +591,18 @@ export function dictatedAction(
  * it is sent (`Outbox`). Raise it only when an older engine would fold some
  * log into plays at other indexes or with other results. 4: an end of the
  * half can keep its at-bat (`keepAtBat`). 5 reads explicit pitcher resets,
- * selected batting slots and their pinch-hit replacement relationship.
+ * selected batting slots and their pinch-hit replacement relationship. 6
+ * plays a game by its rules: the count, two-strike calls, a hit batter as a
+ * ball or strike, bunts and illegal pitches.
  */
-export const FOLD_VERSION = 5
+export const FOLD_VERSION = 6
 
 /** The fold that first read an end of the half that keeps its at-bat. */
 export const KEEPS_AT_BAT_SINCE = 4
 /** Explicit pitcher resets and batting-slot overrides. */
 export const OVERRIDE_SLOTS_SINCE = 5
+/** The fold that first played a game by its rules. */
+export const GAME_RULES_SINCE = 6
 
 /**
  * Whether `action` is an end of the half that keeps the at-bat in progress:
@@ -611,6 +633,24 @@ export function usesOverrideSlots(action: unknown): boolean {
       value.kind === 'roster' &&
       value.setup != null &&
       value.replaces != null)
+  )
+}
+
+/**
+ * Whether `action` is one only fold 6 reads: a pitch that hit the batter
+ * with his own ball (`U`), a hit batter's strike zone (`inZone`), an illegal
+ * pitch, or a runner's reason only a game rule allows (`RULE_REASONS`). It
+ * reads a stored action as well as a cleaned one.
+ */
+export function usesGameRules(action: unknown): boolean {
+  if (action == null || typeof action !== 'object') return false
+  const value = action as Record<string, unknown>
+  return (
+    (value.type === 'pitch' && value.call === 'U') ||
+    (value.type === 'result' && value.inZone !== undefined) ||
+    (value.type === 'batteryEvent' && value.kind === 'illegal_pitch') ||
+    (value.type === 'runnerMovement' &&
+      (RULE_REASONS as readonly unknown[]).includes(value.reason))
   )
 }
 
@@ -918,9 +958,20 @@ function tool(
  * tool's name.
  */
 export function toolSchema(rules: GameRulesForGame): Tool[] {
+  const game = rules.rules
   // A batter hit by his own ball is a call only where the rules count it.
-  const ownBall = rules.rules.ownBallStrikeWithTwoStrikes
-  return [
+  const ownBall = game.ownBallStrikeWithTwoStrikes
+  const off: readonly string[] = ruledOut(game)
+  const baseRunning = BASE_RUNNING_KINDS.filter(
+    kind => !off.includes(BASE_RUNNING_PLAYS[kind])
+  )
+  const battery: BatteryKind[] = [
+    ...(game.wildPitchPassedBall
+      ? (['wild_pitch', 'passed_ball'] as const)
+      : []),
+    game.infraction === 'balk' ? 'balk' : 'illegal_pitch'
+  ]
+  const tools = [
     tool(
       'pitch',
       'A pitch that was not put in play.',
@@ -970,15 +1021,31 @@ export function toolSchema(rules: GameRulesForGame): Tool[] {
     ),
     tool(
       'result',
-      'What the plate appearance came to. strikeout here means a dropped third strike only — strike three the catcher did not hold — and is refused unless there are two strikes and first base is empty or two out. An ordinary strikeout is the pitch that makes strike three, and a walk is the pitch that makes ball four; the game records both from the pitch.',
+      game.droppedThirdStrike
+        ? 'What the plate appearance came to. strikeout here means a dropped third strike only — strike three the catcher did not hold — and is refused unless there are two strikes and first base is empty or two out. An ordinary strikeout is the pitch that makes strike three, and a walk is the pitch that makes ball four; the game records both from the pitch.'
+        : 'What the plate appearance came to. A strikeout is the pitch that makes strike three, and a walk is the pitch that makes ball four; the game records both from the pitch.',
       {
-        eventType: oneOf(RESULT_TYPES, 'The outcome'),
+        eventType: oneOf(
+          game.droppedThirdStrike
+            ? RESULT_TYPES
+            : RESULT_TYPES.filter(type => type !== 'strikeout'),
+          'The outcome'
+        ),
         outBy: oneOf(
           DICTATED_OUT_KINDS,
           'For field_out: thrown out, caught, or interference'
         ),
         base: oneOf(BASES, 'For manual_placement: where the batter was put'),
-        foulCaught: { type: 'boolean', description: 'A caught foul ball' }
+        foulCaught: { type: 'boolean', description: 'A caught foul ball' },
+        ...(game.hitBatter === 'ballOrStrike'
+          ? {
+              inZone: {
+                type: 'boolean',
+                description:
+                  'For hit_by_pitch: the pitch that hit the batter was in his strike zone, so it counts a strike; otherwise it counts a ball. Not pitchLocation.inZone'
+              }
+            }
+          : {})
       },
       ['eventType']
     ),
@@ -1000,7 +1067,7 @@ export function toolSchema(rules: GameRulesForGame): Tool[] {
         runner: id('The runner'),
         to: oneOf(DESTINATIONS, 'Where the runner ended up or was put out'),
         out: { type: 'boolean', description: 'The runner was put out' },
-        reason: oneOf(SPOKEN_RUNNER_REASONS, 'Why'),
+        reason: oneOf(reasonsUnder(SPOKEN_RUNNER_REASONS, game, true), 'Why'),
         fielders: ids(
           "For an out: the fielders who handled the ball, last one made the putout. For the Safe batter on a fielder's choice: the remaining relay, including late throws, starting with the current ball holder. These Safe throws award no putout or assist."
         ),
@@ -1013,7 +1080,7 @@ export function toolSchema(rules: GameRulesForGame): Tool[] {
       'baseRunning',
       'A runner acted on his own between pitches.',
       {
-        kind: oneOf(BASE_RUNNING_KINDS, 'What the runner did'),
+        kind: oneOf(baseRunning, 'What the runner did'),
         runner: id('The runner'),
         to: oneOf(
           DESTINATIONS,
@@ -1025,20 +1092,24 @@ export function toolSchema(rules: GameRulesForGame): Tool[] {
     ),
     tool(
       'batteryEvent',
-      'A wild pitch, a passed ball or a balk, and where each runner went.',
+      batteryDescription(battery),
       {
-        kind: oneOf(BATTERY_KINDS, 'What happened'),
-        advances: {
-          type: 'array',
-          items: {
-            type: 'object',
-            properties: {
-              runner: id('The runner'),
-              to: { type: 'string', enum: DESTINATIONS }
-            },
-            required: ['runner', 'to']
-          }
-        }
+        kind: oneOf(battery, 'What happened'),
+        ...(game.wildPitchPassedBall
+          ? {
+              advances: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    runner: id('The runner'),
+                    to: { type: 'string', enum: DESTINATIONS }
+                  },
+                  required: ['runner', 'to']
+                }
+              }
+            }
+          : {})
       },
       ['kind']
     ),
@@ -1079,6 +1150,45 @@ export function toolSchema(rules: GameRulesForGame): Tool[] {
       ['kind']
     )
   ]
+  // With every kind of base running turned off, there is no tool for it.
+  return baseRunning.length > 0
+    ? tools
+    : tools.filter(tool => tool.name !== 'baseRunning')
+}
+
+/** The More menu's and the runner reasons' name for each kind of base running. */
+const BASE_RUNNING_PLAYS: Record<BaseRunningKind, string> = {
+  steal: 'Steal',
+  caught_stealing: 'Caught Stealing',
+  pickoff: 'Picked Off',
+  pickoff_safe: 'Safe from Pickoff',
+  defensive_indifference: 'Defensive Indifference'
+}
+
+const BATTERY_NAMES: Record<BatteryKind, string> = {
+  wild_pitch: 'a wild pitch',
+  passed_ball: 'a passed ball',
+  balk: 'a balk',
+  illegal_pitch: 'an illegal pitch'
+}
+
+/**
+ * What the battery tool offers, in words: "A wild pitch, a passed ball or a
+ * balk, and where each runner went." for baseball.
+ */
+function batteryDescription(kinds: readonly BatteryKind[]): string {
+  const names = kinds.map(kind => BATTERY_NAMES[kind])
+  const listed =
+    names.length === 1
+      ? names[0]
+      : `${names.slice(0, -1).join(', ')} or ${names.at(-1)}`
+  const advances = kinds.includes('wild_pitch')
+    ? ', and where each runner went'
+    : ''
+  const illegal = kinds.includes('illegal_pitch')
+    ? ' On an illegal pitch the game adds the ball and moves the runners as the rules say.'
+    : ''
+  return `${listed.charAt(0).toUpperCase()}${listed.slice(1)}${advances}.${illegal}`
 }
 
 function ordinal(n: number): string {
@@ -1162,7 +1272,8 @@ function nextBatter(state: GameState): PlayerRef | null {
  * What a model is told before it hears the scorer: the situation, and who is
  * where, by short name with the tag the model must use (`playerTags.ts`),
  * never his id. It names no score and no at-bat index, because the model must
- * never echo those back.
+ * never echo those back. A game not played by baseball's rules adds them, and
+ * the baseball plays they turn off.
  */
 export function promptContext(state: GameState): string {
   const line = state.liveData.linescore
@@ -1183,9 +1294,33 @@ export function promptContext(state: GameState): string {
     `Batter: ${name(line.offense.batter)}. Pitcher: ${name(line.defense.P ?? null)}.`,
     `On first: ${name(line.offense.first)}. On second: ${name(line.offense.second)}. On third: ${name(line.offense.third)}.`,
     `Next batter: ${name(nextBatter(state))}.`,
-    `Fielders: ${positions.map(position => `${position} ${name(line.defense[position] ?? null)}`).join(', ')}.`
+    `Fielders: ${positions.map(position => `${position} ${name(line.defense[position] ?? null)}`).join(', ')}.`,
+    ...rulesLines(rulesOf(state))
   ]
   return lines.join('\n')
+}
+
+/**
+ * A game's rules as a model is told them: none for baseball's. Its summary,
+ * the away team's home-run limit where it differs from the home team's, and
+ * the baseball plays the rules turn off.
+ */
+function rulesLines(rules: GameRulesForGame): string[] {
+  const summary = rulesSummary(rules.rules)
+  const off = ruledOut(rules.rules)
+  const { home, away } = rules.homeRunLimit
+  if (summary === 'Baseball rules' && off.length === 0 && away === home)
+    return []
+  const awayLimit =
+    away === home
+      ? ''
+      : away == null
+        ? ' Away team has no HR limit.'
+        : ` Away team HR limit ${away}.`
+  return [
+    `Rules: ${summary}.${awayLimit}`,
+    ...(off.length === 0 ? [] : [`Not in this game: ${off.join(', ')}.`])
+  ]
 }
 
 /**
