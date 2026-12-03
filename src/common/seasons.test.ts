@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { resolveGameRules } from './gameRules/resolve'
 import {
   asCreateSeason,
   asSeasonDetail,
@@ -156,5 +157,83 @@ describe('season cleaners', () => {
     expect(refusal(() => asUpdateSeason({ timezone: 'Nowhere/Else' }))).equals(
       'Choose a valid timezone'
     )
+  })
+
+  it('cleans the Game Rules and division pairs an edit sends, null kept', () => {
+    expect(
+      asUpdateSeason({ gameRules: null, divisionPairs: null })
+    ).deep.equals({ gameRules: null, divisionPairs: null })
+    expect(
+      asUpdateSeason({
+        gameRules: {
+          preset: 'ipride.C',
+          overrides: { homeRunLimit: 2, stealing: 'yes', unknown: 1 },
+          choices: { homeRuns: 'lower' }
+        },
+        divisionPairs: [
+          { a: 'div_a', b: 'div_b', homeRuns: 'lower', runLimit: { runs: 5 } },
+          { a: 'div_a', b: 'div_a' },
+          'not a pair'
+        ]
+      })
+    ).deep.equals({
+      gameRules: { preset: 'ipride.C', overrides: { homeRunLimit: 2 } },
+      divisionPairs: [
+        {
+          a: 'div_a',
+          b: 'div_b',
+          homeRuns: 'lower',
+          runLimit: { runs: 5 },
+          exhibition: false
+        }
+      ]
+    })
+    // Nothing a season stores is none.
+    expect(
+      asUpdateSeason({ gameRules: { preset: 'cricket', choices: {} } })
+    ).deep.equals({ gameRules: null })
+    expect(asUpdateSeason({ divisionPairs: 'none' })).deep.equals({
+      divisionPairs: []
+    })
+  })
+
+  it('reads a season’s Game Rules, pairs and resolved rules when sent', () => {
+    const resolved = resolveGameRules([
+      { level: 'season', stored: { preset: 'ipride.C' } }
+    ])
+    const pair = {
+      a: 'div_a',
+      b: 'div_b',
+      homeRuns: 'choose',
+      runLimit: 'off',
+      exhibition: true
+    }
+    const read = asSeasonDetail({
+      ...summary,
+      league: { id: 'lea_metro', name: 'Metro', logoUrl: null },
+      canManage: true,
+      gameRules: { preset: 'ipride.C' },
+      divisionPairs: [pair],
+      resolvedGameRules: { ...resolved, summary: 'Count starts 1-1' }
+    })
+    expect(read.gameRules).deep.equals({ preset: 'ipride.C' })
+    expect(read.divisionPairs).deep.equals([pair])
+    expect(read.resolvedGameRules?.presetId).equals('ipride.C')
+    expect(read.resolvedGameRules?.source.homeRunLimit).deep.equals({
+      level: 'season',
+      kind: 'preset'
+    })
+    const none = asSeasonDetail({
+      ...summary,
+      league: { id: 'lea_metro', name: 'Metro', logoUrl: null },
+      canManage: true,
+      gameRules: null,
+      divisionPairs: null,
+      // An answer this app cannot read is left out, never refused.
+      resolvedGameRules: { presetId: 'cricket' }
+    })
+    expect(none.gameRules).equals(null)
+    expect(none.divisionPairs).equals(null)
+    expect('resolvedGameRules' in none).equals(false)
   })
 })

@@ -7,6 +7,8 @@ import {
   type TeamLineups,
   type TeamStationClient
 } from '../../common/api'
+import { rulesForGame } from '../../common/gameRules/forGame'
+import { PRESETS } from '../../common/gameRules/presets'
 import { BASEBALL_GAME_RULES } from '../../common/scoring/gameRules'
 import { freshGame } from '../../common/scoring/lineup'
 import { lineupOf } from '../../common/scoring/lineupHistory'
@@ -156,6 +158,28 @@ describe('TV replay statistics source', () => {
         home: { ...lineups.home, current: null }
       })
     ).equals(null)
+  })
+  it('fields the starters its rules name: a tenth fielder at SF keeps his place in the box', () => {
+    const ten = rulesForGame({
+      homeRules: { presetId: 'ipride.C', rules: PRESETS['ipride.C'].rules },
+      awayRules: { presetId: 'ipride.C', rules: PRESETS['ipride.C'].rules }
+    })
+    const tenth = { gumboId: 9110, name: 'Tenth Fielder', jersey: '' }
+    const withSf = structuredClone(lineups)
+    withSf.away.current!.batters.push(tenth)
+    withSf.away.current!.defense.SF = tenth
+    const box = startingBox({ ...game, rules: ten }, withSf)!
+    expect(box.away.batting.map(row => row.id)).deep.equals([
+      ...lineups.away.current!.batters.map(person => person.gumboId),
+      9110
+    ])
+    // A detail with no rules folds as Baseball, as one serving Baseball does.
+    expect(
+      startingBox({ ...game, rules: BASEBALL_GAME_RULES }, withSf)
+    ).deep.equals(startingBox(game, withSf))
+    expect(
+      startingBox({ ...game, rules: BASEBALL_GAME_RULES }, lineups)
+    ).deep.equals(startingBox(game, lineups))
   })
   it('keeps explicitly named unregistered starters without inventing an account', () => {
     const lineup = structuredClone(lineups)

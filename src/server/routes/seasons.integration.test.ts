@@ -929,4 +929,216 @@ describe('a league’s seasons', function () {
     expect(heard.filter(payload => payload.mark == null)).deep.equals([])
     expect(await notedDivisions()).deep.equals([])
   })
+
+  describe('Game Rules and division pairs', function () {
+    const pair = (
+      a: string,
+      b: string,
+      homeRuns = 'lower'
+    ): Record<string, unknown> => ({
+      a,
+      b,
+      homeRuns,
+      runLimit: { runs: 5 },
+      exhibition: false
+    })
+    const storedPairs = async (seasonId: string): Promise<unknown> =>
+      (
+        await f.h.db
+          .selectFrom('seasons')
+          .select('division_pairs')
+          .where('id', '=', seasonId)
+          .executeTakeFirstOrThrow()
+      ).division_pairs
+
+    it('saves a season’s rules and pairs for its administrators, and serves every reader what it resolves to', async function () {
+      const season = await makeSeason('Demo Rules', '2036-03-01', '2036-05-31')
+      const a = await addDivision(season, 'Demo Rules A')
+      const b = await addDivision(season, 'Demo Rules B')
+      await f.h.db
+        .updateTable('leagues')
+        .set({ game_rules: JSON.stringify({ preset: 'ipride.C' }) })
+        .where('id', '=', f.leagueA)
+        .execute()
+      try {
+        const saved = await call('PUT', `/seasons/${season.id}`, {
+          gameRules: {
+            overrides: { homeRunLimit: 3, unknown: true },
+            choices: { homeRuns: 'own' }
+          },
+          divisionPairs: [pair(a, b)]
+        })
+        expect(saved.status).equals(200)
+        const answer = await detail(saved)
+        expect(answer.gameRules).deep.equals({
+          overrides: { homeRunLimit: 3 }
+        })
+        expect(answer.divisionPairs).deep.equals([pair(a, b)])
+        const back = await read(season.id)
+        expect(back.gameRules).deep.equals({ overrides: { homeRunLimit: 3 } })
+        expect(back.divisionPairs).deep.equals([pair(a, b)])
+        expect(back.resolvedGameRules?.presetId).equals('ipride.C')
+        expect(back.resolvedGameRules?.rules.homeRunLimit).equals(3)
+        expect(back.resolvedGameRules?.source.homeRunLimit).deep.equals({
+          level: 'season',
+          kind: 'override'
+        })
+        expect(back.resolvedGameRules?.source.twoStrikeFoul).deep.equals({
+          level: 'league',
+          kind: 'preset'
+        })
+        // A reader gets the resolved rules and neither stored field.
+        for (const user of [null, 104] as const) {
+          const raw = (await (
+            await call('GET', `/seasons/${season.id}`, undefined, user)
+          ).json()) as Record<string, unknown>
+          expect(Object.hasOwn(raw, 'gameRules'), String(user)).equals(false)
+          expect(Object.hasOwn(raw, 'divisionPairs'), String(user)).equals(
+            false
+          )
+          expect(
+            asSeasonDetail(raw).resolvedGameRules?.rules.homeRunLimit
+          ).equals(3)
+        }
+        // A division administrator alone may not.
+        expect(
+          await status('PUT', `/seasons/${season.id}`, { gameRules: null }, 104)
+        ).equals(403)
+        // Null clears both.
+        const cleared = await detail(
+          await call('PUT', `/seasons/${season.id}`, {
+            gameRules: null,
+            divisionPairs: null
+          })
+        )
+        expect(cleared.gameRules).equals(null)
+        expect(cleared.divisionPairs).equals(null)
+        expect(await storedPairs(season.id)).equals(null)
+      } finally {
+        await f.h.db
+          .updateTable('leagues')
+          .set({ game_rules: null })
+          .where('id', '=', f.leagueA)
+          .execute()
+      }
+    })
+
+    it('keeps only the pairs whose two divisions are in the season, and refuses none', async function () {
+      const season = await makeSeason('Demo Pairs', '2037-03-01', '2037-05-31')
+      const a = await addDivision(season, 'Demo Pairs A')
+      const b = await addDivision(season, 'Demo Pairs B')
+      const saved = await call('PUT', `/seasons/${season.id}`, {
+        divisionPairs: [pair(a, b), pair(a, f.divisionA), pair(f.playoffs, b)]
+      })
+      expect(saved.status).equals(200)
+      expect((await detail(saved)).divisionPairs).deep.equals([pair(a, b)])
+      expect((await read(season.id)).divisionPairs).deep.equals([pair(a, b)])
+      expect(await storedPairs(season.id)).deep.equals([pair(a, b)])
+      // Pairs that leave nothing store none.
+      expect(
+        await status('PUT', `/seasons/${season.id}`, {
+          divisionPairs: [pair(a, f.divisionA)]
+        })
+      ).equals(200)
+      expect(await storedPairs(season.id)).equals(null)
+      expect((await read(season.id)).divisionPairs).equals(null)
+    })
+
+    it('neither serves nor keeps a pair whose division has left the season', async function () {
+      const season = await makeSeason('Demo Leave', '2038-03-01', '2038-05-31')
+      const other = await makeSeason(
+        'Demo Elsewhere',
+        '2038-03-01',
+        '2038-05-31'
+      )
+      const a = await addDivision(season, 'Demo Leave A')
+      const b = await addDivision(season, 'Demo Leave B')
+      const c = await addDivision(season, 'Demo Leave C')
+      expect(
+        await status('PUT', `/seasons/${season.id}`, {
+          divisionPairs: [pair(a, b), pair(a, c, 'higher')]
+        })
+      ).equals(200)
+      // B moves to another season of the league; the season it left stays.
+      expect(
+        await status('PUT', `/groups/division/${b}`, { seasonId: other.id })
+      ).equals(200)
+      const served = (await read(season.id)).divisionPairs
+      expect(served).deep.equals([pair(a, c, 'higher')])
+      // The admin writes back what was read: only A–C is stored.
+      expect(
+        await status('PUT', `/seasons/${season.id}`, {
+          divisionPairs: served
+        })
+      ).equals(200)
+      expect(await storedPairs(season.id)).deep.equals([pair(a, c, 'higher')])
+      // C leaves the league, which clears its season.
+      await f.h.db
+        .updateTable('divisions')
+        .set({ league_id: null })
+        .where('id', '=', c)
+        .execute()
+      expect(await seasonOf(c)).equals(null)
+      expect((await read(season.id)).divisionPairs).equals(null)
+    })
+
+    it('copies each division’s rules and the pairs of two copied divisions', async function () {
+      const source = await makeSeason(
+        'Demo Rules Source',
+        '2039-03-01',
+        '2039-05-31'
+      )
+      const majors = await addDivision(source, 'Demo Rules Majors', {
+        game_rules: JSON.stringify({ preset: 'ipride.A' })
+      })
+      const minors = await addDivision(source, 'Demo Rules Minors')
+      const target = await makeSeason(
+        'Demo Rules Target',
+        '2040-03-01',
+        '2040-05-31'
+      )
+      const t1 = await addDivision(target, 'Demo Rules Kept 1')
+      const t2 = await addDivision(target, 'Demo Rules Kept 2')
+      // A pair whose division is not the source's (it left) is not carried.
+      await f.h.db
+        .updateTable('seasons')
+        .set({
+          division_pairs: JSON.stringify([
+            pair(majors, minors, 'choose'),
+            pair(majors, f.divisionA)
+          ])
+        })
+        .where('id', '=', source.id)
+        .execute()
+      expect(
+        await status('PUT', `/seasons/${target.id}`, {
+          divisionPairs: [pair(t1, t2)]
+        })
+      ).equals(200)
+      const copied = await call(
+        'POST',
+        `/seasons/${target.id}/copy-divisions`,
+        { fromSeasonId: source.id }
+      )
+      expect(copied.status).equals(200)
+      const answer = await detail(copied)
+      const copyOf = (name: string): string =>
+        answer.divisions.find(division => division.name === name)!.id
+      const majorsCopy = copyOf('Demo Rules Majors')
+      const minorsCopy = copyOf('Demo Rules Minors')
+      expect(answer.divisionPairs).deep.equals([
+        pair(t1, t2),
+        pair(majorsCopy, minorsCopy, 'choose')
+      ])
+      const rules = await f.h.db
+        .selectFrom('divisions')
+        .select(['id', 'game_rules'])
+        .where('id', 'in', [majorsCopy, minorsCopy])
+        .execute()
+      expect(rules.find(row => row.id === majorsCopy)?.game_rules).deep.equals({
+        preset: 'ipride.A'
+      })
+      expect(rules.find(row => row.id === minorsCopy)?.game_rules).equals(null)
+    })
+  })
 })

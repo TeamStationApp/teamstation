@@ -13,6 +13,8 @@ import {
   scored
 } from '../../test/replayGameFixture'
 import { withoutHalves } from '../../test/storedNamesRoundTrip'
+import { BASEBALL_GAME_RULES, rulesForGame } from '../gameRules/forGame'
+import { PRESETS } from '../gameRules/presets'
 import type { ScoringAction } from '../scoring/actions'
 import type { StoredGame } from '../scoring/session'
 import {
@@ -244,6 +246,20 @@ describe('replay context and whether a game replays', function () {
     expect(fresh.plays).length(0)
     expect(replayContextOf({ ...gameDetail() }, fresh)?.setup).deep.equals(
       withoutHalves(context.setup)
+    )
+  })
+
+  it('opens a game with the rules its detail serves, and Baseball without', async function () {
+    const final = await finalGame()
+    const ipride = rulesForGame({
+      homeRules: { presetId: 'ipride.C', rules: PRESETS['ipride.C'].rules },
+      awayRules: { presetId: 'ipride.C', rules: PRESETS['ipride.C'].rules }
+    })
+    expect(
+      replayContextOf({ ...gameDetail(), rules: ipride }, final)!.rules
+    ).deep.equals(ipride)
+    expect(replayContextOf(gameDetail(), final)!.rules).equals(
+      BASEBALL_GAME_RULES
     )
   })
 
