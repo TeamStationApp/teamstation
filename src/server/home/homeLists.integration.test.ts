@@ -374,7 +374,7 @@ describe('GET /me/home', function () {
 
   async function division(
     name: string,
-    opts: { leagueId?: string; year?: number } = {}
+    opts: { leagueId?: string; year?: number; endsOn?: string } = {}
   ): Promise<string> {
     const id = makeId('division')
     await database()
@@ -384,7 +384,7 @@ describe('GET /me/home', function () {
         name,
         year: opts.year ?? 2026,
         starts_on: '2026-03-01',
-        ends_on: '2026-06-30',
+        ends_on: opts.endsOn ?? '2026-06-30',
         league_id: opts.leagueId ?? null
       })
       .execute()
@@ -598,11 +598,65 @@ describe('GET /me/home', function () {
     expect(
       home.leagues.every(row => row.direct && row.source === 'member')
     ).equals(true)
-    expect(ids(home.divisions)).deep.equals([fx.zuluDivision, fx.alphaDivision])
+    // A division by its end, not its games: these end together, so by name.
+    expect(ids(home.divisions)).deep.equals([fx.alphaDivision, fx.zuluDivision])
     expect(
       home.divisions.every(row => !row.direct && row.source === 'member')
     ).equals(true)
     expect(home.teams).deep.equals([])
+  })
+
+  it('orders divisions direct first, then by the end that applies to them, then by name, each with its season', async () => {
+    const reader = await user('Casey Season')
+    const harbor = await league('Harbor League')
+    const bravo = await division('Bravo', {
+      leagueId: harbor,
+      endsOn: '2027-05-31'
+    })
+    const alpha = await division('Alpha', { leagueId: harbor })
+    const charlie = await division('Charlie', {
+      leagueId: harbor,
+      endsOn: '2027-05-31'
+    })
+    const zed = await division('Zed', { endsOn: '2026-04-30' })
+    const followed = await division('Followed Cup', { endsOn: '2030-01-31' })
+    await leagueMember(reader.id, harbor)
+    await divisionMember(reader.id, zed)
+    await follow(reader.id, 'division', followed)
+    // Bravo's season is named for the spring, not for Bravo.
+    const { season_id: spring } = await database()
+      .selectFrom('divisions')
+      .select('season_id')
+      .where('id', '=', bravo)
+      .executeTakeFirstOrThrow()
+    await database()
+      .updateTable('seasons')
+      .set({ name: 'Spring 2027' })
+      .where('id', '=', spring!)
+      .execute()
+    const home = await lists(reader.token)
+    expect(ids(home.divisions)).deep.equals([
+      followed,
+      zed,
+      bravo,
+      charlie,
+      alpha
+    ])
+    const row = (id: string): Row => home.divisions.find(one => one.id === id)!
+    expect(row(bravo)).deep.include({
+      source: 'member',
+      season: { id: spring, name: 'Spring 2027' },
+      endsOn: '2027-05-31'
+    })
+    expect(row(alpha)).deep.include({ endsOn: '2026-06-30' })
+    expect(row(alpha)).nested.property('season.name', 'Alpha')
+    expect(row(zed)).deep.include({ season: null, endsOn: '2026-04-30' })
+    expect(row(followed)).deep.include({
+      source: 'follow',
+      season: null,
+      datesOverridden: false,
+      endsOn: '2030-01-31'
+    })
   })
 
   it("gives a member division its league's id and signed picture, for its tile", async () => {

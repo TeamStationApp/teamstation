@@ -54,7 +54,7 @@ describe('group identity composition boundaries', () => {
       'screens/GroupSettingsScreen.tsx',
       'leagueUri: detail.group.leaguePictureUrl'
     ],
-    ['screens/CreateGroupScreen.tsx', 'group={{ kind, id: null }}'],
+    ['screens/CreateGroupScreen.tsx', 'group={{ kind: groupKind, id: null }}'],
     ['screens/PlaceholderTeamForm.tsx', "group={{ kind: 'team', id: null }}"],
     ['screens/LeaguePage.tsx', '<GroupRelationshipRow'],
     ['screens/LeaguePage.tsx', '<GroupEmblem\n          kind="league"'],

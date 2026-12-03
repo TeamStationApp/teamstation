@@ -212,7 +212,7 @@ import { GamesFeedScreen } from './screens/GamesFeedScreen'
 import { GroupLinkScreen } from './screens/GroupLinkScreen'
 import { GroupLocationPage } from './screens/GroupLocationPage'
 import { GroupPeoplePage } from './screens/GroupPeoplePage'
-import { GroupScreen } from './screens/GroupScreen'
+import { type GroupLinkChoice, GroupScreen } from './screens/GroupScreen'
 import { GroupSettingsScreen } from './screens/GroupSettingsScreen'
 import { clearHomeListExpanded } from './screens/homeListExpanded'
 import { HomeScreen } from './screens/HomeScreen'
@@ -233,6 +233,8 @@ import { PromoteExternalScreen } from './screens/PromoteExternalScreen'
 import { ScheduleDivisionScreen } from './screens/ScheduleDivisionScreen'
 import { SchedulePreviewScreen } from './screens/SchedulePreviewScreen'
 import { SearchScreen, type SearchSocketFactory } from './screens/SearchScreen'
+import { SeasonScreen } from './screens/SeasonScreen'
+import { SeasonSettingsScreen } from './screens/SeasonSettingsScreen'
 import { SignInLinkScreen } from './screens/SignInLinkScreen'
 import { TeamPage } from './screens/TeamPage'
 import {
@@ -2929,11 +2931,89 @@ function Shell(props: AppProps): React.ReactElement {
         kind={top.kind}
         parent={top.parent}
         custodian={top.custodian}
+        seasonId={top.seasonId}
         onCreated={group => {
           refreshRoles()
-          replace({ name: 'group', ...group })
+          if (group.kind !== 'season') replace({ name: 'group', ...group })
         }}
         onCancel={pop}
+      />
+    ) : top.name === 'createSeason' ? (
+      <CreateGroupScreen
+        key={top.leagueId}
+        client={client}
+        kind="season"
+        parent={{ kind: 'league', id: top.leagueId }}
+        onCreated={created => {
+          replace({ name: 'season', seasonId: created.id })
+        }}
+        onCancel={pop}
+      />
+    ) : top.name === 'season' ? (
+      <SeasonScreen
+        key={top.seasonId}
+        client={client}
+        seasonId={top.seasonId}
+        onOpenLeague={openGroup}
+        onOpenDivision={openGroup}
+        onSettings={seasonId => {
+          push({ name: 'seasonSettings', seasonId })
+        }}
+        onCreateDivision={(league, seasonId) => {
+          push({
+            name: 'createGroup',
+            kind: 'division',
+            parent: league,
+            seasonId
+          })
+        }}
+        onLink={choice => {
+          push(linkFrame(choice))
+        }}
+        onAutoScheduler={league => {
+          push({ name: 'autoScheduler', leagueId: league.id })
+        }}
+      />
+    ) : top.name === 'seasonSettings' ? (
+      <SeasonSettingsScreen
+        key={top.seasonId}
+        client={client}
+        seasonId={top.seasonId}
+        onOpenTimeFrame={seasonId => {
+          push({ name: 'seasonTimeFrame', seasonId })
+        }}
+        onDeleted={league => {
+          if (!live()) return
+          // The season's screens go, and its league is what is left: the
+          // page beneath them, or the league's page in their place.
+          const held = stacks[tab]
+          const kept = held.slice(
+            0,
+            held.findIndex(frame => isSeasonFrame(frame, top.seasonId))
+          )
+          const under = kept.at(-1)
+          const onLeague =
+            under?.name === 'group' &&
+            under.kind === 'league' &&
+            under.id === league.id
+          captureChatLeave(() => {
+            intend(onLeague ? 'back' : 'none')
+            inPlace.current = true
+            setStacks(current => ({
+              ...current,
+              [tab]: onLeague
+                ? kept
+                : [...kept, { name: 'group', kind: 'league', id: league.id }]
+            }))
+          })
+        }}
+      />
+    ) : top.name === 'seasonTimeFrame' ? (
+      <DivisionTimeFrameScreen
+        key={`season:${top.seasonId}`}
+        client={client}
+        target={{ kind: 'season', id: top.seasonId }}
+        onSaved={pop}
       />
     ) : top.name === 'groupAddPeople' || top.name === 'groupInvites' ? (
       <GroupPeoplePage
@@ -3055,7 +3135,7 @@ function Shell(props: AppProps): React.ReactElement {
       <DivisionTimeFrameScreen
         key={top.id}
         client={client}
-        id={top.id}
+        target={{ kind: 'division', id: top.id }}
         onSaved={() => {
           freshSettings(sceneKeyOf(stack.length - 2))
           pop()
@@ -3145,8 +3225,13 @@ function Shell(props: AppProps): React.ReactElement {
             teamReturn: { id: top.id, address: 'group', tab: 'team' }
           })
         }}
-        onCreate={(kind, parent) => {
-          push({ name: 'createGroup', kind, parent })
+        onCreate={(kind, parent, locality, seasonId) => {
+          push({
+            name: 'createGroup',
+            kind,
+            parent,
+            ...(seasonId == null ? {} : { seasonId })
+          })
         }}
         onSettings={group => {
           push({
@@ -3164,14 +3249,7 @@ function Shell(props: AppProps): React.ReactElement {
           })
         }}
         onLink={choice => {
-          push({
-            name: 'groupLink',
-            kind: choice.subject.kind,
-            id: choice.subject.id,
-            targetKind: choice.targetKind,
-            relationship: choice.relationship,
-            direction: choice.direction
-          })
+          push(linkFrame(choice))
         }}
         onPrivate={group => {
           openPrivateGroup(group).catch(() => undefined)
@@ -3182,8 +3260,11 @@ function Shell(props: AppProps): React.ReactElement {
         onCreateExternal={custodian => {
           push({ name: 'createGroup', kind: 'team', custodian })
         }}
-        onAutoScheduler={league => {
-          push({ name: 'autoScheduler', leagueId: league.id })
+        onOpenSeason={seasonId => {
+          push({ name: 'season', seasonId })
+        }}
+        onCreateSeason={league => {
+          push({ name: 'createSeason', leagueId: league.id })
         }}
         onCreateGame={group => {
           if (group.kind !== 'league')
@@ -3493,7 +3574,8 @@ function Shell(props: AppProps): React.ReactElement {
           subject: { kind: top.kind, id: top.id },
           targetKind: top.targetKind,
           relationship: top.relationship,
-          direction: top.direction
+          direction: top.direction,
+          ...(top.seasonId == null ? {} : { seasonId: top.seasonId })
         }}
         onSent={(id, result) => {
           if (result?.status === 'accepted') {
@@ -3934,6 +4016,9 @@ function Shell(props: AppProps): React.ReactElement {
         }}
         onSettings={() => {
           push({ name: 'groupSettings', kind: 'division', id: top.division.id })
+        }}
+        onOpenSeason={seasonId => {
+          push({ name: 'season', seasonId })
         }}
         onAddPeople={role => {
           push({
@@ -4629,6 +4714,7 @@ function reloadPage(): void {
 function createsOnServer(next: Pushed): boolean {
   return (
     next.name === 'createGroup' ||
+    next.name === 'createSeason' ||
     (next.name === 'createGame' && next.gameId == null)
   )
 }
@@ -4680,6 +4766,29 @@ export function screenScopeOf(
 /** Whether a frame is the division with this id. */
 function heldDivision(divisionId: string): (frame: Pushed) => boolean {
   return frame => frame.name === 'division' && frame.division.id === divisionId
+}
+
+/** Whether a frame is one of this season's screens. */
+function isSeasonFrame(frame: Pushed, seasonId: string): boolean {
+  return (
+    (frame.name === 'season' ||
+      frame.name === 'seasonSettings' ||
+      frame.name === 'seasonTimeFrame') &&
+    frame.seasonId === seasonId
+  )
+}
+
+/** The link screen's frame for a choice, its season with it. */
+function linkFrame(choice: GroupLinkChoice): Pushed {
+  return {
+    name: 'groupLink',
+    kind: choice.subject.kind,
+    id: choice.subject.id,
+    targetKind: choice.targetKind,
+    relationship: choice.relationship,
+    direction: choice.direction,
+    ...(choice.seasonId == null ? {} : { seasonId: choice.seasonId })
+  }
 }
 
 export /**
@@ -4759,6 +4868,21 @@ function stackFor(route: Route): Partial<Record<NavTabId, Pushed[]>> {
       id: route.id
     }
     return { [tab]: [...stackFor(settings)[tab]!, route] }
+  }
+  if (route.name === 'seasonSettings' || route.name === 'seasonTimeFrame') {
+    // Opened by its address, its season is underneath, and the season's
+    // settings under its dates, so Save and the back button land there.
+    const season = { name: 'season' as const, seasonId: route.seasonId }
+    const settings = {
+      name: 'seasonSettings' as const,
+      seasonId: route.seasonId
+    }
+    return {
+      [tab]:
+        route.name === 'seasonSettings'
+          ? [season, route]
+          : [season, settings, route]
+    }
   }
   if (route.name === 'playingTimeRules') {
     // As the date range is: the settings it was opened from are underneath.

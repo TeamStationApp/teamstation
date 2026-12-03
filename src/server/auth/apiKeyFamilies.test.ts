@@ -188,6 +188,35 @@ describe('what an API key may call', function () {
     )
   })
 
+  it('keeps a league’s seasons in the league family: reads under read, writes under write', function () {
+    for (const [method, path] of [
+      ['GET', '/seasons'],
+      ['HEAD', '/seasons'],
+      ['GET', '/seasons/szn_1']
+    ])
+      expect(keyNeeds(method, path), `${method} ${path}`).equals('league:read')
+    for (const [method, path] of [
+      ['POST', '/seasons'],
+      ['PUT', '/seasons/szn_1'],
+      ['DELETE', '/seasons/szn_1'],
+      ['POST', '/seasons/szn_1/copy-divisions'],
+      ['PUT', '/seasons/szn_1/division-order']
+    ])
+      expect(keyNeeds(method, path), `${method} ${path}`).equals('league:write')
+    // Every season route the server mounts is listed, and only in league.
+    const seasonRoutes = routes.filter(route => / \/seasons(\/|$)/.test(route))
+    expect(seasonRoutes).length(7)
+    for (const route of seasonRoutes) {
+      const [method, path] = route.split(' ')
+      expect(API_KEY_FAMILIES.league, route).includes(route)
+      expect(keyNeeds(method, concrete(path)), route).equals(
+        method === 'GET' ? 'league:read' : 'league:write'
+      )
+    }
+    expect(keyNeeds('PATCH', '/seasons/szn_1')).equals(null)
+    expect(keyNeeds('GET', '/seasons/szn_1/copy-divisions')).equals(null)
+  })
+
   it('matches as Express does: any case, one trailing slash, one segment a parameter', function () {
     expect(keyNeeds('get', '/ME/Account/')).equals('account:read')
     expect(keyNeeds('GET', '/me/account//')).equals(null)

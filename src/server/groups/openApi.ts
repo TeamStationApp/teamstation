@@ -37,7 +37,13 @@ const action = {
   properties: {
     operation: { type: 'string', enum: ['attach', 'detach'] },
     child: ref,
-    parent: ref
+    parent: ref,
+    seasonId: {
+      type: 'string',
+      pattern: '^szn_',
+      description:
+        'Only on an `attach` of a division to a league: the league season it joins, whose dates it takes. Without it the division gets a season of its own. A season of another league answers 409, as does one where a team of the division already plays in another of its divisions.'
+    }
   }
 }
 const retryKey = { type: 'string', minLength: 8, maxLength: 120 }
@@ -426,7 +432,7 @@ export function creationPaths(errorResponse: unknown): Record<string, unknown> {
         security: [{ bearer: [] }],
         parameters: [parameter('kind'), parameter('id')],
         description:
-          'Changing division dates or timezone never moves a game; affected pending competition invitations are superseded.',
+          'Changing division dates or timezone never moves a game; affected pending competition invitations are superseded. Dates or a timezone sent for a division with a season set its override: it keeps them as its own, whatever the season\u2019s dates become.',
         requestBody: body({
           type: 'object',
           properties: {
@@ -435,6 +441,17 @@ export function creationPaths(errorResponse: unknown): Record<string, unknown> {
             startsOn: { type: 'string', format: 'date' },
             endsOn: { type: 'string', format: 'date' },
             timezone: { type: 'string' },
+            seasonId: {
+              type: 'string',
+              pattern: '^szn_',
+              description:
+                'A division only: moves it into another season of its league, for the league\u2019s administrators. 409 when a team of the division already plays in another division of that season, or when the season is another league\u2019s. Without an override the division takes the season\u2019s dates; with one it keeps its own.'
+            },
+            datesOverridden: {
+              type: 'boolean',
+              description:
+                'A division with a season: `false` drops its override and takes the season\u2019s dates back. `true` alone is refused (400); dates sent set the override.'
+            },
             picture: { type: 'object' },
             playerNamePrivacy: {
               type: 'string',
@@ -574,7 +591,7 @@ export function creationPaths(errorResponse: unknown): Record<string, unknown> {
           'Public minimal group profile with optional current management capability',
         parameters: [parameter('id')],
         description:
-          'Only group identity, locality, true parents, competition membership, shortened staff names, published schedule and aggregate results. Each of a team\u2019s `staff` carries its account `userId`, which alone picks their tile\u2019s colour, and nothing else of theirs. No roster, statistics, other user IDs, contacts, full staff surname, events or media. `nonMemberView` is true on a team for anybody signed in who is not a member of it, following it or not, whose private team reads are the non-member view; false for members, for nobody signed in, and on every division and league. `canManagePeople` is true for its administrators, coaches and assistants, who open anybody on its people list and give or take away every role there but Admin; `canSeePeople` for its members and role holders, who read that list; `canManageRoster`, on a team only, for its administrators, coaches, assistants and scorekeepers, who add and create its players. For an administrator of a division or team, `playingTimeRules` is its own Playing Time Rules or null; a team\u2019s also has `divisionPlayingTimeRules`, `{ division: { id, name }, rules }` from the latest-starting managing division with rules, or null. Nobody else is sent either field. A division\u2019s `group` carries `leagueId` and `leaguePictureUrl`, its league\u2019s signed picture (null without one), which the division is drawn with when its own `imageUrl` is null; `leaguePictureUrl` is null on a team or a league.',
+          'Only group identity, locality, true parents, competition membership, shortened staff names, published schedule and aggregate results. Each of a team\u2019s `staff` carries its account `userId`, which alone picks their tile\u2019s colour, and nothing else of theirs. No roster, statistics, other user IDs, contacts, full staff surname, events or media. `nonMemberView` is true on a team for anybody signed in who is not a member of it, following it or not, whose private team reads are the non-member view; false for members, for nobody signed in, and on every division and league. `canManagePeople` is true for its administrators, coaches and assistants, who open anybody on its people list and give or take away every role there but Admin; `canSeePeople` for its members and role holders, who read that list; `canManageRoster`, on a team only, for its administrators, coaches, assistants and scorekeepers, who add and create its players. For an administrator of a division or team, `playingTimeRules` is its own Playing Time Rules or null; a team\u2019s also has `divisionPlayingTimeRules`, `{ division: { id, name }, rules }` from the latest-starting managing division with rules, or null. Nobody else is sent either field. A division\u2019s `group` carries `leagueId` and `leaguePictureUrl`, its league\u2019s signed picture (null without one), which the division is drawn with when its own `imageUrl` is null; `leaguePictureUrl` is null on a team or a league. A division\u2019s `group` also carries its `season`, `{ id, name }` (null without a league), and `datesOverridden`, true when its dates are its own rather than its season\u2019s; every other group has a null `season` and `datesOverridden` false.',
         responses
       }
     }
@@ -582,15 +599,23 @@ export function creationPaths(errorResponse: unknown): Record<string, unknown> {
     post: {
       summary:
         'Create a reference date range division; optional parent league requires its admin',
+      description:
+        'Without a `seasonId`, `startsOn`, `endsOn` and `timezone` are required, and a division with a league `parent` gets a season of its own. A `seasonId` needs a league `parent` whose season it is; the division takes the season\u2019s dates, so `startsOn` or `endsOn` sent with it are refused (400), and a `timezone` sent with it is ignored.',
       security: [{ bearer: [] }],
       requestBody: body({
         type: 'object',
-        required: ['name', 'startsOn', 'endsOn', 'timezone', 'idempotencyKey'],
+        required: ['name', 'idempotencyKey'],
         properties: {
           name: { type: 'string' },
           startsOn: { type: 'string', format: 'date' },
           endsOn: { type: 'string', format: 'date' },
           timezone: { type: 'string' },
+          seasonId: {
+            type: 'string',
+            pattern: '^szn_',
+            description:
+              'A season of the `parent` league that the division joins, taking its dates.'
+          },
           parent: ref,
           idempotencyKey: retryKey
         }

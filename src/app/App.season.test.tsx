@@ -1,0 +1,340 @@
+import { expect } from 'chai'
+import { afterEach, describe, it } from 'mocha'
+import React, { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+
+import {
+  asDivisionSummary,
+  asSessionUser,
+  TeamStationClient
+} from '../common/api'
+import type { GroupRef } from '../common/groupCreation'
+import { asGroupDetail, asPublicGroup } from '../common/publicGroups'
+import {
+  asSeasonDetail,
+  asSeasonSummary,
+  type CreateSeason,
+  type SeasonDetail
+} from '../common/seasons'
+import { seasonTimeFrames } from '../common/seasonTimeFrames'
+import { userIdOfGumbo } from '../common/userId'
+import { confirmedChatAgeHooks } from '../test/chatAgeTesting'
+import { fill, find, press, settle, text } from '../test/gameFormDom'
+import { App } from './App'
+
+const proto = TeamStationClient.prototype
+const originals = Object.getOwnPropertyDescriptors(proto)
+let root: Root | undefined
+let host: HTMLElement | undefined
+
+const league = asPublicGroup({
+  id: 'lea_a',
+  kind: 'league',
+  name: 'Demo League A',
+  imageUrl: null,
+  locality: null
+})
+const regularRef = { id: 'szn_a', name: 'Demo Regular' }
+const regular = asPublicGroup({
+  id: 'sea_a',
+  kind: 'division',
+  name: 'Demo Regular',
+  imageUrl: null,
+  locality: null,
+  leagueId: league.id,
+  startsOn: '2027-03-01',
+  endsOn: '2027-05-31',
+  season: regularRef
+})
+const seasonOf = (id: string, name: string, empty = false): SeasonDetail =>
+  asSeasonDetail({
+    ...asSeasonSummary({
+      id,
+      name,
+      startsOn: '2027-03-01',
+      endsOn: '2027-05-31',
+      timezone: 'UTC',
+      leagueId: league.id,
+      divisions: empty
+        ? []
+        : [
+            {
+              id: regular.id,
+              name: regular.name,
+              logoUrl: null,
+              leaguePictureUrl: null,
+              teams: 2
+            }
+          ]
+    }),
+    league: { id: league.id, name: league.name, logoUrl: null },
+    canManage: true
+  })
+
+/** What the app sent: seasons made and deleted, dates saved. */
+interface Sent {
+  created: CreateSeason[]
+  deleted: string[]
+  dates: unknown[][]
+}
+function signedIn(): Sent {
+  const sent: Sent = { created: [], deleted: [], dates: [] }
+  proto.whoAmI = async () =>
+    asSessionUser({
+      id: userIdOfGumbo(101),
+      displayName: 'Demo Admin',
+      isAdmin: false
+    })
+  proto.myRoles = async () => ({ teams: {}, guardianOf: [] })
+  proto.hasNotifications = async () => false
+  proto.teams = async () => []
+  proto.home = async () => ({ teams: [], divisions: [], leagues: [] })
+  proto.ownGroups = async () => []
+  proto.discoverGroups = async () => []
+  proto.divisions = async () => [
+    asDivisionSummary({
+      id: regular.id,
+      leagueId: league.id,
+      name: regular.name,
+      year: 2027,
+      term: null,
+      ageGroup: null,
+      teams: 2,
+      games: 0,
+      videos: 0,
+      season: regularRef
+    })
+  ]
+  proto.group = async (ref: GroupRef) =>
+    asGroupDetail({
+      nonMemberView: false,
+      group: ref.kind === 'league' ? league : regular,
+      parents: ref.kind === 'league' ? [] : [league],
+      children: ref.kind === 'league' ? [regular] : [],
+      competingTeams: [],
+      participatingDivisions: [],
+      staff: [],
+      games: [],
+      canManage: true,
+      canViewPrivate: true
+    })
+  proto.seasons = async () => ({
+    seasons: [seasonOf('szn_a', 'Demo Regular')],
+    more: false
+  })
+  proto.season = async id =>
+    id === 'szn_empty'
+      ? seasonOf(id, 'Fall 2027', true)
+      : seasonOf('szn_a', 'Demo Regular')
+  proto.createSeason = async body => {
+    sent.created.push(body)
+    return seasonOf('szn_new', body.name, true)
+  }
+  proto.updateSeason = async (id, fields) => {
+    sent.dates.push([id, fields])
+    return seasonOf(id, 'Demo Regular')
+  }
+  proto.deleteSeason = async id => {
+    sent.deleted.push(id)
+  }
+  return sent
+}
+
+const realFetch = globalThis.fetch
+async function open(path: string): Promise<void> {
+  // Whatever is not stubbed answers that it is not there, rather than that
+  // the server cannot be reached: the app stays online, and creates open.
+  globalThis.fetch = async () =>
+    new Response(JSON.stringify({ error: 'Not found' }), {
+      status: 404,
+      headers: { 'content-type': 'application/json' }
+    })
+  window.history.replaceState(null, '', path)
+  host = document.createElement('div')
+  document.body.append(host)
+  root = createRoot(host)
+  await act(async () => {
+    root!.render(<App />)
+  })
+  await settle(150)
+}
+const address = (): string => window.location.pathname + window.location.search
+
+afterEach(async () => {
+  await act(async () => {
+    root?.unmount()
+  })
+  host?.remove()
+  root = undefined
+  window.history.replaceState(null, '', '/')
+  globalThis.fetch = realFetch
+  for (const [name, descriptor] of Object.entries(originals))
+    Object.defineProperty(proto, name, descriptor)
+})
+/** A tab, by its name. */
+async function pressTab(name: string): Promise<void> {
+  const tab = document.querySelector<HTMLElement>(
+    `[role="tab"][aria-label="${name}"]`
+  )
+  expect(tab, name).not.equals(null)
+  await act(async () => {
+    tab!.click()
+  })
+  await settle(50)
+}
+
+describe('a league’s seasons in the app', () => {
+  // The Shell reads the account's chat age on mount: confirmed here.
+  confirmedChatAgeHooks()
+
+  it('opens each season address on its screen', async () => {
+    signedIn()
+    for (const [path, shows] of [
+      ['/seasons/szn_a', 'PARENT LEAGUE'],
+      ['/seasons/szn_a/settings', 'Season Settings'],
+      ['/seasons/szn_a/settings/time-frame', 'Set date range'],
+      [`/create/season?league=${league.id}`, 'Create Season']
+    ]) {
+      await open(path)
+      expect(text(), path).includes(shows)
+      expect(address()).equals(path)
+      await act(async () => {
+        root?.unmount()
+      })
+      host?.remove()
+    }
+  })
+
+  it('creates a season from the League page and opens it', async () => {
+    const sent = signedIn()
+    await open(`/groups/league/${league.id}`)
+    await press('Create season')
+    await settle()
+    expect(address()).equals(`/create/season?league=${league.id}`)
+    await fill('Season name', 'Spring 2027')
+    await press('Continue')
+    const preset = seasonTimeFrames()[1]
+    await press(preset.label)
+    await press('Create Season')
+    await settle()
+    expect(sent.created).deep.equals([
+      {
+        leagueId: league.id,
+        name: 'Spring 2027',
+        startsOn: preset.startsOn,
+        endsOn: preset.endsOn,
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone
+      }
+    ])
+    expect(address()).equals('/seasons/szn_new')
+  })
+
+  it('opens a season from the League page, the Divisions tab and a division’s hero', async () => {
+    signedIn()
+    await open(`/groups/league/${league.id}`)
+    await press('Demo Regular')
+    await settle()
+    expect(address()).equals('/seasons/szn_a')
+    expect(text()).includes('PARENT LEAGUE')
+    window.history.back()
+    await settle(300)
+    await pressTab('Divisions')
+    await press('Open season Demo Regular')
+    await settle()
+    expect(address()).equals('/seasons/szn_a')
+    await act(async () => {
+      root?.unmount()
+    })
+    host?.remove()
+    // The public page, and a member's division screen.
+    for (const path of [
+      `/groups/division/${regular.id}`,
+      `/divisions/${regular.id}`
+    ]) {
+      await open(path)
+      await press('Open season Demo Regular')
+      await settle()
+      expect(address(), path).equals('/seasons/szn_a')
+      await act(async () => {
+        root?.unmount()
+      })
+      host?.remove()
+    }
+  })
+
+  it('goes from a season to its settings and dates, and back on Save', async () => {
+    const sent = signedIn()
+    await open('/seasons/szn_a')
+    await press('Season settings')
+    await settle()
+    expect(address()).equals('/seasons/szn_a/settings')
+    const dates = [...document.querySelectorAll('[role="button"]')]
+      .map(node => node.getAttribute('aria-label') ?? '')
+      .find(label => label.endsWith(', Time frame'))!
+    await press(dates)
+    await settle()
+    expect(address()).equals('/seasons/szn_a/settings/time-frame')
+    await pressTab('Summer 2027')
+    await press('Save')
+    await settle(300)
+    expect(sent.dates).deep.equals([
+      [
+        'szn_a',
+        { label: 'Summer 2027', startsOn: '2027-06-01', endsOn: '2027-08-31' }
+      ]
+    ])
+    expect(address()).equals('/seasons/szn_a/settings')
+  })
+
+  it('returns to the league when an empty season is deleted', async () => {
+    const sent = signedIn()
+    // Opened by its address: the league's page takes the season's place.
+    await open('/seasons/szn_empty/settings')
+    await press('Delete season')
+    await settle(300)
+    expect(sent.deleted).deep.equals(['szn_empty'])
+    expect(address()).equals(`/groups/league/${league.id}`)
+    expect(text()).includes('Demo League A')
+    await act(async () => {
+      root?.unmount()
+    })
+    host?.remove()
+    // Opened from the league: Back to the page it was opened from.
+    proto.seasons = async () => ({
+      seasons: [seasonOf('szn_empty', 'Fall 2027', true)],
+      more: false
+    })
+    await open(`/groups/league/${league.id}`)
+    await press('Fall 2027')
+    await settle()
+    await press('Season settings')
+    await settle()
+    expect(address()).equals('/seasons/szn_empty/settings')
+    await press('Delete season')
+    await settle(300)
+    expect(address()).equals(`/groups/league/${league.id}`)
+    expect(find('Season settings')).equals(undefined)
+  })
+
+  it('creates and links divisions into a season from its + menu', async () => {
+    signedIn()
+    await open('/seasons/szn_a')
+    await press('Add divisions')
+    await press('Create division')
+    await settle()
+    expect(address()).equals(
+      `/create/division?parentKind=league&parentId=${league.id}&seasonId=szn_a`
+    )
+    expect(text()).includes('Create Division')
+    window.history.back()
+    await settle(300)
+    await press('Add divisions')
+    await press('Add existing division')
+    await settle()
+    await press('A division with no league')
+    await settle()
+    expect(address()).equals(
+      `/groups/league/${league.id}/link?target=division&relationship=parent&direction=children&seasonId=szn_a`
+    )
+  })
+})

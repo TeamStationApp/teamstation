@@ -130,6 +130,7 @@ import { scheduleRoutes } from './routes/schedule'
 import { schedulePreviewRoutes } from './routes/schedulePreviews'
 import { schedulingSetupRoutes } from './routes/schedulingSetup'
 import { scoreboardRoutes } from './routes/scoreboard'
+import { seasonRoutes } from './routes/seasons'
 import { sponsorRoutes } from './routes/sponsors'
 import { statsRoutes } from './routes/stats'
 import { teamMemberRoutes } from './routes/teamMembers'
@@ -927,6 +928,7 @@ function runWorker(): void {
   app.use('/api/v1', guardianRoutes(db, { sendInvite, publicUrl }))
   app.use('/api/v1', followRoutes(db, mediaContext))
   app.use('/api/v1', divisionRoutes(db, mediaContext))
+  app.use('/api/v1', seasonRoutes(db, mediaContext))
   app.use(
     '/api/v1',
     eventListRoutes(db, mediaContext, { store: scoreboard.store })

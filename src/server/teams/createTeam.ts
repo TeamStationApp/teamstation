@@ -28,6 +28,7 @@ import {
   recordExternalId
 } from '../db/externalIds'
 import { inheritedAdminIds } from '../groups/inheritedAdmins'
+import { withDivisionConflict } from '../seasons/divisionConflict'
 import { noteScopeChange } from '../socket/syncRevision'
 import { followMerges } from './followMerges'
 
@@ -144,11 +145,17 @@ export async function createTeam(
       })
       .execute()
     if (division != null) {
-      await trx
-        .insertInto('division_teams')
-        .values({ division_id: division.id, team_id: teamId })
-        .onConflict(oc => oc.columns(['division_id', 'team_id']).doNothing())
-        .execute()
+      // A new team plays nowhere else, so this is only a backstop.
+      await withDivisionConflict(
+        async () =>
+          await trx
+            .insertInto('division_teams')
+            .values({ division_id: division.id, team_id: teamId })
+            .onConflict(oc =>
+              oc.columns(['division_id', 'team_id']).doNothing()
+            )
+            .execute()
+      )
     }
     if (orphans.length > 0) {
       await trx

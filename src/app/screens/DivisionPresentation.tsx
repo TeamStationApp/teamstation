@@ -6,7 +6,7 @@ import React, {
   useRef,
   useState
 } from 'react'
-import { Text, View } from 'react-native'
+import { Pressable, Text, View } from 'react-native'
 
 import {
   asDivisionGame,
@@ -130,6 +130,8 @@ export interface DivisionPresentationProps {
   /** The group's Add People screen, from Add Staff and Add Spectator. */
   onAddPeople?: (role?: 'admin') => void
   onSettings?: () => void
+  /** The division's season, from the hero's season row. */
+  onOpenSeason?: (seasonId: string) => void
   initialTab?: string
   onTab?: (tab: string, correcting?: TabCorrection) => void
   initialWhen?: When
@@ -267,6 +269,8 @@ export function DivisionPresentation(
   // division's group detail is read for that alone; until it answers, the
   // People tab an address asks for is left alone rather than corrected away.
   const [loadedPeople, setLoadedPeople] = useState<boolean | undefined>()
+  // The same read names its league, whose emblem the season row shows.
+  const [loadedLeague, setLoadedLeague] = useState<GroupDetail['parents'][0]>()
   useEffect(() => {
     if (publicDetail != null) return
     let active = true
@@ -274,7 +278,9 @@ export function DivisionPresentation(
     client
       .group({ kind: 'division', id: division.id })
       .then(detail => {
-        if (active) setLoadedPeople(detail.canSeePeople === true)
+        if (!active) return
+        setLoadedPeople(detail.canSeePeople === true)
+        setLoadedLeague(detail.parents.find(parent => parent.kind === 'league'))
       })
       .catch(() => {
         if (active) setLoadedPeople(false)
@@ -345,6 +351,12 @@ export function DivisionPresentation(
   const leagueId = publicDetail?.group.leagueId ?? division.leagueId
   const leagueMark =
     publicDetail?.group.leaguePictureUrl ?? division.leaguePictureUrl
+  // Its season: the public page's group names it, a member's summary too.
+  const season =
+    publicDetail != null ? publicDetail.group.season : division.season
+  const league =
+    publicDetail?.parents.find(parent => parent.kind === 'league') ??
+    loadedLeague
   useHeaderHandoff(
     useMemo(
       () => (
@@ -751,6 +763,23 @@ export function DivisionPresentation(
               )
             )}
           </View>
+          {season != null && (
+            <SeasonRow
+              season={season}
+              league={{
+                id: leagueId ?? league?.id ?? null,
+                name: league?.name ?? '',
+                uri: league?.imageUrl ?? leagueMark
+              }}
+              onOpen={
+                props.onOpenSeason == null
+                  ? undefined
+                  : () => {
+                      props.onOpenSeason?.(season.id)
+                    }
+              }
+            />
+          )}
           <Text style={styles.divisionMeta}>
             {publicDetail == null
               ? `${division.year}${division.term == null ? '' : ` · ${division.term}`}${division.ageGroup == null ? '' : ` · ${division.ageGroup}`}`
@@ -1125,6 +1154,47 @@ export function DivisionPresentation(
   )
 }
 
+/**
+ * The hero's way to the division's season: its league's emblem and the
+ * season's name, on one row under the division's name.
+ */
+function SeasonRow({
+  season,
+  league,
+  onOpen
+}: {
+  season: { id: string; name: string }
+  league: { id: string | null; name: string; uri: string | null | undefined }
+  onOpen?: () => void
+}): React.ReactElement {
+  const styles = getStyles(useTheme())
+  const content = (
+    <>
+      <GroupEmblem
+        kind="league"
+        id={league.id}
+        name={league.name}
+        uri={league.uri}
+        size={1.25}
+      />
+      <Text style={styles.seasonName} numberOfLines={1}>
+        {season.name}
+      </Text>
+    </>
+  )
+  if (onOpen == null) return <View style={styles.seasonRow}>{content}</View>
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`Open season ${season.name}`}
+      onPress={onOpen}
+      style={({ pressed }) => [styles.seasonRow, pressed && styles.pressed]}
+    >
+      {content}
+    </Pressable>
+  )
+}
+
 /** A pill's list of a division's games, from either access projection. */
 function DivisionGames(props: {
   list: Pick<
@@ -1361,6 +1431,20 @@ const getStyles = cacheStyles((theme: Theme) => ({
     fontSize: theme.rem(0.875),
     color: theme.secondaryTextColor
   },
+  seasonRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    gap: theme.rem(theme.spaceXsRem),
+    minHeight: 44
+  },
+  seasonName: {
+    flexShrink: 1,
+    fontFamily: theme.semiBoldTextFont,
+    fontSize: theme.rem(0.9375),
+    color: theme.linkTextColor
+  },
+  pressed: { opacity: 0.6 },
   section: { gap: theme.rem(theme.spaceMdRem) },
   muted: {
     fontFamily: theme.regularTextFont,

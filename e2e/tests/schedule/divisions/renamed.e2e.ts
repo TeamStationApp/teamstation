@@ -32,8 +32,9 @@ import {
  * `division-refinements` world, in a browser at 1280×800:
  *
  * - `league-to-game` (E1): the admin's Home has a Divisions section, the
- *   search field asks for divisions, Demo League A's page opens on its
- *   Divisions tab, and Demo Regular's screen reads Division (a golden). Its
+ *   search field asks for divisions, Demo League A's page has a Divisions
+ *   tab beside its Seasons, and Demo Regular's screen reads Division (a
+ *   golden); the thin season's tab, pills and hero row say "season". Its
  *   schedule, one of its final games, its standings and its stats show the
  *   world's rows, and the app asked the API for nothing that is not there.
  *   Its staff chat opens, and is a division chat. The 1.x address of the
@@ -59,6 +60,14 @@ const SEARCH_PLACEHOLDER = 'Search leagues, divisions, teams and people'
  */
 const OLD_WORD = /\bseasons?\b/gi
 const TIME_SPANS = /\b(?:in|regular)-season\b/gi
+
+/**
+ * The thin season's own elements, which say "season" in its 2.0 meaning: the
+ * League page's Seasons tab, and each `Open season …` row or pill (the
+ * Divisions tab's season pills, the division hero's season row).
+ */
+const SEASON_ELEMENTS =
+  '[role="tab"][aria-label="Seasons"], [aria-label^="Open season "]'
 
 /**
  * Team, division and league tiles, and faces, which the app tints by id
@@ -92,19 +101,36 @@ function teamNames(s: Division): Map<string, string> {
   return named
 }
 
-/** What the screen says in the old word: its text, labels and placeholders. */
+/**
+ * What the screen says in the old word: its text, labels and placeholders,
+ * less the thin season's own elements, whole. Each shown one's text is cut
+ * from the page's text once, so a second "Seasons" elsewhere still counts;
+ * neither its attributes nor its descendants' are read.
+ */
 async function oldWords(web: WebSession): Promise<string[]> {
-  const shown = await web.page.evaluate(() => {
-    const parts = [document.body.innerText]
+  const shown = await web.page.evaluate((exempt: string) => {
+    let text = document.body.innerText
+    for (const node of Array.from(document.querySelectorAll(exempt))) {
+      // An exempt element inside another is cut with it.
+      const parent = node.parentElement
+      if (parent !== null && parent.closest(exempt) !== null) continue
+      if (node.getClientRects().length === 0) continue
+      const own = (node as HTMLElement).innerText
+      const at = own === '' ? -1 : text.indexOf(own)
+      if (at >= 0) text = text.slice(0, at) + text.slice(at + own.length)
+    }
+    const parts = [text]
     for (const node of Array.from(
       document.querySelectorAll('[aria-label], [placeholder], [title]')
-    ))
+    )) {
+      if (node.closest(exempt) !== null) continue
       for (const name of ['aria-label', 'placeholder', 'title']) {
         const value = node.getAttribute(name)
         if (value !== null) parts.push(value)
       }
+    }
     return parts.join('\n')
-  })
+  }, SEASON_ELEMENTS)
   const text = String(shown).replace(TIME_SPANS, '')
   return Array.from(text.matchAll(OLD_WORD), match => {
     const at = match.index ?? 0
@@ -371,12 +397,18 @@ async function leagueToGame(ctx: HarnessContext): Promise<void> {
   await web.m.takeScreenshot(ctx.artifact('search-placeholder-after.png'))
   await readsDivision(web, 'Discover')
 
-  // Back to Home, and Demo League A from it, on its Divisions tab.
+  // Back to Home, and Demo League A from it, on its Divisions tab: the page
+  // opens on its Seasons tab.
   await web.m.tapOn({ id: navTabId('home') })
   await scrollTo(web, names.leagueA)
   await tap(web, names.leagueA)
   await pathMatches(web, exactly(`/groups/league/${ids.league}`))
-  await contains(web, `Open ${names.regular}`)
+  await tap(web, 'Divisions', 'tab')
+  // The row's open action is named only in its label, never in its text.
+  await web.page.waitForSelector(
+    `[role="button"][aria-label=${JSON.stringify(`Open ${names.regular}`)}]`,
+    { timeout: 30000 }
+  )
   const leagueTabs = await tabsOnTop(web)
   expect(leagueTabs.names).includes('Divisions')
   expect(leagueTabs.selected).deep.equals(['Divisions'])

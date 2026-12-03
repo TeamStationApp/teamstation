@@ -1,4 +1,5 @@
 import { type AccountPicture, asAccountName } from './accountSettings'
+import { isId } from './idPrefixes'
 import { asLocality, type Locality } from './locality'
 import { asCatalogId } from './pictureCatalog'
 
@@ -19,6 +20,12 @@ export interface CreateGroup {
   startsOn?: string
   endsOn?: string
   timezone?: string
+  /**
+   * A division's season, of its `parent` league: the division takes the
+   * season's dates, so it is sent with no `startsOn` or `endsOn`, and a
+   * `timezone` sent with it is ignored.
+   */
+  seasonId?: string
   parent?: GroupRef
   external?: boolean
   custodian?: GroupRef
@@ -81,7 +88,19 @@ export function asCreateGroup(raw: unknown): CreateGroup {
     !(kind === 'team' && raw.external === true && raw.locality == null)
   )
     result.locality = asLocality(raw.locality)
-  if (kind === 'division') {
+  if (raw.seasonId != null) {
+    if (kind !== 'division')
+      throw new TypeError('Only a division belongs to a season')
+    if (
+      typeof raw.seasonId !== 'string' ||
+      raw.seasonId.length > 100 ||
+      !isId('season', raw.seasonId)
+    )
+      throw new TypeError('Choose a season of this league')
+    if (raw.startsOn != null || raw.endsOn != null)
+      throw new TypeError("A division in a season takes the season's dates")
+    result.seasonId = raw.seasonId
+  } else if (kind === 'division') {
     result.startsOn = asCalendarDate(raw.startsOn)
     result.endsOn = asCalendarDate(raw.endsOn)
     if (result.endsOn < result.startsOn)
@@ -104,6 +123,8 @@ export function asCreateGroup(raw: unknown): CreateGroup {
     )
       throw new TypeError('That kind of parent is not supported')
   }
+  if (result.seasonId != null && result.parent?.kind !== 'league')
+    throw new TypeError('Choose a season of this league')
   if (raw.external === true) {
     if (kind !== 'team' || raw.parent != null)
       throw new TypeError(

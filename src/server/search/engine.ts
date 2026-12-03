@@ -163,7 +163,7 @@ export const PERSON_ASSOCIATIONS_MAX =
 /**
  * Each group's associations line: a team's divisions (newest first) and
  * leagues, at most `ASSOCIATION_DIVISIONS_MAX` and `ASSOCIATION_LEAGUES_MAX`
- * characters of each; a division's league; a league's city.
+ * characters of each; a division's league and season; a league's city.
  */
 async function associationsOf(
   db: Kysely<Database>,
@@ -221,7 +221,18 @@ async function associationsOf(
     const league =
       group.leagueId == null ? undefined : leagues.get(group.leagueId)
     if (group.kind === 'division') {
-      out.set(key, league == null ? '' : shortened(league))
+      // Its season beside its league, unless it is named as the division,
+      // as each division's own season is: then it adds nothing.
+      const season =
+        group.season == null || group.season.name === group.name
+          ? undefined
+          : group.season.name
+      out.set(
+        key,
+        [league, season]
+          .flatMap(name => (name == null ? [] : [shortened(name)]))
+          .join(' · ')
+      )
       continue
     }
     const divisions = divisionsOf.get(group.id) ?? []
@@ -357,7 +368,14 @@ async function resultsOf(
       ),
       cityLine: candidate.kind === 'league' ? null : cityLineOf(candidate),
       associations: associations.get(key) ?? '',
-      follow
+      follow,
+      // A division's season and the end that applies to it.
+      ...(candidate.kind === 'division'
+        ? {
+            season: candidate.season,
+            ...(candidate.endsOn == null ? {} : { endsOn: candidate.endsOn })
+          }
+        : {})
     }
   })
   return { results, followed }

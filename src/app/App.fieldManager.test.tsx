@@ -7,6 +7,7 @@ import { asSessionUser, TeamStationClient } from '../common/api'
 import type { Notification } from '../common/notifications'
 import { asGroupDetail } from '../common/publicGroups'
 import type { SchedulePreview } from '../common/schedulePreviews'
+import { asSeasonDetail, asSeasonSummary } from '../common/seasons'
 import { userIdOfGumbo } from '../common/userId'
 import type { VenueSummary } from '../common/venues'
 import { confirmedChatAgeHooks } from '../test/chatAgeTesting'
@@ -61,6 +62,31 @@ function signedIn(canManage = true): void {
       participatingDivisions: [],
       staff: [],
       games: [],
+      canManage
+    })
+  // Demo Regular's season in Demo League A, which the Auto-Scheduler is under.
+  const regular = asSeasonSummary({
+    id: 'szn_a',
+    name: 'Demo Regular',
+    startsOn: '2027-03-01',
+    endsOn: '2027-05-31',
+    timezone: 'UTC',
+    leagueId: 'lea_a',
+    divisions: [
+      {
+        id: 'sea_a',
+        name: 'Demo Regular',
+        logoUrl: null,
+        leaguePictureUrl: null,
+        teams: 2
+      }
+    ]
+  })
+  proto.seasons = async () => ({ seasons: [regular], more: false })
+  proto.season = async () =>
+    asSeasonDetail({
+      ...regular,
+      league: { id: 'lea_a', name: 'Demo League A', logoUrl: null },
       canManage
     })
   proto.venue = async () => venueDetail({ fields: [venueField()] })
@@ -146,7 +172,7 @@ describe('the Auto-Scheduler and Field Manager in the app', () => {
     expect(parseRoute('/venues/place', '')).deep.equals({ name: 'home' })
   })
 
-  it('opens the Auto-Scheduler from the league page, then the Field Manager, a venue and a field', async () => {
+  it('opens the Auto-Scheduler from a season, then the Field Manager, a venue and a field', async () => {
     signedIn()
     const searches: unknown[] = []
     proto.venues = async options => {
@@ -174,22 +200,28 @@ describe('the Auto-Scheduler and Field Manager in the app', () => {
             })
           ]
     }
+    const labelled = (label: string): HTMLElement | undefined =>
+      [...document.querySelectorAll<HTMLElement>('[role="button"]')].find(
+        node => node.getAttribute('aria-label') === label
+      )
+    // The League page has none: it is on each of the league's seasons.
     await open('/groups/league/lea_a')
-    // The Divisions tab's last card, below the division list.
-    const row = [
-      ...document.querySelectorAll<HTMLElement>('[role="button"]')
-    ].find(
-      node =>
-        node.getAttribute('aria-label') ===
-        'Auto-Scheduler, Fields, division settings and schedules'
-    )!
-    expect(document.body.textContent).includes(
-      'No divisions in this league yet.'
-    )
+    expect(document.body.textContent).includes('Demo Regular')
     expect(
-      [...document.querySelectorAll<HTMLElement>('div')]
-        .find(node => node.textContent === 'No divisions in this league yet.')!
-        .compareDocumentPosition(row) & window.Node.DOCUMENT_POSITION_FOLLOWING
+      labelled('Auto-Scheduler, Fields, division settings and schedules')
+    ).equals(undefined)
+    await act(async () => {
+      root?.unmount()
+    })
+    host?.remove()
+    await open('/seasons/szn_a')
+    // The Season screen's last card, below its division rows.
+    const row = labelled(
+      'Auto-Scheduler, Fields, division settings and schedules'
+    )!
+    expect(
+      labelled('Open Demo Regular')!.compareDocumentPosition(row) &
+        window.Node.DOCUMENT_POSITION_FOLLOWING
     ).not.equals(0)
     await press('Auto-Scheduler, Fields, division settings and schedules')
     await settle()

@@ -22,6 +22,7 @@ import {
   isRecord
 } from '../../common/groupCreation'
 import { asParentActions } from '../../common/groupLinks'
+import { isId } from '../../common/idPrefixes'
 import { makeId } from '../../common/ids'
 import { asLocality } from '../../common/locality'
 import type {
@@ -89,6 +90,11 @@ import { withAsync } from '../middleware/withErrors'
 import { completionNotice } from '../notifications/completionNotice'
 import { gamesAround, rewriteTeamBoards } from '../scoreboard/gameSource'
 import type { ScoreboardStore } from '../scoreboard/scoreboardStore'
+import { supersedeDatedRequests } from '../seasons/dates'
+import {
+  refuseSeasonConflict,
+  withDivisionConflict
+} from '../seasons/divisionConflict'
 import { notifyLiveGamesRenamed } from '../socket/gameChanges'
 import { groupScopeIds, noteScopeChange } from '../socket/syncRevision'
 import { followMerges } from '../teams/followMerges'
@@ -848,7 +854,9 @@ export function groupRoutes(
           trx,
           preview.effects.flatMap(effect => [effect.child, effect.parent])
         )
-        await applyParents(trx, [actor], preview)
+        await withDivisionConflict(async () => {
+          await applyParents(trx, [actor], preview, clock.now())
+        })
         await trx
           .insertInto('notification_events')
           .values({
@@ -1222,15 +1230,89 @@ export function groupRoutes(
             .where('id', '=', ref.id)
             .execute()
         }
+        const datesSent =
+          Object.hasOwn(req.body ?? {}, 'startsOn') ||
+          Object.hasOwn(req.body ?? {}, 'endsOn') ||
+          req.body?.timezone != null
+        const seasonId: unknown = req.body?.seasonId
+        const override: unknown = req.body?.datesOverridden
+        if (ref.kind !== 'division' && seasonId != null)
+          throw badRequest('Only a division belongs to a season')
+        // The dates that applied before this edit.
+        let dates:
+          { starts_on: string; ends_on: string; timezone: string } | undefined
         if (
           ref.kind === 'division' &&
-          (Object.hasOwn(req.body ?? {}, 'startsOn') ||
-            Object.hasOwn(req.body ?? {}, 'endsOn') ||
-            req.body?.timezone != null)
+          (datesSent || seasonId != null || override != null)
         ) {
           const row = await trx
             .selectFrom('divisions')
-            .select(['starts_on', 'ends_on', 'timezone', 'year'])
+            .select([
+              'league_id',
+              'season_id',
+              'starts_on',
+              'ends_on',
+              'timezone'
+            ])
+            .where('id', '=', ref.id)
+            .executeTakeFirstOrThrow()
+          dates = row
+          // True says what sent dates already do; alone it has nothing to
+          // override with.
+          if (
+            override != null &&
+            override !== false &&
+            (override !== true || !datesSent)
+          )
+            throw badRequest('Choose the dates to override with')
+          if (override === false && datesSent)
+            throw badRequest("Choose the season's dates or dates of its own")
+          let season = row.season_id
+          if (seasonId != null) {
+            // Into another season of its league, which its league's
+            // administrators arrange. The season it leaves stays.
+            if (typeof seasonId !== 'string' || !isId('season', seasonId))
+              throw badRequest('Choose a season of this league')
+            if (row.league_id == null)
+              throw badRequest('Add this division to a league first')
+            await requireGroupAdmin(trx, actor, {
+              kind: 'league',
+              id: row.league_id
+            })
+            const target = await trx
+              .selectFrom('seasons')
+              .select('league_id')
+              .where('id', '=', seasonId)
+              .executeTakeFirst()
+            if (target == null)
+              throw badRequest('Choose a season of this league')
+            if (target.league_id !== row.league_id)
+              throw conflict('That season belongs to another league')
+            if (seasonId !== row.season_id) {
+              await refuseSeasonConflict(trx, ref.id, seasonId)
+              // Without an override it takes the season's dates.
+              await withDivisionConflict(
+                async () =>
+                  await trx
+                    .updateTable('divisions')
+                    .set({ season_id: seasonId })
+                    .where('id', '=', ref.id)
+                    .execute()
+              )
+              season = seasonId
+            }
+          }
+          if (override === false && season != null)
+            await trx
+              .updateTable('divisions')
+              .set({ dates_overridden: false })
+              .where('id', '=', ref.id)
+              .execute()
+        }
+        if (ref.kind === 'division' && datesSent) {
+          const row = await trx
+            .selectFrom('divisions')
+            .select(['season_id', 'starts_on', 'ends_on', 'timezone'])
             .where('id', '=', ref.id)
             .executeTakeFirstOrThrow()
           if (req.body.startsOn === null || req.body.endsOn === null)
@@ -1252,33 +1334,34 @@ export function groupRoutes(
           } catch {
             throw badRequest('Choose a timezone')
           }
+          // A division in a season keeps these as its own from now on.
           await trx
             .updateTable('divisions')
             .set({
               starts_on: start,
               ends_on: end,
               timezone,
-              year: Number(start.slice(0, 4))
+              year: Number(start.slice(0, 4)),
+              ...(row.season_id == null ? {} : { dates_overridden: true })
             })
             .where('id', '=', ref.id)
             .execute()
+        }
+        if (ref.kind === 'division' && dates != null) {
+          // What a pending request agreed to no longer holds.
+          const after = await trx
+            .selectFrom('divisions')
+            .select(['starts_on', 'ends_on', 'timezone'])
+            .where('id', '=', ref.id)
+            .executeTakeFirstOrThrow()
           if (
-            start !== calendarDateText(row.starts_on) ||
-            end !== calendarDateText(row.ends_on) ||
-            timezone !== row.timezone
+            calendarDateText(after.starts_on) !==
+              calendarDateText(dates.starts_on) ||
+            calendarDateText(after.ends_on) !==
+              calendarDateText(dates.ends_on) ||
+            after.timezone !== dates.timezone
           )
-            await trx
-              .updateTable('group_requests')
-              .set({ status: 'superseded', resolved_at: clock.now() })
-              .where('kind', 'in', ['participation', 'parent'])
-              .where('status', '=', 'pending')
-              .where(eb =>
-                eb.or([
-                  eb(sql<string>`terms->>'divisionId'`, '=', ref.id),
-                  sql<boolean>`(terms->'preview'->'expected') ? ${`division:${ref.id}`}`
-                ])
-              )
-              .execute()
+            await supersedeDatedRequests(trx, [ref.id], clock.now())
         }
         const picture =
           req.body?.picture ??

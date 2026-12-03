@@ -8,6 +8,7 @@ import { formatDateRange } from '../../common/seasonTimeFrames'
 import { ThemeProvider } from '../theme/ThemeContext'
 import {
   DivisionTimeFrameScreen,
+  type TimeFrameTarget,
   timeFrameYears
 } from './DivisionTimeFrameScreen'
 
@@ -50,22 +51,42 @@ const selected = (): string[] =>
 interface Fake {
   client: TeamStationClient
   saved: unknown[]
-  fail: { save: boolean }
+  fail: { save: boolean; load?: boolean }
 }
-function fake(dates: { startsOn: string | null; endsOn: string | null }): Fake {
+function fake(
+  dates: { startsOn: string | null; endsOn: string | null },
+  season: {
+    season?: { id: string; name: string } | null
+    datesOverridden?: boolean
+  } = {}
+): Fake {
   const saved: unknown[] = []
-  const fail = { save: false }
+  const fail: Fake['fail'] = { save: false }
   const client = {
-    group: async () => ({ group: { id: 'sea1', kind: 'division', ...dates } }),
+    group: async () => ({
+      group: { id: 'sea1', kind: 'division', ...dates, ...season }
+    }),
+    season: async (id: string) => {
+      if (fail.load === true) throw new Error('No such season')
+      return { id, name: 'Spring 2027', ...dates }
+    },
     updateGroup: async (ref: unknown, fields: unknown) => {
       if (fail.save) throw new Error('The division could not be saved')
       saved.push([ref, fields])
+      return {}
+    },
+    updateSeason: async (id: string, fields: unknown) => {
+      saved.push(['season', id, fields])
       return {}
     }
   } as unknown as TeamStationClient
   return { client, saved, fail }
 }
-async function mount(f: Fake, onSaved = (): void => undefined): Promise<void> {
+async function mount(
+  f: Fake,
+  onSaved = (): void => undefined,
+  target: TimeFrameTarget = { kind: 'division', id: 'sea1' }
+): Promise<void> {
   const host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
@@ -74,7 +95,7 @@ async function mount(f: Fake, onSaved = (): void => undefined): Promise<void> {
       <ThemeProvider>
         <DivisionTimeFrameScreen
           client={f.client}
-          id="sea1"
+          target={target}
           onSaved={onSaved}
           now={() => new Date(2026, 9, 27)}
         />
@@ -255,5 +276,103 @@ describe('a division’s date range', function () {
     await act(async () => root?.unmount())
     root = undefined
     expect(f.saved).deep.equals([])
+  })
+})
+
+describe('a season’s dates, and a season division’s', function () {
+  const spring = { id: 'szn_spring', name: 'Spring 2027' }
+
+  it('edits a season’s dates, which its divisions take', async function () {
+    const f = fake({ startsOn: '2027-03-01', endsOn: '2027-05-31' })
+    let saved = 0
+    await mount(
+      f,
+      () => {
+        saved++
+      },
+      { kind: 'season', id: 'szn_spring' }
+    )
+    expect(text()).includes('Its divisions take these dates')
+    expect(selected()).deep.equals(['Spring 2027'])
+    await press('Summer 2027')
+    await press('Save')
+    expect(f.saved).deep.equals([
+      [
+        'season',
+        'szn_spring',
+        { label: 'Summer 2027', startsOn: '2027-06-01', endsOn: '2027-08-31' }
+      ]
+    ])
+    expect(saved).equals(1)
+  })
+
+  it('says why a season’s dates did not load', async function () {
+    const f = fake({ startsOn: '2027-03-01', endsOn: '2027-05-31' })
+    f.fail.load = true
+    await mount(f, undefined, { kind: 'season', id: 'szn_gone' })
+    expect(text()).includes('No such season')
+  })
+
+  it('shows a division’s season dates until Override, whose Save sets them', async function () {
+    const f = fake(
+      { startsOn: '2027-03-01', endsOn: '2027-05-31' },
+      { season: spring, datesOverridden: false }
+    )
+    let saved = 0
+    await mount(f, () => {
+      saved++
+    })
+    expect(text())
+      .includes('From the season')
+      .and.includes(formatDateRange('2027-03-01', '2027-05-31'))
+    // No editor, and nothing to save, until Override.
+    expect(document.querySelector('[role="tab"]')).equals(null)
+    expect(saveButton()).equals(undefined)
+    expect(text()).not.includes('Use the season')
+    await press('Override')
+    expect(text()).not.includes('From the season')
+    await press('Fall 2027')
+    await press('Save')
+    expect(f.saved).deep.equals([
+      [
+        { kind: 'division', id: 'sea1' },
+        { label: 'Fall 2027', startsOn: '2027-09-01', endsOn: '2027-11-30' }
+      ]
+    ])
+    expect(saved).equals(1)
+  })
+
+  it('takes the season’s dates back for an overridden division', async function () {
+    const f = fake(
+      { startsOn: '2027-04-01', endsOn: '2027-05-15' },
+      { season: spring, datesOverridden: true }
+    )
+    let saved = 0
+    await mount(f, () => {
+      saved++
+    })
+    expect(text()).not.includes('From the season')
+    expect(saveButton()).not.equals(undefined)
+    f.fail.save = true
+    await press("Use the season's dates")
+    expect(text()).includes('The division could not be saved')
+    expect(saved).equals(0)
+    f.fail.save = false
+    await press("Use the season's dates")
+    expect(f.saved).deep.equals([
+      [{ kind: 'division', id: 'sea1' }, { datesOverridden: false }]
+    ])
+    expect(saved).equals(1)
+  })
+
+  it('edits a division with no season as before', async function () {
+    const f = fake(
+      { startsOn: '2027-03-01', endsOn: '2027-05-31' },
+      { season: null, datesOverridden: false }
+    )
+    await mount(f)
+    expect(text()).not.includes('From the season')
+    expect(text()).not.includes('Use the season')
+    expect(selected()).deep.equals(['Spring 2027'])
   })
 })

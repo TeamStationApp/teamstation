@@ -305,6 +305,13 @@
       "settings": []
     },
     {
+      "name": "createSeason",
+      "path": "/create/season?league=:leagueId",
+      "title": "Create season",
+      "tabs": [],
+      "settings": []
+    },
+    {
       "name": "discover",
       "path": "/discover",
       "title": "Discover",
@@ -386,13 +393,16 @@
       "tabs": [],
       "settings": [
         "Set date range",
+        "Loading…",
+        "From the season",
+        "Override",
         "Winter",
         "Spring",
         "Summer",
         "Fall",
         "Custom",
-        "Editing this reference time frame does not move scheduled games.",
         "Save",
+        "Use the season's dates",
         "Year",
         "Done",
         "Previous",
@@ -609,6 +619,12 @@
         },
         {
           "param": "tab",
+          "id": "seasons",
+          "label": "Seasons",
+          "path": "/groups/league/:id?tab=seasons"
+        },
+        {
+          "param": "tab",
           "id": "divisions",
           "label": "Divisions",
           "path": "/groups/league/:id?tab=divisions"
@@ -726,6 +742,7 @@
         "… Details",
         "Name",
         "Save name",
+        "From the season",
         "Time frame",
         "Editing this reference time frame does not move scheduled games.",
         "Playing Time Rules",
@@ -1199,6 +1216,57 @@
       "title": "Override Scoreboard",
       "tabs": [],
       "settings": []
+    },
+    {
+      "name": "season",
+      "path": "/seasons/:seasonId",
+      "title": "Season",
+      "tabs": [],
+      "settings": []
+    },
+    {
+      "name": "seasonSettings",
+      "path": "/seasons/:seasonId/settings",
+      "title": "Season settings",
+      "tabs": [],
+      "settings": [
+        "Season Settings",
+        "Loading…",
+        "Retry season",
+        "Season Details",
+        "Season name",
+        "Save name",
+        "Time frame",
+        "Its divisions take these dates, unless one overrides them. Editing them does not move scheduled games.",
+        "Delete season",
+        "Move or remove its divisions first"
+      ]
+    },
+    {
+      "name": "seasonTimeFrame",
+      "path": "/seasons/:seasonId/settings/time-frame",
+      "title": "Season time frame",
+      "tabs": [],
+      "settings": [
+        "Set date range",
+        "Loading…",
+        "From the season",
+        "Override",
+        "Winter",
+        "Spring",
+        "Summer",
+        "Fall",
+        "Custom",
+        "Save",
+        "Use the season's dates",
+        "Year",
+        "Done",
+        "Previous",
+        "Next",
+        "Both the first and last day are included.",
+        "Use this range",
+        "Cancel"
+      ]
     },
     {
       "name": "signIn",

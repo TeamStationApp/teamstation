@@ -1,7 +1,8 @@
 import { expect } from 'chai'
 import { after, before, describe, it } from 'mocha'
 
-import { asParentActions } from '../../common/groupLinks'
+import { asParentActions, type ParentAction } from '../../common/groupLinks'
+import { makeId } from '../../common/ids'
 import { userIdOfGumbo } from '../../common/userId'
 import {
   actor,
@@ -355,5 +356,284 @@ describe('management parents independent of competition and games', function () 
       await move(f.leagueB, f.leagueA)
       await f.h.db.deleteFrom('division_umpire_priorities').execute()
     }
+  })
+})
+
+describe('a division joining a season of its new league', function () {
+  this.timeout(60000)
+  const FALL = 'szn_relationships_fall'
+  let f: GroupFixture
+  before(async () => {
+    f = await groupFixture()
+  })
+  after(async () => {
+    await f?.h.close()
+  })
+  const joinFall = (seasonId: string | null = FALL): ParentAction[] =>
+    asParentActions([
+      {
+        operation: 'attach',
+        child: { kind: 'division', id: f.standaloneDivision },
+        parent: { kind: 'league', id: f.leagueA },
+        seasonId
+      }
+    ])
+  const fall = async (): Promise<void> => {
+    await f.h.db
+      .insertInto('seasons')
+      .values({
+        id: FALL,
+        league_id: f.leagueA,
+        name: 'Fall 2028',
+        starts_on: '2028-09-01',
+        ends_on: '2028-11-30',
+        timezone: 'America/Los_Angeles'
+      })
+      .execute()
+  }
+
+  it('holds the season at its league in the preview, and answers its deletion before the apply as a changed graph', async () => {
+    await fall()
+    const preview = await previewParents(f.h.db, joinFall())
+    expect(preview.actions).deep.equals(joinFall())
+    expect(preview.actions[0]).property('seasonId', FALL)
+    expect(preview.expected).property(`season:${FALL}`, f.leagueA)
+    expect(preview.expected).property(`division:${f.standaloneDivision}`)
+    expect(preview.effects).deep.equals([
+      {
+        child: { kind: 'division', id: f.standaloneDivision },
+        parent: { kind: 'league', id: f.leagueA },
+        operation: 'attach'
+      }
+    ])
+    // Without a season the preview is what it always was.
+    const own = await previewParents(f.h.db, joinFall(null))
+    expect(own.actions[0]).not.have.property('seasonId')
+    expect(
+      Object.keys(own.expected).some(key => key.startsWith('season:'))
+    ).equals(false)
+    await f.h.db.deleteFrom('seasons').where('id', '=', FALL).execute()
+    const stale = await applyParents(
+      f.h.db,
+      [actor(101), actor(103)],
+      preview
+    ).then(
+      () => null,
+      (error: unknown) => error
+    )
+    expect(stale).property('code', 'conflict')
+    expect(stale).property(
+      'message',
+      'The parent relationships changed. Review a fresh invitation or preview.'
+    )
+    expect(
+      await previewParents(f.h.db, joinFall()).then(
+        () => null,
+        (error: unknown) => error
+      )
+    ).property('message', 'That season belongs to another league')
+    expect(
+      await f.h.db
+        .selectFrom('divisions')
+        .select(['league_id', 'season_id'])
+        .where('id', '=', f.standaloneDivision)
+        .executeTakeFirstOrThrow()
+    ).deep.equals({ league_id: null, season_id: null })
+  })
+
+  it("refuses another league's season in the preview", async () => {
+    const other = (
+      await f.h.db
+        .selectFrom('divisions')
+        .select('season_id')
+        .where('id', '=', f.divisionB)
+        .executeTakeFirstOrThrow()
+    ).season_id!
+    const refused = await previewParents(f.h.db, joinFall(other)).then(
+      () => null,
+      (error: unknown) => error
+    )
+    expect(refused).property('code', 'conflict')
+    expect(refused).property('message', 'That season belongs to another league')
+  })
+
+  it('refuses a season on a team, on a detach, and anything but a season id', () => {
+    const refused = (raw: unknown): string => {
+      try {
+        asParentActions([raw])
+      } catch (error) {
+        return (error as Error).message
+      }
+      return 'accepted'
+    }
+    expect(
+      refused({
+        operation: 'attach',
+        child: { kind: 'team', id: f.teamA },
+        parent: { kind: 'league', id: f.leagueA },
+        seasonId: FALL
+      })
+    ).equals('A season applies only to a division joining a league')
+    expect(
+      refused({
+        operation: 'attach',
+        child: { kind: 'team', id: f.standaloneTeam },
+        parent: { kind: 'division', id: f.divisionA },
+        seasonId: FALL
+      })
+    ).equals('A season applies only to a division joining a league')
+    expect(
+      refused({
+        operation: 'detach',
+        child: { kind: 'division', id: f.divisionA },
+        parent: { kind: 'league', id: f.leagueA },
+        seasonId: FALL
+      })
+    ).equals('A season applies only to a division joining a league')
+    for (const seasonId of ['sea_x', 7, 'szn_'.padEnd(101, 'x')])
+      expect(
+        refused({
+          operation: 'attach',
+          child: { kind: 'division', id: f.standaloneDivision },
+          parent: { kind: 'league', id: f.leagueA },
+          seasonId
+        })
+      ).equals('Choose a season of this league')
+  })
+
+  it("joins the season at the caller's time, superseding what its old dates were asked on", async () => {
+    await fall()
+    const asked = await f.h.request(
+      'POST',
+      '/relationship-requests',
+      {
+        kind: 'participation',
+        teamId: f.teamB,
+        divisionId: f.standaloneDivision,
+        sender: { kind: 'division', id: f.standaloneDivision },
+        idempotencyKey: 'relationships-season-dated'
+      },
+      103
+    )
+    expect(asked.status).equals(201)
+    const { id } = (await asked.json()) as { id: string }
+    const at = new Date('2027-01-02T03:04:05.000Z')
+    await applyParents(
+      f.h.db,
+      [actor(101), actor(103)],
+      await previewParents(f.h.db, joinFall()),
+      at
+    )
+    expect(
+      await f.h.db
+        .selectFrom('divisions')
+        .select(['league_id', 'season_id', 'dates_overridden', 'timezone'])
+        .where('id', '=', f.standaloneDivision)
+        .executeTakeFirstOrThrow()
+    ).deep.equals({
+      league_id: f.leagueA,
+      season_id: FALL,
+      dates_overridden: false,
+      timezone: 'America/Los_Angeles'
+    })
+    const request = await f.h.db
+      .selectFrom('group_requests')
+      .select(['status', 'resolved_at'])
+      .where('id', '=', id)
+      .executeTakeFirstOrThrow()
+    expect(request.status).equals('superseded')
+    expect(request.resolved_at?.toISOString()).equals(at.toISOString())
+  })
+
+  it('supersedes what was asked on its dates when only the timezone changes, and nothing when none does', async () => {
+    const join = async (
+      division: string,
+      season: string,
+      timezone: string
+    ): Promise<string> => {
+      await f.h.db
+        .insertInto('seasons')
+        .values({
+          id: season,
+          league_id: f.leagueA,
+          name: season,
+          starts_on: '2027-03-01',
+          ends_on: '2027-05-31',
+          timezone
+        })
+        .execute()
+      const asked = await f.h.request(
+        'POST',
+        '/relationship-requests',
+        {
+          kind: 'participation',
+          teamId: f.teamB,
+          divisionId: division,
+          sender: { kind: 'division', id: division },
+          idempotencyKey: `relationships-${season}`
+        },
+        103
+      )
+      expect(asked.status).equals(201)
+      await applyParents(
+        f.h.db,
+        [actor(101), actor(103)],
+        await previewParents(
+          f.h.db,
+          asParentActions([
+            {
+              operation: 'attach',
+              child: { kind: 'division', id: division },
+              parent: { kind: 'league', id: f.leagueA },
+              seasonId: season
+            }
+          ])
+        )
+      )
+      const { id } = (await asked.json()) as { id: string }
+      return (
+        await f.h.db
+          .selectFrom('group_requests')
+          .select('status')
+          .where('id', '=', id)
+          .executeTakeFirstOrThrow()
+      ).status
+    }
+    // Two more league-less divisions of 103's, on the fixture's dates in UTC.
+    for (const id of ['sea_relationships_zone', 'sea_relationships_same'])
+      await f.h.db
+        .insertInto('divisions')
+        .values({
+          id,
+          name: id,
+          year: 2027,
+          starts_on: '2027-03-01',
+          ends_on: '2027-05-31',
+          timezone: 'UTC'
+        })
+        .execute()
+    await f.h.db
+      .insertInto('scope_roles')
+      .values(
+        ['sea_relationships_zone', 'sea_relationships_same'].map(id => ({
+          id: makeId('scopeRole'),
+          user_id: userIdOfGumbo(103),
+          scope_type: 'division' as const,
+          scope_id: id,
+          role: 'admin' as const,
+          granted_by: userIdOfGumbo(103)
+        }))
+      )
+      .execute()
+    expect(
+      await join(
+        'sea_relationships_zone',
+        'szn_relationships_zone',
+        'America/New_York'
+      )
+    ).equals('superseded')
+    expect(
+      await join('sea_relationships_same', 'szn_relationships_same', 'UTC')
+    ).equals('pending')
   })
 })
