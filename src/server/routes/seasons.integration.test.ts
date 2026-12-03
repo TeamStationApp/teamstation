@@ -1,0 +1,932 @@
+import { expect } from 'chai'
+import { sql } from 'kysely'
+import { after, before, describe, it } from 'mocha'
+import { Client } from 'pg'
+
+import { makeId } from '../../common/ids'
+import {
+  asSeasonDetail,
+  asSeasonPage,
+  type SeasonDetail
+} from '../../common/seasons'
+import { userIdOfGumbo } from '../../common/userId'
+import { testDatabaseUrlOf } from '../../migrate/testDatabase'
+import {
+  demoLocality,
+  type GroupFixture,
+  groupFixture
+} from '../../test/groupFixtures'
+import { SCREEN_SCOPES_CHANNEL } from '../socket/syncRevision'
+import { seasonRoutes } from './seasons'
+import { umpireRoutes } from './umpires'
+
+const DAY = 86400000
+
+/**
+ * The season routes on `groupFixture`: Babe Ruth (101) administers Demo
+ * League A, whose Demo Regular and Demo Playoffs each have a season of their
+ * own; 102 administers Demo League B; Ichiro (104) is made an administrator
+ * of Demo Regular alone; 105 administers the node.
+ */
+describe('a league’s seasons', function () {
+  this.timeout(120000)
+  let f: GroupFixture
+  let listener: Client | undefined
+  const heard: Array<Record<string, unknown>> = []
+  let key = 0
+
+  const call = async (
+    method: string,
+    path: string,
+    body?: unknown,
+    user: number | null = 101
+  ): Promise<Response> => await f.h.request(method, path, body, user)
+  const status = async (
+    method: string,
+    path: string,
+    body?: unknown,
+    user: number | null = 101
+  ): Promise<number> => (await call(method, path, body, user)).status
+  const message = async (response: Response): Promise<string> =>
+    ((await response.json()) as { message: string }).message
+  const detail = async (response: Response): Promise<SeasonDetail> =>
+    asSeasonDetail(await response.json())
+  const read = async (
+    seasonId: string,
+    user: number | null = 101
+  ): Promise<SeasonDetail> =>
+    await detail(await call('GET', `/seasons/${seasonId}`, undefined, user))
+  const names = (season: SeasonDetail): string[] =>
+    season.divisions.map(division => division.name)
+
+  /** A season of `leagueId` made through the route, answered whole. */
+  const makeSeason = async (
+    seasonName: string,
+    startsOn: string,
+    endsOn: string,
+    leagueId = f.leagueA
+  ): Promise<SeasonDetail> => {
+    const made = await call('POST', '/seasons', {
+      leagueId,
+      name: seasonName,
+      startsOn,
+      endsOn,
+      timezone: 'UTC'
+    })
+    expect(made.status, seasonName).equals(201)
+    return await detail(made)
+  }
+  /** A division put straight into a season, which takes its dates. */
+  const addDivision = async (
+    season: SeasonDetail,
+    divisionName: string,
+    extra: Record<string, unknown> = {}
+  ): Promise<string> => {
+    const id = makeId('division')
+    await f.h.db
+      .insertInto('divisions')
+      .values({
+        id,
+        league_id: season.leagueId,
+        season_id: season.id,
+        name: divisionName,
+        year: Number(season.startsOn.slice(0, 4)),
+        starts_on: season.startsOn,
+        ends_on: season.endsOn,
+        timezone: season.timezone,
+        ...extra
+      })
+      .execute()
+    return id
+  }
+  const addTeams = async (
+    divisionId: string,
+    count: number,
+    active = true
+  ): Promise<string[]> => {
+    const ids: string[] = []
+    for (let i = 0; i < count; i++) {
+      const id = makeId('team')
+      await f.h.db
+        .insertInto('teams')
+        .values({ id, name: `Demo Team ${++key}` })
+        .execute()
+      await f.h.db
+        .insertInto('division_teams')
+        .values({ division_id: divisionId, team_id: id, active })
+        .execute()
+      ids.push(id)
+    }
+    return ids
+  }
+  const seasonOf = async (divisionId: string): Promise<string | null> =>
+    (
+      await f.h.db
+        .selectFrom('divisions')
+        .select('season_id')
+        .where('id', '=', divisionId)
+        .executeTakeFirstOrThrow()
+    ).season_id
+  /** A pending request whose terms name a division, as one sent for it does. */
+  const pending = async (
+    kind: 'participation' | 'parent',
+    divisionId: string
+  ): Promise<string> => {
+    const id = `grq_season_${++key}`
+    await f.h.db
+      .insertInto('group_requests')
+      .values({
+        id,
+        kind,
+        sender_id: userIdOfGumbo(101),
+        sender_scope_type: 'division',
+        sender_scope_id: divisionId,
+        terms: JSON.stringify(
+          kind === 'participation'
+            ? { divisionId }
+            : { preview: { expected: { [`division:${divisionId}`]: 'held' } } }
+        ),
+        expires_at: new Date(Date.now() + 7 * DAY)
+      })
+      .execute()
+    return id
+  }
+  const statusOf = async (requestId: string): Promise<string> =>
+    (
+      await f.h.db
+        .selectFrom('group_requests')
+        .select('status')
+        .where('id', '=', requestId)
+        .executeTakeFirstOrThrow()
+    ).status
+  /** What the commits so far announced, heard out and then forgotten. */
+  const forgetHeard = async (): Promise<void> => {
+    const mark = makeId('game')
+    await sql`select pg_notify(${SCREEN_SCOPES_CHANNEL}, ${JSON.stringify({ mark })})`.execute(
+      f.h.db
+    )
+    while (!heard.some(payload => payload.mark === mark))
+      await new Promise(resolve => setTimeout(resolve, 10))
+    heard.length = 0
+  }
+  /** The divisions the writes since `forgetHeard` noted. */
+  const notedDivisions = async (): Promise<string[]> => {
+    const mark = makeId('game')
+    await sql`select pg_notify(${SCREEN_SCOPES_CHANNEL}, ${JSON.stringify({ mark })})`.execute(
+      f.h.db
+    )
+    while (!heard.some(payload => payload.mark === mark))
+      await new Promise(resolve => setTimeout(resolve, 10))
+    const noted = heard
+      .map(payload => payload.divisionId)
+      .filter((id): id is string => typeof id === 'string')
+    heard.length = 0
+    return [...new Set(noted)].sort()
+  }
+
+  before(async function () {
+    f = await groupFixture(undefined, undefined, (app, { db, media }) => {
+      app.use('/api/v1', seasonRoutes(db, media))
+      app.use('/api/v1', umpireRoutes(db, media))
+    })
+    await f.h.db
+      .insertInto('scope_roles')
+      .values({
+        id: makeId('scopeRole'),
+        user_id: userIdOfGumbo(104),
+        scope_type: 'division',
+        scope_id: f.divisionA,
+        role: 'admin',
+        granted_by: userIdOfGumbo(101)
+      })
+      .execute()
+    const { rows } = await sql<{
+      name: string
+    }>`select current_database() as name`.execute(f.h.db)
+    listener = new Client({ connectionString: testDatabaseUrlOf(rows[0].name) })
+    await listener.connect()
+    listener.on('notification', notice => {
+      if (notice.payload != null)
+        heard.push(JSON.parse(notice.payload) as Record<string, unknown>)
+    })
+    await listener.query(`listen ${SCREEN_SCOPES_CHANNEL}`)
+  })
+  after(async () => {
+    await listener?.end()
+    await f?.h.close()
+  })
+
+  it('gives a league division made with no season one of its own, and a league-less one none', async function () {
+    const regular = await seasonOf(f.divisionA)
+    expect(regular).match(/^szn_/)
+    expect(
+      await f.h.db
+        .selectFrom('seasons')
+        .select(['league_id', 'name'])
+        .select(sql<string>`to_char(starts_on, 'YYYY-MM-DD')`.as('startsOn'))
+        .where('id', '=', regular)
+        .executeTakeFirst()
+    ).deep.equals({
+      league_id: f.leagueA,
+      name: 'Demo Regular',
+      startsOn: '2027-03-01'
+    })
+    expect(await seasonOf(f.playoffs)).not.equals(regular)
+    expect(await seasonOf(f.standaloneDivision)).equals(null)
+    // Made now, through POST /divisions, the same.
+    for (const parent of [{ kind: 'league', id: f.leagueA }, undefined]) {
+      const made = await call('POST', '/divisions', {
+        name: 'Demo Made',
+        idempotencyKey: `season-division-${++key}`,
+        locality: demoLocality,
+        startsOn: '2027-06-01',
+        endsOn: '2027-08-31',
+        timezone: 'UTC',
+        parent
+      })
+      expect(made.status).equals(201)
+      const { id } = (await made.json()) as { id: string }
+      const seasonId = await seasonOf(id)
+      if (parent == null) expect(seasonId).equals(null)
+      else
+        expect(await read(seasonId!)).deep.include({
+          name: 'Demo Made',
+          startsOn: '2027-06-01',
+          endsOn: '2027-08-31',
+          leagueId: f.leagueA
+        })
+    }
+  })
+
+  it('lists a league’s seasons newest-ending first, a page at a time, each with its divisions in order', async function () {
+    const next = await makeSeason('Demo Next', '2028-03-01', '2028-05-31')
+    expect(next).deep.include({
+      name: 'Demo Next',
+      leagueId: f.leagueA,
+      canManage: true,
+      divisions: []
+    })
+    await makeSeason('Demo Past', '2026-03-01', '2026-05-31')
+    const majors = await addDivision(next, 'Demo Majors')
+    const minors = await addDivision(next, 'Demo Minors')
+    const coach = await addDivision(next, 'Demo Coach Pitch')
+    await addTeams(majors, 2)
+    await addTeams(majors, 1, false)
+    await addTeams(minors, 1)
+    // Minors holds a position; the others, none, follow by name.
+    expect(
+      await status('PUT', `/seasons/${next.id}/division-order`, {
+        divisionIds: [minors, coach, majors]
+      })
+    ).equals(200)
+    await f.h.db
+      .deleteFrom('division_umpire_priorities')
+      .where('division_id', 'in', [coach, majors])
+      .execute()
+
+    // Anybody reads the list, signed in or not.
+    const list = await call(
+      'GET',
+      `/seasons?league=${f.leagueA}`,
+      undefined,
+      null
+    )
+    expect(list.status).equals(200)
+    const page = asSeasonPage(await list.json())
+    expect(page.more).equals(false)
+    // Demo Made, Demo Playoffs and Demo Regular end on dates between.
+    expect(page.seasons.map(season => season.name)).deep.equals([
+      'Demo Next',
+      'Demo Made',
+      'Demo Playoffs',
+      'Demo Regular',
+      'Demo Past'
+    ])
+    const [first] = page.seasons
+    expect(first).deep.include({
+      id: next.id,
+      startsOn: '2028-03-01',
+      endsOn: '2028-05-31',
+      timezone: 'UTC',
+      leagueId: f.leagueA
+    })
+    expect(first.divisions).deep.equals([
+      {
+        id: minors,
+        name: 'Demo Minors',
+        logoUrl: null,
+        leaguePictureUrl: null,
+        teams: 1
+      },
+      {
+        id: coach,
+        name: 'Demo Coach Pitch',
+        logoUrl: null,
+        leaguePictureUrl: null,
+        teams: 0
+      },
+      {
+        id: majors,
+        name: 'Demo Majors',
+        logoUrl: null,
+        leaguePictureUrl: null,
+        teams: 2
+      }
+    ])
+    expect(page.seasons[3].divisions.map(division => division.id)).deep.equals([
+      f.divisionA
+    ])
+
+    // Pages: `more` while seasons remain after it.
+    const pageOf = async (query: string): Promise<[string[], boolean]> => {
+      const answer = asSeasonPage(
+        await (
+          await call('GET', `/seasons?league=${f.leagueA}&${query}`)
+        ).json()
+      )
+      return [answer.seasons.map(season => season.name), answer.more]
+    }
+    expect(await pageOf('limit=2')).deep.equals([
+      ['Demo Next', 'Demo Made'],
+      true
+    ])
+    expect(await pageOf('limit=2&offset=2')).deep.equals([
+      ['Demo Playoffs', 'Demo Regular'],
+      true
+    ])
+    expect(await pageOf('limit=2&offset=4')).deep.equals([['Demo Past'], false])
+    expect(await pageOf('offset=5')).deep.equals([[], false])
+    expect(await pageOf('limit=50')).deep.include.members([false])
+
+    // A league with none, and a league there is not.
+    const empty = asSeasonPage(
+      await (await call('GET', `/seasons?league=${f.leagueB}`)).json()
+    )
+    expect(empty.seasons.map(season => season.name)).deep.equals([
+      'Demo Tournament'
+    ])
+    expect(await status('GET', '/seasons?league=lea_missing')).equals(404)
+    for (const query of [
+      '',
+      '?league=',
+      `?league=${f.leagueA}&limit=0`,
+      `?league=${f.leagueA}&limit=51`,
+      `?league=${f.leagueA}&limit=two`,
+      `?league=${f.leagueA}&offset=-1`,
+      `?league=${f.leagueA}&league=${f.leagueB}`
+    ])
+      expect(await status('GET', `/seasons${query}`), query).equals(400)
+  })
+
+  it('reads one season, its league, and whether the reader manages it', async function () {
+    const regular = (await seasonOf(f.divisionA))!
+    const anybody = await read(regular, null)
+    expect(anybody).deep.include({
+      id: regular,
+      name: 'Demo Regular',
+      leagueId: f.leagueA,
+      startsOn: '2027-03-01',
+      endsOn: '2027-05-31',
+      canManage: false
+    })
+    expect(anybody.league).deep.equals({
+      id: f.leagueA,
+      name: 'Demo League A',
+      logoUrl: null
+    })
+    expect(names(anybody)).deep.equals(['Demo Regular'])
+    expect((await read(regular, 101)).canManage).equals(true)
+    expect((await read(regular, 105)).canManage).equals(true)
+    for (const user of [102, 103, 104])
+      expect((await read(regular, user)).canManage, String(user)).equals(false)
+    expect(await status('GET', '/seasons/szn_missing', undefined, null)).equals(
+      404
+    )
+  })
+
+  it('makes a season in a league its administrator names, and refuses anything else', async function () {
+    const body = {
+      leagueId: f.leagueA,
+      name: '  Demo   Summer ',
+      startsOn: '2027-06-01',
+      endsOn: '2027-08-31',
+      timezone: 'America/Chicago'
+    }
+    // Without a league, it is no 2.0 season: the 1.x filter's, and 400 here.
+    const { leagueId: _, ...leagueless } = body
+    const refused = await call('POST', '/seasons', leagueless)
+    expect(refused.status).equals(400)
+    expect(await message(refused)).equals('Choose a league')
+    for (const [change, words] of [
+      [{ name: '' }, 'Enter a name between 1 and 120 characters'],
+      [{ endsOn: '2027-05-01' }, 'End date must not precede start date'],
+      [{ startsOn: undefined }, 'A season needs a start and an end'],
+      [{ timezone: 'Mars/Base' }, 'Choose a valid timezone']
+    ] as const) {
+      const answer = await call('POST', '/seasons', { ...body, ...change })
+      expect(answer.status, words).equals(400)
+      expect(await message(answer)).equals(words)
+    }
+    expect(
+      await status('POST', '/seasons', { ...body, leagueId: f.leagueB })
+    ).equals(403)
+    expect(
+      await status('POST', '/seasons', { ...body, leagueId: 'lea_missing' })
+    ).equals(404)
+    expect(await status('POST', '/seasons', body, null)).equals(401)
+    expect(await status('POST', '/seasons', body, 104)).equals(403)
+    const made = await call('POST', '/seasons', body)
+    expect(made.status).equals(201)
+    expect(await detail(made)).deep.include({
+      name: 'Demo Summer',
+      startsOn: '2027-06-01',
+      endsOn: '2027-08-31',
+      timezone: 'America/Chicago',
+      leagueId: f.leagueA,
+      canManage: true,
+      divisions: []
+    })
+  })
+
+  it('edits a season’s name and dates with a division’s date checks', async function () {
+    const season = await makeSeason('Demo Edit', '2029-03-01', '2029-05-31')
+    const edit = async (body: unknown, user = 101): Promise<Response> =>
+      await call('PUT', `/seasons/${season.id}`, body, user)
+    expect(await detail(await edit({ name: 'Demo Edited' }))).deep.include({
+      name: 'Demo Edited',
+      startsOn: '2029-03-01',
+      endsOn: '2029-05-31'
+    })
+    // A date sent alone keeps the stored other one.
+    expect(await detail(await edit({ startsOn: '2029-04-01' }))).deep.include({
+      startsOn: '2029-04-01',
+      endsOn: '2029-05-31'
+    })
+    for (const [body, words] of [
+      [{ endsOn: '2029-03-15' }, 'End date precedes start date'],
+      [{ startsOn: '2029-06-01' }, 'End date precedes start date'],
+      [
+        { startsOn: '2029-06-01', endsOn: '2029-05-01' },
+        'End date must not precede start date'
+      ],
+      [{ startsOn: null }, 'A season needs a start and an end'],
+      [{ endsOn: '2029-02-30' }, 'Choose a valid calendar date'],
+      [{ timezone: 'Mars/Base' }, 'Choose a valid timezone'],
+      [{ name: ' ' }, 'Enter a name between 1 and 120 characters'],
+      [[], 'Enter the season details']
+    ] as const) {
+      const answer = await edit(body)
+      expect(answer.status, JSON.stringify(body)).equals(400)
+      expect(await message(answer)).equals(words)
+    }
+    expect(await detail(await edit({}))).deep.include({
+      name: 'Demo Edited',
+      startsOn: '2029-04-01',
+      endsOn: '2029-05-31',
+      timezone: 'UTC'
+    })
+    expect(
+      await detail(
+        await edit({
+          startsOn: '2029-02-01',
+          endsOn: '2029-02-28',
+          timezone: 'America/Denver'
+        })
+      )
+    ).deep.include({
+      startsOn: '2029-02-01',
+      endsOn: '2029-02-28',
+      timezone: 'America/Denver'
+    })
+    expect(await status('PUT', '/seasons/szn_missing', { name: 'X' })).equals(
+      404
+    )
+  })
+
+  it('lets its league’s administrators manage a season, an administrator of one of its divisions not, and anybody read it', async function () {
+    const regular = (await seasonOf(f.divisionA))!
+    const writes: Array<[string, string, unknown]> = [
+      ['PUT', `/seasons/${regular}`, { name: 'Demo Regular' }],
+      ['DELETE', `/seasons/${regular}`, undefined],
+      [
+        'POST',
+        `/seasons/${regular}/copy-divisions`,
+        { fromSeasonId: (await seasonOf(f.playoffs))! }
+      ],
+      [
+        'PUT',
+        `/seasons/${regular}/division-order`,
+        { divisionIds: [f.divisionA] }
+      ]
+    ]
+    for (const [method, path, body] of writes) {
+      // Ichiro administers Demo Regular, not its league.
+      for (const user of [104, 102, 103])
+        expect(
+          await status(method, path, body, user),
+          `${user} ${method} ${path}`
+        ).equals(403)
+      expect(await status(method, path, body, null), path).equals(401)
+    }
+    expect(await status('GET', `/seasons/${regular}`, undefined, 104)).equals(
+      200
+    )
+    expect(
+      await status('PUT', `/seasons/${regular}`, { name: 'Demo Regular' }, 105)
+    ).equals(200)
+    expect(
+      await status('PUT', `/seasons/${regular}`, { name: 'Demo Regular' })
+    ).equals(200)
+    for (const [method, path] of [
+      ['PUT', '/seasons/szn_missing'],
+      ['DELETE', '/seasons/szn_missing'],
+      ['PUT', '/seasons/szn_missing/division-order']
+    ])
+      expect(await status(method, path, { divisionIds: [] }), path).equals(404)
+  })
+
+  it('deletes a season once it holds no division', async function () {
+    const season = await makeSeason('Demo Doomed', '2031-03-01', '2031-05-31')
+    const held = await addDivision(season, 'Demo Held')
+    const refused = await call('DELETE', `/seasons/${season.id}`)
+    expect(refused.status).equals(409)
+    expect(await message(refused)).equals('Move or remove its divisions first')
+    expect(await status('GET', `/seasons/${season.id}`)).equals(200)
+    // Its division moved to another season, it is empty, and goes.
+    await f.h.db
+      .updateTable('divisions')
+      .set({ season_id: (await seasonOf(f.divisionA))! })
+      .where('id', '=', held)
+      .execute()
+    expect(await status('DELETE', `/seasons/${season.id}`)).equals(204)
+    expect(await status('GET', `/seasons/${season.id}`)).equals(404)
+    expect(await status('DELETE', `/seasons/${season.id}`)).equals(404)
+    await f.h.db.deleteFrom('divisions').where('id', '=', held).execute()
+  })
+
+  it('copies another season’s divisions, their settings and their schedule settings, and nothing else', async function () {
+    const source = await makeSeason('Demo Source', '2032-03-01', '2032-05-31')
+    const rules = { measuredIn: 'innings' }
+    const majors = await addDivision(source, 'Demo Source Majors', {
+      age_group: '12U',
+      logo_path: 'catalog/sports/demo-majors',
+      logo_sha256: 'a'.repeat(64),
+      logo_source: 'upload',
+      logo_updated_at: new Date('2032-01-01T00:00:00Z'),
+      picture_catalog_id: 'demo-majors',
+      term: 'Spring',
+      playing_time_rules: JSON.stringify(rules),
+      fence_distance_ft: 200,
+      era_innings: 6,
+      spectator_access: 'division',
+      player_name_privacy: 'initials'
+    })
+    const minors = await addDivision(source, 'Demo Source Minors')
+    await f.h.db
+      .insertInto('division_schedule_settings')
+      .values({
+        division_id: majors,
+        field_ids: ['fld_demo_copy'],
+        field_size: '50/70',
+        game_minutes: 90,
+        buffer_minutes: 15,
+        regular_games: 12,
+        exhibition_games: 2,
+        doubleheaders: 'allowed',
+        max_games_on_weekdays: 2,
+        max_games_on_weekend: 3,
+        prefer_game_on: 'weekdays',
+        starts_on: '2032-03-01',
+        ends_on: '2032-05-31',
+        blackouts: ['2032-04-01'],
+        windows: JSON.stringify([{ from: '2032-03-01', hours: [] }])
+      })
+      .execute()
+    await addTeams(majors, 2)
+    await f.h.db
+      .insertInto('scope_roles')
+      .values({
+        id: makeId('scopeRole'),
+        user_id: userIdOfGumbo(103),
+        scope_type: 'division',
+        scope_id: majors,
+        role: 'admin',
+        granted_by: userIdOfGumbo(101)
+      })
+      .execute()
+    // Minors before Majors in the source.
+    expect(
+      await status('PUT', `/seasons/${source.id}/division-order`, {
+        divisionIds: [minors, majors]
+      })
+    ).equals(200)
+    const target = await makeSeason('Demo Target', '2033-03-01', '2033-05-31')
+    const lastBefore = await f.h.db
+      .selectFrom('division_umpire_priorities')
+      .select(eb => eb.fn.max('position').as('last'))
+      .executeTakeFirstOrThrow()
+
+    await forgetHeard()
+    const copied = await call('POST', `/seasons/${target.id}/copy-divisions`, {
+      fromSeasonId: source.id
+    })
+    expect(copied.status).equals(200)
+    const answer = await detail(copied)
+    expect(names(answer)).deep.equals([
+      'Demo Source Minors',
+      'Demo Source Majors'
+    ])
+    const [minorsCopy, majorsCopy] = answer.divisions.map(
+      division => division.id
+    )
+    expect([minorsCopy, majorsCopy]).not.include.members([minors, majors])
+    expect(answer.divisions.map(division => division.teams)).deep.equals([0, 0])
+    // The copies are noted, so the league's League page reads again.
+    expect(await notedDivisions()).deep.equals([minorsCopy, majorsCopy].sort())
+
+    const row = await f.h.db
+      .selectFrom('divisions')
+      .selectAll()
+      .select(sql<string>`to_char(starts_on, 'YYYY-MM-DD')`.as('startsOn'))
+      .select(sql<string>`to_char(ends_on, 'YYYY-MM-DD')`.as('endsOn'))
+      .where('id', '=', majorsCopy)
+      .executeTakeFirstOrThrow()
+    expect(row).deep.include({
+      name: 'Demo Source Majors',
+      league_id: f.leagueA,
+      season_id: target.id,
+      age_group: '12U',
+      logo_path: 'catalog/sports/demo-majors',
+      logo_sha256: 'a'.repeat(64),
+      logo_source: 'upload',
+      picture_catalog_id: 'demo-majors',
+      term: 'Spring',
+      fence_distance_ft: 200,
+      era_innings: 6,
+      spectator_access: 'division',
+      player_name_privacy: 'initials',
+      dates_overridden: false,
+      startsOn: '2033-03-01',
+      endsOn: '2033-05-31',
+      year: 2033,
+      timezone: 'UTC'
+    })
+    expect(row.playing_time_rules).deep.equals(rules)
+    expect(row.logo_updated_at?.toISOString()).equals(
+      '2032-01-01T00:00:00.000Z'
+    )
+    const schedule = await f.h.db
+      .selectFrom('division_schedule_settings')
+      .select([
+        'field_ids',
+        'field_size',
+        'game_minutes',
+        'buffer_minutes',
+        'regular_games',
+        'exhibition_games',
+        'doubleheaders',
+        'max_games_on_weekdays',
+        'max_games_on_weekend',
+        'prefer_game_on',
+        'blackouts',
+        'windows'
+      ])
+      .select(sql<string>`to_char(starts_on, 'YYYY-MM-DD')`.as('startsOn'))
+      .select(sql<string>`to_char(ends_on, 'YYYY-MM-DD')`.as('endsOn'))
+      .where('division_id', '=', majorsCopy)
+      .executeTakeFirstOrThrow()
+    expect(schedule).deep.equals({
+      field_ids: ['fld_demo_copy'],
+      field_size: '50/70',
+      game_minutes: 90,
+      buffer_minutes: 15,
+      regular_games: 12,
+      exhibition_games: 2,
+      doubleheaders: 'allowed',
+      max_games_on_weekdays: 2,
+      max_games_on_weekend: 3,
+      prefer_game_on: 'weekdays',
+      blackouts: [],
+      windows: [],
+      startsOn: '2033-03-01',
+      endsOn: '2033-05-31'
+    })
+    // A division with no schedule settings gets none; no copy gets teams or
+    // roles.
+    expect(
+      await f.h.db
+        .selectFrom('division_schedule_settings')
+        .select('division_id')
+        .where('division_id', '=', minorsCopy)
+        .execute()
+    ).deep.equals([])
+    for (const table of ['division_teams', 'division_team_parents'] as const)
+      expect(
+        await f.h.db
+          .selectFrom(table)
+          .select('team_id')
+          .where('division_id', 'in', [minorsCopy, majorsCopy])
+          .execute(),
+        table
+      ).deep.equals([])
+    expect(
+      await f.h.db
+        .selectFrom('scope_roles')
+        .select('id')
+        .where('scope_id', 'in', [minorsCopy, majorsCopy])
+        .execute()
+    ).deep.equals([])
+    // They join the end of the league's order, in the source's order.
+    const last = Number(lastBefore.last)
+    expect(
+      await f.h.db
+        .selectFrom('division_umpire_priorities')
+        .select(['division_id', 'position'])
+        .where('division_id', 'in', [minorsCopy, majorsCopy])
+        .orderBy('position')
+        .execute()
+    ).deep.equals([
+      { division_id: minorsCopy, position: last + 1 },
+      { division_id: majorsCopy, position: last + 2 }
+    ])
+    // The source is as it was.
+    expect(names(await read(source.id))).deep.equals([
+      'Demo Source Minors',
+      'Demo Source Majors'
+    ])
+
+    // Only another season of the same league.
+    const elsewhere = (await seasonOf(f.divisionB))!
+    const crossed = await call('POST', `/seasons/${target.id}/copy-divisions`, {
+      fromSeasonId: elsewhere
+    })
+    expect(crossed.status).equals(409)
+    expect(await message(crossed)).equals(
+      'That season belongs to another league'
+    )
+    for (const [fromSeasonId, code] of [
+      ['szn_missing', 409],
+      [target.id, 400],
+      [undefined, 400],
+      [7, 400]
+    ] as const)
+      expect(
+        await status('POST', `/seasons/${target.id}/copy-divisions`, {
+          fromSeasonId
+        }),
+        String(fromSeasonId)
+      ).equals(code)
+    expect(names(await read(target.id))).deep.equals([
+      'Demo Source Minors',
+      'Demo Source Majors'
+    ])
+  })
+
+  it('sorts a season’s divisions, which the umpire priority screen lists in the same order', async function () {
+    const season = await makeSeason('Demo Sorted', '2027-01-01', '2027-12-31')
+    const ids = [
+      await addDivision(season, 'Demo Alpha'),
+      await addDivision(season, 'Demo Bravo'),
+      await addDivision(season, 'Demo Charlie')
+    ]
+    const [alpha, bravo, charlie] = ids
+    // None sorted: by name, on both screens.
+    const umpireOrder = async (): Promise<string[]> =>
+      (
+        (await (
+          await call('GET', `/leagues/${f.leagueA}/umpire-requirements`)
+        ).json()) as { divisions: Array<{ id: string }> }
+      ).divisions
+        .map(division => division.id)
+        .filter(id => ids.includes(id))
+    expect((await read(season.id)).divisions.map(d => d.id)).deep.equals([
+      alpha,
+      bravo,
+      charlie
+    ])
+    expect(await umpireOrder()).deep.equals([alpha, bravo, charlie])
+
+    for (const divisionIds of [
+      [],
+      [alpha, bravo],
+      [alpha, bravo, charlie, f.divisionA],
+      [alpha, alpha, bravo, charlie],
+      [alpha, bravo, 7],
+      alpha,
+      undefined
+    ]) {
+      const refused = await call(
+        'PUT',
+        `/seasons/${season.id}/division-order`,
+        { divisionIds }
+      )
+      expect(refused.status, JSON.stringify(divisionIds)).equals(400)
+      expect(await message(refused)).equals(
+        'List every division of this season once'
+      )
+    }
+
+    await forgetHeard()
+    const sorted = await call('PUT', `/seasons/${season.id}/division-order`, {
+      divisionIds: [charlie, alpha, bravo]
+    })
+    expect(sorted.status).equals(200)
+    expect((await detail(sorted)).divisions.map(d => d.id)).deep.equals([
+      charlie,
+      alpha,
+      bravo
+    ])
+    expect(await notedDivisions()).deep.equals([alpha, bravo, charlie].sort())
+    expect(await umpireOrder()).deep.equals([charlie, alpha, bravo])
+    // Sorted again, they swap the slots they hold.
+    const slots = async (): Promise<number[]> =>
+      (
+        await f.h.db
+          .selectFrom('division_umpire_priorities')
+          .select('position')
+          .where('division_id', 'in', ids)
+          .orderBy('position')
+          .execute()
+      ).map(row => row.position)
+    const held = await slots()
+    expect(
+      await status('PUT', `/seasons/${season.id}/division-order`, {
+        divisionIds: [bravo, charlie, alpha]
+      })
+    ).equals(200)
+    expect(await slots()).deep.equals(held)
+    expect(await umpireOrder()).deep.equals([bravo, charlie, alpha])
+  })
+
+  it('supersedes the requests of the divisions a season date edit changes, and notes them', async function () {
+    const season = await makeSeason('Demo Dated', '2034-03-01', '2034-05-31')
+    const takes = await addDivision(season, 'Demo Takes')
+    const own = await addDivision(season, 'Demo Own', {
+      dates_overridden: true,
+      starts_on: '2034-04-01',
+      ends_on: '2034-04-30',
+      year: 2034
+    })
+    const takesJoin = await pending('participation', takes)
+    const takesParent = await pending('parent', takes)
+    const ownJoin = await pending('participation', own)
+    const ownParent = await pending('parent', own)
+    const elsewhere = await pending('participation', f.divisionA)
+
+    // A rename changes no division's dates, and notes none.
+    await forgetHeard()
+    expect(
+      await status('PUT', `/seasons/${season.id}`, { name: 'Demo Dated Too' })
+    ).equals(200)
+    // The same dates sent again change none either.
+    expect(
+      await status('PUT', `/seasons/${season.id}`, {
+        startsOn: '2034-03-01',
+        endsOn: '2034-05-31',
+        timezone: 'UTC'
+      })
+    ).equals(200)
+    expect(await notedDivisions()).deep.equals([])
+    for (const id of [takesJoin, takesParent, ownJoin, ownParent])
+      expect(await statusOf(id)).equals('pending')
+
+    const moved = await call('PUT', `/seasons/${season.id}`, {
+      endsOn: '2034-06-15'
+    })
+    expect(moved.status).equals(200)
+    expect(await detail(moved)).deep.include({
+      startsOn: '2034-03-01',
+      endsOn: '2034-06-15'
+    })
+    expect(await notedDivisions()).deep.equals([takes])
+    expect(await statusOf(takesJoin)).equals('superseded')
+    expect(await statusOf(takesParent)).equals('superseded')
+    // The overridden division keeps its dates, and its requests stay pending.
+    expect(await statusOf(ownJoin)).equals('pending')
+    expect(await statusOf(ownParent)).equals('pending')
+    expect(await statusOf(elsewhere)).equals('pending')
+    expect(
+      await f.h.db
+        .selectFrom('divisions')
+        .select(['id', 'dates_overridden'])
+        .select(sql<string>`to_char(ends_on, 'YYYY-MM-DD')`.as('endsOn'))
+        .where('id', 'in', [takes, own])
+        .orderBy('name', 'desc')
+        .execute()
+    ).deep.equals([
+      { id: takes, dates_overridden: false, endsOn: '2034-06-15' },
+      { id: own, dates_overridden: true, endsOn: '2034-04-30' }
+    ])
+  })
+
+  it('notes no division for a season made, renamed or deleted', async function () {
+    await forgetHeard()
+    const season = await makeSeason('Demo Quiet', '2035-03-01', '2035-05-31')
+    expect(
+      await status('PUT', `/seasons/${season.id}`, { name: 'Demo Quieter' })
+    ).equals(200)
+    expect(await status('DELETE', `/seasons/${season.id}`)).equals(204)
+    expect(heard.filter(payload => payload.mark == null)).deep.equals([])
+    expect(await notedDivisions()).deep.equals([])
+  })
+})

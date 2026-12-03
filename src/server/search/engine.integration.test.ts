@@ -1069,6 +1069,54 @@ describe('search engine', function () {
       })
     })
 
+    it("carries a division's season and end, named beside its league unless it is named as the division", async () => {
+      const { season_id: season } = await db
+        .selectFrom('divisions')
+        .select('season_id')
+        .where('id', '=', 'sea_srchFilter')
+        .executeTakeFirstOrThrow()
+      const found = async (): Promise<SearchResult | undefined> =>
+        (await searchOnce(db, null, ask('filter'), deps)).results.find(
+          result => result.kind === 'division'
+        )
+      // Its own season, named as it is, adds nothing to its line.
+      expect(await found()).deep.include({
+        associations: 'Filter League',
+        season: { id: season, name: 'Filter Division' },
+        endsOn: '2026-12-31'
+      })
+      await db
+        .updateTable('seasons')
+        .set({ name: 'Fall 2026' })
+        .where('id', '=', season!)
+        .execute()
+      try {
+        expect(await found()).deep.include({
+          associations: 'Filter League · Fall 2026',
+          season: { id: season, name: 'Fall 2026' }
+        })
+      } finally {
+        await db
+          .updateTable('seasons')
+          .set({ name: 'Filter Division' })
+          .where('id', '=', season!)
+          .execute()
+      }
+      // A division with no league has no season; a team or league carries
+      // neither.
+      expect(
+        (await searchOnce(db, null, ask('division one'), deps)).results.find(
+          result => result.kind === 'division' && result.id === 'sea_srchOne'
+        )
+      ).deep.include({ season: null, endsOn: '2026-12-31' })
+      for (const result of (await searchOnce(db, null, ask('filter'), deps))
+        .results)
+        if (result.kind === 'team' || result.kind === 'league') {
+          expect(result).not.have.property('season')
+          expect(result).not.have.property('endsOn')
+        }
+    })
+
     it('widens a city by distance, in 5-mile rings, until each kind has 20', async () => {
       const { results } = await searchOnce(
         db,

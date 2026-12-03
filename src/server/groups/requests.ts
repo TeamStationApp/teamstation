@@ -35,6 +35,7 @@ import { grantAt, notifyGrant } from '../invites/grants'
 import { snapshotRequestInformation } from '../notifications/requestInformation'
 import { assertGuardianAge } from '../people/guardians'
 import { divisionGameConsent } from '../schedule/divisionGameConsent'
+import { withDivisionConflict } from '../seasons/divisionConflict'
 import { noteScopeChange } from '../socket/syncRevision'
 import { authorizePersonChange } from './adminGuard'
 import { checkGuardianLimits, isGuardianRequest } from './guardianLimits'
@@ -1105,7 +1106,12 @@ export async function finishRelationshipRequest(
     actors.push(actor)
   }
   const terms = request.terms as RequestTerms
-  if (terms.kind === 'parent') await applyParents(db, actors, terms.preview)
+  // A team made active in two divisions of one season answers the 409, and
+  // the caller's transaction undoes the rest.
+  if (terms.kind === 'parent')
+    await withDivisionConflict(async () => {
+      await applyParents(db, actors, terms.preview, clock.now())
+    })
   else if (terms.kind === 'game') throw forbidden('Use the game approval flow')
   else if (terms.kind === 'participation') {
     const division = await db
@@ -1126,17 +1132,20 @@ export async function finishRelationshipRequest(
       throw conflict(
         'The division time frame changed. Send a fresh invitation.'
       )
-    await db
-      .insertInto('division_teams')
-      .values({
-        division_id: terms.divisionId,
-        team_id: terms.teamId,
-        active: true
-      })
-      .onConflict(oc =>
-        oc.columns(['division_id', 'team_id']).doUpdateSet({ active: true })
-      )
-      .execute()
+    await withDivisionConflict(
+      async () =>
+        await db
+          .insertInto('division_teams')
+          .values({
+            division_id: terms.divisionId,
+            team_id: terms.teamId,
+            active: true
+          })
+          .onConflict(oc =>
+            oc.columns(['division_id', 'team_id']).doUpdateSet({ active: true })
+          )
+          .execute()
+    )
     noteScopeChange(db, { teamId: terms.teamId, divisionId: terms.divisionId })
   } else if (terms.kind === 'membership' || terms.kind === 'videographer') {
     const approval = sides.find(side => side.scope_type === 'team')!

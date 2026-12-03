@@ -280,7 +280,13 @@ export function GroupSettingsScreen({
                   <>
                     <ListRow
                       title={dates}
-                      subtitle="Time frame"
+                      // Taken from its season, until an override sets its own.
+                      subtitle={
+                        detail.group.season != null &&
+                        detail.group.datesOverridden !== true
+                          ? 'From the season'
+                          : 'Time frame'
+                      }
                       onPress={() => {
                         onOpenTimeFrame?.({
                           kind: 'division',

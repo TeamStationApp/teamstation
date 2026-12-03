@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 
+import { makeId } from '../../common/ids'
 import { userIdOfGumbo } from '../../common/userId'
 import { accountTestPicture } from '../../test/accountHarness'
 import {
@@ -126,5 +127,200 @@ describe('unresolved cutover gates new hierarchy writes while retained routes re
         )
       ).status
     ).equals(503)
+  })
+})
+
+describe('a division linked to a league through PUT /parent-links', function () {
+  this.timeout(60000)
+  const FALL = 'szn_upgrade_fall'
+  let f: GroupFixture
+  beforeEach(async () => {
+    f = await groupFixture()
+    await f.h.db
+      .insertInto('seasons')
+      .values({
+        id: FALL,
+        league_id: f.leagueA,
+        name: 'Fall 2028',
+        starts_on: '2028-09-01',
+        ends_on: '2028-11-30',
+        timezone: 'America/Los_Angeles'
+      })
+      .execute()
+    // League A's administrator runs the standalone division too, so one
+    // person links the two.
+    await f.h.db
+      .insertInto('scope_roles')
+      .values({
+        id: makeId('scopeRole'),
+        user_id: userIdOfGumbo(101),
+        scope_type: 'division',
+        scope_id: f.standaloneDivision,
+        role: 'admin',
+        granted_by: userIdOfGumbo(103)
+      })
+      .execute()
+  })
+  afterEach(async () => {
+    await f?.h.close()
+  })
+  const action = (
+    operation: 'attach' | 'detach',
+    seasonId?: string
+  ): Record<string, unknown> => ({
+    operation,
+    child: { kind: 'division', id: f.standaloneDivision },
+    parent: { kind: 'league', id: f.leagueA },
+    ...(seasonId == null ? {} : { seasonId })
+  })
+  /** Previews the actions, then links them as previewed. */
+  const link = async (
+    actions: Array<Record<string, unknown>>
+  ): Promise<Response> => {
+    const preview = await f.h.request(
+      'POST',
+      '/parent-previews',
+      { actions },
+      101
+    )
+    if (preview.status !== 200) return preview
+    const { expected } = (await preview.json()) as { expected: unknown }
+    return await f.h.request('PUT', '/parent-links', { actions, expected }, 101)
+  }
+  const standalone = async (): Promise<Record<string, unknown>> =>
+    await f.h.db
+      .selectFrom('divisions')
+      .select(['league_id', 'season_id', 'dates_overridden', 'timezone'])
+      .select(eb => [
+        eb
+          .fn<string>('to_char', ['starts_on', eb.val('YYYY-MM-DD')])
+          .as('startsOn'),
+        eb.fn<string>('to_char', ['ends_on', eb.val('YYYY-MM-DD')]).as('endsOn')
+      ])
+      .where('id', '=', f.standaloneDivision)
+      .executeTakeFirstOrThrow()
+  const datedRequest = async (key: string): Promise<string> => {
+    const response = await f.h.request(
+      'POST',
+      '/relationship-requests',
+      {
+        kind: 'participation',
+        teamId: f.teamB,
+        divisionId: f.standaloneDivision,
+        sender: { kind: 'division', id: f.standaloneDivision },
+        idempotencyKey: key
+      },
+      103
+    )
+    expect(response.status).equals(201)
+    return ((await response.json()) as { id: string }).id
+  }
+  const status = async (id: string): Promise<string> =>
+    (
+      await f.h.db
+        .selectFrom('group_requests')
+        .select('status')
+        .where('id', '=', id)
+        .executeTakeFirstOrThrow()
+    ).status
+
+  it("puts the division in the season named, on the season's dates", async () => {
+    const asked = await datedRequest('upgrade-season-dated')
+    const linked = await link([action('attach', FALL)])
+    expect(linked.status).equals(200)
+    expect(await standalone()).deep.equals({
+      league_id: f.leagueA,
+      season_id: FALL,
+      dates_overridden: false,
+      timezone: 'America/Los_Angeles',
+      startsOn: '2028-09-01',
+      endsOn: '2028-11-30'
+    })
+    expect(await status(asked)).equals('superseded')
+    const detail = (await (
+      await f.h.request('GET', `/divisions/${f.standaloneDivision}`)
+    ).json()) as { group: Record<string, unknown> }
+    expect(detail.group).deep.include({
+      season: { id: FALL, name: 'Fall 2028' },
+      datesOverridden: false,
+      endsOn: '2028-11-30'
+    })
+  })
+
+  it("refuses another league's season, and a team already in another division of the season, changing nothing", async () => {
+    const seasonOf = async (divisionId: string): Promise<string> =>
+      (
+        await f.h.db
+          .selectFrom('divisions')
+          .select('season_id')
+          .where('id', '=', divisionId)
+          .executeTakeFirstOrThrow()
+      ).season_id!
+    const before = await standalone()
+    const elsewhere = await link([
+      action('attach', await seasonOf(f.divisionB))
+    ])
+    expect(elsewhere.status).equals(409)
+    expect(await elsewhere.json()).property(
+      'message',
+      'That season belongs to another league'
+    )
+    await f.h.db
+      .insertInto('division_teams')
+      .values([
+        { team_id: f.teamA, division_id: f.divisionA, active: true },
+        { team_id: f.teamA, division_id: f.standaloneDivision, active: true }
+      ])
+      .execute()
+    const asked = await datedRequest('upgrade-season-conflict')
+    const twice = await link([action('attach', await seasonOf(f.divisionA))])
+    expect(twice.status).equals(409)
+    expect(await twice.json()).property(
+      'message',
+      'This team already plays in Demo Regular this season'
+    )
+    expect(await standalone()).deep.equals(before)
+    expect(await status(asked)).equals('pending')
+  })
+
+  it('gives a division linked with no season its own, and a detach clears it and keeps the dates', async () => {
+    expect((await link([action('attach')])).status).equals(200)
+    const own = await standalone()
+    expect(own).deep.include({
+      league_id: f.leagueA,
+      dates_overridden: false,
+      timezone: 'UTC',
+      startsOn: '2027-03-01',
+      endsOn: '2027-05-31'
+    })
+    expect(
+      (
+        await f.h.db
+          .selectFrom('seasons')
+          .select('name')
+          .where('id', '=', own.season_id as string)
+          .executeTakeFirstOrThrow()
+      ).name
+    ).equals('Demo Standalone')
+    // Its own dates, then away from the league: they stay its own.
+    expect(
+      (
+        await f.h.request(
+          'PUT',
+          `/groups/division/${f.standaloneDivision}`,
+          { endsOn: '2027-06-30' },
+          101
+        )
+      ).status
+    ).equals(200)
+    expect((await link([action('detach')])).status).equals(200)
+    expect(await standalone()).deep.equals({
+      league_id: null,
+      season_id: null,
+      dates_overridden: false,
+      timezone: 'UTC',
+      startsOn: '2027-03-01',
+      endsOn: '2027-06-30'
+    })
   })
 })

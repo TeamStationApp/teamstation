@@ -15,6 +15,8 @@ import type { Actor } from '../auth/sessions'
 import { lockKeys } from '../db/advisoryLocks'
 import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
+import { supersedeDatedRequests } from '../seasons/dates'
+import { refuseSeasonConflict } from '../seasons/divisionConflict'
 import { groupScopeIds, noteScopeChange } from '../socket/syncRevision'
 import { effectiveAdminIds, requireAdministrator } from './adminGuard'
 import { canAdminister, currentActor } from './rights'
@@ -27,6 +29,8 @@ interface Graph {
     { startsOn: string | null; endsOn: string | null; timezone: string }
   >
   leagues: Set<string>
+  /** Each season's league. */
+  seasons: Map<string, string>
 }
 async function graph(db: Kysely<Database>): Promise<Graph> {
   const teams = await db
@@ -40,6 +44,10 @@ async function graph(db: Kysely<Database>): Promise<Graph> {
     .select(['id', 'league_id', 'starts_on', 'ends_on', 'timezone'])
     .execute()
   const leagues = await db.selectFrom('leagues').select('id').execute()
+  const seasons = await db
+    .selectFrom('seasons')
+    .select(['id', 'league_id'])
+    .execute()
   const parents = await db
     .selectFrom('division_team_parents')
     .select(['team_id', 'division_id'])
@@ -69,7 +77,8 @@ async function graph(db: Kysely<Database>): Promise<Graph> {
         }
       ])
     ),
-    leagues: new Set(leagues.map(row => row.id))
+    leagues: new Set(leagues.map(row => row.id)),
+    seasons: new Map(seasons.map(row => [row.id, row.league_id]))
   }
 }
 function state(value: Graph, ref: GroupRef): string {
@@ -117,11 +126,19 @@ export async function previewParents(
   const original = await graph(db)
   const proposed = await graph(db)
   const affected = new Map<string, GroupRef>()
+  // A season a division joins, held at its league: deleted or moved before
+  // the apply, the preview no longer stands.
+  const seasons = new Map<string, string>()
   for (const action of actions) {
     state(original, action.child)
     state(original, action.parent)
     affected.set(groupKey(action.child), action.child)
     affected.set(groupKey(action.parent), action.parent)
+    if (action.seasonId != null) {
+      if (original.seasons.get(action.seasonId) !== action.parent.id)
+        throw conflict('That season belongs to another league')
+      seasons.set(`season:${action.seasonId}`, action.parent.id)
+    }
     if (action.child.kind === 'division') {
       const before = proposed.divisions.get(action.child.id)!
       if (action.operation === 'attach') {
@@ -255,9 +272,10 @@ export async function previewParents(
     actions,
     effects,
     expected: Object.fromEntries(
-      [...affected]
-        .sort(([a], [b]) => a.localeCompare(b))
-        .map(([key, ref]) => [key, state(original, ref)])
+      [
+        ...[...affected].map(([key, ref]) => [key, state(original, ref)]),
+        ...seasons
+      ].sort(([a], [b]) => a.localeCompare(b))
     ),
     // One line per effect first, in effect order: the app shows exactly
     // `effects.length` leading lines as the changes being decided.
@@ -278,10 +296,16 @@ export async function previewParents(
   }
 }
 
+/**
+ * Applies a preview the actors may make. A division joining a league's season
+ * takes the season's dates, and the pending requests that carried its old
+ * ones are superseded `at` the caller's time.
+ */
 export async function applyParents(
   db: Kysely<Database>,
   actors: Actor[],
-  preview: ParentPreview
+  preview: ParentPreview,
+  at: Date = new Date()
 ): Promise<void> {
   const run = async (trx: Kysely<Database>): Promise<void> => {
     await lockKeys(trx as Parameters<typeof lockKeys>[0], [
@@ -289,10 +313,12 @@ export async function applyParents(
     ])
     const now = await graph(trx)
     for (const [key, expected] of Object.entries(preview.expected)) {
-      const [kind, ...id] = key.split(':')
+      const [kind, ...rest] = key.split(':')
+      const id = rest.join(':')
       if (
-        state(now, { kind: kind as GroupRef['kind'], id: id.join(':') }) !==
-        expected
+        (kind === 'season'
+          ? now.seasons.get(id)
+          : state(now, { kind: kind as GroupRef['kind'], id })) !== expected
       )
         throw conflict(
           'The parent relationships changed. Review a fresh invitation or preview.'
@@ -396,6 +422,34 @@ export async function applyParents(
             .where('division_id', '=', effect.child.id)
             .execute()
           for (const game of games) noteScopeChange(trx, { gameId: game.id })
+        }
+        const seasonId =
+          operation === 'attach' && effect.child.kind === 'division'
+            ? preview.actions.find(
+                action =>
+                  action.operation === 'attach' &&
+                  action.child.id === effect.child.id &&
+                  action.parent.id === effect.parent.id
+              )?.seasonId
+            : undefined
+        if (seasonId != null) {
+          // Into a season the league already has: its league and its season
+          // in one write, which gives it the season's dates.
+          await refuseSeasonConflict(trx, effect.child.id, seasonId)
+          const before = now.ranges.get(effect.child.id)!
+          const after = await trx
+            .updateTable('divisions')
+            .set({ league_id: effect.parent.id, season_id: seasonId })
+            .where('id', '=', effect.child.id)
+            .returning(['starts_on', 'ends_on', 'timezone'])
+            .executeTakeFirstOrThrow()
+          if (
+            calendarDateText(after.starts_on) !== before.startsOn ||
+            calendarDateText(after.ends_on) !== before.endsOn ||
+            after.timezone !== before.timezone
+          )
+            await supersedeDatedRequests(trx, [effect.child.id], at)
+          continue
         }
         const table = effect.child.kind === 'team' ? 'teams' : 'divisions'
         await trx

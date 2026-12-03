@@ -1,5 +1,6 @@
 import { type Kysely, type RawBuilder, sql } from 'kysely'
 
+import { conflict } from '../../common/errors'
 import {
   mostRestrictive,
   type PlayerNamePrivacy
@@ -17,6 +18,7 @@ import { requireAdministrator } from '../groups/adminGuard'
 import { freeLabel, namesOnSide } from '../groups/noticePolicy'
 import { teamFormats } from '../groups/playerNamePrivacy'
 import { mergeParents } from '../groups/teamMerge'
+import { withDivisionConflict } from '../seasons/divisionConflict'
 import { notifyLiveGamesRenamed } from '../socket/gameChanges'
 import { noteScopeChange } from '../socket/syncRevision'
 import { requestGamesStats } from '../statsBuilder/request'
@@ -205,6 +207,44 @@ async function refuseGamesBetween(
 }
 
 /**
+ * Refuses a merge that would leave the surviving team active in two
+ * divisions of one season: one of each team's, as the merge below joins
+ * their division rows.
+ */
+async function refuseTwoDivisionsOfASeason(
+  db: Kysely<Database>,
+  fromTeamId: string,
+  intoTeamId: string
+): Promise<void> {
+  const shared = await db
+    .selectFrom('division_teams as source')
+    .innerJoin(
+      'divisions as sourceDivision',
+      'sourceDivision.id',
+      'source.division_id'
+    )
+    .innerJoin('division_teams as target', join =>
+      join
+        .on('target.team_id', '=', intoTeamId)
+        .on('target.active', '=', true)
+        .onRef('target.division_id', '!=', 'source.division_id')
+    )
+    .innerJoin('divisions as targetDivision', join =>
+      join
+        .onRef('targetDivision.id', '=', 'target.division_id')
+        .onRef('targetDivision.season_id', '=', 'sourceDivision.season_id')
+    )
+    .select('targetDivision.name')
+    .where('source.team_id', '=', fromTeamId)
+    .where('source.active', '=', true)
+    .orderBy('targetDivision.name')
+    .orderBy('targetDivision.id')
+    .executeTakeFirst()
+  if (shared != null)
+    throw conflict(`This team already plays in ${shared.name} this season`)
+}
+
+/**
  * A retired fixture's withdrawals onto the game that stays, each on the side
  * of its team and under a placeholder nobody on that side holds there.
  */
@@ -299,6 +339,7 @@ export async function mergeTeams(
   }
 
   await refuseGamesBetween(db, from, into)
+  await refuseTwoDivisionsOfASeason(db, fromTeamId, intoTeamId)
 
   const report: MergeTeamsReport = {
     fromTeamName: from.name,
@@ -379,6 +420,7 @@ export async function mergeTeams(
     // Again under the teams' locks: a game between them may have been
     // scheduled since the report.
     await refuseGamesBetween(trx, from, into)
+    await refuseTwoDivisionsOfASeason(trx, fromTeamId, intoTeamId)
     // The flags and privacy first, while both teams' divisions still read as
     // they were: `mergeParents` is about to move the source's parent rows.
     await mergeDivisionFlags(trx, fromTeamId, intoTeamId)
@@ -467,9 +509,13 @@ export async function mergeTeams(
     await sql`delete from memberships source using memberships target where source.team_id = ${fromTeamId} and target.team_id = ${intoTeamId} and source.user_id = target.user_id`.execute(
       trx
     )
-    await sql`update division_teams target set active = target.active or source.active, joined_at = least(target.joined_at, source.joined_at)
+    // Behind the check above, the one-division-per-season trigger.
+    await withDivisionConflict(
+      async () =>
+        await sql`update division_teams target set active = target.active or source.active, joined_at = least(target.joined_at, source.joined_at)
       from division_teams source where target.team_id = ${intoTeamId} and source.team_id = ${fromTeamId} and target.division_id = source.division_id`.execute(
-      trx
+          trx
+        )
     )
     await sql`delete from division_teams source using division_teams target where source.team_id = ${fromTeamId} and target.team_id = ${intoTeamId} and source.division_id = target.division_id`.execute(
       trx
@@ -494,11 +540,14 @@ export async function mergeTeams(
     for (const [table, column] of references) {
       if (table === 'games' || table === 'events' || table === 'event_players')
         continue
-      await trx
-        .updateTable(table as 'games')
-        .set(Object.fromEntries([[column, intoTeamId]]) as never)
-        .where(column as 'home_team_id', '=', fromTeamId)
-        .execute()
+      await withDivisionConflict(
+        async () =>
+          await trx
+            .updateTable(table as 'games')
+            .set(Object.fromEntries([[column, intoTeamId]]) as never)
+            .where(column as 'home_team_id', '=', fromTeamId)
+            .execute()
+      )
     }
     // A play whose record will not be rewritten moves now, with its children
     // rebuilt below; one whose record will is left for that rewrite, so each

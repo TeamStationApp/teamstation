@@ -45,6 +45,18 @@ export function GroupLinkScreen({
       : batchStep === 'parent'
         ? parentKind
         : choice.targetKind
+  /**
+   * An attach of a division to the league a season was chosen in carries the
+   * season: it reaches the preview and, by its actions, the request.
+   */
+  const inSeason = (action: ParentAction): ParentAction =>
+    choice.seasonId != null &&
+    action.operation === 'attach' &&
+    action.child.kind === 'division' &&
+    action.parent.kind === 'league' &&
+    (choice.subject.kind !== 'league' || action.parent.id === choice.subject.id)
+      ? { ...action, seasonId: choice.seasonId }
+      : action
   const attempt = useRef<{ body: string; key: string } | undefined>(undefined)
   const begin = useLatestRequest()
   const working = useRef(false)
@@ -62,7 +74,8 @@ export function GroupLinkScreen({
     choice.subject.id,
     choice.targetKind,
     choice.relationship,
-    choice.direction
+    choice.direction,
+    choice.seasonId
   ])
   useEffect(() => {
     let active = true
@@ -169,7 +182,7 @@ export function GroupLinkScreen({
       setMayBoth(subject.canManage && detail.canManage)
       if (choice.relationship === 'parent') {
         const actions: ParentAction[] = [
-          {
+          inSeason({
             operation: 'attach',
             child:
               choice.direction === 'children'
@@ -179,7 +192,7 @@ export function GroupLinkScreen({
               choice.direction === 'children'
                 ? choice.subject
                 : { kind: group.kind, id: group.id }
-          }
+          })
         ]
         setActions(actions)
         await review(actions, current)
@@ -379,11 +392,11 @@ export function GroupLinkScreen({
                   } else if (batchChild != null) {
                     setActions(previous => [
                       ...previous,
-                      {
+                      inSeason({
                         operation,
                         child: { kind: batchChild.kind, id: batchChild.id },
                         parent: { kind: group.kind, id: group.id }
-                      }
+                      })
                     ])
                     setPreview(undefined)
                     setMayBoth(false)

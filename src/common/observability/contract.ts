@@ -74,7 +74,7 @@ const number =
 const boolean: Rule = (value): value is boolean => typeof value === 'boolean'
 const id: Rule = (value): value is string =>
   typeof value === 'string' &&
-  /^(?:vid|gam|tem|sea|lea|dup|liv)_[A-Za-z0-9_-]{1,96}$/.test(value)
+  /^(?:vid|gam|tem|sea|szn|lea|dup|liv)_[A-Za-z0-9_-]{1,96}$/.test(value)
 const uuid: Rule = (value): value is string =>
   typeof value === 'string' &&
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
@@ -113,6 +113,7 @@ export const PAGE_NAMES = [
   'player',
   'team',
   'division',
+  'season',
   'league',
   'group',
   'person',
@@ -128,7 +129,7 @@ const page = { pg: choice(...PAGE_NAMES), ms: number(86400000) }
 const funnel = { mt: method, sp: step, ec: error }
 const entity = {
   id,
-  ty: choice('team', 'division', 'league', 'game'),
+  ty: choice('team', 'division', 'season', 'league', 'game'),
   ok: boolean,
   ec: error
 }
@@ -677,9 +678,6 @@ export function bytes(text: string): number {
   return size
 }
 
-/** The properties a 1.x build fills with `season`, stored as `division`. */
-const SEASON_KEYS = new Set(['pg', 'ty'])
-
 /** Reject a whole unsafe event, rather than quietly storing a misleading subset. */
 export function parseEvent(value: unknown, now = Date.now()): EventRecord {
   if (
@@ -715,9 +713,7 @@ export function parseEvent(value: unknown, now = Date.now()): EventRecord {
     throw new Error('Invalid event envelope')
   const rules: Record<string, Rule> = EVENT_RULES[E as EventName]
   const properties: Record<string, Property> = {}
-  for (const [key, given] of Object.entries(P)) {
-    // A 1.x build names a division a season, as a page and as an entity type.
-    const item = SEASON_KEYS.has(key) && given === 'season' ? 'division' : given
+  for (const [key, item] of Object.entries(P)) {
     if (!Object.hasOwn(rules, key) || !rules[key](item))
       throw new Error('Invalid event property')
     properties[key] = item

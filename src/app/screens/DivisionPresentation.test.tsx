@@ -323,3 +323,104 @@ describe('U34 a division’s sponsored rows', function () {
     expect(document.body.textContent).includes('Harbor Bakery')
   })
 })
+
+describe("a division's season row", function () {
+  async function show(
+    shown: typeof division,
+    read: TeamStationClient = client,
+    onOpenSeason?: (id: string) => void
+  ): Promise<void> {
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    root = createRoot(host)
+    await act(async () => {
+      root!.render(
+        <ThemeProvider>
+          <DivisionPresentation
+            client={read}
+            division={shown}
+            onOpenGame={() => undefined}
+            onOpenTeam={() => undefined}
+            onOpenSeason={onOpenSeason}
+          />
+        </ThemeProvider>
+      )
+      await delay(20)
+    })
+  }
+  const seasonRow = (): HTMLElement | null =>
+    document.querySelector<HTMLElement>('[aria-label^="Open season "]')
+
+  it("shows a member's division its season under its name, and opens it", async function () {
+    const opened: string[] = []
+    // The division's own read names its league, whose emblem the row shows.
+    const read = new Proxy(
+      {},
+      {
+        get: (_, name) =>
+          name === 'group'
+            ? async () =>
+                asGroupDetail({
+                  group: asPublicGroup({
+                    id: 'sea_spring',
+                    kind: 'division',
+                    name: 'C',
+                    imageUrl: null,
+                    locality: null
+                  }),
+                  parents: [
+                    asPublicGroup({
+                      id: 'lea_demo',
+                      kind: 'league',
+                      name: 'Demo League',
+                      imageUrl: null,
+                      locality: null
+                    })
+                  ],
+                  children: [],
+                  participatingDivisions: [],
+                  competingTeams: [],
+                  staff: [],
+                  games: [],
+                  nonMemberView: false,
+                  canManage: false,
+                  canViewPrivate: true
+                })
+            : async () => []
+      }
+    ) as TeamStationClient
+    await show(
+      {
+        ...division,
+        name: 'C',
+        leagueId: 'lea_demo',
+        // Even named as the division, the row shows: it opens the season.
+        season: { id: 'szn_spring', name: 'Spring 2027' }
+      },
+      read,
+      id => opened.push(id)
+    )
+    const row = seasonRow()
+    expect(row?.getAttribute('aria-label')).equals('Open season Spring 2027')
+    // Under the name, with the league's initials on its tile.
+    const words = document.body.textContent ?? ''
+    expect(words.indexOf('C')).lessThan(words.indexOf('Spring 2027'))
+    expect(row?.textContent).includes('DL')
+    await act(async () => {
+      row!.click()
+      await delay(10)
+    })
+    expect(opened).deep.equals(['szn_spring'])
+  })
+
+  it('names the season without opening it when there is nowhere to go', async function () {
+    await show({ ...division, season: { id: 'szn_spring', name: 'Spring' } })
+    expect(seasonRow()).equals(null)
+    expect(document.body.textContent).includes('Spring')
+  })
+
+  it('shows nothing for a division with no season', async function () {
+    await show({ ...division, season: null }, client, () => undefined)
+    expect(seasonRow()).equals(null)
+  })
+})

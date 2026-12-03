@@ -81,6 +81,8 @@ export interface GroupCandidate extends Matchable {
   /** A division's dates, `YYYY-MM-DD`. */
   startsOn: string | null
   endsOn: string | null
+  /** A division's season; null for one with no league, a team or a league. */
+  season: { id: string; name: string } | null
   /** Inside the chosen location, or true when there is none. */
   inside: boolean
   /** With a city pill, the miles from that city; null for no coordinates. */
@@ -239,16 +241,20 @@ function sourceOf(kind: SearchGroupKind): RawBuilder<unknown> {
   if (kind === 'league')
     return sql`select l.id, l.name, l.locality, l.latitude, l.longitude,
         l.logo_path, null::text as league_logo_path, null::text as league_id,
-        null::text as starts_on, null::text as ends_on
+        null::text as starts_on, null::text as ends_on,
+        null::text as season_id, null::text as season_name
       from leagues l`
   if (kind === 'division')
     return sql`select s.id, s.name, l.locality, l.latitude, l.longitude,
         s.logo_path, l.logo_path as league_logo_path, s.league_id,
-        s.starts_on::text as starts_on, s.ends_on::text as ends_on
-      from divisions s left join leagues l on l.id = s.league_id`
+        s.starts_on::text as starts_on, s.ends_on::text as ends_on,
+        z.id as season_id, z.name as season_name
+      from divisions s left join leagues l on l.id = s.league_id
+        left join seasons z on z.id = s.season_id`
   return sql`select t.id, t.name, t.locality, t.latitude, t.longitude,
       t.logo_path, null::text as league_logo_path, t.league_id,
-      null::text as starts_on, null::text as ends_on
+      null::text as starts_on, null::text as ends_on,
+      null::text as season_id, null::text as season_name
     from teams t where t.kind = 'full' and t.merged_into is null`
 }
 
@@ -263,6 +269,8 @@ interface GroupRow {
   league_id: string | null
   starts_on: string | null
   ends_on: string | null
+  season_id: string | null
+  season_name: string | null
   inside: boolean
   miles: number | null
   last_activity: Date | null
@@ -347,7 +355,7 @@ async function gatherKind(
   const columns = sql`f.id, f.name, f.locality->>'city' as city,
       f.locality->>'region' as region, f.locality->>'country' as country,
       f.logo_path, f.league_logo_path, f.league_id, f.starts_on, f.ends_on,
-      ${inside} as inside, ${miles} as miles`
+      f.season_id, f.season_name, ${inside} as inside, ${miles} as miles`
   // Typed text ranks by words found. With a pill and nothing typed, the
   // nearest `ACTIVITY_ROWS` (by ring, distance, then name) are kept first,
   // and only theirs read for recent activity, the order they are then
@@ -395,6 +403,10 @@ async function gatherKind(
       leagueId: row.league_id,
       startsOn: row.starts_on,
       endsOn: row.ends_on,
+      season:
+        row.season_id == null || row.season_name == null
+          ? null
+          : { id: row.season_id, name: row.season_name },
       inside: row.inside,
       miles: row.miles == null ? null : Number(row.miles),
       lastActivityAt: row.last_activity

@@ -80,6 +80,7 @@ describe('legacySeasonRoutes', function () {
     ['GET', '/me/groups/season/sea_x'],
     ['GET', '/manage/season/sea_x'],
     ['GET', '/seasons'],
+    ['GET', '/seasons/'],
     ['GET', '/seasons?view=public'],
     ['POST', '/seasons'],
     ['PUT', '/leagues/lea_x/umpire-season-priority'],
@@ -101,6 +102,11 @@ describe('legacySeasonRoutes', function () {
     ['GET', '/divisions'],
     ['POST', '/divisions'],
     ['GET', '/seasons/szn_x'],
+    ['GET', '/seasons?league=lea_x'],
+    ['GET', '/seasons?league=lea_x&limit=20&offset=20'],
+    ['PUT', '/seasons/szn_x'],
+    ['DELETE', '/seasons/szn_x'],
+    ['PUT', '/seasons/szn_x/division-order'],
     ['GET', '/events?division=sea_x'],
     ['GET', '/teams/tem_x/stats?divisionId=sea_x'],
     ['GET', '/teams?view=public&relatedDivision=sea_x'],
@@ -169,6 +175,88 @@ describe('legacySeasonRoutes', function () {
       await expectRefused(await send('GET', '/seasons/sea_x', '7'))
       await expectRefused(await send('GET', '/seasons/sea_x'))
     })
+
+    it('is told to update at a thin season’s address', async function () {
+      await expectRefused(await send('GET', '/seasons?league=lea_x', '6'))
+      await expectRefused(
+        await send('POST', '/seasons', '6', { leagueId: 'lea_x' })
+      )
+    })
+  })
+
+  describe('a thin season', function () {
+    const create = {
+      leagueId: 'lea_x',
+      name: 'Spring 2027',
+      startsOn: '2027-03-01',
+      endsOn: '2027-05-31',
+      timezone: 'America/Los_Angeles'
+    }
+
+    it('is created with its league, whatever protocol the app names', async function () {
+      await expectPassed(
+        await send('POST', '/seasons', undefined, create),
+        'POST',
+        '/seasons'
+      )
+      await expectPassed(
+        await send('POST', '/seasons', '7', create),
+        'POST',
+        '/seasons'
+      )
+    })
+
+    it('copies divisions from another season of its league', async function () {
+      await expectPassed(
+        await send('POST', '/seasons/szn_x/copy-divisions', undefined, {
+          fromSeasonId: 'szn_y'
+        }),
+        'POST',
+        '/seasons/szn_x/copy-divisions'
+      )
+    })
+
+    it('is a 1.x create with no league', async function () {
+      const { leagueId: _leagueId, ...noLeague } = create
+      await expectRefused(await send('POST', '/seasons', undefined, noLeague))
+      await expectRefused(await send('POST', '/seasons', undefined, []))
+      await expectRefused(await send('POST', '/seasons/', '7', noLeague))
+    })
+
+    it('takes a division moved into it or created in it', async function () {
+      for (const [method, path, body] of [
+        ['PUT', '/groups/division/sea_x', { seasonId: 'szn_x' }],
+        ['PUT', '/groups/division/sea_x', { datesOverridden: false }],
+        [
+          'POST',
+          '/divisions',
+          {
+            name: 'C',
+            seasonId: 'szn_x',
+            parent: { kind: 'league', id: 'lea_x' }
+          }
+        ],
+        [
+          'PUT',
+          '/parent-links',
+          {
+            actions: [
+              {
+                operation: 'attach',
+                child: { kind: 'division', id: 'sea_x' },
+                parent: { kind: 'league', id: 'lea_x' },
+                seasonId: 'szn_x'
+              }
+            ]
+          }
+        ]
+      ] as Array<[string, string, unknown]>)
+        await expectPassed(
+          await send(method, path, undefined, body),
+          method,
+          path
+        )
+    })
   })
 
   describe('a body or query that names a division by a 1.x key or kind', function () {
@@ -219,7 +307,7 @@ describe('legacySeasonRoutes', function () {
       })
 
     const passedBodies: Array<[string, string, unknown]> = [
-      // A 1.x analytics batch: `parseEvent` reads its season as a division.
+      // A 1.x analytics batch: its season page counts as a season's.
       [
         'POST',
         '/analytics/events',

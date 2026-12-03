@@ -40,6 +40,7 @@ import { scheduleRoutes } from '../server/routes/schedule'
 import { schedulePreviewRoutes } from '../server/routes/schedulePreviews'
 import { schedulingSetupRoutes } from '../server/routes/schedulingSetup'
 import { scoreboardRoutes } from '../server/routes/scoreboard'
+import { seasonRoutes } from '../server/routes/seasons'
 import { statsRoutes } from '../server/routes/stats'
 import { teamMemberRoutes } from '../server/routes/teamMembers'
 import { teamRoutes } from '../server/routes/teams'
@@ -128,6 +129,7 @@ export function apiRoutes(): string[] {
     ...routesOf(pushRoutes(db, { webPushKey: null })),
     ...routesOf(graphqlRoutes({ db, origin: () => 'http://127.0.0.1' })),
     ...routesOf(divisionRoutes(db, media)),
+    ...routesOf(seasonRoutes(db, media)),
     ...routesOf(eventInfoRoutes(db, media)),
     ...routesOf(eventListRoutes(db, media)),
     ...routesOf(teamRoutes(db, media)),

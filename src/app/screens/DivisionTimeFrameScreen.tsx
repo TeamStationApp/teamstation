@@ -36,27 +36,48 @@ interface Range {
   endsOn: string
 }
 
+/** Whose dates the screen sets: a division's, or a league season's. */
+export interface TimeFrameTarget {
+  kind: 'division' | 'season'
+  id: string
+}
+
 /**
- * A division's date range, from its settings' Time frame row: a year over a two
- * by two of seasons, or Custom dates. Save writes the range and goes back.
+ * How a division's dates stand against its season's: taken from it, set over
+ * it, or a division with no season, whose dates are simply its own.
+ */
+type SeasonDates = 'from' | 'overridden' | 'none'
+
+/**
+ * A division's or a season's date range, from its settings' Time frame row: a
+ * year over a two by two of seasons, or Custom dates. Save writes the range
+ * and goes back.
+ *
+ * A division that takes its season's dates shows them, From the season, and
+ * Override, which opens the editor; its Save sets the override. An overridden
+ * division can take its season's dates back.
  */
 export function DivisionTimeFrameScreen({
   client,
-  id,
+  target,
   onSaved,
   now = () => new Date()
 }: {
   client: TeamStationClient
-  id: string
+  target: TimeFrameTarget
   onSaved: () => void
   /** The clock the year opens on when the stored dates are no one season. */
   now?: () => Date
 }): React.ReactElement {
   const styles = getStyles(useTheme())
   const handoff = useTitleHandoff('Set date range')
+  const { kind, id } = target
   const [year, setYear] = useState(() => now().getFullYear())
   const [season, setSeason] = useState<SeasonName | null>(null)
   const [draft, setDraft] = useState<Range | null>(null)
+  const [stored, setStored] = useState<Range | null>(null)
+  const [seasonDates, setSeasonDates] = useState<SeasonDates>('none')
+  const [overriding, setOverriding] = useState(false)
   const [wheelYear, setWheelYear] = useState<number | null>(null)
   const [custom, setCustom] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -65,11 +86,31 @@ export function DivisionTimeFrameScreen({
   const touched = useRef(false)
   useEffect(() => {
     let live = true
-    client.group({ kind: 'division', id }).then(
-      detail => {
+    const read = async (): Promise<{
+      range: { startsOn: string | null; endsOn: string | null }
+      dates: SeasonDates
+    }> => {
+      if (kind === 'season')
+        return { range: await client.season(id), dates: 'none' }
+      const { group } = await client.group({ kind: 'division', id })
+      return {
+        range: { startsOn: group.startsOn, endsOn: group.endsOn },
+        dates:
+          group.season == null
+            ? 'none'
+            : group.datesOverridden === true
+              ? 'overridden'
+              : 'from'
+      }
+    }
+    read().then(
+      ({ range, dates }) => {
         if (!live) return
-        const { startsOn, endsOn } = detail.group
-        if (startsOn == null || endsOn == null || touched.current) return
+        setSeasonDates(dates)
+        const { startsOn, endsOn } = range
+        if (startsOn == null || endsOn == null) return
+        setStored({ startsOn, endsOn })
+        if (touched.current) return
         setDraft({ startsOn, endsOn })
         const preset = presetOf(startsOn, endsOn)
         if (preset != null) {
@@ -82,14 +123,14 @@ export function DivisionTimeFrameScreen({
           setError(
             caught instanceof Error
               ? caught.message
-              : 'The division did not load.'
+              : `The ${kind} did not load.`
           )
       }
     )
     return () => {
       live = false
     }
-  }, [client, id])
+  }, [client, kind, id])
   const choose = (name: SeasonName): void => {
     touched.current = true
     setSeason(name)
@@ -115,7 +156,9 @@ export function DivisionTimeFrameScreen({
     setSaving(true)
     setError('')
     try {
-      await client.updateGroup({ kind: 'division', id }, draft)
+      // A season division's own dates set its override.
+      if (kind === 'season') await client.updateSeason(id, draft)
+      else await client.updateGroup({ kind: 'division', id }, draft)
       onSaved()
     } catch (caught) {
       setError(
@@ -124,6 +167,26 @@ export function DivisionTimeFrameScreen({
       setSaving(false)
     }
   }
+  /** An overridden division takes its season's dates back. */
+  const takeSeasonDates = async (): Promise<void> => {
+    if (saving) return
+    setSaving(true)
+    setError('')
+    try {
+      await client.updateGroup(
+        { kind: 'division', id },
+        { datesOverridden: false }
+      )
+      onSaved()
+    } catch (caught) {
+      setError(
+        caught instanceof Error ? caught.message : 'The dates were not saved.'
+      )
+      setSaving(false)
+    }
+  }
+  // Taken from the season, the dates are shown until Override opens them.
+  const fromSeason = seasonDates === 'from' && !overriding
   return (
     <Screen onScroll={handoff.handleScroll}>
       <View style={styles.page}>
@@ -132,83 +195,124 @@ export function DivisionTimeFrameScreen({
             Set date range
           </Text>
         </View>
-        <View testID="time-frame-presets" style={styles.presets}>
-          <View style={styles.year}>
-            <PillButton
-              label={String(year)}
-              accessibilityLabel={`Year ${year}`}
-              selected={false}
+        {fromSeason && (
+          <>
+            <ListCard>
+              <ListRow
+                title={
+                  stored == null
+                    ? 'Loading…'
+                    : formatDateRange(stored.startsOn, stored.endsOn)
+                }
+                subtitle="From the season"
+              />
+            </ListCard>
+            <Button
+              label="Override"
+              kind="secondary"
               onPress={() => {
-                setWheelYear(year)
+                setOverriding(true)
               }}
             />
+          </>
+        )}
+        {!fromSeason && (
+          <View testID="time-frame-presets" style={styles.presets}>
+            <View style={styles.year}>
+              <PillButton
+                label={String(year)}
+                accessibilityLabel={`Year ${year}`}
+                selected={false}
+                onPress={() => {
+                  setWheelYear(year)
+                }}
+              />
+            </View>
+            {/* Two by two: Winter and Spring, then Summer and Fall. */}
+            <View style={styles.row}>
+              <View style={styles.cell}>
+                <PillButton label="Winter" {...seasonProps('Winter')} />
+              </View>
+              <View style={styles.cell}>
+                <PillButton label="Spring" {...seasonProps('Spring')} />
+              </View>
+            </View>
+            <View style={styles.row}>
+              <View style={styles.cell}>
+                <PillButton label="Summer" {...seasonProps('Summer')} />
+              </View>
+              <View style={styles.cell}>
+                <PillButton label="Fall" {...seasonProps('Fall')} />
+              </View>
+            </View>
           </View>
-          {/* Two by two: Winter and Spring, then Summer and Fall. */}
-          <View style={styles.row}>
-            <View style={styles.cell}>
-              <PillButton label="Winter" {...seasonProps('Winter')} />
-            </View>
-            <View style={styles.cell}>
-              <PillButton label="Spring" {...seasonProps('Spring')} />
-            </View>
-          </View>
-          <View style={styles.row}>
-            <View style={styles.cell}>
-              <PillButton label="Summer" {...seasonProps('Summer')} />
-            </View>
-            <View style={styles.cell}>
-              <PillButton label="Fall" {...seasonProps('Fall')} />
-            </View>
-          </View>
-        </View>
-        <ListCard>
-          <ListRow
-            title="Custom"
-            subtitle={
-              draft != null && season == null
-                ? formatDateRange(draft.startsOn, draft.endsOn)
-                : undefined
-            }
-            onPress={() => {
-              setCustom(open => !open)
-            }}
-          />
-          {custom && (
-            <DateRangePicker
-              // It reads `initial` when it mounts: a season or a year chosen
-              // while it is open shows there too. With no range yet, it opens
-              // on the same clock as the year.
-              key={draft == null ? 'none' : `${draft.startsOn}:${draft.endsOn}`}
-              initial={draft ?? undefined}
-              now={now()}
-              onChoose={range => {
-                touched.current = true
-                setDraft(range)
-                const preset = presetOf(range.startsOn, range.endsOn)
-                setSeason(preset?.year === year ? preset.season : null)
-              }}
-              onCancel={() => {
-                setCustom(false)
+        )}
+        {!fromSeason && (
+          <ListCard>
+            <ListRow
+              title="Custom"
+              subtitle={
+                draft != null && season == null
+                  ? formatDateRange(draft.startsOn, draft.endsOn)
+                  : undefined
+              }
+              onPress={() => {
+                setCustom(open => !open)
               }}
             />
-          )}
-        </ListCard>
+            {custom && (
+              <DateRangePicker
+                // It reads `initial` when it mounts: a season or a year chosen
+                // while it is open shows there too. With no range yet, it opens
+                // on the same clock as the year.
+                key={
+                  draft == null ? 'none' : `${draft.startsOn}:${draft.endsOn}`
+                }
+                initial={draft ?? undefined}
+                now={now()}
+                onChoose={range => {
+                  touched.current = true
+                  setDraft(range)
+                  const preset = presetOf(range.startsOn, range.endsOn)
+                  setSeason(preset?.year === year ? preset.season : null)
+                }}
+                onCancel={() => {
+                  setCustom(false)
+                }}
+              />
+            )}
+          </ListCard>
+        )}
         <Text style={styles.hint}>
-          Editing this reference time frame does not move scheduled games.
+          {kind === 'season'
+            ? 'Its divisions take these dates, unless one overrides them. Editing them does not move scheduled games.'
+            : 'Editing this reference time frame does not move scheduled games.'}
         </Text>
         {error !== '' && (
           <Text accessibilityRole="alert" style={styles.error}>
             {error}
           </Text>
         )}
-        <Button
-          label="Save"
-          busy={saving}
-          disabled={draft == null}
-          onPress={() => {
-            save().catch(() => undefined)
-          }}
-        />
+        {!fromSeason && (
+          <Button
+            label="Save"
+            busy={saving}
+            disabled={draft == null}
+            onPress={() => {
+              save().catch(() => undefined)
+            }}
+          />
+        )}
+        {seasonDates === 'overridden' && (
+          <Button
+            label="Use the season's dates"
+            kind="secondary"
+            disabled={saving}
+            onPress={() => {
+              takeSeasonDates().catch(() => undefined)
+            }}
+          />
+        )}
       </View>
       {wheelYear != null && (
         <PickerDialog

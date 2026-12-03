@@ -1,0 +1,236 @@
+/**
+ * The season routes (`routes/seasons.ts`) as the API document describes
+ * them. Tess builds her API index, bodies included, from this.
+ */
+export function seasonPaths(errorResponse: unknown): Record<string, unknown> {
+  const date = { type: 'string', format: 'date' }
+  const division = {
+    type: 'object',
+    required: ['id', 'name', 'logoUrl', 'leaguePictureUrl', 'teams'],
+    properties: {
+      id: { type: 'string' },
+      name: { type: 'string' },
+      logoUrl: { type: ['string', 'null'] },
+      leaguePictureUrl: {
+        type: ['string', 'null'],
+        description:
+          'Its league’s signed picture, which a division with no `logoUrl` is drawn with'
+      },
+      teams: {
+        type: 'integer',
+        description: 'The teams active in it'
+      }
+    }
+  }
+  const summary = {
+    type: 'object',
+    required: [
+      'id',
+      'name',
+      'startsOn',
+      'endsOn',
+      'timezone',
+      'leagueId',
+      'divisions'
+    ],
+    properties: {
+      id: { type: 'string', pattern: '^szn_' },
+      name: { type: 'string' },
+      startsOn: date,
+      endsOn: date,
+      timezone: { type: 'string' },
+      leagueId: { type: 'string' },
+      divisions: {
+        type: 'array',
+        items: division,
+        description:
+          'Its divisions in the league division order: by position, those with none after, by name, then id'
+      }
+    }
+  }
+  const detail = {
+    type: 'object',
+    required: [...summary.required, 'league', 'canManage'],
+    properties: {
+      ...summary.properties,
+      league: {
+        type: 'object',
+        required: ['id', 'name', 'logoUrl'],
+        properties: {
+          id: { type: 'string' },
+          name: { type: 'string' },
+          logoUrl: { type: ['string', 'null'] }
+        }
+      },
+      canManage: {
+        type: 'boolean',
+        description: 'Whether the reader administers its league'
+      }
+    }
+  }
+  const answer = (description: string): unknown => ({
+    description,
+    content: { 'application/json': { schema: detail } }
+  })
+  const body = (schema: unknown): unknown => ({
+    required: true,
+    content: { 'application/json': { schema } }
+  })
+  const seasonId = {
+    name: 'seasonId',
+    in: 'path',
+    required: true,
+    schema: { type: 'string' }
+  }
+  const refusals = {
+    400: errorResponse,
+    401: errorResponse,
+    403: errorResponse,
+    404: errorResponse,
+    409: errorResponse
+  }
+  const dates =
+    'A season holds the dates its divisions take: changing them changes every division of the season that does not override its own, and supersedes the pending requests of those whose dates changed.'
+  return {
+    '/seasons': {
+      get: {
+        summary: 'A league’s seasons, newest-ending first, a page at a time',
+        description:
+          'Anybody may read them, as anybody may read a league. Seasons run by `endsOn`, latest first, then `startsOn`, latest first, then name and id. `more` is true while seasons remain after this page. 404 for a league there is not.',
+        parameters: [
+          {
+            name: 'league',
+            in: 'query',
+            required: true,
+            schema: { type: 'string' }
+          },
+          {
+            name: 'limit',
+            in: 'query',
+            schema: { type: 'integer', minimum: 1, maximum: 50, default: 20 }
+          },
+          {
+            name: 'offset',
+            in: 'query',
+            schema: { type: 'integer', minimum: 0, default: 0 }
+          }
+        ],
+        responses: {
+          200: {
+            description: 'One page of seasons, each with its divisions',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['seasons', 'more'],
+                  properties: {
+                    seasons: { type: 'array', items: summary },
+                    more: { type: 'boolean' }
+                  }
+                }
+              }
+            }
+          },
+          400: errorResponse,
+          404: errorResponse
+        }
+      },
+      post: {
+        summary: 'Make a season in a league you administer',
+        description:
+          'It holds no division yet. A division joins it when it is created in it (`POST /divisions` with `seasonId`), moved into it (`PUT /groups/division/{id}` with `seasonId`), linked into it, or copied into it. ' +
+          dates,
+        security: [{ bearer: [] }],
+        requestBody: body({
+          type: 'object',
+          required: ['leagueId', 'name', 'startsOn', 'endsOn', 'timezone'],
+          properties: {
+            leagueId: { type: 'string' },
+            name: { type: 'string', minLength: 1, maxLength: 120 },
+            startsOn: date,
+            endsOn: date,
+            timezone: { type: 'string' }
+          }
+        }),
+        responses: {
+          ...refusals,
+          201: answer('The season, as `GET /seasons/{seasonId}` answers it')
+        }
+      }
+    },
+    '/seasons/{seasonId}': {
+      get: {
+        summary: 'One season, its league and its divisions',
+        description:
+          'Anybody may read it. `canManage` is true for its league’s administrators.',
+        parameters: [seasonId],
+        responses: { 200: answer('The season'), 404: errorResponse }
+      },
+      put: {
+        summary: 'Rename a season or change its dates',
+        description:
+          'For its league’s administrators; an administrator of one of its divisions alone may not. Send only what changes. A date sent alone keeps the stored other one, and the end may not precede the start. ' +
+          dates,
+        security: [{ bearer: [] }],
+        parameters: [seasonId],
+        requestBody: body({
+          type: 'object',
+          properties: {
+            name: { type: 'string', minLength: 1, maxLength: 120 },
+            startsOn: date,
+            endsOn: date,
+            timezone: { type: 'string' }
+          }
+        }),
+        responses: { ...refusals, 200: answer('The season as it now is') }
+      },
+      delete: {
+        summary: 'Delete a season that holds no division',
+        description:
+          'For its league’s administrators. 409 while it holds any division: move or remove them first. A division moved out of a season leaves it in place, empty.',
+        security: [{ bearer: [] }],
+        parameters: [seasonId],
+        responses: { ...refusals, 204: { description: 'Deleted' } }
+      }
+    },
+    '/seasons/{seasonId}/copy-divisions': {
+      post: {
+        summary: 'Copy another season’s divisions into this one',
+        description:
+          'For its league’s administrators. `fromSeasonId` is another season of the same league (409 otherwise). One division is made in this season for each of that season’s, in its order, with its name, age group, picture, term, Playing Time Rules, fence distance, ERA innings, spectator access, player name privacy and schedule settings; never its teams, games, people, roles, umpire needs or dates, which are this season’s. The copies join the end of the league division order.',
+        security: [{ bearer: [] }],
+        parameters: [seasonId],
+        requestBody: body({
+          type: 'object',
+          required: ['fromSeasonId'],
+          properties: { fromSeasonId: { type: 'string', pattern: '^szn_' } }
+        }),
+        responses: {
+          ...refusals,
+          200: answer('The season with its new divisions')
+        }
+      }
+    },
+    '/seasons/{seasonId}/division-order': {
+      put: {
+        summary: 'Sort a season’s divisions',
+        description:
+          'For its league’s administrators. `divisionIds` lists every division of the season once, first to last (400 otherwise). They take the positions they already held in the league division order, which the umpire priority screen shows too, plus new ones after the league’s last for those with none, in the order sent; every other division of the league keeps its position.',
+        security: [{ bearer: [] }],
+        parameters: [seasonId],
+        requestBody: body({
+          type: 'object',
+          required: ['divisionIds'],
+          properties: {
+            divisionIds: {
+              type: 'array',
+              uniqueItems: true,
+              items: { type: 'string' }
+            }
+          }
+        }),
+        responses: { ...refusals, 200: answer('The season, sorted') }
+      }
+    }
+  }
+}
