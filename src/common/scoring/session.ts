@@ -21,7 +21,7 @@ import {
   type ScoringAuthorship
 } from './authorship'
 import { fenceOf, foldInputsOf, type PlayFolder } from './document'
-import type { GameRulesForGame } from './gameRules'
+import { type GameRulesForGame, rulesOf } from './gameRules'
 import {
   FINAL_INDEX,
   foldFinal,
@@ -225,6 +225,12 @@ export interface SaveChange {
    * without one. The game's first plays fix it there.
    */
   fenceDistanceFt?: number
+  /**
+   * The rules the plays were folded with: the game's, as the session opened
+   * it. A store whose game locked other rules that fold otherwise refuses the
+   * change (409, `details.reason` `rulesChanged`).
+   */
+  rules?: GameRulesForGame
   /**
    * The lineups digest the change was built on. A store whose lineups have
    * moved on since refuses the change as stale (409, `details.stale`).
@@ -2687,7 +2693,8 @@ export class ScoringSession {
           .filter(index => !picture.plays.has(index) && index !== reopened)
           .sort((a, b) => a - b),
         currentPlay: picture.current,
-        fenceDistanceFt: fenceOf(this.game)
+        fenceDistanceFt: fenceOf(this.game),
+        rules: rulesOf(this.game)
       })
     )
   }
@@ -2742,7 +2749,8 @@ export class ScoringSession {
       ...(current === this.postedCurrent
         ? {}
         : { currentPlay: picture.current }),
-      fenceDistanceFt: fenceOf(this.game)
+      fenceDistanceFt: fenceOf(this.game),
+      rules: rulesOf(this.game)
     }
   }
 

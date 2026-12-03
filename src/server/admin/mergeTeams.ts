@@ -434,6 +434,13 @@ export async function mergeTeams(
       from teams source
       where target.id = ${intoTeamId} and source.id = ${fromTeamId}
         and target.playing_time_rules is null`.execute(trx)
+    // Its Game Rules likewise, whatever its Playing Time Rules: with none of
+    // its own it takes the other team's, so the unlocked games moved to it
+    // keep resolving the team level they had. Locked games keep theirs.
+    await sql`update teams target set game_rules = source.game_rules
+      from teams source
+      where target.id = ${intoTeamId} and source.id = ${fromTeamId}
+        and target.game_rules is null`.execute(trx)
     // A player add is the team's: its rejection undoes it there, and the
     // team's next add reads what became of the last.
     // Unless the other team had the person anyway, on any row of theirs, in

@@ -65,6 +65,7 @@ import { requireVisibleGame } from '../events/requireVisibleGame'
 import { namedScoringAuthorship } from '../events/scoringAuthorship'
 import { storedLineupsDigest } from '../events/teamLineups'
 import { playForWire } from '../events/wireRecords'
+import { needsRulesUpdate, RULES_UPDATE_MESSAGE } from '../gameRules/gate'
 import { swapOrReset } from '../games/resetSwap'
 import { gameSwapEffect } from '../games/swapEffect'
 import { requireActor } from '../middleware/withAuth'
@@ -378,6 +379,18 @@ export function eventRoutes(
                   'Only someone who can score this game may change its plays'
                 )
               }
+              // An app that folds every game as Baseball saves nothing to a
+              // game whose rules fold otherwise: refused before any write, so
+              // nothing locks.
+              if (
+                await needsRulesUpdate(
+                  trx,
+                  gameId,
+                  actor,
+                  Number(req.header(PROTOCOL_HEADER))
+                )
+              )
+                throw updateRequired(RULES_UPDATE_MESSAGE)
             },
             // Every play of the game is too much to keep per post: the key
             // keeps the two digests that are this post's own, as it commits.
@@ -491,6 +504,17 @@ export function eventRoutes(
       if (actor == null) throw unauthorized()
       const gameId = pathParam(req.params.gameId)
       await requireVisibleGame(db, actor.userId, actor.isAdmin, gameId)
+      // An app that folds every game as Baseball would replay or score this
+      // one under the wrong rules, a game with no plays yet included.
+      if (
+        await needsRulesUpdate(
+          db,
+          gameId,
+          actor,
+          Number(req.header(PROTOCOL_HEADER))
+        )
+      )
+        throw updateRequired(RULES_UPDATE_MESSAGE)
       let teams: readonly string[] = []
       const result = await readGameUnlocked(
         db,

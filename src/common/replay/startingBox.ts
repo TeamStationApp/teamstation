@@ -34,19 +34,20 @@ export function startingBox(
   const rosters = { away: roster(chosen.away), home: roster(chosen.home) }
   if (chosen.away === null && chosen.home === null) return null
   const teams = teamsOf(game)
+  const rules = game.rules ?? BASEBALL_GAME_RULES
   let state = freshGame(
     game.id,
     teams,
-    newSetup(teams, rosters),
+    newSetup(teams, rosters, false, rules.rules),
     undefined,
-    BASEBALL_GAME_RULES
+    rules
   )
   for (const side of ['away', 'home'] as const) {
     const lineup = chosen[side]
     if (lineup !== null) state = withSideLineup(state, side, lineup)
   }
   const box = replayBoxScore(
-    freshGame(game.id, teams, setupOf(state), undefined, BASEBALL_GAME_RULES)
+    freshGame(game.id, teams, setupOf(state), undefined, rules)
   )
   // Named, unregistered lineup slots are real starters too. These negative
   // keys identify display rows only; they never enter the scoring engine or API.
