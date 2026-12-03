@@ -7,6 +7,7 @@ import { describe, it } from 'mocha'
 import * as world from '../../../src/server/dev/fixtures/autoSchedulerSeason'
 import { BlockedError } from '../../core/result'
 import type { HarnessContext } from '../../core/spec'
+import { scriptLiteral } from '../pageScript'
 import {
   apiScript,
   at,
@@ -467,8 +468,9 @@ describe('scheduler steps: the API from the page', function () {
     const done = await prepareAndBuild(ok.m, engine, 'lea_1', { mode: 'full' })
     expect(done.status).equals(201)
     expect(done.json).deep.equals({ id: 'sp_1', options: [] })
+    // The URL as the page script spells it: a literal with '/' escaped.
     expect(String(ok.calls[1][1])).includes(
-      '/api/v1/schedule-previews/sp_1/result'
+      scriptLiteral('/api/v1/schedule-previews/sp_1/result')
     )
     expect(String(ok.calls[1][1])).includes('result')
     const refused = device([JSON.stringify({ status: 409, text: 'existing' })])

@@ -3,6 +3,7 @@ import { expect } from 'chai'
 
 import { teamTint } from '../../../../src/app/components/teamTile'
 import { defineHarness } from '../../../core/spec'
+import { scriptLiteral } from '../../../rigs/pageScript'
 import {
   contains,
   fill,
@@ -174,10 +175,10 @@ async function discoveryTile(
   timeout = 30000
 ): Promise<void> {
   const label = `Open ${team}`
-  const read = `(${rowTints.toString()})(${JSON.stringify(label)})`
+  const read = `(${rowTints.toString()})(${scriptLiteral(label)})`
   try {
     await opened.web.page.waitForFunction(
-      `(() => { const tints = ${read}; return tints !== null && tints.includes(${JSON.stringify(tint)}) })()`,
+      `(() => { const tints = ${read}; return tints !== null && tints.includes(${scriptLiteral(tint)}) })()`,
       { timeout }
     )
   } catch (error) {

@@ -5,6 +5,7 @@ import { BlockedError } from '../../core/result'
 import type { HarnessContext, WebSession } from '../../core/spec'
 import type { HTTPRequest, Page } from '../../core/web'
 import { inMapFrame, waitInMapFrame } from '../eventWeb'
+import { scriptLiteral } from '../pageScript'
 
 /**
  * The Season Auto-Scheduler's screens on the web, driven as the legacy
@@ -145,12 +146,12 @@ export interface Target {
 export function markScript(target: Target, token: string): string {
   return `
     for (const old of document.querySelectorAll('[data-e2e-tap]')) old.removeAttribute('data-e2e-tap')
-    const target = ${JSON.stringify(target)}
+    const target = ${scriptLiteral(target)}
     const found = [...document.querySelectorAll(target.css)].filter(node =>
       (target.text == null || node.textContent === target.text) &&
       (target.enabled !== true || node.getAttribute('aria-disabled') !== 'true'))
     const node = target.last === true ? found[found.length - 1] : found[0]
-    if (node != null) node.setAttribute('data-e2e-tap', ${JSON.stringify(token)})
+    if (node != null) node.setAttribute('data-e2e-tap', ${scriptLiteral(token)})
     return String(found.length)`
 }
 
@@ -190,7 +191,7 @@ export const COVERED = 'blocked by overlay'
  */
 export function centerScript(css: string): string {
   return `
-    const node = document.querySelector(${JSON.stringify(css)})
+    const node = document.querySelector(${scriptLiteral(css)})
     if (node == null) return 'none'
     node.scrollIntoView({ block: 'center', inline: 'nearest' })
     return 'centered'`
@@ -272,7 +273,7 @@ export async function shown(
 ): Promise<void> {
   await until(
     page,
-    `String(document.body.innerText).includes(${JSON.stringify(text)})`,
+    `String(document.body.innerText).includes(${scriptLiteral(text)})`,
     timeoutMs,
     `"${text}" on the page`
   )
@@ -286,7 +287,7 @@ export async function gone(
 ): Promise<void> {
   await until(
     page,
-    `!String(document.body.textContent).includes(${JSON.stringify(text)})`,
+    `!String(document.body.textContent).includes(${scriptLiteral(text)})`,
     timeoutMs,
     `"${text}" gone from the page`
   )
@@ -296,7 +297,7 @@ export async function gone(
 export async function holds(page: Reader, text: string): Promise<boolean> {
   return (
     (await page.evaluate(
-      `String(document.body.textContent).includes(${JSON.stringify(text)})`
+      `String(document.body.textContent).includes(${scriptLiteral(text)})`
     )) === true
   )
 }
@@ -310,7 +311,7 @@ export async function element(
 ): Promise<void> {
   await until(
     page,
-    `document.querySelector(${JSON.stringify(css)}) ${absent ? '===' : '!=='} null`,
+    `document.querySelector(${scriptLiteral(css)}) ${absent ? '===' : '!=='} null`,
     timeoutMs,
     `${css}${absent ? ' gone' : ''}`
   )
@@ -344,7 +345,7 @@ export async function pageText(page: Reader): Promise<string> {
 
 /** Whether the button of this text, once drawn, is greyed out. */
 export async function disabled(page: Reader, text: string): Promise<boolean> {
-  const buttons = `[...document.querySelectorAll('[role="button"]')].filter(node => node.textContent === ${JSON.stringify(text)})`
+  const buttons = `[...document.querySelectorAll('[role="button"]')].filter(node => node.textContent === ${scriptLiteral(text)})`
   await until(page, `${buttons}.length > 0`, STEP_MS, `the ${text} button`)
   return (
     (await page.evaluate(
@@ -387,14 +388,14 @@ export async function scrollTo(
 ): Promise<void> {
   await m.evalBrowserScript({
     script: `
-      const target = ${JSON.stringify(target)}
+      const target = ${scriptLiteral(target)}
       const found = target.css != null
         ? document.querySelector(target.css)
         : [...document.querySelectorAll('div, span')].find(
             node => node.childElementCount === 0 && node.textContent === target.text)
       if (found == null) return 'none'
-      found.scrollIntoView({ block: ${JSON.stringify(block)} })
-      if (${JSON.stringify(block)} === 'start') {
+      found.scrollIntoView({ block: ${scriptLiteral(block)} })
+      if (${scriptLiteral(block)} === 'start') {
         let scroller = found.parentElement
         while (scroller !== null && scroller.scrollHeight <= scroller.clientHeight)
           scroller = scroller.parentElement
@@ -452,11 +453,11 @@ export function apiScript(
   body?: unknown
 ): string {
   return `
-    const response = await fetch(${JSON.stringify(`/api/v1${path}`)}, {
-      method: ${JSON.stringify(method)},
+    const response = await fetch(${scriptLiteral(`/api/v1${path}`)}, {
+      method: ${scriptLiteral(method)},
       credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
-      ${body === undefined ? '' : `body: ${JSON.stringify(JSON.stringify(body))},`}
+      ${body === undefined ? '' : `body: ${scriptLiteral(JSON.stringify(body))},`}
     })
     return JSON.stringify({ status: response.status, text: await response.text() })`
 }
@@ -521,7 +522,7 @@ export async function setNumber(
   await until(
     page,
     `(() => {
-      const node = document.querySelector(${JSON.stringify(input)})
+      const node = document.querySelector(${scriptLiteral(input)})
       return node !== null && document.activeElement === node &&
         node.selectionStart === 0 && node.selectionEnd === node.value.length
     })()`,
@@ -603,12 +604,12 @@ export async function fill(
   const top = `[data-scene-role="top"] ${bare}`
   const onTop =
     (await page.evaluate(
-      `document.querySelector(${JSON.stringify(top)}) !== null`
+      `document.querySelector(${scriptLiteral(top)}) !== null`
     )) === true
   const selector = onTop ? top : bare
   await m.tapOn({ css: selector, timeout: STEP_MS })
   const valueIs = (wanted: string): string =>
-    `(() => { const input = document.querySelector(${JSON.stringify(selector)}); return input !== null && input.value === ${JSON.stringify(wanted)} })()`
+    `(() => { const input = document.querySelector(${scriptLiteral(selector)}); return input !== null && input.value === ${scriptLiteral(wanted)} })()`
   if ((await page.evaluate(valueIs(''))) !== true) {
     await m.tapOn({ text: `Clear ${label}`, role: 'button', timeout: STEP_MS })
     await until(page, valueIs(''), STEP_MS, `${label} cleared`)
@@ -645,7 +646,7 @@ export async function calendarTo(
   for (let month = 0; month < maxMonths; month++) {
     if (
       (await page.evaluate(
-        `document.querySelector(${JSON.stringify(byLabel(date))}) !== null`
+        `document.querySelector(${scriptLiteral(byLabel(date))}) !== null`
       )) === true
     )
       return
