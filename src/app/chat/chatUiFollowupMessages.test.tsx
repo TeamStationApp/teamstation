@@ -3188,6 +3188,85 @@ describe('chat follow-up conversation message integration', function () {
     expect(getComputedStyle(row).backgroundColor).equals(before)
   })
 
+  it('takes the end target from the history list before a quote jump pages its original in', async function () {
+    const engine = new FakeEngine()
+    const original = safeMessage({
+      id: 'msg_end_original',
+      seq: 1,
+      body: 'End original body'
+    })
+    const reply = safeMessage({
+      id: 'msg_end_reply',
+      seq: 20,
+      body: 'End reply body',
+      quote: {
+        id: original.id,
+        authorId: userIdOfGumbo(2),
+        authorName: 'Shohei Ohtani',
+        snippet: 'Message unavailable',
+        status: 'unavailable'
+      }
+    })
+    engine.current = {
+      ...engine.current,
+      messages: [reply],
+      hasEarlier: true,
+      historyBefore: 20
+    }
+    let finish: ((next: ConversationView) => void) | undefined
+    engine.loadEarlier = async () =>
+      await new Promise(resolve => {
+        finish = next => {
+          engine.update(next)
+          resolve(next)
+        }
+      })
+    // A follower opens at the live end, which the history list scrolls to.
+    await screen(engine)
+    const scroller = [...document.querySelectorAll<HTMLElement>('div')].find(
+      node => getComputedStyle(node).overflowY === 'auto'
+    )!
+    const historyProps = (): { initialScroll?: 'end' } => {
+      interface Fiber {
+        memoizedProps?: { initialScroll?: 'end'; keyOf?: unknown }
+        return?: Fiber
+      }
+      const key = Object.keys(scroller).find(name =>
+        name.startsWith('__reactFiber$')
+      )!
+      let fiber = (scroller as unknown as Record<string, Fiber | undefined>)[
+        key
+      ]
+      while (fiber != null) {
+        const props = fiber.memoizedProps
+        if (typeof props?.keyOf === 'function' && 'initialScroll' in props)
+          return props
+        fiber = fiber.return
+      }
+      throw Error('Rendered chat history list props unavailable')
+    }
+    expect(historyProps().initialScroll).equals('end')
+    await press('Jump to the earlier message this replies to')
+    expect(finish, 'The original is still paging in').not.equals(undefined)
+    // Android's list re-arms an end target on every data change while the
+    // reader sits at the end, and would pull the jump back to the end.
+    expect(
+      historyProps().initialScroll,
+      'The jump owns the reader before its page lands'
+    ).equals(undefined)
+    await act(async () => {
+      finish?.({
+        ...engine.current,
+        messages: [original, reply],
+        historyBefore: 1,
+        hasEarlier: false
+      })
+      await wait()
+    })
+    expect(historyProps().initialScroll).equals(undefined)
+    expect(document.body.textContent).contains('End original body')
+  })
+
   for (const [cancelAt, layoutBeforeResolution] of [
     [undefined, false],
     [undefined, true],
