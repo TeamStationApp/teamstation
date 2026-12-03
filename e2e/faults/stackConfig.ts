@@ -31,8 +31,10 @@ import { MODEL_PORT, SPEECH_PATH, SPEECH_PORT } from './standIns'
  * captures, never on to anybody: `smtp` to the mail capture on the loopback
  * (`mailCapture.ts`), from `MAIL_FROM`, its certificate checked against
  * `capture.caFile`; and `push` through the log transport to
- * `capture.pushLog` (`pushCapture.ts`), with no APNs or FCM keys. Web Push
- * needs no provider's account, so a complete `webPush` section is kept; a
+ * `capture.pushLog` (`pushCapture.ts`), with no APNs or FCM keys, and sent
+ * no further (`logOnly`): a headless browser's real push service refuses a
+ * stack's pushes as gone, which would drop its registration. Web Push needs
+ * no provider's account, so a complete `webPush` section is kept; a
  * stack whose config has none gets a VAPID pair of its own (`makeVapid`),
  * made on the stack and never written anywhere else, since without one no
  * browser can subscribe.
@@ -82,7 +84,8 @@ export function standInConfig(
           push: {
             ...withoutProviders(config.push),
             webPush: stackWebPush(config.push, makeVapid),
-            logFile: capture.pushLog
+            logFile: capture.pushLog,
+            logOnly: true
           }
         })
   }

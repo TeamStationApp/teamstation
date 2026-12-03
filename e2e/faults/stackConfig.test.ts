@@ -61,12 +61,14 @@ describe('a stack’s server config, pointed at the captures', function () {
     expect(config.push).deep.equals({
       webPush: written.push.webPush,
       chatHoldSeconds: 1,
-      logFile: '/srv/e2e/log/push.log'
+      logFile: '/srv/e2e/log/push.log',
+      logOnly: true
     })
     // The ref's own schema takes it.
     const parsed = asServerConfig(config)
     expect(parsed.smtp.caFile).equals('/srv/e2e/app/.e2eMailCapture/cert.pem')
     expect(parsed.push?.logFile).equals('/srv/e2e/log/push.log')
+    expect(parsed.push?.logOnly).equals(true)
   })
 
   it('gives a stack without a complete webPush a VAPID pair the server signs with', function () {

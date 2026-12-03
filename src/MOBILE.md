@@ -699,6 +699,7 @@ None of these are in git, and none should be:
   "webPush": { "publicKey": "…", "privateKey": "…", "subject": "mailto:…" },
   "iosFiltering": false,
   "logFile": "",
+  "logOnly": false,
   "chatHoldSeconds": 15
 }
 ```
@@ -713,6 +714,10 @@ None of these are in git, and none should be:
 - `webPush` is a VAPID pair, made once with `npx web-push generate-vapid-keys`.
 - `logFile` writes every push the push sender sends as one JSON line,
   alongside whatever transports exist. The device tests read it.
+- `logOnly` makes that log the only transport: every push is written there
+  and none is sent on, while browsers still get the Web Push key to subscribe
+  with. End-to-end stacks set it, since their headless browsers' push services
+  refuse the stack's pushes as gone.
 - `chatHoldSeconds` is how long a post waits before it wakes anybody. The
   device tests' stacks set it to 2.
 
