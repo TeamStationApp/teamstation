@@ -6,6 +6,11 @@ import type { Insertable, Kysely } from 'kysely'
 import { after, before, describe, it } from 'mocha'
 import { Pool } from 'pg'
 
+import {
+  checkGameRulesForGame,
+  type GameRulesForGame
+} from '../../common/gameRules/forGame'
+import { asPostEventsBody } from '../../common/gumboPlay'
 import { makeId } from '../../common/ids'
 import { userIdOfGumbo } from '../../common/userId'
 import { migrations } from '../../migrate/migrations'
@@ -17,9 +22,17 @@ import {
 } from '../../test/guardianFixture'
 import { mintUserId } from '../../test/historicalUserIds'
 import { insertFixtureUsers } from '../../test/insertFixtureUsers'
+import {
+  addGame,
+  addPerson,
+  addTeam,
+  type Person,
+  scratchDatabase
+} from '../../test/scoreboardKit'
 import { hashToken } from '../auth/tokens'
 import type { Database } from '../db/database'
 import { makeDatabase } from '../db/database'
+import { postGamePlays } from '../events/postPlays'
 import { jsonBody } from '../jsonBody'
 import type { MediaContext } from '../media/mediaContext'
 import { withAudit } from '../middleware/withAudit'
@@ -1417,5 +1430,120 @@ describe('GET /teams for a guardian', function () {
       .where('team_id', '=', f.secondTeam)
       .execute()
     expect(await teamsOf(f.people.guardian)).deep.equals([f.teamA])
+  })
+})
+
+/**
+ * `GET /games/:gameId` serves the rules the game folds with: what it resolves
+ * to before anything is scored, and the rules it locked at its first stored
+ * play after, whatever its league sets later.
+ */
+describe('GET /games/:gameId with its rules', function () {
+  this.timeout(120000)
+  let db: Kysely<Database>, drop: () => Promise<void>
+  let server: ReturnType<express.Express['listen']> | undefined
+  let base = ''
+  let reader: Person
+  let home = ''
+  let away = ''
+  const league = makeId('league')
+
+  before(async function () {
+    ;({ db, drop } = await scratchDatabase('game_detail_rules'))
+    await db
+      .insertInto('leagues')
+      .values({
+        id: league,
+        name: 'Rules League',
+        game_rules: JSON.stringify({ preset: 'ipride.C' })
+      })
+      .execute()
+    home = await addTeam(db, 'Owls')
+    away = await addTeam(db, 'Herons')
+    await db
+      .updateTable('teams')
+      .set({ league_id: league })
+      .where('id', 'in', [home, away])
+      .execute()
+    reader = await addPerson(db, 'rules-reader', { owns: home })
+    const app = express()
+    app.use(withActor(db))
+    app.use('/api/v1', teamRoutes(db, Object.create(null) as MediaContext))
+    app.use(errorHandler)
+    server = app.listen(0, '127.0.0.1')
+    await new Promise(resolve => server?.once('listening', resolve))
+    base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1`
+  })
+
+  after(async function () {
+    server?.closeAllConnections()
+    server?.close()
+    await drop?.()
+  })
+
+  const rulesOf = async (gameId: string): Promise<GameRulesForGame> => {
+    const response = await fetch(`${base}/games/${gameId}`, {
+      headers: { authorization: `Bearer ${reader.token}` }
+    })
+    const detail = (await response.json()) as { rules?: unknown }
+    expect(response.status, JSON.stringify(detail)).equals(200)
+    return checkGameRulesForGame(detail.rules)
+  }
+
+  it('serves the resolved rules before the first play and the locked ones after', async function () {
+    const at = new Date('2026-05-01T18:00:00Z')
+    const scored = await addGame(db, {
+      homeTeamId: home,
+      awayTeamId: away,
+      startAt: at
+    })
+    const unscored = await addGame(db, {
+      homeTeamId: home,
+      awayTeamId: away,
+      startAt: at
+    })
+    const before = await rulesOf(scored)
+    expect(before.presetId).equals('ipride.C')
+    expect(before.divisions).deep.equals({ home: null, away: null })
+    expect(
+      (
+        await db
+          .selectFrom('games')
+          .select('locked_rules')
+          .where('id', '=', scored)
+          .executeTakeFirstOrThrow()
+      ).locked_rules
+    ).equals(null)
+
+    // An outside scorer's first play locks what the game resolves to.
+    await postGamePlays(
+      db,
+      scored,
+      asPostEventsBody({
+        mode: 'replace',
+        source: { system: 'external' },
+        plays: [
+          {
+            about: { atBatIndex: 0, inning: 1, halfInning: 'top' },
+            result: { eventType: 'single', awayScore: 0, homeScore: 0 }
+          }
+        ]
+      })
+    )
+    await db
+      .updateTable('leagues')
+      .set({ game_rules: JSON.stringify({ preset: 'ipride.A' }) })
+      .where('id', '=', league)
+      .execute()
+    const locked = await rulesOf(scored)
+    expect(locked).deep.equals(before)
+    const stored = await db
+      .selectFrom('games')
+      .select('locked_rules')
+      .where('id', '=', scored)
+      .executeTakeFirstOrThrow()
+    expect(checkGameRulesForGame(stored.locked_rules)).deep.equals(locked)
+    // A game with nothing scored follows its league.
+    expect((await rulesOf(unscored)).presetId).equals('ipride.A')
   })
 })

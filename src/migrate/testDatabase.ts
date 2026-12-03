@@ -14,6 +14,7 @@ import { migration156SeasonsToDivisions } from './migrations/156seasonsToDivisio
 import { migration157ThinSeasons } from './migrations/157thinSeasons'
 import { migration158SeasonPlayers } from './migrations/158seasonPlayers'
 import { migration159SeasonDraftsAssessments } from './migrations/159seasonDraftsAssessments'
+import { migration160GameRules } from './migrations/160gameRules'
 import type { Migration } from './runner'
 import { migrateUp } from './runner'
 
@@ -37,18 +38,21 @@ export async function addPlayerNamePrivacy(pool: Pool): Promise<void> {
 }
 
 /**
- * Runs `fn` with 157's thin seasons and 156's renames undone, for a test that
- * replays an older migration's own SQL on the full schema: that SQL meets the
- * season tables it was written for, and every row goes back through 156 and
- * 157 afterwards, each division in no season. 157 goes first, since 156's
- * `down` names its divisions `seasons`, and 159 and 158 before 157, whose
- * seasons their rows name: 158's table comes back empty. `run` executes one SQL text on the
- * test's connection or transaction.
+ * Runs `fn` with 160's Game Rules columns, 157's thin seasons and 156's
+ * renames undone, for a test that replays an older migration's own SQL on the
+ * full schema: that SQL meets the season tables it was written for, and every
+ * row goes back through 156, 157, 158, 159 and 160 afterwards, each division
+ * in no season and with its rules columns. 160 goes first, since 157's `down`
+ * drops the seasons whose columns it added, then 159 and 158 before 157,
+ * whose seasons their rows name: 158's table comes back empty. 157 goes
+ * before 156, since 156's `down` names its divisions `seasons`. `run`
+ * executes one SQL text on the test's connection or transaction.
  */
 export async function withSeasonNames<T>(
   run: (text: string) => Promise<unknown>,
   fn: () => Promise<T>
 ): Promise<T> {
+  await run(migration160GameRules.down)
   await run(migration159SeasonDraftsAssessments.down)
   await run(migration158SeasonPlayers.down)
   await run(migration157ThinSeasons.down)
@@ -60,6 +64,7 @@ export async function withSeasonNames<T>(
     await run(migration157ThinSeasons.up)
     await run(migration158SeasonPlayers.up)
     await run(migration159SeasonDraftsAssessments.up)
+    await run(migration160GameRules.up)
   }
 }
 

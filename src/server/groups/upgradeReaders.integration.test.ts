@@ -68,7 +68,12 @@ describe('upgraded ownership reads and current competition projections', functio
         )
       })
       try {
-        await migrateDown(pool, migrations, 2)
+        // Back to 142's seasons, whatever follows 143.
+        await migrateDown(
+          pool,
+          migrations,
+          migrations.filter(m => m.name >= '143seasonsToDivisions').length
+        )
         await h.db
           .updateTable('memberships')
           .set({ role: 'owner' })
