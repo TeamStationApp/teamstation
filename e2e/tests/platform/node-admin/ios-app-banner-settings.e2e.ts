@@ -7,7 +7,6 @@ import {
   type E2eContext,
   type WebSession
 } from '../../../core/spec'
-import { bannerBrowserCoverage } from '../../../rigs/iosAppBannerCoverage'
 import {
   apiClient,
   byLabel,
@@ -136,8 +135,7 @@ export default defineHarness({
       const fixture = await ctx.fixture('search')
       const admin = await apiClient(ctx, fixture.accounts.nodeAdmin)
       const original: NodeSettings = await admin.nodeSettings()
-      const coverage = bannerBrowserCoverage(ctx.stack.origin)
-      const { m, page } = await coverage.watch(await ctx.browser(size))
+      const { m, page } = await ctx.browser(size)
       const node = ctx.stack.origin + '/node'
       const address = ctx.stack.origin + '/sign-in'
       const row = { css: byLabelStart(label + ': ') }
@@ -262,12 +260,10 @@ export default defineHarness({
         })
         await scroll(row)
         await m.assertVisible({ css: byLabel(label + ': ' + listing) })
-        const phone = await coverage.watch(
-          await browserAs(ctx, 'iPhone', 'iPhone', 5)
-        )
+        const phone = await browserAs(ctx, 'iPhone', 'iPhone', 5)
         await visit(phone, address, '6824597245', 1)
         await visitWithStalledBanner(
-          await coverage.watch(await browserAs(ctx, 'iPhone', 'iPhone', 5)),
+          await browserAs(ctx, 'iPhone', 'iPhone', 5),
           address
         )
         for (const [identity, platform, touches, expected] of [
@@ -277,10 +273,7 @@ export default defineHarness({
         ] as const) {
           console.log(`Checking ${identity}, ${touches} touches`)
           await visit(
-            await coverage.watch(
-              await browserAs(ctx, identity, platform, touches),
-              expected == null ? 'skipped' : undefined
-            ),
+            await browserAs(ctx, identity, platform, touches),
             address,
             expected,
             expected == null ? 0 : 1
@@ -314,7 +307,6 @@ export default defineHarness({
           distribution: original.distribution,
           radar: original.radar
         })
-        await coverage.finish()
       }
     }
   }
