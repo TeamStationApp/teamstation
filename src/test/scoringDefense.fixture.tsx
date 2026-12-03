@@ -15,9 +15,13 @@ import type { ScoringEvent, ScoringState } from '../app/scoring/scoringTypes'
 import { ThemeProvider } from '../app/theme/ThemeContext'
 import { asGameDetail } from '../common/api'
 import type { ScoringAction } from '../common/scoring/actions'
+import { scoringRoster } from './scoringSession'
 
 /** Renderer acceptance fixture. The interpreter integration supplies its real
  * action output at /cases; all scoring and animation below is production code.
+ * Both sides field nine (away 1–9, home 10–18), so the interpreter's tag slots
+ * name the same players they did when the cases were recorded, and player 5
+ * is there to put on first.
  */
 function fresh(runner = false): ScoringState {
   const state = initialScoringState(
@@ -40,8 +44,8 @@ function fresh(runner = false): ScoringState {
         canScore: true,
         videos: []
       }),
-      [],
-      []
+      scoringRoster(1),
+      scoringRoster(10)
     ),
     true
   )
