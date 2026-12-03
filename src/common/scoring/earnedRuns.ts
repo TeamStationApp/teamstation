@@ -284,7 +284,12 @@ export function scoredOnError(
 }
 
 /** Plays that bat nobody in. */
-const NO_RBI_OUTCOMES = new Set(['Balk', 'Error', 'Dropped Third Strike'])
+const NO_RBI_OUTCOMES = new Set([
+  'Balk',
+  'Illegal Pitch',
+  'Error',
+  'Dropped Third Strike'
+])
 /** Reasons a runner scores that nobody batted in, whatever the play. */
 const NO_RBI_REASONS = new Set([
   'Wild Pitch',
@@ -292,6 +297,7 @@ const NO_RBI_REASONS = new Set([
   'Throwing Error',
   'Fielding Error',
   'Balk',
+  'Illegal Pitch',
   'Steal',
   'Defensive Indifference'
 ])
