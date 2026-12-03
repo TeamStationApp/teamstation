@@ -222,7 +222,8 @@ describe('scorerSheets', function () {
     expect(windowOf([{ type: 'Window', bounds: box(0, 0, 9, 9) }])).deep.equals(
       box(0, 0, 9, 9)
     )
-    expect(() => windowOf([{}])).throws('no bounds')
+    // The runner's browser draws no bounds.
+    expect(windowOf([{}])).equals(undefined)
     // Android: no Window node, and the status bar may come first.
     expect(
       windowOf([
@@ -733,6 +734,66 @@ describe('scorerSheets', function () {
     )
     await c.tap('Assign P')
     expect(chromium.steps).deep.includes(['tapOn', { point: '120,210' }])
+  })
+
+  it("taps by maestro-d's own text match in the runner's browser, whose hierarchy draws no bounds", async function () {
+    const page = screen([
+      { text: 'End Game', type: 'Button' },
+      { text: 'Discard and Exit', type: 'Button' }
+    ])
+    delete page.bounds
+    const { m, steps } = device([page])
+    const s = scorerOn(
+      m,
+      'web-chromium',
+      'https://stack.example.test',
+      artifact
+    )
+    await s.reach('Discard and Exit')
+    await s.tap('End Game')
+    expect(steps.filter(row => row[0] === 'swipe')).has.length(0)
+    expect(steps).deep.includes([
+      'tapOn',
+      { text: '^End Game$', timeout: 15000 }
+    ])
+  })
+
+  it("finds Safari's unnamed pitcher marker on screen, and its absence", async function () {
+    const image = new PNG({ width: 800, height: 1600 })
+    for (let y = 1000; y < 1080; y++)
+      for (let x = 300; x < 380; x++) {
+        const index = 4 * (y * 800 + x)
+        image.data[index] = 214
+        image.data[index + 1] = 84
+        image.data[index + 2] = 84
+        image.data[index + 3] = 255
+      }
+    const field = screen([
+      {
+        type: 'WebView',
+        children: [{ text: 'Assign a pitcher', bounds: box(30, 145) }]
+      }
+    ])
+    const marked = scorerOn(
+      device([field], PNG.sync.write(image)).m,
+      'web-safari-ios',
+      'https://stack.example.test',
+      artifact
+    )
+    await marked.shown('Assign P', 1000)
+    expect(await marked.texts()).includes('Assign P')
+    // Assigned: no marker drawn, so the field asks for nobody.
+    const assigned = scorerOn(
+      device([field], PNG.sync.write(new PNG({ width: 800, height: 1600 }))).m,
+      'web-safari-ios',
+      'https://stack.example.test',
+      artifact
+    )
+    expect(await assigned.texts()).not.includes('Assign P')
+    await expectThrow(
+      assigned.shown('Assign P', 300),
+      'Not on screen: Assign P'
+    )
   })
 
   it('signs the scorer in on each surface', async function () {
