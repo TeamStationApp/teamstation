@@ -26,6 +26,9 @@ import {
  *   and Demo Comets, Owls, Foxes and Unscheduled, which Demo Regular manages
  *   and nobody administers directly; Demo Foxes is a placeholder the season
  *   holds. Every one but Demo Visitors plays in Demo Regular.
+ * - Demo Bears, Wolves, Herons and Otters, four more of Demo Regular's
+ *   teams with no games: their standings rows make the season page taller
+ *   than a 2,424 px phone, so its section strip docks there too.
  * - Six final results (one an exhibition), the two scheduled games the
  *   settings screens edit, a box score line for `child`, who plays for Demo
  *   Comets only, and Demo Hawks' pending proposal to Demo Visitors.
@@ -80,10 +83,20 @@ export const TEAM_NAMES = {
   Comets: 'Demo Comets',
   Owls: 'Demo Owls',
   Foxes: 'Demo Foxes',
-  Unscheduled: 'Demo Unscheduled'
+  Unscheduled: 'Demo Unscheduled',
+  Bears: 'Demo Bears',
+  Wolves: 'Demo Wolves',
+  Herons: 'Demo Herons',
+  Otters: 'Demo Otters'
 } as const
 
 type TeamKey = keyof typeof TEAM_NAMES
+
+/** The teams Demo Regular made and nobody administers directly. */
+const MANAGED = ['Comets', 'Owls', 'Foxes', 'Unscheduled'] as const
+
+/** Demo Regular's teams with no games, which only lengthen its page. */
+export const UNPLAYED = ['Bears', 'Wolves', 'Herons', 'Otters'] as const
 
 /**
  * The final results: id key, home, away, start, home and away runs, and
@@ -245,8 +258,7 @@ export async function runSeasonRefinements(
   await team('Visitors', null, visitors.userId)
   // Made by the admin under Demo Regular, which already gives them
   // authority: no direct role, as the API grants none then.
-  for (const key of ['Comets', 'Owls', 'Foxes', 'Unscheduled'] as const)
-    await team(key, regular, null)
+  for (const key of [...MANAGED, ...UNPLAYED]) await team(key, regular, null)
   // The admin's own team, where they play, as the account harness had it.
   ids.accountTeam = makeId('team')
   await db
@@ -276,9 +288,11 @@ export async function runSeasonRefinements(
   await db
     .insertInto('season_teams')
     .values(
-      (
-        ['Hawks', 'Eagles', 'Comets', 'Owls', 'Foxes', 'Unscheduled'] as const
-      ).map(key => ({ season_id: ids.season, team_id: ids[key], active: true }))
+      (['Hawks', 'Eagles', ...MANAGED, ...UNPLAYED] as const).map(key => ({
+        season_id: ids.season,
+        team_id: ids[key],
+        active: true
+      }))
     )
     .execute()
   // Demo Foxes stays the same opponent, held by the season as a placeholder.

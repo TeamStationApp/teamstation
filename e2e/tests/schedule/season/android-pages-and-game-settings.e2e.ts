@@ -22,8 +22,9 @@ import { gameRow, rows, seasonOf, WORLD, worldCounts } from './seasonWeb'
  *   strip and the table scrolling under a fixed name column, and the Teams
  *   tab's exhibition and unscheduled sections.
  * - `game-settings` (N2): a swap and a new placeholder opponent cancelled
- *   with nothing written, then saved as a replacement game the app reads,
- *   and that game withdrawn.
+ *   with nothing written, then saved as a replacement game that the app
+ *   opens with the new opponent away and the home team kept, and that game
+ *   withdrawn.
  */
 
 /** A hierarchy node of the Android app. */
@@ -83,6 +84,38 @@ async function dockSeasonStrip(
   throw new Error(
     'The season page went on scrolling and the strip never docked'
   )
+}
+
+/**
+ * Whether `node` is `text`, alone or as the first part of a row some
+ * Android builds read as one node ("Demo Eagles, Away"), its title and
+ * subtitle joined.
+ */
+function names(node: Node, text: string): boolean {
+  return node.text === text || node.text?.startsWith(`${text}, `) === true
+}
+
+/**
+ * The side `name`'s row on the game form shows: the subtitle under its title
+ * (`GameFormScreen.tsx`'s team rows read "Home" or "Away", with
+ * " · Placeholder" for a team outside the app), or after it where the row
+ * is one node.
+ */
+function sideOf(nodes: Node[], name: string): string | undefined {
+  const row = nodes.find(n => n.text?.startsWith(`${name}, `) === true)
+  if (row?.text != null) return row.text.slice(name.length + 2)
+  const title = nodes.find(n => n.text === name && n.bounds != null)?.bounds
+  if (title == null) return undefined
+  return nodes
+    .filter(
+      n =>
+        n.bounds != null &&
+        /^(Home|Away)( · Placeholder)?$/.test(n.text ?? '') &&
+        n.bounds.y >= title.y + title.height / 2 &&
+        n.bounds.y <= title.y + title.height * 3 &&
+        Math.abs(n.bounds.x - title.x) <= title.height
+    )
+    .sort((a, b) => a.bounds!.y - b.bounds!.y)[0]?.text
 }
 
 /**
@@ -194,7 +227,7 @@ async function nativeTap(m: any, text: string, scope?: Scope): Promise<void> {
   for (let attempt = 0; attempt < 4; attempt++) {
     const nodes = flatten(await m.hierarchy())
     const node = inside(nodes, scope).find(
-      n => n.text === text && n.bounds != null
+      n => names(n, text) && n.bounds != null
     )
     if (node?.bounds == null) throw new Error('Native action missing: ' + text)
     const { top, bottom } = band(nodes)
@@ -211,6 +244,25 @@ async function nativeTap(m: any, text: string, scope?: Scope): Promise<void> {
     return
   }
   throw new Error('Native action is obscured by navigation: ' + text)
+}
+
+/**
+ * Opens the placeholder form from the team picker. A tap while the picker
+ * is still sliding up or loading its suggestions can leave it open (seen on
+ * a Device Farm Pixel), so the picker is tapped again until the form's
+ * heading shows, twice at most.
+ */
+async function openPlaceholderForm(m: any): Promise<void> {
+  for (let tap = 1; tap <= 2; tap++) {
+    await nativeTap(m, 'Create Placeholder Team')
+    try {
+      await m.assertVisible({ text: 'TEAM NAME', timeout: 15000 })
+      return
+    } catch {}
+  }
+  throw new Error(
+    'Create Placeholder Team never opened the placeholder form: the team picker stayed after two taps'
+  )
 }
 
 /** Types into the field under the heading `label`, then checks it held. */
@@ -391,7 +443,6 @@ export default defineHarness({
     },
     'game-settings': async ctx => {
       const s = await seasonOf(ctx)
-      const started = Date.now()
       const { m, appId } = await androidApp(ctx)
       const open = async (path: string): Promise<void> => {
         await openInApp(m, appId, appLink(path))
@@ -413,7 +464,7 @@ export default defineHarness({
       const count = (await worldCounts(s)).teams
       const preview = `Demo Native Preview ${s.world.nonce}`
       await nativeTap(m, s.names.Eagles)
-      await nativeTap(m, 'Create Placeholder Team')
+      await openPlaceholderForm(m)
       await nativeInput(m, 'Team name', preview)
       await nativeTap(m, 'Continue')
       await nativeTap(m, 'Skip')
@@ -423,7 +474,7 @@ export default defineHarness({
       const opponentName = `Demo Native Opponent ${s.world.nonce}`
       await open(`/games/${game}/settings`)
       await nativeTap(m, s.names.Eagles)
-      await nativeTap(m, 'Create Placeholder Team')
+      await openPlaceholderForm(m)
       await nativeInput(m, 'Team name', opponentName)
       await nativeTap(m, 'Continue')
       await nativeTap(m, 'Skip')
@@ -459,24 +510,19 @@ export default defineHarness({
         [placeholder[0].id]
       )
       expect(newGame.id).not.equals(game)
-      // The app read the new game: its read is in the API's log.
-      const apiLog = ctx.stack.control?.apiLog
-      if (apiLog == null)
-        throw new BlockedError(
-          "waiting on lane 0: the stack's control has no api-log route, which the app's read of the new game is checked in (the legacy proxy counted GET /api/v1/games/<id>)"
-        )
-      await eventually(async () => {
-        const lines = await apiLog(started)
-        expect(
-          lines.some(line =>
-            line.text.includes(`/games/${String(newGame.id)}`)
-          ),
-          'the app read the new game'
-        ).equals(true)
-      }, 15000)
       await m.assertNotVisible({ text: 'Game changes saved', timeout: 8000 })
+      // The app reads the replacement game: its form shows the new
+      // placeholder opponent away and the season's home team kept.
       await open(`/games/${String(newGame.id)}/settings`)
-      await nativeTap(m, `Withdraw ${s.names.Hawks} from game`)
+      await m.assertVisible({ text: opponentName, timeout: 15000 })
+      await eventually(async () => {
+        const nodes = flatten(await m.hierarchy())
+        expect(sideOf(nodes, opponentName), 'the new opponent').equals(
+          'Away · Placeholder'
+        )
+        expect(sideOf(nodes, s.names.Hawks), 'the home team').equals('Home')
+      }, 15000)
+      await nativeTap(m, `Withdraw ${s.names.Hawks}`)
       await nativeTap(m, 'Confirm withdrawal')
       await ctx.checkpoint(
         'native-withdrawn',
