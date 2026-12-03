@@ -5,10 +5,10 @@ import type {
 } from '../../common/scoring/actions'
 import type { Depth } from '../../common/scoring/depth'
 import {
+  ALL_POSITIONS,
   fenceOf,
   type GameState,
-  type Position,
-  POSITIONS
+  type Position
 } from '../../common/scoring/state'
 import {
   BASES,
@@ -147,7 +147,7 @@ export function positionOf(
   fielder: number
 ): Position | undefined {
   const defense = game.liveData.linescore.defense
-  return POSITIONS.find(position => defense[position]?.id === fielder)
+  return ALL_POSITIONS.find(position => defense[position]?.id === fielder)
 }
 
 const FIRST_SIDE: readonly Position[] = ['1B', '2B', 'RF']

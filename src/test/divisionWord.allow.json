@@ -325,7 +325,7 @@
   "src/server/middleware/apiKeyCeiling.ts:20",
   "src/server/middleware/apiKeyCeiling.ts:46",
   "src/server/middleware/apiKeyCeiling.ts:51",
-  "src/server/openapi.ts:7723",
+  "src/server/openapi.ts:7748",
   "src/server/routes/deviceScheduling.integration.test.ts:7",
   "src/server/routes/deviceScheduling.integration.test.ts:95",
   "src/server/routes/deviceScheduling.integration.test.ts:101",

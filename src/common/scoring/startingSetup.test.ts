@@ -19,6 +19,7 @@ import {
 } from '../api'
 import { asGumboId, userIdOfGumbo } from '../userId'
 import type { ScoringAction } from './actions'
+import { BASEBALL_GAME_RULES } from './gameRules'
 import { freshGame } from './lineup'
 import {
   appearedBySide,
@@ -180,7 +181,13 @@ describe('the lineups a game starts from (U4b)', function () {
       away,
       home
     )
-    const state = freshGame('g1', teamsOf(game), held)
+    const state = freshGame(
+      'g1',
+      teamsOf(game),
+      held,
+      undefined,
+      BASEBALL_GAME_RULES
+    )
     const guests = gameRosterEntries(state, 'away', true)
     expect(guests).deep.equals([
       {
@@ -221,7 +228,11 @@ describe('the lineups a game starts from (U4b)', function () {
       home
     )
     expect(
-      gameRosterEntries(freshGame('g1', teamsOf(game), plain), 'away', true)[0]
+      gameRosterEntries(
+        freshGame('g1', teamsOf(game), plain, undefined, BASEBALL_GAME_RULES),
+        'away',
+        true
+      )[0]
     ).not.have.any.keys('nameFormat', 'compactName')
   })
 
@@ -712,7 +723,13 @@ describe('a reader who can see a side left unseen', function () {
   const away = roster([101, 102, 103, 104, 105, 106, 107, 108, 109])
   const home = roster([201, 202, 203, 204, 205, 206, 207, 208, 209])
   const stored = startingSetup(game, away, home)
-  const state = freshGame('g1', teamsOf(game), stored)
+  const state = freshGame(
+    'g1',
+    teamsOf(game),
+    stored,
+    undefined,
+    BASEBALL_GAME_RULES
+  )
   const reversed: Lineup = {
     batters: [109, 108, 107, 106, 105, 104, 103, 102, 101].map(id =>
       person(id)
@@ -753,7 +770,13 @@ describe('a reader who can see a side left unseen', function () {
     const changed = setupOf(state)
     const order = changed.sides.away.battingOrder
     changed.sides.away.battingOrder = [order[1], order[0], ...order.slice(2)]
-    const next = freshGame('g1', teamsOf(game), changed)
+    const next = freshGame(
+      'g1',
+      teamsOf(game),
+      changed,
+      undefined,
+      BASEBALL_GAME_RULES
+    )
     const shown = shownWithDefault(
       next,
       [blind, { type: 'lineup', kind: 'roster', setup: changed }],

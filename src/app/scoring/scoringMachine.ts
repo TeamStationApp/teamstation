@@ -4,6 +4,7 @@ import {
   type Problem,
   type ScoringAction
 } from '../../common/scoring/actions'
+import { rulesOf } from '../../common/scoring/gameRules'
 import { pitchThrown } from '../../common/scoring/lineup'
 import { confirmedSides } from '../../common/scoring/lineupHistory'
 import type { StagedRunner } from '../../common/scoring/rosterCommands'
@@ -287,7 +288,8 @@ function planInning(
     columnPlan(event.column),
     1,
     session.liveData.boxscore.teams[event.side],
-    session.gameData.players
+    session.gameData.players,
+    rulesOf(session).rules
   )
   // The game takes a roster with nobody pitching, to be finished before the
   // next pitch; a column that leaves the mound empty is not applied.

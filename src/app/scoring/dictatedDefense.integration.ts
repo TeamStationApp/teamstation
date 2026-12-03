@@ -8,6 +8,7 @@ import {
   promptContext,
   toolSchema
 } from '../../common/scoring/actions'
+import { BASEBALL_GAME_RULES } from '../../common/scoring/gameRules'
 import {
   rosterPrompt,
   rosterToolSchema
@@ -71,8 +72,10 @@ describe('dictated defensive routes through the real interpreter', function () {
           baseUrl: config.baseUrl ?? 'https://api.anthropic.com/v1',
           model: 'claude-haiku-5-5',
           api: 'messages',
-          tools: toolSchema().filter(t => t.name !== 'lineup'),
-          rosterTools: rosterToolSchema()
+          tools: toolSchema(BASEBALL_GAME_RULES).filter(
+            t => t.name !== 'lineup'
+          ),
+          rosterTools: rosterToolSchema(BASEBALL_GAME_RULES)
         },
         `${promptContext(before.session)}\nROSTERS\n${rosterPrompt(before.session, ['away', 'home'])}`,
         example.said

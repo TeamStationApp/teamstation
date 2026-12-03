@@ -82,6 +82,17 @@ const RUNNER_DETAILS: Shape = {
   teamUnearned: ['boolean'],
   playIndex: ['number']
 }
+/**
+ * TeamStation's runner `details` keys, never required: `chargedToTeam` is a
+ * run charged to the fielding team, whose `responsiblePitcher` is null.
+ */
+const RUNNER_DETAILS_OPTIONAL: Shape = {
+  chargedToTeam: ['boolean']
+}
+const RUNNER_DETAILS_KEYS: Shape = {
+  ...RUNNER_DETAILS,
+  ...RUNNER_DETAILS_OPTIONAL
+}
 
 /** A fielder's credit on a runner. The position is left out for a fielder not on defence. */
 const CREDIT: Shape = {
@@ -282,13 +293,19 @@ export function gumboViolations(play: unknown): GumboViolation[] {
         'runner',
         `${at}.details`,
         details,
-        RUNNER_DETAILS,
+        RUNNER_DETAILS_KEYS,
         required(RUNNER_DETAILS),
         true
       )
     ) {
       if (details.eventType !== undefined)
         listed(`${at}.details.eventType`, details.eventType)
+      if (details.chargedToTeam === true && details.responsiblePitcher != null)
+        add(
+          'runner',
+          `${at}.details.chargedToTeam`,
+          'is set on a run with a responsible pitcher'
+        )
       const reason = details.movementReason
       if (
         reason != null &&

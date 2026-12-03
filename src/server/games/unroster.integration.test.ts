@@ -3,6 +3,7 @@ import { type Kysely, type Selectable, sql } from 'kysely'
 import { after, before, describe, it } from 'mocha'
 import { Pool } from 'pg'
 
+import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
 import {
   asPostEventsBody,
   type CurrentPlay,
@@ -207,7 +208,8 @@ describe('atomic game availability', function () {
       {
         gamePk: id,
         teams: fixture().gameData.teams,
-        setup: setupOf(fixture())
+        setup: setupOf(fixture()),
+        rules: BASEBALL_GAME_RULES
       },
       { setTimer: () => null, clearTimer: () => undefined }
     )
@@ -263,7 +265,13 @@ describe('atomic game availability', function () {
       availability.guestPlayers,
       availability.unrostered
     )
-    const refreshed = freshGame(id, teams, setup)
+    const refreshed = freshGame(
+      id,
+      teams,
+      setup,
+      undefined,
+      BASEBALL_GAME_RULES
+    )
     const newState = score(refreshed, { type: 'pitch', call: 'B' })
     const currentPlay = currentDocumentOf(
       newState,

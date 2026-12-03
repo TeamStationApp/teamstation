@@ -1,14 +1,12 @@
 import type { Kysely } from 'kysely'
 
+import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
 import { asPostEventsBody, type GumboPlay } from '../../common/gumboPlay'
 import { makeId } from '../../common/ids'
 import { shortNames } from '../../common/names'
 import type { ScoringAction } from '../../common/scoring/actions'
 import { newSetup } from '../../common/scoring/lineup'
-import type {
-  StoredDefaultLineup,
-  StoredLineup
-} from '../../common/scoring/lineupHistory'
+import type { StoredDefaultLineup } from '../../common/scoring/lineupHistory'
 import { ScoringSession, type StoredGame } from '../../common/scoring/session'
 import {
   type GameSetup,
@@ -331,7 +329,7 @@ async function scoreGame(
   const session = await ScoringSession.open(
     store,
     gameId,
-    { gamePk: gameId, teams, setup },
+    { gamePk: gameId, teams, setup, rules: BASEBALL_GAME_RULES },
     {
       // Five minutes in, then seven seconds a look, so every play has its
       // own moment in the video.
@@ -703,7 +701,7 @@ export async function createNamesFixture(
           position,
           lineupPeople[starters.findIndex(p => p.position === position)] ?? null
         ])
-      ) as StoredLineup['defense']
+      )
     },
     fromGameId: null,
     setAt: new Date().toISOString()

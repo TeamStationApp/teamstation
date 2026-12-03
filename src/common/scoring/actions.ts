@@ -10,6 +10,7 @@ import {
 import { asLiteral } from '../asLiteral'
 import type { PlayerNamePrivacy } from '../playerNamePrivacy'
 import { DEPTHS, FOUL_DEPTHS, FOUL_SIDES } from './depth'
+import { type GameRulesForGame, rulesOf } from './gameRules'
 import { PITCH_DATA_CLEANERS, PITCH_DATA_TOOL_FIELDS } from './pitchLocation'
 import { idOfWrittenTag, positionSaid, tagOf, writtenTag } from './playerTags'
 import {
@@ -24,7 +25,7 @@ import {
   type Optional,
   type PlayerRef,
   type Position,
-  POSITIONS,
+  positionsFor,
   type Side,
   withoutUndefined
 } from './state'
@@ -43,7 +44,11 @@ export { asFielderRef }
  * taken from it.
  */
 
-export const PITCH_CALLS = ['B', 'C', 'S', 'F', 'T', 'L'] as const
+/**
+ * `U` is a batter hit by his own batted ball, a strike under softball's rules;
+ * dictation offers it only in a game whose rules count it.
+ */
+export const PITCH_CALLS = ['B', 'C', 'S', 'F', 'T', 'L', 'U'] as const
 export type PitchCall = (typeof PITCH_CALLS)[number]
 export const PITCH_CALL_NAMES: Record<PitchCall, string> = {
   B: 'Ball',
@@ -51,7 +56,8 @@ export const PITCH_CALL_NAMES: Record<PitchCall, string> = {
   S: 'Swing and Miss',
   F: 'Foul Ball',
   T: 'Foul Tip',
-  L: 'Foul Bunt'
+  L: 'Foul Bunt',
+  U: 'Batter Hit by Own Ball'
 }
 
 export const CONTACTS = ['swing', 'bunt'] as const
@@ -136,17 +142,34 @@ export const RUNNER_REASONS = [
   'Ball Caught',
   'Batter Interference',
   'Batter Out — Other',
-  'Other'
+  'Other',
+  // Softball's, each under a game rule: a runner off his base too soon, one
+  // who broke the look-back rule or passed the commitment line, and a base
+  // for every runner on a pitch out of play.
+  'Left Base Early',
+  'Look-Back Violation',
+  'Pitch Out of Play',
+  'Passed Commitment Line'
 ] as const
 export type RunnerReason = (typeof RUNNER_REASONS)[number]
+/** The reasons only a game rule allows, which dictation does not offer yet. */
+export const RULE_REASONS: readonly RunnerReason[] = [
+  'Left Base Early',
+  'Look-Back Violation',
+  'Pitch Out of Play',
+  'Passed Commitment Line'
+]
 /**
  * The reasons dictation offers: the ones it offered before the rename, so a
  * ground out is still said Throw Out, which `asRunnerReason` reads as Ground
  * Out. Naming it Ground Out, Out at First or Tag Out to the model made it
- * misread force plays and pop ups it scored before.
+ * misread force plays and pop ups it scored before. The rule reasons are left
+ * out too.
  */
 export const SPOKEN_RUNNER_REASONS = RUNNER_REASONS.filter(
-  reason => !['Ground Out', 'Out at First', 'Tag Out'].includes(reason)
+  reason =>
+    !['Ground Out', 'Out at First', 'Tag Out'].includes(reason) &&
+    !RULE_REASONS.includes(reason)
 )
 
 /**
@@ -239,7 +262,12 @@ export const PRODUCED_EVENT_TYPES = [
   'ts_batting_order',
   'ts_courtesy_runner',
   'ts_at_bat_ended',
-  'final_score'
+  'final_score',
+  // Softball's, under its rules; nothing folds them yet.
+  'ts_hr_over_limit',
+  'illegal_pitch',
+  'ts_automatic_out',
+  'sac_slap'
 ] as const
 
 export const ACTION_TYPES = [
@@ -381,6 +409,39 @@ export type BaseRunningAction = ActionOf<'baseRunning'>
 export type BatteryEventAction = ActionOf<'batteryEvent'>
 export type LineupAction = ActionOf<'lineup'>
 export type GameFlowAction = ActionOf<'gameFlow'>
+/**
+ * Every action field whose cleaner takes a position (`asFielderRef` or
+ * `asPosition`), by action type: a dotted path into the action, an array
+ * read element by element. `applyAction` refuses an action that names a
+ * position outside the game's in any of them.
+ */
+export const POSITION_FIELDS = {
+  ballInPlay: ['fielder'],
+  fieldingPlay: ['fielders', 'error'],
+  runnerMovement: ['error', 'fielders', 'fieldingRoute.id'],
+  lineup: ['position']
+} as const
+
+/** The positions an action names in its `POSITION_FIELDS`. */
+export function positionsNamed(action: ScoringAction): Position[] {
+  const paths: readonly string[] =
+    (POSITION_FIELDS as Partial<Record<string, readonly string[]>>)[
+      action.type
+    ] ?? []
+  const named: Position[] = []
+  const visit = (value: unknown, path: readonly string[]): void => {
+    if (Array.isArray(value)) {
+      for (const item of value) visit(item, path)
+    } else if (path.length === 0) {
+      if (isPosition(value)) named.push(value)
+    } else if (value != null && typeof value === 'object') {
+      visit((value as Record<string, unknown>)[path[0]], path.slice(1))
+    }
+  }
+  for (const path of paths) visit(action, path.split('.'))
+  return named
+}
+
 export type ScoringAction =
   | PitchAction
   | BallInPlayAction
@@ -852,18 +913,21 @@ function tool(
 
 /**
  * One tool per action, for a dictation model to call. Every enum comes from
- * the list the cleaners check against. The tool's input is the action without
- * its `type`, which is the tool's name.
+ * the list the cleaners check against, narrowed to what the game's rules
+ * allow. The tool's input is the action without its `type`, which is the
+ * tool's name.
  */
-export function toolSchema(): Tool[] {
+export function toolSchema(rules: GameRulesForGame): Tool[] {
+  // A batter hit by his own ball is a call only where the rules count it.
+  const ownBall = rules.rules.ownBallStrikeWithTwoStrikes
   return [
     tool(
       'pitch',
       'A pitch that was not put in play.',
       {
         call: oneOf(
-          PITCH_CALLS,
-          'B ball, C called strike, S swinging strike, F foul, T foul tip, L foul bunt'
+          ownBall ? PITCH_CALLS : PITCH_CALLS.filter(call => call !== 'U'),
+          `B ball, C called strike, S swinging strike, F foul, T foul tip, L foul bunt${ownBall ? ', U batter hit by his own batted ball' : ''}`
         ),
         direction: oneOf(
           FOUL_SIDES,
@@ -988,7 +1052,10 @@ export function toolSchema(): Tool[] {
         ),
         side: oneOf(['away', 'home'], 'Which team'),
         order: ids('For battingOrder: the whole order'),
-        position: oneOf(POSITIONS, 'For position and substitute'),
+        position: oneOf(
+          positionsFor(rules.rules),
+          'For position and substitute'
+        ),
         player: id('The player placed, added or brought in'),
         replaces: id('For substitute: the player leaving'),
         base: oneOf(
@@ -1109,13 +1176,14 @@ export function promptContext(state: GameState): string {
   }
   const batting = line.isTopInning ? 'away' : 'home'
   const fielding = batting === 'away' ? 'home' : 'away'
+  const positions = positionsFor(rulesOf(state).rules)
   const lines = [
     `${line.isTopInning ? 'Top' : 'Bottom'} of the ${ordinal(line.currentInning)}, ${line.outs} ${line.outs === 1 ? 'out' : 'outs'}, count ${line.balls}-${line.strikes}.`,
     `${state.gameData.teams[batting].name} batting, ${state.gameData.teams[fielding].name} in the field.`,
-    `Batter: ${name(line.offense.batter)}. Pitcher: ${name(line.defense.P)}.`,
+    `Batter: ${name(line.offense.batter)}. Pitcher: ${name(line.defense.P ?? null)}.`,
     `On first: ${name(line.offense.first)}. On second: ${name(line.offense.second)}. On third: ${name(line.offense.third)}.`,
     `Next batter: ${name(nextBatter(state))}.`,
-    `Fielders: ${POSITIONS.map(position => `${position} ${name(line.defense[position])}`).join(', ')}.`
+    `Fielders: ${positions.map(position => `${position} ${name(line.defense[position] ?? null)}`).join(', ')}.`
   ]
   return lines.join('\n')
 }
@@ -1143,11 +1211,13 @@ export function keyterms(state: GameState, side?: Side): string[] {
   const his = new Set(roster)
   const live: Array<PlayerRef | null | number> = [
     line.offense.batter,
-    line.defense.P,
+    line.defense.P ?? null,
     line.offense.first,
     line.offense.second,
     line.offense.third,
-    ...POSITIONS.map(position => line.defense[position])
+    ...positionsFor(rulesOf(state).rules).map(
+      position => line.defense[position] ?? null
+    )
   ]
   const refs = [
     ...live.filter(ref => {

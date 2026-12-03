@@ -28,6 +28,7 @@ import {
 } from '../../common/gamePlan'
 import { planDocumentInfo } from '../../common/planPdf'
 import { planWarnings, warningSummary } from '../../common/planWarnings'
+import { rulesOf } from '../../common/scoring/gameRules'
 import { begun } from '../../common/scoring/lineup'
 import type { Lineup } from '../../common/scoring/lineupHistory'
 import type { StagedRunner } from '../../common/scoring/rosterCommands'
@@ -37,9 +38,9 @@ import {
   shownWithDefault
 } from '../../common/scoring/startingSetup'
 import {
+  ALL_POSITIONS,
   copyState,
   type GameState,
-  POSITIONS,
   setupOf,
   type Side
 } from '../../common/scoring/state'
@@ -148,7 +149,7 @@ export function lineupsBody(
   })
   const index = (id: number): number => team.players.indexOf(id)
   const defense: SaveLineupsBody['defense'] = {}
-  for (const position of POSITIONS) {
+  for (const position of ALL_POSITIONS) {
     const id = team.defense[position]
     if (id != null && index(id) >= 0) defense[position] = index(id)
   }
@@ -859,7 +860,8 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
             plan,
             1,
             edited.liveData.boxscore.teams[saving.side],
-            edited.gameData.players
+            edited.gameData.players,
+            rulesOf(edited).rules
           )
         : null
     const noPitcher = first != null && first.P == null
@@ -867,7 +869,7 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
     const edits = edited.liveData.boxscore.teams[saving.side].defense
     const overruled =
       applied != null &&
-      POSITIONS.some(
+      ALL_POSITIONS.some(
         position => (applied[position] ?? null) !== (edits[position] ?? null)
       )
     const draft = applied == null ? edited : copyState(edited)
@@ -921,6 +923,7 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
               planWarnings({
                 plan: stored,
                 rules: answer.rules,
+                gameRules: rulesOf(edited).rules,
                 sameDay: answer.sameDay,
                 playedInnings: judged?.playedInnings,
                 final: judged?.status === 'final'

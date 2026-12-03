@@ -165,6 +165,8 @@ export default [
       // Coverage reports, and the web builds browser scripts keep beside them.
       'coverage/**',
       '.cursor/**',
+      // The parity test's export of the fork point's src/common.
+      '.refoldBase/**',
       '.test-tools/**',
       'tools/**',
       // Rust: the chat crypto core and its build products.

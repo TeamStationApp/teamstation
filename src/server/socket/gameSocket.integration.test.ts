@@ -11,6 +11,7 @@ import { Pool } from 'pg'
 import WebSocket from 'ws'
 
 import { asPostedEdits } from '../../common/api'
+import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
 import {
   GAME_SOCKET_PROTOCOL,
   type GameSocketReply,
@@ -444,7 +445,8 @@ describe('the game socket (U14)', function () {
     session = await ScoringSession.open(store, scored, {
       gamePk: scored,
       teams: TEAMS,
-      setup
+      setup,
+      rules: BASEBALL_GAME_RULES
     })
   })
 

@@ -9,6 +9,7 @@ import {
 } from '../../common/api'
 import type { GumboPlay } from '../../common/gumboPlay'
 import type { ScoringAction } from '../../common/scoring/actions'
+import { BASEBALL_GAME_RULES } from '../../common/scoring/gameRules'
 import {
   type EventStore,
   type SaveChange,
@@ -63,7 +64,8 @@ const home = roster(201)
 const context = {
   gamePk: game.id,
   teams: teamsOf(game),
-  setup: startingSetup(game, away, home)
+  setup: startingSetup(game, away, home),
+  rules: BASEBALL_GAME_RULES
 }
 
 const ball: ScoringAction = { type: 'pitch', call: 'B' }
@@ -237,7 +239,8 @@ describe('rebuilding a save a build queued from the log it kept', function () {
       {
         gamePk: game.id,
         teams: teamsOf(game),
-        setup: startingSetup(game, away, home, defaults)
+        setup: startingSetup(game, away, home, defaults),
+        rules: BASEBALL_GAME_RULES
       }
     )
     applied(phone, walk)

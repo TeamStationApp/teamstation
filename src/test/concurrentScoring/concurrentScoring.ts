@@ -12,6 +12,7 @@ import { applyFieldCamera } from '../../app/field/cameraModel'
 import { BASES } from '../../app/field/fieldModel'
 import { TeamStationClient } from '../../common/api'
 import { HttpError } from '../../common/errors'
+import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
 import { gamePlayerNames } from '../../common/replay/replayNames'
 import { replayPlays } from '../../common/scoring/gumbo'
 import { scoreboardOfGame } from '../../common/scoring/scoreboardOf'
@@ -79,7 +80,8 @@ export class ConcurrentScoringRig {
       gamePk: game.id,
       teams: teamsOf(game),
       setup: startingSetup(game, away, home),
-      fenceDistanceFt: game.fenceDistanceFt
+      fenceDistanceFt: game.fenceDistanceFt,
+      rules: BASEBALL_GAME_RULES
     }
     const events = await this.api.gameEvents(this.fixture.ids.game)
     if (events.plays.length !== 0 || events.currentPlay != null)

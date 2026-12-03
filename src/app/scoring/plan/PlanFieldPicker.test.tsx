@@ -7,6 +7,7 @@ import type { GestureResponderEvent } from 'react-native'
 import type { PlanCell } from '../../../common/gamePlan'
 import { ThemeProvider } from '../../theme/ThemeContext'
 import { DEFENSE_LOCATIONS } from '../DefensiveField'
+import { POSITIONS } from '../scoringTypes'
 import {
   CHIP_HEIGHT,
   CHIP_SLIDE,
@@ -50,6 +51,7 @@ async function mount(
       <ThemeProvider>
         <PlanFieldPicker
           title="Assign: Babe Ruth #3 (Inn 2)"
+          positions={POSITIONS}
           value="C"
           over={over}
           {...(width == null ? {} : { width })}
