@@ -6,13 +6,15 @@ import {
   plannedInnings,
   planPlayerKey
 } from './gamePlan'
+import { BASEBALL_GAME_RULES } from './gameRules/forGame'
+import type { GameRules } from './gameRules/types'
 import {
   type InningDeadline,
   type PlayingTimeRuleKey,
   type PlayingTimeRules,
   ruleRowEnabled
 } from './playingTimeRules'
-import { isPosition, POSITIONS } from './scoring/state'
+import { isPosition, positionsFor } from './scoring/state'
 
 /**
  * Playing-time warnings for a game plan. Like the rest of src/common, which
@@ -52,6 +54,11 @@ export interface PlanWarningsInput {
   plan: GamePlan
   /** Null when the team plays by no rules: nothing warns. */
   rules: PlayingTimeRules | null
+  /**
+   * The game rules that say how many the team fields; absent, baseball's
+   * nine. A cell outside its positions is fielded nowhere.
+   */
+  gameRules?: Pick<GameRules, 'fielders'>
   /**
    * The innings the game has reached: its current one while it is in
    * progress, its last once it is final.
@@ -114,7 +121,6 @@ function longestRun(
   return longest
 }
 
-const fielded = (cell: Judged): boolean => isPosition(cell)
 const sits = (cell: Judged): boolean => cell === ''
 const unplanned = (cell: Judged): boolean => cell == null
 
@@ -152,18 +158,26 @@ function pitchingBlockedFrom(
 export function planWarnings(input: PlanWarningsInput): PlanWarning[] {
   const { plan, rules, sameDay } = input
   if (rules == null) return []
+  const gameRules = input.gameRules ?? BASEBALL_GAME_RULES.rules
+  const positions = positionsFor(gameRules)
+  const fielded = (cell: Judged): boolean =>
+    isPosition(cell) && positions.includes(cell)
   const length =
     input.final === true &&
     input.playedInnings != null &&
     input.playedInnings < plan.innings
       ? input.playedInnings
       : plan.innings
-  const planned = plannedInnings(plan)
+  const planned = plannedInnings(plan, gameRules)
+  // A position the team does not field (SF on a baseball team's plan) is
+  // judged as the bench: no position, not fielded.
+  const judged = (cell: PlanCell): PlanCell =>
+    isPosition(cell) && !positions.includes(cell) ? '' : cell
   const rows: JudgedRow[] = plan.rows.map(row => ({
     ...row,
     cells: row.cells
       .slice(0, length)
-      .map((cell, inning) => (planned[inning] ? cell : null)),
+      .map((cell, inning) => (planned[inning] ? judged(cell) : null)),
     key: planPlayerKey(row.player)
   }))
   const findings: Finding[] = []
@@ -349,7 +363,7 @@ export function planWarnings(input: PlanWarningsInput): PlanWarning[] {
     for (const row of rows)
       warn(
         'maxInningsPerPosition',
-        POSITIONS.some(
+        positions.some(
           position => row.cells.filter(cell => cell === position).length > max
         )
           ? 'red'
@@ -364,7 +378,7 @@ export function planWarnings(input: PlanWarningsInput): PlanWarning[] {
     for (const row of rows)
       warn(
         'rotateEvery',
-        POSITIONS.some(
+        positions.some(
           position => longestRun(row.cells, cell => cell === position) > most
         )
           ? 'red'

@@ -5,6 +5,7 @@ import { applyAction } from '../../common/scoring/apply'
 import { statLines, strikeoutBatter } from '../../common/scoring/credits'
 import { finalDocumentOf } from '../../common/scoring/document'
 import { halfPitcher } from '../../common/scoring/earnedRuns'
+import { BASEBALL_GAME_RULES } from '../../common/scoring/gameRules'
 import { overrideOf } from '../../common/scoring/lineup'
 import {
   baseIds,
@@ -185,6 +186,24 @@ describe('override settings model', function () {
     expect(scoringReducer(next, { type: 'UNDO' }).session).deep.equals(
       state.session
     )
+  })
+  it('takes a pinch-hit batter who played SF off the field in a ten-fielder game', function () {
+    const state = initial()
+    state.session.gameData.rules = {
+      ...BASEBALL_GAME_RULES,
+      rules: { ...BASEBALL_GAME_RULES.rules, fielders: 10 }
+    }
+    const away = state.session.liveData.boxscore.teams.away
+    away.battingOrder = [1, 2, 3, 4, 5, 6, 7, 8]
+    // The batter, 1, moves from the mound to SF.
+    away.defense = { ...away.defense, P: null, SF: 1 }
+    const draft = { ...overrideOf(state.session), pinchHitter: 9 }
+    expect(overrideActions(state.session, draft)).not.property('error')
+    const next = scoringReducer(state, { type: 'OVERRIDE', draft })
+    expect(next.session.liveData.linescore.offense.batter?.id).equals(9)
+    const defense = next.session.liveData.boxscore.teams.away.defense
+    expect(defense).has.property('SF', null)
+    expect(Object.values(defense)).not.include(1)
   })
   it('keeps a non-opening slot pinch hitter at bat before the first pitch and on replay', function () {
     const state = initial()

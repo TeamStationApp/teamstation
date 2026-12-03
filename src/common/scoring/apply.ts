@@ -13,6 +13,7 @@ import {
   type LineupAction,
   PITCH_CALL_NAMES,
   type PitchAction,
+  positionsNamed,
   type Problem,
   type ResultAction,
   type RunnerMovementAction,
@@ -34,6 +35,7 @@ import {
   runDecision,
   scoredOnError
 } from './earnedRuns'
+import { rulesOf } from './gameRules'
 import {
   addPlayer,
   applyOverride,
@@ -81,7 +83,9 @@ import {
 import {
   BASE_KEYS,
   copyGame,
+  copyGameState,
   copyState,
+  defensesWithin,
   type FielderRef,
   type GamePlay,
   type GameState,
@@ -94,6 +98,7 @@ import {
   type PlayEvent,
   type Point,
   type Position,
+  positionsFor,
   type Resolution,
   type ResolutionOutcome,
   type RouteHop,
@@ -1516,10 +1521,10 @@ function ballInPlay(ctx: Ctx, action: BallInPlayAction): void {
 
 /**
  * Whether a fielder is in the field now: a player on the defense, or a
- * stand-in at a position nobody is playing.
+ * stand-in at a position of the game nobody is playing.
  */
 function isFielder(ctx: Ctx, id: FielderRef): boolean {
-  return canField(line(ctx).defense, id)
+  return canField(line(ctx).defense, id, positionsFor(rulesOf(ctx.state).rules))
 }
 
 /** One hop of a stored route: the player, or a stand-in's position. */
@@ -2603,6 +2608,11 @@ function lineup(ctx: Ctx, action: LineupAction): void {
       }
     }
   }
+  // A posted setup fields only the game's positions.
+  setup = {
+    ...setup,
+    sides: defensesWithin(setup.sides, positionsFor(rulesOf(state).rules))
+  }
   // Who took whose place in the order: a substitute bats when his man was due.
   const replaced: Record<number, number> = {}
   if (
@@ -2967,6 +2977,16 @@ export function applyAction(
   })
   if ('problem' in cleaned) return unchanged(cleaned.problem)
   const action = cleaned.action
+  // A position the game does not field, wherever the action names one.
+  const positions = positionsFor(rulesOf(state).rules)
+  const outside = positionsNamed(action).find(
+    position => !positions.includes(position)
+  )
+  if (outside != null)
+    return unchanged({
+      code: 'malformed',
+      message: `${outside} is not a position in this game`
+    })
   if (state.final)
     return unchanged({ code: 'gameOver', message: 'The game is over' })
   // New live scoring honors setup limits; stored legacy actions still replay.
@@ -2979,11 +2999,11 @@ export function applyAction(
     if (problem != null) return unchanged({ code: 'notNow', message: problem })
   }
   const played = state.liveData.plays.allPlays.length
-  const copy = inPlace ? state : copyState(state)
+  const copy = inPlace ? state : copyGameState(state)
   delete copy.lineupWarning
   const ctx: Ctx = { state: copy, out: [], charges: chargeBook(copy), replay }
   const lineupBefore = action.type === 'lineup' ? setupOf(copy) : undefined
-  const mound = copy.liveData.linescore.defense.P
+  const mound = copy.liveData.linescore.defense.P ?? null
   errorlessOuts(copy)
   try {
     if (closesFirst(action) && nextDecision(ctx.state) === 'close')

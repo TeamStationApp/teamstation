@@ -6,7 +6,7 @@ import {
   sameScoringMutation,
   type ScoringMutation
 } from '../../common/scoring/scoringMutation'
-import { POSITIONS } from '../../common/scoring/state'
+import { positionsIn } from '../../common/scoring/state'
 import { namesIn, withNames } from '../../common/scoring/storedNames'
 import { userIdOfGumbo } from '../../common/userId'
 
@@ -59,7 +59,10 @@ export function appliedLineups(
   const current = {
     batters: arrayOf(body.battingOrder).map(person),
     defense: Object.fromEntries(
-      POSITIONS.map(position => [position, person(defense[position])])
+      positionsIn(defense).map(position => [
+        position,
+        person(defense[position])
+      ])
     )
   }
   return {

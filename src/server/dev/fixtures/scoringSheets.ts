@@ -117,7 +117,7 @@ async function makeGroup(
               ? null
               : person(i)
           ])
-        ) as NonNullable<StoredDefaultLineup['lineup']>['defense']
+        )
       },
       fromGameId: null,
       setAt: new Date().toISOString()

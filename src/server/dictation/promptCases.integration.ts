@@ -4,6 +4,7 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
 import { depthOf } from '../../app/scoring/dictatedDepth'
+import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
 import {
   type DictatedAction as ScoringAction,
   namesFieldersById,
@@ -35,8 +36,10 @@ import { Interpretation, type Turn } from './interpreter'
  * Without it the file skips.
  */
 const keys = anthropic()
-const scoringTools = toolSchema().filter(tool => tool.name !== 'lineup')
-const rosterTools = rosterToolSchema()
+const scoringTools = toolSchema(BASEBALL_GAME_RULES).filter(
+  tool => tool.name !== 'lineup'
+)
+const rosterTools = rosterToolSchema(BASEBALL_GAME_RULES)
 
 const who = (id: number, name: string, jersey: string): string =>
   `${name} #${jersey} ${writtenTag(id)}`

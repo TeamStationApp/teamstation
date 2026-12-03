@@ -1,7 +1,7 @@
 import { mapPlayers } from '../../common/scoring/actions'
 import { recordOf, type TeamStationRecord } from '../../common/scoring/gumbo'
 import type { StoredGame } from '../../common/scoring/session'
-import { type GameSetup, POSITIONS } from '../../common/scoring/state'
+import { type GameSetup, positionsIn } from '../../common/scoring/state'
 import {
   isTeamRecordVersion,
   ownTeams,
@@ -102,13 +102,11 @@ function mapDocument<T>(document: T, resolve: (id: number) => number): T {
         // Historical turns remain turns even when two accounts became one person.
         battingOrder: old.battingOrder.map(resolve),
         defense: Object.fromEntries(
-          POSITIONS.map(position => [
-            position,
-            old.defense[position] == null
-              ? null
-              : resolve(old.defense[position])
-          ])
-        ) as GameSetup['sides']['home']['defense'],
+          positionsIn(old.defense).map(position => {
+            const held = old.defense[position]
+            return [position, held == null ? null : resolve(held)]
+          })
+        ),
         pitchCounts
       }
     }

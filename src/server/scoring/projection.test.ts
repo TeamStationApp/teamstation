@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
 import type { ScoringAction } from '../../common/scoring/actions'
 import { recordOf, replayPlays } from '../../common/scoring/gumbo'
 import { ScoringSession } from '../../common/scoring/session'
@@ -74,7 +75,8 @@ describe('projecting a game a stand-in played in (U13)', function () {
     const replayed = replayPlays(stored, {
       gamePk: 'g1',
       teams: TEAMS,
-      setup: setupOf(start)
+      setup: setupOf(start),
+      rules: BASEBALL_GAME_RULES
     })
     expect(replayed.problems).deep.equals([])
     const first = replayed.state.liveData.plays.allPlays[0]

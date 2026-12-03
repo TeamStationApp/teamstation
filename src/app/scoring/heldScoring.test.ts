@@ -3,6 +3,7 @@ import { describe, it } from 'mocha'
 
 import { HttpError, updateRequired } from '../../common/errors'
 import type { ScoringAction } from '../../common/scoring/actions'
+import { BASEBALL_GAME_RULES } from '../../common/scoring/gameRules'
 import { type EventStore, ScoringSession } from '../../common/scoring/session'
 import { setupOf } from '../../common/scoring/state'
 import { game, TEAMS } from '../../test/scoringGames'
@@ -10,7 +11,12 @@ import { holdWhenOutdated, restoreHeld } from './heldScoring'
 import type { PreferenceStorage } from './scoringPreferenceStore'
 import { memoryStore } from './scoringSource'
 
-const context = { gamePk: 'g1', teams: TEAMS, setup: setupOf(game()) }
+const context = {
+  gamePk: 'g1',
+  teams: TEAMS,
+  setup: setupOf(game()),
+  rules: BASEBALL_GAME_RULES
+}
 const ball: ScoringAction = { type: 'pitch', call: 'B' }
 const strike: ScoringAction = { type: 'pitch', call: 'C' }
 

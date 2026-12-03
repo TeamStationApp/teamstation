@@ -198,8 +198,8 @@ import {
 } from './scoringSource'
 import {
   type HistoryEntry,
+  isPosition,
   type Position,
-  POSITIONS,
   type ScoringEvent,
   type Side
 } from './scoringTypes'
@@ -3480,14 +3480,13 @@ function ScoringPanel(props: {
         onPlayerTap: id => {
           if (!canEditDefense) return
           const player = players.find(item => item.id === id)
-          if (player == null || !POSITIONS.includes(player.label as Position))
-            return
+          if (player == null || !isPosition(player.label)) return
           // The sheet opens at once over the game as this screen holds it;
           // the server's copy is read behind it, and closes it when the
           // game has moved past what it may change.
           setRosterProblem(undefined)
           const side = fieldingSide(session)
-          setDefensiveSlot({ position: player.label as Position, side })
+          setDefensiveSlot({ position: player.label, side })
           refreshSetup(true)
             .then(fresh => {
               if (

@@ -6,6 +6,7 @@ import { HttpError } from '../errors'
 import { tagTargets } from '../eventTags'
 import type { ScoringAction } from './actions'
 import { applyActions } from './apply'
+import { BASEBALL_GAME_RULES } from './gameRules'
 import { storedRecordOf } from './gumbo'
 import { baseIds } from './lineup'
 import { forPlayback } from './playbackTimes'
@@ -81,7 +82,8 @@ describe('prior runner corrections', () => {
       const context = {
         gamePk: initial.gameId,
         teams: opening.gameData.teams,
-        setup: setupOf(opening)
+        setup: setupOf(opening),
+        rules: BASEBALL_GAME_RULES
       }
       const s = await ScoringSession.open(
         fixture.store,
@@ -140,7 +142,8 @@ describe('prior runner corrections', () => {
       const context = {
         gamePk: initial.gameId,
         teams: initial.opening.gameData.teams,
-        setup: setupOf(initial.opening)
+        setup: setupOf(initial.opening),
+        rules: BASEBALL_GAME_RULES
       }
       const options = { setTimer: () => null, clearTimer: () => undefined }
       const s = await ScoringSession.open(
@@ -268,7 +271,8 @@ describe('prior runner corrections', () => {
       const context = {
         gamePk: initial.gameId,
         teams: initial.opening.gameData.teams,
-        setup: setupOf(initial.opening)
+        setup: setupOf(initial.opening),
+        rules: BASEBALL_GAME_RULES
       }
       const options = { setTimer: () => null, clearTimer: () => undefined }
       const s = await ScoringSession.open(
@@ -357,7 +361,8 @@ describe('prior runner corrections', () => {
         {
           gamePk: s.gameId,
           teams: s.opening.gameData.teams,
-          setup: setupOf(s.opening)
+          setup: setupOf(s.opening),
+          rules: BASEBALL_GAME_RULES
         },
         { setTimer: () => null, clearTimer: () => undefined }
       )
@@ -460,7 +465,8 @@ describe('prior runner corrections', () => {
         {
           gamePk: s.gameId,
           teams: s.opening.gameData.teams,
-          setup: setupOf(s.opening)
+          setup: setupOf(s.opening),
+          rules: BASEBALL_GAME_RULES
         },
         { setTimer: () => null, clearTimer: () => undefined }
       )
@@ -486,7 +492,8 @@ describe('prior runner corrections', () => {
       {
         gamePk: s.gameId,
         teams: s.opening.gameData.teams,
-        setup: setupOf(s.opening)
+        setup: setupOf(s.opening),
+        rules: BASEBALL_GAME_RULES
       },
       { setTimer: () => null, clearTimer: () => undefined }
     )
@@ -588,7 +595,8 @@ describe('prior runner corrections', () => {
       {
         gamePk: s.gameId,
         teams: s.opening.gameData.teams,
-        setup: setupOf(s.opening)
+        setup: setupOf(s.opening),
+        rules: BASEBALL_GAME_RULES
       },
       { setTimer: () => null, clearTimer: () => undefined }
     )
@@ -692,7 +700,8 @@ describe('prior runner corrections', () => {
       {
         gamePk: s.gameId,
         teams: s.opening.gameData.teams,
-        setup: setupOf(s.opening)
+        setup: setupOf(s.opening),
+        rules: BASEBALL_GAME_RULES
       },
       { setTimer: () => null, clearTimer: () => undefined }
     )
@@ -760,7 +769,8 @@ describe('prior runner corrections', () => {
         {
           gamePk: s.gameId,
           teams: s.opening.gameData.teams,
-          setup: setupOf(s.opening)
+          setup: setupOf(s.opening),
+          rules: BASEBALL_GAME_RULES
         },
         { setTimer: () => null, clearTimer: () => undefined }
       )
@@ -888,7 +898,8 @@ describe('prior runner corrections', () => {
       {
         gamePk: s.gameId,
         teams: s.opening.gameData.teams,
-        setup: setupOf(s.opening)
+        setup: setupOf(s.opening),
+        rules: BASEBALL_GAME_RULES
       },
       { setTimer: () => null, clearTimer: () => undefined }
     )

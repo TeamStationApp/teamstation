@@ -564,6 +564,111 @@ describe('gameStatLines', function () {
     })
   })
 
+  it('charges a run marked chargedToTeam, with no pitcher, to the fielding team’s Team line', function () {
+    // A runner scoring from third on a single, with `details` of his own.
+    const scored = (
+      details: Record<string, unknown>,
+      half: 'top' | 'bottom' = 'top'
+    ): GumboPlay => {
+      const top = half === 'top'
+      const [runner, batter, pitcher] = top ? [1, 2, 16] : [12, 13, 6]
+      return paPlay('single', {
+        atBatIndex: top ? 0 : 1,
+        halfInning: half,
+        batter,
+        pitcher,
+        outs: 0,
+        runners: [
+          {
+            movement: { start: '3B', end: 'score', isOut: false },
+            details: {
+              eventType: 'single',
+              runner: { id: runner },
+              earned: true,
+              rbi: true,
+              ...details
+            }
+          },
+          {
+            movement: { start: null, end: '1B', isOut: false },
+            details: { eventType: 'single', runner: { id: batter } }
+          }
+        ],
+        awayScore: 1,
+        homeScore: top ? 0 : 1
+      })
+    }
+    const toTeam = { responsiblePitcher: null, chargedToTeam: true }
+    const batting = [
+      line(1, 'away', { r: 1 }),
+      line(2, 'away', { pa: 1, ab: 1, h: 1, singles: 1, rbi: 1 })
+    ]
+    expect(gameStatLines([scored(toTeam)], teams, known)).deep.equals({
+      kind: 'lines',
+      lines: [...batting, line(16, 'home', { pitch_bf: 1, pitch_h: 1 })],
+      teamLines: [{ teamId: 'home', pitch_r: 1, pitch_er: 1 }]
+    })
+
+    // An unearned run is pitch_r alone; each fielding team has its own line.
+    const both = gameStatLines(
+      [scored({ ...toTeam, earned: false }), scored(toTeam, 'bottom')],
+      teams,
+      known
+    )
+    expect(both.kind === 'lines' && both.teamLines).deep.equals([
+      { teamId: 'away', pitch_r: 1, pitch_er: 1 },
+      { teamId: 'home', pitch_r: 1, pitch_er: 0 }
+    ])
+    expect(
+      both.kind === 'lines' &&
+        both.lines.filter(entry => entry.pitch_r > 0 || entry.pitch_er > 0)
+    ).deep.equals([])
+
+    // A null pitcher without the mark is missing, as before; so is a marked
+    // run whose fielding team is unknown.
+    const missing = {
+      kind: 'incomplete',
+      detail: 'play 0: runners[0].details.responsiblePitcher missing'
+    }
+    expect(
+      gameStatLines([scored({ responsiblePitcher: null })], teams, known)
+    ).deep.equals(missing)
+    expect(
+      gameStatLines(
+        [scored({ responsiblePitcher: null, chargedToTeam: false })],
+        teams,
+        known
+      )
+    ).deep.equals(missing)
+    expect(
+      gameStatLines(
+        [scored(toTeam)],
+        { homeTeamId: null, awayTeamId: 'away' },
+        known
+      )
+    ).deep.equals(missing)
+
+    // Marked with a pitcher, the run is the pitcher's, and there is no Team
+    // line: a result without one has no teamLines key at all.
+    const pitched = gameStatLines(
+      [scored({ responsiblePitcher: { id: 11 }, chargedToTeam: true })],
+      teams,
+      known
+    )
+    expect(pitched).deep.equals({
+      kind: 'lines',
+      lines: [
+        ...batting,
+        line(11, 'home', { pitch_r: 1, pitch_er: 1 }),
+        line(16, 'home', { pitch_bf: 1, pitch_h: 1 })
+      ]
+    })
+    expect('teamLines' in pitched).equals(false)
+    const baseball = gameStatLines(scorebook.plays, teams, known)
+    expect(baseball.kind).equals('lines')
+    expect('teamLines' in baseball).equals(false)
+  })
+
   it('charges a walk and its batter faced to responsiblePitcher alone', function () {
     const withOwner = paPlay('walk', { walkOwner: 11, pitcher: 16 })
     expect(gameStatLines([withOwner], teams, known)).deep.equals({

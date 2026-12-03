@@ -19,6 +19,7 @@
     "**/*.e2e.ts",
     "lib",
     "node_modules",
+    ".refoldBase",
     "src/common/chatCrypto/core.web.ts",
     "src/common/chatCrypto/core.native.ts",
     "src/common/chatCrypto/wasmCore.ts",
