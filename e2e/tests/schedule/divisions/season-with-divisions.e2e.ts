@@ -230,6 +230,71 @@ async function shows(
   )
 }
 
+/** Waits for an enabled shown button on the screen on top named `name`. */
+async function enabled(web: WebSession, name: string): Promise<void> {
+  await web.page.waitForFunction(
+    (wanted: string) => {
+      const top = document.querySelector('[data-scene-role="top"]')
+      const root = top === null ? document.body : top
+      return Array.from(root.querySelectorAll('[role="button"]')).some(
+        node =>
+          node.getClientRects().length > 0 &&
+          node.getAttribute('aria-disabled') !== 'true' &&
+          (String(node.getAttribute('aria-label')).toLowerCase() === wanted ||
+            String((node as HTMLElement).innerText)
+              .trim()
+              .toLowerCase() === wanted)
+      )
+    },
+    { timeout: 15000 },
+    name.toLowerCase()
+  )
+}
+
+/**
+ * Whether the last shown element on top labelled `name`, or the last button
+ * reading it, lies whole inside the window and every scroller around it:
+ * whether a screenshot taken now holds it, for each of `names`.
+ */
+async function drawnWhole(
+  web: WebSession,
+  names: string[]
+): Promise<boolean[]> {
+  return await web.page.evaluate((wanted: string[]) => {
+    const top = document.querySelector('[data-scene-role="top"]')
+    const root = top === null ? document.body : top
+    const shown = Array.from(
+      root.querySelectorAll('[aria-label], [role="button"]')
+    ).filter(node => node.getClientRects().length > 0)
+    return wanted.map(name => {
+      const last = shown
+        .filter(
+          node =>
+            node.getAttribute('aria-label') === name ||
+            (node.getAttribute('role') === 'button' &&
+              String((node as HTMLElement).innerText).trim() === name)
+        )
+        .pop()
+      if (last === undefined) return false
+      let upper = 0
+      let lower = window.innerHeight
+      for (let up = last.parentElement; up !== null; up = up.parentElement) {
+        const overflow = getComputedStyle(up).overflowY
+        if (
+          (overflow === 'auto' || overflow === 'scroll') &&
+          up.scrollHeight > up.clientHeight
+        ) {
+          const frame = up.getBoundingClientRect()
+          upper = Math.max(upper, frame.top)
+          lower = Math.min(lower, frame.bottom)
+        }
+      }
+      const box = last.getBoundingClientRect()
+      return box.top >= upper && box.bottom <= lower
+    })
+  }, names)
+}
+
 /** The texts of the tabs on the screen on top, and which is selected. */
 async function tabsOnTop(
   web: WebSession
@@ -467,7 +532,10 @@ async function createSeason(
 
 /**
  * Creates a division from the Season screen's "+" menu: name, then the
- * photo step (its initials), and no date step between.
+ * photo step (its initials), and no date step between. The form shows no
+ * step count, so `frame` is the step one Continue after the name: the photo
+ * step, its initials chosen and Create Division ready, where the old form
+ * put its dates.
  */
 async function createDivision(
   ctx: HarnessContext,
@@ -481,26 +549,35 @@ async function createDivision(
   await press(web, { exact: ['Create division'] })
   await pathMatches(web, /^\/create\/division$/)
   await fill(web, 'Division name', name)
+  // The name is the first step, and not the last.
+  const nameStep = await shownButtons(web)
+  expect(nameStep.some(b => named(b, 'Cancel'))).equals(true)
+  expect(nameStep.some(b => named(b, 'Continue'))).equals(true)
   await tap(web, 'Continue')
   await shows(web, 'Use initials')
+  await tap(web, 'Use initials')
+  await shows(web, 'Initials selected.')
   if (frame != null) {
+    await enabled(web, 'Create Division')
     await web.m.waitForAnimationToEnd()
     await ctx.checkpoint(frame, {
       expect: [
         { text: 'Create Division' },
-        { text: 'Use initials' },
+        { text: 'Initials selected.' },
         { text: 'Custom time frame', absent: true }
       ],
       readBack: async () => {
-        // The step after the name is the last: no date step on the way.
+        // One Continue from the name reached the last step: no date step.
         const buttons = await shownButtons(web)
-        expect(buttons.some(b => named(b, 'Create Division'))).equals(true)
+        expect(
+          buttons.some(b => named(b, 'Create Division') && !b.disabled)
+        ).equals(true)
+        expect(buttons.some(b => named(b, 'Previous step'))).equals(true)
         expect(buttons.some(b => named(b, 'Continue'))).equals(false)
       }
     })
     await web.m.takeScreenshot(ctx.artifact(`${frame}-after.png`))
   }
-  await tap(web, 'Use initials')
   await press(web, { exact: ['Create Division'] })
   await pathMatches(web, /^\/create\//, true)
 }
@@ -539,6 +616,14 @@ async function twoDivisions(ctx: HarnessContext): Promise<void> {
   await pathMatches(web, exactly(leaguePath))
   await shows(web, playoffs)
   await shows(web, names.regular)
+  // Home's list beside the League page names the same seasons, so wait for
+  // the League page itself: its tab bar comes once the league has loaded.
+  await web.page.waitForFunction(
+    () =>
+      document.querySelectorAll('[data-scene-role="top"] [role="tab"]').length >
+      0,
+    { timeout: 30000 }
+  )
   const leagueTabs = await tabsOnTop(web)
   expect(leagueTabs.names).deep.equals([
     'Seasons',
@@ -584,10 +669,30 @@ async function twoDivisions(ctx: HarnessContext): Promise<void> {
   })
   expect(nameField, "the season's name field").not.equals(null)
   await fill(web, nameField!, SPRING.name)
+  await enabled(web, 'Continue')
+  await web.m.waitForAnimationToEnd()
+  await ctx.checkpoint('create-group', {
+    expect: [{ text: 'Create Season' }, { text: 'Continue' }],
+    readBack: async () => {
+      // The name is the first step, not the last, and holds Spring 2027.
+      const buttons = await shownButtons(web)
+      expect(buttons.some(b => named(b, 'Cancel'))).equals(true)
+      expect(buttons.some(b => named(b, 'Continue'))).equals(true)
+      const typed = await web.page.evaluate(
+        (label: string) =>
+          Array.from(document.querySelectorAll('input'))
+            .filter(input => input.getAttribute('aria-label') === label)
+            .map(input => input.value),
+        nameField!
+      )
+      expect(typed).includes(SPRING.name)
+    }
+  })
+  await web.m.takeScreenshot(ctx.artifact('create-group-after.png'))
   await tap(web, 'Continue')
   await shows(web, 'Custom time frame')
   await web.m.waitForAnimationToEnd()
-  await ctx.checkpoint('create-group', {
+  await ctx.checkpoint('create-group-dates', {
     expect: [{ text: 'Create Season' }, { text: 'Custom time frame' }],
     readBack: async () => {
       // The dates are the last step, and ask no timezone.
@@ -596,7 +701,7 @@ async function twoDivisions(ctx: HarnessContext): Promise<void> {
       expect(buttons.some(b => /time ?zone/i.test(b.label))).equals(false)
     }
   })
-  await web.m.takeScreenshot(ctx.artifact('create-group-after.png'))
+  await web.m.takeScreenshot(ctx.artifact('create-group-dates-after.png'))
   await tap(web, 'Custom time frame')
   await pickRange(web, dayOf(s, SPRING.starts), dayOf(s, SPRING.ends))
   await press(web, { exact: ['Create Season'] })
@@ -793,14 +898,35 @@ async function twoDivisions(ctx: HarnessContext): Promise<void> {
     ).equals(true)
   expect(divisionsTab.some(b => b.label === AUTO_SCHEDULER)).equals(false)
   expect((await tabsOnTop(web)).selected).deep.equals(['Divisions'])
+  // Down to See more, the tab's foot, with both pills still in the frame.
+  await web.m.scrollUntilVisible({
+    element: { text: 'See more' },
+    timeout: 15000
+  })
   await web.m.waitForAnimationToEnd()
   await ctx.checkpoint('league-divisions', {
     expect: [
       { text: pills[0] },
       { text: pills[1] },
+      { text: 'See more' },
       { text: pills[2], absent: true },
       { text: AUTO_SCHEDULER, absent: true }
-    ]
+    ],
+    readBack: async () => {
+      // The frame holds both pills, Spring 2027's rows (the last C and B)
+      // and See more.
+      await eventually(async () => {
+        expect(
+          await drawnWhole(web, [
+            pills[0],
+            pills[1],
+            'Open C',
+            'Open B',
+            'See more'
+          ])
+        ).deep.equals([true, true, true, true, true])
+      }, 5000)
+    }
   })
   await web.m.takeScreenshot(ctx.artifact('league-divisions-after.png'))
 
