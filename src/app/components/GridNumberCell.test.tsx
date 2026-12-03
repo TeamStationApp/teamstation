@@ -45,7 +45,7 @@ const START: Values = {
 }
 
 type Save = (
-  seasonId: string,
+  divisionId: string,
   column: NumberColumn,
   value: number
 ) => Promise<string | null>
@@ -62,30 +62,30 @@ describe('the grid’s spreadsheet number cells', () => {
   function Grid(): React.ReactElement {
     const [values, setValues] = useState(START)
     const editor = useGridNumberEditor({
-      seasonIds: Object.keys(values),
-      valueOf: (seasonId, column) => values[seasonId]?.[column],
+      divisionIds: Object.keys(values),
+      valueOf: (divisionId, column) => values[divisionId]?.[column],
       titleOf: column => TITLES[column],
       scrollToKeyboard: (node, gap) => {
         scrolled.push([node as unknown as HTMLElement, gap])
       },
-      onSave: async (seasonId, column, value) => {
-        const failure = await save(seasonId, column, value)
+      onSave: async (divisionId, column, value) => {
+        const failure = await save(divisionId, column, value)
         if (failure == null)
           setValues(current => ({
             ...current,
-            [seasonId]: { ...current[seasonId], [column]: value }
+            [divisionId]: { ...current[divisionId], [column]: value }
           }))
         return failure
       }
     })
     return (
       <View>
-        {Object.keys(values).map(seasonId => (
-          <View key={seasonId}>
+        {Object.keys(values).map(divisionId => (
+          <View key={divisionId}>
             {NUMBER_COLUMNS.map(column =>
               editor.cell({
-                seasonId,
-                seasonName: `Season ${seasonId.toUpperCase()}`,
+                divisionId,
+                divisionName: `Division ${divisionId.toUpperCase()}`,
                 column,
                 style: { width: 80 },
                 textStyle: { fontSize: 15 }
@@ -123,11 +123,11 @@ describe('the grid’s spreadsheet number cells', () => {
       await new Promise(resolve => setTimeout(resolve, milliseconds))
     })
   }
-  async function tap(seasonId: string, column: NumberColumn): Promise<void> {
+  async function tap(divisionId: string, column: NumberColumn): Promise<void> {
     await act(async () => {
       document
         .querySelector<HTMLElement>(
-          `[data-testid="grid-cell-${seasonId}-${column}"]`
+          `[data-testid="grid-cell-${divisionId}-${column}"]`
         )!
         .click()
     })
@@ -165,9 +165,9 @@ describe('the grid’s spreadsheet number cells', () => {
     await wait()
   }
   /** The open cell, focused, with its whole number selected. */
-  function selected(seasonId: string, column: NumberColumn): void {
+  function selected(divisionId: string, column: NumberColumn): void {
     expect(input().dataset.testid).equals(
-      `grid-cell-input-${seasonId}-${column}`
+      `grid-cell-input-${divisionId}-${column}`
     )
     expect(document.activeElement).equals(input())
     expect([input().selectionStart, input().selectionEnd]).deep.equals([
@@ -178,9 +178,9 @@ describe('the grid’s spreadsheet number cells', () => {
   function alert(): string {
     return document.querySelector('[role="alert"]')!.textContent ?? ''
   }
-  function shown(seasonId: string, column: NumberColumn): string {
+  function shown(divisionId: string, column: NumberColumn): string {
     return document.querySelector<HTMLElement>(
-      `[data-testid="grid-cell-${seasonId}-${column}"]`
+      `[data-testid="grid-cell-${divisionId}-${column}"]`
     )!.textContent!
   }
   /** The TextInput's own props, as React holds them. */
@@ -204,23 +204,23 @@ describe('the grid’s spreadsheet number cells', () => {
     const ids = ['a', 'b']
     expect(
       nextGridCell(
-        { seasonId: 'a', column: 'maxGamesOnWeekend' },
+        { divisionId: 'a', column: 'maxGamesOnWeekend' },
         ids,
         NUMBER_COLUMNS,
         'next'
       )
-    ).deep.equals({ seasonId: 'b', column: 'gameMinutes' })
+    ).deep.equals({ divisionId: 'b', column: 'gameMinutes' })
     expect(
       nextGridCell(
-        { seasonId: 'b', column: 'gameMinutes' },
+        { divisionId: 'b', column: 'gameMinutes' },
         ids,
         NUMBER_COLUMNS,
         'previous'
       )
-    ).deep.equals({ seasonId: 'a', column: 'maxGamesOnWeekend' })
+    ).deep.equals({ divisionId: 'a', column: 'maxGamesOnWeekend' })
     expect(
       nextGridCell(
-        { seasonId: 'a', column: 'gameMinutes' },
+        { divisionId: 'a', column: 'gameMinutes' },
         ids,
         NUMBER_COLUMNS,
         'previous'
@@ -228,7 +228,7 @@ describe('the grid’s spreadsheet number cells', () => {
     ).equals(undefined)
     expect(
       nextGridCell(
-        { seasonId: 'b', column: 'maxGamesOnWeekend' },
+        { divisionId: 'b', column: 'maxGamesOnWeekend' },
         ids,
         NUMBER_COLUMNS,
         'next'
@@ -236,7 +236,7 @@ describe('the grid’s spreadsheet number cells', () => {
     ).equals(undefined)
     expect(
       nextGridCell(
-        { seasonId: 'gone', column: 'gameMinutes' },
+        { divisionId: 'gone', column: 'gameMinutes' },
         ids,
         NUMBER_COLUMNS,
         'next'
@@ -270,12 +270,12 @@ describe('the grid’s spreadsheet number cells', () => {
       document
         .querySelector('[data-testid="grid-cell-a-gameMinutes"]')!
         .getAttribute('aria-label')
-    ).equals('Season A Game length in minutes: 90')
+    ).equals('Division A Game length in minutes: 90')
     expect(shown('a', 'gameMinutes')).equals('90')
     await tap('a', 'gameMinutes')
     expect(input().value).equals('90')
     expect(input().getAttribute('aria-label')).equals(
-      'Edit Season A Game length in minutes'
+      'Edit Division A Game length in minutes'
     )
     expect(input().getAttribute('inputmode')).equals('numeric')
     expect(input().maxLength).equals(3)

@@ -34,9 +34,9 @@ export async function editingState(
   const aaa = await addLevel(sql, world, 'AAA', 2)
   await update(
     sql,
-    'season_umpire_type_requirements',
+    'division_umpire_type_requirements',
     { optional_count: 1 },
-    { type_id: ids.field, season_id: ids.regular }
+    { type_id: ids.field, division_id: ids.regular }
   )
   return { aa, aaa }
 }
@@ -81,7 +81,7 @@ export interface LayoutState {
  * the world's counts, and a game of its own the November before; the two
  * note types; Demo Visitors managing umpires, with Uma among them; Uma on
  * the game's plate; and Fall Minors with thirty games (a second current
- * season on the same days). Uma's long name is `renameUma`'s, once her
+ * division on the same days). Uma's long name is `renameUma`'s, once her
  * browsers are signed in.
  */
 export async function layoutState(
@@ -91,14 +91,14 @@ export async function layoutState(
   const { ids, accounts } = world
   await addUmpire(sql, ids.league, accounts.ada.userId, accounts.ada.userId)
   const daily = await dailyGames(sql, world, 30)
-  await insert(sql, 'season_umpire_requirements', {
-    season_id: ids.playoffs,
+  await insert(sql, 'division_umpire_requirements', {
+    division_id: ids.playoffs,
     level_id: ids.majors
   })
   await requireCounts(sql, world, ids.playoffs)
   // The world's Demo Playoffs is a year earlier than legacy's, so its game is too.
   const prior = await copyGame(sql, ids.game, {
-    season_id: ids.playoffs,
+    division_id: ids.playoffs,
     start_at: '2025-11-10T22:00:00Z',
     end_at: '2025-11-11T00:00:00Z'
   })

@@ -8,7 +8,7 @@ import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
 
-import { asLiveNow, asSeasonGame, asTeamSummary } from '../../common/api'
+import { asDivisionGame, asLiveNow, asTeamSummary } from '../../common/api'
 import { nodeSqliteExecutor } from '../../test/nodeSqliteExecutor'
 import { pageOf } from '../../test/pageOf'
 import { cacheFileName, openCacheStore } from '../sync/cacheStore'
@@ -31,7 +31,7 @@ afterEach(async function () {
 })
 
 /** A game whose camera was publishing when the phone last read it. */
-const streaming = asSeasonGame({
+const streaming = asDivisionGame({
   id: 'gam_live',
   homeTeamId: 'tem_sox',
   awayTeamId: 'tem_badgers',
@@ -39,7 +39,7 @@ const streaming = asSeasonGame({
   awayTeamName: 'Badgers',
   homeTeamExternal: false,
   awayTeamExternal: false,
-  seasonId: null,
+  divisionId: null,
   startAt: '2026-10-04T19:30:00Z',
   venue: null,
   status: 'inProgress',
@@ -180,10 +180,10 @@ describe('a live game the phone read before it lost signal', function () {
     })
     client.home = async () => ({
       teams: [{ ...sox, direct: true, source: 'member' }],
-      seasons: [],
+      divisions: [],
       leagues: []
     })
-    client.seasons = async () => []
+    client.divisions = async () => []
     client.recentGame = async () => streaming
     client.liveNow = async () => [
       asLiveNow({
@@ -205,7 +205,7 @@ describe('a live game the phone read before it lost signal', function () {
         client={client}
         now={() => Date.parse('2026-10-04T20:30:00Z')}
         onOpenTeam={() => undefined}
-        onOpenSeason={() => undefined}
+        onOpenDivision={() => undefined}
         onOpenGame={() => undefined}
       />
     )
@@ -225,7 +225,7 @@ describe('a live game the phone read before it lost signal', function () {
     })
     const phone = await storedHomePhone({
       teams: [{ ...sox, direct: true, source: 'member' }],
-      seasons: [],
+      divisions: [],
       leagues: []
     })
     try {
@@ -234,7 +234,7 @@ describe('a live game the phone read before it lost signal', function () {
           client={phone.client}
           now={() => Date.parse('2026-10-04T20:30:00Z')}
           onOpenTeam={() => undefined}
-          onOpenSeason={() => undefined}
+          onOpenDivision={() => undefined}
           onOpenGame={() => undefined}
         />
       )

@@ -22,7 +22,7 @@ export async function seedStack(
     '/teams',
     {
       name: 'Demo Owls',
-      parent: { kind: 'season', id: f.seasonA },
+      parent: { kind: 'division', id: f.divisionA },
       locality: demoLocality,
       idempotencyKey: 'stack-owls'
     },
@@ -56,7 +56,7 @@ export async function seedStack(
         {
           startAt: '2027-04-10T17:00:00Z',
           opponent: { teamId: owlId },
-          seasonId: f.seasonA,
+          divisionId: f.divisionA,
           side: 'home'
         }
       ]
@@ -109,7 +109,7 @@ export async function seedStack(
               now.getTime() + (ahead - start - offset) * day
             ).toISOString(),
             opponent: { teamId: owlId },
-            seasonId: f.seasonA,
+            divisionId: f.divisionA,
             side: (start + offset) % 2 === 0 ? 'home' : 'away'
           })
         )

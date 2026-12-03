@@ -18,7 +18,7 @@ import {
   testDatabaseUrl,
   testDatabaseUrlOf
 } from '../../migrate/testDatabase'
-import { G1, SEASON_TIMEZONE } from '../../test/autoSchedulerFixture'
+import { DIVISION_TIMEZONE, G1 } from '../../test/autoSchedulerFixture'
 import { type SchedulerWorld, schedulerWorld } from '../../test/schedulerWorld'
 import type { Actor } from '../auth/sessions'
 import { atomic } from '../db/atomic'
@@ -406,9 +406,9 @@ describe('a batched publication against one game at a time', function () {
     it('writes the same when some games wait for a team’s approval, with placeholder teams, exhibitions and an umpire', async () => {
       w = await schedulerWorld()
       const { f, teams } = w.fx
-      // Two placeholder teams: one kept by the season, one by a team.
+      // Two placeholder teams: one kept by the division, one by a team.
       for (const [id, custodian] of [
-        ['tem_differentialSeasonStub', { type: 'season', id: f.seasonA }],
+        ['tem_differentialDivisionStub', { type: 'division', id: f.divisionA }],
         ['tem_differentialTeamStub', { type: 'team', id: teams.Owls }]
       ] as const) {
         await f.h.db
@@ -422,8 +422,8 @@ describe('a batched publication against one game at a time', function () {
           })
           .execute()
         await f.h.db
-          .insertInto('season_teams')
-          .values({ season_id: f.seasonA, team_id: id, active: true })
+          .insertInto('division_teams')
+          .values({ division_id: f.divisionA, team_id: id, active: true })
           .execute()
       }
       await f.h.db
@@ -448,7 +448,7 @@ describe('a batched publication against one game at a time', function () {
         .set({
           blackouts: [
             new Intl.DateTimeFormat('en-CA', {
-              timeZone: SEASON_TIMEZONE
+              timeZone: DIVISION_TIMEZONE
             }).format(new Date(first.startAt))
           ]
         })
@@ -457,9 +457,9 @@ describe('a batched publication against one game at a time', function () {
       // The Visitors stop competing after the build, so their games need
       // their admin's approval.
       await f.h.db
-        .updateTable('season_teams')
+        .updateTable('division_teams')
         .set({ active: false })
-        .where('season_id', '=', f.seasonA)
+        .where('division_id', '=', f.divisionA)
         .where('team_id', '=', teams.Visitors)
         .execute()
       // Umpires assigned to games outside the league at the times of the
@@ -499,10 +499,10 @@ describe('a batched publication against one game at a time', function () {
             id,
             home_team_id: await outside(`Home ${i}`),
             away_team_id: await outside(`Away ${i}`),
-            season_id: null,
+            division_id: null,
             start_at: new Date(game.startAt),
             end_at: new Date(game.endAt),
-            timezone: SEASON_TIMEZONE,
+            timezone: DIVISION_TIMEZONE,
             venue: 'Demo Umpire Park',
             status: 'scheduled'
           })
@@ -552,7 +552,7 @@ describe('a batched publication against one game at a time', function () {
       )
       expectAlike(both)
       expect(both.batched.rows.games.join('\n')).includes(
-        'tem_differentialSeasonStub'
+        'tem_differentialDivisionStub'
       )
       expect(both.batched.rows.game_field_warnings.join('\n')).includes(
         'outsideAvailability'
@@ -635,11 +635,11 @@ describe('a batched publication against one game at a time', function () {
         db,
         actor,
         {
-          sender: { kind: 'season', id: third.seasonId },
+          sender: { kind: 'division', id: third.divisionId },
           game: {
             homeTeamId: third.homeTeamId,
             awayTeamId: third.awayTeamId,
-            seasonId: third.seasonId,
+            divisionId: third.divisionId,
             startAt: third.startAt,
             endAt: third.endAt,
             timezone:
@@ -678,7 +678,7 @@ describe('a batched publication against one game at a time', function () {
           })
           return [...tallies].map(([teamId, counts]) => [
             teamId,
-            { ...counts, seasonIds: [...counts.seasonIds] }
+            { ...counts, divisionIds: [...counts.divisionIds] }
           ])
         }
       )

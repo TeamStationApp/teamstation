@@ -14,7 +14,7 @@ import {
 
 describe('causeLine', () => {
   const cause = (changes: Partial<Cause>): Cause => ({
-    seasonId: 'sea_demo',
+    divisionId: 'sea_demo',
     kind: 'regular',
     rule: 'fieldTime',
     requested: 8,
@@ -45,7 +45,7 @@ describe('causeLine', () => {
       )
     ).equals('not enough 50/70 field time to place 1 game again')
     expect(causeLine(cause({ rule: 'weekParts' }), context)).equals(
-      'this season’s weekday/weekend game maximums leave too few available games'
+      'this division’s weekday/weekend game maximums leave too few available games'
     )
     expect(causeLine(cause({ rule: 'doubleheaders' }), context)).equals(
       'teams may not play twice in a day'

@@ -1665,7 +1665,7 @@ describe('notifications in the finished web app', function () {
       if (qpll == null || template == null)
         throw new Error('The seed table names QPLL, Spring 2027 and its games')
       league = qpll[1]
-      const season = qpll[2]
+      const division = qpll[2]
       lena = seed.L
       blair = seed.B
       lClient = await clientOf(lena)
@@ -1691,7 +1691,7 @@ describe('notifications in the finished web app', function () {
         (await lClient.umpireLevels(league)).find(v => v.name === 'Majors') ??
         (await lClient.addUmpireLevel(league, 'Majors'))
       await lClient.setUmpireRequirements(league, {
-        seasonIds: [season],
+        divisionIds: [division],
         levelId: majors.id,
         types: [{ typeId: plate.id, required: 1, optional: 0 }]
       })
@@ -1702,12 +1702,12 @@ describe('notifications in the finished web app', function () {
         enabled: true
       })
       slot = `${plate.id}:1`
-      // The seed's season is in UTC; days out are counted in the season's
+      // The seed's division is in UTC; days out are counted in the division's
       // zone, so it is put in QPLL's, Pacific, for D+1 to be a day out.
       await db
-        .updateTable('seasons')
+        .updateTable('divisions')
         .set({ timezone: ZONE })
-        .where('id', '=', season)
+        .where('id', '=', division)
         .execute()
       // Two games 1 day out and one 4 days out, none assigned.
       today = localDate(new Date(), ZONE)

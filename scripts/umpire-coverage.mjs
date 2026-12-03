@@ -58,7 +58,7 @@ if (!reportOnly) {
         'src/app/sync/cachingClient.test.ts',
         'src/app/screens/teamSchedule.test.tsx',
         'src/app/screens/PublicTeamContent.test.tsx',
-        'src/app/screens/SeasonScreen.test.tsx',
+        'src/app/screens/DivisionScreen.test.tsx',
         'src/app/components/Wheel.test.tsx',
         'src/app/navigation/scoringNativeBack.test.tsx',
         'src/app/scoring/scoringShell.test.tsx',

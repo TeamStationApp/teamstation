@@ -13,7 +13,7 @@ describe('game unrostered identities', function () {
       homeTeamId: 'tem_home',
       awayTeamName: 'Visitors',
       homeTeamName: 'Hosts',
-      seasonId: null,
+      divisionId: null,
       startAt: null,
       venue: null,
       status: 'scheduled',

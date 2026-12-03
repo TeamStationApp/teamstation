@@ -1207,7 +1207,7 @@ function ConversationRow(props: {
         accessibilityRole="button"
         // The row is one button to screen readers: name what it shows.
         accessibilityLabel={[
-          chat.scope?.type === 'season' ? title : chat.title,
+          chat.scope?.type === 'division' ? title : chat.title,
           preview,
           unreadLabel
         ]

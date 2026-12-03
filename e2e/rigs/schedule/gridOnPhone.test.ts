@@ -1,12 +1,12 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import type { Node } from './divisionStages'
 import { gridError, inside, revealCell, steer } from './gridOnPhone'
-import type { Node } from './seasonStages'
 
 const screen = { x: 0, y: 0, width: 400, height: 800 }
 const grid = {
-  id: 'season-schedule-grid',
+  id: 'division-schedule-grid',
   bounds: { x: 20, y: 300, width: 360, height: 200 }
 }
 

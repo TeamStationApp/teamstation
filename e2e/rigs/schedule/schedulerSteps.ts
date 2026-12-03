@@ -7,23 +7,23 @@ import type { HTTPRequest, Page } from '../../core/web'
 import { inMapFrame, waitInMapFrame } from '../eventWeb'
 
 /**
- * The Season Auto-Scheduler's screens on the web, driven as the legacy
+ * The Division Auto-Scheduler's screens on the web, driven as the legacy
  * `autoScheduler.e2e.ts` and `schedulerWeekParts.e2e.ts` drove them, for
- * the specs on the `auto-scheduler-season` world: every tap, scroll and
+ * the specs on the `auto-scheduler-division` world: every tap, scroll and
  * upload through maestro-d; the page only read. Where the page has several
  * matches and the legacy module clicked a particular one (the last button
  * of a text, the one not greyed out), a maestro-d script marks it first and
  * maestro-d taps the mark.
  */
 
-export const WORLD = 'auto-scheduler-season'
+export const WORLD = 'auto-scheduler-division'
 /** The legacy module's phone. */
 export const PHONE = { width: 402, height: 874 }
 export const DESKTOP = { width: 1280, height: 800 }
 /** How long a step waits for the screen, as the legacy module did. */
 export const STEP_MS = 15_000
 
-/** The stages of the world (`src/server/dev/fixtures/autoSchedulerSeason.ts`). */
+/** The stages of the world (`src/server/dev/fixtures/autoSchedulerDivision.ts`). */
 export type Stage = 'base' | 'park' | 'fields' | 'games' | 'setup'
 
 /**
@@ -60,12 +60,12 @@ export const FIELD_ONE_HOURS = [
   { weekday: 5, start: '17:00', end: '21:00' },
   { weekday: 6, start: '08:00', end: '18:00' }
 ]
-export const SEASON_STARTS_ON = '2027-03-01'
-export const SEASON_ENDS_ON = '2027-07-31'
-/** The Regular season's windows as the setup stage holds them. */
-export const SEASON_A_WINDOWS = [
+export const DIVISION_STARTS_ON = '2027-03-01'
+export const DIVISION_ENDS_ON = '2027-07-31'
+/** The Regular division's windows as the setup stage holds them. */
+export const DIVISION_A_WINDOWS = [
   {
-    from: SEASON_STARTS_ON,
+    from: DIVISION_STARTS_ON,
     hours: [
       ...[1, 2, 3, 4, 5].map(weekday => ({
         weekday,
@@ -87,7 +87,7 @@ export const SEASON_A_WINDOWS = [
     ]
   }
 ]
-export const SEASON_A_SETTINGS = {
+export const DIVISION_A_SETTINGS = {
   fieldSize: '50/70',
   gameMinutes: 90,
   bufferMinutes: 10,
@@ -97,10 +97,10 @@ export const SEASON_A_SETTINGS = {
   maxGamesOnWeekdays: 200,
   maxGamesOnWeekend: 200,
   preferGameOn: 'weekend',
-  startsOn: SEASON_STARTS_ON,
-  endsOn: SEASON_ENDS_ON,
+  startsOn: DIVISION_STARTS_ON,
+  endsOn: DIVISION_ENDS_ON,
   blackouts: [] as string[],
-  windows: SEASON_A_WINDOWS
+  windows: DIVISION_A_WINDOWS
 }
 
 /** `text` as a maestro-d regex that matches it exactly. */
@@ -746,7 +746,7 @@ export async function visit(
 export interface StoredOption {
   games: Array<{
     key: string
-    seasonId: string
+    divisionId: string
     homeTeamId: string
     awayTeamId: string
     startAt: string

@@ -33,7 +33,7 @@ async function main(): Promise<void> {
     )
   ) as { device: string; name: string; appId: string }
   expect(owned.device).equals(device)
-  expect(owned.name).equals('seasonStandingsTeamRestore iPhone')
+  expect(owned.name).equals('divisionStandingsTeamRestore iPhone')
   expect(owned.appId).equals('app.teamstation.app')
   const inventory = JSON.parse(
     execFileSync('xcrun', ['simctl', 'list', 'devices', 'booted', '-j'], {
@@ -47,7 +47,7 @@ async function main(): Promise<void> {
   ).equals(true)
   const manifest = JSON.parse(await readFile(manifestPath, 'utf8')) as {
     origin: string
-    season: string
+    division: string
     league: string
     game: string
     managedGame: string
@@ -250,7 +250,7 @@ async function main(): Promise<void> {
       await tap('Team')
       await tap('Stats')
       await tap('Videos')
-      await visit(`/groups/season/${manifest.season}`)
+      await visit(`/groups/division/${manifest.division}`)
       await show('Standings')
       await capture('ios-ph-after.png')
       await m.scrollUntilVisible({
@@ -329,21 +329,21 @@ async function main(): Promise<void> {
       await show('League settings')
       await tap('League settings')
       await show('Save name')
-      await visit(`/groups/season/${manifest.season}`)
-      await tap('Season settings')
+      await visit(`/groups/division/${manifest.division}`)
+      await tap('Division settings')
       await show('Save name')
-      await visit(`/groups/season/${manifest.season}?tab=teams`)
+      await visit(`/groups/division/${manifest.division}?tab=teams`)
       await show('Teams')
       await m.scrollUntilVisible({
         element: { text: 'Unscheduled' },
         centerElement: true,
         timeout: 15000
       })
-      await show('.*These teams are in the season.*')
+      await show('.*These teams are in the division.*')
       await log(
         artifacts,
         'ios-qa.log',
-        'N3 PASS: league/season hero gears, season sections and Unscheduled explanation'
+        'N3 PASS: league/division hero gears, division sections and Unscheduled explanation'
       )
     }
     await visit(`/games/${manifest.managedGame}/settings`)

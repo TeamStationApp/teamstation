@@ -45,9 +45,9 @@ const char* ruleName(Rule rule) {
 
 void writeCause(Writer& out, const RunContext& context, const Cause& cause) {
   const Input& input = *context.input;
-  const SeasonContext& season = context.seasons[cause.season];
+  const DivisionContext& division = context.divisions[cause.division];
   out.beginObject();
-  out.key("seasonId").string(season.season->id);
+  out.key("divisionId").string(division.division->id);
   out.key("kind").string(kindName(cause.kind));
   out.key("rule").string(ruleName(cause.rule));
   if (cause.team >= 0) {
@@ -57,7 +57,7 @@ void writeCause(Writer& out, const RunContext& context, const Cause& cause) {
       out.key("managerId").string(input.managers.name(manager));
   }
   out.key("requested").integer(cause.requested);
-  out.key("size").string(input.sizes.name(season.settings().fieldSize));
+  out.key("size").string(input.sizes.name(division.settings().fieldSize));
   out.endObject();
 }
 
@@ -109,9 +109,9 @@ struct TeamView {
 
 std::vector<TeamView> teamViews(const Placement& placement) {
   std::vector<TeamView> views;
-  for (const SeasonLedger& ledger : placement.ledgers)
+  for (const DivisionLedger& ledger : placement.ledgers)
     for (const auto& [team, tally] : ledger.tallies)
-      views.push_back({team, &tally, &ledger.season->supply});
+      views.push_back({team, &tally, &ledger.division->supply});
   return views;
 }
 
@@ -265,31 +265,31 @@ void writeReason(Writer& out, const Input& input, const Reason& reason) {
 void writeFairness(Writer& out, const RunContext& context, const Placement& placement) {
   const Input& input = *context.input;
   out.beginArray();
-  for (const SeasonContext& season : context.seasons) {
+  for (const DivisionContext& division : context.divisions) {
     struct Entry {
       GamePoint point;
       bool exhibition;
     };
     std::unordered_map<int, std::vector<Entry>> games;
-    for (const int team : season.teams) games[team];
+    for (const int team : division.teams) games[team];
     auto add = [&](int home, int away, const GamePoint& point, bool exhibition) {
       for (const int team : {home, away}) {
         const auto found = games.find(team);
         if (found != games.end()) found->second.push_back({point, exhibition});
       }
     };
-    for (const FixedPoint& fixed : season.fixed) {
+    for (const FixedPoint& fixed : division.fixed) {
       const FixedGame& game = input.fixed[fixed.game];
       add(game.home, game.away, fixed.point, game.exhibition);
     }
     for (size_t i = 0; i < placement.matchups.size(); ++i) {
       const Matchup& matchup = placement.matchups[i];
-      if (matchup.seasonId == season.season->id && placement.slots[i] != nullptr)
+      if (matchup.divisionId == division.division->id && placement.slots[i] != nullptr)
         add(matchup.home, matchup.away, placement.slots[i]->point, matchup.exhibition);
     }
-    const std::vector<int>& exhibitionTeams = season.season->exhibitionTeams;
-    const Settings& settings = season.settings();
-    for (const int team : season.teams) {
+    const std::vector<int>& exhibitionTeams = division.division->exhibitionTeams;
+    const Settings& settings = division.settings();
+    for (const int team : division.teams) {
       const std::vector<Entry>& list = games[team];
       std::vector<int> days;
       for (const Entry& entry : list)
@@ -316,7 +316,7 @@ void writeFairness(Writer& out, const RunContext& context, const Placement& plac
       for (const auto& [day, count] : perDay) doubleheaders += count - 1;
       out.beginObject();
       out.key("teamId").string(input.teams.name(team));
-      out.key("seasonId").string(season.season->id);
+      out.key("divisionId").string(division.division->id);
       out.key("exhibitionTeam")
           .boolean(std::find(exhibitionTeams.begin(), exhibitionTeams.end(), team) !=
                    exhibitionTeams.end());
@@ -362,7 +362,7 @@ void writeGames(Writer& out, const RunContext& context, const Placement& placeme
     const Slot& slot = *placement.slots[i];
     out.beginObject();
     out.key("key").string(matchup.key);
-    out.key("seasonId").string(matchup.seasonId);
+    out.key("divisionId").string(matchup.divisionId);
     out.key("homeTeamId").string(input.teams.name(matchup.home));
     out.key("awayTeamId").string(input.teams.name(matchup.away));
     out.key("exhibition").boolean(matchup.exhibition);
@@ -382,7 +382,7 @@ class PlacedCause {
   PlacedCause(const RunContext& context, const Placement& placement)
       : context_(context), placement_(placement) {}
 
-  std::optional<int> operator()(const SeasonContext& season,
+  std::optional<int> operator()(const DivisionContext& division,
                                 const std::vector<Matchup>& unplaced) {
     if (unplaced.empty()) return std::nullopt;
     if (!occupied_) {
@@ -390,11 +390,11 @@ class PlacedCause {
       for (size_t i = 0; i < placement_.slots.size(); ++i) {
         if (placement_.slots[i] == nullptr) continue;
         const Matchup& game = placement_.matchups[i];
-        occupied_->place(static_cast<int64_t>(i), *context_.seasonOf(game.seasonId), game.home,
+        occupied_->place(static_cast<int64_t>(i), *context_.divisionOf(game.divisionId), game.home,
                          game.away, *placement_.slots[i]);
       }
     }
-    return blockedByManager(context_, season, unplaced, occupied_.get());
+    return blockedByManager(context_, division, unplaced, occupied_.get());
   }
 
  private:
@@ -409,31 +409,31 @@ void writeUnmet(Writer& out, const RunContext& context, const Settlement& settle
   const Input& input = *context.input;
   PlacedCause placedCause(context, placement);
   out.beginArray();
-  for (const SeasonContext& season : context.seasons) {
-    const std::string& id = season.season->id;
+  for (const DivisionContext& division : context.divisions) {
+    const std::string& id = division.division->id;
     if (context.hasRequired) {
       int required = 0;
       std::vector<Matchup> unplaced;
       for (size_t i = 0; i < placement.matchups.size(); ++i) {
-        if (placement.matchups[i].seasonId != id) continue;
+        if (placement.matchups[i].divisionId != id) continue;
         ++required;
         if (placement.slots[i] == nullptr) unplaced.push_back(placement.matchups[i]);
       }
       if (unplaced.empty()) continue;
       Cause cause;
       const auto team =
-          settlement.provenOptimal ? placedCause(season, unplaced) : std::nullopt;
+          settlement.provenOptimal ? placedCause(division, unplaced) : std::nullopt;
       if (!settlement.provenOptimal) {
-        cause = Cause{season.index, GameKind::Required, Rule::TimeLimit, -1, required};
+        cause = Cause{division.index, GameKind::Required, Rule::TimeLimit, -1, required};
       } else if (team) {
-        cause = managerCause(season, GameKind::Required, required, *team);
+        cause = managerCause(division, GameKind::Required, required, *team);
       } else {
-        const auto exact = settlement.causes.find({season.index, GameKind::Required});
+        const auto exact = settlement.causes.find({division.index, GameKind::Required});
         cause = exact != settlement.causes.end() ? exact->second
-                                                 : requiredCause(context, season, unplaced);
+                                                 : requiredCause(context, division, unplaced);
       }
       out.beginObject();
-      out.key("seasonId").string(id);
+      out.key("divisionId").string(id);
       out.key("kind").string("required");
       out.key("required").integer(required);
       out.key("unplaced").integer(static_cast<int64_t>(unplaced.size()));
@@ -442,12 +442,12 @@ void writeUnmet(Writer& out, const RunContext& context, const Settlement& settle
       out.endObject();
       continue;
     }
-    const Targets requested = requestedTargets(season);
-    const Targets target = settlement.targets.size() > static_cast<size_t>(season.index)
-                               ? settlement.targets[season.index]
+    const Targets requested = requestedTargets(division);
+    const Targets target = settlement.targets.size() > static_cast<size_t>(division.index)
+                               ? settlement.targets[division.index]
                                : requested;
     std::vector<int> teams;
-    for (const int team : season.season->participants)
+    for (const int team : division.division->participants)
       if (context.isActive(team)) teams.push_back(team);
     for (const GameKind kind : {GameKind::Regular, GameKind::Exhibition}) {
       const bool exhibition = kind == GameKind::Exhibition;
@@ -460,7 +460,7 @@ void writeUnmet(Writer& out, const RunContext& context, const Settlement& settle
         const auto found = totals.find(team);
         if (found != totals.end()) found->second++;
       };
-      for (const FixedPoint& fixed : season.fixed) {
+      for (const FixedPoint& fixed : division.fixed) {
         const FixedGame& game = input.fixed[fixed.game];
         if (game.exhibition != exhibition) continue;
         count(game.home);
@@ -469,7 +469,7 @@ void writeUnmet(Writer& out, const RunContext& context, const Settlement& settle
       std::vector<Matchup> unplaced;
       for (size_t i = 0; i < placement.matchups.size(); ++i) {
         const Matchup& matchup = placement.matchups[i];
-        if (matchup.seasonId != id || matchup.exhibition != exhibition) continue;
+        if (matchup.divisionId != id || matchup.exhibition != exhibition) continue;
         if (placement.slots[i] == nullptr) {
           unplaced.push_back(matchup);
         } else {
@@ -482,26 +482,26 @@ void writeUnmet(Writer& out, const RunContext& context, const Settlement& settle
       Cause cause;
       // A schedule not proven the best says so, and names no other cause.
       const auto team =
-          settlement.provenOptimal ? placedCause(season, unplaced) : std::nullopt;
+          settlement.provenOptimal ? placedCause(division, unplaced) : std::nullopt;
       if (!settlement.provenOptimal) {
-        cause = Cause{season.index, kind, Rule::TimeLimit, -1, asked};
+        cause = Cause{division.index, kind, Rule::TimeLimit, -1, asked};
       } else if (team) {
-        cause = managerCause(season, kind, asked, *team);
+        cause = managerCause(division, kind, asked, *team);
       } else {
-        const auto key = std::make_pair(season.index, kind);
+        const auto key = std::make_pair(division.index, kind);
         auto memo = causeMemo.find(key);
         if (memo == causeMemo.end()) {
           const auto exact = settlement.causes.find(key);
           memo = causeMemo
                      .emplace(key, exact != settlement.causes.end()
                                        ? exact->second
-                                       : capacityCause(context, season, kind, asked))
+                                       : capacityCause(context, division, kind, asked))
                      .first;
         }
         cause = memo->second;
       }
       out.beginObject();
-      out.key("seasonId").string(id);
+      out.key("divisionId").string(id);
       out.key("kind").string(kindName(kind));
       out.key("requested").integer(asked);
       out.key("totals").beginArray();
@@ -609,11 +609,11 @@ std::string build(const std::string& text, const Solver* given, const ExactOptio
   out.endArray();
   out.key("blocking").null();
   out.key("provenOptimal").boolean(settlement.provenOptimal);
-  // What the settlement reached, each season: for tests and the log.
+  // What the settlement reached, each division: for tests and the log.
   out.key("targets").beginArray();
-  for (size_t s = 0; s < context->seasons.size() && s < settlement.targets.size(); ++s) {
+  for (size_t s = 0; s < context->divisions.size() && s < settlement.targets.size(); ++s) {
     out.beginObject();
-    out.key("seasonId").string(context->seasons[s].season->id);
+    out.key("divisionId").string(context->divisions[s].division->id);
     out.key("regular").integer(settlement.targets[s].regular);
     out.key("exhibition").integer(settlement.targets[s].exhibition);
     out.endObject();
@@ -646,11 +646,11 @@ void Session::emit(const std::string& event) const {
 namespace {
 
 void writeDetail(Writer& out, const PhaseDetail& detail) {
-  if (detail.columns < 0 && detail.rows < 0 && detail.seasonName.empty()) return;
+  if (detail.columns < 0 && detail.rows < 0 && detail.divisionName.empty()) return;
   out.key("detail").beginObject();
   if (detail.columns >= 0) out.key("columns").integer(detail.columns);
   if (detail.rows >= 0) out.key("rows").integer(detail.rows);
-  if (!detail.seasonName.empty()) out.key("seasonName").string(detail.seasonName);
+  if (!detail.divisionName.empty()) out.key("divisionName").string(detail.divisionName);
   out.endObject();
 }
 

@@ -1634,11 +1634,11 @@ describe('chat scenarios in the browser', function () {
   })
 
   /**
-   * E13: parent A reads Announcements and may react but not write; season
+   * E13: parent A reads Announcements and may react but not write; division
    * admin S posts and A, Eagles player E and the Eagles coach see it; fan F
    * has no Announcements at all.
    */
-  it('E13: Announcements, written by season staff', async function () {
+  it('E13: Announcements, written by division staff', async function () {
     const admin = await signedIn('S')
     await signIn(admin, seed, 'S')
     const chats = (await apiGet(admin, '/chat/conversations')).body as Array<{
@@ -1648,7 +1648,7 @@ describe('chat scenarios in the browser', function () {
     }>
     const announcements = chats.find(
       chat =>
-        chat.kind === 'seasonAnnouncements' &&
+        chat.kind === 'divisionAnnouncements' &&
         chat.scope?.id === seed.ids['Spring 2027']
     )!.title
     expect(announcements).matches(/^Spring 2027 - .+ Announcements$/)
@@ -1660,7 +1660,7 @@ describe('chat scenarios in the browser', function () {
     await openChat(parentA, announcements)
     await waitForText(parentA, 'Opening day is Saturday')
     expect(await parentA.$('textarea[aria-label="Message"]')).equals(null)
-    await waitForText(parentA, 'Only season staff post here')
+    await waitForText(parentA, 'Only division staff post here')
     await longPress(parentA, 'Opening day is Saturday', 'Send an emoji')
     await typeInto(parentA, 'More emoji', 'thumbs up')
     await press(parentA, 'thumbs up')
@@ -1690,7 +1690,7 @@ describe('chat scenarios in the browser', function () {
     const fanChats = (await apiGet(fan, '/chat/conversations')).body as Array<{
       kind: string
     }>
-    expect(fanChats.some(chat => chat.kind === 'seasonAnnouncements')).equals(
+    expect(fanChats.some(chat => chat.kind === 'divisionAnnouncements')).equals(
       false
     )
     expect(await bodyText(fan)).not.contains('Announcements')
@@ -1956,7 +1956,7 @@ describe('chat scenarios in the browser', function () {
       async () => (await page.$(navTabCss('search'))) ?? undefined
     )
     await search.click()
-    await typeInto(page, 'Search leagues, seasons, teams and people', 'Haw')
+    await typeInto(page, 'Search leagues, divisions, teams and people', 'Haw')
     await until(
       'the Hawks follow control',
       async () =>

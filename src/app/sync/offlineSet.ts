@@ -1,4 +1,4 @@
-import type { MyRoles, SeasonGame } from '../../common/api'
+import type { DivisionGame, MyRoles } from '../../common/api'
 import { eventInfoPath } from '../../common/api'
 import { HttpError } from '../../common/errors'
 import type {
@@ -15,7 +15,7 @@ export interface OfflineManifestGame {
   homeTeamId: string
   awayTeamId: string
   started: boolean
-  schedule: SeasonGame | null
+  schedule: DivisionGame | null
 }
 
 /** What `GET /me/offline-scoring` answers. */
@@ -54,7 +54,7 @@ export interface OfflineSetHost {
   storedGames: () => Promise<string[]>
   /** Lists these games on the stored first page of Upcoming, or of Past. */
   keepSchedule: (
-    games: SeasonGame[],
+    games: DivisionGame[],
     window: 'upcoming' | 'past'
   ) => Promise<void>
   loadState: () => Promise<OfflineSetState | undefined>

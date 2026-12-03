@@ -2,6 +2,7 @@ import React, { useCallback, useRef, useState } from 'react'
 import { Pressable, ScrollView, Text, View } from 'react-native'
 
 import {
+  asDivisionSummary,
   asTeamSummary,
   asUserMatch,
   type TeamStationClient
@@ -117,9 +118,21 @@ const spacingTeams = [
     shortName: null,
     logoPath: null,
     logoUrl: null,
-    record: { w: 3, l: 2, t: 0, seasonName: 'Example Season' }
+    record: { w: 3, l: 2, t: 0, divisionName: 'Example Division' }
   })
 )
+
+const spacingDivision = asDivisionSummary({
+  id: 'sea_spacing',
+  leagueId: null,
+  name: 'Example Division',
+  year: 2026,
+  term: null,
+  ageGroup: null,
+  teams: spacingTeams.length,
+  games: 0,
+  videos: 0
+})
 
 const homeClient = {
   teams: async () => spacingTeams,
@@ -129,7 +142,7 @@ const homeClient = {
       direct: true,
       source: 'member'
     })),
-    seasons: [],
+    divisions: [{ ...spacingDivision, direct: true, source: 'member' }],
     leagues: []
   }),
   guardedPlayers: async () => [
@@ -140,7 +153,7 @@ const homeClient = {
       externalIds: []
     })
   ],
-  seasons: async () => [],
+  divisions: async () => [],
   recentGame: async () => null,
   liveNow: async () => []
 } as unknown as TeamStationClient
@@ -214,8 +227,8 @@ export function CardSpacingFixture(): React.ReactElement {
             onOpenTeam={team => {
               go(team.name)
             }}
-            onOpenSeason={() => {
-              go('Season')
+            onOpenDivision={() => {
+              go('Division')
             }}
             onOpenGame={() => {
               go('Game')
@@ -269,7 +282,7 @@ export function CardSpacingFixture(): React.ReactElement {
                 <ChildCard
                   id="sea_comets"
                   title="Comets"
-                  subtitle="Example season"
+                  subtitle="Example division"
                   footer="Example locality"
                   imageUrl={null}
                   onPress={() => {

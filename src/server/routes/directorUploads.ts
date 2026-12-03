@@ -900,7 +900,7 @@ async function replaceCovered(
     })
     .where('id', 'in', replaced)
     .execute()
-  // The game's videos changed, which its season's row counts.
+  // The game's videos changed, which its division's row counts.
   await noteGameFigures(db, gameId)
   return replaced
 }

@@ -5,6 +5,7 @@ import { Client } from 'pg'
 import { base64url } from 'rfc4648'
 
 import { verifiedPrefix } from '../../common/chatCrypto/logHash'
+import { CHAT_KINDS_HEADER, NEWER_CHAT_KINDS } from '../../common/chatKinds'
 import { makeId } from '../../common/ids'
 import { userIdOfValue } from '../../common/userId'
 import { closeInto } from '../admin/people'
@@ -29,7 +30,7 @@ import { linkGuardian, unlinkGuardian } from '../people/guardians'
 
 const ALL_STAFF = 'Spring 2027 - Harbor League All Staff'
 const ANNOUNCEMENTS = 'Spring 2027 - Harbor League Announcements'
-const SEASON_STAFF = 'Spring 2027 - Harbor League Staff'
+const DIVISION_STAFF = 'Spring 2027 - Harbor League Staff'
 
 describe('chat routes and the DM rules (U5)', function () {
   this.timeout(120000)
@@ -302,10 +303,10 @@ describe('chat routes and the DM rules (U5)', function () {
         ANNOUNCEMENTS,
         'Harbor League Org',
         'Hawks Members',
-        SEASON_STAFF
+        DIVISION_STAFF
       ],
-      S: [ALL_STAFF, ANNOUNCEMENTS, SEASON_STAFF],
-      K: [ALL_STAFF, ANNOUNCEMENTS, SEASON_STAFF],
+      S: [ALL_STAFF, ANNOUNCEMENTS, DIVISION_STAFF],
+      K: [ALL_STAFF, ANNOUNCEMENTS, DIVISION_STAFF],
       Z: [],
       Ha: staff('Hawks'),
       Hc: staff('Hawks'),
@@ -357,7 +358,7 @@ describe('chat routes and the DM rules (U5)', function () {
       }
       const a = await list('A')
       expect(a[ANNOUNCEMENTS]).to.include({
-        kind: 'seasonAnnouncements',
+        kind: 'divisionAnnouncements',
         canPost: false,
         canModerate: false,
         locked: false,
@@ -387,6 +388,35 @@ describe('chat routes and the DM rules (U5)', function () {
         id: fixture.seed.leagueId
       })
       expect(l['Harbor League Org'].scopeName).equals('Harbor League')
+    })
+
+    it('leaves the division chats out for a build that does not name their kinds, which would fail on them', async function () {
+      const list = async (who: string, header?: string): Promise<string[]> => {
+        const response = await fetch(`${fixture.api}/chat/conversations`, {
+          headers: {
+            authorization: `Bearer ${fixture.tokenOf(who)}`,
+            ...(header == null ? {} : { [CHAT_KINDS_HEADER]: header })
+          }
+        })
+        expect(response.status).equals(200)
+        return ((await response.json()) as Array<{ title: string | null }>)
+          .map(chat => chat.title ?? 'DM')
+          .sort()
+      }
+      // A 1.x build: no header, or only the newer kinds it knew.
+      expect(await list('S')).deep.equals([])
+      expect(await list('S', 'leagueUmpires')).deep.equals([])
+      expect(await list('L')).deep.equals([
+        'Harbor League Org',
+        'Hawks Members'
+      ])
+      // 2.0 names all three, as the app's client does.
+      expect(await list('S', NEWER_CHAT_KINDS.join(','))).deep.equals(
+        [ALL_STAFF, ANNOUNCEMENTS, DIVISION_STAFF].sort()
+      )
+      expect(await list('S', 'divisionAnnouncements')).deep.equals([
+        ANNOUNCEMENTS
+      ])
     })
 
     it('lists members with labels, never the player without an account', async function () {
@@ -439,11 +469,11 @@ describe('chat routes and the DM rules (U5)', function () {
       expect(byKey.A).to.include({ label: 'Member' })
       expect(byKey.Hk).to.include({ label: 'Scorekeeper' })
 
-      const season = await chatId('Hc', ALL_STAFF)
+      const division = await chatId('Hc', ALL_STAFF)
       const all = await call(
         'Hc',
         'GET',
-        `/chat/conversations/${season}/members`
+        `/chat/conversations/${division}/members`
       )
       const labels = Object.fromEntries(
         (
@@ -459,7 +489,7 @@ describe('chat routes and the DM rules (U5)', function () {
       )
       expect(labels).to.include({
         L: 'League · Player · Hawks',
-        S: 'Season staff',
+        S: 'Division staff',
         Hc: 'Coach · Hawks',
         Ha: 'Admin · Hawks'
       })
@@ -602,7 +632,7 @@ describe('chat routes and the DM rules (U5)', function () {
   })
 
   describe('naming people in a DM', function () {
-    it('lets P be named by guardians, their team’s coaches and admins, and season-mates their age', async function () {
+    it('lets P be named by guardians, their team’s coaches and admins, and division-mates their age', async function () {
       for (const who of ['G1', 'Hc', 'Ha', 'E']) {
         const answer = await dm(who, ['P'])
         expect(answer.status, `${who}: ${JSON.stringify(answer.body)}`).equals(
@@ -618,7 +648,7 @@ describe('chat routes and the DM rules (U5)', function () {
       }
     })
 
-    it('refuses P to parents, fans, scorekeepers, season and league staff, and an adult player with no birth month', async function () {
+    it('refuses P to parents, fans, scorekeepers, division and league staff, and an adult player with no birth month', async function () {
       for (const who of ['A', 'F', 'Ec', 'Ea', 'Hk', 'Hs', 'S', 'K', 'L']) {
         const answer = await dm(who, ['P'])
         refusedAs(answer, 'notCandidate')
@@ -647,7 +677,7 @@ describe('chat routes and the DM rules (U5)', function () {
       refusedAs(await dm('R', ['Hc']), 'underAge')
     })
 
-    it('lets fan F be named by Hawks staff, season staff, All Staff and the league', async function () {
+    it('lets fan F be named by Hawks staff, division staff, All Staff and the league', async function () {
       for (const who of ['Hc', 'S', 'Ec', 'L']) {
         const answer = await dm(who, ['F'])
         expect(answer.status, who).equals(201)
@@ -828,7 +858,7 @@ describe('chat routes and the DM rules (U5)', function () {
       expect(hc).not.includes('R')
       expect(hc).not.includes('D')
       // Parents share Hawks Members with P but the pair rule keeps them
-      // out; P's coaches and admins, guardians and season-mates of their age
+      // out; P's coaches and admins, guardians and division-mates of their age
       // may name P, so P may name them back.
       expect(await names('P')).deep.equals(['E', 'G1', 'G2', 'Ha', 'Hc'].sort())
       const under13 = await call('R', 'GET', '/chat/dm-candidates?q=')
@@ -1198,7 +1228,7 @@ describe('chat routes and the DM rules (U5)', function () {
       expect(withStaff.status).equals(201)
       expect(withStaff.body.memberCount).equals(3)
 
-      // A scorekeeper, or season staff, is no staff of P's at all.
+      // A scorekeeper, or division staff, is no staff of P's at all.
       refusedAs(await dm('Hc', ['P', 'Hk']), 'notCandidate')
       refusedAs(await dm('Hc', ['P', 'K']), 'notCandidate')
     })
@@ -1212,7 +1242,7 @@ describe('chat routes and the DM rules (U5)', function () {
       expect(p.status).equals(201)
     })
 
-    it('takes a season-mate no more than 4 years older as P’s peer, needing nobody beside them', async function () {
+    it('takes a division-mate no more than 4 years older as P’s peer, needing nobody beside them', async function () {
       // P was born 15 years and a month before the seed ran.
       const born = (years: number): { year: number; month: number } => {
         const at = fixture.now
@@ -1270,7 +1300,7 @@ describe('chat routes and the DM rules (U5)', function () {
       expect(await adults('Ha')).deep.equals(
         ['B Family', 'G1 Guardian', 'G2 Guardian', 'Hc Coach · Hawks'].sort()
       )
-      // Season staff, the league and scorekeepers are no included adults.
+      // Division staff, the league and scorekeepers are no included adults.
       expect(await adults('Hc', 'keeper')).deep.equals([])
       expect(await adults('Hc', 'sam')).deep.equals([])
       expect(await adults('Hc', 'lena')).deep.equals([])

@@ -25,7 +25,7 @@ import { statsRoutes } from './stats'
 // One player's figures, asked for the way the page asks for them.
 //
 // The filter is the thing a reader touches, so it is the thing under test: a
-// season, a team, a year, a career, and the answer a filter that matches
+// division, a team, a year, a career, and the answer a filter that matches
 // nothing gives. The rows are written straight into `game_player_stats`
 // because what is being tested is the reading of them: the counting belongs
 // to the stats engine that writes them.
@@ -34,8 +34,8 @@ const adminUrl = testDatabaseUrl
 const scratchName = `teamstation_statsroute_${Date.now()}`
 const scratchUrl = adminUrl.replace(/\/[^/]*$/, `/${scratchName}`)
 
-const spring = makeId('season')
-const fall = makeId('season')
+const spring = makeId('division')
+const fall = makeId('division')
 const hawks = makeId('team')
 const ravens = makeId('team')
 const legacyOf = new Map<number, string>()
@@ -54,7 +54,7 @@ const jordan = mintUser()
 const jordanClosed = mintUser()
 const stranger = mintUser()
 const teammate = mintUser()
-const seasonFan = mintUser()
+const divisionFan = mintUser()
 const hawksFan = mintUser()
 
 describe('one player’s figures', function () {
@@ -100,7 +100,7 @@ describe('one player’s figures', function () {
     db = new Kysely<Database>({ dialect: new PostgresDialect({ pool }) })
 
     await db
-      .insertInto('seasons')
+      .insertInto('divisions')
       .values([
         {
           starts_on: `2026-03-01`,
@@ -147,10 +147,10 @@ describe('one player’s figures', function () {
       }
     ])
 
-    // One game in each season, for a different one of his two rows.
+    // One game in each division, for a different one of his two rows.
     const games = [
-      { id: makeId('game'), season: spring, team: hawks, user: jordan },
-      { id: makeId('game'), season: fall, team: ravens, user: jordanClosed }
+      { id: makeId('game'), division: spring, team: hawks, user: jordan },
+      { id: makeId('game'), division: fall, team: ravens, user: jordanClosed }
     ]
     for (const game of games) {
       await db
@@ -159,9 +159,9 @@ describe('one player’s figures', function () {
           id: game.id,
           home_team_id: game.team,
           away_team_id: game.team === hawks ? ravens : hawks,
-          season_id: game.season,
+          division_id: game.division,
           start_at: new Date(
-            game.season === spring
+            game.division === spring
               ? '2026-05-16T18:00:00Z'
               : '2025-10-04T18:00:00Z'
           ),
@@ -239,10 +239,10 @@ describe('one player’s figures', function () {
     expect(body.games).equals(2)
   })
 
-  it('offers every season, team and year they have, newest first', async function () {
+  it('offers every division, team and year they have, newest first', async function () {
     if (db == null) this.skip()
     const { body } = await ask(`/players/${userIdOfGumbo(jordan)}/stats`)
-    expect(body.options.seasons.map((s: any) => s.name)).deep.equals([
+    expect(body.options.divisions.map((s: any) => s.name)).deep.equals([
       'Spring 2026',
       'Fall 2025'
     ])
@@ -253,16 +253,16 @@ describe('one player’s figures', function () {
     expect(body.options.years).deep.equals([2026, 2025])
   })
 
-  it('narrows to a season, and keeps offering the others', async function () {
+  it('narrows to a division, and keeps offering the others', async function () {
     if (db == null) this.skip()
     const { body } = await ask(
-      `/players/${userIdOfGumbo(jordan)}/stats?seasonId=${spring}`
+      `/players/${userIdOfGumbo(jordan)}/stats?divisionId=${spring}`
     )
     expect(body.games).equals(1)
     expect(body.batting.ab).equals(3)
     // The choice on offer must not collapse to the one already made, or there
-    // is no way back to the other season.
-    expect(body.options.seasons.length).equals(2)
+    // is no way back to the other division.
+    expect(body.options.divisions.length).equals(2)
   })
 
   it('narrows to a team and to a year', async function () {
@@ -308,10 +308,10 @@ describe('one player’s figures', function () {
     expect(status).equals(404)
   })
 
-  it('divides an ERA by the season’s innings, else its league’s, else six', async function () {
+  it('divides an ERA by the division’s innings, else its league’s, else six', async function () {
     if (db == null) return this.skip()
     const divisor = async (): Promise<number[]> =>
-      (await statRows(db!, { seasonId: spring })).map(row => row.eraInnings)
+      (await statRows(db!, { divisionId: spring })).map(row => row.eraInnings)
     const league = makeId('league')
     await db
       .insertInto('leagues')
@@ -319,7 +319,7 @@ describe('one player’s figures', function () {
       .execute()
     try {
       await db
-        .updateTable('seasons')
+        .updateTable('divisions')
         .set({ era_innings: null, league_id: league })
         .where('id', '=', spring)
         .execute()
@@ -333,14 +333,14 @@ describe('one player’s figures', function () {
       expect(await divisor()).deep.equals([7])
 
       await db
-        .updateTable('seasons')
+        .updateTable('divisions')
         .set({ era_innings: 5 })
         .where('id', '=', spring)
         .execute()
       expect(await divisor()).deep.equals([5])
     } finally {
       await db
-        .updateTable('seasons')
+        .updateTable('divisions')
         .set({ era_innings: 6, league_id: null })
         .where('id', '=', spring)
         .execute()
@@ -365,8 +365,8 @@ describe('one player’s figures', function () {
           display_name: 'Hawks Parent'
         },
         {
-          id: userIdOfGumbo(seasonFan),
-          legacyId: legacyId(seasonFan),
+          id: userIdOfGumbo(divisionFan),
+          legacyId: legacyId(divisionFan),
           display_name: 'Fall Watcher'
         }
       ])
@@ -380,11 +380,11 @@ describe('one player’s figures', function () {
         })
         .execute()
       await db
-        .insertInto('season_members')
+        .insertInto('division_members')
         .values({
-          id: makeId('seasonMember'),
-          user_id: userIdOfGumbo(seasonFan),
-          season_id: fall,
+          id: makeId('divisionMember'),
+          user_id: userIdOfGumbo(divisionFan),
+          division_id: fall,
           joined_at: now
         })
         .execute()
@@ -395,7 +395,7 @@ describe('one player’s figures', function () {
             id: springGame,
             home_team_id: hawks,
             away_team_id: ravens,
-            season_id: spring,
+            division_id: spring,
             start_at: new Date('2026-05-20T18:00:00Z'),
             status: 'final'
           },
@@ -403,7 +403,7 @@ describe('one player’s figures', function () {
             id: fallGame,
             home_team_id: ravens,
             away_team_id: hawks,
-            season_id: fall,
+            division_id: fall,
             start_at: new Date('2025-10-10T18:00:00Z'),
             status: 'final'
           }
@@ -474,7 +474,7 @@ describe('one player’s figures', function () {
         eventType: 'single',
         rbi: 1,
         role: 'batter',
-        seasonId: spring,
+        divisionId: spring,
         startTime: '2026-05-20T18:30:00.000Z'
       })
       for (const row of answer.body) {
@@ -539,8 +539,8 @@ describe('one player’s figures', function () {
       }
     })
 
-    it('narrows to a season and to an event type', async function () {
-      expect((await plays(`?seasonId=${fall}`)).ids).deep.equals([double])
+    it('narrows to a division and to an event type', async function () {
+      expect((await plays(`?divisionId=${fall}`)).ids).deep.equals([double])
       expect((await plays('?eventType=single')).ids).deep.equals([single])
       expect((await plays('?role=pitcher')).ids).deep.equals([])
     })
@@ -570,9 +570,9 @@ describe('one player’s figures', function () {
       }
     })
 
-    it('shows another reader only the plays of teams and seasons they see', async function () {
+    it('shows another reader only the plays of teams and divisions they see', async function () {
       expect((await plays('', teammate)).ids).deep.equals([single])
-      expect((await plays('', seasonFan)).ids).deep.equals([double])
+      expect((await plays('', divisionFan)).ids).deep.equals([double])
       const hidden = await plays('', stranger)
       expect(hidden.status).equals(200)
       expect(hidden.ids).deep.equals([])
@@ -598,7 +598,7 @@ describe('one player’s figures', function () {
           id: relief,
           home_team_id: ravens,
           away_team_id: hawks,
-          season_id: spring,
+          division_id: spring,
           start_at: new Date('2026-05-30T18:00:00Z'),
           status: 'final'
         })
@@ -661,7 +661,7 @@ describe('one player’s figures', function () {
       const [hawksRow] = body.splits.pitching
       expect(hawksRow.split).deep.include({
         teamId: hawks,
-        seasonName: 'Spring 2026',
+        divisionName: 'Spring 2026',
         gameId: null,
         startAt: '2026-05-30T18:00:00.000Z',
         opponentName: null,
@@ -698,11 +698,11 @@ describe('one player’s figures', function () {
       )
     })
 
-    it('splits a season, a team and a year into a row per game, newest first, with the opponent and side', async function () {
+    it('splits a division, a team and a year into a row per game, newest first, with the opponent and side', async function () {
       if (db == null) return this.skip()
       const player = userIdOfGumbo(jordan)
       for (const filter of [
-        `seasonId=${spring}`,
+        `divisionId=${spring}`,
         `teamId=${hawks}`,
         'year=2026'
       ]) {
@@ -715,7 +715,7 @@ describe('one player’s figures', function () {
           {
             teamId: hawks,
             teamName: 'Alta Hawks',
-            seasonName: 'Spring 2026',
+            divisionName: 'Spring 2026',
             gameId: relief,
             startAt: '2026-05-30T18:00:00.000Z',
             opponentName: 'Ravens',
@@ -724,7 +724,7 @@ describe('one player’s figures', function () {
           {
             teamId: hawks,
             teamName: 'Alta Hawks',
-            seasonName: 'Spring 2026',
+            divisionName: 'Spring 2026',
             gameId: body.splits.batting[0].split.gameId,
             startAt: '2026-05-16T18:00:00.000Z',
             opponentName: 'Ravens',

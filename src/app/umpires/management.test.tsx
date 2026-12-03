@@ -1,4 +1,4 @@
-/* eslint-disable @typescript-eslint/unbound-method -- The season order tests swap an AccessibilityInfo function and put it back. */
+/* eslint-disable @typescript-eslint/unbound-method -- The division order tests swap an AccessibilityInfo function and put it back. */
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
@@ -7,9 +7,9 @@ import { AccessibilityInfo } from 'react-native'
 
 import { TeamStationClient } from '../../common/api'
 import type {
+  UmpireDivision,
   UmpireLevel,
-  UmpirePerson,
-  UmpireSeason
+  UmpirePerson
 } from '../../common/umpires'
 import { CoverableScene, coverAndReveal } from '../../test/coverableScene'
 import { responderDrag } from '../../test/responderDrag'
@@ -27,7 +27,7 @@ import {
 } from './LeagueUmpiresScreen'
 import { UmpireLevelsScreen } from './UmpireLevelsScreen'
 import {
-  moveSeason,
+  moveDivision,
   UmpireRequirementsScreen
 } from './UmpireRequirementsScreen'
 import { UmpireSettingsCard } from './UmpireSettingsCard'
@@ -74,7 +74,7 @@ describe('management.test.tsx', () => {
     client: TeamStationClient
     levels: UmpireLevel[]
     people: UmpirePerson[]
-    seasons: UmpireSeason[]
+    divisions: UmpireDivision[]
     changes: unknown[]
   } {
     const client = new TeamStationClient({ baseUrl: '/api/v1' })
@@ -95,7 +95,7 @@ describe('management.test.tsx', () => {
         certifications: fixtureCertifications('majors', true, false)
       }
     ]
-    const seasons: UmpireSeason[] = [
+    const divisions: UmpireDivision[] = [
       {
         id: 'spring',
         name: 'Spring',
@@ -120,7 +120,7 @@ describe('management.test.tsx', () => {
               certifications: []
             }
           ]
-    client.umpireRequirements = async () => seasons
+    client.umpireRequirements = async () => divisions
     client.addUmpireLevel = async (_league, name) => {
       const level = { id: name, name, position: levels.length, inUse: false }
       levels.push(level)
@@ -175,7 +175,7 @@ describe('management.test.tsx', () => {
         1
       )
     }
-    return { client, levels, people, seasons, changes }
+    return { client, levels, people, divisions, changes }
   }
   it('preserves labeled checkbox rendering and disabled selection behavior', async () => {
     let presses = 0
@@ -280,7 +280,7 @@ describe('management.test.tsx', () => {
     await press('Remove type')
     expect(types).length(1)
   })
-  it('enables the season requirements on coming back with a level and a type', async () => {
+  it('enables the division requirements on coming back with a level and a type', async () => {
     const f = fixture()
     let levels = 0
     const umpireLevels = f.client.umpireLevels.bind(f.client)
@@ -302,7 +302,7 @@ describe('management.test.tsx', () => {
     expect(levels).equals(2)
   })
 
-  it('reads the seasons again on coming back from an edit', async () => {
+  it('reads the divisions again on coming back from an edit', async () => {
     const f = fixture()
     const umpireRequirements = f.client.umpireRequirements.bind(f.client)
     let reads = 0
@@ -325,12 +325,12 @@ describe('management.test.tsx', () => {
     expect(target('Select Spring').getAttribute('aria-checked')).equals('true')
     await coverAndReveal()
     expect(reads).equals(2)
-    // What was ticked went to that edit: the next season starts clean.
+    // What was ticked went to that edit: the next division starts clean.
     expect(target('Select Spring').getAttribute('aria-checked')).equals('false')
     expect(document.body.textContent).not.contains('Next')
   })
 
-  it('hides Next until selection and applies above the chosen seasons', async () => {
+  it('hides Next until selection and applies above the chosen divisions', async () => {
     const f = fixture()
     let chosen: string[] = []
     await mount(
@@ -362,7 +362,7 @@ describe('management.test.tsx', () => {
       <UmpireRequirementsScreen
         client={f.client}
         league="demo"
-        seasonIds={chosen}
+        divisionIds={chosen}
         onNext={() => undefined}
         onApplied={() => {
           applied = true
@@ -385,7 +385,7 @@ describe('management.test.tsx', () => {
     await press('Done')
     expect(
       document.body.textContent!.indexOf(
-        'Apply umpire requirements to the below seasons'
+        'Apply umpire requirements to the below divisions'
       )
     ).lessThan(document.body.textContent!.indexOf('Spring'))
     await act(async () => {
@@ -394,7 +394,7 @@ describe('management.test.tsx', () => {
           <UmpireRequirementsScreen
             client={f.client}
             league="demo"
-            seasonIds={[...chosen]}
+            divisionIds={[...chosen]}
             onNext={() => undefined}
             onApplied={() => {
               applied = true
@@ -403,11 +403,11 @@ describe('management.test.tsx', () => {
         </ThemeProvider>
       )
     })
-    await press('Apply umpire requirements to the below seasons')
+    await press('Apply umpire requirements to the below divisions')
     expect(applied).equals(true)
     expect(f.changes).deep.equals([
       {
-        seasonIds: ['spring'],
+        divisionIds: ['spring'],
         levelId: 'majors',
         types: fixtureCounts(false, 1, 1)
       }
@@ -451,9 +451,9 @@ describe('management.test.tsx', () => {
     await press('Remove notes type')
     expect(notes).length(0)
   })
-  it('summarizes saved per-type requirements on the season list', async () => {
+  it('summarizes saved per-type requirements on the division list', async () => {
     const f = fixture()
-    f.seasons[0].requirement = {
+    f.divisions[0].requirement = {
       levelId: 'majors',
       levelName: 'majors',
       types: fixtureCounts(true, 2, 1)
@@ -469,7 +469,7 @@ describe('management.test.tsx', () => {
     expect(document.body.textContent).contains('Plate: 1 required, 0 optional')
     expect(document.body.textContent).contains('Field: 2 required, 1 optional')
     const details = document.querySelector(
-      '[data-testid="season-requirements-spring"]'
+      '[data-testid="division-requirements-spring"]'
     )!
     expect(details.parentElement?.textContent).contains('Spring')
     expect(
@@ -651,7 +651,7 @@ describe('management.test.tsx', () => {
     await press('Enable Team Credits')
     for (const label of [
       'Manage Umpire Levels',
-      'Set Season Requirements',
+      'Set Division Requirements',
       'Manage Umpires',
       'Umpire schedule'
     ])
@@ -720,9 +720,9 @@ describe('management.test.tsx', () => {
       />
     )
     expect(
-      target('Set Season Requirements').getAttribute('aria-disabled')
+      target('Set Division Requirements').getAttribute('aria-disabled')
     ).equals('true')
-    await press('Set Season Requirements')
+    await press('Set Division Requirements')
     expect(opened).deep.equals([])
     expect(
       target('Manage Umpire Levels').getAttribute('aria-disabled')
@@ -822,12 +822,12 @@ describe('management.test.tsx', () => {
     expect(f.changes.length).equals(1)
   })
 
-  describe('the league’s season order', () => {
+  describe('the league’s division order', () => {
     const reduceMotion = AccessibilityInfo.isReduceMotionEnabled
     afterEach(() => {
       AccessibilityInfo.isReduceMotionEnabled = reduceMotion
     })
-    function season(id: string, name: string): UmpireSeason {
+    function division(id: string, name: string): UmpireDivision {
       return {
         id,
         name,
@@ -838,21 +838,21 @@ describe('management.test.tsx', () => {
         priority: null
       }
     }
-    /** Three seasons, and every order saved. */
-    async function threeSeasons(
+    /** Three divisions, and every order saved. */
+    async function threeDivisions(
       motion: 'reduced' | 'full' = 'reduced'
     ): Promise<{ f: ReturnType<typeof fixture>; saves: string[][] }> {
       AccessibilityInfo.isReduceMotionEnabled = async () => motion === 'reduced'
       const f = fixture()
-      f.seasons.push(season('summer', 'Summer'), season('fall', 'Fall'))
+      f.divisions.push(division('summer', 'Summer'), division('fall', 'Fall'))
       const saves: string[][] = []
-      f.client.setUmpireSeasonPriority = async (_league, ids) => {
+      f.client.setUmpireDivisionPriority = async (_league, ids) => {
         saves.push(ids)
         const saved = ids.map((id, i) => ({
-          ...f.seasons.find(s => s.id === id)!,
+          ...f.divisions.find(s => s.id === id)!,
           priority: i + 1
         }))
-        f.seasons.splice(0, f.seasons.length, ...saved)
+        f.divisions.splice(0, f.divisions.length, ...saved)
         return saved
       }
       await mount(
@@ -869,12 +869,12 @@ describe('management.test.tsx', () => {
     }
     function names(): string[] {
       return [
-        ...document.querySelectorAll('[data-testid^="season-requirements-"]')
+        ...document.querySelectorAll('[data-testid^="division-requirements-"]')
       ].map(n => n.parentElement!.firstElementChild!.textContent!)
     }
     function sortButton(): HTMLElement {
       return document.querySelector<HTMLElement>(
-        '[data-testid="season-priority-sort"]'
+        '[data-testid="division-priority-sort"]'
       )!
     }
     async function sort(): Promise<void> {
@@ -891,19 +891,19 @@ describe('management.test.tsx', () => {
     }
     function row(index: number): HTMLElement {
       return document.querySelector<HTMLElement>(
-        `[data-roster-target="season-${index}"]`
+        `[data-roster-target="division-${index}"]`
       )!
     }
-    it('puts a season at an insertion point, counted in the list as it stands', () => {
-      expect(moveSeason(['a', 'b', 'c'], 1, 0)).deep.equals(['b', 'a', 'c'])
-      expect(moveSeason(['a', 'b', 'c'], 0, 3)).deep.equals(['b', 'c', 'a'])
-      expect(moveSeason(['a', 'b', 'c'], 0, 2)).deep.equals(['b', 'a', 'c'])
-      expect(moveSeason(['a', 'b', 'c'], 2, -4)).deep.equals(['c', 'a', 'b'])
-      expect(moveSeason(['a', 'b', 'c'], 1, 9)).deep.equals(['a', 'c', 'b'])
+    it('puts a division at an insertion point, counted in the list as it stands', () => {
+      expect(moveDivision(['a', 'b', 'c'], 1, 0)).deep.equals(['b', 'a', 'c'])
+      expect(moveDivision(['a', 'b', 'c'], 0, 3)).deep.equals(['b', 'c', 'a'])
+      expect(moveDivision(['a', 'b', 'c'], 0, 2)).deep.equals(['b', 'a', 'c'])
+      expect(moveDivision(['a', 'b', 'c'], 2, -4)).deep.equals(['c', 'a', 'b'])
+      expect(moveDivision(['a', 'b', 'c'], 1, 9)).deep.equals(['a', 'c', 'b'])
       const list = ['a']
-      expect(moveSeason(list, 3, 0)).equals(list)
+      expect(moveDivision(list, 3, 0)).equals(list)
     })
-    it('offers Sort on a list of two or more seasons, not on one nor on the edit', async () => {
+    it('offers Sort on a list of two or more divisions, not on one nor on the edit', async () => {
       const f = fixture()
       await mount(
         <UmpireRequirementsScreen
@@ -914,7 +914,7 @@ describe('management.test.tsx', () => {
         />
       )
       expect(sortButton()).equals(null)
-      f.seasons.push(season('summer', 'Summer'))
+      f.divisions.push(division('summer', 'Summer'))
       await mount(
         <UmpireRequirementsScreen
           client={f.client}
@@ -923,11 +923,11 @@ describe('management.test.tsx', () => {
           onApplied={() => undefined}
         />
       )
-      expect(sortButton().getAttribute('aria-label')).equals('Sort seasons')
+      expect(sortButton().getAttribute('aria-label')).equals('Sort divisions')
       expect(sortButton().textContent).equals('Sort')
       // At the list's upper right: after the line above the list, before it.
       const text = document.body.textContent!
-      expect(text.indexOf('Select seasons to apply umpire needs.')).lessThan(
+      expect(text.indexOf('Select divisions to apply umpire needs.')).lessThan(
         text.indexOf('Sort')
       )
       expect(text.indexOf('Sort')).lessThan(text.indexOf('Spring'))
@@ -935,7 +935,7 @@ describe('management.test.tsx', () => {
         <UmpireRequirementsScreen
           client={f.client}
           league="demo"
-          seasonIds={['spring', 'summer']}
+          divisionIds={['spring', 'summer']}
           onNext={() => undefined}
           onApplied={() => undefined}
         />
@@ -944,7 +944,7 @@ describe('management.test.tsx', () => {
       expect(sortButton()).equals(null)
     })
     it('shows grips, a red Cancel and Save, and hides the checkboxes and Next', async () => {
-      await threeSeasons()
+      await threeDivisions()
       await press('Select Spring')
       expect(document.body.textContent).contains('Next')
       expect(document.querySelectorAll('[data-roster-grip]')).length(0)
@@ -953,26 +953,26 @@ describe('management.test.tsx', () => {
       for (const name of ['Spring', 'Summer', 'Fall']) {
         expect(target(`Drag ${name}`).textContent).equals('≡')
         expect(target(`Reorder ${name}`).getAttribute('role')).equals('group')
-        // A screen reader is told it moves a season, not a lineup row.
+        // A screen reader is told it moves a division, not a lineup row.
         expect(
           target(`Reorder ${name}`).getAttribute('aria-roledescription')
-        ).equals('draggable season row')
+        ).equals('draggable division row')
       }
       expect(document.querySelector('[aria-label^="Select "]')).equals(null)
       expect(document.body.textContent).not.contains('Next')
       expect(sortButton().textContent).equals('Cancel')
       expect(sortButton().getAttribute('aria-label')).equals(
-        'Cancel sorting seasons'
+        'Cancel sorting divisions'
       )
       const cancel = [...sortButton().querySelectorAll('div')].find(
         n => n.textContent === 'Cancel' && n.children.length === 0
       )!
       expect(getComputedStyle(cancel).color).equals('rgb(186, 26, 26)')
       const save = document.querySelector<HTMLElement>(
-        '[data-testid="season-priority-save"]'
+        '[data-testid="division-priority-save"]'
       )!
       expect(save.textContent).equals('Save')
-      expect(save.getAttribute('aria-label')).equals('Save the season order')
+      expect(save.getAttribute('aria-label')).equals('Save the division order')
       expect(getComputedStyle(save).alignSelf).equals('flex-start')
       // Below the list.
       expect(
@@ -988,7 +988,7 @@ describe('management.test.tsx', () => {
       expect(document.body.textContent).contains('Next')
     })
     it('slides the grips in when motion is not reduced', async () => {
-      await threeSeasons('full')
+      await threeDivisions('full')
       await sort()
       expect(document.querySelectorAll('[data-roster-grip]')).length(3)
       await act(async () => {
@@ -996,8 +996,8 @@ describe('management.test.tsx', () => {
       })
       expect(target('Drag Spring').textContent).equals('≡')
     })
-    it('moves a season with the keyboard: Space, an arrow, Enter', async () => {
-      const { saves } = await threeSeasons()
+    it('moves a division with the keyboard: Space, an arrow, Enter', async () => {
+      const { saves } = await threeDivisions()
       await sort()
       await key(row(2), ' ')
       await key(row(2), 'ArrowUp')
@@ -1008,11 +1008,11 @@ describe('management.test.tsx', () => {
       await key(row(0), 'ArrowDown')
       await key(row(0), 'Enter')
       expect(names()).deep.equals(['Fall', 'Summer', 'Spring'])
-      await press('Save the season order')
+      await press('Save the division order')
       expect(saves).deep.equals([['fall', 'summer', 'spring']])
     })
-    it('drops a dragged season before or after a row', async () => {
-      const { saves } = await threeSeasons()
+    it('drops a dragged division before or after a row', async () => {
+      const { saves } = await threeDivisions()
       await sort()
       const box = (index: number): DOMRect => {
         const rect = { x: 0, y: index * 60, width: 300, height: 56 }
@@ -1075,59 +1075,59 @@ describe('management.test.tsx', () => {
         })
       }
       // Fall, the last, onto the top of the first row: first.
-      // The insertion line is a season's, not a lineup's.
+      // The insertion line is a division's, not a lineup's.
       let insertions: Array<string | null> = []
       await drag(2, { x: 20, y: 4 }, () => {
         insertions = [
           ...document.querySelectorAll('[aria-label$="insertion point"]')
         ].map(n => n.getAttribute('aria-label'))
       })
-      expect(insertions).deep.equals(['Season insertion point'])
+      expect(insertions).deep.equals(['Division insertion point'])
       expect(names()).deep.equals(['Fall', 'Spring', 'Summer'])
       // Fall again, onto the lower half of the last row, which has risen
       // into the lifted card's place: last.
       await drag(0, { x: 20, y: 100 })
       expect(names()).deep.equals(['Spring', 'Summer', 'Fall'])
-      await press('Save the season order')
+      await press('Save the division order')
       expect(saves).deep.equals([['spring', 'summer', 'fall']])
     })
     it('saves the working order and shows the order the server answers', async () => {
-      const { f, saves } = await threeSeasons()
-      f.client.setUmpireSeasonPriority = async (_league, ids) => {
+      const { f, saves } = await threeDivisions()
+      f.client.setUmpireDivisionPriority = async (_league, ids) => {
         saves.push(ids)
         // The server's answer, whatever was asked, is what the list shows.
-        return [season('fall', 'Fall'), season('spring', 'Spring')]
+        return [division('fall', 'Fall'), division('spring', 'Spring')]
       }
       await sort()
       await key(row(2), ' ')
       await key(row(2), 'ArrowUp')
       await key(row(2), 'Enter')
-      await press('Save the season order')
+      await press('Save the division order')
       expect(saves).deep.equals([['spring', 'fall', 'summer']])
       expect(names()).deep.equals(['Fall', 'Spring'])
       expect(document.querySelectorAll('[data-roster-grip]')).length(0)
       expect(sortButton().textContent).equals('Sort')
     })
     it('shows a failed save and stays in reorder mode', async () => {
-      const { f } = await threeSeasons()
-      f.client.setUmpireSeasonPriority = async () => {
+      const { f } = await threeDivisions()
+      f.client.setUmpireDivisionPriority = async () => {
         throw new Error('Only league admins can do that')
       }
       await sort()
-      await press('Save the season order')
+      await press('Save the division order')
       expect(document.body.textContent).contains(
         'Only league admins can do that'
       )
       expect(document.querySelectorAll('[data-roster-grip]')).length(3)
     })
     it('restores the order read on Cancel, and saves nothing', async () => {
-      const { saves } = await threeSeasons()
+      const { saves } = await threeDivisions()
       await sort()
       await key(row(0), ' ')
       await key(row(0), 'ArrowDown')
       await key(row(0), 'Enter')
       expect(names()).deep.equals(['Summer', 'Spring', 'Fall'])
-      await press('Cancel sorting seasons')
+      await press('Cancel sorting divisions')
       expect(names()).deep.equals(['Spring', 'Summer', 'Fall'])
       expect(saves).deep.equals([])
       // Sort again starts from the order read, not the one cancelled.
@@ -1135,7 +1135,7 @@ describe('management.test.tsx', () => {
       expect(names()).deep.equals(['Spring', 'Summer', 'Fall'])
     })
     it('leaves reorder mode when the list is read again on coming back', async () => {
-      await threeSeasons()
+      await threeDivisions()
       await sort()
       expect(document.querySelectorAll('[data-roster-grip]')).length(3)
       await coverAndReveal()

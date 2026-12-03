@@ -50,7 +50,7 @@ const NO_MEDIA = {
 
 /**
  * What Tess answers about on a phone: the admin's Demo Hawks, in Demo League
- * A's Demo Regular season, with six finals against Demo Eagles, the May 3
+ * A's Demo Regular division, with six finals against Demo Eagles, the May 3
  * game and one still to play; Tony Gwynn plays short for Demo Hawks, and
  * Ozzie Smith for Demo Visitors, a team the admin cannot see. The admin
  * umpires in the league, so the header has its button. The names are the
@@ -78,9 +78,9 @@ export async function runTess(context: WorldContext): Promise<FixtureManifest> {
   let key = 0
   const group = async (
     by: FixtureAccount,
-    kind: 'league' | 'season' | 'team',
+    kind: 'league' | 'division' | 'team',
     name: string,
-    parent?: { kind: 'league' | 'season'; id: string }
+    parent?: { kind: 'league' | 'division'; id: string }
   ): Promise<string> =>
     (
       await createGroup(
@@ -100,23 +100,26 @@ export async function runTess(context: WorldContext): Promise<FixtureManifest> {
       )
     ).id
   const league = await group(admin, 'league', 'Demo League A')
-  const season = await group(admin, 'season', 'Demo Regular', {
+  const division = await group(admin, 'division', 'Demo Regular', {
     kind: 'league',
     id: league
   })
-  await group(admin, 'season', 'Demo Playoffs', { kind: 'league', id: league })
+  await group(admin, 'division', 'Demo Playoffs', {
+    kind: 'league',
+    id: league
+  })
   const eaglesLeague = await group(eagles, 'league', 'Demo League B')
-  const eaglesSeason = await group(eagles, 'season', 'Demo Tournament', {
+  const eaglesDivision = await group(eagles, 'division', 'Demo Tournament', {
     kind: 'league',
     id: eaglesLeague
   })
   const hawks = await group(admin, 'team', 'Demo Hawks', {
-    kind: 'season',
-    id: season
+    kind: 'division',
+    id: division
   })
   const eaglesTeam = await group(eagles, 'team', 'Demo Eagles', {
-    kind: 'season',
-    id: eaglesSeason
+    kind: 'division',
+    id: eaglesDivision
   })
   const visitorsTeam = await group(visitors, 'team', 'Demo Visitors')
 
@@ -188,10 +191,10 @@ export async function runTess(context: WorldContext): Promise<FixtureManifest> {
       .execute()
   }
   await db
-    .insertInto('season_teams')
+    .insertInto('division_teams')
     .values(
       [hawks, eaglesTeam].map(team => ({
-        season_id: season,
+        division_id: division,
         team_id: team,
         active: true
       }))
@@ -208,7 +211,7 @@ export async function runTess(context: WorldContext): Promise<FixtureManifest> {
         id: finals[index],
         home_team_id: home ? hawks : eaglesTeam,
         away_team_id: home ? eaglesTeam : hawks,
-        season_id: season,
+        division_id: division,
         start_at: saturday(index),
         end_at: new Date(saturday(index).getTime() + 2 * 3600_000),
         timezone: 'UTC',
@@ -228,7 +231,7 @@ export async function runTess(context: WorldContext): Promise<FixtureManifest> {
         id: may3,
         home_team_id: hawks,
         away_team_id: eaglesTeam,
-        season_id: season,
+        division_id: division,
         start_at: new Date('2027-05-03T18:00:00Z'),
         end_at: new Date('2027-05-03T20:00:00Z'),
         timezone: 'UTC',
@@ -241,7 +244,7 @@ export async function runTess(context: WorldContext): Promise<FixtureManifest> {
         id: scheduled,
         home_team_id: hawks,
         away_team_id: eaglesTeam,
-        season_id: season,
+        division_id: division,
         start_at: new Date('2027-05-22T18:00:00Z'),
         end_at: new Date('2027-05-22T20:00:00Z'),
         timezone: 'UTC',
@@ -256,7 +259,7 @@ export async function runTess(context: WorldContext): Promise<FixtureManifest> {
     accounts: { admin, eagles, visitors, gwynn: visible, smith: hidden },
     ids: {
       league,
-      season,
+      division,
       teamA: hawks,
       teamB: eaglesTeam,
       standaloneTeam: visitorsTeam,

@@ -25,7 +25,7 @@ export interface NativeSceneInput {
   ffmpeg: string
   people: Record<string, { userId: string }>
   providers: Record<string, NativeSceneProvider>
-  /** A season admin, started only for the read-only reader. */
+  /** A division admin, started only for the read-only reader. */
   admin: () => Promise<NativeSceneProvider>
   /** Turns the league's SafeSport LAO rules on, as its admin does. */
   setLao: () => Promise<void>
@@ -369,17 +369,17 @@ export async function prepareNativeScene(
     env.CHAT_UI_NATIVE_EXPECTED_COMPOSER = 'closed'
   }
   if (branch === 'restricted-readOnly') {
-    // A season admin's announcement the coach may read and react to.
+    // A division admin's announcement the coach may read and react to.
     const admin = await input.admin()
     try {
       const announcements = (await admin.client.chatConversations()).find(
-        row => row.kind === 'seasonAnnouncements'
+        row => row.kind === 'divisionAnnouncements'
       )
-      assert(announcements != null, 'Season announcements are required')
+      assert(announcements != null, 'Division announcements are required')
       await admin.engine.open(announcements.id)
       const note = await admin.engine.sendText(
         announcements.id,
-        'Season notice for readers'
+        'Division notice for readers'
       )
       assert(note != null)
       const listed = (await providers.Hc.client.chatConversations()).find(
@@ -509,7 +509,7 @@ export async function prepareNativeScene(
   }
   if (branch === 'chat117') {
     // chat117's synthetic world: an existing DM with Lou G, and Willie M a
-    // candidate, in a Harbor League season.
+    // candidate, in a Harbor League division.
     const world = await input.chat117World()
     const room = await providers.Hc.client.createDm([world.lou])
     await send('Hc', room.id, 'A note for Lou before the safety check.')

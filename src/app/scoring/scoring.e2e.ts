@@ -60,7 +60,7 @@ const game = asGameDetail({
   homeTeamId: 'home',
   awayTeamName: 'Owls',
   homeTeamName: 'Hawks',
-  seasonId: null,
+  divisionId: null,
   startAt: null,
   venue: null,
   status: 'scheduled',
@@ -469,7 +469,7 @@ async function open(
         guardianOf: []
       }
     else if (request.method() === 'GET' && url.pathname === '/api/v1/me/home')
-      body = { teams: [], seasons: [], leagues: [] }
+      body = { teams: [], divisions: [], leagues: [] }
     else if (
       request.method() === 'GET' &&
       [

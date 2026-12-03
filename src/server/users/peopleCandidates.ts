@@ -37,8 +37,8 @@ export function peopleQueryOf(query: Record<string, unknown>): {
   const kind = query.forGroupKind
   const id = query.forGroupId
   const q = query.q ?? ''
-  if (kind !== 'team' && kind !== 'season' && kind !== 'league')
-    throw badRequest('forGroupKind must be team, season or league')
+  if (kind !== 'team' && kind !== 'division' && kind !== 'league')
+    throw badRequest('forGroupKind must be team, division or league')
   if (typeof id !== 'string' || id.trim() === '')
     throw badRequest('forGroupId is required')
   if (typeof q !== 'string' || q.length > 100)

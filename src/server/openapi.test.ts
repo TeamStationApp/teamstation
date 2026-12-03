@@ -29,6 +29,7 @@ import { chatMessageRoutes } from './routes/chatMessages'
 import { deviceEventControlRoutes } from './routes/deviceEventControl'
 import { directorRoutes } from './routes/director'
 import { directorUploadRoutes } from './routes/directorUploads'
+import { divisionRoutes } from './routes/divisions'
 import { eventInfoRoutes } from './routes/eventInfo'
 import { eventListRoutes } from './routes/eventList'
 import { eventRoutes } from './routes/events'
@@ -59,7 +60,6 @@ import { scheduleRoutes } from './routes/schedule'
 import { schedulePreviewRoutes } from './routes/schedulePreviews'
 import { schedulingSetupRoutes } from './routes/schedulingSetup'
 import { scoreboardRoutes } from './routes/scoreboard'
-import { seasonRoutes } from './routes/seasons'
 import { sponsorRoutes } from './routes/sponsors'
 import { statsRoutes } from './routes/stats'
 import { teamMemberRoutes } from './routes/teamMembers'
@@ -196,7 +196,7 @@ describe('the API document', function () {
       ...routesOf(apiKeyRoutes(db, { sessionSecret: 'secret' })),
       ...routesOf(pushRoutes(db, { webPushKey: null })),
       ...routesOf(graphqlRoutes({ db, origin: () => 'http://127.0.0.1' })),
-      ...routesOf(seasonRoutes(db, media)),
+      ...routesOf(divisionRoutes(db, media)),
       ...routesOf(eventInfoRoutes(db, media)),
       ...routesOf(eventListRoutes(db, media)),
       ...routesOf(teamRoutes(db, media)),
@@ -272,7 +272,7 @@ describe('the API document', function () {
       ...routesOf(apiKeyRoutes(db, { sessionSecret: 'secret' })),
       ...routesOf(pushRoutes(db, { webPushKey: null })),
       ...routesOf(graphqlRoutes({ db, origin: () => 'http://127.0.0.1' })),
-      ...routesOf(seasonRoutes(db, media)),
+      ...routesOf(divisionRoutes(db, media)),
       ...routesOf(eventInfoRoutes(db, media)),
       ...routesOf(eventListRoutes(db, media)),
       ...routesOf(teamRoutes(db, media)),
@@ -380,8 +380,8 @@ describe('the API document', function () {
     expect(named('relatedTeam')).includes('view=public')
     expect(named('relatedTeam')).includes('404')
     expect(named('relatedTeam')).includes('six months')
-    expect(named('relatedSeason')).includes('404')
-    expect(named('query')).includes('seasonNames')
+    expect(named('relatedDivision')).includes('404')
+    expect(named('query')).includes('divisionNames')
     expect(named('query')).includes('staffNames')
   })
 
@@ -457,7 +457,7 @@ describe('the API document', function () {
     })
     expect(
       entry.properties.inheritedFrom.oneOf[0].properties.level.enum
-    ).deep.equals(['season', 'league'])
+    ).deep.equals(['division', 'league'])
     // A spectator's pill names membership, which is not a role.
     expect(
       entry.properties.inheritedFrom.oneOf[0].properties.role.oneOf
@@ -517,7 +517,7 @@ describe('the API document', function () {
       )
     for (const route of [
       '/teams/{teamId}/games',
-      '/seasons/{seasonId}/games'
+      '/divisions/{divisionId}/games'
     ]) {
       expect(paths[route].get.security).deep.equals([{}, { bearer: [] }])
       expect(names(route)).includes.members([
@@ -530,7 +530,7 @@ describe('the API document', function () {
         'public'
       ])
     }
-    expect(names('/seasons/{seasonId}/games')).not.include('around')
+    expect(names('/divisions/{divisionId}/games')).not.include('around')
     expect(names('/leagues/{leagueId}/umpire-schedule')).includes.members([
       'paged',
       'cursor',
@@ -539,7 +539,7 @@ describe('the API document', function () {
     ])
   })
 
-  it('documents the umpire schedule’s sort, the league default and the season order', function () {
+  it('documents the umpire schedule’s sort, the league default and the division order', function () {
     const paths = openApiDocument('0.0.0').paths as Record<string, any>
     const scheduleRead = paths['/leagues/{leagueId}/umpire-schedule'].get
     const sort = scheduleRead.parameters.find(
@@ -547,10 +547,10 @@ describe('the API document', function () {
     )
     expect(sort.in).equals('query')
     for (const words of [
-      'seasonPriority',
+      'divisionPriority',
       'certification',
       '`none`',
-      'date,season'
+      'date,division'
     ])
       expect(sort.description).includes(words)
     expect(
@@ -565,14 +565,14 @@ describe('the API document', function () {
         .sort
     expect(saved.type).deep.equals(['array', 'null'])
     expect(saved.maxItems).equals(2)
-    expect(saved.items.enum).includes.members(['-date', 'seasonPriority'])
+    expect(saved.items.enum).includes.members(['-date', 'divisionPriority'])
     expect(saved.description).includes('`[]` is the empty sort')
     expect(settings.get.summary).includes('default sort')
-    const priority = paths['/leagues/{leagueId}/umpire-season-priority']
+    const priority = paths['/leagues/{leagueId}/umpire-division-priority']
     expect(Object.keys(priority)).deep.equals(['put'])
     expect(
       priority.put.requestBody.content['application/json'].schema
-    ).deep.include({ required: ['seasonIds'] })
+    ).deep.include({ required: ['divisionIds'] })
     expect(priority.put.security).deep.equals([{ bearer: [] }])
     expect(priority.put.description).includes('positions 1…N')
     expect(
@@ -601,7 +601,7 @@ describe('the API document', function () {
     expect(answer.properties.daysBefore.description).includes(
       'counted in each game’s own zone (`games.timezone`), as the umpire schedule dates it'
     )
-    expect(answer.properties.daysBefore.description).not.includes('season')
+    expect(answer.properties.daysBefore.description).not.includes('division')
     expect(notices.get.description).includes('`leagueManagement`')
     expect(notices.put.security).deep.equals([{ bearer: [] }])
     expect(
@@ -810,13 +810,13 @@ describe('the API document', function () {
       'userId',
       'before',
       'limit',
-      'seasonId',
+      'divisionId',
       'teamId',
       'year'
     ])
     const filter = (route: string): unknown[] =>
       paths[route].get.parameters.filter((parameter: { name: string }) =>
-        ['seasonId', 'teamId', 'year'].includes(parameter.name)
+        ['divisionId', 'teamId', 'year'].includes(parameter.name)
       )
     expect(filter('/players/{userId}/highlights')).deep.equals(
       filter('/players/{userId}/stats')
@@ -828,7 +828,7 @@ describe('the API document', function () {
     const description: string = paths['/players/{userId}/stats'].get.description
     expect(description).includes('`splits`, last in the answer')
     expect(description).includes('`by` `team` for a career')
-    expect(description).includes('`by` `game` under a season, team or year')
+    expect(description).includes('`by` `game` under a division, team or year')
   })
 
   it('describes the box-score stats field and the events play contract', function () {

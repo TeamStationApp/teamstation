@@ -29,13 +29,13 @@ import {
 /**
  * Signing up on a league's own umpire types: an umpire reads the game's
  * notes but cannot edit them, signs up for the 1st slot and is counted on
- * the leaderboard; a coach of another season of the league signs up too
+ * the leaderboard; a coach of another division of the league signs up too
  * (#345); and that coach, accepted into the league, opens an umpire's
  * league card from the game (#347).
  */
 
 /** The coach of Demo Playoffs alone: Bobby, its umpire too, certified for Plate. */
-async function seasonCoach(
+async function divisionCoach(
   ctx: HarnessContext,
   world: FixtureManifest
 ): Promise<void> {
@@ -44,7 +44,7 @@ async function seasonCoach(
   await insert(sql, 'scope_roles', {
     id: newId('rol'),
     user_id: accounts.bobby.userId,
-    scope_type: 'season',
+    scope_type: 'division',
     scope_id: ids.playoffs,
     role: 'coach',
     granted_by: accounts.ada.userId,
@@ -57,7 +57,7 @@ async function seasonCoach(
 export default defineHarness({
   id: 'umpires/signup/configured-types',
   title:
-    'Umpires and season coaches sign up on the league’s own umpire types, and open each other’s league cards',
+    'Umpires and division coaches sign up on the league’s own umpire types, and open each other’s league cards',
   kind: 'e2e',
   covers: [
     'src/app/umpires/UmpireSignup.tsx',
@@ -88,15 +88,15 @@ export default defineHarness({
       const admin = await signedIn(ctx, world, 'ada', WIDE, {
         path: `/umpires/${ids.league}?view=league`
       })
-      // A new type is required once in every season with requirements; as
+      // A new type is required once in every division with requirements; as
       // legacy's requirements screen did, Demo Regular asks one more, an
       // optional 1st, so its two 1st slots read "1st 1" and "1st 2".
       const first = await addType(admin, ids.league, '1st')
       await update(
         sql,
-        'season_umpire_type_requirements',
+        'division_umpire_type_requirements',
         { optional_count: 1 },
-        { season_id: ids.regular, type_id: first.id }
+        { division_id: ids.regular, type_id: first.id }
       )
       await certify(sql, accounts.uma.userId, ids.majors, first.id)
       await saveNote(admin, ids.game, notes.contact, '', 'Gate A')
@@ -129,12 +129,12 @@ export default defineHarness({
       )
     },
 
-    // A coach of the playoffs season only (no membership, role or roster
-    // in the regular season) signs up for a regular-season game (#345).
-    'season-coach': async ctx => {
+    // A coach of the playoffs division only (no membership, role or roster
+    // in the regular division) signs up for a regular-season game (#345).
+    'division-coach': async ctx => {
       const world = await ctx.fixture('umpire-league')
       const { ids, accounts } = world
-      await seasonCoach(ctx, world)
+      await divisionCoach(ctx, world)
       const web = await signedIn(ctx, world, 'bobby', WIDE, {
         path: `/umpires/${ids.league}`
       })
@@ -168,7 +168,7 @@ export default defineHarness({
     'league-card': async ctx => {
       const world = await ctx.fixture('umpire-league')
       const { ids, accounts } = world
-      await seasonCoach(ctx, world)
+      await divisionCoach(ctx, world)
       await assign(
         stackSql(ctx),
         ids.game,

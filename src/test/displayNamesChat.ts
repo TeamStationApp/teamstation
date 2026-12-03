@@ -10,7 +10,7 @@ import type { MountExtra } from './accountHarness'
 
 /**
  * Chat, as the server serves it, for the display names pass: its routes,
- * mounted on the group fixture, and the team, season and league chats the
+ * mounted on the group fixture, and the team, division and league chats the
  * server's reconciler would make. Its own file, which the browser pass
  * requires: chat's server code is Node's, and the pass is type-checked with
  * the app's DOM library.

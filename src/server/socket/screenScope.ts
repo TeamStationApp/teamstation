@@ -11,7 +11,7 @@ import {
 export const asScreenScopePayload = asObject({
   gameId: asOptional(asString),
   teamId: asOptional(asString),
-  seasonId: asOptional(asString),
+  divisionId: asOptional(asString),
   userId: asOptional(asString),
   byPost: asOptional(asBoolean)
 })
@@ -47,7 +47,7 @@ interface Held {
  * One worker's end of `screen_scopes`.
  *
  * It hears the worker's feed, as `GameFanout` does on `game_changes`.
- * Notices that name the same game, team, season and person within
+ * Notices that name the same game, team, division and person within
  * `coalesceMs` are passed on once, at the window's end, `byPost` only when
  * every one of them was. Which sockets hear it is the socket's to decide
  * (`gameSocket.ts`).
@@ -163,5 +163,5 @@ export class ScreenScopeListener {
 
 /** Notices about the same ids share a window. */
 function keyOf(ids: ScreenScopeIds): string {
-  return JSON.stringify([ids.gameId, ids.teamId, ids.seasonId, ids.userId])
+  return JSON.stringify([ids.gameId, ids.teamId, ids.divisionId, ids.userId])
 }

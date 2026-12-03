@@ -950,7 +950,7 @@ describe('plan warnings', function () {
     ).deep.equals([])
   })
 
-  it('has no season tracking: a set that tracked the season warns of nothing for it', function () {
+  it('has no division tracking: a set that tracked the division warns of nothing for it', function () {
     const tracked = asPlayingTimeRules({
       trackSeasonInfieldBalance: true,
       rotateLeadoff: true,

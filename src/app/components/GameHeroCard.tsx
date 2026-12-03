@@ -83,7 +83,7 @@ export interface GameHeroCardProps {
    * Nothing is drawn to say so — no colour, no chevron, no underline. Paul
    * asked for it to be there without announcing itself, so the card reads
    * exactly as it did and the two names happen to answer a tap. Left out for
-   * a side that has no page to open, an opponent from outside the season
+   * a side that has no page to open, an opponent from outside the division
    * being the usual one, and then its name is simply a name.
    */
   onOpenAwayTeam?: () => void

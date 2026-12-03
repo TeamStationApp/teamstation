@@ -7,7 +7,7 @@ import puppeteer, { type Browser, type Page } from 'puppeteer'
 
 import {
   FIRST_ROW,
-  type FixtureSeason,
+  type FixtureDivision,
   LAST_ROW,
   NEXT_ROW,
   PLAYER_ID,
@@ -118,7 +118,7 @@ const near = (a: number | undefined, b: number | undefined): boolean =>
 async function open(
   size: Size,
   path: string,
-  season: FixtureSeason = 'normal',
+  division: FixtureDivision = 'normal',
   coach = false
 ): Promise<Page> {
   if (browser == null) throw new Error('no browser')
@@ -151,7 +151,7 @@ async function open(
       (method, route) => {
         observed.push(`fixture: unanswered ${method} ${route}`)
       },
-      season,
+      division,
       coach
     )
     request
@@ -614,33 +614,37 @@ describe('team screen: pinned pills and the schedule', function () {
       await page.close()
     })
 
-    it(`${at}: E12, a live game, a season over and no games`, async function () {
+    it(`${at}: E12, a live game, a division over and no games`, async function () {
       if (!wanted('E12')) this.skip()
       const restPage = await open(size, `/teams/${TEAM_ID}`)
       const rest = await read(restPage)
       await restPage.close()
       const lead = (rest.content?.top ?? rest.pill.bottom) - rest.pill.top
-      const cases: Array<[FixtureSeason, string, string | undefined]> = [
+      const cases: Array<[FixtureDivision, string, string | undefined]> = [
         ['live', 'live', PREVIOUS_ROW],
-        ['over', 'season-over', LAST_ROW],
+        ['over', 'division-over', LAST_ROW],
         ['empty', 'empty', undefined]
       ]
-      for (const [season, name, row] of cases) {
-        // Where the card sits for this season: without standings it is a
+      for (const [division, name, row] of cases) {
+        // Where the card sits for this division: without standings it is a
         // line shorter.
-        const seasonRest = await open(size, `/teams/${TEAM_ID}`, season)
-        const restCard = (await read(seasonRest)).card
-        await seasonRest.close()
-        const page = await open(size, `/teams/${TEAM_ID}?tab=schedule`, season)
+        const divisionRest = await open(size, `/teams/${TEAM_ID}`, division)
+        const restCard = (await read(divisionRest)).card
+        await divisionRest.close()
+        const page = await open(
+          size,
+          `/teams/${TEAM_ID}?tab=schedule`,
+          division
+        )
         const now = await settle(page)
         const top = row == null ? now.content?.top : now.rows[row]?.top
         check(
           row == null
             ? near(top, now.pill.top + lead)
             : anchoredUnder(now, top, now.pill.top + lead),
-          `${at} E12 ${season}: ${row ?? 'the heading'} starts right under the pills, or as near as the schedule after it allows`
+          `${at} E12 ${division}: ${row ?? 'the heading'} starts right under the pills, or as near as the schedule after it allows`
         )
-        if (season === 'empty') {
+        if (division === 'empty') {
           const empty = await page.evaluate(() =>
             document.body.innerText.includes('No games scheduled.')
           )
@@ -648,7 +652,7 @@ describe('team screen: pinned pills and the schedule', function () {
         }
         check(
           near(now.card?.top, restCard?.top),
-          `${at} E12 ${season}: the card is showing`
+          `${at} E12 ${division}: the card is showing`
         )
         await shot(page, size, name)
         await page.close()
@@ -661,13 +665,17 @@ describe('team screen: pinned pills and the schedule', function () {
       const rest = await read(restPage)
       await restPage.close()
       const lead = (rest.content?.top ?? rest.pill.bottom) - rest.pill.top
-      const cases: Array<[FixtureSeason, string | undefined]> = [
+      const cases: Array<[FixtureDivision, string | undefined]> = [
         ['normal', NEXT_ROW],
         ['over', LAST_ROW],
         ['empty', undefined]
       ]
-      for (const [season, row] of cases) {
-        const page = await open(size, `/teams/${TEAM_ID}?tab=schedule`, season)
+      for (const [division, row] of cases) {
+        const page = await open(
+          size,
+          `/teams/${TEAM_ID}?tab=schedule`,
+          division
+        )
         let before = await settle(page)
         let pinned: Layout | undefined
         for (let step = 0; step < 12 && pinned == null; step++) {
@@ -684,7 +692,7 @@ describe('team screen: pinned pills and the schedule', function () {
             pinned.pill.top > 0 &&
             pinned.pill.top < rest.pill.top - TOLERANCE) ||
             ended,
-          `${at} E13 ${season}: dragging up from the anchor pins the pills, or the page ends first`
+          `${at} E13 ${division}: dragging up from the anchor pins the pills, or the page ends first`
         )
         const top = row == null ? pinned?.content?.top : pinned?.rows[row]?.top
         const start = pinned == null ? undefined : pinned.pill.top + lead
@@ -694,17 +702,17 @@ describe('team screen: pinned pills and the schedule', function () {
             (ended
               ? top >= start - TOLERANCE
               : top <= start + TOLERANCE && top >= start - 100 - TOLERANCE),
-          `${at} E13 ${season}: ${row ?? 'the heading'} is at the content start under the pinned pills, or showing below them at the page's end`
+          `${at} E13 ${division}: ${row ?? 'the heading'} is at the content start under the pinned pills, or showing below them at the page's end`
         )
         check(
           (pinned?.name ?? 0) > 0.9 || ended,
-          `${at} E13 ${season}: the name is in the header, unless the page ended with the card still showing`
+          `${at} E13 ${division}: the name is in the header, unless the page ended with the card still showing`
         )
-        // A season too short to fill the screen stops at its own end, with no
+        // A division too short to fill the screen stops at its own end, with no
         // room under its last row; a full one goes on scrolling, so its last
         // games can be reached.
         const end = await scrollToEnd(page, size, 100)
-        if (season === 'normal') {
+        if (division === 'normal') {
           const last = end.rows[LAST_ROW]
           check(
             last != null &&
@@ -720,9 +728,9 @@ describe('team screen: pinned pills and the schedule', function () {
           row == null
             ? near(endTop, end.pill.top + lead)
             : anchoredUnder(end, endTop, end.pill.top + lead),
-          `${at} E13 ${season}: the page stops with ${row ?? 'the heading'} under the pinned pills, or at its own end with no room under it`
+          `${at} E13 ${division}: the page stops with ${row ?? 'the heading'} under the pinned pills, or at its own end with no room under it`
         )
-        if (season === 'over') await shot(page, size, 'season-over-pinned')
+        if (division === 'over') await shot(page, size, 'division-over-pinned')
         await page.close()
       }
     })
@@ -891,7 +899,7 @@ describe('team screen: pinned pills and the schedule', function () {
           near(stats.pill.top, pinned.pill.top),
         `${at} P5: Stats opens with the pills pinned`
       )
-      // A season with no pitching: the pitching card goes, and the tab is
+      // A division with no pitching: the pitching card goes, and the tab is
       // shorter than it was, where it is.
       await press(page, 'Filter stats')
       await press(page, 'Spring')

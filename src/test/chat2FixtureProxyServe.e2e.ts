@@ -103,12 +103,14 @@ async function main(): Promise<void> {
       },
       setLao: async (playerId, on) => {
         const facts = new DmFacts(db, new Date())
-        const seasons = await facts.seasonsOf(await facts.playerTeams(playerId))
-        assert(seasons.length > 0, 'The player is on no season')
+        const divisions = await facts.divisionsOf(
+          await facts.playerTeams(playerId)
+        )
+        assert(divisions.length > 0, 'The player is on no division')
         const leagues = await db
-          .selectFrom('seasons')
+          .selectFrom('divisions')
           .select(['league_id'])
-          .where('id', 'in', seasons)
+          .where('id', 'in', divisions)
           .execute()
         const ids = [
           ...new Set(

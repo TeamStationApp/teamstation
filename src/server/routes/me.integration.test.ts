@@ -89,11 +89,11 @@ describe('what the signed-in person may do', function () {
     }
     const user = (person: Person): number => users.get(person) ?? 0
 
-    // League `lea_me` holds season `sea_me`, which holds `tem_a` and `tem_b`;
-    // `tem_c` is in no season at all.
+    // League `lea_me` holds division `sea_me`, which holds `tem_a` and `tem_b`;
+    // `tem_c` is in no division at all.
     await db.insertInto('leagues').values({ id: 'lea_me', name: 'L' }).execute()
     await db
-      .insertInto('seasons')
+      .insertInto('divisions')
       .values({
         starts_on: `2026-03-01`,
         ends_on: `2026-05-31`,
@@ -108,10 +108,10 @@ describe('what the signed-in person may do', function () {
       .values(['tem_a', 'tem_b', 'tem_c'].map(id => ({ id, name: id })))
       .execute()
     await db
-      .insertInto('season_teams')
+      .insertInto('division_teams')
       .values([
-        { season_id: 'sea_me', team_id: 'tem_a' },
-        { season_id: 'sea_me', team_id: 'tem_b' }
+        { division_id: 'sea_me', team_id: 'tem_a' },
+        { division_id: 'sea_me', team_id: 'tem_b' }
       ])
       .execute()
     // This fixture explicitly models management in addition to competition.
@@ -121,10 +121,10 @@ describe('what the signed-in person may do', function () {
       .where('id', 'in', ['tem_a', 'tem_b'])
       .execute()
     await db
-      .insertInto('season_team_parents')
+      .insertInto('division_team_parents')
       .values([
-        { season_id: 'sea_me', team_id: 'tem_a' },
-        { season_id: 'sea_me', team_id: 'tem_b' }
+        { division_id: 'sea_me', team_id: 'tem_a' },
+        { division_id: 'sea_me', team_id: 'tem_b' }
       ])
       .execute()
     await db
@@ -147,7 +147,7 @@ describe('what the signed-in person may do', function () {
         {
           id: makeId('scopeRole'),
           user_id: userIdOfGumbo(user('assistant')),
-          scope_type: 'season',
+          scope_type: 'division',
           scope_id: 'sea_me',
           role: 'assistant'
         }
@@ -222,7 +222,7 @@ describe('what the signed-in person may do', function () {
     })
   })
 
-  it('lists an assistant as assistant, carried down from the season', async function () {
+  it('lists an assistant as assistant, carried down from the division', async function () {
     if (db == null) this.skip()
     expect(await rolesOf('assistant')).deep.equals({
       tem_a: ['assistant'],

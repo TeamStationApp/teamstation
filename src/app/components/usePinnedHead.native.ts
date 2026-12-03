@@ -34,7 +34,7 @@ import {
 export type { PinnedHead, PinnedHeadOptions }
 
 /**
- * Room laid after a tab while it lands: more than any team's season is tall,
+ * Room laid after a tab while it lands: more than any team's division is tall,
  * and nothing a reader can reach, since the tab is anchored within a frame or
  * two and the room then shrinks to what it needs.
  */

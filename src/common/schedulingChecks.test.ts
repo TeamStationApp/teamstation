@@ -3,8 +3,8 @@ import { describe, it } from 'mocha'
 
 import {
   buildable,
+  type CheckedDivision,
   type CheckedField,
-  type CheckedSeason,
   schedulingChecks
 } from './schedulingChecks'
 
@@ -18,10 +18,10 @@ const FIELD: CheckedField = {
   deleted: false
 }
 
-function season(
-  changes: Partial<CheckedSeason['settings']> = {},
-  more: Partial<CheckedSeason> = {}
-): CheckedSeason {
+function division(
+  changes: Partial<CheckedDivision['settings']> = {},
+  more: Partial<CheckedDivision> = {}
+): CheckedDivision {
   return {
     id: 'sea_one',
     name: 'Demo Regular',
@@ -47,36 +47,36 @@ function season(
   }
 }
 
-const kinds = (seasons: CheckedSeason[], fields = [FIELD]): string[] =>
-  schedulingChecks(seasons, fields).map(check => check.kind)
+const kinds = (divisions: CheckedDivision[], fields = [FIELD]): string[] =>
+  schedulingChecks(divisions, fields).map(check => check.kind)
 
 describe('schedulingChecks', () => {
   it('is silent when everything divides evenly and has room', () => {
-    expect(schedulingChecks([season()], [FIELD])).deep.equals([])
+    expect(schedulingChecks([division()], [FIELD])).deep.equals([])
     expect(buildable([])).equals(true)
   })
 
   it('names an odd regular-season total', () => {
     const [odd] = schedulingChecks(
-      [season({ regularGames: 3 }, { participants: 7 })],
+      [division({ regularGames: 3 }, { participants: 7 })],
       [FIELD]
     ).filter(check => check.kind === 'oddTotal')
     expect(odd).deep.equals({
       kind: 'oddTotal',
-      seasonId: 'sea_one',
+      divisionId: 'sea_one',
       message:
         'Demo Regular: 7 teams × 3 games is 21 team games, an odd number, so one team plays one regular-season game fewer.',
       blocking: false
     })
     expect(
-      kinds([season({ regularGames: 4 }, { participants: 7 })])
+      kinds([division({ regularGames: 4 }, { participants: 7 })])
     ).not.includes('oddTotal')
   })
 
   it('names the split of exhibition games that don’t divide evenly', () => {
     const message = (participants: number, teams: number): string[] =>
       schedulingChecks(
-        [season({}, { participants, exhibitionTeams: teams })],
+        [division({}, { participants, exhibitionTeams: teams })],
         [FIELD]
       )
         .filter(check => check.kind === 'unevenExhibition')
@@ -95,22 +95,25 @@ describe('schedulingChecks', () => {
 
   it('warns of exhibition games with no exhibition teams, without blocking', () => {
     const checks = schedulingChecks(
-      [season({}, { exhibitionTeams: 0 })],
+      [division({}, { exhibitionTeams: 0 })],
       [FIELD]
     )
     expect(checks.map(check => check.kind)).deep.equals(['noExhibitionTeams'])
     expect(buildable(checks)).equals(true)
     expect(
-      kinds([season({ exhibitionGames: 0 }, { exhibitionTeams: 0 })])
+      kinds([division({ exhibitionGames: 0 }, { exhibitionTeams: 0 })])
     ).deep.equals([])
   })
 
-  it('blocks a run with no season, no games, no field of the size or no windows', () => {
-    expect(kinds([])).deep.equals(['noSeasons'])
+  it('blocks a run with no division, no games, no field of the size or no windows', () => {
+    expect(kinds([])).deep.equals(['noDivisions'])
     expect(
-      kinds([season({ regularGames: 0, exhibitionGames: 0 })])
+      kinds([division({ regularGames: 0, exhibitionGames: 0 })])
     ).deep.equals(['noGames'])
-    const noField = schedulingChecks([season({ fieldSize: '60/90' })], [FIELD])
+    const noField = schedulingChecks(
+      [division({ fieldSize: '60/90' })],
+      [FIELD]
+    )
     expect(noField.map(check => check.message)).deep.equals([
       'Demo Regular has no chosen field that sets up as 60/90.'
     ])
@@ -118,30 +121,30 @@ describe('schedulingChecks', () => {
     // T-ball is a size of its own: a 46/60 field does not set up as it.
     expect(
       schedulingChecks(
-        [season({ fieldSize: 'T-ball' })],
+        [division({ fieldSize: 'T-ball' })],
         [{ ...FIELD, sizes: ['46/60'] }]
       ).map(check => check.message)
     ).deep.equals(['Demo Regular has no chosen field that sets up as T-ball.'])
-    expect(kinds([season()], [{ ...FIELD, deleted: true }])).deep.equals([
+    expect(kinds([division()], [{ ...FIELD, deleted: true }])).deep.equals([
       'noField'
     ])
-    expect(kinds([season({ windows: [] })])).deep.equals(['noWindows'])
+    expect(kinds([division({ windows: [] })])).deep.equals(['noWindows'])
     expect(
-      kinds([season({ windows: [{ from: '2027-03-01', hours: [] }] })])
+      kinds([division({ windows: [{ from: '2027-03-01', hours: [] }] })])
     ).deep.equals(['noWindows'])
   })
 
-  it('blocks a season whose weekly maxima are both 0, and only then', () => {
-    expect(kinds([season({ maxGamesOnWeekdays: 0 })])).deep.equals([])
-    expect(kinds([season({ maxGamesOnWeekend: 0 })])).deep.equals([])
+  it('blocks a division whose weekly maxima are both 0, and only then', () => {
+    expect(kinds([division({ maxGamesOnWeekdays: 0 })])).deep.equals([])
+    expect(kinds([division({ maxGamesOnWeekend: 0 })])).deep.equals([])
     const checks = schedulingChecks(
-      [season({ maxGamesOnWeekdays: 0, maxGamesOnWeekend: 0 })],
+      [division({ maxGamesOnWeekdays: 0, maxGamesOnWeekend: 0 })],
       [FIELD]
     )
     expect(checks).deep.equals([
       {
         kind: 'noGameDays',
-        seasonId: 'sea_one',
+        divisionId: 'sea_one',
         message:
           'Demo Regular: Max weekday games and Max weekend games are both 0, so no game can be scheduled. Raise one of them.',
         blocking: true
@@ -150,10 +153,10 @@ describe('schedulingChecks', () => {
     expect(buildable(checks)).equals(false)
   })
 
-  it('warns of a field whose dates don’t cover the season', () => {
+  it('warns of a field whose dates don’t cover the division', () => {
     expect(
       schedulingChecks(
-        [season()],
+        [division()],
         [{ ...FIELD, startsOn: '2027-04-01', endsOn: '2027-10-31' }]
       ).map(check => check.message)
     ).deep.equals([
@@ -161,13 +164,13 @@ describe('schedulingChecks', () => {
     ])
     expect(
       kinds(
-        [season()],
+        [division()],
         [{ ...FIELD, startsOn: '2027-01-01', endsOn: '2027-06-30' }]
       )
     ).deep.equals(['fieldDates'])
     expect(
       kinds(
-        [season()],
+        [division()],
         [{ ...FIELD, startsOn: '2027-01-01', endsOn: '2027-12-31' }]
       )
     ).deep.equals([])
@@ -177,7 +180,7 @@ describe('schedulingChecks', () => {
     expect(
       schedulingChecks(
         [
-          season({
+          division({
             windows: [
               {
                 from: '2027-06-01',
@@ -199,7 +202,7 @@ describe('schedulingChecks', () => {
     expect(
       schedulingChecks(
         [
-          season({
+          division({
             windows: [
               {
                 from: '2027-03-01',
@@ -220,11 +223,11 @@ describe('schedulingChecks', () => {
     ])
   })
 
-  it('names the days of the season no period covers, without blocking the run', () => {
+  it('names the days of the division no period covers, without blocking the run', () => {
     const gaps = (
-      windows: CheckedSeason['settings']['windows']
+      windows: CheckedDivision['settings']['windows']
     ): Array<{ message: string; blocking: boolean }> =>
-      schedulingChecks([season({ windows })], [FIELD])
+      schedulingChecks([division({ windows })], [FIELD])
         .filter(check => check.kind === 'windowGap')
         .map(({ message, blocking }) => ({ message, blocking }))
     const hours = [{ weekday: 6, start: '08:00', end: '18:00' }]
@@ -241,8 +244,8 @@ describe('schedulingChecks', () => {
       },
       { message: 'Demo Regular has no game windows Jul 31.', blocking: false }
     ])
-    // Periods without end dates, and ones that run past the season, leave
-    // nothing out; periods before or after the season are ignored.
+    // Periods without end dates, and ones that run past the division, leave
+    // nothing out; periods before or after the division are ignored.
     expect(
       gaps([
         { from: '2027-01-01', until: '2027-01-31', hours },
@@ -257,17 +260,19 @@ describe('schedulingChecks', () => {
         { from: '2027-09-01', hours }
       ])
     ).deep.equals([])
-    // A season with no hours at all is blocked instead.
+    // A division with no hours at all is blocked instead.
     expect(
       gaps([{ from: '2027-03-10', until: '2027-03-12', hours: [] }])
     ).deep.equals([])
-    expect(kinds([season({ windows: [] })])).deep.equals(['noWindows'])
+    expect(kinds([division({ windows: [] })])).deep.equals(['noWindows'])
   })
 
   it('says a single team and game plainly', () => {
     expect(
       schedulingChecks(
-        [season({ regularGames: 1, exhibitionGames: 0 }, { participants: 1 })],
+        [
+          division({ regularGames: 1, exhibitionGames: 0 }, { participants: 1 })
+        ],
         [FIELD]
       ).map(check => check.message)
     ).deep.equals([

@@ -33,7 +33,7 @@ async function main(): Promise<void> {
       try {
         await signInWeb(m, 'stats-tables@example.test')
         for (const [name, route] of [
-          ['season', '/seasons/sea_replaySeedSeason?tab=stats'],
+          ['division', '/divisions/sea_replaySeedDivision?tab=stats'],
           ['team', '/teams/tem_replayPines?tab=stats'],
           ['player', `/players/${seed.playerId}?tab=stats`]
         ]) {

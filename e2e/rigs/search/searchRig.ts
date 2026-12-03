@@ -13,6 +13,7 @@ import {
   type StackControl,
   type WebSession
 } from '../../core/spec'
+import { scriptLiteral } from '../pageScript'
 
 /**
  * What the search scenarios share: a phone-sized browser on the stack's
@@ -26,7 +27,7 @@ import {
 export const PHONE = { width: 390, height: 844 }
 
 /** The Search tab field's accessibility label, its placeholder. */
-export const SEARCH_FIELD = 'Search leagues, seasons, teams and people'
+export const SEARCH_FIELD = 'Search leagues, divisions, teams and people'
 
 /**
  * The variable an older run copied its proving screenshots to. A run's
@@ -89,7 +90,7 @@ export function rowName(row: SearchRow): string {
 
 /** The kind pill a row reads. */
 export function rowKind(row: SearchRow): string | undefined {
-  return ['League', 'Season', 'Team', 'Person'].find(kind =>
+  return ['League', 'Division', 'Team', 'Person'].find(kind =>
     row.text.split('\n').some(line => line.trim() === kind)
   )
 }
@@ -271,8 +272,8 @@ export async function fieldPlacement(
       const node = document.querySelector(css)
       return node == null ? null : node.getBoundingClientRect()
     }
-    const field = box(${JSON.stringify(fieldCss)})
-    const first = box(${JSON.stringify(firstCss)})
+    const field = box(${scriptLiteral(fieldCss)})
+    const first = box(${scriptLiteral(firstCss)})
     return {
       fieldTop: field == null ? null : field.top,
       fieldBottom: field == null ? null : field.bottom,
@@ -312,7 +313,7 @@ export async function clearSearch(web: WebSession): Promise<void> {
 /** What the Search field holds. */
 export async function fieldText(web: WebSession): Promise<string> {
   return (await web.page.evaluate(
-    `document.querySelector(${JSON.stringify(byLabel(SEARCH_FIELD))}).value`
+    `document.querySelector(${scriptLiteral(byLabel(SEARCH_FIELD))}).value`
   )) as string
 }
 

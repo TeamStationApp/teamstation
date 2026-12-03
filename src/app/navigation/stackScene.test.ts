@@ -102,7 +102,7 @@ describe('stack scene keys (U1)', function () {
       logoPath: null,
       logoUrl: null,
       record: null,
-      seasonCategory: 'unscheduled',
+      divisionCategory: 'unscheduled',
       canViewPrivate: true,
       kind: 'full'
     },
@@ -173,11 +173,11 @@ describe('stack scene keys (U1)', function () {
     ).not.equals(identityOf({ name: 'venueField', venueId: 'a', fieldId: '2' }))
   })
 
-  it('tells two seasons’ date ranges apart', function () {
+  it('tells two divisions’ date ranges apart', function () {
     expect(
-      identityOf({ name: 'seasonTimeFrame', kind: 'season', id: 'a' })
+      identityOf({ name: 'divisionTimeFrame', kind: 'division', id: 'a' })
     ).not.equals(
-      identityOf({ name: 'seasonTimeFrame', kind: 'season', id: 'b' })
+      identityOf({ name: 'divisionTimeFrame', kind: 'division', id: 'b' })
     )
   })
 

@@ -1,6 +1,6 @@
 /**
  * The body and answer of `POST /api/v1/teams`, which makes a team, puts it in
- * a season when one is asked for, and records the ids another system knows it
+ * a division when one is asked for, and records the ids another system knows it
  * by. Shared by the server and any client, so both refuse the same bodies
  * with the same words.
  */
@@ -10,25 +10,25 @@ import { asExternalIdAt, type ExternalIdBody } from './externalIds'
 /** A team's name is at most this long, after trimming. */
 export const TEAM_NAME_MAX = 100
 
-/** A season's name is at most this long, after trimming. */
-export const SEASON_NAME_MAX = 100
+/** A division's name is at most this long, after trimming. */
+export const DIVISION_NAME_MAX = 100
 
 /** At most this many external ids per team. */
 export const CREATE_TEAM_EXTERNAL_IDS_MAX = 20
 
-export type CreateTeamSeason = { id: string } | { name: string; year: number }
+export type CreateTeamDivision = { id: string } | { name: string; year: number }
 
 export type CreateTeamExternalId = ExternalIdBody
 
 export interface CreateTeamBody {
   name: string
-  /** None for a standalone team, in no season. */
-  season?: CreateTeamSeason
+  /** None for a standalone team, in no division. */
+  division?: CreateTeamDivision
   externalIds: CreateTeamExternalId[]
 }
 
-/** The season a new team was put in, and whether this call made it. */
-export interface CreatedTeamSeason {
+/** The division a new team was put in, and whether this call made it. */
+export interface CreatedTeamDivision {
   id: string
   name: string
   year: number
@@ -36,8 +36,8 @@ export interface CreatedTeamSeason {
 }
 
 /**
- * 201 when the team was made, with its season, or `season: null` for a
- * standalone team; 200, with `season: null`, when one of the external ids
+ * 201 when the team was made, with its division, or `division: null` for a
+ * standalone team; 200, with `division: null`, when one of the external ids
  * already named a team, which is then the one answered.
  */
 export type CreateTeamResponse =
@@ -45,9 +45,9 @@ export type CreateTeamResponse =
       id: string
       name: string
       created: true
-      season: CreatedTeamSeason | null
+      division: CreatedTeamDivision | null
     }
-  | { id: string; name: string; created: false; season: null }
+  | { id: string; name: string; created: false; division: null }
 
 function isRecord(raw: unknown): raw is Record<string, unknown> {
   return typeof raw === 'object' && raw != null && !Array.isArray(raw)
@@ -66,20 +66,20 @@ function asTrimmed(raw: unknown, field: string, max: number): string {
   return value
 }
 
-function asSeason(raw: unknown): CreateTeamSeason {
-  if (!isRecord(raw)) fail('season must be an object')
+function asDivision(raw: unknown): CreateTeamDivision {
+  if (!isRecord(raw)) fail('division must be an object')
   const hasId = raw.id !== undefined
   const hasName = raw.name !== undefined || raw.year !== undefined
   if (hasId === hasName) {
-    fail('season needs either id, or name and year')
+    fail('division needs either id, or name and year')
   }
   if (hasId) {
     if (typeof raw.id !== 'string' || raw.id.trim() === '') {
-      fail('season.id must be a non-empty string')
+      fail('division.id must be a non-empty string')
     }
     return { id: raw.id.trim() }
   }
-  const name = asTrimmed(raw.name, 'season.name', SEASON_NAME_MAX)
+  const name = asTrimmed(raw.name, 'division.name', DIVISION_NAME_MAX)
   const { year } = raw
   if (
     typeof year !== 'number' ||
@@ -87,7 +87,7 @@ function asSeason(raw: unknown): CreateTeamSeason {
     year < 1900 ||
     year > 2200
   ) {
-    fail('season.year must be a whole year from 1900 to 2200')
+    fail('division.year must be a whole year from 1900 to 2200')
   }
   return { name, year }
 }
@@ -96,7 +96,7 @@ function asSeason(raw: unknown): CreateTeamSeason {
 export function asCreateTeamBody(raw: unknown): CreateTeamBody {
   if (!isRecord(raw)) fail('The body must be an object')
   const name = asTrimmed(raw.name, 'name', TEAM_NAME_MAX)
-  const season = raw.season == null ? undefined : asSeason(raw.season)
+  const division = raw.division == null ? undefined : asDivision(raw.division)
   let externalIds: CreateTeamExternalId[] = []
   if (raw.externalIds !== undefined) {
     if (!Array.isArray(raw.externalIds)) fail('externalIds must be an array')
@@ -107,5 +107,7 @@ export function asCreateTeamBody(raw: unknown): CreateTeamBody {
       asExternalIdAt(one, `externalIds[${index}]`)
     )
   }
-  return season == null ? { name, externalIds } : { name, season, externalIds }
+  return division == null
+    ? { name, externalIds }
+    : { name, division, externalIds }
 }

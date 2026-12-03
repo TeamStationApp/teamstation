@@ -7,7 +7,7 @@ import { readOnce } from '../db/readOnce'
 export interface TeamFacts {
   id: string
   kind: 'full' | 'external'
-  custodian_type: 'league' | 'season' | 'team' | null
+  custodian_type: 'league' | 'division' | 'team' | null
   custodian_id: string | null
   merged_into: string | null
 }

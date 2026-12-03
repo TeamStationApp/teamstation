@@ -70,7 +70,7 @@ describe('the app before and after the chat age sheet', function () {
         nonMemberView: true,
         parents: [],
         children: [],
-        participatingSeasons: [],
+        participatingDivisions: [],
         competingTeams: [],
         games: [],
         staff: [],
@@ -82,10 +82,10 @@ describe('the app before and after the chat age sheet', function () {
     proto.teamSchedule = async () => []
     proto.teamStaff = async () => []
     proto.roster = async () => []
-    proto.seasonTeams = async () => []
-    proto.seasonGames = async () => []
+    proto.divisionTeams = async () => []
+    proto.divisionGames = async () => []
     proto.standings = async () => []
-    proto.seasons = async () => []
+    proto.divisions = async () => []
     proto.accountSettings = async () => await new Promise(() => {})
     proto.chatReports = async () => []
     proto.myAge = async () => confirmed
@@ -248,7 +248,7 @@ describe('the app before and after the chat age sheet', function () {
   })
 
   for (const page of [
-    '/groups/season/season_demo',
+    '/groups/division/division_demo',
     '/groups/league/league_demo'
   ])
     it(`takes back the Chats pill on Not Now at ${page}, which opened with no tab`, async () => {

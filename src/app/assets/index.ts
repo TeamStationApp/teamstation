@@ -5,9 +5,9 @@ import flag from './sports/flag-192.png'
 import trophy from './sports/league-trophy-192.png'
 import tsLogo from './tsLogo.png'
 export const creationIcons: Record<
-  'league' | 'season' | 'team',
+  'league' | 'division' | 'team',
   ImageSourcePropType
-> = { league: { uri: flag }, season: { uri: trophy }, team: { uri: cap } }
+> = { league: { uri: flag }, division: { uri: trophy }, team: { uri: cap } }
 
 /**
  * The mark, as something `Image` will take.

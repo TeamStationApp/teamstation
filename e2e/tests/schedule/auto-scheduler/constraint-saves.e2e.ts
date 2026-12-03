@@ -24,7 +24,7 @@ import {
   storedSettings,
   tapLabel,
   tapText
-} from '../../../rigs/schedule/seasonStages'
+} from '../../../rigs/schedule/divisionStages'
 
 /**
  * How the Auto-Scheduler's constraints are saved and used (legacy
@@ -55,7 +55,7 @@ async function numberSelected(web: WebSession, label: string): Promise<void> {
 
 /**
  * A failed save, from the `setup` stage. The stack's fault server answers
- * the season settings' writes with a 503 until the scenario clears it. A
+ * the division settings' writes with a 503 until the scenario clears it. A
  * 5xx in the page's console fails any later checkpoint's invariants, so
  * after it the scenario reads with plain expectations only.
  */
@@ -65,13 +65,13 @@ async function failedSaveRetries(ctx: HarnessContext): Promise<void> {
   if (control == null) throw new BlockedError('this stack has no fault routes')
   const weekend = `${names.regular} Most games a team plays on the weekend in a week`
   await visit(stagePaths(ids).scheduler)
-  await pageHolds(web, 'SELECT SEASONS TO AUTO SCHEDULE.')
+  await pageHolds(web, 'SELECT DIVISIONS TO AUTO SCHEDULE.')
   await ctx.checkpoint('scheduler-open', {
     expect: [{ text: 'Build schedule' }]
   })
   await control.call('PUT', 'refuse', {
     method: 'PUT',
-    pattern: '^/api/v1/seasons/[^/]+/schedule-settings$',
+    pattern: '^/api/v1/divisions/[^/]+/schedule-settings$',
     status: 503,
     body: { error: 'Temporarily unavailable' }
   })
@@ -81,7 +81,7 @@ async function failedSaveRetries(ctx: HarnessContext): Promise<void> {
     await web.m.inputText({ text: '3' })
     await web.m.pressKey({ key: 'ENTER' })
     await web.page.waitForSelector('[role="alert"]', { timeout: 15000 })
-    expect((await storedSettings(ctx, ids.season))?.maxGamesOnWeekend).equals(
+    expect((await storedSettings(ctx, ids.division))?.maxGamesOnWeekend).equals(
       200
     )
   } finally {
@@ -94,7 +94,7 @@ async function failedSaveRetries(ctx: HarnessContext): Promise<void> {
   })
   await web.m.pressKey({ key: 'ENTER' })
   await labelled(web, `${weekend}: 3`)
-  expect((await storedSettings(ctx, ids.season))?.maxGamesOnWeekend).equals(3)
+  expect((await storedSettings(ctx, ids.division))?.maxGamesOnWeekend).equals(3)
 }
 
 /** A venue's dated period and a field's hours, from the `setup` stage. */
@@ -147,7 +147,7 @@ async function datedWindowsBuild(ctx: HarnessContext): Promise<void> {
   })
   const venueId = must(ids.venue, 'venue')
   const fieldId = must(ids.field, 'Field 1')
-  // A dated split closes the field outside its season's retained windows.
+  // A dated split closes the field outside its division's retained windows.
   const venue = await api<VenueDetail>(
     web,
     'GET',
@@ -242,7 +242,7 @@ export default defineHarness({
     'A failed constraint save keeps its draft for a retry, venue and field windows save by date, and a build stays within a field’s dated windows',
   kind: 'e2e',
   covers: [
-    'src/app/screens/SeasonScheduleGrid.tsx',
+    'src/app/screens/DivisionScheduleGrid.tsx',
     'src/app/screens/VenueScreen.tsx',
     'src/app/screens/FieldScreen.tsx',
     'src/app/screens/AutoSchedulerScreen.tsx',
@@ -252,7 +252,7 @@ export default defineHarness({
     'src/server/venues/venues.ts'
   ],
   stack: 'isolated',
-  fixtures: ['auto-scheduler-season'],
+  fixtures: ['auto-scheduler-division'],
   exclusive: false,
   surfaces: {
     'web-chromium': { devices: [], browser: { role: 'browser', needs: [] } }

@@ -477,7 +477,7 @@ export async function ingestVideoFile(
           videoId,
           wallPoints.map(point => ({ ...point, source: 'sei' }))
         )
-        // A video counts on its season's row: Home's lists are told.
+        // A video counts on its division's row: Home's lists are told.
         await noteGameFigures(trx, gameId)
         await onWritten?.(trx, videoId)
       })

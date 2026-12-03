@@ -59,7 +59,7 @@ describe('organizational administrator coverage', () => {
       }
     )
   })
-  it("reads only a team's league, permission-parent seasons and their leagues", async () => {
+  it("reads only a team's league, permission-parent divisions and their leagues", async () => {
     await withQueryReplies(
       [
         [
@@ -69,8 +69,8 @@ describe('organizational administrator coverage', () => {
             { id: 'free', league_id: null }
           ],
           q => {
-            expect(q.sql).includes('season_team_parents')
-            expect(q.sql).includes('season_teams')
+            expect(q.sql).includes('division_team_parents')
+            expect(q.sql).includes('division_teams')
             expect(q.parameters).includes('creation.hierarchyReady')
             expect(q.parameters).includes('t')
           }
@@ -83,7 +83,7 @@ describe('organizational administrator coverage', () => {
             expect(q.sql).includes('select distinct')
             expect(q.parameters).to.include.members([
               'league',
-              'season',
+              'division',
               'admin'
             ])
             expect(q.parameters).to.deep.include(['direct', 'l'])
@@ -98,29 +98,29 @@ describe('organizational administrator coverage', () => {
       }
     )
   })
-  it("uses only the league's grants to inherit a season", async () => {
+  it("uses only the league's grants to inherit a division", async () => {
     await withQueryReplies(
       [
-        ['from "seasons"', [{ league_id: 'l' }]],
+        ['from "divisions"', [{ league_id: 'l' }]],
         [
           'scope_roles',
           [{ user_id: 'a' }],
           q => {
             expect(q.parameters).includes('league')
-            expect(q.parameters).not.includes('season')
+            expect(q.parameters).not.includes('division')
             expect(q.parameters).to.deep.include(['l'])
           }
         ]
       ],
       async db => {
         expect(
-          await inheritedAdminIds(db, { kind: 'season', id: 's' })
+          await inheritedAdminIds(db, { kind: 'division', id: 's' })
         ).deep.equals(['a'])
       }
     )
-    await withQueryReplies([['from "seasons"', []]], async db => {
+    await withQueryReplies([['from "divisions"', []]], async db => {
       expect(
-        await inheritedAdminIds(db, { kind: 'season', id: 'free' })
+        await inheritedAdminIds(db, { kind: 'division', id: 'free' })
       ).deep.equals([])
     })
   })
@@ -158,14 +158,14 @@ describe('organizational administrator coverage', () => {
     )
     await withQueryReplies(
       [
-        ['from "seasons"', [{ league_id: 'l' }]],
+        ['from "divisions"', [{ league_id: 'l' }]],
         ['scope_roles', [{ user_id: 'person' }]]
       ],
       async db => {
         expect(
           await inheritedAdminIds(
             db,
-            { kind: 'season', id: 's' },
+            { kind: 'division', id: 's' },
             { userId: 'person', durable: true }
           )
         ).deep.equals(['person'])
@@ -250,28 +250,29 @@ describe('organizational administrator coverage', () => {
 describe('selected ownership coverage', () => {
   const fixture = (): OwnershipInput => ({
     teams: [{ id: 't', kind: 'full' }],
-    seasons: [{ id: 's', leagueId: 'l' }],
+    divisions: [{ id: 's', leagueId: 'l' }],
     leagues: [{ id: 'l' }],
-    memberships: [{ teamId: 't', seasonId: 's' }],
+    memberships: [{ teamId: 't', divisionId: 's' }],
     directAdmins: [{ kind: 'league', id: 'l' }]
   })
   it('accepts inherited-only children and refuses a selection that removes their authority', () => {
     const input = fixture()
     expect(analyzeOwnership(input).ready).equals(true)
     expect(
-      analyzeOwnership(input, [{ teamId: 't', parentSeasonIds: [] }]).conflicts
+      analyzeOwnership(input, [{ teamId: 't', parentDivisionIds: [] }])
+        .conflicts
     ).deep.equals([
       { kind: 'team', id: 't', reason: 'Assign an active administrator' }
     ])
     input.teams[0].leagueId = 'l'
     expect(
-      analyzeOwnership(input, [{ teamId: 't', parentSeasonIds: [] }]).ready
+      analyzeOwnership(input, [{ teamId: 't', parentDivisionIds: [] }]).ready
     ).equals(true)
   })
   it('reports a rejected parent decision once, without a coverage conflict', () => {
     expect(
       analyzeOwnership(fixture(), [
-        { teamId: 't', parentSeasonIds: ['s', 's'] }
+        { teamId: 't', parentDivisionIds: ['s', 's'] }
       ]).conflicts
     ).deep.equals([
       { kind: 'team', id: 't', reason: 'Duplicate parent decision' }
@@ -280,9 +281,9 @@ describe('selected ownership coverage', () => {
   it('uses the selected league instead of the replaced direct league', () => {
     const input = fixture()
     input.teams[0].leagueId = 'l'
-    input.seasons[0].leagueId = null
+    input.divisions[0].leagueId = null
     expect(analyzeOwnership(input).ready).equals(false)
-    input.directAdmins.push({ kind: 'season', id: 's' })
+    input.directAdmins.push({ kind: 'division', id: 's' })
     expect(analyzeOwnership(input).ready).equals(true)
     input.teams.push({ id: 'orphan', kind: 'full' })
     expect(analyzeOwnership(input).ready).equals(false)
@@ -302,10 +303,10 @@ describe('ownership preflight reads', () => {
         return []
       if (text.includes('from "system_settings"'))
         return ready ? [{ value: true }] : []
-      for (const table of ['season_team_parents', 'season_teams'])
+      for (const table of ['division_team_parents', 'division_teams'])
         if (text.includes(`from "${table}"`)) {
           read.push(table)
-          return [{ team_id: 't', season_id: 's' }]
+          return [{ team_id: 't', division_id: 's' }]
         }
       if (text.includes('from "teams"'))
         return [
@@ -317,7 +318,8 @@ describe('ownership preflight reads', () => {
             custodian_type: null
           }
         ]
-      if (text.includes('from "seasons"')) return [{ id: 's', league_id: 'l' }]
+      if (text.includes('from "divisions"'))
+        return [{ id: 's', league_id: 'l' }]
       if (text.includes('from "leagues"')) return [{ id: 'l' }]
       if (text.includes('from "scope_roles"'))
         return [{ scope_type: 'league', scope_id: 'l' }]
@@ -325,16 +327,16 @@ describe('ownership preflight reads', () => {
       throw new Error(`Unexpected query: ${text}`)
     }
   }
-  it('reads competition seasons before the cutover and reports the parents it would choose', async () => {
+  it('reads competition divisions before the cutover and reports the parents it would choose', async () => {
     const read: string[] = []
     await withQueryReplies(replies(false, read), async db => {
       const report = await ownershipPreflight(db, { dryRun: true })
       expect(report.ready).equals(true)
       expect(report.parents).deep.equals([
-        { teamId: 't', seasonId: 's', leagueId: 'l' }
+        { teamId: 't', divisionId: 's', leagueId: 'l' }
       ])
     })
-    expect(read).deep.equals(['season_teams'])
+    expect(read).deep.equals(['division_teams'])
   })
   it('reads the chosen parents after the cutover and applies nothing again', async () => {
     const read: string[] = []
@@ -344,6 +346,6 @@ describe('ownership preflight reads', () => {
         true
       )
     })
-    expect(read).deep.equals(['season_team_parents'])
+    expect(read).deep.equals(['division_team_parents'])
   })
 })

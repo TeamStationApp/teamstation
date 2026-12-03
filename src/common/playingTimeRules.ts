@@ -39,7 +39,7 @@ export interface InningsRequirement {
 }
 
 /**
- * A season's or a team's Playing Time Rules: what a coach's game plan is
+ * A division's or a team's Playing Time Rules: what a coach's game plan is
  * warned against. Nothing here blocks a plan; every enabled rule warns.
  */
 export interface PlayingTimeRules {
@@ -659,17 +659,17 @@ export function ruleRowEnabled(
 }
 
 /**
- * The rules a team plays by: its own set when it overrides its season's,
- * otherwise its season's, otherwise none.
+ * The rules a team plays by: its own set when it overrides its division's,
+ * otherwise its division's, otherwise none.
  */
 export function inheritedRules(
   own: PlayingTimeRules | null,
-  season: PlayingTimeRules | null
+  division: PlayingTimeRules | null
 ): {
   rules: PlayingTimeRules | null
-  source: 'team' | 'season' | 'none'
+  source: 'team' | 'division' | 'none'
 } {
   if (own != null) return { rules: own, source: 'team' }
-  if (season != null) return { rules: season, source: 'season' }
+  if (division != null) return { rules: division, source: 'division' }
   return { rules: null, source: 'none' }
 }

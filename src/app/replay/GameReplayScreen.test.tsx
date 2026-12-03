@@ -209,7 +209,7 @@ function gameOf(fields: Partial<GameDetail> = {}): GameDetail {
       homeTeamId: REPLAY_TEAMS.home.id,
       awayTeamName: REPLAY_TEAMS.away.name,
       homeTeamName: REPLAY_TEAMS.home.name,
-      seasonId: null,
+      divisionId: null,
       startAt: null,
       venue: null,
       status: 'final',

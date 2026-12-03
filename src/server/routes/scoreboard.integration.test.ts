@@ -328,24 +328,24 @@ describe('the scoreboard over HTTP', function () {
     const hosts = await addTeam(db, 'Hosts')
     const guests = await addTeam(db, 'Guests')
     const league = makeId('league')
-    const season = makeId('season')
+    const division = makeId('division')
     await db.insertInto('leagues').values({ id: league, name: 'L' }).execute()
     await db
-      .insertInto('seasons')
+      .insertInto('divisions')
       .values({
         starts_on: `2026-03-01`,
         ends_on: `2026-05-31`,
-        id: season,
+        id: division,
         league_id: league,
         name: 'S',
         year: 2026
       })
       .execute()
     await db
-      .insertInto('season_teams')
+      .insertInto('division_teams')
       .values([
-        { season_id: season, team_id: hosts, joined_at: new Date() },
-        { season_id: season, team_id: guests, joined_at: new Date() }
+        { division_id: division, team_id: hosts, joined_at: new Date() },
+        { division_id: division, team_id: guests, joined_at: new Date() }
       ])
       .execute()
     // This fixture explicitly models management in addition to competition.
@@ -355,10 +355,10 @@ describe('the scoreboard over HTTP', function () {
       .where('id', 'in', [hosts, guests])
       .execute()
     await db
-      .insertInto('season_team_parents')
+      .insertInto('division_team_parents')
       .values([
-        { season_id: season, team_id: hosts },
-        { season_id: season, team_id: guests }
+        { division_id: division, team_id: hosts },
+        { division_id: division, team_id: guests }
       ])
       .execute()
     const gameId = await addGame(db, {
@@ -368,14 +368,14 @@ describe('the scoreboard over HTTP', function () {
     })
     await db
       .updateTable('games')
-      .set({ season_id: season })
+      .set({ division_id: division })
       .where('id', '=', gameId)
       .execute()
     const owner = await addPerson(db, 'hostOwner', { owns: hosts })
     const manager = await addPerson(db, 'guestManager')
     const member = await addPerson(db, 'hostMember')
-    const spectator = await addPerson(db, 'seasonViewer')
-    const seasonAdmin = await addPerson(db, 'seasonAdmin')
+    const spectator = await addPerson(db, 'divisionViewer')
+    const divisionAdmin = await addPerson(db, 'divisionAdmin')
     const leagueAdmin = await addPerson(db, 'leagueAdmin')
     for (const [who, team, role] of [
       [manager, guests, 'manager'],
@@ -391,15 +391,15 @@ describe('the scoreboard over HTTP', function () {
         })
         .execute()
     }
-    // The season and league admins see the game as members of the season
+    // The division and league admins see the game as members of the division
     // and the league; what they may change comes from their admin roles.
-    for (const who of [spectator, seasonAdmin]) {
+    for (const who of [spectator, divisionAdmin]) {
       await db
-        .insertInto('season_members')
+        .insertInto('division_members')
         .values({
-          id: makeId('seasonMember'),
+          id: makeId('divisionMember'),
           user_id: who.userId,
-          season_id: season,
+          division_id: division,
           joined_at: new Date()
         })
         .execute()
@@ -418,9 +418,9 @@ describe('the scoreboard over HTTP', function () {
       .values([
         {
           id: makeId('scopeRole'),
-          user_id: seasonAdmin.userId,
-          scope_type: 'season',
-          scope_id: season,
+          user_id: divisionAdmin.userId,
+          scope_type: 'division',
+          scope_id: division,
           granted_at: new Date()
         },
         {
@@ -444,11 +444,11 @@ describe('the scoreboard over HTTP', function () {
     for (const [label, who, expected] of [
       ['an owner of the home team', owner, true],
       ['a manager of the away team', manager, true],
-      ['a season admin', seasonAdmin, true],
+      ['a division admin', divisionAdmin, true],
       ['a league admin', leagueAdmin, true],
       ['a site admin', admin, true],
       ['a plain member', member, false],
-      ['a season viewer', spectator, false]
+      ['a division viewer', spectator, false]
     ] as const) {
       expect(await mayScore(who), label).equals(expected)
     }

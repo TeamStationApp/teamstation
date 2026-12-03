@@ -9,74 +9,74 @@ import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 
 export interface ParentChoice {
   leagueId?: string
-  seasonIds: string[]
+  divisionIds: string[]
 }
 
 /**
- * Whether a season can join the seasons and league already chosen. A team's
- * parent seasons must all sit in one league, and in the chosen league when
- * there is one; a season with no league can only be a team's only one.
+ * Whether a division can join the divisions and league already chosen. A team's
+ * parent divisions must all sit in one league, and in the chosen league when
+ * there is one; a division with no league can only be a team's only one.
  */
-export function seasonAllowed(
-  season: PublicGroup,
+export function divisionAllowed(
+  division: PublicGroup,
   choice: ParentChoice,
-  seasons: PublicGroup[]
+  divisions: PublicGroup[]
 ): boolean {
-  if (choice.leagueId != null) return season.leagueId === choice.leagueId
-  const chosen = seasons.filter(
-    other => choice.seasonIds.includes(other.id) && other.id !== season.id
+  if (choice.leagueId != null) return division.leagueId === choice.leagueId
+  const chosen = divisions.filter(
+    other => choice.divisionIds.includes(other.id) && other.id !== division.id
   )
   if (chosen.length === 0) return true
   return (
-    season.leagueId != null &&
-    chosen.every(other => other.leagueId === season.leagueId)
+    division.leagueId != null &&
+    chosen.every(other => other.leagueId === division.leagueId)
   )
 }
 
 /**
- * The last step of creating a team (or a season) for somebody who already
- * administers a league or a season: which of those take it in. One league,
- * by radio; any number of seasons, by switch. Choosing nothing is fine.
+ * The last step of creating a team (or a division) for somebody who already
+ * administers a league or a division: which of those take it in. One league,
+ * by radio; any number of divisions, by switch. Choosing nothing is fine.
  */
 export function ParentChooser(props: {
-  kind: 'team' | 'season'
+  kind: 'team' | 'division'
   leagues: PublicGroup[]
-  seasons: PublicGroup[]
+  divisions: PublicGroup[]
   choice: ParentChoice
   onChange: (choice: ParentChoice) => void
 }): React.ReactElement {
-  const { kind, leagues, seasons, choice, onChange } = props
+  const { kind, leagues, divisions, choice, onChange } = props
   const theme = useTheme()
   const styles = getStyles(theme)
   const chooseLeague = (id: string): void => {
     const leagueId = choice.leagueId === id ? undefined : id
     onChange({
       leagueId,
-      // Seasons outside the newly chosen league cannot stay chosen.
-      seasonIds:
+      // Divisions outside the newly chosen league cannot stay chosen.
+      divisionIds:
         leagueId == null
-          ? choice.seasonIds
-          : choice.seasonIds.filter(
-              seasonId =>
-                seasons.find(season => season.id === seasonId)?.leagueId ===
-                leagueId
+          ? choice.divisionIds
+          : choice.divisionIds.filter(
+              divisionId =>
+                divisions.find(division => division.id === divisionId)
+                  ?.leagueId === leagueId
             )
     })
   }
-  const toggleSeason = (id: string, on: boolean): void => {
+  const toggleDivision = (id: string, on: boolean): void => {
     onChange({
       ...choice,
-      seasonIds: on
-        ? [...choice.seasonIds, id]
-        : choice.seasonIds.filter(seasonId => seasonId !== id)
+      divisionIds: on
+        ? [...choice.divisionIds, id]
+        : choice.divisionIds.filter(divisionId => divisionId !== id)
     })
   }
   return (
     <View style={styles.page}>
       <Text style={styles.hint}>
         {kind === 'team'
-          ? 'Optional. A league or season you choose manages this team with you. A team’s seasons all belong to one league.'
-          : 'Optional. A league you choose manages this season with you.'}
+          ? 'Optional. A league or division you choose manages this team with you. A team’s divisions all belong to one league.'
+          : 'Optional. A league you choose manages this division with you.'}
       </Text>
       {leagues.length > 0 && (
         <View style={styles.section}>
@@ -107,21 +107,21 @@ export function ParentChooser(props: {
           })}
         </View>
       )}
-      {kind === 'team' && seasons.length > 0 && (
+      {kind === 'team' && divisions.length > 0 && (
         <View style={styles.section}>
-          <SectionHeader title="Seasons" />
-          {seasons.map(season => {
-            const on = choice.seasonIds.includes(season.id)
-            const allowed = on || seasonAllowed(season, choice, seasons)
+          <SectionHeader title="Divisions" />
+          {divisions.map(division => {
+            const on = choice.divisionIds.includes(division.id)
+            const allowed = on || divisionAllowed(division, choice, divisions)
             return (
               <Pressable
-                key={season.id}
+                key={division.id}
                 accessibilityRole="switch"
                 accessibilityState={{ checked: on, disabled: !allowed }}
-                accessibilityLabel={season.name}
+                accessibilityLabel={division.name}
                 disabled={!allowed}
                 onPress={() => {
-                  toggleSeason(season.id, !on)
+                  toggleDivision(division.id, !on)
                 }}
                 style={({ pressed }) => [
                   styles.row,
@@ -130,18 +130,18 @@ export function ParentChooser(props: {
                 ]}
               >
                 <GroupEmblem
-                  kind="season"
-                  id={season.id}
-                  leagueId={season.leagueId}
-                  name={season.name}
-                  uri={season.imageUrl}
-                  leagueUri={season.leaguePictureUrl}
+                  kind="division"
+                  id={division.id}
+                  leagueId={division.leagueId}
+                  name={division.name}
+                  uri={division.imageUrl}
+                  leagueUri={division.leaguePictureUrl}
                 />
                 <View style={styles.text}>
-                  <Text style={styles.name}>{season.name}</Text>
+                  <Text style={styles.name}>{division.name}</Text>
                   <Text style={styles.hint}>
                     {allowed
-                      ? seasonPeriodLabel(season.startsOn, season.endsOn)
+                      ? seasonPeriodLabel(division.startsOn, division.endsOn)
                       : 'In a different league from your other choices'}
                   </Text>
                 </View>

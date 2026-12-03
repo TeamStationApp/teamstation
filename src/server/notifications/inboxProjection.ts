@@ -508,7 +508,7 @@ export class InboxProjection {
               undefined as
                 | {
                     kind: string
-                    custodian_type: 'team' | 'season' | 'league' | null
+                    custodian_type: 'team' | 'division' | 'league' | null
                     custodian_id: string | null
                   }
                 | undefined

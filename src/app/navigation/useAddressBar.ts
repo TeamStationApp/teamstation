@@ -2,7 +2,13 @@ import { useEffect } from 'react'
 
 import { type ClearedFrame, frameMatchesPath, suffixDropCount } from './history'
 import { noteHistoryMove } from './historyMotion'
-import { parseRoute, type Route, routePath, withoutTab } from './routes'
+import {
+  legacyDivisionPath,
+  parseRoute,
+  type Route,
+  routePath,
+  withoutTab
+} from './routes'
 
 let guard:
   | {
@@ -86,19 +92,18 @@ export function seedRoute(_url: string | null | undefined): void {
 export function currentRoute(): Route {
   if (typeof window === 'undefined') return { name: 'home' }
   const route = parseRoute(window.location.pathname, window.location.search)
-  if (route.name === 'player' || route.name === 'person') {
-    const path = window.location.pathname.replace(
-      /(?<=\/)([1-9][0-9]*)(?=\/?$)/,
-      route.userId
-    )
-    if (path !== window.location.pathname) {
-      window.history.replaceState(
-        window.history.state,
-        '',
-        path + window.location.search + window.location.hash
-      )
-    }
-  }
+  // An old division address is written as the one it names now, its query
+  // and fragment kept, so what is copied or bookmarked from it is current.
+  const asked =
+    window.location.pathname + window.location.search + window.location.hash
+  const address = legacyDivisionPath(asked)
+  const restAt = address.search(/[?#]/)
+  const rest = restAt < 0 ? '' : address.slice(restAt)
+  let path = restAt < 0 ? address : address.slice(0, restAt)
+  if (route.name === 'player' || route.name === 'person')
+    path = path.replace(/(?<=\/)([1-9][0-9]*)(?=\/?$)/, route.userId)
+  if (path + rest !== asked)
+    window.history.replaceState(window.history.state, '', path + rest)
   return route
 }
 

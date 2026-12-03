@@ -116,11 +116,11 @@ async function main(): Promise<void> {
       'E3 league PASS: searched city and retained time zone, initials and recurring organization name saved once'
     )
 
-    await press(plain, 'Create season')
-    await fill(plain, 'Season name', 'Demo Browser Fall')
+    await press(plain, 'Create division')
+    await fill(plain, 'Division name', 'Demo Browser Fall')
     await press(plain, 'Continue')
     await text(plain, 'Fall 2026')
-    await shot(plain, 'season-presets.png')
+    await shot(plain, 'division-presets.png')
     await press(plain, 'Fall 2026')
     await press(plain, 'Custom time frame')
     await press(plain, 'Next month')
@@ -133,30 +133,30 @@ async function main(): Promise<void> {
     await press(plain, 'Next month')
     await text(plain, 'January 2027')
     await press(plain, '2027-01-01')
-    await shot(plain, 'season-custom-range.png')
+    await shot(plain, 'division-custom-range.png')
     await press(plain, 'Use this range')
-    await shot(plain, 'season-creation-after.png')
+    await shot(plain, 'division-creation-after.png')
     await press(plain, 'Continue')
     await press(plain, 'Use initials')
-    await press(plain, 'Create Season')
+    await press(plain, 'Create Division')
     await text(plain, 'Demo Browser Fall')
-    await plain.waitForSelector('[aria-label="Season settings"]')
-    await shot(plain, 'season-after.png')
-    const season = await f.h.db
-      .selectFrom('seasons')
+    await plain.waitForSelector('[aria-label="Division settings"]')
+    await shot(plain, 'division-after.png')
+    const division = await f.h.db
+      .selectFrom('divisions')
       .selectAll()
       .where('name', '=', 'Demo Browser Fall')
       .executeTakeFirstOrThrow()
-    expect(season.league_id).equals(league.id)
+    expect(division.league_id).equals(league.id)
     expect(
       await f.h.db
-        .selectFrom('season_teams')
+        .selectFrom('division_teams')
         .selectAll()
-        .where('season_id', '=', season.id)
+        .where('division_id', '=', division.id)
         .execute()
     ).length(0)
     lines.push(
-      'E4 season PASS: name is independent of current/prior/two-next presets; inclusive custom cross-year calendar creates an empty parent-only season'
+      'E4 division PASS: name is independent of current/prior/two-next presets; inclusive custom cross-year calendar creates an empty parent-only division'
     )
 
     await press(plain, 'Teams', 'tab')
@@ -181,20 +181,20 @@ async function main(): Promise<void> {
     expect(team.picture_catalog_id).equals(null)
     expect(
       await f.h.db
-        .selectFrom('season_team_parents')
-        .select('season_id')
+        .selectFrom('division_team_parents')
+        .select('division_id')
         .where('team_id', '=', team.id)
         .execute()
-    ).deep.equals([{ season_id: season.id }])
+    ).deep.equals([{ division_id: division.id }])
     expect(
       await f.h.db
-        .selectFrom('season_teams')
+        .selectFrom('division_teams')
         .selectAll()
         .where('team_id', '=', team.id)
         .execute()
     ).length(0)
     lines.push(
-      'E3 team/E4 parent-only team PASS: name, own locality and initials save; creation in a season establishes management only'
+      'E3 team/E4 parent-only team PASS: name, own locality and initials save; creation in a division establishes management only'
     )
 
     await press(plain, 'Manage')
@@ -230,10 +230,10 @@ async function main(): Promise<void> {
     await publicPage.goto(f.h.origin + '/sign-in', {
       waitUntil: 'networkidle0'
     })
-    await press(publicPage, 'Discover leagues, seasons and teams')
+    await press(publicPage, 'Discover leagues, divisions and teams')
     await fill(
       publicPage,
-      'Search leagues, seasons, teams and people',
+      'Search leagues, divisions, teams and people',
       'Demo Browser Owls'
     )
     await press(publicPage, 'Open Demo Browser Owls Renamed')
@@ -269,13 +269,13 @@ async function main(): Promise<void> {
     })
     await login(teamAdmin, f, 101)
     await teamAdmin.goto(
-      f.h.origin + `/groups/season/${f.playoffs}?tab=teams`,
+      f.h.origin + `/groups/division/${f.playoffs}?tab=teams`,
       {
         waitUntil: 'networkidle0'
       }
     )
     await press(teamAdmin, 'Add team')
-    await press(teamAdmin, 'Team this season manages')
+    await press(teamAdmin, 'Team this division manages')
     await fill(teamAdmin, 'Search by name or city', 'Demo Hawks')
     await press(teamAdmin, 'Choose Demo Hawks, Demo City, Demo Region, US')
     await text(teamAdmin, 'You can approve every affected group')
@@ -296,18 +296,18 @@ async function main(): Promise<void> {
         return rect.top >= 0 && rect.bottom <= window.innerHeight
       })
     )
-    await shot(teamAdmin, 'parent-seasons.png')
+    await shot(teamAdmin, 'parent-divisions.png')
     await shot(teamAdmin, 'parent-link-flow-after.png')
     expect(
       await f.h.db
-        .selectFrom('season_team_parents')
-        .select('season_id')
+        .selectFrom('division_team_parents')
+        .select('division_id')
         .where('team_id', '=', f.teamA)
         .execute()
     ).length(2)
     await teamAdmin.goto(
       f.h.origin +
-        `/groups/team/${f.teamA}/link?target=season&relationship=parent&direction=parents`,
+        `/groups/team/${f.teamA}/link?target=division&relationship=parent&direction=parents`,
       { waitUntil: 'networkidle0' }
     )
     await fill(teamAdmin, 'Search by name or city', 'Demo Tournament')
@@ -324,7 +324,7 @@ async function main(): Promise<void> {
     await cover(host)
     await host.setViewport({ width: 1440, height: 900, deviceScaleFactor: 1 })
     await login(host, f, 102)
-    await host.goto(f.h.origin + `/groups/season/${f.seasonB}`, {
+    await host.goto(f.h.origin + `/groups/division/${f.divisionB}`, {
       waitUntil: 'networkidle0'
     })
     await press(host, 'Teams', 'tab')
@@ -362,7 +362,7 @@ async function main(): Promise<void> {
     await teamAdmin.waitForSelector(
       '[aria-label="Reject Demo Hawks invited to Demo Tournament"]'
     )
-    await shot(teamAdmin, 'notification-season-detail.png')
+    await shot(teamAdmin, 'notification-division-detail.png')
     await shot(teamAdmin, 'notification-detail-after.png')
     expect(
       (await (
@@ -379,18 +379,18 @@ async function main(): Promise<void> {
     await text(teamAdmin, 'Accepted')
     expect(
       await f.h.db
-        .selectFrom('season_teams')
+        .selectFrom('division_teams')
         .select('active')
         .where('team_id', '=', f.teamA)
-        .where('season_id', '=', f.seasonB)
+        .where('division_id', '=', f.divisionB)
         .execute()
     ).deep.equals([{ active: true }])
     expect(
       await f.h.db
-        .selectFrom('season_team_parents')
-        .select('season_id')
+        .selectFrom('division_team_parents')
+        .select('division_id')
         .where('team_id', '=', f.teamA)
-        .where('season_id', '=', f.seasonB)
+        .where('division_id', '=', f.divisionB)
         .execute()
     ).length(0)
     const shared = await f.h.request(
@@ -425,10 +425,10 @@ async function main(): Promise<void> {
     )
     expect(
       await f.h.db
-        .selectFrom('season_teams')
+        .selectFrom('division_teams')
         .select('active')
         .where('team_id', '=', f.teamA)
-        .where('season_id', '=', f.seasonB)
+        .where('division_id', '=', f.divisionB)
         .execute()
     ).deep.equals([{ active: true }])
     lines.push(
@@ -436,7 +436,7 @@ async function main(): Promise<void> {
     )
 
     await host.bringToFront()
-    await host.goto(f.h.origin + `/groups/season/${f.seasonB}`, {
+    await host.goto(f.h.origin + `/groups/division/${f.divisionB}`, {
       waitUntil: 'networkidle0'
     })
     await press(host, 'Teams', 'tab')
@@ -500,7 +500,7 @@ async function main(): Promise<void> {
     )
 
     await host.bringToFront()
-    await host.goto(f.h.origin + `/groups/season/${f.seasonB}`, {
+    await host.goto(f.h.origin + `/groups/division/${f.divisionB}`, {
       waitUntil: 'networkidle0'
     })
     await press(host, 'Teams', 'tab')

@@ -32,7 +32,7 @@ describe('shared relationship Leave row', () => {
     await press('Open Owls')
     expect([opened, left]).deep.equals([1, 1])
   })
-  for (const kind of ['league', 'season'] as const)
+  for (const kind of ['league', 'division'] as const)
     it(`identifies the ${kind} and opens only its Leave action`, async () => {
       let calls = 0
       await mount(
@@ -50,7 +50,7 @@ describe('shared relationship Leave row', () => {
           }}
         />
       )
-      expect(text()).includes(kind === 'league' ? 'League' : 'Season')
+      expect(text()).includes(kind === 'league' ? 'League' : 'Division')
       await press(`Leave ${kind}`)
       expect(calls).equals(1)
     })

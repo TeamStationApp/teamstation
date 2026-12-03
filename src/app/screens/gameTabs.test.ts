@@ -13,7 +13,7 @@ function gameWith(fields: Partial<GameDetail>): GameDetail {
       homeTeamId: 'home',
       awayTeamName: 'Badgers (Ripken)',
       homeTeamName: 'Amber Gardens',
-      seasonId: null,
+      divisionId: null,
       startAt: null,
       venue: null,
       status: 'scheduled',

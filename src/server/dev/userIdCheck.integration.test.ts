@@ -19,7 +19,7 @@ import type { Database } from '../db/database'
 import { attachInt8Parser } from '../db/int8'
 import type { MediaContext } from '../media/mediaContext'
 import { errorHandler } from '../middleware/withErrors'
-import { seasonRoutes } from '../routes/seasons'
+import { divisionRoutes } from '../routes/divisions'
 import { statsRoutes } from '../routes/stats'
 import { teamRoutes } from '../routes/teams'
 import { runUserIdCheck } from './userIdCheck'
@@ -91,7 +91,10 @@ describe('user identity snapshot across real database schemas', function () {
       })
       const original = await capture()
       expect(original.migrations.at(-1)).equals('065radarReadings')
+      // The adapter reads the division table 134 names, which none of these
+      // schemas holds yet.
       expect(original.absentTables).deep.equals([
+        'divisions',
         'game_guest_details',
         'game_placeholder_guests',
         'gumbo_ids'
@@ -131,7 +134,7 @@ describe('user identity snapshot across real database schemas', function () {
       )
       const canonical = await capture()
       expect(compareUserIds(separated, canonical).differences).deep.equals([])
-      expect(canonical.absentTables).deep.equals([])
+      expect(canonical.absentTables).deep.equals(['divisions'])
       expect(canonical.tables.users.types!.id).equals('text')
       await pool.query(
         `update audit_log set before = '{"userId":2}' where id = 'aud_history'`
@@ -187,7 +190,7 @@ describe('user identity snapshot across real database schemas', function () {
         })
         .catch(next)
     })
-    app.use(seasonRoutes(db, media), teamRoutes(db, media), statsRoutes(db))
+    app.use(divisionRoutes(db, media), teamRoutes(db, media), statsRoutes(db))
     app.use(errorHandler)
     server = app.listen(0)
     const address = server.address()

@@ -27,7 +27,7 @@ const actor = { userId: 'admin', scopes: [], isAdmin: true }
 const clock = { now: () => new Date('2027-01-01') }
 const game: PlannedGame = {
   key: 'one',
-  seasonId: 'sea_demo',
+  divisionId: 'sea_demo',
   homeTeamId: 'tem_hawks',
   awayTeamId: 'tem_owls',
   exhibition: false,
@@ -48,7 +48,7 @@ const snapshot = (): Snapshot => ({
   replaceGameIds: [],
   reschedules: [],
   teams: [],
-  seasons: [],
+  divisions: [],
   fields: []
 })
 const pending = (id: string): PreviewRow => ({
@@ -92,20 +92,20 @@ async function stored(
         .sort((a, b) => b.created_at.getTime() - a.created_at.getTime())
         .slice(0, 1)
         .map(row => {
-          // Only the listed columns, and the snapshot's season ids as the
+          // Only the listed columns, and the snapshot's division ids as the
           // JSON path reads them.
           expect(query.sql).not.include('"input"')
           expect(query.sql).include(
-            `jsonb_path_query_array(input, '$.engine.seasons[*].id')`
+            `jsonb_path_query_array(input, '$.engine.divisions[*].id')`
           )
           return {
             id: row.id,
             status: row.status,
             created_at: row.created_at,
             published_at: row.published_at,
-            season_ids: (
-              row.input as { engine: { seasons: Array<{ id: string }> } }
-            ).engine.seasons.map(season => season.id)
+            division_ids: (
+              row.input as { engine: { divisions: Array<{ id: string }> } }
+            ).engine.divisions.map(division => division.id)
           }
         })
     }
@@ -296,7 +296,7 @@ describe('device preview state transitions without a database', () => {
         id: 'published',
         status: 'published',
         createdAt: at('05').toISOString(),
-        seasonIds: engine.seasons.map(season => season.id),
+        divisionIds: engine.divisions.map(division => division.id),
         publishedAt: at('06').toISOString()
       })
       rows.set('open', {
@@ -451,7 +451,7 @@ describe('device preview state transitions without a database', () => {
     ;(twice.input as Snapshot).engine.required = [
       {
         key: 'listed:one',
-        seasonId: game.seasonId,
+        divisionId: game.divisionId,
         homeTeamId: game.homeTeamId,
         awayTeamId: game.awayTeamId,
         exhibition: false
@@ -491,10 +491,10 @@ describe('device preview state transitions without a database', () => {
   it('stores the device’s options as sent, summaries and all, for publication to check', async () => {
     authorize()
     const row = pending('new')
-    // A season with no windows: the device broke its rules, and it is its
+    // A division with no windows: the device broke its rules, and it is its
     // league's own schedule. Publishing checks games against live bookings.
     const snap = row.input as Snapshot
-    snap.engine.seasons[0].settings.windows = []
+    snap.engine.divisions[0].settings.windows = []
     const summarized = {
       ...result,
       options: result.options.map(option => ({

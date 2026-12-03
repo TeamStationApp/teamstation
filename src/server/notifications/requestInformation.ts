@@ -13,9 +13,9 @@ import { shortNamesOf, userNames } from '../users/nameBook'
 import type { Reader } from '../users/readerNames'
 
 /**
- * The group names and season time zones a request's text read when it was
+ * The group names and division time zones a request's text read when it was
  * sent, frozen so a later rename does not change what was asked: groups by
- * `<kind>:<id>`, zones by season id. People are never frozen; their names are
+ * `<kind>:<id>`, zones by division id. People are never frozen; their names are
  * read from `users`.
  */
 export interface FrozenNames {
@@ -26,24 +26,24 @@ export interface FrozenNames {
 /** How a request's text reads the groups and zones it names. */
 interface Lookups {
   group: (ref: GroupRef) => Promise<string>
-  zone: (seasonId: string) => Promise<string>
+  zone: (divisionId: string) => Promise<string>
 }
 
-/** A group's name and a season's zone as they stand now. */
+/** A group's name and a division's zone as they stand now. */
 function liveLookups(db: Kysely<Database>): Lookups {
   return {
     group: async ref =>
       (await nameOnce(db, ref.kind, ref.id)) ?? 'Unavailable group',
-    zone: async seasonId =>
+    zone: async divisionId =>
       (
         await readOnce(
           db,
-          `season:${seasonId}:timezone`,
+          `division:${divisionId}:timezone`,
           async () =>
             await db
-              .selectFrom('seasons')
+              .selectFrom('divisions')
               .select('timezone')
-              .where('id', '=', seasonId)
+              .where('id', '=', divisionId)
               .executeTakeFirst()
         )
       )?.timezone ?? 'UTC'
@@ -59,8 +59,8 @@ function frozenLookups(
   return {
     group: async ref =>
       frozen?.groups?.[`${ref.kind}:${ref.id}`] ?? (await live.group(ref)),
-    zone: async seasonId =>
-      frozen?.zones?.[seasonId] ?? (await live.zone(seasonId))
+    zone: async divisionId =>
+      frozen?.zones?.[divisionId] ?? (await live.zone(divisionId))
   }
 }
 
@@ -76,8 +76,8 @@ function recordingLookups(db: Kysely<Database>): {
     lookups: {
       group: async ref =>
         (frozen.groups[`${ref.kind}:${ref.id}`] = await live.group(ref)),
-      zone: async seasonId =>
-        (frozen.zones[seasonId] = await live.zone(seasonId))
+      zone: async divisionId =>
+        (frozen.zones[divisionId] = await live.zone(divisionId))
     }
   }
 }
@@ -146,7 +146,9 @@ async function scheduleDetails(
       if (value == null) return 'Not set (defaults to three hours after start)'
       const zone =
         intent.timezone ??
-        (intent.seasonId == null ? 'UTC' : await lookups.zone(intent.seasonId))
+        (intent.divisionId == null
+          ? 'UTC'
+          : await lookups.zone(intent.divisionId))
       return `${new Intl.DateTimeFormat('en', { timeZone: zone, dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value))} (${zone})`
     }
     const proposed = Object.hasOwn(game, 'endAt') ? game.endAt : previous?.endAt
@@ -345,30 +347,31 @@ async function rendered(
     const home = await name({ kind: 'team', id: terms.game.homeTeamId })
     const away = await name({ kind: 'team', id: terms.game.awayTeamId })
     const competition =
-      terms.game.seasonId == null
+      terms.game.divisionId == null
         ? terms.game.outsideTournament == null
-          ? 'outside a TeamStation season'
+          ? 'outside a TeamStation division'
           : `at ${terms.game.outsideTournament}`
-        : `in ${await name({ kind: 'season', id: terms.game.seasonId })}`
+        : `in ${await name({ kind: 'division', id: terms.game.divisionId })}`
     const when = async (
       startAt: string,
-      seasonId: string | null,
+      divisionId: string | null,
       timezone?: string
     ): Promise<string> => {
       const zone =
-        timezone ?? (seasonId == null ? 'UTC' : await lookups.zone(seasonId))
+        timezone ??
+        (divisionId == null ? 'UTC' : await lookups.zone(divisionId))
       return `${new Intl.DateTimeFormat('en', { timeZone: zone, dateStyle: 'medium', timeStyle: 'short' }).format(new Date(startAt))} (${zone})`
     }
     const prior =
       terms.previous == null
         ? ''
-        : ` Previously ${await name({ kind: 'team', id: terms.previous.awayTeamId })} at ${await name({ kind: 'team', id: terms.previous.homeTeamId })}, ${terms.previous.seasonId == null ? 'outside a TeamStation season' : 'in ' + (await name({ kind: 'season', id: terms.previous.seasonId }))}, ${await when(terms.previous.startAt, terms.previous.seasonId, terms.previous.timezone)}${terms.previous.venue == null ? '' : ' at ' + terms.previous.venue}, ${terms.previous.status}, ${exhibition(terms.previous.exhibition)}.`
+        : ` Previously ${await name({ kind: 'team', id: terms.previous.awayTeamId })} at ${await name({ kind: 'team', id: terms.previous.homeTeamId })}, ${terms.previous.divisionId == null ? 'outside a TeamStation division' : 'in ' + (await name({ kind: 'division', id: terms.previous.divisionId }))}, ${await when(terms.previous.startAt, terms.previous.divisionId, terms.previous.timezone)}${terms.previous.venue == null ? '' : ' at ' + terms.previous.venue}, ${terms.previous.status}, ${exhibition(terms.previous.exhibition)}.`
     return {
       title:
         terms.gameId == null
           ? `${away} invited to game vs. ${home}`
           : `${away} vs. ${home}: ${terms.game.status === 'cancelled' ? 'cancellation' : 'game change'}`,
-      description: `${sender} from ${organization} proposed ${away} at ${home} ${competition}, ${await when(terms.game.startAt, terms.game.seasonId, terms.game.timezone)}${terms.game.venue == null ? '' : ' at ' + terms.game.venue}, ${terms.game.status}, ${exhibition(terms.game.exhibition)}.${prior} This changes neither management parents nor season participation.${eventDetails(terms)}${await scheduleDetails(lookups, terms)}`
+      description: `${sender} from ${organization} proposed ${away} at ${home} ${competition}, ${await when(terms.game.startAt, terms.game.divisionId, terms.game.timezone)}${terms.game.venue == null ? '' : ' at ' + terms.game.venue}, ${terms.game.status}, ${exhibition(terms.game.exhibition)}.${prior} This changes neither management parents nor division participation.${eventDetails(terms)}${await scheduleDetails(lookups, terms)}`
     }
   }
   if (terms.kind === 'membership') {
@@ -434,19 +437,19 @@ async function rendered(
   }
   if (terms.kind === 'participation') {
     const team = await name({ kind: 'team', id: terms.teamId })
-    const season = await name({ kind: 'season', id: terms.seasonId })
+    const division = await name({ kind: 'division', id: terms.divisionId })
     const row = await db
-      .selectFrom('seasons')
+      .selectFrom('divisions')
       .select('league_id')
-      .where('id', '=', terms.seasonId)
+      .where('id', '=', terms.divisionId)
       .executeTakeFirst()
     const league =
       row?.league_id == null
         ? ''
         : `, organized by ${await name({ kind: 'league', id: row.league_id })}`
     return {
-      title: `${team} invited to ${season}`,
-      description: `${sender} from ${organization} invited ${team} to ${season} (${terms.range.startsOn ?? 'no start date'} to ${terms.range.endsOn ?? 'no end date'})${league}. Competition membership does not share team permissions.`
+      title: `${team} invited to ${division}`,
+      description: `${sender} from ${organization} invited ${team} to ${division} (${terms.range.startsOn ?? 'no start date'} to ${terms.range.endsOn ?? 'no end date'})${league}. Competition membership does not share team permissions.`
     }
   }
   if (terms.kind === 'promotion') {
@@ -505,7 +508,7 @@ export function grantInformation(
 }
 
 /**
- * The group names and season zones a request's text reads now: what
+ * The group names and division zones a request's text reads now: what
  * `snapshotRequestInformation` freezes when it is sent.
  */
 export async function frozenNamesOf(

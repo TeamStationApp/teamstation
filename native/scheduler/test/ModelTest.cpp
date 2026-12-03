@@ -28,10 +28,10 @@ std::map<std::string, int> replay(const RunContext& context, const Settlement& s
     const Matchup& matchup = settlement.matchups[i];
     const Slot* slot = settlement.slots[i];
     if (slot == nullptr) continue;
-    const SeasonContext* season = context.seasonOf(matchup.seasonId);
-    REQUIRE(season != nullptr);
-    CHECK(occupancy.fits(*season, matchup.home, matchup.away, *slot));
-    occupancy.place(static_cast<int64_t>(i), *season, matchup.home, matchup.away, *slot);
+    const DivisionContext* division = context.divisionOf(matchup.divisionId);
+    REQUIRE(division != nullptr);
+    CHECK(occupancy.fits(*division, matchup.home, matchup.away, *slot));
+    occupancy.place(static_cast<int64_t>(i), *division, matchup.home, matchup.away, *slot);
     teams[context.input->teams.name(matchup.home)]++;
     teams[context.input->teams.name(matchup.away)]++;
   }
@@ -61,18 +61,18 @@ Settled settled(const Run& run, const Solver* solve = nullptr) {
 
 Run small(const std::vector<std::string>& teams, int games = 2) {
   Run run;
-  run.seasons[0].participants = teams;
-  run.seasons[0].regularGames = games;
+  run.divisions[0].participants = teams;
+  run.divisions[0].regularGames = games;
   return run;
 }
 
 // Two Saturdays, Hawks against Owls, never two a day.
 Run twoSaturdays() {
   Run run = small({"tem_hawks", "tem_owls"}, 2);
-  run.seasons[0].doubleheaders = "never";
-  run.seasons[0].startsOn = "2027-03-06";
-  run.seasons[0].endsOn = "2027-03-13";
-  run.seasons[0].windows = {{"2027-03-06", "2027-03-13", {{{6}, "08:00", "18:00"}}}};
+  run.divisions[0].doubleheaders = "never";
+  run.divisions[0].startsOn = "2027-03-06";
+  run.divisions[0].endsOn = "2027-03-13";
+  run.divisions[0].windows = {{"2027-03-06", "2027-03-13", {{{6}, "08:00", "18:00"}}}};
   return run;
 }
 
@@ -81,9 +81,9 @@ fixtures::Booking firstSaturday(const std::vector<std::string>& teams, bool mana
           fixtures::at("2027-03-07T01:00:00Z")};
 }
 
-std::string cause(const Settlement& settlement, int season = 0,
+std::string cause(const Settlement& settlement, int division = 0,
                   GameKind kind = GameKind::Regular) {
-  const auto found = settlement.causes.find({season, kind});
+  const auto found = settlement.causes.find({division, kind});
   if (found == settlement.causes.end()) return "none";
   switch (found->second.rule) {
     case Rule::FieldTime:
@@ -114,24 +114,24 @@ Solver counted(int& calls, std::function<std::optional<SolveResult>(int, const M
 
 SolveResult answer(SolveStatus status) { return {status, 0, {}}; }
 
-// Two two-team seasons on two fields, each asked for three, and a stand-in
+// Two two-team divisions on two fields, each asked for three, and a stand-in
 // that settles both at two, which tightens their pair caps, then answers the
 // given calls infeasible.
 Run tightened() {
   Run run;
   run.fields.push_back(fixtures::Field{});
   run.fields[1].id = "fld_two";
-  fixtures::Season a = run.seasons[0];
+  fixtures::Division a = run.divisions[0];
   a.participants = {"tem_hawks", "tem_owls"};
   a.regularGames = 3;
   a.startsOn = "2027-03-06";
   a.endsOn = "2027-03-13";
   a.windows = {{"2027-03-06", "2027-03-13", {{{6}, "08:00", "18:00"}}}};
-  fixtures::Season b = a;
+  fixtures::Division b = a;
   b.id = "sea_other";
   b.participants = {"tem_foxes", "tem_bears"};
   b.fieldIds = {"fld_two"};
-  run.seasons = {a, b};
+  run.divisions = {a, b};
   return run;
 }
 
@@ -192,7 +192,7 @@ Stepped stepped(const Run& run, const Solver& inner) {
 
 }  // namespace
 
-TEST_CASE("the first model: a target per season, the parity column, short columns for an odd ask") {
+TEST_CASE("the first model: a target per division, the parity column, short columns for an odd ask") {
   const auto context = fixtures::context(small(kFour));
   const auto model = targetModel(*context, 400'000);
   REQUIRE(model);
@@ -210,7 +210,7 @@ TEST_CASE("the first model: a target per season, the parity column, short column
   required.required = true;
   CHECK(!targetModel(*fixtures::context(required), 400'000));
   Run none = small(kFour);
-  none.seasons.clear();
+  none.divisions.clear();
   CHECK(!targetModel(*fixtures::context(none), 400'000));
   // Three teams asked for one game: one team may stay short.
   const auto odd = targetModel(*fixtures::context(small(kThree, 1)), 400'000);
@@ -261,16 +261,16 @@ TEST_CASE("fixed games count toward needs, and a team past its request gets none
 
 TEST_CASE("field rows: one game at a time with buffers and the switch time between sizes") {
   Run run;
-  fixtures::Season a = run.seasons[0];
+  fixtures::Division a = run.divisions[0];
   a.participants = {"tem_hawks", "tem_owls"};
   a.regularGames = 1;
   a.startsOn = a.endsOn = "2027-03-06";
   a.windows = {{"2027-03-06", "2027-03-06", {{{6}, "08:00", "12:00"}}}};
-  fixtures::Season b = a;
+  fixtures::Division b = a;
   b.id = "sea_other";
   b.participants = {"tem_foxes", "tem_bears"};
   b.fieldSize = "46/60";
-  run.seasons = {a, b};
+  run.divisions = {a, b};
   const Settled result = settled(run);
   CHECK(result.settlement.matchups.size() == 2);
   // Without the switch time, the same.
@@ -278,37 +278,37 @@ TEST_CASE("field rows: one game at a time with buffers and the switch time betwe
   CHECK(settled(run).settlement.matchups.size() == 2);
 }
 
-TEST_CASE("team rows: one game at a time across seasons, doubleheaders and week parts") {
+TEST_CASE("team rows: one game at a time across divisions, doubleheaders and week parts") {
   Run run;
   run.fields.push_back(fixtures::Field{});
   run.fields[1].id = "fld_two";
-  fixtures::Season a = run.seasons[0];
+  fixtures::Division a = run.divisions[0];
   a.participants = {"tem_hawks", "tem_owls"};
   a.startsOn = "2027-03-06";
   a.endsOn = "2027-03-13";
   a.windows = {{"2027-03-06", "2027-03-13", {{{6}, "08:00", "09:30"}}}};
-  fixtures::Season b = a;
+  fixtures::Division b = a;
   b.id = "sea_other";
   b.participants = {"tem_hawks", "tem_foxes"};
   b.fieldIds = {"fld_two"};
-  run.seasons = {a, b};
+  run.divisions = {a, b};
   CHECK(settled(run).teams.at("tem_hawks") == 2);
 
   Run doubles = small(kFour, 4);
-  doubles.seasons[0].doubleheaders = "never";
-  doubles.seasons[0].startsOn = "2027-03-06";
-  doubles.seasons[0].endsOn = "2027-03-13";
-  doubles.seasons[0].windows = {{"2027-03-06", "2027-03-13", {{{6}, "08:00", "18:00"}}}};
+  doubles.divisions[0].doubleheaders = "never";
+  doubles.divisions[0].startsOn = "2027-03-06";
+  doubles.divisions[0].endsOn = "2027-03-13";
+  doubles.divisions[0].windows = {{"2027-03-06", "2027-03-13", {{{6}, "08:00", "18:00"}}}};
   const Settled held = settled(doubles);
   CHECK(held.settlement.targets[0].regular == 2);
   CHECK(cause(held.settlement) == "doubleheaders");
 
   Run weekly = small(kFour, 4);
-  weekly.seasons[0].maxWeekdays = 0;
-  weekly.seasons[0].maxWeekend = 1;
-  weekly.seasons[0].startsOn = "2027-03-06";
-  weekly.seasons[0].endsOn = "2027-03-21";
-  weekly.seasons[0].windows = {{"2027-03-06", "2027-03-21", {{{0, 1, 2, 3, 4, 5, 6}, "08:00", "18:00"}}}};
+  weekly.divisions[0].maxWeekdays = 0;
+  weekly.divisions[0].maxWeekend = 1;
+  weekly.divisions[0].startsOn = "2027-03-06";
+  weekly.divisions[0].endsOn = "2027-03-21";
+  weekly.divisions[0].windows = {{"2027-03-06", "2027-03-21", {{{0, 1, 2, 3, 4, 5, 6}, "08:00", "18:00"}}}};
   weekly.fields[0].hours = {{{0, 1, 2, 3, 4, 5, 6}, "08:00", "18:00"}};
   weekly.fields[0].windows = true;
   const Settled parts = settled(weekly);
@@ -340,26 +340,26 @@ TEST_CASE("manager rows and causes: a manager busy elsewhere, or their own booki
 
   // The teams' own bookings, not a rule, hold them: no exact cause.
   Run booked = twoSaturdays();
-  booked.seasons[0].windows = {{"2027-03-06", "2027-03-13", {{{6}, "08:00", "09:30"}}}};
+  booked.divisions[0].windows = {{"2027-03-06", "2027-03-13", {{{6}, "08:00", "09:30"}}}};
   booked.bookings = {firstSaturday({"tem_hawks"})};
   CHECK(cause(settled(booked).settlement) == "none");
 
-  // Two seasons on one field sharing a head coach.
+  // Two divisions on one field sharing a head coach.
   Run sharedCoach;
-  fixtures::Season a = sharedCoach.seasons[0];
+  fixtures::Division a = sharedCoach.divisions[0];
   a.participants = {"tem_hawks", "tem_owls", "tem_foxes"};
   a.bufferMinutes = 0;
   a.windows = {{"2027-03-01", "2027-03-31", {{{6}, "08:00", "11:00"}}}};
-  fixtures::Season b = a;
+  fixtures::Division b = a;
   b.id = "sea_b";
   b.participants = {"tem_bears", "tem_wolves", "tem_lynx"};
   b.regularGames = 4;
-  sharedCoach.seasons = {a, b};
+  sharedCoach.divisions = {a, b};
   sharedCoach.headCoaches = {{"tem_hawks", "coach:shared"}, {"tem_bears", "coach:shared"}};
-  // Which season stays short is a tie; its cause is field time.
+  // Which division stays short is a tie; its cause is field time.
   const Settled full = settled(sharedCoach);
-  const int shortSeason = full.settlement.targets[0].regular < 2 ? 0 : 1;
-  CHECK(cause(full.settlement, shortSeason) == "fieldTime");
+  const int shortDivision = full.settlement.targets[0].regular < 2 ? 0 : 1;
+  CHECK(cause(full.settlement, shortDivision) == "fieldTime");
 }
 
 TEST_CASE("a stand-in cause solve whose answer holds no game names no team") {
@@ -389,10 +389,10 @@ TEST_CASE("the first answer is the placement when no pair cap tightened") {
 
 TEST_CASE("a cause solve out of time keeps the settlement, with no exact cause") {
   Run run = small(kFour, 4);
-  run.seasons[0].doubleheaders = "never";
-  run.seasons[0].startsOn = "2027-03-06";
-  run.seasons[0].endsOn = "2027-03-13";
-  run.seasons[0].windows = {{"2027-03-06", "2027-03-13", {{{6}, "08:00", "18:00"}}}};
+  run.divisions[0].doubleheaders = "never";
+  run.divisions[0].startsOn = "2027-03-06";
+  run.divisions[0].endsOn = "2027-03-13";
+  run.divisions[0].windows = {{"2027-03-06", "2027-03-13", {{{6}, "08:00", "18:00"}}}};
   int calls = 0;
   const Solver solve = counted(calls, [](int call, const Model&) -> std::optional<SolveResult> {
     if (call > 2) return answer(SolveStatus::TimeLimit);
@@ -403,7 +403,7 @@ TEST_CASE("a cause solve out of time keeps the settlement, with no exact cause")
   CHECK(settlement.causes.empty());
 }
 
-TEST_CASE("lowering: the first tightened season that lets the placement through") {
+TEST_CASE("lowering: the first tightened division that lets the placement through") {
   int calls = 0;
   const Solver first = tightening(calls, {2}, nullptr);
   const Settlement one = settle(tightened(), &first);
@@ -548,11 +548,11 @@ TEST_CASE("a model far over the column limit is counted, not allocated, and is b
   std::vector<std::string> teams;
   for (int i = 0; i < 60; ++i) teams.push_back("tem_" + std::to_string(i));
   Run run = small(teams, 20);
-  run.seasons[0].startsOn = "2027-03-01";
-  run.seasons[0].endsOn = "2027-08-31";
-  run.seasons[0].gameMinutes = 30;
-  run.seasons[0].bufferMinutes = 0;
-  run.seasons[0].windows = {
+  run.divisions[0].startsOn = "2027-03-01";
+  run.divisions[0].endsOn = "2027-08-31";
+  run.divisions[0].gameMinutes = 30;
+  run.divisions[0].bufferMinutes = 0;
+  run.divisions[0].windows = {
       {"2027-03-01", "2027-08-31", {{{0, 1, 2, 3, 4, 5, 6}, "00:00", "24:00"}}}};
   run.fields[0].hours = {{{0, 1, 2, 3, 4, 5, 6}, "06:00", "23:00"}};
   const int64_t before = peakBytes();
@@ -572,10 +572,10 @@ TEST_CASE("at the floors, the most games that fit: uneven totals when floors can
   Run run = small(std::vector<std::string>{"tem_hawks", "tem_owls", "tem_foxes", "tem_bears",
                                            "tem_wolves", "tem_lynx", "tem_elks"},
                   30);
-  run.seasons[0].endsOn = "2027-03-06";
-  run.seasons[0].exhibitionGames = 1;
-  run.seasons[0].exhibitionTeams = {"tem_otters"};
-  run.seasons[0].windows = {{"2027-03-01", "2027-03-31", {{{6}, "08:00", "18:00"}}}};
+  run.divisions[0].endsOn = "2027-03-06";
+  run.divisions[0].exhibitionGames = 1;
+  run.divisions[0].exhibitionTeams = {"tem_otters"};
+  run.divisions[0].windows = {{"2027-03-01", "2027-03-31", {{{6}, "08:00", "18:00"}}}};
   run.fields[0].hours = {{{6}, "08:00", "09:30"}};
   fixtures::Game played;
   played.key = "g1";
@@ -592,8 +592,8 @@ TEST_CASE("at the floors, the most games that fit: uneven totals when floors can
 
 TEST_CASE("required matchups: the most placed, each once, and the cause of the rest") {
   Run run;
-  run.seasons[0].endsOn = "2027-04-30";
-  run.seasons[0].windows = {{"2027-03-01", "2027-04-30", {{{6}, "08:00", "18:00"}}}};
+  run.divisions[0].endsOn = "2027-04-30";
+  run.divisions[0].windows = {{"2027-03-01", "2027-04-30", {{{6}, "08:00", "18:00"}}}};
   run.required = true;
   run.matchups = {{"row_1", "sea_demo", "tem_hawks", "tem_owls"},
                   {"row_2", "sea_demo", "tem_bears", "tem_foxes"},
@@ -606,7 +606,7 @@ TEST_CASE("required matchups: the most placed, each once, and the cause of the r
 
   // One Saturday with room for one game: field time.
   Run one = run;
-  one.seasons[0].endsOn = "2027-03-06";
+  one.divisions[0].endsOn = "2027-03-06";
   one.fields[0].hours = {{{6}, "08:00", "09:30"}};
   const Settled tight = settled(one);
   CHECK((tight.settlement.slots[0] == nullptr) != (tight.settlement.slots[1] == nullptr));
@@ -642,8 +642,8 @@ TEST_CASE("required matchups: the most placed, each once, and the cause of the r
 
 TEST_CASE("required matchups: the model's time starts with the settle, so the steps add up") {
   Run run;
-  run.seasons[0].endsOn = "2027-04-30";
-  run.seasons[0].windows = {{"2027-03-01", "2027-04-30", {{{6}, "08:00", "18:00"}}}};
+  run.divisions[0].endsOn = "2027-04-30";
+  run.divisions[0].windows = {{"2027-03-01", "2027-04-30", {{{6}, "08:00", "18:00"}}}};
   run.required = true;
   run.matchups = {{"row_1", "sea_demo", "tem_hawks", "tem_owls"},
                   {"row_2", "sea_demo", "tem_bears", "tem_foxes"}};
@@ -663,9 +663,9 @@ TEST_CASE("required matchups: the model's time starts with the settle, so the st
 
 TEST_CASE("required matchups packed against what already holds the field and the teams") {
   Run run;
-  run.seasons[0].regularGames = 1;
-  run.seasons[0].endsOn = "2027-03-06";
-  run.seasons[0].windows = {{"2027-03-01", "2027-03-06", {{{6}, "08:00", "14:20"}}}};
+  run.divisions[0].regularGames = 1;
+  run.divisions[0].endsOn = "2027-03-06";
+  run.divisions[0].windows = {{"2027-03-01", "2027-03-06", {{{6}, "08:00", "14:20"}}}};
   run.fields[0].hours = {{{6}, "08:00", "14:20"}};
   fixtures::Game fixed;
   fixed.key = "f1";
@@ -687,12 +687,12 @@ TEST_CASE("required matchups packed against what already holds the field and the
 
 TEST_CASE("exhibition games: each participant its need over its assignments, regular first") {
   Run run;
-  run.seasons[0].participants = {"tem_hawks", "tem_owls", "tem_foxes", "tem_bears", "tem_wolves"};
-  run.seasons[0].exhibitionTeams = {"tem_otters", "tem_lynx"};
-  run.seasons[0].regularGames = 2;
-  run.seasons[0].exhibitionGames = 2;
-  run.seasons[0].endsOn = "2027-04-30";
-  run.seasons[0].windows = {{"2027-03-01", "2027-04-30", {{{6}, "08:00", "18:00"}}}};
+  run.divisions[0].participants = {"tem_hawks", "tem_owls", "tem_foxes", "tem_bears", "tem_wolves"};
+  run.divisions[0].exhibitionTeams = {"tem_otters", "tem_lynx"};
+  run.divisions[0].regularGames = 2;
+  run.divisions[0].exhibitionGames = 2;
+  run.divisions[0].endsOn = "2027-04-30";
+  run.divisions[0].windows = {{"2027-03-01", "2027-04-30", {{{6}, "08:00", "18:00"}}}};
   const Settled result = settled(run);
   CHECK(result.settlement.targets[0].exhibition == 2);
   int exhibitions = 0;
@@ -723,7 +723,7 @@ TEST_CASE("exhibition games: each participant its need over its assignments, reg
 
   // Exhibition games lowered and their cause.
   Run tight = run;
-  tight.seasons[0].endsOn = "2027-03-13";
+  tight.divisions[0].endsOn = "2027-03-13";
   tight.fields[0].hours = {{{6}, "08:00", "14:50"}};
   const Settled lowered = settled(tight);
   CHECK(lowered.settlement.targets[0].regular == 2);
@@ -731,20 +731,20 @@ TEST_CASE("exhibition games: each participant its need over its assignments, reg
   CHECK(cause(lowered.settlement, 0, GameKind::Exhibition) != "none");
 }
 
-TEST_CASE("a model's rows hold through the build: switch time, buffers, managers across seasons") {
-  // Managers who coach in two seasons on two fields.
+TEST_CASE("a model's rows hold through the build: switch time, buffers, managers across divisions") {
+  // Managers who coach in two divisions on two fields.
   Run run;
   run.fields.push_back(fixtures::Field{});
   run.fields[1].id = "fld_two";
-  fixtures::Season a = run.seasons[0];
+  fixtures::Division a = run.divisions[0];
   a.participants = {"tem_hawks", "tem_owls"};
   a.regularGames = 3;
   a.windows = {{"2027-03-01", "2027-03-31", {{{6}, "08:00", "12:00"}}}};
-  fixtures::Season b = a;
+  fixtures::Division b = a;
   b.id = "sea_other";
   b.participants = {"tem_foxes", "tem_bears"};
   b.fieldIds = {"fld_two"};
-  run.seasons = {a, b};
+  run.divisions = {a, b};
   run.headCoaches = {{"tem_hawks", "coach:x"}, {"tem_foxes", "coach:x"}};
   const Settled result = settled(run);
   CHECK(result.teams.at("tem_hawks") == 3);

@@ -341,10 +341,10 @@ export async function matchedAt(
     (
       await db
         .selectFrom('games')
-        .innerJoin('seasons', 'seasons.id', 'games.season_id')
+        .innerJoin('divisions', 'divisions.id', 'games.division_id')
         .select('games.timezone')
         .distinct()
-        .where('seasons.league_id', '=', leagueId)
+        .where('divisions.league_id', '=', leagueId)
         .where('games.start_at', '=', start)
         .execute()
     ).map(game => game.timezone)
@@ -423,7 +423,7 @@ export async function umpireCommitments(
   // (`umpireIsPlaying`), so a game they are unrostered from does not count.
   const games = await db
     .selectFrom('games')
-    .innerJoin('seasons', 'seasons.id', 'games.season_id')
+    .innerJoin('divisions', 'divisions.id', 'games.division_id')
     .innerJoin('teams as home', 'home.id', 'games.home_team_id')
     .innerJoin('teams as away', 'away.id', 'games.away_team_id')
     .select([
@@ -434,7 +434,7 @@ export async function umpireCommitments(
       'games.away_team_id',
       'games.guests',
       'games.unrostered',
-      'seasons.league_id as leagueId',
+      'divisions.league_id as leagueId',
       'home.name as home',
       'away.name as away'
     ])
@@ -446,8 +446,8 @@ export async function umpireCommitments(
     )
     .where('games.status', '!=', 'cancelled')
     .where('games.withdrawn_at', 'is', null)
-    .where('seasons.league_id', 'is not', null)
-    .$if(!scopes.isAdmin, qb => qb.where('seasons.league_id', 'in', leagues))
+    .where('divisions.league_id', 'is not', null)
+    .$if(!scopes.isAdmin, qb => qb.where('divisions.league_id', 'in', leagues))
     .where(eb =>
       eb.or([
         eb(

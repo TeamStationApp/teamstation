@@ -127,13 +127,13 @@ const std::array<double, 4>& TeamTally::terms(const Supply& supply) {
 
 // ------------------------------------------------------------ the ledger
 
-SeasonLedger::SeasonLedger(const RunContext& context, const SeasonContext& season,
+DivisionLedger::DivisionLedger(const RunContext& context, const DivisionContext& division,
                            int games, const std::unordered_map<int, int>& planned)
-    : season(&season), games(games) {
-  for (const int team : season.teams) {
+    : division(&division), games(games) {
+  for (const int team : division.teams) {
     const auto found = planned.find(team);
-    TeamTally tally(found == planned.end() ? 0 : found->second, season.firstDay,
-                    season.lastDay);
+    TeamTally tally(found == planned.end() ? 0 : found->second, division.firstDay,
+                    division.lastDay);
     const auto at = at_.find(team);
     if (at != at_.end()) {
       tallies[at->second].second = tally;
@@ -142,34 +142,34 @@ SeasonLedger::SeasonLedger(const RunContext& context, const SeasonContext& seaso
     at_[team] = tallies.size();
     tallies.emplace_back(team, tally);
   }
-  for (const FixedPoint& fixed : season.fixed) {
+  for (const FixedPoint& fixed : division.fixed) {
     const FixedGame& game = context.input->fixed[fixed.game];
     if (TeamTally* home = tally(game.home)) home->add(fixed.point);
     if (TeamTally* away = tally(game.away)) away->add(fixed.point);
   }
 }
 
-TeamTally* SeasonLedger::tally(int team) {
+TeamTally* DivisionLedger::tally(int team) {
   const auto found = at_.find(team);
   return found == at_.end() ? nullptr : &tallies[found->second].second;
 }
 
-void SeasonLedger::add(int home, int away, const GamePoint& point, int scarce) {
+void DivisionLedger::add(int home, int away, const GamePoint& point, int scarce) {
   if (TeamTally* tally = this->tally(home)) tally->add(point);
   if (TeamTally* tally = this->tally(away)) tally->add(point);
   ++placed;
   scarcity += scarce;
 }
 
-void SeasonLedger::remove(int home, int away, const GamePoint& point, int scarce) {
+void DivisionLedger::remove(int home, int away, const GamePoint& point, int scarce) {
   if (TeamTally* tally = this->tally(home)) tally->remove(point);
   if (TeamTally* tally = this->tally(away)) tally->remove(point);
   --placed;
   scarcity -= scarce;
 }
 
-Score SeasonLedger::score() {
-  const Settings& settings = season->settings();
+Score DivisionLedger::score() {
+  const Settings& settings = division->settings();
   const bool counted = settings.doubleheaders == Doubleheaders::IfNecessary;
   double doubleheaders = 0;
   double timeOfDay = 0;
@@ -179,7 +179,7 @@ Score SeasonLedger::score() {
   for (auto& [team, tally] : tallies) {
     const int weekend = tally.weekdays[0] + tally.weekdays[6];
     nonpreferred += settings.preferWeekdays ? weekend : tally.games - weekend;
-    const auto& terms = tally.terms(season->supply);
+    const auto& terms = tally.terms(division->supply);
     if (counted) doubleheaders += terms[0];
     timeOfDay += terms[1];
     spacing += terms[2];
@@ -225,40 +225,40 @@ class Search {
  public:
   struct Game {
     const Matchup* matchup;
-    const SeasonContext* season;
+    const DivisionContext* division;
     int ledger;
-    int placed;  // the season's pool
+    int placed;  // the division's pool
     const Slot* slot = nullptr;
   };
 
   Search(const RunContext& context, const std::vector<Matchup>& matchups,
          const Order& order)
       : context(context), order(order), occupancy(context) {
-    std::unordered_map<std::string, int> bySeason;
-    for (const SeasonContext& season : context.seasons) {
+    std::unordered_map<std::string, int> byDivision;
+    for (const DivisionContext& division : context.divisions) {
       std::unordered_map<int, int> planned;
-      for (const FixedPoint& fixed : season.fixed)
-        if (fixed.point.day >= season.firstDay && fixed.point.day <= season.lastDay) {
+      for (const FixedPoint& fixed : division.fixed)
+        if (fixed.point.day >= division.firstDay && fixed.point.day <= division.lastDay) {
           const FixedGame& game = context.input->fixed[fixed.game];
           planned[game.home]++;
           planned[game.away]++;
         }
       int count = 0;
       for (const Matchup& matchup : matchups)
-        if (matchup.seasonId == season.season->id) {
+        if (matchup.divisionId == division.division->id) {
           planned[matchup.home]++;
           planned[matchup.away]++;
           ++count;
         }
-      bySeason[season.season->id] = static_cast<int>(ledgers.size());
-      ledgers.emplace_back(context, season, count, planned);
+      byDivision[division.division->id] = static_cast<int>(ledgers.size());
+      ledgers.emplace_back(context, division, count, planned);
       pools.emplace_back();
     }
     for (size_t i = 0; i < matchups.size(); ++i) {
-      const auto found = bySeason.find(matchups[i].seasonId);
-      if (found == bySeason.end())
-        throw Failure("broken", "No season " + matchups[i].seasonId + " in the run");
-      games.push_back({&matchups[i], &context.seasons[found->second], found->second,
+      const auto found = byDivision.find(matchups[i].divisionId);
+      if (found == byDivision.end())
+        throw Failure("broken", "No division " + matchups[i].divisionId + " in the run");
+      games.push_back({&matchups[i], &context.divisions[found->second], found->second,
                        found->second});
       unplaced.add(static_cast<int>(i));
     }
@@ -266,7 +266,7 @@ class Search {
 
   void put(int i, const Slot* slot) {
     Game& game = games[i];
-    occupancy.place(i, *game.season, game.matchup->home, game.matchup->away, *slot);
+    occupancy.place(i, *game.division, game.matchup->home, game.matchup->away, *slot);
     ledgers[game.ledger].add(game.matchup->home, game.matchup->away, slot->point,
                              slot->scarcity);
     game.slot = slot;
@@ -278,7 +278,7 @@ class Search {
   const Slot* take(int i) {
     Game& game = games[i];
     const Slot* slot = game.slot;
-    occupancy.unplace(i, *game.season, game.matchup->home, game.matchup->away, *slot);
+    occupancy.unplace(i, *game.division, game.matchup->home, game.matchup->away, *slot);
     ledgers[game.ledger].remove(game.matchup->home, game.matchup->away, slot->point,
                                 slot->scarcity);
     game.slot = nullptr;
@@ -290,14 +290,14 @@ class Search {
 
   bool fits(int i, const Slot& slot) const {
     const Game& game = games[i];
-    return occupancy.fits(*game.season, game.matchup->home, game.matchup->away, slot);
+    return occupancy.fits(*game.division, game.matchup->home, game.matchup->away, slot);
   }
 
   const Slot* earliestIn(int i, const SlotGroup& group) const {
-    const SeasonContext& season = *games[i].season;
+    const DivisionContext& division = *games[i].division;
     for (const bool onGrid : {true, false})
       for (const int index : group.slots) {
-        const Slot& slot = season.slots[index];
+        const Slot& slot = division.slots[index];
         if (slot.onGrid == onGrid && fits(i, slot)) return &slot;
       }
     return nullptr;
@@ -305,7 +305,7 @@ class Search {
 
   void tryPlacing(const Random& random) {
     const int i = unplaced.pick(random);
-    const auto& groups = games[i].season->groups;
+    const auto& groups = games[i].division->groups;
     if (groups.empty()) return;
     const Slot* slot =
         earliestIn(i, groups[randomIndex(random, static_cast<int>(groups.size()))]);
@@ -313,10 +313,10 @@ class Search {
   }
 
   void tryMoving(const Random& random, int i) {
-    SeasonLedger& ledger = ledgers[games[i].ledger];
+    DivisionLedger& ledger = ledgers[games[i].ledger];
     const Score before = ledger.score();
     const Slot* from = take(i);
-    const auto& groups = games[i].season->groups;
+    const auto& groups = games[i].division->groups;
     const Slot* slot =
         earliestIn(i, groups[randomIndex(random, static_cast<int>(groups.size()))]);
     if (slot != nullptr && slot != from) {
@@ -330,7 +330,7 @@ class Search {
   void trySwapping(const Random& random, int i) {
     const int j = pools[games[i].placed].pick(random);
     if (j == i) return;
-    SeasonLedger& ledger = ledgers[games[i].ledger];
+    DivisionLedger& ledger = ledgers[games[i].ledger];
     const Score before = ledger.score();
     const Slot* mine = take(i);
     const Slot* theirs = take(j);
@@ -349,7 +349,7 @@ class Search {
 
   Score total() {
     Score total{};
-    for (SeasonLedger& ledger : ledgers) {
+    for (DivisionLedger& ledger : ledgers) {
       const Score score = ledger.score();
       for (int t = 0; t < kTerms; ++t) total[t] += score[t];
     }
@@ -360,7 +360,7 @@ class Search {
   const Order& order;
   Occupancy occupancy;
   std::vector<Game> games;
-  std::vector<SeasonLedger> ledgers;
+  std::vector<DivisionLedger> ledgers;
   std::vector<Pool> pools;
   Pool unplaced;
   Pool anyPlaced;
@@ -385,7 +385,7 @@ Placement polish(Search& search, const std::vector<Matchup>& matchups,
   placement.matchups = matchups;
   for (const Search::Game& game : search.games) placement.slots.push_back(game.slot);
   placement.score = search.total();
-  for (SeasonLedger& ledger : search.ledgers) placement.ledgers.push_back(ledger);
+  for (DivisionLedger& ledger : search.ledgers) placement.ledgers.push_back(ledger);
   return placement;
 }
 

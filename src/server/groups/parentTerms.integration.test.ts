@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, it } from 'mocha'
 
 import { type GroupFixture, groupFixture } from '../../test/groupFixtures'
 
-describe('immutable parent-season invitation time frames', function () {
+describe('immutable parent-division invitation time frames', function () {
   this.timeout(60000)
   let f: GroupFixture
   beforeEach(async () => {
@@ -22,7 +22,7 @@ describe('immutable parent-season invitation time frames', function () {
         actions: [
           {
             operation: 'attach',
-            child: { kind: 'season', id: f.standaloneSeason },
+            child: { kind: 'division', id: f.standaloneDivision },
             parent: { kind: 'league', id: f.leagueA }
           }
         ],
@@ -41,7 +41,7 @@ describe('immutable parent-season invitation time frames', function () {
       (
         await f.h.request(
           'PUT',
-          `/groups/season/${f.standaloneSeason}`,
+          `/groups/division/${f.standaloneDivision}`,
           {
             startsOn: '2028-06-01',
             endsOn: '2028-08-31',
@@ -74,9 +74,9 @@ describe('immutable parent-season invitation time frames', function () {
     expect(
       (
         await f.h.db
-          .selectFrom('seasons')
+          .selectFrom('divisions')
           .select('league_id')
-          .where('id', '=', f.standaloneSeason)
+          .where('id', '=', f.standaloneDivision)
           .executeTakeFirstOrThrow()
       ).league_id
     ).equals(null)
@@ -91,7 +91,7 @@ describe('immutable parent-season invitation time frames', function () {
       ).json()
     ).property('status', 'accepted')
   })
-  it('also rejects a stale parent preview when a direct writer changes the season terms without the settings endpoint', async () => {
+  it('also rejects a stale parent preview when a direct writer changes the division terms without the settings endpoint', async () => {
     const sent = await f.h.request(
       'POST',
       '/relationship-requests',
@@ -101,7 +101,7 @@ describe('immutable parent-season invitation time frames', function () {
         actions: [
           {
             operation: 'attach',
-            child: { kind: 'season', id: f.standaloneSeason },
+            child: { kind: 'division', id: f.standaloneDivision },
             parent: { kind: 'league', id: f.leagueA }
           }
         ],
@@ -111,9 +111,9 @@ describe('immutable parent-season invitation time frames', function () {
     )
     const { id } = (await sent.json()) as { id: string }
     await f.h.db
-      .updateTable('seasons')
+      .updateTable('divisions')
       .set({ timezone: 'America/New_York' })
-      .where('id', '=', f.standaloneSeason)
+      .where('id', '=', f.standaloneDivision)
       .execute()
     const accepted = await f.h.request(
       'POST',
@@ -125,9 +125,9 @@ describe('immutable parent-season invitation time frames', function () {
     expect(
       (
         await f.h.db
-          .selectFrom('seasons')
+          .selectFrom('divisions')
           .select('league_id')
-          .where('id', '=', f.standaloneSeason)
+          .where('id', '=', f.standaloneDivision)
           .executeTakeFirstOrThrow()
       ).league_id
     ).equals(null)

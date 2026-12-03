@@ -7,6 +7,7 @@ import {
   type WebSession
 } from '../../../core/spec'
 import type { HTTPRequest, HTTPResponse } from '../../../core/web'
+import { scriptLiteral } from '../../../rigs/pageScript'
 import { stackSql } from '../../../rigs/umpires/seed'
 import {
   LOS_ANGELES,
@@ -41,8 +42,8 @@ import {
  * The umpire schedule's table and its controls: seven equal fixed columns
  * with the sign-up and conflict columns sized to their contents, a ticker
  * for an overflowing label that stops for reduced motion, a sticky stack of
- * heading and season sections, header and body scrolled together narrow
- * through tabs, filters and a note save, Prior seasons for an admin only,
+ * heading and division sections, header and body scrolled together narrow
+ * through tabs, filters and a note save, Prior divisions for an admin only,
  * the leaderboard and the empty, failed and loading shells; an umpire's
  * saved filter (its zone, per league, hidden from others, read by the
  * league's admin through the API, cleared); and the sorts: the Division
@@ -98,7 +99,7 @@ const row = (game: string): string => `[data-testid="umpire-game-${game}"]`
 const SCROLLER = `let node = document.querySelector('[data-testid="umpire-table"]');
   while (node && getComputedStyle(node).overflowY !== 'auto' && getComputedStyle(node).overflowY !== 'scroll') node = node.parentElement;`
 
-/** Scrolls the table down until its season sections stick under the heading. */
+/** Scrolls the table down until its division sections stick under the heading. */
 async function scrollDown(web: WebSession, narrow: boolean): Promise<void> {
   // Narrow, maestro-d's wheel keeps the window's first centre: the table's
   // own scroller is scrolled instead.
@@ -113,7 +114,7 @@ async function scrollDown(web: WebSession, narrow: boolean): Promise<void> {
     web,
     () =>
       document
-        .querySelector('[data-testid="sticky-season-sections"]')!
+        .querySelector('[data-testid="sticky-division-sections"]')!
         .getBoundingClientRect().top <= 50
   )
 }
@@ -183,7 +184,7 @@ async function sorted(
   league: string,
   view: string,
   sort?: string
-): Promise<Array<{ id: string; seasonName: string; startAt: string }>> {
+): Promise<Array<{ id: string; divisionName: string; startAt: string }>> {
   const query = new URLSearchParams({
     view,
     timezone: LOS_ANGELES,
@@ -328,7 +329,7 @@ async function align(
 ): Promise<void> {
   await script(
     web,
-    `document.querySelector('[data-testid="umpire-table-${source}-scroll"]').scrollLeft = ${x}`
+    `document.querySelector(${scriptLiteral(`[data-testid="umpire-table-${source}-scroll"]`)}).scrollLeft = ${scriptLiteral(x)}`
   )
   await until(
     web,
@@ -372,12 +373,12 @@ async function tickerOverflows(web: WebSession): Promise<void> {
 }
 
 const DATE_ASC = 'Sort by Date, oldest to newest'
-const SEASON_ASC_2 = 'Then by Season, A to Z'
+const DIVISION_ASC_2 = 'Then by Division, A to Z'
 const DEFAULT_LABELS = [
   'Sort by Certification, Z to A',
-  'Then by Season, league order, first to last'
+  'Then by Division, league order, first to last'
 ]
-const LEAGUE_DEFAULT = ['-certification', 'seasonPriority']
+const LEAGUE_DEFAULT = ['-certification', 'divisionPriority']
 
 /** Saves the league's default sort, as its admin. */
 async function leagueSort(
@@ -515,7 +516,7 @@ export default defineHarness({
       )
     },
 
-    // Scrolled, the season sections stick under the page's heading, the
+    // Scrolled, the division sections stick under the page's heading, the
     // table's headings below them, and the Umpire heading stays on screen.
     'sticky-scroll': async ctx => {
       const it = await laid(ctx)
@@ -530,7 +531,7 @@ export default defineHarness({
         web.m
       )
       const sticky = await web.page.$eval(
-        '[data-testid="sticky-season-sections"]',
+        '[data-testid="sticky-division-sections"]',
         n => n.getBoundingClientRect().top
       )
       const header = await web.page.$eval(
@@ -596,7 +597,7 @@ export default defineHarness({
       )
       await align(web, 'body', 400)
       await tap(web, 'Schedule filters')
-      await tap(web, 'Prior seasons', 'switch')
+      await tap(web, 'Prior divisions', 'switch')
       await tap(web, 'Apply filters')
       await element(web, row(it.layout.prior))
       await align(web, 'body', 400)
@@ -612,7 +613,7 @@ export default defineHarness({
       // before the tap. Only vertically, so the table stays at 650.
       await script(
         web,
-        `document.querySelector('[data-testid="${note}"]').scrollIntoView({ block: 'center', inline: 'nearest' })`
+        `document.querySelector(${scriptLiteral(`[data-testid="${note}"]`)}).scrollIntoView({ block: 'center', inline: 'nearest' })`
       )
       await align(web, 'body', 650)
       await tapCss(web, `[data-testid="${note}"]`)
@@ -640,9 +641,9 @@ export default defineHarness({
       )
     },
 
-    // Prior seasons applies; Clear keeps the sheet open and clears it,
-    // Cancel keeps the route, and Clear then Apply shows current seasons.
-    'prior-seasons': async ctx => {
+    // Prior divisions applies; Clear keeps the sheet open and clears it,
+    // Cancel keeps the route, and Clear then Apply shows current divisions.
+    'prior-divisions': async ctx => {
       const it = await laid(ctx)
       const web = await browser(ctx, it, 'ada', { size: NARROW })
       await renameUma(stackSql(ctx), it.world)
@@ -654,20 +655,20 @@ export default defineHarness({
         { expect: [{ text: 'Apply filters' }], golden: umpireGolden() },
         web.m
       )
-      expect(await present(web, '[aria-label="Prior seasons"]')).equals(true)
-      await tap(web, 'Prior seasons', 'switch')
+      expect(await present(web, '[aria-label="Prior divisions"]')).equals(true)
+      await tap(web, 'Prior divisions', 'switch')
       await tap(web, 'Apply filters')
       await element(web, row(it.layout.prior))
       await tap(web, 'Schedule filters')
       await tap(web, 'Clear filters')
       expect(
         await web.page.$eval(
-          '[aria-label="Prior seasons"]',
+          '[aria-label="Prior divisions"]',
           n => (n as HTMLInputElement).checked
         )
       ).equals(false)
       await tap(web, 'Cancel')
-      expect(web.page.url()).contains('priorSeasons=true')
+      expect(web.page.url()).contains('priorDivisions=true')
       await tap(web, 'Schedule filters')
       await tap(web, 'Clear filters')
       await tap(web, 'Apply filters')
@@ -745,7 +746,7 @@ export default defineHarness({
       await standIn(web, [])
     },
 
-    // An umpire has no Prior seasons, and the API refuses her a crafted one.
+    // An umpire has no Prior divisions, and the API refuses her a crafted one.
     'nonadmin-prior-refused': async ctx => {
       const it = await laid(ctx)
       const web = await browser(ctx, it, 'uma')
@@ -753,11 +754,11 @@ export default defineHarness({
       await openSchedule(ctx, web, it)
       await element(web, row(it.world.ids.game))
       await tap(web, 'Schedule filters')
-      expect(await present(web, '[aria-label="Prior seasons"]')).equals(false)
+      expect(await present(web, '[aria-label="Prior divisions"]')).equals(false)
       const refused = await api(
         web,
         'GET',
-        `/leagues/${it.world.ids.league}/umpire-schedule?view=schedule&priorSeasons=true`
+        `/leagues/${it.world.ids.league}/umpire-schedule?view=schedule&priorDivisions=true`
       )
       expect(refused.status).equals(403)
       await tap(web, 'Cancel')
@@ -993,7 +994,7 @@ export default defineHarness({
 
     // Sort steps 1–3: the Division column after Date, aligned with its
     // heading; the default sort; slot 2's menu and Remove sort; slot 1's
-    // nine; Season 1→9 grouping; + Sort without Season; the second sort
+    // nine; Division 1→9 grouping; + Sort without Division; the second sort
     // replacing the first; Save sort as the league default.
     'sort-slots': async ctx => {
       const it = await laid(ctx)
@@ -1042,7 +1043,7 @@ export default defineHarness({
         'umpire-sort-1',
         'umpire-sort-2'
       ])
-      expect(await sortLabels(web)).deep.equals([DATE_ASC, SEASON_ASC_2])
+      expect(await sortLabels(web)).deep.equals([DATE_ASC, DIVISION_ASC_2])
       expect(
         await web.page.$eval(
           '[data-testid="umpire-sort-1"] [data-testid="sort-icon"]',
@@ -1060,10 +1061,10 @@ export default defineHarness({
       await openSort(web, 'umpire-sort-2')
       const second = await menuRows(web)
       expect(second.map(r => r.label)).deep.equals([
-        'Season, A to Z',
-        'Season, Z to A',
-        'Season, league order, first to last',
-        'Season, league order, last to first',
+        'Division, A to Z',
+        'Division, Z to A',
+        'Division, league order, first to last',
+        'Division, league order, last to first',
         'Certification, A to Z',
         'Certification, Z to A',
         'Remove sort'
@@ -1088,8 +1089,8 @@ export default defineHarness({
         'umpire-sort-add',
         'umpire-save-sort'
       ])
-      // 3. Slot 1 lists nine; Season 1→9 groups by season (by name, as no
-      // order is saved); + Sort offers no Season.
+      // 3. Slot 1 lists nine; Division 1→9 groups by division (by name, as no
+      // order is saved); + Sort offers no Division.
       await openSort(web, 'umpire-sort-1')
       const first = await menuRows(web)
       expect(first.map(r => r.label)).length(9)
@@ -1097,8 +1098,8 @@ export default defineHarness({
         label: 'Date, oldest to newest',
         selected: 'true'
       })
-      await choose(web, 'Season, league order, first to last')
-      await waitForSort(web, 'seasonPriority')
+      await choose(web, 'Division, league order, first to last')
+      await waitForSort(web, 'divisionPriority')
       await element(web, '[data-testid="umpire-sort-add"]')
       await element(web, row(it.layout.fallGames[0]))
       const grouped = await shownRows(web)
@@ -1106,7 +1107,7 @@ export default defineHarness({
         web,
         ids.league,
         'schedule',
-        'seasonPriority'
+        'divisionPriority'
       )
       expect(
         inOrderOf(
@@ -1114,7 +1115,7 @@ export default defineHarness({
           priorityOrder.map(r => r.id)
         )
       ).equals(true)
-      const divisions = priorityOrder.map(r => r.seasonName)
+      const divisions = priorityOrder.map(r => r.divisionName)
       expect(divisions.lastIndexOf('Demo Regular')).lessThan(
         divisions.indexOf('Fall Minors')
       )
@@ -1126,7 +1127,7 @@ export default defineHarness({
         'Certification, Z to A'
       ])
       await choose(web, 'Certification, Z to A')
-      await waitForSort(web, 'seasonPriority,-certification')
+      await waitForSort(web, 'divisionPriority,-certification')
       await openSort(web, 'umpire-sort-1')
       await menuRows(web)
       await choose(web, 'Remove sort')
@@ -1138,8 +1139,8 @@ export default defineHarness({
       ])
       await openSort(web, 'umpire-sort-add')
       await menuRows(web)
-      await choose(web, 'Season, league order, first to last')
-      await waitForSort(web, '-certification,seasonPriority')
+      await choose(web, 'Division, league order, first to last')
+      await waitForSort(web, '-certification,divisionPriority')
       await element(web, '[data-testid="umpire-sort-2"]')
       expect(await rowButtons(web)).deep.equals([
         'settings-pill-button',
@@ -1195,12 +1196,12 @@ export default defineHarness({
       await openSort(web, 'umpire-sort-1')
       const offered = (await menuRows(web)).map(r => r.label)
       expect(offered).includes('Date, newest to oldest')
-      expect(offered).not.includes('Season, A to Z')
+      expect(offered).not.includes('Division, A to Z')
       await choose(web, 'Date, newest to oldest')
-      await waitForSort(web, '-date,seasonPriority')
+      await waitForSort(web, '-date,divisionPriority')
       const visit = [
         'Sort by Date, newest to oldest',
-        'Then by Season, league order, first to last'
+        'Then by Division, league order, first to last'
       ]
       await until(
         web,
@@ -1218,7 +1219,7 @@ export default defineHarness({
       await tapCss(web, '[aria-label="Back"]')
       await until(web, () => location.pathname.startsWith('/umpires/'))
       await element(web, '[data-testid="umpire-sort-2"]')
-      expect(sortInAddress(web)).equals('-date,seasonPriority')
+      expect(sortInAddress(web)).equals('-date,divisionPriority')
       expect(await sortLabels(web)).deep.equals(visit)
       // Afresh from Home's Umpire Schedule row: the league default.
       await openPath(ctx, web, '/')
@@ -1275,11 +1276,11 @@ export default defineHarness({
         expect(sortInAddress(web)).equals(sort)
         return new URL(asked[0], ctx.stack.origin).searchParams
       }
-      const cleaned = await openLink('bogus,season,-season,certification', [
-        'Sort by Season, A to Z',
+      const cleaned = await openLink('bogus,division,-division,certification', [
+        'Sort by Division, A to Z',
         'Then by Certification, A to Z'
       ])
-      expect(cleaned.get('sort')).equals('season,certification')
+      expect(cleaned.get('sort')).equals('division,certification')
       const bogus = await openLink('bogus', DEFAULT_LABELS)
       expect(bogus.has('sort')).equals(false)
       const none = await openLink('none', ['Sort'])
@@ -1318,7 +1319,7 @@ export default defineHarness({
       await element(web, '[data-testid="umpire-sort-2"]')
       await web.m.waitForAnimationToEnd()
       await toTop(web)
-      expect(await sortLabels(web)).deep.equals([DATE_ASC, SEASON_ASC_2])
+      expect(await sortLabels(web)).deep.equals([DATE_ASC, DIVISION_ASC_2])
       const narrow = await sameLine(web)
       expect(narrow.buttons.map(b => b.id)).deep.equals([
         'settings-pill-button',
@@ -1347,7 +1348,7 @@ export default defineHarness({
       )
     },
 
-    // 7. Paging under Season A→Z then Certification A→Z: every game read
+    // 7. Paging under Division A→Z then Certification A→Z: every game read
     // once, scrolling down to the end and back up.
     'sort-paging': async ctx => {
       const it = await laid(ctx)
@@ -1361,14 +1362,14 @@ export default defineHarness({
         web,
         ids.league,
         'schedule',
-        'season,certification'
+        'division,certification'
       )
       const pages: string[][] = []
       web.page.on('response', (response: HTTPResponse) => {
         const url = new URL(response.url())
         if (
           url.pathname.endsWith('/umpire-schedule') &&
-          url.searchParams.get('sort') === 'season,certification'
+          url.searchParams.get('sort') === 'division,certification'
         )
           response
             .json()
@@ -1377,7 +1378,12 @@ export default defineHarness({
             })
             .catch(() => undefined)
       })
-      await openSchedule(ctx, web, it, '?view=league&sort=season,certification')
+      await openSchedule(
+        ctx,
+        web,
+        it,
+        '?view=league&sort=division,certification'
+      )
       await element(web, '[data-testid^="umpire-game-"]')
       // A scroll at a time, as a reader scrolls, down to the end and back up
       // to the start, until every game is read or nothing more comes.
@@ -1430,16 +1436,16 @@ export default defineHarness({
         await api(admin, method, path, body)
       const base = `/leagues/${ids.league}`
       const full = `${base}/umpire-schedule?view=schedule&paged=1&limit=500`
-      const bySeasonDown = await api101('GET', `${full}&sort=-season`)
-      expect(bySeasonDown.status).equals(200)
-      const seasonsDown = (
-        bySeasonDown.body.items as Array<{ seasonName: string }>
-      ).map(r => r.seasonName)
-      expect(seasonsDown.lastIndexOf('Fall Minors')).lessThan(
-        seasonsDown.indexOf('Demo Regular')
+      const byDivisionDown = await api101('GET', `${full}&sort=-division`)
+      expect(byDivisionDown.status).equals(200)
+      const divisionsDown = (
+        byDivisionDown.body.items as Array<{ divisionName: string }>
+      ).map(r => r.divisionName)
+      expect(divisionsDown.lastIndexOf('Fall Minors')).lessThan(
+        divisionsDown.indexOf('Demo Regular')
       )
       expect(
-        (await api101('GET', `${full}&sort=seasonPriority`)).status
+        (await api101('GET', `${full}&sort=divisionPriority`)).status
       ).equals(200)
       const noneRows = (await api101('GET', `${full}&sort=none`)).body
         .items as Array<{ startAt: string }>
@@ -1471,20 +1477,20 @@ export default defineHarness({
           .filter(id => walked.includes(id))
       )
       const saved = await api101('PUT', `${base}/umpire-settings`, {
-        sort: ['season', '-certification']
+        sort: ['division', '-certification']
       })
       expect(saved.status).equals(200)
       expect(
         (
           await api(billy, 'PUT', `${base}/umpire-settings`, {
-            sort: ['season', '-certification']
+            sort: ['division', '-certification']
           })
         ).status
       ).equals(403)
       expect(
         (
-          await api(billy, 'PUT', `${base}/umpire-season-priority`, {
-            seasonIds: [it.layout.fall, ids.regular]
+          await api(billy, 'PUT', `${base}/umpire-division-priority`, {
+            divisionIds: [it.layout.fall, ids.regular]
           })
         ).status
       ).equals(403)

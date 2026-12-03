@@ -169,10 +169,14 @@ async function api(run: Run): Promise<void> {
   const { f } = run
   const { people } = f
   const [game] = f.games
-  // The Hawks compete in Demo Regular, so the season has a table.
+  // The Hawks compete in Demo Regular, so the division has a table.
   await f.h.db
-    .insertInto('season_teams')
-    .values({ season_id: f.seasonA, team_id: f.teamA, joined_at: new Date() })
+    .insertInto('division_teams')
+    .values({
+      division_id: f.divisionA,
+      team_id: f.teamA,
+      joined_at: new Date()
+    })
     .execute()
   await f.h.db
     .updateTable('games')
@@ -197,7 +201,7 @@ async function api(run: Run): Promise<void> {
     `/teams/${f.teamA}/games`,
     `/teams/${f.teamA}/stats`,
     `/teams/${f.teamA}/stats?kind=pitching`,
-    `/seasons/${f.seasonA}/standings`,
+    `/divisions/${f.divisionA}/standings`,
     `/games/${game.id}`,
     `/games/${game.id}/box-score`,
     `/videos/${game.videoId}/highlights`,
@@ -332,7 +336,7 @@ function nonMemberSummary(route: string, body: any): unknown {
  * admin opens the team's roster, where every row opens (a player's page,
  * anybody else's profile), then Ichiro's profile, and adds Scorekeeper there
  * at once. Spectators holds a member of the team, then a member of its
- * league and one of its season, each pilled with the level; Followers holds
+ * league and one of its division, each pilled with the level; Followers holds
  * the two who follow the team.
  */
 async function roster(run: Run): Promise<void> {
@@ -367,11 +371,11 @@ async function roster(run: Run): Promise<void> {
   }
   await adult(270, 'Sandy', 'Leon')
   await f.h.db
-    .insertInto('season_members')
+    .insertInto('division_members')
     .values({
-      id: makeId('seasonMember'),
+      id: makeId('divisionMember'),
       user_id: userIdOfGumbo(270),
-      season_id: f.seasonA
+      division_id: f.divisionA
     })
     .execute()
   await adult(271, 'Leo', 'Gomez')
@@ -445,21 +449,21 @@ async function roster(run: Run): Promise<void> {
   const row = (name: string): string => found(name).text
   // The admin manages the team's people, so reads everybody on its list in
   // full: the players, and the adults the list names beside them.
-  expect(row('Mike Trout')).includes('Season coach')
+  expect(row('Mike Trout')).includes('Division coach')
   expect(row('Babe Ruth')).includes('League admin')
   expect(row('Owen Miller')).includes('Assistant')
   expect(row('Nick Punto')).includes('Scorekeeper')
   expect(row('Ichiro')).includes('Coach')
-  expect(row('Ichiro')).not.includes('Season')
+  expect(row('Ichiro')).not.includes('Division')
   expect(row('Alfonso Soriano')).includes('SS · 2B')
   expect(row('Alfonso Soriano')).includes('#7')
   expect(row('Tim Raines')).not.includes('#')
   expect(row('Hank Majeski')).not.includes('#')
-  expect(row('Sandy Leon')).includes('Season spectator')
+  expect(row('Sandy Leon')).includes('Division spectator')
   expect(row('Leo Gomez')).includes('League spectator')
   // The team's own spectator and the followers carry no pill.
   for (const name of ['Hank Majeski', 'Grant Hartwig', 'Felipe Alou'])
-    expect(row(name), name).not.match(/Season|League/)
+    expect(row(name), name).not.match(/Division|League/)
   // For the team's admin every row opens, with a chevron: a player's page,
   // and staff, family, spectators and followers their profile.
   for (const name of [
@@ -483,14 +487,14 @@ async function roster(run: Run): Promise<void> {
     expect(found(name).button, name).equals(true)
     expect(row(name), name).includes('chevron_right')
   }
-  // In its section's order: the team's own staff, then the season's coach.
+  // In its section's order: the team's own staff, then the division's coach.
   expect(page.indexOf('Owen Miller')).lessThan(page.indexOf('Mike Trout'))
   expect(page.indexOf('Mike Trout')).lessThan(page.indexOf('PLAYERS'))
   // His own row, after the line under the player he guards names him.
   expect(page.lastIndexOf('Tim Raines')).greaterThan(
     page.indexOf('FAMILY MEMBERS')
   )
-  // The team's own spectator, then the league's and the season's by name,
+  // The team's own spectator, then the league's and the division's by name,
   // then the followers by name.
   expect(page.indexOf('Hank Majeski')).greaterThan(page.indexOf('SPECTATORS'))
   expect(page.indexOf('Hank Majeski')).lessThan(page.indexOf('Leo Gomez'))
@@ -590,12 +594,12 @@ async function roster(run: Run): Promise<void> {
  * The admin adds Grant Hartwig, who only follows the Hawks, as their Coach from
  * her profile and takes it away again; Ichiro, their coach, opens Tim
  * Raines's profile, with Alfonso under "Parent/Guardian of", and has no Admin
- * buttons; the admin opens Tim from Demo Regular, where the season's roles
+ * buttons; the admin opens Tim from Demo Regular, where the division's roles
  * change and the league's are for reading; a player who can sign in has
  * Team roles at the bottom of Settings, where one who cannot has none; and
  * the admin takes the first off the team from below them, back to a roster
  * without him. Then, by the API alone: an add by address that applies at once, the
- * notification it leaves, leaving, a coach refused Admin, and the season's
+ * notification it leaves, leaving, a coach refused Admin, and the division's
  * people.
  */
 async function people(run: Run): Promise<void> {
@@ -687,7 +691,7 @@ async function people(run: Run): Promise<void> {
   const coachView = await heldRows(coach, 'team')
   expect(coachView.admin).equals('—')
   expect(coachView.coach).equals('Off')
-  for (const level of ['season', 'league'])
+  for (const level of ['division', 'league'])
     expect(
       Object.values(await heldRows(coach, level)).some(
         value => value === 'On' || value === 'Off'
@@ -703,20 +707,20 @@ async function people(run: Run): Promise<void> {
   )
   expect(new URL(coach.page.url()).searchParams.get('onTeam')).equals(f.teamA)
 
-  // The same person from the season: its roles change, the league's don't.
+  // The same person from the division: its roles change, the league's don't.
   await admin.m.openBrowser({
-    url: `${f.h.origin}/seasons/${f.seasonA}/people/${userIdOfGumbo(people.guardian)}`
+    url: `${f.h.origin}/divisions/${f.divisionA}/people/${userIdOfGumbo(people.guardian)}`
   })
-  await contains(admin.page, 'Season · Demo Regular')
+  await contains(admin.page, 'Division · Demo Regular')
   await contains(admin.page, 'Alfonso Soriano')
   const page =
     (await admin.page.evaluate(() => document.body.textContent)) ?? ''
-  expect(page).includes('SEASON ROLES')
+  expect(page).includes('DIVISION ROLES')
   expect(page).includes('LEAGUE ROLES')
   expect(page).not.includes('TEAM ROLES')
-  expect((await heldRows(admin, 'season')).admin).equals('Off')
+  expect((await heldRows(admin, 'division')).admin).equals('Off')
   expect((await heldRows(admin, 'league')).admin).equals('—')
-  await run.shot(admin, 'person-profile-season.png', { fit: true })
+  await run.shot(admin, 'person-profile-division.png', { fit: true })
 
   // A player who can sign in has Team roles at the bottom of Settings.
   await admin.m.openBrowser({
@@ -795,7 +799,7 @@ async function people(run: Run): Promise<void> {
   await run.shot(admin, 'player-remove-from-team.png', { fit: true })
 
   // By the API: adding an account by address applies at once, tells them,
-  // and they can leave; a coach is refused Admin; the season's people.
+  // and they can leave; a coach is refused Admin; the division's people.
   const api = run.api('api-people.log', (route, body) => {
     if (route.endsWith('/people') && Array.isArray(body?.people))
       return body.people.map(
@@ -876,9 +880,13 @@ async function people(run: Run): Promise<void> {
   )
   expect(down.body.roles).deep.equals([])
   await run.note('api-people.log', "Demo Regular's people, by section.")
-  const season = await api('GET', `/seasons/${f.seasonA}/people`, people.admin)
-  expect(season.status).equals(200)
-  expect(season.body.manages).equals(true)
+  const division = await api(
+    'GET',
+    `/divisions/${f.divisionA}/people`,
+    people.admin
+  )
+  expect(division.status).equals(200)
+  expect(division.body.manages).equals(true)
 }
 
 /**
@@ -895,24 +903,24 @@ async function player(run: Run): Promise<void> {
   const db = f.h.db
   const { contains } = await import('../../e2e/rigs/refinementsMaestro')
 
-  // A season on each of Alfonso's teams, so the Teams tab has an order to
+  // A division on each of Alfonso's teams, so the Teams tab has an order to
   // show: Demo Regular is this year's, Demo Playoffs (the Comets') next
   // year's.
   await db
-    .updateTable('seasons')
+    .updateTable('divisions')
     .set({ year: 2026 })
-    .where('id', '=', f.seasonA)
+    .where('id', '=', f.divisionA)
     .execute()
   await db
-    .insertInto('season_teams')
+    .insertInto('division_teams')
     .values({
-      season_id: f.playoffs,
+      division_id: f.playoffs,
       team_id: f.secondTeam,
       joined_at: new Date()
     })
     .execute()
-  // A Hawks game outside any season, with one highlight of Alfonso's, so a
-  // season narrows the Hawks' videos. Stat lines for Alfonso in all three, so
+  // A Hawks game outside any division, with one highlight of Alfonso's, so a
+  // division narrows the Hawks' videos. Stat lines for Alfonso in all three, so
   // the filter has Demo Regular to offer.
   const extra = {
     id: 'guardian-game-3',
@@ -925,7 +933,7 @@ async function player(run: Run): Promise<void> {
       id: extra.id,
       home_team_id: f.teamA,
       away_team_id: f.standaloneTeam,
-      season_id: null,
+      division_id: null,
       start_at: extra.startAt,
       venue: 'Demo Field',
       status: 'final',
@@ -1073,14 +1081,14 @@ async function player(run: Run): Promise<void> {
   expect(opened.search).equals(`?onTeam=${f.teamA}`)
   expect(await tabNames(coach)).deep.equals(['Videos', 'Stats', 'Teams'])
   // Narrowed to the Hawks: the pill says so, and every row is a Hawks play,
-  // the season's four and the game outside it.
+  // the division's four and the game outside it.
   expect(await pill(coach)).includes('Demo Hawks')
   const hawks = await highlightRows(coach)
   expect(hawks).has.length(5)
   expect(hawks.filter(label => label.includes('Oct 3, 2026'))).has.length(1)
   await run.shot(coach, 'player-team-after.png')
 
-  // A season narrows the list to its games.
+  // A division narrows the list to its games.
   await coach.m.tapOn({ css: '[aria-label="Filter videos"]', timeout: 15000 })
   await contains(coach.page, 'Which games?')
   // The choice reads "Demo Regular" over its year, so it is found by its
@@ -1107,12 +1115,12 @@ async function player(run: Run): Promise<void> {
   expect(regular).has.length(4)
   expect(regular.filter(label => label.includes('Oct 3, 2026'))).deep.equals([])
   expect(await pill(coach)).includes('Demo Regular')
-  expect(new URL(coach.page.url()).searchParams.get('vseason')).equals(
-    f.seasonA
+  expect(new URL(coach.page.url()).searchParams.get('vdivision')).equals(
+    f.divisionA
   )
 
   // Teams: only the teams the coach can see, each once with Alfonso's number
-  // there; the game outside any season adds no second Hawks row.
+  // there; the game outside any division adds no second Hawks row.
   await coach.m.tapOn({ text: 'Teams', role: 'tab', timeout: 15000 })
   await contains(coach.page, 'Demo Regular')
   expect(await teamRows(coach)).deep.equals([
@@ -1172,7 +1180,7 @@ async function player(run: Run): Promise<void> {
   ])
   await run.shot(coach, 'player-settings-team-after.png')
 
-  // The guardian sees every team Alfonso plays on, newest season first.
+  // The guardian sees every team Alfonso plays on, newest division first.
   const guardian = await run.signIn('player-guardian', people.guardian)
   await guardian.m.openBrowser({
     url: `${f.h.origin}/players/${userIdOfGumbo(avery.id)}?tab=teams&onTeam=${f.teamA}`
@@ -1738,7 +1746,7 @@ async function guardian(run: Run): Promise<void> {
 /**
  * The non-member view in the app. Grant Hartwig follows Demo Hawks and belongs
  * to neither team: she reads every name on the roster without a photo, the
- * season's performance, the schedule with its thumbnails, and on a game the
+ * division's performance, the schedule with its thumbnails, and on a game the
  * score, the records, the line score and the highlights' pictures. The rest
  * says it is for members, in the page's own text colour on the page, with no
  * empty player box, and the app never asks for what the server keeps for
@@ -1758,12 +1766,16 @@ async function follower(run: Run): Promise<void> {
     "You need to be a member of one of the teams to watch this game's videos."
   const boxMembersOnly =
     'You need to be a member of one of these teams to see individual player stats.'
-  // As the `api` stage: the Hawks compete in Demo Regular, so the season has
+  // As the `api` stage: the Hawks compete in Demo Regular, so the division has
   // a table and the games records; the first game has its innings and its
   // totals; and Alfonso has a photo, which a non-member is not sent.
   await f.h.db
-    .insertInto('season_teams')
-    .values({ season_id: f.seasonA, team_id: f.teamA, joined_at: new Date() })
+    .insertInto('division_teams')
+    .values({
+      division_id: f.divisionA,
+      team_id: f.teamA,
+      joined_at: new Date()
+    })
     .execute()
   await f.h.db
     .updateTable('games')
@@ -1946,9 +1958,9 @@ async function follower(run: Run): Promise<void> {
     deviceScaleFactor: 1
   })
 
-  // Stats: the season's performance, and the players' figures kept back.
+  // Stats: the division's performance, and the players' figures kept back.
   await tab('Stats')
-  await contains(grace.page, 'SEASON PERFORMANCE')
+  await contains(grace.page, 'DIVISION PERFORMANCE')
   await contains(grace.page, statsMembersOnly)
   await readable(grace, statsMembersOnly)
   const stats = await text()
@@ -2147,7 +2159,11 @@ async function follower(run: Run): Promise<void> {
   // Grant reads, bar the Follow button.
   const hank = await run.signIn('follower-search', people.oneTeam)
   await hank.m.openBrowser({ url: `${f.h.origin}/discover` })
-  await fill(hank.m, 'Search leagues, seasons, teams and people', 'Demo Hawks')
+  await fill(
+    hank.m,
+    'Search leagues, divisions, teams and people',
+    'Demo Hawks'
+  )
   // Two teams are called that here; the Hawks are the one in Demo League A,
   // whose row is named with its city.
   const hawks = '[role="button"][aria-label^="Open Demo Hawks, Demo City"]'
@@ -2183,7 +2199,7 @@ async function follower(run: Run): Promise<void> {
   ).not.equals(null)
   await run.shot(hank, 'discover-team.png', { fit: true })
   await hank.m.tapOn({ text: 'Stats', role: 'tab', timeout: 15000 })
-  await contains(hank.page, 'SEASON PERFORMANCE')
+  await contains(hank.page, 'DIVISION PERFORMANCE')
   await contains(hank.page, statsMembersOnly)
   await readable(hank, statsMembersOnly)
 
@@ -2196,7 +2212,7 @@ async function follower(run: Run): Promise<void> {
       id: unrecorded,
       home_team_id: f.teamA,
       away_team_id: f.standaloneTeam,
-      season_id: f.seasonA,
+      division_id: f.divisionA,
       start_at: new Date('2026-09-27T18:00:00Z'),
       venue: 'Demo Field',
       status: 'final',
@@ -2246,7 +2262,7 @@ async function home(run: Run): Promise<void> {
       id: comets.id,
       home_team_id: f.secondTeam,
       away_team_id: f.standaloneTeam,
-      season_id: f.playoffs,
+      division_id: f.playoffs,
       start_at: comets.startAt,
       venue: 'Demo Field',
       status: 'final',
@@ -2327,8 +2343,8 @@ async function home(run: Run): Promise<void> {
     'Demo Hawks',
     'Create League',
     'Create an organization',
-    'Create Season',
-    'Create a season or tournament'
+    'Create Division',
+    'Create a division or tournament'
   ])
   expect(guardianOrder.every(at => at >= 0)).equals(true)
   // The Comets went with Alfonso; the kinds the guardian has nothing in are
@@ -2337,8 +2353,8 @@ async function home(run: Run): Promise<void> {
   expect((await controls(guardian, 'Create League'))[0]).includes(
     'Create an organization'
   )
-  expect((await controls(guardian, 'Create Season'))[0]).includes(
-    'Create a season or tournament'
+  expect((await controls(guardian, 'Create Division'))[0]).includes(
+    'Create a division or tournament'
   )
   await run.shot(guardian, 'home-after.png', { fit: true })
 
@@ -2436,11 +2452,11 @@ async function home(run: Run): Promise<void> {
   await run.shot(guardian, 'guardian-settings-home.png')
 
   // Hank Majeski runs one team and nothing else: a large card for a league
-  // and one for a season, under it.
+  // and one for a division, under it.
   const hank = await run.signIn('home-one-team', people.oneTeam)
   await hank.m.openBrowser({ url: `${f.h.origin}/` })
   await contains(hank.page, 'YOUR TEAMS')
-  await contains(hank.page, 'Create Season')
+  await contains(hank.page, 'Create Division')
   const hankHome = await page(hank)
   expect(hankHome).not.includes('YOUR PLAYERS')
   expect(
@@ -2448,15 +2464,15 @@ async function home(run: Run): Promise<void> {
       'YOUR TEAMS',
       'Demo Rookies',
       'Create League',
-      'Create Season'
+      'Create Division'
     ]).every(at => at >= 0)
   ).equals(true)
   const league = await controls(hank, 'Create League')
-  const season = await controls(hank, 'Create Season')
+  const division = await controls(hank, 'Create Division')
   expect(league).has.length(1)
   expect(league[0]).includes('Create an organization')
-  expect(season).has.length(1)
-  expect(season[0]).includes('Create a season or tournament')
+  expect(division).has.length(1)
+  expect(division[0]).includes('Create a division or tournament')
   // The team he has keeps its own Create beside its title.
   expect(await controls(hank, 'Create Team')).deep.equals(['Create Team'])
   await run.shot(hank, 'home-one-team.png', { fit: true })

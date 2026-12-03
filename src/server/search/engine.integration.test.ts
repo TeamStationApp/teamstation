@@ -34,9 +34,9 @@ import { readerPoints } from './readerPlace'
  * The search engine against a real database.
  *
  * The reader, Dave Roberts, is a spectator member of the Reach Tigers, which
- * Season Three of League Three manages, and holds a role on the Reach
+ * Division Three of League Three manages, and holds a role on the Reach
  * Royals. He guards Miguel Rojas of the Reach Padres, is a member of
- * League One and Season One, holds roles on League Two and Season Two, and
+ * League One and Division One, holds roles on League Two and Division Two, and
  * follows the Followed Falcons. Each of those reaches a player; the
  * Falcons' and a stranger's do not.
  */
@@ -162,7 +162,7 @@ describe('search engine', function () {
 
   async function role(
     userId: string,
-    scope: 'league' | 'season' | 'team',
+    scope: 'league' | 'division' | 'team',
     scopeId: string
   ): Promise<void> {
     await db
@@ -195,13 +195,13 @@ describe('search engine', function () {
     return id
   }
 
-  async function season(
+  async function division(
     id: string,
     name: string,
     leagueId: string | null
   ): Promise<string> {
     await db
-      .insertInto('seasons')
+      .insertInto('divisions')
       .values({
         id,
         name,
@@ -221,7 +221,7 @@ describe('search engine', function () {
       leagueId?: string
       locality?: ReturnType<typeof locality>
       at?: typeof base
-      seasonId?: string
+      divisionId?: string
       managedBy?: string
     } = {}
   ): Promise<string> {
@@ -237,15 +237,15 @@ describe('search engine', function () {
         longitude: options.at?.longitude ?? null
       })
       .execute()
-    if (options.seasonId != null)
+    if (options.divisionId != null)
       await db
-        .insertInto('season_teams')
-        .values({ season_id: options.seasonId, team_id: id })
+        .insertInto('division_teams')
+        .values({ division_id: options.divisionId, team_id: id })
         .execute()
     if (options.managedBy != null)
       await db
-        .insertInto('season_team_parents')
-        .values({ season_id: options.managedBy, team_id: id })
+        .insertInto('division_team_parents')
+        .values({ division_id: options.managedBy, team_id: id })
         .execute()
     return id
   }
@@ -264,9 +264,9 @@ describe('search engine', function () {
     await league('lea_srchTwo', 'League Two')
     await league('lea_srchThree', 'League Three')
     await league('lea_srchSix', 'League Six')
-    await season('sea_srchOne', 'Season One', null)
-    await season('sea_srchTwo', 'Season Two', null)
-    await season('sea_srchThree', 'Season Three', 'lea_srchThree')
+    await division('sea_srchOne', 'Division One', null)
+    await division('sea_srchTwo', 'Division Two', null)
+    await division('sea_srchThree', 'Division Three', 'lea_srchThree')
     await db
       .insertInto('league_members')
       .values({
@@ -276,15 +276,15 @@ describe('search engine', function () {
       })
       .execute()
     await db
-      .insertInto('season_members')
+      .insertInto('division_members')
       .values({
-        id: makeId('seasonMember'),
+        id: makeId('divisionMember'),
         user_id: me,
-        season_id: 'sea_srchOne'
+        division_id: 'sea_srchOne'
       })
       .execute()
     await role(me, 'league', 'lea_srchTwo')
-    await role(me, 'season', 'sea_srchTwo')
+    await role(me, 'division', 'sea_srchTwo')
     await team('tem_srchTigers', 'Reach Tigers', {
       managedBy: 'sea_srchThree',
       leagueId: 'lea_srchThree',
@@ -297,9 +297,11 @@ describe('search engine', function () {
     await team('tem_srchPadres', 'Reach Padres')
     await team('tem_srchL1', 'League One Team', { leagueId: 'lea_srchOne' })
     await team('tem_srchL2', 'League Two Team', { leagueId: 'lea_srchTwo' })
-    await team('tem_srchS1', 'Season One Team', { seasonId: 'sea_srchOne' })
-    await team('tem_srchS2', 'Season Two Team', { managedBy: 'sea_srchTwo' })
-    await team('tem_srchS3', 'Season Three Team', { seasonId: 'sea_srchThree' })
+    await team('tem_srchS1', 'Division One Team', { divisionId: 'sea_srchOne' })
+    await team('tem_srchS2', 'Division Two Team', { managedBy: 'sea_srchTwo' })
+    await team('tem_srchS3', 'Division Three Team', {
+      divisionId: 'sea_srchThree'
+    })
     await team('tem_srchL3', 'League Three Team', { leagueId: 'lea_srchThree' })
     await team('tem_srchFalcons', 'Followed Falcons')
     await team('tem_srchFalcons2', 'Falcons Two')
@@ -373,7 +375,7 @@ describe('search engine', function () {
       locality: locality('Demo City'),
       at: base
     })
-    await season('sea_srchFilter', 'Filter Season', 'lea_srchFilter')
+    await division('sea_srchFilter', 'Filter Division', 'lea_srchFilter')
     await team('tem_srchFilterA', 'Filter A', {
       locality: locality('Demo City')
     })
@@ -404,7 +406,7 @@ describe('search engine', function () {
 
     for (let at = 0; at < 22; ++at) {
       await league(`lea_srchCap${at}`, `Capstone League ${at}`)
-      await season(`sea_srchCap${at}`, `Capstone Season ${at}`, null)
+      await division(`sea_srchCap${at}`, `Capstone Division ${at}`, null)
       await team(`tem_srchCap${at}`, `Capstone Team ${at}`)
     }
   }
@@ -439,23 +441,23 @@ describe('search engine', function () {
   }
 
   describe('reach', () => {
-    it('holds every own group and the managing season and league of each team', async () => {
+    it('holds every own group and the managing division and league of each team', async () => {
       const reach = await searchReach(db, reader)
       expect([...reach.teamIds].sort()).deep.equals(
         ['tem_srchPadres', 'tem_srchRoyals', 'tem_srchTigers'].sort()
       )
-      expect([...reach.seasonIds].sort()).deep.equals(
+      expect([...reach.divisionIds].sort()).deep.equals(
         ['sea_srchOne', 'sea_srchThree', 'sea_srchTwo'].sort()
       )
       expect([...reach.leagueIds].sort()).deep.equals(
         ['lea_srchOne', 'lea_srchThree', 'lea_srchTwo'].sort()
       )
       const signedOut = await searchReach(db, null)
-      expect(signedOut.teamIds.size + signedOut.seasonIds.size).equals(0)
+      expect(signedOut.teamIds.size + signedOut.divisionIds.size).equals(0)
       expect(signedOut.leagueIds.size).equals(0)
     })
 
-    it('finds people through every membership kind, guardians, and team to season and league', async () => {
+    it('finds people through every membership kind, guardians, and team to division and league', async () => {
       for (const name of [
         'Clayton Kershaw',
         'Walker Buehler',
@@ -625,7 +627,7 @@ describe('search engine', function () {
 
     it('keeps the associations of a person on 40 teams under the client’s limit: newest team first, then how many more', async () => {
       // Every team is in League One, which the reader belongs to, and in
-      // Season One, which ends this year, so the cards list the teams too.
+      // Division One, which ends this year, so the cards list the teams too.
       const edman = await person('Tommy Edman')
       for (let at = 0; at < 40; ++at) {
         const id = `tem_srchMany${String(at).padStart(2, '0')}`
@@ -633,7 +635,7 @@ describe('search engine', function () {
           id,
           `Zephyr Club ${at} ${'Z'.repeat(at === 39 ? 120 : 20)}`,
           {
-            seasonId: 'sea_srchOne',
+            divisionId: 'sea_srchOne',
             leagueId: 'lea_srchOne'
           }
         )
@@ -760,21 +762,21 @@ describe('search engine', function () {
 
     it('offers a tournament’s other teams’ players for a team it plays in and for a game in it', async () => {
       // The Royals play in the Tourney Cup that Tourney League runs, through
-      // season_teams, with no managing season of their own there. A game of
+      // division_teams, with no managing division of their own there. A game of
       // theirs is in the Tourney Bowl, which they do not play in.
       await league('lea_srchTourney', 'Tourney League')
-      await season('sea_srchCup', 'Tourney Cup', 'lea_srchTourney')
-      await season('sea_srchBowl', 'Tourney Bowl', 'lea_srchTourney')
+      await division('sea_srchCup', 'Tourney Cup', 'lea_srchTourney')
+      await division('sea_srchBowl', 'Tourney Bowl', 'lea_srchTourney')
       await db
-        .insertInto('season_teams')
-        .values({ season_id: 'sea_srchCup', team_id: 'tem_srchRoyals' })
+        .insertInto('division_teams')
+        .values({ division_id: 'sea_srchCup', team_id: 'tem_srchRoyals' })
         .execute()
-      await team('tem_srchCupRival', 'Cup Rival', { seasonId: 'sea_srchCup' })
+      await team('tem_srchCupRival', 'Cup Rival', { divisionId: 'sea_srchCup' })
       await team('tem_srchBowlRival', 'Bowl Rival', {
-        seasonId: 'sea_srchBowl'
+        divisionId: 'sea_srchBowl'
       })
       await team('tem_srchBowlThird', 'Bowl Third', {
-        seasonId: 'sea_srchBowl'
+        divisionId: 'sea_srchBowl'
       })
       const cupPlayer = await person('Jarren Duran', 'tem_srchCupRival')
       await person('Triston Casas', 'tem_srchBowlRival')
@@ -785,7 +787,7 @@ describe('search engine', function () {
           id: 'gam_srchBowl',
           home_team_id: 'tem_srchRoyals',
           away_team_id: 'tem_srchBowlRival',
-          season_id: 'sea_srchBowl',
+          division_id: 'sea_srchBowl',
           start_at: new Date()
         })
         .execute()
@@ -805,15 +807,15 @@ describe('search engine', function () {
             ? [[result.userId, result.roster?.tier ?? '']]
             : []
         )
-      expect(await found('jarren')).deep.equals([[cupPlayer, 'season']])
+      expect(await found('jarren')).deep.equals([[cupPlayer, 'division']])
       // Search alone does not reach the tournament.
       expect(
         names((await searchOnce(db, reader, ask('jarren'), deps)).results)
       ).deep.equals([])
-      // The game's season is reached for the game, its opponent left out.
+      // The game's division is reached for the game, its opponent left out.
       expect(await found('ceddanne')).deep.equals([])
       expect(await found('ceddanne', { forGame: 'gam_srchBowl' })).deep.equals([
-        [bowlPlayer, 'season']
+        [bowlPlayer, 'division']
       ])
       expect(await found('triston', { forGame: 'gam_srchBowl' })).deep.equals(
         []
@@ -1021,7 +1023,7 @@ describe('search engine', function () {
       )
       expect(context.ordered).length(3 * PER_KIND)
       expect(results).length(50)
-      for (const kind of ['league', 'season', 'team'] as const)
+      for (const kind of ['league', 'division', 'team'] as const)
         expect(
           context.results.filter(result => result.kind === kind),
           kind
@@ -1046,7 +1048,7 @@ describe('search engine', function () {
         name: 'Reach Tigers',
         imageUrl: null,
         cityLine: 'Demo City, Demo Region',
-        associations: 'Season Three · League Three',
+        associations: 'Division Three · League Three',
         follow: null
       })
       const signedOut = (await searchOnce(db, null, ask('falcons'), deps))
@@ -1056,12 +1058,12 @@ describe('search engine', function () {
       ).deep.equals([null, null])
       const filter = (await searchOnce(db, null, ask('filter'), deps)).results
       const league = filter.find(result => result.kind === 'league')
-      const season = filter.find(result => result.kind === 'season')
+      const division = filter.find(result => result.kind === 'division')
       expect(league).deep.include({
         cityLine: null,
         associations: 'Demo City, Demo Region'
       })
-      expect(season).deep.include({
+      expect(division).deep.include({
         cityLine: 'Demo City, Demo Region',
         associations: 'Filter League'
       })
@@ -1091,10 +1093,10 @@ describe('search engine', function () {
             .results
         )
       expect((await found(demoRegion)).sort()).deep.equals(
-        ['Filter A', 'Filter League', 'Filter Season'].sort()
+        ['Filter A', 'Filter League', 'Filter Division'].sort()
       )
       expect((await found(unitedStates)).sort()).deep.equals(
-        ['Filter A', 'Filter B', 'Filter League', 'Filter Season'].sort()
+        ['Filter A', 'Filter B', 'Filter League', 'Filter Division'].sort()
       )
     })
 
@@ -1169,18 +1171,18 @@ describe('search engine', function () {
       }
     })
 
-    it('keeps a long-running team’s associations under the client’s limit: newest seasons first, then how many more', async () => {
+    it('keeps a long-running team’s associations under the client’s limit: newest divisions first, then how many more', async () => {
       await league('lea_srchLong', `Longrun League ${'L'.repeat(120)}`)
-      const seasons = Array.from(
+      const divisions = Array.from(
         { length: 40 },
         (_, at) => `sea_srchLong${String(at).padStart(2, '0')}`
       )
       await db
-        .insertInto('seasons')
+        .insertInto('divisions')
         .values(
-          seasons.map((id, at) => ({
+          divisions.map((id, at) => ({
             id,
-            name: `Longrun Season ${1987 + at} of the Longrun League Spring and Fall`,
+            name: `Longrun Division ${1987 + at} of the Longrun League Spring and Fall`,
             league_id: 'lea_srchLong',
             year: 1987 + at,
             starts_on: `${1987 + at}-01-01`,
@@ -1190,14 +1192,16 @@ describe('search engine', function () {
         .execute()
       await team('tem_srchLong', 'Longrun Team', { leagueId: 'lea_srchLong' })
       await db
-        .insertInto('season_teams')
-        .values(seasons.map(id => ({ season_id: id, team_id: 'tem_srchLong' })))
+        .insertInto('division_teams')
+        .values(
+          divisions.map(id => ({ division_id: id, team_id: 'tem_srchLong' }))
+        )
         .execute()
       const { results } = await searchOnce(db, reader, ask('longrun'), deps)
       const longrun = results.find(result => result.kind === 'team')
       const line = longrun?.associations ?? ''
       expect(line.length).lessThan(1024)
-      expect(line.startsWith('Longrun Season 2026 of')).equals(true)
+      expect(line.startsWith('Longrun Division 2026 of')).equals(true)
       expect(line).match(/\+\d+ more ·/)
       // The league's name is cut short with an ellipsis.
       expect(line).match(/Longrun League L+…$/)
@@ -1320,7 +1324,7 @@ describe('search engine', function () {
       expect(freddie.ties).deep.equals({
         sharesTeam: true,
         guardian: false,
-        inTargetSeason: false,
+        inTargetDivision: false,
         inTargetLeague: false
       })
     })

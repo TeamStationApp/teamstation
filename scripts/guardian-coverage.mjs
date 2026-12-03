@@ -59,9 +59,9 @@ const appSuites = [
   'src/app/screens/homeAddCreate.test.tsx',
   'src/app/screens/PersonProfileScreen.test.tsx',
   'src/app/screens/GroupSettingsScreen.test.tsx',
-  'src/app/screens/SeasonPage.test.tsx',
+  'src/app/screens/DivisionPage.test.tsx',
   'src/app/screens/LeaguePage.test.tsx',
-  'src/app/screens/SeasonScreen.test.tsx'
+  'src/app/screens/DivisionScreen.test.tsx'
 ]
 
 const base = process.env.TS_COVERAGE_BASE

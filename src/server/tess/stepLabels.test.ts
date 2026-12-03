@@ -34,7 +34,7 @@ describe("Tess's step labels", function () {
     expect(read('/teams/tem_hawks/games')).equals(`Reading: ${games}`)
     // Written with the prefix, a trailing slash, another case or a query.
     expect(read('/api/v1/teams/tem_hawks/games/')).equals(`Reading: ${games}`)
-    expect(read('/TEAMS/tem_hawks/GAMES?season=sea_1')).equals(
+    expect(read('/TEAMS/tem_hawks/GAMES?division=sea_1')).equals(
       `Reading: ${games}`
     )
     // A fixed segment wins over a parameter in the same place.
@@ -90,8 +90,8 @@ describe("Tess's step labels", function () {
   it('never names an id, a query value or a body', () => {
     const secret = 'tem_secret_9f3c'
     for (const label of [
-      read(`/teams/${secret}/games`, { season: 'sea_secret_9f3c' }),
-      read(`/teams/${secret}/games?season=sea_secret_9f3c`),
+      read(`/teams/${secret}/games`, { division: 'sea_secret_9f3c' }),
+      read(`/teams/${secret}/games?division=sea_secret_9f3c`),
       read(`/no/${secret}`),
       read(`/me/account/${secret}`),
       stepLabel({

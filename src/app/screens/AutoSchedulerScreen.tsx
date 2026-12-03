@@ -8,6 +8,16 @@ import {
 } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
+import {
+  DOUBLEHEADERS,
+  doubleheadersLabel,
+  liveFieldIds,
+  type ScheduleSettings,
+  type ScheduleSetup,
+  type ScheduleSetupChoice,
+  selectedFields,
+  type SetupDivision
+} from '../../common/divisionScheduling'
 import { HttpError } from '../../common/errors'
 import { isRecord } from '../../common/groupCreation'
 import {
@@ -17,16 +27,6 @@ import {
   rescheduleReasonLabel
 } from '../../common/schedulePreviews'
 import { buildable, schedulingChecks } from '../../common/schedulingChecks'
-import {
-  DOUBLEHEADERS,
-  doubleheadersLabel,
-  liveFieldIds,
-  type ScheduleSettings,
-  type ScheduleSetup,
-  type ScheduleSetupChoice,
-  selectedFields,
-  type SetupSeason
-} from '../../common/seasonScheduling'
 import { FIELD_SIZES, fieldSizeLabel } from '../../common/venues'
 import {
   Button,
@@ -45,12 +45,12 @@ import { useLatestRequest } from '../hooks/useLatestRequest'
 import { edgeMarginRem } from '../layout/margins'
 import { useInsets } from '../platform/safeArea'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
-import { gameTimeLabel } from './SchedulePreviewScreen'
 import {
-  type GridColumn,
-  SeasonScheduleGrid,
-  type SeasonScheduleGridHandle
-} from './SeasonScheduleGrid'
+  DivisionScheduleGrid,
+  type DivisionScheduleGridHandle,
+  type GridColumn
+} from './DivisionScheduleGrid'
+import { gameTimeLabel } from './SchedulePreviewScreen'
 
 const BUILT_AT = new Intl.DateTimeFormat('en-US', {
   month: 'short',
@@ -73,14 +73,16 @@ export function latestLabel(latest: LatestPreview): string {
     : `Built ${BUILT_AT.format(new Date(latest.createdAt))}`
 }
 
-/** The run's chosen seasons, in the league's order. */
-export function chosenSeasons(setup: ScheduleSetup): SetupSeason[] {
-  return setup.seasons.filter(season => setup.seasonIds.includes(season.id))
+/** The run's chosen divisions, in the league's order. */
+export function chosenDivisions(setup: ScheduleSetup): SetupDivision[] {
+  return setup.divisions.filter(division =>
+    setup.divisionIds.includes(division.id)
+  )
 }
 
 /**
  * A league's Auto-Scheduler: the venues and fields the league plays on, and
- * the setup of its next schedule. Its admin chooses seasons, sets each one's
+ * the setup of its next schedule. Its admin chooses divisions, sets each one's
  * numbers in a grid, chooses the fields, reads the early warnings, and
  * builds.
  */
@@ -89,18 +91,18 @@ export function AutoSchedulerScreen({
   leagueId,
   leagueName,
   onFieldManager,
-  onOpenSeason,
-  onOpenSeasonPage,
+  onOpenDivision,
+  onOpenDivisionPage,
   onOpenPreview
 }: {
   client: TeamStationClient
   leagueId: string
   leagueName?: string
   onFieldManager: () => void
-  /** Opens a season's other scheduling constraints. */
-  onOpenSeason: (seasonId: string) => void
-  /** Opens a season's own page. */
-  onOpenSeasonPage: (seasonId: string) => void
+  /** Opens a division's other scheduling constraints. */
+  onOpenDivision: (divisionId: string) => void
+  /** Opens a division's own page. */
+  onOpenDivisionPage: (divisionId: string) => void
   onOpenPreview: (previewId: string) => void
 }): React.ReactElement {
   const theme = useTheme()
@@ -116,7 +118,7 @@ export function AutoSchedulerScreen({
   const [stale, setStale] = useState(false)
   const [busy, setBusy] = useState(false)
   const [editing, setEditing] = useState<{
-    seasonId: string
+    divisionId: string
     column: GridColumn
   }>()
   const [toReschedule, setToReschedule] = useState<GameToReschedule[]>([])
@@ -130,18 +132,18 @@ export function AutoSchedulerScreen({
   const [readying, setReadying] = useState(false)
   const readyingRef = useRef(false)
   const building = readying || scheduleBuild.running
-  // Each season's save in flight, which its next save waits for, and the
+  // Each division's save in flight, which its next save waits for, and the
   // settings its last save stored, which that next save builds on,
   // so a sheet's save can't send back a number a cell's save just changed.
   const saving = useRef(new Map<string, Promise<unknown>>())
-  const stored = useRef(new Map<string, Pick<SetupSeason, 'settings'>>())
-  // A save sends a season's whole settings, so it builds on the setup as last
+  const stored = useRef(new Map<string, Pick<SetupDivision, 'settings'>>())
+  // A save sends a division's whole settings, so it builds on the setup as last
   // read. One made while a read is out waits for it, and one made after a read
   // failed is refused: an old copy would undo what another screen saved.
   const reading = useRef<Promise<boolean>>(Promise.resolve(true))
   const setupNow = useRef(setup)
   setupNow.current = setup
-  const grid = useRef<SeasonScheduleGridHandle>(null)
+  const grid = useRef<DivisionScheduleGridHandle>(null)
   // The screen's own scroll view, which lifts an open grid cell above the
   // keyboard.
   const page = useRef<React.ComponentRef<typeof ScrollView>>(null)
@@ -153,7 +155,7 @@ export function AutoSchedulerScreen({
   const flush = async (): Promise<boolean> =>
     (await grid.current?.flush()) ?? true
   const begin = useLatestRequest()
-  // A season's or a field's screen, pushed over this one, saves what this
+  // A division's or a field's screen, pushed over this one, saves what this
   // holds a copy of, and a save here sends back the whole of it.
   const reveals = useSceneReveals()
   useEffect(() => {
@@ -175,7 +177,7 @@ export function AutoSchedulerScreen({
         if (!current()) return true
         const merged = {
           ...found,
-          seasons: found.seasons.map(item => {
+          divisions: found.divisions.map(item => {
             const kept = stored.current.get(item.id)
             return kept == null ? item : { ...item, saved: true, ...kept }
           })
@@ -196,7 +198,7 @@ export function AutoSchedulerScreen({
     )
   }, [client, leagueId, revision, reveals, begin])
   /**
-   * Builds a preview in the modal and opens it. A first build of seasons
+   * Builds a preview in the modal and opens it. A first build of divisions
    * that already have upcoming games asks whether to replace them or work
    * around them.
    */
@@ -216,12 +218,12 @@ export function AutoSchedulerScreen({
       }
       // The checks again, on what those saves stored.
       if (request.mode === 'full' && setup != null) {
-        const seasons = chosenSeasons(setup).map(item => ({
+        const divisions = chosenDivisions(setup).map(item => ({
           ...item,
           ...stored.current.get(item.id)
         }))
-        const fields = selectedFields(setup.fields, seasons)
-        if (!buildable(schedulingChecks(seasons, fields))) return
+        const fields = selectedFields(setup.fields, divisions)
+        if (!buildable(schedulingChecks(divisions, fields))) return
       }
       const run = scheduleBuild.run(request)
       readyingRef.current = false
@@ -265,7 +267,7 @@ export function AutoSchedulerScreen({
         // stored newer settings than this answer read: keep them.
         setSetup({
           ...answer,
-          seasons: answer.seasons.map(item => {
+          divisions: answer.divisions.map(item => {
             const kept = stored.current.get(item.id)
             return kept == null ? item : { ...item, saved: true, ...kept }
           })
@@ -285,30 +287,30 @@ export function AutoSchedulerScreen({
     [client, leagueId]
   )
   /**
-   * Saves a season's settings and merges the answer into the setup. It
+   * Saves a division's settings and merges the answer into the setup. It
    * resolves null, or the message saying why it failed, and leaves the rest
    * of the screen usable, so a grid cell can show its own failure. A
-   * season's saves go one at a time, each onto what the one before stored.
+   * division's saves go one at a time, each onto what the one before stored.
    */
   const storeSettings = async (
-    season: SetupSeason,
+    division: SetupDivision,
     changes: Partial<ScheduleSettings>
   ): Promise<string | null> => {
-    const before = saving.current.get(season.id)
+    const before = saving.current.get(division.id)
     const next = (async () => {
       await before
-      return await sendSettings(season, changes)
+      return await sendSettings(division, changes)
     })()
-    saving.current.set(season.id, next)
+    saving.current.set(division.id, next)
     try {
       return await next
     } finally {
-      if (saving.current.get(season.id) === next)
-        saving.current.delete(season.id)
+      if (saving.current.get(division.id) === next)
+        saving.current.delete(division.id)
     }
   }
   const sendSettings = async (
-    shown: SetupSeason,
+    shown: SetupDivision,
     changes: Partial<ScheduleSettings>
   ): Promise<string | null> => {
     // The read to wait for is the last one: Retry may start another meanwhile.
@@ -319,22 +321,24 @@ export function AutoSchedulerScreen({
       answered = await waited
     } while (waited !== reading.current)
     if (!answered)
-      return 'This season could not be read again. Retry, then save.'
-    const latest = setupNow.current?.seasons.find(item => item.id === shown.id)
-    const season = { ...(latest ?? shown), ...stored.current.get(shown.id) }
+      return 'This division could not be read again. Retry, then save.'
+    const latest = setupNow.current?.divisions.find(
+      item => item.id === shown.id
+    )
+    const division = { ...(latest ?? shown), ...stored.current.get(shown.id) }
     try {
-      const saved = await client.saveScheduleSettings(season.id, {
-        ...season.settings,
+      const saved = await client.saveScheduleSettings(division.id, {
+        ...division.settings,
         ...changes
       })
-      stored.current.set(season.id, { settings: saved.settings })
+      stored.current.set(division.id, { settings: saved.settings })
       setSetup(current =>
         current == null
           ? current
           : {
               ...current,
-              seasons: current.seasons.map(item =>
-                item.id === season.id
+              divisions: current.divisions.map(item =>
+                item.id === division.id
                   ? { ...item, saved: true, settings: saved.settings }
                   : item
               )
@@ -349,13 +353,13 @@ export function AutoSchedulerScreen({
   }
   /** A sheet's save, whose failure shows at the top of the screen. */
   const saveSettings = async (
-    season: SetupSeason,
+    division: SetupDivision,
     changes: Partial<ScheduleSettings>
   ): Promise<boolean> => {
     setBusy(true)
     setError('')
     try {
-      const failure = await storeSettings(season, changes)
+      const failure = await storeSettings(division, changes)
       if (failure != null) setError(failure)
       return failure == null
     } finally {
@@ -389,13 +393,13 @@ export function AutoSchedulerScreen({
         </View>
       </Screen>
     )
-  const seasons = chosenSeasons(setup)
-  const fields = selectedFields(setup.fields, seasons)
-  const checks = schedulingChecks(seasons, fields)
-  const editedSeason =
+  const divisions = chosenDivisions(setup)
+  const fields = selectedFields(setup.fields, divisions)
+  const checks = schedulingChecks(divisions, fields)
+  const editedDivision =
     editing == null
       ? undefined
-      : setup.seasons.find(season => season.id === editing.seasonId)
+      : setup.divisions.find(division => division.id === editing.divisionId)
   /**
    * Moves to another screen once the grid's open cell is saved, and nowhere
    * if the cell refuses its text: the keyboard goes as that screen comes on,
@@ -409,33 +413,33 @@ export function AutoSchedulerScreen({
       () => undefined
     )
   }
-  const openSeason = (seasonId: string): void => {
+  const openDivision = (divisionId: string): void => {
     leave(() => {
-      onOpenSeason(seasonId)
+      onOpenDivision(divisionId)
     })
   }
   const openFieldManager = (): void => {
     leave(onFieldManager)
   }
-  const openSeasonPage = (seasonId: string): void => {
+  const openDivisionPage = (divisionId: string): void => {
     leave(() => {
-      onOpenSeasonPage(seasonId)
+      onOpenDivisionPage(divisionId)
     })
   }
-  const edit = (seasonId: string, column: GridColumn): void => {
-    setEditing({ seasonId, column })
+  const edit = (divisionId: string, column: GridColumn): void => {
+    setEditing({ divisionId, column })
   }
   /**
    * A weekly maximum, and with a maximum of 0 the preference moved off the
    * days it leaves no games for, in the same save.
    */
   const saveNumber = async (
-    season: SetupSeason,
+    division: SetupDivision,
     column: NumberColumn,
     value: number
   ): Promise<string | null> => {
     const changes: Partial<ScheduleSettings> = { [column]: value }
-    const preferred = season.settings.preferGameOn ?? 'weekend'
+    const preferred = division.settings.preferGameOn ?? 'weekend'
     if (
       value === 0 &&
       column === 'maxGamesOnWeekdays' &&
@@ -448,12 +452,12 @@ export function AutoSchedulerScreen({
       preferred === 'weekend'
     )
       changes.preferGameOn = 'weekdays'
-    return await storeSettings(season, changes)
+    return await storeSettings(division, changes)
   }
   const close = (): void => {
     setEditing(undefined)
   }
-  // The screen is wide for the season table; the rest keeps the column's
+  // The screen is wide for the division table; the rest keeps the column's
   // width and margins, as on every other screen. Until the column reaches its
   // most width, the table keeps the column's margins and lines up with it;
   // past that, its margins narrow to a phone's as the pane grows.
@@ -503,48 +507,48 @@ export function AutoSchedulerScreen({
             />
           )}
         </View>
-        {/* The season table alone grows past the column, to the margins a
+        {/* The division table alone grows past the column, to the margins a
             phone has, so its columns fit on a wide screen; narrower than
             that, it and its heading sit in the middle. */}
         <View
           style={
-            setup.seasons.length === 0
+            setup.divisions.length === 0
               ? narrow
               : [styles.section, styles.tableSection]
           }
         >
-          <SectionHeader title="Select seasons to auto schedule." />
-          {setup.seasons.length === 0 ? (
-            <Text style={styles.meta}>This league has no seasons yet.</Text>
+          <SectionHeader title="Select divisions to auto schedule." />
+          {setup.divisions.length === 0 ? (
+            <Text style={styles.meta}>This league has no divisions yet.</Text>
           ) : (
-            <SeasonScheduleGrid
+            <DivisionScheduleGrid
               ref={grid}
-              seasons={setup.seasons}
-              selectedIds={setup.seasonIds}
+              divisions={setup.divisions}
+              selectedIds={setup.divisionIds}
               disabled={busy}
-              onToggle={seasonId => {
+              onToggle={divisionId => {
                 choose({
                   fieldIds: liveFieldIds(setup),
                   // Adds and removes nothing, whatever this screen last read.
                   addedFieldIds: [],
                   removedFieldIds: [],
-                  seasonIds: setup.seasonIds.includes(seasonId)
-                    ? setup.seasonIds.filter(id => id !== seasonId)
-                    : [...setup.seasonIds, seasonId]
+                  divisionIds: setup.divisionIds.includes(divisionId)
+                    ? setup.divisionIds.filter(id => id !== divisionId)
+                    : [...setup.divisionIds, divisionId]
                 }).catch(() => undefined)
               }}
               onEdit={edit}
-              onSaveNumber={async (seasonId, column, value) =>
+              onSaveNumber={async (divisionId, column, value) =>
                 await saveNumber(
-                  // The grid shows only the setup's own seasons.
-                  setup.seasons.find(item => item.id === seasonId)!,
+                  // The grid shows only the setup's own divisions.
+                  setup.divisions.find(item => item.id === divisionId)!,
                   column,
                   value
                 )
               }
-              onChooseDays={(seasonId, preferGameOn) => {
+              onChooseDays={(divisionId, preferGameOn) => {
                 storeSettings(
-                  setup.seasons.find(item => item.id === seasonId)!,
+                  setup.divisions.find(item => item.id === divisionId)!,
                   { preferGameOn }
                 ).then(
                   message => {
@@ -553,8 +557,8 @@ export function AutoSchedulerScreen({
                   () => undefined
                 )
               }}
-              onOpenSeason={openSeason}
-              onOpenSeasonPage={openSeasonPage}
+              onOpenDivision={openDivision}
+              onOpenDivisionPage={openDivisionPage}
               scrollToKeyboard={(input, gap) => {
                 // React Native's sum takes the scroll view to start at the
                 // window's top; the measured top keeps it right if not.
@@ -677,7 +681,7 @@ export function AutoSchedulerScreen({
       {scheduleBuild.modal}
       {asking != null && (
         <ChoiceSheet
-          title={`These seasons already have ${asking.existing === 1 ? 'an upcoming game' : `${asking.existing} upcoming games`}`}
+          title={`These divisions already have ${asking.existing === 1 ? 'an upcoming game' : `${asking.existing} upcoming games`}`}
           choices={[
             {
               label: 'Replace them',
@@ -704,15 +708,15 @@ export function AutoSchedulerScreen({
           }}
         />
       )}
-      {editedSeason != null && editing?.column === 'fieldSize' && (
+      {editedDivision != null && editing?.column === 'fieldSize' && (
         <ChoiceSheet
-          title={`${editedSeason.name}: field size`}
+          title={`${editedDivision.name}: field size`}
           choices={FIELD_SIZES.map(size => ({
             label: fieldSizeLabel(size),
             detail:
-              size === editedSeason.settings.fieldSize ? 'Chosen' : undefined,
+              size === editedDivision.settings.fieldSize ? 'Chosen' : undefined,
             onPress: () => {
-              saveSettings(editedSeason, { fieldSize: size }).catch(
+              saveSettings(editedDivision, { fieldSize: size }).catch(
                 () => undefined
               )
             }
@@ -720,9 +724,9 @@ export function AutoSchedulerScreen({
           onClose={close}
         />
       )}
-      {editedSeason != null && editing?.column === 'doubleheaders' && (
+      {editedDivision != null && editing?.column === 'doubleheaders' && (
         <ChoiceSheet
-          title={`${editedSeason.name}: doubleheaders`}
+          title={`${editedDivision.name}: doubleheaders`}
           choices={DOUBLEHEADERS.map(value => ({
             label: doubleheadersLabel(value),
             detail:
@@ -732,7 +736,7 @@ export function AutoSchedulerScreen({
                   ? 'Only when the games don’t fit otherwise'
                   : 'Teams may play twice in a day',
             onPress: () => {
-              saveSettings(editedSeason, { doubleheaders: value }).catch(
+              saveSettings(editedDivision, { doubleheaders: value }).catch(
                 () => undefined
               )
             }

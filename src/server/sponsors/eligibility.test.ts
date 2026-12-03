@@ -16,8 +16,8 @@ const GAME: SponsorGame = {
   id: 'gam_A',
   homeTeamId: 'tem_yankees',
   awayTeamId: 'tem_dodgers',
-  seasonId: 'sea_al',
-  seasonLeagueId: 'lea_al',
+  divisionId: 'sea_al',
+  divisionLeagueId: 'lea_al',
   homeLeagueId: 'lea_al',
   awayLeagueId: 'lea_nl'
 }
@@ -26,7 +26,7 @@ const viewer = (
   values: Partial<Record<keyof ViewerAssociation, string[]>> = {}
 ): ViewerAssociation => ({
   teamIds: new Set(values.teamIds ?? []),
-  seasonIds: new Set(values.seasonIds ?? []),
+  divisionIds: new Set(values.divisionIds ?? []),
   leagueIds: new Set(values.leagueIds ?? [])
 })
 
@@ -70,8 +70,8 @@ describe('U28 sponsor eligibility', function () {
       }
     })
 
-    it('associates both sides for the game’s season, and so picks by the hash', function () {
-      const member = viewer({ seasonIds: ['sea_al'] })
+    it('associates both sides for the game’s division, and so picks by the hash', function () {
+      const member = viewer({ divisionIds: ['sea_al'] })
       expect(associatedSides(member, GAME)).deep.equals(['home', 'away'])
       expect(sponsorSideFor(member, GAME, 'usr_B')).equals(
         pickSide('gam_A', 'usr_B')
@@ -80,25 +80,25 @@ describe('U28 sponsor eligibility', function () {
       expect(sponsorSideFor(both, GAME, 'usr_B')).equals('away')
     })
 
-    it('associates a league of the game’s season with that league’s own teams only', function () {
+    it('associates a league of the game’s division with that league’s own teams only', function () {
       expect(
         associatedSides(viewer({ leagueIds: ['lea_al'] }), GAME)
       ).deep.equals(['home'])
-      // The NL is a team's league here, not the season's.
+      // The NL is a team's league here, not the division's.
       expect(
         associatedSides(viewer({ leagueIds: ['lea_nl'] }), GAME)
       ).deep.equals([])
       expect(
         associatedSides(viewer({ leagueIds: ['lea_al'] }), {
           ...GAME,
-          seasonId: null,
-          seasonLeagueId: null
+          divisionId: null,
+          divisionLeagueId: null
         })
       ).deep.equals([])
       expect(
-        associatedSides(viewer({ seasonIds: ['sea_al'] }), {
+        associatedSides(viewer({ divisionIds: ['sea_al'] }), {
           ...GAME,
-          seasonId: null
+          divisionId: null
         })
       ).deep.equals([])
     })

@@ -18,7 +18,7 @@ import { type GroupFixture, groupFixture } from '../../test/groupFixtures'
 
 /**
  * Playing Time Rules end to end, self-contained like
- * `playerNamePrivacy.e2e.ts`: `groupFixture` makes the leagues, seasons and
+ * `playerNamePrivacy.e2e.ts`: `groupFixture` makes the leagues, divisions and
  * teams in a scratch database and serves the API with the worktree's `dist/`
  * in-process, and maestro-d's Chromium drives it at an iPhone's 402×874.
  * Build `dist/` first with `npm run build.web`.
@@ -28,23 +28,23 @@ import { type GroupFixture, groupFixture } from '../../test/groupFixtures'
  *     node_modules/.bin/mocha -r sucrase/register --extension ts \
  *     --timeout 600000 src/app/screens/playingTimeRules.e2e.ts
  *
- * `TS_RULES_PHASE=before` only captures Team Settings and Season Settings,
+ * `TS_RULES_PHASE=before` only captures Team Settings and Division Settings,
  * each with its Details card, as `team-settings-before.png` and
- * `season-settings-before.png`, and asserts nothing. `TS_RULES_PHASE`
+ * `division-settings-before.png`, and asserts nothing. `TS_RULES_PHASE`
  * defaults to `after`, which captures the same two with the Playing Time
- * Rules row, then runs R1: the season's administrator turns Require
- * Defensive Playing Time on; the team follows it, grayed out, until Override season rules is on;
- * the team's own Max Sits is saved; a later change to the season leaves
- * the team's set as it was; and the season turning its rules off, after a
- * confirmation, stores none and still leaves the team's (`playing-time-season.png`,
+ * Rules row, then runs R1: the division's administrator turns Require
+ * Defensive Playing Time on; the team follows it, grayed out, until Override division rules is on;
+ * the team's own Max Sits is saved; a later change to the division leaves
+ * the team's set as it was; and the division turning its rules off, after a
+ * confirmation, stores none and still leaves the team's (`playing-time-division.png`,
  * `playing-time-team-inherited.png`, `playing-time-team-override.png`).
- * Either phase also opens a season's Playing Time Rules, as they open with
+ * Either phase also opens a division's Playing Time Rules, as they open with
  * nothing set, and captures them at their whole length as
  * `rules-<phase>.png`, reading only what every version has: the settings
  * row "Playing Time Rules" and the screen's subtitle.
  *
- * R2, after R1, is league B's administrator on its own season and team: the
- * season opens in Innings, the left option; it sets a large roster's innings
+ * R2, after R1, is league B's administrator on its own division and team: the
+ * division opens in Innings, the left option; it sets a large roster's innings
  * block, which its team follows, grayed; it switches to Defensive Outs (6,
  * and 3 for the large roster), the catcher to Outfield, Catcher Inning
  * Limit from None to 4 and Catching Blocks Pitching from Disable to 3, each
@@ -55,7 +55,7 @@ const ARTIFACTS = process.env.TS_CREATION_ARTIFACTS
 const PHASE = process.env.TS_RULES_PHASE ?? 'after'
 const WIDTH = 402
 const HEIGHT = 874
-/** The fixture's administrator of league A, its seasons and its team. */
+/** The fixture's administrator of league A, its divisions and its team. */
 const ADMIN = 101
 
 describe('Playing Time Rules', function () {
@@ -154,16 +154,16 @@ describe('Playing Time Rules', function () {
 
   /** A group's detail as its administrator reads it. */
   const read = async (
-    kind: 'season' | 'team',
+    kind: 'division' | 'team',
     id: string,
     userId = ADMIN
   ): Promise<{
     playingTimeRules: PlayingTimeRules | null
-    seasonPlayingTimeRules: { rules: PlayingTimeRules } | null
+    divisionPlayingTimeRules: { rules: PlayingTimeRules } | null
   }> => {
     const answer = await f.h.request(
       'GET',
-      `/${kind === 'season' ? 'seasons' : 'teams'}/${id}`,
+      `/${kind === 'division' ? 'divisions' : 'teams'}/${id}`,
       undefined,
       userId
     )
@@ -205,18 +205,18 @@ describe('Playing Time Rules', function () {
     await contains(session.page, settings)
   }
 
-  it('captures Team Settings and Season Settings with their Details cards', async function () {
+  it('captures Team Settings and Division Settings with their Details cards', async function () {
     await open(`/groups/team/${f.teamA}/settings`, 'TEAM DETAILS')
     if (PHASE !== 'before') await contains(session.page, 'Playing Time Rules')
     await capture(session.m, ARTIFACTS!, `team-settings-${PHASE}.png`)
-    await open(`/groups/season/${f.seasonA}/settings`, 'SEASON DETAILS')
+    await open(`/groups/division/${f.divisionA}/settings`, 'DIVISION DETAILS')
     if (PHASE !== 'before') await contains(session.page, 'Playing Time Rules')
-    await capture(session.m, ARTIFACTS!, `season-settings-${PHASE}.png`)
+    await capture(session.m, ARTIFACTS!, `division-settings-${PHASE}.png`)
   })
 
-  it('captures a season’s Playing Time Rules at their whole length', async function () {
-    const subtitle = 'Configures the playing time rules for this season.'
-    await open(`/groups/season/${f.seasonA}/settings`, 'SEASON DETAILS')
+  it('captures a division’s Playing Time Rules at their whole length', async function () {
+    const subtitle = 'Configures the playing time rules for this division.'
+    await open(`/groups/division/${f.divisionA}/settings`, 'DIVISION DETAILS')
     await session.m.tapOn({
       css: '[role="button"][aria-label^="Playing Time Rules"]',
       timeout: 15000
@@ -299,16 +299,17 @@ describe('Playing Time Rules', function () {
     }
   }
 
-  it('R1: a team follows its season’s rules, grayed, until it overrides them, and then keeps its own', async function () {
+  it('R1: a team follows its division’s rules, grayed, until it overrides them, and then keeps its own', async function () {
     if (PHASE === 'before') this.skip()
-    const seasonSubtitle = 'Configures the playing time rules for this season.'
+    const divisionSubtitle =
+      'Configures the playing time rules for this division.'
     const teamSubtitle = 'Configures the playing time rules for this team.'
 
-    // The season's administrator turns Defensive Playing Time on.
-    await open(`/groups/season/${f.seasonA}/settings`, 'SEASON DETAILS')
-    await openRules('Off', seasonSubtitle)
+    // The division's administrator turns Defensive Playing Time on.
+    await open(`/groups/division/${f.divisionA}/settings`, 'DIVISION DETAILS')
+    await openRules('Off', divisionSubtitle)
     expect(new URL(session.page.url()).pathname).equals(
-      `/groups/season/${f.seasonA}/settings/playing-time`
+      `/groups/division/${f.divisionA}/settings/playing-time`
     )
     expect(await grayed()).includes('Reduced Requirement for Large Rosters')
     await toggle('Require Defensive Playing Time')
@@ -344,18 +345,20 @@ describe('Playing Time Rules', function () {
       expect(pill.fits, String(pill.text)).equals(true)
       expect(pill.clear, String(pill.text)).equals(true)
     }
-    await tallCapture('playing-time-season.png', seasonSubtitle)
-    await save('SEASON DETAILS')
-    await contains(session.page, 'Season rules')
-    expect((await read('season', f.seasonA)).playingTimeRules).deep.include({
-      defensivePlayingTime: true
-    })
+    await tallCapture('playing-time-division.png', divisionSubtitle)
+    await save('DIVISION DETAILS')
+    await contains(session.page, 'Division rules')
+    expect((await read('division', f.divisionA)).playingTimeRules).deep.include(
+      {
+        defensivePlayingTime: true
+      }
+    )
 
-    // The team's administrator sees the season's values, grayed out.
+    // The team's administrator sees the division's values, grayed out.
     await open(`/groups/team/${f.teamA}/settings`, 'TEAM DETAILS')
-    await openRules('Season rules', teamSubtitle)
+    await openRules('Division rules', teamSubtitle)
     await contains(session.page, 'Following Demo Regular')
-    expect(await switched('Override season rules')).equals(false)
+    expect(await switched('Override division rules')).equals(false)
     expect(await switched('Require Defensive Playing Time')).equals(true)
     const allGrayed = await grayed()
     expect(allGrayed).includes.members([
@@ -364,7 +367,7 @@ describe('Playing Time Rules', function () {
       'Enforce Sitting Limits',
       'Continuous Batting Order'
     ])
-    expect(allGrayed).not.includes('Override season rules')
+    expect(allGrayed).not.includes('Override division rules')
     expect(
       await session.page.$eval(
         '[aria-label="Increase Max Sits Per Game"]',
@@ -373,8 +376,8 @@ describe('Playing Time Rules', function () {
     ).equals('true')
     await capture(session.m, ARTIFACTS!, 'playing-time-team-inherited.png')
 
-    // Override: the season's values, now the team's to change.
-    await toggle('Override season rules')
+    // Override: the division's values, now the team's to change.
+    await toggle('Override division rules')
     expect(await switched('Require Defensive Playing Time')).equals(true)
     // Only the rows whose own parent is off stay gray.
     const editable = await grayed()
@@ -402,19 +405,19 @@ describe('Playing Time Rules', function () {
       maxSitsPerGame: 2
     })
 
-    // The season changes; the team's set does not.
-    await open(`/groups/season/${f.seasonA}/settings`, 'SEASON DETAILS')
-    await openRules('Season rules', seasonSubtitle)
+    // The division changes; the team's set does not.
+    await open(`/groups/division/${f.divisionA}/settings`, 'DIVISION DETAILS')
+    await openRules('Division rules', divisionSubtitle)
     await toggle('Require Defensive Playing Time')
-    await save('SEASON DETAILS')
+    await save('DIVISION DETAILS')
     const team = await read('team', f.teamA)
-    expect(team.seasonPlayingTimeRules?.rules.defensivePlayingTime).equals(
+    expect(team.divisionPlayingTimeRules?.rules.defensivePlayingTime).equals(
       false
     )
     expect(team.playingTimeRules).deep.equals(own)
     await open(`/groups/team/${f.teamA}/settings`, 'TEAM DETAILS')
     await openRules('Overridden for this team', teamSubtitle)
-    expect(await switched('Override season rules')).equals(true)
+    expect(await switched('Override division rules')).equals(true)
     expect(await switched('Require Defensive Playing Time')).equals(true)
     expect(await switched('Enforce Sitting Limits')).equals(true)
     expect(
@@ -424,9 +427,9 @@ describe('Playing Time Rules', function () {
       )
     ).equals('2')
 
-    // The season turns its rules off, to none; the team keeps its own.
-    await open(`/groups/season/${f.seasonA}/settings`, 'SEASON DETAILS')
-    await openRules('Season rules', seasonSubtitle)
+    // The division turns its rules off, to none; the team keeps its own.
+    await open(`/groups/division/${f.divisionA}/settings`, 'DIVISION DETAILS')
+    await openRules('Division rules', divisionSubtitle)
     await session.m.tapOn({
       css: '[role="button"][aria-label="Turn Off Playing Time Rules"]',
       timeout: 15000
@@ -442,14 +445,15 @@ describe('Playing Time Rules', function () {
     await session.page.waitForSelector(
       '[role="button"][aria-label="Playing Time Rules, Off"]'
     )
-    expect((await read('season', f.seasonA)).playingTimeRules).equals(null)
+    expect((await read('division', f.divisionA)).playingTimeRules).equals(null)
     expect((await read('team', f.teamA)).playingTimeRules).deep.equals(own)
   })
 
   it('R2: the reshaped rules, in innings then outs, each pill at its row’s right', async function () {
     if (PHASE === 'before') this.skip()
     const LEAGUE_B_ADMIN = 102
-    const seasonSubtitle = 'Configures the playing time rules for this season.'
+    const divisionSubtitle =
+      'Configures the playing time rules for this division.'
     const teamSubtitle = 'Configures the playing time rules for this team.'
     const large = (label: string): string => `${label} (large rosters)`
     const pill = (row: string): string =>
@@ -482,9 +486,9 @@ describe('Playing Time Rules', function () {
       (await session.page.$(`[aria-label="${label}"]`)) != null
     await signIn(LEAGUE_B_ADMIN)
     try {
-      // The season opens in Innings, the left option, with the innings rows.
-      await open(`/groups/season/${f.seasonB}/settings`, 'SEASON DETAILS')
-      await openRules('Off', seasonSubtitle)
+      // The division opens in Innings, the left option, with the innings rows.
+      await open(`/groups/division/${f.divisionB}/settings`, 'DIVISION DETAILS')
+      await openRules('Off', divisionSubtitle)
       expect(await labels('Playing time measured in')).deep.equals([
         'Innings',
         'Defensive Outs'
@@ -518,8 +522,8 @@ describe('Playing Time Rules', function () {
       for (const gone of [
         'Also block if catcher catches any part of 4th inning',
         'Apply in Shortened Games',
-        'Season Tracking',
-        'SEASON TRACKING',
+        'Division Tracking',
+        'DIVISION TRACKING',
         'Mandatory Play',
         'MANDATORY PLAY'
       ])
@@ -534,12 +538,12 @@ describe('Playing Time Rules', function () {
       await choose(large('Must Complete by Inning'), '4th')
       await choose(large('Count Partial Innings'), 'Full only')
       await expectPlaced()
-      await save('SEASON DETAILS')
-      await contains(session.page, 'Season rules')
+      await save('DIVISION DETAILS')
+      await contains(session.page, 'Division rules')
 
       // The team follows it, grayed.
       await open(`/groups/team/${f.teamB}/settings`, 'TEAM DETAILS')
-      await openRules('Season rules', teamSubtitle)
+      await openRules('Division rules', teamSubtitle)
       await contains(session.page, 'Following Demo Tournament')
       expect(await holds(large('Must Complete by Inning'))).deep.equals({
         selected: '4th',
@@ -550,10 +554,10 @@ describe('Playing Time Rules', function () {
         disabled: true
       })
 
-      // Back on the season, Defensive Outs: dragged across, its pill slides
+      // Back on the division, Defensive Outs: dragged across, its pill slides
       // there, and its rows take the innings rows' place.
-      await open(`/groups/season/${f.seasonB}/settings`, 'SEASON DETAILS')
-      await openRules('Season rules', seasonSubtitle)
+      await open(`/groups/division/${f.divisionB}/settings`, 'DIVISION DETAILS')
+      await openRules('Division rules', divisionSubtitle)
       // A drag begun as the screen opens can come before the pill has
       // measured its choices; a person's comes later.
       await new Promise(resolve => setTimeout(resolve, 1000))
@@ -596,11 +600,11 @@ describe('Playing Time Rules', function () {
         'After 3 innings catching, no pitching that calendar day'
       )
       await expectPlaced()
-      await tallCapture('rules-outs.png', seasonSubtitle)
-      await save('SEASON DETAILS')
+      await tallCapture('rules-outs.png', divisionSubtitle)
+      await save('DIVISION DETAILS')
 
       // The stored set is the new shape, and only that.
-      const stored = (await read('season', f.seasonB, LEAGUE_B_ADMIN))
+      const stored = (await read('division', f.divisionB, LEAGUE_B_ADMIN))
         .playingTimeRules!
       expect(stored).deep.include({
         defensivePlayingTime: true,
@@ -688,10 +692,13 @@ describe('Playing Time Rules', function () {
       }
       await session.page.setViewport(viewport)
       try {
-        await open(`/groups/season/${f.seasonA}/settings`, 'SEASON DETAILS')
+        await open(
+          `/groups/division/${f.divisionA}/settings`,
+          'DIVISION DETAILS'
+        )
         await openRules(
           'Off',
-          'Configures the playing time rules for this season.'
+          'Configures the playing time rules for this division.'
         )
         await toggle('Require Defensive Playing Time')
         await toggle('Reduced Requirement for Large Rosters')

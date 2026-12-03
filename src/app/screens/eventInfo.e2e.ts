@@ -143,7 +143,7 @@ async function main(): Promise<void> {
         id: gameId,
         home_team_id: f.teamA,
         away_team_id: f.teamB,
-        season_id: null,
+        division_id: null,
         start_at: new Date('2027-04-10T19:00:00Z'),
         end_at: new Date('2027-04-10T21:00:00Z'),
         venue: 'Demo Field',
@@ -740,7 +740,7 @@ async function main(): Promise<void> {
         id: futureId,
         home_team_id: f.teamA,
         away_team_id: f.teamB,
-        season_id: null,
+        division_id: null,
         start_at: new Date('2037-07-02T02:00:00Z'),
         timezone: 'America/Los_Angeles'
       })
@@ -795,7 +795,7 @@ async function main(): Promise<void> {
         id: endingId,
         home_team_id: f.teamA,
         away_team_id: f.teamB,
-        season_id: null,
+        division_id: null,
         start_at: new Date(Date.now() - 60000),
         // Long enough for the page to load on Info first.
         end_at: new Date(Date.now() + 15000)

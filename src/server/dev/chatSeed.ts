@@ -13,7 +13,7 @@ import { linkGuardian } from '../people/guardians'
 import { mintUserId } from '../users/mintUserId'
 
 /**
- * The chat fixture: QPLL, its Spring 2027 season, and Hawks, Eagles and Owls
+ * The chat fixture: QPLL, its Spring 2027 division, and Hawks, Eagles and Owls
  * in it, with one person in every role the chat scenarios name.
  *
  *   npm run chat-seed
@@ -28,7 +28,7 @@ import { mintUserId } from '../users/mintUserId'
  * Who is who, by the key the scenarios use:
  *
  * - **QPLL and Spring 2027:** league admin L (an adult who also plays on
- *   Hawks), season admin S, season scorekeeper K.
+ *   Hawks), division admin S, division scorekeeper K.
  * - **Site admin** Z.
  * - **Hawks:** admin Ha (an owner membership), coach Hc, scorekeeper Hk,
  *   songkeeper Hs; players P, R and T with accounts, and Q without one;
@@ -65,8 +65,8 @@ export interface SeedPerson {
   isAdmin?: boolean
   /** A place on a team's roster. */
   team?: { key: TeamKey; role: 'owner' | 'member'; isPlayer: boolean }
-  /** A role on the team above, or on the league or season. */
-  roles?: Array<{ on: 'team' | 'season' | 'league'; role: Role }>
+  /** A role on the team above, or on the league or division. */
+  roles?: Array<{ on: 'team' | 'division' | 'league'; role: Role }>
   follows?: TeamKey[]
   /** A guardian of this player (by key), linked on the player's team. */
   guardianOf?: string
@@ -90,16 +90,16 @@ export const SEED_PEOPLE: SeedPerson[] = [
   {
     key: 'S',
     firstName: 'Sam',
-    lastName: 'Season',
+    lastName: 'Division',
     email: at('S'),
-    roles: [{ on: 'season', role: 'admin' }]
+    roles: [{ on: 'division', role: 'admin' }]
   },
   {
     key: 'K',
     firstName: 'Kim',
     lastName: 'Keeper',
     email: at('K'),
-    roles: [{ on: 'season', role: 'scorekeeper' }]
+    roles: [{ on: 'division', role: 'scorekeeper' }]
   },
   {
     key: 'Z',
@@ -238,7 +238,7 @@ export interface SeededPerson {
 
 export interface ChatSeed {
   leagueId: string
-  seasonId: string
+  divisionId: string
   teams: Record<TeamKey, string>
   games: Record<GameKey, string>
   videoId: string
@@ -269,11 +269,11 @@ export async function chatSeed(
   const now = options.now ?? new Date()
   return await atomic(db, async trx => {
     const leagueId = await upsertLeague(trx)
-    const seasonId = await upsertSeason(trx, leagueId)
+    const divisionId = await upsertDivision(trx, leagueId)
     const teams: Record<TeamKey, string> = {
-      hawks: await upsertTeam(trx, 'hawks', 'Hawks', seasonId),
-      eagles: await upsertTeam(trx, 'eagles', 'Eagles', seasonId),
-      owls: await upsertTeam(trx, 'owls', 'Owls', seasonId)
+      hawks: await upsertTeam(trx, 'hawks', 'Hawks', divisionId),
+      eagles: await upsertTeam(trx, 'eagles', 'Eagles', divisionId),
+      owls: await upsertTeam(trx, 'owls', 'Owls', divisionId)
     }
 
     const day = (days: number): Date => {
@@ -283,7 +283,7 @@ export async function chatSeed(
     }
     const games: Record<GameKey, string> = {
       hawksOwlsFinal: await upsertGame(trx, 'hawksOwlsFinal', {
-        season_id: seasonId,
+        division_id: divisionId,
         home_team_id: teams.hawks,
         away_team_id: teams.owls,
         start_at: day(-7),
@@ -293,7 +293,7 @@ export async function chatSeed(
         away_score: 3
       }),
       hawksOwlsNext: await upsertGame(trx, 'hawksOwlsNext', {
-        season_id: seasonId,
+        division_id: divisionId,
         home_team_id: teams.owls,
         away_team_id: teams.hawks,
         start_at: day(7),
@@ -303,7 +303,7 @@ export async function chatSeed(
         away_score: null
       }),
       eaglesHawksNext: await upsertGame(trx, 'eaglesHawksNext', {
-        season_id: seasonId,
+        division_id: divisionId,
         home_team_id: teams.eagles,
         away_team_id: teams.hawks,
         start_at: day(8),
@@ -316,13 +316,13 @@ export async function chatSeed(
     const videoId = await upsertVideo(trx, games.hawksOwlsFinal, day(-7))
 
     const scopeOf = (
-      on: 'team' | 'season' | 'league',
+      on: 'team' | 'division' | 'league',
       team?: TeamKey
     ): string =>
       on === 'league'
         ? leagueId
-        : on === 'season'
-          ? seasonId
+        : on === 'division'
+          ? divisionId
           : teams[team ?? 'hawks']
 
     const people: Record<string, SeededPerson> = {}
@@ -408,7 +408,7 @@ export async function chatSeed(
       )
     }
 
-    return { leagueId, seasonId, teams, games, videoId, people }
+    return { leagueId, divisionId, teams, games, videoId, people }
   })
 }
 
@@ -465,8 +465,8 @@ async function upsertLeague(trx: Trx): Promise<string> {
   return id
 }
 
-async function upsertSeason(trx: Trx, leagueId: string): Promise<string> {
-  const held = await seeded(trx, 'season', 'spring2027')
+async function upsertDivision(trx: Trx, leagueId: string): Promise<string> {
+  const held = await seeded(trx, 'division', 'spring2027')
   const values = {
     league_id: leagueId,
     name: 'Spring 2027',
@@ -477,18 +477,18 @@ async function upsertSeason(trx: Trx, leagueId: string): Promise<string> {
   }
   if (held != null) {
     await trx
-      .updateTable('seasons')
+      .updateTable('divisions')
       .set(values)
       .where('id', '=', held)
       .execute()
     return held
   }
-  const id = makeId('season')
+  const id = makeId('division')
   await trx
-    .insertInto('seasons')
+    .insertInto('divisions')
     .values({ id, ...values })
     .execute()
-  await remember(trx, 'season', 'spring2027', id)
+  await remember(trx, 'division', 'spring2027', id)
   return id
 }
 
@@ -496,7 +496,7 @@ async function upsertTeam(
   trx: Trx,
   key: TeamKey,
   name: string,
-  seasonId: string
+  divisionId: string
 ): Promise<string> {
   let id = await seeded(trx, 'team', key)
   if (id == null) {
@@ -511,15 +511,15 @@ async function upsertTeam(
       .execute()
   }
   await trx
-    .insertInto('season_teams')
-    .values({ season_id: seasonId, team_id: id })
-    .onConflict(oc => oc.columns(['season_id', 'team_id']).doNothing())
+    .insertInto('division_teams')
+    .values({ division_id: divisionId, team_id: id })
+    .onConflict(oc => oc.columns(['division_id', 'team_id']).doNothing())
     .execute()
   return id
 }
 
 interface GameValues {
-  season_id: string
+  division_id: string
   home_team_id: string
   away_team_id: string
   start_at: Date
@@ -629,7 +629,7 @@ async function upsertPerson(
 /** The fixture as a table to read the passwords off. */
 export function describeSeed(seed: ChatSeed): string {
   const lines = [
-    `QPLL ${seed.leagueId}  Spring 2027 ${seed.seasonId}`,
+    `QPLL ${seed.leagueId}  Spring 2027 ${seed.divisionId}`,
     `Hawks ${seed.teams.hawks}  Eagles ${seed.teams.eagles}  Owls ${seed.teams.owls}`,
     `Hawks v Owls (final) ${seed.games.hawksOwlsFinal}  video ${seed.videoId}`,
     `Owls v Hawks (next week) ${seed.games.hawksOwlsNext}`,

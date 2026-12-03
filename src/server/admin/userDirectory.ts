@@ -123,7 +123,7 @@ export async function directorySearch(
 
 /**
  * For people Add Person's line says nothing of, as staff with no team of
- * their own: the teams, seasons and leagues they hold a role on or belong
+ * their own: the teams, divisions and leagues they hold a role on or belong
  * to, teams first, as one line.
  */
 async function groupNamesOf(
@@ -138,19 +138,19 @@ async function groupNamesOf(
         where user_id in (${ids})
       union select user_id, 'team', team_id from memberships
         where user_id in (${ids})
-      union select user_id, 'season', season_id from season_members
+      union select user_id, 'division', division_id from division_members
         where user_id in (${ids})
       union select user_id, 'league', league_id from league_members
         where user_id in (${ids})
     ) t
     cross join lateral (
-      select case t.kind when 'team' then 0 when 'season' then 1 else 2 end
+      select case t.kind when 'team' then 0 when 'division' then 1 else 2 end
         as rank
     ) k
     join lateral (
       select name from teams
         where t.kind = 'team' and id = t.id and merged_into is null
-      union all select name from seasons where t.kind = 'season' and id = t.id
+      union all select name from divisions where t.kind = 'division' and id = t.id
       union all select name from leagues where t.kind = 'league' and id = t.id
     ) g on true
     order by t.user_id, k.rank, g.name`.execute(db)
@@ -202,11 +202,11 @@ export function affiliationRoles(held: readonly HeldRole[]): AffiliationRole[] {
 }
 
 type Kind = Affiliation['kind']
-const KIND_ORDER: Record<Kind, number> = { team: 0, season: 1, league: 2 }
+const KIND_ORDER: Record<Kind, number> = { team: 0, division: 1, league: 2 }
 
 /**
  * One account as a node administrator sees it: every address, the latest
- * use of anything, and every team, season and league they belong to, hold
+ * use of anything, and every team, division and league they belong to, hold
  * a role on or follow, across the rows merged into them.
  */
 export async function personAdministration(
@@ -244,7 +244,7 @@ export async function personAdministration(
     held.set(key, entry)
   }
   // Each kind of tie is its own table; all of them at once.
-  const [roles, memberships, seasons, leagues, follows, teamFollows] =
+  const [roles, memberships, divisions, leagues, follows, teamFollows] =
     await Promise.all([
       db
         .selectFrom('scope_roles')
@@ -257,8 +257,8 @@ export async function personAdministration(
         .where('user_id', 'in', ids)
         .execute(),
       db
-        .selectFrom('season_members')
-        .select('season_id')
+        .selectFrom('division_members')
+        .select('division_id')
         .where('user_id', 'in', ids)
         .execute(),
       db
@@ -287,7 +287,8 @@ export async function personAdministration(
       membership: row.role,
       player: row.is_player
     })
-  for (const row of seasons) tie('season', row.season_id, { member: true })
+  for (const row of divisions)
+    tie('division', row.division_id, { member: true })
   for (const row of leagues) tie('league', row.league_id, { member: true })
   for (const row of follows)
     tie(row.group_type, row.group_id, { following: true })
@@ -299,9 +300,9 @@ export async function personAdministration(
       .map(entry => entry.id)
   const names = new Map<string, string>()
   const teamIds = of('team')
-  const seasonIds = of('season')
+  const divisionIds = of('division')
   const leagueIds = of('league')
-  const [teams, seasonNames, leagueNames] = await Promise.all([
+  const [teams, divisionNames, leagueNames] = await Promise.all([
     teamIds.length === 0
       ? []
       : db
@@ -310,12 +311,12 @@ export async function personAdministration(
           .where('id', 'in', teamIds)
           .where('merged_into', 'is', null)
           .execute(),
-    seasonIds.length === 0
+    divisionIds.length === 0
       ? []
       : db
-          .selectFrom('seasons')
+          .selectFrom('divisions')
           .select(['id', 'name'])
-          .where('id', 'in', seasonIds)
+          .where('id', 'in', divisionIds)
           .execute(),
     leagueIds.length === 0
       ? []
@@ -326,7 +327,7 @@ export async function personAdministration(
           .execute()
   ])
   for (const row of teams) names.set(`team:${row.id}`, row.name)
-  for (const row of seasonNames) names.set(`season:${row.id}`, row.name)
+  for (const row of divisionNames) names.set(`division:${row.id}`, row.name)
   for (const row of leagueNames) names.set(`league:${row.id}`, row.name)
 
   const affiliations: Affiliation[] = [...held.entries()]

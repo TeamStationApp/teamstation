@@ -15,15 +15,15 @@ import { offlineScoringManifest } from '../scoring/offlineManifest'
 import { publishUserNotice } from '../socket/userNotices'
 import { accountAffiliationsOf } from '../users/accountAffiliations'
 import { readerOf } from '../users/readerNames'
+import { scheduleOf } from './divisions'
 import { eventListItems } from './eventList'
-import { scheduleOf } from './seasons'
 
 /**
  * What the signed-in person may do, for the few buttons no other answer
  * already carries.
  *
  * `GET /me/roles` is every team on which they hold any role, with the roles
- * they hold there: the ones set on the team, the ones its season and league
+ * they hold there: the ones set on the team, the ones its division and league
  * carry down, every role on a team they administer, and `songkeeper` beside
  * `scorekeeper`, which holds everything a songkeeper does. An assistant is
  * listed as `assistant`. A team where they hold none is left out rather than

@@ -94,10 +94,10 @@ describe('where the reader is', function () {
     )
   })
 
-  it('reads the places of the reader’s teams and leagues, a season’s from its league, none for a group with no place', async () => {
+  it('reads the places of the reader’s teams and leagues, a division’s from its league, none for a group with no place', async () => {
     const points = await groupPoints(
       f.h.db,
-      reachOf({ teamIds: [f.teamA, f.teamB], seasonIds: [f.seasonB] })
+      reachOf({ teamIds: [f.teamA, f.teamB], divisionIds: [f.divisionB] })
     )
     // Demo Tournament is League B's: New York.
     expect(points.map(each => each.label).sort()).deep.equals([

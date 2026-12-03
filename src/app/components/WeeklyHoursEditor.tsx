@@ -47,7 +47,7 @@ export interface OpenDefault {
 /** A venue's or a field's day turned open: 9:00 AM to 5:00 PM. */
 export const VENUE_OPEN_DEFAULT: OpenDefault = { start: '09:00', end: '17:00' }
 
-/** A season's game window turned open: 5:00 PM to 9:00 PM. */
+/** A division's game window turned open: 5:00 PM to 9:00 PM. */
 export const WINDOW_OPEN_DEFAULT: OpenDefault = { start: '17:00', end: '21:00' }
 
 /**

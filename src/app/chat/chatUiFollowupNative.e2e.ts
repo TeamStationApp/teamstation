@@ -5172,7 +5172,7 @@ async function main(): Promise<void> {
         text:
           expected === 'closed'
             ? 'This chat is closed. You can read it, but not post.'
-            : 'Only season staff post here. You can react.'
+            : 'Only division staff post here. You can react.'
       })
       assert(
         !strings(flatten(await m.hierarchy())).includes('Send'),
