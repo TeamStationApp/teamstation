@@ -1,9 +1,14 @@
-import { writeFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 
 import { expect } from 'chai'
 import { PNG } from 'pngjs'
 
-import { defineE2e, type E2eContext } from '../../../core/spec'
+import { BlockedError } from '../../../core/result'
+import { defineHarness, type HarnessContext } from '../../../core/spec'
+import type { GoldenOptions } from '../../../core/visual'
+import { addressBarMask } from '../../../rigs/platform/browserToolbarLayout'
 
 /**
  * What a phone browser's bottom toolbar leaves the web scoring screen (#373),
@@ -13,8 +18,8 @@ import { defineE2e, type E2eContext } from '../../../core/spec'
  * will be, and a magenta band from the visual viewport's bottom (the
  * toolbar's top edge) to the bottom of the root.
  *
- * The page is served from the seat's web build at `/viewportProbe/`, beside
- * the app's own page. The scenario opens it in the phone's browser, taps the
+ * The page is scripted on the stack's pages stand-in, under a folder of the
+ * run's own. The scenario opens it in the phone's browser, taps the
  * strip under the toolbar with the phone's own tap, collapses the toolbar
  * and brings it back, and writes `toolbar-probe.json`: whether the page
  * paints behind the toolbar, the strip under it in CSS px, whether the tap
@@ -24,11 +29,32 @@ import { defineE2e, type E2eContext } from '../../../core/spec'
  * its address bar in Chrome on Android, which reports no page text.
  */
 
-const PROBE_PATH = '/viewportProbe/index.html'
+const PROBE_FILE = join(
+  __dirname,
+  '..',
+  '..',
+  '..',
+  'fixtures',
+  'viewportProbe',
+  'index.html'
+)
 const BROWSERS = {
   'web-safari-ios': { platform: 'ios', appId: 'com.apple.mobilesafari' },
   'web-chrome-android': { platform: 'android', appId: 'com.android.chrome' }
 } as const
+/**
+ * A phone browser's screen as a golden: its address field shows the stack
+ * and the run, and its status bar's clock and signal move between runs.
+ */
+async function phoneGolden(m: any): Promise<GoldenOptions> {
+  return {
+    mask: await addressBarMask(m),
+    maxDifferingPercent: 0.5,
+    reason:
+      'the phone’s own status bar: its clock and signal change between runs'
+  }
+}
+
 /** The deck's height, as the page sets it (CONTROL_DECK_HEIGHT). */
 const DECK_HEIGHT = 120
 
@@ -41,6 +67,51 @@ const FIRST_RUN = [
   'Got it',
   'Not now'
 ]
+
+/**
+ * Where a tip Chrome draws over the page is, as a tap point, or undefined
+ * with none. Chrome's feature tips ("Get the best of Gemini…") sit in a
+ * window of their own that no view hierarchy lists, so they are found in
+ * the screenshot: a block just under the toolbar that hides the field's
+ * green across most of the width while the left edge still shows it.
+ */
+function tipOf(shot: Buffer): string | undefined {
+  const png = PNG.sync.read(shot)
+  const colourAt = (x: number, y: number): Colour => {
+    const at = (y * png.width + x) * 4
+    return colourOf(png.data[at], png.data[at + 1], png.data[at + 2])
+  }
+  const edge = Math.round(png.width * 0.05)
+  let top = 0
+  while (top < png.height && colourAt(edge, top) !== 'green') top++
+  const rows: number[] = []
+  const last = Math.min(png.height, top + Math.round(png.height * 0.3))
+  for (let y = top; y < last; y++) {
+    if (colourAt(edge, y) !== 'green') continue
+    let green = 0
+    let seen = 0
+    for (let x = Math.round(png.width * 0.2); x < png.width * 0.95; x += 4) {
+      seen++
+      if (colourAt(x, y) === 'green') green++
+    }
+    if (green < seen * 0.1) rows.push(y)
+  }
+  if (rows.length < 20) return undefined
+  const y = rows[Math.floor(rows.length / 2)]
+  return `60%,${((y / png.height) * 100).toFixed(1)}%`
+}
+
+/** Taps away a tip Chrome draws over the page, and waits for it to go. */
+async function pastTips(m: any): Promise<void> {
+  const point = tipOf(Buffer.from(await m.screenshot()))
+  if (point == null) return
+  // The tip takes the tap itself: it closes, and the page sees none.
+  await m.tapOn({ point })
+  const until = Date.now() + 10000
+  while (tipOf(Buffer.from(await m.screenshot())) != null) {
+    if (Date.now() > until) throw new Error(`Chrome's tip at ${point} stayed`)
+  }
+}
 
 const sleep = async (ms: number): Promise<void> => {
   await new Promise(resolve => setTimeout(resolve, ms))
@@ -356,7 +427,7 @@ async function tapStrip(m: any, facts: StateFacts): Promise<TapFacts> {
 }
 
 async function capture(
-  ctx: E2eContext,
+  ctx: HarnessContext,
   m: any,
   name: string,
   last?: Record<string, number>
@@ -367,12 +438,13 @@ async function capture(
   }
 > {
   await sleep(1500)
+  await pastTips(m)
   const read = await readingsOf(m, last == null ? 15000 : 5000)
   if (read == null && last == null) {
     throw new Error('the probe page’s readings are not in the hierarchy')
   }
   const shot: Buffer = Buffer.from(await m.screenshot())
-  writeFileSync(ctx.artifact(`${name}.png`), shot)
+  await ctx.checkpoint(`probe-${name}`, { golden: await phoneGolden(m) }, m)
   // Read again: a browser's accessibility tree can lag what it painted, and
   // the two readings differing says the state moved under the screenshot.
   const readingsAfter = await readingsOf(m, 2000)
@@ -386,7 +458,7 @@ async function capture(
   }
 }
 
-export default defineE2e({
+export default defineHarness({
   id: 'platform/web/scoring-viewport',
   title:
     'What a phone browser’s bottom toolbar leaves the web scoring screen: paint, strip, taps and the deck',
@@ -395,18 +467,22 @@ export default defineE2e({
     'e2e/fixtures/viewportProbe/index.html',
     'src/app/field/useFieldSurface.ts'
   ],
-  stack: 'seat',
-  fixtures: [],
+  stack: 'isolated',
+  fixtures: ['coach-game'],
   exclusive: false,
   surfaces: {
     'web-safari-ios': {
-      devices: [{ role: 'phone', needs: ['ios'], hardware: 'required' }]
+      devices: [
+        { role: 'phone', needs: ['ios-phone', 'gpu'], simulator: 'never' }
+      ]
     },
     'web-chrome-android': {
-      devices: [{ role: 'phone', needs: ['android'], hardware: 'required' }]
+      devices: [
+        { role: 'phone', needs: ['android-phone', 'gpu'], simulator: 'never' }
+      ]
     }
   },
-  services: ['web'],
+  services: [],
   apps: [],
   secrets: [],
   costUsd: 0,
@@ -418,6 +494,21 @@ export default defineE2e({
   sendsNoMail: true,
   scenarios: {
     'toolbar-probe': async ctx => {
+      const control = ctx.stack.control
+      const pagesOrigin = ctx.stack.pagesOrigin
+      if (control == null || pagesOrigin == null)
+        throw new BlockedError('this stack has no pages stand-in')
+      // The stack's world, as every isolated run of this spec seeds it; the
+      // probe page reads none of it.
+      await ctx.fixture('coach-game')
+      const folder = `/viewportProbe-${randomUUID()}`
+      await control.pages.script({
+        [`${folder}/index.html`]: {
+          type: 'text/html',
+          body: readFileSync(PROBE_FILE, 'utf8'),
+          headers: { 'Cache-Control': 'no-store' }
+        }
+      })
       const browser =
         BROWSERS[ctx.surface as keyof typeof BROWSERS] ??
         BROWSERS['web-safari-ios']
@@ -425,7 +516,7 @@ export default defineE2e({
       await m.run([{ setOrientation: 'PORTRAIT' }])
       await m.launchApp({ appId: browser.appId, stopApp: false })
       await pastFirstRun(m)
-      const url = `${ctx.stack.origin}${PROBE_PATH}?run=${Date.now().toString(36)}`
+      const url = `${pagesOrigin.replace(/\/+$/, '')}${folder}/index.html?run=${Date.now().toString(36)}`
       await m.openLink({ link: url, browser: true })
       await sleep(3000)
       await pastFirstRun(m)
