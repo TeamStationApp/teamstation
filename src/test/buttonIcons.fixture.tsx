@@ -44,11 +44,15 @@ export function ButtonIconsFixture(): React.ReactElement {
                 }}
               />
             </View>
+            {/* Six controls are wider than a 390-point phone: they wrap, so
+                the fixture never lays out wider than the screen. */}
             <View
               style={{
                 flexDirection: 'row',
+                flexWrap: 'wrap',
                 alignItems: 'center',
-                justifyContent: 'space-between'
+                justifyContent: 'space-between',
+                rowGap: 8
               }}
             >
               <Button

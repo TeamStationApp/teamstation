@@ -25,7 +25,7 @@ import org.junit.Test
  * Each socket of React Native's networking client is given the user timeout
  * once connected, and the client is otherwise React Native's. The kernel's
  * closing of a socket whose bytes go unacknowledged is Linux's own, and is
- * shown on the phone (`offlineDevice.e2e.ts`, step 8).
+ * shown on the phone (`platform/offline/stalled-link#drain-without-relaunch`).
  */
 class StalledConnectionsTest {
     private val server = MockWebServer()
