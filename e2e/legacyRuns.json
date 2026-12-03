@@ -1811,174 +1811,6 @@
       "blocked": "same seat"
     }
   ],
-  "mobile/test/teamStationAppSceneLifecycle.e2e.ts": [
-    {
-      "label": "phone",
-      "env": {
-        "TS_E2E_LAYOUT": "phone"
-      },
-      "needs": "ios-sim"
-    },
-    {
-      "label": "tablet",
-      "env": {
-        "TS_E2E_LAYOUT": "tablet"
-      },
-      "needs": "ipad-sim"
-    }
-  ],
-  "scripts/e2e/existingPlayer/existingPlayer.native.e2e.ts": [
-    {
-      "label": "N1-N4",
-      "needs": "ios-phone"
-    },
-    {
-      "label": "SETTINGS",
-      "args": [
-        "SETTINGS"
-      ],
-      "needs": "ios-phone"
-    },
-    {
-      "label": "OFFLINE",
-      "args": [
-        "OFFLINE"
-      ],
-      "needs": "ios-phone"
-    }
-  ],
-  "scripts/e2e/observability/run.ts": [
-    {
-      "label": "web-errors",
-      "args": [
-        "--target",
-        "web",
-        "--scenario",
-        "errors"
-      ],
-      "needs": "web"
-    },
-    {
-      "label": "web-cors",
-      "args": [
-        "--target",
-        "web",
-        "--scenario",
-        "cors"
-      ],
-      "needs": "web"
-    },
-    {
-      "label": "web-video",
-      "args": [
-        "--target",
-        "web",
-        "--scenario",
-        "video"
-      ],
-      "needs": "web"
-    },
-    {
-      "label": "web-funnel",
-      "args": [
-        "--target",
-        "web",
-        "--scenario",
-        "funnel"
-      ],
-      "needs": "web"
-    },
-    {
-      "label": "ts-ios-errors",
-      "args": [
-        "--target",
-        "ts-ios",
-        "--scenario",
-        "errors"
-      ],
-      "needs": "ios-sim"
-    },
-    {
-      "label": "ts-ios-video",
-      "args": [
-        "--target",
-        "ts-ios",
-        "--scenario",
-        "video"
-      ],
-      "needs": "ios-sim"
-    },
-    {
-      "label": "ts-ios-funnel",
-      "args": [
-        "--target",
-        "ts-ios",
-        "--scenario",
-        "funnel"
-      ],
-      "needs": "ios-sim"
-    },
-    {
-      "label": "ts-android-errors",
-      "args": [
-        "--target",
-        "ts-android",
-        "--scenario",
-        "errors"
-      ],
-      "needs": "android-phone"
-    },
-    {
-      "label": "ts-android-video",
-      "args": [
-        "--target",
-        "ts-android",
-        "--scenario",
-        "video"
-      ],
-      "needs": "android-phone"
-    },
-    {
-      "label": "ts-android-funnel",
-      "args": [
-        "--target",
-        "ts-android",
-        "--scenario",
-        "funnel"
-      ],
-      "needs": "android-phone"
-    },
-    {
-      "label": "director-errors",
-      "args": [
-        "--target",
-        "director",
-        "--scenario",
-        "errors"
-      ],
-      "needs": "ipad-sim"
-    },
-    {
-      "label": "cam-ios-errors",
-      "args": [
-        "--target",
-        "cam-ios",
-        "--scenario",
-        "errors"
-      ],
-      "needs": "ios-phone"
-    },
-    {
-      "label": "cam-android-errors",
-      "args": [
-        "--target",
-        "cam-android",
-        "--scenario",
-        "errors"
-      ],
-      "needs": "android-phone"
-    }
-  ],
   "src/app/autoSchedulerFixes.e2e.ts": [
     {
       "label": "full-pass",
@@ -2880,18 +2712,6 @@
       "needs": "ios-sim"
     }
   ],
-  "src/test/scoringDefense.e2e.ts": [
-    {
-      "label": "ios-sim",
-      "needs": "ios-sim"
-    }
-  ],
-  "src/test/scoringTweaks.e2e.ts": [
-    {
-      "label": "ios-sim",
-      "needs": "ios-sim"
-    }
-  ],
   "src/app/screens/expandedStats.e2e.ts": [
     {
       "label": "ios-phone",
@@ -2996,12 +2816,6 @@
       "blocked": "TS_USER_IDS_FIXTURE (player and scorer ids, game, team and password files) has no producer in the repository"
     }
   ],
-  "mobile/test/teamStationTvDeepLink.e2e.ts": [
-    {
-      "label": "ios-phone",
-      "needs": "ios-phone"
-    }
-  ],
   "src/app/umpireBefore.e2e.ts": [
     {
       "label": "web",
@@ -3093,36 +2907,6 @@
       "label": "fieldDrags",
       "args": ["--grep", "scenario 6:"],
       "needs": "gpu"
-    }
-  ],
-  "src/app/nativeWheel.e2e.ts": [
-    {
-      "label": "ios-app",
-      "env": {
-        "TS_WHEEL_SURFACE": "ios-app"
-      },
-      "needs": "ios-sim"
-    },
-    {
-      "label": "ios-safari",
-      "env": {
-        "TS_WHEEL_SURFACE": "ios-safari"
-      },
-      "needs": "ios-sim"
-    },
-    {
-      "label": "android-app",
-      "env": {
-        "TS_WHEEL_SURFACE": "android-app"
-      },
-      "needs": "android-phone"
-    },
-    {
-      "label": "chromium",
-      "env": {
-        "TS_WHEEL_SURFACE": "chromium"
-      },
-      "needs": "web"
     }
   ]
 }
