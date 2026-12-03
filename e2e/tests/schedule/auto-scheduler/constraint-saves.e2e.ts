@@ -1,0 +1,273 @@
+import { expect } from 'chai'
+
+import {
+  coversGame,
+  effectiveAvailability
+} from '../../../../src/common/fieldAvailability'
+import type { SchedulePreview } from '../../../../src/common/schedulePreviews'
+import type { VenueDetail } from '../../../../src/common/venues'
+import { BlockedError } from '../../../core/result'
+import {
+  defineHarness,
+  type HarnessContext,
+  type WebSession
+} from '../../../core/spec'
+import {
+  api,
+  fillLabel,
+  labelCss,
+  labelled,
+  must,
+  openStageWeb,
+  pageHolds,
+  stagePaths,
+  storedSettings,
+  tapLabel,
+  tapText
+} from '../../../rigs/schedule/seasonStages'
+
+/**
+ * How the Auto-Scheduler's constraints are saved and used (legacy
+ * `src/app/deviceAutoScheduler.e2e.ts`): a weekly maximum whose save fails
+ * keeps its draft and saves on a retry; a venue's dated window period keeps
+ * its earlier hours, and a field switches between the venue's hours and its
+ * own; and a field's dated windows bound a build the browser computes, which
+ * the server checks, stores and publishes.
+ */
+
+/** Waits for a grid cell to be open with all of its number selected. */
+async function numberSelected(web: WebSession, label: string): Promise<void> {
+  await web.page.waitForFunction(
+    (selector: string) => {
+      const input = document.querySelector(selector)
+      return (
+        input instanceof HTMLInputElement &&
+        document.activeElement === input &&
+        input.value.length > 0 &&
+        input.selectionStart === 0 &&
+        input.selectionEnd === input.value.length
+      )
+    },
+    { timeout: 15000 },
+    `input[aria-label="Edit ${label}"]`
+  )
+}
+
+/**
+ * A failed save, from the `setup` stage. The stack's fault server answers
+ * the season settings' writes with a 503 until the scenario clears it. A
+ * 5xx in the page's console fails any later checkpoint's invariants, so
+ * after it the scenario reads with plain expectations only.
+ */
+async function failedSaveRetries(ctx: HarnessContext): Promise<void> {
+  const { web, ids, names, visit } = await openStageWeb(ctx, 'setup')
+  const control = ctx.stack.control
+  if (control == null) throw new BlockedError('this stack has no fault routes')
+  const weekend = `${names.regular} Most games a team plays on the weekend in a week`
+  await visit(stagePaths(ids).scheduler)
+  await pageHolds(web, 'SELECT SEASONS TO AUTO SCHEDULE.')
+  await ctx.checkpoint('scheduler-open', {
+    expect: [{ text: 'Build schedule' }]
+  })
+  await control.call('PUT', 'refuse', {
+    method: 'PUT',
+    pattern: '^/api/v1/seasons/[^/]+/schedule-settings$',
+    status: 503,
+    body: { error: 'Temporarily unavailable' }
+  })
+  try {
+    await web.m.tapOn({ css: labelCss(`${weekend}: 200`), timeout: 15000 })
+    await numberSelected(web, weekend)
+    await web.m.inputText({ text: '3' })
+    await web.m.pressKey({ key: 'ENTER' })
+    await web.page.waitForSelector('[role="alert"]', { timeout: 15000 })
+    expect((await storedSettings(ctx, ids.season))?.maxGamesOnWeekend).equals(
+      200
+    )
+  } finally {
+    await control.call('PUT', 'refuse', null)
+  }
+  // The draft is still in the cell: Enter again saves it.
+  await web.m.tapOn({
+    css: `input[aria-label="Edit ${weekend}"]`,
+    timeout: 15000
+  })
+  await web.m.pressKey({ key: 'ENTER' })
+  await labelled(web, `${weekend}: 3`)
+  expect((await storedSettings(ctx, ids.season))?.maxGamesOnWeekend).equals(3)
+}
+
+/** A venue's dated period and a field's hours, from the `setup` stage. */
+async function venueAndFieldWindows(ctx: HarnessContext): Promise<void> {
+  const { web, ids, visit } = await openStageWeb(ctx, 'setup')
+  const paths = stagePaths(ids)
+  const venueId = must(ids.venue, 'venue')
+  const fieldId = must(ids.field, 'Field 1')
+  const venuePath = `/venues/${encodeURIComponent(venueId)}`
+  await visit(paths.venue)
+  await pageHolds(web, 'Time Windows')
+  await tapText(web, 'Add another time window')
+  await fillLabel(web, 'Year', '2027')
+  await web.m.tapOn({ css: '[aria-label^="Choose month:"]', timeout: 15000 })
+  await tapLabel(web, 'June')
+  await tapLabel(web, 'Choose 2027-06-01')
+  await tapText(web, 'Use date')
+  await pageHolds(web, 'Hours saved.')
+  let venueWindows: VenueDetail['defaultWindows']
+  await ctx.checkpoint('venue-period-added', {
+    readBack: async () => {
+      venueWindows = (await api<VenueDetail>(web, 'GET', venuePath))
+        .defaultWindows
+      expect(venueWindows!.map(period => period.from)).deep.equals([
+        '0001-01-01',
+        '2027-06-01'
+      ])
+    }
+  })
+  await visit(paths.field)
+  await pageHolds(web, 'Its own hours')
+  await tapText(web, 'Venue hours')
+  await pageHolds(web, 'This field now uses the venue’s hours.')
+  await tapText(web, 'Its own hours')
+  await pageHolds(web, 'This field now keeps its own hours.')
+  await ctx.checkpoint('field-keeps-own-hours', {
+    readBack: async () => {
+      const inherited = await api<VenueDetail>(web, 'GET', venuePath)
+      expect(
+        inherited.fields.find(field => field.id === fieldId)!.windows
+      ).deep.equals(venueWindows)
+    }
+  })
+}
+
+/** A build within a field's dated windows, from the `setup` stage. */
+async function datedWindowsBuild(ctx: HarnessContext): Promise<void> {
+  const { web, ids, visit } = await openStageWeb(ctx, 'setup', {
+    emulation: { observeNetwork: true }
+  })
+  const venueId = must(ids.venue, 'venue')
+  const fieldId = must(ids.field, 'Field 1')
+  // A dated split closes the field outside its season's retained windows.
+  const venue = await api<VenueDetail>(
+    web,
+    'GET',
+    `/venues/${encodeURIComponent(venueId)}`
+  )
+  const periods = [
+    {
+      from: '2027-03-01',
+      until: '2027-05-31',
+      hours: [{ weekday: 6, start: '10:00', end: '18:00' }]
+    },
+    {
+      from: '2027-06-01',
+      hours: [{ weekday: 6, start: '12:00', end: '18:00' }]
+    }
+  ]
+  await api(
+    web,
+    'PUT',
+    `/venues/${encodeURIComponent(venueId)}/fields/${encodeURIComponent(fieldId)}`,
+    { windows: periods }
+  )
+  await visit(stagePaths(ids).scheduler)
+  await pageHolds(web, 'Build schedule')
+  const prepared = web.page.waitForResponse(
+    response =>
+      response.request().method() === 'POST' &&
+      response.url().endsWith('/schedule-previews/preparations') &&
+      response.status() === 201,
+    { timeout: 60000 }
+  )
+  const completed = web.page.waitForResponse(
+    response =>
+      response.request().method() === 'PUT' &&
+      response.url().endsWith('/result') &&
+      response.status() === 200,
+    { timeout: 180000 }
+  )
+  await tapText(web, 'Build schedule')
+  await pageHolds(web, 'Work around them')
+  await tapText(web, 'Work around them')
+  const preparedBody = (await (await prepared).json()) as Record<
+    string,
+    unknown
+  >
+  const preview = (await (await completed).json()) as SchedulePreview
+  await pageHolds(web, 'Publish this option')
+  await ctx.checkpoint('browser-built-within-windows', {
+    expect: [{ text: 'Publish this option' }],
+    readBack: async () => {
+      // The browser computed the schedule: the server sent its input, not
+      // options.
+      expect(preparedBody).has.property('input')
+      expect(preparedBody).not.has.property('options')
+      expect(preview.options[0].games.length).greaterThan(0)
+      const field = {
+        ...venue.fields.find(item => item.id === fieldId)!,
+        windows: periods
+      }
+      for (const game of preview.options[0].games) {
+        expect(game.fieldId).equals(fieldId)
+        expect(
+          coversGame(
+            effectiveAvailability(
+              { ...venue, timezone: venue.timezone ?? 'UTC' },
+              field
+            ),
+            game.startAt,
+            game.endAt
+          )
+        ).equals(true)
+      }
+    }
+  })
+  const publication = web.page.waitForResponse(
+    response =>
+      response.request().method() === 'POST' &&
+      response.url().endsWith('/publications'),
+    { timeout: 60000 }
+  )
+  await tapText(web, 'Publish this option')
+  expect((await publication).status()).equals(200)
+  await pageHolds(web, 'games scheduled')
+  await ctx.checkpoint('published', {
+    expect: [{ text: '.*games scheduled.*' }]
+  })
+}
+
+export default defineHarness({
+  id: 'schedule/auto-scheduler/constraint-saves',
+  title:
+    'A failed constraint save keeps its draft for a retry, venue and field windows save by date, and a build stays within a field’s dated windows',
+  kind: 'e2e',
+  covers: [
+    'src/app/screens/SeasonScheduleGrid.tsx',
+    'src/app/screens/VenueScreen.tsx',
+    'src/app/screens/FieldScreen.tsx',
+    'src/app/screens/AutoSchedulerScreen.tsx',
+    'src/common/fieldAvailability.ts',
+    'src/common/windowPeriods.ts',
+    'src/server/routes/schedulePreviews.ts',
+    'src/server/venues/venues.ts'
+  ],
+  stack: 'isolated',
+  fixtures: ['auto-scheduler-season'],
+  exclusive: false,
+  surfaces: {
+    'web-chromium': { devices: [], browser: { role: 'browser', needs: [] } }
+  },
+  services: [],
+  apps: [],
+  secrets: [],
+  costUsd: 0,
+  minutes: 10,
+  guards: [],
+  faults: [],
+  manual: false,
+  scenarios: {
+    'failed-save-retries': failedSaveRetries,
+    'venue-and-field-windows': venueAndFieldWindows,
+    'dated-windows-build': datedWindowsBuild
+  }
+})

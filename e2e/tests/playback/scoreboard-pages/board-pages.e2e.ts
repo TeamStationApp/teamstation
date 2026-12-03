@@ -8,11 +8,13 @@ import {
   NO_OVERRIDES,
   SCOREBOARD_BOARD_SIZE
 } from '../../../../src/common/scoreboard'
-import { BlockedError } from '../../../core/result'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import type { Page } from '../../../core/web'
-import { override } from '../../../rigs/scoreboardPublish'
+import { stackSql } from '../../../rigs/coach/coachApp'
+import { override, publish } from '../../../rigs/scoreboardPublish'
 import {
+  boardKey,
+  controlOf,
   publishAt,
   seedBoards,
   sleep,
@@ -390,6 +392,67 @@ async function quietClosedBoard(ctx: HarnessContext): Promise<void> {
   expect(alphaOf(png).max, 'the highest alpha on the page').equals(0)
 }
 
+/**
+ * E7.5: an open board switches to the branded 404 at its 60 s check once the
+ * board closes. A board closes once its key is gone from the store and its
+ * game started over 2 h ago. The stack's control reads its Valkey but
+ * deletes nothing, so the key is made to go by the store's own rule: a write
+ * sets it to expire 72 h after the game's start at the latest. A first
+ * publish writes the key (an opened board draws the game's own state and
+ * writes none); with the start then moved to 45 s short of 72 h ago, a second
+ * publish leaves the key under a minute, and the game is long past its 2 h.
+ */
+async function closesWhileOpen(ctx: HarnessContext): Promise<void> {
+  const control = controlOf(ctx, 'reads the board key in its Valkey')
+  const boards = await seedBoards(ctx)
+  const gameId = boards.games['+1h']
+  const session = await anonymousSession(ctx)
+  const page = await openPath(ctx, session, `/scoreboard/${gameId}`)
+  await boardShows(page, 'the first state', one => one.drawn)
+  const key = await boardKey(ctx, gameId)
+  const first = await publish(ctx.stack.origin, gameId, boards.runner, {
+    balls: 1
+  })
+  expect(
+    first.delivered,
+    `the first publish lands: ${JSON.stringify(first)}`
+  ).equals(true)
+  expect((await control.valkey(key)).type, `${key} is the board's hash`).equals(
+    'hash'
+  )
+  await stackSql(
+    ctx,
+    `update games set start_at = now() - interval '72 hours' + interval '45 seconds' where id = $1`,
+    [gameId]
+  )
+  const written = await publish(ctx.stack.origin, gameId, boards.runner, {
+    balls: 2
+  })
+  expect(
+    written.delivered,
+    `the publish after the start moved lands: ${JSON.stringify(written)}`
+  ).equals(true)
+  const set = await control.valkey(key)
+  expect(set.type, `${key} is the board's hash`).equals('hash')
+  expect(set.pttl, `${key} now expires within a minute`).within(1, 60_000)
+  await until(
+    `${key} to expire`,
+    async () => (await control.valkey(key)).pttl === -2,
+    90_000,
+    1000
+  )
+  const since = Date.now()
+  await until(
+    'the open page to switch to the 404',
+    async () => await notFoundShown(page),
+    75_000,
+    250
+  )
+  console.log(
+    `switched ${Math.round((Date.now() - since) / 1000)} s after the key expired`
+  )
+}
+
 /** E8: Director measures the sample, a long-named live board and a quiet closed page. */
 async function directorMeasures(ctx: HarnessContext): Promise<void> {
   const boards = await seedBoards(ctx)
@@ -521,11 +584,7 @@ export default defineHarness({
     'keeps-width': keepsWidth,
     'closed-board-404': closedBoard,
     'quiet-closed-board': quietClosedBoard,
-    'closes-while-open': async () => {
-      throw new BlockedError(
-        "an open board switching to the 404 at its 60 s check once its game's start moves 3 h back: the board stays open while the game's key is in the stack's Valkey, and no control route deletes it"
-      )
-    },
+    'closes-while-open': closesWhileOpen,
     'director-measures': directorMeasures
   }
 })

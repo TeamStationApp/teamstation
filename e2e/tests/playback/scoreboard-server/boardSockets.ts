@@ -3,8 +3,9 @@ import { WebSocket } from 'ws'
 
 import type { ScoreboardState } from '../../../../src/common/scoreboard'
 import type { FixtureManifest } from '../../../../src/server/dev/fixtures/accounts'
-import type { HarnessContext } from '../../../core/spec'
-import { clearSignInLimits } from '../../../rigs/coach/coachApp'
+import { BlockedError } from '../../../core/result'
+import type { HarnessContext, StackControl } from '../../../core/spec'
+import { clearSignInLimits, stackSql } from '../../../rigs/coach/coachApp'
 import { tokenOf } from '../../../rigs/eventWeb'
 import { scoreboardSocketUrl } from '../../../rigs/scoreboardPublish'
 
@@ -46,17 +47,67 @@ export const sleep = async (ms: number): Promise<void> => {
   await new Promise(resolve => setTimeout(resolve, ms))
 }
 
+/** Checks every `everyMs` until `check` answers, or fails naming `what`. */
 export async function until<T>(
   what: string,
   check: () => T | undefined | false | Promise<T | undefined | false>,
-  timeoutMs = 10_000
+  timeoutMs = 10_000,
+  everyMs = 25
 ): Promise<T> {
   const deadline = Date.now() + timeoutMs
   for (;;) {
     const value = await check()
     if (value !== undefined && value !== false) return value
     if (Date.now() > deadline) throw new Error(`timed out: ${what}`)
-    await sleep(25)
+    await sleep(everyMs)
+  }
+}
+
+/** The stack's control routes, or a block naming what the scenario does with them. */
+export function controlOf(ctx: HarnessContext, what: string): StackControl {
+  const control = ctx.stack.control
+  if (control == null) {
+    throw new BlockedError(
+      `this stack has no control routes, which this scenario ${what} with`
+    )
+  }
+  return control
+}
+
+/**
+ * The game's board key in the stack's Valkey. The stack's server config sets
+ * no Valkey prefix, so it is `ts:<database name>` (the store's
+ * `scoreboardPrefix`), and the key `<prefix>:scoreboard:<gameId>`.
+ */
+export async function boardKey(
+  ctx: HarnessContext,
+  gameId: string
+): Promise<string> {
+  const { rows } = await stackSql(ctx, 'select current_database() as name')
+  return `ts:${String(rows[0].name)}:scoreboard:${gameId}`
+}
+
+/**
+ * Times the old checks held to a fixed limit. A crossed limit is recorded,
+ * not failed (Paul: performance is relative); `settle` blocks the scenario
+ * on it once every other check has passed.
+ */
+export class ReferenceTimes {
+  private readonly crossed: string[] = []
+
+  note(what: string, ms: number, limitMs: number): void {
+    if (ms > limitMs)
+      this.crossed.push(
+        `${what} took ${Math.round(ms)} ms (limit ${limitMs} ms)`
+      )
+  }
+
+  settle(): void {
+    if (this.crossed.length > 0) {
+      throw new BlockedError(
+        `absolute time limit (Paul: performance is relative): ${this.crossed.join('; ')}`
+      )
+    }
   }
 }
 

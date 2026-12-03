@@ -52,9 +52,9 @@ describe('legacyCommand', function () {
 import { describe, it } from 'mocha'
 describe('account', function () {})
 `
-    const command = legacyCommand(source, 'src/app/accountSettings.e2e.ts')
+    const command = legacyCommand(source, 'src/app/exampleSuite.e2e.ts')
     expect(command.argv.slice(0, 2)).deep.equals(['npx', 'mocha'])
-    expect(command.argv.at(-1)).equals('src/app/accountSettings.e2e.ts')
+    expect(command.argv.at(-1)).equals('src/app/exampleSuite.e2e.ts')
     expect(command.env.MAESTRO_D).equals('e2eSuite')
   })
 

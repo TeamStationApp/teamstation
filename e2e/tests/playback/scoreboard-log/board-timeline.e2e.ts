@@ -4,10 +4,13 @@ import { expect } from 'chai'
 import { WebSocket } from 'ws'
 
 import { NO_OVERRIDES } from '../../../../src/common/scoreboard'
-import { BlockedError } from '../../../core/result'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { stackSql } from '../../../rigs/coach/coachApp'
-import { scoreboardSocketUrl } from '../../../rigs/scoreboardPublish'
+import {
+  openOnOtherWorker,
+  openOnWorker,
+  scoreboardSocketUrl
+} from '../../../rigs/scoreboardPublish'
 import {
   apiOf,
   scoringSession,
@@ -23,6 +26,12 @@ import { changeBoardEveryWay, openSocket } from './boardChanges'
  * log steps), then a scorer, an undo and the dashboard write while a
  * `timeline=1` socket and a plain viewer listen, and the timeline is read
  * after each write.
+ *
+ * On two workers, the timeline socket and the plain viewer are held by one
+ * of the API's workers and the dashboard by another (each socket's upgrade
+ * names its worker), so a write on one reaches listeners on the other. The
+ * scorer's saves are HTTP, which the stack's proxies pool, so they reach
+ * whichever worker takes them.
  */
 
 interface Step {
@@ -72,7 +81,10 @@ async function sourcesOf(
   return sources
 }
 
-async function timelineAndNotices(ctx: HarnessContext): Promise<void> {
+async function timelineAndNotices(
+  ctx: HarnessContext,
+  twoWorkers = false
+): Promise<void> {
   const boards = await seedBoards(ctx)
   const token = boards.runner
   const gameId = boards.games['-10m']
@@ -130,22 +142,49 @@ async function timelineAndNotices(ctx: HarnessContext): Promise<void> {
 
     // 2. Listeners, then writers.
     const notices: Array<{ at: number; text: string }> = []
-    const listener = await openSocket(
-      ctx,
-      gameId,
-      'socket?timeline=1',
-      token,
-      text => {
-        notices.push({ at: Date.now(), text })
-        say(`timeline socket heard ${text}`)
+    const heard = (text: string): void => {
+      notices.push({ at: Date.now(), text })
+      say(`timeline socket heard ${text}`)
+    }
+    let plain: () => string[]
+    /** The worker holding the listeners, when they are pinned to one. */
+    let listenerWorker: string | undefined
+    if (twoWorkers) {
+      const socketUrl = scoreboardSocketUrl(ctx.stack.origin, gameId, 'socket')
+      const listener = await openOnWorker(`${socketUrl}?timeline=1`, token)
+      // A timeline socket is sent no board on opening, only notices.
+      listener.socket.on('message', data => {
+        heard((data as Buffer).toString('utf8'))
+      })
+      sockets.push(listener.socket)
+      listenerWorker = listener.worker
+      if (listenerWorker == null) {
+        throw new Error(
+          `${socketUrl}: the socket names no worker (no x-teamstation-worker header: is the stack's API started with TS_E2E_WORKER_HEADER=1?)`
+        )
       }
-    )
-    sockets.push(listener)
-    const plain: string[] = []
-    const viewer = await openSocket(ctx, gameId, 'socket', token, text => {
-      plain.push(text)
-    })
-    sockets.push(viewer)
+      const viewer = await openOnWorker(socketUrl)
+      sockets.push(viewer.socket)
+      plain = () => viewer.messages.map(board => JSON.stringify(board))
+      say(
+        `timeline socket on worker ${listenerWorker}, plain socket on worker ${viewer.worker}`
+      )
+    } else {
+      const listener = await openSocket(
+        ctx,
+        gameId,
+        'socket?timeline=1',
+        token,
+        heard
+      )
+      sockets.push(listener)
+      const texts: string[] = []
+      const viewer = await openSocket(ctx, gameId, 'socket', token, text => {
+        texts.push(text)
+      })
+      sockets.push(viewer)
+      plain = () => texts
+    }
     await sleep(500)
 
     /** Waits for the next notice and says how long it took. */
@@ -196,8 +235,23 @@ async function timelineAndNotices(ctx: HarnessContext): Promise<void> {
       'and ends on the board from before it'
     ).equals(JSON.stringify(before.at(-1)!.state))
 
-    // The dashboard.
-    const dashboard = await openSocket(ctx, gameId, 'dashboard', token)
+    // The dashboard, on the other worker when there are two.
+    let dashboard: WebSocket
+    if (listenerWorker != null) {
+      const other = await openOnOtherWorker(
+        scoreboardSocketUrl(ctx.stack.origin, gameId, 'dashboard'),
+        token,
+        listenerWorker
+      )
+      say(`dashboard socket on worker ${other.worker}`)
+      expect(
+        other.worker,
+        'the dashboard is on another worker than the timeline socket'
+      ).not.equals(listenerWorker)
+      dashboard = other.socket
+    } else {
+      dashboard = await openSocket(ctx, gameId, 'dashboard', token)
+    }
     sockets.push(dashboard)
     const inning = {
       ...NO_OVERRIDES,
@@ -243,21 +297,22 @@ async function timelineAndNotices(ctx: HarnessContext): Promise<void> {
       'the last step is the board GET /scoreboard/<G> draws'
     ).equals(JSON.stringify(liveState))
 
-    lines.push(`plain socket heard ${plain.length} messages:`)
-    for (const text of plain) lines.push(`  ${text}`)
+    const sent = plain()
+    lines.push(`plain socket heard ${sent.length} messages:`)
+    for (const text of sent) lines.push(`  ${text}`)
     expect(
-      plain.length,
+      sent.length,
       'the plain socket was sent a bare board on opening and after each of the four writes'
     ).equals(5)
     expect(
-      plain.every(text => {
+      sent.every(text => {
         const board = JSON.parse(text)
         return board.type === undefined && typeof board.inGame === 'boolean'
       }),
       'and no notice'
     ).equals(true)
     expect(
-      plain.at(-1),
+      sent.at(-1),
       'its last board is byte for byte the live board'
     ).equals(JSON.stringify(liveState))
     expect(
@@ -310,11 +365,11 @@ export default defineHarness({
   manual: false,
   sendsNoMail: true,
   scenarios: {
-    'timeline-and-notices': timelineAndNotices,
-    'listeners-and-writers-on-two-workers': async () => {
-      throw new BlockedError(
-        "the timeline socket on one API worker and the scorer and dashboard on the other: the stack is reached through Caddy and the fault server, so no connection is held to a worker, and nothing it serves says which worker holds a socket (the old check read the server's own connection table)"
-      )
+    'timeline-and-notices': async ctx => {
+      await timelineAndNotices(ctx)
+    },
+    'listeners-and-writers-on-two-workers': async ctx => {
+      await timelineAndNotices(ctx, true)
     }
   }
 })

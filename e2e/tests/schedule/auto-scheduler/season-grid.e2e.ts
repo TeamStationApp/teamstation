@@ -1,0 +1,405 @@
+import { expect } from 'chai'
+
+import { BlockedError } from '../../../core/result'
+import { defineHarness, type HarnessContext } from '../../../core/spec'
+import { revealCell } from '../../../rigs/schedule/gridOnPhone'
+import {
+  cellSelected,
+  cellTyped,
+  flatten,
+  labelCss,
+  labelled,
+  literal,
+  nodesOf,
+  openStageApp,
+  openStageWeb,
+  pageHolds,
+  sqlRows,
+  stagePaths,
+  storedSettings
+} from '../../../rigs/schedule/seasonStages'
+
+/**
+ * The Auto-Scheduler's Seasons row and its season grid (legacy F1 and I3a,
+ * `src/app/autoSchedulerFixes{,IOS}.e2e.ts`). The row is the last card of a
+ * league's Seasons tab; the grid's four number columns are spreadsheet
+ * cells: a tap selects the whole number, typing replaces it, Tab and Enter
+ * save, a number off the 5-minute step is refused and Escape restores the
+ * saved one. On the iPhone the cell opens in place with a keyboard whose
+ * return key saves.
+ */
+
+const AUTO_SCHEDULER = 'Auto-Scheduler, Fields, season settings and schedules'
+const SELECT_SEASONS = 'SELECT SEASONS TO AUTO SCHEDULE.'
+
+/** F1 on the web, from the `setup` stage (the legacy E7). */
+async function webCells(ctx: HarnessContext): Promise<void> {
+  const { web, ids, names, visit } = await openStageWeb(ctx, 'setup')
+  const paths = stagePaths(ids)
+  const regular = names.regular
+  const cell = (column: string): string => `${regular} ${column}`
+  await visit(paths.league)
+  await pageHolds(web, names.playoffs)
+  await labelled(web, AUTO_SCHEDULER)
+  await web.m.takeScreenshot(ctx.artifact('league-seasons-after.png'))
+  // Scrolled to the end, the row is the last card, under the seasons with a
+  // gap above it, and the hero card above holds none.
+  await web.m.scrollUntilVisible({
+    element: { css: labelCss(AUTO_SCHEDULER) },
+    timeout: 20000
+  })
+  await web.m.waitForAnimationToEnd()
+  await ctx.checkpoint('row-ends-seasons', {
+    expect: [{ text: literal(names.playoffs) }],
+    readBack: async () => {
+      const placement = await web.page.evaluate(
+        (label: string, seasons: string[], playoffs: string) => {
+          const row = document.querySelector(`[aria-label="${label}"]`)!
+          const cards = [...document.querySelectorAll('[aria-label]')].filter(
+            node => seasons.includes(String(node.getAttribute('aria-label')))
+          ) as HTMLElement[]
+          const last = cards[cards.length - 1]
+          let hero = document.querySelector('[aria-label="League settings"]')!
+          while (
+            hero.parentElement !== null &&
+            !String(hero.parentElement.textContent).includes(playoffs)
+          )
+            hero = hero.parentElement
+          let card = row
+          while (
+            card.parentElement !== null &&
+            !card.parentElement.contains(last)
+          )
+            card = card.parentElement
+          let list = last as Element
+          while (
+            list.parentElement !== null &&
+            !list.parentElement.contains(row)
+          )
+            list = list.parentElement
+          return {
+            after: Boolean(
+              last.compareDocumentPosition(row) &
+              Node.DOCUMENT_POSITION_FOLLOWING
+            ),
+            inHero: hero.contains(row),
+            lastChild: card.parentElement!.lastElementChild === card,
+            gap:
+              row.getBoundingClientRect().top -
+              list.getBoundingClientRect().bottom,
+            bottom: row.getBoundingClientRect().bottom,
+            height: innerHeight
+          }
+        },
+        AUTO_SCHEDULER,
+        [`Open ${names.regular}`, `Open ${names.playoffs}`],
+        names.playoffs
+      )
+      expect(placement).deep.include({
+        after: true,
+        inHero: false,
+        lastChild: true
+      })
+      // The section's gap and the larger one added to it.
+      expect(placement.gap).greaterThan(24)
+      expect(placement.bottom).lessThan(placement.height)
+    }
+  })
+  await web.m.tapOn({ css: labelCss(AUTO_SCHEDULER), timeout: 15000 })
+  await web.page.waitForFunction(
+    () => location.pathname.endsWith('/scheduler'),
+    { timeout: 15000 }
+  )
+  await pageHolds(web, SELECT_SEASONS)
+  // Each tap selects the whole number; typing replaces it; Tab saves and
+  // opens the next cell.
+  await web.m.tapOn({
+    css: labelCss(`${cell('Game length in minutes')}: 90`),
+    timeout: 15000
+  })
+  await cellSelected(web, cell('Game length in minutes'), '90')
+  await web.m.takeScreenshot(ctx.artifact('season-grid-editing.png'))
+  await web.m.inputText({ text: '100' })
+  await cellTyped(web, cell('Game length in minutes'), '100')
+  await web.m.pressKey({ key: 'Tab' })
+  await cellSelected(web, cell('Time between games in minutes'), '10')
+  await web.m.inputText({ text: '5' })
+  await web.m.pressKey({ key: 'Tab' })
+  await cellSelected(web, cell('Regular-season games'), '4')
+  await web.m.inputText({ text: '6' })
+  await web.m.pressKey({ key: 'Tab' })
+  await cellSelected(web, cell('Exhibition games'), '1')
+  await web.m.inputText({ text: '2' })
+  await web.m.pressKey({ key: 'Enter' })
+  await labelled(web, `${cell('Exhibition games')}: 2`)
+  // A number off the 5-minute step is refused, and the cell stays open with
+  // it selected; Escape restores the saved number.
+  await web.m.tapOn({
+    css: labelCss(`${cell('Game length in minutes')}: 100`),
+    timeout: 15000
+  })
+  await cellSelected(web, cell('Game length in minutes'), '100')
+  await web.m.inputText({ text: '47' })
+  await web.m.pressKey({ key: 'Enter' })
+  await pageHolds(web, 'Game MINS: choose 30 to 600, in 5-minute steps.')
+  await cellSelected(web, cell('Game length in minutes'), '47')
+  await web.m.pressKey({ key: 'Escape' })
+  await labelled(web, `Edit ${cell('Game length in minutes')}`, false)
+  await labelled(web, `${cell('Game length in minutes')}: 100`)
+  await ctx.checkpoint('cells-saved', {
+    expect: [
+      { text: 'Game MINS: choose 30 to 600, in 5-minute steps.', absent: true }
+    ],
+    readBack: async () => {
+      const saved = await storedSettings(ctx, ids.season)
+      expect(saved).not.equals(null)
+      expect({
+        game_minutes: saved!.gameMinutes,
+        buffer_minutes: saved!.bufferMinutes,
+        regular_games: saved!.regularGames,
+        exhibition_games: saved!.exhibitionGames
+      }).deep.equals({
+        game_minutes: 100,
+        buffer_minutes: 5,
+        regular_games: 6,
+        exhibition_games: 2
+      })
+    }
+  })
+  // After a reload: bare numbers under the new headers, Teams beside Size,
+  // and no dialog anywhere.
+  await visit(paths.scheduler)
+  await pageHolds(web, SELECT_SEASONS)
+  await labelled(web, `${cell('Game length in minutes')}: 100`)
+  await ctx.checkpoint('grid-after-reload', {
+    expect: [{ text: 'Game length, in minutes', absent: true }],
+    readBack: async () => {
+      const grid = await web.page.evaluate(
+        (seasonId: string, season: string) => {
+          const table = document.querySelector<HTMLElement>(
+            '[data-testid="season-schedule-grid"]'
+          )!
+          const valueOf = (column: string): string =>
+            String(
+              document.querySelector(
+                `[data-testid="grid-cell-${seasonId}-${column}"]`
+              )!.textContent
+            )
+          const box = (label: string): DOMRect =>
+            document
+              .querySelector(`[aria-label^="${label}"]`)!
+              .getBoundingClientRect()
+          const textBox = (label: string): DOMRect => {
+            const node = document.querySelector(`[aria-label^="${label}"]`)!
+            const range = document.createRange()
+            range.selectNodeContents(node)
+            return range.getBoundingClientRect()
+          }
+          const teams = document.querySelector(
+            `[aria-label^="${season} Teams: "]`
+          )!
+          return {
+            headers: table.innerText,
+            values: [
+              valueOf('gameMinutes'),
+              valueOf('bufferMinutes'),
+              valueOf('regularGames'),
+              valueOf('exhibitionGames')
+            ],
+            teams: teams.textContent,
+            teamsLabel: teams.getAttribute('aria-label'),
+            teamsWidth: box(`${season} Teams: `).width,
+            sizeWidth: box(`${season} Size: `).width,
+            adjacent:
+              Math.abs(
+                box(`${season} Size: `).left - box(`${season} Teams: `).right
+              ) < 1,
+            textGap:
+              textBox(`${season} Size: `).left -
+              textBox(`${season} Teams: `).right,
+            // Every header on one line, as tall as the one-word Teams header.
+            headerHeights: [
+              'Teams',
+              'Game MINS',
+              'Between MINS',
+              '# Regular',
+              '# Exhibition'
+            ].map(title => {
+              const node = [...table.querySelectorAll('div')].find(
+                item =>
+                  item.childElementCount === 0 && item.textContent === title
+              )
+              return node === undefined
+                ? 0
+                : node.getBoundingClientRect().height
+            }),
+            dialog: String(document.body.textContent).includes(
+              'Game length, in minutes'
+            )
+          }
+        },
+        ids.season,
+        regular
+      )
+      for (const header of [
+        'GAME MINS',
+        'BETWEEN MINS',
+        '# REGULAR',
+        '# EXHIBITION'
+      ])
+        expect(grid.headers).includes(header)
+      expect(grid.values).deep.equals(['100', '5', '6', '2'])
+      expect(grid.teams).equals('7 + 2')
+      expect(grid.teamsLabel).equals(
+        `${regular} Teams: 7 teams and 2 exhibition teams`
+      )
+      expect(grid.adjacent).equals(true)
+      // Teams is 4.5 rem, where it was 7; Size is a little wider, for 46/60 MP.
+      expect(grid.teamsWidth).equals(72)
+      expect(grid.sizeWidth).greaterThan(grid.teamsWidth)
+      expect(grid.textGap).lessThan(40)
+      expect(new Set(grid.headerHeights).size).equals(1)
+      expect(grid.headerHeights[0]).greaterThan(0)
+      expect(grid.dialog).equals(false)
+    }
+  })
+  await web.m.takeScreenshot(ctx.artifact('season-grid-after.png'))
+  // The longest size, 46/60 MP, keeps the Size cell on one line, as tall as
+  // the Teams cell beside it.
+  await sqlRows(
+    ctx,
+    'update season_schedule_settings set field_size = $1 where season_id = $2',
+    ['46/60 MP', ids.season]
+  )
+  await visit(paths.scheduler)
+  await labelled(web, `${regular} Size: 46/60 MP`)
+  await ctx.checkpoint('longest-size-one-line', {
+    readBack: async () => {
+      const size = await web.page.evaluate((season: string) => {
+        const line = (label: string): { lines: number; width: number } => {
+          const node = document.querySelector(`[aria-label="${label}"]`)!
+          const range = document.createRange()
+          range.selectNodeContents(node)
+          const tops = new Set(
+            [...range.getClientRects()].map(rect => Math.round(rect.top))
+          )
+          // Its unwrapped width, measured in the cell's own font.
+          const context = document.createElement('canvas').getContext('2d')!
+          context.font = getComputedStyle(node.firstElementChild!).font
+          return {
+            lines: tops.size,
+            width: context.measureText(String(node.textContent)).width
+          }
+        }
+        const rect = (label: string): DOMRect =>
+          document
+            .querySelector(`[aria-label^="${label}"]`)!
+            .getBoundingClientRect()
+        return {
+          ...line(`${season} Size: 46/60 MP`),
+          cell: rect(`${season} Size: `).height,
+          teams: rect(`${season} Teams: `).height,
+          teamsWidth: rect(`${season} Teams: `).width,
+          sizeWidth: rect(`${season} Size: `).width
+        }
+      }, regular)
+      expect(size.lines).equals(1)
+      expect(size.cell).equals(size.teams)
+      // Teams stays 4.5 rem; Size is wider by what 46/60 MP needs.
+      expect(size.teamsWidth).equals(72)
+      expect(size.sizeWidth).greaterThan(size.width)
+    }
+  })
+  await web.m.takeScreenshot(ctx.artifact('season-grid-after-mp.png'))
+}
+
+/** I3a on the iPhone, from the `setup` stage. */
+async function phoneCell(ctx: HarnessContext): Promise<void> {
+  const { m, ids, names, visit } = await openStageApp(ctx, 'setup')
+  const gameMins = `${names.regular} Game length in minutes`
+  await visit(stagePaths(ids).scheduler)
+  await m.assertVisible({
+    text: `(?i)${literal(SELECT_SEASONS)}`,
+    timeout: 20000
+  })
+  await revealCell(m, `grid-cell-${ids.season}-gameMinutes`)
+  // A tap as the scroll settles can be lost: tap until the cell opens.
+  const editor = `grid-cell-input-${ids.season}-gameMinutes`
+  for (let attempt = 0; ; attempt++) {
+    await m.tapOn({ text: literal(`${gameMins}: 90`), timeout: 15000 })
+    await m.waitForAnimationToEnd()
+    try {
+      await m.assertVisible({ id: editor, timeout: 5000 })
+      break
+    } catch (error) {
+      if (attempt === 2) throw error
+    }
+  }
+  const keyboard = (await nodesOf(m)).find(node => node.type === 'Keyboard')
+  expect(keyboard, 'the keyboard').not.equals(undefined)
+  // returnKeyType "done": the keyboard's return key reads Done.
+  const keys = flatten(keyboard!).map(node => node.text ?? '')
+  const returnKey = keys.find(text => /^(done|return)$/i.test(text))
+  expect(returnKey, `a return key among ${keys.join(', ')}`).not.equals(
+    undefined
+  )
+  await m.takeScreenshot(ctx.artifact('season-grid-ios-after.png'))
+  // The whole number is selected, so typing replaces it rather than adding
+  // to it: 90 becomes 100, not 90100.
+  await m.inputText({ text: '100' })
+  await m.assertVisible({ text: '100', timeout: 20000 })
+  await m.pressKey({ key: 'Enter' })
+  await ctx.checkpoint(
+    'cell-saved',
+    {
+      expect: [
+        { text: literal(`${gameMins}: 100`), timeout: 20000 },
+        { text: 'Game length, in minutes', absent: true }
+      ],
+      readBack: async () => {
+        expect((await storedSettings(ctx, ids.season))?.gameMinutes).equals(100)
+      }
+    },
+    m
+  )
+}
+
+export default defineHarness({
+  id: 'schedule/auto-scheduler/season-grid',
+  title:
+    "The Auto-Scheduler row ends a league's Seasons tab, and the season grid's number cells edit in place like a spreadsheet's",
+  kind: 'e2e',
+  covers: [
+    'src/app/screens/AutoSchedulerScreen.tsx',
+    'src/app/screens/LeaguePage.tsx',
+    'src/app/screens/SeasonScheduleGrid.tsx',
+    'src/server/routes/schedulingSetup.ts'
+  ],
+  stack: 'isolated',
+  fixtures: ['auto-scheduler-season'],
+  exclusive: false,
+  surfaces: {
+    'web-chromium': { devices: [], browser: { role: 'browser', needs: [] } },
+    'ios-app': {
+      devices: [{ role: 'admin', needs: ['ios-phone'], simulator: 'allowed' }]
+    }
+  },
+  services: [],
+  apps: ['teamstation-ios'],
+  secrets: [],
+  costUsd: 0,
+  minutes: 8,
+  guards: [],
+  faults: [],
+  manual: false,
+  scenarios: {
+    'edit-in-place': async ctx => {
+      if (ctx.surface === 'web-chromium') await webCells(ctx)
+      else if (ctx.surface === 'ios-app') await phoneCell(ctx)
+      else
+        throw new BlockedError(
+          `runs on web-chromium or ios-app, not ${ctx.surface}`
+        )
+    }
+  }
+})

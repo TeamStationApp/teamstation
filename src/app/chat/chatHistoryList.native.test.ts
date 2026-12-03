@@ -335,6 +335,16 @@ describe('native virtualized chat history', function () {
     expect(listProps.alwaysRender).equals(undefined)
   })
 
+  it('stops giving the list its end target once the screen takes the reader', async function () {
+    await mount(harness({ initialScroll: 'end' }).element)
+    expect(listProps.initialScrollAtEnd).equals(true)
+    // Legend releases its preserved end target on the next data change only
+    // while the list no longer asks for the end.
+    await mount(harness({ initialScroll: undefined }).element)
+    expect(listProps.initialScrollAtEnd).equals(undefined)
+    expect(listProps.initialScrollIndex).equals(undefined)
+  })
+
   it('scrolls, measures and reports through the native scroll view', async function () {
     const { element, state } = harness()
     await mount(element)
