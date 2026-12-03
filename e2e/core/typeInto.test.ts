@@ -658,7 +658,13 @@ describe('typeIntoField on a cloud phone', function () {
    * erases nothing, typing appends, `\b` deletes, and `drops` says how
    * many characters each whole string loses, by try.
    */
-  function cloudField(options: { held?: string; drops?: number[] } = {}): {
+  function cloudField(
+    options: {
+      held?: string
+      drops?: number[]
+      clearsOnFirstKey?: boolean
+    } = {}
+  ): {
     device: Record<string, any>
     typed: string[]
   } {
@@ -677,6 +683,14 @@ describe('typeIntoField on a cloud phone', function () {
           value = value.slice(0, Math.max(0, value.length - text.length))
           return
         }
+        // A password field redrawn by its first key empties itself, and
+        // loses the keys typed with it.
+        if (
+          options.clearsOnFirstKey === true &&
+          value === '' &&
+          text.length > 1
+        )
+          return
         const drop = options.drops?.[tries++] ?? 0
         value += text.slice(0, text.length - drop)
       }
@@ -697,14 +711,21 @@ describe('typeIntoField on a cloud phone', function () {
     expect(typed).deep.equals(['\b'.repeat(ADDRESS.length + 8), ADDRESS])
   })
 
-  it('retypes the whole string, never one key at a time, when it read back short', async function () {
+  it('empties a field that read back short, then types its first key alone and the rest whole', async function () {
     const { device, typed } = cloudField({ drops: [2, 0] })
     await typeIntoField(device, EMAIL, ADDRESS, TIMING)
     expect(typed).deep.equals([
       ADDRESS,
       '\b'.repeat(ADDRESS.length - 2 + 8),
-      ADDRESS
+      ADDRESS.slice(0, 1),
+      ADDRESS.slice(1)
     ])
+  })
+
+  it('fills a field that empties itself as its first key redraws it, as a password field does', async function () {
+    const { device, typed } = cloudField({ clearsOnFirstKey: true })
+    await typeIntoField(device, EMAIL, ADDRESS, TIMING)
+    expect(typed).deep.equals([ADDRESS, ADDRESS.slice(0, 1), ADDRESS.slice(1)])
   })
 
   it('waits for a read-back that lags, without typing again', async function () {
@@ -740,7 +761,10 @@ describe('typeIntoField on a cloud phone', function () {
       /^E-mail address never took the text typed into it: (typed whole [0-9]+ times, it reads back 36 characters, not the 39 typed|typing it whole again ran past 0[.]3 s, [0-9]+ tries in)$/
     )
     expect(failure?.message).not.contains(ADDRESS)
-    expect(typed.filter(text => text.length === 1)).deep.equals([])
+    // One key alone at most: the first, once.
+    expect(typed.filter(text => text.length === 1)).deep.equals([
+      ADDRESS.slice(0, 1)
+    ])
     expect(Date.now() - started).lessThan(5000)
   })
 
