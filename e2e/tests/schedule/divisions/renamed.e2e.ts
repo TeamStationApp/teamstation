@@ -123,28 +123,42 @@ async function readsDivision(web: WebSession, where: string): Promise<void> {
 }
 
 /**
- * The texts of the tabs on the screen on top, and which is selected, once a
- * screen with tabs is on top: while a push slides, its screens are incoming
- * and outgoing, and neither is on top.
+ * The texts of the section tabs (the tab list labelled `list`) on the screen
+ * on top, and which is selected, once that screen is on top: while a push
+ * slides, its screens are incoming and outgoing, and neither is on top. A
+ * section's own pills (Standings' In-Season) are tabs too, in a list of
+ * their own, and are not read.
  */
 async function tabsOnTop(
-  web: WebSession
+  web: WebSession,
+  list: string
 ): Promise<{ names: string[]; selected: string[] }> {
-  await web.page.waitForSelector('[data-scene-role="top"] [role="tab"]', {
-    timeout: 15000
-  })
-  return await web.page.evaluate(() => {
+  await web.page.waitForFunction(
+    (label: string) =>
+      Array.from(
+        document.querySelectorAll('[data-scene-role="top"] [role="tablist"]')
+      ).some(
+        node =>
+          node.getAttribute('aria-label') === label &&
+          node.querySelector('[role="tab"]') !== null
+      ),
+    { timeout: 15000 },
+    list
+  )
+  return await web.page.evaluate((label: string) => {
     const names: string[] = []
     const selected: string[] = []
-    for (const node of Array.from(
-      document.querySelectorAll('[data-scene-role="top"] [role="tab"]')
-    )) {
+    const tablist = Array.from(
+      document.querySelectorAll('[data-scene-role="top"] [role="tablist"]')
+    ).find(node => node.getAttribute('aria-label') === label)
+    if (tablist === undefined) return { names, selected }
+    for (const node of Array.from(tablist.querySelectorAll('[role="tab"]'))) {
       const name = String(node.textContent).trim()
       names.push(name)
       if (node.getAttribute('aria-selected') === 'true') selected.push(name)
     }
     return { names, selected }
-  })
+  }, list)
 }
 
 /**
@@ -389,7 +403,7 @@ async function leagueToGame(ctx: HarnessContext): Promise<void> {
     `[role="button"][aria-label=${JSON.stringify(`Open ${names.regular}`)}]`,
     { timeout: 30000 }
   )
-  const leagueTabs = await tabsOnTop(web)
+  const leagueTabs = await tabsOnTop(web, 'League sections')
   expect(leagueTabs.names).includes('Divisions')
   expect(leagueTabs.selected).deep.equals(['Divisions'])
   await web.m.waitForAnimationToEnd()
@@ -422,7 +436,7 @@ async function leagueToGame(ctx: HarnessContext): Promise<void> {
   await tap(web, `Open ${names.regular}`)
   await pathMatches(web, exactly(s.divisionPath))
   await contains(web, '.500')
-  const divisionTabs = await tabsOnTop(web)
+  const divisionTabs = await tabsOnTop(web, 'Division sections')
   for (const name of ['Standings', 'Schedule', 'Stats', 'Teams', 'Chats'])
     expect(divisionTabs.names).includes(name)
   expect(divisionTabs.selected).deep.equals(['Standings'])
