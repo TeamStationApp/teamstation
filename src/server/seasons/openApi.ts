@@ -65,6 +65,25 @@ export function seasonPaths(errorResponse: unknown): Record<string, unknown> {
       canManage: {
         type: 'boolean',
         description: 'Whether the reader administers its league'
+      },
+      resolvedGameRules: {
+        $ref: '#/components/schemas/ServedGameRules',
+        description:
+          'The Game Rules the season resolves to: its league’s, then its own'
+      },
+      gameRules: {
+        oneOf: [
+          { $ref: '#/components/schemas/StoredGameRules' },
+          { type: 'null' }
+        ],
+        description:
+          'For its league’s administrators only: the season’s own Game Rules, or null'
+      },
+      divisionPairs: {
+        type: ['array', 'null'],
+        items: { $ref: '#/components/schemas/DivisionPair' },
+        description:
+          'For its league’s administrators only: the rules for games between two of its divisions, or null for none. A pair is kept and served only while both its divisions are in the season.'
       }
     }
   }
@@ -167,9 +186,9 @@ export function seasonPaths(errorResponse: unknown): Record<string, unknown> {
         responses: { 200: answer('The season'), 404: errorResponse }
       },
       put: {
-        summary: 'Rename a season or change its dates',
+        summary: 'Rename a season, change its dates or set its Game Rules',
         description:
-          'For its league’s administrators; an administrator of one of its divisions alone may not. Send only what changes. A date sent alone keeps the stored other one, and the end may not precede the start. ' +
+          'For its league’s administrators; an administrator of one of its divisions alone may not. Send only what changes. A date sent alone keeps the stored other one, and the end may not precede the start. `gameRules` is the season’s own preset and overrides (null clears them). `divisionPairs` replaces every pair the season keeps (null clears them); a pair naming a division outside the season is dropped, not refused, so a pair is kept and served only while both its divisions are in the season. Both are taken exactly: a bad preset, switch or value, a pair with a missing or bad field, or two pairs joining the same divisions, is refused with 400 naming it, and nothing is stored. A change to either is told to the season’s games, not locked yet, that somebody could have open now. ' +
           dates,
         security: [{ bearer: [] }],
         parameters: [seasonId],
@@ -179,7 +198,17 @@ export function seasonPaths(errorResponse: unknown): Record<string, unknown> {
             name: { type: 'string', minLength: 1, maxLength: 120 },
             startsOn: date,
             endsOn: date,
-            timezone: { type: 'string' }
+            timezone: { type: 'string' },
+            gameRules: {
+              oneOf: [
+                { $ref: '#/components/schemas/StoredGameRules' },
+                { type: 'null' }
+              ]
+            },
+            divisionPairs: {
+              type: ['array', 'null'],
+              items: { $ref: '#/components/schemas/DivisionPair' }
+            }
           }
         }),
         responses: { ...refusals, 200: answer('The season as it now is') }
@@ -197,7 +226,7 @@ export function seasonPaths(errorResponse: unknown): Record<string, unknown> {
       post: {
         summary: 'Copy another season’s divisions into this one',
         description:
-          'For its league’s administrators. `fromSeasonId` is another season of the same league (409 otherwise). One division is made in this season for each of that season’s, in its order, with its name, age group, picture, term, Playing Time Rules, fence distance, ERA innings, spectator access, player name privacy and schedule settings; never its teams, games, people, roles, umpire needs or dates, which are this season’s. The copies join the end of the league division order.',
+          'For its league’s administrators. `fromSeasonId` is another season of the same league (409 otherwise). One division is made in this season for each of that season’s, in its order, with its name, age group, picture, term, Playing Time Rules, Game Rules, fence distance, ERA innings, spectator access, player name privacy and schedule settings; never its teams, games, people, roles, umpire needs or dates, which are this season’s. The copies join the end of the league division order. The other season’s division pairs whose two divisions were both copied join this season’s, naming the copies.',
         security: [{ bearer: [] }],
         parameters: [seasonId],
         requestBody: body({

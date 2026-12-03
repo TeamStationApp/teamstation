@@ -1,8 +1,17 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import {
+  BASEBALL_GAME_RULES,
+  type GameRulesForGame
+} from '../../common/gameRules/forGame'
 import { storedRecordOf } from '../../common/scoring/gumbo'
-import { finalGame, replayContext } from '../../test/replayGameFixture'
+import {
+  finalGame,
+  replayContext,
+  shortFielderGame,
+  TEN_FIELDER_RULES
+} from '../../test/replayGameFixture'
 import { boardAt } from '../player/scoreboardOverlay/boardAt'
 import { boxTimeline } from './playbackTimeline'
 
@@ -62,5 +71,22 @@ describe('TV historical box score', () => {
     expect(
       boxTimeline(game, { ...stored, plays: [], currentPlay: null })
     ).deep.equals([])
+  })
+  it('folds the box with the rules the game serves, and a Baseball game as before', async () => {
+    const stored = await shortFielderGame()
+    const outs = (rules?: GameRulesForGame): number[] =>
+      boardAt(
+        boxTimeline({ ...game, rules }, stored),
+        Infinity
+      )!.box.home.pitching.map(line => line.outs)
+    // With its ten fielders the short fielder's catch is an out; Baseball's
+    // nine have nobody at SF, so the same plays fold none.
+    expect(outs(TEN_FIELDER_RULES)).deep.equals([1])
+    expect(outs()).deep.equals([0])
+    expect(outs(BASEBALL_GAME_RULES)).deep.equals([0])
+    const final = await finalGame()
+    expect(
+      boxTimeline({ ...game, rules: BASEBALL_GAME_RULES }, final)
+    ).deep.equals(boxTimeline(game, final))
   })
 })
