@@ -3,6 +3,7 @@ import { describe, it } from 'mocha'
 
 import { NEWER_CHAT_KINDS } from '../../src/common/chatKinds'
 import { HttpError } from '../../src/common/errors'
+import { GAME_SOCKET_PROTOCOL } from '../../src/common/gameSocket'
 import { SCORING_FEATURES } from '../../src/common/scoring/teamRecord'
 import {
   api,
@@ -226,7 +227,7 @@ describe('eventWeb', function () {
       method: 'PUT',
       headers: {
         authorization: 'Bearer tok',
-        'x-teamstation-protocol': '7',
+        'x-teamstation-protocol': String(GAME_SOCKET_PROTOCOL),
         'x-teamstation-scoring': SCORING_FEATURES,
         'x-teamstation-chat-kinds': NEWER_CHAT_KINDS.join(','),
         'content-type': 'application/json'
@@ -240,7 +241,7 @@ describe('eventWeb', function () {
       method: 'GET',
       headers: {
         authorization: 'Bearer tok',
-        'x-teamstation-protocol': '7',
+        'x-teamstation-protocol': String(GAME_SOCKET_PROTOCOL),
         'x-teamstation-scoring': SCORING_FEATURES,
         'x-teamstation-chat-kinds': NEWER_CHAT_KINDS.join(',')
       }

@@ -12,6 +12,7 @@ import {
   unauthorized,
   unavailable
 } from '../../common/errors'
+import { asStoredGameRules } from '../../common/gameRules/stored'
 import {
   asCalendarDate,
   asCreateGroup,
@@ -1217,6 +1218,24 @@ export function groupRoutes(
             .updateTable(ref.kind === 'division' ? 'divisions' : 'teams')
             .set({
               playing_time_rules: rules,
+              updated_at: clock.now()
+            })
+            .where('id', '=', ref.id)
+            .execute()
+        }
+        if (Object.hasOwn(req.body ?? {}, 'gameRules')) {
+          // A league's, a division's or a team's preset and overrides,
+          // cleaned; choices belong to a game alone. Null, or a value that
+          // cleans to nothing, is none set here.
+          const stored = asStoredGameRules(req.body.gameRules)
+          delete stored.choices
+          await trx
+            .updateTable(table)
+            .set({
+              game_rules:
+                Object.keys(stored).length === 0
+                  ? null
+                  : JSON.stringify(stored),
               updated_at: clock.now()
             })
             .where('id', '=', ref.id)

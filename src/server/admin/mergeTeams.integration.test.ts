@@ -1108,6 +1108,59 @@ describe('merging two rows that are one team', function () {
     }
   })
 
+  it('gives a survivor without Game Rules the other team’s, whatever its Playing Time Rules, and keeps its own', async function () {
+    if (db == null) this.skip()
+    const loose: PlayingTimeRules = {
+      ...DEFAULT_PLAYING_TIME_RULES,
+      continuousBatting: true
+    }
+    const iprideA = { preset: 'ipride.A' }
+    const iprideC = { preset: 'ipride.C' }
+    const read = async (
+      id: string
+    ): Promise<{ playing_time_rules: unknown; game_rules: unknown }> =>
+      await db!
+        .selectFrom('teams')
+        .select(['playing_time_rules', 'game_rules'])
+        .where('id', '=', id)
+        .executeTakeFirstOrThrow()
+    // [own Playing Time Rules, own Game Rules, other's Game Rules, kept Game Rules]
+    for (const [ownPlaying, own, other, kept] of [
+      [null, null, iprideC, iprideC],
+      [loose, null, iprideC, iprideC],
+      [loose, iprideA, iprideC, iprideA],
+      [null, iprideA, null, iprideA],
+      [null, null, null, null]
+    ] as const) {
+      const from = makeId('team')
+      const into = makeId('team')
+      await db
+        .insertInto('teams')
+        .values([
+          {
+            id: from,
+            name: 'Copy Mets',
+            kind: 'external',
+            game_rules: other == null ? null : JSON.stringify(other)
+          },
+          {
+            id: into,
+            name: 'Mets',
+            kind: 'full',
+            playing_time_rules:
+              ownPlaying == null ? null : JSON.stringify(ownPlaying),
+            game_rules: own == null ? null : JSON.stringify(own)
+          }
+        ])
+        .execute()
+      await mergeTeams(db, { fromTeamId: from, intoTeamId: into, apply: true })
+      const label = JSON.stringify([ownPlaying, own, other])
+      const survivor = await read(into)
+      expect(survivor.game_rules, label).deep.equals(kept)
+      expect(survivor.playing_time_rules, label).deep.equals(ownPlaying)
+    }
+  })
+
   it('moves the team’s game plans to the survivor, keeping the survivor’s where both have one', async function () {
     if (db == null) this.skip()
     const from = makeId('team')

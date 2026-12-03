@@ -5,7 +5,11 @@ import {
   MAX_API_KEY_NAME,
   MAX_API_KEYS
 } from '../common/apiKeys'
-import { MINIMUM_APP_PROTOCOL } from '../common/gameSocket'
+import { GAME_RULE_KEYS } from '../common/gameRules/types'
+import {
+  MINIMUM_APP_PROTOCOL,
+  MINIMUM_GAME_RULES_PROTOCOL
+} from '../common/gameSocket'
 import {
   HIT_TRAJECTORIES,
   MOVEMENT_REASONS,
@@ -1443,6 +1447,67 @@ const fenceDistanceBody = {
 }
 
 /** Anything with an id and a name, which is how the tree is drawn. */
+/** Every switch of a rule set, each required in a resolved one. */
+const gameRulesSchema = {
+  type: 'object',
+  required: [...GAME_RULE_KEYS],
+  description:
+    'One switch for each rule a league, season, division, team or game can set, as the presets define them; a resolved set has every switch.',
+  properties: Object.fromEntries(GAME_RULE_KEYS.map(key => [key, {}]))
+}
+
+/** The answers to the choices a division pair leaves to game start. */
+const gameChoicesSchema = {
+  type: 'object',
+  properties: {
+    homeRuns: { type: 'string', enum: ['own', 'home', 'lower', 'higher'] },
+    runLimit: { type: 'boolean' }
+  }
+}
+
+/** What one level stores of its Game Rules. */
+const storedGameRulesSchema = {
+  type: 'object',
+  description:
+    'A level\u2019s own Game Rules: a `preset` to start from and `overrides` of single switches (`homeRunLimit: null` lifts an inherited limit). Read leniently: an unknown preset, an unknown switch and a bad value are dropped.',
+  properties: {
+    preset: { type: 'string' },
+    overrides: { type: 'object' }
+  }
+}
+
+/** The rules for games between two divisions of a season. */
+const divisionPairSchema = {
+  type: 'object',
+  required: ['a', 'b', 'homeRuns', 'runLimit', 'exhibition'],
+  properties: {
+    a: { type: 'string', description: 'A division id' },
+    b: { type: 'string', description: 'Another division id' },
+    homeRuns: {
+      type: 'string',
+      enum: ['own', 'home', 'lower', 'higher', 'choose']
+    },
+    runLimit: {
+      oneOf: [
+        { type: 'string', enum: ['off', 'choose'] },
+        {
+          type: 'object',
+          required: ['runs'],
+          properties: { runs: { type: 'integer', minimum: 1 } }
+        }
+      ]
+    },
+    exhibition: { type: 'boolean' }
+  }
+}
+
+/** One side's division when a game's rules were resolved, or null. */
+const gameDivisionSchema = {
+  type: ['object', 'null'],
+  required: ['id', 'class'],
+  properties: { id: { type: 'string' }, class: { type: 'string' } }
+}
+
 const namedThing = {
   type: 'object',
   required: ['id', 'name'],
@@ -2651,6 +2716,109 @@ export function openApiDocument(version: string): OpenApiDocument {
             pitching: {
               type: 'array',
               items: { $ref: '#/components/schemas/PitchingRow' }
+            }
+          }
+        },
+        GameRules: gameRulesSchema,
+        StoredGameRules: storedGameRulesSchema,
+        ServedGameRules: {
+          type: 'object',
+          required: ['presetId', 'summary', 'rules', 'source'],
+          description:
+            'The rules a league, season, division or team resolves to: the innermost level that names a preset sets the base (Baseball when none does), and each switch comes from the innermost level that sets it.',
+          properties: {
+            presetId: { type: 'string' },
+            summary: {
+              type: 'string',
+              description: 'The headline rules that differ from Baseball'
+            },
+            rules: { $ref: '#/components/schemas/GameRules' },
+            source: {
+              type: 'object',
+              description:
+                'Where each switch came from: `level` (league, season, division, team, game, or null for the Baseball default) and `kind` (preset, override or default).',
+              additionalProperties: {
+                type: 'object',
+                required: ['level', 'kind'],
+                properties: {
+                  level: {
+                    type: ['string', 'null'],
+                    enum: ['league', 'season', 'division', 'team', 'game', null]
+                  },
+                  kind: {
+                    type: 'string',
+                    enum: ['preset', 'override', 'default']
+                  }
+                }
+              }
+            }
+          }
+        },
+        DivisionPair: divisionPairSchema,
+        GameRulesForGame: {
+          type: 'object',
+          required: [
+            'presetId',
+            'rules',
+            'homeRunLimit',
+            'runsPerHalfInning',
+            'exhibition',
+            'pending',
+            'choices',
+            'divisions'
+          ],
+          description:
+            "The rules one game is played under: the home team's division chain for the shared switches (with the game's home-run limit for the home team and its run limit), each team's home-run limit after the season's division pair, whether the pair makes it an exhibition, the choices it leaves still to answer, and each side's division and class.",
+          properties: {
+            presetId: { type: 'string' },
+            rules: { $ref: '#/components/schemas/GameRules' },
+            homeRunLimit: {
+              type: 'object',
+              required: ['home', 'away'],
+              properties: {
+                home: { type: ['integer', 'null'] },
+                away: { type: ['integer', 'null'] }
+              }
+            },
+            runsPerHalfInning: { type: ['object', 'null'] },
+            exhibition: { type: 'boolean' },
+            pending: {
+              type: 'array',
+              items: { type: 'string', enum: ['homeRuns', 'runLimit'] }
+            },
+            choices: gameChoicesSchema,
+            divisions: {
+              type: 'object',
+              required: ['home', 'away'],
+              properties: {
+                home: gameDivisionSchema,
+                away: gameDivisionSchema
+              }
+            }
+          }
+        },
+        GameRulesAnswer: {
+          type: 'object',
+          required: ['locked', 'rules', 'summary', 'divisions'],
+          properties: {
+            locked: {
+              type: 'boolean',
+              description:
+                'True once the game has stored anything scored: its rules no longer follow its divisions, season or league.'
+            },
+            rules: { $ref: '#/components/schemas/GameRulesForGame' },
+            summary: {
+              type: 'string',
+              description:
+                "The headline rules that differ from Baseball, from the home team's side"
+            },
+            divisions: {
+              type: 'object',
+              required: ['home', 'away'],
+              properties: {
+                home: gameDivisionSchema,
+                away: gameDivisionSchema
+              }
             }
           }
         },
@@ -5667,6 +5835,9 @@ export function openApiDocument(version: string): OpenApiDocument {
             '`replayable` is whether anything TeamStation scored is stored ' +
             'for the game — a play carrying its `teamStation` record, or a ' +
             'recorded at-bat in progress — so it can be replayed. ' +
+            '`rules` is the `GameRulesForGame` the game folds with: its ' +
+            'locked rules once it has stored anything scored, else what it ' +
+            'resolves to now (`GET /games/{gameId}/rules`). ' +
             '`umpires` is null when league umpire management is off or no positions are required; otherwise it contains positions with stable slot, typeId, typeName, ordinal, required and person (a { userId, name, avatarUrl } or null; a tile\u2019s colour is a hash of `userId` alone), and `leagueId`, the game\u2019s league, only for a caller accepted into it (who may open its umpires\u2019 league cards), with `openable: true` on each person who still holds the league\u2019s umpire role (whose card that caller can open). Names are abbreviated.',
           security: [{}, { bearer: [] }],
           parameters: [gameIdParam],
@@ -5820,6 +5991,127 @@ export function openApiDocument(version: string): OpenApiDocument {
             },
             '401': { description: 'Authentication required' },
             '400': { description: 'Invalid includeUnused parameter' }
+          }
+        }
+      },
+      '/games/{gameId}/rules': {
+        get: {
+          summary: 'The rules a game is played under',
+          description:
+            "`rules` is the `GameRulesForGame` the game folds with: once it has stored anything scored (its first pitch), the rules it locked then (`locked: true`), whatever its divisions, season or league later set; before, what it resolves to now (`locked: false`). Each side resolves through the division its team plays the game for (else the game's own division, else the team's own levels), that division's season and league, the team and the game; the season's division pair decides the home-run limits, a run limit and whether the game is an exhibition, and leaves to game start what it says to choose (`pending`, answered by `PUT /games/{gameId}/rules/choices`). `summary` lists the headline rules that differ from Baseball. **Who may call:** anybody who can see the game; 404 otherwise.",
+          security: [{ bearer: [] }],
+          parameters: [gameIdParam],
+          responses: {
+            200: {
+              description:
+                "The game's rules, whether they are locked, their summary and each side's division",
+              content: {
+                'application/json': {
+                  schema: { $ref: '#/components/schemas/GameRulesAnswer' }
+                }
+              }
+            },
+            401: errorResponse,
+            404: errorResponse
+          }
+        },
+        put: {
+          summary: "Set or clear a game's own preset and overrides",
+          description:
+            "`gameRules` is the game's own preset and overrides, which apply to both sides over their divisions'; null clears them. Read leniently: an unknown preset, an unknown switch and a bad value are dropped. The game's choices stay. 409 once the game's rules are locked (its first pitch). **Who may call:** a site admin, an admin of either team, or an admin of the game's division or its league; anybody else who can see the game gets 403, and a game the caller cannot see 404. The game's readers are told, and its `updated_at` moves.",
+          security: [{ bearer: [] }],
+          parameters: [gameIdParam],
+          requestBody: {
+            required: true,
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['gameRules'],
+                  properties: {
+                    gameRules: {
+                      oneOf: [
+                        { $ref: '#/components/schemas/StoredGameRules' },
+                        { type: 'null' }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          responses: {
+            200: {
+              description:
+                "The game's rules, whether they are locked, their summary and each side's division",
+              content: {
+                'application/json': {
+                  schema: { $ref: '#/components/schemas/GameRulesAnswer' }
+                }
+              }
+            },
+            400: errorResponse,
+            401: errorResponse,
+            403: errorResponse,
+            404: errorResponse,
+            409: errorResponse
+          }
+        }
+      },
+      '/games/{gameId}/rules/choices': {
+        put: {
+          summary:
+            "Answer the rule choices a game's division pair leaves to game start",
+          description:
+            "`homeRuns` (`own`, `home`, `lower` or `higher`) and `runLimit` (true or false) answer the choices the season's division pair leaves to game start; what is not a valid answer is dropped, and an empty body clears them. The game's preset and overrides stay. 409 once the game's rules are locked (its first pitch). **Who may call:** a scorekeeper of either team, or a site admin, an admin of either team, or of the game's division or its league; anybody else who can see the game gets 403, and a game the caller cannot see 404. The game's readers are told, and its `updated_at` moves.",
+          security: [{ bearer: [] }],
+          parameters: [gameIdParam],
+          requestBody: {
+            required: true,
+            content: {
+              'application/json': {
+                schema: gameChoicesSchema
+              }
+            }
+          },
+          responses: {
+            200: {
+              description:
+                "The game's rules, whether they are locked, their summary and each side's division",
+              content: {
+                'application/json': {
+                  schema: { $ref: '#/components/schemas/GameRulesAnswer' }
+                }
+              }
+            },
+            401: errorResponse,
+            403: errorResponse,
+            404: errorResponse,
+            409: errorResponse
+          }
+        }
+      },
+      '/games/{gameId}/rules/reapply': {
+        post: {
+          summary: 'Re-lock a started game with the rules it resolves to now',
+          description:
+            "For a game whose rules are locked (409 otherwise): writes what it resolves to now, as after its league's rules changed, as its locked rules and division snapshot, and asks for its statistics to be built again. A scorer still holding the old rules has their next save refused with 409 `rulesChanged` and reads the game again. **Who may call:** a site admin, or an admin of the game's division, of either side's division when the game was locked, or of one of their leagues; anybody else who can see the game gets 403, and a game the caller cannot see 404. The game's readers are told, and its `updated_at` moves.",
+          security: [{ bearer: [] }],
+          parameters: [gameIdParam],
+          responses: {
+            200: {
+              description:
+                "The game's rules, whether they are locked, their summary and each side's division",
+              content: {
+                'application/json': {
+                  schema: { $ref: '#/components/schemas/GameRulesAnswer' }
+                }
+              }
+            },
+            401: errorResponse,
+            403: errorResponse,
+            404: errorResponse,
+            409: errorResponse
           }
         }
       },
@@ -6028,6 +6320,19 @@ export function openApiDocument(version: string): OpenApiDocument {
             'fixes its fence at the `fenceDistanceFt` it gives, else the one ' +
             'the game resolves to then, so a later division or league change ' +
             'never resizes its plays. ' +
+            "The post that first stores anything scored (the first pitch's " +
+            '`currentPlay`, a stored play) locks the game\u2019s rules: the ' +
+            '`rules` it carries, else what the game resolves to then. A post ' +
+            'that leaves the game storing nothing scored (the first pitch ' +
+            'taken back) releases them, as a reset does. A later post whose ' +
+            '`rules` fold otherwise than the locked ones (the switches, the ' +
+            'two home-run limits, the run limit, the pending choices) is ' +
+            "refused with 409 and `details: { stale: true, reason: 'rulesChanged', " +
+            'rules }`, `rules` being the locked rules, and writes nothing; one ' +
+            'that differs only in its preset id, exhibition flag, choices or ' +
+            'divisions, or carries no `rules`, is accepted. ' +
+            'A person\u2019s request whose x-teamstation-protocol is below 8, for a game whose rules do not fold like Baseball (its locked rules, else what it resolves to), receives 503 with reason updateRequired; API keys and machine actors are exempt.' +
+            ' ' +
             'The stats builder counts batting and pitching lines from these ' +
             'plays. Every counted play needs `about.inning`, ' +
             '`about.halfInning`, `matchup.pitcher`, `count.outs` and ' +
@@ -6140,6 +6445,16 @@ export function openApiDocument(version: string): OpenApiDocument {
                         "a game's first plays fixes its fence at this one. " +
                         'Anything but whole feet from 1 to 600 is ignored, ' +
                         "and the game's resolved fence is fixed instead."
+                    },
+                    rules: {
+                      $ref: '#/components/schemas/GameRulesForGame',
+                      description:
+                        'The rules the plays were folded with, as the server ' +
+                        'served them for the game. The post that first stores ' +
+                        'anything scored locks them; a later post whose rules ' +
+                        'fold otherwise is refused 409 with `details.reason` ' +
+                        "'rulesChanged' and `details.rules`, the locked rules. " +
+                        'Rules that do not read are ignored, as a post without them.'
                     },
                     scoringMutation: scoringMutationSchema,
                     scoringHistory: {
@@ -6260,7 +6575,8 @@ export function openApiDocument(version: string): OpenApiDocument {
         get: {
           summary: "A game's plays",
           description:
-            'The stored plays in `atBatIndex` order. The x-teamstation-scoring header lists comma-separated capabilities. Reads and writes require deferred-lineups-v1 for deferred lineup changes and live-scoring-v1 for interrupted endings, fielder’s choice calls recorded one runner at a time, and newly recorded dropped-third-strike advances. Unsupported clients receive 409 and an update message. Version 4 and 5 records retain their by-team envelopes on the wire. Override-slot or pitcher-less override actions require x-teamstation-protocol 5 or newer; older or missing app versions receive 503 with reason updateRequired. API keys and machine actors are exempt from that protocol-version check.',
+            'The stored plays in `atBatIndex` order. The x-teamstation-scoring header lists comma-separated capabilities. Reads and writes require deferred-lineups-v1 for deferred lineup changes and live-scoring-v1 for interrupted endings, fielder’s choice calls recorded one runner at a time, and newly recorded dropped-third-strike advances. Unsupported clients receive 409 and an update message. Version 4 and 5 records retain their by-team envelopes on the wire. Override-slot or pitcher-less override actions require x-teamstation-protocol 5 or newer; older or missing app versions receive 503 with reason updateRequired. API keys and machine actors are exempt from that protocol-version check. ' +
+            'A person\u2019s request whose x-teamstation-protocol is below 8, for a game whose rules do not fold like Baseball (its locked rules, else what it resolves to), receives 503 with reason updateRequired; API keys and machine actors are exempt.',
           security: [{ bearer: [] }],
           parameters: [
             gameIdParam,
@@ -6269,8 +6585,7 @@ export function openApiDocument(version: string): OpenApiDocument {
               in: 'header',
               required: false,
               schema: { type: 'integer' },
-              description:
-                'Version 5 or newer for games with override-slot or pitcher-less override actions.'
+              description: `Version 5 or newer for games with override-slot or pitcher-less override actions; ${MINIMUM_GAME_RULES_PROTOCOL} or newer for a game whose rules do not fold like Baseball.`
             }
           ],
           responses: {
@@ -7302,6 +7617,8 @@ export function openApiDocument(version: string): OpenApiDocument {
             'Replay source with override-slot or pitcher-less corrections requires ' +
             'x-teamstation-protocol 5 or newer; older or missing versions receive ' +
             '503 with reason updateRequired. API keys and machine actors are exempt. Rendered board and line views remain compatible. ' +
+            'A person\u2019s request whose x-teamstation-protocol is below 8, for a game whose rules do not fold like Baseball (its locked rules, else what it resolves to), receives 503 with reason updateRequired; API keys and machine actors are exempt.' +
+            ' ' +
             'No query preserves the totals response used by installed clients.',
           security: [{ bearer: [] }],
           parameters: [

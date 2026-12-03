@@ -18,6 +18,7 @@ import {
   TeamStationClient
 } from '../../common/api'
 import { HttpError } from '../../common/errors'
+import type { GameRulesForGame } from '../../common/gameRules/forGame'
 import type { GameSocket } from '../../common/gameSocket'
 import type { StoredGame } from '../../common/scoring/session'
 import type { SwapDocumentsEffect } from '../../common/scoring/swapDocuments'
@@ -453,8 +454,9 @@ export class CachingClient extends TeamStationClient {
       },
       // The game and its rosters from the phone's copy; its plays from the
       // server, past this client, which answers the phone's copy while a save
-      // of them is queued.
-      rebuildEvents: async (gameId, log, signal) => {
+      // of them is queued. Folded with `rules` when the queue names them (the
+      // rules a game locked), else the copy's.
+      rebuildEvents: async (gameId, log, signal, rules?: GameRulesForGame) => {
         const kept = async <T>(
           path: string,
           cleaner: Cleaner<T>
@@ -463,28 +465,33 @@ export class CachingClient extends TeamStationClient {
           return key == null ? undefined : await this.cached(key, cleaner)
         }
         const id = encodeURIComponent(gameId)
-        return await rebuildGameEvents(gameId, log, {
-          game: async () => await kept(`/games/${id}`, asGameDetail),
-          roster: async teamId => {
-            const path = `/teams/${encodeURIComponent(teamId)}/roster`
-            return (
-              (await kept(
-                `${path}?includeFullNames=true`,
-                asArray(asRosterEntry)
-              )) ?? (await kept(path, asArray(asRosterEntry)))
-            )
+        return await rebuildGameEvents(
+          gameId,
+          log,
+          {
+            game: async () => await kept(`/games/${id}`, asGameDetail),
+            roster: async teamId => {
+              const path = `/teams/${encodeURIComponent(teamId)}/roster`
+              return (
+                (await kept(
+                  `${path}?includeFullNames=true`,
+                  asArray(asRosterEntry)
+                )) ?? (await kept(path, asArray(asRosterEntry)))
+              )
+            },
+            defaults: async game =>
+              await untilAborted(defaultsOf(this, game), signal),
+            server: async () =>
+              await super.request(
+                'GET',
+                `/games/${id}/events`,
+                asStoredGameAnswer,
+                undefined,
+                signal == null ? {} : { signal }
+              )
           },
-          defaults: async game =>
-            await untilAborted(defaultsOf(this, game), signal),
-          server: async () =>
-            await super.request(
-              'GET',
-              `/games/${id}/events`,
-              asStoredGameAnswer,
-              undefined,
-              signal == null ? {} : { signal }
-            )
-        })
+          rules
+        )
       },
       olderSave: async (gameId, foldVersion, signal) => {
         const id = encodeURIComponent(gameId)
