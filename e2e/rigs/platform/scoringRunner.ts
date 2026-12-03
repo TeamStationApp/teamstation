@@ -1,0 +1,151 @@
+import type { TeamStationClient } from '../../../src/common/api'
+import type { FixtureManifest } from '../../core/fixtures'
+import type { HarnessContext } from '../../core/spec'
+
+/**
+ * A scorer on the web scoring screen of a fresh `scoring-game` world, in this
+ * surface's browser, with the first visitor walked to first base: what the
+ * runner-play scenarios start from. Every step acts through maestro-d on the
+ * screen; the game's stored events are read back through the API as the
+ * scorer, which is what each step waits on.
+ */
+export interface ScoringRunner {
+  m: any
+  world: FixtureManifest
+  game: string
+  api: TeamStationClient
+  /** The game's stored events. */
+  read: () => Promise<any>
+  /** The stored at-bat in progress. */
+  current: () => Promise<any>
+  /** The in-progress at-bat's TeamStation actions, as stored. */
+  actions: () => Promise<number>
+  /** Waits up to 15 s for `check`, failing with `label`. */
+  wait: (label: string, check: () => Promise<boolean>) => Promise<void>
+  tap: (text: string) => Promise<void>
+  /** Undo, until the stored actions are back to `count`. */
+  undo: (count: number) => Promise<void>
+  /** Drags the runner (`Visitor 01`) to a screen point. */
+  drag: (point?: string) => Promise<void>
+  /** Drags the runner to second base's side and picks `reason`. */
+  choose: (reason: string) => Promise<void>
+  /** Taps a pitch button and waits for it to be stored. */
+  sendPitch: (label: string) => Promise<void>
+}
+
+/** The phone window the web-chromium rows are scored in. */
+export const SCORING_WINDOW = { width: 390, height: 844 }
+
+export const pause = async (ms: number): Promise<void> => {
+  await new Promise(resolve => setTimeout(resolve, ms))
+}
+
+/** The last pitch of a stored at-bat. */
+export function lastPitch(play: any): any {
+  return (play?.playEvents ?? []).filter((p: any) => p.isPitch).at(-1)
+}
+
+/**
+ * Opens this surface's browser at `path` on the stack, signed in as the
+ * world's scorer: the phone's own browser on web-safari-ios, this machine's
+ * browser at a phone's size on web-chromium.
+ */
+export async function openSignedIn(
+  ctx: HarnessContext,
+  path: string
+): Promise<any> {
+  const origin = ctx.stack.origin
+  const phone = ctx.surface === 'web-safari-ios'
+  const m = phone
+    ? await ctx.mobileBrowser('phone', `${origin}/sign-in`)
+    : (await ctx.browser(SCORING_WINDOW)).m
+  if (!phone) await m.openLink({ link: `${origin}/sign-in` })
+  await ctx.signIn('scorer', m)
+  await m.openLink({
+    link: `${origin}${path}`,
+    ...(phone ? { browser: true } : {})
+  })
+  return m
+}
+
+/** The scorer's API client on the stack, signed in through the API. */
+export async function scorerApi(
+  ctx: HarnessContext,
+  world: FixtureManifest
+): Promise<TeamStationClient> {
+  const { TeamStationClient: Client } = await import('../../../src/common/api')
+  const { signInTestAccount } =
+    await import('../../../src/test/passwordFixtures')
+  const baseUrl = `${ctx.stack.origin}/api/v1`
+  return new Client({
+    baseUrl,
+    token: await signInTestAccount(baseUrl, world.accounts.scorer)
+  })
+}
+
+/** Seeds a game, opens its scoring screen and puts the first visitor on first. */
+export async function openScoringRunner(
+  ctx: HarnessContext
+): Promise<ScoringRunner> {
+  const world = await ctx.fixture('scoring-game')
+  const game = world.ids.game
+  const api = await scorerApi(ctx, world)
+  const m = await openSignedIn(ctx, `/games/${game}/score`)
+  const read = async (): Promise<any> => await api.gameEvents(game)
+  const current = async (): Promise<any> => (await read()).currentPlay
+  const actions = async (): Promise<number> =>
+    ((await current())?.teamStation?.actions ?? []).length
+  const wait = async (
+    label: string,
+    check: () => Promise<boolean>
+  ): Promise<void> => {
+    const until = Date.now() + 15000
+    while (!(await check())) {
+      if (Date.now() > until) throw new Error(`Timed out: ${label}`)
+      await pause(100)
+    }
+  }
+  const tap = async (text: string): Promise<void> => {
+    await m.tapOn({ text })
+  }
+  const drag = async (point = '39%,44.5%'): Promise<void> => {
+    await m.dragAndDrop({
+      from: { text: '^Visitor 01$', index: 0 },
+      to: { point },
+      holdDuration: 500,
+      duration: 1800
+    })
+  }
+  const runner: ScoringRunner = {
+    m,
+    world,
+    game,
+    api,
+    read,
+    current,
+    actions,
+    wait,
+    tap,
+    drag,
+    undo: async count => {
+      await tap('^Undo.*')
+      await wait('Undo persisted', async () => (await actions()) === count)
+      await pause(400)
+    },
+    choose: async reason => {
+      await drag()
+      await tap(`^${reason}$`)
+    },
+    sendPitch: async label => {
+      const before = await actions()
+      await tap(`^${label}$`)
+      await wait('pitch persisted', async () => (await actions()) !== before)
+      await pause(450)
+    }
+  }
+  await m.assertVisible({ text: '^Ball$', timeout: 30000 })
+  // A fresh game: four balls put the first visitor on first base.
+  for (let i = 0; i < 4; i++) await runner.sendPitch('Ball')
+  await m.assertVisible({ text: '^Visitor 01$', timeout: 15000 })
+  return runner
+}
