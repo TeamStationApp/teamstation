@@ -248,6 +248,11 @@ async function sendCredentials(
   await typeIntoField(device, EMAIL_FIELD, account.email, focus)
   await typeIntoField(device, PASSWORD_FIELD, account.password, focus)
   if (await visible(device, mark, 2000)) return
+  // Safari's form toolbar (Previous, Next, Done) and its keyboard cover the
+  // form's button on a phone, and a Device Farm iPhone's driver hides the
+  // keyboard but not the toolbar. Its Done puts both away and sends nothing.
+  if (await formToolbarUp(device))
+    await device.tapOn({ id: 'Done' }).catch(() => undefined)
   if (await onCloudAndroid(device)) {
     // Appium's hideKeyboard sends the app behind the launcher on a Device
     // Farm Android phone; the keyboard's action key in the password field

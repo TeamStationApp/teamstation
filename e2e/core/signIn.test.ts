@@ -50,6 +50,12 @@ interface FormOptions {
   /** Safari's form toolbar is up over the code view: taps on the page are lost until its Done is tapped. */
   formToolbar?: boolean
   /**
+   * Safari's form toolbar comes up with the keyboard once a field is typed
+   * into, and the driver's hideKeyboard leaves it up (a Device Farm iPhone):
+   * it covers the form's "Sign in", whose tap is lost until its Done.
+   */
+  toolbarOnTyping?: boolean
+  /**
    * A server-rendered page in Safari that runs its script only after this
    * long: taps until then do nothing, and an address typed before then is
    * not the page's, so "Send me a sign-in code" stays disabled until one is
@@ -198,7 +204,12 @@ function fakeForm(options: FormOptions = {}): {
         toolbarUp = false
         return
       }
-      if (toolbarUp && selector.text != null) return
+      if (
+        toolbarUp &&
+        selector.text != null &&
+        (options.toolbarOnTyping !== true || find(selector.text) === 'Sign in')
+      )
+        return
       if (
         coversPassword() &&
         (selector.id === PASSWORD_FIELD.id || selector.text === 'Password')
@@ -247,6 +258,7 @@ function fakeForm(options: FormOptions = {}): {
     },
     inputText: async ({ text }: { text: string }) => {
       keyboardUp = true
+      if (options.toolbarOnTyping === true) toolbarUp = true
       if (state.focused === 'email') state.email += text
       if (state.focused === 'email' && live()) pageEmail += text
       if (state.focused === 'password') state.password += text
@@ -534,6 +546,16 @@ describe('signing in on any surface', function () {
     expect(state.view).equals('home')
     expect(state.sent).deep.equals([
       { email: ACCOUNT.email, password: ACCOUNT.password }
+    ])
+  })
+
+  it('puts away Safari\'s form toolbar a hidden keyboard leaves over "Sign in" before tapping it', async function () {
+    const { device, state } = fakeForm({ cloud: true, toolbarOnTyping: true })
+    await signInOnAnySurface(device, ACCOUNT)
+    expect(state.view).equals('home')
+    expect(state.sends).equals(1)
+    expect(state.signInTaps).deep.equals([
+      { text: 'Sign in', below: { id: PASSWORD_FIELD.id } }
     ])
   })
 
