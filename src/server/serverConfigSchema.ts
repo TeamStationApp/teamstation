@@ -466,7 +466,8 @@ export const asServerConfig = asObject({
    * once Apple has granted the notification-filtering entitlement: group
    * messages then go to iPhones as alerts the app may hide, rather than as
    * background pushes. `logFile` also writes every message, one JSON line
-   * each, for a development seat or an end-to-end test to replay.
+   * each, for a development seat or an end-to-end test to replay;
+   * `logOnly` writes them there and sends none on, for an end-to-end stack.
    * `chatHoldSeconds` is how long a chat post waits before it wakes anybody,
    * so a member who reads it in the app meanwhile is not notified; an
    * end-to-end stack sets it low.
@@ -497,6 +498,7 @@ export const asServerConfig = asObject({
       ),
       iosFiltering: asOptional(asBoolean, false),
       logFile: asOptional(asString, ''),
+      logOnly: asOptional(asBoolean, false),
       chatHoldSeconds: asOptional(asNumber, 15)
     })
   ),
