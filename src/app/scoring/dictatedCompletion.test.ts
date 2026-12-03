@@ -1,6 +1,8 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { rulesForGame } from '../../common/gameRules/forGame'
+import { PRESETS } from '../../common/gameRules/presets'
 import type {
   DictatedAction as ScoringAction,
   Direction
@@ -2974,10 +2976,21 @@ describe('strike three in a sentence', function () {
   })
 
   it('is the strikeout by itself when the third strike hit the batter: an out sent after it is dropped', function () {
+    // Only a game whose rules count a batter's own ball as a strike with two
+    // strikes (ownBallStrikeWithTwoStrikes) strikes him out on it.
+    const start = game()
+    const own = {
+      presetId: 'baseball' as const,
+      rules: { ...PRESETS.baseball.rules, ownBallStrikeWithTwoStrikes: true }
+    }
+    start.session.gameData.rules = rulesForGame({
+      homeRules: own,
+      awayRules: own
+    })
     const state = settle(
       sayAs(
         'Foul ball. Swing and a miss. He hits himself with the ball, strike three.',
-        game(),
+        start,
         { type: 'pitch', call: 'F' },
         { type: 'pitch', call: 'S' },
         { type: 'pitch', call: 'U' },
