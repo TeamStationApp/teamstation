@@ -433,6 +433,65 @@ describe('a save of plays an older build queued', function () {
       })
     ).equals(true)
   })
+  it('holds a pre-7 save where either copy holds an action only fold 7 reads, and lets a baseball game’s go', async function () {
+    const store = memoryStore()
+    const scorer = await ScoringSession.open(store, game.id, context)
+    applied(scorer, [ball])
+    await scorer.flush()
+    const plain = copied(store.games.get(game.id)!)
+    for (const action of [
+      { type: 'batteryEvent', kind: 'illegal_pitch' },
+      { type: 'result', eventType: 'hit_by_pitch', inZone: true },
+      { type: 'pitch', call: 'U' },
+      {
+        type: 'runnerMovement',
+        runner: 101,
+        to: '1B',
+        out: true,
+        reason: 'Left Base Early'
+      }
+    ]) {
+      const changed = copied(plain)
+      const record = changed.currentPlay as unknown as {
+        teamStation: { actions: unknown[] }
+      }
+      record.teamStation.actions.push(action)
+      expect(
+        await olderSaveFoldsAlike(6, {
+          held: async () => changed,
+          server: unread
+        }),
+        JSON.stringify(action)
+      ).equals(false)
+      expect(
+        await olderSaveFoldsAlike(6, {
+          held: async () => plain,
+          server: async () => changed
+        }),
+        JSON.stringify(action)
+      ).equals(false)
+    }
+    // A baseball game holds none of them: its fold-6 save goes as queued.
+    expect(
+      await olderSaveFoldsAlike(6, {
+        held: async () => plain,
+        server: async () => plain
+      })
+    ).equals(true)
+    const served = await servedGame()
+    expect(
+      await olderSaveFoldsAlike(6, {
+        held: async () => undefined,
+        server: async () => copied(served.games.get(game.id)!)
+      })
+    ).equals(true)
+    // A save queued at fold 7 is read as this build reads it.
+    expect(FOLD_VERSION).equals(7)
+    expect(
+      await olderSaveFoldsAlike(7, { held: unread, server: unread })
+    ).equals(true)
+  })
+
   it('throws a server read that failed, for the queue to try again', async function () {
     const server = memoryStore()
     const scorer = await ScoringSession.open(server, game.id, context)
