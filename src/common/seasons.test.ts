@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { resolveGameRules } from './gameRules/resolve'
 import {
   asCreateSeason,
   asSeasonDetail,
@@ -156,5 +157,101 @@ describe('season cleaners', () => {
     expect(refusal(() => asUpdateSeason({ timezone: 'Nowhere/Else' }))).equals(
       'Choose a valid timezone'
     )
+  })
+
+  it('takes the Game Rules and division pairs an edit sends exactly, null kept', () => {
+    expect(
+      asUpdateSeason({ gameRules: null, divisionPairs: null })
+    ).deep.equals({ gameRules: null, divisionPairs: null })
+    const pair = {
+      a: 'div_a',
+      b: 'div_b',
+      homeRuns: 'lower',
+      runLimit: { runs: 5 },
+      exhibition: false
+    }
+    expect(
+      asUpdateSeason({
+        gameRules: { preset: 'ipride.C', overrides: { homeRunLimit: 2 } },
+        divisionPairs: [pair]
+      })
+    ).deep.equals({
+      gameRules: { preset: 'ipride.C', overrides: { homeRunLimit: 2 } },
+      divisionPairs: [pair]
+    })
+    // Neither a preset nor an override is none.
+    expect(asUpdateSeason({ gameRules: { overrides: {} } })).deep.equals({
+      gameRules: null
+    })
+  })
+
+  it('refuses Game Rules or division pairs that do not clean exactly', () => {
+    for (const [body, message] of [
+      [
+        { gameRules: { overrides: { homeRunLimit: 2, stealing: 'yes' } } },
+        'gameRules.overrides.stealing is not valid'
+      ],
+      [
+        { gameRules: { preset: 'cricket' } },
+        'gameRules.preset is not a preset'
+      ],
+      [
+        { gameRules: { preset: 'ipride.C', choices: { homeRuns: 'lower' } } },
+        'gameRules.choices is not a field here'
+      ],
+      [
+        {
+          divisionPairs: [
+            { a: 'div_a', b: 'div_b', homeRuns: 'lower', runLimit: { runs: 5 } }
+          ]
+        },
+        'divisionPairs[0].exhibition is not valid'
+      ],
+      [{ divisionPairs: 'none' }, 'divisionPairs must be an array or null']
+    ] as const)
+      expect(() => asUpdateSeason(body), JSON.stringify(body)).throws(
+        TypeError,
+        message
+      )
+  })
+
+  it('reads a season’s Game Rules, pairs and resolved rules when sent', () => {
+    const resolved = resolveGameRules([
+      { level: 'season', stored: { preset: 'ipride.C' } }
+    ])
+    const pair = {
+      a: 'div_a',
+      b: 'div_b',
+      homeRuns: 'choose',
+      runLimit: 'off',
+      exhibition: true
+    }
+    const read = asSeasonDetail({
+      ...summary,
+      league: { id: 'lea_metro', name: 'Metro', logoUrl: null },
+      canManage: true,
+      gameRules: { preset: 'ipride.C' },
+      divisionPairs: [pair],
+      resolvedGameRules: { ...resolved, summary: 'Count starts 1-1' }
+    })
+    expect(read.gameRules).deep.equals({ preset: 'ipride.C' })
+    expect(read.divisionPairs).deep.equals([pair])
+    expect(read.resolvedGameRules?.presetId).equals('ipride.C')
+    expect(read.resolvedGameRules?.source.homeRunLimit).deep.equals({
+      level: 'season',
+      kind: 'preset'
+    })
+    const none = asSeasonDetail({
+      ...summary,
+      league: { id: 'lea_metro', name: 'Metro', logoUrl: null },
+      canManage: true,
+      gameRules: null,
+      divisionPairs: null,
+      // An answer this app cannot read is left out, never refused.
+      resolvedGameRules: { presetId: 'cricket' }
+    })
+    expect(none.gameRules).equals(null)
+    expect(none.divisionPairs).equals(null)
+    expect('resolvedGameRules' in none).equals(false)
   })
 })

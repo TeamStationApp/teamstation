@@ -14,6 +14,7 @@ import { readSnapshot } from '../db/readSnapshot'
 import { atBatOf } from '../events/atBatInProgress'
 import { pregameFold } from '../events/currentPlay'
 import { playForWire } from '../events/wireRecords'
+import { loadGameRules } from '../gameRules/loadGameRules'
 import {
   boardTimeline,
   computeBoardTimeline
@@ -28,8 +29,8 @@ import { namedScoringGame } from './openRow'
  * `source` is named as the public reads it, as the events read is, and
  * `readerNames` lists apart whom `options.reader` may read in full: the
  * client names them so (`withReaderNames`), keeping the public label for the
- * replay diamond. The boxes are made from the source so named. `board` and
- * `line` are the public timelines.
+ * replay diamond. The boxes are made from the source so named, folded with
+ * the game's rules. `board` and `line` are the public timelines.
  */
 export async function gameStatistics(
   db: Kysely<Database>,
@@ -90,7 +91,8 @@ export async function gameStatistics(
         startAt:
           game.start_at instanceof Date
             ? game.start_at.toISOString()
-            : game.start_at
+            : game.start_at,
+        rules: await loadGameRules(trx, gameId)
       },
       withReaderNames(source, readerNames)
     )

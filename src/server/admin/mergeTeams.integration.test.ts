@@ -1108,6 +1108,138 @@ describe('merging two rows that are one team', function () {
     }
   })
 
+  it('gives a survivor without Game Rules the other team’s, whatever its Playing Time Rules, and keeps its own', async function () {
+    if (db == null) this.skip()
+    const loose: PlayingTimeRules = {
+      ...DEFAULT_PLAYING_TIME_RULES,
+      continuousBatting: true
+    }
+    const iprideA = { preset: 'ipride.A' }
+    const iprideC = { preset: 'ipride.C' }
+    const read = async (
+      id: string
+    ): Promise<{ playing_time_rules: unknown; game_rules: unknown }> =>
+      await db!
+        .selectFrom('teams')
+        .select(['playing_time_rules', 'game_rules'])
+        .where('id', '=', id)
+        .executeTakeFirstOrThrow()
+    // [own Playing Time Rules, own Game Rules, other's Game Rules, kept Game Rules]
+    for (const [ownPlaying, own, other, kept] of [
+      [null, null, iprideC, iprideC],
+      [loose, null, iprideC, iprideC],
+      [loose, iprideA, iprideC, iprideA],
+      [null, iprideA, null, iprideA],
+      [null, null, null, null]
+    ] as const) {
+      const from = makeId('team')
+      const into = makeId('team')
+      await db
+        .insertInto('teams')
+        .values([
+          {
+            id: from,
+            name: 'Copy Mets',
+            kind: 'external',
+            game_rules: other == null ? null : JSON.stringify(other)
+          },
+          {
+            id: into,
+            name: 'Mets',
+            kind: 'full',
+            playing_time_rules:
+              ownPlaying == null ? null : JSON.stringify(ownPlaying),
+            game_rules: own == null ? null : JSON.stringify(own)
+          }
+        ])
+        .execute()
+      await mergeTeams(db, { fromTeamId: from, intoTeamId: into, apply: true })
+      const label = JSON.stringify([ownPlaying, own, other])
+      const survivor = await read(into)
+      expect(survivor.game_rules, label).deep.equals(kept)
+      expect(survivor.playing_time_rules, label).deep.equals(ownPlaying)
+    }
+  })
+
+  it('tells the screens of the survivor’s own unlocked games around now when it takes the other team’s Game Rules, and none where it keeps its own', async function () {
+    if (db == null) this.skip()
+    const hour = 60 * 60 * 1000
+    const now = Date.now()
+    for (const own of [null, { preset: 'ipride.A' }]) {
+      const from = makeId('team')
+      const into = makeId('team')
+      const rival = makeId('team')
+      await db
+        .insertInto('teams')
+        .values([
+          {
+            id: from,
+            name: 'Copy Cubs',
+            kind: 'external',
+            game_rules: JSON.stringify({ preset: 'ipride.C' })
+          },
+          {
+            id: into,
+            name: 'Cubs',
+            kind: 'full',
+            game_rules: own == null ? null : JSON.stringify(own)
+          },
+          { id: rival, name: 'Reds', kind: 'full' }
+        ])
+        .execute()
+      // Its own games: one later today, one locked at its first pitch an
+      // hour ago, and one long over.
+      const open = makeId('game')
+      const locked = makeId('game')
+      const over = makeId('game')
+      await db
+        .insertInto('games')
+        .values([
+          {
+            id: open,
+            home_team_id: into,
+            away_team_id: rival,
+            start_at: new Date(now + hour),
+            status: 'scheduled'
+          },
+          {
+            id: locked,
+            home_team_id: rival,
+            away_team_id: into,
+            start_at: new Date(now - hour),
+            status: 'inProgress',
+            locked_at: new Date(now - hour),
+            locked_rules: JSON.stringify({ presetId: 'ipride.A' })
+          },
+          {
+            id: over,
+            home_team_id: into,
+            away_team_id: rival,
+            start_at: new Date(now - 30 * 24 * hour),
+            status: 'scheduled'
+          }
+        ])
+        .execute()
+      const notices = await listenScreenScopes(db)
+      let games: Array<string | undefined> = []
+      try {
+        const mark = notices.mark()
+        await mergeTeams(db, {
+          fromTeamId: from,
+          intoTeamId: into,
+          apply: true
+        })
+        games = (await notices.since(mark)).map(payload => payload.gameId)
+      } finally {
+        await notices.close()
+      }
+      const label = JSON.stringify(own)
+      expect(games.includes(open), label).equals(own == null)
+      expect(games, label).not.includes(locked)
+      expect(games, label).not.includes(over)
+    }
+  })
+
   it('moves the team’s game plans to the survivor, keeping the survivor’s where both have one', async function () {
     if (db == null) this.skip()
     const from = makeId('team')

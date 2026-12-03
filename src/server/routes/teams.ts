@@ -56,6 +56,8 @@ import {
 } from '../events/videoCollections'
 import { videoSearchDetails } from '../events/videoSearchDetails'
 import { whyEmpty } from '../events/whyEmpty'
+import { needsRulesUpdate, RULES_UPDATE_MESSAGE } from '../gameRules/gate'
+import { loadGameRules } from '../gameRules/loadGameRules'
 import { resolvedFenceDistance } from '../games/fenceDistance'
 import { gameIsLive } from '../games/gameLive'
 import { gameAvailability } from '../games/rosterAvailability'
@@ -789,6 +791,9 @@ export function teamRoutes(
           ? withoutTotals(game.linescore)
           : game.linescore,
         fenceDistanceFt: Number(game.resolved_fence_distance_ft),
+        // The rules the game folds with: its locked ones once it has stored
+        // anything scored, else what it resolves to today.
+        rules: await loadGameRules(db, gameId),
         assignedRoles: {
           away: assigned?.get(game.away_team_id)?.get(actor!.userId) ?? [],
           home: assigned?.get(game.home_team_id)?.get(actor!.userId) ?? []
@@ -1194,6 +1199,18 @@ export function teamRoutes(
           )
         )
           throw updateRequired('Update TeamStation to replay this game.')
+        // An app that folds every game as Baseball would replay this source
+        // under the wrong rules.
+        if (
+          'source' in answer &&
+          (await needsRulesUpdate(
+            db,
+            gameId,
+            actor,
+            Number(req.header(PROTOCOL_HEADER))
+          ))
+        )
+          throw updateRequired(RULES_UPDATE_MESSAGE)
         res.json(answer)
         return
       }

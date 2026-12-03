@@ -10,9 +10,18 @@ import {
   TeamStationClient
 } from '../../common/api'
 import { HttpError } from '../../common/errors'
+import {
+  type GameRulesForGame,
+  rulesForGame
+} from '../../common/gameRules/forGame'
+import { type PresetId, PRESETS } from '../../common/gameRules/presets'
 import { BASEBALL_GAME_RULES } from '../../common/scoring/gameRules'
 import {} from '../../common/scoring/gumbo'
-import { ScoringSession } from '../../common/scoring/session'
+import {
+  type SaveChange,
+  ScoringSession,
+  type SessionLog
+} from '../../common/scoring/session'
 import { type Position, POSITIONS, setupOf } from '../../common/scoring/state'
 import { userIdOfGumbo } from '../../common/userId'
 import { deviceStorage } from '../platform/deviceStorage'
@@ -20,7 +29,9 @@ import { startingSetup, teamsOf } from './developmentSession'
 import {
   defaultsOf,
   DevelopmentScoringSource,
+  type GameReads,
   memoryStore,
+  rebuildGameEvents,
   ServerScoringSource
 } from './scoringSource'
 import { ServerClock } from './serverClock'
@@ -594,5 +605,242 @@ describe('the in-memory store', function () {
       plays: [],
       currentPlay: null
     })
+  })
+})
+
+describe('the server scoring source and the game’s rules', function () {
+  const rulesOf = (presetId: PresetId): GameRulesForGame =>
+    rulesForGame({
+      homeRules: { presetId, rules: PRESETS[presetId].rules },
+      awayRules: { presetId, rules: PRESETS[presetId].rules }
+    })
+  const iprideC = rulesOf('ipride.C')
+  const iprideA = rulesOf('ipride.A')
+  /** Ten players, for a game with ten fielders. */
+  const tenOf = (first: number): RosterEntry[] => [
+    ...roster(first),
+    asRosterEntry({
+      ...roster(first)[0],
+      userId: userIdOfGumbo(first + 9),
+      gumboId: first + 9,
+      shortName: `Player ${first + 9}`
+    })
+  ]
+  const away10 = tenOf(101)
+  const home10 = tenOf(201)
+  /** A client whose game is `served`, recording each change it is asked to save. */
+  function ruled(
+    served: () => typeof game,
+    defaults: (teamId: string) => Promise<DefaultLineup> = async () => none
+  ): { fake: TeamStationClient; saved: SaveChange[] } {
+    const store = memoryStore()
+    const { client: fake } = client(defaults, store)
+    const saved: SaveChange[] = []
+    fake.game = async () => served()
+    fake.roster = async id => (id === game.awayTeamId ? away10 : home10)
+    fake.saveGameEvents = async (gameId, change) => {
+      saved.push(change)
+      return await store.save(gameId, change)
+    }
+    return { fake, saved }
+  }
+
+  it('folds with the rules its game detail serves, and posts them', async function () {
+    const detail = { ...game, rules: iprideC }
+    const { fake, saved } = ruled(() => detail)
+    const session = await new ServerScoringSource(fake).open(
+      detail,
+      away10,
+      home10
+    )
+    expect(session.state.gameData.rules).deep.equals(iprideC)
+    expect(session.apply({ type: 'pitch', call: 'B' }).problems).deep.equals([])
+    await session.flush()
+    expect(saved).not.have.length(0)
+    for (const change of saved) expect(change.rules).deep.equals(iprideC)
+  })
+
+  it('opens a ten-fielder game with the default’s SF in the setup, and folds a Baseball game without one', async function () {
+    const tenth: DefaultLineup = {
+      lineup: {
+        batters: [101, 102, 103, 104, 105, 106, 107, 108, 109, 110].map(person),
+        defense: {
+          P: person(101),
+          C: person(102),
+          '1B': person(103),
+          '2B': person(104),
+          '3B': person(105),
+          SS: person(106),
+          LF: person(107),
+          CF: person(108),
+          RF: person(109),
+          SF: person(110)
+        }
+      },
+      fromGameId: 'g0',
+      setAt: '2026-09-28T12:00:00.000Z'
+    }
+    const defaults = async (teamId: string): Promise<DefaultLineup> =>
+      teamId === game.awayTeamId ? tenth : none
+    const detail = { ...game, rules: iprideC }
+    const { fake } = ruled(() => detail, defaults)
+    const session = await new ServerScoringSource(fake).open(
+      detail,
+      away10,
+      home10
+    )
+    const defense = session.state.liveData.boxscore.teams.away
+      .defense as Record<string, number | null>
+    expect(defense.SF).equals(110)
+    // Folded as Baseball, nine fielders: there is no SF.
+    const { fake: plain } = ruled(() => game, defaults)
+    const baseball = await new ServerScoringSource(plain).open(
+      game,
+      away10,
+      home10
+    )
+    expect(
+      baseball.state.liveData.boxscore.teams.away.defense
+    ).not.to.have.property('SF')
+  })
+
+  it('folds a detail with no rules as Baseball, and posts no rules for it', async function () {
+    const { fake, saved } = ruled(() => game)
+    const session = await new ServerScoringSource(fake).open(game, away, home)
+    expect(session.state.gameData.rules).deep.equals(BASEBALL_GAME_RULES)
+    expect(session.apply({ type: 'pitch', call: 'B' }).problems).deep.equals([])
+    await session.flush()
+    expect(saved).not.have.length(0)
+    for (const change of saved) expect(change).not.to.have.property('rules')
+  })
+
+  it('rebases on the rules a refusal names: re-reads the game, folds with its rules and posts them', async function () {
+    let detail = { ...game, rules: iprideC }
+    const { fake, saved } = ruled(() => detail)
+    const session = await new ServerScoringSource(fake).open(
+      detail,
+      away10,
+      home10
+    )
+    expect(session.apply({ type: 'pitch', call: 'B' }).problems).deep.equals([])
+    await session.flush()
+    // An admin re-applies the rules under the session: the game now serves
+    // iPride A, and the next save is refused as stale.
+    detail = { ...game, rules: iprideA }
+    const save = fake.saveGameEvents.bind(fake)
+    let refused = 0
+    fake.saveGameEvents = async (gameId, change, handoff) => {
+      if (refused === 0) {
+        refused++
+        saved.push(change)
+        throw new HttpError(
+          'conflict',
+          "This game's rules changed since it was opened",
+          { stale: true, reason: 'rulesChanged', rules: iprideA }
+        )
+      }
+      return await save(gameId, change, handoff)
+    }
+    expect(session.apply({ type: 'pitch', call: 'C' }).problems).deep.equals([])
+    await session.flush()
+    expect(refused).equals(1)
+    expect(saved.at(-2)?.rules).deep.equals(iprideC)
+    expect(saved.at(-1)?.rules).deep.equals(iprideA)
+    expect(session.state.gameData.rules).deep.equals(iprideA)
+    // Both pitches are kept, the second played again on the re-read game.
+    expect(session.actions).deep.equals([
+      { type: 'pitch', call: 'B' },
+      { type: 'pitch', call: 'C' }
+    ])
+    expect(session.pending).equals(0)
+  })
+
+  it('takes the refusal of a save with no rules, from a detail served without them, as one of rules: re-reads the game, folds with its rules and posts them', async function () {
+    // The phone's stored detail is from before Game Rules: no rules, so the
+    // session folds as Baseball and its saves carry none. The game is
+    // iPride C now, and the server refuses such a save with its rules.
+    let detail = game
+    const { fake, saved } = ruled(() => detail)
+    const session = await new ServerScoringSource(fake).open(
+      game,
+      away10,
+      home10
+    )
+    expect(session.state.gameData.rules).deep.equals(BASEBALL_GAME_RULES)
+    detail = { ...game, rules: iprideC }
+    const save = fake.saveGameEvents.bind(fake)
+    let refused = 0
+    fake.saveGameEvents = async (gameId, change, handoff) => {
+      if (change.rules === undefined) {
+        refused++
+        saved.push(change)
+        throw new HttpError(
+          'conflict',
+          "This game's rules changed since it was opened",
+          { stale: true, reason: 'rulesChanged', rules: iprideC }
+        )
+      }
+      return await save(gameId, change, handoff)
+    }
+    expect(session.apply({ type: 'pitch', call: 'B' }).problems).deep.equals([])
+    await session.flush()
+    expect(refused).greaterThan(0)
+    expect(saved[0]).not.to.have.property('rules')
+    expect(saved.at(-1)?.rules).deep.equals(iprideC)
+    expect(session.state.gameData.rules).deep.equals(iprideC)
+    // The pitch is kept, played again on the re-read game.
+    expect(session.actions).deep.equals([{ type: 'pitch', call: 'B' }])
+    expect(session.problem).equals(null)
+    expect(session.pending).equals(0)
+  })
+
+  it('rebuilds a queued log under the rules it is given, else the copy’s, and posts none when neither has any', async function () {
+    // The server's copy holds a ball, scored on this build.
+    const server = memoryStore()
+    const scorer = await ScoringSession.open(server, game.id, {
+      gamePk: game.id,
+      teams: teamsOf(game),
+      setup: startingSetup(game, away, home),
+      rules: BASEBALL_GAME_RULES
+    })
+    expect(scorer.apply({ type: 'pitch', call: 'B' }).problems).deep.equals([])
+    await scorer.flush()
+    const served = await server.load(game.id)
+    const log: SessionLog = {
+      actions: [
+        { type: 'pitch', call: 'B' },
+        { type: 'pitch', call: 'C' }
+      ],
+      times: [null, null]
+    }
+    const reads = (detail: typeof game): GameReads => ({
+      game: async () => detail,
+      roster: async (teamId: string) =>
+        teamId === game.awayTeamId ? away : home,
+      defaults: async () => ({}),
+      server: async () => served
+    })
+    const given = await rebuildGameEvents(
+      game.id,
+      log,
+      reads({ ...game, rules: iprideC }),
+      iprideA
+    )
+    expect(given?.rules).deep.equals(iprideA)
+    expect(given?.currentPlay?.playEvents).length(2)
+    const copy = await rebuildGameEvents(
+      game.id,
+      log,
+      reads({ ...game, rules: iprideC })
+    )
+    expect(copy?.rules).deep.equals(iprideC)
+    const bare = await rebuildGameEvents(game.id, log, reads(game))
+    expect(bare).not.equals(null)
+    expect(bare).not.to.have.property('rules')
+    // Given rules on a copy that carries none are posted.
+    expect(
+      (await rebuildGameEvents(game.id, log, reads(game), BASEBALL_GAME_RULES))
+        ?.rules
+    ).deep.equals(BASEBALL_GAME_RULES)
   })
 })
