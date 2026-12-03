@@ -35,6 +35,7 @@ import { MAX_CAMERAS, MAX_GAME_CAMERAS } from './live/streamKeys'
 import { MAX_QUERY_LENGTH } from './routes/graphql'
 import { gameApprovalPaths } from './schedule/gameApprovalOpenApi'
 import { schedulingSetupPaths } from './scheduler/schedulingSetupOpenApi'
+import { seasonPaths } from './seasons/openApi'
 import { tessPaths } from './tess/openApi'
 import { umpireAvailabilitySchema, umpirePaths } from './umpires/openApi'
 import { nullableGumboIdSchema, userIdSchema } from './userIdSchema'
@@ -3724,6 +3725,7 @@ export function openApiDocument(version: string): OpenApiDocument {
     },
     paths: {
       ...creationPaths(errorResponse),
+      ...seasonPaths(errorResponse),
       ...gameApprovalPaths(errorResponse),
       ...umpirePaths(errorResponse),
       ...tessPaths(errorResponse),

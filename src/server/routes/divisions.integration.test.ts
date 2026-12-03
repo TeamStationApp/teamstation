@@ -303,6 +303,16 @@ describe('GET /divisions', function () {
     }
   }
 
+  /** Inland's season, which its league gave it. */
+  const inlandSeason = async (): Promise<string> =>
+    (
+      await db!
+        .selectFrom('divisions')
+        .select('season_id')
+        .where('id', '=', inland)
+        .executeTakeFirstOrThrow()
+    ).season_id!
+
   /** The signed league picture the list gives Inland. */
   const inlandPicture = (body: unknown): string =>
     String(
@@ -325,6 +335,7 @@ describe('GET /divisions', function () {
     endsOn: '2026-06-30',
     logoUrl: null,
     leaguePictureUrl: null,
+    season: null,
     teams: 3,
     games: 2,
     videos: 0
@@ -358,6 +369,7 @@ describe('GET /divisions', function () {
           endsOn: '2026-05-31',
           logoUrl: null,
           leaguePictureUrl: null,
+          season: null,
           teams: 2,
           games: 1,
           videos: 0
@@ -373,6 +385,8 @@ describe('GET /divisions', function () {
           endsOn: '2025-05-31',
           logoUrl: null,
           leaguePictureUrl: inlandPicture(admin.body),
+          // A league division's season: its own, named as it is.
+          season: { id: await inlandSeason(), name: 'Inland League 2025' },
           teams: 1,
           games: 0,
           videos: 0
@@ -398,6 +412,30 @@ describe('GET /divisions', function () {
     expect((await list(TEAM_ADMIN)).body).deep.equals([])
     expect((await list(OUTSIDER)).body).deep.equals([])
     expect((await list(null)).status).equals(401)
+  })
+
+  it("carries each division's season, and the end that applies to it", async function () {
+    const season = await inlandSeason()
+    await db!
+      .updateTable('seasons')
+      .set({ name: 'Inland Spring', ends_on: '2025-06-15' })
+      .where('id', '=', season)
+      .execute()
+    try {
+      const inlandRow = (await list(ADMIN)).body.find(
+        (division: { id: string }) => division.id === inland
+      )
+      expect(inlandRow).deep.include({
+        season: { id: season, name: 'Inland Spring' },
+        endsOn: '2025-06-15'
+      })
+    } finally {
+      await db!
+        .updateTable('seasons')
+        .set({ name: 'Inland League 2025', ends_on: '2025-05-31' })
+        .where('id', '=', season)
+        .execute()
+    }
   })
 
   it('narrows to the divisions the teams asked for play in', async function () {

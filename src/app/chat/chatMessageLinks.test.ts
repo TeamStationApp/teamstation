@@ -362,9 +362,15 @@ describe('chat message links', () => {
       ['/groups/league/lea_1/scheduler/seasons/sea_1', 'scheduleDivision']
     ])
       expect(route(active + path)?.name, path).equals(name)
-    // Not a division's id, or not a path the router reads: the browser's.
-    for (const path of ['/seasons/szn_1', '/seasons/sea_1/unrecognized'])
-      expect(route(active + path), path).equals(undefined)
+    // Not a path the router reads: the browser's.
+    expect(route(active + '/seasons/sea_1/unrecognized')).equals(undefined)
+  })
+
+  it('opens a league season’s link on its Season screen', () => {
+    expect(route(active + '/seasons/szn_1')).deep.equals({
+      name: 'season',
+      seasonId: 'szn_1'
+    })
   })
 
   it('drops tokens from production links when a native build has no verified origin', () => {

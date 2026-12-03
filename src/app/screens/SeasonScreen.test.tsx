@@ -1,0 +1,842 @@
+import { expect } from 'chai'
+import { afterEach, describe, it } from 'mocha'
+import React, { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+
+import type { TeamStationClient } from '../../common/api'
+import type { GroupRef } from '../../common/groupCreation'
+import {
+  asSeasonDetail,
+  asSeasonSummary,
+  type SeasonDetail,
+  type SeasonDivision,
+  type SeasonSummary
+} from '../../common/seasons'
+import { seasonPeriodLabel } from '../../common/seasonTimeFrames'
+import { SceneShownProvider } from '../components/sceneShown'
+import { ThemeProvider } from '../theme/ThemeContext'
+import type { GroupLinkChoice } from './GroupScreen'
+import { SeasonScreen } from './SeasonScreen'
+
+let root: Root | undefined
+afterEach(async () => {
+  await act(async () => root?.unmount())
+  root = undefined
+  document.body.replaceChildren()
+})
+
+const settle = async (ms = 20): Promise<void> => {
+  await act(async () => {
+    await new Promise(resolve => setTimeout(resolve, ms))
+  })
+}
+const text = (): string => document.body.textContent ?? ''
+function button(label: string): HTMLElement | undefined {
+  return [...document.querySelectorAll<HTMLElement>('[role="button"]')].find(
+    node => (node.getAttribute('aria-label') ?? node.textContent) === label
+  )
+}
+async function press(label: string): Promise<void> {
+  const node = button(label)
+  expect(node, label).not.equals(undefined)
+  await act(async () => {
+    node!.click()
+  })
+  await settle()
+}
+/** The labels shown, in page order, that start with `start`. */
+const labelled = (start: string): string[] =>
+  [...document.querySelectorAll('[aria-label]')]
+    .map(node => node.getAttribute('aria-label')!)
+    .filter(label => label.startsWith(start))
+
+/** In Sort mode, lifts the row at `index`, moves it by `keys`, and drops it. */
+async function sortKeys(index: number, keys: string[]): Promise<void> {
+  const row = document.querySelector<HTMLElement>(
+    `[data-roster-target="division-${index}"]`
+  )!
+  for (const name of [' ', ...keys, 'Enter'])
+    await act(async () => {
+      row.dispatchEvent(
+        new window.KeyboardEvent('keydown', { key: name, bubbles: true })
+      )
+    })
+}
+
+const league = { id: 'lea_demo', name: 'Demo League', logoUrl: null }
+const division = (id: string, name: string, teams = 0): SeasonDivision => ({
+  id,
+  name,
+  logoUrl: null,
+  leaguePictureUrl: null,
+  teams
+})
+const spring = (divisions: SeasonDivision[], canManage = true): SeasonDetail =>
+  asSeasonDetail({
+    id: 'szn_spring',
+    name: 'Spring 2027',
+    startsOn: '2027-03-01',
+    endsOn: '2027-05-31',
+    timezone: 'UTC',
+    leagueId: league.id,
+    divisions,
+    league,
+    canManage
+  })
+const summary = (
+  id: string,
+  name: string,
+  endsOn: string,
+  divisions: SeasonDivision[] = []
+): SeasonSummary =>
+  asSeasonSummary({
+    id,
+    name,
+    startsOn: `${endsOn.slice(0, 4)}-01-01`,
+    endsOn,
+    timezone: 'UTC',
+    leagueId: league.id,
+    divisions
+  })
+
+interface Fake {
+  client: TeamStationClient
+  reads: number
+  calls: unknown[][]
+  shown: SeasonDetail
+  fail: { read: boolean; change: boolean; seasons: boolean }
+}
+/** A server holding the season `shown`, and the league's `others`. */
+function fake(
+  shown: SeasonDetail,
+  others: SeasonSummary[] = [],
+  pageSize = 50
+): Fake {
+  const f: Fake = {
+    client: undefined as unknown as TeamStationClient,
+    reads: 0,
+    calls: [],
+    shown,
+    fail: { read: false, change: false, seasons: false }
+  }
+  const all = [...others, { ...shown }]
+  const change = (
+    call: unknown[],
+    answer: () => SeasonDetail
+  ): SeasonDetail => {
+    f.calls.push(call)
+    if (f.fail.change) throw new Error('The season is busy')
+    f.shown = answer()
+    return f.shown
+  }
+  f.client = {
+    season: async (id: string) => {
+      f.reads++
+      if (f.fail.read) throw new Error('No such season')
+      expect(id).equals('szn_spring')
+      return f.shown
+    },
+    seasons: async (
+      leagueId: string,
+      page: { limit?: number; offset?: number } = {}
+    ) => {
+      f.calls.push(['seasons', leagueId, page])
+      if (f.fail.seasons) throw new Error('Seasons offline')
+      const offset = page.offset ?? 0
+      return {
+        seasons: all.slice(
+          offset,
+          offset + Math.min(page.limit ?? 20, pageSize)
+        ),
+        more: offset + pageSize < all.length
+      }
+    },
+    sortSeasonDivisions: async (id: string, ids: string[]) =>
+      change(['sort', id, ids], () => {
+        // As the server does: every division of the season, once.
+        const held = f.shown.divisions.map(row => row.id)
+        if (
+          new Set(ids).size !== ids.length ||
+          ids.length !== held.length ||
+          ids.some(one => !held.includes(one))
+        )
+          throw new Error('List every division of this season once')
+        return {
+          ...f.shown,
+          divisions: ids.map(one =>
+            f.shown.divisions.find(row => row.id === one)!
+          )
+        }
+      }),
+    copySeasonDivisions: async (id: string, from: string, key: string) =>
+      change(['copy', id, from, key], () => ({
+        ...f.shown,
+        divisions: [
+          ...f.shown.divisions,
+          ...all
+            .find(one => one.id === from)!
+            .divisions.map(row => ({
+              ...row,
+              id: `${row.id}_copy${f.calls.length}`,
+              teams: 0
+            }))
+        ]
+      })),
+    updateGroup: async (ref: GroupRef, fields: unknown) => {
+      change(['move', ref, fields], () => ({
+        ...f.shown,
+        divisions: [
+          ...f.shown.divisions,
+          ...all.flatMap(one => one.divisions).filter(row => row.id === ref.id)
+        ]
+      }))
+      return {}
+    }
+  } as unknown as TeamStationClient
+  return f
+}
+
+interface Moves {
+  leagues: GroupRef[]
+  divisions: GroupRef[]
+  settings: string[]
+  creates: Array<[GroupRef, string]>
+  links: GroupLinkChoice[]
+  schedulers: GroupRef[]
+}
+function screen(
+  f: Fake,
+  moves: Moves,
+  shown = true,
+  scheduler = true
+): React.ReactElement {
+  return (
+    <ThemeProvider>
+      <SceneShownProvider value={shown}>
+        <SeasonScreen
+          client={f.client}
+          seasonId="szn_spring"
+          onOpenLeague={ref => moves.leagues.push(ref)}
+          onOpenDivision={ref => moves.divisions.push(ref)}
+          onSettings={id => moves.settings.push(id)}
+          onCreateDivision={(ref, id) => moves.creates.push([ref, id])}
+          onLink={choice => moves.links.push(choice)}
+          onAutoScheduler={
+            scheduler ? ref => moves.schedulers.push(ref) : undefined
+          }
+        />
+      </SceneShownProvider>
+    </ThemeProvider>
+  )
+}
+async function mount(f: Fake, shown = true, scheduler = true): Promise<Moves> {
+  const moves: Moves = {
+    leagues: [],
+    divisions: [],
+    settings: [],
+    creates: [],
+    links: [],
+    schedulers: []
+  }
+  const host = document.createElement('div')
+  document.body.append(host)
+  root = createRoot(host)
+  await act(async () => {
+    root!.render(screen(f, moves, shown, scheduler))
+  })
+  await settle()
+  return moves
+}
+
+const AUTO_SCHEDULER = 'Auto-Scheduler, Fields, division settings and schedules'
+
+describe('the Season screen', () => {
+  it('reads when first shown and again each time it is shown again', async () => {
+    const f = fake(spring([division('sea_c', 'C')]))
+    const moves = await mount(f, false)
+    // Mounted beneath another screen, it still has its first read.
+    expect(f.reads).equals(1)
+    f.shown = spring([division('sea_c', 'C'), division('sea_b', 'B')])
+    await act(async () => {
+      root!.render(screen(f, moves, true))
+    })
+    await settle()
+    expect(f.reads).equals(2)
+    expect(labelled('Open ')).deep.equals(['Open C', 'Open B'])
+  })
+
+  it('shows its name, dates and league, a gear for its admins, and its divisions', async () => {
+    const f = fake(spring([division('sea_c', 'C', 2), division('sea_b', 'B')]))
+    const moves = await mount(f)
+    expect(text())
+      .includes('Spring 2027')
+      .and.includes(seasonPeriodLabel('2027-03-01', '2027-05-31'))
+      .and.includes('PARENT LEAGUE')
+    await press('Season settings')
+    expect(moves.settings).deep.equals(['szn_spring'])
+    await press('Demo League')
+    expect(moves.leagues).deep.equals([{ kind: 'league', id: league.id }])
+    // Each division by name alone: the season is the screen's.
+    expect(labelled('Open ')).deep.equals(['Open C', 'Open B'])
+    expect(button('Open C')!.textContent).not.includes('Spring 2027')
+    await press('Open B')
+    expect(moves.divisions).deep.equals([{ kind: 'division', id: 'sea_b' }])
+    // The league's Auto-Scheduler, after the divisions.
+    const row = button(AUTO_SCHEDULER)!
+    expect(
+      button('Open B')!.compareDocumentPosition(row) &
+        window.Node.DOCUMENT_POSITION_FOLLOWING
+    ).not.equals(0)
+    await press(AUTO_SCHEDULER)
+    expect(moves.schedulers).deep.equals([{ kind: 'league', id: league.id }])
+  })
+
+  it('offers a visitor no gear, no menu, no Sort and no Auto-Scheduler', async () => {
+    await mount(
+      fake(spring([division('sea_c', 'C'), division('sea_b', 'B')], false))
+    )
+    for (const gone of [
+      'Season settings',
+      'Add divisions',
+      'Sort divisions',
+      AUTO_SCHEDULER
+    ])
+      expect(button(gone), gone).equals(undefined)
+    expect(labelled('Open ')).deep.equals(['Open C', 'Open B'])
+  })
+
+  it('says when it has no divisions, and offers Sort only for two or more', async () => {
+    const f = fake(spring([]))
+    await mount(f, true, false)
+    expect(text()).includes('No divisions yet')
+    expect(button('Sort divisions')).equals(undefined)
+    expect(button('Add divisions')!.textContent).equals('+')
+    expect(button(AUTO_SCHEDULER)).equals(undefined)
+  })
+
+  it('says why it could not load, and retries', async () => {
+    const f = fake(spring([division('sea_c', 'C')]))
+    f.fail.read = true
+    await mount(f)
+    expect(text()).includes('No such season')
+    f.fail.read = false
+    await press('Retry season')
+    expect(labelled('Open ')).deep.equals(['Open C'])
+  })
+
+  it('shows a failed read again in the season’s place, with nothing to act on', async () => {
+    const f = fake(spring([division('sea_c', 'C')]))
+    const moves = await mount(f)
+    expect(button('Season settings')).not.equals(undefined)
+    // Deleted elsewhere: the read on its return answers 404.
+    await act(async () => {
+      root!.render(screen(f, moves, false))
+    })
+    f.fail.read = true
+    await act(async () => {
+      root!.render(screen(f, moves, true))
+    })
+    await settle()
+    expect(text()).includes('No such season')
+    for (const gone of ['Season settings', 'Add divisions', 'Open C'])
+      expect(button(gone), gone).equals(undefined)
+    f.fail.read = false
+    await press('Retry season')
+    expect(labelled('Open ')).deep.equals(['Open C'])
+  })
+
+  it("creates a division in it from the + menu's first item", async () => {
+    const moves = await mount(fake(spring([])))
+    await press('Add divisions')
+    expect(
+      [
+        'Create division',
+        'Copy divisions from a previous season',
+        'Add existing division'
+      ].map(label => button(label) != null)
+    ).deep.equals([true, true, true])
+    await press('Create division')
+    expect(moves.creates).deep.equals([
+      [{ kind: 'league', id: league.id }, 'szn_spring']
+    ])
+  })
+
+  it("copies another season's divisions, from the league's other seasons newest-ending first", async () => {
+    const f = fake(spring([]), [
+      summary('szn_summer', 'Summer 2027', '2027-08-31'),
+      summary('szn_fall', 'Fall 2026', '2026-11-30', [
+        division('sea_fc', 'C', 3),
+        division('sea_fb', 'B', 1)
+      ])
+    ])
+    await mount(f)
+    await press('Add divisions')
+    await press('Copy divisions from a previous season')
+    expect(text()).includes('Copy divisions from')
+    // Every season of the league but this one, as the server lists them.
+    expect(
+      [...document.querySelectorAll('[role="button"]')]
+        .map(node => node.getAttribute('aria-label'))
+        .filter(
+          label =>
+            label === 'Summer 2027' ||
+            label === 'Fall 2026' ||
+            label === 'Spring 2027'
+        )
+    ).deep.equals(['Summer 2027', 'Fall 2026'])
+    await press('Fall 2026')
+    expect(f.calls.at(-1)?.slice(0, 3)).deep.equals([
+      'copy',
+      'szn_spring',
+      'szn_fall'
+    ])
+    expect(labelled('Open ')).deep.equals(['Open C', 'Open B'])
+  })
+
+  it('says when a copy fails, retries it with its retry key, and says when the league has no other season', async () => {
+    const f = fake(spring([]), [
+      summary('szn_fall', 'Fall 2026', '2026-11-30', [division('sea_x', 'X')]),
+      summary('szn_summer', 'Summer 2026', '2026-08-31')
+    ])
+    f.fail.change = true
+    await mount(f)
+    const copy = async (from: string): Promise<void> => {
+      await press('Add divisions')
+      await press('Copy divisions from a previous season')
+      await press(from)
+    }
+    await copy('Fall 2026')
+    expect(text()).includes('The season is busy')
+    // Chosen again after a failure, the same copy sends the same key, so one
+    // made whose answer was lost is not made twice; another season's has its
+    // own.
+    await copy('Fall 2026')
+    await copy('Summer 2026')
+    f.fail.change = false
+    await copy('Fall 2026')
+    // Once a copy answers, copying again is a new copy.
+    await copy('Fall 2026')
+    const keys = f.calls
+      .filter(call => call[0] === 'copy')
+      .map(call => [call[2], call[3]])
+    expect(keys.map(([from]) => from)).deep.equals([
+      'szn_fall',
+      'szn_fall',
+      'szn_summer',
+      'szn_fall',
+      'szn_fall'
+    ])
+    const fall = keys[0][1] as string
+    expect(fall).match(/^copy-.{8,}/)
+    expect(keys.slice(1, 4).map(([, key]) => key === fall)).deep.equals([
+      true,
+      false,
+      true
+    ])
+    expect(keys[4][1]).not.equals(fall)
+    await act(async () => root?.unmount())
+    document.body.replaceChildren()
+    await mount(fake(spring([])))
+    await press('Add divisions')
+    await press('Copy divisions from a previous season')
+    expect(text()).includes('No other seasons in this league')
+  })
+
+  it('reads every page of the league’s seasons, and says when it cannot', async () => {
+    const others = Array.from({ length: 3 }, (unused, i) =>
+      summary(`szn_${i}`, `Season ${i}`, `202${i}-05-31`)
+    )
+    const f = fake(spring([]), others, 2)
+    await mount(f)
+    await press('Add divisions')
+    await press('Copy divisions from a previous season')
+    expect(f.calls.filter(call => call[0] === 'seasons')).deep.equals([
+      ['seasons', league.id, { limit: 50, offset: 0 }],
+      ['seasons', league.id, { limit: 50, offset: 2 }]
+    ])
+    expect(
+      labelled('Season ').filter(label => /^Season \d/.test(label))
+    ).deep.equals(['Season 0', 'Season 1', 'Season 2'])
+    await press('Cancel')
+    f.fail.seasons = true
+    await press('Add divisions')
+    await settle()
+    expect(text()).includes('Seasons offline')
+    expect(button('Create division')).equals(undefined)
+  })
+
+  it('moves an existing division in, or links one with no league into this season', async () => {
+    const f = fake(spring([division('sea_c', 'C')]), [
+      summary('szn_fall', 'Fall 2026', '2026-11-30', [division('sea_x', 'X')]),
+      // Named as its division, as a league's own default season is.
+      summary('szn_y', 'Y', '2026-08-31', [division('sea_y', 'Y')])
+    ])
+    const moves = await mount(f)
+    await press('Add divisions')
+    await press('Add existing division')
+    expect(
+      [...document.querySelectorAll('[role="button"]')]
+        .map(node => node.getAttribute('aria-label'))
+        .filter(label =>
+          ['Fall 2026 · X', 'Y', 'A division with no league'].includes(label!)
+        )
+    ).deep.equals(['Fall 2026 · X', 'Y', 'A division with no league'])
+    await press('Fall 2026 · X')
+    expect(f.calls.find(call => call[0] === 'move')).deep.equals([
+      'move',
+      { kind: 'division', id: 'sea_x' },
+      { seasonId: 'szn_spring' }
+    ])
+    expect(labelled('Open ')).deep.equals(['Open C', 'Open X'])
+    await press('Add divisions')
+    await press('Add existing division')
+    await press('A division with no league')
+    expect(moves.links).deep.equals([
+      {
+        subject: { kind: 'league', id: league.id },
+        targetKind: 'division',
+        relationship: 'parent',
+        direction: 'children',
+        seasonId: 'szn_spring'
+      }
+    ])
+  })
+
+  it('tells same-named divisions and seasons apart by their dates, each its own row', async () => {
+    // A 10U from each year, each in a season of its own named as it is.
+    const f = fake(spring([]), [
+      summary('szn_10u_2026', '10U', '2026-05-31', [division('sea_a', '10U')]),
+      summary('szn_10u_2025', '10U', '2025-05-31', [division('sea_b', '10U')])
+    ])
+    const errors: unknown[][] = []
+    const error = console.error
+    console.error = (...args: unknown[]) => errors.push(args)
+    try {
+      await mount(f)
+      await press('Add divisions')
+      await press('Add existing division')
+      const rows = [
+        ...document.querySelectorAll<HTMLElement>('[role="button"]')
+      ].filter(node => node.getAttribute('aria-label') === '10U')
+      expect(rows.map(node => node.textContent)).deep.equals([
+        `10U${seasonPeriodLabel('2026-01-01', '2026-05-31')} · Moves it into this season`,
+        `10U${seasonPeriodLabel('2025-01-01', '2025-05-31')} · Moves it into this season`
+      ])
+      await act(async () => {
+        rows[1].click()
+      })
+      await settle()
+      expect(f.calls.find(call => call[0] === 'move')).deep.equals([
+        'move',
+        { kind: 'division', id: 'sea_b' },
+        { seasonId: 'szn_spring' }
+      ])
+      await press('Add divisions')
+      await press('Copy divisions from a previous season')
+      expect(
+        [...document.querySelectorAll('[role="button"]')].filter(
+          node => node.getAttribute('aria-label') === '10U'
+        )
+      ).length(2)
+    } finally {
+      console.error = error
+    }
+    expect(
+      errors.filter(args => String(args[0]).includes('same key'))
+    ).deep.equals([])
+  })
+
+  it('sorts its divisions with grips, and Done sends the order', async () => {
+    const f = fake(
+      spring([
+        division('sea_b', 'B'),
+        division('sea_c', 'C'),
+        division('sea_d', 'D')
+      ])
+    )
+    await mount(f)
+    expect(document.querySelectorAll('[data-roster-grip]')).length(0)
+    await press('Sort divisions')
+    expect(document.querySelectorAll('[data-roster-grip]')).length(3)
+    expect(button('Add divisions')).equals(undefined)
+    expect(button('Done sorting divisions')!.textContent).equals('Done')
+    const row = (index: number): HTMLElement =>
+      document.querySelector<HTMLElement>(
+        `[data-roster-target="division-${index}"]`
+      )!
+    const key = async (node: HTMLElement, name: string): Promise<void> => {
+      await act(async () => {
+        node.dispatchEvent(
+          new window.KeyboardEvent('keydown', { key: name, bubbles: true })
+        )
+      })
+    }
+    // C up one: C, B, D.
+    await key(row(1), ' ')
+    await key(row(1), 'ArrowUp')
+    await key(row(1), 'Enter')
+    expect(labelled('Open ')).deep.equals(['Open C', 'Open B', 'Open D'])
+    // B down one: C, D, B.
+    await key(row(1), ' ')
+    await key(row(1), 'ArrowDown')
+    await key(row(1), 'Enter')
+    expect(labelled('Open ')).deep.equals(['Open C', 'Open D', 'Open B'])
+    await press('Done sorting divisions')
+    expect(f.calls).deep.equals([
+      ['sort', 'szn_spring', ['sea_c', 'sea_d', 'sea_b']]
+    ])
+    expect(document.querySelectorAll('[data-roster-grip]')).length(0)
+    expect(labelled('Open ')).deep.equals(['Open C', 'Open D', 'Open B'])
+    // An order left as it was sends nothing.
+    await press('Sort divisions')
+    await press('Done sorting divisions')
+    expect(f.calls).length(1)
+  })
+
+  it('keeps the order arranged on show until the sort answers, and after it fails', async () => {
+    const f = fake(spring([division('sea_b', 'B'), division('sea_c', 'C')]))
+    await mount(f)
+    const sort = f.client.sortSeasonDivisions.bind(f.client)
+    let release = (): void => undefined
+    f.client.sortSeasonDivisions = async (id, ids) => {
+      await new Promise<void>(resolve => {
+        release = resolve
+      })
+      return await sort(id, ids)
+    }
+    const swap = async (): Promise<void> => {
+      const row = document.querySelector<HTMLElement>(
+        '[data-roster-target="division-1"]'
+      )!
+      for (const name of [' ', 'ArrowUp', 'Enter'])
+        await act(async () => {
+          row.dispatchEvent(
+            new window.KeyboardEvent('keydown', { key: name, bubbles: true })
+          )
+        })
+    }
+    const grips = (): number =>
+      document.querySelectorAll('[data-roster-grip]').length
+    await press('Sort divisions')
+    await swap()
+    await press('Done sorting divisions')
+    // Saving: the order arranged stays, with nothing to press meanwhile.
+    expect(text()).includes('Saving…')
+    expect(labelled('Open ')).deep.equals(['Open C', 'Open B'])
+    expect(button('Done sorting divisions')).equals(undefined)
+    expect(button('Sort divisions')).equals(undefined)
+    expect(button('Add divisions')).equals(undefined)
+    await act(async () => {
+      release()
+    })
+    await settle()
+    expect(labelled('Open ')).deep.equals(['Open C', 'Open B'])
+    expect(grips()).equals(0)
+    expect(text()).not.includes('Saving…')
+    // A save that fails keeps the order arranged, in Sort mode, to save again.
+    f.client.sortSeasonDivisions = sort
+    f.fail.change = true
+    await press('Sort divisions')
+    await swap()
+    await press('Done sorting divisions')
+    expect(text()).includes('The season is busy')
+    expect(labelled('Open ')).deep.equals(['Open B', 'Open C'])
+    expect(grips()).equals(2)
+    f.fail.change = false
+    await press('Done sorting divisions')
+    expect(f.calls.at(-1)).deep.equals([
+      'sort',
+      'szn_spring',
+      ['sea_b', 'sea_c']
+    ])
+    expect(grips()).equals(0)
+    expect(labelled('Open ')).deep.equals(['Open B', 'Open C'])
+  })
+
+  it('keeps the order arranged up with a read during Sort, and Done saves the whole list', async () => {
+    const f = fake(
+      spring([
+        division('sea_b', 'B'),
+        division('sea_c', 'C'),
+        division('sea_d', 'D')
+      ])
+    )
+    const moves = await mount(f)
+    await press('Sort divisions')
+    await sortKeys(1, ['ArrowUp'])
+    expect(labelled('Open ')).deep.equals(['Open C', 'Open B', 'Open D'])
+    // Opened from Sort, B moves to another season; another admin adds E
+    // and renames D. Shown again, the screen reads the season again.
+    await act(async () => {
+      root!.render(screen(f, moves, false))
+    })
+    f.shown = spring([
+      division('sea_c', 'C'),
+      division('sea_e', 'E'),
+      division('sea_d', 'D2')
+    ])
+    await act(async () => {
+      root!.render(screen(f, moves, true))
+    })
+    await settle()
+    // B is gone, D is renamed where it was arranged, and E follows.
+    expect(labelled('Open ')).deep.equals(['Open C', 'Open D2', 'Open E'])
+    expect(document.querySelectorAll('[data-roster-grip]')).length(3)
+    await sortKeys(2, ['ArrowUp', 'ArrowUp'])
+    expect(labelled('Open ')).deep.equals(['Open E', 'Open C', 'Open D2'])
+    await press('Done sorting divisions')
+    expect(f.calls).deep.equals([
+      ['sort', 'szn_spring', ['sea_e', 'sea_c', 'sea_d']]
+    ])
+    expect(text()).not.includes('List every division')
+    expect(document.querySelectorAll('[data-roster-grip]')).length(0)
+    // A read that takes the admin's rights away ends Sort.
+    await press('Sort divisions')
+    f.shown = { ...f.shown, canManage: false }
+    await act(async () => {
+      root!.render(screen(f, moves, false))
+    })
+    await act(async () => {
+      root!.render(screen(f, moves, true))
+    })
+    await settle()
+    expect(document.querySelectorAll('[data-roster-grip]')).length(0)
+    expect(button('Done sorting divisions')).equals(undefined)
+  })
+
+  it('reads the season again after a refused sort, and the next Done saves', async () => {
+    const f = fake(spring([division('sea_b', 'B'), division('sea_c', 'C')]))
+    await mount(f)
+    await press('Sort divisions')
+    await sortKeys(1, ['ArrowUp'])
+    // Another admin adds D, which this screen has not read.
+    f.shown = spring([...f.shown.divisions, division('sea_d', 'D')])
+    const reads = f.reads
+    await press('Done sorting divisions')
+    expect(text()).includes('List every division of this season once')
+    expect(f.reads).equals(reads + 1)
+    expect(labelled('Open ')).deep.equals(['Open C', 'Open B', 'Open D'])
+    expect(document.querySelectorAll('[data-roster-grip]')).length(3)
+    await press('Done sorting divisions')
+    expect(f.calls.at(-1)).deep.equals([
+      'sort',
+      'szn_spring',
+      ['sea_c', 'sea_b', 'sea_d']
+    ])
+    expect(text()).not.includes('List every division')
+    expect(document.querySelectorAll('[data-roster-grip]')).length(0)
+    // A read that fails then leaves the screen as it was, with the refusal.
+    await press('Sort divisions')
+    await sortKeys(1, ['ArrowUp'])
+    f.fail.change = true
+    f.fail.read = true
+    await press('Done sorting divisions')
+    expect(text()).includes('The season is busy')
+    expect(text()).not.includes('No such season')
+    expect(labelled('Open ')).deep.equals(['Open B', 'Open C', 'Open D'])
+  })
+
+  it('cancels Sort, back to the season’s order with nothing sent', async () => {
+    const f = fake(spring([division('sea_b', 'B'), division('sea_c', 'C')]))
+    await mount(f)
+    await press('Sort divisions')
+    expect(button('Cancel sorting divisions')!.textContent).equals('Cancel')
+    await sortKeys(1, ['ArrowUp'])
+    expect(labelled('Open ')).deep.equals(['Open C', 'Open B'])
+    await press('Cancel sorting divisions')
+    expect(f.calls).deep.equals([])
+    expect(document.querySelectorAll('[data-roster-grip]')).length(0)
+    expect(labelled('Open ')).deep.equals(['Open B', 'Open C'])
+    expect(button('Sort divisions')).not.equals(undefined)
+    // A failed save's message goes with it.
+    f.fail.change = true
+    await press('Sort divisions')
+    await sortKeys(1, ['ArrowUp'])
+    await press('Done sorting divisions')
+    expect(text()).includes('The season is busy')
+    await press('Cancel sorting divisions')
+    expect(text()).not.includes('The season is busy')
+    expect(labelled('Open ')).deep.equals(['Open B', 'Open C'])
+  })
+
+  it('offers no Sort or "+" while a copy runs', async () => {
+    const f = fake(spring([division('sea_b', 'B'), division('sea_c', 'C')]), [
+      summary('szn_fall', 'Fall 2026', '2026-11-30', [division('sea_x', 'X')])
+    ])
+    await mount(f)
+    const copy = f.client.copySeasonDivisions.bind(f.client)
+    let release = (): void => undefined
+    f.client.copySeasonDivisions = async (id, from, key) => {
+      await new Promise<void>(resolve => {
+        release = resolve
+      })
+      return await copy(id, from, key)
+    }
+    await press('Add divisions')
+    await press('Copy divisions from a previous season')
+    await press('Fall 2026')
+    expect(text()).includes('Saving…')
+    expect(button('Sort divisions')).equals(undefined)
+    expect(button('Add divisions')).equals(undefined)
+    await act(async () => {
+      release()
+    })
+    await settle()
+    expect(labelled('Open ')).deep.equals(['Open B', 'Open C', 'Open X'])
+    expect(button('Sort divisions')).not.equals(undefined)
+    expect(button('Add divisions')).not.equals(undefined)
+  })
+
+  it('drops a dragged division before a row', async () => {
+    const f = fake(spring([division('sea_b', 'B'), division('sea_c', 'C')]))
+    await mount(f)
+    await press('Sort divisions')
+    const row = (index: number): HTMLElement =>
+      document.querySelector<HTMLElement>(
+        `[data-roster-target="division-${index}"]`
+      )!
+    const box = (index: number): DOMRect => {
+      const rect = { x: 0, y: index * 60, width: 300, height: 56 }
+      return {
+        ...rect,
+        top: rect.y,
+        left: rect.x,
+        right: rect.x + rect.width,
+        bottom: rect.y + rect.height,
+        toJSON: () => rect
+      }
+    }
+    for (let i = 0; i < 2; i++) row(i).getBoundingClientRect = () => box(i)
+    const pointer = async (
+      node: Element,
+      type: string,
+      at: { x: number; y: number }
+    ): Promise<void> => {
+      const event = new window.MouseEvent(type, {
+        bubbles: true,
+        clientX: at.x,
+        clientY: at.y,
+        button: 0
+      })
+      Object.defineProperties(event, {
+        pointerType: { value: 'mouse' },
+        pointerId: { value: 1 }
+      })
+      await act(async () => {
+        node.dispatchEvent(event)
+        await new Promise(resolve => setTimeout(resolve, 20))
+      })
+    }
+    const lifted = row(1)
+    await pointer(lifted, 'pointerdown', { x: 20, y: 88 })
+    await pointer(lifted, 'pointermove', { x: 20, y: 100 })
+    await settle(200)
+    await pointer(lifted, 'pointermove', { x: 20, y: 4 })
+    await pointer(lifted, 'pointerup', { x: 20, y: 4 })
+    await settle(200)
+    expect(labelled('Open ')).deep.equals(['Open C', 'Open B'])
+    f.fail.change = true
+    await press('Done sorting divisions')
+    expect(text()).includes('The season is busy')
+  })
+})

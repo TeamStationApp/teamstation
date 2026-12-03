@@ -4,6 +4,7 @@
 
 - changed: Seasons are now divisions. A season groups divisions that play at the same time (TeamStation 2.0, API breaking change).
 - changed: Open the app once online after updating to 2.0, so the Home, schedules and games it keeps for use without a signal are read again.
+- added: League admins create seasons, set their dates for every division in them, sort and copy their divisions, and move divisions between seasons. A team plays in one division per season.
 
 ## 1.5.1 (2026-11-30)
 

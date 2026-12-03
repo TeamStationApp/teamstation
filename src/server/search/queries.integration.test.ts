@@ -316,4 +316,24 @@ describe('search engine queries', function () {
       .execute()
     expect((await desert())?.follow).equals('follow')
   })
+
+  it('answers each division with its season and its end, read in the query that finds it', async function () {
+    const typed = ask(`hawks spring ${nonce}`)
+    const divisions = (
+      await searchOnce(f.h.db, coach, typed, deps)
+    ).results.filter(
+      (result): result is SearchGroupResult =>
+        result.kind === 'division' && result.name.endsWith(nonce)
+    )
+    expect(divisions.map(division => division.endsOn)).include.members([
+      '2024-12-31',
+      '2026-12-31'
+    ])
+    for (const division of divisions) {
+      // Each the season its league gave it, named as it is, so its line
+      // names its league alone.
+      expect(division.season?.name).equals(division.name)
+      expect(division.associations).not.includes(' · ')
+    }
+  })
 })

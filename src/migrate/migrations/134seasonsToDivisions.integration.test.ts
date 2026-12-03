@@ -506,6 +506,9 @@ const valuesOf = (w: Words): object => ({
 describe('134: seasons become divisions', function () {
   this.timeout(240000)
   const through133 = migrations.slice(0, migrations.indexOf(migration))
+  // 134 is checked on a database that stops at it; 135's thin seasons come
+  // after, before any 2.0 code reads the database.
+  const through134 = migrations.slice(0, migrations.indexOf(migration) + 1)
   const apiKey = `${USER_API_KEY_PREFIX}${makeToken()}`
   let h: AccountHarness | undefined
   let pool: Pool | undefined
@@ -917,16 +920,19 @@ describe('134: seasons become divisions', function () {
     await h?.close()
   })
 
-  it('is the last migration, right after 133', () => {
-    expect(migrations.at(-1)).equals(migration)
+  it('comes right after 133, and 135 right after it', () => {
+    expect(through134.at(-1)).equals(migration)
     expect(through133.at(-1)?.name).equals('133badgeNoticesHold')
+    expect(migrations[migrations.indexOf(migration) + 1]?.name).equals(
+      '135thinSeasons'
+    )
   })
 
   it('renames every season table, column, constraint, index, trigger and function', async () => {
     expect(await storedValues(OLD)).deep.equals(valuesOf(OLD))
     // 2.0 drops the 1.x sort keys it does not know.
     expect(storedUmpireSort(['-seasonPriority', 'date'])).deep.equals(['date'])
-    expect((await migrateUp(live(), migrations)).applied).deep.equals([
+    expect((await migrateUp(live(), through134)).applied).deep.equals([
       migration.name
     ])
     expect(sortedSchema(await schemaSnapshot(live()))).deep.equals(
@@ -995,6 +1001,13 @@ describe('134: seasons become divisions', function () {
       { id: TESS_NAMES_BODY, status: 'expired' },
       { id: TESS_OTHER, status: 'pending' },
       { id: TESS_DONE, status: 'done' }
+    ])
+  })
+
+  it('applies 135 before the 2.0 cases', async () => {
+    // Every 2.0 case below reads a database with seasons, as 2.0 does.
+    expect((await migrateUp(live(), migrations)).applied).deep.equals([
+      '135thinSeasons'
     ])
   })
 
@@ -1173,7 +1186,8 @@ describe('134: seasons become divisions', function () {
 
   it('goes back down to the old names, values and JSON text', async () => {
     await afterCommitsSettled()
-    expect(await migrateDown(live(), migrations, 1)).deep.equals([
+    expect(await migrateDown(live(), migrations, 2)).deep.equals([
+      '135thinSeasons',
       migration.name
     ])
     expect(sortedSchema(await schemaSnapshot(live()))).deep.equals(

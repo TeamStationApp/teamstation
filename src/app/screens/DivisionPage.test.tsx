@@ -125,13 +125,15 @@ function render(
   api: TeamStationClient,
   links: GroupLinkChoice[] = [],
   created: string[] = [],
-  opened: GroupRef[] = []
+  opened: GroupRef[] = [],
+  seasons: string[] = []
 ): React.ReactElement {
   return (
     <GroupScreen
       client={api}
       groupRef={{ kind: 'division', id: division.id }}
       initialTab="teams"
+      onOpenSeason={id => seasons.push(id)}
       onOpen={group => opened.push(group)}
       onCreate={kind => created.push(kind)}
       onCreateExternal={() => created.push('placeholder')}
@@ -345,5 +347,39 @@ describe('a division’s People tab, and a team’s roster, through the group pa
     expect(persons).deep.equals([
       [{ kind: 'team', id: 'team_canonical' }, userIdOfGumbo(106)]
     ])
+  })
+  it("opens its season from the hero's season row, and has none without a league", async () => {
+    const api = client(false)
+    const read = api.group.bind(api)
+    api.group = async ref => {
+      const found = await read(ref)
+      return {
+        ...found,
+        group: {
+          ...found.group,
+          season: { id: 'szn_spring', name: 'Spring 2026' }
+        },
+        parents: [
+          asPublicGroup({
+            id: 'lea_demo',
+            kind: 'league',
+            name: 'Demo League',
+            imageUrl: null,
+            locality: null
+          })
+        ]
+      }
+    }
+    const seasons: string[] = []
+    await mount(render(api, [], [], [], seasons))
+    await press('Open season Spring 2026')
+    expect(seasons).deep.equals(['szn_spring'])
+    await act(async () => root?.unmount())
+    document.body.replaceChildren()
+    await mount(render(client(false)))
+    expect(
+      document.querySelector('[aria-label^="Open season "]'),
+      'a division with no league'
+    ).equals(null)
   })
 })

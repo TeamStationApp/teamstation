@@ -962,6 +962,102 @@ describe('merging two rows that are one team', function () {
       .execute()
   })
 
+  it('refuses a merge that would put the survivor in two divisions of one season, and changes nothing', async function () {
+    if (db == null) this.skip()
+    const from = makeId('team')
+    const into = makeId('team')
+    const majors = makeId('division')
+    const minors = makeId('division')
+    await db
+      .insertInto('teams')
+      .values([
+        { id: from, name: 'Copy Larks', kind: 'external' },
+        { id: into, name: 'Larks', kind: 'full' }
+      ])
+      .execute()
+    // Two divisions of one season of the league.
+    await db
+      .insertInto('divisions')
+      .values(
+        [majors, minors].map((id, index) => ({
+          id,
+          name: index === 0 ? 'Demo Majors' : 'Demo Minors',
+          league_id: 'lea_merge',
+          year: 2026,
+          starts_on: '2026-03-01',
+          ends_on: '2026-05-31'
+        }))
+      )
+      .execute()
+    const { season_id: season } = await db
+      .selectFrom('divisions')
+      .select('season_id')
+      .where('id', '=', majors)
+      .executeTakeFirstOrThrow()
+    await db
+      .updateTable('divisions')
+      .set({ season_id: season })
+      .where('id', '=', minors)
+      .execute()
+    await db
+      .insertInto('division_teams')
+      .values([
+        { team_id: from, division_id: majors, active: true },
+        { team_id: into, division_id: minors, active: true }
+      ])
+      .execute()
+    const rows = async (): Promise<unknown[]> =>
+      (
+        await db!
+          .selectFrom('division_teams')
+          .select(['team_id', 'division_id', 'active'])
+          .where('team_id', 'in', [from, into])
+          .execute()
+      ).sort((a, b) =>
+        `${a.team_id}:${a.division_id}`.localeCompare(
+          `${b.team_id}:${b.division_id}`
+        )
+      )
+    const before = await rows()
+    for (const apply of [false, true]) {
+      let refused: unknown
+      try {
+        await mergeTeams(db, { fromTeamId: from, intoTeamId: into, apply })
+      } catch (error) {
+        refused = error
+      }
+      expect(refused, String(apply)).property('status', 409)
+      expect(refused).property(
+        'message',
+        'This team already plays in Demo Minors this season'
+      )
+    }
+    expect(await rows()).deep.equals(before)
+    expect(
+      (
+        await db
+          .selectFrom('teams')
+          .select('merged_into')
+          .where('id', '=', from)
+          .executeTakeFirstOrThrow()
+      ).merged_into
+    ).equals(null)
+    // Once the survivor has left the other division, they merge, and it
+    // plays in the one division.
+    await db
+      .updateTable('division_teams')
+      .set({ active: false })
+      .where('team_id', '=', into)
+      .execute()
+    await mergeTeams(db, { fromTeamId: from, intoTeamId: into, apply: true })
+    expect(await rows()).deep.equals(
+      [
+        { team_id: into, division_id: majors, active: true },
+        { team_id: into, division_id: minors, active: false }
+      ].sort((a, b) => a.division_id.localeCompare(b.division_id))
+    )
+  })
+
   it('keeps the survivor’s own Playing Time Rules, and takes the other team’s when it has none', async function () {
     if (db == null) this.skip()
     const strict: PlayingTimeRules = {

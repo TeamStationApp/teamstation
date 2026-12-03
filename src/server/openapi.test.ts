@@ -60,6 +60,7 @@ import { scheduleRoutes } from './routes/schedule'
 import { schedulePreviewRoutes } from './routes/schedulePreviews'
 import { schedulingSetupRoutes } from './routes/schedulingSetup'
 import { scoreboardRoutes } from './routes/scoreboard'
+import { seasonRoutes } from './routes/seasons'
 import { sponsorRoutes } from './routes/sponsors'
 import { statsRoutes } from './routes/stats'
 import { teamMemberRoutes } from './routes/teamMembers'
@@ -197,6 +198,7 @@ describe('the API document', function () {
       ...routesOf(pushRoutes(db, { webPushKey: null })),
       ...routesOf(graphqlRoutes({ db, origin: () => 'http://127.0.0.1' })),
       ...routesOf(divisionRoutes(db, media)),
+      ...routesOf(seasonRoutes(db, media)),
       ...routesOf(eventInfoRoutes(db, media)),
       ...routesOf(eventListRoutes(db, media)),
       ...routesOf(teamRoutes(db, media)),
@@ -273,6 +275,7 @@ describe('the API document', function () {
       ...routesOf(pushRoutes(db, { webPushKey: null })),
       ...routesOf(graphqlRoutes({ db, origin: () => 'http://127.0.0.1' })),
       ...routesOf(divisionRoutes(db, media)),
+      ...routesOf(seasonRoutes(db, media)),
       ...routesOf(eventInfoRoutes(db, media)),
       ...routesOf(eventListRoutes(db, media)),
       ...routesOf(teamRoutes(db, media)),
@@ -574,10 +577,108 @@ describe('the API document', function () {
       priority.put.requestBody.content['application/json'].schema
     ).deep.include({ required: ['divisionIds'] })
     expect(priority.put.security).deep.equals([{ bearer: [] }])
-    expect(priority.put.description).includes('positions 1…N')
-    expect(
+    expect(priority.put.description).includes('keeps its position')
+    expect(priority.put.description).not.includes('positions 1…N')
+    const requirementsRead =
       paths['/leagues/{leagueId}/umpire-requirements'].get.description
-    ).includes('`priority`')
+    expect(requirementsRead).includes('`priority`')
+    expect(requirementsRead).includes('with none after, by name, then id')
+    expect(requirementsRead).includes('lower first')
+  })
+
+  it('documents a league’s seasons, and the season a division joins, moves to or is made in', function () {
+    const paths = openApiDocument('0.0.0').paths as Record<string, any>
+    const schemaOf = (operation: any): any =>
+      operation.requestBody.content['application/json'].schema
+    expect(Object.keys(paths['/seasons']).sort()).deep.equals(['get', 'post'])
+    expect(Object.keys(paths['/seasons/{seasonId}']).sort()).deep.equals([
+      'delete',
+      'get',
+      'put'
+    ])
+    expect(
+      Object.keys(paths['/seasons/{seasonId}/copy-divisions'])
+    ).deep.equals(['post'])
+    expect(
+      Object.keys(paths['/seasons/{seasonId}/division-order'])
+    ).deep.equals(['put'])
+    const list = paths['/seasons'].get
+    expect(
+      list.parameters.map((parameter: { name: string }) => parameter.name)
+    ).deep.equals(['league', 'limit', 'offset'])
+    expect(list.parameters[0].required).equals(true)
+    expect(list.parameters[1].schema).deep.include({ minimum: 1, maximum: 50 })
+    expect(
+      list.responses[200].content['application/json'].schema.required
+    ).deep.equals(['seasons', 'more'])
+    expect(schemaOf(paths['/seasons'].post).required).deep.equals([
+      'leagueId',
+      'name',
+      'startsOn',
+      'endsOn',
+      'timezone',
+      'idempotencyKey'
+    ])
+    expect(paths['/seasons'].post.description).includes('retry key')
+    expect(paths['/seasons'].post.responses[201]).not.equals(undefined)
+    const read = paths['/seasons/{seasonId}'].get
+    expect(read.security).equals(undefined)
+    expect(
+      read.responses[200].content['application/json'].schema.required
+    ).includes.members(['divisions', 'league', 'canManage'])
+    for (const [path, method] of [
+      ['/seasons', 'post'],
+      ['/seasons/{seasonId}', 'put'],
+      ['/seasons/{seasonId}', 'delete'],
+      ['/seasons/{seasonId}/copy-divisions', 'post'],
+      ['/seasons/{seasonId}/division-order', 'put']
+    ])
+      expect(paths[path][method].security, `${method} ${path}`).deep.equals([
+        { bearer: [] }
+      ])
+    expect(paths['/seasons/{seasonId}'].delete.description).includes('409')
+    expect(
+      schemaOf(paths['/seasons/{seasonId}/copy-divisions'].post).required
+    ).deep.equals(['fromSeasonId'])
+    expect(
+      schemaOf(paths['/seasons/{seasonId}/copy-divisions'].post).properties
+        .idempotencyKey
+    ).deep.equals({ type: 'string', minLength: 8, maxLength: 120 })
+    expect(
+      paths['/seasons/{seasonId}/copy-divisions'].post.description
+    ).includes('retry key')
+    expect(
+      schemaOf(paths['/seasons/{seasonId}/division-order'].put).required
+    ).deep.equals(['divisionIds'])
+    expect(
+      paths['/seasons/{seasonId}/division-order'].put.description
+    ).includes('keeps its position')
+
+    // A parent link's attach names the league season the division joins.
+    const action = schemaOf(paths['/parent-previews'].post).properties.actions
+      .items
+    expect(action.properties.seasonId).deep.include({
+      type: 'string',
+      pattern: '^szn_'
+    })
+    expect(action.properties.seasonId.description).includes('attach')
+    expect(action.required).not.includes('seasonId')
+    // A division's edit moves it to another season, or drops its override.
+    const edit = paths['/groups/{kind}/{id}'].put
+    const fields = schemaOf(edit).properties
+    expect(fields.seasonId).deep.include({ type: 'string', pattern: '^szn_' })
+    expect(fields.datesOverridden.type).equals('boolean')
+    expect(fields.datesOverridden.description).includes('`false`')
+    expect(edit.description).includes('override')
+    // A division made in a season takes its dates, so they are not required.
+    const create = paths['/divisions'].post
+    expect(schemaOf(create).required).deep.equals(['name', 'idempotencyKey'])
+    expect(schemaOf(create).properties.seasonId).deep.include({
+      type: 'string',
+      pattern: '^szn_'
+    })
+    expect(create.description).includes('`seasonId`')
+    expect(create.description).includes('`timezone`')
   })
 
   it('documents an admin’s own Umpire Management Notifications, a notice’s game as `around`, and League management', function () {
