@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 import { before, describe, it } from 'mocha'
 
+import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
 import {
   asPostEventsBody,
   type CurrentPlay,
@@ -72,7 +73,12 @@ describe('opening scoring through account merges', function () {
       jersey: String(i + 1)
     }))
   const setup = newSetup(teams, { away: roster(0), home: roster(9) })
-  const context = { gamePk: 'gam_demo', teams, setup }
+  const context = {
+    gamePk: 'gam_demo',
+    teams,
+    setup,
+    rules: BASEBALL_GAME_RULES
+  }
   const options = { setTimer: () => null, clearTimer: () => undefined }
   before(async () => {
     await fixture.db
@@ -282,7 +288,13 @@ describe('opening scoring through account merges', function () {
     expect(movement.fieldingRoute).deep.equals([
       { id: survivor.userId, point: { x: 1, z: 2 } }
     ])
-    let state = freshGame('gam_relay', teams, record.setupBefore)
+    let state = freshGame(
+      'gam_relay',
+      teams,
+      record.setupBefore,
+      undefined,
+      BASEBALL_GAME_RULES
+    )
     for (const action of record.actions) {
       const parsed = cleanAction(action)
       if ('problem' in parsed) throw new Error(parsed.problem.message)

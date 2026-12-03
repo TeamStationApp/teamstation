@@ -1,3 +1,4 @@
+import { BASEBALL_GAME_RULES } from '../common/gameRules/forGame'
 import { makeId } from '../common/ids'
 import { newSetup, type RosterPlayer } from '../common/scoring/lineup'
 import { type EventStore, ScoringSession } from '../common/scoring/session'
@@ -245,7 +246,7 @@ export async function seedPrivacyGame(
       }
     },
     gameId,
-    { gamePk: gameId, teams, setup }
+    { gamePk: gameId, teams, setup, rules: BASEBALL_GAME_RULES }
   )
   session.apply({ type: 'pitch', call: 'B' })
   await session.flush()

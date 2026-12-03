@@ -4,6 +4,7 @@ import { sql } from 'kysely'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 
 import type { GameIntent } from '../../common/gameApprovals'
+import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
 import {
   asPostEventsBody,
   type CurrentPlay,
@@ -326,7 +327,7 @@ describe('swapping home and away from the scoring screen', function () {
         }
       },
       gameId,
-      { gamePk: gameId, teams, setup },
+      { gamePk: gameId, teams, setup, rules: BASEBALL_GAME_RULES },
       { setTimer: () => null, clearTimer: () => undefined }
     )
     for (const action of [

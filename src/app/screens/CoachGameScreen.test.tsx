@@ -22,6 +22,7 @@ import type { GamePlan, PlanCell } from '../../common/gamePlan'
 import type { GameSocketEvent } from '../../common/gameSocket'
 import { EMPTY_PLAN_SAME_DAY } from '../../common/planWarnings'
 import { DEFAULT_PLAYING_TIME_RULES } from '../../common/playingTimeRules'
+import { BASEBALL_GAME_RULES } from '../../common/scoring/gameRules'
 import {} from '../../common/scoring/gumbo'
 import { ScoringSession } from '../../common/scoring/session'
 import {
@@ -132,9 +133,7 @@ function roster(teamId: string): RosterEntry[] {
 
 const NO_LINEUP: Lineup = {
   batters: [],
-  defense: Object.fromEntries(
-    POSITIONS.map(position => [position, null])
-  ) as Lineup['defense']
+  defense: Object.fromEntries(POSITIONS.map(position => [position, null]))
 }
 function lineups(digest: string, held: boolean): GameLineupsResponse {
   const side = (
@@ -768,7 +767,7 @@ describe('Coach Game (U25)', function () {
       batters: [...rows].reverse().map(person),
       defense: Object.fromEntries(
         POSITIONS.map((position, index) => [position, person(rows[index])])
-      ) as Lineup['defense']
+      )
     }
     held.client.defaultLineup = async () => ({
       lineup: kept,
@@ -825,7 +824,7 @@ describe('Coach Game (U25)', function () {
       batters: [...rows].reverse().map(person),
       defense: Object.fromEntries(
         POSITIONS.map((position, index) => [position, person(rows[index])])
-      ) as Lineup['defense']
+      )
     }
     held.client.defaultLineup = async () => ({
       lineup: kept,
@@ -1448,7 +1447,8 @@ describe('Coach Game (U25)', function () {
     const context = {
       gamePk: 'g1',
       teams: teamsOf(held.game),
-      setup: startingSetup(held.game, roster('away'), roster('home'))
+      setup: startingSetup(held.game, roster('away'), roster('home')),
+      rules: BASEBALL_GAME_RULES
     }
     const writer = await ScoringSession.open(store, 'g1', context)
     for (const action of [
@@ -1705,7 +1705,8 @@ describe('Coach Game (U25)', function () {
     const scored = await ScoringSession.open(store, held.game.id, {
       gamePk: held.game.id,
       teams: teamsOf(held.game),
-      setup: startingSetup(held.game, roster('away'), roster('home'))
+      setup: startingSetup(held.game, roster('away'), roster('home')),
+      rules: BASEBALL_GAME_RULES
     })
     const setup = setupOf(scored.resumable().state)
     setup.sides.home.battingOrder.reverse()
@@ -2175,7 +2176,8 @@ describe('the coach’s game plan', function () {
     ): Parameters<typeof ScoringSession.open>[2] => ({
       gamePk: 'g1',
       teams: teamsOf(game),
-      setup: startingSetup(game, away, home)
+      setup: startingSetup(game, away, home),
+      rules: BASEBALL_GAME_RULES
     })
     const screen = await coach(held, {
       socket: changes,
@@ -2837,7 +2839,8 @@ describe('a game swapped under the coach screen', function () {
       ): Parameters<typeof ScoringSession.open>[2] => ({
         gamePk: 'g1',
         teams: teamsOf(game),
-        setup: startingSetup(game, away, home)
+        setup: startingSetup(game, away, home),
+        rules: BASEBALL_GAME_RULES
       })
       if (recorded) {
         const seed = await ScoringSession.open(
@@ -3002,7 +3005,8 @@ describe('a game swapped under the coach screen', function () {
     ): Parameters<typeof ScoringSession.open>[2] => ({
       gamePk: 'g1',
       teams: teamsOf(game),
-      setup: startingSetup(game, away, home)
+      setup: startingSetup(game, away, home),
+      rules: BASEBALL_GAME_RULES
     })
     const seed = await ScoringSession.open(
       store,

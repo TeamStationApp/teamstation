@@ -24,6 +24,7 @@ import {
 import { PARK } from './park'
 import { GROUND_OUTS, trajectoryOf } from './rules'
 import {
+  ALL_POSITIONS,
   fenceOf,
   type GamePlay,
   type GameSetup,
@@ -32,7 +33,6 @@ import {
   type PlayEvent,
   type Point,
   type Position,
-  POSITIONS,
   RUNNER_OUT_EVENT,
   type RunnerCredit,
   type Side,
@@ -276,10 +276,18 @@ function movementReason(runner: Runner, onThrow: boolean): string {
         return 'r_out_appeal'
       case 'Back':
         return 'r_out_returning'
+      // Softball's rule outs: MLB has no type for them, and the play's own
+      // record keeps the reason.
+      case 'Left Base Early':
+      case 'Look-Back Violation':
+      case 'Passed Commitment Line':
+        return 'r_thrown_out'
       default:
         return 'r_thrown_out'
     }
   }
+  // A base for every runner on a pitch out of play, never a throw's.
+  if (reason === 'Pitch Out of Play') return 'r_adv_play'
   // A balk moves every runner up, but only the batter forces one.
   if (runner.movement.forced === true && reason !== 'Balk') return 'r_adv_force'
   if (reason === 'Steal') return `r_stolen_base_${target(to)}`
@@ -415,12 +423,20 @@ const CALL_DESCRIPTIONS: Record<string, string> = {
   F: 'Foul',
   T: 'Foul Tip',
   L: 'Foul Bunt',
+  U: 'Batter Hit by Own Ball',
   H: 'Hit By Pitch',
   X: 'In play, out(s)',
   D: 'In play, no out',
   E: 'In play, run(s)'
 }
-const STRIKE_CALLS: ReadonlySet<string> = new Set(['C', 'S', 'F', 'T', 'L'])
+const STRIKE_CALLS: ReadonlySet<string> = new Set([
+  'C',
+  'S',
+  'F',
+  'T',
+  'L',
+  'U'
+])
 const BALL_CALLS: ReadonlySet<string> = new Set(['B', 'H'])
 
 /** The event types of what a play came to without a pitch, by the engine's name. */
@@ -632,6 +648,13 @@ function actionDescription(
 
 // ---- Hit data ----
 
+/**
+ * MLB's fielded-ball zones are one digit per position. A softball short or
+ * extra fielder has none, so his ball is placed in the zone between the
+ * fielders he stands between: SF in left-center, EF in right-center.
+ */
+const FIELDED_ZONE: Partial<Record<string, string>> = { SF: '48', EF: '89' }
+
 /** MLB's batted-ball trajectory for the scorer's, bunts on their own list. */
 const HIT_TRAJECTORIES: Record<string, { swing: string; bunt: string }> = {
   ground_ball: { swing: 'ground_ball', bunt: 'bunt_grounder' },
@@ -715,7 +738,9 @@ function hitDataOf(play: GamePlay, fenceDistanceFt: number): HitData | null {
     (hit.launchAngle == null ? undefined : trajectoryOf(hit.launchAngle))
   const trajectory = picked == null ? undefined : HIT_TRAJECTORIES[picked]
   const location =
-    hit.position == null ? undefined : GAME_POSITIONS.get(hit.position)?.code
+    hit.position == null
+      ? undefined
+      : (FIELDED_ZONE[hit.position] ?? GAME_POSITIONS.get(hit.position)?.code)
   const distance =
     hit.coordinates == null
       ? undefined
@@ -1166,7 +1191,7 @@ function fielded(
   cast.pinch.delete(id)
   const codes = cast.codes[sideOfPlayer(state, setup, id)]
   const slot = slotOf(event)
-  const position = POSITIONS.find(known => known === event.position)
+  const position = ALL_POSITIONS.find(known => known === event.position)
   if (event.details.code !== 'defensive_switch') {
     if (fresh && slot > 0) enteringCode(codes, id, slot)
     return event
@@ -1705,7 +1730,8 @@ export const HIGHLIGHT_CREDITED = {
     'sac_fly',
     'sac_fly_double_play',
     'sac_bunt',
-    'sac_bunt_double_play'
+    'sac_bunt_double_play',
+    'sac_slap'
   ]),
   pitcher: new Set([
     'strikeout',
@@ -1730,7 +1756,8 @@ export const HIGHLIGHT_CREDITED = {
     'pickoff_3b',
     'pickoff_caught_stealing_2b',
     'pickoff_caught_stealing_3b',
-    'pickoff_caught_stealing_home'
+    'pickoff_caught_stealing_home',
+    'ts_hr_over_limit'
   ]),
   nobody: new Set([
     'fielders_choice',
@@ -1752,7 +1779,9 @@ export const HIGHLIGHT_CREDITED = {
     'ts_batting_order',
     'ts_courtesy_runner',
     'ts_at_bat_ended',
-    'final_score'
+    'final_score',
+    'illegal_pitch',
+    'ts_automatic_out'
   ])
 } as const satisfies Record<string, ReadonlySet<string>>
 

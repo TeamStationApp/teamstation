@@ -2972,6 +2972,28 @@ describe('strike three in a sentence', function () {
       state.session.liveData.plays.allPlays.map(p => p.result.eventType)
     ).deep.equals(['strikeout'])
   })
+
+  it('is the strikeout by itself when the third strike hit the batter: an out sent after it is dropped', function () {
+    const state = settle(
+      sayAs(
+        'Foul ball. Swing and a miss. He hits himself with the ball, strike three.',
+        game(),
+        { type: 'pitch', call: 'F' },
+        { type: 'pitch', call: 'S' },
+        { type: 'pitch', call: 'U' },
+        {
+          type: 'result',
+          eventType: 'field_out',
+          outBy: 'catch',
+          foulCaught: true
+        }
+      )
+    )
+    expect(state.session.liveData.linescore.outs).equals(1)
+    expect(
+      state.session.liveData.plays.allPlays.map(p => p.result.eventType)
+    ).deep.equals(['strikeout'])
+  })
 })
 
 describe('a ball a named fielder took, with no place said', function () {

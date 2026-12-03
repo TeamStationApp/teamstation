@@ -5,6 +5,7 @@ import express from 'express'
 import type { Kysely } from 'kysely'
 import { after, before, describe, it } from 'mocha'
 
+import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
 import { GAME_SOCKET_PROTOCOL, PROTOCOL_HEADER } from '../../common/gameSocket'
 import {
   asPostEventsBody,
@@ -125,7 +126,7 @@ describe('the game as a scoreboard source', function () {
     const session = await ScoringSession.open(
       eventStore,
       gameId,
-      { gamePk: gameId, teams, setup },
+      { gamePk: gameId, teams, setup, rules: BASEBALL_GAME_RULES },
       { setTimer: () => null, clearTimer: () => undefined }
     )
     for (const action of actions) {
@@ -224,7 +225,7 @@ describe('the game as a scoreboard source', function () {
     const actions = situationActions(setup)
     await score(gameId, actions)
 
-    let memory = freshGame(gameId, teams, setup)
+    let memory = freshGame(gameId, teams, setup, undefined, BASEBALL_GAME_RULES)
     for (const action of actions) memory = applyAction(memory, action).state
 
     const source = await scoreboardFromGame(db, gameId, log)

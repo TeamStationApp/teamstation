@@ -9,6 +9,7 @@ import {
   teamsOf
 } from '../../src/app/scoring/developmentSession'
 import { type BoardStep, TeamStationClient } from '../../src/common/api'
+import { BASEBALL_GAME_RULES } from '../../src/common/gameRules/forGame'
 import {
   type DashboardOverrides,
   NO_OVERRIDES
@@ -283,7 +284,8 @@ export async function scorer(
     {
       gamePk: gameId,
       teams: teamsOf(game),
-      setup: startingSetup(game, away, home)
+      setup: startingSetup(game, away, home),
+      rules: BASEBALL_GAME_RULES
     },
     { setTimer: () => null, clearTimer: () => undefined }
   )

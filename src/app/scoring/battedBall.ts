@@ -1,3 +1,4 @@
+import { rulesOf } from '../../common/scoring/gameRules'
 import {
   allowedAngle,
   canField,
@@ -5,6 +6,7 @@ import {
   outcomeAvailable,
   trajectoryLabel
 } from '../../common/scoring/rules'
+import { positionsFor } from '../../common/scoring/state'
 import { fieldingLocation, isFairLocation } from '../field/fieldingLocation'
 import type { GroundPoint } from '../field/fieldModel'
 import { homeRunLanding } from '../field/stadiumBoundary'
@@ -79,7 +81,7 @@ export function placeFielder(
     !Number.isFinite(point.x) ||
     !Number.isFinite(point.z) ||
     (landingHeight != null && !Number.isFinite(landingHeight)) ||
-    !canField(defense, id)
+    !canField(defense, id, positionsFor(rulesOf(state.session).rules))
   )
     return state
   return accepted(

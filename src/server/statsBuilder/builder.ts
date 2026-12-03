@@ -254,6 +254,7 @@ export async function buildNext(
         .deleteFrom('game_player_stats')
         .where('game_id', '=', gameId)
         .execute()
+      // A Team line (`result.teamLines`) has no gumbo id, so no row here.
       for (const line of result.lines) {
         await trx
           .insertInto('game_player_stats')

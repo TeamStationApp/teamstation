@@ -13,7 +13,8 @@ import { playerFormError, type PlayerFormValue } from '../../common/playerForm'
 import {
   PLAYER_POSITIONS,
   type PlayerPosition,
-  type PlayerSettings
+  type PlayerSettings,
+  STORED_PLAYER_POSITIONS
 } from '../../common/playerSettings'
 import { Button, Card, SectionHeader } from '../components'
 import { GuardiansModal, kindLabel } from '../components/GuardiansModal'
@@ -587,7 +588,15 @@ export function changesOf(saved: Saved, draft: Draft): PlayerSettings {
   if (jersey !== saved.jersey) changes.jersey = jersey
   const before = draftOf(saved).positions
   if (before.join(' ') !== draft.positions.join(' ')) {
-    changes.positions = draft.positions
+    // The request replaces every position, so a stored one this editor does
+    // not offer (SF or EF, for a team that fields more than nine) goes back
+    // as it was.
+    const offered: readonly string[] = PLAYER_POSITIONS
+    changes.positions = STORED_PLAYER_POSITIONS.filter(position =>
+      offered.includes(position)
+        ? draft.positions.includes(position)
+        : saved.positions.includes(position)
+    )
   }
   if (draft.bats !== saved.bats) changes.bats = draft.bats
   if (draft.throws !== saved.throws) changes.throws = draft.throws

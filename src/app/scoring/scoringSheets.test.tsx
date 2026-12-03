@@ -25,7 +25,7 @@ import { ScoringScreen } from './ScoringScreen'
 import { playerRef } from './scoringSelectors'
 import { ScoringSheet } from './ScoringSheet'
 import { memoryStore, type ScoringSource } from './scoringSource'
-import type { ScoringSessionState } from './scoringTypes'
+import { isPosition, type ScoringSessionState } from './scoringTypes'
 let root: Root | undefined
 /** What Add to Roster and Add as Pool Player sent, in order. */
 const existingSent: unknown[] = []
@@ -208,6 +208,15 @@ async function unmountSheet(): Promise<void> {
 describe('scoring slide-up sheets', function () {
   // Unmount portals before the root DOM hook clears their host elements.
   afterEach(unmountSheet)
+  it('opens a position’s sheet from a field tap on a position’s label, SF included, and never a runner’s', function () {
+    // The guard the field's tap passes (`ScoringScreen`): a drawn SF needs
+    // the field template softball brings, so only the guard is tested here.
+    expect(isPosition('SF')).equals(true)
+    expect(isPosition('EF')).equals(true)
+    expect(isPosition('SS')).equals(true)
+    expect(isPosition('R1')).equals(false)
+    expect(isPosition('defense-14')).equals(false)
+  })
   it('keeps an override draft and its refusal visible when read-only arrives just before Apply', async function () {
     await mount()
     await menu('Overrides')
