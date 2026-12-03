@@ -19,7 +19,7 @@ import {
 
 /**
  * A league administrator turns umpire management on from the league's
- * settings: a type, levels, a season's requirements, and an umpire found
+ * settings: a type, levels, a division's requirements, and an umpire found
  * among the league's people and certified, from a league that had none of
  * it.
  */
@@ -108,12 +108,12 @@ export default defineHarness({
       const { world, web, settings } = await begin(ctx, 'majors')
       await addLevel(web, 'minors')
       await openPath(ctx, web, settings)
-      await tap(web, 'Set Season Requirements')
+      await tap(web, 'Set Division Requirements')
       await contains(web, 'Demo Regular')
       await web.m.tapOn({ text: 'Select Demo Regular', role: 'checkbox' })
       await tap(web, 'Next')
-      await contains(web, 'Apply umpire requirements to the below seasons')
-      await tap(web, 'Apply umpire requirements to the below seasons')
+      await contains(web, 'Apply umpire requirements to the below divisions')
+      await tap(web, 'Apply umpire requirements to the below divisions')
       await contains(web, 'majors')
       await openPath(ctx, web, settings, 'Enable umpire management')
       await ctx.checkpoint(
@@ -130,7 +130,7 @@ export default defineHarness({
             expect(levels).deep.equals([{ name: 'majors' }, { name: 'minors' }])
             const required = await rows(
               sql,
-              'select l.name from season_umpire_requirements r join umpire_levels l on l.id = r.level_id where r.season_id = $1',
+              'select l.name from division_umpire_requirements r join umpire_levels l on l.id = r.level_id where r.division_id = $1',
               [world.ids.regular]
             )
             expect(required).deep.equals([{ name: 'majors' }])

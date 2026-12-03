@@ -13,7 +13,7 @@ export interface ListRowProps {
   /** Custom leading identity mark, before the name. */
   leading?: React.ReactNode
   /**
-   * A team, league or season: its tile, on the colour its id gives it, with
+   * A team, league or division: its tile, on the colour its id gives it, with
    * its picture inside. No row picks a group's colour of its own.
    */
   group?: GroupEmblemProps
@@ -64,7 +64,7 @@ export interface ListRowProps {
 }
 
 /**
- * A team, a season, a player: a leading tile, two lines of text, an optional
+ * A team, a division, a player: a leading tile, two lines of text, an optional
  * badge, and a chevron when it opens something.
  *
  * One component rather than three near-identical ones, because the designs drew

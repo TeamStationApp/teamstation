@@ -586,17 +586,17 @@ export default defineHarness({
         app.m
       )
     },
-    season: async ctx => {
+    division: async ctx => {
       const league = await ctx.fixture('packed-league')
       rememberAccounts(league)
-      const [name, seasonId] = Object.entries(league.ids).find(([, id]) =>
+      const [name, divisionId] = Object.entries(league.ids).find(([, id]) =>
         id.startsWith('sea')
       )!
       const app = await openWebApp(ctx, 'admin')
-      await app.go(`/seasons/${seasonId}`)
+      await app.go(`/divisions/${divisionId}`)
       await checkpoint(
         ctx,
-        'season-page',
+        'division-page',
         {
           expect: [
             { text: name, timeout: 30000 },

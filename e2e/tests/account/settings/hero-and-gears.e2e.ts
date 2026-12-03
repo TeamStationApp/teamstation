@@ -196,7 +196,7 @@ export default defineHarness({
   covers: [
     'src/app/screens/TeamPage.tsx',
     'src/app/screens/LeaguePage.tsx',
-    'src/app/screens/SeasonScreen.tsx',
+    'src/app/screens/DivisionScreen.tsx',
     'src/app/screens/GameScreen.tsx',
     'src/app/screens/PlayerScreen.tsx',
     'src/app/screens/TeamSelectorScene.tsx',
@@ -316,10 +316,10 @@ export default defineHarness({
           'DETAILS'
         ],
         [
-          'season',
-          `/groups/season/${ids.seasonA}`,
+          'division',
+          `/groups/division/${ids.divisionA}`,
           `Winter Weekends ${nonce}`,
-          'Season settings',
+          'Division settings',
           'DETAILS'
         ],
         [
@@ -381,7 +381,7 @@ export default defineHarness({
         ['discovery-team-tiles', '/discover?kind=team', 'Discover'],
         [
           'standings-team-tiles',
-          `/groups/season/${ids.seasonA}?tab=standings`,
+          `/groups/division/${ids.divisionA}?tab=standings`,
           `Winter Weekends ${nonce}`
         ],
         [
@@ -400,7 +400,7 @@ export default defineHarness({
           // src/server/search/gather.ts), which turns on the stack's other
           // worlds. What the step reads is Winter Wolves' own row, drawn with
           // its tile.
-          await fill(web, 'Search leagues, seasons, teams and people', team)
+          await fill(web, 'Search leagues, divisions, teams and people', team)
           await discoveryTile(opened, team, tint)
         }
         expect(
@@ -483,14 +483,16 @@ export default defineHarness({
     'initials-preview': async ctx => {
       const opened = await openSettings(ctx)
       const { web, ids } = opened
-      for (const kind of ['team', 'season', 'league'] as const) {
+      for (const kind of ['team', 'division', 'league'] as const) {
         const noun = kind[0].toUpperCase() + kind.slice(1)
         const parent =
-          kind === 'team' ? `?parentKind=season&parentId=${ids.seasonA}` : ''
+          kind === 'team'
+            ? `?parentKind=division&parentId=${ids.divisionA}`
+            : ''
         await go(opened, web, `/create/${kind}${parent}`, `Create ${noun}`)
         await fill(web, `${noun} name`, 'Winter Wolves')
         await tap(web, 'Continue')
-        if (kind === 'season') {
+        if (kind === 'division') {
           const label = await web.page.evaluate(() =>
             [...document.querySelectorAll<HTMLElement>('[role="button"]')]
               .map(node => {
@@ -503,7 +505,7 @@ export default defineHarness({
               })
               .find(text => /^(Spring|Summer|Fall|Winter) 20/.test(text))
           )
-          expect(label, 'season preset exists').not.equals(undefined)
+          expect(label, 'division preset exists').not.equals(undefined)
           await tap(web, label!)
         } else if (
           (await web.page.$('[aria-label="Location not set, Add a city"]')) !=
@@ -524,10 +526,10 @@ export default defineHarness({
         await ctx.checkpoint(`${kind}-wide-initials`, {
           expect: [{ text: 'Use initials' }]
         })
-        if (kind === 'season') {
+        if (kind === 'division') {
           await tap(web, 'Previous step')
           await tap(web, 'Previous step')
-          await fill(web, 'Season name', 'W')
+          await fill(web, 'Division name', 'W')
           await tap(web, 'Continue')
           await tap(web, 'Continue')
           await tap(web, 'Use initials')

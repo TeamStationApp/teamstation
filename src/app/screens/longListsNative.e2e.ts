@@ -127,12 +127,12 @@ const MOST_BELOW_PILLS = 110
 const PHONE_WIDTH = 402
 const LOWEST_ROW = 700
 const ALL_CASES = 'E1,E2,E3,E4,E5,E6,E7,E8,E9,E10,E11,E12,E13,E14,E15'
-/** The umpire schedule's second sort wheel under Date: Season and Certification. */
+/** The umpire schedule's second sort wheel under Date: Division and Certification. */
 const THEN_BY = [
-  'Season · A to Z',
-  'Season · Z to A',
-  'Season · league order',
-  'Season · league reversed',
+  'Division · A to Z',
+  'Division · Z to A',
+  'Division · league order',
+  'Division · reverse order',
   'Certification · A to Z',
   'Certification · Z to A'
 ]
@@ -371,7 +371,7 @@ async function main(): Promise<void> {
     }
     throw new Error('The screen never settled')
   }
-  /** The team's or the season's section pills, by the strip's Stats pill. */
+  /** The team's or the division's section pills, by the strip's Stats pill. */
   const statsPill = (nodes: ViewNode[]): ViewNode => {
     const stats = nodes.find(
       node => node.text === 'Stats' && node.type !== 'StaticText'
@@ -899,7 +899,7 @@ async function main(): Promise<void> {
     },
     E7: async () => {
       await m.openLink({
-        link: `${ENTITY_SCHEME}://seasons/${manifest.seasonId}`
+        link: `${ENTITY_SCHEME}://divisions/${manifest.divisionId}`
       })
       await visible('Stats')
       await pause(1500)
@@ -975,7 +975,7 @@ async function main(): Promise<void> {
       await tapPill('Schedule')
       await pause(600)
       assert.ok((await rowsOnScreen()) > 0, 'E7: Schedule comes back with rows')
-      await shot(`${platform}-season-kept.png`)
+      await shot(`${platform}-division-kept.png`)
     },
     E8: webOnly('E8'),
     E9: async () => {
@@ -1487,7 +1487,7 @@ async function main(): Promise<void> {
           .filter(path => path.includes('/umpire-schedule?'))
           .map(path => decodeURIComponent(path))
 
-      // 1. Filters, then the Date and Season sorts, on one line; Division
+      // 1. Filters, then the Date and Division sorts, on one line; Division
       //    after Date in the sticky header.
       await m.openLink({
         link: `${ENTITY_SCHEME}://umpires/${manifest.leagueId}`
@@ -1513,7 +1513,7 @@ async function main(): Promise<void> {
           `E13: ${pill.id} at ${middle(pill)}, the filter at ${middle(filter)}`
         )
       assert.ok(first.bounds!.x > filter.bounds!.x, 'E13: sorts after Filters')
-      assert.ok(second.bounds!.x > first.bounds!.x, 'E13: Season after Date')
+      assert.ok(second.bounds!.x > first.bounds!.x, 'E13: Division after Date')
       const division = opened.find(
         node => node.text === 'Division' && node.bounds != null
       )
@@ -1535,7 +1535,7 @@ async function main(): Promise<void> {
       )
       await shot(`${platform}-umpire-sort-row.png`)
       await note(
-        'E13: Filters, Date and Season on one line; Division after Date'
+        'E13: Filters, Date and Division on one line; Division after Date'
       )
 
       // 2. The second pill slides up "Then by", a wheel, Done, Remove sort
@@ -1622,12 +1622,12 @@ async function main(): Promise<void> {
           .sort((a, b) => a.bounds!.y - b.bounds!.y)[0]
       const centre = (node: ViewNode): string =>
         `${Math.round(node.bounds!.x + node.bounds!.width / 2)},${Math.round(node.bounds!.y + node.bounds!.height / 2)}`
-      /** The two seasons, top to bottom, as the screen shows them. */
+      /** The two divisions, top to bottom, as the screen shows them. */
       const order = async (): Promise<string[]> => {
         const nodes = await settled()
         const regular = named(nodes, 'Demo Regular')
         const playoffs = named(nodes, 'Demo Playoffs')
-        assert.ok(regular != null && playoffs != null, 'E14: both seasons')
+        assert.ok(regular != null && playoffs != null, 'E14: both divisions')
         return regular.bounds!.y < playoffs.bounds!.y
           ? ['Demo Regular', 'Demo Playoffs']
           : ['Demo Playoffs', 'Demo Regular']
@@ -1654,9 +1654,9 @@ async function main(): Promise<void> {
             .map(node => node.text!)
         )
       ]
-      /** Into reorder mode: Sort, then a grip by each season. */
+      /** Into reorder mode: Sort, then a grip by each division. */
       const reorder = async (): Promise<ViewNode[]> => {
-        await tapId('season-priority-sort')
+        await tapId('division-priority-sort')
         for (let read = 0; read < 10; read++) {
           const nodes = await settled()
           if (grips(nodes).length === 2) return nodes
@@ -1673,7 +1673,7 @@ async function main(): Promise<void> {
         const rows = nodes
           .filter(
             node =>
-              node.id?.startsWith('season-priority-row-') === true &&
+              node.id?.startsWith('division-priority-row-') === true &&
               node.bounds != null
           )
           .sort((a, b) => a.bounds!.y - b.bounds!.y)
@@ -1691,9 +1691,9 @@ async function main(): Promise<void> {
       }
       const session = await apiSession(manifest)
       const apiLog: string[] = []
-      /** The season of the schedule's top row under Season 1→9. */
-      const topSeason = async (): Promise<string> => {
-        const path = `/leagues/${league}/umpire-schedule?sort=seasonPriority&paged=1&limit=1`
+      /** The division of the schedule's top row under Division 1→9. */
+      const topDivision = async (): Promise<string> => {
+        const path = `/leagues/${league}/umpire-schedule?sort=divisionPriority&paged=1&limit=1`
         const answer = await fetch(`${manifest.apiBaseUrl}${path}`, {
           headers: { Authorization: `Bearer ${session}` }
         })
@@ -1702,10 +1702,10 @@ async function main(): Promise<void> {
         assert.equal(answer.status, 200, text)
         // A paged answer holds its rows in `items`.
         const body = JSON.parse(text) as {
-          items: Array<{ id: string; seasonName: string }>
+          items: Array<{ id: string; divisionName: string }>
         }
         assert.ok(body.items.length > 0, 'E14: a top row')
-        return body.items[0].seasonName
+        return body.items[0].divisionName
       }
       const writeApiLog = async (): Promise<void> => {
         await writeFile(
@@ -1721,11 +1721,11 @@ async function main(): Promise<void> {
       await visible('Demo Regular')
       const read = await order()
       assert.deepEqual(read, ['Demo Playoffs', 'Demo Regular'])
-      const before = await topSeason()
-      assert.equal(before, 'Demo Playoffs', 'E14: Season 1→9 reads by name')
+      const before = await topDivision()
+      assert.equal(before, 'Demo Playoffs', 'E14: Division 1→9 reads by name')
       const opened = await settled()
-      const sort = byId(opened, 'season-priority-sort')
-      const list = byId(opened, 'season-priority-list')
+      const sort = byId(opened, 'division-priority-sort')
+      const list = byId(opened, 'division-priority-list')
       assert.ok(sort != null && list != null, 'E14: Sort and the list')
       assert.ok(
         sort.bounds!.y + sort.bounds!.height <= list.bounds!.y + 1,
@@ -1741,11 +1741,11 @@ async function main(): Promise<void> {
       )
       const reordering = await reorder()
       assert.equal(
-        byId(reordering, 'season-priority-sort')?.text,
-        'Cancel sorting seasons',
+        byId(reordering, 'division-priority-sort')?.text,
+        'Cancel sorting divisions',
         'E14: Sort reads Cancel'
       )
-      assert.ok(byId(reordering, 'season-priority-save') != null, 'E14: Save')
+      assert.ok(byId(reordering, 'division-priority-save') != null, 'E14: Save')
       assert.equal(
         reordering.some(node => node.text?.startsWith('Select Demo') === true),
         false,
@@ -1761,7 +1761,7 @@ async function main(): Promise<void> {
         ['Demo Regular', 'Demo Playoffs'],
         'E14: the drag moved Demo Regular up'
       )
-      await tapId('season-priority-sort')
+      await tapId('division-priority-sort')
       assert.equal(grips(await settled()).length, 0, 'E14: Cancel left')
       assert.deepEqual(await order(), read, 'E14: Cancel restored the order')
       await proof('requirements-cancel-ios.png')
@@ -1771,7 +1771,7 @@ async function main(): Promise<void> {
       await reorder()
       await dragRegularUp()
       assert.deepEqual(await order(), ['Demo Regular', 'Demo Playoffs'])
-      await tapId('season-priority-save')
+      await tapId('division-priority-save')
       for (let wait = 0; wait < 20; wait++) {
         if (grips(await all()).length === 0) break
         await pause(500)
@@ -1790,13 +1790,13 @@ async function main(): Promise<void> {
       )
       await note('E14: a drag and Save stored Demo Regular first')
 
-      // 4. Season 1→9 follows it.
-      const after = await topSeason()
+      // 4. Division 1→9 follows it.
+      const after = await topDivision()
       await writeApiLog()
-      assert.equal(after, 'Demo Regular', 'E14: Season 1→9 follows the order')
+      assert.equal(after, 'Demo Regular', 'E14: Division 1→9 follows the order')
       assert.notEqual(after, before)
       await m.openLink({
-        link: `${ENTITY_SCHEME}://umpires/${league}?sort=seasonPriority`
+        link: `${ENTITY_SCHEME}://umpires/${league}?sort=divisionPriority`
       })
       await visible('Division', 30000)
       await note(`E14: the schedule's top row went from ${before} to ${after}`)

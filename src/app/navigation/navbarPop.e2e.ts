@@ -55,7 +55,7 @@ async function seed(): Promise<OwnedNavigationFixture<NavigationFixture>> {
       '/teams',
       {
         name: 'Demo Owls',
-        parent: { kind: 'season', id: f.seasonA },
+        parent: { kind: 'division', id: f.divisionA },
         locality: demoLocality,
         idempotencyKey: 'navbar-pop-owls'
       },
@@ -106,7 +106,7 @@ async function seed(): Promise<OwnedNavigationFixture<NavigationFixture>> {
           {
             startAt: '2027-04-10T17:00:00Z',
             opponent: { teamId: owlId },
-            seasonId: f.seasonA,
+            divisionId: f.divisionA,
             side: 'home'
           }
         ]
@@ -381,12 +381,16 @@ async function drive(data: NavigationFixture): Promise<void> {
 
     await tapDestination('search')
     await settle('Discover')
-    await fill(m, 'Search leagues, seasons, teams and people', 'Demo League A')
+    await fill(
+      m,
+      'Search leagues, divisions, teams and people',
+      'Demo League A'
+    )
     await tap(m, 'Open Demo League A')
     await settle('Demo League A')
     await tap(m, 'Open Demo Regular')
     await settle('Demo Regular')
-    if (before) await shot('search-season-before.png')
+    if (before) await shot('search-division-before.png')
     else
       await popped(
         'search',

@@ -28,7 +28,7 @@ const TEAM_NAMES = [
   'Island',
   'Valley'
 ]
-const SEASON_NAMES = [
+const DIVISION_NAMES = [
   'Spring One',
   'Spring Two',
   'Spring Three',
@@ -58,7 +58,7 @@ function memberTeam(name: string, index: number): Record<string, unknown> {
   }
 }
 
-function memberSeason(name: string, index: number): Record<string, unknown> {
+function memberDivision(name: string, index: number): Record<string, unknown> {
   return {
     id: `sea_${index}`,
     leagueId: null,
@@ -89,12 +89,12 @@ function memberLeague(name: string, index: number): Record<string, unknown> {
 
 const fullHome = {
   teams: TEAM_NAMES.map(memberTeam),
-  seasons: SEASON_NAMES.map(memberSeason),
+  divisions: DIVISION_NAMES.map(memberDivision),
   leagues: LEAGUE_NAMES.map(memberLeague)
 }
 const fiveHome = {
   teams: TEAM_NAMES.slice(0, 5).map(memberTeam),
-  seasons: [],
+  divisions: [],
   leagues: []
 }
 
@@ -296,27 +296,30 @@ describe('the home list window', function () {
       console.log('reload keeps the expanded team list')
 
       text = await textOf(page)
-      showsInOrder(text, SEASON_NAMES.slice(0, 5))
+      showsInOrder(text, DIVISION_NAMES.slice(0, 5))
       expect(text).not.includes('Spring Six')
       await page.evaluate(() => {
         const nodes = document.querySelectorAll('*')
         // eslint-disable-next-line @typescript-eslint/prefer-for-of -- Sucrase would compile for-of to a helper the browser does not have.
         for (let i = 0; i < nodes.length; i++) {
           const node = nodes[i]
-          if (node.childNodes.length === 1 && node.textContent === 'SEASONS') {
+          if (
+            node.childNodes.length === 1 &&
+            node.textContent === 'DIVISIONS'
+          ) {
             node.scrollIntoView({ block: 'start' })
             return
           }
         }
       })
-      await shot(page, 'home-seasons-after.png')
+      await shot(page, 'home-divisions-after.png')
 
-      await press(page, 'More seasons')
+      await press(page, 'More divisions')
       await waitForText(page, 'Spring Six')
       text = await textOf(page)
       expect(text).includes('Valley')
       expect(await page.$('[aria-label="Less teams"]')).not.equals(null)
-      showsInOrder(text, SEASON_NAMES)
+      showsInOrder(text, DIVISION_NAMES)
 
       showsInOrder(text, LEAGUE_NAMES.slice(0, 5))
       expect(text).not.includes('League Six')

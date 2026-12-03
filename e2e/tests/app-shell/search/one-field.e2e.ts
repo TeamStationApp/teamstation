@@ -35,7 +35,7 @@ const COVERS = [
 
 /** The hint the Search tab shows under its title. */
 const SEARCH_HINT =
-  'Find leagues, seasons, teams and people. Public profiles show location, parent organizations, schedules and results.'
+  'Find leagues, divisions, teams and people. Public profiles show location, parent organizations, schedules and results.'
 
 /** The labels of the page's buttons and tabs. */
 const CONTROLS = `[...document.querySelectorAll('[role="button"], [role="tab"]')].map(node => node.getAttribute('aria-label') || node.innerText.trim())`
@@ -59,7 +59,7 @@ const at = (rows: SearchRow[], name: string): number =>
 export default searchSpec({
   id: 'app-shell/search/one-field',
   title:
-    'One field finds leagues, seasons, teams and people; Jev re-ranks them, and a Jev failure or older typing never shows',
+    'One field finds leagues, divisions, teams and people; Jev re-ranks them, and a Jev failure or older typing never shows',
   covers: COVERS,
   minutes: 4,
   scenarios: {
@@ -70,7 +70,7 @@ export default searchSpec({
         expect: [{ text: exactly(SEARCH_HINT) }],
         readBack: async () => {
           const controls = (await web.page.evaluate(CONTROLS)) as string[]
-          for (const kind of ['Leagues', 'Seasons', 'Teams'])
+          for (const kind of ['Leagues', 'Divisions', 'Teams'])
             expect(controls, 'no kind buttons').not.includes(kind)
         }
       })
@@ -105,7 +105,7 @@ export default searchSpec({
             kinds.add(rowKind(row))
           expect(
             [...kinds].sort((a, b) => (a ?? '').localeCompare(b ?? ''))
-          ).deep.equals(['League', 'Person', 'Season', 'Team'])
+          ).deep.equals(['League', 'Person', 'Division', 'Team'])
           expect(
             rows.find(row => rowName(row) === own)?.follow,
             'no Follow on the coach’s own team'

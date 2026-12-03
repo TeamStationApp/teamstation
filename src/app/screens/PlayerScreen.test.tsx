@@ -155,12 +155,12 @@ const jordan = asRosterEntry({
 
 const stats: PlayerStats = {
   userId: userIdOfGumbo(7),
-  filter: { seasonId: null, teamId: null, year: null },
+  filter: { divisionId: null, teamId: null, year: null },
   games: 3,
   batting: null,
   pitching: null,
   options: {
-    seasons: [{ seasonId: 's1', name: 'Spring 2026', year: 2026 }],
+    divisions: [{ divisionId: 's1', name: 'Spring 2026', year: 2026 }],
     teams: [
       { teamId: 't1', name: 'Hawks' },
       { teamId: 'tem_other', name: 'Owls' }
@@ -172,9 +172,9 @@ const stats: PlayerStats = {
 const hawks: PlayerTeam = {
   teamId: 't1',
   teamName: 'Hawks',
-  seasonId: 's1',
-  seasonName: 'Spring 2026',
-  seasonYear: 2026,
+  divisionId: 's1',
+  divisionName: 'Spring 2026',
+  divisionYear: 2026,
   jersey: '4',
   positions: ['CF', 'LF'],
   current: true,
@@ -183,9 +183,9 @@ const hawks: PlayerTeam = {
 const owls: PlayerTeam = {
   teamId: 'tem_other',
   teamName: 'Owls',
-  seasonId: null,
-  seasonName: null,
-  seasonYear: null,
+  divisionId: null,
+  divisionName: null,
+  divisionYear: null,
   jersey: null,
   positions: [],
   current: true,
@@ -577,13 +577,13 @@ describe('a player’s filters', function () {
         client={playerClient([], [], { asked })}
         userId={userIdOfGumbo(7)}
         forTeam="t1"
-        // A box score: the game's season and side.
-        initialFilter={{ seasonId: 's1', teamId: 't1' }}
+        // A box score: the game's division and side.
+        initialFilter={{ divisionId: 's1', teamId: 't1' }}
         initialVideoFilter={{ year: 2026 }}
       />
     )
     expect(asked.highlights).deep.equals([{ before: undefined, year: 2026 }])
-    expect(asked.stats).deep.equals([{ seasonId: 's1', teamId: 't1' }])
+    expect(asked.stats).deep.equals([{ divisionId: 's1', teamId: 't1' }])
   })
 
   it('narrows Videos from the pill, and pages through what it narrowed to', async function () {
@@ -607,7 +607,7 @@ describe('a player’s filters', function () {
         client={playerClient([], [], {
           asked,
           pages: request =>
-            request.seasonId == null
+            request.divisionId == null
               ? { highlights: [], nextBefore: null, withoutVideo: 0 }
               : request.before == null
                 ? {
@@ -632,7 +632,7 @@ describe('a player’s filters', function () {
     await press('Filter videos')
     await press('Spring 2026')
     await press('Show these')
-    expect(chosen).deep.equals([{ seasonId: 's1' }])
+    expect(chosen).deep.equals([{ divisionId: 's1' }])
     expect(find('Filter videos')?.textContent).equals('filter_altSpring 2026')
     expect(text()).includes('Single e1')
     await act(async () => {
@@ -640,8 +640,8 @@ describe('a player’s filters', function () {
     })
     expect(asked.highlights).deep.equals([
       { before: undefined, teamId: 't1' },
-      { before: undefined, seasonId: 's1' },
-      { before: 'c1', seasonId: 's1' }
+      { before: undefined, divisionId: 's1' },
+      { before: 'c1', divisionId: 's1' }
     ])
     expect(text()).includes('Single e1')
     expect(text()).includes('Single e2')
@@ -789,7 +789,7 @@ describe('a player’s highlights (U25)', function () {
       <PlayerScreen
         client={playerClient([], [], {
           pages: async request =>
-            request.seasonId == null ? await career : pageOf([], null)
+            request.divisionId == null ? await career : pageOf([], null)
         })}
         userId={userIdOfGumbo(7)}
         onFilter={() => undefined}
@@ -892,7 +892,7 @@ describe('a player’s highlights (U25)', function () {
 describe('a player’s Teams tab', function () {
   // The Shell reads the account's chat age on mount: confirmed here.
   confirmedChatAgeHooks()
-  it('lists each team and season with the number and positions worn there', async function () {
+  it('lists each team and division with the number and positions worn there', async function () {
     const opened: Array<[string, string]> = []
     const tabs: PlayerTab[] = []
     await render(
@@ -1850,13 +1850,13 @@ describe('a player’s Teams and Videos addresses, through the app', function ()
   it('reads the Videos filter from the address, and writes the one chosen', async function () {
     const asked: string[] = []
     fixtureFetch({}, [], asked)
-    await open('/players/usr_1111111111111111111118', 'vseason=s1&onTeam=t1')
+    await open('/players/usr_1111111111111111111118', 'vdivision=s1&onTeam=t1')
     expect(
       asked.filter(url =>
         url.includes('/players/usr_1111111111111111111118/highlights')
       )
     ).deep.equals([
-      '/api/v1/players/usr_1111111111111111111118/highlights?seasonId=s1'
+      '/api/v1/players/usr_1111111111111111111118/highlights?divisionId=s1'
     ])
     expect(find('Filter videos')?.textContent).equals('filter_altSpring 2026')
     await press('Filter videos')
@@ -2366,7 +2366,7 @@ describe('a player’s Team roles on Settings', function () {
               editable: true
             },
             {
-              level: 'season',
+              level: 'division',
               groups: [{ id: 's1', name: 'Spring 2026' }],
               roles: [],
               member: false,
@@ -2424,7 +2424,7 @@ describe('a player’s Team roles on Settings', function () {
     expect(text().lastIndexOf('TEAM ROLES')).greaterThan(
       text().indexOf('Jersey')
     )
-    expect(text()).not.includes('SEASON ROLES')
+    expect(text()).not.includes('DIVISION ROLES')
     // A coach changes everything but Admin.
     expect(
       section!.querySelector('[data-testid="role-team-admin"] [role="switch"]')
@@ -2697,7 +2697,7 @@ describe('a player’s stats tables', function () {
   const split = (fields: Partial<StatSplit>): StatSplit => ({
     teamId: 't1',
     teamName: 'Hawks',
-    seasonName: 'Spring 2026',
+    divisionName: 'Spring 2026',
     gameId: null,
     startAt: '2026-05-23T18:00:00.000Z',
     opponentName: null,
@@ -2751,7 +2751,7 @@ describe('a player’s stats tables', function () {
         ],
         pitching: [
           {
-            split: split({ teamId: 'tem_old', seasonName: 'Fall 2025' }),
+            split: split({ teamId: 'tem_old', divisionName: 'Fall 2025' }),
             line: pitching(13)
           }
         ]
@@ -2780,7 +2780,7 @@ describe('a player’s stats tables', function () {
   it('draws a narrowed page as a row per game, vs at home and @ away', async function () {
     await showStats({
       ...stats,
-      filter: { seasonId: 's1', teamId: null, year: null },
+      filter: { divisionId: 's1', teamId: null, year: null },
       batting: batting(7, 2),
       pitching: null,
       splits: {
@@ -2836,7 +2836,7 @@ describe('a player’s stats tables', function () {
     })
     await showStats({
       ...stats,
-      filter: { seasonId: 's1', teamId: null, year: null },
+      filter: { divisionId: 's1', teamId: null, year: null },
       games: 0
     })
     expect(document.querySelector('[data-testid="frozen-names"]')).equals(null)

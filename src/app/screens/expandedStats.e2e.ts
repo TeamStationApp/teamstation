@@ -200,7 +200,7 @@ async function main(): Promise<void> {
       await m.assertVisible({ text, timeout: 20000 })
     }
     if (process.env.TEST_SECTION !== 'filter') {
-      await open('/teams/demo-hawks?tab=stats', 'SEASON PERFORMANCE')
+      await open('/teams/demo-hawks?tab=stats', 'DIVISION PERFORMANCE')
       await shot('team-after')
       await reach('BATTING')
       const player = await find('Player')

@@ -25,7 +25,7 @@ import {
  * games, styled as a sponsored row with its background cropped upper-right,
  * and leaves it at its time when a game moves past it; a person on the
  * Yankees and the Dodgers sees both rows on their own Schedule; the AL
- * season's Schedule shows both, since the Dodgers play in it; a signed-out
+ * division's Schedule shows both, since the Dodgers play in it; a signed-out
  * visitor sees the AL row on the public Yankees page. Tapping a row opens its
  * https address in a new tab. The scenarios take the after pictures of the
  * plan's before ones, on the same window and pages. The iPhone app's row,
@@ -193,24 +193,24 @@ async function combinedWeb(ctx: HarnessContext): Promise<void> {
   await web.close()
 }
 
-/** E12: the AL season's Schedule, which the Dodgers play in. */
-async function seasonWeb(ctx: HarnessContext): Promise<void> {
+/** E12: the AL division's Schedule, which the Dodgers play in. */
+async function divisionWeb(ctx: HarnessContext): Promise<void> {
   const { world } = await sponsoredWorld(ctx)
   const web = await signedInWeb(ctx, world.accounts.alAdmin)
   await shows(
     ctx,
     web,
-    `/seasons/${world.ids.season}?tab=schedule&when=upcoming`,
+    `/divisions/${world.ids.division}?tab=schedule&when=upcoming`,
     ['@ Red Sox', AL_ROW.title, NL_ROW.title, '@ Yankees']
   )
   expect(await rowTitles(web)).deep.equals([
     `Sponsored: ${AL_ROW.title}`,
     `Sponsored: ${NL_ROW.title}`
   ])
-  await ctx.checkpoint('season-schedule-rows', {
+  await ctx.checkpoint('division-schedule-rows', {
     expect: [{ text: AL_TITLE }, { text: NL_TITLE }]
   })
-  await shot(ctx, web, 'season-schedule-web-after.png')
+  await shot(ctx, web, 'division-schedule-web-after.png')
   await web.close()
 }
 
@@ -272,7 +272,7 @@ export default defineHarness({
     'src/app/screens/GamesFeedScreen.tsx',
     'src/app/screens/TeamScreen.tsx',
     'src/app/screens/PublicTeamContent.tsx',
-    'src/app/screens/SeasonPresentation.tsx'
+    'src/app/screens/DivisionPresentation.tsx'
   ],
   stack: 'isolated',
   fixtures: ['sponsors'],
@@ -293,7 +293,7 @@ export default defineHarness({
   scenarios: {
     'team-web': teamWeb,
     'combined-web': combinedWeb,
-    'season-web': seasonWeb,
+    'division-web': divisionWeb,
     'public-signed-out': publicSignedOut,
     'tap-opens-url': tapOpensUrl
   }

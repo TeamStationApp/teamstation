@@ -21,7 +21,7 @@ import { GroupLinkScreen } from './GroupLinkScreen'
 import { GroupPeoplePage } from './GroupPeoplePage'
 import { PromoteExternalScreen } from './PromoteExternalScreen'
 
-const source = { kind: 'season' as const, id: 'season_demo' }
+const source = { kind: 'division' as const, id: 'division_demo' }
 const target = asPublicGroup({
   kind: 'team',
   id: 'team_demo',
@@ -72,7 +72,7 @@ function detail(
   return asGroupDetail({
     group: {
       ...ref,
-      name: ref.kind === 'team' ? target.name : 'Demo Season',
+      name: ref.kind === 'team' ? target.name : 'Demo Division',
       imageUrl: null,
       locality: null
     },
@@ -80,7 +80,7 @@ function detail(
     parents: [],
     children: [],
     competingTeams: [],
-    participatingSeasons: [],
+    participatingDivisions: [],
     games: [],
     staff: [],
     canManage: allowed
@@ -153,7 +153,7 @@ describe('direct action request forms', () => {
         })
         expect((completed as { message: string }).message)
           .includes('Demo Visitors')
-          .and.includes('Demo Season')
+          .and.includes('Demo Division')
       })
   it('checks every explicit parent-batch endpoint and allows either side of a removal', async () => {
     const api = fixture()
@@ -289,7 +289,7 @@ describe('direct action request forms', () => {
       await press('Save')
       expect(notice).equals(
         changed
-          ? 'Demo Season removed as parent of Demo Implied Team'
+          ? 'Demo Division removed as parent of Demo Implied Team'
           : 'No management connections changed'
       )
     })
@@ -371,7 +371,7 @@ describe('direct action request forms', () => {
     function Scene(): React.ReactElement {
       const [id, setId] = useState(source.id)
       move = () => {
-        setId('another_season')
+        setId('another_division')
       }
       return (
         <GroupLinkScreen
@@ -416,7 +416,7 @@ describe('direct action request forms', () => {
     function Scene(): React.ReactElement {
       const [id, setId] = useState(source.id)
       move = () => {
-        setId('another_season')
+        setId('another_division')
       }
       return (
         <GroupLinkScreen
@@ -443,22 +443,22 @@ describe('direct action request forms', () => {
     // handler must not unlock the new request's pending action either.
     let finishNew!: (value: ReturnType<typeof asGroupDetail>) => void
     api.group = async ref =>
-      ref.id === 'another_season'
+      ref.id === 'another_division'
         ? await new Promise(resolve => {
             finishNew = resolve
           })
         : detail(ref)
     await press('Choose Demo Visitors')
     await act(async () => {
-      rejectOld(new Error('Old season review rejected'))
+      rejectOld(new Error('Old division review rejected'))
     })
-    expect(text()).not.includes('Old season review rejected')
+    expect(text()).not.includes('Old division review rejected')
     expect(find('Choose another group')?.getAttribute('aria-disabled')).equals(
       'true'
     )
     api.group = async ref => detail(ref)
     await act(async () => {
-      finishNew(detail({ ...source, id: 'another_season' }))
+      finishNew(detail({ ...source, id: 'another_division' }))
     })
     expect(find('Save')).not.equals(undefined)
   })
@@ -532,7 +532,7 @@ describe('direct action request forms', () => {
         <AddPeopleScreen
           client={api}
           group={source}
-          scopeName="Demo Season"
+          scopeName="Demo Division"
           onDone={message => {
             notice = message ?? ''
           }}
@@ -542,7 +542,7 @@ describe('direct action request forms', () => {
       await fill('E-mail addresses', 'first@example.test,second@example.test')
       await press('Add people')
       expect(notice)
-        .includes('Demo Season')
+        .includes('Demo Division')
         .and.includes('first@example.test')
         .and.includes('second@example.test')
       expect(notice).includes(

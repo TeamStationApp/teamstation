@@ -41,7 +41,7 @@ async function main(): Promise<void> {
           id: `gam_live_${name}`,
           home_team_id: f.teamA,
           away_team_id: f.teamB,
-          season_id: f.seasonA,
+          division_id: f.divisionA,
           start_at: new Date(now + offset),
           end_at: new Date(now + offset + 2 * hour),
           status,

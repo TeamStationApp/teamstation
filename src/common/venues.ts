@@ -57,7 +57,7 @@ export function sizesLabel(sizes: readonly FieldSize[]): string {
 /** The longest a size switch may take, in minutes. */
 export const MAX_SIZE_SWITCH_MINUTES = 240
 
-/** The most days the blackouts of a season, venue or field can cover. */
+/** The most days the blackouts of a division, venue or field can cover. */
 export const MAX_BLACKOUT_DAYS = 366
 
 /** The blackout days: distinct calendar dates, earliest first. */

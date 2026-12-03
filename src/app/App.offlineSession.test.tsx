@@ -134,8 +134,8 @@ describe('the phone session with no signal', () => {
     api.myRoles = async () => ({ teams: {}, guardianOf: [] })
     api.hasNotifications = async () => false
     api.teams = async () => []
-    api.home = async () => ({ teams: [], seasons: [], leagues: [] })
-    api.seasons = async () => []
+    api.home = async () => ({ teams: [], divisions: [], leagues: [] })
+    api.divisions = async () => []
     api.ownGroups = async () => []
     api.follows = async () => []
     api.guardedPlayers = async () => []
@@ -867,7 +867,7 @@ describe('the phone session with no signal', () => {
     let homeReads = 0
     TeamStationClient.prototype.home = async () => {
       homeReads++
-      return { teams: [], seasons: [], leagues: [] }
+      return { teams: [], divisions: [], leagues: [] }
     }
     await mount(
       <App

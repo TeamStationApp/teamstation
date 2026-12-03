@@ -43,10 +43,10 @@ import {
  * plate on the Hawks' next game, and takes it all back after.
  */
 
-/** The seed's ids beside its table: league, season, teams and games. */
+/** The seed's ids beside its table: league, division, teams and games. */
 function seedIds(): {
   league: string
-  season: string
+  division: string
   hawks: string
   hawksNext: string
   quilvio: string
@@ -59,7 +59,7 @@ function seedIds(): {
   }
   return {
     league: match(/^QPLL (\S+)/m),
-    season: match(/Spring 2027 (\S+)/),
+    division: match(/Spring 2027 (\S+)/),
     hawks: match(/Hawks (tem_\S+)/),
     hawksNext: match(/Owls v Hawks \(next week\) (\S+)/),
     quilvio: match(/^Q +.+? +(usr_\S+)/m)
@@ -269,7 +269,7 @@ async function coach(m: Device): Promise<void> {
 }
 
 async function game(m: Device): Promise<void> {
-  const { league, season, hawksNext } = seedIds()
+  const { league, division, hawksNext } = seedIds()
   const blair = person('B').userId
   const type = makeId('umpireType')
   const level = makeId('umpireLevel')
@@ -301,13 +301,13 @@ async function game(m: Device): Promise<void> {
         [level, league]
       )
       await db.query(
-        'insert into season_umpire_requirements (season_id, level_id) values ($1, $2)',
-        [season, level]
+        'insert into division_umpire_requirements (division_id, level_id) values ($1, $2)',
+        [division, level]
       )
       await db.query(
-        `insert into season_umpire_type_requirements (season_id, type_id, required_count, optional_count)
+        `insert into division_umpire_type_requirements (division_id, type_id, required_count, optional_count)
          values ($1, $2, 1, 0)`,
-        [season, type]
+        [division, type]
       )
       granted =
         (
@@ -359,11 +359,11 @@ async function game(m: Device): Promise<void> {
           [league, blair]
         )
       await db.query(
-        'delete from season_umpire_type_requirements where type_id = $1',
+        'delete from division_umpire_type_requirements where type_id = $1',
         [type]
       )
       await db.query(
-        'delete from season_umpire_requirements where level_id = $1',
+        'delete from division_umpire_requirements where level_id = $1',
         [level]
       )
       await db.query('delete from umpire_levels where id = $1', [level])

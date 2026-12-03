@@ -69,12 +69,12 @@ describe('authorizing a delivery in one set of reads', function () {
   const home = makeId('team')
   const away = makeId('team')
   const otherTeam = makeId('team')
-  const season = makeId('season')
+  const division = makeId('division')
   const game = makeId('game')
   const scope: GameScope = {
     homeTeamId: home,
     awayTeamId: away,
-    seasonId: season
+    divisionId: division
   }
   const members: Person[] = []
   let strangers: Person[] = []
@@ -197,11 +197,11 @@ describe('authorizing a delivery in one set of reads', function () {
       )
       .execute()
     await db
-      .insertInto('seasons')
+      .insertInto('divisions')
       .values({
-        id: season,
+        id: division,
         league_id: null,
-        name: 'Load season',
+        name: 'Load division',
         year: 2026,
         term: 'Spring',
         starts_on: '2026-03-01',
@@ -214,7 +214,7 @@ describe('authorizing a delivery in one set of reads', function () {
         id: game,
         home_team_id: home,
         away_team_id: away,
-        season_id: season,
+        division_id: division,
         start_at: new Date(),
         venue: 'Load Field',
         status: 'scheduled'

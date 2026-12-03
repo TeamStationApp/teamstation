@@ -123,7 +123,7 @@ export function ExistingPlayerSheet({
   else if (list.query === '')
     empty = (
       <Text style={line}>
-        No players on your teams, season or league yet. Type three letters to
+        No players on your teams, division or league yet. Type three letters to
         search all players.
       </Text>
     )

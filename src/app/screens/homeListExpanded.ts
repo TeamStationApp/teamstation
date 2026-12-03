@@ -5,13 +5,13 @@ export const HOME_LIST_EXPANDED_KEY = 'home.listExpanded'
 
 export interface HomeListExpanded {
   teams: boolean
-  seasons: boolean
+  divisions: boolean
   leagues: boolean
 }
 
 const collapsed = (): HomeListExpanded => ({
   teams: false,
-  seasons: false,
+  divisions: false,
   leagues: false
 })
 
@@ -23,7 +23,7 @@ function flagsOf(raw: string | null): HomeListExpanded {
     const record = parsed as Partial<HomeListExpanded>
     return {
       teams: record.teams === true,
-      seasons: record.seasons === true,
+      divisions: record.divisions === true,
       leagues: record.leagues === true
     }
   } catch {

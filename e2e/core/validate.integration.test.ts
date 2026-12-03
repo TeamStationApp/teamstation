@@ -15,7 +15,9 @@ describe('validate --strict on the dump worlds', function () {
       if (args.includes('--list')) {
         return `3600; 0 16390 TABLE DATA public users teamstation\n${extra}`
       }
-      return Object.values(readDumpAccounts(ROOT, 'coach-season-dump').accounts)
+      return Object.values(
+        readDumpAccounts(ROOT, 'coach-division-dump').accounts
+      )
         .map(account => account.userId)
         .join('\n')
     }
@@ -32,7 +34,7 @@ describe('validate --strict on the dump worlds', function () {
       )
     })
     expect(carrying.problems).contains(
-      'e2e/fixtures/dumps/coach-season-dump.dump: carries rows of scoreboard_log, which a dump leaves out'
+      'e2e/fixtures/dumps/coach-division-dump.dump: carries rows of scoreboard_log, which a dump leaves out'
     )
     // Outside --strict no dump is read.
     const loose = validate(ROOT, {

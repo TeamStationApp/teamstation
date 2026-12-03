@@ -16,7 +16,7 @@ import { AffiliationList, affiliationPills } from './AffiliationList'
 import { SceneShownProvider } from './sceneShown'
 
 /**
- * The account screen's Affiliations: one row per league, season and team the
+ * The account screen's Affiliations: one row per league, division and team the
  * person belongs to directly, and per player they guard, each with pills for
  * what they are there and a chevron that opens it. A row they only follow
  * carries Following, which stops the follow once confirmed.
@@ -70,7 +70,7 @@ describe('the account’s affiliations', function () {
   const answer: AccountAffiliations = asAccountAffiliations({
     groups: [
       group('league', 'lea_a', 'Demo League A', { roles: ['admin'] }),
-      group('season', 'sea_regular', 'Demo Regular', {
+      group('division', 'sea_regular', 'Demo Regular', {
         roles: ['coach', 'scorekeeper']
       }),
       group('team', 'tem_hawks', 'Demo Hawks', {
@@ -80,7 +80,7 @@ describe('the account’s affiliations', function () {
       }),
       group('team', 'tem_owls', 'Demo Owls', { member: true }),
       group('team', 'tem_eagles', 'Demo Eagles', { following: true }),
-      group('season', 'sea_playoffs', 'Demo Playoffs', {
+      group('division', 'sea_playoffs', 'Demo Playoffs', {
         member: true,
         following: true
       })

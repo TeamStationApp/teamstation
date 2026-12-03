@@ -123,7 +123,7 @@ function orderApiTies(
   for (const [path, body] of Object.entries(before.api)) {
     if (/^\/teams\/[^/]+\/stats(?:\?kind=pitching)?$/.test(path)) {
       stats(path, '', body, path.endsWith('?kind=pitching') ? 'outs' : 'pa')
-    } else if (/^\/seasons\/[^/]+\/stats(?:\?kind=pitching)?$/.test(path)) {
+    } else if (/^\/divisions\/[^/]+\/stats(?:\?kind=pitching)?$/.test(path)) {
       const held = object(body)
       stats(path, '.batting', held.batting, 'pa')
       stats(path, '.pitching', held.pitching, 'outs')

@@ -166,7 +166,7 @@ const FIXTURE = JSON.parse(readFileSync(CONFIG.fixture, 'utf8')) as {
   pastGameId: string
   teams: { opened: string; unopened: string }
   teamNames: { opened: string; unopened: string; opponent: string }
-  seasonId: string
+  divisionId: string
   leagueId: string
   candidate: { name: string; userId: string }
 }
@@ -605,7 +605,7 @@ function fileFor(shot: string): string {
     all: 'schedule-all',
     videos: 'videos-offline',
     team: 'team-offline',
-    season: 'season-offline',
+    division: 'division-offline',
     league: 'league-offline',
     game: 'game-offline',
     scoring: 'scoring-offline',
@@ -1658,14 +1658,14 @@ function scheduleOtherThanUpcoming(path: string): boolean {
   if (/^\/api\/v1\/teams\/[^/]+\/(games|videos)/.test(route)) return true
   if (/\/videos(\b|$)/.test(route) && !/\/videos\/[^/]+\/stills\//.test(route))
     return true
-  if (route !== '/api/v1/events' || params.has('season')) return false
+  if (route !== '/api/v1/events' || params.has('division')) return false
   return params.get('when') !== 'upcoming' || params.get('hasVideo') === '1'
 }
 
 let recorderMark = 0
 async function step2(): Promise<void> {
   log(
-    'step 2: sign in, Upcoming only, then Past, team, season, league, event, scoring, Add Existing'
+    'step 2: sign in, Upcoming only, then Past, team, division, league, event, scoring, Add Existing'
   )
   await signIn()
   if (MODE === 'after') recorderMark = recorded().length
@@ -1711,19 +1711,19 @@ async function step2(): Promise<void> {
   )
   log(`opened team ${FIXTURE.teamNames.opened} and its Schedule`)
   await openFromHome(
-    // The season's own row: on Android a team row's subtitle starts with
-    // the season's name too ("Offline Fall Demo · 1–0").
+    // The division's own row: on Android a team row's subtitle starts with
+    // the division's name too ("Offline Fall Demo · 1–0").
     /^Offline Fall Demo($|, )/,
     'Schedule',
-    `teamstation://seasons/${FIXTURE.seasonId}`
+    `teamstation://divisions/${FIXTURE.divisionId}`
   )
-  log('opened season Offline Fall Demo and its Schedule')
+  log('opened division Offline Fall Demo and its Schedule')
   await openFromHome(
     /^Offline Demo League$/,
     undefined,
     `teamstation://leagues/${FIXTURE.leagueId}`
   )
-  // The league's season row is one control, read as "Open <season>".
+  // The league's division row is one control, read as "Open <division>".
   const league = await waitFor(/^Open Offline Fall Demo$/, 20000, upper(0.8))
   check('the league opens online', league != null)
   await shot('leagueOnline')
@@ -1841,7 +1841,7 @@ async function step5(): Promise<void> {
   await pause(1500)
   await shot('videos')
   await dumpHierarchy('videos')
-  // Team, unopened team, season, league
+  // Team, unopened team, division, league
   await openFromHome(
     new RegExp(`^${FIXTURE.teamNames.opened}`),
     'Schedule',
@@ -1878,15 +1878,15 @@ async function step5(): Promise<void> {
   await shot('unopenedTeam')
   await dumpHierarchy('unopenedTeam')
   await openFromHome(
-    // The season's own row: on Android a team row's subtitle starts with
-    // the season's name too ("Offline Fall Demo · 1–0").
+    // The division's own row: on Android a team row's subtitle starts with
+    // the division's name too ("Offline Fall Demo · 1–0").
     /^Offline Fall Demo($|, )/,
     'Schedule',
-    `teamstation://seasons/${FIXTURE.seasonId}`
+    `teamstation://divisions/${FIXTURE.divisionId}`
   )
-  const seasonOpen = await waitFor(/^Offline Fall Demo$/, SLOW)
+  const divisionOpen = await waitFor(/^Offline Fall Demo$/, SLOW)
   await pause(3000)
-  const seasonRows = (await nodes()).filter(
+  const divisionRows = (await nodes()).filter(
     n =>
       /Offline Owls @ Offline Falcons|Offline Falcons/.test(label(n)) &&
       (n.type ?? '').includes('Button') &&
@@ -1894,12 +1894,12 @@ async function step5(): Promise<void> {
       (n.bounds?.y ?? 0) > screen.height * 0.4
   )
   check(
-    'the season opens and shows its schedule',
-    seasonOpen != null && seasonRows.length >= 1,
-    `${seasonRows.length} rows`
+    'the division opens and shows its schedule',
+    divisionOpen != null && divisionRows.length >= 1,
+    `${divisionRows.length} rows`
   )
-  await shot('season')
-  await dumpHierarchy('season')
+  await shot('division')
+  await dumpHierarchy('division')
   await openFromHome(
     /^Offline Demo League$/,
     undefined,

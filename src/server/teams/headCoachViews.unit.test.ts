@@ -82,7 +82,7 @@ describe('team-scoped manager projections', () => {
       name: 'Chipper J.'
     }))
     mock.method(access, 'levelsAboveTeam', async () => ({
-      seasonIds: [],
+      divisionIds: [],
       leagueIds: []
     }))
     mock.method(access, 'givenRoleLevelsAt', async () => levels)
@@ -161,7 +161,7 @@ describe('team-scoped manager projections', () => {
     mock.method(access, 'visibleScopes', async () => ({
       isAdmin: false,
       teamIds: new Set([team.id]),
-      seasonIds: new Set()
+      divisionIds: new Set()
     }))
     mock.method(rights, 'canScheduleFor', async () => false)
     await withQueryReplies(

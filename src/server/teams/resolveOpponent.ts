@@ -4,8 +4,8 @@ import { makeId } from '../../common/ids'
 import type { Database, TeamCreatedFrom } from '../db/database'
 import { teamNameKey } from './teamNames'
 
-/** A team of the season a fixture is played in, by id and stored name. */
-interface SeasonTeam {
+/** A team of the division a fixture is played in, by id and stored name. */
+interface DivisionTeam {
   id: string
   name: string
 }
@@ -14,11 +14,11 @@ export interface ResolvedOpponent {
   id: string
   name: string
   /**
-   * `season`: a team of the same season. `known`: one this run already
+   * `division`: a team of the same division. `known`: one this run already
    * resolved. `external`: an external team an earlier run made. `created`: a
    * new external team.
    */
-  found: 'season' | 'known' | 'external' | 'created'
+  found: 'division' | 'known' | 'external' | 'created'
 }
 
 /**
@@ -26,7 +26,7 @@ export interface ResolvedOpponent {
  * the name itself (`teamNameKey`: trimmed, spaces collapsed, any case). In
  * order:
  *
- * 1. A team of the same season with that name.
+ * 1. A team of the same division with that name.
  * 2. A team this run already found or made by it (`known`).
  * 3. The oldest external team, `kind = external`, with that name.
  * 4. Otherwise a new external team with the raw name.
@@ -40,20 +40,20 @@ export async function resolveOpponent(
   db: Kysely<Database> | Transaction<Database>,
   rawName: string,
   options: {
-    seasonTeams: SeasonTeam[]
+    divisionTeams: DivisionTeam[]
     known?: Map<string, string>
     /** Where a team this makes came from, recorded on it. */
     createdFrom: TeamCreatedFrom
     dryRun?: boolean
   }
 ): Promise<ResolvedOpponent> {
-  const { seasonTeams, known } = options
+  const { divisionTeams, known } = options
   const wantedName = teamNameKey(rawName)
-  const inSeason = seasonTeams.find(
+  const inSeason = divisionTeams.find(
     other => teamNameKey(other.name) === wantedName
   )
   if (inSeason != null) {
-    return { id: inSeason.id, name: inSeason.name, found: 'season' }
+    return { id: inSeason.id, name: inSeason.name, found: 'division' }
   }
 
   const held = known?.get(wantedName)

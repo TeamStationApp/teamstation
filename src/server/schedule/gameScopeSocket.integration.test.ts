@@ -136,7 +136,7 @@ describe('private socket access follows approved game revisions', function () {
             id,
             home_team_id: f.teamA,
             away_team_id: f.teamB,
-            season_id: f.seasonB,
+            division_id: f.divisionB,
             start_at: new Date(),
             status: 'scheduled'
           }))
@@ -164,18 +164,18 @@ describe('private socket access follows approved game revisions', function () {
       await deliveryDb.destroy()
     }
   })
-  for (const move of ['season', 'opponent'] as const)
+  for (const move of ['division', 'opponent'] as const)
     it(
-      move === 'season'
-        ? 'refuses a hosting-season move without changing existing private access'
+      move === 'division'
+        ? 'refuses a hosting-division move without changing existing private access'
         : 'allows published pending metadata but denies old opponent viewers private frames after approval',
       async () => {
-        if (move === 'season')
+        if (move === 'division')
           await f.h.db
-            .insertInto('season_members')
+            .insertInto('division_members')
             .values({
-              id: 'membership_socket_old_season',
-              season_id: f.seasonA,
+              id: 'membership_socket_old_division',
+              division_id: f.divisionA,
               user_id: userIdOfGumbo(106)
             })
             .execute()
@@ -192,7 +192,7 @@ describe('private socket access follows approved game revisions', function () {
         const game = {
           homeTeamId: f.teamA,
           awayTeamId: f.teamB,
-          seasonId: f.seasonA,
+          divisionId: f.divisionA,
           startAt: '2027-04-01T19:00:00Z',
           status: 'scheduled',
           venue: 'Demo Socket Park'
@@ -201,7 +201,7 @@ describe('private socket access follows approved game revisions', function () {
           'POST',
           '/game-requests',
           {
-            sender: { kind: 'season', id: f.seasonA },
+            sender: { kind: 'division', id: f.divisionA },
             game,
             idempotencyKey: `socket-original-${move}`
           },
@@ -231,8 +231,8 @@ describe('private socket access follows approved game revisions', function () {
         ).json()) as { version: string }
         const changed = {
           ...game,
-          ...(move === 'season'
-            ? { seasonId: f.playoffs }
+          ...(move === 'division'
+            ? { divisionId: f.playoffs }
             : { homeTeamId: f.standaloneTeam })
         }
         const sent = await f.h.request(
@@ -240,8 +240,8 @@ describe('private socket access follows approved game revisions', function () {
           '/game-requests',
           {
             sender: {
-              kind: 'season',
-              id: move === 'season' ? f.playoffs : f.seasonA
+              kind: 'division',
+              id: move === 'division' ? f.playoffs : f.divisionA
             },
             game: changed,
             gameId: published.gameId,
@@ -250,15 +250,15 @@ describe('private socket access follows approved game revisions', function () {
           },
           101
         )
-        if (move === 'season') {
+        if (move === 'division') {
           expect(sent.status).equals(400)
           expect(
             await f.h.db
               .selectFrom('games')
-              .select('season_id')
+              .select('division_id')
               .where('id', '=', published.gameId)
               .executeTakeFirstOrThrow()
-          ).property('season_id', f.seasonA)
+          ).property('division_id', f.divisionA)
           expect(
             await f.h.db.selectFrom('group_requests').select('id').execute()
           ).length(1)
@@ -402,11 +402,11 @@ describe('private socket access follows approved game revisions', function () {
       'POST',
       '/game-requests',
       {
-        sender: { kind: 'season', id: f.seasonA },
+        sender: { kind: 'division', id: f.divisionA },
         game: {
           homeTeamId: f.teamA,
           awayTeamId: f.teamB,
-          seasonId: f.seasonA,
+          divisionId: f.divisionA,
           startAt: '2027-04-01T19:00:00Z',
           status: 'scheduled'
         },

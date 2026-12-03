@@ -2,7 +2,7 @@
  * Scenes whose people enroll through the actual browser UI: the phone
  * scenarios' retained browsers, and the locked-history chain's.
  *
- * The locked-history chain's scene: season admin S and retaining league admin
+ * The locked-history chain's scene: division admin S and retaining league admin
  * L, both enrolled through the actual browser UI, in a chat both may post in,
  * with S's original sent through the normal composer. It writes the private
  * environment every step of the chain reads; the chain itself

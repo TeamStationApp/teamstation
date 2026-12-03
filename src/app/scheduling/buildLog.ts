@@ -106,8 +106,8 @@ export function eventText(event: BuildEvent): string {
   const took = `${(event.ms / 1000).toFixed(1)} s`
   if (event.phase === 'model' && event.detail?.columns != null)
     return `${label}: ${count(event.detail.columns)} possible games, ${count(event.detail.rows ?? 0)} rules (${took})`
-  if (event.phase === 'cause' && event.detail?.seasonName != null)
-    return `${label}: ${event.detail.seasonName} (${took})`
+  if (event.phase === 'cause' && event.detail?.divisionName != null)
+    return `${label}: ${event.detail.divisionName} (${took})`
   return `${label} (${took})`
 }
 
@@ -126,22 +126,22 @@ export function lineText(line: LogLine): string {
 
 type StepEvent = Extract<BuildEvent, { kind: 'phase' | 'phase-start' }>
 
-/** The season a cause's event names. */
-function seasonOf(event: StepEvent): string | undefined {
-  return 'detail' in event ? event.detail?.seasonName : undefined
+/** The division a cause's event names. */
+function divisionOf(event: StepEvent): string | undefined {
+  return 'detail' in event ? event.detail?.divisionName : undefined
 }
 
-/** Which step an event is of: its phase, and a cause's season. */
+/** Which step an event is of: its phase, and a cause's division. */
 function stepOf(event: StepEvent): string {
-  const season = seasonOf(event)
-  return season == null ? event.phase : `${event.phase} ${season}`
+  const division = divisionOf(event)
+  return division == null ? event.phase : `${event.phase} ${division}`
 }
 
 /** What a step says while it runs: `Explaining S5’s shortfall…`. */
 export function runningText(event: StepEvent): string {
-  const season = seasonOf(event)
-  return event.phase === 'cause' && season != null
-    ? `Explaining ${season}’s shortfall…`
+  const division = divisionOf(event)
+  return event.phase === 'cause' && division != null
+    ? `Explaining ${division}’s shortfall…`
     : RUNNING[event.phase]
 }
 

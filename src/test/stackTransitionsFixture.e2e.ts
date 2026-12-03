@@ -55,9 +55,9 @@ async function main(): Promise<void> {
   )
   mailbox.mail = f.h.mail
   mailbox.links = f.h.links
-  // `TS_STACK_GAMES` more games, for a schedule as long as a season's.
+  // `TS_STACK_GAMES` more games, for a schedule as long as a division's.
   const seeded = await seedStack(f, Number(process.env.TS_STACK_GAMES ?? '0'))
-  // The team, season and league chats the server's reconciler would make.
+  // The team, division and league chats the server's reconciler would make.
   setInterval(() => {
     drainDirty(f.h.db, new Date()).catch(() => undefined)
   }, 2000)

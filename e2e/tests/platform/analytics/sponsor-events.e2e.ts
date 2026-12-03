@@ -100,7 +100,7 @@ async function placeRow(ctx: E2eContext, setup: ReelSetup): Promise<string> {
     .values(
       Array.from({ length: 20 }, (_v, i) => ({
         id: makeId('game'),
-        season_id: world.ids.season,
+        division_id: world.ids.division,
         home_team_id: world.ids.yankees,
         away_team_id: world.ids.redSox,
         start_at: new Date(homeAt + (i + 1) * 24 * HOUR),

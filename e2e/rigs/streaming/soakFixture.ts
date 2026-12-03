@@ -14,7 +14,7 @@ import { ANGLES, SYNTHETIC_ANGLE } from './soakSchedule'
 
 /**
  * The soak's world: its owner, who films, and a viewer, who only watches; the owner's
- * team against an invented visitor, a season, the game "Streaming baseline" and its
+ * team against an invented visitor, a division, the game "Streaming baseline" and its
  * three camera rows, PhoneA, PhoneB and Synthetic.
  * It is written through the same helpers as the suite's fixtures
  * (`src/server/dev/fixtures`), under a nonce, into the database `databaseUrl` names.
@@ -172,12 +172,12 @@ export async function seedSoakFixture(
     .insertInto('teams')
     .values({ id: awayId, name: `Soak Visitors ${nonce}` })
     .execute()
-  const seasonId = deps.makeId('season')
+  const divisionId = deps.makeId('division')
   const year = now.getUTCFullYear()
   await db
-    .insertInto('seasons')
+    .insertInto('divisions')
     .values({
-      id: seasonId,
+      id: divisionId,
       name: `${GAME_TITLE} ${nonce}`,
       year,
       term: null,
@@ -186,10 +186,10 @@ export async function seedSoakFixture(
     })
     .execute()
   await db
-    .insertInto('season_teams')
+    .insertInto('division_teams')
     .values([
-      { season_id: seasonId, team_id: home.id },
-      { season_id: seasonId, team_id: awayId }
+      { division_id: divisionId, team_id: home.id },
+      { division_id: divisionId, team_id: awayId }
     ])
     .execute()
   const gameId = deps.makeId('game')
@@ -199,7 +199,7 @@ export async function seedSoakFixture(
       id: gameId,
       home_team_id: home.id,
       away_team_id: awayId,
-      season_id: seasonId,
+      division_id: divisionId,
       start_at: now,
       venue: 'Soak Field',
       notes: GAME_TITLE,
@@ -237,7 +237,7 @@ export async function seedSoakFixture(
   const ids: Record<string, string> = {
     team: home.id,
     awayTeam: awayId,
-    season: seasonId,
+    division: divisionId,
     game: gameId
   }
   for (const stream of streams) ids[`stream:${stream.label}`] = stream.id

@@ -19,8 +19,8 @@ export const BEFORE_OVERLAY = '2026-09-15T17:00:00Z'
 /**
  * The rows of the games the player-layouts scenarios watch, as the old
  * player-layouts fixture script made them: `npm run scoring-game`'s
- * league, season and two teams of twelve with six games, an administrator
- * (as `npm run seed` makes one) who keeps score for the season and may film
+ * league, division and two teams of twelve with six games, an administrator
+ * (as `npm run seed` makes one) who keeps score for the division and may film
  * any game, and a member of the home team. The games are, in order:
  *
  * - **S**, to be scored and recorded on four angles;
@@ -45,9 +45,9 @@ export async function runPlayerLayouts(
     const mint = await userMinter(trx)
     const fixture = await createScoringGame(trx, mint, { games: 6 })
     const leagueOf = await trx
-      .selectFrom('seasons')
+      .selectFrom('divisions')
       .select('league_id')
-      .where('id', '=', fixture.seasonId)
+      .where('id', '=', fixture.divisionId)
       .executeTakeFirstOrThrow()
     await trx
       .updateTable('teams')
@@ -55,17 +55,17 @@ export async function runPlayerLayouts(
       .where('id', 'in', [fixture.homeTeamId, fixture.awayTeamId])
       .execute()
     await sql`
-      INSERT INTO season_team_parents (team_id, season_id)
-      VALUES (${fixture.homeTeamId}, ${fixture.seasonId}),
-             (${fixture.awayTeamId}, ${fixture.seasonId})
+      INSERT INTO division_team_parents (team_id, division_id)
+      VALUES (${fixture.homeTeamId}, ${fixture.divisionId}),
+             (${fixture.awayTeamId}, ${fixture.divisionId})
       ON CONFLICT DO NOTHING`.execute(trx)
     await trx
       .insertInto('scope_roles')
       .values({
         id: makeId('scopeRole'),
         user_id: admin.userId,
-        scope_type: 'season',
-        scope_id: fixture.seasonId,
+        scope_type: 'division',
+        scope_id: fixture.divisionId,
         role: 'scorekeeper'
       })
       .execute()
@@ -98,7 +98,7 @@ export async function runPlayerLayouts(
       N0,
       U,
       V,
-      season: made.seasonId,
+      division: made.divisionId,
       league: made.leagueId,
       homeTeam: made.homeTeamId,
       awayTeam: made.awayTeamId

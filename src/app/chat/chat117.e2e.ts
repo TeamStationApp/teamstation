@@ -186,7 +186,7 @@ async function main(): Promise<void> {
       geometry
     )
     await a.openLink({
-      link: origin + '/chat/' + required('CHAT117_SEASON_CONVERSATION')
+      link: origin + '/chat/' + required('CHAT117_DIVISION_CONVERSATION')
     })
     await visible(a, 'Spring 2027 - Harbor League.*')
     await shot(a, `header-${size}-after`)

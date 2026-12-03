@@ -97,13 +97,13 @@ describe('U31 sponsored rows in Schedules', function () {
       .execute()
     return id
   }
-  const season = async (
+  const division = async (
     leagueId: string,
     teamIds: string[]
   ): Promise<string> => {
     const id = `sea_rows_${key()}`
     await f.h.db
-      .insertInto('seasons')
+      .insertInto('divisions')
       .values({
         id,
         name: id,
@@ -115,10 +115,10 @@ describe('U31 sponsored rows in Schedules', function () {
       .execute()
     if (teamIds.length > 0)
       await f.h.db
-        .insertInto('season_teams')
+        .insertInto('division_teams')
         .values(
           teamIds.map(teamId => ({
-            season_id: id,
+            division_id: id,
             team_id: teamId,
             active: true
           }))
@@ -161,13 +161,16 @@ describe('U31 sponsored rows in Schedules', function () {
       })
       .execute()
   }
-  const seasonMember = async (who: Viewer, seasonId: string): Promise<void> => {
+  const divisionMember = async (
+    who: Viewer,
+    divisionId: string
+  ): Promise<void> => {
     await f.h.db
-      .insertInto('season_members')
+      .insertInto('division_members')
       .values({
-        id: makeId('seasonMember'),
+        id: makeId('divisionMember'),
         user_id: who.userId,
-        season_id: seasonId
+        division_id: divisionId
       })
       .execute()
   }
@@ -243,29 +246,29 @@ describe('U31 sponsored rows in Schedules', function () {
       })
     })
 
-    it('gives a season holding teams of two leagues both leagues’ rows', async function () {
+    it('gives a division holding teams of two leagues both leagues’ rows', async function () {
       const american = await league()
       const national = await league()
       const yankees = await team(american)
       const dodgers = await team(national)
-      const seasonId = await season(american, [yankees, dodgers])
+      const divisionId = await division(american, [yankees, dodgers])
       const al = await row(american, 2)
       const nl = await row(national, 1)
       await row(await league(), 1)
       const fan = await viewer()
-      await seasonMember(fan, seasonId)
-      const { status, rows } = await read(`season=${seasonId}`, fan)
+      await divisionMember(fan, divisionId)
+      const { status, rows } = await read(`division=${divisionId}`, fan)
       expect(status).equals(200)
       expect(ids(rows)).deep.equals([nl, al])
-      const empty = await season(american, [])
+      const empty = await division(american, [])
       const admin = await viewer(true)
-      expect(await read(`season=${empty}`, admin)).deep.equals({
+      expect(await read(`division=${empty}`, admin)).deep.equals({
         status: 200,
         rows: []
       })
     })
 
-    it('gives scope=me the leagues of the viewer’s teams and of every team in their seasons, and a site admin every league’s', async function () {
+    it('gives scope=me the leagues of the viewer’s teams and of every team in their divisions, and a site admin every league’s', async function () {
       const american = await league()
       const national = await league()
       const central = await league()
@@ -274,7 +277,7 @@ describe('U31 sponsored rows in Schedules', function () {
       const dodgers = await team(national)
       const twins = await team(central)
       await team(outside)
-      const seasonId = await season(central, [twins])
+      const divisionId = await division(central, [twins])
       const al = await row(american, 1)
       const nl = await row(national, 2)
       const cl = await row(central, 3)
@@ -282,7 +285,7 @@ describe('U31 sponsored rows in Schedules', function () {
       const player = await viewer()
       await member(player, yankees)
       await member(player, dodgers)
-      await seasonMember(player, seasonId)
+      await divisionMember(player, divisionId)
       expect(ids((await read('scope=me', player)).rows)).deep.equals([
         al,
         nl,
@@ -336,23 +339,27 @@ describe('U31 sponsored rows in Schedules', function () {
       expect((await read('scope=me', null)).status).equals(401)
     })
 
-    it('reads a season for its members, publicly for anybody, and 404 for a stranger', async function () {
+    it('reads a division for its members, publicly for anybody, and 404 for a stranger', async function () {
       const american = await league()
       const yankees = await team(american)
-      const seasonId = await season(american, [yankees])
+      const divisionId = await division(american, [yankees])
       const placed = await row(american, 1)
       const stranger = await viewer()
-      expect((await read(`season=${seasonId}`, stranger)).status).equals(404)
-      expect((await read(`season=${seasonId}`, null)).status).equals(401)
-      expect((await read('season=sea_rows_none', stranger)).status).equals(404)
+      expect((await read(`division=${divisionId}`, stranger)).status).equals(
+        404
+      )
+      expect((await read(`division=${divisionId}`, null)).status).equals(401)
+      expect((await read('division=sea_rows_none', stranger)).status).equals(
+        404
+      )
       expect(
-        ids((await read(`season=${seasonId}&public=1`, null)).rows)
+        ids((await read(`division=${divisionId}&public=1`, null)).rows)
       ).deep.equals([placed])
     })
 
     it('refuses a read that asks for no Schedule, or for two', async function () {
       const who = await viewer()
-      for (const query of ['', 'team=a&season=b', 'scope=all', 'team='])
+      for (const query of ['', 'team=a&division=b', 'scope=all', 'team='])
         expect((await read(query, who)).status, query).equals(400)
     })
   })

@@ -6,23 +6,23 @@ import { anyOf } from '../db/anyOf'
 import type { Database } from '../db/database'
 
 /**
- * The leagues and seasons whose administrators reach a child, as
- * `inheritScopes` carries them down: a season's league; a team's
+ * The leagues and divisions whose administrators reach a child, as
+ * `inheritScopes` carries them down: a division's league; a team's
  * `levelsAboveTeam`.
  */
 async function ancestorsOf(
   db: Kysely<Database>,
   ref: GroupRef
-): Promise<{ leagueIds: string[]; seasonIds: string[] }> {
+): Promise<{ leagueIds: string[]; divisionIds: string[] }> {
   if (ref.kind === 'team') return await levelsAboveTeam(db, ref.id)
-  const season = await db
-    .selectFrom('seasons')
+  const division = await db
+    .selectFrom('divisions')
     .select('league_id')
     .where('id', '=', ref.id)
     .executeTakeFirst()
   return {
-    leagueIds: season?.league_id == null ? [] : [season.league_id],
-    seasonIds: []
+    leagueIds: division?.league_id == null ? [] : [division.league_id],
+    divisionIds: []
   }
 }
 
@@ -33,7 +33,7 @@ async function ancestorsOf(
  * `durable` keeps only coverage the ownership cutover cannot take away: what
  * creation may rely on in place of a direct grant, and what keeps a group
  * administered when its last direct administrator goes. Before the cutover a
- * team's parents are its competition seasons, and the cutover may choose
+ * team's parents are its competition divisions, and the cutover may choose
  * another parent or league for it, so a team then has none.
  */
 export async function inheritedAdminIds(
@@ -44,8 +44,8 @@ export async function inheritedAdminIds(
   const { userId, durable = false } = options
   if (ref.kind === 'league') return []
   if (durable && ref.kind === 'team' && !(await hierarchyReady(db))) return []
-  const { leagueIds, seasonIds } = await ancestorsOf(db, ref)
-  if (leagueIds.length === 0 && seasonIds.length === 0) return []
+  const { leagueIds, divisionIds } = await ancestorsOf(db, ref)
+  if (leagueIds.length === 0 && divisionIds.length === 0) return []
   let query = db
     .selectFrom('scope_roles')
     .innerJoin('users', 'users.id', 'scope_roles.user_id')
@@ -62,11 +62,11 @@ export async function inheritedAdminIds(
               ])
             ]
           : []),
-        ...(seasonIds.length > 0
+        ...(divisionIds.length > 0
           ? [
               eb.and([
-                eb('scope_type', '=', 'season'),
-                eb('scope_id', '=', anyOf(seasonIds))
+                eb('scope_type', '=', 'division'),
+                eb('scope_id', '=', anyOf(divisionIds))
               ])
             ]
           : [])

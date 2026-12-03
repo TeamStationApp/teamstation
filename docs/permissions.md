@@ -12,14 +12,14 @@ It describes what the app does. The last section, [Notes for developers](#notes-
 
 **Contents**
 
-1. [Leagues, seasons and teams](#1-leagues-seasons-and-teams)
+1. [Leagues, divisions and teams](#1-leagues-divisions-and-teams)
 2. [The access ladder](#2-the-access-ladder)
 3. [Admins and the five staff roles](#3-admins-and-the-five-staff-roles)
 4. [Members: players and spectators](#4-members-players-and-spectators)
 5. [Guardians](#5-guardians)
 6. [Following and the non-member view](#6-following-and-the-non-member-view)
 7. [Parents: sharing management](#7-parents-sharing-management)
-8. [Competing in a season is not having a parent](#8-competing-in-a-season-is-not-having-a-parent)
+8. [Competing in a division is not having a parent](#8-competing-in-a-division-is-not-having-a-parent)
 9. [Placeholder teams and their custodians](#9-placeholder-teams-and-their-custodians)
 10. [Invitations and approvals](#10-invitations-and-approvals)
 11. [Who approves a game](#11-who-approves-a-game)
@@ -31,28 +31,28 @@ It describes what the app does. The last section, [Notes for developers](#notes-
 
 ---
 
-## 1. Leagues, seasons and teams
+## 1. Leagues, divisions and teams
 
 TeamStation has three kinds of **group**:
 
 | Group      | What it is                                            | Example                |
 | ---------- | ----------------------------------------------------- | ---------------------- |
-| **League** | An organization that runs seasons year after year.    | Lakeside Little League |
-| **Season** | One competition with dates, a schedule and standings. | Lakeside Spring 2026   |
+| **League** | An organization that runs divisions year after year.    | Lakeside Little League |
+| **Division** | One competition with dates, a schedule and standings. | Lakeside Spring 2026   |
 | **Team**   | The people who play together.                         | Owls                   |
 
-Any group can stand alone. A team can exist without a season, and a season without a league. Groups connect in two ways that sound alike but do very different things:
+Any group can stand alone. A team can exist without a division, and a division without a league. Groups connect in two ways that sound alike but do very different things:
 
 - **Parent:** the parent's admins and staff also manage the child. This is about **who is in charge**.
-- **Competes in:** the team plays in the season's schedule and standings. This is about **who plays whom**, and gives no one any management rights.
+- **Competes in:** the team plays in the division's schedule and standings. This is about **who plays whom**, and gives no one any management rights.
 
 A third kind of team, the **placeholder team**, has no admins of its own. It is kept by a **custodian** (see [section 9](#9-placeholder-teams-and-their-custodians)).
 
 ```mermaid
 flowchart TD
   L["League<br/>Lakeside Little League"]
-  S1["Season<br/>Spring 2026"]
-  S2["Season<br/>Fall 2026"]
+  S1["Division<br/>Spring 2026"]
+  S2["Division<br/>Fall 2026"]
   T1["Team<br/>Owls"]
   T2["Team<br/>Hawks"]
   T3["Team<br/>Falcons<br/><i>independent club</i>"]
@@ -71,7 +71,7 @@ flowchart TD
 
 In this picture:
 
-- The league's admins manage both seasons, the Owls and the Hawks.
+- The league's admins manage both divisions, the Owls and the Hawks.
 - The Falcons play in Spring 2026 but keep their own management.
 - The Visiting Tigers have no admins of their own. The league keeps them.
 
@@ -84,9 +84,9 @@ From most access to least:
 ```mermaid
 flowchart TB
   SA["<b>Site administrator</b><br/>Runs this TeamStation server.<br/>Can do everything, everywhere."]
-  A["<b>Admin</b> of a league, season or team<br/>Manages the group and everything under it"]
+  A["<b>Admin</b> of a league, division or team<br/>Manages the group and everything under it"]
   R["<b>Staff roles</b><br/>Coach · Assistant · Scorekeeper · Songkeeper · Videographer<br/>Each does one job, and sees the team as a member does"]
-  M["<b>Member</b> of a team, season or league<br/>A player, or someone invited.<br/>Sees the private pages, games and videos<br/>of every team at or under that level"]
+  M["<b>Member</b> of a team, division or league<br/>A player, or someone invited.<br/>Sees the private pages, games and videos<br/>of every team at or under that level"]
   F["<b>Signed in</b>, not a member<br/>Anyone with an account, following the team or not.<br/>Sees the roster, schedule, scores and highlight list"]
   P["<b>Anyone</b><br/>Sees the public summary"]
   G["<b>Guardian</b> of a player<br/>A member of every team the child plays on,<br/>and manages that one child"]
@@ -113,14 +113,14 @@ What each level can do. Staff and admins also see everything a member sees. "Chi
 | Invite a player's guardian, approve a request to be one (staff: only while the player has none) |     ✓      |   ✓   |         ✓          |             |            |              |  child   |        |           |        |
 | Add and remove people, give and take away roles (Coach or Assistant: every role but Admin)      |     ✓      |   ✓   |         ✓          |             |            |              |          |        |           |        |
 | Leave a group, or step down from one of your roles                                              |     ✓      |   ✓   |         ✓          |      ✓      |     ✓      |      ✓       |    ✓     |   ✓    |           |        |
-| Create seasons, teams, placeholder teams                                                        |     ✓      |   ✓   |                    |             |            |              |          |        |           |        |
+| Create divisions, teams, placeholder teams                                                        |     ✓      |   ✓   |                    |             |            |              |          |        |           |        |
 | Schedule and approve games (Scorekeeper: only swap home and away)                               |     ✓      |   ✓   |                    |    swap     |            |              |          |        |           |        |
 | Add or break parent links                                                                       |     ✓      |   ✓   |                    |             |            |              |          |        |           |        |
 | Manage site admins, suspend accounts                                                            |     ✓      |       |                    |             |            |              |          |        |           |        |
 
 Notes on the table:
 
-- **Full names.** Everyone else sees the public name: a first name and last initial, such as "Avery S", unless a league, season or team has chosen another format (see Player name privacy). The public format never takes the stored full name away from the people below. The full name is visible only in the name editor, and in the player's **Settings** and the scoring roster editor opened from a team, to:
+- **Full names.** Everyone else sees the public name: a first name and last initial, such as "Avery S", unless a league, division or team has chosen another format (see Player name privacy). The public format never takes the stored full name away from the people below. The full name is visible only in the name editor, and in the player's **Settings** and the scoring roster editor opened from a team, to:
   - site admins
   - admins, coaches, assistants and scorekeepers of a team the player plays on
   - the player's guardians
@@ -132,10 +132,10 @@ Notes on the table:
 
 - **Guardians decide who else becomes one.** An admin, coach or assistant of a team the player plays on invites or approves the player's **first** guardian only. Once the player has a guardian, only their guardians and the player say who else becomes one. See [section 5](#5-guardians).
 
-- **Signed in** means anyone with an account who isn't a member of the team, whether they follow it or not. They have it on Home only if they follow it. A season or league page is the same public summary for them as for anyone else. See [section 6](#6-following-and-the-non-member-view).
-- **One kind of member at every level.** A member of a season is a member of every team the season is parent of, and a member of a league is a member of every team in the league and its seasons, including ones added later. Membership flows down parent links as roles do. See [section 4](#4-members-players-and-spectators).
+- **Signed in** means anyone with an account who isn't a member of the team, whether they follow it or not. They have it on Home only if they follow it. A division or league page is the same public summary for them as for anyone else. See [section 6](#6-following-and-the-non-member-view).
+- **One kind of member at every level.** A member of a division is a member of every team the division is parent of, and a member of a league is a member of every team in the league and its divisions, including ones added later. Membership flows down parent links as roles do. See [section 4](#4-members-players-and-spectators).
 - **Staff hold roles, not membership.** Holding any role on a team lets you see that team as a member would.
-- **Home** lists, from the top: **Live now**, **Recent game**, **Your Players** (the players a person is a guardian of, left out when there are none), **Your teams**, **Seasons** and **Your leagues**. Each section lists the groups the person can see, then the ones they follow. Anyone signed in who has set up their name and photo can create a league, season or team, and becomes its first admin. Each section's header has a **Create** pill for its kind. A kind the person has nothing in has no section; it gets a large **Create** card instead, at the bottom after Your leagues. Someone with nothing at all sees all three cards at the top.
+- **Home** lists, from the top: **Live now**, **Recent game**, **Your Players** (the players a person is a guardian of, left out when there are none), **Your teams**, **Divisions** and **Your leagues**. Each section lists the groups the person can see, then the ones they follow. Anyone signed in who has set up their name and photo can create a league, division or team, and becomes its first admin. Each section's header has a **Create** pill for its kind. A kind the person has nothing in has no section; it gets a large **Create** card instead, at the bottom after Your leagues. Someone with nothing at all sees all three cards at the top.
 
 ---
 
@@ -143,7 +143,7 @@ Notes on the table:
 
 ### Admin
 
-An **admin** ("Team admin", "Season admin", "League admin" in the app) can:
+An **admin** ("Team admin", "Division admin", "League admin" in the app) can:
 
 - add people to the group and remove them
 - change what everybody in the group is, Admin included
@@ -182,13 +182,13 @@ A coach and an assistant also manage the group's people: from its people list th
 
 A role given at one level applies to everything **under** it through parent links, never above it:
 
-- a league admin is an admin of every season and team in the league
-- a season's scorekeeper can score games for every team the season is parent of
+- a league admin is an admin of every division and team in the league
+- a division's scorekeeper can score games for every team the division is parent of
 
 ```mermaid
 flowchart TD
   L["League<br/>Dana is <b>League admin</b>"]
-  S["Season<br/>Robin is <b>Scorekeeper</b>"]
+  S["Division<br/>Robin is <b>Scorekeeper</b>"]
   T1["Team Owls<br/>Casey is <b>Coach</b>"]
   T2["Team Hawks"]
   L -->|parent of| S
@@ -196,27 +196,27 @@ flowchart TD
   S -->|parent of| T2
 ```
 
-|                                  | League |   Season    |    Owls     |    Hawks    |
+|                                  | League |   Division    |    Owls     |    Hawks    |
 | -------------------------------- | :----: | :---------: | :---------: | :---------: |
 | Dana, League admin               | admin  |    admin    |    admin    |    admin    |
-| Robin, Scorekeeper on the season |   —    | scorekeeper | scorekeeper | scorekeeper |
+| Robin, Scorekeeper on the division |   —    | scorekeeper | scorekeeper | scorekeeper |
 | Casey, Coach on the Owls         |   —    |      —      |    coach    |      —      |
 
-On a person's profile, roles given at a level above show in that level's own section, for reading only. To take one away, change it at the level it came from. On the team roster, people who get their place from a season or league carry a pill such as **"Season scorekeeper"** ([section 13](#13-the-team-roster)).
+On a person's profile, roles given at a level above show in that level's own section, for reading only. To take one away, change it at the level it came from. On the team roster, people who get their place from a division or league carry a pill such as **"Division scorekeeper"** ([section 13](#13-the-team-roster)).
 
 ### Where to manage people
 
 | What                                                                                     | Where                                                                              |
 | ---------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| Somebody already on the people list: their roles and membership here                     | The team's **Team** tab, or the season's or league's **People** tab → tap a person |
+| Somebody already on the people list: their roles and membership here                     | The team's **Team** tab, or the division's or league's **People** tab → tap a person |
 | Add somebody by email, invitations still waiting, accounts with no address, invite links | Gear → **Settings** (admins)                                                       |
 
 Admins, coaches and assistants of a level can tap every row of its people list: a player opens the player's page, anybody else their **person profile**. Everybody else can tap only players, as before.
 
-The person profile shows, at the top, their photo, their name (the full name, for the admins, coaches and assistants who open it) and the team, season or league it was opened from, such as **"Team · Owls"**. Then:
+The person profile shows, at the top, their photo, their name (the full name, for the admins, coaches and assistants who open it) and the team, division or league it was opened from, such as **"Team · Owls"**. Then:
 
-- **Parent/Guardian of**: one row per child they guard who plays there (on that team; on any team of the season; anywhere in the league), opening the child's page.
-- A section of roles per level. From a team: **Team roles**, **Season roles** (one section for every season the team is in) and **League roles**. From a season: Season and League. From a league: League.
+- **Parent/Guardian of**: one row per child they guard who plays there (on that team; on any team of the division; anywhere in the league), opening the child's page.
+- A section of roles per level. From a team: **Team roles**, **Division roles** (one section for every division the team is in) and **League roles**. From a division: Division and League. From a league: League.
 - Each section has a row for Admin, Coach, Assistant, Scorekeeper, Songkeeper, Videographer, Member and Follower. On the level the profile was opened from, each role has a switch: green with the thumb to the right for a role they hold, red with it to the left for one they lack. Flipping it takes effect at once. The Admin row has a switch only for an admin, roles only for somebody who can sign in, and **Follower** never has one: following is the person's own. Switching off **Member** takes them out of the level, every role there with it. The levels above are for reading, whoever is looking.
 
 A player who can sign in can hold team roles too. On the player's page opened from a team, its admins, coaches and assistants find the player's **Team roles** near the bottom of **Settings**, with the same rows, except that Member reads **Player** with no switch: taking a role away and taking a player off the roster are separate.
@@ -227,7 +227,7 @@ Below them, at the very bottom of **Settings**, an admin of the team (an owner's
 
 ## 4. Members: players and spectators
 
-A **member** can see a group's private content but has no management role. A member is the same at every level: a team's own member, a season's and a league's all see a team in the same way.
+A **member** can see a group's private content but has no management role. A member is the same at every level: a team's own member, a division's and a league's all see a team in the same way.
 
 ### Team members
 
@@ -245,31 +245,31 @@ A team member sees:
 - its games, videos, plays and stats
 - the pages of people who have played for the team
 
-### Season and league members
+### Division and league members
 
-You can belong to a season or a league without being on any team. This is for people like a league photographer or a grandparent who wants every game. They are the same kind of member a team has, one level up:
+You can belong to a division or a league without being on any team. This is for people like a league photographer or a grandparent who wants every game. They are the same kind of member a team has, one level up:
 
-- A **season member** is a member of every team the season is parent of, and sees every game of the season.
-- A **league member** is a member of every team in the league and in its seasons, and sees every game of every season in the league, including seasons and teams created later.
+- A **division member** is a member of every team the division is parent of, and sees every game of the division.
+- A **league member** is a member of every team in the league and in its divisions, and sees every game of every division in the league, including divisions and teams created later.
 - They see those teams as the teams' own members do: the private page, the roster with photos, player pages, games, videos and stats.
-- Like roles, membership flows down parent links only. A team that only competes in the season is not reached ([section 8](#8-competing-in-a-season-is-not-having-a-parent)).
-- On each of those teams' rosters they are listed under **Spectators**, with a pill: **"Season spectator"** or **"League spectator"** ([section 13](#13-the-team-roster)).
+- Like roles, membership flows down parent links only. A team that only competes in the division is not reached ([section 8](#8-competing-in-a-division-is-not-having-a-parent)).
+- On each of those teams' rosters they are listed under **Spectators**, with a pill: **"Division spectator"** or **"League spectator"** ([section 13](#13-the-team-roster)).
 - Membership is not a role. A member edits nothing, and reads short names like everyone else.
 
 ### How people become members
 
-Nobody accepts anything to be added. Adding someone as a member, or as Admin, Coach, Assistant, Scorekeeper, Songkeeper or Videographer, takes effect at once, at a team, a season or a league: the membership of that level, and the role.
+Nobody accepts anything to be added. Adding someone as a member, or as Admin, Coach, Assistant, Scorekeeper, Songkeeper or Videographer, takes effect at once, at a team, a division or a league: the membership of that level, and the role.
 
 - **Add by email.** An admin uses **Add somebody** in Settings, optionally with roles. An address an account has verified adds that account at once; they get a notification in the Notifications inbox ("Dana Lee added you as Coach of Owls") and an email saying the same. An address nobody has verified yet gets an invitation ("Invitations last seven days"), which applies itself the moment somebody signs up or signs in with that address, or adds it to their account and verifies it.
-- **From the people list.** An admin, coach or assistant taps somebody on the level's people list (a season member on a team's roster, a follower, a guardian) and adds them as **Member** or a role on their profile. They are told the same way, and mailed when they were not in the level before.
-- **Invite link.** An admin uses **Invite people**: "Anybody with the link can watch…". A link makes whoever uses it a plain member of that level, team, season or league, and never lowers access someone already has.
+- **From the people list.** An admin, coach or assistant taps somebody on the level's people list (a division member on a team's roster, a follower, a guardian) and adds them as **Member** or a role on their profile. They are told the same way, and mailed when they were not in the level before.
+- **Invite link.** An admin uses **Invite people**: "Anybody with the link can watch…". A link makes whoever uses it a plain member of that level, team, division or league, and never lowers access someone already has.
 - **Added as a player** by a team admin.
 
 There is no "ask to join" button. Joining always starts with an admin, coach or assistant. The one thing anybody can ask for is to be a player's guardian ([section 5](#5-guardians)), and that gives access to the child's teams without making the guardian a member of them.
 
 ### Leaving
 
-Anybody can leave a team, season or league, or step down from one of their roles there. The notification that they were added has a **Leave** button. Leaving takes away the membership of that level and every role held there; a membership or role given at a level above stays, and is left at that level. An admin can leave or step down while an active administrator remains, including one inherited from a league or season ([section 12](#12-safety-rules)).
+Anybody can leave a team, division or league, or step down from one of their roles there. The notification that they were added has a **Leave** button. Leaving takes away the membership of that level and every role held there; a membership or role given at a level above stays, and is left at that level. An admin can leave or step down while an active administrator remains, including one inherited from a league or division ([section 12](#12-safety-rules)).
 
 ---
 
@@ -291,7 +291,7 @@ flowchart LR
 A guardian sees **every team their child plays on now**, as a member does: the private page, the roster with photos, games, videos and stats. Nothing is written down when this happens. It is read from the child's teams each time:
 
 - When the child joins a team, the guardian can see it at once.
-- When the child leaves a team, the guardian loses it, unless the guardian is a member of that team in their own right (for example, a roster import added them as a member, or they are a member of its season).
+- When the child leaves a team, the guardian loses it, unless the guardian is a member of that team in their own right (for example, a roster import added them as a member, or they are a member of its division).
 
 The child's own page is always open to their guardian, including the teams the child has left: the Videos, Stats and Teams tabs cover the child's whole career.
 
@@ -340,7 +340,7 @@ There are four ways.
 
 - the player, if their account can sign in,
 - any guardian of the player, or
-- only while the player has no guardian, an admin, coach or assistant of a team the player plays on now, including one who holds the role through a season or league.
+- only while the player has no guardian, an admin, coach or assistant of a team the player plays on now, including one who holds the role through a division or league.
 
 The approval must come from someone other than the requester. A coach who asks to be the guardian of one of their own players waits for the player or for someone else who can approve, just as anyone else does.
 
@@ -387,16 +387,16 @@ Nothing in the app removes a guardian link. A site admin who finds a wrong one c
 
 ## 6. Following and the non-member view
 
-**Follow** is a bookmark. Anyone signed in can follow any league, season or team. The group then appears on their Home screen after their own groups. Following gives no access of its own.
+**Follow** is a bookmark. Anyone signed in can follow any league, division or team. The group then appears on their Home screen after their own groups. Following gives no access of its own.
 
 Anyone **signed in** who isn't a member of a team gets the **non-member view** of it, whether they follow it or not, and however they reach it: from Search, from Home, from a game or from a link. It is the team's own page, the same one members see, with the members' parts held back:
 
 | Part of the team | A non-member sees                                                                                                                                                           |
 | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Roster           | Every name, in every section, followers included, with initials and no photos. Family members are listed without whom they are a guardian of. Rows don't open player pages. |
-| Stats            | The **Season performance** card. In place of batting and pitching: "You need to be a member of one of the teams to see this."                                               |
+| Stats            | The **Division performance** card. In place of batting and pitching: "You need to be a member of one of the teams to see this."                                               |
 | Schedule         | Every game, with its thumbnail and video count. Each game opens.                                                                                                            |
-| Standings        | The team's place in its season.                                                                                                                                             |
+| Standings        | The team's place in its division.                                                                                                                                             |
 | Videos tab       | "You need to be a member of one of the teams to see this."                                                                                                                  |
 
 And on any game, for anyone signed in who is a member of neither team:
@@ -424,7 +424,7 @@ The request appears in the bell's inbox of every admin, coach and assistant of t
 
 Each thumbnail's link opens only its own frame. Changing the second or the video in it is refused, so the thumbnails can't be used to pull other frames of a game a non-member can't play. This holds for members' thumbnails too.
 
-Signed-out visitors see the public summary of a team: location, parents, staff, schedule and results. A member never gets the non-member view, whatever they follow, and that includes a member of the team's parent season or league, and members don't see the **Follow** button, because their groups are already on Home. Season and league pages don't change: someone who isn't in one sees its public summary, followed or not.
+Signed-out visitors see the public summary of a team: location, parents, staff, schedule and results. A member never gets the non-member view, whatever they follow, and that includes a member of the team's parent division or league, and members don't see the **Follow** button, because their groups are already on Home. Division and league pages don't change: someone who isn't in one sees its public summary, followed or not.
 
 ---
 
@@ -436,16 +436,16 @@ A **parent link** says "this group's admins and staff also run that group." It i
 
 ```mermaid
 flowchart LR
-  League -->|parent of| Season
-  Season -->|parent of| Team
+  League -->|parent of| Division
+  Division -->|parent of| Team
   League -->|parent of| Team
 ```
 
 | Child            | Possible parents        | How many                                                                                                                                                                                          |
 | ---------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | League           | —                       | A league never has a parent.                                                                                                                                                                      |
-| Season           | A league                | At most **one**. To move a season, break the old link first.                                                                                                                                      |
-| Team             | A league and/or seasons | At most **one league**. Any number of seasons, as long as they're **all in that league** (for example, a Regular Season and its Playoffs). A team with no league can have only one parent season. |
+| Division           | A league                | At most **one**. To move a division, break the old link first.                                                                                                                                      |
+| Team             | A league and/or divisions | At most **one league**. Any number of divisions, as long as they're **all in that league** (for example, a Regular Season and its Playoffs). A team with no league can have only one parent division. |
 | Placeholder team | —                       | Never has a parent. It has a custodian instead ([section 9](#9-placeholder-teams-and-their-custodians)).                                                                                          |
 
 A team can never be a parent, so links can't form a loop.
@@ -454,15 +454,15 @@ A team can never be a parent, so links can't form a loop.
 
 - **Adding** a link immediately gives the parent's admins and staff the same roles on the child.
 - **Breaking** a link immediately takes those inherited roles away. Roles given directly on the child stay. A change that would leave a previously administered group without an active administrator is refused; a complete move to another administered parent is allowed.
-- A team's chats are moderated, and their history approved, by the team's admins and coaches, including those inherited through its parent links. Admins and staff of a season the team only competes in, without a parent link, don't moderate them.
-- A parent link **never touches** rosters, games, results or which seasons a team competes in. The app says: "Only management permissions change. Competition memberships, rosters, games and results are preserved." The parent's admins and staff do appear on the child team's roster, with a pill naming where their role comes from ([section 13](#13-the-team-roster)).
+- A team's chats are moderated, and their history approved, by the team's admins and coaches, including those inherited through its parent links. Admins and staff of a division the team only competes in, without a parent link, don't moderate them.
+- A parent link **never touches** rosters, games, results or which divisions a team competes in. The app says: "Only management permissions change. Competition memberships, rosters, games and results are preserved." The parent's admins and staff do appear on the child team's roster, with a pill naming where their role comes from ([section 13](#13-the-team-roster)).
 
 A few links follow automatically:
 
-- **Season joins a league.** Its teams that had no league join that league too.
-- **Team gets a parent season.** If the team has no league, it takes the season's league.
-- **Season leaves its league.** The season stops being parent of those of its teams that have a league. The teams keep their league.
-- **Team leaves its league.** The team also loses its parent seasons in that league.
+- **Division joins a league.** Its teams that had no league join that league too.
+- **Team gets a parent division.** If the team has no league, it takes the division's league.
+- **Division leaves its league.** The division stops being parent of those of its teams that have a league. The teams keep their league.
+- **Team leaves its league.** The team also loses its parent divisions in that league.
 
 The app shows every one of these in a preview before anything is saved.
 
@@ -481,69 +481,69 @@ admins ([section 10](#10-invitations-and-approvals)).
 
 ---
 
-## 8. Competing in a season is not having a parent
+## 8. Competing in a division is not having a parent
 
-A team **competes in** a season when it is on that season's schedule and standings. This is called _participation_, or _competition membership_. It is completely separate from management.
+A team **competes in** a division when it is on that division's schedule and standings. This is called _participation_, or _competition membership_. It is completely separate from management.
 
-|                                                       | **Season is the team's parent**             | **Team competes in the season**                                       |
+|                                                       | **Division is the team's parent**             | **Team competes in the division**                                       |
 | ----------------------------------------------------- | ------------------------------------------- | --------------------------------------------------------------------- |
-| In the app                                            | "Team this season manages"                  | "Team that competes"                                                  |
-| Season admins manage the team?                        | **Yes**                                     | **No.** "The team plays in this season and keeps its own management." |
-| Season staff roles reach the team?                    | Yes                                         | No                                                                    |
-| Season admins and staff on the team's roster?         | Yes, with a "Season ‹role›" pill            | No                                                                    |
-| Season members are members of the team?               | Yes, listed as "Season spectator"           | No                                                                    |
-| Team appears in the season's Teams tab and standings? | Yes, once it has games                      | Yes                                                                   |
+| In the app                                            | "Team this division manages"                  | "Team that competes"                                                  |
+| Division admins manage the team?                        | **Yes**                                     | **No.** "The team plays in this division and keeps its own management." |
+| Division staff roles reach the team?                    | Yes                                         | No                                                                    |
+| Division admins and staff on the team's roster?         | Yes, with a "Division ‹role›" pill            | No                                                                    |
+| Division members are members of the team?               | Yes, listed as "Division spectator"           | No                                                                    |
+| Team appears in the division's Teams tab and standings? | Yes, once it has games                      | Yes                                                                   |
 | Who must agree                                        | Admins of both                              | Admins of both                                                        |
 | How to end it                                         | **Break parent relationship** (either side) | **End participation** (either side). Games are kept.                  |
 
-The two are independent. A team can have a parent season and also compete in it, or compete in a season it has no parent link to (the Falcons in [section 1](#1-leagues-seasons-and-teams)).
+The two are independent. A team can have a parent division and also compete in it, or compete in a division it has no parent link to (the Falcons in [section 1](#1-leagues-divisions-and-teams)).
 
-**Participation grants bounded scheduling consent.** A season's administrators,
+**Participation grants bounded scheduling consent.** A division's administrators,
 whether appointed directly or inherited from a management parent, can schedule
 a game without separate approval from either team when **both teams have active
-participation in that same season and the game is hosted by that season**.
+participation in that same division and the game is hosted by that division**.
 This grants no roster, role or other team-management permission. Having games in
-a season, a management-parent link alone, or an inactive participation does not
-qualify. A season coach or assistant without administrator authority does not
+a division, a management-parent link alone, or an inactive participation does not
+qualify. A division coach or assistant without administrator authority does not
 receive this permission. Ending participation removes this delegation for future
 approvals; already scheduled games and their results remain unchanged.
 
-**A team's admins schedule its games.** An admin of a team schedules and moves its games, in any season it plays in, as well as exhibitions. Once the ownership cutover has fixed the team's parents, that includes an admin inherited from the team's league or a parent season, so an admin of one parent can place the team's games in a season of another league it competes in. Before the cutover, that takes a direct admin of the team or an admin of the season.
+**A team's admins schedule its games.** An admin of a team schedules and moves its games, in any division it plays in, as well as exhibitions. Once the ownership cutover has fixed the team's parents, that includes an admin inherited from the team's league or a parent division, so an admin of one parent can place the team's games in a division of another league it competes in. Before the cutover, that takes a direct admin of the team or an admin of the division.
 
-On the season's Teams tab, teams are grouped by their games, not by their links. **Exhibition** is a property of a game, not of a team. The groups are:
+On the division's Teams tab, teams are grouped by their games, not by their links. **Exhibition** is a property of a game, not of a team. The groups are:
 
-- **Teams:** has a regular game in the season
+- **Teams:** has a regular game in the division
 - **Exhibition Teams:** has exhibition games only
-- **Unscheduled:** "These teams are in the season but don't have scheduled games."
+- **Unscheduled:** "These teams are in the division but don't have scheduled games."
 
 ---
 
 ## 9. Placeholder teams and their custodians
 
-A **placeholder team** is a stand-in for a team that isn't on TeamStation. A typical use is an out-of-town opponent, so their games can be scheduled and scored. It has no admins and no members of its own. Instead, it has exactly one **custodian**: the league, season or team that keeps it. The app shows **"Managed by ‹custodian›"**.
+A **placeholder team** is a stand-in for a team that isn't on TeamStation. A typical use is an out-of-town opponent, so their games can be scheduled and scored. It has no admins and no members of its own. Instead, it has exactly one **custodian**: the league, division or team that keeps it. The app shows **"Managed by ‹custodian›"**.
 
 In the app: "A stand-in for a team without its own administrator, kept by ‹name›."
 
 ### What the custodian's admins can do
 
-- create the placeholder, from the league or season **Create** sheet, the team's settings, or while setting up a game
+- create the placeholder, from the league or division **Create** sheet, the team's settings, or while setting up a game
 - schedule its games, and approve or decline game proposals on its behalf
 - invite one real person to take it over (promotion, below)
 
 ### What nobody can do while it's a placeholder
 
 - invite members or give anyone roles on it
-- join it to a season as a competing team
+- join it to a division as a competing team
 - give it a parent link
 
 ### Custodian vs parent
 
 |                                    | **Parent**                              | **Custodian**                                    |
 | ---------------------------------- | --------------------------------------- | ------------------------------------------------ |
-| Applies to                         | Seasons and full teams                  | Placeholder teams only                           |
-| How many                           | One league, plus seasons in that league | Exactly one                                      |
+| Applies to                         | Divisions and full teams                  | Placeholder teams only                           |
+| How many                           | One league, plus divisions in that league | Exactly one                                      |
 | Can be a league?                   | Yes                                     | Yes                                              |
-| Can be a season?                   | Yes, of a team                          | Yes                                              |
+| Can be a division?                   | Yes, of a team                          | Yes                                              |
 | Can be a team?                     | **No**                                  | **Yes**, a full team (never another placeholder) |
 | The child also has its own admins? | Usually, yes                            | **Never**. The custodian is the only management. |
 | Roles reach the child              | Admins _and_ staff roles                | Admin rights only, for scheduling and approving  |
@@ -554,20 +554,20 @@ In the app: "A stand-in for a team without its own administrator, kept by ‹nam
 ```mermaid
 flowchart TD
   subgraph parentBox["Parent: shared management"]
-    S["Season<br/>Spring 2026"] -->|"parent of"| T["Team Owls<br/>has its own admins too"]
+    S["Division<br/>Spring 2026"] -->|"parent of"| T["Team Owls<br/>has its own admins too"]
   end
   subgraph custodianBox["Custodian: sole keeper"]
     O["Team Owls<br/>full team"] ==>|"custodian of"| P["Placeholder<br/>Visiting Tigers<br/>no admins, no members"]
   end
 ```
 
-A league, a season or a full team can each be a custodian. The difference is only whose admins keep the placeholder:
+A league, a division or a full team can each be a custodian. The difference is only whose admins keep the placeholder:
 
 | Custodian  | Who keeps the placeholder                                       | Typical use                          |
 | ---------- | --------------------------------------------------------------- | ------------------------------------ |
 | **League** | League admins, and anyone who inherits league admin             | Opponents the whole league plays     |
-| **Season** | Season admins, including league admins above it                 | An opponent in one season's schedule |
-| **Team**   | That team's admins, including season and league admins above it | A team's own exhibition opponent     |
+| **Division** | Division admins, including league admins above it                 | An opponent in one division's schedule |
+| **Team**   | That team's admins, including division and league admins above it | A team's own exhibition opponent     |
 
 A placeholder can't be the custodian of another placeholder.
 
@@ -606,22 +606,22 @@ yet. Adding somebody who has an account, as a member or to any role, applies at
 once ([section 4](#how-people-become-members)). Invitations follow the same rules:
 
 - **Two-way.** Every affected side must approve. Sending counts as your side's approval.
-- **Any eligible admin can answer** for their team, season or league. "Opening this invitation does not approve it."
+- **Any eligible admin can answer** for their team, division or league. "Opening this invitation does not approve it."
 - **Seven days.** An invitation expires if it isn't answered. The sender can **withdraw** it, and can **resend** it, except a guardian invitation or request, which is sent anew instead.
 - **Current approvals when submitted again.** An authorized sender's available
   approvals are applied to the successor. If none remain outstanding, it returns
   to the connection or game with a five-second confirmation instead of opening
   an approved notification. Someone else's consent is never supplied for them.
 - **Approval is checked again at the end.** If your admin rights came from a parent link that has since been broken, your earlier approval no longer counts.
-- **Changing a season's dates or time zone** cancels its pending parent and participation invitations, because they named the old dates.
+- **Changing a division's dates or time zone** cancels its pending parent and participation invitations, because they named the old dates.
 
 | Invitation                         | Sent by                                                                                   | Approved by                                                                                                                                    | When accepted                                                                                    |
 | ---------------------------------- | ----------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
 | **Person** (Add somebody)          | Group admin, to an address no account has verified                                        | Nobody: it applies when somebody verifies the address, or accepts it from its link                                                             | They get the access and roles that were offered                                                  |
 | **Parent**                         | Admin of the child or parent                                                              | Admins of both                                                                                                                                 | The parent link is made                                                                          |
-| **Participation** (Join a season)  | Admin of the team or season                                                               | Admins of both                                                                                                                                 | The team competes in the season                                                                  |
+| **Participation** (Join a division)  | Admin of the team or division                                                               | Admins of both                                                                                                                                 | The team competes in the division                                                                  |
 | **Promotion**                      | Custodian admin                                                                           | The invited person                                                                                                                             | The placeholder becomes a full team (see [section 9](#9-placeholder-teams-and-their-custodians)) |
-| **Game / game change**             | Admin of a playing team, or of the hosting season                                         | Both teams' admins                                                                                                                             | The game is published or changed (see [section 11](#11-who-approves-a-game))                     |
+| **Game / game change**             | Admin of a playing team, or of the hosting division                                         | Both teams' admins                                                                                                                             | The game is published or changed (see [section 11](#11-who-approves-a-game))                     |
 | **Guardian invitation (team)**     | Admin, coach or assistant of a team the player plays on, while the player has no guardian | The invited person, who can't be the sender                                                                                                    | They become the player's guardian (see [section 5](#5-guardians))                                |
 | **Guardian invitation (guardian)** | A guardian of the player, with no team                                                    | The invited person, who can't be the sender, while the sender is still a guardian                                                              | They become another guardian of the player                                                       |
 | **Guardian request**               | Anyone signed in who can see one of the player's teams                                    | The player, a guardian of the player, or (while there is none) an admin, coach or assistant of a team the player plays on; never the requester | The requester becomes the player's guardian                                                      |
@@ -657,11 +657,11 @@ A game has two sides: the home team and the away team. It is published when **bo
 
 - an admin of that team, directly or through a parent link, or
 - for a placeholder team, an admin of its custodian, or
-- a direct or inherited admin of the hosting season, when **both proposed teams
-  are active participants in that season**. This authority is checked again
+- a direct or inherited admin of the hosting division, when **both proposed teams
+  are active participants in that division**. This authority is checked again
   before publication, including current participation and administrator rights.
 
-There is no separate approval from the season. However, placing a new game in a season requires the sender to be an admin of that season.
+There is no separate approval from the division. However, placing a new game in a division requires the sender to be an admin of that division.
 
 Create Game and Game Settings both end with **Save**. What Save does depends on what you administer:
 
@@ -669,8 +669,8 @@ Create Game and Game Settings both end with **Save**. What Save does depends on 
 | ---------------------------------------------------------- | -------------------------------------------------------------------------------- |
 | Both teams                                                 | Published immediately                                                            |
 | One team                                                   | The other team's admins must approve. "An admin of ‹team› must approve changes." |
-| Only the season, both teams actively participate in it     | Published immediately when hosted in that season                                 |
-| Only the season, either team does not actively participate | Team approvals are required unless you also hold the relevant team authority     |
+| Only the division, both teams actively participate in it     | Published immediately when hosted in that division                                 |
+| Only the division, either team does not actively participate | Team approvals are required unless you also hold the relevant team authority     |
 
 Until the game is approved, it shows **Pending approval** where the score would be.
 
@@ -679,7 +679,7 @@ Other game rules:
 - **Swapping home and away.** A scorekeeper of either team, which every admin of it is, may swap home and away with no approval, from the scoring menu or from Game Settings, where it is the only setting a scorekeeper who administers neither team can change. Before the first pitch only the sides change. Once the game has plays, the swap resets them: the scorer is told how many at-bats and innings will be lost and confirms with **Reset and Swap**, and the game goes back to its lineups at the first pitch. A withdrawn game cannot be swapped.
 - **Withdrawing.** Any admin of either team can withdraw their team without approval. The game stays on the schedule as cancelled, with the reason.
 - **Changing an opponent you don't administer.** The original game is cancelled, still visible to that opponent, and a new game is proposed.
-- **A coaching plan stays with the team's coaches and assistants.** Only a coach or assistant of the team, given the coach or the assistant flag on the team, a season it belongs to or its league, head coach or not, reads or saves its per-inning game plan. Admins of every level do not, including a site admin, and neither do scorekeepers of either team. An admin who wants the plan is given the coach or the assistant flag, which the team's people list shows. A scorer reads only the defensive positions of the inning in play, from the time the game was set to start until it is over, and only while online: the scoring screen downloads them each time the inning changes on it.
+- **A coaching plan stays with the team's coaches and assistants.** Only a coach or assistant of the team, given the coach or the assistant flag on the team, a division it belongs to or its league, head coach or not, reads or saves its per-inning game plan. Admins of every level do not, including a site admin, and neither do scorekeepers of either team. An admin who wants the plan is given the coach or the assistant flag, which the team's people list shows. A scorer reads only the defensive positions of the inning in play, from the time the game was set to start until it is over, and only while online: the scoring screen downloads them each time the inning changes on it.
 
 ---
 
@@ -689,8 +689,8 @@ Other game rules:
 - **A name lives in the person's account, and nowhere else.** Plays, highlights, lineups, default lineups, the scoreboard, the announcer and notifications all read a person's name from their account when they are shown, so a rename, or an account deletion (which renames it "Deleted user"), shows on every one of them at once. Nothing keeps a copy that could go on showing an old name. The one exception is a player typed into a game with no account, whose typed name is all there is of them.
 - **A game-only player's name is corrected on their account.** A game-only player (added for one game, who does not sign in) is renamed from the scoring roster editor by whoever may save their side's lineup: that team's coach or an assistant, or anyone who may score the game. The correction renames their account, so it shows wherever they appear. A player who signs in keeps their own name, and a deleted account cannot be renamed.
 - **Non-members see no faces.** In the non-member view, the roster has no photos and its rows don't open player pages.
-- **Every group keeps at least one active admin.** Direct admin roles, team owner or manager memberships, and admin roles inherited from a league or season count. The account must be able to sign in, not suspended, and not closed into another account. Site-administrator status alone does not count. Removing a role, deleting an account or changing parent links is refused if it would leave a previously administered group without an administrator. Placeholder teams are the exception, since they use a custodian instead.
-- **Inherited administration needs no duplicate grant.** Creating a season or team skips an explicit admin grant when the creator already administers it through an active league or season role. Existing covered grants are cleaned up; owner and manager memberships stay. A standalone creator, or a site admin without a qualifying parent role, still receives an explicit grant. Until the ownership cutover fixes each team's parents, the cutover may still choose another parent or league for a team, so inheritance doesn't stand in for a team's direct admins: a site admin's new team still gets their grant (any other creator owns it), cleanup leaves team grants alone, a team's last direct admin can't leave on inherited coverage, and scheduling a team's games in a season still takes a direct admin of the team or an admin of that season. Cleanup runs once, when the migration does: on a node that cuts over later, team grants that the cutover makes covered stay in place.
+- **Every group keeps at least one active admin.** Direct admin roles, team owner or manager memberships, and admin roles inherited from a league or division count. The account must be able to sign in, not suspended, and not closed into another account. Site-administrator status alone does not count. Removing a role, deleting an account or changing parent links is refused if it would leave a previously administered group without an administrator. Placeholder teams are the exception, since they use a custodian instead.
+- **Inherited administration needs no duplicate grant.** Creating a division or team skips an explicit admin grant when the creator already administers it through an active league or division role. Existing covered grants are cleaned up; owner and manager memberships stay. A standalone creator, or a site admin without a qualifying parent role, still receives an explicit grant. Until the ownership cutover fixes each team's parents, the cutover may still choose another parent or league for a team, so inheritance doesn't stand in for a team's direct admins: a site admin's new team still gets their grant (any other creator owns it), cleanup leaves team grants alone, a team's last direct admin can't leave on inherited coverage, and scheduling a team's games in a division still takes a direct admin of the team or an admin of that division. Cleanup runs once, when the migration does: on a node that cuts over later, team grants that the cutover makes covered stay in place.
 - **New admins must be real, verified accounts.** They must have signed in and verified their email.
 - **Leaving.** Anybody can leave a group or step down from one of their roles, an admin as long as an active administrator remains, directly or through a parent.
 - **Admin stays with admins.** Coaches and assistants add and remove every role but Admin; only an admin makes or unmakes one, or takes an admin out of a group.
@@ -709,46 +709,46 @@ A team's roster lists everyone who has a part in the team, each person **once**,
 
 | Section            | Who                                                                                                                         | Row shows                                                                           |
 | ------------------ | --------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| **Admins**         | The team's owners and managers, and everyone with an admin role on the team, its parent seasons or its league               | Their staff roles, if any                                                           |
-| **Staff**          | Everyone with a staff role on the team, its parent seasons or its league                                                    | Their roles, such as "Coach · Scorekeeper"                                          |
+| **Admins**         | The team's owners and managers, and everyone with an admin role on the team, its parent divisions or its league               | Their staff roles, if any                                                           |
+| **Staff**          | Everyone with a staff role on the team, its parent divisions or its league                                                    | Their roles, such as "Coach · Scorekeeper"                                          |
 | **Players**        | Members who play                                                                                                            | Their positions                                                                     |
 | **Family members** | Guardians of a player on the team, whether or not they are members themselves                                               | "Parent/guardian of" and the players here they guard, except in the non-member view |
-| **Spectators**     | Every other member, with no role, who doesn't play and guards no player here: of the team, its parent seasons or its league |                                                                                     |
+| **Spectators**     | Every other member, with no role, who doesn't play and guards no player here: of the team, its parent divisions or its league |                                                                                     |
 | **Followers**      | People who follow the team, or a team since merged into it, and have no place above                                         |                                                                                     |
 
 Empty sections are left out. So a coach who is also a guardian of a player is listed once, under **Staff**, a player who is also a scorekeeper is listed under **Staff**, and a member who follows the team too is listed under **Spectators**.
 
-Within a section, people whose place comes from the team come first, by name. Then come people whose place comes from a parent season or league, by name, each with a pill naming the role and the highest level that gives it:
+Within a section, people whose place comes from the team come first, by name. Then come people whose place comes from a parent division or league, by name, each with a pill naming the role and the highest level that gives it:
 
 - **"League admin"**: an admin of the team's league
-- **"Season coach"**: a coach of one of the team's parent seasons
+- **"Division coach"**: a coach of one of the team's parent divisions
 - A coach of the team who is also a coach of its league shows **"League coach"**.
-- **"Season spectator"**: a member of one of the team's parent seasons
-- **"League spectator"**: a member of the team's league. A member of both the season and the league shows **"League spectator"**, and so does a member of the team who is also a member of its league.
+- **"Division spectator"**: a member of one of the team's parent divisions
+- **"League spectator"**: a member of the team's league. A member of both the division and the league shows **"League spectator"**, and so does a member of the team who is also a member of its league.
 
 The pill names the role that put the person in their section: admin, for staff the first of Coach, Assistant, Scorekeeper, Songkeeper, Videographer that they hold, and for a spectator their membership. Followers are listed by name, with no pill.
 
 Who is **not** on the roster:
 
-- site admins, unless they were given a role on the team, its parent seasons or its league
-- admins, staff and members of a season the team only competes in
-- suspended accounts, unless they are members of the team itself, and accounts closed into another (a season membership or follow made under a closed account is listed under the account it became, or not at all)
+- site admins, unless they were given a role on the team, its parent divisions or its league
+- admins, staff and members of a division the team only competes in
+- suspended accounts, unless they are members of the team itself, and accounts closed into another (a division membership or follow made under a closed account is listed under the account it became, or not at all)
 
 Who can read the roster:
 
-- members (of the team, its parent seasons or its league), staff, admins and guardians of a player, with photos; a player's row opens their page, and for the team's admins, coaches and assistants everybody else's row opens their person profile ([section 3](#where-to-manage-people))
+- members (of the team, its parent divisions or its league), staff, admins and guardians of a player, with photos; a player's row opens their page, and for the team's admins, coaches and assistants everybody else's row opens their person profile ([section 3](#where-to-manage-people))
 - anybody else signed in, every section and the followers too, with no photos, and rows that don't open
 - nobody signed out
 
-### A season's and a league's people
+### A division's and a league's people
 
-A season and a league have the same list on their **People** tab, in the same sections, for their members and role holders:
+A division and a league have the same list on their **People** tab, in the same sections, for their members and role holders:
 
-- **Admins** and **Staff**: roles given on the season or on its league (a league's own on a league's list), the league's with a pill such as **"League coach"** on a season's list
-- **Players**: everybody playing now on a team the season or league manages, with the names of their teams
+- **Admins** and **Staff**: roles given on the division or on its league (a league's own on a league's list), the league's with a pill such as **"League coach"** on a division's list
+- **Players**: everybody playing now on a team the division or league manages, with the names of their teams
 - **Family members**: their guardians
-- **Spectators**: members of the season or league, and on a season's list members of its league, pilled **"League spectator"**
-- **Followers**: people who follow the season or league itself
+- **Spectators**: members of the division or league, and on a division's list members of its league, pilled **"League spectator"**
+- **Followers**: people who follow the division or league itself
 
 Rows open the same way as a team's: a player's page, and for the level's admins, coaches and assistants everybody else's profile.
 
@@ -759,7 +759,7 @@ A roster manager of a team (a coach, assistant, scorekeeper or admin) can add so
 - **Add to Roster** makes them a player of the team.
 - **Add as Pool Player** puts them in one game for one side. A scorekeeper of either team may do this too. It gives the team no membership, and it opens nothing of the player's to anybody new.
 
-**How the add happens.** It depends on whether the person has a tie to the team: they play on one of the caller's teams, in the team's season or league, or the caller guards them, or they are the caller.
+**How the add happens.** It depends on whether the person has a tie to the team: they play on one of the caller's teams, in the team's division or league, or the caller guards them, or they are the caller.
 
 | Situation                                       | What happens                                        |
 | ----------------------------------------------- | --------------------------------------------------- |
@@ -772,7 +772,7 @@ A roster manager of a team (a coach, assistant, scorekeeper or admin) can add so
 
 1. their guardians who can act
 2. with none, the player, if they can sign in
-3. with neither, the coaches, assistants and admins of their other teams, standing in for this add alone. Admins here include its owners and managers, and, once the ownership cutover has fixed the team's parents, those inherited from its league or a parent season, so removing a redundant direct admin role leaves the same people standing in.
+3. with neither, the coaches, assistants and admins of their other teams, standing in for this add alone. Admins here include its owners and managers, and, once the ownership cutover has fixed the team's parents, those inherited from its league or a parent division, so removing a redundant direct admin role leaves the same people standing in.
 
 Whoever made the add is never the side that answers it. A team holding them only by an open add (below) is not their side either.
 
@@ -820,19 +820,19 @@ Adding somebody who is on the roster already changes nothing, and the app says s
 
 | You see                                     | It means                                                                                                | It doesn't mean                                              |
 | ------------------------------------------- | ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
-| **Admins** section on a team roster         | Owners, managers and admins of the team, its parent seasons and its league                              | Site administrators                                          |
-| **Staff** section on a team roster          | Anyone given a staff role on the team, its parent seasons or its league                                 | Admins, or members who help out without a role               |
+| **Admins** section on a team roster         | Owners, managers and admins of the team, its parent divisions and its league                              | Site administrators                                          |
+| **Staff** section on a team roster          | Anyone given a staff role on the team, its parent divisions or its league                                 | Admins, or members who help out without a role               |
 | **Coach** row on a person's profile         | The staff role: edits player details, sees full names, manages people's roles except Admin              | Admin                                                        |
 | **Assistant**                               | A role with exactly a coach's rights, shown as Assistant                                                | A role with fewer rights than a coach, or an assistant admin |
 | **Scorekeeper**                             | Scores games, keeps the roster (player details and full names), and also sets walk-up songs and DJs     | Only scoring                                                 |
-| **"Season coach"** pill                     | The person is a coach of a season this team belongs to, and so of this team                             | A coach who only coaches in that season's other teams        |
+| **"Division coach"** pill                     | The person is a coach of a division this team belongs to, and so of this team                             | A coach who only coaches in that division's other teams        |
 | **Family members** section on a team roster | Guardians of the team's players                                                                         | Anyone else related to a player                              |
-| **Spectators** section                      | Members of the team, its parent seasons or its league who don't play, hold no role and guard no player  | Followers, who are not members                               |
-| **"Season spectator"** pill                 | The person is a member of a season this team belongs to, and so of this team                            | Someone who only follows the season, or a role               |
+| **Spectators** section                      | Members of the team, its parent divisions or its league who don't play, hold no role and guard no player  | Followers, who are not members                               |
+| **"Division spectator"** pill                 | The person is a member of a division this team belongs to, and so of this team                            | Someone who only follows the division, or a role               |
 | **Followers** section                       | People who follow the team and have no other place on it                                                | Members                                                      |
 | **Follow** button                           | A bookmark on your Home screen. A team's page is the same for anyone signed in, followed or not.        | Membership                                                   |
-| **Parent** (of a group)                     | A league or season that shares management of it                                                         | A player's parent. That person is a **guardian**.            |
-| **Staff and coaches** on a public team page | Anyone given a role on the team, its parent seasons or its league, shown as first name and last initial | Only coaches                                                 |
+| **Parent** (of a group)                     | A league or division that shares management of it                                                         | A player's parent. That person is a **guardian**.            |
+| **Staff and coaches** on a public team page | Anyone given a role on the team, its parent divisions or its league, shown as first name and last initial | Only coaches                                                 |
 | **Placeholder team**                        | A team kept by a custodian, with no admins of its own                                                   | An "external" team. The app never uses that word.            |
 
 ---
@@ -840,10 +840,10 @@ Adding somebody who is on the roster already changes nothing, and the app says s
 ## 15. Quick answers
 
 **I'm a league admin. Can I manage a team in my league?**
-Yes, if the team's chain of parents leads up to your league. If the team only _competes_ in one of your seasons, no.
+Yes, if the team's chain of parents leads up to your league. If the team only _competes_ in one of your divisions, no.
 
-**Our team joined a season. Can the season's admins now edit our roster?**
-No. Competing gives the season no management rights. Only a parent link does, and that needs your team admin's approval.
+**Our team joined a division. Can the division's admins now edit our roster?**
+No. Competing gives the division no management rights. Only a parent link does, and that needs your team admin's approval.
 
 **Another team added my child. What can I do?**
 You'll get a notice. For 90 days you can reject it, which takes them off that team and takes any games they played for it off their record. Until then that team can't read their whole name, their family or their details. See [Adding a player who already exists](#adding-a-player-who-already-exists).
@@ -855,13 +855,13 @@ Yes, but their side has to accept first. With nobody who can answer for them, th
 Because their side can still reject the add. The name, hands and family stay theirs for 90 days, and the team keeps the jersey and positions.
 
 **Why is a league admin on our team's roster?**
-Because your team's league, or a season that is its parent, gave them that role. Their pill says where it comes from. To take it away, change it at that level.
+Because your team's league, or a division that is its parent, gave them that role. Their pill says where it comes from. To take it away, change it at that level.
 
-**Can a team have two seasons as parents?**
+**Can a team have two divisions as parents?**
 Yes, for example a regular season and its playoffs, but both must be in the same league as the team.
 
-**What's the difference between a team with a parent season and a placeholder team kept by a season?**
-A team with a parent has its own admins, and the season's admins manage it _alongside_ them. A placeholder has no admins of its own: the custodian is its only management, and only until a real admin takes it over.
+**What's the difference between a team with a parent division and a placeholder team kept by a division?**
+A team with a parent has its own admins, and the division's admins manage it _alongside_ them. A placeholder has no admins of its own: the custodian is its only management, and only until a real admin takes it over.
 
 **Can a team be a custodian? Can it be a parent?**
 A full team can be a custodian of placeholder teams. A team can never be a parent.
@@ -891,10 +891,10 @@ A guardian sees the teams their child plays on now. Your child's own page still 
 Open the notification in the Notifications inbox and tap **Leave**. Nothing was waiting for your answer: you were added at once, and leaving takes it all away again.
 
 **Does following a team let me see its videos?**
-No. Anyone signed in can open a team, followed or not, from Search or anywhere else, and see its roster, schedule, scores and highlight list. Watching videos, and seeing batting, pitching and box scores, needs membership of the team, of its parent season or of its league. Ask an admin for an invitation or invite link. Following lists you under **Followers** on the team's roster.
+No. Anyone signed in can open a team, followed or not, from Search or anywhere else, and see its roster, schedule, scores and highlight list. Watching videos, and seeing batting, pitching and box scores, needs membership of the team, of its parent division or of its league. Ask an admin for an invitation or invite link. Following lists you under **Followers** on the team's roster.
 
-**I'm a member of our season. Can I see every team in it?**
-Yes, every team the season is parent of, as their own members do, and you are listed on each roster as a **Season spectator**. A team that only competes in the season is not included.
+**I'm a member of our division. Can I see every team in it?**
+Yes, every team the division is parent of, as their own members do, and you are listed on each roster as a **Division spectator**. A team that only competes in the division is not included.
 
 ---
 
@@ -928,7 +928,7 @@ Where the rules live in code:
 Things worth knowing:
 
 - **Roles used vs roles given.** `roleScopes` is what a person may _use_: every flag includes the admin's sets, and `songkeeper` includes the scorekeeper's. `GET /me/roles` reports these, so an admin lists every flag and a scorekeeper lists `songkeeper` too. The roster, the public staff list and the person profile show what was _given_ (`scope_roles` rows, plus `admin` for an owner or manager). Assistant is never collapsed into coach: `canCoach` accepts either flag.
-- **Season and league membership is carried down, not stored.** `visibleScopes` reads `season_members` and `league_members` across every row of the person (a merge moves team memberships onto the row kept, but leaves these where they were written) and carries them down with `inheritScopes`, the walk `roleScopes` uses: a league's seasons and its teams (`teams.league_id`), each season's teams through `season_team_parents` (or `season_teams` before the hierarchy cutover). Those teams join `teamIds`, so every check that reads it treats the person as a team member; the seasons stay in `seasonIds` too. `levelsAboveTeam` and `membersOfLevels` read the same relation from the team's side for the roster.
+- **Division and league membership is carried down, not stored.** `visibleScopes` reads `division_members` and `league_members` across every row of the person (a merge moves team memberships onto the row kept, but leaves these where they were written) and carries them down with `inheritScopes`, the walk `roleScopes` uses: a league's divisions and its teams (`teams.league_id`), each division's teams through `division_team_parents` (or `division_teams` before the hierarchy cutover). Those teams join `teamIds`, so every check that reads it treats the person as a team member; the divisions stay in `divisionIds` too. `levelsAboveTeam` and `membersOfLevels` read the same relation from the team's side for the roster.
 - **Guardian access is computed, not stored.** `visibleScopes` adds every non-merged team where any row of a guarded child has `is_player` now. Nothing is written into `memberships`, so nothing has to be cleaned up when the child leaves. The guardian's own rows are untouched.
 - **A guardian's view of their child's page** skips the per-team visibility filter for that child's own rows in `GET /players/:userId`, `/stats`, `/plays` and `/highlights`, so a child who has left every team still opens from Your Players.
 - **Roster management is not coaching.** `managesRoster` (app) and `canManageRoster` (server) accept a coach, assistant, scorekeeper or admin of the team: they gate player settings, the player's Settings tab and full names on the roster. `coachesTeam` and `canCoach` stay coach, assistant or admin, for everything else a coach does (guardian invitations, people and roles). Keep the scorekeeper in the first pair when role rules change: a scorekeeper may be the only person keeping the roster.
@@ -948,21 +948,21 @@ Things worth knowing:
   - The app's **Request to be a guardian** button is hidden from anyone who coaches a team the player plays on now. The API still accepts such a request, under the rule above.
   - **Roster imports.** `linkGuardian` reads each player's guardians the first time an import names them, before it links anyone to them, so the answer is the one from before the import began. It skips (`guardiansRefused`) a player who had one who can sign in (`guardiansWhoCanAct`) and the caller's own account (any row), and makes no second link for an adult who already guards the player. A site admin caller skips neither check.
   - An emailed invitation to an address no account has verified waits for whoever verifies that address, as a person invitation does.
-- **The non-member view needs only a signed-in caller.** `nonMemberTeam` is true for anyone signed in who can't already see the team, as long as the team exists and isn't merged into another; a merged or unknown team id answers 404. A game is in the non-member view for anyone signed in who can't `canSeeGame` it, so every game is readable when signed in; only a game, video or team that isn't there answers 404. Nothing here reads `follows`: following changes no answer, and the roster lists followers to everyone who can read it. Withheld answers are 403 with code `membersOnly` (`src/common/errors.ts`); a signed-out caller is answered 401 as before, and the public summary is all they read. Standings are open to anyone signed in for a season with at least one team **active** in its `season_teams`, since every team page shows its place; a season with none answers a non-member 404. The season page itself still shows a non-member its public summary, with no Standings tab. Only a signed-out visitor gets `PublicTeamContent`. A still or poster URL's token is signed for one second of one video (`stillSubject` in `src/server/media/stills.ts`), and `GET /videos/:videoId/stills/:file` answers 403 when the file's second or the video differs.
-- **Roster contents.** People with no membership on the team (inherited admins and staff, members of its seasons and league, guardians, followers) come back with `role: 'member'`, `isPlayer: false`, `jersey: null`, `positions: []` and no walk-up song. Disabled and merged accounts hold no given role, and are listed only by a membership of the team: a disabled guardian, season or league member or follower, or disabled staff from the season or league, is left out. A season or league membership on a closed row is listed as the open row (`membersOfLevels`); a follow on a closed row is not, as `GET /me/follows` reads follows by the row signed in as. A spectator's `inheritedFrom` is `{ level, role: 'member' }`, the highest level of `season_members`/`league_members` that holds them, even when they are a member of the team too. Followers are `follows` rows of `group_type = 'team'` for the team or any team merged into it (`followersOf`, `followMerges` read backwards). The `section` field replaces the old `group` field.
+- **The non-member view needs only a signed-in caller.** `nonMemberTeam` is true for anyone signed in who can't already see the team, as long as the team exists and isn't merged into another; a merged or unknown team id answers 404. A game is in the non-member view for anyone signed in who can't `canSeeGame` it, so every game is readable when signed in; only a game, video or team that isn't there answers 404. Nothing here reads `follows`: following changes no answer, and the roster lists followers to everyone who can read it. Withheld answers are 403 with code `membersOnly` (`src/common/errors.ts`); a signed-out caller is answered 401 as before, and the public summary is all they read. Standings are open to anyone signed in for a division with at least one team **active** in its `division_teams`, since every team page shows its place; a division with none answers a non-member 404. The division page itself still shows a non-member its public summary, with no Standings tab. Only a signed-out visitor gets `PublicTeamContent`. A still or poster URL's token is signed for one second of one video (`stillSubject` in `src/server/media/stills.ts`), and `GET /videos/:videoId/stills/:file` answers 403 when the file's second or the video differs.
+- **Roster contents.** People with no membership on the team (inherited admins and staff, members of its divisions and league, guardians, followers) come back with `role: 'member'`, `isPlayer: false`, `jersey: null`, `positions: []` and no walk-up song. Disabled and merged accounts hold no given role, and are listed only by a membership of the team: a disabled guardian, division or league member or follower, or disabled staff from the division or league, is left out. A division or league membership on a closed row is listed as the open row (`membersOfLevels`); a follow on a closed row is not, as `GET /me/follows` reads follows by the row signed in as. A spectator's `inheritedFrom` is `{ level, role: 'member' }`, the highest level of `division_members`/`league_members` that holds them, even when they are a member of the team too. Followers are `follows` rows of `group_type = 'team'` for the team or any team merged into it (`followersOf`, `followMerges` read backwards). The `section` field replaces the old `group` field.
 - **Roster imports grant `coach` and `scorekeeper`** to staff (`STAFF_ROLES` in `src/server/teams/addAdults.ts`), so imported staff can also set walk-up songs and DJ, and keep the roster. Imported adults also get a plain membership of the team when they have none.
 - **`user_links`:**
   - `can_manage` is written (always true) but never read.
   - The `family` kind is read as a guardian everywhere, but never written. Every writer writes `guardian`.
   - `other` is unused.
   - Guardians are created by `POST /teams/:teamId/adults` and by accepted guardian invitations and requests.
-- **Player name privacy.** A league, season or team stores a public format, or Default, which inherits. Inheritance follows management: a team's own value, then the most restrictive of its managing seasons, then of its managing leagues, then first name and last initial. A season it only competes in contributes nothing. Only an administrator of that level sets it, and the server alone chooses the format. It covers players, never staff. No public format puts a surname in front of a model: dictation stays first name and last initial, and narration and Tess read a format with no surname and no first name the public format withholds.
+- **Player name privacy.** A league, division or team stores a public format, or Default, which inherits. Inheritance follows management: a team's own value, then the most restrictive of its managing divisions, then of its managing leagues, then first name and last initial. A division it only competes in contributes nothing. Only an administrator of that level sets it, and the server alone chooses the format. It covers players, never staff. No public format puts a surname in front of a model: dictation stays first name and last initial, and narration and Tess read a format with no surname and no first name the public format withholds.
 - **Names are read, never copied.** A game's stored plays, current play and pregame (`events.gumbo`, `games."currentPlay"`, `games.pregame`, `game_play_archives`), its credits (`"eventCredits"`), a team's default lineup (`teams.default_lineup`) and notifications (`notification_events.metadata`) hold gumbo ids, user ids and structured fields, never a name; a spent or expired sign-in code holds no typed name either. Every read names what it answers in one `users` query (`gameNames` over the game's players, `teamNames` over a team's roster, `userNames` for notification senders and actors) and writes sentences, credit labels, highlight titles and notification titles from those names. A player typed in with no id keeps the typed name. `GET /games/:gameId/events` and its `POST` answer add each setup player's first and last name only on the sides the caller may save lineups for (`lineupTeams`: that team's coach or assistant, or anyone who may score the game, for both sides); everyone else reads short names. A game-only player's correction is `PUT /games/:gameId/guest-players/:userId`, which renames their `users` row; plays and lineup saves never rename anybody.
 - **Full names.** `GET /players/:userId` returns `canEditName`. A name is changed through the team's player settings (`name`, which needs `mayEditName` as well as `mayManagePlayer`) and read through `GET /players/:userId/name` (`mayEditName`) or a roster read with `includeFullNames=true`, which `canManageRoster` gates and which carries `nameDetails` on players only.
-- **Multiple parent seasons.** A team may have several, provided they all share the team's league (`src/server/groups/relationships.ts`, `validate`).
-- **`spectator_access`** on `leagues` and `seasons` is stored but not read by anything. It was once "everyone on any team in the season sees all its games." Tests check that it grants nothing.
+- **Multiple parent divisions.** A team may have several, provided they all share the team's league (`src/server/groups/relationships.ts`, `validate`).
+- **`spectator_access`** on `leagues` and `divisions` is stored but not read by anything. It was once "everyone on any team in the division sees all its games." Tests check that it grants nothing.
 - **`memberships.granted_by_link_id`** has no effect on access. `memberships.is_spectator` was dropped by `056oneMemberKind`.
-- **`season_members.role` / `league_members.role`** hold only `member` since `056oneMemberKind`, which turned every `spectator` row into one. The column is kept so a person's grant on every level reads a stored role, as a team membership's does.
+- **`division_members.role` / `league_members.role`** hold only `member` since `056oneMemberKind`, which turned every `spectator` row into one. The column is kept so a person's grant on every level reads a stored role, as a team membership's does.
 - **Holds are enforced by each read, so a new read must choose.** A read of `memberships` or `teamsPlayedOnNow` sees a held player like any other, and nothing stops it. A new right over a person starts from `settledTeams`, in place of `teamsPlayedOnNow`. `openAdds` and `openAddsOf` answer who a team holds, and `openArrivalsOf` only those the add brought to the team, which is what chat audiences and people lists read. Withhold only from a reader `mayViewFullNames` refuses, as `teamRoster` does, or the page offers what the route refuses. All of them read `openHolds`, which answers every row of the person, so compare with `userIds`, never with `terms.userId` as stored.
 - **An add records the row it landed on.** `terms.membershipId` is that row, and a hold lasts while it stands as a player's. Terms without one, from before it was recorded, count as standing. A merge that folds a row keeps the add answerable by moving it to the row that stays (`foldOpenAdds` in `src/server/admin/people.ts`, and the statement in `mergeTeams`).
 - **One person, one lock.** `lockPlayerAdds` serializes every add, accept and rejection of a person. Take it after any game row, as `addExistingGuest` and `decideOnce` do, and before the checks it protects.
@@ -971,5 +971,5 @@ Things worth knowing:
 - **Adding is not an invitation.** `addPersonByAddress` (`src/server/invites/personRequests.ts`) adds an account that has verified the address at once, through `grantAt` (membership plus roles, never taking any away), records a `grant` notification event (`notifyGrant`) and mails the address (`mailGrant`), all in one transaction, so a failed mail undoes the add. Only an address no account has verified is a `person` request, which `applyWaitingInvitations` accepts for the account when it signs in with that address (`userForSignIn` in `src/server/routes/auth.ts`) or confirms it as a new address (`POST /me/account/emails/confirm`). An accepted invitation is told by the same `grant` notification. `POST /relationship-requests` with kind `person` and an address an account holds answers 201 `accepted` (409 when nothing was new). Pending person invitations made out to an account before this are still answered and resent as before.
 - **Grant notifications** are `notification_events` with `source_type` `grant`, metadata `{ scope, roles }`; the title and description are written when the inbox is read, from the granting person's name and the group's name as they are then. The inbox lists them on the default tab until viewed, and they set `hasPending` while unviewed; history lists them always. `leave` on the notification is the level while the person still holds a membership or role there (`heldAt`).
 - **Who may change people.** `requirePeopleManager` accepts a level's admins (`canAdminister`) and its coaches and assistants, set there or inherited (`roleScopes` coach/assistant at that level), answering 404 to anybody else and 403 to a coach or assistant touching Admin (giving or taking it, or taking out a member who holds it). `authorizePersonChange` takes an authority, `admin`, `manager` or `self`: `self` is leaving (`DELETE /me/groups/:kind/:id`, `removeFromScope`) and stepping down (`DELETE /me/groups/:kind/:id/roles/:role`, `setScopeRoles`), and requires an active administrator to remain, counting direct and inherited organizational administration. A grant by id (`PUT /manage/:scope/people/:userId/roles[/:role]`) needs the person on the level's people list (`onPeopleList`, 404 otherwise) and, for a role, an account that signs in (`canHoldRoles`, 409). Taking Member from a player of the team (`DELETE …/roles/member`) is refused (409); taking somebody out whole (`DELETE /manage/:scope/:id/people/:userId`, `removeFromScope`) needs an admin of that level (`adminScopes`, 404 otherwise) and removes players too, with every role they hold at that level. The player's Settings uses it (`PlayerRemoveFromTeam.tsx`).
-- **Season and league people** come from `levelPeople` in `src/server/teams/teamRoster.ts`, which shares the sectioning (`sectionPeople`) with `teamRoster`: roles from `givenRoleLevelsAt`, members from `membersOfLevels`, players from `teamsUnder`. `seesPeopleOf` (`src/server/access.ts`) decides who reads them, and is `canSeePeople` on GroupDetail; `canManagePeople` there is `canManagePeople`.
-- **The person profile** (`personProfile`) reads what is held at each level with `heldAt` (a team's owner or manager as Admin; season and league memberships across every row of the person), follows of the team through `followersOf`, and guardians' children through `guardedPlayers` and `teamsPlayedOnNow` against `teamsUnder`. It gives the full name to whoever `mayViewFullNames` allows: whoever may change it (`mayEditName`), and an administrator, coach or assistant of a level whose people list holds the person, other than through an open add. Seeing never grants changing.
+- **Division and league people** come from `levelPeople` in `src/server/teams/teamRoster.ts`, which shares the sectioning (`sectionPeople`) with `teamRoster`: roles from `givenRoleLevelsAt`, members from `membersOfLevels`, players from `teamsUnder`. `seesPeopleOf` (`src/server/access.ts`) decides who reads them, and is `canSeePeople` on GroupDetail; `canManagePeople` there is `canManagePeople`.
+- **The person profile** (`personProfile`) reads what is held at each level with `heldAt` (a team's owner or manager as Admin; division and league memberships across every row of the person), follows of the team through `followersOf`, and guardians' children through `guardedPlayers` and `teamsPlayedOnNow` against `teamsUnder`. It gives the full name to whoever `mayViewFullNames` allows: whoever may change it (`mayEditName`), and an administrator, coach or assistant of a level whose people list holds the person, other than through an open add. Seeing never grants changing.

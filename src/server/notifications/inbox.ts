@@ -130,7 +130,7 @@ async function informationFor(
     liveStreamId?: string
     venueId?: string
     leagueId?: string
-    seasonId?: string
+    divisionId?: string
     teamId?: string
   }
   let title = metadata.title ?? 'Organization update'
@@ -263,7 +263,7 @@ async function informationFor(
       : {}),
     ...(isSchedulingNews(event.source_type)
       ? Object.fromEntries(
-          (['gameId', 'venueId', 'leagueId', 'seasonId', 'teamId'] as const)
+          (['gameId', 'venueId', 'leagueId', 'divisionId', 'teamId'] as const)
             .filter(key => metadata[key] != null)
             .map(key => [key, metadata[key]])
         )
@@ -350,7 +350,7 @@ async function groupNames(
   const names = new Map<string, string>()
   for (const [kind, table] of [
     ['league', 'leagues'],
-    ['season', 'seasons'],
+    ['division', 'divisions'],
     ['team', 'teams']
   ] as const) {
     const ids = [
@@ -547,7 +547,7 @@ export async function candidateRequests(
   const scopes = await adminScopes(db, fresh.userId, fresh.isAdmin)
   const refs: GroupRef[] = [
     ...[...scopes.leagueIds].map(id => ({ kind: 'league' as const, id })),
-    ...[...scopes.seasonIds].map(id => ({ kind: 'season' as const, id })),
+    ...[...scopes.divisionIds].map(id => ({ kind: 'division' as const, id })),
     ...[...scopes.teamIds].map(id => ({ kind: 'team' as const, id }))
   ]
   const external = await db
@@ -630,13 +630,13 @@ export async function candidateRequests(
           eb('kind', 'in', ['game', 'gameChange', 'videographer']),
           eb('id', 'in', schedulingSides)
         ]),
-        ...(scopes.seasonIds.size === 0
+        ...(scopes.divisionIds.size === 0
           ? []
           : [
               eb.and([
                 eb('kind', '=', 'game'),
-                eb(sql<string>`terms->'game'->>'seasonId'`, 'in', [
-                  ...scopes.seasonIds
+                eb(sql<string>`terms->'game'->>'divisionId'`, 'in', [
+                  ...scopes.divisionIds
                 ])
               ])
             ]),
@@ -892,19 +892,19 @@ export interface PendingAnswer {
  * Who may answer one request beyond its sides' staff, as `candidateRequests`
  * finds it for each of them: the owner of a verified address a side names,
  * everybody it was already recorded for, a player's guardians (and the player
- * of a player add), and, for a game, the admins of its season (`seasonIds`,
- * answered as a season side). For the bell's notice, read once per request.
+ * of a player add), and, for a game, the admins of its division (`divisionIds`,
+ * answered as a division side). For the bell's notice, read once per request.
  */
 export async function requestAnswerers(
   db: Kysely<Database>,
   requestId: string
-): Promise<{ userIds: string[]; seasonIds: string[] }> {
+): Promise<{ userIds: string[]; divisionIds: string[] }> {
   const request = await db
     .selectFrom('group_requests')
     .select(['kind', 'terms'])
     .where('id', '=', requestId)
     .executeTakeFirst()
-  if (request == null) return { userIds: [], seasonIds: [] }
+  if (request == null) return { userIds: [], divisionIds: [] }
   const terms = (
     typeof request.terms === 'string'
       ? JSON.parse(request.terms)
@@ -912,7 +912,7 @@ export async function requestAnswerers(
   ) as {
     playerUserId?: unknown
     userId?: unknown
-    game?: { seasonId?: unknown }
+    game?: { divisionId?: unknown }
   } | null
   const addresses = (
     await db
@@ -946,7 +946,7 @@ export async function requestAnswerers(
         : undefined
   const players = typeof player === 'string' ? [player] : []
   const guardians = players.length === 0 ? [] : await guardiansOf(db, players)
-  const season = request.kind === 'game' ? terms?.game?.seasonId : undefined
+  const division = request.kind === 'game' ? terms?.game?.divisionId : undefined
   return {
     userIds: [
       ...new Set([
@@ -956,7 +956,7 @@ export async function requestAnswerers(
         ...(request.kind === 'playerAdd' ? players : [])
       ])
     ],
-    seasonIds: typeof season === 'string' ? [season] : []
+    divisionIds: typeof division === 'string' ? [division] : []
   }
 }
 

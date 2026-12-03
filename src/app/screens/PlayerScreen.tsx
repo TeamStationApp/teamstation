@@ -118,7 +118,7 @@ export interface PlayerScreenProps {
   /**
    * What the Stats tab opens narrowed to, from the address.
    *
-   * A reader who tapped a name in a box score is asking about that season, not
+   * A reader who tapped a name in a box score is asking about that division, not
    * about a career, so the game they came from sets this. With nothing set,
    * the tab opens on `forTeam`, or on a career without one.
    */
@@ -496,7 +496,7 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
   )
 
   // A screen re-used for a second player must not keep the first one's pages,
-  // or the first one's filter: a season the new player never played in is not
+  // or the first one's filter: a division the new player never played in is not
   // a narrowing anybody asked for. The stack unmounts between two players
   // today, so this has nothing to undo — and a list that silently appended
   // somebody else's highlights would be very hard to see and impossible to
@@ -1041,7 +1041,9 @@ function startingFilter(
 }
 
 function isNarrowed(filter: StatFilter): boolean {
-  return filter.seasonId != null || filter.teamId != null || filter.year != null
+  return (
+    filter.divisionId != null || filter.teamId != null || filter.year != null
+  )
 }
 
 /** `12 games · Spring 2026`, or just the games for a career. */
@@ -1060,7 +1062,7 @@ function scopeOf(
 }
 
 /**
- * `Spring 2026`, `Hawks`, `2025`, or `Career`. A team or season the player
+ * `Spring 2026`, `Hawks`, `2025`, or `Career`. A team or division the player
  * has no figures for yet is named from their teams instead.
  */
 function filterName(
@@ -1068,13 +1070,14 @@ function filterName(
   filter: StatFilter,
   teams: PlayerTeam[] = []
 ): string {
-  // A season renamed or re-imported since the link was sent is a filter with
+  // A division renamed or re-imported since the link was sent is a filter with
   // no name left. Saying so beats `12 games · ` with nothing after it.
-  return filter.seasonId != null
-    ? (stats?.options.seasons.find(
-        season => season.seasonId === filter.seasonId
+  return filter.divisionId != null
+    ? (stats?.options.divisions.find(
+        division => division.divisionId === filter.divisionId
       )?.name ??
-        teams.find(team => team.seasonId === filter.seasonId)?.seasonName ??
+        teams.find(team => team.divisionId === filter.divisionId)
+          ?.divisionName ??
         lstrings.player_filter_unknown)
     : filter.teamId != null
       ? (stats?.options.teams.find(team => team.teamId === filter.teamId)

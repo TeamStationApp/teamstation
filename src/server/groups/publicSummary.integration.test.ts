@@ -41,7 +41,7 @@ describe('limited public organization profiles', function () {
     for (const [collection, id] of [
       ['teams', f.teamA],
       ['leagues', f.leagueA],
-      ['seasons', f.seasonA]
+      ['divisions', f.divisionA]
     ]) {
       const response = await f.h.request(
         'GET',
@@ -77,12 +77,12 @@ describe('limited public organization profiles', function () {
     }
     expect(profile.group.locality.placeId).equals('1234567')
   })
-  it('returns every owned season while keeping public discovery capped separately', async () => {
+  it('returns every owned division while keeping public discovery capped separately', async () => {
     await f.h.db
-      .insertInto('seasons')
+      .insertInto('divisions')
       .values(
         Array.from({ length: 51 }, (_, index) => ({
-          id: `season_owned_extra_${index}`,
+          id: `division_owned_extra_${index}`,
           name: `Demo Extra ${index}`,
           year: 2040,
           league_id: f.leagueA,
@@ -97,8 +97,8 @@ describe('limited public organization profiles', function () {
       .values(
         Array.from({ length: 51 }, (_, index) => ({
           id: `role_owned_extra_${index}`,
-          scope_type: 'season' as const,
-          scope_id: `season_owned_extra_${index}`,
+          scope_type: 'division' as const,
+          scope_id: `division_owned_extra_${index}`,
           user_id: userIdOfGumbo(101),
           role: 'admin' as const,
           granted_by: userIdOfGumbo(101),
@@ -109,10 +109,10 @@ describe('limited public organization profiles', function () {
     const owned = (await (
       await f.h.request('GET', '/me/groups', undefined, 101)
     ).json()) as Array<{ kind: string; id: string }>
-    expect(owned.filter(group => group.kind === 'season')).length(53)
-    expect(owned.some(group => group.id === f.seasonA)).equals(true)
+    expect(owned.filter(group => group.kind === 'division')).length(53)
+    expect(owned.some(group => group.id === f.divisionA)).equals(true)
     const publicRows = (await (
-      await f.h.request('GET', '/seasons?view=public', undefined, null)
+      await f.h.request('GET', '/divisions?view=public', undefined, null)
     ).json()) as unknown[]
     expect(publicRows).length(50)
   })
@@ -125,13 +125,13 @@ describe('limited public organization profiles', function () {
     )
     expect(search.status).equals(200)
     expect(((await search.json()) as unknown[]).length).greaterThan(0)
-    const seasonsByCity = await f.h.request(
+    const divisionsByCity = await f.h.request(
       'GET',
-      '/seasons?view=public&query=Demo%20City',
+      '/divisions?view=public&query=Demo%20City',
       undefined,
       null
     )
-    expect(((await seasonsByCity.json()) as unknown[]).length).greaterThan(0)
+    expect(((await divisionsByCity.json()) as unknown[]).length).greaterThan(0)
     await f.h.db
       .updateTable('teams')
       .set({ settings: sql`'{"secret":"PRIVATE_TEAM_DATA"}'::jsonb` })
@@ -170,7 +170,8 @@ describe('limited public organization profiles', function () {
       (await f.h.request('GET', '/leagues?view=public', undefined, null)).status
     ).equals(200)
     expect(
-      (await f.h.request('GET', '/seasons?view=public', undefined, null)).status
+      (await f.h.request('GET', '/divisions?view=public', undefined, null))
+        .status
     ).equals(200)
     expect(
       (await f.h.request('GET', `/teams/${f.teamA}/roster`, undefined, null))
@@ -309,12 +310,12 @@ describe('limited public organization profiles', function () {
   it('lists the roles staff were given, never the ones those imply', async () => {
     const given = (
       userId: number,
-      scopeType: 'season' | 'team',
+      scopeType: 'division' | 'team',
       scopeId: string,
       role: 'assistant' | 'scorekeeper'
     ): {
       id: string
-      scope_type: 'season' | 'team'
+      scope_type: 'division' | 'team'
       scope_id: string
       user_id: string
       role: 'assistant' | 'scorekeeper'
@@ -338,7 +339,7 @@ describe('limited public organization profiles', function () {
           role: 'coach',
           is_head_coach: true
         },
-        given(103, 'season', f.seasonA, 'assistant')
+        given(103, 'division', f.divisionA, 'assistant')
       ])
       .execute()
     try {
@@ -356,7 +357,7 @@ describe('limited public organization profiles', function () {
         detail.staff.map(person => [person.name, person.roles])
       )
       // The admin is admin alone, the scorekeeper is not also a songkeeper,
-      // and an assistant set on the season is listed on its team.
+      // and an assistant set on the division is listed on its team.
       expect(
         detail.staff
           .filter(row => row.isHeadCoach === true)
@@ -373,7 +374,7 @@ describe('limited public organization profiles', function () {
         role: 'admin'
       })
       expect(inherited['Mike T.']).deep.equals({
-        level: 'season',
+        level: 'division',
         role: 'assistant'
       })
       expect(inherited['Tim R.']).equals(null)
@@ -405,8 +406,8 @@ describe('limited public organization profiles', function () {
         { user_id: userIdOfGumbo(103), group_type: 'team', group_id: f.teamA },
         {
           user_id: userIdOfGumbo(103),
-          group_type: 'season',
-          group_id: f.seasonA
+          group_type: 'division',
+          group_id: f.divisionA
         },
         { user_id: userIdOfGumbo(101), group_type: 'team', group_id: f.teamA }
       ])
@@ -416,10 +417,10 @@ describe('limited public organization profiles', function () {
       const followed = await view(`/teams/${f.teamA}`, 103)
       expect(followed.canViewPrivate).equals(false)
       expect(followed.nonMemberView).equals(true)
-      // A season or a league page is the same for everybody.
-      expect((await view(`/seasons/${f.seasonA}`, 103)).nonMemberView).equals(
-        false
-      )
+      // A division or a league page is the same for everybody.
+      expect(
+        (await view(`/divisions/${f.divisionA}`, 103)).nonMemberView
+      ).equals(false)
       expect((await view(`/leagues/${f.leagueA}`, 103)).nonMemberView).equals(
         false
       )
@@ -455,10 +456,10 @@ describe('limited public organization profiles', function () {
     expect((await rights(`/teams/${f.teamA}`, 104)).canManageRoster).equals(
       false
     )
-    // Never on a season or a league, even for whoever administers it.
-    expect((await rights(`/seasons/${f.seasonA}`, 101)).canManageRoster).equals(
-      false
-    )
+    // Never on a division or a league, even for whoever administers it.
+    expect(
+      (await rights(`/divisions/${f.divisionA}`, 101)).canManageRoster
+    ).equals(false)
     expect((await rights(`/leagues/${f.leagueA}`, 101)).canManageRoster).equals(
       false
     )
@@ -484,7 +485,7 @@ describe('limited public organization profiles', function () {
       }
     }
   })
-  it("gives a season its league's picture beside its own, and choosing a season picture writes the season's alone", async () => {
+  it("gives a division its league's picture beside its own, and choosing a division picture writes the division's alone", async () => {
     interface Group {
       imageUrl: string | null
       leagueId: string | null
@@ -510,7 +511,7 @@ describe('limited public organization profiles', function () {
       expect(answer.status, `${kind} picture`).equals(200)
     }
     const logo = async (
-      table: 'leagues' | 'seasons',
+      table: 'leagues' | 'divisions',
       id: string
     ): Promise<string | null> =>
       (
@@ -521,32 +522,32 @@ describe('limited public organization profiles', function () {
           .executeTakeFirstOrThrow()
       ).logo_path
     await put('league', f.leagueA, { catalogId: 'baseball' })
-    await put('season', f.seasonA, { initials: true })
+    await put('division', f.divisionA, { initials: true })
     const leagueLogo = await logo('leagues', f.leagueA)
     try {
-      const season = await read(`/seasons/${f.seasonA}`)
-      // The season still has no picture of its own; its league's rides beside.
-      expect(season.imageUrl).equals(null)
-      expect(season.leagueId).equals(f.leagueA)
-      expect(season.leaguePictureUrl).includes('/images/catalog/')
+      const division = await read(`/divisions/${f.divisionA}`)
+      // The division still has no picture of its own; its league's rides beside.
+      expect(division.imageUrl).equals(null)
+      expect(division.leagueId).equals(f.leagueA)
+      expect(division.leaguePictureUrl).includes('/images/catalog/')
       expect((await read(`/leagues/${f.leagueA}`)).leaguePictureUrl).equals(
         null
       )
       expect((await read(`/teams/${f.teamA}`)).leaguePictureUrl).equals(null)
       expect(
-        (await read(`/seasons/${f.standaloneSeason}`)).leaguePictureUrl
+        (await read(`/divisions/${f.standaloneDivision}`)).leaguePictureUrl
       ).equals(null)
 
-      // Choosing a picture for the season writes the season's logo only.
-      await put('season', f.seasonA, { catalogId: 'basketball' })
-      expect(await logo('seasons', f.seasonA)).not.equals(null)
+      // Choosing a picture for the division writes the division's logo only.
+      await put('division', f.divisionA, { catalogId: 'basketball' })
+      expect(await logo('divisions', f.divisionA)).not.equals(null)
       expect(await logo('leagues', f.leagueA)).equals(leagueLogo)
-      const pictured = await read(`/seasons/${f.seasonA}`)
+      const pictured = await read(`/divisions/${f.divisionA}`)
       expect(pictured.imageUrl).includes('/images/catalog/')
       expect(pictured.imageUrl).not.equals(pictured.leaguePictureUrl)
       expect(pictured.leaguePictureUrl).includes('/images/catalog/')
     } finally {
-      await put('season', f.seasonA, { initials: true })
+      await put('division', f.divisionA, { initials: true })
       await put('league', f.leagueA, { initials: true })
     }
   })
@@ -558,7 +559,7 @@ describe('limited public organization profiles', function () {
         id: 'publicGame',
         home_team_id: f.teamA,
         away_team_id: f.teamB,
-        season_id: f.seasonB,
+        division_id: f.divisionB,
         start_at: new Date(),
         status: 'final',
         home_score: 3,
@@ -587,7 +588,7 @@ const DAY = 24 * 60 * 60 * 1000
 interface Row {
   id: string
   startAt: string
-  seasonId: string | null
+  divisionId: string | null
   videoCount: number
   homeScore: number | null
   awayScore: number | null
@@ -621,7 +622,7 @@ describe('public games a page at a time', function () {
       id: makeId('game'),
       home_team_id: f.teamA,
       away_team_id: f.teamB,
-      season_id: f.seasonA,
+      division_id: f.divisionA,
       start_at: at(offset),
       status: offset < 0 ? 'final' : 'scheduled',
       home_score: offset < 0 ? 3 : null,
@@ -643,13 +644,13 @@ describe('public games a page at a time', function () {
         status: 'cancelled',
         cancellation_reason: 'rescheduled'
       }),
-      // The newest game with a season is in another of the team's seasons.
-      game(90 * DAY, { season_id: null }),
-      game(80 * DAY, { season_id: f.playoffs }),
+      // The newest game with a division is in another of the team's divisions.
+      game(90 * DAY, { division_id: null }),
+      game(80 * DAY, { division_id: f.playoffs }),
       game(-1 * DAY, {
         home_team_id: f.standaloneTeam,
         away_team_id: f.standaloneTeam,
-        season_id: f.standaloneSeason
+        division_id: f.standaloneDivision
       })
     )
     await f.h.db.insertInto('games').values(rows).execute()
@@ -698,7 +699,7 @@ describe('public games a page at a time', function () {
       game: {
         homeTeamId: f.teamB,
         awayTeamId: f.teamA,
-        seasonId: f.seasonA,
+        divisionId: f.divisionA,
         // As a request stores it: not the spelling the database gives back.
         startAt: at(9 * DAY)
           .toISOString()
@@ -708,7 +709,7 @@ describe('public games a page at a time', function () {
         status: 'scheduled'
       },
       affectedTeamIds: [f.teamA, f.teamB],
-      hostSeasonIds: [f.seasonA],
+      hostDivisionIds: [f.divisionA],
       gameId: null,
       proposedGameId: proposed,
       expected: null,
@@ -754,7 +755,7 @@ describe('public games a page at a time', function () {
 
   const lists = (): string[] => [
     `/teams/${f.teamA}/games`,
-    `/seasons/${f.seasonA}/games`
+    `/divisions/${f.divisionA}/games`
   ]
 
   const details = (list: string): string => list.replace(/\/games$/, '')
@@ -794,7 +795,7 @@ describe('public games a page at a time', function () {
       }
     })
 
-    it('walks to the rows of each pill of a season, in its order', async () => {
+    it('walks to the rows of each pill of a division, in its order', async () => {
       for (const list of lists()) {
         const whole: Row[] = (await read(details(list))).games
         for (const [when, order] of [
@@ -876,7 +877,7 @@ describe('public games a page at a time', function () {
         upcoming: gamesFor(whole, 'upcoming').length,
         withVideo: 2,
         videos: 3,
-        newestSeasonId: f.playoffs
+        newestDivisionId: f.playoffs
       }
       for (const query of [
         'when=past',
@@ -889,11 +890,11 @@ describe('public games a page at a time', function () {
         for (const page of pages.slice(1))
           expect(page.counts, query).equals(null)
       }
-      const season: Answer = await read(
-        `/seasons/${f.seasonA}/games?public=1&paged=1&limit=1`
+      const division: Answer = await read(
+        `/divisions/${f.divisionA}/games?public=1&paged=1&limit=1`
       )
-      expect(season.counts?.newestSeasonId).equals(f.seasonA)
-      expect(season.anchorId).equals(null)
+      expect(division.counts?.newestDivisionId).equals(f.divisionA)
+      expect(division.anchorId).equals(null)
     })
 
     it('reads a merged team as the team it became, and a missing group as 404', async () => {
@@ -902,7 +903,7 @@ describe('public games a page at a time', function () {
         ids((await read(`/teams/${f.teamA}`)).games)
       )
       await read('/teams/tem_gone/games?public=1&paged=1', 404)
-      await read('/seasons/sea_gone/games?public=1&paged=1', 404)
+      await read('/divisions/sea_gone/games?public=1&paged=1', 404)
     })
   })
 
@@ -911,8 +912,8 @@ describe('public games a page at a time', function () {
       for (const list of lists()) await read(`${list}?public=1&paged=1`)
       await read(`/teams/${f.teamA}/games`, 401)
       await read(`/teams/${f.teamA}/games?paged=1`, 401)
-      await read(`/seasons/${f.seasonA}/games`, 404)
-      await read(`/seasons/${f.seasonA}/games?paged=1`, 404)
+      await read(`/divisions/${f.divisionA}/games`, 404)
+      await read(`/divisions/${f.divisionA}/games?paged=1`, 404)
     })
 
     it('answers anybody signed in the same public rows', async () => {
@@ -926,7 +927,7 @@ describe('public games a page at a time', function () {
     it("leaves a member's own list as it was without public", async () => {
       const rows: Row[] = await read(`/teams/${f.teamA}/games`, 200, 101)
       expect(ids(rows)).includes('tev_public_private')
-      await read(`/seasons/${f.seasonA}/games`, 404, 101)
+      await read(`/divisions/${f.divisionA}/games`, 404, 101)
     })
 
     it('refuses what a public read cannot be, naming the parameter', async () => {

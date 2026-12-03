@@ -142,8 +142,8 @@ export function periodOn(
   return found?.until == null || date <= found.until ? found : null
 }
 
-/** The season's game windows on a date in its zone. */
-export function seasonWindows(
+/** The division's game windows on a date in its zone. */
+export function divisionWindows(
   periods: WindowPeriod[],
   timezone: string,
   date: string

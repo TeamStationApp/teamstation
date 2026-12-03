@@ -109,9 +109,9 @@ async function main(): Promise<void> {
     await signIn(101)
   }
   const LEAGUE = `/groups/league/${f.leagueA}/settings`
-  const SPRING = `/groups/season/${f.seasonA}/settings`
-  const FALL = `/groups/season/${f.playoffs}/settings`
-  const COMPETING = `/groups/season/${f.seasonB}/settings`
+  const SPRING = `/groups/division/${f.divisionA}/settings`
+  const FALL = `/groups/division/${f.playoffs}/settings`
+  const COMPETING = `/groups/division/${f.divisionB}/settings`
   const TEAM = `/groups/team/${f.teamA}/settings`
   const ROSTER = `/teams/${f.teamA}?tab=team`
   const PLAYER = `/players/${userIdOfGumbo(ALEX)}`
@@ -334,7 +334,7 @@ async function main(): Promise<void> {
     // from it, and still may not change his name. No player page: he plays
     // on no team the coach can see.
     await signIn(SPRING_COACH)
-    await open(`/groups/season/${f.seasonA}?tab=people`, 'Mike Trout')
+    await open(`/groups/division/${f.divisionA}?tab=people`, 'Mike Trout')
     await capture(m, artifacts!, 'spring-people-after.png')
     // The last row of the list, which the tab bar floats over until it is
     // scrolled up.
@@ -354,16 +354,16 @@ async function main(): Promise<void> {
     expect(
       await logged(
         view,
-        `curl -s ${asSpringCoach} "$BASE/seasons/$SPRING/people"`,
-        `/seasons/${f.seasonA}/people`,
+        `curl -s ${asSpringCoach} "$BASE/divisions/$SPRING/people"`,
+        `/divisions/${f.divisionA}/people`,
         SPRING_COACH
       )
     ).include('"shortName":"Mike Trout"')
     expect(
       await logged(
         view,
-        `curl -s ${asSpringCoach} "$BASE/seasons/$SPRING/people/$TROUT"`,
-        `/seasons/${f.seasonA}/people/${trout}`,
+        `curl -s ${asSpringCoach} "$BASE/divisions/$SPRING/people/$TROUT"`,
+        `/divisions/${f.divisionA}/people/${trout}`,
         SPRING_COACH
       )
     ).include('"fullName":"Mike Trout"')
@@ -488,16 +488,16 @@ async function main(): Promise<void> {
     await open(TEAM, 'Full name, inherited from Lakeshore')
     console.log('4 PASS: team inherits from the league')
 
-    // 5. A managing season replaces the league.
+    // 5. A managing division replaces the league.
     await open(SPRING, 'Full name, inherited from Lakeshore')
     await setOn(SPRING, 'Default', 1, 'First name, last initial')
     await open(TEAM, 'First name, last initial, inherited from Spring')
     await publicly(async () => {
       await open(ROSTER, 'Alex L')
     })
-    console.log('5 PASS: a managing season replaces the league')
+    console.log('5 PASS: a managing division replaces the league')
 
-    // 6. The more restrictive of two managing seasons wins.
+    // 6. The more restrictive of two managing divisions wins.
     await setOn(FALL, 'Default', 3, 'First initial, last initial')
     await setOn(SPRING, 'First name, last initial', 4, 'Full name')
     await shoot(
@@ -510,9 +510,9 @@ async function main(): Promise<void> {
       await shoot(PLAYER, 'A L', 'player-page-after.png')
     })
     await publicNames('Demo Hawks inherits First initial, last initial')
-    console.log('6 PASS: the stricter managing season wins')
+    console.log('6 PASS: the stricter managing division wins')
 
-    // 7. A season the team only competes in changes nothing.
+    // 7. A division the team only competes in changes nothing.
     await signIn(102)
     await setOn(COMPETING, 'Default', 4, 'Full name')
     await signIn(101)
@@ -521,7 +521,7 @@ async function main(): Promise<void> {
       'First initial, last initial, inherited from Fall',
       'settings-team-competing.png'
     )
-    console.log('7 PASS: a competing season contributes nothing')
+    console.log('7 PASS: a competing division contributes nothing')
 
     // 8. The team's own value replaces everything above it.
     await open(TEAM, 'Player Name Privacy')

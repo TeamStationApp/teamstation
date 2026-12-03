@@ -19,8 +19,8 @@ import { inheritedPill, TeamScreen } from './TeamScreen'
  * The roster in sections: Admins, Staff, Players, Family members, Spectators
  * and Followers, in that order and only those with somebody in them. Staff
  * read as their roles, and anybody given their place above the team carries
- * a pill naming the level and role: a member of the season or league is a
- * `Season spectator` or a `League spectator`.
+ * a pill naming the level and role: a member of the division or league is a
+ * `Division spectator` or a `League spectator`.
  */
 let root: Root | undefined
 
@@ -63,7 +63,7 @@ const everybody: RosterEntry[] = [
   entry(103, 'Mike T', {
     section: 'staff',
     staffRoles: ['coach'],
-    inheritedFrom: { level: 'season', role: 'coach' }
+    inheritedFrom: { level: 'division', role: 'coach' }
   }),
   entry(201, 'Alfonso S', {
     section: 'player',
@@ -84,7 +84,7 @@ const everybody: RosterEntry[] = [
   }),
   entry(251, 'Sid F', {
     section: 'spectator',
-    inheritedFrom: { level: 'season', role: 'member' }
+    inheritedFrom: { level: 'division', role: 'member' }
   }),
   entry(207, 'Grant H', { section: 'follower' })
 ]
@@ -118,7 +118,7 @@ async function render(
             logoPath: null,
             logoUrl: null,
             record: null,
-            seasonCategory: 'unscheduled',
+            divisionCategory: 'unscheduled',
             canViewPrivate: true,
             kind: 'full'
           }}
@@ -272,14 +272,14 @@ describe('a team’s roster in sections', function () {
 
   it('pills somebody given their place above the team, and nobody else', async function () {
     await render(everybody)
-    expect(row('Mike T')).includes('Season coach')
+    expect(row('Mike T')).includes('Division coach')
     expect(row('Babe R')).includes('League admin')
-    expect(row('Ichiro')).not.includes('Season')
-    expect(text().split('Season coach').length - 1).equals(1)
+    expect(row('Ichiro')).not.includes('Division')
+    expect(text().split('Division coach').length - 1).equals(1)
     expect(text().split('League admin').length - 1).equals(1)
-    // A member of the season or the league; the team's own and a follower
+    // A member of the division or the league; the team's own and a follower
     // carry no pill.
-    expect(row('Sid F')).equals('SFSid FSeason spectator')
+    expect(row('Sid F')).equals('SFSid FDivision spectator')
     expect(row('Lou L')).equals('LLLou LLeague spectator')
     expect(row('Hank M')).equals('HMHank M')
     expect(row('Grant H')).equals('GHGrant H')
@@ -289,8 +289,8 @@ describe('a team’s roster in sections', function () {
     const pill = (inheritedFrom: RosterEntry['inheritedFrom']): unknown =>
       inheritedPill(entry(1, 'A B', { section: 'staff', inheritedFrom }))
     expect(pill(null)).equals(undefined)
-    expect(pill({ level: 'season', role: 'assistant' })).equals(
-      'Season assistant'
+    expect(pill({ level: 'division', role: 'assistant' })).equals(
+      'Division assistant'
     )
     expect(pill({ level: 'league', role: 'scorekeeper' })).equals(
       'League scorekeeper'
@@ -298,10 +298,12 @@ describe('a team’s roster in sections', function () {
     expect(pill({ level: 'league', role: 'songkeeper' })).equals(
       'League songkeeper'
     )
-    expect(pill({ level: 'season', role: 'videographer' })).equals(
-      'Season videographer'
+    expect(pill({ level: 'division', role: 'videographer' })).equals(
+      'Division videographer'
     )
-    expect(pill({ level: 'season', role: 'member' })).equals('Season spectator')
+    expect(pill({ level: 'division', role: 'member' })).equals(
+      'Division spectator'
+    )
     expect(pill({ level: 'league', role: 'member' })).equals('League spectator')
   })
 
@@ -353,7 +355,7 @@ describe('a team’s roster in sections', function () {
   })
 })
 
-describe('a season’s and a league’s People tab', function () {
+describe('a division’s and a league’s People tab', function () {
   afterEach(async function () {
     await act(async () => {
       root?.unmount()
@@ -362,7 +364,7 @@ describe('a season’s and a league’s People tab', function () {
   })
 
   async function tab(
-    kind: 'season' | 'league',
+    kind: 'division' | 'league',
     manages: boolean,
     answer?: RosterEntry[]
   ): Promise<{ players: unknown[]; people: string[] }> {
@@ -418,8 +420,8 @@ describe('a season’s and a league’s People tab', function () {
     })
   ]
 
-  it('lists the season’s people in sections, a player with their teams, and opens them for a manager', async function () {
-    const { players, people } = await tab('season', true, levelPeople)
+  it('lists the division’s people in sections, a player with their teams, and opens them for a manager', async function () {
+    const { players, people } = await tab('division', true, levelPeople)
     // Admins, an empty Staff kept with its 0, Family members and Spectators.
     expect(headings().filter(at => at >= 0)).length(4)
     // The teams are the affiliation line's, not built from `teamNames`.
@@ -436,7 +438,7 @@ describe('a season’s and a league’s People tab', function () {
         await delay(10)
       })
     expect(players).deep.equals([
-      [userIdOfGumbo(201), 'Alfonso S', { seasonId: 'lvl_one' }]
+      [userIdOfGumbo(201), 'Alfonso S', { divisionId: 'lvl_one' }]
     ])
     expect(people).deep.equals([userIdOfGumbo(106), userIdOfGumbo(101)])
   })
@@ -462,7 +464,7 @@ describe('a season’s and a league’s People tab', function () {
     await act(async () => {
       root?.unmount()
     })
-    await tab('season', false)
+    await tab('division', false)
     expect(text()).includes('People could not load here')
   })
 
@@ -470,7 +472,7 @@ describe('a season’s and a league’s People tab', function () {
     const mine = levelPeople.map(person =>
       person.shortName === 'Alfonso S' ? { ...person, self: true } : person
     )
-    const { players, people } = await tab('season', false, mine)
+    const { players, people } = await tab('division', false, mine)
     expect(rowNode('Tim R').getAttribute('role')).not.equals('button')
     await act(async () => {
       rowNode('Alfonso S').click()

@@ -1,5 +1,5 @@
 // Builds the synthetic packed league (src/test/packedLeagueRun.ts) and prints
-// each season's games per team and its unmet lines, then replays the
+// each division's games per team and its unmet lines, then replays the
 // option's games, one by one, through the engine's own hard rules
 // (`Occupancy`) and prints each one that does not fit.
 //
@@ -10,7 +10,7 @@
 //
 // The C++ engine (src/common/scheduler/engine.ts) builds it. With no flag it
 // builds the league; `--recalculate` builds it, then recalculates every game
-// of its option as required matchups; `--exhibitions` gives each season two
+// of its option as required matchups; `--exhibitions` gives each division two
 // exhibition teams and each participant two exhibition games, and `--light`
 // with it asks half the regular games, which leaves field time for them.
 import { buildContext } from '../src/common/autoScheduler/context'
@@ -29,22 +29,22 @@ function replay(input: EngineInput, games: PlannedGame[]): number {
   const occupancy = new Occupancy(context)
   let violations = 0
   games.forEach((game, i) => {
-    const season = context.seasonById.get(game.seasonId)
+    const division = context.divisionById.get(game.divisionId)
     const start = Date.parse(game.startAt)
-    const slot = season?.slots.find(
+    const slot = division?.slots.find(
       each => each.fieldId === game.fieldId && each.start === start
     )
-    if (season == null || slot == null) {
+    if (division == null || slot == null) {
       violations++
       console.log(`check: ${game.key} at ${game.startAt} is not a slot`)
       return
     }
-    if (!occupancy.fits(season, game.homeTeamId, game.awayTeamId, slot)) {
+    if (!occupancy.fits(division, game.homeTeamId, game.awayTeamId, slot)) {
       violations++
       console.log(`check: ${game.key} at ${game.startAt} breaks a hard rule`)
       return
     }
-    occupancy.place(i, season, game.homeTeamId, game.awayTeamId, slot)
+    occupancy.place(i, division, game.homeTeamId, game.awayTeamId, slot)
   })
   console.log(
     `check: ${games.length} games replayed through Occupancy, ${violations} violations`
@@ -52,29 +52,33 @@ function replay(input: EngineInput, games: PlannedGame[]): number {
   return violations
 }
 
-/** Each season's games per team and its unmet lines. */
+/** Each division's games per team and its unmet lines. */
 function report(input: EngineInput, result: EngineResult): void {
   if (result.blocking != null) console.log(`blocked: ${result.blocking}`)
   const [best] = result.options
   if (best == null) return
-  const names = new Map(input.seasons.map(season => [season.id, season.name]))
+  const names = new Map(
+    input.divisions.map(division => [division.id, division.name])
+  )
   console.log(`games: ${best.games.length}`)
-  for (const season of input.seasons) {
+  for (const division of input.divisions) {
     const rows = best.fairness.filter(
-      row => row.seasonId === season.id && !row.exhibitionTeam
+      row => row.divisionId === division.id && !row.exhibitionTeam
     )
     const range = (counts: number[]): string =>
       `${Math.min(...counts)}–${Math.max(...counts)}`
     const exhibition =
-      season.settings.exhibitionGames > 0
-        ? `, exhibition ${range(rows.map(row => row.exhibitionGames))} of ${season.settings.exhibitionGames}`
+      division.settings.exhibitionGames > 0
+        ? `, exhibition ${range(rows.map(row => row.exhibitionGames))} of ${division.settings.exhibitionGames}`
         : ''
     console.log(
-      `${season.name}: ${range(rows.map(row => row.regularGames))} of ${season.settings.regularGames}${exhibition}`
+      `${division.name}: ${range(rows.map(row => row.regularGames))} of ${division.settings.regularGames}${exhibition}`
     )
   }
   for (const line of best.unmet)
-    console.log(`${names.get(line.seasonId)}: ${line.message} — ${line.cause}`)
+    console.log(
+      `${names.get(line.divisionId)}: ${line.message} — ${line.cause}`
+    )
 }
 
 /** A build by the C++ engine, timed; a failure ends the script. */
@@ -100,7 +104,7 @@ async function recalculate(): Promise<number> {
   if (best == null) return 1
   const required = best.games.map(game => ({
     key: game.key,
-    seasonId: game.seasonId,
+    divisionId: game.divisionId,
     homeTeamId: game.homeTeamId,
     awayTeamId: game.awayTeamId,
     exhibition: game.exhibition
@@ -126,32 +130,32 @@ async function recalculate(): Promise<number> {
   return replay(again, placed?.games ?? []) + missing + changed
 }
 
-/** The league with two exhibition teams a season and two exhibition games a participant. */
+/** The league with two exhibition teams a division and two exhibition games a participant. */
 async function exhibitions(light: boolean): Promise<number> {
   const input = packedLeagueRun({
-    seasons: season => ({
-      ...season,
+    divisions: division => ({
+      ...division,
       exhibitionTeams: ['A', 'B'].map(
-        letter => `tem_${season.id.slice(4)}guest${letter}`
+        letter => `tem_${division.id.slice(4)}guest${letter}`
       ),
       settings: {
-        ...season.settings,
+        ...division.settings,
         exhibitionGames: 2,
         ...(light
-          ? { regularGames: Math.floor(season.settings.regularGames / 2) }
+          ? { regularGames: Math.floor(division.settings.regularGames / 2) }
           : {})
       }
     })
   })
-  for (const season of input.seasons)
-    for (const [i, team] of season.exhibitionTeams.entries())
-      input.teamNames[team] = `${season.name} Guests ${i + 1}`
+  for (const division of input.divisions)
+    for (const [i, team] of division.exhibitionTeams.entries())
+      input.teamNames[team] = `${division.name} Guests ${i + 1}`
   const result = await engineBuild('exhibitions', input)
   if (result.kind !== 'options') return 1
   report(input, result)
   for (const target of result.targets)
     console.log(
-      `${target.seasonId}: settled at ${target.regular} regular and ${target.exhibition} exhibition games`
+      `${target.divisionId}: settled at ${target.regular} regular and ${target.exhibition} exhibition games`
     )
   return replay(input, result.options[0]?.games ?? [])
 }

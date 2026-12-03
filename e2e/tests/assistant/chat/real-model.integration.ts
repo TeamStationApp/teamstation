@@ -143,7 +143,7 @@ const CASES: Record<string, Case> = {
           : `no game proposed (${JSON.stringify(turn.changes)})`
   },
   'stats-question-reads-the-api': {
-    text: 'How many runs has Demo Hawks scored in its games this season?',
+    text: 'How many runs has Demo Hawks scored in its games this division?',
     check: turn => (readsTheApi(turn) ? null : 'api_get was not called')
   },
   'chart-request-draws-a-chart-or-table': {

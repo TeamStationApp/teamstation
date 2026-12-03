@@ -62,8 +62,8 @@ describe('umpire names for their reader', function () {
       })
       .execute()
     await db
-      .insertInto('season_teams')
-      .values({ season_id: f.seasonA, team_id: f.teamB, active: true })
+      .insertInto('division_teams')
+      .values({ division_id: f.divisionA, team_id: f.teamB, active: true })
       .onConflict(oc => oc.doNothing())
       .execute()
     await db

@@ -4,12 +4,12 @@ import { describe, it } from 'mocha'
 import { buildContext } from '../../common/autoScheduler/context'
 import { Occupancy } from '../../common/autoScheduler/feasibility'
 import {
+  division as engineDivision,
   field as engineField,
   fixedGame,
   hoursOn,
   input,
-  present,
-  season as engineSeason
+  present
 } from '../../common/autoScheduler/fixtures.test'
 import type { FieldSize } from '../../common/venues'
 import { type Holding, type RuleContext, ruleProblem } from './rules'
@@ -37,7 +37,7 @@ const context = (others: Holding[]): RuleContext => ({
       }
     ]
   ]),
-  seasons: new Map([
+  divisions: new Map([
     [
       'sea_a',
       { fieldIds: ['fld_one'], bufferMinutes: 30, doubleheaders: 'allowed' }
@@ -52,16 +52,16 @@ const context = (others: Holding[]): RuleContext => ({
 
 const game = (
   key: string,
-  seasonId: string,
+  divisionId: string,
   start: string,
   end: string,
   teamIds: string[]
-): Holding & { fieldId: string; size: FieldSize; seasonId: string } => ({
+): Holding & { fieldId: string; size: FieldSize; divisionId: string } => ({
   key,
   fieldId: 'fld_one',
   size: '50/70',
   teamIds,
-  seasonId,
+  divisionId,
   start: at(start),
   end: at(end)
 })
@@ -76,7 +76,7 @@ const tooClose = (
 }
 
 describe('the scheduler’s hard rules', () => {
-  it('uses the selected season field zone for unlocated fixed games and weekly caps', () => {
+  it('uses the selected division field zone for unlocated fixed games and weekly caps', () => {
     const checked = game('candidate', 'sea_a', '18:00', '19:00', [
       'home',
       'away'
@@ -99,7 +99,7 @@ describe('the scheduler’s hard rules', () => {
         timezone: 'America/Los_Angeles'
       }
     })
-    ctx.seasons.set('sea_a', {
+    ctx.divisions.set('sea_a', {
       fieldIds: ['west'],
       bufferMinutes: 0,
       doubleheaders: 'never',
@@ -110,7 +110,7 @@ describe('the scheduler’s hard rules', () => {
     held.start = at('08:30')
     held.end = at('09:30')
     expect(ruleProblem(checked, ctx)).includes('doubleheaders')
-    ctx.seasons.get('sea_a')!.doubleheaders = 'allowed'
+    ctx.divisions.get('sea_a')!.doubleheaders = 'allowed'
     expect(ruleProblem(checked, ctx)).includes('maximum of 1 games on weekend')
   })
   it('enforces one shared weekly portion cap per team with live holdings and self exclusion', () => {
@@ -123,7 +123,7 @@ describe('the scheduler’s hard rules', () => {
       'maximum of 1 games on weekend'
     )
     expect(
-      ruleProblem(checked, context([{ ...prior, seasonId: 'sea_b' }]))
+      ruleProblem(checked, context([{ ...prior, divisionId: 'sea_b' }]))
     ).equals(null)
     expect(
       ruleProblem(checked, context([{ ...prior, managerOnly: true }]))
@@ -135,14 +135,14 @@ describe('the scheduler’s hard rules', () => {
       ruleProblem(checked, { ...context([prior]), weeklyOthers: [] })
     ).equals(null)
     const rules = context([])
-    rules.seasons.set('sea_a', {
+    rules.divisions.set('sea_a', {
       fieldIds: ['fld_one'],
       bufferMinutes: 0,
       doubleheaders: 'allowed',
       maxGamesOnWeekend: 0
     })
     expect(ruleProblem(checked, rules)).includes('maximum of 0')
-    rules.seasons.set('sea_a', {
+    rules.divisions.set('sea_a', {
       fieldIds: ['fld_one'],
       bufferMinutes: 0,
       doubleheaders: 'allowed',
@@ -173,8 +173,8 @@ describe('the scheduler’s hard rules', () => {
     expect(ruleProblem({ ...overlap, start: outside.end }, rules)).equals(null)
   })
 
-  it('spaces games of two seasons on one field by the later game’s buffer, as the engine does', () => {
-    // Season A asks 30 minutes between games, season B none.
+  it('spaces games of two divisions on one field by the later game’s buffer, as the engine does', () => {
+    // Division A asks 30 minutes between games, division B none.
     const a = game('a', 'sea_a', '10:30', '12:00', ['tem_one', 'tem_two'])
     const bRightAfter = game('b', 'sea_b', '12:00', '13:30', [
       'tem_three',
@@ -203,7 +203,7 @@ describe('the scheduler’s hard rules', () => {
       fieldId: 'fld_one',
       size: '50/70',
       teamIds: [],
-      seasonId: null,
+      divisionId: null,
       start: at('12:20'),
       end: at('13:30')
     }
@@ -211,7 +211,7 @@ describe('the scheduler’s hard rules', () => {
     expect(tooClose(a, { ...outside, start: at('12:30') })).equals(false)
   })
 
-  it('reads a season’s no-doubleheaders day as the field’s local day', () => {
+  it('reads a division’s no-doubleheaders day as the field’s local day', () => {
     // Field 1 in New York, open all of Friday and Saturday.
     const local = (): RuleContext => {
       const base = context([])
@@ -235,7 +235,7 @@ describe('the scheduler’s hard rules', () => {
             }
           ]
         ]),
-        seasons: new Map([
+        divisions: new Map([
           [
             'sea_a',
             { fieldIds: ['fld_one'], bufferMinutes: 0, doubleheaders: 'never' }
@@ -253,13 +253,13 @@ describe('the scheduler’s hard rules', () => {
     expect(ruleProblem(saturday, { ...local(), others: [friday] })).equals(null)
     const later = game('c', 'sea_a', '21:00', '22:30', ['tem_one', 'tem_four'])
     expect(ruleProblem(later, { ...local(), others: [saturday] })).equals(
-      'This season has no doubleheaders, and a team already plays that day.'
+      'This division has no doubleheaders, and a team already plays that day.'
     )
   })
 
   it('reads each game’s no-doubleheaders day in its own field’s zone, as the engine does', () => {
     // A Los Angeles field and a New York field, both open all of Friday and
-    // Saturday, in a season with no doubleheaders.
+    // Saturday, in a division with no doubleheaders.
     const allDay = hoursOn([5, 6], '00:00', '24:00')
     const fieldIn = (
       id: string,
@@ -300,14 +300,17 @@ describe('the scheduler’s hard rules', () => {
     // The engine counts them on different days, so the New York slot fits.
     const engine = buildContext(
       input({
-        seasons: [
-          engineSeason({ ...settings, fieldIds: fields.map(field => field.id) })
+        divisions: [
+          engineDivision({
+            ...settings,
+            fieldIds: fields.map(field => field.id)
+          })
         ],
         fields,
         fixed: [lateInLa]
       })
     )
-    const [first] = engine.seasons
+    const [first] = engine.divisions
     const slot = present(
       first.slots.find(
         each => each.fieldId === 'fld_ny' && each.start === morningInNy
@@ -331,9 +334,9 @@ describe('the scheduler’s hard rules', () => {
           }
         ])
       ),
-      seasons: new Map([
+      divisions: new Map([
         [
-          first.season.id,
+          first.division.id,
           {
             fieldIds: fields.map(field => field.id),
             bufferMinutes: 0,
@@ -347,7 +350,7 @@ describe('the scheduler’s hard rules', () => {
           fieldId: lateInLa.fieldId,
           size: lateInLa.size,
           teamIds: [lateInLa.homeTeamId, lateInLa.awayTeamId],
-          seasonId: lateInLa.seasonId,
+          divisionId: lateInLa.divisionId,
           start: lateInLa.start,
           end: lateInLa.end
         }
@@ -358,14 +361,14 @@ describe('the scheduler’s hard rules', () => {
       fieldId: 'fld_ny',
       size: '50/70' as const,
       teamIds: ['tem_hawks', 'tem_foxes'],
-      seasonId: first.season.id,
+      divisionId: first.division.id,
       start: morningInNy,
       end: morningInNy + 90 * MINUTE
     }
     expect(ruleProblem(checked, rules)).equals(null)
 
     // A game on a field outside the run is read in the zone of the run's
-    // first field of the season's size, as the engine reads it: Los Angeles
+    // first field of the division's size, as the engine reads it: Los Angeles
     // here, so the same instant off the run's fields is Friday too.
     const offRun = { ...rules.others[0], fieldId: 'fld_elsewhere' }
     expect(first.zoneOf('fld_elsewhere')).equals('America/Los_Angeles')
@@ -377,7 +380,7 @@ describe('the scheduler’s hard rules', () => {
       end: Date.parse('2027-03-06T17:30:00Z')
     }
     expect(ruleProblem(checked, { ...rules, others: [saturdayInLa] })).equals(
-      'This season has no doubleheaders, and a team already plays that day.'
+      'This division has no doubleheaders, and a team already plays that day.'
     )
   })
 })

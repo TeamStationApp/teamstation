@@ -62,7 +62,7 @@ const game = {
   homeTeamId: 'home',
   awayTeamName: 'Owls',
   homeTeamName: 'Hawks',
-  seasonId: null,
+  divisionId: null,
   startAt: null,
   venue: null,
   status: 'scheduled',
@@ -526,7 +526,7 @@ async function open(fixture: Fixture = {}): Promise<{
       else if (u.pathname === '/api/v1/me/umpire-leagues')
         body = { leagues: [] }
       else if (u.pathname === '/api/v1/me/home')
-        body = { teams: [], seasons: [], leagues: [] }
+        body = { teams: [], divisions: [], leagues: [] }
       else if (u.pathname === '/api/v1/me/account/age')
         body = {
           band: 'unknown',

@@ -6,7 +6,7 @@ import { navigationAndLeave } from './teamsCard'
 
 /**
  * A league's Teams card (`leagueTeamsSharedCard.e2e.ts`) in Safari on the
- * iPhone: Add and Create open their screens, a team and its season open
+ * iPhone: Add and Create open their screens, a team and its division open
  * their pages, and Leave asks first, its Cancel writing nothing, then
  * Break relationship takes the team out of the league. The card's
  * geometry, and the same walk in the desktop browser, are

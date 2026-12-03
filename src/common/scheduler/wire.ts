@@ -49,9 +49,9 @@ export interface WireRequest extends EngineRequest {
   offsets: Record<string, ZoneOffset[]>
 }
 
-/** What a season settled at. */
-export interface SeasonTargets {
-  seasonId: string
+/** What a division settled at. */
+export interface DivisionTargets {
+  divisionId: string
   regular: number
   exhibition: number
 }
@@ -70,10 +70,10 @@ export type EngineBuild =
       causes: Cause[][]
       blocking: string | null
       blockingCause: Cause | null
-      targets: SeasonTargets[]
+      targets: DivisionTargets[]
       /**
        * False when the admin took the best schedule found at the time limit
-       * (`use`): it is not proven the best, and each short season's cause
+       * (`use`): it is not proven the best, and each short division's cause
        * says so.
        */
       provenOptimal: boolean
@@ -102,14 +102,14 @@ type WireReason =
 
 type WireUnmet =
   | {
-      seasonId: string
+      divisionId: string
       kind: 'regular' | 'exhibition'
       requested: number
       totals: Array<{ teamId: string; total: number }>
       cause: Cause
     }
   | {
-      seasonId: string
+      divisionId: string
       kind: 'required'
       required: number
       unplaced: number
@@ -128,7 +128,7 @@ export type WireResult =
         score: number[]
       }>
       blocking: Cause | null
-      targets?: SeasonTargets[]
+      targets?: DivisionTargets[]
       provenOptimal?: boolean
     }
   | {
@@ -219,9 +219,9 @@ export function zoneOffsets(
 function runWindow(input: EngineInput): { from: number; to: number } {
   let from = input.notBefore
   let to = input.notBefore
-  for (const season of input.seasons) {
-    from = Math.min(from, Date.parse(`${season.settings.startsOn}T00:00:00Z`))
-    to = Math.max(to, Date.parse(`${season.settings.endsOn}T00:00:00Z`) + DAY)
+  for (const division of input.divisions) {
+    from = Math.min(from, Date.parse(`${division.settings.startsOn}T00:00:00Z`))
+    to = Math.max(to, Date.parse(`${division.settings.endsOn}T00:00:00Z`) + DAY)
   }
   for (const each of [...input.fixed, ...input.bookings]) {
     from = Math.min(from, each.start)
@@ -286,8 +286,8 @@ export function reasonLine(
       return `${name(reason.teamId)} goes ${reason.days ?? -Infinity} days without a game`
     case 'scarcity':
       return reason.more > 0
-        ? `${plural(reason.more, 'more game')} on fields other seasons also need`
-        : 'more use of fields other seasons also need'
+        ? `${plural(reason.more, 'more game')} on fields other divisions also need`
+        : 'more use of fields other divisions also need'
     default:
       return 'Just as balanced as Option 1, at other dates and times'
   }
@@ -310,7 +310,7 @@ export function readResult(text: string, input: EngineInput): EngineBuild {
       fairness: option.fairness,
       reasons: option.reasons.map(reason => reasonLine(reason, names)),
       unmet: option.unmet.map(line => ({
-        seasonId: line.seasonId,
+        divisionId: line.divisionId,
         message:
           line.kind === 'required'
             ? requiredLine(line.unplaced, line.required)
@@ -342,24 +342,24 @@ export type EnginePhaseName =
 /**
  * A step of the build has finished, taking `ms` of the engine's time (time
  * paused at the limit is not counted). `model` gives the first model's
- * size; each short season's `cause` names the season.
+ * size; each short division's `cause` names the division.
  */
 export interface EnginePhase {
   kind: 'phase'
   phase: EnginePhaseName
   ms: number
-  detail?: { columns?: number; rows?: number; seasonName?: string }
+  detail?: { columns?: number; rows?: number; divisionName?: string }
 }
 
 /**
  * A step of the build has started; its `phase` event follows when it ends,
- * before the next step starts. Each short season's `cause` names the
- * season, as its end does.
+ * before the next step starts. Each short division's `cause` names the
+ * division, as its end does.
  */
 export interface EnginePhaseStart {
   kind: 'phase-start'
   phase: EnginePhaseName
-  detail?: { seasonName?: string }
+  detail?: { divisionName?: string }
 }
 
 /**

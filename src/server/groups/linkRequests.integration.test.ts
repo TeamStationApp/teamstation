@@ -21,8 +21,8 @@ describe('two-sided relationship invitations and shared inbox', function () {
       {
         kind: 'participation',
         teamId: f.teamA,
-        seasonId: f.seasonB,
-        sender: { kind: 'season', id: f.seasonB },
+        divisionId: f.divisionB,
+        sender: { kind: 'division', id: f.divisionB },
         idempotencyKey: key
       },
       user
@@ -100,18 +100,18 @@ describe('two-sided relationship invitations and shared inbox', function () {
     )
     expect(
       await f.h.db
-        .selectFrom('season_teams')
+        .selectFrom('division_teams')
         .selectAll()
         .where('team_id', '=', f.teamA)
-        .where('season_id', '=', f.seasonB)
+        .where('division_id', '=', f.divisionB)
         .execute()
     ).length(1)
     expect(
       await f.h.db
-        .selectFrom('season_team_parents')
+        .selectFrom('division_team_parents')
         .selectAll()
         .where('team_id', '=', f.teamA)
-        .where('season_id', '=', f.seasonB)
+        .where('division_id', '=', f.divisionB)
         .execute()
     ).length(0)
     expect(
@@ -206,7 +206,7 @@ describe('two-sided relationship invitations and shared inbox', function () {
           {
             kind: 'participation',
             teamId: f.teamA,
-            seasonId: f.seasonB,
+            divisionId: f.divisionB,
             sender: { kind: 'team', id: f.teamA },
             idempotencyKey: 'no-rights-user'
           },
@@ -223,10 +223,10 @@ describe('two-sided relationship invitations and shared inbox', function () {
           {
             operation: 'attach',
             child: { kind: 'team', id: f.teamA },
-            parent: { kind: 'season', id: f.seasonB }
+            parent: { kind: 'division', id: f.divisionB }
           }
         ],
-        sender: { kind: 'season', id: f.seasonB },
+        sender: { kind: 'division', id: f.divisionB },
         idempotencyKey: 'conflicting-parent'
       },
       102
@@ -241,7 +241,7 @@ describe('two-sided relationship invitations and shared inbox', function () {
           {
             operation: 'attach',
             child: { kind: 'team', id: f.teamA },
-            parent: { kind: 'season', id: f.playoffs }
+            parent: { kind: 'division', id: f.playoffs }
           }
         ],
         sender: { kind: 'team', id: f.teamA },
@@ -309,7 +309,7 @@ describe('two-sided relationship invitations and shared inbox', function () {
       .where('scope_id', '=', f.teamA)
       .where('user_id', '=', userIdOfGumbo(101))
       .execute()
-    // Still inherited from the real parent league/seasons, so removing one path preserves approval.
+    // Still inherited from the real parent league/divisions, so removing one path preserves approval.
     expect(
       (
         await f.h.request(

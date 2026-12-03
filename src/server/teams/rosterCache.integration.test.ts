@@ -320,7 +320,7 @@ describe('team rosters through the Valkey cache', function () {
     }
 
     for (const mode of ['legacy', 'ready'] as const)
-      it(`answers every reader of every team as uncached, cold then warm, with ${mode === 'ready' ? 'a ready hierarchy' : 'the season links as they stand before one'}`, async function () {
+      it(`answers every reader of every team as uncached, cold then warm, with ${mode === 'ready' ? 'a ready hierarchy' : 'the division links as they stand before one'}`, async function () {
         const { db } = scratch
         await setHierarchyReady(db, mode === 'ready')
         const seen = new Set<string>()

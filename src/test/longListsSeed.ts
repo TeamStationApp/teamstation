@@ -17,7 +17,7 @@ import {
 
 /**
  * The long lists world: everything the paging and virtual list scenarios
- * scroll through, on `groupFixture`'s leagues, seasons and teams. The
+ * scroll through, on `groupFixture`'s leagues, divisions and teams. The
  * signed-in user is 101, who runs Demo Hawks and Demo League A.
  *
  * - Demo Hawks play every other day for 18 months around today, so the next
@@ -32,7 +32,7 @@ import {
  * - One game has 300 highlights.
  * - Demo League A manages umpires: a Field 2 optional in the regular season
  *   and required in the playoffs, two kinds of note, and assignments.
- * - Demo Visitors in Demo Standalone are the public team and season, with a
+ * - Demo Visitors in Demo Standalone are the public team and division, with a
  *   private team event a guest must never see.
  *
  * Dates count from today at 18:00 UTC, so a run on another day has the same
@@ -40,7 +40,7 @@ import {
  */
 export interface LongListsSeed {
   leagueId: string
-  seasonId: string
+  divisionId: string
   playoffsId: string
   teamId: string
   /** The Hawks' first game after today. */
@@ -52,7 +52,7 @@ export interface LongListsSeed {
   highlightsGameId: string
   highlightsVideoId: string
   publicTeamId: string
-  publicSeasonId: string
+  publicDivisionId: string
   /** The title of the public team's event no guest may see. */
   privateEventTitle: string
   tiedGameIds: string[]
@@ -114,16 +114,16 @@ export async function seedLongLists(f: GroupFixture): Promise<LongListsSeed> {
       await insert(rows.slice(start, start + INSERT_BATCH))
   }
 
-  // Seasons as long as the games they hold.
+  // Divisions as long as the games they hold.
   await db
-    .updateTable('seasons')
+    .updateTable('divisions')
     .set({ starts_on: dayText(-430), ends_on: dayText(170) })
-    .where('id', 'in', [f.seasonA, f.playoffs, f.standaloneSeason])
+    .where('id', 'in', [f.divisionA, f.playoffs, f.standaloneDivision])
     .execute()
 
   const team = async (
     name: string,
-    season: string,
+    division: string,
     user: number
   ): Promise<string> => {
     const answer = await f.h.request(
@@ -131,7 +131,7 @@ export async function seedLongLists(f: GroupFixture): Promise<LongListsSeed> {
       '/teams',
       {
         name,
-        parent: { kind: 'season', id: season },
+        parent: { kind: 'division', id: division },
         locality: demoLocality,
         idempotencyKey: `long-lists-${name}`
       },
@@ -140,24 +140,24 @@ export async function seedLongLists(f: GroupFixture): Promise<LongListsSeed> {
     assert.equal(answer.status, 201)
     return ((await answer.json()) as { id: string }).id
   }
-  const owls = await team('Demo Owls', f.seasonA, 101)
-  const foxes = await team('Demo Foxes', f.seasonA, 101)
-  const gulls = await team('Demo Gulls', f.standaloneSeason, 103)
+  const owls = await team('Demo Owls', f.divisionA, 101)
+  const foxes = await team('Demo Foxes', f.divisionA, 101)
+  const gulls = await team('Demo Gulls', f.standaloneDivision, 103)
   await db
-    .insertInto('season_teams')
+    .insertInto('division_teams')
     .values([
       ...[f.teamA, owls, foxes].map(id => ({
-        season_id: f.seasonA,
+        division_id: f.divisionA,
         team_id: id,
         active: true
       })),
       ...[f.teamA, owls, foxes].map(id => ({
-        season_id: f.playoffs,
+        division_id: f.playoffs,
         team_id: id,
         active: true
       })),
       ...[f.standaloneTeam, gulls].map(id => ({
-        season_id: f.standaloneSeason,
+        division_id: f.standaloneDivision,
         team_id: id,
         active: true
       }))
@@ -183,7 +183,7 @@ export async function seedLongLists(f: GroupFixture): Promise<LongListsSeed> {
       id,
       home_team_id: index % 2 === 0 ? f.teamA : owlsOrFoxes(index),
       away_team_id: index % 2 === 0 ? owlsOrFoxes(index) : f.teamA,
-      season_id: offset > 110 ? f.playoffs : f.seasonA,
+      division_id: offset > 110 ? f.playoffs : f.divisionA,
       start_at: at,
       venue: `Demo Field ${(index % 3) + 1}`,
       timezone: 'UTC',
@@ -223,7 +223,7 @@ export async function seedLongLists(f: GroupFixture): Promise<LongListsSeed> {
       id,
       home_team_id: f.teamA,
       away_team_id: index % 2 === 0 ? owls : foxes,
-      season_id: f.seasonA,
+      division_id: f.divisionA,
       start_at: tiedAt,
       venue: 'Demo Field 4',
       timezone: 'UTC',
@@ -241,7 +241,7 @@ export async function seedLongLists(f: GroupFixture): Promise<LongListsSeed> {
     id: highlightsGameId,
     home_team_id: f.teamA,
     away_team_id: owls,
-    season_id: f.seasonA,
+    division_id: f.divisionA,
     start_at: highlightsAt,
     venue: 'Demo Field 1',
     timezone: 'UTC',
@@ -270,7 +270,7 @@ export async function seedLongLists(f: GroupFixture): Promise<LongListsSeed> {
       id,
       home_team_id: index % 2 === 0 ? f.standaloneTeam : gulls,
       away_team_id: index % 2 === 0 ? gulls : f.standaloneTeam,
-      season_id: f.standaloneSeason,
+      division_id: f.standaloneDivision,
       start_at: at,
       venue: 'Demo Harbor Park',
       timezone: 'UTC',
@@ -496,7 +496,7 @@ export async function seedLongLists(f: GroupFixture): Promise<LongListsSeed> {
         game: {
           homeTeamId: ours ? f.teamA : f.teamB,
           awayTeamId: ours ? f.teamB : f.teamA,
-          seasonId: null,
+          divisionId: null,
           startAt: on(5 + index * 2 + (ours ? 1 : 0), 15).toISOString(),
           venue: 'Demo Field 2',
           status: 'scheduled'
@@ -611,15 +611,15 @@ export async function seedLongLists(f: GroupFixture): Promise<LongListsSeed> {
     })
     .execute()
   await db
-    .insertInto('season_umpire_requirements')
+    .insertInto('division_umpire_requirements')
     .values(
-      [f.seasonA, f.playoffs].map(season => ({
-        season_id: season,
+      [f.divisionA, f.playoffs].map(division => ({
+        division_id: division,
         level_id: 'ulv_long_majors'
       }))
     )
     .execute()
-  await seedUmpireCounts(db, f.seasonA, true, 1, 1)
+  await seedUmpireCounts(db, f.divisionA, true, 1, 1)
   await seedUmpireCounts(db, f.playoffs, true, 2, 0)
   await db
     .insertInto('umpire_certifications')
@@ -691,7 +691,7 @@ export async function seedLongLists(f: GroupFixture): Promise<LongListsSeed> {
   const ahead = games.filter(game => !game.played)
   return {
     leagueId: f.leagueA,
-    seasonId: f.seasonA,
+    divisionId: f.divisionA,
     playoffsId: f.playoffs,
     teamId: f.teamA,
     nextGameId: ahead[0].id,
@@ -700,7 +700,7 @@ export async function seedLongLists(f: GroupFixture): Promise<LongListsSeed> {
     highlightsGameId,
     highlightsVideoId,
     publicTeamId: f.standaloneTeam,
-    publicSeasonId: f.standaloneSeason,
+    publicDivisionId: f.standaloneDivision,
     privateEventTitle: LONG_LISTS_SHAPE.privateEventTitle,
     tiedGameIds,
     umpireSignupGameId: ahead[60].id

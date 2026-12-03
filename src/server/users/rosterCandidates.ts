@@ -67,7 +67,7 @@ export interface RosterCandidate {
   bats: 'left' | 'right' | 'switch' | null
   throws: 'left' | 'right' | null
   /**
-   * The teams they play for in a season that ends today or later, of those
+   * The teams they play for in a division that ends today or later, of those
    * the reader may see (`canSeeTeam`), as the line names them. Kept for
    * clients that still draw them.
    */
@@ -175,8 +175,8 @@ export function candidateQueryOf(
 export interface CandidateTarget {
   teamId: string
   leagueId: string | null
-  /** The season a game is in, when one is asked about. */
-  gameSeasonId: string | null
+  /** The division a game is in, when one is asked about. */
+  gameDivisionId: string | null
   game: {
     id: string
     home_team_id: string
@@ -208,7 +208,13 @@ export async function candidateTarget(
       ? null
       : await db
           .selectFrom('games')
-          .select(['id', 'home_team_id', 'away_team_id', 'season_id', 'guests'])
+          .select([
+            'id',
+            'home_team_id',
+            'away_team_id',
+            'division_id',
+            'guests'
+          ])
           .where('id', '=', gameId)
           .executeTakeFirst()
   if (gameId != null && game == null) throw notFound()
@@ -239,7 +245,7 @@ export async function candidateTarget(
   return {
     teamId,
     leagueId: team.league_id,
-    gameSeasonId: game?.season_id ?? null,
+    gameDivisionId: game?.division_id ?? null,
     game: game ?? null
   }
 }
@@ -278,7 +284,7 @@ export function heldSql(target: CandidateTarget): RawBuilder<unknown> {
 
 /**
  * Whether a person is somebody this team has a reason to know, as the search's
- * tiers read it: on a team of the caller's, in the team's season or league, or
+ * tiers read it: on a team of the caller's, in the team's division or league, or
  * somebody the caller guards. Anybody else is a stranger, and an add of a
  * stranger only asks: creating a team takes nothing but an account, and a
  * team that holds a player reads their whole name, their guardians and their
@@ -296,21 +302,21 @@ export async function hasTie(
   const own = await onePerson(db, actor.userId)
   if (userIds.some(id => own.userIds.includes(id))) return true
   const target = await candidateTarget(db, actor, teamId, gameId)
-  const seasons =
-    target.gameSeasonId != null
-      ? sql`select ${target.gameSeasonId}::text as season_id`
-      : sql`select season_id from team_seasons where team_id = ${target.teamId}`
+  const divisions =
+    target.gameDivisionId != null
+      ? sql`select ${target.gameDivisionId}::text as division_id`
+      : sql`select division_id from team_divisions where team_id = ${target.teamId}`
   const ids = sql.join(userIds)
   // A team holding them only by an open add is no tie to them yet.
   const held = sql.join(['', ...(await openAddTeams(db, userIds))])
   const { rows } = await sql`
     with recursive
-    team_seasons as (
-      select season_id, team_id from season_teams where active
+    team_divisions as (
+      select division_id, team_id from division_teams where active
       union
-      select season_id, team_id from season_team_parents
+      select division_id, team_id from division_team_parents
     ),
-    target_seasons as (${seasons}),
+    target_divisions as (${divisions}),
     caller_teams as (
       select team_id from memberships where user_id = ${actor.userId}
       union
@@ -323,8 +329,8 @@ export async function hasTie(
         and m.team_id not in (${held})
         and (m.team_id in (select team_id from caller_teams)
           or m.team_id in (
-            select team_id from team_seasons
-              where season_id in (select season_id from target_seasons)
+            select team_id from team_divisions
+              where division_id in (select division_id from target_divisions)
           )
           or t.league_id = ${target.leagueId})
     union all
@@ -339,9 +345,9 @@ export async function hasTie(
  * Every live person the asker may add, from the search engine's people
  * gather (`gather` in mode `people`), in its lexicographic order: the people
  * of the asker's reach (`searchReach`, which for this team also holds the
- * team, its managing season and its league) and the asker's own wards. With
+ * team, its managing division and its league) and the asker's own wards. With
  * nothing typed, nearest first: the asker's own teams and wards (`mine`),
- * then the target's season (`season`: the game's, or any `forTeam` is in),
+ * then the target's division (`division`: the game's, or any `forTeam` is in),
  * then the rest of the reach (`league`). Nobody outside the reach is found,
  * however much is typed. People already on the team, and with a game
  * anybody already in it, are left out. One answer per search, of at most
@@ -399,7 +405,7 @@ export async function rosterCandidates(
  * `GET /users?forTeam=` answers, and what a search in mode `people` with
  * `forTeam` carries on each person row (`roster`). One source of the naming
  * rules for both: the name the asker reads, the public label beside it, the
- * parts split from that label, the teams the asker may see of a season
+ * parts split from that label, the teams the asker may see of a division
  * ending today or later, and the affiliation line.
  */
 export async function rosterRows(
@@ -427,11 +433,11 @@ export async function rosterRows(
   const teams = await currentTeams(db, ids)
   const seen = scopes ?? (await visibleScopes(db, actor.userId, actor.isAdmin))
   // The line tells two candidates of one short name apart by where they are
-  // now: only teams of a season ending today or later.
+  // now: only teams of a division ending today or later.
   const affiliations = await personAffiliations(db, ids, {
     reader: readerOf(actor),
     scopes: seen,
-    teams: await currentSeasonTeams(db, ids),
+    teams: await currentDivisionTeams(db, ids),
     readsFull: naming.readsFull,
     ...(affiliationBudget == null ? {} : { budget: affiliationBudget }),
     ...(grants == null ? {} : { grants })
@@ -503,19 +509,19 @@ export function shownMatches(
 }
 
 /**
- * The teams of a season ending today or later (the rule `currentTeams`
+ * The teams of a division ending today or later (the rule `currentTeams`
  * keeps) that these people, or the players they guard or are family of, hold
  * a place on, player or not.
  */
-async function currentSeasonTeams(
+async function currentDivisionTeams(
   db: Kysely<Database>,
   userIds: string[]
 ): Promise<Set<string>> {
   const rows = await sql<{ team_id: string }>`
-    with team_seasons as (
-      select season_id, team_id from season_teams where active
+    with team_divisions as (
+      select division_id, team_id from division_teams where active
       union
-      select season_id, team_id from season_team_parents
+      select division_id, team_id from division_team_parents
     ),
     family as (
       select unnest(array[${sql.join(userIds)}]::text[]) as user_id
@@ -527,30 +533,30 @@ async function currentSeasonTeams(
     select distinct t.id as team_id
       from memberships m
       join teams t on t.id = m.team_id and t.merged_into is null
-      join team_seasons ts on ts.team_id = t.id
-      join seasons s on s.id = ts.season_id
+      join team_divisions ts on ts.team_id = t.id
+      join divisions s on s.id = ts.division_id
       where m.user_id in (select user_id from family)
         and s.ends_on >= current_date
   `.execute(db)
   return new Set(rows.rows.map(row => row.team_id))
 }
 
-/** The teams each person plays for in a season ending today or later. */
+/** The teams each person plays for in a division ending today or later. */
 async function currentTeams(
   db: Kysely<Database>,
   userIds: string[]
 ): Promise<Map<string, Array<{ teamId: string; name: string }>>> {
   const rows = await sql<{ user_id: string; team_id: string; name: string }>`
-    with team_seasons as (
-      select season_id, team_id from season_teams where active
+    with team_divisions as (
+      select division_id, team_id from division_teams where active
       union
-      select season_id, team_id from season_team_parents
+      select division_id, team_id from division_team_parents
     )
     select distinct m.user_id, t.id as team_id, t.name
       from memberships m
       join teams t on t.id = m.team_id and t.merged_into is null
-      join team_seasons ts on ts.team_id = t.id
-      join seasons s on s.id = ts.season_id
+      join team_divisions ts on ts.team_id = t.id
+      join divisions s on s.id = ts.division_id
       where m.is_player
         and m.user_id in (${sql.join(userIds)})
         and s.ends_on >= current_date

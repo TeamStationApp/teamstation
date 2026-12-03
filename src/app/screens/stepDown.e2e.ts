@@ -29,11 +29,11 @@ async function main(): Promise<void> {
   const fx = await groupFixture(resolve('dist'))
   const browser = await puppeteer.launch({ headless: true })
   try {
-    const { h, teamA, seasonA, leagueA } = fx
+    const { h, teamA, divisionA, leagueA } = fx
     const page = await browser.newPage()
     await page.setViewport({ width: 1280, height: 900 })
     const grant = async (
-      kind: 'league' | 'season' | 'team',
+      kind: 'league' | 'division' | 'team',
       id: string,
       user: number,
       flags: string[]
@@ -57,8 +57,8 @@ async function main(): Promise<void> {
     await grant('team', teamA, SCOREKEEPER, ['scorekeeper'])
     await grant('team', teamA, VIDEOGRAPHER, ['videographer'])
     await grant('team', teamA, SONGKEEPER, ['songkeeper'])
-    await grant('season', seasonA, SCOREKEEPER, [])
-    await grant('season', seasonA, SONGKEEPER, ['videographer'])
+    await grant('division', divisionA, SCOREKEEPER, [])
+    await grant('division', divisionA, SONGKEEPER, ['videographer'])
     await grant('league', leagueA, VIDEOGRAPHER, ['videographer'])
 
     const signIn = async (user: number): Promise<void> => {
@@ -155,7 +155,7 @@ async function main(): Promise<void> {
     }
     const roles = async (
       user: number,
-      scopeType: 'league' | 'season' | 'team',
+      scopeType: 'league' | 'division' | 'team',
       scopeId: string
     ): Promise<string[]> =>
       (
@@ -175,12 +175,12 @@ async function main(): Promise<void> {
         .where('user_id', '=', userIdOfGumbo(user))
         .where('team_id', '=', teamA)
         .executeTakeFirst()) != null
-    const seasonMember = async (user: number): Promise<boolean> =>
+    const divisionMember = async (user: number): Promise<boolean> =>
       (await h.db
-        .selectFrom('season_members')
+        .selectFrom('division_members')
         .select('id')
         .where('user_id', '=', userIdOfGumbo(user))
-        .where('season_id', '=', seasonA)
+        .where('division_id', '=', divisionA)
         .executeTakeFirst()) != null
 
     await signIn(SCOREKEEPER)
@@ -259,12 +259,12 @@ async function main(): Promise<void> {
       .where('user_id', '=', userIdOfGumbo(SCOREKEEPER))
       .where('team_id', '=', teamA)
       .execute()
-    await visit(`/seasons/${seasonA}?tab=people`)
+    await visit(`/divisions/${divisionA}?tab=people`)
     await clickNamed('Ichiro')
     await page.waitForFunction(
       (path: string) => location.pathname === path,
       {},
-      `/seasons/${seasonA}/people/${userIdOfGumbo(SCOREKEEPER)}`
+      `/divisions/${divisionA}/people/${userIdOfGumbo(SCOREKEEPER)}`
     )
     expect(page.url()).not.includes('/players/')
     await clickLabel('Step down as Member')
@@ -272,10 +272,10 @@ async function main(): Promise<void> {
       document.body.innerText.includes('Leave Demo Regular?')
     )
     await confirmStepDown(page)
-    expect(await seasonMember(SCOREKEEPER)).equals(false)
+    expect(await divisionMember(SCOREKEEPER)).equals(false)
     expect(await teamMember(SCOREKEEPER)).equals(true)
     say(
-      'PASS scenario 5 season: own player row opened the season profile and the team membership remains'
+      'PASS scenario 5 division: own player row opened the division profile and the team membership remains'
     )
 
     const again = await h.request(
@@ -334,7 +334,7 @@ async function main(): Promise<void> {
     })
     expect(await roles(SONGKEEPER, 'team', teamA)).not.includes('songkeeper')
     expect(await teamMember(SONGKEEPER)).equals(true)
-    expect(await seasonMember(SONGKEEPER)).equals(true)
+    expect(await divisionMember(SONGKEEPER)).equals(true)
     say(
       'PASS scenario 2: videographer and songkeeper stepped down and the memberships remain'
     )
@@ -346,8 +346,12 @@ async function main(): Promise<void> {
       return row != null && !(row.textContent || '').includes('Step Down')
     })
     expect(await teamMember(SONGKEEPER)).equals(false)
-    expect(await roles(SONGKEEPER, 'season', seasonA)).includes('videographer')
-    say('PASS scenario 3: team membership is gone and the season role remains')
+    expect(await roles(SONGKEEPER, 'division', divisionA)).includes(
+      'videographer'
+    )
+    say(
+      'PASS scenario 3: team membership is gone and the division role remains'
+    )
 
     const beforeLeague = await roles(SCOREKEEPER, 'team', teamA)
     await signIn(VIDEOGRAPHER)

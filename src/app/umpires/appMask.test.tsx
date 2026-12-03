@@ -26,8 +26,8 @@ it('mounts the shell with role-only mask visibility and preserves header order a
   // The Shell reads the account's age on mount: an adult's here.
   proto.myAge = async () => ADULT_AGE
   proto.teams = async () => []
-  proto.home = async () => ({ teams: [], seasons: [], leagues: [] })
-  proto.seasons = async () => []
+  proto.home = async () => ({ teams: [], divisions: [], leagues: [] })
+  proto.divisions = async () => []
   proto.ownGroups = async () => []
   proto.follows = async () => []
   proto.recentGame = async () => null
@@ -77,8 +77,8 @@ it('mounts the shell with role-only mask visibility and preserves header order a
         games: [
           {
             id: 'demo-game',
-            seasonId: 'spring',
-            seasonName: 'Spring',
+            divisionId: 'spring',
+            divisionName: 'Spring',
             levelId: 'majors',
             levelName: 'majors',
             startAt: '2099-04-01T12:00:00Z',
@@ -127,7 +127,7 @@ it('mounts the shell with role-only mask visibility and preserves header order a
       }),
       parents: [],
       children: [],
-      participatingSeasons: [],
+      participatingDivisions: [],
       competingTeams: [],
       games: [],
       staff: [],
@@ -187,7 +187,7 @@ it('mounts the shell with role-only mask visibility and preserves header order a
       'Manage Umpire Game Notes',
       'Manage Umpire Types',
       'Manage Umpire Levels',
-      'Set Season Requirements',
+      'Set Division Requirements',
       'Manage Umpires',
       'Umpire schedule'
     ]) {
@@ -197,10 +197,10 @@ it('mounts the shell with role-only mask visibility and preserves header order a
       })
       await settle()
       await press(label)
-      if (label === 'Set Season Requirements') {
+      if (label === 'Set Division Requirements') {
         await press('Select Spring')
         await press('Next')
-        await press('Apply umpire requirements to the below seasons')
+        await press('Apply umpire requirements to the below divisions')
       }
       if (label === 'Manage Umpires') {
         await press('Open profile for Demo Umpire')

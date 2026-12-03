@@ -18,7 +18,7 @@ import { expectedPlaceholders } from './userIdTransforms'
 
 const teamStats = '/teams/tem_one/stats'
 const roster = '/teams/tem_one/roster'
-const seasonStats = '/seasons/sea_one/stats'
+const divisionStats = '/divisions/sea_one/stats'
 const plays = (after: boolean): string =>
   `/players/${after ? userIdOfGumbo(1) : 1}/plays`
 const table = (rows: JsonObject[], keys = ['id']): TableSnapshot => ({
@@ -73,8 +73,11 @@ function fixture(after: boolean): UserIdSnapshot {
   const api: Record<string, Json> = {
     [teamStats]: stats('pa'),
     [teamStats + '?kind=pitching']: stats('outs'),
-    [seasonStats]: { batting: stats('pa'), pitching: stats('outs') },
-    [seasonStats + '?kind=pitching']: { batting: [], pitching: stats('outs') },
+    [divisionStats]: { batting: stats('pa'), pitching: stats('outs') },
+    [divisionStats + '?kind=pitching']: {
+      batting: [],
+      pitching: stats('outs')
+    },
     [roster]: people,
     [plays(after)]: played,
     '/unknown': [2, 1],
@@ -263,7 +266,7 @@ describe('approved migration API ordering', function () {
       swap(rows(after, path))
       swap(after.apiInventory![path].itemIds)
     }
-    for (const path of [seasonStats, seasonStats + '?kind=pitching']) {
+    for (const path of [divisionStats, divisionStats + '?kind=pitching']) {
       const body = after.api[path] as JsonObject
       if ((body.batting as Json[]).length > 0) swap(body.batting as Json[])
       swap(body.pitching as Json[])
@@ -347,7 +350,7 @@ describe('approved migration API ordering', function () {
         s.tables.games.rows[1].start_at = 7
       },
       s => {
-        s.api[seasonStats] = null
+        s.api[divisionStats] = null
       },
       s => {
         s.api[teamStats] = {}

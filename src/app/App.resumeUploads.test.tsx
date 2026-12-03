@@ -97,8 +97,8 @@ describe('the app at launch', () => {
     }
     proto.hasNotifications = async () => false
     proto.teams = async () => []
-    proto.home = async () => ({ teams: [], seasons: [], leagues: [] })
-    proto.seasons = async () => []
+    proto.home = async () => ({ teams: [], divisions: [], leagues: [] })
+    proto.divisions = async () => []
     proto.ownGroups = async () => []
     proto.follows = async () => []
     proto.recentGame = async () => null

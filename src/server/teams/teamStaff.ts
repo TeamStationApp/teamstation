@@ -24,9 +24,9 @@ const MAX_MERGE_DEPTH = 16
  * `scorekeeper` or `songkeeper` role on the team itself, with the team's
  * owners and managers as its administrators.
  *
- * Direct only. A role on the team's season or league is not a role on the
+ * Direct only. A role on the team's division or league is not a role on the
  * team here, which is Paul's rule for every flag: "only admins of the team,
- * not carried over from the season or league".
+ * not carried over from the division or league".
  *
  * Each row is resolved to the person it now is through `merged_into`, so a
  * merged account answers as its survivor and two rows of one person are one

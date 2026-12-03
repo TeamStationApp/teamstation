@@ -130,8 +130,8 @@ async function main(): Promise<void> {
     await p.goto(f.h.origin)
     await text(p, 'Demo Only League')
     await shot(p, 'partial-no-teams-home')
-    await press(p, 'Create Season')
-    await fill(p, 'Season name', 'Demo Spring')
+    await press(p, 'Create Division')
+    await fill(p, 'Division name', 'Demo Spring')
     await press(p, 'Continue')
     await press(p, 'Custom time frame')
     await press(p, '2026-10-08')
@@ -160,12 +160,12 @@ async function main(): Promise<void> {
     await press(p, 'Continue')
     await press(p, 'Use initials')
     await press(p, 'Continue')
-    await press(p, 'Create Season')
-    await p.waitForSelector('[aria-label="Season settings"]')
+    await press(p, 'Create Division')
+    await p.waitForSelector('[aria-label="Division settings"]')
     await p.reload()
     await text(p, 'Demo Spring')
     lines.push(
-      'PASS: name-first league and season creation, initials preview, persisted creation, blue wrapped calendar with white dates'
+      'PASS: name-first league and division creation, initials preview, persisted creation, blue wrapped calendar with white dates'
     )
     const admin = await login(101)
     // Wide, the navigation is the sidebar (develop 30f330991, a0db231a9):

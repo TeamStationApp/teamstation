@@ -69,7 +69,7 @@ export function PlayerNamePrivacyRow(props: {
       <ListRow
         title={TITLE}
         subtitle={text.subtitle}
-        // Two tied seasons can run long: this line wraps rather than cuts.
+        // Two tied divisions can run long: this line wraps rather than cuts.
         detailContent={
           text.detail == null ? undefined : (
             <Text style={styles.detail}>{text.detail}</Text>

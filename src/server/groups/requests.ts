@@ -34,7 +34,7 @@ import type { Database, GroupRequestsTable } from '../db/database'
 import { grantAt, notifyGrant } from '../invites/grants'
 import { snapshotRequestInformation } from '../notifications/requestInformation'
 import { assertGuardianAge } from '../people/guardians'
-import { seasonGameConsent } from '../schedule/seasonGameConsent'
+import { divisionGameConsent } from '../schedule/divisionGameConsent'
 import { noteScopeChange } from '../socket/syncRevision'
 import { authorizePersonChange } from './adminGuard'
 import { checkGuardianLimits, isGuardianRequest } from './guardianLimits'
@@ -50,12 +50,16 @@ import {
 
 function invitationHash(body: RelationshipInvitation): string {
   const terms = body.terms
-  // Derived previews and season ranges are snapshotted only on the first send.
+  // Derived previews and division ranges are snapshotted only on the first send.
   const intent =
     terms.kind === 'parent'
       ? { kind: terms.kind, actions: terms.preview.actions }
       : terms.kind === 'participation'
-        ? { kind: terms.kind, teamId: terms.teamId, seasonId: terms.seasonId }
+        ? {
+            kind: terms.kind,
+            teamId: terms.teamId,
+            divisionId: terms.divisionId
+          }
         : terms.kind === 'person'
           ? {
               kind: terms.kind,
@@ -107,7 +111,7 @@ export interface Clock {
 }
 export const realClock: Clock = { now: () => new Date() }
 export interface RequestSide {
-  kind: 'league' | 'season' | 'team' | 'user'
+  kind: 'league' | 'division' | 'team' | 'user'
   id: string
 }
 
@@ -166,7 +170,7 @@ export function relationshipSides(
   }
   if (terms.kind === 'participation')
     return [
-      { kind: 'season', id: terms.seasonId },
+      { kind: 'division', id: terms.divisionId },
       { kind: 'team', id: terms.teamId }
     ]
   return [
@@ -244,7 +248,7 @@ export async function approvesSide(
     side.kind === 'team' &&
     ((request.terms as GameRequestTerms).game.homeTeamId === side.id ||
       (request.terms as GameRequestTerms).game.awayTeamId === side.id) &&
-    (await seasonGameConsent(
+    (await divisionGameConsent(
       db,
       fresh,
       (request.terms as GameRequestTerms).game
@@ -857,13 +861,13 @@ export async function createRelationshipRequest(
         .where('id', '=', terms.teamId)
         .executeTakeFirst()
       if (team?.kind !== 'full' || team.merged_into != null)
-        throw notFound('Choose a full TeamStation team for season membership')
-      const season = await trx
-        .selectFrom('seasons')
+        throw notFound('Choose a full TeamStation team for division membership')
+      const division = await trx
+        .selectFrom('divisions')
         .select('id')
-        .where('id', '=', terms.seasonId)
+        .where('id', '=', terms.divisionId)
         .executeTakeFirst()
-      if (season == null) throw notFound()
+      if (division == null) throw notFound()
     } else if (terms.kind === 'person') {
       if (terms.recipientUserId != null)
         await authorizePersonChange(
@@ -1010,8 +1014,8 @@ export async function createRelationshipRequest(
             .selectFrom(
               sender.kind === 'league'
                 ? 'leagues'
-                : sender.kind === 'season'
-                  ? 'seasons'
+                : sender.kind === 'division'
+                  ? 'divisions'
                   : 'teams'
             )
             .select('name')
@@ -1104,34 +1108,36 @@ export async function finishRelationshipRequest(
   if (terms.kind === 'parent') await applyParents(db, actors, terms.preview)
   else if (terms.kind === 'game') throw forbidden('Use the game approval flow')
   else if (terms.kind === 'participation') {
-    const season = await db
-      .selectFrom('seasons')
+    const division = await db
+      .selectFrom('divisions')
       .select(['starts_on', 'ends_on', 'timezone'])
-      .where('id', '=', terms.seasonId)
+      .where('id', '=', terms.divisionId)
       .executeTakeFirstOrThrow()
     if (
       !isDeepStrictEqual(
         {
-          startsOn: calendarDateText(season.starts_on),
-          endsOn: calendarDateText(season.ends_on),
-          timezone: season.timezone
+          startsOn: calendarDateText(division.starts_on),
+          endsOn: calendarDateText(division.ends_on),
+          timezone: division.timezone
         },
         terms.range
       )
     )
-      throw conflict('The season time frame changed. Send a fresh invitation.')
+      throw conflict(
+        'The division time frame changed. Send a fresh invitation.'
+      )
     await db
-      .insertInto('season_teams')
+      .insertInto('division_teams')
       .values({
-        season_id: terms.seasonId,
+        division_id: terms.divisionId,
         team_id: terms.teamId,
         active: true
       })
       .onConflict(oc =>
-        oc.columns(['season_id', 'team_id']).doUpdateSet({ active: true })
+        oc.columns(['division_id', 'team_id']).doUpdateSet({ active: true })
       )
       .execute()
-    noteScopeChange(db, { teamId: terms.teamId, seasonId: terms.seasonId })
+    noteScopeChange(db, { teamId: terms.teamId, divisionId: terms.divisionId })
   } else if (terms.kind === 'membership' || terms.kind === 'videographer') {
     const approval = sides.find(side => side.scope_type === 'team')!
     const scope = { kind: 'team' as const, id: terms.teamId }

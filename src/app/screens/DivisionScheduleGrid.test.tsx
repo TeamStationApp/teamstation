@@ -1,0 +1,284 @@
+import { expect } from 'chai'
+import { afterEach, describe, it } from 'mocha'
+import React, { act } from 'react'
+import { ScrollView } from 'react-native'
+
+import type { SetupDivision } from '../../common/divisionScheduling'
+import { fill, mount, settle, text, unmount } from '../../test/gameFormDom'
+import { hasLabel, tapLabel } from '../../test/venueDom'
+import { DivisionScheduleGrid, type GridColumn } from './DivisionScheduleGrid'
+
+const DIVISION: SetupDivision = {
+  id: 'sea_a',
+  name: 'Demo Regular',
+  year: 2027,
+  timezone: 'UTC',
+  participants: 6,
+  exhibitionTeams: 0,
+  teams: [],
+  saved: false,
+  settings: {
+    fieldSize: 'T-ball',
+    gameMinutes: 120,
+    bufferMinutes: 15,
+    regularGames: 5,
+    exhibitionGames: 2,
+    doubleheaders: 'allowed',
+    startsOn: '2027-03-01',
+    endsOn: '2027-05-31',
+    blackouts: ['2027-04-04', '2027-04-11', '2027-05-30'],
+    windows: [
+      { from: '2027-03-01', hours: [] },
+      { from: '2027-04-01', hours: [] }
+    ]
+  }
+}
+
+describe('the division schedule grid', () => {
+  afterEach(unmount)
+
+  it('shows a row per division and sends each tap to its editor', async () => {
+    const edits: Array<[string, GridColumn]> = []
+    const opened: string[] = []
+    const pages: string[] = []
+    const saved: unknown[] = []
+    await mount(
+      <DivisionScheduleGrid
+        divisions={[
+          DIVISION,
+          {
+            ...DIVISION,
+            id: 'sea_b',
+            name: 'Demo Fall',
+            participants: 7,
+            exhibitionTeams: 2,
+            settings: {
+              ...DIVISION.settings,
+              fieldSize: '46/60',
+              blackouts: ['2027-04-04'],
+              windows: []
+            }
+          }
+        ]}
+        onEdit={(divisionId, column) => {
+          edits.push([divisionId, column])
+        }}
+        onSaveNumber={async (...args) => {
+          saved.push(args)
+          return null
+        }}
+        onOpenDivision={divisionId => {
+          opened.push(divisionId)
+        }}
+        onOpenDivisionPage={divisionId => {
+          pages.push(divisionId)
+        }}
+        onChooseDays={() => undefined}
+      />
+    )
+    const headers = [
+      ...document.querySelectorAll<HTMLElement>(
+        '[data-testid="division-schedule-grid"] div'
+      )
+    ]
+      .map(node => node.textContent)
+      .filter(text =>
+        [
+          'Game MINS',
+          'Between MINS',
+          '# Regular',
+          '# Exhibition',
+          'Doubleheaders',
+          'Max weekday games',
+          'Max weekend games',
+          'Preferred days',
+          'Other Constraints'
+        ].includes(text ?? '')
+      )
+    expect([...new Set(headers)]).deep.equals([
+      'Game MINS',
+      'Between MINS',
+      '# Regular',
+      '# Exhibition',
+      'Doubleheaders',
+      'Max weekday games',
+      'Max weekend games',
+      'Preferred days',
+      'Other Constraints'
+    ])
+    // Bare numbers, with no unit.
+    expect(hasLabel('Demo Regular Game length in minutes: 120')).equals(true)
+    expect(hasLabel('Demo Regular Time between games in minutes: 15')).equals(
+      true
+    )
+    expect(hasLabel('Demo Regular Regular-season games: 5')).equals(true)
+    expect(hasLabel('Demo Regular Exhibition games: 2')).equals(true)
+    const shown = (divisionId: string, column: string): string =>
+      document.querySelector(
+        `[data-testid="grid-cell-${divisionId}-${column}"]`
+      )!.textContent!
+    expect(shown('sea_a', 'gameMinutes')).equals('120')
+    expect(shown('sea_a', 'bufferMinutes')).equals('15')
+    expect(hasLabel('Demo Regular Teams: 6 teams')).equals(true)
+    expect(text()).not.includes('exh.')
+    expect(text()).includes('7 + 2')
+    expect(hasLabel('Demo Fall Teams: 7 teams and 2 exhibition teams')).equals(
+      true
+    )
+    // T-ball and 46/60 are two sizes.
+    expect(hasLabel('Demo Regular Size: T-ball')).equals(true)
+    expect(hasLabel('Demo Fall Size: 46/60')).equals(true)
+    // No exhibition teams: the exhibition games aren't counted.
+    expect(hasLabel('Demo Regular Total games: 15')).equals(false)
+    expect(hasLabel('Demo Regular Doubleheaders: Allowed')).equals(true)
+    // A division saved before the weekly maxima has 1 of each.
+    expect(
+      hasLabel('Demo Regular Most games a team plays on weekdays in a week: 1')
+    ).equals(true)
+    expect(
+      hasLabel(
+        'Demo Regular Most games a team plays on the weekend in a week: 1'
+      )
+    ).equals(true)
+    expect(hasLabel('Demo Regular Preferred days: Weekend')).equals(true)
+    await tapLabel('Demo Fall Size: 46/60')
+    // The team count is plain text: the division's own page changes it.
+    await tapLabel('Demo Fall Teams: 7 teams and 2 exhibition teams')
+    expect(
+      document.querySelector('[data-testid="grid-cell-sea_b-teams"]')
+    ).equals(null)
+    await tapLabel('Demo Fall: Change other constraints')
+    // The checkbox and name stay put beside the cells, which scroll.
+    const names = document.querySelector(
+      '[data-testid="division-schedule-names"]'
+    )!
+    for (const label of ['Open Demo Fall', 'Auto-schedule Demo Fall'])
+      expect(names.querySelector(`[aria-label="${label}"]`)).not.equals(null)
+    expect(names.textContent).not.includes('46/60')
+    await tapLabel('Open Demo Fall')
+    expect(hasLabel('Auto-schedule Demo Fall')).equals(true)
+    // The number columns open in place, never through onEdit.
+    for (const label of [
+      'Demo Fall Time between games in minutes: 15',
+      'Demo Regular Exhibition games: 2',
+      'Demo Regular Game length in minutes: 120',
+      'Demo Regular Regular-season games: 5'
+    ]) {
+      await tapLabel(label)
+      expect(hasLabel(`Edit ${label.replace(/: \d+$/, '')}`)).equals(true)
+    }
+    expect(edits).deep.equals([['sea_b', 'fieldSize']])
+    expect(opened).deep.equals(['sea_b'])
+    expect(pages).deep.equals(['sea_b'])
+    expect(saved).deep.equals([])
+  })
+
+  it('shows a cell’s refusal under the grid', async () => {
+    await mount(
+      <DivisionScheduleGrid
+        divisions={[DIVISION]}
+        onEdit={() => undefined}
+        onSaveNumber={async () => 'Choose a division of this league'}
+        onOpenDivision={() => undefined}
+        onOpenDivisionPage={() => undefined}
+        onChooseDays={() => undefined}
+      />
+    )
+    await tapLabel('Demo Regular Game length in minutes: 120')
+    await fill('Edit Demo Regular Game length in minutes', '125')
+    await act(async () => {
+      document.querySelector('input')!.blur()
+    })
+    await settle(20)
+    expect(
+      document.querySelector(
+        '[data-testid="division-schedule-grid"] [role="alert"]'
+      )?.textContent
+    ).equals('Choose a division of this league')
+  })
+
+  it('lets a tap on another cell through while one has the keyboard', async () => {
+    await mount(
+      <DivisionScheduleGrid
+        divisions={[DIVISION]}
+        onEdit={() => undefined}
+        onSaveNumber={async () => null}
+        onOpenDivision={() => undefined}
+        onOpenDivisionPage={() => undefined}
+        onChooseDays={() => undefined}
+      />
+    )
+    await tapLabel('Demo Regular Game length in minutes: 120')
+    // The scroll views the open cell's input sits in, innermost first.
+    const input = document.querySelector('input')!
+    const key = Object.keys(input).find(one => one.startsWith('__reactFiber'))!
+    const scrolls: Array<Record<string, unknown>> = []
+    for (
+      let fiber = (input as unknown as Record<string, Fiber | null>)[key];
+      fiber != null;
+      fiber = fiber.return
+    )
+      if (fiber.type === ScrollView) scrolls.push(fiber.memoizedProps ?? {})
+    expect(scrolls.length).greaterThan(0)
+    expect(scrolls[0].horizontal).equals(true)
+    for (const props of scrolls)
+      expect(props.keyboardShouldPersistTaps).equals('handled')
+  })
+})
+
+describe('the division schedule grid’s preferred days', () => {
+  afterEach(unmount)
+
+  const grid = async (
+    settings: Partial<SetupDivision['settings']>,
+    chosen: unknown[]
+  ): Promise<void> => {
+    await mount(
+      <DivisionScheduleGrid
+        divisions={[
+          { ...DIVISION, settings: { ...DIVISION.settings, ...settings } }
+        ]}
+        onEdit={() => undefined}
+        onSaveNumber={async () => null}
+        onOpenDivision={() => undefined}
+        onOpenDivisionPage={() => undefined}
+        onChooseDays={(...args) => {
+          chosen.push(args)
+        }}
+      />
+    )
+  }
+
+  it('sends the other end when the toggle is tapped', async () => {
+    const chosen: unknown[] = []
+    await grid({ preferGameOn: 'weekend' }, chosen)
+    await tapLabel('Demo Regular Preferred days: Weekend')
+    expect(chosen).deep.equals([['sea_a', 'weekdays']])
+  })
+
+  it('holds the toggle on the only end with games', async () => {
+    const chosen: unknown[] = []
+    await grid(
+      { preferGameOn: 'weekend', maxGamesOnWeekdays: 2, maxGamesOnWeekend: 0 },
+      chosen
+    )
+    expect(hasLabel('Demo Regular Preferred days: Weekday')).equals(true)
+    await tapLabel('Demo Regular Preferred days: Weekday')
+    expect(chosen).deep.equals([])
+  })
+
+  it('greys the toggle out when neither end has games', async () => {
+    const chosen: unknown[] = []
+    await grid({ maxGamesOnWeekdays: 0, maxGamesOnWeekend: 0 }, chosen)
+    const toggle = document.querySelector<HTMLElement>(
+      '[aria-label="Demo Regular Preferred days: Weekend"]'
+    )
+    expect(toggle?.getAttribute('aria-disabled')).equals('true')
+  })
+})
+
+interface Fiber {
+  type: unknown
+  memoizedProps: Record<string, unknown> | null
+  return: Fiber | null
+}

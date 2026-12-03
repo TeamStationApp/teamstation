@@ -31,10 +31,10 @@ import { tellGameWritten } from './gameWritten'
 /**
  * A team's schedule, and a game's field, written through the API.
  *
- * Only an admin of the team, of a season it plays in, or of that season's
+ * Only an admin of the team, of a division it plays in, or of that division's
  * league — or a site admin — may write it. A team the caller can neither see
  * nor administer answers 404, so probing cannot reveal it exists. Admin
- * rights stand on their own: a season admin with no membership anywhere
+ * rights stand on their own: a division admin with no membership anywhere
  * still passes.
  */
 export interface ScheduleRouteOptions {
@@ -74,13 +74,13 @@ export function scheduleRoutes(
         const scopes = await visibleScopes(db, actor.userId, actor.isAdmin)
         if (!canSeeTeam(scopes, teamId)) throw notFound()
         throw forbidden(
-          'Only an admin of this team, its season or its league may schedule its games'
+          'Only an admin of this team, its division or its league may schedule its games'
         )
       }
 
       if (team.kind === 'external') {
         throw badRequest(
-          'An opponent from outside a season has no schedule of its own'
+          'An opponent from outside a division has no schedule of its own'
         )
       }
       let body: { games: unknown[] }
@@ -106,8 +106,8 @@ export function scheduleRoutes(
 
   /**
    * How far the fence stands for one game, or `null` to play it to its
-   * season's or league's. A site admin, an admin of either team, or of the
-   * game's season or league may set it; a game the caller cannot see answers
+   * division's or league's. A site admin, an admin of either team, or of the
+   * game's division or league may set it; a game the caller cannot see answers
    * 404, and one they see but do not administer 403.
    */
   router.put(
@@ -123,7 +123,7 @@ export function scheduleRoutes(
         .select([
           'home_team_id',
           'away_team_id',
-          'season_id',
+          'division_id',
           'fence_distance_ft'
         ])
         .where('id', '=', gameId)
@@ -132,18 +132,18 @@ export function scheduleRoutes(
 
       const rights = await scheduleRights(db, actor.userId, actor.isAdmin)
       if (
-        !mayScheduleIn(rights, game.home_team_id, game.season_id) &&
-        !mayScheduleIn(rights, game.away_team_id, game.season_id)
+        !mayScheduleIn(rights, game.home_team_id, game.division_id) &&
+        !mayScheduleIn(rights, game.away_team_id, game.division_id)
       ) {
         const scopes = await visibleScopes(db, actor.userId, actor.isAdmin)
         const seen = canSeeGame(scopes, {
           homeTeamId: game.home_team_id,
           awayTeamId: game.away_team_id,
-          seasonId: game.season_id
+          divisionId: game.division_id
         })
         if (!seen) throw notFound()
         throw forbidden(
-          'Only an admin of its teams, its season or its league may set a game’s field'
+          'Only an admin of its teams, its division or its league may set a game’s field'
         )
       }
 
@@ -173,14 +173,14 @@ export function scheduleRoutes(
         )
         const locked = await trx
           .selectFrom('games')
-          .select(['id', 'home_team_id', 'away_team_id', 'season_id'])
+          .select(['id', 'home_team_id', 'away_team_id', 'division_id'])
           .where('id', '=', gameId)
           .forUpdate()
           .executeTakeFirst()
         if (locked == null) throw notFound()
         if (
-          !mayScheduleIn(liveRights, locked.home_team_id, locked.season_id) &&
-          !mayScheduleIn(liveRights, locked.away_team_id, locked.season_id)
+          !mayScheduleIn(liveRights, locked.home_team_id, locked.division_id) &&
+          !mayScheduleIn(liveRights, locked.away_team_id, locked.division_id)
         )
           throw forbidden(
             'Administrator authority changed. Reload before changing the field.'

@@ -25,8 +25,8 @@ import {
 import { pageOfGames } from '../../test/pageOf'
 import {
   FIRST_ROW,
+  type FixtureDivision,
   type FixtureGame,
-  type FixtureSeason,
   LAST_ROW,
   NEXT_ROW,
   TEAM_ID,
@@ -43,7 +43,7 @@ import { rowsKeptDrawn, ScheduleRows, TeamScreen } from './TeamScreen'
 
 /**
  * The team's own schedule: the nav bar schedule's rows, one line each, in the
- * order the season is played. The fixture is the one the end-to-end tests
+ * order the division is played. The fixture is the one the end-to-end tests
  * serve, so a row here is the row a phone draws.
  */
 let root: Root | undefined
@@ -57,11 +57,11 @@ const delay = async (ms: number): Promise<void> => {
 
 /** A client that answers from the fixture, as the fixture's server does. */
 function fixtureClient(
-  season: FixtureSeason = 'normal',
+  division: FixtureDivision = 'normal',
   extra: (games: Array<Record<string, unknown>>) => unknown[] = games => games
 ): TeamStationClient {
   const get = (path: string): unknown =>
-    teamScheduleAnswer('GET', `/api/v1${path}`, NOW, undefined, season).body
+    teamScheduleAnswer('GET', `/api/v1${path}`, NOW, undefined, division).body
   return {
     teamGamesPage: async (_teamId: string, query?: GamesPageQuery) =>
       pageOfGames(
@@ -72,8 +72,8 @@ function fixtureClient(
     teamStats: async (teamId: string) => get(`/teams/${teamId}/stats`),
     teamPitchingStats: async (teamId: string) =>
       get(`/teams/${teamId}/stats?kind=pitching`),
-    standings: async (seasonId: string) =>
-      get(`/seasons/${seasonId}/standings`),
+    standings: async (divisionId: string) =>
+      get(`/divisions/${divisionId}/standings`),
     invites: async () => get('/invites'),
     follows: async () => []
   } as unknown as TeamStationClient
@@ -86,7 +86,7 @@ const TEAM: TeamSummary = {
   logoPath: null,
   logoUrl: null,
   record: null,
-  seasonCategory: 'unscheduled',
+  divisionCategory: 'unscheduled',
   canViewPrivate: true,
   kind: 'full'
 }
@@ -98,9 +98,9 @@ interface Opened {
 }
 
 async function mount(
-  season: FixtureSeason = 'normal',
+  division: FixtureDivision = 'normal',
   initialTab = 'schedule',
-  client: TeamStationClient = fixtureClient(season),
+  client: TeamStationClient = fixtureClient(division),
   onCreateGame?: () => void,
   nonMemberView = false
 ): Promise<Opened[]> {
@@ -138,10 +138,10 @@ afterEach(async function () {
 })
 
 describe('schedule event creation entry', () => {
-  for (const season of ['normal', 'empty'] as const)
-    it(`ends a ${season} schedule with a centered blue Add Game pill`, async () => {
+  for (const division of ['normal', 'empty'] as const)
+    it(`ends a ${division} schedule with a centered blue Add Game pill`, async () => {
       let creates = 0
-      await mount(season, 'schedule', fixtureClient(season), () => {
+      await mount(division, 'schedule', fixtureClient(division), () => {
         creates++
       })
       const card = document.querySelector<HTMLElement>(
@@ -197,7 +197,7 @@ const linesOf = (row: HTMLElement): string[] =>
     .filter(line => line !== '')
 
 describe('a team’s schedule', function () {
-  it('draws one row a game, in the order the season is played', async function () {
+  it('draws one row a game, in the order the division is played', async function () {
     await mount()
     const teams = rows().map(row =>
       linesOf(row).find(line => /^(@|vs) /.test(line))
@@ -789,7 +789,7 @@ describe('a team’s tabs, each started under the pills', function () {
     expect(scrollTop).equals(8 * ROW)
   })
 
-  it('opens a finished season toward its last game, with no room under it', async function () {
+  it('opens a finished division toward its last game, with no room under it', async function () {
     await mount('over', 'schedule')
     // The last game is the anchor, but the page stops where that game rests
     // just above the nav bar: no further, so the games before it still show.
@@ -845,8 +845,8 @@ describe('TeamScreen’s lists, a page at a time', function () {
     return { client, asked }
   }
   const YEAR = 365 * 24 * 60 * 60 * 1000
-  /** Three seasons of the fixture's games, last year's, this and next. */
-  const seasons = (
+  /** Three divisions of the fixture's games, last year's, this and next. */
+  const divisions = (
     games: Array<Record<string, unknown>>
   ): Array<Record<string, unknown>> =>
     [-1, 0, 1].flatMap(shift =>
@@ -865,7 +865,7 @@ describe('TeamScreen’s lists, a page at a time', function () {
 
   it('reads the schedule on from its cursors at both ends, and tells the head where its row is', async function () {
     let creates = 0
-    const { client, asked } = paged(12, fixtureClient('normal', seasons))
+    const { client, asked } = paged(12, fixtureClient('normal', divisions))
     await mount('normal', 'schedule', client, () => {
       creates++
     })
@@ -899,7 +899,7 @@ describe('TeamScreen’s lists, a page at a time', function () {
 
   it('reads the library on with its video filter kept', async function () {
     const recorded = fixtureClient('normal', games =>
-      seasons(games).map(game => ({ ...game, videoCount: 1 }))
+      divisions(games).map(game => ({ ...game, videoCount: 1 }))
     )
     const { client, asked } = paged(12, recorded)
     await mount('normal', 'videos', client)
@@ -961,7 +961,7 @@ describe('TeamScreen’s lists, a page at a time', function () {
 
   it('keeps an answer given on a row read from a later page', async function () {
     const client = fixtureClient('normal', games =>
-      seasons(games).map(game =>
+      divisions(games).map(game =>
         game.status === 'scheduled'
           ? { ...game, playerRsvps: { yes: 0, unknown: 1, no: 0 } }
           : game

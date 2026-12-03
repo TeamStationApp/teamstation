@@ -15,11 +15,11 @@
  * - one person who signs in with an emailed code (no password), onboarding
  *   done, a member of two teams, and admin, coach and scorekeeper of the
  *   first (so Score Game and Set Team Rosters open);
- * - a league and a season, both on the person's Home (league_members and
- *   season_members rows), with four teams in them: the opened team, the
+ * - a league and a division, both on the person's Home (league_members and
+ *   division_members rows), with four teams in them: the opened team, the
  *   never-opened team, the opponent, and a fourth team whose player is the
  *   Add Existing candidate;
- * - a picture on the opened team, the other team, the season and the league,
+ * - a picture on the opened team, the other team, the division and the league,
  *   through `storeGroupPhoto` (same signature on develop and on
  *   paul/offlineCache, so the branch's storeImage change is absorbed there);
  * - a past (final) game and an upcoming game, opened team at home;
@@ -60,7 +60,7 @@ const { storeGroupPhoto } = load('src/server/groups/groupPhoto.ts')
 
 const NAMES = {
   league: 'Offline Demo League',
-  season: 'Offline Fall Demo',
+  division: 'Offline Fall Demo',
   opened: 'Offline Falcons',
   unopened: 'Offline Herons',
   opponent: 'Offline Owls',
@@ -158,19 +158,19 @@ async function main(): Promise<void> {
     const day = (offset: number): string =>
       new Date(now + offset * 86_400_000).toISOString().slice(0, 10)
 
-    // The league and season, and four teams in both.
+    // The league and division, and four teams in both.
     const leagueId = makeId('league')
-    const seasonId = makeId('season')
+    const divisionId = makeId('division')
     await db
       .insertInto('leagues')
       .values({ id: leagueId, name: NAMES.league })
       .execute()
     await db
-      .insertInto('seasons')
+      .insertInto('divisions')
       .values({
-        id: seasonId,
+        id: divisionId,
         league_id: leagueId,
-        name: NAMES.season,
+        name: NAMES.division,
         year: Number(day(0).slice(0, 4)),
         starts_on: day(-30),
         ends_on: day(90),
@@ -194,9 +194,12 @@ async function main(): Promise<void> {
       )
       .execute()
     await db
-      .insertInto('season_teams')
+      .insertInto('division_teams')
       .values(
-        Object.values(teams).map(id => ({ season_id: seasonId, team_id: id }))
+        Object.values(teams).map(id => ({
+          division_id: divisionId,
+          team_id: id
+        }))
       )
       .execute()
 
@@ -249,11 +252,11 @@ async function main(): Promise<void> {
       })
       .execute()
     await db
-      .insertInto('season_members')
+      .insertInto('division_members')
       .values({
-        id: makeId('seasonMember'),
+        id: makeId('divisionMember'),
         user_id: personId,
-        season_id: seasonId
+        division_id: divisionId
       })
       .execute()
 
@@ -319,7 +322,7 @@ async function main(): Promise<void> {
       id,
       home_team_id: teams.opened,
       away_team_id: teams.opponent,
-      season_id: seasonId,
+      division_id: divisionId,
       start_at: start,
       end_at: new Date(start.getTime() + 2 * 3_600_000),
       venue: 'Offline Demo Park',
@@ -350,7 +353,7 @@ async function main(): Promise<void> {
     for (const [key, kind, id, label, colour] of [
       ['opened', 'team', teams.opened, 'F', '0x1f6feb'],
       ['unopened', 'team', teams.unopened, 'H', '0x8250df'],
-      ['season', 'season', seasonId, 'S', '0x1a7f37'],
+      ['division', 'division', divisionId, 'S', '0x1a7f37'],
       ['league', 'league', leagueId, 'L', '0xcf222e']
     ] as const) {
       const base64 = await picture(work, label, colour)
@@ -425,7 +428,7 @@ async function main(): Promise<void> {
       email,
       personId,
       leagueId,
-      seasonId,
+      divisionId,
       teams,
       teamNames: {
         opened: NAMES.opened,

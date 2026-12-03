@@ -173,10 +173,10 @@ describe('merging two rows that are one team', function () {
       })
       .execute()
     await db
-      .insertInto('seasons')
+      .insertInto('divisions')
       .values({
         id: 'sea_merge',
-        name: 'Demo Season',
+        name: 'Demo Division',
         year: 2026,
         starts_on: '2026-03-01',
         ends_on: '2026-05-31',
@@ -204,7 +204,7 @@ describe('merging two rows that are one team', function () {
       .values({
         preview_id: 'spv_merge',
         game_key: 'game-1',
-        season_id: 'sea_merge',
+        division_id: 'sea_merge',
         home_team_id: widows,
         away_team_id: hawks,
         game_id: filmedGame
@@ -217,14 +217,14 @@ describe('merging two rows that are one team', function () {
         {
           preview_id: 'spv_merge',
           game_key: 'game-2',
-          season_id: 'sea_merge',
+          division_id: 'sea_merge',
           home_team_id: houser,
           away_team_id: widows
         },
         {
           preview_id: 'spv_merge',
           game_key: 'game-3',
-          season_id: 'sea_merge',
+          division_id: 'sea_merge',
           home_team_id: widows,
           away_team_id: houser
         }
@@ -872,7 +872,7 @@ describe('merging two rows that are one team', function () {
     const proposal = {
       kind: 'game' as const,
       sender_id: planner,
-      sender_scope_type: 'season' as const,
+      sender_scope_type: 'division' as const,
       sender_scope_id: 'sea_merge',
       terms: '{}',
       sent_at: new Date(),
@@ -891,7 +891,7 @@ describe('merging two rows that are one team', function () {
         {
           preview_id: 'spv_merge',
           game_key: 'owls-1',
-          season_id: 'sea_merge',
+          division_id: 'sea_merge',
           home_team_id: from,
           away_team_id: into,
           request_id: 'grq_owls_waiting'
@@ -899,7 +899,7 @@ describe('merging two rows that are one team', function () {
         {
           preview_id: 'spv_merge',
           game_key: 'owls-2',
-          season_id: 'sea_merge',
+          division_id: 'sea_merge',
           home_team_id: into,
           away_team_id: from,
           request_id: 'grq_owls_declined'
@@ -948,7 +948,7 @@ describe('merging two rows that are one team', function () {
       .values({
         preview_id: 'spv_merge',
         game_key: 'owls-2',
-        season_id: 'sea_merge',
+        division_id: 'sea_merge',
         home_team_id: into,
         away_team_id: from,
         request_id: 'grq_owls_declined'

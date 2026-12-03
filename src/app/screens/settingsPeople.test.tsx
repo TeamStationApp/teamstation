@@ -31,7 +31,7 @@ function client(): TeamStationClient {
 function page(pending = true): ReturnType<typeof asManagePage> {
   return asManagePage({
     scope: { ...group, name: 'Bluebirds' },
-    tree: { teams: [], seasons: [], leagues: [] },
+    tree: { teams: [], divisions: [], leagues: [] },
     invites: [],
     pending: pending
       ? [
@@ -73,7 +73,7 @@ function page(pending = true): ReturnType<typeof asManagePage> {
           isPlayer: row.player
         }
       ],
-      seasons: [],
+      divisions: [],
       leagues: [],
       adminOf: [],
       createdAt: '2027-03-01T00:00:00Z',
@@ -99,7 +99,7 @@ describe('settings people flows', function () {
           parents: [],
           children: [],
           competingTeams: [],
-          participatingSeasons: [],
+          participatingDivisions: [],
           games: [],
           staff: [],
           canManage: ref.id !== 'next',
@@ -203,7 +203,7 @@ describe('settings people flows', function () {
         },
         parents: [],
         children: [],
-        participatingSeasons: [],
+        participatingDivisions: [],
         competingTeams: [],
         games: [],
         staff: [],

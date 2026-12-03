@@ -47,7 +47,7 @@ export function CheckRow({
 
 /**
  * The row's box alone, for a place whose label does something else: the
- * season grid's name opens the season.
+ * division grid's name opens the division.
  */
 export function CheckBox({
   label,

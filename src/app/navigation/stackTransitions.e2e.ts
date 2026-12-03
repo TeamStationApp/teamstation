@@ -140,7 +140,7 @@ function installGate(): void {
 
 async function seed(): Promise<
   OwnedNavigationFixture<
-    NavigationFixture & { gameId: string; seasonId: string }
+    NavigationFixture & { gameId: string; divisionId: string }
   >
 > {
   const f = await groupFixture(resolve('dist'))
@@ -151,7 +151,7 @@ async function seed(): Promise<
         origin: f.h.origin,
         token: f.h.tokens.get(101)!,
         gameId,
-        seasonId: f.seasonA
+        divisionId: f.divisionA
       },
       close: f.h.close
     }
@@ -162,7 +162,7 @@ async function seed(): Promise<
 }
 
 async function drive(
-  data: NavigationFixture & { gameId: string; seasonId: string }
+  data: NavigationFixture & { gameId: string; divisionId: string }
 ): Promise<void> {
   await mkdir(join(artifacts!, 'support'), { recursive: true })
   const daemon = await maestro(daemonName)
@@ -531,22 +531,22 @@ async function drive(
     }
 
     if (!before && chosen.has('W6')) {
-      await m.openLink({ link: `${data.origin}/seasons/${data.seasonId}` })
+      await m.openLink({ link: `${data.origin}/divisions/${data.divisionId}` })
       await settle('Demo Regular')
       const strip = await page.$$eval(
-        '[aria-label="Season sections"] [role="tab"]',
+        '[aria-label="Division sections"] [role="tab"]',
         nodes =>
           nodes.map(node => {
             const label = node.getAttribute('aria-label')
             return label === null ? '' : label
           })
       )
-      await note(`W6 season pills ${strip.join(', ')}`)
+      await note(`W6 division pills ${strip.join(', ')}`)
       for (const name of [strip.at(-1), strip[0]])
         if (name != null)
-          await measured(`W6 season ${name}`, pages, async () => {
+          await measured(`W6 division ${name}`, pages, async () => {
             await tapCss(
-              `[aria-label="Season sections"] [aria-label="${name}"]`
+              `[aria-label="Division sections"] [aria-label="${name}"]`
             )
           })
       await tapCss(navTabCss('schedule'))

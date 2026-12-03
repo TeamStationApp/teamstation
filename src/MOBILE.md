@@ -925,8 +925,8 @@ The manage table lost 118 points to this. Each `Change role` column asked for
 `flex: 1.3` with a `minWidth` of 88. The browser grew it to 76, saw that was
 under the floor, froze it there and shared the rest over the other columns.
 Yoga reserved the 88 first and then added a grow share on top, landing at
-147. Two such columns, so `TEAM` and `SEASON` dropped from 56 points to 45,
-`SEASON` needs about 52, and its heading broke mid-word as `SEASO` / `N`.
+147. Two such columns, so `TEAM` and `DIVISION` dropped from 56 points to 45,
+`DIVISION` needs about 52, and its heading broke mid-word as `SEASO` / `N`.
 
 `flexShrink: 0` does **not** rescue this, and the reason is worth knowing:
 Yoga's clamp is on the *cross axis*, not a shrink, so no flex property has any

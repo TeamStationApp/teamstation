@@ -10,9 +10,9 @@ export async function completionNotice(
   terms: Exclude<RequestTerms, { kind: 'guardian' }>
 ): Promise<string> {
   if (terms.kind === 'game')
-    return `Game saved: ${await groupName(db, { kind: 'team', id: terms.game.homeTeamId })} vs ${await groupName(db, { kind: 'team', id: terms.game.awayTeamId })}${terms.game.seasonId == null ? '' : ` in ${await groupName(db, { kind: 'season', id: terms.game.seasonId })}`}`
+    return `Game saved: ${await groupName(db, { kind: 'team', id: terms.game.homeTeamId })} vs ${await groupName(db, { kind: 'team', id: terms.game.awayTeamId })}${terms.game.divisionId == null ? '' : ` in ${await groupName(db, { kind: 'division', id: terms.game.divisionId })}`}`
   if (terms.kind === 'participation')
-    return `${await groupName(db, { kind: 'team', id: terms.teamId })} season participation added in ${await groupName(db, { kind: 'season', id: terms.seasonId })}`
+    return `${await groupName(db, { kind: 'team', id: terms.teamId })} division participation added in ${await groupName(db, { kind: 'division', id: terms.divisionId })}`
   if (terms.kind === 'promotion')
     return `${await groupName(db, { kind: 'team', id: terms.teamId })}: administrator added`
   if (terms.kind === 'membership')

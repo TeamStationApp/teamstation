@@ -26,14 +26,14 @@ import {
 
 /**
  * The replay seed's league (`src/server/dev/replaySeed.ts`) under ids of
- * its own, so a world never meets another on a shared stack: one season,
+ * its own, so a world never meets another on a shared stack: one division,
  * the Harbor Hawks visiting the Valley Pines, the replay fixture's game
  * stored four ways (final, in progress, imported then scored, and imported
  * whole with its pitches), the short rally game whose grand slam scores
  * three runners, and the seed's five people:
  *
  * - `team`, a member of the Pines; `scorer`, a member who keeps their score;
- * - `season`, a member of the season; `league`, a member of the league;
+ * - `division`, a member of the division; `league`, a member of the league;
  * - `outsider`, who belongs to none of it.
  *
  * Each side's players are rostered with the seed's jerseys, the visitors
@@ -45,7 +45,7 @@ export async function runReplayLeague(
   const world = 'replay-league'
   const { db, nonce } = context
   const league = makeId('league')
-  const season = makeId('season')
+  const division = makeId('division')
   const away = makeId('team')
   const home = makeId('team')
   await db
@@ -53,11 +53,11 @@ export async function runReplayLeague(
     .values({ id: league, name: `Replay League ${nonce}` })
     .execute()
   await db
-    .insertInto('seasons')
+    .insertInto('divisions')
     .values({
-      id: season,
+      id: division,
       league_id: league,
-      name: 'Replay Season',
+      name: 'Replay Division',
       year: 2026,
       starts_on: '2026-01-01',
       ends_on: '2026-12-31'
@@ -69,8 +69,8 @@ export async function runReplayLeague(
   ]) {
     await db.insertInto('teams').values({ id, name }).execute()
     await db
-      .insertInto('season_teams')
-      .values({ season_id: season, team_id: id })
+      .insertInto('division_teams')
+      .values({ division_id: division, team_id: id })
       .execute()
   }
   const gumboIds = new Map<Player, number>()
@@ -112,7 +112,7 @@ export async function runReplayLeague(
     first: 'Wynne',
     last: 'Halloway'
   })
-  const seasonMember = await createAccount(context, world, 'season', {
+  const divisionMember = await createAccount(context, world, 'division', {
     first: 'Mabry',
     last: 'Tolliver'
   })
@@ -145,11 +145,11 @@ export async function runReplayLeague(
     })
     .execute()
   await db
-    .insertInto('season_members')
+    .insertInto('division_members')
     .values({
-      id: makeId('seasonMember'),
-      user_id: seasonMember.userId,
-      season_id: season
+      id: makeId('divisionMember'),
+      user_id: divisionMember.userId,
+      division_id: division
     })
     .execute()
   await db
@@ -175,7 +175,7 @@ export async function runReplayLeague(
         id,
         home_team_id: home,
         away_team_id: away,
-        season_id: season,
+        division_id: division,
         start_at: new Date(),
         venue: 'Replay Field',
         status: 'scheduled'
@@ -258,13 +258,13 @@ export async function runReplayLeague(
     accounts: {
       team,
       scorer,
-      season: seasonMember,
+      division: divisionMember,
       league: leagueMember,
       outsider
     },
     ids: {
       league,
-      season,
+      division,
       awayTeam: away,
       homeTeam: home,
       ...games

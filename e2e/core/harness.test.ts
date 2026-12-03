@@ -1241,7 +1241,7 @@ describe('the harness entry', function () {
     expect(result.status).equals('passed')
     const coach = JSON.parse(
       readFileSync(
-        join(ROOT, 'e2e/fixtures/dumps/coach-season-dump.accounts.json'),
+        join(ROOT, 'e2e/fixtures/dumps/coach-division-dump.accounts.json'),
         'utf8'
       )
     ).accounts.coach

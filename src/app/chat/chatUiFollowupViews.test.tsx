@@ -323,8 +323,8 @@ describe('chat UI follow-up list views', function () {
         preferences: preferences({ manualUnread: true })
       }),
       item('Comet', {
-        kind: 'seasonStaff',
-        scope: { type: 'season', id: 'sea_comet' },
+        kind: 'divisionStaff',
+        scope: { type: 'division', id: 'sea_comet' },
         lastSeq: 4
       }),
       item('Meteor', { kind: 'dm', scope: null, title: 'Trea Turner' })
@@ -332,7 +332,7 @@ describe('chat UI follow-up list views', function () {
     await render(list(engine))
     const text = document.body.textContent ?? ''
     expect(text).contains('Pinned').and.contains('Chats')
-    expect(text).contains('Team Members').and.contains('Season Staff')
+    expect(text).contains('Team Members').and.contains('Division Staff')
     expect(text)
       .contains('Bring water')
       .and.not.contains('Do not reveal this note')

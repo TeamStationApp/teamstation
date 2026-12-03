@@ -96,7 +96,7 @@ async function main(): Promise<void> {
   if (lan == null) throw new Error('No LAN address')
   const phone: PhoneNetwork = { offline: false, seen: [] }
   const { f, seeded } = await startLongLists('127.0.0.1', phone)
-  // The team, season and league chats the server's reconciler would make.
+  // The team, division and league chats the server's reconciler would make.
   setInterval(() => {
     drainDirty(f.h.db, new Date()).catch(() => undefined)
   }, 2000)

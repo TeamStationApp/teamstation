@@ -15,7 +15,7 @@ import { testDatabaseUrl } from '../../migrate/testDatabase'
 import { canReadFollowedTeam, visibleScopes } from '../access'
 import { mergeTeams } from '../admin/mergeTeams'
 import { hashToken } from '../auth/tokens'
-import { seasonTitle } from '../chat/titles'
+import { divisionTitle } from '../chat/titles'
 import { type Database, makeDatabase } from '../db/database'
 import { type ChatSeed, chatSeed } from '../dev/chatSeed'
 import { jsonBody } from '../jsonBody'
@@ -181,7 +181,7 @@ describe('following a team (U1)', function () {
       .insertInto('games')
       .values({
         id: cancelled,
-        season_id: seed.seasonId,
+        division_id: seed.divisionId,
         home_team_id: seed.teams.hawks,
         away_team_id: seed.teams.eagles,
         start_at: new Date('2027-04-01T17:00:00Z'),
@@ -297,8 +297,8 @@ describe('following a team (U1)', function () {
           id: seed.teams.hawks,
           name: 'Hawks',
           logoUrl: null,
-          seasons: [
-            { id: seed.seasonId, title: 'Spring 2027 - Harbor League' }
+          divisions: [
+            { id: seed.divisionId, title: 'Spring 2027 - Harbor League' }
           ],
           following: true
         }
@@ -309,7 +309,7 @@ describe('following a team (U1)', function () {
       expect(
         ravensFound.body.map((team: { name: string }) => team.name)
       ).deep.equals(['Ravens', 'Ravens II'])
-      expect(ravensFound.body[0].seasons).deep.equals([])
+      expect(ravensFound.body[0].divisions).deep.equals([])
     })
 
     it('stops at twenty, and reads a % or _ as itself', async function () {
@@ -337,7 +337,7 @@ describe('following a team (U1)', function () {
           id: ravens,
           name: 'Ravens',
           logoUrl: null,
-          seasons: [],
+          divisions: [],
           following: true
         }
       ])
@@ -657,10 +657,10 @@ describe('following a team (U1)', function () {
     })
   })
 
-  it('titles a season with its league when it has one', function () {
-    expect(seasonTitle('Spring 2027', 'Harbor League')).equals(
+  it('titles a division with its league when it has one', function () {
+    expect(divisionTitle('Spring 2027', 'Harbor League')).equals(
       'Spring 2027 - Harbor League'
     )
-    expect(seasonTitle('Titan Force 2026', null)).equals('Titan Force 2026')
+    expect(divisionTitle('Titan Force 2026', null)).equals('Titan Force 2026')
   })
 })
