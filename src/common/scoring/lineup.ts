@@ -1,10 +1,18 @@
 import { DEFAULT_FENCE_DISTANCE_FT } from '../fenceDistance'
+import type { GameRules } from '../gameRules/types'
 import type { PlayerNamePrivacy } from '../playerNamePrivacy'
 import { asGumboId } from '../userId'
 import {
+  BASEBALL_GAME_RULES,
+  type GameRulesForGame,
+  rulesOf
+} from './gameRules'
+import {
+  ALL_POSITIONS,
   asGamePlay,
   BASE_KEYS,
   copyState,
+  defensesWithin,
   fieldInfoOf,
   type GamePlay,
   type GamePlayer,
@@ -16,7 +24,7 @@ import {
   type PlayerRef,
   type PlayEvent,
   type Position,
-  POSITIONS,
+  positionsFor,
   type Side,
   type SideLineup,
   withoutUndefined
@@ -57,10 +65,10 @@ export function baseIds(state: GameState): Array<number | null> {
 }
 export function updateDefense(state: GameState): void {
   const assignments = state.liveData.boxscore.teams[fieldingSide(state)].defense
-  for (const position of POSITIONS)
+  for (const position of positionsFor(rulesOf(state).rules))
     state.liveData.linescore.defense[position] = refOf(
       state,
-      assignments[position]
+      assignments[position] ?? null
     )
 }
 export function ordinal(number: number): string {
@@ -185,7 +193,7 @@ function noNewDuplicates(ids: number[], previous: number[] = []): boolean {
 /** Why a setup cannot be played, or undefined when it can. */
 export function validateRoster(
   state: {
-    gameData: GameState['gameData']
+    gameData: Pick<GameState['gameData'], 'teams' | 'players'>
     liveData: { boxscore: GameState['liveData']['boxscore'] }
   },
   allowIncomplete = false,
@@ -206,17 +214,17 @@ export function validateRoster(
       !team.battingOrder.every(member)
     )
       return `${name} has an invalid or duplicate lineup player.`
-    const defense = POSITIONS.map(position => team.defense[position]).filter(
-      (id): id is number => id != null
-    )
+    const defense = ALL_POSITIONS.map(
+      position => team.defense[position]
+    ).filter((id): id is number => id != null)
     if (!allowIncomplete && team.defense.P == null)
       return `${name} needs a pitcher.`
     const priorDefense =
       previous == null
         ? []
-        : POSITIONS.map(position => previous[side].defense[position]).filter(
-            (id): id is number => id != null
-          )
+        : ALL_POSITIONS.map(
+            position => previous[side].defense[position]
+          ).filter((id): id is number => id != null)
     if (!noNewDuplicates(defense, priorDefense) || !defense.every(member))
       return `${name} has an invalid or duplicate defender.`
   }
@@ -632,7 +640,9 @@ const POSITION_WORDS: Record<Position, { place: string; fielder: string }> = {
   '3B': { place: 'third base', fielder: 'third baseman' },
   LF: { place: 'left field', fielder: 'left fielder' },
   CF: { place: 'center field', fielder: 'center fielder' },
-  RF: { place: 'right field', fielder: 'right fielder' }
+  RF: { place: 'right field', fielder: 'right fielder' },
+  SF: { place: 'short field', fielder: 'short fielder' },
+  EF: { place: 'extra field', fielder: 'extra fielder' }
 }
 
 /**
@@ -973,7 +983,7 @@ function sideChanges(
   const batting = side === battingSide(before)
   const onBase = baseIds(before)
   const positionOf = (team: GameSide, id: number): Position | undefined =>
-    POSITIONS.find(position => team.defense[position] === id)
+    ALL_POSITIONS.find(position => team.defense[position] === id)
   const inGame = (team: GameSide, id: number): boolean =>
     team.battingOrder.includes(id) || positionOf(team, id) != null
   const ref = (id: number | null | undefined): PlayerRef | undefined =>
@@ -1018,7 +1028,7 @@ function sideChanges(
     const position = earlier.findLast(
       event => event.replacedPlayer?.id === id
     )?.position
-    return POSITIONS.find(known => known === position)
+    return ALL_POSITIONS.find(known => known === position)
   }
   const pitching = (
     id: number,
@@ -1039,7 +1049,7 @@ function sideChanges(
 
   const changes: LineupChange[] = []
   const ids = [
-    ...POSITIONS.map(position => now.defense[position]),
+    ...ALL_POSITIONS.map(position => now.defense[position]),
     ...now.battingOrder
   ].filter((id, i, all): id is number => id != null && all.indexOf(id) === i)
   for (const id of ids) {
@@ -1176,11 +1186,11 @@ export function fieldingChanges(
       : String(slot * 100)
   }
   const changes: LineupChange[] = []
-  for (const position of POSITIONS) {
+  for (const position of ALL_POSITIONS) {
     const id = now.defense[position]
     const holder = was.defense[position] ?? undefined
     if (id == null || id === holder) continue
-    const from = POSITIONS.find(known => was.defense[known] === id)
+    const from = ALL_POSITIONS.find(known => was.defense[known] === id)
     if (position === 'P') {
       changes.push(
         withoutUndefined({
@@ -1327,7 +1337,7 @@ export function applyOverride(
   line.balls = draft.balls
   line.strikes = draft.strikes
   line.outs = draft.outs
-  for (const position of POSITIONS)
+  for (const position of ALL_POSITIONS)
     if (draft.pitcher != null && defense.defense[position] === draft.pitcher)
       defense.defense[position] = null
   defense.defense.P = draft.pitcher
@@ -1372,7 +1382,7 @@ export interface RosterPlayer {
 
 export function addPlayer(
   state: {
-    gameData: GameState['gameData']
+    gameData: Pick<GameState['gameData'], 'teams' | 'players'>
     liveData: { boxscore: GameState['liveData']['boxscore'] }
     meta: { tagOrder: number[] }
   },
@@ -1401,34 +1411,39 @@ export function addPlayer(
   return id
 }
 
-function emptySide(): GameSide {
+function emptySide(rules: Pick<GameRules, 'fielders'>): GameSide {
   return {
     players: [],
     battingOrder: [],
     battingIndex: 0,
     defense: Object.fromEntries(
-      POSITIONS.map(position => [position, null])
-    ) as Record<Position, number | null>,
+      positionsFor(rules).map(position => [position, null])
+    ),
     pitchCounts: {}
   }
 }
 
 /**
- * Top of the first, nobody out, nobody on, nothing played, on a field whose
- * fence stands `fenceDistanceFt` from home plate.
+ * Top of the first, nobody out, nobody on, nothing played, under `rules`, on
+ * a field whose fence stands `fenceDistanceFt` from home plate (the default
+ * fence when undefined).
  */
 export function freshGame(
   gamePk: string,
   teams: Record<Side, GameTeam>,
   setup: GameSetup,
-  fenceDistanceFt: number = DEFAULT_FENCE_DISTANCE_FT
+  fenceDistanceFt: number | undefined,
+  rules: GameRulesForGame
 ): GameState {
   const state: GameState = {
     gamePk,
     gameData: {
       teams: copyState(teams),
       players: copyState(setup.players),
-      venue: { fieldInfo: fieldInfoOf(fenceDistanceFt) }
+      venue: {
+        fieldInfo: fieldInfoOf(fenceDistanceFt ?? DEFAULT_FENCE_DISTANCE_FT)
+      },
+      rules
     },
     liveData: {
       linescore: {
@@ -1445,10 +1460,13 @@ export function freshGame(
         },
         offense: { batter: null, first: null, second: null, third: null },
         defense: Object.fromEntries(
-          POSITIONS.map(position => [position, null])
-        ) as Record<Position, PlayerRef | null>
+          positionsFor(rules.rules).map(position => [position, null])
+        )
       },
-      boxscore: { teams: copyState(setup.sides) },
+      boxscore: {
+        // A setup fields only the game's positions.
+        teams: copyState(defensesWithin(setup.sides, positionsFor(rules.rules)))
+      },
       plays: { allPlays: [], currentPlay: null }
     },
     pending: null,
@@ -1464,17 +1482,24 @@ export function freshGame(
 
 /**
  * A new game from the two rosters: everyone who plays, batting in roster order, with each position
- * given to the first player who lists it and the rest filled in order.
+ * the game fields under `rules` given to the first player who lists it and
+ * the rest filled in order.
  */
 export function newSetup(
   teams: Record<Side, GameTeam>,
   rosters: Record<Side, RosterPlayer[]>,
-  _fillRoster = false
+  _fillRoster = false,
+  rules: Pick<GameRules, 'fielders'> = BASEBALL_GAME_RULES.rules
 ): GameSetup {
   const players: Record<number, GamePlayer> = {}
+  const positions = positionsFor(rules)
   const draft = {
     gameData: { teams, players },
-    liveData: { boxscore: { teams: { away: emptySide(), home: emptySide() } } },
+    liveData: {
+      boxscore: {
+        teams: { away: emptySide(rules), home: emptySide(rules) }
+      }
+    },
     meta: { tagOrder: [] as number[] }
   }
   for (const side of ['away', 'home'] as const) {
@@ -1503,7 +1528,7 @@ export function newSetup(
     }
     team.battingOrder = [...team.players]
     const assigned = new Set<number>()
-    for (const position of POSITIONS) {
+    for (const position of positions) {
       const id = team.players.find(
         id =>
           !assigned.has(id) &&
@@ -1514,7 +1539,7 @@ export function newSetup(
         assigned.add(id)
       }
     }
-    for (const position of POSITIONS)
+    for (const position of positions)
       if (team.defense[position] == null) {
         const id = team.players.find(id => !assigned.has(id))
         if (id != null) {

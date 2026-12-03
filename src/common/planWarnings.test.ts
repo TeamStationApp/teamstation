@@ -676,6 +676,70 @@ describe('plan warnings', function () {
     })
   })
 
+  describe('a softball team’s SF', function () {
+    const TEN = { gameRules: { fielders: 10 as const } }
+
+    it('counts SF innings at a position for a team that fields ten', function () {
+      const limit = { limitInningsAtPosition: true }
+      expect(
+        of(
+          warnings([['SF', 'SF', 'SF', 'SF']], limit, TEN),
+          'maxInningsPerPosition'
+        )
+      ).deep.equals([{ level: 'red', players: [RUTH] }])
+      expect(
+        of(
+          warnings(
+            [['SF', 'SF', 'LF']],
+            { limitInningsAtPosition: true, rotateEvery: 1 },
+            TEN
+          ),
+          'rotateEvery'
+        )
+      ).deep.equals([{ level: 'red', players: [RUTH] }])
+    })
+
+    it('counts a row’s SF innings as fielded for a team that fields ten', function () {
+      expect(warnings([['SF', 'SF', '']], inInnings(2), TEN)).deep.equals([])
+      expect(
+        warnings([['SF', 'SF', '']], inInnings(2)).map(
+          warning => warning.message
+        )
+      ).deep.equals(
+        warnings([['', '', '']], inInnings(2)).map(warning => warning.message)
+      )
+    })
+
+    it('warns of a baseball plan’s SF cell exactly as of that cell blank', function () {
+      const rows: PlanCell[][] = [
+        ['SF', 'SF', 'SF', 'SF', 'LF'],
+        ['LF', 'LF', '', 'CF', ''],
+        ['', '', 'SS', '', 'SS']
+      ]
+      const blank = rows.map(cells =>
+        cells.map((cell): PlanCell => (cell === 'SF' ? '' : cell))
+      )
+      const every = {
+        ...inInnings(3, 4),
+        limitInningsAtPosition: true,
+        maxInningsPerPosition: 2,
+        rotateEvery: 1 as const,
+        enforceSittingLimits: true,
+        noConsecutiveSits: true
+      }
+      for (const extra of [
+        {},
+        { gameRules: { fielders: 9 as const } }
+      ] as Array<Partial<PlanWarningsInput>>)
+        expect(warnings(rows, every, extra)).deep.equals(
+          warnings(blank, every, extra)
+        )
+      expect(warnings(rows, every, TEN)).not.deep.equals(
+        warnings(blank, every, TEN)
+      )
+    })
+  })
+
   describe('catcher limits', function () {
     it('warns red of more innings at catcher than the limit, never yellow, and of none without one', function () {
       const rows: PlanCell[][] = [

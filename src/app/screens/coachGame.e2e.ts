@@ -19,6 +19,7 @@ import {
 } from '../../../e2e/rigs/refinementsMaestro'
 import { DEFAULT_DICTATION_MODEL, TeamStationClient } from '../../common/api'
 import type { ScoringAction } from '../../common/scoring/actions'
+import { BASEBALL_GAME_RULES } from '../../common/scoring/gameRules'
 import { ScoringSession } from '../../common/scoring/session'
 import { startingSetup, teamsOf } from '../../common/scoring/startingSetup'
 import { type GameState, setupOf } from '../../common/scoring/state'
@@ -166,7 +167,8 @@ async function score(
         { away: awayDefault.lineup, home: homeDefault.lineup },
         false
       ),
-      fenceDistanceFt: game.fenceDistanceFt
+      fenceDistanceFt: game.fenceDistanceFt,
+      rules: BASEBALL_GAME_RULES
     },
     { requireCurrentSetup: true }
   )

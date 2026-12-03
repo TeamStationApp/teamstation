@@ -198,7 +198,7 @@ import type {
   SessionLog,
   StoredGame
 } from './scoring/session'
-import { type Position, POSITIONS, type Side } from './scoring/state'
+import { ALL_POSITIONS, type Position, type Side } from './scoring/state'
 import { SCORING_FEATURE_HEADER, SCORING_FEATURES } from './scoring/teamRecord'
 import { SEARCH_RESULTS_MAX } from './search/types'
 import {
@@ -4149,7 +4149,7 @@ const asSaveLineupsShape = asObject({
   battingOrder: asArray(asIndex),
   defense: asObject(
     Object.fromEntries(
-      POSITIONS.map(position => [position, asOptional(asIndex)])
+      ALL_POSITIONS.map(position => [position, asOptional(asIndex)])
     ) as Record<Position, Cleaner<number | undefined>>
   ),
   nextBatter: asOptional(asIndex),
@@ -4182,7 +4182,7 @@ export const asSaveLineupsBody: Cleaner<SaveLineupsBody> = raw => {
         `Player ${index} is not one of the ${body.players.length} players`
       )
   const defense: Partial<Record<Position, number>> = {}
-  for (const position of POSITIONS) {
+  for (const position of ALL_POSITIONS) {
     const index = body.defense[position]
     if (index != null) defense[position] = index
   }

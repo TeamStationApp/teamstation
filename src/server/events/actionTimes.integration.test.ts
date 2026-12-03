@@ -2,6 +2,7 @@ import { expect } from 'chai'
 import type { Kysely } from 'kysely'
 import { after, before, describe, it } from 'mocha'
 
+import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
 import {
   asPostEventsBody,
   type CurrentPlay,
@@ -80,7 +81,7 @@ describe('action times on the server (U4)', function () {
     const session = await ScoringSession.open(
       store,
       gameId,
-      { gamePk: gameId, ...context },
+      { gamePk: gameId, ...context, rules: BASEBALL_GAME_RULES },
       {
         now: () => new Date((at += 1500)),
         setTimer: () => null,

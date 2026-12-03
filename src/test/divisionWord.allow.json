@@ -1761,5 +1761,6 @@
   "src/test/tessFixture.ts:373",
   "src/test/tessFixture.ts:377",
   "src/test/tessFixture.ts:407",
-  "src/common/gameRules/**"
+  "src/common/gameRules/**",
+  "src/server/openapi.ts:7728"
 ]

@@ -23,6 +23,7 @@ import {
   type ScoringAction
 } from '../../common/scoring/actions'
 import { comparablePlay } from '../../common/scoring/comparable'
+import { BASEBALL_GAME_RULES } from '../../common/scoring/gameRules'
 import { freshGame } from '../../common/scoring/rules'
 import {
   applyAction,
@@ -740,7 +741,13 @@ describe('scoring into the server', function () {
     })
     expect(placed).deep.equals([])
 
-    let dictated: GameState = freshGame(gameId, teams, setup)
+    let dictated: GameState = freshGame(
+      gameId,
+      teams,
+      setup,
+      undefined,
+      BASEBALL_GAME_RULES
+    )
     for (const action of script) {
       const applied = applyAction(dictated, action)
       expect(applied.problems, JSON.stringify(action)).deep.equals([])
@@ -757,7 +764,12 @@ describe('scoring into the server', function () {
       }
     }
     const tapped = (
-      await ScoringSession.open(store, gameId, { gamePk: gameId, teams, setup })
+      await ScoringSession.open(store, gameId, {
+        gamePk: gameId,
+        teams,
+        setup,
+        rules: BASEBALL_GAME_RULES
+      })
     ).state
     expect(
       tapped.liveData.plays.allPlays.map(play => play.result.eventType)

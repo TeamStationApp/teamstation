@@ -5,6 +5,7 @@ import type { Kysely } from 'kysely'
 import { Pool } from 'pg'
 import { createClient } from 'redis'
 
+import { BASEBALL_GAME_RULES } from '../common/gameRules/forGame'
 import {
   asPostEventsBody,
   type CurrentPlay,
@@ -360,7 +361,7 @@ export async function scoreDirectly(
   const session = await ScoringSession.open(
     store,
     gameId,
-    { gamePk: gameId, ...context },
+    { gamePk: gameId, rules: BASEBALL_GAME_RULES, ...context },
     { setTimer: () => null, clearTimer: () => undefined }
   )
   for (const action of actions) {

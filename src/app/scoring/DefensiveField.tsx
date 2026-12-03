@@ -6,11 +6,13 @@ import { useTheme } from '../theme/ThemeContext'
 import { DefensiveFieldArt } from './DefensiveFieldArt'
 import { RosterDrag } from './RosterDrag'
 import { useScoringSheetTheme } from './scoringSheetTheme'
-import { type Position, POSITIONS } from './scoringTypes'
+import type { Position } from './scoringTypes'
 
 /**
  * Position centres as percentages of the top-down field, on six rows (CF;
- * LF RF; SS 2B; 3B 1B; P; C) 16 apart, so no row ever holds three cards.
+ * LF RF; SS 2B; 3B 1B; P; C) 16 apart, so no row of the nine ever holds
+ * three cards. Softball's short fielder and extra fielder stand in shallow
+ * left-centre and right-centre.
  */
 export const DEFENSE_LOCATIONS: Record<Position, readonly [number, number]> = {
   CF: [50, 8],
@@ -21,7 +23,9 @@ export const DEFENSE_LOCATIONS: Record<Position, readonly [number, number]> = {
   '3B': [17, 56],
   '1B': [83, 56],
   P: [50, 73],
-  C: [50, 90]
+  C: [50, 90],
+  SF: [34, 16],
+  EF: [66, 16]
 }
 
 /** How far above its centre a card's top sits, in percent of the field. */
@@ -96,17 +100,21 @@ export function fieldCardMetrics(
 
 /**
  * The cards whose vertical extents overlap, grouped top to bottom and each
- * group left to right, for a card `cardHeightPercent` of the field tall.
+ * group left to right, for a card `cardHeightPercent` of the field tall, one
+ * card per position of `positions`.
  */
 export function fieldRows(
   locations: Record<Position, readonly [number, number]>,
-  cardHeightPercent: number
+  cardHeightPercent: number,
+  positions: readonly Position[]
 ): Position[][] {
-  const cards = POSITIONS.map(position => {
-    const [x, y] = locations[position]
-    const top = y - CARD_TOP_OFFSET
-    return { position, x, top, bottom: top + cardHeightPercent }
-  }).sort((a, b) => (a.top === b.top ? a.x - b.x : a.top - b.top))
+  const cards = positions
+    .map(position => {
+      const [x, y] = locations[position]
+      const top = y - CARD_TOP_OFFSET
+      return { position, x, top, bottom: top + cardHeightPercent }
+    })
+    .sort((a, b) => (a.top === b.top ? a.x - b.x : a.top - b.top))
   const rows: Array<{ bottom: number; positions: Position[] }> = []
   for (const card of cards) {
     const row = rows[rows.length - 1]
@@ -145,6 +153,7 @@ export function defenseControlsPlacement(
  */
 export function DefensiveField({
   defense,
+  positions,
   compact = false,
   display,
   spoken = display,
@@ -154,6 +163,8 @@ export function DefensiveField({
   onClearAll
 }: {
   defense: Partial<Record<Position, number | null>>
+  /** The game's positions, one card each. */
+  positions: readonly Position[]
   compact?: boolean
   display: (id: number) => string
   /**
@@ -230,7 +241,7 @@ export function DefensiveField({
           }}
         >
           <DefensiveFieldArt />
-          {POSITIONS.map(position => {
+          {positions.map(position => {
             const id = defense[position]
             const [x, y] = DEFENSE_LOCATIONS[position]
             const assigned = id != null

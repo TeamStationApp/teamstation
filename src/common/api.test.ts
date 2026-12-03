@@ -1344,6 +1344,16 @@ describe('api client', function () {
       nextBatter: 1,
       runners: [{ base: '2B', player: 0 }]
     })
+    // A softball save keeps its SF and EF.
+    expect(
+      asSaveLineupsBody({
+        side: 'away',
+        base: '',
+        players,
+        battingOrder: [0, 1],
+        defense: { P: 1, SF: 0, EF: undefined }
+      }).defense
+    ).deep.equals({ P: 1, SF: 0 })
     const refused = (raw: Record<string, unknown>): string => {
       try {
         asSaveLineupsBody({

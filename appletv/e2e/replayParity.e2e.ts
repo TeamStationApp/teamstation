@@ -4,6 +4,7 @@ import path from 'node:path'
 
 import { startingBox } from '../../src/app/tv/replayStatistics'
 import { TeamStationClient } from '../../src/common/api'
+import { BASEBALL_GAME_RULES } from '../../src/common/gameRules/forGame'
 import { asPostEventsBody } from '../../src/common/gumboPlay'
 import type { ReplayBoxScore } from '../../src/common/replay/replayBoxScore'
 import {
@@ -91,7 +92,8 @@ async function main(): Promise<void> {
         teams: {
           away: { id: 'tem_opponent', name: 'Demo Visitors' },
           home: { id: 'tem_account', name: 'Demo Hawks' }
-        }
+        },
+        rules: BASEBALL_GAME_RULES
       },
       {
         now: () => new Date((time += 200)),

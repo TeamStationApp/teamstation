@@ -9,6 +9,7 @@ import { join } from 'node:path'
 
 import { modalFixture } from '../../../e2e/fixtures/scoringModalsFixture'
 import { emptyPitcherTarget } from '../../../e2e/rigs/emptyPitcherTarget'
+import { BASEBALL_GAME_RULES } from '../../common/scoring/gameRules'
 import { recordOf, replayPlays } from '../../common/scoring/gumbo'
 import { baseIds } from '../../common/scoring/rules'
 import type { GameSetup, GameState } from '../../common/scoring/state'
@@ -125,7 +126,8 @@ async function main(): Promise<void> {
         away: { id: 'away', name: 'Owls' },
         home: { id: 'home', name: 'Hawks' }
       },
-      setup
+      setup,
+      rules: BASEBALL_GAME_RULES
     })
     assert.deepEqual(replay.problems, [])
     return replay.state
