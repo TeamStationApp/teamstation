@@ -22,7 +22,8 @@ import ts from 'typescript'
  * server's own record transforms; the swap itself is the server's.
  * `scoringEntry` says how a game may be scored, so the Game page and the
  * server's choice of games a phone keeps for scoring agree; it inspects a
- * game, changes nothing.
+ * game, changes nothing. `gameRules` reads the rules a game is played
+ * under; it changes nothing.
  */
 export const APP_MAY_IMPORT = [
   'state',
@@ -40,7 +41,8 @@ export const APP_MAY_IMPORT = [
   'playsLost',
   'actionChain',
   'swapDocuments',
-  'scoringEntry'
+  'scoringEntry',
+  'gameRules'
 ]
 const LIBRARY = 'src/common/scoring'
 

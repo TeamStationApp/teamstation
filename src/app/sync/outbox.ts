@@ -17,6 +17,7 @@ import {
 import { PLAYER_NAME_PRIVACY } from '../../common/playerNamePrivacy'
 import type { NewRosterPlayer } from '../../common/playerSettings'
 import { FOLD_VERSION } from '../../common/scoring/actions'
+import { BASEBALL_GAME_RULES } from '../../common/scoring/gameRules'
 import { FINAL_INDEX } from '../../common/scoring/gumbo'
 import {
   sameScoringMutation,
@@ -903,8 +904,21 @@ function callOfRow(row: OutboxRow): QueuedCall {
     'swap'
   ) ?? queuedCallOf(row.method, row.path, body, names, true))!
   if (call.kind === 'events' && row.lineupRecovery != null)
-    call.lineupRecovery = JSON.parse(row.lineupRecovery) as LineupRecovery
+    call.lineupRecovery = recoveryOfRow(row.lineupRecovery)
   return call
+}
+
+/**
+ * A row's lineup recovery. One queued before games carried rules has a
+ * context without them, and its game is baseball.
+ */
+function recoveryOfRow(text: string): LineupRecovery {
+  const recovery = JSON.parse(text) as LineupRecovery
+  const context: Partial<LineupRecovery['context']> | undefined =
+    recovery.context
+  if (context == null) return recovery
+  const rules = context.rules ?? BASEBALL_GAME_RULES
+  return { ...recovery, context: { ...recovery.context, rules } }
 }
 
 /** The gumbo id a rename names, and the name it gives him. */

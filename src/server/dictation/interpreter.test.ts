@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
 import { ACTION_TYPES, toolSchema } from '../../common/scoring/actions'
 import { PITCH_TYPE_NAMES } from '../../common/scoring/pitchType'
 import { tagOf, writtenTag } from '../../common/scoring/playerTags'
@@ -212,9 +213,9 @@ describe('dictation interpreter', function () {
       expect(turn.kind, JSON.stringify(turn)).equals('error')
     })
   it('offers the library tools as OpenAI functions, enums and all', function () {
-    const tools = asOpenAiTools(toolSchema())
+    const tools = asOpenAiTools(toolSchema(BASEBALL_GAME_RULES))
     expect(tools.map(tool => tool.function.name)).deep.equals([...ACTION_TYPES])
-    for (const [i, tool] of toolSchema().entries()) {
+    for (const [i, tool] of toolSchema(BASEBALL_GAME_RULES).entries()) {
       expect(tools[i].type).equals('function')
       expect(tools[i].function.description).equals(tool.description)
       expect(tools[i].function.parameters).deep.equals(tool.input_schema)
@@ -745,7 +746,9 @@ describe('dictation interpreter', function () {
 
   it('offers a scope’s own tools when it has them', async function () {
     const stub = provider([call('c1', 'pitch', { call: 'B' })])
-    const tools = toolSchema().filter(tool => tool.name === 'pitch')
+    const tools = toolSchema(BASEBALL_GAME_RULES).filter(
+      tool => tool.name === 'pitch'
+    )
     await new Interpretation(config(stub.fetch, { tools }), 'c', 'ball').start()
     expect(stub.sent[0].body.tools.map(t => t.function.name)).deep.equals([
       'pitch',
@@ -2240,7 +2243,7 @@ describe('dictation interpreter, undo', function () {
 })
 
 describe('dictation interpreter, roster commands', function () {
-  const rosterTools = rosterToolSchema()
+  const rosterTools = rosterToolSchema(BASEBALL_GAME_RULES)
   const ball = { type: 'pitch', call: 'B' }
   // As said: number 3, with no team named; and Betts by name.
   const atThird = {

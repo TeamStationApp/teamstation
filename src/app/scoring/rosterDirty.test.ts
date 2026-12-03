@@ -75,7 +75,7 @@ describe('roster draft dirty check', function () {
     const defense = reordered.liveData.boxscore.teams.away.defense
     reordered.liveData.boxscore.teams.away.defense = Object.fromEntries(
       Object.entries(defense).reverse()
-    ) as typeof defense
+    )
     expect(
       Object.keys(reordered.liveData.boxscore.teams.away.defense)
     ).not.deep.equals(Object.keys(defense))

@@ -18,6 +18,7 @@ import { asGameDetail, asRosterEntry } from '../../common/api'
 import { HttpError } from '../../common/errors'
 import { shortName } from '../../common/names'
 import type { ScoringAction } from '../../common/scoring/actions'
+import { BASEBALL_GAME_RULES } from '../../common/scoring/gameRules'
 import { readLineups } from '../../common/scoring/lineupHistory'
 import { sameScoringMutation } from '../../common/scoring/scoringMutation'
 import {
@@ -372,7 +373,8 @@ async function open(fixture: Fixture = {}): Promise<{
       ),
       defaultLineups(fixture),
       false
-    )
+    ),
+    rules: BASEBALL_GAME_RULES
   }
   const lineupsDigest = (): string => {
     const read = readLineups(held, context)

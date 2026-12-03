@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
 import { asGumboPlay } from '../../common/gumboPlay'
 import {
   importedRecords,
@@ -44,7 +45,8 @@ function converted(play: Json): Json {
     {
       gamePk: 'gam_x',
       teams: TEAMS,
-      setup: importedSetup(plays, { away: [], home: [] }, TEAMS)
+      setup: importedSetup(plays, { away: [], home: [] }, TEAMS),
+      rules: BASEBALL_GAME_RULES
     }
   )
   const index = (play.about as { atBatIndex: number }).atBatIndex

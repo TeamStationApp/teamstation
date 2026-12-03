@@ -11,6 +11,7 @@ import {
 } from '../../common/api'
 import { tagTargets } from '../../common/eventTags'
 import type { ScoringAction } from '../../common/scoring/actions'
+import { BASEBALL_GAME_RULES } from '../../common/scoring/gameRules'
 import { storedRecordOf } from '../../common/scoring/gumbo'
 import { baseIds, freshGame, overrideOf } from '../../common/scoring/rules'
 import { applyAction, ScoringSession } from '../../common/scoring/session'
@@ -641,7 +642,8 @@ describe('scoring screen field wiring', function () {
         {
           gamePk: 'g1',
           teams: initial.gameData.teams,
-          setup: setupOf(initial)
+          setup: setupOf(initial),
+          rules: BASEBALL_GAME_RULES
         },
         { requireCurrentSetup: true }
       )
@@ -1204,7 +1206,8 @@ describe('scoring screen field wiring', function () {
         const reopened = await ScoringSession.open(store, 'g1', {
           gamePk: 'g1',
           teams: initial.gameData.teams,
-          setup: setupOf(initial)
+          setup: setupOf(initial),
+          rules: BASEBALL_GAME_RULES
         })
         expect(reopened.state.gameData.players[id]).deep.equals(savedPlayer)
       })
@@ -1246,12 +1249,19 @@ describe('scoring screen field wiring', function () {
       const context = {
         gamePk: 'g1',
         teams: initial.gameData.teams,
-        setup: setupOf(initial)
+        setup: setupOf(initial),
+        rules: BASEBALL_GAME_RULES
       }
       const legacy = ScoringSession.start(
         store,
         'g1',
-        freshGame('g1', initial.gameData.teams, setupOf(initial))
+        freshGame(
+          'g1',
+          initial.gameData.teams,
+          setupOf(initial),
+          undefined,
+          BASEBALL_GAME_RULES
+        )
       )
       for (const action of [
         { type: 'gameFlow', kind: 'placeRunner', runner: 2, base: '1B' },
@@ -1328,7 +1338,8 @@ describe('scoring screen field wiring', function () {
       const context = {
         gamePk: 'g1',
         teams: initial.gameData.teams,
-        setup: setupOf(initial)
+        setup: setupOf(initial),
+        rules: BASEBALL_GAME_RULES
       }
       const original = ScoringSession.start(store, 'g1', initial, {
         requireCurrentSetup: true
@@ -1441,7 +1452,8 @@ describe('scoring screen field wiring', function () {
     const reopened = await ScoringSession.open(store, 'g1', {
       gamePk: 'g1',
       teams: initial.gameData.teams,
-      setup: setupOf(initial)
+      setup: setupOf(initial),
+      rules: BASEBALL_GAME_RULES
     })
     expect(reopened.state.liveData.plays.allPlays).has.length(3)
     expect(reopened.state.liveData.linescore.balls).equals(0)
@@ -1452,7 +1464,13 @@ describe('scoring screen field wiring', function () {
       if (problem === 'partial')
         initial.liveData.boxscore.teams.away.battingOrder.pop()
       else initial.liveData.boxscore.teams.home.defense.P = null
-      const game = freshGame('g1', initial.gameData.teams, setupOf(initial))
+      const game = freshGame(
+        'g1',
+        initial.gameData.teams,
+        setupOf(initial),
+        undefined,
+        BASEBALL_GAME_RULES
+      )
       game.liveData.linescore.offense.first = {
         id: 2,
         fullName: game.gameData.players[2].fullName
@@ -1474,7 +1492,8 @@ describe('scoring screen field wiring', function () {
     const context = {
       gamePk: 'g1',
       teams: initial.gameData.teams,
-      setup: setupOf(initial)
+      setup: setupOf(initial),
+      rules: BASEBALL_GAME_RULES
     }
     const legacy = ScoringSession.start(store, 'g1', initial)
     const ball: ScoringAction = {
@@ -1535,7 +1554,8 @@ describe('scoring screen field wiring', function () {
     const context = {
       gamePk: 'g1',
       teams: initial.gameData.teams,
-      setup: setupOf(initial)
+      setup: setupOf(initial),
+      rules: BASEBALL_GAME_RULES
     }
     const live = await ScoringSession.open(store, 'g1', context, {
       requireCurrentSetup: true
@@ -1564,7 +1584,8 @@ describe('scoring screen field wiring', function () {
     const context = {
       gamePk: 'g1',
       teams: initial.gameData.teams,
-      setup: setupOf(initial)
+      setup: setupOf(initial),
+      rules: BASEBALL_GAME_RULES
     }
     const first = await ScoringSession.open(store, 'g1', context)
     const peer = await ScoringSession.open(store, 'g1', context)
@@ -1615,12 +1636,15 @@ describe('scoring screen field wiring', function () {
       const prepared = freshGame(
         initial.gamePk,
         initial.gameData.teams,
-        setupOf(initial)
+        setupOf(initial),
+        undefined,
+        BASEBALL_GAME_RULES
       )
       const context = {
         gamePk: 'g1',
         teams: prepared.gameData.teams,
-        setup: setupOf(prepared)
+        setup: setupOf(prepared),
+        rules: BASEBALL_GAME_RULES
       }
       const store = memoryStore()
       const first = await ScoringSession.open(store, 'g1', context)
@@ -1694,7 +1718,8 @@ describe('scoring screen field wiring', function () {
     const context = {
       gamePk: 'g1',
       teams: initial.gameData.teams,
-      setup: setupOf(initial)
+      setup: setupOf(initial),
+      rules: BASEBALL_GAME_RULES
     }
     const store = memoryStore()
     const first = await ScoringSession.open(store, 'g1', context)
@@ -2845,7 +2870,13 @@ describe('scoring screen field wiring', function () {
   it('plays a ball to an empty position with a nameless stand-in, then shows the plate again (U14)', async function () {
     const initial = scoringSession(gameFixture)
     initial.liveData.boxscore.teams.home.defense.SS = null
-    const game = freshGame('g1', initial.gameData.teams, setupOf(initial))
+    const game = freshGame(
+      'g1',
+      initial.gameData.teams,
+      setupOf(initial),
+      undefined,
+      BASEBALL_GAME_RULES
+    )
     const live = ScoringSession.start(memoryStore(), 'g1', game, {
       requireCurrentSetup: true
     })
@@ -3031,7 +3062,9 @@ describe('scoring screen field wiring', function () {
     const prepared = freshGame(
       session.gamePk,
       session.gameData.teams,
-      setupOf(session)
+      setupOf(session),
+      undefined,
+      BASEBALL_GAME_RULES
     )
     await mount({
       open: async () => ScoringSession.start(memoryStore(), 'g1', prepared)
@@ -3127,7 +3160,9 @@ describe('scoring screen field wiring', function () {
       const prepared = freshGame(
         session.gamePk,
         session.gameData.teams,
-        setupOf(session)
+        setupOf(session),
+        undefined,
+        BASEBALL_GAME_RULES
       )
       const phone: WalkUpMusic = {
         ...webMusic,
@@ -3342,7 +3377,8 @@ describe('scoring screen field wiring', function () {
             {
               gamePk: 'g1',
               teams: initial.gameData.teams,
-              setup: setupOf(initial)
+              setup: setupOf(initial),
+              rules: BASEBALL_GAME_RULES
             },
             { requireCurrentSetup: true }
           )
@@ -3400,7 +3436,8 @@ describe('scoring screen field wiring', function () {
       const reopened = await ScoringSession.open(store, 'g1', {
         gamePk: 'g1',
         teams: initial.gameData.teams,
-        setup: setupOf(initial)
+        setup: setupOf(initial),
+        rules: BASEBALL_GAME_RULES
       })
       expect(reopened.state.liveData.boxscore.teams.home.players).has.length(13)
       expect(
@@ -3446,7 +3483,8 @@ describe('scoring screen field wiring', function () {
     const live = await ScoringSession.open(store, 'g1', {
       gamePk: 'g1',
       teams: initial.gameData.teams,
-      setup: setupOf(initial)
+      setup: setupOf(initial),
+      rules: BASEBALL_GAME_RULES
     })
     await mount({ persistent: true, open: async () => live })
     fail = true
@@ -3517,7 +3555,8 @@ describe('scoring screen field wiring', function () {
       const context = {
         gamePk: 'g1',
         teams: initial.gameData.teams,
-        setup: setupOf(initial)
+        setup: setupOf(initial),
+        rules: BASEBALL_GAME_RULES
       }
       const store = memoryStore()
       const live = await ScoringSession.open(store, 'g1', context)
@@ -3560,7 +3599,9 @@ describe('scoring screen field wiring', function () {
     const prepared = freshGame(
       session.gamePk,
       session.gameData.teams,
-      setupOf(session)
+      setupOf(session),
+      undefined,
+      BASEBALL_GAME_RULES
     )
     await mount({
       open: async () => ScoringSession.start(memoryStore(), 'g1', prepared)

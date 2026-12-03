@@ -1,9 +1,6 @@
 import type { Transaction } from 'kysely'
 
-import type {
-  StoredDefaultLineup,
-  StoredLineup
-} from '../../../common/scoring/lineupHistory'
+import type { StoredDefaultLineup } from '../../../common/scoring/lineupHistory'
 import { POSITIONS } from '../../../common/scoring/state'
 import type { Database } from '../../db/database'
 import { ensureGumboId } from '../../users/insertUser'
@@ -60,7 +57,7 @@ export async function setDefaultLineups(
         batters: people,
         defense: Object.fromEntries(
           POSITIONS.map((position, i) => [position, people[i]])
-        ) as StoredLineup['defense']
+        )
       },
       fromGameId: null,
       setAt: new Date().toISOString()
