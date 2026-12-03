@@ -20829,6 +20829,201 @@
       "file": "e2e/tests/scoring/game-plan/share-print.e2e.ts"
     },
     {
+      "id": "scoring/game-rules/lock#first-pitch-locks",
+      "title": "A game's rules lock at its first pitch, refuse stale saves, re-apply for an administrator and are served to readers",
+      "kind": "e2e",
+      "covers": [
+        "src/server/gameRules/**",
+        "src/server/routes/gameRules.ts",
+        "src/server/events/postPlays.ts",
+        "src/server/events/eventWrite.ts",
+        "src/server/routes/groups.ts",
+        "src/server/groups/publicSummary.ts",
+        "src/server/routes/seasons.ts",
+        "src/server/routes/events.ts",
+        "src/common/servedGameRules.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "scoring-game"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 3,
+      "guards": [],
+      "faults": [
+        "not-saved",
+        "wrong-data"
+      ],
+      "manual": false,
+      "spec": "scoring/game-rules/lock",
+      "file": "e2e/tests/scoring/game-rules/lock.e2e.ts"
+    },
+    {
+      "id": "scoring/game-rules/lock#older-app-updates",
+      "title": "A game's rules lock at its first pitch, refuse stale saves, re-apply for an administrator and are served to readers",
+      "kind": "e2e",
+      "covers": [
+        "src/server/gameRules/**",
+        "src/server/routes/gameRules.ts",
+        "src/server/events/postPlays.ts",
+        "src/server/events/eventWrite.ts",
+        "src/server/routes/groups.ts",
+        "src/server/groups/publicSummary.ts",
+        "src/server/routes/seasons.ts",
+        "src/server/routes/events.ts",
+        "src/common/servedGameRules.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "scoring-game"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 3,
+      "guards": [],
+      "faults": [
+        "not-saved",
+        "wrong-data"
+      ],
+      "manual": false,
+      "spec": "scoring/game-rules/lock",
+      "file": "e2e/tests/scoring/game-rules/lock.e2e.ts"
+    },
+    {
+      "id": "scoring/game-rules/lock#reapply-by-admin",
+      "title": "A game's rules lock at its first pitch, refuse stale saves, re-apply for an administrator and are served to readers",
+      "kind": "e2e",
+      "covers": [
+        "src/server/gameRules/**",
+        "src/server/routes/gameRules.ts",
+        "src/server/events/postPlays.ts",
+        "src/server/events/eventWrite.ts",
+        "src/server/routes/groups.ts",
+        "src/server/groups/publicSummary.ts",
+        "src/server/routes/seasons.ts",
+        "src/server/routes/events.ts",
+        "src/common/servedGameRules.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "scoring-game"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 3,
+      "guards": [],
+      "faults": [
+        "not-saved",
+        "wrong-data"
+      ],
+      "manual": false,
+      "spec": "scoring/game-rules/lock",
+      "file": "e2e/tests/scoring/game-rules/lock.e2e.ts"
+    },
+    {
+      "id": "scoring/game-rules/lock#served-to-readers",
+      "title": "A game's rules lock at its first pitch, refuse stale saves, re-apply for an administrator and are served to readers",
+      "kind": "e2e",
+      "covers": [
+        "src/server/gameRules/**",
+        "src/server/routes/gameRules.ts",
+        "src/server/events/postPlays.ts",
+        "src/server/events/eventWrite.ts",
+        "src/server/routes/groups.ts",
+        "src/server/groups/publicSummary.ts",
+        "src/server/routes/seasons.ts",
+        "src/server/routes/events.ts",
+        "src/common/servedGameRules.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "scoring-game"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 3,
+      "guards": [],
+      "faults": [
+        "not-saved",
+        "wrong-data"
+      ],
+      "manual": false,
+      "spec": "scoring/game-rules/lock",
+      "file": "e2e/tests/scoring/game-rules/lock.e2e.ts"
+    },
+    {
+      "id": "scoring/game-rules/lock#stale-rules-refused",
+      "title": "A game's rules lock at its first pitch, refuse stale saves, re-apply for an administrator and are served to readers",
+      "kind": "e2e",
+      "covers": [
+        "src/server/gameRules/**",
+        "src/server/routes/gameRules.ts",
+        "src/server/events/postPlays.ts",
+        "src/server/events/eventWrite.ts",
+        "src/server/routes/groups.ts",
+        "src/server/groups/publicSummary.ts",
+        "src/server/routes/seasons.ts",
+        "src/server/routes/events.ts",
+        "src/common/servedGameRules.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "scoring-game"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 3,
+      "guards": [],
+      "faults": [
+        "not-saved",
+        "wrong-data"
+      ],
+      "manual": false,
+      "spec": "scoring/game-rules/lock",
+      "file": "e2e/tests/scoring/game-rules/lock.e2e.ts"
+    },
+    {
       "id": "scoring/layout/device-matrix#desktop-widths",
       "title": "The scoring layout follows a continuous desktop resize across its breakpoints",
       "kind": "e2e",

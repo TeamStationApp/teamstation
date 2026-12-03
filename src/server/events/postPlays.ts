@@ -48,6 +48,13 @@ import type { ValkeyCache } from '../cache/valkeyCache'
 import { lockGameTeams } from '../db/advisoryLocks'
 import { atomic } from '../db/atomic'
 import type { Database, EventsTable } from '../db/database'
+import {
+  lockGameRules,
+  releaseGameRules,
+  rulesChanged,
+  storesScoring
+} from '../gameRules/lock'
+import { lockedRulesOf } from '../gameRules/lockedRules'
 import { resolvedFenceDistance } from '../games/fenceDistance'
 import { scoringActivitySql } from '../games/scoringActivity'
 import { radarSettings } from '../nodeSettings'
@@ -232,6 +239,9 @@ export interface PostOptions {
 /** The refusal of a post made against the game before its last reset. */
 export const RESET_SINCE_READ = 'This game was reset since it was read'
 
+/** The refusal of a post folded under other rules than the game's locked ones. */
+export const RULES_CHANGED = "This game's rules changed since it was opened"
+
 /**
  * Writes a checked post to a game: the plays, the half's outs on each half's
  * last play, the credits' team ids, the line score, the at-bat in progress
@@ -242,6 +252,12 @@ export const RESET_SINCE_READ = 'This game was reset since it was read'
  * answer last, in the post's transaction, before it announces: where a queued
  * post's `Idempotency-Key` keeps it. It sees a pregame at-bat as stored,
  * since the answer folds it only after the commit.
+ *
+ * The post that first leaves the game storing something scored locks its
+ * rules: the ones it was folded with when it carries readable ones, else
+ * what the game resolves to. A later post whose rules fold otherwise is
+ * refused as stale (`reason: 'rulesChanged'`) with the locked rules, before
+ * any write; one that leaves nothing scored releases them.
  *
  * A live post that leaves more than the pregame lineups names the plays it
  * wrote as the public reads them too, in the same pass as its answer, and the
@@ -317,6 +333,8 @@ export async function postGamePlays<A extends PostAnswer = 'all'>(
         'play_generation',
         'scoring_mutation',
         'scoring_authorship',
+        'locked_rules',
+        'locked_at',
         // The rest of what a list shows of the game (`listFieldsChanged`).
         'linescore',
         'start_at',
@@ -663,6 +681,30 @@ export async function postGamePlays<A extends PostAnswer = 'all'>(
         live ? body.currentPlay : undefined
       ) as CurrentPlay | null
     }
+    // The rules the game folds with. A post whose rules fold otherwise than
+    // the locked ones was folded under other rules: its sender reads the game
+    // again, and the refusal carries the locked rules to rebuild under. The
+    // first post that leaves something scored locks the rules it was folded
+    // with (or, posting none, what the game resolves to), with the division
+    // snapshot the game resolves to, never the post's; one that leaves
+    // nothing scored, the first pitch taken back, releases them, so the game
+    // may swap sides and locks afresh at its next first pitch. So this post's
+    // own replay below folds with the rules the game holds after it.
+    const locked = lockedRulesOf(gameId, game)
+    if (
+      locked != null &&
+      body.rules != null &&
+      rulesChanged(locked, body.rules)
+    )
+      throw conflict(RULES_CHANGED, {
+        stale: true,
+        reason: 'rulesChanged',
+        rules: locked
+      })
+    const scored = storesScoring(next.plays, next.currentPlay)
+    if (locked == null && scored)
+      await lockGameRules(trx, gameId, body.rules ?? null, game)
+    else if (locked != null && !scored) await releaseGameRules(trx, gameId)
     // The game's `event_players` as this post finds them, read at most once.
     let playersRead: Promise<GamePlayerRow[]> | undefined
     const playersBefore = async (): Promise<GamePlayerRow[]> =>
@@ -816,7 +858,9 @@ export async function postGamePlays<A extends PostAnswer = 'all'>(
       gameId,
       homeTeamId: game.home_team_id,
       awayTeamId: game.away_team_id,
-      plays
+      plays,
+      // Locked above, under the row lock, whenever this write leaves plays.
+      rulesLocked: true
     }
     if (live) {
       await upsertGameEvents(trx, { ...write, remove: body.remove ?? [] })

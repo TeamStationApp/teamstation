@@ -9,11 +9,19 @@ export interface BoxStep {
   box: ReplayBoxScore
 }
 
-/** Rebuild from stamped actions; never substitute the final-game stat totals. */
+/**
+ * Rebuild from stamped actions; never substitute the final-game stat totals.
+ * The actions fold with the rules the game's detail serves, Baseball without.
+ */
 export function boxTimeline(
   game: Pick<
     GameDetail,
-    'id' | 'awayTeamId' | 'homeTeamId' | 'awayTeamName' | 'homeTeamName'
+    | 'id'
+    | 'awayTeamId'
+    | 'homeTeamId'
+    | 'awayTeamName'
+    | 'homeTeamName'
+    | 'rules'
   >,
   stored: StoredGame
 ): BoxStep[] {
