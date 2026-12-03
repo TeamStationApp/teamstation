@@ -126,6 +126,8 @@ export interface LeaguesTable {
   /** Feet from home plate to the fence, for divisions that do not set their own. */
   fence_distance_ft: number | null
   spectator_access: Generated<'team' | 'league'>
+  /** Its stored Game Rules `{preset?, overrides?}`, or null for none (136gameRules). */
+  game_rules: Json | null
   /**
    * A SafeSport Local Affiliated Organization, bound by the MAAPP. Set by the
    * league's own administrators (051guardiansAndAccounts).
@@ -172,6 +174,8 @@ export interface DivisionsTable {
   /** Feet from home plate to the fence. Null takes the league's. */
   fence_distance_ft: number | null
   spectator_access: Generated<'team' | 'division'>
+  /** Its stored Game Rules `{preset?, overrides?}`, or null for none (136gameRules). */
+  game_rules: Json | null
   created_at: Timestamp
   updated_at: Timestamp
 }
@@ -189,6 +193,10 @@ export interface SeasonsTable {
   timezone: string
   created_at: Timestamp
   updated_at: Timestamp
+  /** Its stored Game Rules `{preset?, overrides?}`, or null for none (136gameRules). */
+  game_rules: Json | null
+  /** The rules for games between two of its divisions, or null for none. */
+  division_pairs: Json | null
 }
 
 /** Where a team row came from. */
@@ -199,6 +207,8 @@ export interface TeamsTable {
   player_name_privacy: Generated<string | null>
   /** Its own Playing Time Rules, or null to follow its division's. */
   playing_time_rules: Json | null
+  /** Its own stored Game Rules `{preset?, overrides?}`, or null for none (136gameRules). */
+  game_rules: Json | null
   id: string
   league_id: Generated<string | null>
   locality: Json | null
@@ -379,6 +389,19 @@ export interface GamesTable {
   pregame: Json | null
   /** Feet from home plate to the fence. Null takes the division's. */
   fence_distance_ft: number | null
+  /** The game's own stored Game Rules: a preset, overrides and choices (136gameRules). */
+  game_rules: Json | null
+  /**
+   * The `GameRulesForGame` the game folds with since it first stored anything
+   * scored, or null while it has stored nothing scored.
+   */
+  locked_rules: Json | null
+  locked_at: Timestamp | null
+  /** Each side's division and class when the rules were locked: history, not references. */
+  home_division_id: string | null
+  away_division_id: string | null
+  home_division_class: string | null
+  away_division_class: string | null
   /** When the starting lineup was taken as the teams' defaults. */
   lineup_started_at: Timestamp | null
   /** A sha256 of both sides' lineups after the last live post. */

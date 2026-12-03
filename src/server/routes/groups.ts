@@ -34,6 +34,7 @@ import { asPlayerNamePrivacy } from '../../common/playerNamePrivacy'
 import { asPlayingTimeRules } from '../../common/playingTimeRules'
 import type { PublicGroup } from '../../common/publicGroups'
 import { asRoleFlags } from '../../common/roles'
+import { checkStoredGameRules, sameJson } from '../../common/servedGameRules'
 import { asUserId } from '../../common/userId'
 import { adminScopes, roleScopes, visibleScopes } from '../access'
 import type { Actor } from '../auth/sessions'
@@ -41,6 +42,7 @@ import { lockKeys } from '../db/advisoryLocks'
 import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
 import type { GuardianInvitation } from '../email/sendMail'
+import { noteUnlockedGamesBelow } from '../gameRules/unlockedGames'
 import { createGroup } from '../groups/createGroup'
 import { setFollow } from '../groups/follows'
 import { storeGroupPhoto } from '../groups/groupPhoto'
@@ -1185,7 +1187,7 @@ export function groupRoutes(
           : undefined
         const held = await trx
           .selectFrom(table)
-          .select('player_name_privacy')
+          .select(['player_name_privacy', 'game_rules'])
           .where('id', '=', ref.id)
           .executeTakeFirst()
         if (privacy !== undefined && privacy !== held?.player_name_privacy) {
@@ -1221,6 +1223,28 @@ export function groupRoutes(
             })
             .where('id', '=', ref.id)
             .execute()
+        }
+        if (Object.hasOwn(req.body ?? {}, 'gameRules')) {
+          // A league's, a division's or a team's preset and overrides,
+          // cleaned strictly: a bad preset, switch or value, or a game's
+          // choices, is a 400. Null, or neither field, is none set here.
+          const stored =
+            req.body.gameRules === null
+              ? null
+              : clean(checkStoredGameRules, req.body.gameRules)
+          const gameRules =
+            stored == null || Object.keys(stored).length === 0 ? null : stored
+          await trx
+            .updateTable(table)
+            .set({
+              game_rules: gameRules == null ? null : JSON.stringify(gameRules),
+              updated_at: clock.now()
+            })
+            .where('id', '=', ref.id)
+            .execute()
+          // Every game below it not locked yet is served other rules now.
+          if (!sameJson(held?.game_rules ?? null, gameRules))
+            await noteUnlockedGamesBelow(trx, ref, clock.now())
         }
         if (ref.kind !== 'division' && req.body?.locality != null) {
           const locality = clean(asLocality, req.body.locality)

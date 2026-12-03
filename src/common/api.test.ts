@@ -26,6 +26,7 @@ import {
   asScopeGrant,
   asSession,
   asStandingsRow,
+  liveEventsBody,
   planRefusal,
   type RequestOptions,
   type SaveLineupsBody,
@@ -33,6 +34,12 @@ import {
   type TimedRequest
 } from './api'
 import { HttpError, isUpdateRequired } from './errors'
+import {
+  BASEBALL_GAME_RULES,
+  type GameRulesForGame,
+  rulesForGame
+} from './gameRules/forGame'
+import { PRESETS } from './gameRules/presets'
 import { GAME_SOCKET_PROTOCOL, PROTOCOL_HEADER } from './gameSocket'
 import { asGumboPlay } from './gumboPlay'
 import { asNodeAccount } from './nodeAdministration'
@@ -5893,5 +5900,111 @@ describe('the request deadline', function () {
     expect(asChatKind('leagueUmpires')).equals('leagueUmpires')
     expect(asChatKind('leagueOrg')).equals('leagueOrg')
     expect(() => asChatKind('leagueReferees')).throws()
+  })
+})
+
+describe('a game’s rules', function () {
+  const ipride: GameRulesForGame = rulesForGame({
+    homeRules: { presetId: 'ipride.C', rules: PRESETS['ipride.C'].rules },
+    awayRules: { presetId: 'ipride.C', rules: PRESETS['ipride.C'].rules },
+    divisions: {
+      home: { id: 'div_c', class: 'C' },
+      away: { id: 'div_c', class: 'C' }
+    }
+  })
+  const detail = {
+    id: 'gam_1',
+    nonMemberView: false,
+    awayTeamId: 'tem_owls',
+    homeTeamId: 'tem_hawks',
+    awayTeamName: 'Demo Owls',
+    homeTeamName: 'Demo Hawks',
+    divisionId: null,
+    startAt: '2026-05-10T18:00:00Z',
+    venue: null,
+    status: 'scheduled',
+    homeScore: null,
+    awayScore: null,
+    videos: [],
+    ingestStatus: 'none',
+    ingestMessage: null
+  }
+  const answer = {
+    locked: true,
+    rules: ipride,
+    summary: 'Count starts 1-1',
+    divisions: ipride.divisions
+  }
+
+  it('reads a game detail’s rules, and leaves them out when absent or not valid', function () {
+    expect(asGameDetail({ ...detail, rules: ipride }).rules).deep.equals(ipride)
+    expect(asGameDetail(detail)).not.to.have.property('rules')
+    expect(
+      asGameDetail({ ...detail, rules: { ...ipride, presetId: 'cricket' } })
+    ).not.to.have.property('rules')
+    expect(asGameDetail({ ...detail, rules: null })).not.to.have.property(
+      'rules'
+    )
+  })
+
+  it('posts the rules a change was folded with, and none for a change without them', function () {
+    expect(
+      liveEventsBody({ plays: [], remove: [], rules: BASEBALL_GAME_RULES })
+    ).to.have.deep.property('rules', BASEBALL_GAME_RULES)
+    expect(liveEventsBody({ plays: [], remove: [] })).not.to.have.property(
+      'rules'
+    )
+  })
+
+  it('reads, sets and re-applies a game’s rules at their paths, and cleans each answer', async function () {
+    const { fetch, calls } = stubFetch(200, answer)
+    const client = new TeamStationClient({ baseUrl: 'http://x/api/v1', fetch })
+    expect(await client.gameRules('gam 1')).deep.equals(answer)
+    expect(
+      await client.setGameRuleChoices('gam 1', { homeRuns: 'lower' })
+    ).deep.equals(answer)
+    expect(
+      await client.setGameRules('gam 1', { preset: 'ipride.C' })
+    ).deep.equals(answer)
+    expect(await client.setGameRules('gam 1', null)).deep.equals(answer)
+    expect(await client.reapplyGameRules('gam 1')).deep.equals(answer)
+    expect(
+      calls.map(call => [
+        call.method,
+        call.url,
+        call.body === undefined ? undefined : JSON.parse(call.body)
+      ])
+    ).deep.equals([
+      ['GET', 'http://x/api/v1/games/gam%201/rules', undefined],
+      [
+        'PUT',
+        'http://x/api/v1/games/gam%201/rules/choices',
+        { homeRuns: 'lower' }
+      ],
+      [
+        'PUT',
+        'http://x/api/v1/games/gam%201/rules',
+        { gameRules: { preset: 'ipride.C' } }
+      ],
+      ['PUT', 'http://x/api/v1/games/gam%201/rules', { gameRules: null }],
+      ['POST', 'http://x/api/v1/games/gam%201/rules/reapply', undefined]
+    ])
+  })
+
+  it('refuses an answer whose rules do not clean', async function () {
+    const client = new TeamStationClient({
+      baseUrl: 'http://x/api/v1',
+      fetch: stubFetch(200, {
+        ...answer,
+        rules: { ...ipride, homeRunLimit: { home: -1, away: 1 } }
+      }).fetch
+    })
+    let failure: unknown
+    try {
+      await client.gameRules('gam_1')
+    } catch (error) {
+      failure = error
+    }
+    expect(failure).to.be.instanceOf(Error)
   })
 })

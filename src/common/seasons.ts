@@ -10,7 +10,14 @@ import {
 } from 'cleaners'
 
 import { asAccountName } from './accountSettings'
+import { asDivisionPairs, type DivisionPair } from './gameRules/pairs'
+import { asStoredGameRules, type StoredGameRules } from './gameRules/stored'
 import { asCalendarDate, isRecord } from './groupCreation'
+import {
+  asServedGameRules,
+  checkDivisionPairs,
+  checkStoredGameRules
+} from './servedGameRules'
 
 /**
  * A season (`szn_`) belongs to a league and groups the league's divisions
@@ -65,16 +72,48 @@ export type SeasonPage = ReturnType<typeof asSeasonPage>
  * One season (`GET /seasons/:seasonId`, and every season write's answer), with
  * its league and whether the reader may manage it.
  */
-export const asSeasonDetail = asObject({
+const cleanSeasonDetail = asObject({
   ...asSeasonSummary.shape,
   league: asObject({
     id: asString,
     name: asString,
     logoUrl: asNullable(asString)
   }),
-  canManage: asBoolean
+  canManage: asBoolean,
+  /**
+   * The Game Rules the season stores itself, for its administrators only:
+   * null is none set here, so it follows its league's.
+   */
+  gameRules: (raw: unknown): StoredGameRules | null | undefined =>
+    raw === undefined
+      ? undefined
+      : raw === null
+        ? null
+        : asStoredGameRules(raw),
+  /**
+   * The rules for games between two of its divisions, for its administrators
+   * only: a pair is kept and served only while both its divisions are in
+   * the season. Null is none.
+   */
+  divisionPairs: (raw: unknown): DivisionPair[] | null | undefined =>
+    raw === undefined ? undefined : raw === null ? null : asDivisionPairs(raw),
+  /**
+   * The Game Rules the season resolves to (its league's, then its own), with
+   * where each switch came from. Left out when the answer carries none, or
+   * none this app can read.
+   */
+  resolvedGameRules: asServedGameRules
 })
-export type SeasonDetail = ReturnType<typeof asSeasonDetail>
+export type SeasonDetail = ReturnType<typeof cleanSeasonDetail>
+
+/** A season's detail; a rules field the answer does not carry is left out. */
+export function asSeasonDetail(raw: unknown): SeasonDetail {
+  const detail = cleanSeasonDetail(raw)
+  if (detail.gameRules === undefined) delete detail.gameRules
+  if (detail.divisionPairs === undefined) delete detail.divisionPairs
+  if (detail.resolvedGameRules === undefined) delete detail.resolvedGameRules
+  return detail
+}
 
 /** The body of `POST /seasons`. */
 export interface CreateSeason {
@@ -91,6 +130,10 @@ export interface UpdateSeason {
   startsOn?: string
   endsOn?: string
   timezone?: string
+  /** The season's own preset and overrides; null clears them. */
+  gameRules?: StoredGameRules | null
+  /** Every division pair the season keeps, replacing the stored ones; null clears them. */
+  divisionPairs?: DivisionPair[] | null
 }
 
 function asTimezone(raw: unknown): string {
@@ -141,5 +184,18 @@ export function asUpdateSeason(raw: unknown): UpdateSeason {
   if (raw.endsOn !== undefined) fields.endsOn = asSeasonDate(raw.endsOn)
   checkDateOrder(fields.startsOn, fields.endsOn)
   if (raw.timezone !== undefined) fields.timezone = asTimezone(raw.timezone)
+  if (raw.gameRules !== undefined) {
+    // A season's preset and overrides, strictly: a bad preset, switch or
+    // value, or a game's choices, is refused. Null, or neither, clears them.
+    const stored =
+      raw.gameRules === null ? null : checkStoredGameRules(raw.gameRules)
+    fields.gameRules =
+      stored == null || Object.keys(stored).length === 0 ? null : stored
+  }
+  // Strictly too; a pair naming a division outside the season is the
+  // route's to drop (`seasonPairs`), not a bad value.
+  if (raw.divisionPairs !== undefined)
+    fields.divisionPairs =
+      raw.divisionPairs === null ? null : checkDivisionPairs(raw.divisionPairs)
   return fields
 }
