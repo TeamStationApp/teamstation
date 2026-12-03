@@ -110,7 +110,8 @@ export default defineHarness({
   ],
   stack: 'isolated',
   fixtures: ['coach-game'],
-  exclusive: false,
+  // The scenario sets `api-hang` on the whole stack.
+  exclusive: true,
   surfaces: {
     'ios-app': {
       // The scoring screen draws in 3D: a GPU, so a physical iPhone.

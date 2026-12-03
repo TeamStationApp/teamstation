@@ -11,7 +11,7 @@ import java.util.UUID
 import kotlin.concurrent.thread
 
 /**
- * The emulator tests' FCM, in debug builds only (`mobile/test/teamStationAppNotifications.e2e.ts`).
+ * The emulator tests' FCM, in debug builds only.
  * An emulator has no Firebase project, so a test hands the app what FCM would:
  *
  *     adb shell am broadcast -p app.teamstation.app -a app.teamstation.app.PUSH_DEBUG --es payload '<payload or push.jsonl record>'
