@@ -262,7 +262,8 @@ describe('the scoreboard store', function () {
     const hash = await store.readScoreboard('g1')
     expect(hash?.game).equals(undefined)
     expect(hash?.watcher?.state).deep.equals({ pitchSpeed: 81 })
-    expect(heard).has.length(1)
+    // The clear's notice comes through pub/sub, after the write answers.
+    expect(await messages(1)).has.length(1)
     expect((await store.clearGame('g1', S, 7)).kind).equals('closed')
     expect((await store.clearGame('g2', S, 1)).kind).equals('closed')
     expect(await store.exists('g2')).equals(false)
