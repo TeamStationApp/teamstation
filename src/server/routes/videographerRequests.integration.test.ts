@@ -25,7 +25,7 @@ describe('videographer requests', function () {
   const ASSISTANT = 108
   const SCOREKEEPER = 109
   const VIDEOGRAPHER = 110
-  const SEASON_COACH = 111
+  const DIVISION_COACH = 111
   const AWAY_MEMBER = 112
   const BOTH_TEAMS = 113
   const LEAVER = 114
@@ -46,7 +46,7 @@ describe('videographer requests', function () {
   const role = async (
     user: number,
     role: 'coach' | 'assistant' | 'scorekeeper' | 'videographer',
-    scope: { type: 'team' | 'season'; id: string }
+    scope: { type: 'team' | 'division'; id: string }
   ): Promise<void> => {
     await f.h.db
       .insertInto('scope_roles')
@@ -147,7 +147,7 @@ describe('videographer requests', function () {
       [ASSISTANT, 'Don Zimmer'],
       [SCOREKEEPER, 'Vin Scully'],
       [VIDEOGRAPHER, 'Bob Uecker'],
-      [SEASON_COACH, 'Tommy Lasorda'],
+      [DIVISION_COACH, 'Tommy Lasorda'],
       [AWAY_MEMBER, 'Cal Ripken'],
       [BOTH_TEAMS, 'Ozzie Smith'],
       [LEAVER, 'Curt Flood']
@@ -183,7 +183,7 @@ describe('videographer requests', function () {
     await role(ASSISTANT, 'assistant', { type: 'team', id: f.teamA })
     await role(SCOREKEEPER, 'scorekeeper', { type: 'team', id: f.teamA })
     await role(VIDEOGRAPHER, 'videographer', { type: 'team', id: f.teamA })
-    await role(SEASON_COACH, 'coach', { type: 'season', id: f.seasonA })
+    await role(DIVISION_COACH, 'coach', { type: 'division', id: f.divisionA })
     upcoming = await game(
       'gam_film_upcoming',
       new Date(Date.now() + 7 * 24 * 3600 * 1000)
@@ -222,7 +222,7 @@ describe('videographer requests', function () {
       userId: userIdOfGumbo(MEMBER)
     })
 
-    for (const user of [ADMIN, COACH, ASSISTANT, SEASON_COACH, SITE_ADMIN]) {
+    for (const user of [ADMIN, COACH, ASSISTANT, DIVISION_COACH, SITE_ADMIN]) {
       const item = (await inboxOf(user)).find(
         item => item.requestId === sent.id
       )

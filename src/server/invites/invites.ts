@@ -22,20 +22,20 @@ import { addToScope } from './people'
 /**
  * Invite codes: who may make one, what one is worth, and what redeeming does.
  *
- * An invite is scoped to a league, a season or a team, and may only be made by
+ * An invite is scoped to a league, a division or a team, and may only be made by
  * somebody who administers that scope — which, because rights inherit
  * downwards, means a league admin can invite to any of its teams and a team
  * admin only to their own.
  *
  * Redeeming makes a plain **member** of that level, never an editor: a team
- * invite a member of the team, a season invite a member of the season, a
+ * invite a member of the team, a division invite a member of the division, a
  * league invite a member of the league, the same kind of member at every
  * level, who reaches every team below it as a team member does
  * (`addToScope`). Somebody who already has stronger access — a coach, a
  * parent on the roster — keeps it: redeeming is a floor, not a setting.
  */
 
-export type InviteScopeType = 'league' | 'season' | 'team'
+export type InviteScopeType = 'league' | 'division' | 'team'
 
 export interface Invite {
   id: string
@@ -168,12 +168,12 @@ export function mayInvite(scopes: AdminScopes): boolean {
   return (
     scopes.isAdmin ||
     scopes.leagueIds.size > 0 ||
-    scopes.seasonIds.size > 0 ||
+    scopes.divisionIds.size > 0 ||
     scopes.teamIds.size > 0
   )
 }
 
-/** Whether this person administers one particular league, season or team. */
+/** Whether this person administers one particular league, division or team. */
 export function mayInviteTo(
   scopes: AdminScopes,
   scopeType: InviteScopeType,
@@ -181,7 +181,7 @@ export function mayInviteTo(
 ): boolean {
   if (scopes.isAdmin) return true
   if (scopeType === 'league') return scopes.leagueIds.has(scopeId)
-  if (scopeType === 'season') return scopes.seasonIds.has(scopeId)
+  if (scopeType === 'division') return scopes.divisionIds.has(scopeId)
   return scopes.teamIds.has(scopeId)
 }
 
@@ -194,8 +194,8 @@ export async function scopeName(
   const table =
     scopeType === 'league'
       ? 'leagues'
-      : scopeType === 'season'
-        ? 'seasons'
+      : scopeType === 'division'
+        ? 'divisions'
         : 'teams'
   const row = await db
     .selectFrom(table)
@@ -359,12 +359,12 @@ export async function alreadyInScope(
       .executeTakeFirst()
     return row != null
   }
-  if (invite.scopeType === 'season') {
+  if (invite.scopeType === 'division') {
     const row = await db
-      .selectFrom('season_members')
+      .selectFrom('division_members')
       .select(['id'])
       .where('user_id', '=', userId)
-      .where('season_id', '=', invite.scopeId)
+      .where('division_id', '=', invite.scopeId)
       .executeTakeFirst()
     return row != null
   }

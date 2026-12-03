@@ -722,7 +722,7 @@ async function moveUmpireNotifications(
  * The surviving row takes the better of the two names.
  *
  * Which row survives is decided by how much history is on it, and the row a
- * scorer used all season is usually the one somebody typed as a bare first
+ * scorer used all division is usually the one somebody typed as a bare first
  * name. So the fuller history and the fuller name are often on different rows,
  * and closing one into the other turned `Carson Kelly` into `Carson` on eight
  * children at once.

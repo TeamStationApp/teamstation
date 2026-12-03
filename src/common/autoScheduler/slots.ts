@@ -1,19 +1,19 @@
+import { MINUTE_STEP } from '../divisionScheduling'
 import {
   addDays,
+  divisionWindows,
   fieldWindows,
   intersect,
   mergeIntervals,
-  seasonWindows,
   wallInstant,
   weekdayOf
 } from '../fieldAvailability'
 import { gameCalendarDay } from '../gameTime'
-import { MINUTE_STEP } from '../seasonScheduling'
 import type { FieldSize } from '../venues'
+import { divisionFields } from './divisionZones'
 import { firstNonZero } from './score'
-import { seasonFields } from './seasonZones'
 import { finishSteps } from './steps'
-import type { EngineInput, EngineSeason } from './types'
+import type { EngineDivision, EngineInput } from './types'
 
 export const MINUTE = 60_000
 export const DAY = 86_400_000
@@ -35,16 +35,16 @@ export interface GamePoint {
   timeOfDay: number
 }
 
-/** A start a season's game could take on a field. */
+/** A start a division's game could take on a field. */
 export interface Slot extends GamePoint {
-  /** Its position in the season's slots, earliest first. */
+  /** Its position in the division's slots, earliest first. */
   index: number
-  seasonId: string
+  divisionId: string
   fieldId: string
   size: FieldSize
   start: number
   end: number
-  /** The other run seasons that need a size this field also sets up as. */
+  /** The other run divisions that need a size this field also sets up as. */
   scarcity: number
   /**
    * Whether it starts a whole number of games (and buffers) after its open
@@ -53,8 +53,8 @@ export interface Slot extends GamePoint {
   onGrid: boolean
 }
 
-/** Time a field is open to a season on one date. */
-export interface SeasonWindow {
+/** Time a field is open to a division on one date. */
+export interface DivisionWindow {
   fieldId: string
   date: string
   start: number
@@ -62,7 +62,7 @@ export interface SeasonWindow {
 }
 
 /**
- * How a season's field time divides, counted in back-to-back games: by part
+ * How a division's field time divides, counted in back-to-back games: by part
  * of the day and by weekday. A team's games are balanced against this mix.
  */
 export interface Supply {
@@ -71,10 +71,10 @@ export interface Supply {
   weekdays: number[]
 }
 
-/** Everything a season can be given: its slots, open time and mix. */
-export interface SeasonSlots {
+/** Everything a division can be given: its slots, open time and mix. */
+export interface DivisionSlots {
   slots: Slot[]
-  windows: SeasonWindow[]
+  windows: DivisionWindow[]
   supply: Supply
 }
 
@@ -90,7 +90,7 @@ export function alignUp(instant: number): number {
 
 /**
  * Reads instants as calendar points in a zone: the zone of the field a game
- * is on, since a season is only dates and each field keeps its own time.
+ * is on, since a division is only dates and each field keeps its own time.
  */
 export class LocalClock {
   private readonly cutoffs = new Map<string, [number, number]>()
@@ -131,69 +131,69 @@ export class LocalClock {
 }
 
 /**
- * The first date a season may still get a game on a field in a zone: its
+ * The first date a division may still get a game on a field in a zone: its
  * first day, or, once it is under way, that zone's today.
  */
 export function firstOpenDate(
-  season: EngineSeason,
+  division: EngineDivision,
   notBefore: number,
   timezone: string
 ): string {
   const today = gameCalendarDay(new Date(notBefore).toISOString(), timezone)
-  return today > season.settings.startsOn ? today : season.settings.startsOn
+  return today > division.settings.startsOn ? today : division.settings.startsOn
 }
 
 /**
- * Every start a season's game can take on the run's fields: each field that
- * sets up as its size, each date of the season that isn't a blackout, and
+ * Every start a division's game can take on the run's fields: each field that
+ * sets up as its size, each date of the division that isn't a blackout, and
  * every 5-minute step where the whole game fits inside both the field's
- * open time and the season's window. A season is only dates, so its days,
+ * open time and the division's window. A division is only dates, so its days,
  * blackouts and windows are read in the zone of each field, as the field's
  * own hours are, and two fields in different zones each keep their own.
  * Zones in use are offset from UTC by whole multiples of five minutes, so a
  * 5-minute step in UTC is one on the wall clock as well.
  */
-export function seasonSlots(
+export function divisionSlots(
   input: EngineInput,
-  season: EngineSeason,
+  division: EngineDivision,
   clock: LocalClock
-): SeasonSlots {
-  return finishSteps(seasonSlotsSteps(input, season, clock))
+): DivisionSlots {
+  return finishSteps(divisionSlotsSteps(input, division, clock))
 }
 
-export function* seasonSlotsSteps(
+export function* divisionSlotsSteps(
   input: EngineInput,
-  season: EngineSeason,
+  division: EngineDivision,
   clock: LocalClock
-): Generator<void, SeasonSlots> {
-  const { settings } = season
+): Generator<void, DivisionSlots> {
+  const { settings } = division
   const gameMs = settings.gameMinutes * MINUTE
   const stride = gameMs + settings.bufferMinutes * MINUTE
   const blackouts = new Set(settings.blackouts)
-  const fields = seasonFields(input.fields, settings)
+  const fields = divisionFields(input.fields, settings)
 
   const slots: Slot[] = []
-  const windows: SeasonWindow[] = []
+  const windows: DivisionWindow[] = []
   const supply: Supply = {
     games: 0,
     timeOfDay: [0, 0, 0],
     weekdays: [0, 0, 0, 0, 0, 0, 0]
   }
   for (const field of fields) {
-    const scarcity = input.seasons.filter(
+    const scarcity = input.divisions.filter(
       other =>
-        other.id !== season.id &&
-        seasonFields([field], other.settings).length > 0
+        other.id !== division.id &&
+        divisionFields([field], other.settings).length > 0
     ).length
     const { timezone } = field.availability
     for (
-      let date = firstOpenDate(season, input.notBefore, timezone);
+      let date = firstOpenDate(division, input.notBefore, timezone);
       date <= settings.endsOn;
       date = addDays(date, 1)
     ) {
       yield
       if (blackouts.has(date)) continue
-      const open = seasonWindows(settings.windows, timezone, date)
+      const open = divisionWindows(settings.windows, timezone, date)
       if (open.length === 0) continue
       const fieldOpen = fieldWindows(field.availability, date)
       if (fieldOpen.length === 0) continue
@@ -216,7 +216,7 @@ export function* seasonSlotsSteps(
           slots.push({
             ...clock.pointOn(date, at, timezone),
             index: 0,
-            seasonId: season.id,
+            divisionId: division.id,
             fieldId: field.id,
             size: settings.fieldSize,
             start: at,

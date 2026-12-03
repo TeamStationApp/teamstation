@@ -5,11 +5,11 @@ import { calendarDateText } from '../../common/groupCreation'
 import { makeId } from '../../common/ids'
 import {
   type UmpireCertification,
+  type UmpireDivision,
   type UmpireLevel,
   umpireLevelName,
   type UmpirePerson,
   umpirePositions,
-  type UmpireSeason,
   type UmpireTypeCount
 } from '../../common/umpires'
 import { localDate } from '../../common/umpireTime'
@@ -34,8 +34,8 @@ export async function levels(
       eb
         .exists(
           eb
-            .selectFrom('season_umpire_requirements')
-            .select('season_id')
+            .selectFrom('division_umpire_requirements')
+            .select('division_id')
             .whereRef('level_id', '=', 'umpire_levels.id')
         )
         .$castTo<boolean>()
@@ -100,9 +100,9 @@ export async function removeLevel(
       db
         .selectFrom('games')
         .innerJoin(
-          'season_umpire_requirements as r',
-          'r.season_id',
-          'games.season_id'
+          'division_umpire_requirements as r',
+          'r.division_id',
+          'games.division_id'
         )
         .select('games.id')
         .where('r.level_id', '=', id)
@@ -110,31 +110,33 @@ export async function removeLevel(
     .execute()
   await db.deleteFrom('umpire_levels').where('id', '=', id).execute()
 }
-/** Whether a season is current or upcoming: it ends today or later, its time. */
-function seasonCurrent(
-  season: { ends_on: unknown; timezone: string },
+/** Whether a division is current or upcoming: it ends today or later, its time. */
+function divisionCurrent(
+  division: { ends_on: unknown; timezone: string },
   now: number
 ): boolean {
-  return calendarDateText(season.ends_on)! >= localDate(now, season.timezone)
+  return (
+    calendarDateText(division.ends_on)! >= localDate(now, division.timezone)
+  )
 }
 /**
- * The league's season ids: those `requirements` lists, current and upcoming,
+ * The league's division ids: those `requirements` lists, current and upcoming,
  * and those that have ended.
  */
-export async function leagueSeasons(
+export async function leagueDivisions(
   db: Kysely<Database>,
   leagueId: string,
   now: number
 ): Promise<{ current: Set<string>; ended: Set<string> }> {
   const rows = await db
-    .selectFrom('seasons')
+    .selectFrom('divisions')
     .select(['id', 'ends_on', 'timezone'])
     .where('league_id', '=', leagueId)
     .execute()
   const current = new Set<string>()
   const ended = new Set<string>()
   for (const row of rows)
-    (seasonCurrent(row, now) ? current : ended).add(row.id)
+    (divisionCurrent(row, now) ? current : ended).add(row.id)
   return { current, ended }
 }
 export async function requirements(
@@ -142,35 +144,43 @@ export async function requirements(
   leagueId: string,
   now: number,
   media?: MediaContext
-): Promise<UmpireSeason[]> {
+): Promise<UmpireDivision[]> {
   const rows = await db
-    .selectFrom('seasons')
-    .leftJoin('season_umpire_requirements as r', 'r.season_id', 'seasons.id')
+    .selectFrom('divisions')
+    .leftJoin(
+      'division_umpire_requirements as r',
+      'r.division_id',
+      'divisions.id'
+    )
     .leftJoin('umpire_levels as l', 'l.id', 'r.level_id')
-    .leftJoin('season_umpire_priorities as p', 'p.season_id', 'seasons.id')
-    .innerJoin('leagues', 'leagues.id', 'seasons.league_id')
+    .leftJoin(
+      'division_umpire_priorities as p',
+      'p.division_id',
+      'divisions.id'
+    )
+    .innerJoin('leagues', 'leagues.id', 'divisions.league_id')
     .select([
-      'seasons.id',
-      'seasons.name',
-      'seasons.logo_path',
+      'divisions.id',
+      'divisions.name',
+      'divisions.logo_path',
       'leagues.logo_path as league_logo_path',
-      'seasons.ends_on',
-      'seasons.timezone',
+      'divisions.ends_on',
+      'divisions.timezone',
       'r.level_id',
       'l.name as level_name',
       'p.position as priority'
     ])
-    .where('seasons.league_id', '=', leagueId)
-    // The league's season order first; seasons with none after, as before.
+    .where('divisions.league_id', '=', leagueId)
+    // The league's division order first; divisions with none after, as before.
     .orderBy('p.position', ob => ob.asc().nullsLast())
-    .orderBy('seasons.starts_on')
-    .orderBy('seasons.name')
+    .orderBy('divisions.starts_on')
+    .orderBy('divisions.name')
     .execute()
   const counts = await db
-    .selectFrom('season_umpire_type_requirements as c')
+    .selectFrom('division_umpire_type_requirements as c')
     .innerJoin('umpire_types as t', 't.id', 'c.type_id')
     .select([
-      'c.season_id',
+      'c.division_id',
       'c.type_id',
       'c.required_count',
       'c.optional_count'
@@ -180,7 +190,7 @@ export async function requirements(
     .orderBy('t.id')
     .execute()
   return rows
-    .filter(row => seasonCurrent(row, now))
+    .filter(row => divisionCurrent(row, now))
     .map(row => ({
       id: row.id,
       name: row.name,
@@ -196,7 +206,7 @@ export async function requirements(
               levelId: row.level_id,
               levelName: row.level_name!,
               types: counts
-                .filter(c => c.season_id === row.id)
+                .filter(c => c.division_id === row.id)
                 .map(c => ({
                   typeId: c.type_id,
                   required: c.required_count,
@@ -206,42 +216,42 @@ export async function requirements(
     }))
 }
 /**
- * Writes the league's season order, positions 1…N for `seasonIds`, and
- * clears the position of the league's other seasons.
+ * Writes the league's division order, positions 1…N for `divisionIds`, and
+ * clears the position of the league's other divisions.
  */
 export async function savePriority(
   db: Transaction<Database>,
   leagueId: string,
-  seasonIds: string[]
+  divisionIds: string[]
 ): Promise<void> {
   await db
-    .deleteFrom('season_umpire_priorities')
+    .deleteFrom('division_umpire_priorities')
     .where(
-      'season_id',
+      'division_id',
       'in',
-      db.selectFrom('seasons').select('id').where('league_id', '=', leagueId)
+      db.selectFrom('divisions').select('id').where('league_id', '=', leagueId)
     )
     .execute()
   await db
-    .insertInto('season_umpire_priorities')
-    .values(seasonIds.map((id, i) => ({ season_id: id, position: i + 1 })))
+    .insertInto('division_umpire_priorities')
+    .values(divisionIds.map((id, i) => ({ division_id: id, position: i + 1 })))
     .execute()
 }
 export async function applyRequirements(
   db: Transaction<Database>,
   leagueId: string,
-  body: { seasonIds?: unknown; levelId?: unknown; types?: unknown },
+  body: { divisionIds?: unknown; levelId?: unknown; types?: unknown },
   now: number
 ): Promise<void> {
   if (
-    !Array.isArray(body?.seasonIds) ||
-    body.seasonIds.length === 0 ||
-    body.seasonIds.length > 500 ||
-    body.seasonIds.some(id => typeof id !== 'string') ||
+    !Array.isArray(body?.divisionIds) ||
+    body.divisionIds.length === 0 ||
+    body.divisionIds.length > 500 ||
+    body.divisionIds.some(id => typeof id !== 'string') ||
     typeof body.levelId !== 'string' ||
     !Array.isArray(body.types)
   )
-    throw badRequest('Choose seasons, a level and type counts')
+    throw badRequest('Choose divisions, a level and type counts')
   await requireLevel(db, leagueId, body.levelId)
   const catalog = await types(db, leagueId)
   const ids = new Set<string>()
@@ -271,25 +281,27 @@ export async function applyRequirements(
     (await requirements(db, leagueId, now)).map(r => r.id)
   )
   const slots = umpirePositions(catalog, counts).map(p => p.slot)
-  for (const seasonId of new Set<string>(body.seasonIds)) {
-    if (!eligible.has(seasonId))
-      throw badRequest('Choose a current or upcoming season in this league')
+  for (const divisionId of new Set<string>(body.divisionIds)) {
+    if (!eligible.has(divisionId))
+      throw badRequest('Choose a current or upcoming division in this league')
     await db
-      .insertInto('season_umpire_requirements')
-      .values({ season_id: seasonId, level_id: body.levelId })
+      .insertInto('division_umpire_requirements')
+      .values({ division_id: divisionId, level_id: body.levelId })
       .onConflict(oc =>
-        oc.column('season_id').doUpdateSet({ level_id: body.levelId as string })
+        oc
+          .column('division_id')
+          .doUpdateSet({ level_id: body.levelId as string })
       )
       .execute()
     await db
-      .deleteFrom('season_umpire_type_requirements')
-      .where('season_id', '=', seasonId)
+      .deleteFrom('division_umpire_type_requirements')
+      .where('division_id', '=', divisionId)
       .execute()
     await db
-      .insertInto('season_umpire_type_requirements')
+      .insertInto('division_umpire_type_requirements')
       .values(
         counts.map(c => ({
-          season_id: seasonId,
+          division_id: divisionId,
           type_id: c.typeId,
           required_count: c.required,
           optional_count: c.optional
@@ -301,7 +313,10 @@ export async function applyRequirements(
       .where(
         'game_id',
         'in',
-        db.selectFrom('games').select('id').where('season_id', '=', seasonId)
+        db
+          .selectFrom('games')
+          .select('id')
+          .where('division_id', '=', divisionId)
       )
     if (slots.length > 0) deletion = deletion.where('slot', 'not in', slots)
     await deletion.execute()
@@ -376,10 +391,14 @@ export async function peopleWithAccounts(
           'id',
           'in',
           db
-            .selectFrom('season_teams')
-            .innerJoin('seasons', 'seasons.id', 'season_teams.season_id')
+            .selectFrom('division_teams')
+            .innerJoin(
+              'divisions',
+              'divisions.id',
+              'division_teams.division_id'
+            )
             .select('team_id')
-            .where('seasons.league_id', '=', leagueId)
+            .where('divisions.league_id', '=', leagueId)
         )
       ])
     )
@@ -401,14 +420,16 @@ export async function peopleWithAccounts(
     .select('user_id')
     .where('league_id', '=', leagueId)
     .execute()
-  const seasonMembers = await db
-    .selectFrom('season_members')
-    .innerJoin('seasons', 'seasons.id', 'season_members.season_id')
+  const divisionMembers = await db
+    .selectFrom('division_members')
+    .innerJoin('divisions', 'divisions.id', 'division_members.division_id')
     .select('user_id')
-    .where('seasons.league_id', '=', leagueId)
+    .where('divisions.league_id', '=', leagueId)
     .execute()
   const initial = new Set(
-    [...members, ...leagueMembers, ...seasonMembers].map(m => canon(m.user_id))
+    [...members, ...leagueMembers, ...divisionMembers].map(m =>
+      canon(m.user_id)
+    )
   )
   const links = await db
     .selectFrom('user_links')
@@ -420,7 +441,7 @@ export async function peopleWithAccounts(
     if (initial.has(canon(l.user_id))) population.add(canon(l.related_user_id))
     if (initial.has(canon(l.related_user_id))) population.add(canon(l.user_id))
   }
-  // Whoever holds a role on the league, one of its seasons or one of its
+  // Whoever holds a role on the league, one of its divisions or one of its
   // teams, its administrators included, so one may grant themselves; their
   // relatives come in only by their own ties.
   const roleHolders = await db
@@ -433,12 +454,12 @@ export async function peopleWithAccounts(
           eb('scope_id', '=', leagueId)
         ]),
         eb.and([
-          eb('scope_type', '=', 'season'),
+          eb('scope_type', '=', 'division'),
           eb(
             'scope_id',
             'in',
             db
-              .selectFrom('seasons')
+              .selectFrom('divisions')
               .select('id')
               .where('league_id', '=', leagueId)
           )
@@ -629,9 +650,9 @@ export async function revoke(
       'in',
       db
         .selectFrom('games')
-        .innerJoin('seasons', 'seasons.id', 'games.season_id')
+        .innerJoin('divisions', 'divisions.id', 'games.division_id')
         .select('games.id')
-        .where('seasons.league_id', '=', leagueId)
+        .where('divisions.league_id', '=', leagueId)
         .where('games.status', '!=', 'final')
     )
     .execute()

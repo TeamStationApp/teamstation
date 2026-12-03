@@ -106,7 +106,7 @@ describe('needs --json', function () {
       id: 'platform/dump-world/sign-in',
       file: 'e2e/tests/platform/dump-world/sign-in.e2e.ts',
       stack: 'isolated',
-      fixtures: ['coach-season-dump'],
+      fixtures: ['coach-division-dump'],
       scenarios: ['coach-sees-team'],
       surfaces: {
         'web-chromium': {

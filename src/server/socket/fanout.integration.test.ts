@@ -117,7 +117,7 @@ describe('the game socket fan-out (U15)', function () {
   const scopeOf = (home: string, away: string): GameScope => ({
     homeTeamId: home,
     awayTeamId: away,
-    seasonId: null
+    divisionId: null
   })
 
   const feedOf = (retryMs: number): PostgresFeed => {
@@ -1081,7 +1081,7 @@ describe('the game socket fan-out (U15)', function () {
             {
               homeTeamId: game.home_team_id,
               awayTeamId: game.away_team_id,
-              seasonId: game.season_id
+              divisionId: game.division_id
             },
             loggedDb,
             log

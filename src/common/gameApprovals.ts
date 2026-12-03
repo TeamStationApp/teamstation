@@ -30,7 +30,7 @@ const asGameIntentBase = withEventMetadata(
   asObject({
     homeTeamId: asString,
     awayTeamId: asString,
-    seasonId: nullableText,
+    divisionId: nullableText,
     startAt: asString,
     venue: nullableText,
     outsideTournament: nullableText,
@@ -117,7 +117,7 @@ export type GameScheduleProposal = ReturnType<typeof asGameScheduleProposal>
 export interface GameIntent extends EventLocationFields {
   homeTeamId: string
   awayTeamId: string
-  seasonId: string | null
+  divisionId: string | null
   startAt: string
   venue: string | null
   outsideTournament: string | null
@@ -143,7 +143,7 @@ export interface GameRequestTerms {
   kind: 'game'
   game: GameIntent
   affectedTeamIds: string[]
-  hostSeasonIds: string[]
+  hostDivisionIds: string[]
   gameId: string | null
   expected: string | null
   previous: GameIntent | null
@@ -179,7 +179,7 @@ export function asGameTimezone(raw: unknown): string {
 }
 const requiredId = (value: unknown): string => {
   if (typeof value !== 'string' || value.length < 1 || value.length > 100)
-    throw new TypeError('Choose a valid team or season')
+    throw new TypeError('Choose a valid team or division')
   return value
 }
 const optionalText = (value: unknown, label: string): string | null => {
@@ -193,7 +193,7 @@ export function asGameProposal(raw: unknown): GameProposal {
     throw new TypeError('Enter game details')
   const sender = asGroupRef(raw.sender)
   if (sender.kind === 'league')
-    throw new TypeError('Choose the season that hosts this game')
+    throw new TypeError('Choose the division that hosts this game')
   const homeTeamId = requiredId(raw.game.homeTeamId)
   const awayTeamId = requiredId(raw.game.awayTeamId)
   if (homeTeamId === awayTeamId)
@@ -207,23 +207,25 @@ export function asGameProposal(raw: unknown): GameProposal {
   )
     throw new TypeError('Choose a valid date, time and timezone')
   asCalendarDate(raw.game.startAt.slice(0, 10))
-  if (raw.game.seasonId === undefined)
-    throw new TypeError('Choose a season or explicitly select an outside game')
+  if (raw.game.divisionId === undefined)
+    throw new TypeError(
+      'Choose a division or explicitly select an outside game'
+    )
   if (
     typeof raw.idempotencyKey !== 'string' ||
     raw.idempotencyKey.length < 8 ||
     raw.idempotencyKey.length > 120
   )
     throw new TypeError('Sending needs a retry key')
-  const seasonId =
-    raw.game.seasonId == null ? null : requiredId(raw.game.seasonId)
+  const divisionId =
+    raw.game.divisionId == null ? null : requiredId(raw.game.divisionId)
   const outsideTournament = optionalText(
     raw.game.outsideTournament,
     'Outside tournament label'
   )
-  if (seasonId != null && outsideTournament != null)
+  if (divisionId != null && outsideTournament != null)
     throw new TypeError(
-      'Outside tournament labels belong to games outside TeamStation seasons'
+      'Outside tournament labels belong to games outside TeamStation divisions'
     )
   if (
     raw.game.status != null &&
@@ -248,7 +250,7 @@ export function asGameProposal(raw: unknown): GameProposal {
       ...asEventLocationFields(raw.game, raw.game.startAt),
       homeTeamId,
       awayTeamId,
-      seasonId,
+      divisionId,
       startAt: new Date(raw.game.startAt).toISOString(),
       venue: optionalText(raw.game.venue, 'Venue'),
       outsideTournament,

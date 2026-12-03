@@ -26,7 +26,7 @@ import {
 export const PHONE = { width: 390, height: 844 }
 
 /** The Search tab field's accessibility label, its placeholder. */
-export const SEARCH_FIELD = 'Search leagues, seasons, teams and people'
+export const SEARCH_FIELD = 'Search leagues, divisions, teams and people'
 
 /**
  * The variable an older run copied its proving screenshots to. A run's
@@ -89,7 +89,7 @@ export function rowName(row: SearchRow): string {
 
 /** The kind pill a row reads. */
 export function rowKind(row: SearchRow): string | undefined {
-  return ['League', 'Season', 'Team', 'Person'].find(kind =>
+  return ['League', 'Division', 'Team', 'Person'].find(kind =>
     row.text.split('\n').some(line => line.trim() === kind)
   )
 }

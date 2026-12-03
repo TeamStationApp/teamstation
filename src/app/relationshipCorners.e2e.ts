@@ -45,17 +45,17 @@ async function main(): Promise<void> {
           {
             operation: 'attach',
             child: { kind: 'team', id: f.teamA },
-            parent: { kind: 'season', id: f.playoffs }
+            parent: { kind: 'division', id: f.playoffs }
           }
         ])
       )
     )
     const people = [
       [201, 'Babe Ruth', 'league', f.leagueA, 'admin'],
-      [202, 'Lou Gehrig', 'season', f.seasonA, 'admin'],
-      [203, 'Hank Aaron', 'season', f.playoffs, 'admin'],
+      [202, 'Lou Gehrig', 'division', f.divisionA, 'admin'],
+      [203, 'Hank Aaron', 'division', f.playoffs, 'admin'],
       [204, 'Willie Mays', 'team', f.teamA, 'admin'],
-      [205, 'Jackie Robinson', 'season', f.seasonB, 'admin'],
+      [205, 'Jackie Robinson', 'division', f.divisionB, 'admin'],
       [206, 'Roberto Clemente', 'team', f.teamB, 'admin'],
       [207, 'Ted Williams', 'team', f.teamA, 'scorekeeper']
     ] as const
@@ -128,11 +128,11 @@ async function main(): Promise<void> {
         'POST',
         '/game-requests',
         {
-          sender: { kind: 'season', id: f.seasonB },
+          sender: { kind: 'division', id: f.divisionB },
           game: {
             homeTeamId: home,
             awayTeamId: away,
-            seasonId: f.seasonB,
+            divisionId: f.divisionB,
             startAt: new Date(Date.UTC(2029, 6, ++sequence, 19)).toISOString(),
             venue: 'Demo Corner Field',
             outsideTournament: null,
@@ -163,9 +163,9 @@ async function main(): Promise<void> {
       published.push(request.game_id!)
       expect(
         await f.h.db
-          .selectFrom('season_teams')
+          .selectFrom('division_teams')
           .selectAll()
-          .where('season_id', '=', f.seasonB)
+          .where('division_id', '=', f.divisionB)
           .where('team_id', '=', f.teamA)
           .execute()
       ).length(0)
@@ -186,27 +186,27 @@ async function main(): Promise<void> {
     })
     await text(plain, 'Not found')
     lines.push(
-      'E6 PASS: league-only, regular-season-only, playoff-only and direct-team administrators independently accept a raw guest game; season-only sender records host/owned opponent consent; scorekeeper cannot decide; no enrollment is inferred'
+      'E6 PASS: league-only, regular-season-only, playoff-only and direct-team administrators independently accept a raw guest game; division-only sender records host/owned opponent consent; scorekeeper cannot decide; no enrollment is inferred'
     )
 
     const joinResponse = await f.h.request(
       'POST',
       '/relationship-requests',
       {
-        sender: { kind: 'season', id: f.seasonB },
+        sender: { kind: 'division', id: f.divisionB },
         kind: 'participation',
         teamId: f.teamA,
-        seasonId: f.seasonB,
+        divisionId: f.divisionB,
         idempotencyKey: 'corner-participation'
       },
       205
     )
     const joinId = ((await joinResponse.json()) as { id: string }).id
     await f.h.db
-      .insertInto('season_members')
+      .insertInto('division_members')
       .values({
         id: 'membership_corner_private_spectator',
-        season_id: f.seasonB,
+        division_id: f.divisionB,
         user_id: userIdOfGumbo(104)
       })
       .execute()
@@ -223,15 +223,15 @@ async function main(): Promise<void> {
         await f.h.request('GET', `/teams/${f.teamA}/roster`, undefined, 204)
       ).json()
     ).deep.equals(rosterBefore)
-    await host.goto(f.h.origin + `/groups/season/${f.seasonB}`, {
+    await host.goto(f.h.origin + `/groups/division/${f.divisionB}`, {
       waitUntil: 'domcontentloaded'
     })
     await press(host, 'Teams', 'tab')
     await text(host, 'Demo Hawks')
     await f.h.db
-      .updateTable('seasons')
-      .set({ spectator_access: 'season' })
-      .where('id', '=', f.seasonB)
+      .updateTable('divisions')
+      .set({ spectator_access: 'division' })
+      .where('id', '=', f.divisionB)
       .execute()
     await f.h.db
       .updateTable('leagues')
@@ -244,7 +244,7 @@ async function main(): Promise<void> {
       {
         name: 'Demo Corner External',
         external: true,
-        custodian: { kind: 'season', id: f.seasonB },
+        custodian: { kind: 'division', id: f.divisionB },
         locality: demoLocality,
         idempotencyKey: 'corner-external-team'
       },
@@ -272,10 +272,10 @@ async function main(): Promise<void> {
       nonMemberView: true,
       canScore: false
     })
-    await direct.goto(f.h.origin + `/groups/season/${f.seasonB}`, {
+    await direct.goto(f.h.origin + `/groups/division/${f.divisionB}`, {
       waitUntil: 'domcontentloaded'
     })
-    // The guest is on the season's schedule; its games are in 2029.
+    // The guest is on the division's schedule; its games are in 2029.
     await press(direct, 'All', 'tab')
     await text(direct, 'Demo Corner External')
     await direct.screenshot({
@@ -290,7 +290,7 @@ async function main(): Promise<void> {
       (
         await f.h.request(
           'DELETE',
-          `/seasons/${f.seasonB}/memberships/${f.teamA}`,
+          `/divisions/${f.divisionB}/memberships/${f.teamA}`,
           undefined,
           204
         )
@@ -312,9 +312,9 @@ async function main(): Promise<void> {
     await text(host, 'Demo Hawks')
     expect(
       await f.h.db
-        .selectFrom('season_teams')
+        .selectFrom('division_teams')
         .select('team_id')
-        .where('season_id', '=', f.seasonB)
+        .where('division_id', '=', f.divisionB)
         .where('team_id', '=', f.teamA)
         .where('active', '=', true)
         .execute()
@@ -332,7 +332,7 @@ async function main(): Promise<void> {
     await press(direct, 'Accept invitation')
     await text(direct, 'Accepted')
     lines.push(
-      'E19 PASS: competition entry/exit preserves every game and grants no private access to another host matchup or spectator roster; exit ends active season membership while Teams retains the historical participant and Schedule retains its games; a new raw guest invite remains available after exit'
+      'E19 PASS: competition entry/exit preserves every game and grants no private access to another host matchup or spectator roster; exit ends active division membership while Teams retains the historical participant and Schedule retains its games; a new raw guest invite remains available after exit'
     )
 
     const pending = await sendGame(stub, f.teamA)
@@ -373,7 +373,7 @@ async function main(): Promise<void> {
     ).length(1)
     expect(
       await f.h.db
-        .selectFrom('season_teams')
+        .selectFrom('division_teams')
         .selectAll()
         .where('team_id', '=', stub)
         .execute()
@@ -401,7 +401,7 @@ async function main(): Promise<void> {
       await externalAdmin.evaluate(() => document.body.innerText)
     ).not.includes('Accept invitation')
     lines.push(
-      'E10 PASS: a season-originated game needing two unrelated team consents is shared; one team decline closes the proposal in the other team’s independent browser context'
+      'E10 PASS: a division-originated game needing two unrelated team consents is shared; one team decline closes the proposal in the other team’s independent browser context'
     )
     const raceId = await sendGame()
     const league = pages[4]
@@ -430,8 +430,8 @@ async function main(): Promise<void> {
       'E21 PASS: coordinated real concurrent approvals return the same single published ID; independent direct and inherited-admin browser contexts observe the committed terminal result'
     )
 
-    for (const [label, seasonId, senderId, day] of [
-      ['Regular fixture', f.seasonA, 202, 20],
+    for (const [label, divisionId, senderId, day] of [
+      ['Regular fixture', f.divisionA, 202, 20],
       ['Playoff fixture', f.playoffs, 203, 21],
       ['Outside classic', null, 204, 22]
     ] as const) {
@@ -440,17 +440,17 @@ async function main(): Promise<void> {
         '/game-requests',
         {
           sender:
-            seasonId == null
+            divisionId == null
               ? { kind: 'team', id: f.teamA }
-              : { kind: 'season', id: seasonId },
+              : { kind: 'division', id: divisionId },
           game: {
             homeTeamId: f.teamA,
             awayTeamId: f.standaloneTeam,
-            seasonId,
+            divisionId,
             startAt: new Date(Date.UTC(2029, 6, day, 19)).toISOString(),
             venue: label,
             outsideTournament:
-              seasonId == null ? 'Demo off-platform classic' : null,
+              divisionId == null ? 'Demo off-platform classic' : null,
             status: 'scheduled'
           },
           idempotencyKey: `corner-combined-${day}`
@@ -467,10 +467,10 @@ async function main(): Promise<void> {
       const stored = await f.h.db
         .selectFrom('group_requests')
         .innerJoin('games', 'games.id', 'group_requests.game_id')
-        .select('games.season_id')
+        .select('games.division_id')
         .where('group_requests.id', '=', id)
         .executeTakeFirstOrThrow()
-      expect(stored.season_id).equals(seasonId)
+      expect(stored.division_id).equals(divisionId)
     }
     await direct.goto(f.h.origin + `/teams/${f.teamA}?tab=schedule`, {
       waitUntil: 'domcontentloaded'
@@ -490,17 +490,17 @@ async function main(): Promise<void> {
     await text(direct, 'Outside classic')
     await frameText(direct, 'Outside classic', 'end')
     await direct.screenshot({
-      path: join(artifacts!, 'team-season-and-external-games.png')
+      path: join(artifacts!, 'team-division-and-external-games.png')
     })
     lines.push(
-      'E7 PASS: accepted regular, playoff and explicitly outside-season games coexist on the same team; the outside game keeps season_id null despite both management parents'
+      'E7 PASS: accepted regular, playoff and explicitly outside-division games coexist on the same team; the outside game keeps division_id null despite both management parents'
     )
     const lostAuthority = await sendGame()
     expect(
       (
         await f.h.request(
           'PUT',
-          `/manage/season/${f.seasonB}/people/${userIdOfGumbo(205)}/roles`,
+          `/manage/division/${f.divisionB}/people/${userIdOfGumbo(205)}/roles`,
           { admin: false, flags: [] },
           105
         )
@@ -543,7 +543,7 @@ async function main(): Promise<void> {
     await press(direct, 'Accept invitation')
     await text(direct, 'Accepted')
     lines.push(
-      'E21 PASS: revoked season-only proposer loses pending details; stale hosting authorization cannot publish; a fresh proposal from a current host administrator publishes with team consent'
+      'E21 PASS: revoked division-only proposer loses pending details; stale hosting authorization cannot publish; a fresh proposal from a current host administrator publishes with team consent'
     )
     await applyParents(
       f.h.db,
@@ -575,7 +575,7 @@ async function main(): Promise<void> {
     })
     await text(direct, 'Canceled')
     await text(direct, 'Withdrawal — Demo Hawks withdrew')
-    await replacementHost.goto(f.h.origin + `/groups/season/${f.seasonB}`, {
+    await replacementHost.goto(f.h.origin + `/groups/division/${f.divisionB}`, {
       waitUntil: 'domcontentloaded'
     })
     await press(replacementHost, 'Schedule', 'tab')

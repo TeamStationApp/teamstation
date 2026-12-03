@@ -28,7 +28,7 @@ import {
   previewRequested,
   requested,
   RESULT,
-  SHORT_SEASON_LINES,
+  SHORT_DIVISION_LINES,
   WORKER
 } from '../../../rigs/schedule/autoScheduler'
 
@@ -413,7 +413,7 @@ export default defineHarness({
         `Solver limit: the server sent ${sent.join(', ')} ms; the build ran with ${WORLD_LIMIT_MS} ms`
       ])
       await ctx.checkpoint('proven', {
-        expect: SHORT_SEASON_LINES.map(text => ({ text, timeout: 30_000 })),
+        expect: SHORT_DIVISION_LINES.map(text => ({ text, timeout: 30_000 })),
         readBack: async () => {
           expect(sent).lengthOf(1)
           expect(built.limits.length).greaterThan(0)
@@ -466,7 +466,7 @@ export default defineHarness({
             expect(stored.options[0].games.length).equals(
               Number(best[1].replace(/,/g, ''))
             )
-          // Short seasons each say they stopped at the limit.
+          // Short divisions each say they stopped at the limit.
           const text = await bodyText(web)
           expect(text.split(TIME_LIMIT_LINE).length - 1).greaterThan(0)
         }

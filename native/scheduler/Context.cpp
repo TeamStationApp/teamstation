@@ -1,5 +1,5 @@
 // The slots and the starting occupancy of a run: slots.ts, context.ts,
-// seasonZones.ts and feasibility.ts.
+// divisionZones.ts and feasibility.ts.
 #include <algorithm>
 #include <set>
 #include <tuple>
@@ -62,7 +62,7 @@ std::vector<Interval> fieldWindows(const Availability& availability,
                            : hoursOn(period->hours, day, zone);
 }
 
-std::vector<Interval> seasonWindows(const std::vector<WindowPeriod>& periods,
+std::vector<Interval> divisionWindows(const std::vector<WindowPeriod>& periods,
                                     const ZoneOffsets& zone, int day) {
   const WindowPeriod* period = periodOn(periods, day);
   return period == nullptr ? std::vector<Interval>{}
@@ -104,10 +104,10 @@ bool contains(const std::vector<int>& values, int value) {
   return std::find(values.begin(), values.end(), value) != values.end();
 }
 
-// seasonZones: the selected fields' zones, or the first field's, or UTC.
-std::vector<std::string> seasonZones(const Input& input,
+// divisionZones: the selected fields' zones, or the first field's, or UTC.
+std::vector<std::string> divisionZones(const Input& input,
                                      const Settings& settings) {
-  std::vector<const Field*> selected = seasonFields(input, settings);
+  std::vector<const Field*> selected = divisionFields(input, settings);
   if (selected.empty() && !input.fields.empty())
     selected.push_back(&input.fields.front());
   std::vector<std::string> zones;
@@ -119,30 +119,30 @@ std::vector<std::string> seasonZones(const Input& input,
   return zones;
 }
 
-int firstOpenDate(const Season& season, Instant notBefore,
+int firstOpenDate(const Division& division, Instant notBefore,
                   const ZoneOffsets& zone) {
-  return std::max(calendarDay(notBefore, zone), season.settings.startsOn);
+  return std::max(calendarDay(notBefore, zone), division.settings.startsOn);
 }
 
-void seasonSlots(const Input& input, const Season& season, int seasonIndex,
-                 LocalClock& clock, SeasonContext& out) {
-  const Settings& settings = season.settings;
+void divisionSlots(const Input& input, const Division& division, int divisionIndex,
+                 LocalClock& clock, DivisionContext& out) {
+  const Settings& settings = division.settings;
   const Instant gameMs = settings.gameMinutes * kMinute;
   const Instant stride = gameMs + settings.bufferMinutes * kMinute;
   const std::set<int> blackouts(settings.blackouts.begin(),
                                 settings.blackouts.end());
-  const std::vector<const Field*> fields = seasonFields(input, settings);
+  const std::vector<const Field*> fields = divisionFields(input, settings);
   for (const Field* field : fields) {
     int scarcity = 0;
-    for (const Season& other : input.seasons)
-      if (other.id != season.id && contains(other.settings.fieldIds, field->id) &&
+    for (const Division& other : input.divisions)
+      if (other.id != division.id && contains(other.settings.fieldIds, field->id) &&
           contains(field->sizes, other.settings.fieldSize))
         ++scarcity;
     const ZoneOffsets& zone = input.zone(field->availability.timezone);
-    for (int day = firstOpenDate(season, input.notBefore, zone);
+    for (int day = firstOpenDate(division, input.notBefore, zone);
          day <= settings.endsOn; ++day) {
       if (blackouts.count(day) > 0) continue;
-      const std::vector<Interval> open = seasonWindows(settings.windows, zone, day);
+      const std::vector<Interval> open = divisionWindows(settings.windows, zone, day);
       if (open.empty()) continue;
       const std::vector<Interval> fieldOpen =
           fieldWindows(field->availability, zone, day);
@@ -161,7 +161,7 @@ void seasonSlots(const Input& input, const Season& season, int seasonIndex,
         for (Instant at = first; at + gameMs <= interval.end; at += kStep) {
           Slot slot;
           slot.point = clock.pointOn(day, at, zone);
-          slot.season = seasonIndex;
+          slot.division = divisionIndex;
           slot.field = field->id;
           slot.size = settings.fieldSize;
           slot.start = at;
@@ -185,22 +185,22 @@ void seasonSlots(const Input& input, const Season& season, int seasonIndex,
     out.slots[i].index = static_cast<int>(i);
 }
 
-void groupSlots(SeasonContext& season) {
+void groupSlots(DivisionContext& division) {
   std::map<std::tuple<int, int, int>, int> groups;
-  for (const Slot& slot : season.slots) {
+  for (const Slot& slot : division.slots) {
     const auto key = std::make_tuple(slot.field, slot.point.day, slot.point.timeOfDay);
     auto found = groups.find(key);
     if (found == groups.end()) {
-      found = groups.emplace(key, static_cast<int>(season.groups.size())).first;
-      season.groups.push_back({found->second, {}});
+      found = groups.emplace(key, static_cast<int>(division.groups.size())).first;
+      division.groups.push_back({found->second, {}});
     }
-    season.groups[found->second].slots.push_back(slot.index);
+    division.groups[found->second].slots.push_back(slot.index);
   }
 }
 
 }  // namespace
 
-std::vector<const Field*> seasonFields(const Input& input,
+std::vector<const Field*> divisionFields(const Input& input,
                                        const Settings& settings) {
   std::vector<const Field*> out;
   for (const Field& field : input.fields)
@@ -231,9 +231,9 @@ GamePoint LocalClock::pointOn(int day, Instant instant, const ZoneOffsets& zone)
   return {day, weekdayOf(day), timeOfDay(day, instant, zone)};
 }
 
-const SeasonContext* RunContext::seasonOf(const std::string& id) const {
-  const auto found = seasonById.find(id);
-  return found == seasonById.end() ? nullptr : &seasons[found->second];
+const DivisionContext* RunContext::divisionOf(const std::string& id) const {
+  const auto found = divisionById.find(id);
+  return found == divisionById.end() ? nullptr : &divisions[found->second];
 }
 
 const Field* RunContext::fieldById(int field) const {
@@ -242,10 +242,10 @@ const Field* RunContext::fieldById(int field) const {
              : nullptr;
 }
 
-const std::string& RunContext::zoneOf(const SeasonContext& season,
+const std::string& RunContext::zoneOf(const DivisionContext& division,
                                       int field) const {
   const Field* found = fieldById(field);
-  return found != nullptr ? found->availability.timezone : season.zones.front();
+  return found != nullptr ? found->availability.timezone : division.zones.front();
 }
 
 std::shared_ptr<RunContext> buildContext(std::shared_ptr<Input> input) {
@@ -253,44 +253,44 @@ std::shared_ptr<RunContext> buildContext(std::shared_ptr<Input> input) {
   context->input = input;
   context->clock = std::make_shared<LocalClock>();
   LocalClock& clock = *context->clock;
-  context->seasons.resize(input->seasons.size());
-  for (size_t index = 0; index < input->seasons.size(); ++index) {
-    const Season& season = input->seasons[index];
-    SeasonContext& out = context->seasons[index];
+  context->divisions.resize(input->divisions.size());
+  for (size_t index = 0; index < input->divisions.size(); ++index) {
+    const Division& division = input->divisions[index];
+    DivisionContext& out = context->divisions[index];
     out.index = static_cast<int>(index);
-    out.season = &season;
-    out.teams = season.participants;
-    out.teams.insert(out.teams.end(), season.exhibitionTeams.begin(),
-                     season.exhibitionTeams.end());
-    out.zones = seasonZones(*input, season.settings);
-    out.bufferMs = season.settings.bufferMinutes * kMinute;
-    seasonSlots(*input, season, static_cast<int>(index), clock, out);
+    out.division = &division;
+    out.teams = division.participants;
+    out.teams.insert(out.teams.end(), division.exhibitionTeams.begin(),
+                     division.exhibitionTeams.end());
+    out.zones = divisionZones(*input, division.settings);
+    out.bufferMs = division.settings.bufferMinutes * kMinute;
+    divisionSlots(*input, division, static_cast<int>(index), clock, out);
     groupSlots(out);
     out.firstDay = INT32_MAX;
     for (const std::string& zone : out.zones)
       out.firstDay = std::min(
-          out.firstDay, firstOpenDate(season, input->notBefore, input->zone(zone)));
-    out.lastDay = season.settings.endsOn;
-    context->seasonById.emplace(season.id, static_cast<int>(index));
+          out.firstDay, firstOpenDate(division, input->notBefore, input->zone(zone)));
+    out.lastDay = division.settings.endsOn;
+    context->divisionById.emplace(division.id, static_cast<int>(index));
   }
-  for (SeasonContext& season : context->seasons) {
+  for (DivisionContext& division : context->divisions) {
     for (size_t i = 0; i < input->fixed.size(); ++i) {
       const FixedGame& game = input->fixed[i];
-      if (game.seasonId != season.season->id) continue;
-      season.fixed.push_back(
+      if (game.divisionId != division.division->id) continue;
+      division.fixed.push_back(
           {static_cast<int>(i),
-           clock.pointOf(game.start, input->zone(context->zoneOf(season, game.field)))});
+           clock.pointOf(game.start, input->zone(context->zoneOf(division, game.field)))});
     }
     if (input->hasWeeklyGames) {
       for (const WeeklyGame& game : input->weeklyGames)
-        if (game.seasonId == season.season->id)
-          season.weeklyGames.push_back(
+        if (game.divisionId == division.division->id)
+          division.weeklyGames.push_back(
               {game.teams,
-               clock.pointOf(game.start, input->zone(context->zoneOf(season, game.field)))});
+               clock.pointOf(game.start, input->zone(context->zoneOf(division, game.field)))});
     } else {
-      for (const FixedPoint& fixed : season.fixed) {
+      for (const FixedPoint& fixed : division.fixed) {
         const FixedGame& game = input->fixed[fixed.game];
-        season.weeklyGames.push_back({{game.home, game.away}, fixed.point});
+        division.weeklyGames.push_back({{game.home, game.away}, fixed.point});
       }
     }
   }
@@ -300,38 +300,38 @@ std::shared_ptr<RunContext> buildContext(std::shared_ptr<Input> input) {
   }
   context->hasRequired = input->hasRequired;
   for (const Matchup& matchup : input->required)
-    if (context->seasonById.count(matchup.seasonId) > 0)
+    if (context->divisionById.count(matchup.divisionId) > 0)
       context->required.push_back(matchup);
 
   const Occupancy occupancy(*context);
-  for (SeasonContext& season : context->seasons) {
-    season.fieldFree.resize(season.slots.size());
-    for (size_t i = 0; i < season.slots.size(); ++i)
-      season.fieldFree[i] = occupancy.fieldFits(season, season.slots[i]) ? 1 : 0;
-    // A required matchup may name a team outside the season's lists.
-    std::vector<int> teams = season.teams;
+  for (DivisionContext& division : context->divisions) {
+    division.fieldFree.resize(division.slots.size());
+    for (size_t i = 0; i < division.slots.size(); ++i)
+      division.fieldFree[i] = occupancy.fieldFits(division, division.slots[i]) ? 1 : 0;
+    // A required matchup may name a team outside the division's lists.
+    std::vector<int> teams = division.teams;
     for (const Matchup& matchup : context->required)
-      if (matchup.seasonId == season.season->id)
+      if (matchup.divisionId == division.division->id)
         for (const int team : {matchup.home, matchup.away})
           if (!contains(teams, team)) teams.push_back(team);
-    season.teamFree.assign(input->teams.size(), {});
+    division.teamFree.assign(input->teams.size(), {});
     for (const int team : teams) {
-      std::vector<uint8_t> free(season.slots.size());
-      for (size_t i = 0; i < season.slots.size(); ++i)
-        free[i] = occupancy.teamAvailability(season, team, season.slots[i]);
-      season.teamFree[team] = std::move(free);
+      std::vector<uint8_t> free(division.slots.size());
+      for (size_t i = 0; i < division.slots.size(); ++i)
+        free[i] = occupancy.teamAvailability(division, team, division.slots[i]);
+      division.teamFree[team] = std::move(free);
     }
   }
   return context;
 }
 
-int openSlots(const SeasonContext& season, int home, int away) {
-  const std::vector<uint8_t>* a = season.freeOf(home);
-  const std::vector<uint8_t>* b = season.freeOf(away);
+int openSlots(const DivisionContext& division, int home, int away) {
+  const std::vector<uint8_t>* a = division.freeOf(home);
+  const std::vector<uint8_t>* b = division.freeOf(away);
   if (a == nullptr || b == nullptr) return 0;
   int count = 0;
-  for (size_t i = 0; i < season.slots.size(); ++i)
-    count += season.fieldFree[i] & (*a)[i] & (*b)[i];
+  for (size_t i = 0; i < division.slots.size(); ++i)
+    count += division.fieldFree[i] & (*a)[i] & (*b)[i];
   return count;
 }
 
@@ -393,25 +393,25 @@ Occupancy::Occupancy(const RunContext& context) : context_(context) {
     for (const int team : booking.teams) bucketsOf(teams_, team).add(hold);
   }
   for (const FixedGame& game : input.fixed) {
-    const SeasonContext* season = context.seasonOf(game.seasonId);
+    const DivisionContext* division = context.divisionOf(game.divisionId);
     const Hold hold{id++, game.start, game.end, game.size,
-                    season != nullptr ? season->bufferMs : -1};
+                    division != nullptr ? division->bufferMs : -1};
     if (game.field >= 0) bucketsOf(fields_, game.field).add(hold);
     managerHolds({game.home, game.away}, hold, true);
     for (const int team : {game.home, game.away}) bucketsOf(teams_, team).add(hold);
-    if (season != nullptr) {
+    if (division != nullptr) {
       const int day =
           context.clock
-              ->pointOf(game.start, input.zone(context.zoneOf(*season, game.field)))
+              ->pointOf(game.start, input.zone(context.zoneOf(*division, game.field)))
               .day;
-      count(dayCounts_, *season, game.home, day, 1);
-      count(dayCounts_, *season, game.away, day, 1);
+      count(dayCounts_, *division, game.home, day, 1);
+      count(dayCounts_, *division, game.away, day, 1);
     }
   }
-  for (const SeasonContext& season : context.seasons)
-    for (const WeeklyPoint& game : season.weeklyGames)
+  for (const DivisionContext& division : context.divisions)
+    for (const WeeklyPoint& game : division.weeklyGames)
       for (const int team : game.teams)
-        count(weeklyCounts_, season, team, game.point.day, 1);
+        count(weeklyCounts_, division, team, game.point.day, 1);
 }
 
 void Occupancy::managerHolds(const std::vector<int>& teams, const Hold& hold,
@@ -436,40 +436,40 @@ DayBuckets& Occupancy::bucketsOf(std::unordered_map<int, DayBuckets>& map,
 
 void Occupancy::count(
     std::unordered_map<int, std::unordered_map<int64_t, int>>& counts,
-    const SeasonContext& season, int team, int day, int by) {
-  counts[team][static_cast<int64_t>(season.index) * 1'000'000 + day] += by;
+    const DivisionContext& division, int team, int day, int by) {
+  counts[team][static_cast<int64_t>(division.index) * 1'000'000 + day] += by;
 }
 
-int Occupancy::gamesOn(const SeasonContext& season, int team, int day) const {
+int Occupancy::gamesOn(const DivisionContext& division, int team, int day) const {
   const auto days = dayCounts_.find(team);
   if (days == dayCounts_.end()) return 0;
   const auto found =
-      days->second.find(static_cast<int64_t>(season.index) * 1'000'000 + day);
+      days->second.find(static_cast<int64_t>(division.index) * 1'000'000 + day);
   return found == days->second.end() ? 0 : found->second;
 }
 
-bool Occupancy::fieldFits(const SeasonContext& season, const Slot& slot) const {
+bool Occupancy::fieldFits(const DivisionContext& division, const Slot& slot) const {
   const auto buckets = fields_.find(slot.field);
   if (buckets == fields_.end()) return true;
   const Field* field = context_.fieldById(slot.field);
   const Instant switchMs = field == nullptr ? 0 : field->switchMinutes * kMinute;
   for (const Hold& hold : buckets->second.near(slot.start)) {
     const Instant switching = hold.size >= 0 && hold.size != slot.size ? switchMs : 0;
-    const Instant before = season.bufferMs + switching;
-    const Instant after = (hold.bufferMs >= 0 ? hold.bufferMs : season.bufferMs) + switching;
+    const Instant before = division.bufferMs + switching;
+    const Instant after = (hold.bufferMs >= 0 ? hold.bufferMs : division.bufferMs) + switching;
     if (hold.start < slot.end + after && slot.start < hold.end + before) return false;
   }
   return true;
 }
 
-uint8_t Occupancy::teamAvailability(const SeasonContext& season, int team,
+uint8_t Occupancy::teamAvailability(const DivisionContext& division, int team,
                                     const Slot& slot) const {
   const auto buckets = teams_.find(team);
   if (buckets != teams_.end())
     for (const Hold& hold : buckets->second.near(slot.start))
       if (hold.start < slot.end && slot.start < hold.end) return kBusy;
-  if (season.settings().doubleheaders == Doubleheaders::Never &&
-      gamesOn(season, team, slot.point.day) > 0)
+  if (division.settings().doubleheaders == Doubleheaders::Never &&
+      gamesOn(division, team, slot.point.day) > 0)
     return kBusy;
   const int manager = context_.input->managerOf(team);
   if (manager >= 0) {
@@ -484,42 +484,42 @@ uint8_t Occupancy::teamAvailability(const SeasonContext& season, int team,
   if (weekly != weeklyCounts_.end())
     for (int day = portion.first; day <= portion.last; ++day) {
       const auto found =
-          weekly->second.find(static_cast<int64_t>(season.index) * 1'000'000 + day);
+          weekly->second.find(static_cast<int64_t>(division.index) * 1'000'000 + day);
       if (found != weekly->second.end()) games += found->second;
     }
-  if (games >= weekPartMaximum(season.settings(), portion.weekend)) return kBusy;
+  if (games >= weekPartMaximum(division.settings(), portion.weekend)) return kBusy;
   return kFree;
 }
 
-bool Occupancy::fits(const SeasonContext& season, int home, int away,
+bool Occupancy::fits(const DivisionContext& division, int home, int away,
                      const Slot& slot) const {
-  return fieldFits(season, slot) && teamAvailability(season, home, slot) == kFree &&
-         teamAvailability(season, away, slot) == kFree;
+  return fieldFits(division, slot) && teamAvailability(division, home, slot) == kFree &&
+         teamAvailability(division, away, slot) == kFree;
 }
 
-void Occupancy::place(int64_t id, const SeasonContext& season, int home,
+void Occupancy::place(int64_t id, const DivisionContext& division, int home,
                       int away, const Slot& slot) {
-  const Hold hold{kPlacedId + id, slot.start, slot.end, slot.size, season.bufferMs};
+  const Hold hold{kPlacedId + id, slot.start, slot.end, slot.size, division.bufferMs};
   managerHolds({home, away}, hold, true);
   bucketsOf(fields_, slot.field).add(hold);
   bucketsOf(teams_, home).add(hold);
   bucketsOf(teams_, away).add(hold);
   for (auto* counts : {&dayCounts_, &weeklyCounts_}) {
-    count(*counts, season, home, slot.point.day, 1);
-    count(*counts, season, away, slot.point.day, 1);
+    count(*counts, division, home, slot.point.day, 1);
+    count(*counts, division, away, slot.point.day, 1);
   }
 }
 
-void Occupancy::unplace(int64_t id, const SeasonContext& season, int home,
+void Occupancy::unplace(int64_t id, const DivisionContext& division, int home,
                         int away, const Slot& slot) {
-  const Hold hold{kPlacedId + id, slot.start, slot.end, slot.size, season.bufferMs};
+  const Hold hold{kPlacedId + id, slot.start, slot.end, slot.size, division.bufferMs};
   managerHolds({home, away}, hold, false);
   bucketsOf(fields_, slot.field).remove(hold);
   bucketsOf(teams_, home).remove(hold);
   bucketsOf(teams_, away).remove(hold);
   for (auto* counts : {&dayCounts_, &weeklyCounts_}) {
-    count(*counts, season, home, slot.point.day, -1);
-    count(*counts, season, away, slot.point.day, -1);
+    count(*counts, division, home, slot.point.day, -1);
+    count(*counts, division, away, slot.point.day, -1);
   }
 }
 

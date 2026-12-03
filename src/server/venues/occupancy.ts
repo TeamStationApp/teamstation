@@ -24,7 +24,7 @@ export interface Booking {
   size: string | null
   homeTeamId: string
   awayTeamId: string
-  seasonId: string | null
+  divisionId: string | null
   start: number
   end: number
 }
@@ -70,7 +70,7 @@ export async function occupancy(
       'field_size',
       'home_team_id',
       'away_team_id',
-      'season_id',
+      'division_id',
       'start_at',
       'end_at'
     ])
@@ -108,7 +108,7 @@ export async function occupancy(
       size: row.field_size,
       homeTeamId: row.home_team_id,
       awayTeamId: row.away_team_id,
-      seasonId: row.season_id,
+      divisionId: row.division_id,
       start: row.start_at.getTime(),
       end
     })
@@ -168,7 +168,7 @@ export async function occupancy(
       size: game.fieldSize ?? null,
       homeTeamId: game.homeTeamId,
       awayTeamId: game.awayTeamId,
-      seasonId: game.seasonId,
+      divisionId: game.divisionId,
       start: start.getTime(),
       end
     }

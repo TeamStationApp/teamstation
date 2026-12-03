@@ -146,11 +146,11 @@ async function groupFacts(
 }
 
 /**
- * The most a team's seasons, and its leagues, take of its associations
+ * The most a team's divisions, and its leagues, take of its associations
  * line, well under the 1024 characters the client accepts: what does not
  * fit is counted as `+N more`.
  */
-export const ASSOCIATION_SEASONS_MAX = 360
+export const ASSOCIATION_DIVISIONS_MAX = 360
 export const ASSOCIATION_LEAGUES_MAX = 140
 /**
  * The most a person's associations line takes, as a team's does: the
@@ -158,12 +158,12 @@ export const ASSOCIATION_LEAGUES_MAX = 140
  * newest first, then `+N more`.
  */
 export const PERSON_ASSOCIATIONS_MAX =
-  ASSOCIATION_SEASONS_MAX + ASSOCIATION_LEAGUES_MAX
+  ASSOCIATION_DIVISIONS_MAX + ASSOCIATION_LEAGUES_MAX
 
 /**
- * Each group's associations line: a team's seasons (newest first) and
- * leagues, at most `ASSOCIATION_SEASONS_MAX` and `ASSOCIATION_LEAGUES_MAX`
- * characters of each; a season's league; a league's city.
+ * Each group's associations line: a team's divisions (newest first) and
+ * leagues, at most `ASSOCIATION_DIVISIONS_MAX` and `ASSOCIATION_LEAGUES_MAX`
+ * characters of each; a division's league; a league's city.
  */
 async function associationsOf(
   db: Kysely<Database>,
@@ -172,7 +172,7 @@ async function associationsOf(
   const out = new Map<string, string>()
   const teams = groups.filter(group => group.kind === 'team')
   const leagueIds = [...new Set(groups.flatMap(group => group.leagueId ?? []))]
-  const [leagueRows, seasonRows] = await Promise.all([
+  const [leagueRows, divisionRows] = await Promise.all([
     leagueIds.length === 0
       ? []
       : db
@@ -189,13 +189,13 @@ async function associationsOf(
         }>`
           select x.team_id, s.name, l.name as league
             from (
-              select season_id, team_id from season_team_parents
+              select division_id, team_id from division_team_parents
                 where team_id = any(${teams.map(team => team.id)}::text[])
               union
-              select season_id, team_id from season_teams
+              select division_id, team_id from division_teams
                 where active and team_id = any(${teams.map(team => team.id)}::text[])
             ) x
-            join seasons s on s.id = x.season_id
+            join divisions s on s.id = x.division_id
             left join leagues l on l.id = s.league_id
             order by s.starts_on desc, s.ends_on desc, s.name, s.id
         `
@@ -203,14 +203,14 @@ async function associationsOf(
           .then(result => result.rows)
   ])
   const leagues = new Map(leagueRows.map(row => [row.id, row.name]))
-  const seasonsOf = new Map<
+  const divisionsOf = new Map<
     string,
     Array<{ name: string; league: string | null }>
   >()
-  for (const row of seasonRows) {
-    const held = seasonsOf.get(row.team_id) ?? []
+  for (const row of divisionRows) {
+    const held = divisionsOf.get(row.team_id) ?? []
     held.push({ name: row.name, league: row.league })
-    seasonsOf.set(row.team_id, held)
+    divisionsOf.set(row.team_id, held)
   }
   for (const group of groups) {
     const key = `${group.kind}:${group.id}`
@@ -220,20 +220,20 @@ async function associationsOf(
     }
     const league =
       group.leagueId == null ? undefined : leagues.get(group.leagueId)
-    if (group.kind === 'season') {
+    if (group.kind === 'division') {
       out.set(key, league == null ? '' : shortened(league))
       continue
     }
-    const seasons = seasonsOf.get(group.id) ?? []
+    const divisions = divisionsOf.get(group.id) ?? []
     out.set(
       key,
       [
         listedNames(
-          seasons.map(season => season.name),
-          ASSOCIATION_SEASONS_MAX
+          divisions.map(division => division.name),
+          ASSOCIATION_DIVISIONS_MAX
         ),
         listedNames(
-          [league, ...seasons.map(season => season.league)],
+          [league, ...divisions.map(division => division.league)],
           ASSOCIATION_LEAGUES_MAX
         )
       ]

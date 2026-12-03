@@ -37,14 +37,14 @@ import { leagueTint, personTint, teamTint } from './components/teamTile'
  * new-message picker, while the league's plain member reads `Cal R`; Josh
  * Smith and Josh Staumont both read `Josh S`, told apart by their
  * affiliation lines; every person, team and league tile sits on its tint;
- * Lakeshore's season, which has no picture, draws the league's; a Demo
+ * Lakeshore's division, which has no picture, draws the league's; a Demo
  * Hawks practice names its coach in full for the league administrator and
- * short for the member; and the season's coach reads a player Demo Owls
+ * short for the member; and the division's coach reads a player Demo Owls
  * holds only by an open add short, with no guardian of his.
  *
  * Run once with `TS_DISPLAY_BEFORE=1` on the base branch for the before
  * screenshots, asserting the labels it shows (`Cal R`, `Josh Sm` /
- * `Josh St`, no lines, initials for the season; D8 and D9 run only after),
+ * `Josh St`, no lines, initials for the division; D8 and D9 run only after),
  * and again without it:
  *
  *   npm run build.web
@@ -212,7 +212,7 @@ async function scrollTo(page: Page, text: string): Promise<void> {
 
 async function main(): Promise<void> {
   await mkdir(artifacts!, { recursive: true })
-  // Chat, as the server serves it, for the picker and the season's chats.
+  // Chat, as the server serves it, for the picker and the division's chats.
   const f = await groupFixture(resolve('dist'), undefined, chat.mountChat)
   const { db, tokens, origin } = f.h
   const world = await seedDisplayNames(f)
@@ -248,8 +248,8 @@ async function main(): Promise<void> {
   }
   const LEAGUE_PEOPLE = `/groups/league/${f.leagueA}?tab=people`
   const HAWKS = `/teams/${f.teamA}?tab=team`
-  const SEASON = `/groups/season/${f.seasonA}?tab=teams`
-  const SEASON_PEOPLE = `/groups/season/${f.seasonA}?tab=people`
+  const DIVISION = `/groups/division/${f.divisionA}?tab=teams`
+  const DIVISION_PEOPLE = `/groups/division/${f.divisionA}?tab=people`
   const PRACTICE = `/games/${world.practice}?tab=info`
 
   try {
@@ -309,27 +309,27 @@ async function main(): Promise<void> {
     await shot('team-roster')
     console.log('D4 PASS: the roster reads Josh Smith', guardians)
 
-    // D7. Lakeshore's season, which has no picture, on its page.
-    await open(SEASON, 'Demo Hawks')
-    const seasonTile = await tileBeside(page, 'Demo Regular', 'baseball')
-    await shot('season-picture')
+    // D7. Lakeshore's division, which has no picture, on its page.
+    await open(DIVISION, 'Demo Hawks')
+    const divisionTile = await tileBeside(page, 'Demo Regular', 'baseball')
+    await shot('division-picture')
     if (before) {
-      expect(seasonTile.pictures).deep.equals([])
-      expect(seasonTile.letters).deep.equals(['DR'])
+      expect(divisionTile.pictures).deep.equals([])
+      expect(divisionTile.letters).deep.equals(['DR'])
     } else {
-      expect(seasonTile.pictures.length).greaterThan(0)
-      expect(seasonTile.letters).deep.equals([])
+      expect(divisionTile.pictures.length).greaterThan(0)
+      expect(divisionTile.letters).deep.equals([])
     }
     // And its chats, in the chat list.
     await open('/chat', 'Demo Regular')
     const chatRows = '[aria-label*="Demo Regular"]'
     expect(await page.$$(chatRows)).length.greaterThan(0)
     const chatPicture = await picturesOf(page, 'baseball', chatRows)
-    await shot('season-chat')
+    await shot('division-chat')
     if (before) expect(chatPicture).deep.equals([])
     else expect(chatPicture.length).greaterThan(0)
     console.log(
-      `D7 PASS: the season draws ${before ? 'its initials' : 'the league picture'} on its page and in chat`
+      `D7 PASS: the division draws ${before ? 'its initials' : 'the league picture'} on its page and in chat`
     )
 
     // D6 (Derek). Cal Ripken's, Demo Hawks' and a league's tiles.
@@ -351,10 +351,10 @@ async function main(): Promise<void> {
     }
     if (!before) {
       await note(`# ${new Date().toISOString()} display names tile colours`)
-      await open(SEASON, 'Demo Owls')
+      await open(DIVISION, 'Demo Owls')
       await tile(
         'Derek Jeter',
-        `Demo Hawks on the season's teams, teamTint(${f.teamA})`,
+        `Demo Hawks on the division's teams, teamTint(${f.teamA})`,
         'DH',
         teamTint(f.teamA),
         '[aria-label="Open Demo Hawks"]'
@@ -404,7 +404,7 @@ async function main(): Promise<void> {
     // D3 and D5. Barry Larkin, a member with no role, reads the public
     // labels: Cal R, and two Josh S told apart by their lines. Nobody is on
     // a league's list only for playing: the Joshes are its members here,
-    // and no longer once D5 is done, for D9's season list.
+    // and no longer once D5 is done, for D9's division list.
     const joshes = [JOSH_SMITH, JOSH_STAUMONT].map(userIdOfGumbo)
     await f.h.db
       .insertInto('league_members')
@@ -472,13 +472,13 @@ async function main(): Promise<void> {
       for (const name of lou) expect(name).equals('Lou P')
       console.log('D8 PASS: Barry Larkin reads Lou P', lou)
 
-      // D9. Kirby Puckett coaches the season and no team of it. The
-      // season's list holds no players, only Ken Griffey, Josh Smith's
+      // D9. Kirby Puckett coaches the division and no team of it. The
+      // division's list holds no players, only Ken Griffey, Josh Smith's
       // guardian, in full. On the teams' Team tabs he reads the players
       // Demo Hawks and Demo Owls hold in full, but Rickey Henderson, whom
       // Demo Owls holds only by an open add, short, and no guardian of his.
       await signIn(KIRBY)
-      await open(SEASON_PEOPLE, 'Ken Griffey')
+      await open(DIVISION_PEOPLE, 'Ken Griffey')
       for (const name of [
         'Josh Smith',
         'Josh Staumont',
@@ -516,7 +516,7 @@ async function main(): Promise<void> {
       await scrollTo(page, 'Rickey H')
       await shot('held-player')
       console.log(
-        'D9 PASS: no players on the season list; Kirby Puckett reads Rickey H, no guardian',
+        'D9 PASS: no players on the division list; Kirby Puckett reads Rickey H, no guardian',
         [rickeyLine]
       )
     }

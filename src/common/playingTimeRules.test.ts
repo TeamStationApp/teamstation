@@ -66,7 +66,7 @@ const FIRST_DEFAULTS = {
   continuousBatting: false,
   lateArrivalsToEnd: false,
   departuresSkipWithoutOut: false,
-  trackSeasonInfieldBalance: false,
+  trackDivisionInfieldBalance: false,
   rotateLeadoff: false,
   mustPlayNextSuggestions: false
 }
@@ -411,7 +411,7 @@ describe('Playing Time Rules model', function () {
         infieldBy: 4,
         enforceSittingLimits: true,
         maxSitsPerGame: 2,
-        trackSeasonInfieldBalance: true,
+        trackDivisionInfieldBalance: true,
         rotateLeadoff: true,
         mustPlayNextSuggestions: true
       })
@@ -704,10 +704,10 @@ describe('Playing Time Rules model', function () {
     })
   })
 
-  it('takes the team’s own set, then its season’s, then none', function () {
+  it('takes the team’s own set, then its division’s, then none', function () {
     const own = rules({ defensivePlayingTime: true })
-    const season = rules({ continuousBatting: true })
-    expect(inheritedRules(own, season)).deep.equals({
+    const division = rules({ continuousBatting: true })
+    expect(inheritedRules(own, division)).deep.equals({
       rules: own,
       source: 'team'
     })
@@ -715,9 +715,9 @@ describe('Playing Time Rules model', function () {
       rules: own,
       source: 'team'
     })
-    expect(inheritedRules(null, season)).deep.equals({
-      rules: season,
-      source: 'season'
+    expect(inheritedRules(null, division)).deep.equals({
+      rules: division,
+      source: 'division'
     })
     expect(inheritedRules(null, null)).deep.equals({
       rules: null,

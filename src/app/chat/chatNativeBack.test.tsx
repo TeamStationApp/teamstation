@@ -259,14 +259,18 @@ describe('Not Now on a chat opened by a link, on a phone', function () {
 describe('Not Now on a page’s Chats tab, on a phone', function () {
   it('steps back to the page as it opened, with no tab, and writes the tab it shows', function () {
     seedRoute(null)
-    showRoute({ name: 'season', seasonId: 'season_demo' })
+    showRoute({ name: 'division', divisionId: 'division_demo' })
     const depth = scoringOriginHistory()
-    showRoute({ name: 'season', seasonId: 'season_demo', tab: 'chats' })
-    undoStep({ name: 'season', seasonId: 'season_demo', tab: 'standings' })
+    showRoute({ name: 'division', divisionId: 'division_demo', tab: 'chats' })
+    undoStep({
+      name: 'division',
+      divisionId: 'division_demo',
+      tab: 'standings'
+    })
     expect(scoringOriginHistory()).equals(depth)
     expect(currentRoute()).deep.equals({
-      name: 'season',
-      seasonId: 'season_demo',
+      name: 'division',
+      divisionId: 'division_demo',
       tab: 'standings'
     })
   })

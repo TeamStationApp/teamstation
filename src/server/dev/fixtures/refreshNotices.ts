@@ -14,7 +14,7 @@ const PEOPLE = {
   admin: { first: 'Ada', last: 'Admin' }
 }
 
-/** How many games the spectator sees: a busy season's schedule. */
+/** How many games the spectator sees: a busy division's schedule. */
 const VISIBLE_GAMES = 320
 const HOUR_MS = 3_600_000
 

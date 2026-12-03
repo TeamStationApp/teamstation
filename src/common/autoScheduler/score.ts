@@ -1,4 +1,4 @@
-import type { SeasonContext } from './context'
+import type { DivisionContext } from './context'
 import type { GamePoint, Supply } from './slots'
 
 /** The terms of a score, in the order the true ranking compares them. */
@@ -56,7 +56,7 @@ export function addScores(
   return a.map((value, i) => value + b[i])
 }
 
-/** How far a team's mix of games is from the mix of the season's field time. */
+/** How far a team's mix of games is from the mix of the division's field time. */
 export function mixDeviation(
   counts: readonly number[],
   games: number,
@@ -70,7 +70,7 @@ export function mixDeviation(
   return deviation
 }
 
-/** What a team's games in one season add up to, for the score. */
+/** What a team's games in one division add up to, for the score. */
 export class TeamTally {
   games = 0
   readonly timeOfDay = [0, 0, 0]
@@ -84,7 +84,7 @@ export class TeamTally {
   constructor(
     /** Its games between the first and last day once all are placed. */
     readonly planned: number,
-    /** The first and last day the season can still get games. */
+    /** The first and last day the division can still get games. */
     readonly firstDay: number,
     readonly lastDay: number
   ) {}
@@ -114,7 +114,7 @@ export class TeamTally {
     this.cached = null
   }
 
-  /** Its games inside the season's open days on a day next to another of its game days. */
+  /** Its games inside the division's open days on a day next to another of its game days. */
   backToBack(days = this.spanDays()): number {
     let count = 0
     for (let i = 0; i < days.length; i++) {
@@ -128,7 +128,7 @@ export class TeamTally {
     return count
   }
 
-  /** The gaps between its game days, the season's first and last day included. */
+  /** The gaps between its game days, the division's first and last day included. */
   gaps(): number[] {
     const days = this.spanDays()
     if (days.length === 0) return []
@@ -142,7 +142,7 @@ export class TeamTally {
   }
 
   /**
-   * How unevenly its games spread over the season: the days from the first
+   * How unevenly its games spread over the division: the days from the first
    * to the last are cut into as many equal slices as it has games, and each
    * slice holding other than one game counts the difference. Games bunched
    * at the start leave the later slices empty, so they score worse.
@@ -193,30 +193,34 @@ function lowerBound(sorted: readonly number[], value: number): number {
 }
 
 /**
- * The score of one season's schedule, kept up to date as games are placed,
+ * The score of one division's schedule, kept up to date as games are placed,
  * moved and taken back. Fixed games count from the start.
  */
-export class SeasonLedger {
+export class DivisionLedger {
   readonly tallies = new Map<string, TeamTally>()
   placed = 0
   scarcity = 0
 
   constructor(
-    readonly season: SeasonContext,
-    /** The games the run must place in this season. */
+    readonly division: DivisionContext,
+    /** The games the run must place in this division. */
     readonly games: number,
     /**
-     * Each team's games from the season's first open day to its last once
+     * Each team's games from the division's first open day to its last once
      * all are placed, fixed ones included.
      */
     planned: Map<string, number>
   ) {
-    for (const team of season.teams)
+    for (const team of division.teams)
       this.tallies.set(
         team,
-        new TeamTally(planned.get(team) ?? 0, season.firstDay, season.lastDay)
+        new TeamTally(
+          planned.get(team) ?? 0,
+          division.firstDay,
+          division.lastDay
+        )
       )
-    for (const { game, point } of season.fixed) {
+    for (const { game, point } of division.fixed) {
       this.tallies.get(game.homeTeamId)?.add(point)
       this.tallies.get(game.awayTeamId)?.add(point)
     }
@@ -247,9 +251,10 @@ export class SeasonLedger {
     this.scarcity -= scarcity
   }
 
-  /** The season's score, in TRUE_ORDER's term positions. */
+  /** The division's score, in TRUE_ORDER's term positions. */
   score(): number[] {
-    const counted = this.season.season.settings.doubleheaders === 'ifNecessary'
+    const counted =
+      this.division.division.settings.doubleheaders === 'ifNecessary'
     let doubleheaders = 0
     let timeOfDay = 0
     let spacing = 0
@@ -258,10 +263,10 @@ export class SeasonLedger {
     for (const tally of this.tallies.values()) {
       const weekend = tally.weekdays[0] + tally.weekdays[6]
       nonpreferred +=
-        this.season.season.settings.preferGameOn === 'weekdays'
+        this.division.division.settings.preferGameOn === 'weekdays'
           ? weekend
           : tally.games - weekend
-      const terms = tally.terms(this.season.supply)
+      const terms = tally.terms(this.division.supply)
       if (counted) doubleheaders += terms[0]
       timeOfDay += terms[1]
       spacing += terms[2]

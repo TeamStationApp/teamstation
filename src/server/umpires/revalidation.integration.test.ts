@@ -42,7 +42,7 @@ describe('umpire assignment revalidation through game editors', function () {
         id: 'gam_playing',
         home_team_id: f.teamA,
         away_team_id: f.teamB,
-        season_id: f.seasonA,
+        division_id: f.divisionA,
         start_at: new Date('2027-04-02T20:00:00Z'),
         end_at: new Date('2027-04-02T22:00:00Z')
       })
@@ -128,14 +128,14 @@ describe('umpire assignment revalidation through game editors', function () {
       'POST',
       '/game-requests',
       {
-        sender: { kind: 'season', id: f.seasonA },
+        sender: { kind: 'division', id: f.divisionA },
         gameId: 'gam_playing',
         expected: snapshot.version,
         idempotencyKey: 'umpire-reschedule',
         game: {
           homeTeamId: f.teamA,
           awayTeamId: f.teamB,
-          seasonId: f.seasonA,
+          divisionId: f.divisionA,
           startAt: '2027-04-03T00:30:00Z',
           endAt: '2027-04-03T02:30:00Z',
           venue: 'Demo Field',
@@ -165,7 +165,7 @@ describe('umpire assignment revalidation through game editors', function () {
         id: 'gam_other_umpiring',
         home_team_id: f.teamB,
         away_team_id: f.standaloneTeam,
-        season_id: f.seasonA,
+        division_id: f.divisionA,
         start_at: new Date('2027-04-03T04:00:00Z'),
         end_at: new Date('2027-04-03T06:00:00Z')
       })
@@ -204,7 +204,7 @@ describe('umpire assignment revalidation through game editors', function () {
           id: 'gam_other_umpiring',
           home_team_id: f.teamB,
           away_team_id: f.standaloneTeam,
-          season_id: f.seasonA,
+          division_id: f.divisionA,
           start_at: new Date('2027-04-03T10:00:00Z'),
           end_at: new Date('2027-04-03T12:00:00Z')
         },
@@ -215,7 +215,7 @@ describe('umpire assignment revalidation through game editors', function () {
           id: 'gam_open_ended',
           home_team_id: f.teamA,
           away_team_id: f.standaloneTeam,
-          season_id: f.seasonA,
+          division_id: f.divisionA,
           start_at: new Date('2027-04-02T22:30:00Z'),
           end_at: null
         }
@@ -279,7 +279,7 @@ describe('umpire assignment revalidation through game editors', function () {
           {
             opponent: { teamId: f.teamB },
             side: 'home',
-            seasonId: f.seasonA,
+            divisionId: f.divisionA,
             startAt: '2027-04-03T00:30:00Z'
           }
         ]
@@ -425,7 +425,7 @@ describe('umpire assignment revalidation through game editors', function () {
       (await leaderboard(f.h.db, actor(101), f.leagueA)).teams![0].count
     ).equals(1)
   })
-  it('clears league-specific umpire data when a season is moved through parent links', async () => {
+  it('clears league-specific umpire data when a division is moved through parent links', async () => {
     const move = async (
       operation: 'attach' | 'detach',
       league: string
@@ -433,7 +433,7 @@ describe('umpire assignment revalidation through game editors', function () {
       const actions = [
         {
           operation,
-          child: { kind: 'season', id: f.seasonA },
+          child: { kind: 'division', id: f.divisionA },
           parent: { kind: 'league', id: league }
         }
       ]
@@ -484,10 +484,10 @@ describe('umpire assignment revalidation through game editors', function () {
     await f.h.db
       .insertInto('games')
       .values({
-        id: 'gam_unrelated_season',
+        id: 'gam_unrelated_division',
         home_team_id: f.teamA,
         away_team_id: f.teamB,
-        season_id: f.seasonB,
+        division_id: f.divisionB,
         start_at: new Date('2027-05-01T20:00:00Z')
       })
       .execute()
@@ -522,9 +522,9 @@ describe('umpire assignment revalidation through game editors', function () {
     await expectCleared()
     expect(
       await f.h.db
-        .selectFrom('season_umpire_requirements')
+        .selectFrom('division_umpire_requirements')
         .selectAll()
-        .where('season_id', '=', f.seasonA)
+        .where('division_id', '=', f.divisionA)
         .execute()
     ).length(0)
     await move('attach', f.leagueB)
@@ -538,9 +538,9 @@ describe('umpire assignment revalidation through game editors', function () {
       })
       .execute()
     await f.h.db
-      .insertInto('season_umpire_requirements')
+      .insertInto('division_umpire_requirements')
       .values({
-        season_id: f.seasonA,
+        division_id: f.divisionA,
         level_id: 'ulv_destination'
       })
       .execute()
@@ -563,9 +563,9 @@ describe('umpire assignment revalidation through game editors', function () {
     expect(removed.status, await removed.clone().text()).equals(200)
     expect(
       await f.h.db
-        .selectFrom('season_umpire_requirements')
+        .selectFrom('division_umpire_requirements')
         .select('level_id')
-        .where('season_id', '=', f.seasonA)
+        .where('division_id', '=', f.divisionA)
         .execute()
     ).deep.equals([{ level_id: 'ulv_destination' }])
     expect(
@@ -583,7 +583,7 @@ describe('umpire assignment revalidation through game editors', function () {
       id: `gam_history_${i}`,
       home_team_id: f.teamB,
       away_team_id: f.standaloneTeam,
-      season_id: f.seasonA,
+      division_id: f.divisionA,
       start_at: new Date('2027-03-01T12:00:00Z'),
       status: 'final' as const
     }))

@@ -198,7 +198,7 @@ describe('fresh epochs preserve independent historical approval', function () {
     await d.enrol('A')
     const announcements = ok(
       await f.call('S', 'GET', '/chat/conversations')
-    ).find((c: { kind: string }) => c.kind === 'seasonAnnouncements').id
+    ).find((c: { kind: string }) => c.kind === 'divisionAnnouncements').id
     ok(
       await f.call(
         'S',

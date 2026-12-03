@@ -96,7 +96,7 @@ const farLocality = {
 }
 
 interface Seeded {
-  sameSeason: string
+  sameDivision: string
   recentOpponent: string
   staleOpponent: string
   sameRegion: string
@@ -109,7 +109,7 @@ async function seed(f: GroupFixture): Promise<Seeded> {
     name: string,
     userId: number,
     locality: typeof demoLocality,
-    parent?: { kind: 'season'; id: string }
+    parent?: { kind: 'division'; id: string }
   ): Promise<string> => {
     const result = await f.h.request(
       'POST',
@@ -125,9 +125,9 @@ async function seed(f: GroupFixture): Promise<Seeded> {
     assert.equal(result.status, 201, await result.clone().text())
     return ((await result.json()) as { id: string }).id
   }
-  const sameSeason = await create('Demo Owls', 101, demoLocality, {
-    kind: 'season',
-    id: f.seasonA
+  const sameDivision = await create('Demo Owls', 101, demoLocality, {
+    kind: 'division',
+    id: f.divisionA
   })
   // A coach the suggestion rows name.
   await f.h.db
@@ -135,7 +135,7 @@ async function seed(f: GroupFixture): Promise<Seeded> {
     .values({
       id: makeId('scopeRole'),
       scope_type: 'team',
-      scope_id: sameSeason,
+      scope_id: sameDivision,
       user_id: userIdOfGumbo(104),
       role: 'coach',
       granted_by: userIdOfGumbo(101),
@@ -157,7 +157,7 @@ async function seed(f: GroupFixture): Promise<Seeded> {
         id,
         home_team_id: f.teamA,
         away_team_id: opponent,
-        season_id: null,
+        division_id: null,
         start_at: startAt,
         end_at: new Date(startAt.getTime() + 2 * 3600_000),
         venue: 'Demo Field',
@@ -174,21 +174,21 @@ async function seed(f: GroupFixture): Promise<Seeded> {
       id: gameId,
       home_team_id: f.teamA,
       away_team_id: f.teamB,
-      season_id: null,
+      division_id: null,
       start_at: new Date('2026-11-14T19:00:00Z'),
       end_at: new Date('2026-11-14T21:00:00Z'),
       venue: 'Riverside Park',
       exhibition: true
     })
     .execute()
-  // A season's game, which can be marked exhibition; off the Hawks schedule.
+  // A division's game, which can be marked exhibition; off the Hawks schedule.
   await f.h.db
     .insertInto('games')
     .values({
-      id: 'gam_form_season',
-      home_team_id: sameSeason,
+      id: 'gam_form_division',
+      home_team_id: sameDivision,
       away_team_id: f.teamB,
-      season_id: f.seasonA,
+      division_id: f.divisionA,
       start_at: new Date('2026-11-21T19:00:00Z'),
       end_at: new Date('2026-11-21T21:00:00Z'),
       venue: 'Riverside Park',
@@ -225,7 +225,7 @@ async function seed(f: GroupFixture): Promise<Seeded> {
         timezone: 'America/Los_Angeles'
       })
       .execute()
-  return { sameSeason, recentOpponent, staleOpponent, sameRegion, gameId }
+  return { sameDivision, recentOpponent, staleOpponent, sameRegion, gameId }
 }
 
 /** The time zone list and the month chooser, as the create scene opens them. */
@@ -314,28 +314,28 @@ async function suggestionsApi(
   const rows = JSON.parse(suggested.body) as Array<{
     id: string
     name: string
-    seasonNames?: string[]
+    divisionNames?: string[]
     staffNames?: string[]
   }>
   const ids = rows.map(row => row.id)
   assert(!ids.includes(f.teamA), 'The anchor team is not its own suggestion')
-  assert(ids.includes(seeded.sameSeason), 'Same-season team suggested')
+  assert(ids.includes(seeded.sameDivision), 'Same-division team suggested')
   assert(ids.includes(seeded.recentOpponent), 'Five-month opponent suggested')
   assert(!ids.includes(seeded.staleOpponent), 'Seven-month opponent absent')
   assert(ids.includes(seeded.sameRegion), 'Same-region team suggested')
   assert(
-    ids.indexOf(seeded.sameSeason) < ids.indexOf(seeded.recentOpponent) &&
+    ids.indexOf(seeded.sameDivision) < ids.indexOf(seeded.recentOpponent) &&
       ids.indexOf(seeded.recentOpponent) < ids.indexOf(seeded.sameRegion),
-    'Tiers: season, then opponents, then region'
+    'Tiers: division, then opponents, then region'
   )
-  const owls = rows.find(row => row.id === seeded.sameSeason)!
-  assert.deepEqual(owls.seasonNames, ['Demo Regular'])
+  const owls = rows.find(row => row.id === seeded.sameDivision)!
+  assert.deepEqual(owls.divisionNames, ['Demo Regular'])
   assert(owls.staffNames?.includes('Ichiro') === true, 'The coach is named')
   const searched = await curl('/teams?view=public&query=Owls')
   assert.equal(searched.status, 200)
   assert.deepEqual(
-    (JSON.parse(searched.body) as Array<{ seasonNames?: string[] }>)[0]
-      .seasonNames,
+    (JSON.parse(searched.body) as Array<{ divisionNames?: string[] }>)[0]
+      .divisionNames,
     ['Demo Regular']
   )
   const refused = await curl(
@@ -574,17 +574,17 @@ async function scenes({ f, seeded, m, page, artifacts }: Scene): Promise<void> {
   await wait(`document.querySelector('[data-testid="team-selector"]')!=null`)
   await see('Suggested')
   await wait(
-    `document.querySelector('[data-testid="team-result-${seeded.sameSeason}"]')!=null`
+    `document.querySelector('[data-testid="team-result-${seeded.sameDivision}"]')!=null`
   )
   const order = await evaluate<string[]>(
     `Array.from(document.querySelectorAll('[data-testid^="team-result-"]')).map(node=>node.getAttribute('data-testid').slice(12))`
   )
-  assert.equal(order[0], seeded.sameSeason, 'Same-season team first')
+  assert.equal(order[0], seeded.sameDivision, 'Same-division team first')
   assert(!order.includes(f.teamA), 'Hawks is not offered against itself')
   assert(
     (
       await evaluate<string>(
-        `document.querySelector('[data-testid="team-staff-${seeded.sameSeason}"]').textContent`
+        `document.querySelector('[data-testid="team-staff-${seeded.sameDivision}"]').textContent`
       )
     ).includes('Ichiro')
   )
@@ -694,14 +694,14 @@ async function scenes({ f, seeded, m, page, artifacts }: Scene): Promise<void> {
   )
   console.log(`E10 PASS (${request.status})`)
 
-  // E11: a season's game, either side choosable and swappable.
+  // E11: a division's game, either side choosable and swappable.
   await open(
-    `/groups/season/${encodeURIComponent(f.seasonA)}/create-game`,
+    `/groups/division/${encodeURIComponent(f.divisionA)}/create-game`,
     'Create Game'
   )
   assert(await exists('Choose Home Team'))
   assert(await exists('Choose Away Team'))
-  // A season's game counts for its standings unless marked exhibition.
+  // A division's game counts for its standings unless marked exhibition.
   assert.equal(
     await evaluate<boolean>(
       `document.querySelector('input[aria-label="Exhibition"]').checked`
@@ -727,13 +727,13 @@ async function scenes({ f, seeded, m, page, artifacts }: Scene): Promise<void> {
   await wait(`${button('Demo Eagles, Away')}!=null`)
   assert(await exists('Demo Owls, Home'))
   await toTop()
-  await shot('season-create-game.png')
+  await shot('division-create-game.png')
   console.log('E11 PASS')
 
   // E12: Game Settings with the saved values; a change saves. A game in no
-  // season has no Exhibition switch and no note; a season's game keeps its
+  // division has no Exhibition switch and no note; a division's game keeps its
   // switch, set as saved.
-  await open('/games/gam_form_season/settings', 'Game Settings')
+  await open('/games/gam_form_division/settings', 'Game Settings')
   assert.equal(
     await evaluate<boolean>(
       `document.querySelector('input[aria-label="Exhibition"]').checked`
@@ -743,7 +743,7 @@ async function scenes({ f, seeded, m, page, artifacts }: Scene): Promise<void> {
   await m.evalBrowserScript({
     script: `document.querySelector('input[aria-label="Exhibition"]').scrollIntoView({block:'center'})`
   })
-  await shot('game-settings-season.png')
+  await shot('game-settings-division.png')
   const settings = `/games/${encodeURIComponent(seeded.gameId)}/settings`
   await open(settings, 'Game Settings')
   assert.equal(
@@ -862,13 +862,13 @@ async function scenes({ f, seeded, m, page, artifacts }: Scene): Promise<void> {
     ),
     'true'
   )
-  await fill('Title', 'Season party')
+  await fill('Title', 'Division party')
   await tap('Create event')
   await wait(`location.pathname.startsWith('/games/')`)
   await m.openBrowser({
     url: `${f.h.origin}/teams/${encodeURIComponent(f.teamA)}?tab=schedule`
   })
-  await see('Season party')
+  await see('Division party')
   // Rows mount near the screen, so they are gathered on the way down it.
   const rowLines = new Map<string, string>()
   for (let step = 0; step < 12; step++) {
@@ -888,7 +888,7 @@ async function scenes({ f, seeded, m, page, artifacts }: Scene): Promise<void> {
     `Two practices read Practice: ${JSON.stringify(firstLines)}`
   )
   assert(firstLines.includes('Team dinner'))
-  assert(firstLines.includes('Season party'))
+  assert(firstLines.includes('Division party'))
   assert(!firstLines.includes('Morning drills'))
   assert(firstLines.some(line => line.includes('Demo Eagles')))
   console.log('E15 PASS')

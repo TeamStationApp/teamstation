@@ -26,8 +26,8 @@ import { attachGameSocket, type GameSocketHandle } from './gameSocket'
  * on `screen_scopes` with the id the worker matches on, once its own
  * transaction commits. A write that fails tells nobody.
  *
- * The fixture's people: 101 runs league, season and team A; 102 runs B; 103
- * runs the standalone season and team; 104 belongs to nothing.
+ * The fixture's people: 101 runs league, division and team A; 102 runs B; 103
+ * runs the standalone division and team; 104 belongs to nothing.
  */
 describe('notices from the writes', function () {
   this.timeout(60000)
@@ -51,7 +51,7 @@ describe('notices from the writes', function () {
           id,
           home_team_id: f.teamA,
           away_team_id: f.standaloneTeam,
-          season_id: f.seasonA,
+          division_id: f.divisionA,
           start_at: new Date(Date.now() + 3_600_000)
         }))
       )
@@ -258,7 +258,7 @@ describe('notices from the writes', function () {
           {
             opponent: { name: 'Demo Opponent' },
             side: 'home',
-            seasonId: f.seasonA,
+            divisionId: f.divisionA,
             startAt: new Date(Date.UTC(2027, 3, 1, 17)).toISOString()
           }
         ]
@@ -312,7 +312,7 @@ describe('notices from the writes', function () {
         game: {
           homeTeamId: f.teamA,
           awayTeamId: f.teamB,
-          seasonId: null,
+          divisionId: null,
           startAt: '2027-04-02T19:00:00Z',
           status: 'scheduled',
           venue: 'Demo Notice Park'
@@ -346,7 +346,7 @@ describe('notices from the writes', function () {
     })
   })
 
-  it('tells a game’s teams and season when it goes final, and not of a play before', async function () {
+  it('tells a game’s teams and division when it goes final, and not of a play before', async function () {
     const finalGame = makeId('game')
     await f.h.db
       .insertInto('games')
@@ -354,7 +354,7 @@ describe('notices from the writes', function () {
         id: finalGame,
         home_team_id: f.teamA,
         away_team_id: f.standaloneTeam,
-        season_id: f.seasonA,
+        division_id: f.divisionA,
         start_at: new Date(Date.now() - 3_600_000)
       })
       .execute()
@@ -381,7 +381,7 @@ describe('notices from the writes', function () {
     expect(played.map(payload => payload.gameId)).deep.equals([finalGame])
     expect(played.filter(payload => payload.teamId != null)).deep.equals([])
     // The game arriving whole, with both scores: it is final, and its teams'
-    // records and its season move.
+    // records and its division move.
     mark = notices.mark()
     await ok(
       'POST',
@@ -399,7 +399,7 @@ describe('notices from the writes', function () {
       { gameId: finalGame },
       { teamId: f.teamA },
       { teamId: f.standaloneTeam },
-      { seasonId: f.seasonA }
+      { divisionId: f.divisionA }
     ])
       await notices.named(mark, ids)
   })
@@ -475,13 +475,13 @@ describe('notices from the writes', function () {
     await ok('PUT', `/me/follows/team/${f.teamB}`, undefined, 104)
     expect(await notices.since(mark)).deep.equals([])
     mark = notices.mark()
-    await ok('DELETE', `/me/follows/season/${f.seasonB}`, undefined, 104)
+    await ok('DELETE', `/me/follows/division/${f.divisionB}`, undefined, 104)
     expect(await notices.since(mark)).deep.equals([])
     await ok('DELETE', `/me/follows/team/${f.teamB}`, undefined, 104)
     await notices.named(mark, { userId: user(104), teamId: f.teamB })
   })
 
-  it('tells the maker of a new team, and both sides of a team leaving a season', async function () {
+  it('tells the maker of a new team, and both sides of a team leaving a division', async function () {
     let mark = notices.mark()
     const made = await ok(
       'POST',
@@ -498,11 +498,11 @@ describe('notices from the writes', function () {
     mark = notices.mark()
     await ok(
       'DELETE',
-      `/seasons/${f.seasonA}/memberships/${f.teamA}`,
+      `/divisions/${f.divisionA}/memberships/${f.teamA}`,
       undefined,
       101
     )
-    await notices.named(mark, { seasonId: f.seasonA, teamId: f.teamA })
+    await notices.named(mark, { divisionId: f.divisionA, teamId: f.teamA })
   })
 
   it('tells the game of its fence set', async function () {
@@ -583,7 +583,7 @@ describe('notices from the writes', function () {
           id,
           home_team_id: f.teamA,
           away_team_id: f.standaloneTeam,
-          season_id: f.seasonA,
+          division_id: f.divisionA,
           start_at: new Date(Date.now() - 600_000)
         })
         .execute()
@@ -668,7 +668,7 @@ describe('notices from the writes', function () {
       // The half turns, then the inning.
       await shown(atBat([], about(1, 1, false)))
       await shown(atBat([], about(1, 2, true)))
-      // The game ends: its teams' records and season are told, as before.
+      // The game ends: its teams' records and division are told, as before.
       const final = {
         mode: 'live',
         source: { system: 'manual' },
@@ -687,7 +687,7 @@ describe('notices from the writes', function () {
         { gameId, byPost: true },
         { teamId: f.teamA },
         { teamId: f.standaloneTeam },
-        { seasonId: f.seasonA }
+        { divisionId: f.divisionA }
       ])
     })
   })

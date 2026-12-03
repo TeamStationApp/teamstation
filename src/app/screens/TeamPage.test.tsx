@@ -31,7 +31,7 @@ const detail = (patch: Partial<GroupDetail> = {}): GroupDetail =>
     },
     parents: [],
     children: [],
-    participatingSeasons: [],
+    participatingDivisions: [],
     competingTeams: [],
     games: [],
     staff: [],
@@ -121,7 +121,7 @@ describe('restored access-aware team presentation', () => {
               awayTeamId: 'visitor',
               homeTeamName: 'Demo Hawks',
               awayTeamName: 'Demo Visitors',
-              seasonId: null,
+              divisionId: null,
               startAt: '2099-01-01T18:00:00Z',
               venue: null,
               status: refreshed ? 'cancelled' : 'scheduled',
@@ -327,7 +327,7 @@ describe('restored access-aware team presentation', () => {
       )
       expect(document.querySelector('[aria-label^="Alfonso S"]')).equals(null)
       await press('Stats')
-      expect(document.body.textContent).includes('SEASON PERFORMANCE')
+      expect(document.body.textContent).includes('DIVISION PERFORMANCE')
       expect(document.body.textContent).includes(
         'You need to be a member of this team to see individual player stats.'
       )
@@ -469,7 +469,7 @@ describe('restored access-aware team presentation', () => {
         </ThemeProvider>
       )
     })
-    expect(document.body.textContent).includes('SEASON PERFORMANCE')
+    expect(document.body.textContent).includes('DIVISION PERFORMANCE')
     await act(async () => {
       root!.render(
         <ThemeProvider>
@@ -551,7 +551,7 @@ describe('gear-only team actions', () => {
     expect(document.body.textContent).includes('Managed by Demo League')
     await press('Invite team administrator')
     expect(promoted).equals('canonical')
-    expect(document.body.textContent).not.includes('Join a Season')
+    expect(document.body.textContent).not.includes('Join a Division')
     await act(async () => {
       root!.render(
         <ThemeProvider>

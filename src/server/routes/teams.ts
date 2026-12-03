@@ -106,15 +106,15 @@ import { teamRoster } from '../teams/teamRoster'
 import { gameUmpires } from '../umpires/assignments'
 import { gameNames } from '../users/nameBook'
 import { readerOf } from '../users/readerNames'
-import { publicGamesRoute } from './publicGames'
 import {
   externalIdsAsked,
-  schedulableSeasonIds,
+  schedulableDivisionIds,
   type ScheduleFilter,
   scheduleOf,
   schedulePage,
   valuesAsked
-} from './seasons'
+} from './divisions'
+import { publicGamesRoute } from './publicGames'
 
 /** The kinds of team `GET /teams?kind=` lists. */
 type TeamKindAsked = 'full' | 'external' | 'any'
@@ -213,7 +213,7 @@ export function teamRoutes(
             .slice(filter.offset, filter.offset + filter.limit)
             .map(team => ({
               ...team,
-              videoSeason: details.teams.get(team.id) ?? null,
+              videoDivision: details.teams.get(team.id) ?? null,
               latestVideoAt: new Date(latest.get(team.id)!).toISOString(),
               videoRelationship:
                 scopes.memberTeamIds?.has(team.id) === true
@@ -232,29 +232,29 @@ export function teamRoutes(
       const scopes = await visibleScopes(db, actor.userId, actor.isAdmin)
 
       const externalIds = externalIdsAsked(req.query.externalId)
-      const seasonsAsked = valuesAsked(req.query.season, 'season')
+      const divisionsAsked = valuesAsked(req.query.division, 'division')
       const kind = kindAsked(req.query.kind)
-      if (kind !== 'full' && seasonsAsked == null) {
-        throw badRequest('kind needs season')
+      if (kind !== 'full' && divisionsAsked == null) {
+        throw badRequest('kind needs division')
       }
 
-      // Asked by season: the season's own teams, and with `kind` the
+      // Asked by division: the division's own teams, and with `kind` the
       // external teams its games were played against, whoever the caller
-      // belongs to, as `GET /seasons/:seasonId/teams` lists them. A season the
+      // belongs to, as `GET /divisions/:divisionId/teams` lists them. A division the
       // caller can neither see nor schedule in is not there.
-      if (seasonsAsked != null) {
-        await mustSeeSeasons(
+      if (divisionsAsked != null) {
+        await mustSeeDivisions(
           db,
-          seasonsAsked,
+          divisionsAsked,
           actor.userId,
           actor.isAdmin,
           scopes
         )
       }
-      const inSeasons =
-        seasonsAsked == null
+      const inDivisions =
+        divisionsAsked == null
           ? undefined
-          : await seasonTeamIds(db, seasonsAsked, kind)
+          : await divisionTeamIds(db, divisionsAsked, kind)
 
       // Otherwise external teams are opponents, not teams anybody belongs
       // to: they appear on a game and nowhere else, admin or not.
@@ -295,8 +295,8 @@ export function teamRoutes(
         // A team merged into another is that team now: it has no games of
         // its own, and an id it still holds must not find it.
         .where('teams.merged_into', 'is', null)
-      if (inSeasons != null) {
-        query = query.where('teams.id', 'in', inSeasons)
+      if (inDivisions != null) {
+        query = query.where('teams.id', 'in', inDivisions)
       } else {
         query = query.where('teams.kind', '=', 'full')
         if (!scopes.isAdmin) {
@@ -316,8 +316,8 @@ export function teamRoutes(
         )
       }
       const nothing =
-        inSeasons != null
-          ? inSeasons.length === 0
+        inDivisions != null
+          ? inDivisions.length === 0
           : !scopes.isAdmin && scopes.teamIds.size === 0
       const teams = nothing
         ? []
@@ -329,7 +329,7 @@ export function teamRoutes(
               'teams.logo_path',
               'teams.kind'
             ])
-            // A team has no season of its own to sort by — only a season
+            // A team has no division of its own to sort by — only a division
             // does — so the honest ordering is when it last played. The team
             // somebody is here to look at is almost always the one that
             // played last night. A team that has never played has no date,
@@ -339,45 +339,49 @@ export function teamRoutes(
             .orderBy('teams.name')
             .execute()
 
-      // A record is per season, read from the finished games' scores, so it
-      // moves the moment a game does. The most recent season is the one a team
+      // A record is per division, read from the finished games' scores, so it
+      // moves the moment a game does. The most recent division is the one a team
       // page shows.
-      // Asked by season, a team's record is only from the seasons asked: the
+      // Asked by division, a team's record is only from the divisions asked: the
       // caller may see those, and maybe none of the team's others.
       const counted = (
         await teamRecords(db, { teamIds: teams.map(team => team.id) })
       ).filter(
         record =>
-          seasonsAsked == null ||
-          (record.seasonId != null && seasonsAsked.includes(record.seasonId))
+          divisionsAsked == null ||
+          (record.divisionId != null &&
+            divisionsAsked.includes(record.divisionId))
       )
-      const seasonIds = [
+      const divisionIds = [
         ...new Set(
           counted
-            .map(record => record.seasonId)
+            .map(record => record.divisionId)
             .filter((id): id is string => id != null)
         )
       ]
-      const seasons =
-        seasonIds.length === 0
+      const divisions =
+        divisionIds.length === 0
           ? []
           : await db
-              .selectFrom('seasons')
+              .selectFrom('divisions')
               .select(['id', 'name', 'year'])
-              .where('id', 'in', seasonIds)
+              .where('id', 'in', divisionIds)
               .execute()
       const records = counted.map(record => {
-        const season = seasons.find(row => row.id === record.seasonId)
+        const division = divisions.find(row => row.id === record.divisionId)
         return {
           ...record,
-          seasonName: season?.name ?? null,
-          seasonYear: season?.year ?? null
+          divisionName: division?.name ?? null,
+          divisionYear: division?.year ?? null
         }
       })
       const newest = new Map<string, (typeof records)[number]>()
       for (const row of records) {
         const held = newest.get(row.teamId)
-        if (held == null || (row.seasonYear ?? 0) > (held.seasonYear ?? 0)) {
+        if (
+          held == null ||
+          (row.divisionYear ?? 0) > (held.divisionYear ?? 0)
+        ) {
           newest.set(row.teamId, row)
         }
       }
@@ -398,7 +402,7 @@ export function teamRoutes(
                     w: record.w,
                     l: record.l,
                     t: record.t,
-                    seasonName: record.seasonName
+                    divisionName: record.divisionName
                   },
             externalIds: team.externalIds ?? [],
             kind: team.kind
@@ -408,47 +412,47 @@ export function teamRoutes(
     })
   )
 
-  /** Refuses, as not there, a season the caller can neither see nor schedule. */
-  async function mustSeeSeasons(
+  /** Refuses, as not there, a division the caller can neither see nor schedule. */
+  async function mustSeeDivisions(
     db: Kysely<Database>,
-    seasonIds: string[],
+    divisionIds: string[],
     userId: string,
     isAdmin: boolean,
-    scopes: { seasonIds: Set<string> }
+    scopes: { divisionIds: Set<string> }
   ): Promise<void> {
     const found = await db
-      .selectFrom('seasons')
+      .selectFrom('divisions')
       .select('id')
-      .where('id', 'in', seasonIds)
+      .where('id', 'in', divisionIds)
       .execute()
-    if (found.length !== new Set(seasonIds).size) throw notFound()
+    if (found.length !== new Set(divisionIds).size) throw notFound()
     if (isAdmin) return
-    const unseen = seasonIds.filter(id => !scopes.seasonIds.has(id))
+    const unseen = divisionIds.filter(id => !scopes.divisionIds.has(id))
     if (unseen.length === 0) return
-    const schedulable = await schedulableSeasonIds(db, userId, isAdmin)
+    const schedulable = await schedulableDivisionIds(db, userId, isAdmin)
     if (unseen.some(id => !schedulable.has(id))) throw notFound()
   }
 
   /**
-   * The teams of these seasons, of the kind asked: their own full teams, the
+   * The teams of these divisions, of the kind asked: their own full teams, the
    * external teams on either side of their games, or both. A merged team is
    * the team it was merged into, and each is listed once.
    */
-  async function seasonTeamIds(
+  async function divisionTeamIds(
     db: Kysely<Database>,
-    seasonIds: string[],
+    divisionIds: string[],
     kind: TeamKindAsked
   ): Promise<string[]> {
-    // A season's own teams, and the external teams its games were played
+    // A division's own teams, and the external teams its games were played
     // against: a full team that played one of its games from outside it is
     // neither.
     const members = new Set<string>()
     const opponents = new Set<string>()
     if (kind !== 'external') {
       const rows = await db
-        .selectFrom('season_teams')
+        .selectFrom('division_teams')
         .select('team_id')
-        .where('season_id', 'in', seasonIds)
+        .where('division_id', 'in', divisionIds)
         .where('active', '=', true)
         .execute()
       for (const row of rows) members.add(row.team_id)
@@ -457,7 +461,7 @@ export function teamRoutes(
       const games = await db
         .selectFrom('games')
         .select(['home_team_id', 'away_team_id'])
-        .where('season_id', 'in', seasonIds)
+        .where('division_id', 'in', divisionIds)
         .execute()
       for (const game of games) {
         opponents.add(game.home_team_id)
@@ -492,10 +496,10 @@ export function teamRoutes(
   }
 
   /**
-   * Makes a team, standalone or in a season, known by the ids another
+   * Makes a team, standalone or in a division, known by the ids another
    * system has for it. Anybody signed in may; the caller becomes the team's
-   * administrator. Putting it in an existing season takes an administrator
-   * of that season or its league. A body whose external id already names a
+   * administrator. Putting it in an existing division takes an administrator
+   * of that division or its league. A body whose external id already names a
    * team the caller can see makes nothing and answers that team with 200.
    */
   router.post(
@@ -513,8 +517,8 @@ export function teamRoutes(
         after: answer.created
           ? {
               name: answer.name,
-              seasonId: answer.season?.id ?? null,
-              seasonCreated: answer.season?.created ?? false,
+              divisionId: answer.division?.id ?? null,
+              divisionCreated: answer.division?.created ?? false,
               externalIds: body.externalIds
             }
           : undefined
@@ -548,7 +552,11 @@ export function teamRoutes(
         // A non-member sees this team's games as if it were their only team,
         // and nothing their own scopes would add.
         visible: outside
-          ? { teamIds: new Set([teamId]), seasonIds: new Set(), isAdmin: false }
+          ? {
+              teamIds: new Set([teamId]),
+              divisionIds: new Set(),
+              isAdmin: false
+            }
           : scopes
       }
       const page = parsed.paged
@@ -601,9 +609,9 @@ export function teamRoutes(
       const scope = {
         homeTeamId: game.home_team_id,
         awayTeamId: game.away_team_id,
-        seasonId: game.season_id
+        divisionId: game.division_id
       }
-      // Games are public: members of either side or its season get the
+      // Games are public: members of either side or its division get the
       // full detail, and everybody else gets the non-member view.
       const nonMemberView = scopes == null || !canSeeGame(scopes, scope)
 
@@ -662,10 +670,10 @@ export function teamRoutes(
       const roles =
         actor == null ? null : await roleScopes(db, actor.userId, actor.isAdmin)
 
-      // Each side's record in the season this game was played in.
+      // Each side's record in the division this game was played in.
       const recordRows = await teamRecords(db, {
         teamIds: [game.home_team_id, game.away_team_id],
-        seasonId: game.season_id
+        divisionId: game.division_id
       })
       const logos = await db
         .selectFrom('teams')
@@ -738,7 +746,7 @@ export function teamRoutes(
         generation: game.play_generation,
         homeTeamName: names.get(game.home_team_id) ?? '',
         awayTeamName: names.get(game.away_team_id) ?? '',
-        seasonId: game.season_id,
+        divisionId: game.division_id,
         startAt: toIso(game.start_at),
         venue: game.venue,
         endAt: toIso(game.end_at),
@@ -873,7 +881,7 @@ export function teamRoutes(
           'games.ingest_status as ingestStatus',
           'games.home_team_id as homeTeamId',
           'games.away_team_id as awayTeamId',
-          'games.season_id as seasonId'
+          'games.division_id as divisionId'
         ])
         .where('videos.id', '=', videoId)
         .executeTakeFirst()
@@ -1069,7 +1077,7 @@ export function teamRoutes(
   )
 
   /**
-   * A team's batting and pitching across a season.
+   * A team's batting and pitching across a division.
    *
    * Added up from the stored stat lines, which is where every figure on the
    * site comes from: one row per player per game, counted by walking the game
@@ -1089,10 +1097,12 @@ export function teamRoutes(
         throw notFound()
       }
 
-      const seasonId =
-        typeof req.query.seasonId === 'string' ? req.query.seasonId : undefined
+      const divisionId =
+        typeof req.query.divisionId === 'string'
+          ? req.query.divisionId
+          : undefined
 
-      const rows = await statRows(db, { teamId, seasonId })
+      const rows = await statRows(db, { teamId, divisionId })
       const names = await publicNames(
         db,
         rows.map(row => ({
@@ -1141,14 +1151,14 @@ export function teamRoutes(
 
       const game = await db
         .selectFrom('games')
-        .select(['home_team_id', 'away_team_id', 'season_id'])
+        .select(['home_team_id', 'away_team_id', 'division_id'])
         .where('id', '=', gameId)
         .executeTakeFirst()
       if (game == null) throw notFound()
       const scope = {
         homeTeamId: game.home_team_id,
         awayTeamId: game.away_team_id,
-        seasonId: game.season_id
+        divisionId: game.division_id
       }
       // Anybody signed in reads the game, so it is no secret: the lines are
       // for members.
@@ -1204,10 +1214,15 @@ export function teamRoutes(
       )
 
       // The average beside a name is read as what kind of hitter somebody is,
-      // so it is their season to date rather than their afternoon: three
+      // so it is their division to date rather than their afternoon: three
       // at-bats say nothing, and a box score has always printed the running
       // figure.
-      const seasonAvg = await averagesToDate(db, gameId, game.season_id, scopes)
+      const divisionAvg = await averagesToDate(
+        db,
+        gameId,
+        game.division_id,
+        scopes
+      )
       // Whose page a line may open: nobody's for a withdrawn line or a pool
       // player the viewer could not already see.
       const opens = await openablePeople(
@@ -1258,7 +1273,7 @@ export function teamRoutes(
           openable: opens.has(line.userId),
           shortName: names.get(line.userId) ?? 'Unknown',
           rates: battingRates(line),
-          seasonAvg: seasonAvg.get(line.userId) ?? null,
+          divisionAvg: divisionAvg.get(line.userId) ?? null,
           standsFor: standsFor.get(line.userId) ?? null
         })),
         pitching,
@@ -1326,17 +1341,17 @@ function toIso(value: Date | string | null): string | null {
 }
 
 /**
- * Each batter's average for the season, up to and including this game.
+ * Each batter's average for the division, up to and including this game.
  *
  * The average printed beside a name in a box score is read as what kind of
  * hitter somebody is, and one afternoon does not say. So it is counted over
- * each currently visible game of the same season up to this one. For a game
- * with no season, only visible games involving these teams contribute.
+ * each currently visible game of the same division up to this one. For a game
+ * with no division, only visible games involving these teams contribute.
  */
 async function averagesToDate(
   db: Kysely<Database>,
   gameId: string,
-  seasonId: string | null,
+  divisionId: string | null,
   scopes: VisibleScopes
 ): Promise<Map<string, number>> {
   const game = await db
@@ -1348,11 +1363,11 @@ async function averagesToDate(
 
   const rows = await statRows(db, {
     visibleGames: scopes,
-    seasonId: seasonId ?? undefined,
-    // A one-off belongs to no season, and the only honest answer for it is
+    divisionId: divisionId ?? undefined,
+    // A one-off belongs to no division, and the only honest answer for it is
     // visible games these two teams have played.
     teamIds:
-      seasonId == null ? [game.home_team_id, game.away_team_id] : undefined,
+      divisionId == null ? [game.home_team_id, game.away_team_id] : undefined,
     // Up to and including this one, by when it was played. A game with no date
     // cannot be placed in the order, so it counts only for its own box score.
     playedBy: game.start_at == null ? undefined : new Date(game.start_at)

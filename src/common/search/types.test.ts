@@ -156,8 +156,8 @@ describe('asSearchResult', function () {
       asSearchResult({ ...team, kind: 'league', cityLine: null, follow: null })
     ).deep.equals({ ...team, kind: 'league', cityLine: null, follow: null })
     expect(
-      asSearchResult({ ...team, kind: 'season', follow: 'following' })
-    ).deep.equals({ ...team, kind: 'season', follow: 'following' })
+      asSearchResult({ ...team, kind: 'division', follow: 'following' })
+    ).deep.equals({ ...team, kind: 'division', follow: 'following' })
     expect(asSearchResult(person)).deep.equals(person)
     expect(asSearchResult({ ...person, avatarUrl: null })).deep.equals({
       ...person,

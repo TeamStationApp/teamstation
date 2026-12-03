@@ -427,7 +427,7 @@ export function lineupRoutes(
         .select([
           'home_team_id',
           'away_team_id',
-          'season_id',
+          'division_id',
           'currentPlay',
           'pregame',
           'lineups_digest',
@@ -443,7 +443,7 @@ export function lineupRoutes(
         !canSeeGame(scopes, {
           homeTeamId: game.home_team_id,
           awayTeamId: game.away_team_id,
-          seasonId: game.season_id
+          divisionId: game.division_id
         })
       )
         throw notFound()
@@ -556,7 +556,7 @@ export function lineupRoutes(
         .select([
           'home_team_id',
           'away_team_id',
-          'season_id',
+          'division_id',
           'currentPlay',
           'pregame'
         ])
@@ -568,7 +568,7 @@ export function lineupRoutes(
         !canSeeGame(scopes, {
           homeTeamId: game.home_team_id,
           awayTeamId: game.away_team_id,
-          seasonId: game.season_id
+          divisionId: game.division_id
         })
       )
         throw notFound()

@@ -105,20 +105,20 @@ async function scoringGame(games = 1): Promise<Fixture> {
       .filter(line => line.startsWith(`${key}=`))
       .map(line => line.slice(key.length + 1))
   const made = value('GAME_ID')
-  // Give the scorer the season role and link its fixture teams to their
-  // managing season. Participation alone does not grant scoring access.
+  // Give the scorer the division role and link its fixture teams to their
+  // managing division. Participation alone does not grant scoring access.
   for (const game of made)
     sql(
       `UPDATE teams t SET league_id = s.league_id
-       FROM games g JOIN seasons s ON s.id = g.season_id
+       FROM games g JOIN divisions s ON s.id = g.division_id
        WHERE g.id = '${game}' AND t.id IN (g.away_team_id, g.home_team_id);
-       INSERT INTO season_team_parents (team_id, season_id)
-       SELECT st.team_id, st.season_id FROM season_teams st
-       JOIN games g ON g.season_id = st.season_id
+       INSERT INTO division_team_parents (team_id, division_id)
+       SELECT st.team_id, st.division_id FROM division_teams st
+       JOIN games g ON g.division_id = st.division_id
        WHERE g.id = '${game}' AND st.team_id IN (g.away_team_id, g.home_team_id)
        ON CONFLICT DO NOTHING;
        INSERT INTO scope_roles (id, user_id, scope_type, scope_id, role)
-       SELECT 'rol_e2e' || md5(random()::text), e.user_id, 'season', g.season_id, 'scorekeeper'
+       SELECT 'rol_e2e' || md5(random()::text), e.user_id, 'division', g.division_id, 'scorekeeper'
        FROM games g, user_emails e
        WHERE g.id = '${game}' AND e.email = '${SCORER.email.toLowerCase()}'
        ON CONFLICT DO NOTHING`

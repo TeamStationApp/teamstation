@@ -49,10 +49,10 @@ const away = asPublicGroup({
   name: 'Demo Eagles',
   external: true
 })
-const season = asPublicGroup({
+const division = asPublicGroup({
   ...team,
-  id: 'season_demo',
-  kind: 'season',
+  id: 'division_demo',
+  kind: 'division',
   name: 'Demo Spring',
   startsOn: '2027-03-01',
   endsOn: '2027-05-31'
@@ -60,7 +60,7 @@ const season = asPublicGroup({
 const game = asGameIntent({
   homeTeamId: team.id,
   awayTeamId: away.id,
-  seasonId: null,
+  divisionId: null,
   startAt: '2029-07-01T19:00:00.000Z',
   venue: null,
   outsideTournament: null,
@@ -69,15 +69,16 @@ const game = asGameIntent({
 function api(): TeamStationClient {
   const client = new TeamStationClient({ baseUrl: '/api/v1' })
   client.discoverGroups = async () => [team, away]
-  client.ownGroups = async () => [season]
+  client.ownGroups = async () => [division]
   client.group = async ref =>
     asGroupDetail({
       nonMemberView: false,
-      group: ref.kind === 'season' ? season : ref.id === away.id ? away : team,
+      group:
+        ref.kind === 'division' ? division : ref.id === away.id ? away : team,
       parents: [],
       children: [],
       competingTeams: [],
-      participatingSeasons: [],
+      participatingDivisions: [],
       staff: [],
       games: [],
       canManage: true

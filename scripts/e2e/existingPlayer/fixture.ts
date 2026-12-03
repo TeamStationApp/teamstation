@@ -8,9 +8,9 @@
  * Run it once on a freshly migrated database (`npm run migrate`): every row
  * has a fixed id, and a second run refuses rather than mix two fixtures.
  *
- * - A league with a current season. Ridgeview Falcons (home) and Lakeside
+ * - A league with a current division. Ridgeview Falcons (home) and Lakeside
  *   Herons (away) play in it today; Valley Bears are in it too.
- * - Hillcrest Hawks are in the same league's other season, and Coastal Gulls
+ * - Hillcrest Hawks are in the same league's other division, and Coastal Gulls
  *   in another league altogether.
  * - The coach administers, coaches and scores the Falcons and is a member of
  *   Ridgeview Owls, who have 42 players. The guardian guards Mookie Betts, an
@@ -51,9 +51,9 @@ const { values } = parseArgs({
 export const FIXTURE = {
   leagueId: 'lea_existingPlayerLeague',
   otherLeagueId: 'lea_existingPlayerOther',
-  seasonId: 'sea_existingPlayerSeason',
-  pastSeasonId: 'sea_existingPlayerHawks',
-  otherSeasonId: 'sea_existingPlayerGulls',
+  divisionId: 'sea_existingPlayerDivision',
+  pastDivisionId: 'sea_existingPlayerHawks',
+  otherDivisionId: 'sea_existingPlayerGulls',
   gameId: 'gam_existingPlayerGame',
   teams: {
     falcons: { id: 'tem_existingFalcons', name: 'Ridgeview Falcons' },
@@ -232,10 +232,10 @@ export async function writeFixture(db: Db): Promise<Record<string, unknown>> {
     ])
     .execute()
   await db
-    .insertInto('seasons')
+    .insertInto('divisions')
     .values([
       {
-        id: FIXTURE.seasonId,
+        id: FIXTURE.divisionId,
         league_id: FIXTURE.leagueId,
         name: 'Fall Ball',
         year: Number(day(0).slice(0, 4)),
@@ -243,7 +243,7 @@ export async function writeFixture(db: Db): Promise<Record<string, unknown>> {
         ends_on: day(120)
       },
       {
-        id: FIXTURE.pastSeasonId,
+        id: FIXTURE.pastDivisionId,
         league_id: FIXTURE.leagueId,
         name: 'Winter Clinic',
         year: Number(day(0).slice(0, 4)),
@@ -251,7 +251,7 @@ export async function writeFixture(db: Db): Promise<Record<string, unknown>> {
         ends_on: day(90)
       },
       {
-        id: FIXTURE.otherSeasonId,
+        id: FIXTURE.otherDivisionId,
         league_id: FIXTURE.otherLeagueId,
         name: 'Coastal Fall',
         year: Number(day(0).slice(0, 4)),
@@ -271,19 +271,19 @@ export async function writeFixture(db: Db): Promise<Record<string, unknown>> {
       }))
     )
     .execute()
-  const seasonOf: Record<string, string> = {
-    [teams.falcons.id]: FIXTURE.seasonId,
-    [teams.herons.id]: FIXTURE.seasonId,
-    [teams.owls.id]: FIXTURE.seasonId,
-    [teams.bears.id]: FIXTURE.seasonId,
-    [teams.hawks.id]: FIXTURE.pastSeasonId,
-    [teams.gulls.id]: FIXTURE.otherSeasonId
+  const divisionOf: Record<string, string> = {
+    [teams.falcons.id]: FIXTURE.divisionId,
+    [teams.herons.id]: FIXTURE.divisionId,
+    [teams.owls.id]: FIXTURE.divisionId,
+    [teams.bears.id]: FIXTURE.divisionId,
+    [teams.hawks.id]: FIXTURE.pastDivisionId,
+    [teams.gulls.id]: FIXTURE.otherDivisionId
   }
   await db
-    .insertInto('season_teams')
+    .insertInto('division_teams')
     .values(
-      Object.entries(seasonOf).map(([teamId, seasonId]) => ({
-        season_id: seasonId,
+      Object.entries(divisionOf).map(([teamId, divisionId]) => ({
+        division_id: divisionId,
         team_id: teamId
       }))
     )
@@ -366,7 +366,7 @@ export async function writeFixture(db: Db): Promise<Record<string, unknown>> {
       id: FIXTURE.gameId,
       home_team_id: teams.falcons.id,
       away_team_id: teams.herons.id,
-      season_id: FIXTURE.seasonId,
+      division_id: FIXTURE.divisionId,
       start_at: new Date(Date.now() + 2 * 3_600_000),
       venue: 'Ridgeview Park',
       status: 'scheduled'

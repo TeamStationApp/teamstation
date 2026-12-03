@@ -100,7 +100,7 @@ export async function nativeFunnel(
   assert(fixtures.joinTeam != null, 'Owned discovery fixture required')
   await m.openLink({ link: 'teamstation://discover' })
   await paste(
-    'Search leagues, seasons, teams and people',
+    'Search leagues, divisions, teams and people',
     fixtures.joinTeam.name
   )
   await m.tapOn({ text: 'Open ' + fixtures.joinTeam.name, timeout: 15000 })

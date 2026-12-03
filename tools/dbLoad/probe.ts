@@ -140,7 +140,7 @@ export async function probeAccount(
     await read(`/teams/${account.teamId}/stats`, '/teams/:id/stats')
     await read(`/teams/${account.teamId}/games`, '/teams/:id/games')
   }
-  await read(`/seasons/${game.seasonId}/standings`, '/seasons/:id/standings')
+  await read(`/divisions/${game.divisionId}/standings`, '/divisions/:id/standings')
   await read('/chat/conversations', '/chat/conversations')
   return results
 }

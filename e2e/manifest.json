@@ -1473,7 +1473,7 @@
       "covers": [
         "src/app/screens/TeamPage.tsx",
         "src/app/screens/LeaguePage.tsx",
-        "src/app/screens/SeasonScreen.tsx",
+        "src/app/screens/DivisionScreen.tsx",
         "src/app/screens/GameScreen.tsx",
         "src/app/screens/PlayerScreen.tsx",
         "src/app/screens/TeamSelectorScene.tsx",
@@ -1514,7 +1514,7 @@
       "covers": [
         "src/app/screens/TeamPage.tsx",
         "src/app/screens/LeaguePage.tsx",
-        "src/app/screens/SeasonScreen.tsx",
+        "src/app/screens/DivisionScreen.tsx",
         "src/app/screens/GameScreen.tsx",
         "src/app/screens/PlayerScreen.tsx",
         "src/app/screens/TeamSelectorScene.tsx",
@@ -1555,7 +1555,7 @@
       "covers": [
         "src/app/screens/TeamPage.tsx",
         "src/app/screens/LeaguePage.tsx",
-        "src/app/screens/SeasonScreen.tsx",
+        "src/app/screens/DivisionScreen.tsx",
         "src/app/screens/GameScreen.tsx",
         "src/app/screens/PlayerScreen.tsx",
         "src/app/screens/TeamSelectorScene.tsx",
@@ -1596,7 +1596,7 @@
       "covers": [
         "src/app/screens/TeamPage.tsx",
         "src/app/screens/LeaguePage.tsx",
-        "src/app/screens/SeasonScreen.tsx",
+        "src/app/screens/DivisionScreen.tsx",
         "src/app/screens/GameScreen.tsx",
         "src/app/screens/PlayerScreen.tsx",
         "src/app/screens/TeamSelectorScene.tsx",
@@ -1637,7 +1637,7 @@
       "covers": [
         "src/app/screens/TeamPage.tsx",
         "src/app/screens/LeaguePage.tsx",
-        "src/app/screens/SeasonScreen.tsx",
+        "src/app/screens/DivisionScreen.tsx",
         "src/app/screens/GameScreen.tsx",
         "src/app/screens/PlayerScreen.tsx",
         "src/app/screens/TeamSelectorScene.tsx",
@@ -1678,7 +1678,7 @@
       "covers": [
         "src/app/screens/TeamPage.tsx",
         "src/app/screens/LeaguePage.tsx",
-        "src/app/screens/SeasonScreen.tsx",
+        "src/app/screens/DivisionScreen.tsx",
         "src/app/screens/GameScreen.tsx",
         "src/app/screens/PlayerScreen.tsx",
         "src/app/screens/TeamSelectorScene.tsx",
@@ -2592,18 +2592,96 @@
       "file": "e2e/tests/account/settings/profile-and-photo.e2e.ts"
     },
     {
-      "id": "account/settings/relationships#league-row-leave-cancel",
-      "title": "A season, team or league ends a relationship only after its confirmation, and Cancel writes nothing",
+      "id": "account/settings/relationships#division-ends-participation",
+      "title": "A division, team or league ends a relationship only after its confirmation, and Cancel writes nothing",
       "kind": "e2e",
       "covers": [
         "src/app/screens/ParticipationList.tsx",
-        "src/app/screens/SeasonParticipations.tsx",
+        "src/app/screens/DivisionParticipations.tsx",
         "src/app/screens/ParentOrganizations.tsx",
         "src/app/screens/LeaguePage.tsx",
-        "src/app/screens/SeasonPresentation.tsx",
+        "src/app/screens/DivisionPresentation.tsx",
         "src/app/screens/useBreakParent.tsx",
         "src/server/routes/groups.ts",
-        "src/server/routes/seasons.ts"
+        "src/server/routes/divisions.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "settings-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "account/settings/relationships",
+      "file": "e2e/tests/account/settings/relationships.e2e.ts"
+    },
+    {
+      "id": "account/settings/relationships#division-row-break",
+      "title": "A division, team or league ends a relationship only after its confirmation, and Cancel writes nothing",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/ParticipationList.tsx",
+        "src/app/screens/DivisionParticipations.tsx",
+        "src/app/screens/ParentOrganizations.tsx",
+        "src/app/screens/LeaguePage.tsx",
+        "src/app/screens/DivisionPresentation.tsx",
+        "src/app/screens/useBreakParent.tsx",
+        "src/server/routes/groups.ts",
+        "src/server/routes/divisions.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "settings-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "account/settings/relationships",
+      "file": "e2e/tests/account/settings/relationships.e2e.ts"
+    },
+    {
+      "id": "account/settings/relationships#league-row-leave-cancel",
+      "title": "A division, team or league ends a relationship only after its confirmation, and Cancel writes nothing",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/ParticipationList.tsx",
+        "src/app/screens/DivisionParticipations.tsx",
+        "src/app/screens/ParentOrganizations.tsx",
+        "src/app/screens/LeaguePage.tsx",
+        "src/app/screens/DivisionPresentation.tsx",
+        "src/app/screens/useBreakParent.tsx",
+        "src/server/routes/groups.ts",
+        "src/server/routes/divisions.ts"
       ],
       "stack": "isolated",
       "fixtures": [
@@ -2632,17 +2710,17 @@
     },
     {
       "id": "account/settings/relationships#narrow-rows",
-      "title": "A season, team or league ends a relationship only after its confirmation, and Cancel writes nothing",
+      "title": "A division, team or league ends a relationship only after its confirmation, and Cancel writes nothing",
       "kind": "e2e",
       "covers": [
         "src/app/screens/ParticipationList.tsx",
-        "src/app/screens/SeasonParticipations.tsx",
+        "src/app/screens/DivisionParticipations.tsx",
         "src/app/screens/ParentOrganizations.tsx",
         "src/app/screens/LeaguePage.tsx",
-        "src/app/screens/SeasonPresentation.tsx",
+        "src/app/screens/DivisionPresentation.tsx",
         "src/app/screens/useBreakParent.tsx",
         "src/server/routes/groups.ts",
-        "src/server/routes/seasons.ts"
+        "src/server/routes/divisions.ts"
       ],
       "stack": "isolated",
       "fixtures": [
@@ -2671,17 +2749,17 @@
     },
     {
       "id": "account/settings/relationships#parent-review-cancel",
-      "title": "A season, team or league ends a relationship only after its confirmation, and Cancel writes nothing",
+      "title": "A division, team or league ends a relationship only after its confirmation, and Cancel writes nothing",
       "kind": "e2e",
       "covers": [
         "src/app/screens/ParticipationList.tsx",
-        "src/app/screens/SeasonParticipations.tsx",
+        "src/app/screens/DivisionParticipations.tsx",
         "src/app/screens/ParentOrganizations.tsx",
         "src/app/screens/LeaguePage.tsx",
-        "src/app/screens/SeasonPresentation.tsx",
+        "src/app/screens/DivisionPresentation.tsx",
         "src/app/screens/useBreakParent.tsx",
         "src/server/routes/groups.ts",
-        "src/server/routes/seasons.ts"
+        "src/server/routes/divisions.ts"
       ],
       "stack": "isolated",
       "fixtures": [
@@ -2710,17 +2788,17 @@
     },
     {
       "id": "account/settings/relationships#read-only-visitor",
-      "title": "A season, team or league ends a relationship only after its confirmation, and Cancel writes nothing",
+      "title": "A division, team or league ends a relationship only after its confirmation, and Cancel writes nothing",
       "kind": "e2e",
       "covers": [
         "src/app/screens/ParticipationList.tsx",
-        "src/app/screens/SeasonParticipations.tsx",
+        "src/app/screens/DivisionParticipations.tsx",
         "src/app/screens/ParentOrganizations.tsx",
         "src/app/screens/LeaguePage.tsx",
-        "src/app/screens/SeasonPresentation.tsx",
+        "src/app/screens/DivisionPresentation.tsx",
         "src/app/screens/useBreakParent.tsx",
         "src/server/routes/groups.ts",
-        "src/server/routes/seasons.ts"
+        "src/server/routes/divisions.ts"
       ],
       "stack": "isolated",
       "fixtures": [
@@ -2748,57 +2826,18 @@
       "file": "e2e/tests/account/settings/relationships.e2e.ts"
     },
     {
-      "id": "account/settings/relationships#season-ends-participation",
-      "title": "A season, team or league ends a relationship only after its confirmation, and Cancel writes nothing",
+      "id": "account/settings/relationships#team-leaves-division",
+      "title": "A division, team or league ends a relationship only after its confirmation, and Cancel writes nothing",
       "kind": "e2e",
       "covers": [
         "src/app/screens/ParticipationList.tsx",
-        "src/app/screens/SeasonParticipations.tsx",
+        "src/app/screens/DivisionParticipations.tsx",
         "src/app/screens/ParentOrganizations.tsx",
         "src/app/screens/LeaguePage.tsx",
-        "src/app/screens/SeasonPresentation.tsx",
+        "src/app/screens/DivisionPresentation.tsx",
         "src/app/screens/useBreakParent.tsx",
         "src/server/routes/groups.ts",
-        "src/server/routes/seasons.ts"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "settings-league"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 12,
-      "guards": [],
-      "faults": [],
-      "manual": false,
-      "spec": "account/settings/relationships",
-      "file": "e2e/tests/account/settings/relationships.e2e.ts"
-    },
-    {
-      "id": "account/settings/relationships#season-row-break",
-      "title": "A season, team or league ends a relationship only after its confirmation, and Cancel writes nothing",
-      "kind": "e2e",
-      "covers": [
-        "src/app/screens/ParticipationList.tsx",
-        "src/app/screens/SeasonParticipations.tsx",
-        "src/app/screens/ParentOrganizations.tsx",
-        "src/app/screens/LeaguePage.tsx",
-        "src/app/screens/SeasonPresentation.tsx",
-        "src/app/screens/useBreakParent.tsx",
-        "src/server/routes/groups.ts",
-        "src/server/routes/seasons.ts"
+        "src/server/routes/divisions.ts"
       ],
       "stack": "isolated",
       "fixtures": [
@@ -2827,56 +2866,17 @@
     },
     {
       "id": "account/settings/relationships#team-leaves-playoffs",
-      "title": "A season, team or league ends a relationship only after its confirmation, and Cancel writes nothing",
+      "title": "A division, team or league ends a relationship only after its confirmation, and Cancel writes nothing",
       "kind": "e2e",
       "covers": [
         "src/app/screens/ParticipationList.tsx",
-        "src/app/screens/SeasonParticipations.tsx",
+        "src/app/screens/DivisionParticipations.tsx",
         "src/app/screens/ParentOrganizations.tsx",
         "src/app/screens/LeaguePage.tsx",
-        "src/app/screens/SeasonPresentation.tsx",
+        "src/app/screens/DivisionPresentation.tsx",
         "src/app/screens/useBreakParent.tsx",
         "src/server/routes/groups.ts",
-        "src/server/routes/seasons.ts"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "settings-league"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 12,
-      "guards": [],
-      "faults": [],
-      "manual": false,
-      "spec": "account/settings/relationships",
-      "file": "e2e/tests/account/settings/relationships.e2e.ts"
-    },
-    {
-      "id": "account/settings/relationships#team-leaves-season",
-      "title": "A season, team or league ends a relationship only after its confirmation, and Cancel writes nothing",
-      "kind": "e2e",
-      "covers": [
-        "src/app/screens/ParticipationList.tsx",
-        "src/app/screens/SeasonParticipations.tsx",
-        "src/app/screens/ParentOrganizations.tsx",
-        "src/app/screens/LeaguePage.tsx",
-        "src/app/screens/SeasonPresentation.tsx",
-        "src/app/screens/useBreakParent.tsx",
-        "src/server/routes/groups.ts",
-        "src/server/routes/seasons.ts"
+        "src/server/routes/divisions.ts"
       ],
       "stack": "isolated",
       "fixtures": [
@@ -4948,7 +4948,7 @@
     },
     {
       "id": "app-shell/search/one-field#jev-down",
-      "title": "One field finds leagues, seasons, teams and people; Jev re-ranks them, and a Jev failure or older typing never shows",
+      "title": "One field finds leagues, divisions, teams and people; Jev re-ranks them, and a Jev failure or older typing never shows",
       "kind": "e2e",
       "covers": [
         "src/app/screens/SearchScreen.tsx",
@@ -4984,7 +4984,7 @@
     },
     {
       "id": "app-shell/search/one-field#jev-reorders",
-      "title": "One field finds leagues, seasons, teams and people; Jev re-ranks them, and a Jev failure or older typing never shows",
+      "title": "One field finds leagues, divisions, teams and people; Jev re-ranks them, and a Jev failure or older typing never shows",
       "kind": "e2e",
       "covers": [
         "src/app/screens/SearchScreen.tsx",
@@ -5020,7 +5020,7 @@
     },
     {
       "id": "app-shell/search/one-field#mixed-kinds",
-      "title": "One field finds leagues, seasons, teams and people; Jev re-ranks them, and a Jev failure or older typing never shows",
+      "title": "One field finds leagues, divisions, teams and people; Jev re-ranks them, and a Jev failure or older typing never shows",
       "kind": "e2e",
       "covers": [
         "src/app/screens/SearchScreen.tsx",
@@ -5056,7 +5056,7 @@
     },
     {
       "id": "app-shell/search/one-field#stale-typing",
-      "title": "One field finds leagues, seasons, teams and people; Jev re-ranks them, and a Jev failure or older typing never shows",
+      "title": "One field finds leagues, divisions, teams and people; Jev re-ranks them, and a Jev failure or older typing never shows",
       "kind": "e2e",
       "covers": [
         "src/app/screens/SearchScreen.tsx",
@@ -5092,7 +5092,7 @@
     },
     {
       "id": "app-shell/search/open#each-kind",
-      "title": "A search result opens its own league, season, team or player page",
+      "title": "A search result opens its own league, division, team or player page",
       "kind": "e2e",
       "covers": [
         "src/app/screens/SearchScreen.tsx",
@@ -9225,12 +9225,12 @@
       "kind": "e2e",
       "covers": [
         "src/app/screens/HomeScreen.tsx",
-        "e2e/fixtures/dumps/coach-season-dump.dump",
-        "e2e/fixtures/dumps/coach-season-dump.accounts.json"
+        "e2e/fixtures/dumps/coach-division-dump.dump",
+        "e2e/fixtures/dumps/coach-division-dump.accounts.json"
       ],
       "stack": "isolated",
       "fixtures": [
-        "coach-season-dump"
+        "coach-division-dump"
       ],
       "exclusive": false,
       "surfaces": {
@@ -9884,6 +9884,72 @@
       "file": "e2e/tests/platform/web/main-flows.e2e.ts"
     },
     {
+      "id": "platform/web/main-flows#division",
+      "title": "The web app’s main flows work on the queued client, in Chrome, Safari on an iPhone and Chrome on an Android phone",
+      "kind": "e2e",
+      "covers": [
+        "src/app/App.tsx",
+        "src/app/sync/cache.ts",
+        "src/app/sync/wasmSqliteExecutor.ts",
+        "src/app/sync/cachingClient.ts",
+        "src/app/sync/outbox.ts",
+        "src/app/scoring/ScoringScreen.tsx",
+        "src/build.mjs"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "coach-game",
+        "streaming",
+        "packed-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        },
+        "web-safari-ios": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "web-chrome-android": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 6,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "platform/web/main-flows",
+      "file": "e2e/tests/platform/web/main-flows.e2e.ts"
+    },
+    {
       "id": "platform/web/main-flows#game-page",
       "title": "The web app’s main flows work on the queued client, in Chrome, Safari on an iPhone and Chrome on an Android phone",
       "kind": "e2e",
@@ -10083,72 +10149,6 @@
     },
     {
       "id": "platform/web/main-flows#scoring-swap",
-      "title": "The web app’s main flows work on the queued client, in Chrome, Safari on an iPhone and Chrome on an Android phone",
-      "kind": "e2e",
-      "covers": [
-        "src/app/App.tsx",
-        "src/app/sync/cache.ts",
-        "src/app/sync/wasmSqliteExecutor.ts",
-        "src/app/sync/cachingClient.ts",
-        "src/app/sync/outbox.ts",
-        "src/app/scoring/ScoringScreen.tsx",
-        "src/build.mjs"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "coach-game",
-        "streaming",
-        "packed-league"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": [
-              "gpu"
-            ]
-          }
-        },
-        "web-safari-ios": {
-          "devices": [
-            {
-              "role": "phone",
-              "needs": [
-                "ios-phone",
-                "gpu"
-              ],
-              "simulator": "never"
-            }
-          ]
-        },
-        "web-chrome-android": {
-          "devices": [
-            {
-              "role": "phone",
-              "needs": [
-                "android-phone",
-                "gpu"
-              ],
-              "simulator": "never"
-            }
-          ]
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 6,
-      "guards": [],
-      "faults": [],
-      "manual": false,
-      "spec": "platform/web/main-flows",
-      "file": "e2e/tests/platform/web/main-flows.e2e.ts"
-    },
-    {
-      "id": "platform/web/main-flows#season",
       "title": "The web app’s main flows work on the queued client, in Chrome, Safari on an iPhone and Chrome on an Android phone",
       "kind": "e2e",
       "covers": [
@@ -16503,7 +16503,7 @@
       ],
       "stack": "isolated",
       "fixtures": [
-        "auto-scheduler-season"
+        "auto-scheduler-division"
       ],
       "exclusive": false,
       "surfaces": {
@@ -16540,19 +16540,19 @@
       "file": "e2e/tests/schedule/auto-scheduler/add-field-row.e2e.ts"
     },
     {
-      "id": "schedule/auto-scheduler/blackout-ranges#season-venue-field",
-      "title": "Blackout days are entered as ranges for a season, a venue and a field, listed with day counts and removed whole",
+      "id": "schedule/auto-scheduler/blackout-ranges#division-venue-field",
+      "title": "Blackout days are entered as ranges for a division, a venue and a field, listed with day counts and removed whole",
       "kind": "e2e",
       "covers": [
         "src/app/components/BlackoutDatesEditor.tsx",
-        "src/app/screens/ScheduleSeasonScreen.tsx",
+        "src/app/screens/ScheduleDivisionScreen.tsx",
         "src/app/screens/VenueScreen.tsx",
         "src/app/screens/FieldScreen.tsx",
         "src/common/calendarDates.ts"
       ],
       "stack": "isolated",
       "fixtures": [
-        "auto-scheduler-season"
+        "auto-scheduler-division"
       ],
       "exclusive": false,
       "surfaces": {
@@ -16838,7 +16838,7 @@
       "title": "A failed constraint save keeps its draft for a retry, venue and field windows save by date, and a build stays within a field’s dated windows",
       "kind": "e2e",
       "covers": [
-        "src/app/screens/SeasonScheduleGrid.tsx",
+        "src/app/screens/DivisionScheduleGrid.tsx",
         "src/app/screens/VenueScreen.tsx",
         "src/app/screens/FieldScreen.tsx",
         "src/app/screens/AutoSchedulerScreen.tsx",
@@ -16849,7 +16849,7 @@
       ],
       "stack": "isolated",
       "fixtures": [
-        "auto-scheduler-season"
+        "auto-scheduler-division"
       ],
       "exclusive": false,
       "surfaces": {
@@ -16877,7 +16877,7 @@
       "title": "A failed constraint save keeps its draft for a retry, venue and field windows save by date, and a build stays within a field’s dated windows",
       "kind": "e2e",
       "covers": [
-        "src/app/screens/SeasonScheduleGrid.tsx",
+        "src/app/screens/DivisionScheduleGrid.tsx",
         "src/app/screens/VenueScreen.tsx",
         "src/app/screens/FieldScreen.tsx",
         "src/app/screens/AutoSchedulerScreen.tsx",
@@ -16888,7 +16888,7 @@
       ],
       "stack": "isolated",
       "fixtures": [
-        "auto-scheduler-season"
+        "auto-scheduler-division"
       ],
       "exclusive": false,
       "surfaces": {
@@ -16916,7 +16916,7 @@
       "title": "A failed constraint save keeps its draft for a retry, venue and field windows save by date, and a build stays within a field’s dated windows",
       "kind": "e2e",
       "covers": [
-        "src/app/screens/SeasonScheduleGrid.tsx",
+        "src/app/screens/DivisionScheduleGrid.tsx",
         "src/app/screens/VenueScreen.tsx",
         "src/app/screens/FieldScreen.tsx",
         "src/app/screens/AutoSchedulerScreen.tsx",
@@ -16927,7 +16927,7 @@
       ],
       "stack": "isolated",
       "fixtures": [
-        "auto-scheduler-season"
+        "auto-scheduler-division"
       ],
       "exclusive": false,
       "surfaces": {
@@ -16949,6 +16949,217 @@
       "manual": false,
       "spec": "schedule/auto-scheduler/constraint-saves",
       "file": "e2e/tests/schedule/auto-scheduler/constraint-saves.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/division-constraints#grid-and-constraints",
+      "title": "A division's constraints save from one grid row and its own page: numbers with Tab, pickers, maxima in range, field size and fields; on an iPad by the keyboard",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/DivisionScheduleGrid.tsx",
+        "src/app/screens/ScheduleDivisionScreen.tsx",
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/components/TimeWindowsEditor.tsx",
+        "src/common/divisionScheduling.ts",
+        "src/server/routes/schedulingSetup.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "auto-scheduler-division"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "tablet",
+              "needs": [
+                "ipad"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/division-constraints",
+      "file": "e2e/tests/schedule/auto-scheduler/division-constraints.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/division-grid#edit-in-place",
+      "title": "The Auto-Scheduler row ends a league's Divisions tab, and the division grid's number cells edit in place like a spreadsheet's",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/LeaguePage.tsx",
+        "src/app/screens/DivisionScheduleGrid.tsx",
+        "src/server/routes/schedulingSetup.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "auto-scheduler-division"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "admin",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/division-grid",
+      "file": "e2e/tests/schedule/auto-scheduler/division-grid.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/division-setup#grid-and-windows",
+      "title": "A league admin sets divisions up in the Auto-Scheduler’s grid and division screen, and the early warnings follow",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/DivisionScheduleGrid.tsx",
+        "src/app/screens/ScheduleDivisionScreen.tsx",
+        "src/app/screens/DivisionParticipations.tsx",
+        "src/common/schedulingChecks.ts",
+        "src/common/divisionScheduling.ts",
+        "src/common/windowPeriods.ts",
+        "src/server/routes/schedulingSetup.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "auto-scheduler-division"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/division-setup",
+      "file": "e2e/tests/schedule/auto-scheduler/division-setup.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/division-zone#built-in-field-time",
+      "title": "A division's times are local to each field: no zone shown or saved, and a UTC division built in its field's local time",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/ScheduleDivisionScreen.tsx",
+        "src/app/screens/SchedulePreviewScreen.tsx",
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/common/eventTime.ts",
+        "src/common/autoScheduler/**",
+        "src/server/routes/schedulingSetup.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "auto-scheduler-division"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/division-zone",
+      "file": "e2e/tests/schedule/auto-scheduler/division-zone.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/division-zone#local-to-field",
+      "title": "A division's times are local to each field: no zone shown or saved, and a UTC division built in its field's local time",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/ScheduleDivisionScreen.tsx",
+        "src/app/screens/SchedulePreviewScreen.tsx",
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/common/eventTime.ts",
+        "src/common/autoScheduler/**",
+        "src/server/routes/schedulingSetup.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "auto-scheduler-division"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/division-zone",
+      "file": "e2e/tests/schedule/auto-scheduler/division-zone.e2e.ts"
     },
     {
       "id": "schedule/auto-scheduler/exact-counts#no-webassembly",
@@ -17118,7 +17329,7 @@
       ],
       "stack": "isolated",
       "fixtures": [
-        "auto-scheduler-season"
+        "auto-scheduler-division"
       ],
       "exclusive": false,
       "surfaces": {
@@ -17171,7 +17382,7 @@
       ],
       "stack": "isolated",
       "fixtures": [
-        "auto-scheduler-season"
+        "auto-scheduler-division"
       ],
       "exclusive": false,
       "surfaces": {
@@ -17209,7 +17420,7 @@
       ],
       "stack": "isolated",
       "fixtures": [
-        "auto-scheduler-season"
+        "auto-scheduler-division"
       ],
       "exclusive": false,
       "surfaces": {
@@ -17262,7 +17473,7 @@
       ],
       "stack": "isolated",
       "fixtures": [
-        "auto-scheduler-season"
+        "auto-scheduler-division"
       ],
       "exclusive": false,
       "surfaces": {
@@ -17302,7 +17513,7 @@
       ],
       "stack": "isolated",
       "fixtures": [
-        "auto-scheduler-season"
+        "auto-scheduler-division"
       ],
       "exclusive": false,
       "surfaces": {
@@ -17338,7 +17549,7 @@
       ],
       "stack": "isolated",
       "fixtures": [
-        "auto-scheduler-season"
+        "auto-scheduler-division"
       ],
       "exclusive": false,
       "surfaces": {
@@ -17380,15 +17591,15 @@
     },
     {
       "id": "schedule/auto-scheduler/grid-keyboard#cell-above-keyboard",
-      "title": "On an iPhone the season grid's open cell rises above the keyboard, and opening a cell keeps the grid where it was",
+      "title": "On an iPhone the division grid's open cell rises above the keyboard, and opening a cell keeps the grid where it was",
       "kind": "e2e",
       "covers": [
-        "src/app/screens/SeasonScheduleGrid.tsx",
+        "src/app/screens/DivisionScheduleGrid.tsx",
         "src/app/screens/AutoSchedulerScreen.tsx"
       ],
       "stack": "isolated",
       "fixtures": [
-        "auto-scheduler-season"
+        "auto-scheduler-division"
       ],
       "exclusive": false,
       "surfaces": {
@@ -17419,13 +17630,13 @@
     },
     {
       "id": "schedule/auto-scheduler/league-build#api-log",
-      "title": "A league admin builds, reads, publishes, reschedules and edits a season’s schedule from the Auto-Scheduler",
+      "title": "A league admin builds, reads, publishes, reschedules and edits a division’s schedule from the Auto-Scheduler",
       "kind": "e2e",
       "covers": [
         "src/app/screens/AutoSchedulerScreen.tsx",
         "src/app/screens/SchedulePreviewScreen.tsx",
         "src/app/screens/schedulePreviewCalendar.ts",
-        "src/app/screens/SeasonScreen.tsx",
+        "src/app/screens/DivisionScreen.tsx",
         "src/app/screens/NotificationsScreen.tsx",
         "src/common/schedulePreviews.ts",
         "src/common/scheduler/**",
@@ -17435,7 +17646,7 @@
       ],
       "stack": "isolated",
       "fixtures": [
-        "auto-scheduler-season"
+        "auto-scheduler-division"
       ],
       "exclusive": false,
       "surfaces": {
@@ -17460,13 +17671,13 @@
     },
     {
       "id": "schedule/auto-scheduler/league-build#capacity-and-blocked",
-      "title": "A league admin builds, reads, publishes, reschedules and edits a season’s schedule from the Auto-Scheduler",
+      "title": "A league admin builds, reads, publishes, reschedules and edits a division’s schedule from the Auto-Scheduler",
       "kind": "e2e",
       "covers": [
         "src/app/screens/AutoSchedulerScreen.tsx",
         "src/app/screens/SchedulePreviewScreen.tsx",
         "src/app/screens/schedulePreviewCalendar.ts",
-        "src/app/screens/SeasonScreen.tsx",
+        "src/app/screens/DivisionScreen.tsx",
         "src/app/screens/NotificationsScreen.tsx",
         "src/common/schedulePreviews.ts",
         "src/common/scheduler/**",
@@ -17476,7 +17687,7 @@
       ],
       "stack": "isolated",
       "fixtures": [
-        "auto-scheduler-season"
+        "auto-scheduler-division"
       ],
       "exclusive": false,
       "surfaces": {
@@ -17501,13 +17712,13 @@
     },
     {
       "id": "schedule/auto-scheduler/league-build#publish",
-      "title": "A league admin builds, reads, publishes, reschedules and edits a season’s schedule from the Auto-Scheduler",
+      "title": "A league admin builds, reads, publishes, reschedules and edits a division’s schedule from the Auto-Scheduler",
       "kind": "e2e",
       "covers": [
         "src/app/screens/AutoSchedulerScreen.tsx",
         "src/app/screens/SchedulePreviewScreen.tsx",
         "src/app/screens/schedulePreviewCalendar.ts",
-        "src/app/screens/SeasonScreen.tsx",
+        "src/app/screens/DivisionScreen.tsx",
         "src/app/screens/NotificationsScreen.tsx",
         "src/common/schedulePreviews.ts",
         "src/common/scheduler/**",
@@ -17517,7 +17728,7 @@
       ],
       "stack": "isolated",
       "fixtures": [
-        "auto-scheduler-season"
+        "auto-scheduler-division"
       ],
       "exclusive": false,
       "surfaces": {
@@ -17542,13 +17753,13 @@
     },
     {
       "id": "schedule/auto-scheduler/league-build#reject-and-recalculate",
-      "title": "A league admin builds, reads, publishes, reschedules and edits a season’s schedule from the Auto-Scheduler",
+      "title": "A league admin builds, reads, publishes, reschedules and edits a division’s schedule from the Auto-Scheduler",
       "kind": "e2e",
       "covers": [
         "src/app/screens/AutoSchedulerScreen.tsx",
         "src/app/screens/SchedulePreviewScreen.tsx",
         "src/app/screens/schedulePreviewCalendar.ts",
-        "src/app/screens/SeasonScreen.tsx",
+        "src/app/screens/DivisionScreen.tsx",
         "src/app/screens/NotificationsScreen.tsx",
         "src/common/schedulePreviews.ts",
         "src/common/scheduler/**",
@@ -17558,7 +17769,7 @@
       ],
       "stack": "isolated",
       "fixtures": [
-        "auto-scheduler-season"
+        "auto-scheduler-division"
       ],
       "exclusive": false,
       "surfaces": {
@@ -17583,13 +17794,13 @@
     },
     {
       "id": "schedule/auto-scheduler/league-build#reschedule",
-      "title": "A league admin builds, reads, publishes, reschedules and edits a season’s schedule from the Auto-Scheduler",
+      "title": "A league admin builds, reads, publishes, reschedules and edits a division’s schedule from the Auto-Scheduler",
       "kind": "e2e",
       "covers": [
         "src/app/screens/AutoSchedulerScreen.tsx",
         "src/app/screens/SchedulePreviewScreen.tsx",
         "src/app/screens/schedulePreviewCalendar.ts",
-        "src/app/screens/SeasonScreen.tsx",
+        "src/app/screens/DivisionScreen.tsx",
         "src/app/screens/NotificationsScreen.tsx",
         "src/common/schedulePreviews.ts",
         "src/common/scheduler/**",
@@ -17599,7 +17810,7 @@
       ],
       "stack": "isolated",
       "fixtures": [
-        "auto-scheduler-season"
+        "auto-scheduler-division"
       ],
       "exclusive": false,
       "surfaces": {
@@ -17624,13 +17835,13 @@
     },
     {
       "id": "schedule/auto-scheduler/league-build#work-around",
-      "title": "A league admin builds, reads, publishes, reschedules and edits a season’s schedule from the Auto-Scheduler",
+      "title": "A league admin builds, reads, publishes, reschedules and edits a division’s schedule from the Auto-Scheduler",
       "kind": "e2e",
       "covers": [
         "src/app/screens/AutoSchedulerScreen.tsx",
         "src/app/screens/SchedulePreviewScreen.tsx",
         "src/app/screens/schedulePreviewCalendar.ts",
-        "src/app/screens/SeasonScreen.tsx",
+        "src/app/screens/DivisionScreen.tsx",
         "src/app/screens/NotificationsScreen.tsx",
         "src/common/schedulePreviews.ts",
         "src/common/scheduler/**",
@@ -17640,7 +17851,7 @@
       ],
       "stack": "isolated",
       "fixtures": [
-        "auto-scheduler-season"
+        "auto-scheduler-division"
       ],
       "exclusive": false,
       "surfaces": {
@@ -17674,7 +17885,7 @@
       ],
       "stack": "isolated",
       "fixtures": [
-        "auto-scheduler-season"
+        "auto-scheduler-division"
       ],
       "exclusive": false,
       "surfaces": {
@@ -17776,7 +17987,7 @@
       ],
       "stack": "isolated",
       "fixtures": [
-        "auto-scheduler-season"
+        "auto-scheduler-division"
       ],
       "exclusive": false,
       "surfaces": {
@@ -17801,10 +18012,10 @@
     },
     {
       "id": "schedule/auto-scheduler/run-fields#unclaimed-field",
-      "title": "A season's run takes a field of a venue nobody has claimed, builds and publishes on it, and keeps it listed once unchecked",
+      "title": "A division's run takes a field of a venue nobody has claimed, builds and publishes on it, and keeps it listed once unchecked",
       "kind": "e2e",
       "covers": [
-        "src/app/screens/ScheduleSeasonScreen.tsx",
+        "src/app/screens/ScheduleDivisionScreen.tsx",
         "src/app/screens/AutoSchedulerScreen.tsx",
         "src/app/screens/SchedulePreviewScreen.tsx",
         "src/server/routes/schedulingSetup.ts",
@@ -17812,7 +18023,7 @@
       ],
       "stack": "isolated",
       "fixtures": [
-        "auto-scheduler-season"
+        "auto-scheduler-division"
       ],
       "exclusive": false,
       "surfaces": {
@@ -17836,217 +18047,6 @@
       "file": "e2e/tests/schedule/auto-scheduler/run-fields.e2e.ts"
     },
     {
-      "id": "schedule/auto-scheduler/season-constraints#grid-and-constraints",
-      "title": "A season's constraints save from one grid row and its own page: numbers with Tab, pickers, maxima in range, field size and fields; on an iPad by the keyboard",
-      "kind": "e2e",
-      "covers": [
-        "src/app/screens/SeasonScheduleGrid.tsx",
-        "src/app/screens/ScheduleSeasonScreen.tsx",
-        "src/app/screens/AutoSchedulerScreen.tsx",
-        "src/app/components/TimeWindowsEditor.tsx",
-        "src/common/seasonScheduling.ts",
-        "src/server/routes/schedulingSetup.ts"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "auto-scheduler-season"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        },
-        "ios-app": {
-          "devices": [
-            {
-              "role": "tablet",
-              "needs": [
-                "ipad"
-              ],
-              "simulator": "allowed"
-            }
-          ]
-        }
-      },
-      "services": [],
-      "apps": [
-        "teamstation-ios"
-      ],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 8,
-      "guards": [],
-      "faults": [],
-      "manual": false,
-      "spec": "schedule/auto-scheduler/season-constraints",
-      "file": "e2e/tests/schedule/auto-scheduler/season-constraints.e2e.ts"
-    },
-    {
-      "id": "schedule/auto-scheduler/season-grid#edit-in-place",
-      "title": "The Auto-Scheduler row ends a league's Seasons tab, and the season grid's number cells edit in place like a spreadsheet's",
-      "kind": "e2e",
-      "covers": [
-        "src/app/screens/AutoSchedulerScreen.tsx",
-        "src/app/screens/LeaguePage.tsx",
-        "src/app/screens/SeasonScheduleGrid.tsx",
-        "src/server/routes/schedulingSetup.ts"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "auto-scheduler-season"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        },
-        "ios-app": {
-          "devices": [
-            {
-              "role": "admin",
-              "needs": [
-                "ios-phone"
-              ],
-              "simulator": "allowed"
-            }
-          ]
-        }
-      },
-      "services": [],
-      "apps": [
-        "teamstation-ios"
-      ],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 8,
-      "guards": [],
-      "faults": [],
-      "manual": false,
-      "spec": "schedule/auto-scheduler/season-grid",
-      "file": "e2e/tests/schedule/auto-scheduler/season-grid.e2e.ts"
-    },
-    {
-      "id": "schedule/auto-scheduler/season-setup#grid-and-windows",
-      "title": "A league admin sets seasons up in the Auto-Scheduler’s grid and season screen, and the early warnings follow",
-      "kind": "e2e",
-      "covers": [
-        "src/app/screens/AutoSchedulerScreen.tsx",
-        "src/app/screens/SeasonScheduleGrid.tsx",
-        "src/app/screens/ScheduleSeasonScreen.tsx",
-        "src/app/screens/SeasonParticipations.tsx",
-        "src/common/schedulingChecks.ts",
-        "src/common/seasonScheduling.ts",
-        "src/common/windowPeriods.ts",
-        "src/server/routes/schedulingSetup.ts"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "auto-scheduler-season"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 8,
-      "guards": [],
-      "faults": [],
-      "manual": false,
-      "spec": "schedule/auto-scheduler/season-setup",
-      "file": "e2e/tests/schedule/auto-scheduler/season-setup.e2e.ts"
-    },
-    {
-      "id": "schedule/auto-scheduler/season-zone#built-in-field-time",
-      "title": "A season's times are local to each field: no zone shown or saved, and a UTC season built in its field's local time",
-      "kind": "e2e",
-      "covers": [
-        "src/app/screens/ScheduleSeasonScreen.tsx",
-        "src/app/screens/SchedulePreviewScreen.tsx",
-        "src/app/screens/AutoSchedulerScreen.tsx",
-        "src/common/eventTime.ts",
-        "src/common/autoScheduler/**",
-        "src/server/routes/schedulingSetup.ts"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "auto-scheduler-season"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 8,
-      "guards": [],
-      "faults": [],
-      "manual": false,
-      "spec": "schedule/auto-scheduler/season-zone",
-      "file": "e2e/tests/schedule/auto-scheduler/season-zone.e2e.ts"
-    },
-    {
-      "id": "schedule/auto-scheduler/season-zone#local-to-field",
-      "title": "A season's times are local to each field: no zone shown or saved, and a UTC season built in its field's local time",
-      "kind": "e2e",
-      "covers": [
-        "src/app/screens/ScheduleSeasonScreen.tsx",
-        "src/app/screens/SchedulePreviewScreen.tsx",
-        "src/app/screens/AutoSchedulerScreen.tsx",
-        "src/common/eventTime.ts",
-        "src/common/autoScheduler/**",
-        "src/server/routes/schedulingSetup.ts"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "auto-scheduler-season"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 8,
-      "guards": [],
-      "faults": [],
-      "manual": false,
-      "spec": "schedule/auto-scheduler/season-zone",
-      "file": "e2e/tests/schedule/auto-scheduler/season-zone.e2e.ts"
-    },
-    {
       "id": "schedule/auto-scheduler/venue-claims#claim-at-google",
       "title": "A league claims a venue found at Google, approved after seven days, and another league co-owns it, leaves it and it is claimed again",
       "kind": "e2e",
@@ -18061,7 +18061,7 @@
       ],
       "stack": "isolated",
       "fixtures": [
-        "auto-scheduler-season"
+        "auto-scheduler-division"
       ],
       "exclusive": false,
       "surfaces": {
@@ -18099,7 +18099,7 @@
       ],
       "stack": "isolated",
       "fixtures": [
-        "auto-scheduler-season"
+        "auto-scheduler-division"
       ],
       "exclusive": false,
       "surfaces": {
@@ -18124,13 +18124,13 @@
     },
     {
       "id": "schedule/auto-scheduler/week-parts#grid-saves-maximums",
-      "title": "A season’s weekday and weekend maximums are saved from the grid and hold for every build, edit and publication",
+      "title": "A division’s weekday and weekend maximums are saved from the grid and hold for every build, edit and publication",
       "kind": "e2e",
       "covers": [
-        "src/app/screens/SeasonScheduleGrid.tsx",
+        "src/app/screens/DivisionScheduleGrid.tsx",
         "src/app/screens/AutoSchedulerScreen.tsx",
         "src/common/gameWeekPart.ts",
-        "src/common/seasonScheduling.ts",
+        "src/common/divisionScheduling.ts",
         "src/common/scheduler/**",
         "src/server/autoScheduler/**",
         "src/server/routes/schedulingSetup.ts",
@@ -18138,7 +18138,7 @@
       ],
       "stack": "isolated",
       "fixtures": [
-        "auto-scheduler-season"
+        "auto-scheduler-division"
       ],
       "exclusive": false,
       "surfaces": {
@@ -18163,13 +18163,13 @@
     },
     {
       "id": "schedule/auto-scheduler/week-parts#maximums-hold",
-      "title": "A season’s weekday and weekend maximums are saved from the grid and hold for every build, edit and publication",
+      "title": "A division’s weekday and weekend maximums are saved from the grid and hold for every build, edit and publication",
       "kind": "e2e",
       "covers": [
-        "src/app/screens/SeasonScheduleGrid.tsx",
+        "src/app/screens/DivisionScheduleGrid.tsx",
         "src/app/screens/AutoSchedulerScreen.tsx",
         "src/common/gameWeekPart.ts",
-        "src/common/seasonScheduling.ts",
+        "src/common/divisionScheduling.ts",
         "src/common/scheduler/**",
         "src/server/autoScheduler/**",
         "src/server/routes/schedulingSetup.ts",
@@ -18177,7 +18177,7 @@
       ],
       "stack": "isolated",
       "fixtures": [
-        "auto-scheduler-season"
+        "auto-scheduler-division"
       ],
       "exclusive": false,
       "surfaces": {
@@ -18202,18 +18202,18 @@
     },
     {
       "id": "schedule/auto-scheduler/window-periods#end-and-copy",
-      "title": "A season's game-window periods end on a chosen date, leave no game in the gap, and copy to another season, which asks before replacing its own",
+      "title": "A division's game-window periods end on a chosen date, leave no game in the gap, and copy to another division, which asks before replacing its own",
       "kind": "e2e",
       "covers": [
         "src/app/components/TimeWindowsEditor.tsx",
-        "src/app/screens/ScheduleSeasonScreen.tsx",
+        "src/app/screens/ScheduleDivisionScreen.tsx",
         "src/app/screens/AutoSchedulerScreen.tsx",
         "src/common/windowPeriods.ts",
         "src/server/routes/schedulingSetup.ts"
       ],
       "stack": "isolated",
       "fixtures": [
-        "auto-scheduler-season"
+        "auto-scheduler-division"
       ],
       "exclusive": false,
       "surfaces": {
@@ -18248,6 +18248,1197 @@
       "manual": false,
       "spec": "schedule/auto-scheduler/window-periods",
       "file": "e2e/tests/schedule/auto-scheduler/window-periods.e2e.ts"
+    },
+    {
+      "id": "schedule/divisions/android-pages-and-game-settings#division-pages",
+      "title": "A division's pages and its games' settings in the Android app: its schedule, standings, sections and teams, and a game replaced and withdrawn",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/DivisionPresentation.tsx",
+        "src/app/screens/DivisionStandings.tsx",
+        "src/app/screens/DivisionScreen.tsx",
+        "src/app/screens/EventSettingsScreen.tsx",
+        "src/app/screens/GameFormScreen.tsx",
+        "src/app/screens/PlaceholderTeamForm.tsx",
+        "src/app/screens/NotificationsScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "division-refinements"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 6,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/divisions/android-pages-and-game-settings",
+      "file": "e2e/tests/schedule/divisions/android-pages-and-game-settings.e2e.ts"
+    },
+    {
+      "id": "schedule/divisions/android-pages-and-game-settings#game-settings",
+      "title": "A division's pages and its games' settings in the Android app: its schedule, standings, sections and teams, and a game replaced and withdrawn",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/DivisionPresentation.tsx",
+        "src/app/screens/DivisionStandings.tsx",
+        "src/app/screens/DivisionScreen.tsx",
+        "src/app/screens/EventSettingsScreen.tsx",
+        "src/app/screens/GameFormScreen.tsx",
+        "src/app/screens/PlaceholderTeamForm.tsx",
+        "src/app/screens/NotificationsScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "division-refinements"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 6,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/divisions/android-pages-and-game-settings",
+      "file": "e2e/tests/schedule/divisions/android-pages-and-game-settings.e2e.ts"
+    },
+    {
+      "id": "schedule/divisions/direct-actions#connection-resend",
+      "title": "A division administrator's relationships, invitations, people and games save at once with every approval held, and stay requests otherwise",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/GroupLinkScreen.tsx",
+        "src/app/screens/PromoteExternalScreen.tsx",
+        "src/app/screens/AddPeopleScreen.tsx",
+        "src/app/screens/GameFormScreen.tsx",
+        "src/app/screens/NotificationsScreen.tsx",
+        "src/server/groups/relationships.ts",
+        "src/server/groups/requests.ts",
+        "src/server/schedule/gameApprovals.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "division-refinements"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [
+        "mail-capture"
+      ],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/divisions/direct-actions",
+      "file": "e2e/tests/schedule/divisions/direct-actions.e2e.ts"
+    },
+    {
+      "id": "schedule/divisions/direct-actions#game-nonmember-resend",
+      "title": "A division administrator's relationships, invitations, people and games save at once with every approval held, and stay requests otherwise",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/GroupLinkScreen.tsx",
+        "src/app/screens/PromoteExternalScreen.tsx",
+        "src/app/screens/AddPeopleScreen.tsx",
+        "src/app/screens/GameFormScreen.tsx",
+        "src/app/screens/NotificationsScreen.tsx",
+        "src/server/groups/relationships.ts",
+        "src/server/groups/requests.ts",
+        "src/server/schedule/gameApprovals.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "division-refinements"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [
+        "mail-capture"
+      ],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/divisions/direct-actions",
+      "file": "e2e/tests/schedule/divisions/direct-actions.e2e.ts"
+    },
+    {
+      "id": "schedule/divisions/direct-actions#game-two-members",
+      "title": "A division administrator's relationships, invitations, people and games save at once with every approval held, and stay requests otherwise",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/GroupLinkScreen.tsx",
+        "src/app/screens/PromoteExternalScreen.tsx",
+        "src/app/screens/AddPeopleScreen.tsx",
+        "src/app/screens/GameFormScreen.tsx",
+        "src/app/screens/NotificationsScreen.tsx",
+        "src/server/groups/relationships.ts",
+        "src/server/groups/requests.ts",
+        "src/server/schedule/gameApprovals.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "division-refinements"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [
+        "mail-capture"
+      ],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/divisions/direct-actions",
+      "file": "e2e/tests/schedule/divisions/direct-actions.e2e.ts"
+    },
+    {
+      "id": "schedule/divisions/direct-actions#other-recipient-pending",
+      "title": "A division administrator's relationships, invitations, people and games save at once with every approval held, and stay requests otherwise",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/GroupLinkScreen.tsx",
+        "src/app/screens/PromoteExternalScreen.tsx",
+        "src/app/screens/AddPeopleScreen.tsx",
+        "src/app/screens/GameFormScreen.tsx",
+        "src/app/screens/NotificationsScreen.tsx",
+        "src/server/groups/relationships.ts",
+        "src/server/groups/requests.ts",
+        "src/server/schedule/gameApprovals.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "division-refinements"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [
+        "mail-capture"
+      ],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/divisions/direct-actions",
+      "file": "e2e/tests/schedule/divisions/direct-actions.e2e.ts"
+    },
+    {
+      "id": "schedule/divisions/direct-actions#people-existing-account",
+      "title": "A division administrator's relationships, invitations, people and games save at once with every approval held, and stay requests otherwise",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/GroupLinkScreen.tsx",
+        "src/app/screens/PromoteExternalScreen.tsx",
+        "src/app/screens/AddPeopleScreen.tsx",
+        "src/app/screens/GameFormScreen.tsx",
+        "src/app/screens/NotificationsScreen.tsx",
+        "src/server/groups/relationships.ts",
+        "src/server/groups/requests.ts",
+        "src/server/schedule/gameApprovals.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "division-refinements"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [
+        "mail-capture"
+      ],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/divisions/direct-actions",
+      "file": "e2e/tests/schedule/divisions/direct-actions.e2e.ts"
+    },
+    {
+      "id": "schedule/divisions/direct-actions#people-unknown-account",
+      "title": "A division administrator's relationships, invitations, people and games save at once with every approval held, and stay requests otherwise",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/GroupLinkScreen.tsx",
+        "src/app/screens/PromoteExternalScreen.tsx",
+        "src/app/screens/AddPeopleScreen.tsx",
+        "src/app/screens/GameFormScreen.tsx",
+        "src/app/screens/NotificationsScreen.tsx",
+        "src/server/groups/relationships.ts",
+        "src/server/groups/requests.ts",
+        "src/server/schedule/gameApprovals.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "division-refinements"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [
+        "mail-capture"
+      ],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/divisions/direct-actions",
+      "file": "e2e/tests/schedule/divisions/direct-actions.e2e.ts"
+    },
+    {
+      "id": "schedule/divisions/direct-actions#relationships-save",
+      "title": "A division administrator's relationships, invitations, people and games save at once with every approval held, and stay requests otherwise",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/GroupLinkScreen.tsx",
+        "src/app/screens/PromoteExternalScreen.tsx",
+        "src/app/screens/AddPeopleScreen.tsx",
+        "src/app/screens/GameFormScreen.tsx",
+        "src/app/screens/NotificationsScreen.tsx",
+        "src/server/groups/relationships.ts",
+        "src/server/groups/requests.ts",
+        "src/server/schedule/gameApprovals.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "division-refinements"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [
+        "mail-capture"
+      ],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/divisions/direct-actions",
+      "file": "e2e/tests/schedule/divisions/direct-actions.e2e.ts"
+    },
+    {
+      "id": "schedule/divisions/direct-actions#self-promotion",
+      "title": "A division administrator's relationships, invitations, people and games save at once with every approval held, and stay requests otherwise",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/GroupLinkScreen.tsx",
+        "src/app/screens/PromoteExternalScreen.tsx",
+        "src/app/screens/AddPeopleScreen.tsx",
+        "src/app/screens/GameFormScreen.tsx",
+        "src/app/screens/NotificationsScreen.tsx",
+        "src/server/groups/relationships.ts",
+        "src/server/groups/requests.ts",
+        "src/server/schedule/gameApprovals.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "division-refinements"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [
+        "mail-capture"
+      ],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/divisions/direct-actions",
+      "file": "e2e/tests/schedule/divisions/direct-actions.e2e.ts"
+    },
+    {
+      "id": "schedule/divisions/pages-and-game-settings#approvals",
+      "title": "A division's public and member pages, standings, teams and people, and its games' settings and approvals, on the web",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/DivisionPresentation.tsx",
+        "src/app/screens/DivisionStandings.tsx",
+        "src/app/screens/DivisionScreen.tsx",
+        "src/app/screens/HomeScreen.tsx",
+        "src/app/screens/TeamScreen.tsx",
+        "src/app/screens/GameScreen.tsx",
+        "src/app/screens/EventSettingsScreen.tsx",
+        "src/app/screens/GameFormScreen.tsx",
+        "src/app/screens/PlaceholderTeamForm.tsx",
+        "src/app/screens/NotificationsScreen.tsx",
+        "src/server/schedule/gameApprovals.ts",
+        "src/server/routes/gameApprovals.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "division-refinements"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/divisions/pages-and-game-settings",
+      "file": "e2e/tests/schedule/divisions/pages-and-game-settings.e2e.ts"
+    },
+    {
+      "id": "schedule/divisions/pages-and-game-settings#division-tabs-and-retries",
+      "title": "A division's public and member pages, standings, teams and people, and its games' settings and approvals, on the web",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/DivisionPresentation.tsx",
+        "src/app/screens/DivisionStandings.tsx",
+        "src/app/screens/DivisionScreen.tsx",
+        "src/app/screens/HomeScreen.tsx",
+        "src/app/screens/TeamScreen.tsx",
+        "src/app/screens/GameScreen.tsx",
+        "src/app/screens/EventSettingsScreen.tsx",
+        "src/app/screens/GameFormScreen.tsx",
+        "src/app/screens/PlaceholderTeamForm.tsx",
+        "src/app/screens/NotificationsScreen.tsx",
+        "src/server/schedule/gameApprovals.ts",
+        "src/server/routes/gameApprovals.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "division-refinements"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/divisions/pages-and-game-settings",
+      "file": "e2e/tests/schedule/divisions/pages-and-game-settings.e2e.ts"
+    },
+    {
+      "id": "schedule/divisions/pages-and-game-settings#home-and-navigation",
+      "title": "A division's public and member pages, standings, teams and people, and its games' settings and approvals, on the web",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/DivisionPresentation.tsx",
+        "src/app/screens/DivisionStandings.tsx",
+        "src/app/screens/DivisionScreen.tsx",
+        "src/app/screens/HomeScreen.tsx",
+        "src/app/screens/TeamScreen.tsx",
+        "src/app/screens/GameScreen.tsx",
+        "src/app/screens/EventSettingsScreen.tsx",
+        "src/app/screens/GameFormScreen.tsx",
+        "src/app/screens/PlaceholderTeamForm.tsx",
+        "src/app/screens/NotificationsScreen.tsx",
+        "src/server/schedule/gameApprovals.ts",
+        "src/server/routes/gameApprovals.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "division-refinements"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/divisions/pages-and-game-settings",
+      "file": "e2e/tests/schedule/divisions/pages-and-game-settings.e2e.ts"
+    },
+    {
+      "id": "schedule/divisions/pages-and-game-settings#host-only-proposal",
+      "title": "A division's public and member pages, standings, teams and people, and its games' settings and approvals, on the web",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/DivisionPresentation.tsx",
+        "src/app/screens/DivisionStandings.tsx",
+        "src/app/screens/DivisionScreen.tsx",
+        "src/app/screens/HomeScreen.tsx",
+        "src/app/screens/TeamScreen.tsx",
+        "src/app/screens/GameScreen.tsx",
+        "src/app/screens/EventSettingsScreen.tsx",
+        "src/app/screens/GameFormScreen.tsx",
+        "src/app/screens/PlaceholderTeamForm.tsx",
+        "src/app/screens/NotificationsScreen.tsx",
+        "src/server/schedule/gameApprovals.ts",
+        "src/server/routes/gameApprovals.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "division-refinements"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/divisions/pages-and-game-settings",
+      "file": "e2e/tests/schedule/divisions/pages-and-game-settings.e2e.ts"
+    },
+    {
+      "id": "schedule/divisions/pages-and-game-settings#immediate-save",
+      "title": "A division's public and member pages, standings, teams and people, and its games' settings and approvals, on the web",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/DivisionPresentation.tsx",
+        "src/app/screens/DivisionStandings.tsx",
+        "src/app/screens/DivisionScreen.tsx",
+        "src/app/screens/HomeScreen.tsx",
+        "src/app/screens/TeamScreen.tsx",
+        "src/app/screens/GameScreen.tsx",
+        "src/app/screens/EventSettingsScreen.tsx",
+        "src/app/screens/GameFormScreen.tsx",
+        "src/app/screens/PlaceholderTeamForm.tsx",
+        "src/app/screens/NotificationsScreen.tsx",
+        "src/server/schedule/gameApprovals.ts",
+        "src/server/routes/gameApprovals.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "division-refinements"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/divisions/pages-and-game-settings",
+      "file": "e2e/tests/schedule/divisions/pages-and-game-settings.e2e.ts"
+    },
+    {
+      "id": "schedule/divisions/pages-and-game-settings#pending-navigation",
+      "title": "A division's public and member pages, standings, teams and people, and its games' settings and approvals, on the web",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/DivisionPresentation.tsx",
+        "src/app/screens/DivisionStandings.tsx",
+        "src/app/screens/DivisionScreen.tsx",
+        "src/app/screens/HomeScreen.tsx",
+        "src/app/screens/TeamScreen.tsx",
+        "src/app/screens/GameScreen.tsx",
+        "src/app/screens/EventSettingsScreen.tsx",
+        "src/app/screens/GameFormScreen.tsx",
+        "src/app/screens/PlaceholderTeamForm.tsx",
+        "src/app/screens/NotificationsScreen.tsx",
+        "src/server/schedule/gameApprovals.ts",
+        "src/server/routes/gameApprovals.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "division-refinements"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/divisions/pages-and-game-settings",
+      "file": "e2e/tests/schedule/divisions/pages-and-game-settings.e2e.ts"
+    },
+    {
+      "id": "schedule/divisions/pages-and-game-settings#public-proposal-opens",
+      "title": "A division's public and member pages, standings, teams and people, and its games' settings and approvals, on the web",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/DivisionPresentation.tsx",
+        "src/app/screens/DivisionStandings.tsx",
+        "src/app/screens/DivisionScreen.tsx",
+        "src/app/screens/HomeScreen.tsx",
+        "src/app/screens/TeamScreen.tsx",
+        "src/app/screens/GameScreen.tsx",
+        "src/app/screens/EventSettingsScreen.tsx",
+        "src/app/screens/GameFormScreen.tsx",
+        "src/app/screens/PlaceholderTeamForm.tsx",
+        "src/app/screens/NotificationsScreen.tsx",
+        "src/server/schedule/gameApprovals.ts",
+        "src/server/routes/gameApprovals.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "division-refinements"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/divisions/pages-and-game-settings",
+      "file": "e2e/tests/schedule/divisions/pages-and-game-settings.e2e.ts"
+    },
+    {
+      "id": "schedule/divisions/pages-and-game-settings#public-recorded-game",
+      "title": "A division's public and member pages, standings, teams and people, and its games' settings and approvals, on the web",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/DivisionPresentation.tsx",
+        "src/app/screens/DivisionStandings.tsx",
+        "src/app/screens/DivisionScreen.tsx",
+        "src/app/screens/HomeScreen.tsx",
+        "src/app/screens/TeamScreen.tsx",
+        "src/app/screens/GameScreen.tsx",
+        "src/app/screens/EventSettingsScreen.tsx",
+        "src/app/screens/GameFormScreen.tsx",
+        "src/app/screens/PlaceholderTeamForm.tsx",
+        "src/app/screens/NotificationsScreen.tsx",
+        "src/server/schedule/gameApprovals.ts",
+        "src/server/routes/gameApprovals.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "division-refinements"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/divisions/pages-and-game-settings",
+      "file": "e2e/tests/schedule/divisions/pages-and-game-settings.e2e.ts"
+    },
+    {
+      "id": "schedule/divisions/pages-and-game-settings#public-replaced-game",
+      "title": "A division's public and member pages, standings, teams and people, and its games' settings and approvals, on the web",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/DivisionPresentation.tsx",
+        "src/app/screens/DivisionStandings.tsx",
+        "src/app/screens/DivisionScreen.tsx",
+        "src/app/screens/HomeScreen.tsx",
+        "src/app/screens/TeamScreen.tsx",
+        "src/app/screens/GameScreen.tsx",
+        "src/app/screens/EventSettingsScreen.tsx",
+        "src/app/screens/GameFormScreen.tsx",
+        "src/app/screens/PlaceholderTeamForm.tsx",
+        "src/app/screens/NotificationsScreen.tsx",
+        "src/server/schedule/gameApprovals.ts",
+        "src/server/routes/gameApprovals.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "division-refinements"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/divisions/pages-and-game-settings",
+      "file": "e2e/tests/schedule/divisions/pages-and-game-settings.e2e.ts"
+    },
+    {
+      "id": "schedule/divisions/pages-and-game-settings#public-scheduled-game",
+      "title": "A division's public and member pages, standings, teams and people, and its games' settings and approvals, on the web",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/DivisionPresentation.tsx",
+        "src/app/screens/DivisionStandings.tsx",
+        "src/app/screens/DivisionScreen.tsx",
+        "src/app/screens/HomeScreen.tsx",
+        "src/app/screens/TeamScreen.tsx",
+        "src/app/screens/GameScreen.tsx",
+        "src/app/screens/EventSettingsScreen.tsx",
+        "src/app/screens/GameFormScreen.tsx",
+        "src/app/screens/PlaceholderTeamForm.tsx",
+        "src/app/screens/NotificationsScreen.tsx",
+        "src/server/schedule/gameApprovals.ts",
+        "src/server/routes/gameApprovals.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "division-refinements"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/divisions/pages-and-game-settings",
+      "file": "e2e/tests/schedule/divisions/pages-and-game-settings.e2e.ts"
+    },
+    {
+      "id": "schedule/divisions/pages-and-game-settings#public-withdrawn-game",
+      "title": "A division's public and member pages, standings, teams and people, and its games' settings and approvals, on the web",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/DivisionPresentation.tsx",
+        "src/app/screens/DivisionStandings.tsx",
+        "src/app/screens/DivisionScreen.tsx",
+        "src/app/screens/HomeScreen.tsx",
+        "src/app/screens/TeamScreen.tsx",
+        "src/app/screens/GameScreen.tsx",
+        "src/app/screens/EventSettingsScreen.tsx",
+        "src/app/screens/GameFormScreen.tsx",
+        "src/app/screens/PlaceholderTeamForm.tsx",
+        "src/app/screens/NotificationsScreen.tsx",
+        "src/server/schedule/gameApprovals.ts",
+        "src/server/routes/gameApprovals.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "division-refinements"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/divisions/pages-and-game-settings",
+      "file": "e2e/tests/schedule/divisions/pages-and-game-settings.e2e.ts"
+    },
+    {
+      "id": "schedule/divisions/pages-and-game-settings#replacement-accepted",
+      "title": "A division's public and member pages, standings, teams and people, and its games' settings and approvals, on the web",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/DivisionPresentation.tsx",
+        "src/app/screens/DivisionStandings.tsx",
+        "src/app/screens/DivisionScreen.tsx",
+        "src/app/screens/HomeScreen.tsx",
+        "src/app/screens/TeamScreen.tsx",
+        "src/app/screens/GameScreen.tsx",
+        "src/app/screens/EventSettingsScreen.tsx",
+        "src/app/screens/GameFormScreen.tsx",
+        "src/app/screens/PlaceholderTeamForm.tsx",
+        "src/app/screens/NotificationsScreen.tsx",
+        "src/server/schedule/gameApprovals.ts",
+        "src/server/routes/gameApprovals.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "division-refinements"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/divisions/pages-and-game-settings",
+      "file": "e2e/tests/schedule/divisions/pages-and-game-settings.e2e.ts"
+    },
+    {
+      "id": "schedule/divisions/pages-and-game-settings#replacement-declined-replay",
+      "title": "A division's public and member pages, standings, teams and people, and its games' settings and approvals, on the web",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/DivisionPresentation.tsx",
+        "src/app/screens/DivisionStandings.tsx",
+        "src/app/screens/DivisionScreen.tsx",
+        "src/app/screens/HomeScreen.tsx",
+        "src/app/screens/TeamScreen.tsx",
+        "src/app/screens/GameScreen.tsx",
+        "src/app/screens/EventSettingsScreen.tsx",
+        "src/app/screens/GameFormScreen.tsx",
+        "src/app/screens/PlaceholderTeamForm.tsx",
+        "src/app/screens/NotificationsScreen.tsx",
+        "src/server/schedule/gameApprovals.ts",
+        "src/server/routes/gameApprovals.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "division-refinements"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/divisions/pages-and-game-settings",
+      "file": "e2e/tests/schedule/divisions/pages-and-game-settings.e2e.ts"
+    },
+    {
+      "id": "schedule/divisions/pages-and-game-settings#settings-preview-cancel",
+      "title": "A division's public and member pages, standings, teams and people, and its games' settings and approvals, on the web",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/DivisionPresentation.tsx",
+        "src/app/screens/DivisionStandings.tsx",
+        "src/app/screens/DivisionScreen.tsx",
+        "src/app/screens/HomeScreen.tsx",
+        "src/app/screens/TeamScreen.tsx",
+        "src/app/screens/GameScreen.tsx",
+        "src/app/screens/EventSettingsScreen.tsx",
+        "src/app/screens/GameFormScreen.tsx",
+        "src/app/screens/PlaceholderTeamForm.tsx",
+        "src/app/screens/NotificationsScreen.tsx",
+        "src/server/schedule/gameApprovals.ts",
+        "src/server/routes/gameApprovals.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "division-refinements"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/divisions/pages-and-game-settings",
+      "file": "e2e/tests/schedule/divisions/pages-and-game-settings.e2e.ts"
+    },
+    {
+      "id": "schedule/divisions/pages-and-game-settings#standings",
+      "title": "A division's public and member pages, standings, teams and people, and its games' settings and approvals, on the web",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/DivisionPresentation.tsx",
+        "src/app/screens/DivisionStandings.tsx",
+        "src/app/screens/DivisionScreen.tsx",
+        "src/app/screens/HomeScreen.tsx",
+        "src/app/screens/TeamScreen.tsx",
+        "src/app/screens/GameScreen.tsx",
+        "src/app/screens/EventSettingsScreen.tsx",
+        "src/app/screens/GameFormScreen.tsx",
+        "src/app/screens/PlaceholderTeamForm.tsx",
+        "src/app/screens/NotificationsScreen.tsx",
+        "src/server/schedule/gameApprovals.ts",
+        "src/server/routes/gameApprovals.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "division-refinements"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/divisions/pages-and-game-settings",
+      "file": "e2e/tests/schedule/divisions/pages-and-game-settings.e2e.ts"
+    },
+    {
+      "id": "schedule/divisions/pages-and-game-settings#team-origin-exhibition",
+      "title": "A division's public and member pages, standings, teams and people, and its games' settings and approvals, on the web",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/DivisionPresentation.tsx",
+        "src/app/screens/DivisionStandings.tsx",
+        "src/app/screens/DivisionScreen.tsx",
+        "src/app/screens/HomeScreen.tsx",
+        "src/app/screens/TeamScreen.tsx",
+        "src/app/screens/GameScreen.tsx",
+        "src/app/screens/EventSettingsScreen.tsx",
+        "src/app/screens/GameFormScreen.tsx",
+        "src/app/screens/PlaceholderTeamForm.tsx",
+        "src/app/screens/NotificationsScreen.tsx",
+        "src/server/schedule/gameApprovals.ts",
+        "src/server/routes/gameApprovals.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "division-refinements"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/divisions/pages-and-game-settings",
+      "file": "e2e/tests/schedule/divisions/pages-and-game-settings.e2e.ts"
+    },
+    {
+      "id": "schedule/divisions/pages-and-game-settings#teams-and-people",
+      "title": "A division's public and member pages, standings, teams and people, and its games' settings and approvals, on the web",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/DivisionPresentation.tsx",
+        "src/app/screens/DivisionStandings.tsx",
+        "src/app/screens/DivisionScreen.tsx",
+        "src/app/screens/HomeScreen.tsx",
+        "src/app/screens/TeamScreen.tsx",
+        "src/app/screens/GameScreen.tsx",
+        "src/app/screens/EventSettingsScreen.tsx",
+        "src/app/screens/GameFormScreen.tsx",
+        "src/app/screens/PlaceholderTeamForm.tsx",
+        "src/app/screens/NotificationsScreen.tsx",
+        "src/server/schedule/gameApprovals.ts",
+        "src/server/routes/gameApprovals.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "division-refinements"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/divisions/pages-and-game-settings",
+      "file": "e2e/tests/schedule/divisions/pages-and-game-settings.e2e.ts"
+    },
+    {
+      "id": "schedule/divisions/renamed#league-to-game",
+      "title": "A division reads Division from Home, Search and its league to its pages, games, chat and old addresses, on the web",
+      "kind": "e2e",
+      "covers": [
+        "src/server/routes/legacySeasons.ts",
+        "src/server/routes/divisions.ts",
+        "src/app/screens/DivisionScreen.tsx",
+        "src/app/screens/DivisionPresentation.tsx",
+        "src/app/screens/DivisionStandings.tsx",
+        "src/app/navigation/routes.ts",
+        "src/app/navigation/useAddressBar.ts",
+        "src/app/chat/entityChats.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "division-refinements"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "wrong-data",
+        "hidden-element",
+        "blank-screen"
+      ],
+      "manual": false,
+      "spec": "schedule/divisions/renamed",
+      "file": "e2e/tests/schedule/divisions/renamed.e2e.ts"
     },
     {
       "id": "schedule/league/safari-teams-card#navigation-and-leave",
@@ -18361,6 +19552,42 @@
       "file": "e2e/tests/schedule/league/teams-card.e2e.ts"
     },
     {
+      "id": "schedule/league/teams-card#division-participants-card",
+      "title": "A league’s Teams card matches the shared relationship card and leaves a team only after review",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/LeaguePage.tsx",
+        "src/app/components/ActionRow.tsx",
+        "src/app/screens/ParentOrganizations.tsx",
+        "src/app/screens/ParticipationList.tsx",
+        "src/app/screens/useBreakParent.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "settings-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 7,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/league/teams-card",
+      "file": "e2e/tests/schedule/league/teams-card.e2e.ts"
+    },
+    {
       "id": "schedule/league/teams-card#navigation-and-leave",
       "title": "A league’s Teams card matches the shared relationship card and leaves a team only after review",
       "kind": "e2e",
@@ -18398,42 +19625,6 @@
     },
     {
       "id": "schedule/league/teams-card#readonly-and-empty",
-      "title": "A league’s Teams card matches the shared relationship card and leaves a team only after review",
-      "kind": "e2e",
-      "covers": [
-        "src/app/screens/LeaguePage.tsx",
-        "src/app/components/ActionRow.tsx",
-        "src/app/screens/ParentOrganizations.tsx",
-        "src/app/screens/ParticipationList.tsx",
-        "src/app/screens/useBreakParent.tsx"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "settings-league"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 7,
-      "guards": [],
-      "faults": [],
-      "manual": false,
-      "spec": "schedule/league/teams-card",
-      "file": "e2e/tests/schedule/league/teams-card.e2e.ts"
-    },
-    {
-      "id": "schedule/league/teams-card#season-participants-card",
       "title": "A league’s Teams card matches the shared relationship card and leaves a team only after review",
       "kind": "e2e",
       "covers": [
@@ -18510,1153 +19701,6 @@
       "manual": false,
       "spec": "schedule/rsvp/eligibility",
       "file": "e2e/tests/schedule/rsvp/eligibility.e2e.ts"
-    },
-    {
-      "id": "schedule/season/android-pages-and-game-settings#game-settings",
-      "title": "A season's pages and its games' settings in the Android app: its schedule, standings, sections and teams, and a game replaced and withdrawn",
-      "kind": "e2e",
-      "covers": [
-        "src/app/screens/SeasonPresentation.tsx",
-        "src/app/screens/SeasonStandings.tsx",
-        "src/app/screens/SeasonScreen.tsx",
-        "src/app/screens/EventSettingsScreen.tsx",
-        "src/app/screens/GameFormScreen.tsx",
-        "src/app/screens/PlaceholderTeamForm.tsx",
-        "src/app/screens/NotificationsScreen.tsx"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "season-refinements"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "android-app": {
-          "devices": [
-            {
-              "role": "phone",
-              "needs": [
-                "android-phone"
-              ],
-              "simulator": "allowed"
-            }
-          ]
-        }
-      },
-      "services": [],
-      "apps": [
-        "teamstation-android"
-      ],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 6,
-      "guards": [],
-      "faults": [],
-      "manual": false,
-      "spec": "schedule/season/android-pages-and-game-settings",
-      "file": "e2e/tests/schedule/season/android-pages-and-game-settings.e2e.ts"
-    },
-    {
-      "id": "schedule/season/android-pages-and-game-settings#season-pages",
-      "title": "A season's pages and its games' settings in the Android app: its schedule, standings, sections and teams, and a game replaced and withdrawn",
-      "kind": "e2e",
-      "covers": [
-        "src/app/screens/SeasonPresentation.tsx",
-        "src/app/screens/SeasonStandings.tsx",
-        "src/app/screens/SeasonScreen.tsx",
-        "src/app/screens/EventSettingsScreen.tsx",
-        "src/app/screens/GameFormScreen.tsx",
-        "src/app/screens/PlaceholderTeamForm.tsx",
-        "src/app/screens/NotificationsScreen.tsx"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "season-refinements"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "android-app": {
-          "devices": [
-            {
-              "role": "phone",
-              "needs": [
-                "android-phone"
-              ],
-              "simulator": "allowed"
-            }
-          ]
-        }
-      },
-      "services": [],
-      "apps": [
-        "teamstation-android"
-      ],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 6,
-      "guards": [],
-      "faults": [],
-      "manual": false,
-      "spec": "schedule/season/android-pages-and-game-settings",
-      "file": "e2e/tests/schedule/season/android-pages-and-game-settings.e2e.ts"
-    },
-    {
-      "id": "schedule/season/direct-actions#connection-resend",
-      "title": "A season administrator's relationships, invitations, people and games save at once with every approval held, and stay requests otherwise",
-      "kind": "e2e",
-      "covers": [
-        "src/app/screens/GroupLinkScreen.tsx",
-        "src/app/screens/PromoteExternalScreen.tsx",
-        "src/app/screens/AddPeopleScreen.tsx",
-        "src/app/screens/GameFormScreen.tsx",
-        "src/app/screens/NotificationsScreen.tsx",
-        "src/server/groups/relationships.ts",
-        "src/server/groups/requests.ts",
-        "src/server/schedule/gameApprovals.ts"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "season-refinements"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [
-        "mail-capture"
-      ],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 4,
-      "guards": [],
-      "faults": [],
-      "manual": false,
-      "spec": "schedule/season/direct-actions",
-      "file": "e2e/tests/schedule/season/direct-actions.e2e.ts"
-    },
-    {
-      "id": "schedule/season/direct-actions#game-nonmember-resend",
-      "title": "A season administrator's relationships, invitations, people and games save at once with every approval held, and stay requests otherwise",
-      "kind": "e2e",
-      "covers": [
-        "src/app/screens/GroupLinkScreen.tsx",
-        "src/app/screens/PromoteExternalScreen.tsx",
-        "src/app/screens/AddPeopleScreen.tsx",
-        "src/app/screens/GameFormScreen.tsx",
-        "src/app/screens/NotificationsScreen.tsx",
-        "src/server/groups/relationships.ts",
-        "src/server/groups/requests.ts",
-        "src/server/schedule/gameApprovals.ts"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "season-refinements"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [
-        "mail-capture"
-      ],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 4,
-      "guards": [],
-      "faults": [],
-      "manual": false,
-      "spec": "schedule/season/direct-actions",
-      "file": "e2e/tests/schedule/season/direct-actions.e2e.ts"
-    },
-    {
-      "id": "schedule/season/direct-actions#game-two-members",
-      "title": "A season administrator's relationships, invitations, people and games save at once with every approval held, and stay requests otherwise",
-      "kind": "e2e",
-      "covers": [
-        "src/app/screens/GroupLinkScreen.tsx",
-        "src/app/screens/PromoteExternalScreen.tsx",
-        "src/app/screens/AddPeopleScreen.tsx",
-        "src/app/screens/GameFormScreen.tsx",
-        "src/app/screens/NotificationsScreen.tsx",
-        "src/server/groups/relationships.ts",
-        "src/server/groups/requests.ts",
-        "src/server/schedule/gameApprovals.ts"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "season-refinements"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [
-        "mail-capture"
-      ],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 4,
-      "guards": [],
-      "faults": [],
-      "manual": false,
-      "spec": "schedule/season/direct-actions",
-      "file": "e2e/tests/schedule/season/direct-actions.e2e.ts"
-    },
-    {
-      "id": "schedule/season/direct-actions#other-recipient-pending",
-      "title": "A season administrator's relationships, invitations, people and games save at once with every approval held, and stay requests otherwise",
-      "kind": "e2e",
-      "covers": [
-        "src/app/screens/GroupLinkScreen.tsx",
-        "src/app/screens/PromoteExternalScreen.tsx",
-        "src/app/screens/AddPeopleScreen.tsx",
-        "src/app/screens/GameFormScreen.tsx",
-        "src/app/screens/NotificationsScreen.tsx",
-        "src/server/groups/relationships.ts",
-        "src/server/groups/requests.ts",
-        "src/server/schedule/gameApprovals.ts"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "season-refinements"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [
-        "mail-capture"
-      ],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 4,
-      "guards": [],
-      "faults": [],
-      "manual": false,
-      "spec": "schedule/season/direct-actions",
-      "file": "e2e/tests/schedule/season/direct-actions.e2e.ts"
-    },
-    {
-      "id": "schedule/season/direct-actions#people-existing-account",
-      "title": "A season administrator's relationships, invitations, people and games save at once with every approval held, and stay requests otherwise",
-      "kind": "e2e",
-      "covers": [
-        "src/app/screens/GroupLinkScreen.tsx",
-        "src/app/screens/PromoteExternalScreen.tsx",
-        "src/app/screens/AddPeopleScreen.tsx",
-        "src/app/screens/GameFormScreen.tsx",
-        "src/app/screens/NotificationsScreen.tsx",
-        "src/server/groups/relationships.ts",
-        "src/server/groups/requests.ts",
-        "src/server/schedule/gameApprovals.ts"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "season-refinements"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [
-        "mail-capture"
-      ],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 4,
-      "guards": [],
-      "faults": [],
-      "manual": false,
-      "spec": "schedule/season/direct-actions",
-      "file": "e2e/tests/schedule/season/direct-actions.e2e.ts"
-    },
-    {
-      "id": "schedule/season/direct-actions#people-unknown-account",
-      "title": "A season administrator's relationships, invitations, people and games save at once with every approval held, and stay requests otherwise",
-      "kind": "e2e",
-      "covers": [
-        "src/app/screens/GroupLinkScreen.tsx",
-        "src/app/screens/PromoteExternalScreen.tsx",
-        "src/app/screens/AddPeopleScreen.tsx",
-        "src/app/screens/GameFormScreen.tsx",
-        "src/app/screens/NotificationsScreen.tsx",
-        "src/server/groups/relationships.ts",
-        "src/server/groups/requests.ts",
-        "src/server/schedule/gameApprovals.ts"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "season-refinements"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [
-        "mail-capture"
-      ],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 4,
-      "guards": [],
-      "faults": [],
-      "manual": false,
-      "spec": "schedule/season/direct-actions",
-      "file": "e2e/tests/schedule/season/direct-actions.e2e.ts"
-    },
-    {
-      "id": "schedule/season/direct-actions#relationships-save",
-      "title": "A season administrator's relationships, invitations, people and games save at once with every approval held, and stay requests otherwise",
-      "kind": "e2e",
-      "covers": [
-        "src/app/screens/GroupLinkScreen.tsx",
-        "src/app/screens/PromoteExternalScreen.tsx",
-        "src/app/screens/AddPeopleScreen.tsx",
-        "src/app/screens/GameFormScreen.tsx",
-        "src/app/screens/NotificationsScreen.tsx",
-        "src/server/groups/relationships.ts",
-        "src/server/groups/requests.ts",
-        "src/server/schedule/gameApprovals.ts"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "season-refinements"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [
-        "mail-capture"
-      ],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 4,
-      "guards": [],
-      "faults": [],
-      "manual": false,
-      "spec": "schedule/season/direct-actions",
-      "file": "e2e/tests/schedule/season/direct-actions.e2e.ts"
-    },
-    {
-      "id": "schedule/season/direct-actions#self-promotion",
-      "title": "A season administrator's relationships, invitations, people and games save at once with every approval held, and stay requests otherwise",
-      "kind": "e2e",
-      "covers": [
-        "src/app/screens/GroupLinkScreen.tsx",
-        "src/app/screens/PromoteExternalScreen.tsx",
-        "src/app/screens/AddPeopleScreen.tsx",
-        "src/app/screens/GameFormScreen.tsx",
-        "src/app/screens/NotificationsScreen.tsx",
-        "src/server/groups/relationships.ts",
-        "src/server/groups/requests.ts",
-        "src/server/schedule/gameApprovals.ts"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "season-refinements"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [
-        "mail-capture"
-      ],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 4,
-      "guards": [],
-      "faults": [],
-      "manual": false,
-      "spec": "schedule/season/direct-actions",
-      "file": "e2e/tests/schedule/season/direct-actions.e2e.ts"
-    },
-    {
-      "id": "schedule/season/pages-and-game-settings#approvals",
-      "title": "A season's public and member pages, standings, teams and people, and its games' settings and approvals, on the web",
-      "kind": "e2e",
-      "covers": [
-        "src/app/screens/SeasonPresentation.tsx",
-        "src/app/screens/SeasonStandings.tsx",
-        "src/app/screens/SeasonScreen.tsx",
-        "src/app/screens/HomeScreen.tsx",
-        "src/app/screens/TeamScreen.tsx",
-        "src/app/screens/GameScreen.tsx",
-        "src/app/screens/EventSettingsScreen.tsx",
-        "src/app/screens/GameFormScreen.tsx",
-        "src/app/screens/PlaceholderTeamForm.tsx",
-        "src/app/screens/NotificationsScreen.tsx",
-        "src/server/schedule/gameApprovals.ts",
-        "src/server/routes/gameApprovals.ts"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "season-refinements"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 12,
-      "guards": [],
-      "faults": [],
-      "manual": false,
-      "spec": "schedule/season/pages-and-game-settings",
-      "file": "e2e/tests/schedule/season/pages-and-game-settings.e2e.ts"
-    },
-    {
-      "id": "schedule/season/pages-and-game-settings#home-and-navigation",
-      "title": "A season's public and member pages, standings, teams and people, and its games' settings and approvals, on the web",
-      "kind": "e2e",
-      "covers": [
-        "src/app/screens/SeasonPresentation.tsx",
-        "src/app/screens/SeasonStandings.tsx",
-        "src/app/screens/SeasonScreen.tsx",
-        "src/app/screens/HomeScreen.tsx",
-        "src/app/screens/TeamScreen.tsx",
-        "src/app/screens/GameScreen.tsx",
-        "src/app/screens/EventSettingsScreen.tsx",
-        "src/app/screens/GameFormScreen.tsx",
-        "src/app/screens/PlaceholderTeamForm.tsx",
-        "src/app/screens/NotificationsScreen.tsx",
-        "src/server/schedule/gameApprovals.ts",
-        "src/server/routes/gameApprovals.ts"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "season-refinements"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 12,
-      "guards": [],
-      "faults": [],
-      "manual": false,
-      "spec": "schedule/season/pages-and-game-settings",
-      "file": "e2e/tests/schedule/season/pages-and-game-settings.e2e.ts"
-    },
-    {
-      "id": "schedule/season/pages-and-game-settings#host-only-proposal",
-      "title": "A season's public and member pages, standings, teams and people, and its games' settings and approvals, on the web",
-      "kind": "e2e",
-      "covers": [
-        "src/app/screens/SeasonPresentation.tsx",
-        "src/app/screens/SeasonStandings.tsx",
-        "src/app/screens/SeasonScreen.tsx",
-        "src/app/screens/HomeScreen.tsx",
-        "src/app/screens/TeamScreen.tsx",
-        "src/app/screens/GameScreen.tsx",
-        "src/app/screens/EventSettingsScreen.tsx",
-        "src/app/screens/GameFormScreen.tsx",
-        "src/app/screens/PlaceholderTeamForm.tsx",
-        "src/app/screens/NotificationsScreen.tsx",
-        "src/server/schedule/gameApprovals.ts",
-        "src/server/routes/gameApprovals.ts"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "season-refinements"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 12,
-      "guards": [],
-      "faults": [],
-      "manual": false,
-      "spec": "schedule/season/pages-and-game-settings",
-      "file": "e2e/tests/schedule/season/pages-and-game-settings.e2e.ts"
-    },
-    {
-      "id": "schedule/season/pages-and-game-settings#immediate-save",
-      "title": "A season's public and member pages, standings, teams and people, and its games' settings and approvals, on the web",
-      "kind": "e2e",
-      "covers": [
-        "src/app/screens/SeasonPresentation.tsx",
-        "src/app/screens/SeasonStandings.tsx",
-        "src/app/screens/SeasonScreen.tsx",
-        "src/app/screens/HomeScreen.tsx",
-        "src/app/screens/TeamScreen.tsx",
-        "src/app/screens/GameScreen.tsx",
-        "src/app/screens/EventSettingsScreen.tsx",
-        "src/app/screens/GameFormScreen.tsx",
-        "src/app/screens/PlaceholderTeamForm.tsx",
-        "src/app/screens/NotificationsScreen.tsx",
-        "src/server/schedule/gameApprovals.ts",
-        "src/server/routes/gameApprovals.ts"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "season-refinements"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 12,
-      "guards": [],
-      "faults": [],
-      "manual": false,
-      "spec": "schedule/season/pages-and-game-settings",
-      "file": "e2e/tests/schedule/season/pages-and-game-settings.e2e.ts"
-    },
-    {
-      "id": "schedule/season/pages-and-game-settings#pending-navigation",
-      "title": "A season's public and member pages, standings, teams and people, and its games' settings and approvals, on the web",
-      "kind": "e2e",
-      "covers": [
-        "src/app/screens/SeasonPresentation.tsx",
-        "src/app/screens/SeasonStandings.tsx",
-        "src/app/screens/SeasonScreen.tsx",
-        "src/app/screens/HomeScreen.tsx",
-        "src/app/screens/TeamScreen.tsx",
-        "src/app/screens/GameScreen.tsx",
-        "src/app/screens/EventSettingsScreen.tsx",
-        "src/app/screens/GameFormScreen.tsx",
-        "src/app/screens/PlaceholderTeamForm.tsx",
-        "src/app/screens/NotificationsScreen.tsx",
-        "src/server/schedule/gameApprovals.ts",
-        "src/server/routes/gameApprovals.ts"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "season-refinements"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 12,
-      "guards": [],
-      "faults": [],
-      "manual": false,
-      "spec": "schedule/season/pages-and-game-settings",
-      "file": "e2e/tests/schedule/season/pages-and-game-settings.e2e.ts"
-    },
-    {
-      "id": "schedule/season/pages-and-game-settings#public-proposal-opens",
-      "title": "A season's public and member pages, standings, teams and people, and its games' settings and approvals, on the web",
-      "kind": "e2e",
-      "covers": [
-        "src/app/screens/SeasonPresentation.tsx",
-        "src/app/screens/SeasonStandings.tsx",
-        "src/app/screens/SeasonScreen.tsx",
-        "src/app/screens/HomeScreen.tsx",
-        "src/app/screens/TeamScreen.tsx",
-        "src/app/screens/GameScreen.tsx",
-        "src/app/screens/EventSettingsScreen.tsx",
-        "src/app/screens/GameFormScreen.tsx",
-        "src/app/screens/PlaceholderTeamForm.tsx",
-        "src/app/screens/NotificationsScreen.tsx",
-        "src/server/schedule/gameApprovals.ts",
-        "src/server/routes/gameApprovals.ts"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "season-refinements"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 12,
-      "guards": [],
-      "faults": [],
-      "manual": false,
-      "spec": "schedule/season/pages-and-game-settings",
-      "file": "e2e/tests/schedule/season/pages-and-game-settings.e2e.ts"
-    },
-    {
-      "id": "schedule/season/pages-and-game-settings#public-recorded-game",
-      "title": "A season's public and member pages, standings, teams and people, and its games' settings and approvals, on the web",
-      "kind": "e2e",
-      "covers": [
-        "src/app/screens/SeasonPresentation.tsx",
-        "src/app/screens/SeasonStandings.tsx",
-        "src/app/screens/SeasonScreen.tsx",
-        "src/app/screens/HomeScreen.tsx",
-        "src/app/screens/TeamScreen.tsx",
-        "src/app/screens/GameScreen.tsx",
-        "src/app/screens/EventSettingsScreen.tsx",
-        "src/app/screens/GameFormScreen.tsx",
-        "src/app/screens/PlaceholderTeamForm.tsx",
-        "src/app/screens/NotificationsScreen.tsx",
-        "src/server/schedule/gameApprovals.ts",
-        "src/server/routes/gameApprovals.ts"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "season-refinements"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 12,
-      "guards": [],
-      "faults": [],
-      "manual": false,
-      "spec": "schedule/season/pages-and-game-settings",
-      "file": "e2e/tests/schedule/season/pages-and-game-settings.e2e.ts"
-    },
-    {
-      "id": "schedule/season/pages-and-game-settings#public-replaced-game",
-      "title": "A season's public and member pages, standings, teams and people, and its games' settings and approvals, on the web",
-      "kind": "e2e",
-      "covers": [
-        "src/app/screens/SeasonPresentation.tsx",
-        "src/app/screens/SeasonStandings.tsx",
-        "src/app/screens/SeasonScreen.tsx",
-        "src/app/screens/HomeScreen.tsx",
-        "src/app/screens/TeamScreen.tsx",
-        "src/app/screens/GameScreen.tsx",
-        "src/app/screens/EventSettingsScreen.tsx",
-        "src/app/screens/GameFormScreen.tsx",
-        "src/app/screens/PlaceholderTeamForm.tsx",
-        "src/app/screens/NotificationsScreen.tsx",
-        "src/server/schedule/gameApprovals.ts",
-        "src/server/routes/gameApprovals.ts"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "season-refinements"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 12,
-      "guards": [],
-      "faults": [],
-      "manual": false,
-      "spec": "schedule/season/pages-and-game-settings",
-      "file": "e2e/tests/schedule/season/pages-and-game-settings.e2e.ts"
-    },
-    {
-      "id": "schedule/season/pages-and-game-settings#public-scheduled-game",
-      "title": "A season's public and member pages, standings, teams and people, and its games' settings and approvals, on the web",
-      "kind": "e2e",
-      "covers": [
-        "src/app/screens/SeasonPresentation.tsx",
-        "src/app/screens/SeasonStandings.tsx",
-        "src/app/screens/SeasonScreen.tsx",
-        "src/app/screens/HomeScreen.tsx",
-        "src/app/screens/TeamScreen.tsx",
-        "src/app/screens/GameScreen.tsx",
-        "src/app/screens/EventSettingsScreen.tsx",
-        "src/app/screens/GameFormScreen.tsx",
-        "src/app/screens/PlaceholderTeamForm.tsx",
-        "src/app/screens/NotificationsScreen.tsx",
-        "src/server/schedule/gameApprovals.ts",
-        "src/server/routes/gameApprovals.ts"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "season-refinements"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 12,
-      "guards": [],
-      "faults": [],
-      "manual": false,
-      "spec": "schedule/season/pages-and-game-settings",
-      "file": "e2e/tests/schedule/season/pages-and-game-settings.e2e.ts"
-    },
-    {
-      "id": "schedule/season/pages-and-game-settings#public-withdrawn-game",
-      "title": "A season's public and member pages, standings, teams and people, and its games' settings and approvals, on the web",
-      "kind": "e2e",
-      "covers": [
-        "src/app/screens/SeasonPresentation.tsx",
-        "src/app/screens/SeasonStandings.tsx",
-        "src/app/screens/SeasonScreen.tsx",
-        "src/app/screens/HomeScreen.tsx",
-        "src/app/screens/TeamScreen.tsx",
-        "src/app/screens/GameScreen.tsx",
-        "src/app/screens/EventSettingsScreen.tsx",
-        "src/app/screens/GameFormScreen.tsx",
-        "src/app/screens/PlaceholderTeamForm.tsx",
-        "src/app/screens/NotificationsScreen.tsx",
-        "src/server/schedule/gameApprovals.ts",
-        "src/server/routes/gameApprovals.ts"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "season-refinements"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 12,
-      "guards": [],
-      "faults": [],
-      "manual": false,
-      "spec": "schedule/season/pages-and-game-settings",
-      "file": "e2e/tests/schedule/season/pages-and-game-settings.e2e.ts"
-    },
-    {
-      "id": "schedule/season/pages-and-game-settings#replacement-accepted",
-      "title": "A season's public and member pages, standings, teams and people, and its games' settings and approvals, on the web",
-      "kind": "e2e",
-      "covers": [
-        "src/app/screens/SeasonPresentation.tsx",
-        "src/app/screens/SeasonStandings.tsx",
-        "src/app/screens/SeasonScreen.tsx",
-        "src/app/screens/HomeScreen.tsx",
-        "src/app/screens/TeamScreen.tsx",
-        "src/app/screens/GameScreen.tsx",
-        "src/app/screens/EventSettingsScreen.tsx",
-        "src/app/screens/GameFormScreen.tsx",
-        "src/app/screens/PlaceholderTeamForm.tsx",
-        "src/app/screens/NotificationsScreen.tsx",
-        "src/server/schedule/gameApprovals.ts",
-        "src/server/routes/gameApprovals.ts"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "season-refinements"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 12,
-      "guards": [],
-      "faults": [],
-      "manual": false,
-      "spec": "schedule/season/pages-and-game-settings",
-      "file": "e2e/tests/schedule/season/pages-and-game-settings.e2e.ts"
-    },
-    {
-      "id": "schedule/season/pages-and-game-settings#replacement-declined-replay",
-      "title": "A season's public and member pages, standings, teams and people, and its games' settings and approvals, on the web",
-      "kind": "e2e",
-      "covers": [
-        "src/app/screens/SeasonPresentation.tsx",
-        "src/app/screens/SeasonStandings.tsx",
-        "src/app/screens/SeasonScreen.tsx",
-        "src/app/screens/HomeScreen.tsx",
-        "src/app/screens/TeamScreen.tsx",
-        "src/app/screens/GameScreen.tsx",
-        "src/app/screens/EventSettingsScreen.tsx",
-        "src/app/screens/GameFormScreen.tsx",
-        "src/app/screens/PlaceholderTeamForm.tsx",
-        "src/app/screens/NotificationsScreen.tsx",
-        "src/server/schedule/gameApprovals.ts",
-        "src/server/routes/gameApprovals.ts"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "season-refinements"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 12,
-      "guards": [],
-      "faults": [],
-      "manual": false,
-      "spec": "schedule/season/pages-and-game-settings",
-      "file": "e2e/tests/schedule/season/pages-and-game-settings.e2e.ts"
-    },
-    {
-      "id": "schedule/season/pages-and-game-settings#season-tabs-and-retries",
-      "title": "A season's public and member pages, standings, teams and people, and its games' settings and approvals, on the web",
-      "kind": "e2e",
-      "covers": [
-        "src/app/screens/SeasonPresentation.tsx",
-        "src/app/screens/SeasonStandings.tsx",
-        "src/app/screens/SeasonScreen.tsx",
-        "src/app/screens/HomeScreen.tsx",
-        "src/app/screens/TeamScreen.tsx",
-        "src/app/screens/GameScreen.tsx",
-        "src/app/screens/EventSettingsScreen.tsx",
-        "src/app/screens/GameFormScreen.tsx",
-        "src/app/screens/PlaceholderTeamForm.tsx",
-        "src/app/screens/NotificationsScreen.tsx",
-        "src/server/schedule/gameApprovals.ts",
-        "src/server/routes/gameApprovals.ts"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "season-refinements"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 12,
-      "guards": [],
-      "faults": [],
-      "manual": false,
-      "spec": "schedule/season/pages-and-game-settings",
-      "file": "e2e/tests/schedule/season/pages-and-game-settings.e2e.ts"
-    },
-    {
-      "id": "schedule/season/pages-and-game-settings#settings-preview-cancel",
-      "title": "A season's public and member pages, standings, teams and people, and its games' settings and approvals, on the web",
-      "kind": "e2e",
-      "covers": [
-        "src/app/screens/SeasonPresentation.tsx",
-        "src/app/screens/SeasonStandings.tsx",
-        "src/app/screens/SeasonScreen.tsx",
-        "src/app/screens/HomeScreen.tsx",
-        "src/app/screens/TeamScreen.tsx",
-        "src/app/screens/GameScreen.tsx",
-        "src/app/screens/EventSettingsScreen.tsx",
-        "src/app/screens/GameFormScreen.tsx",
-        "src/app/screens/PlaceholderTeamForm.tsx",
-        "src/app/screens/NotificationsScreen.tsx",
-        "src/server/schedule/gameApprovals.ts",
-        "src/server/routes/gameApprovals.ts"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "season-refinements"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 12,
-      "guards": [],
-      "faults": [],
-      "manual": false,
-      "spec": "schedule/season/pages-and-game-settings",
-      "file": "e2e/tests/schedule/season/pages-and-game-settings.e2e.ts"
-    },
-    {
-      "id": "schedule/season/pages-and-game-settings#standings",
-      "title": "A season's public and member pages, standings, teams and people, and its games' settings and approvals, on the web",
-      "kind": "e2e",
-      "covers": [
-        "src/app/screens/SeasonPresentation.tsx",
-        "src/app/screens/SeasonStandings.tsx",
-        "src/app/screens/SeasonScreen.tsx",
-        "src/app/screens/HomeScreen.tsx",
-        "src/app/screens/TeamScreen.tsx",
-        "src/app/screens/GameScreen.tsx",
-        "src/app/screens/EventSettingsScreen.tsx",
-        "src/app/screens/GameFormScreen.tsx",
-        "src/app/screens/PlaceholderTeamForm.tsx",
-        "src/app/screens/NotificationsScreen.tsx",
-        "src/server/schedule/gameApprovals.ts",
-        "src/server/routes/gameApprovals.ts"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "season-refinements"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 12,
-      "guards": [],
-      "faults": [],
-      "manual": false,
-      "spec": "schedule/season/pages-and-game-settings",
-      "file": "e2e/tests/schedule/season/pages-and-game-settings.e2e.ts"
-    },
-    {
-      "id": "schedule/season/pages-and-game-settings#team-origin-exhibition",
-      "title": "A season's public and member pages, standings, teams and people, and its games' settings and approvals, on the web",
-      "kind": "e2e",
-      "covers": [
-        "src/app/screens/SeasonPresentation.tsx",
-        "src/app/screens/SeasonStandings.tsx",
-        "src/app/screens/SeasonScreen.tsx",
-        "src/app/screens/HomeScreen.tsx",
-        "src/app/screens/TeamScreen.tsx",
-        "src/app/screens/GameScreen.tsx",
-        "src/app/screens/EventSettingsScreen.tsx",
-        "src/app/screens/GameFormScreen.tsx",
-        "src/app/screens/PlaceholderTeamForm.tsx",
-        "src/app/screens/NotificationsScreen.tsx",
-        "src/server/schedule/gameApprovals.ts",
-        "src/server/routes/gameApprovals.ts"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "season-refinements"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 12,
-      "guards": [],
-      "faults": [],
-      "manual": false,
-      "spec": "schedule/season/pages-and-game-settings",
-      "file": "e2e/tests/schedule/season/pages-and-game-settings.e2e.ts"
-    },
-    {
-      "id": "schedule/season/pages-and-game-settings#teams-and-people",
-      "title": "A season's public and member pages, standings, teams and people, and its games' settings and approvals, on the web",
-      "kind": "e2e",
-      "covers": [
-        "src/app/screens/SeasonPresentation.tsx",
-        "src/app/screens/SeasonStandings.tsx",
-        "src/app/screens/SeasonScreen.tsx",
-        "src/app/screens/HomeScreen.tsx",
-        "src/app/screens/TeamScreen.tsx",
-        "src/app/screens/GameScreen.tsx",
-        "src/app/screens/EventSettingsScreen.tsx",
-        "src/app/screens/GameFormScreen.tsx",
-        "src/app/screens/PlaceholderTeamForm.tsx",
-        "src/app/screens/NotificationsScreen.tsx",
-        "src/server/schedule/gameApprovals.ts",
-        "src/server/routes/gameApprovals.ts"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "season-refinements"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 12,
-      "guards": [],
-      "faults": [],
-      "manual": false,
-      "spec": "schedule/season/pages-and-game-settings",
-      "file": "e2e/tests/schedule/season/pages-and-game-settings.e2e.ts"
     },
     {
       "id": "schedule/sponsors/admin#event-stream-desktop",
@@ -20251,7 +20295,52 @@
         "src/app/screens/GamesFeedScreen.tsx",
         "src/app/screens/TeamScreen.tsx",
         "src/app/screens/PublicTeamContent.tsx",
-        "src/app/screens/SeasonPresentation.tsx"
+        "src/app/screens/DivisionPresentation.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "sponsors"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "sendsNoMail": true,
+      "minutes": 6,
+      "guards": [],
+      "faults": [
+        "blank-screen",
+        "hidden-element"
+      ],
+      "manual": false,
+      "spec": "schedule/sponsors/rows",
+      "file": "e2e/tests/schedule/sponsors/rows.e2e.ts"
+    },
+    {
+      "id": "schedule/sponsors/rows#division-web",
+      "title": "Schedules show sponsored rows from the leagues that manage their teams, and a tap opens the sponsor’s site",
+      "kind": "e2e",
+      "covers": [
+        "src/server/sponsors/rows.ts",
+        "src/server/routes/sponsors.ts",
+        "src/app/sponsors/sponsoredRows.ts",
+        "src/app/sponsors/useSponsoredRows.ts",
+        "src/app/sponsors/SponsoredScheduleRow.tsx",
+        "src/app/sponsors/openSponsorUrl.ts",
+        "src/app/screens/GamesFeedScreen.tsx",
+        "src/app/screens/TeamScreen.tsx",
+        "src/app/screens/PublicTeamContent.tsx",
+        "src/app/screens/DivisionPresentation.tsx"
       ],
       "stack": "isolated",
       "fixtures": [
@@ -20296,52 +20385,7 @@
         "src/app/screens/GamesFeedScreen.tsx",
         "src/app/screens/TeamScreen.tsx",
         "src/app/screens/PublicTeamContent.tsx",
-        "src/app/screens/SeasonPresentation.tsx"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "sponsors"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "sendsNoMail": true,
-      "minutes": 6,
-      "guards": [],
-      "faults": [
-        "blank-screen",
-        "hidden-element"
-      ],
-      "manual": false,
-      "spec": "schedule/sponsors/rows",
-      "file": "e2e/tests/schedule/sponsors/rows.e2e.ts"
-    },
-    {
-      "id": "schedule/sponsors/rows#season-web",
-      "title": "Schedules show sponsored rows from the leagues that manage their teams, and a tap opens the sponsor’s site",
-      "kind": "e2e",
-      "covers": [
-        "src/server/sponsors/rows.ts",
-        "src/server/routes/sponsors.ts",
-        "src/app/sponsors/sponsoredRows.ts",
-        "src/app/sponsors/useSponsoredRows.ts",
-        "src/app/sponsors/SponsoredScheduleRow.tsx",
-        "src/app/sponsors/openSponsorUrl.ts",
-        "src/app/screens/GamesFeedScreen.tsx",
-        "src/app/screens/TeamScreen.tsx",
-        "src/app/screens/PublicTeamContent.tsx",
-        "src/app/screens/SeasonPresentation.tsx"
+        "src/app/screens/DivisionPresentation.tsx"
       ],
       "stack": "isolated",
       "fixtures": [
@@ -20386,7 +20430,7 @@
         "src/app/screens/GamesFeedScreen.tsx",
         "src/app/screens/TeamScreen.tsx",
         "src/app/screens/PublicTeamContent.tsx",
-        "src/app/screens/SeasonPresentation.tsx"
+        "src/app/screens/DivisionPresentation.tsx"
       ],
       "stack": "isolated",
       "fixtures": [
@@ -20431,7 +20475,7 @@
         "src/app/screens/GamesFeedScreen.tsx",
         "src/app/screens/TeamScreen.tsx",
         "src/app/screens/PublicTeamContent.tsx",
-        "src/app/screens/SeasonPresentation.tsx"
+        "src/app/screens/DivisionPresentation.tsx"
       ],
       "stack": "isolated",
       "fixtures": [
@@ -22155,6 +22199,142 @@
       "file": "e2e/tests/streaming/targeted/tv.e2e.ts"
     },
     {
+      "id": "umpires/divisions/order#drag-cancel",
+      "title": "A league administrator orders the league’s divisions by drag or keyboard, and the schedule sorts by that order",
+      "kind": "e2e",
+      "covers": [
+        "src/app/umpires/UmpireRequirementsScreen.tsx",
+        "src/server/umpires/scheduleOrder.ts",
+        "src/server/umpires/admin.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "umpire-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "umpires/divisions/order",
+      "file": "e2e/tests/umpires/divisions/order.e2e.ts"
+    },
+    {
+      "id": "umpires/divisions/order#drag-save-and-schedule",
+      "title": "A league administrator orders the league’s divisions by drag or keyboard, and the schedule sorts by that order",
+      "kind": "e2e",
+      "covers": [
+        "src/app/umpires/UmpireRequirementsScreen.tsx",
+        "src/server/umpires/scheduleOrder.ts",
+        "src/server/umpires/admin.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "umpire-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "umpires/divisions/order",
+      "file": "e2e/tests/umpires/divisions/order.e2e.ts"
+    },
+    {
+      "id": "umpires/divisions/order#keyboard-reorder",
+      "title": "A league administrator orders the league’s divisions by drag or keyboard, and the schedule sorts by that order",
+      "kind": "e2e",
+      "covers": [
+        "src/app/umpires/UmpireRequirementsScreen.tsx",
+        "src/server/umpires/scheduleOrder.ts",
+        "src/server/umpires/admin.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "umpire-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "umpires/divisions/order",
+      "file": "e2e/tests/umpires/divisions/order.e2e.ts"
+    },
+    {
+      "id": "umpires/divisions/order#sort-and-mode",
+      "title": "A league administrator orders the league’s divisions by drag or keyboard, and the schedule sorts by that order",
+      "kind": "e2e",
+      "covers": [
+        "src/app/umpires/UmpireRequirementsScreen.tsx",
+        "src/server/umpires/scheduleOrder.ts",
+        "src/server/umpires/admin.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "umpire-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "umpires/divisions/order",
+      "file": "e2e/tests/umpires/divisions/order.e2e.ts"
+    },
+    {
       "id": "umpires/editing/certifications#added-person",
       "title": "A league administrator certifies umpires in a draft that survives failures and conflicts",
       "kind": "e2e",
@@ -22849,8 +23029,44 @@
       "file": "e2e/tests/umpires/management/league-schedule.e2e.ts"
     },
     {
+      "id": "umpires/management/settings-and-filters#division-selection",
+      "title": "The umpire settings, level editor, division selection, schedule columns and filter sheet keep their measured layout",
+      "kind": "e2e",
+      "covers": [
+        "src/app/umpires/UmpireSettingsCard.tsx",
+        "src/app/umpires/UmpireLevelsScreen.tsx",
+        "src/app/umpires/UmpireRequirementsScreen.tsx",
+        "src/app/umpires/UmpireScheduleScreen.tsx",
+        "src/server/umpires/admin.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "umpire-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 6,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "umpires/management/settings-and-filters",
+      "file": "e2e/tests/umpires/management/settings-and-filters.e2e.ts"
+    },
+    {
       "id": "umpires/management/settings-and-filters#filter-sheet",
-      "title": "The umpire settings, level editor, season selection, schedule columns and filter sheet keep their measured layout",
+      "title": "The umpire settings, level editor, division selection, schedule columns and filter sheet keep their measured layout",
       "kind": "e2e",
       "covers": [
         "src/app/umpires/UmpireSettingsCard.tsx",
@@ -22886,7 +23102,7 @@
     },
     {
       "id": "umpires/management/settings-and-filters#persistence",
-      "title": "The umpire settings, level editor, season selection, schedule columns and filter sheet keep their measured layout",
+      "title": "The umpire settings, level editor, division selection, schedule columns and filter sheet keep their measured layout",
       "kind": "e2e",
       "covers": [
         "src/app/umpires/UmpireSettingsCard.tsx",
@@ -22922,43 +23138,7 @@
     },
     {
       "id": "umpires/management/settings-and-filters#schedule-geometry",
-      "title": "The umpire settings, level editor, season selection, schedule columns and filter sheet keep their measured layout",
-      "kind": "e2e",
-      "covers": [
-        "src/app/umpires/UmpireSettingsCard.tsx",
-        "src/app/umpires/UmpireLevelsScreen.tsx",
-        "src/app/umpires/UmpireRequirementsScreen.tsx",
-        "src/app/umpires/UmpireScheduleScreen.tsx",
-        "src/server/umpires/admin.ts"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "umpire-league"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 6,
-      "guards": [],
-      "faults": [],
-      "manual": false,
-      "spec": "umpires/management/settings-and-filters",
-      "file": "e2e/tests/umpires/management/settings-and-filters.e2e.ts"
-    },
-    {
-      "id": "umpires/management/settings-and-filters#season-selection",
-      "title": "The umpire settings, level editor, season selection, schedule columns and filter sheet keep their measured layout",
+      "title": "The umpire settings, level editor, division selection, schedule columns and filter sheet keep their measured layout",
       "kind": "e2e",
       "covers": [
         "src/app/umpires/UmpireSettingsCard.tsx",
@@ -22994,7 +23174,7 @@
     },
     {
       "id": "umpires/management/settings-and-filters#settings-and-levels",
-      "title": "The umpire settings, level editor, season selection, schedule columns and filter sheet keep their measured layout",
+      "title": "The umpire settings, level editor, division selection, schedule columns and filter sheet keep their measured layout",
       "kind": "e2e",
       "covers": [
         "src/app/umpires/UmpireSettingsCard.tsx",
@@ -23684,7 +23864,7 @@
     },
     {
       "id": "umpires/requirements/optional-counts#apply",
-      "title": "A season’s umpires counted as optional are saved, offered and signed up for",
+      "title": "A division’s umpires counted as optional are saved, offered and signed up for",
       "kind": "e2e",
       "covers": [
         "src/app/umpires/UmpireRequirementsScreen.tsx",
@@ -23719,7 +23899,7 @@
     },
     {
       "id": "umpires/requirements/optional-counts#optional-signup",
-      "title": "A season’s umpires counted as optional are saved, offered and signed up for",
+      "title": "A division’s umpires counted as optional are saved, offered and signed up for",
       "kind": "e2e",
       "covers": [
         "src/app/umpires/UmpireRequirementsScreen.tsx",
@@ -23975,7 +24155,7 @@
       "file": "e2e/tests/umpires/schedule/layout.e2e.ts"
     },
     {
-      "id": "umpires/schedule/layout#prior-seasons",
+      "id": "umpires/schedule/layout#prior-divisions",
       "title": "The umpire schedule’s table, filters and sorts keep their layout and order, wide and narrow",
       "kind": "e2e",
       "covers": [
@@ -24379,144 +24559,8 @@
       "file": "e2e/tests/umpires/schedule/navigation.e2e.ts"
     },
     {
-      "id": "umpires/season/order#drag-cancel",
-      "title": "A league administrator orders the league’s seasons by drag or keyboard, and the schedule sorts by that order",
-      "kind": "e2e",
-      "covers": [
-        "src/app/umpires/UmpireRequirementsScreen.tsx",
-        "src/server/umpires/scheduleOrder.ts",
-        "src/server/umpires/admin.ts"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "umpire-league"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 4,
-      "guards": [],
-      "faults": [],
-      "manual": false,
-      "spec": "umpires/season/order",
-      "file": "e2e/tests/umpires/season/order.e2e.ts"
-    },
-    {
-      "id": "umpires/season/order#drag-save-and-schedule",
-      "title": "A league administrator orders the league’s seasons by drag or keyboard, and the schedule sorts by that order",
-      "kind": "e2e",
-      "covers": [
-        "src/app/umpires/UmpireRequirementsScreen.tsx",
-        "src/server/umpires/scheduleOrder.ts",
-        "src/server/umpires/admin.ts"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "umpire-league"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 4,
-      "guards": [],
-      "faults": [],
-      "manual": false,
-      "spec": "umpires/season/order",
-      "file": "e2e/tests/umpires/season/order.e2e.ts"
-    },
-    {
-      "id": "umpires/season/order#keyboard-reorder",
-      "title": "A league administrator orders the league’s seasons by drag or keyboard, and the schedule sorts by that order",
-      "kind": "e2e",
-      "covers": [
-        "src/app/umpires/UmpireRequirementsScreen.tsx",
-        "src/server/umpires/scheduleOrder.ts",
-        "src/server/umpires/admin.ts"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "umpire-league"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 4,
-      "guards": [],
-      "faults": [],
-      "manual": false,
-      "spec": "umpires/season/order",
-      "file": "e2e/tests/umpires/season/order.e2e.ts"
-    },
-    {
-      "id": "umpires/season/order#sort-and-mode",
-      "title": "A league administrator orders the league’s seasons by drag or keyboard, and the schedule sorts by that order",
-      "kind": "e2e",
-      "covers": [
-        "src/app/umpires/UmpireRequirementsScreen.tsx",
-        "src/server/umpires/scheduleOrder.ts",
-        "src/server/umpires/admin.ts"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "umpire-league"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 4,
-      "guards": [],
-      "faults": [],
-      "manual": false,
-      "spec": "umpires/season/order",
-      "file": "e2e/tests/umpires/season/order.e2e.ts"
-    },
-    {
-      "id": "umpires/signup/configured-types#league-card",
-      "title": "Umpires and season coaches sign up on the league’s own umpire types, and open each other’s league cards",
+      "id": "umpires/signup/configured-types#division-coach",
+      "title": "Umpires and division coaches sign up on the league’s own umpire types, and open each other’s league cards",
       "kind": "e2e",
       "covers": [
         "src/app/umpires/UmpireSignup.tsx",
@@ -24550,8 +24594,8 @@
       "file": "e2e/tests/umpires/signup/configured-types.e2e.ts"
     },
     {
-      "id": "umpires/signup/configured-types#season-coach",
-      "title": "Umpires and season coaches sign up on the league’s own umpire types, and open each other’s league cards",
+      "id": "umpires/signup/configured-types#league-card",
+      "title": "Umpires and division coaches sign up on the league’s own umpire types, and open each other’s league cards",
       "kind": "e2e",
       "covers": [
         "src/app/umpires/UmpireSignup.tsx",
@@ -24586,7 +24630,7 @@
     },
     {
       "id": "umpires/signup/configured-types#umpire-signs-up",
-      "title": "Umpires and season coaches sign up on the league’s own umpire types, and open each other’s league cards",
+      "title": "Umpires and division coaches sign up on the league’s own umpire types, and open each other’s league cards",
       "kind": "e2e",
       "covers": [
         "src/app/umpires/UmpireSignup.tsx",

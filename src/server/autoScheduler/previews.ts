@@ -27,7 +27,7 @@ import { atomic } from '../db/atomic'
 import type { Database, SchedulePreviewsTable } from '../db/database'
 import type { Clock } from '../groups/requests'
 import { requireGroupAdmin } from '../groups/rights'
-import { chosenSeasonIds, seasonRows, settingsOf } from '../scheduler/setup'
+import { chosenDivisionIds, divisionRows, settingsOf } from '../scheduler/setup'
 import { occupancy } from '../venues/occupancy'
 import { noticeTeams, type Tallies } from './cancel'
 import { holdingOf, requireKeepsRules } from './placementChecks'
@@ -83,7 +83,7 @@ export async function latestPreview(
   leagueId: string
 ): Promise<LatestPreview | null> {
   await requireGroupAdmin(db, actor, { kind: 'league', id: leagueId })
-  // Only the season ids of the snapshot, which can be megabytes.
+  // Only the division ids of the snapshot, which can be megabytes.
   const row = await db
     .selectFrom('schedule_previews')
     .select([
@@ -91,8 +91,10 @@ export async function latestPreview(
       'status',
       'created_at',
       'published_at',
-      sql<string[]>`jsonb_path_query_array(input, '$.engine.seasons[*].id')`.as(
-        'season_ids'
+      sql<
+        string[]
+      >`jsonb_path_query_array(input, '$.engine.divisions[*].id')`.as(
+        'division_ids'
       )
     ])
     .where('league_id', '=', leagueId)
@@ -106,7 +108,7 @@ export async function latestPreview(
     id: row.id,
     status: row.status === 'published' ? 'published' : 'open',
     createdAt: row.created_at.toISOString(),
-    seasonIds: row.season_ids,
+    divisionIds: row.division_ids,
     publishedAt: row.published_at?.toISOString() ?? null
   }
 }
@@ -164,19 +166,19 @@ export async function previewView(
         ? await publishedStates(db, row.id, clock)
         : [],
     teams: snap.teams,
-    seasons: snap.engine.seasons.map(season => ({
-      id: season.id,
-      name: season.name,
-      // The season's stored zone, which no time here is read in.
+    divisions: snap.engine.divisions.map(division => ({
+      id: division.id,
+      name: division.name,
+      // The division's stored zone, which no time here is read in.
       timezone:
-        snap.seasons.find(each => each.id === season.id)?.timezone ?? 'UTC',
-      gameMinutes: season.settings.gameMinutes,
+        snap.divisions.find(each => each.id === division.id)?.timezone ?? 'UTC',
+      gameMinutes: division.settings.gameMinutes,
       // Its first day, where the preview's Week 1 starts.
-      startsOn: season.settings.startsOn,
-      participants: season.participants,
-      exhibitionTeams: season.exhibitionTeams,
+      startsOn: division.settings.startsOn,
+      participants: division.participants,
+      exhibitionTeams: division.exhibitionTeams,
       // The fields its games may go on, for the add-game picker.
-      fieldIds: season.settings.fieldIds ?? []
+      fieldIds: division.settings.fieldIds ?? []
     })),
     // Each field's zone, which its games' times are placed and read in.
     fields: snap.fields.map(field => ({
@@ -225,16 +227,18 @@ export async function preparePreview(
       teamIds = earlierSnap.teamIds
       const edits = editsOf(earlier)
       const edited = editedGames(option, edits, request.option ?? 0)
-      // A game on a field its season no longer selects can't be kept where
+      // A game on a field its division no longer selects can't be kept where
       // it is, or publishing would refuse it; it is placed again with the
       // rejected ones.
       const selected = await settingsOf(
         trx,
-        await seasonRows(trx, [...new Set(edited.map(game => game.seasonId))])
+        await divisionRows(trx, [
+          ...new Set(edited.map(game => game.divisionId))
+        ])
       )
       const unselected = edited.filter(
         game =>
-          !(selected.get(game.seasonId)?.settings.fieldIds ?? []).includes(
+          !(selected.get(game.divisionId)?.settings.fieldIds ?? []).includes(
             game.fieldId
           )
       )
@@ -248,7 +252,7 @@ export async function preparePreview(
           : []
       required = [...rejected, ...unselected].map(game => ({
         key: game.key,
-        seasonId: game.seasonId,
+        divisionId: game.divisionId,
         homeTeamId: game.homeTeamId,
         awayTeamId: game.awayTeamId,
         exhibition: game.exhibition
@@ -265,12 +269,12 @@ export async function preparePreview(
     if (request.mode === 'partial' && existing == null) existing = 'replace'
     if (existing == null) {
       const now = clock.now()
-      const seasonIds = await chosenSeasonIds(trx, leagueId)
-      const ahead = (await runGames(trx, seasonIds)).filter(game =>
+      const divisionIds = await chosenDivisionIds(trx, leagueId)
+      const ahead = (await runGames(trx, divisionIds)).filter(game =>
         upcoming(game, now)
       )
       if (ahead.length > 0)
-        throw conflict('These seasons already have upcoming games', {
+        throw conflict('These divisions already have upcoming games', {
           existingGames: ahead.length
         })
       existing = 'workAround'
@@ -295,7 +299,7 @@ export async function preparePreview(
     if (request.fromPreviewId == null && teamIds != null) {
       required = listed.map(game => ({
         key: rescheduleKey(game),
-        seasonId: game.seasonId,
+        divisionId: game.divisionId,
         homeTeamId: game.homeTeamId,
         awayTeamId: game.awayTeamId,
         exhibition: game.exhibition
@@ -578,27 +582,27 @@ export async function currentHoldings(
   leaveOut: string[]
 ): Promise<{ holdings: Holding[]; headCoaches: Record<string, string> }> {
   const settings = await db
-    .selectFrom('season_schedule_settings')
-    .select(['season_id', 'max_games_on_weekdays', 'max_games_on_weekend'])
+    .selectFrom('division_schedule_settings')
+    .select(['division_id', 'max_games_on_weekdays', 'max_games_on_weekend'])
     .where(
-      'season_id',
+      'division_id',
       'in',
-      snap.engine.seasons.map(season => season.id)
+      snap.engine.divisions.map(division => division.id)
     )
     .execute()
-  for (const season of snap.engine.seasons) {
-    const current = settings.find(row => row.season_id === season.id)
-    season.settings = {
-      ...season.settings,
+  for (const division of snap.engine.divisions) {
+    const current = settings.find(row => row.division_id === division.id)
+    division.settings = {
+      ...division.settings,
       maxGamesOnWeekdays: current?.max_games_on_weekdays ?? 1,
       maxGamesOnWeekend: current?.max_games_on_weekend ?? 1
     }
   }
   const teamIds = [
     ...new Set([
-      ...snap.engine.seasons.flatMap(season => [
-        ...season.participants,
-        ...season.exhibitionTeams
+      ...snap.engine.divisions.flatMap(division => [
+        ...division.participants,
+        ...division.exhibitionTeams
       ]),
       ...snap.engine.fixed.flatMap(game => [game.homeTeamId, game.awayTeamId]),
       ...(snap.engine.required ?? []).flatMap(game => [
@@ -630,7 +634,7 @@ export async function currentHoldings(
       fieldId: booking.fieldId,
       size: booking.size,
       teamIds: [booking.homeTeamId, booking.awayTeamId],
-      seasonId: booking.seasonId,
+      divisionId: booking.divisionId,
       start: booking.start,
       end: booking.end
     }))
@@ -715,7 +719,7 @@ export async function editPreview(
               )
               .map(booking => ({
                 ...booking,
-                seasonId: null
+                divisionId: null
               })),
             // A recalculation's kept games are the option's own, below.
             ...snap.engine.fixed
@@ -725,7 +729,7 @@ export async function editPreview(
                 fieldId: fixed.fieldId,
                 size: fixed.size,
                 teamIds: [fixed.homeTeamId, fixed.awayTeamId],
-                seasonId: fixed.seasonId,
+                divisionId: fixed.divisionId,
                 start: fixed.start,
                 end: fixed.end
               })),

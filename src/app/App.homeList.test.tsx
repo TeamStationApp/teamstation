@@ -58,7 +58,7 @@ function memoryCaches(): (userId: string) => Promise<DocumentStore> {
 function rememberOpen(): void {
   window.localStorage.setItem(
     HOME_LIST_EXPANDED_KEY,
-    JSON.stringify({ teams: true, seasons: true, leagues: false })
+    JSON.stringify({ teams: true, divisions: true, leagues: false })
   )
 }
 
@@ -86,7 +86,7 @@ describe('the home list window on this device', () => {
           csrfToken: 'proof'
         })
       if (path.endsWith('/me/home'))
-        return Response.json({ teams: [], seasons: [], leagues: [] })
+        return Response.json({ teams: [], divisions: [], leagues: [] })
       return Response.json({ teams: {} })
     }
     api.whoAmI = async () =>
@@ -98,8 +98,8 @@ describe('the home list window on this device', () => {
     api.myRoles = async () => ({ teams: {}, guardianOf: [] })
     api.hasNotifications = async () => false
     api.teams = async () => []
-    api.home = async () => ({ teams: [], seasons: [], leagues: [] })
-    api.seasons = async () => []
+    api.home = async () => ({ teams: [], divisions: [], leagues: [] })
+    api.divisions = async () => []
     api.ownGroups = async () => []
     api.follows = async () => []
     api.guardedPlayers = async () => []

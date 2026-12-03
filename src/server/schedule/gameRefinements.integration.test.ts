@@ -12,6 +12,7 @@ import {
 import { asScheduleGameRow } from '../../common/scheduleGames'
 import { userIdOfGumbo } from '../../common/userId'
 import { migration052SeasonGameRefinements } from '../../migrate/migrations/052seasonGameRefinements'
+import { withSeasonNames } from '../../migrate/testDatabase'
 import {
   actor,
   type GroupFixture,
@@ -88,7 +89,7 @@ describe('two-team scheduling and replacement history', function () {
         game: {
           homeTeamId: f.teamA,
           awayTeamId: f.teamB,
-          seasonId: f.seasonA,
+          divisionId: f.divisionA,
           startAt: '2027-04-10T19:00:00Z',
           venue: ' Demo Legacy Field '
         },
@@ -99,7 +100,7 @@ describe('two-team scheduling and replacement history', function () {
         game: {
           homeTeamId: f.teamA,
           awayTeamId: f.teamB,
-          seasonId: f.seasonA,
+          divisionId: f.divisionA,
           startAt: '2027-04-10T19:00:00.000Z',
           venue: 'Demo Legacy Field',
           outsideTournament: null,
@@ -192,7 +193,7 @@ describe('two-team scheduling and replacement history', function () {
       { ...raw, expected: '0'.repeat(64) },
       { ...raw, gameId: 'different-game-id' },
       { ...raw, initiatingTeamId: f.teamB },
-      { ...raw, sender: { kind: 'season', id: f.seasonA } }
+      { ...raw, sender: { kind: 'division', id: f.divisionA } }
     ]) {
       const rejected = await f.h.request('POST', '/game-requests', changed, 101)
       expect(rejected.status, await rejected.clone().text()).equals(409)
@@ -401,7 +402,7 @@ describe('two-team scheduling and replacement history', function () {
         .execute()
     ).length(2)
   })
-  it('formats legacy request display times using season or UTC fallbacks', async () => {
+  it('formats legacy request display times using division or UTC fallbacks', async () => {
     const pending = await send(intent(), 'legacy-display-time')
     const request = await f.h.db
       .selectFrom('group_requests')
@@ -416,16 +417,16 @@ describe('two-team scheduling and replacement history', function () {
       .execute()
     const legacyGame = { ...intent() }
     delete legacyGame.timezone
-    for (const seasonId of [f.seasonA, null, 'season_missing']) {
+    for (const divisionId of [f.divisionA, null, 'division_missing']) {
       const shown = await titleAndDescription(f.h.db, {
         ...request,
         terms: {
           ...(request.terms as object),
-          game: { ...legacyGame, seasonId },
+          game: { ...legacyGame, divisionId },
           previous: {
             ...legacyGame,
-            seasonId,
-            venue: seasonId == null ? null : 'Demo Previous Field'
+            divisionId,
+            venue: divisionId == null ? null : 'Demo Previous Field'
           }
         }
       })
@@ -442,7 +443,7 @@ describe('two-team scheduling and replacement history', function () {
   const intent = (): GameIntent => ({
     homeTeamId: f.teamA,
     awayTeamId: f.teamB,
-    seasonId: f.seasonA,
+    divisionId: f.divisionA,
     startAt: '2027-04-10T19:00:00Z',
     venue: 'Demo Field',
     outsideTournament: null,
@@ -508,8 +509,8 @@ describe('two-team scheduling and replacement history', function () {
       '/game-requests',
       {
         sender: { kind: 'team', id: f.teamA },
-        game: { ...intent(), seasonId: f.seasonB },
-        idempotencyKey: 'team-foreign-season'
+        game: { ...intent(), divisionId: f.divisionB },
+        idempotencyKey: 'team-foreign-division'
       },
       101
     )
@@ -523,7 +524,7 @@ describe('two-team scheduling and replacement history', function () {
     ).length(0)
     expect(await f.h.db.selectFrom('games').select('id').execute()).length(0)
     const outside = await send(
-      { ...intent(), seasonId: null },
+      { ...intent(), divisionId: null },
       'team-outside-placement'
     )
     expect(outside.status).equals('accepted')
@@ -542,7 +543,7 @@ describe('two-team scheduling and replacement history', function () {
       'POST',
       '/game-requests',
       {
-        sender: { kind: 'season', id: f.seasonA },
+        sender: { kind: 'division', id: f.divisionA },
         game: {
           ...intent(),
           homeTeamId: f.teamB,
@@ -581,7 +582,7 @@ describe('two-team scheduling and replacement history', function () {
       'POST',
       '/game-requests',
       {
-        sender: { kind: 'season', id: f.seasonA },
+        sender: { kind: 'division', id: f.divisionA },
         gameId: accepted.gameId,
         expected: gameVersion(original),
         game: { ...original, venue: 'Demo Changed Field' },
@@ -623,7 +624,7 @@ describe('two-team scheduling and replacement history', function () {
   const revokeHosting = async (): Promise<void> => {
     for (const [kind, id] of [
       ['league', f.leagueA],
-      ['season', f.seasonA]
+      ['division', f.divisionA]
     ] as const) {
       await setScopeRoles(
         f.h.db,
@@ -697,7 +698,7 @@ describe('two-team scheduling and replacement history', function () {
         'POST',
         '/game-requests',
         {
-          sender: { kind: 'season', id: f.seasonA },
+          sender: { kind: 'division', id: f.divisionA },
           game: {
             ...intent(),
             homeTeamId: f.teamB,
@@ -745,7 +746,7 @@ describe('two-team scheduling and replacement history', function () {
   for (const receipt of [
     'valid',
     'unapproved',
-    'wrong-season',
+    'wrong-division',
     'revoked',
     'disabled'
   ] as const)
@@ -754,7 +755,7 @@ describe('two-team scheduling and replacement history', function () {
         'POST',
         '/game-requests',
         {
-          sender: { kind: 'season', id: f.seasonA },
+          sender: { kind: 'division', id: f.divisionA },
           game: {
             ...intent(),
             homeTeamId: f.teamB,
@@ -786,25 +787,30 @@ describe('two-team scheduling and replacement history', function () {
         .insertInto('group_request_sides')
         .values({
           request_id: request.id,
-          scope_type: 'season',
-          scope_id: receipt === 'wrong-season' ? f.seasonB : f.seasonA,
+          scope_type: 'division',
+          scope_id: receipt === 'wrong-division' ? f.divisionB : f.divisionA,
           approved_by:
             receipt === 'unapproved'
               ? null
-              : receipt === 'wrong-season'
+              : receipt === 'wrong-division'
                 ? userIdOfGumbo(102)
                 : userIdOfGumbo(101),
           approved_at: receipt === 'unapproved' ? null : f.clock.now()
         })
         .execute()
-      await sql.raw(migration052SeasonGameRefinements.down).execute(f.h.db)
-      await sql.raw(migration052SeasonGameRefinements.up).execute(f.h.db)
+      await withSeasonNames(
+        async text => await sql.raw(text).execute(f.h.db),
+        async () => {
+          await sql.raw(migration052SeasonGameRefinements.down).execute(f.h.db)
+          await sql.raw(migration052SeasonGameRefinements.up).execute(f.h.db)
+        }
+      )
       const upgraded = await f.h.db
         .selectFrom('group_requests')
         .select('terms')
         .where('id', '=', request.id)
         .executeTakeFirstOrThrow()
-      if (receipt === 'unapproved' || receipt === 'wrong-season')
+      if (receipt === 'unapproved' || receipt === 'wrong-division')
         expect(upgraded.terms).not.property('hostingAuthorizerUserId')
       else
         expect(upgraded.terms).includes({
@@ -943,14 +949,14 @@ describe('two-team scheduling and replacement history', function () {
     const next = await fresh.json()
     const accepted = await accept(next.id, 103)
     expect(accepted.status).equals('accepted')
-    expect((await row(accepted.gameId)).season_id).equals(f.seasonA)
+    expect((await row(accepted.gameId)).division_id).equals(f.divisionA)
     expect((await row(old)).status).equals('cancelled')
   })
   for (const corrupt of [
     'missing',
     'reason',
     'status',
-    'season',
+    'division',
     'snapshot',
     'proposed-host'
   ] as const)
@@ -980,10 +986,10 @@ describe('two-team scheduling and replacement history', function () {
           .set({ status: 'scheduled' })
           .where('id', '=', old)
           .execute()
-      else if (corrupt === 'season')
+      else if (corrupt === 'division')
         await f.h.db
           .updateTable('games')
-          .set({ season_id: f.seasonB })
+          .set({ division_id: f.divisionB })
           .where('id', '=', old)
           .execute()
       else if (corrupt === 'snapshot')
@@ -996,7 +1002,7 @@ describe('two-team scheduling and replacement history', function () {
         await f.h.db
           .updateTable('group_requests')
           .set({
-            terms: sql`jsonb_set(terms, '{game,seasonId}', to_jsonb(${f.seasonB}::text))`
+            terms: sql`jsonb_set(terms, '{game,divisionId}', to_jsonb(${f.divisionB}::text))`
           })
           .where('id', '=', proposal.id)
           .execute()
@@ -1022,7 +1028,7 @@ describe('two-team scheduling and replacement history', function () {
         await f.h.db.selectFrom('notification_events').selectAll().execute()
       ).deep.equals(history)
     })
-  it('rejects forged raw replacement context and blocks legacy retained requests that move the hosting season or lack original authority', async () => {
+  it('rejects forged raw replacement context and blocks legacy retained requests that move the hosting division or lack original authority', async () => {
     const old = await published()
     const before = materialGame(await row(old))
     const forged = await f.h.request(
@@ -1030,7 +1036,7 @@ describe('two-team scheduling and replacement history', function () {
       '/game-requests',
       {
         sender: { kind: 'team', id: f.teamA },
-        game: { ...intent(), seasonId: f.seasonB },
+        game: { ...intent(), divisionId: f.divisionB },
         resumedTerms: { gameId: null, replacesGameId: old, previous: before },
         idempotencyKey: 'forged-raw-continuation'
       },
@@ -1046,7 +1052,7 @@ describe('two-team scheduling and replacement history', function () {
     await f.h.db
       .updateTable('group_requests')
       .set({
-        terms: sql`jsonb_set(terms, '{game,seasonId}', to_jsonb(${f.seasonB}::text))`
+        terms: sql`jsonb_set(terms, '{game,divisionId}', to_jsonb(${f.divisionB}::text))`
       })
       .where('id', '=', changed.id)
       .execute()
@@ -1577,7 +1583,7 @@ describe('two-team scheduling and replacement history', function () {
       await f.h.db.selectFrom('group_requests').select('id').execute()
     ).length(1)
   })
-  it('migration preserves games and initializes independent defaults from their season while pruning obsolete approval sides', async () => {
+  it('migration preserves games and initializes independent defaults from their division while pruning obsolete approval sides', async () => {
     const p = await send(intent(), 'migration-pending')
     const saved = await accept(p.id, 102)
     const legacy = await send(
@@ -1588,21 +1594,30 @@ describe('two-team scheduling and replacement history', function () {
       f.h.db
     )
     await f.h.db
-      .updateTable('seasons')
+      .updateTable('divisions')
       .set({ timezone: 'America/Los_Angeles' })
-      .where('id', '=', f.seasonA)
+      .where('id', '=', f.divisionA)
       .execute()
     await f.h.db
       .insertInto('group_request_sides')
       .values([
-        { request_id: p.id, scope_type: 'season', scope_id: f.seasonA },
+        { request_id: p.id, scope_type: 'division', scope_id: f.divisionA },
         { request_id: p.id, scope_type: 'team', scope_id: f.standaloneTeam },
-        { request_id: legacy.id, scope_type: 'season', scope_id: f.seasonA },
+        {
+          request_id: legacy.id,
+          scope_type: 'division',
+          scope_id: f.divisionA
+        },
         { request_id: legacy.id, scope_type: 'team', scope_id: f.teamB }
       ])
       .execute()
-    await sql.raw(migration052SeasonGameRefinements.down).execute(f.h.db)
-    await sql.raw(migration052SeasonGameRefinements.up).execute(f.h.db)
+    await withSeasonNames(
+      async text => await sql.raw(text).execute(f.h.db),
+      async () => {
+        await sql.raw(migration052SeasonGameRefinements.down).execute(f.h.db)
+        await sql.raw(migration052SeasonGameRefinements.up).execute(f.h.db)
+      }
+    )
     expect(await row(saved.gameId)).includes({
       exhibition: false,
       timezone: 'America/Los_Angeles',
@@ -1616,7 +1631,7 @@ describe('two-team scheduling and replacement history', function () {
       .where('request_id', '=', p.id)
       .execute()
     expect(sides).length(4)
-    expect(sides.some(side => side.scope_type === 'season')).equals(true)
+    expect(sides.some(side => side.scope_type === 'division')).equals(true)
     const pendingSides = await f.h.db
       .selectFrom('group_request_sides')
       .selectAll()
@@ -1689,7 +1704,7 @@ describe('two-team scheduling and replacement history', function () {
     }
     expect(failure).is.instanceOf(Error)
   })
-  it('rejects stale, invalid, changed-season and played-game replacements before canceling anything', async () => {
+  it('rejects stale, invalid, changed-division and played-game replacements before canceling anything', async () => {
     const old = await published()
     const version = gameVersion(materialGame(await row(old)))
     for (const change of [
@@ -1700,7 +1715,11 @@ describe('two-team scheduling and replacement history', function () {
       { expected: version, game: { ...intent(), awayTeamId: 'missing' } },
       {
         expected: version,
-        game: { ...intent(), awayTeamId: f.standaloneTeam, seasonId: f.seasonB }
+        game: {
+          ...intent(),
+          awayTeamId: f.standaloneTeam,
+          divisionId: f.divisionB
+        }
       }
     ]) {
       const r = await f.h.request(
@@ -1713,7 +1732,7 @@ describe('two-team scheduling and replacement history', function () {
             'invalid-' +
             change.expected +
             change.game.awayTeamId +
-            change.game.seasonId,
+            change.game.divisionId,
           ...change
         },
         101
@@ -1797,7 +1816,7 @@ describe('two-team scheduling and replacement history', function () {
       .where('team_id', '=', f.teamA)
       .execute()
     await f.h.db
-      .deleteFrom('season_team_parents')
+      .deleteFrom('division_team_parents')
       .where('team_id', '=', f.teamA)
       .execute()
     await f.h.db
@@ -1869,8 +1888,8 @@ describe('two-team scheduling and replacement history', function () {
     await grant(f.teamB, 101)
     await setScopeRoles(
       f.h.db,
-      'season',
-      f.seasonB,
+      'division',
+      f.divisionB,
       userIdOfGumbo(101),
       { admin: true, flags: [] },
       userIdOfGumbo(105)
@@ -1882,7 +1901,7 @@ describe('two-team scheduling and replacement history', function () {
         {
           opponent: { teamId: f.teamB },
           side: 'home',
-          seasonId: f.seasonB,
+          divisionId: f.divisionB,
           startAt: intent().startAt,
           timezone: 'America/Los_Angeles',
           exhibition: true,

@@ -63,7 +63,7 @@ async function main(): Promise<void> {
     const team = await actorPage(101)
     const opponent = await actorPage(103)
     await host.bringToFront()
-    await host.goto(f.h.origin + `/groups/season/${f.seasonB}`, {
+    await host.goto(f.h.origin + `/groups/division/${f.divisionB}`, {
       waitUntil: 'networkidle0'
     })
     await press(host, 'Schedule', 'tab')
@@ -83,22 +83,22 @@ async function main(): Promise<void> {
     await chooseDate(host, 'Date', '2029-07-01')
     await chooseTime(host, 'Start time', '18:30')
     await fill(host, 'Venue name (optional)', 'Demo Field')
-    await text(host, 'outside the season’s reference')
+    await text(host, 'outside the division’s reference')
     await host.evaluate(() => {
       const hint = [...document.querySelectorAll<HTMLElement>('div,span')].find(
         node => {
           if (node.childElementCount !== 0) return false
           const value = node.textContent
           if (value === null) return false
-          return value.includes('This date is outside the season')
+          return value.includes('This date is outside the division')
         }
       )
       if (hint !== undefined) hint.scrollIntoView({ block: 'center' })
     })
-    await shot(host, 'season-date-warning-after.png')
+    await shot(host, 'division-date-warning-after.png')
     await press(host, 'Dismiss date warning')
     expect(await host.evaluate(() => document.body.textContent)).not.includes(
-      'This date is outside the season'
+      'This date is outside the division'
     )
     // The date row's label carries the date it shows.
     expect(
@@ -117,7 +117,7 @@ async function main(): Promise<void> {
       await f.h.db
         .selectFrom('games')
         .select('id')
-        .where('season_id', '=', f.seasonB)
+        .where('division_id', '=', f.divisionB)
         .execute()
     ).length(0)
     await team.bringToFront()
@@ -144,10 +144,10 @@ async function main(): Promise<void> {
       .executeTakeFirstOrThrow()
     expect(published.game_id).not.equals(null)
     await host.bringToFront()
-    // All of the season's schedule: the game is dated after the season's own
+    // All of the division's schedule: the game is dated after the division's own
     // dates. A row shows the away team over "@ <home>".
     await host.goto(
-      f.h.origin + `/groups/season/${f.seasonB}?tab=schedule&when=all`,
+      f.h.origin + `/groups/division/${f.divisionB}?tab=schedule&when=all`,
       { waitUntil: 'networkidle0' }
     )
     await text(host, 'Demo Hawks@ Demo Eagles')
@@ -156,7 +156,7 @@ async function main(): Promise<void> {
     for (const route of [
       `/teams/${f.teamA}`,
       `/teams/${f.teamB}`,
-      `/seasons/${f.seasonB}`
+      `/divisions/${f.divisionB}`
     ]) {
       // A published game reaches each public listing as its notice is applied.
       let ids: string[] = []
@@ -172,19 +172,19 @@ async function main(): Promise<void> {
     }
     expect(
       await f.h.db
-        .selectFrom('season_teams')
+        .selectFrom('division_teams')
         .select('team_id')
-        .where('season_id', '=', f.seasonB)
+        .where('division_id', '=', f.divisionB)
         .where('team_id', '=', f.teamA)
         .execute()
     ).length(0)
     lines.push(
-      'E6 PASS: season-authorized raw guest proposal remains unpublished until team approval; an outside-reference date warns only; one ID appears on host and both teams without inferred enrollment'
+      'E6 PASS: division-authorized raw guest proposal remains unpublished until team approval; an outside-reference date warns only; one ID appears on host and both teams without inferred enrollment'
     )
 
     await host.goto(
       f.h.origin +
-        `/groups/season/${f.seasonB}/create-game?game=${published.game_id}`,
+        `/groups/division/${f.divisionB}/create-game?game=${published.game_id}`,
       { waitUntil: 'networkidle0' }
     )
     await text(host, 'Game Settings')
@@ -278,7 +278,7 @@ async function main(): Promise<void> {
       ).status
     ).equals('declined')
     lines.push(
-      'E7/E15 PASS: team-owned outside proposal retains no season; opponent decline closes all tasks; sender-only declined entry can be hidden without deleting audit or approved games'
+      'E7/E15 PASS: team-owned outside proposal retains no division; opponent decline closes all tasks; sender-only declined entry can be hidden without deleting audit or approved games'
     )
     await team.goto(f.h.origin + `/groups/team/${f.teamA}`, {
       waitUntil: 'domcontentloaded'
@@ -292,20 +292,20 @@ async function main(): Promise<void> {
       hidden: true
     })
     await chooseDate(team, 'Date', '2029-07-03')
-    await fill(team, 'Venue name (optional)', 'Demo Team Season Field')
+    await fill(team, 'Venue name (optional)', 'Demo Team Division Field')
     await press(team, 'Save')
     await text(team, 'Pending')
-    const teamSeasonId = new URL(team.url()).pathname.split('/').at(-1)!
+    const teamDivisionId = new URL(team.url()).pathname.split('/').at(-1)!
     expect(
       (
         await f.h.db
           .selectFrom('group_requests')
           .select('initiating_team_id')
-          .where('id', '=', teamSeasonId)
+          .where('id', '=', teamDivisionId)
           .executeTakeFirstOrThrow()
       ).initiating_team_id
     ).equals(f.teamA)
-    await opponent.goto(f.h.origin + `/notifications/${teamSeasonId}`, {
+    await opponent.goto(f.h.origin + `/notifications/${teamDivisionId}`, {
       waitUntil: 'domcontentloaded'
     })
     await press(opponent, 'Decline invitation')
@@ -313,13 +313,13 @@ async function main(): Promise<void> {
     await team.goto(f.h.origin + `/groups/team/${f.teamA}/settings`, {
       waitUntil: 'domcontentloaded'
     })
-    await text(team, 'Demo Team Season Field')
+    await text(team, 'Demo Team Division Field')
     await text(team, 'Declined')
     await frameText(team, 'Declined')
-    await shot(team, 'team-origin-season-declined.png')
+    await shot(team, 'team-origin-division-declined.png')
     await press(team, 'Delete declined entry')
     await team.waitForFunction(
-      () => !document.body.textContent!.includes('Demo Team Season Field')
+      () => !document.body.textContent!.includes('Demo Team Division Field')
     )
     lines.push(
       'E15/E20 review regression PASS: a team-origin exhibition proposal retains its initiating-team identity and declined team schedule entry'
@@ -328,12 +328,12 @@ async function main(): Promise<void> {
       'POST',
       '/game-requests',
       {
-        sender: { kind: 'season', id: f.seasonA },
+        sender: { kind: 'division', id: f.divisionA },
         initiatingTeamId: f.teamA,
         game: {
           homeTeamId: f.teamA,
           awayTeamId: f.standaloneTeam,
-          seasonId: f.seasonA,
+          divisionId: f.divisionA,
           startAt: '2029-07-04T19:00:00Z',
           venue: 'Demo Resend Field',
           status: 'scheduled'
@@ -383,11 +383,11 @@ async function main(): Promise<void> {
     releaseRead()
     await text(team, 'Pending')
     const replacementId = new URL(team.url()).pathname.split('/').at(-1)!
-    // The team's settings list its proposals; the season's whole schedule
+    // The team's settings list its proposals; the division's whole schedule
     // shows the pending game.
     for (const path of [
       `/groups/team/${f.teamA}/settings`,
-      `/groups/season/${f.seasonA}?tab=schedule&when=all`
+      `/groups/division/${f.divisionA}?tab=schedule&when=all`
     ]) {
       await team.goto(f.h.origin + path, {
         waitUntil: 'domcontentloaded'
@@ -403,7 +403,7 @@ async function main(): Promise<void> {
     await press(team, 'Withdraw invitation')
     await text(team, 'Cancelled')
     lines.push(
-      'E14/E15 review PASS: resending clears the old team and season projections while preserving history; a delayed replacement read shows loading with no stale invitation controls'
+      'E14/E15 review PASS: resending clears the old team and division projections while preserving history; a delayed replacement read shows loading with no stale invitation controls'
     )
 
     await f.h.db
@@ -438,7 +438,7 @@ async function main(): Promise<void> {
     expect(cancelled.away_score).equals(4)
     await host.bringToFront()
     await host.goto(
-      f.h.origin + `/groups/season/${f.seasonB}?tab=schedule&when=all`,
+      f.h.origin + `/groups/division/${f.divisionB}?tab=schedule&when=all`,
       { waitUntil: 'networkidle0' }
     )
     await text(host, 'Withdrawal — Demo Hawks withdrew')

@@ -44,7 +44,7 @@ function fielded(
  * Who both sides of a game would field: somebody on both rosters, as a game
  * made after a roster add, or a merge, can leave them. They play for neither
  * until a coach leaves them out of one side; they cannot be asked to choose
- * when the game is made, and a season must not fail to publish over them.
+ * when the game is made, and a division must not fail to publish over them.
  */
 export function onBothSides(
   rosters: Record<Side, readonly ScoringRosterEntry[]>,

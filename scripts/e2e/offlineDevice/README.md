@@ -79,8 +79,8 @@ node -r sucrase/register <path to>/fixture.ts --database <its database> --out <i
 
 It writes one person who signs in by emailed code, two teams they belong to
 (one the scenario opens, one it never opens), an opponent and a fourth team
-whose player is the Add Existing candidate, a league and a season on the
-person's Home, a picture on both teams, the season and the league, a final
+whose player is the Add Existing candidate, a league and a division on the
+person's Home, a picture on both teams, the division and the league, a final
 game three days ago with a short video, and an upcoming game. Every name is
 invented. It refuses a second run.
 
@@ -108,12 +108,12 @@ failing. Steps:
 1. `network.check` passes for the phone; the build is installed and launched.
 2. Sign in, open Upcoming only, and read the request log: no Past, All, Videos
    or team-games request. Open Past and the past game's Videos section (its
-   poster), one team, the season, the league, the upcoming event and
+   poster), one team, the division, the league, the upcoming event and
    scoring, and search Set Team Rosters' Add Existing for the league player.
    The other team stays unopened, and the log has no games request for it.
 3. Drop the phone's traffic (`network.drop`).
 4. Stop the app and launch it.
-5. Home, Upcoming, Past, All, Videos, the team, the season, the league, the
+5. Home, Upcoming, Past, All, Videos, the team, the division, the league, the
    past game's Videos section (the stored poster drawn, not a black box),
    the upcoming event and scoring paint; the unopened team has no games; the
    offline banner is below the tab bar, `#6B3E00` with white text.

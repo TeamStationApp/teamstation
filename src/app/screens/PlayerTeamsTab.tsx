@@ -7,14 +7,14 @@ import { lstrings } from '../locales/strings'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 
 export interface PlayerTeamsTabProps {
-  /** The player's teams, newest season first, as the server orders them. */
+  /** The player's teams, newest division first, as the server orders them. */
   teams?: PlayerTeam[]
   onOpenTeam?: (teamId: string, name: string) => void
 }
 
 /**
- * Every team a player has played for, one row per team and season: the
- * team with its logo, the season, the number they wore there and the positions they
+ * Every team a player has played for, one row per team and division: the
+ * team with its logo, the division, the number they wore there and the positions they
  * played. A number belongs to a player on a team, so it is only ever shown
  * beside the team it was worn on.
  */
@@ -39,13 +39,13 @@ export function PlayerTeamsTab(props: PlayerTeamsTabProps): React.ReactElement {
   return (
     <ListCard>
       {teams.map(team => {
-        const subtitle = [team.seasonName, ...team.positions]
+        const subtitle = [team.divisionName, ...team.positions]
           .filter(part => part != null && part !== '')
           .join(' · ')
         const jersey = team.jersey?.trim() ?? ''
         return (
           <ListRow
-            key={`${team.teamId} ${team.seasonId ?? ''}`}
+            key={`${team.teamId} ${team.divisionId ?? ''}`}
             title={team.teamName}
             subtitle={subtitle === '' ? undefined : subtitle}
             group={{

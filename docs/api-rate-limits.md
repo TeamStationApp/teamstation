@@ -30,19 +30,19 @@ The table counts statements observed at the PostgreSQL client during real HTTP r
 | Home / my groups / notification summary | Signed in | 33 / 36 / 23 |
 | Offline-scoring manifest | Signed in | 6 |
 | Paged events / team's paged games | Signed in | 21 / 20 |
-| Roster / team statistics / season standings | Signed in | 38 / 14 / 21 |
+| Roster / team statistics / division standings | Signed in | 38 / 14 / 21 |
 | Game detail / box score | Signed in | 39 / 21 |
 | GraphQL team with nested games | Signed in | 96–99 across the two fixture configurations |
 | Successfully create 1 / 10 / 50 / 200 games | Signed in | **65 / 524 / 2,564 / 10,214** |
 | Submit 1 / 10 / 50 / 200 games with every row refused | Signed in | **78 / 654 / 3,214 / 12,814** |
 
-The 200-game figures come from the follow-up baseline run at `04758cfd3`. The GraphQL read and each batch size ran once per fixture configuration. With the teams enrolled in the season and the requisite permissions, every submitted game was created. In the other configuration, each row reported an error. Both returned HTTP 200. The row budget therefore counts submissions before checking the individual games. Database row counts, query plans, execution time, object storage and model usage can change cost even when statement counts stay constant. Season statistics aggregate many rows, a player's highlights can scan 500 plays, an umpire schedule computes the filtered schedule before pagination, and GraphQL can issue multiple REST reads. The umpire probe received a permission refusal, so its classification comes from the handler. Schedule preparation and publication, account removal, large media finalization and Tess generation are also classified from code. No paid generation was invoked.
+The 200-game figures come from the follow-up baseline run at `04758cfd3`. The GraphQL read and each batch size ran once per fixture configuration. With the teams enrolled in the division and the requisite permissions, every submitted game was created. In the other configuration, each row reported an error. Both returned HTTP 200. The row budget therefore counts submissions before checking the individual games. Database row counts, query plans, execution time, object storage and model usage can change cost even when statement counts stay constant. Division statistics aggregate many rows, a player's highlights can scan 500 plays, an umpire schedule computes the filtered schedule before pagination, and GraphQL can issue multiple REST reads. The umpire probe received a permission refusal, so its classification comes from the handler. Schedule preparation and publication, account removal, large media finalization and Tess generation are also classified from code. No paid generation was invoked.
 
 ## How the defaults fit the clients
 
 - **Opening the app and scoring offline.** Home, roles, groups, inbox and roster can arrive together. The offline manifest selects up to three games. Each package can read six game documents and three documents for each of two teams. Even with distinct teams, that is at most 36 package reads before the usual benefits of shared teams or cached data. The account aggregate burst of 48 makes room for these and the initial screen. The existing offline outbox treats a rate-limit response as retryable.
 - **Watching and scoring.** A camera wall-timeline poll every four seconds is 15 requests per minute. A scoreboard timeline at ten seconds is six. Wall timeline, playback and media files use the ordinary budget. Game data, play history and scoreboard timeline use the aggregate budget. A signed-out live replay polling game and plays every five seconds can use 24 aggregate requests per minute. Four viewers consume 96 of the 150 guest aggregate requests per minute. Six consume 144. Each five-second poll also spends an arrival and guest general allowance for each request.
-- **Browsing and searching.** Team, league and season discovery, directories, the home feed and expensive list/detail projections share the aggregate budget. The search socket charges that budget for each search it actually executes, after coalescing pending keystrokes. The maximum-cost paths share the expensive budget. Other screen reads and writes still have a finite general limit.
+- **Browsing and searching.** Team, league and division discovery, directories, the home feed and expensive list/detail projections share the aggregate budget. The search socket charges that budget for each search it actually executes, after coalescing pending keystrokes. The maximum-cost paths share the expensive budget. Other screen reads and writes still have a finite general limit.
 - **Identity and privileged tools.** Password, email-code, TV approval, invitations, paid place lookups and guardian requests keep their existing narrower limits. API keys, machine tokens and Tess calls use the verified account ID. A valid session on a second device shares the first device's allowance. Invalid credentials fall under the guest IP allowance after lookup. The pre-authentication ceiling bounds those lookups even when every credential is different.
 - **Transports.** The HTTP policy covers the versioned API and OAuth, including unknown versioned paths. The cheap CORS preflight exits before metering. WebSocket handshakes consume an IP arrival and an aggregate operation, including game, scoreboard, search and dictation connections. Search requests on an established connection also consume an aggregate operation. Ongoing audio, scoreboard messages, game subscriptions, pings and server-pushed changes use their respective protocol controls. A connection limit alone does not bound work on an already-open socket. Static assets, direct media delivery outside the API and internal media authorization are outside the HTTP budget.
 
@@ -262,7 +262,7 @@ The following table groups the published API contract by path and method. A cell
 | `/leagues/{leagueId}/umpire-notifications` | GET, PUT | — | — |
 | `/leagues/{leagueId}/umpire-requirements` | GET | — | PUT |
 | `/leagues/{leagueId}/umpire-schedule` | — | GET | — |
-| `/leagues/{leagueId}/umpire-season-priority` | — | — | PUT |
+| `/leagues/{leagueId}/umpire-division-priority` | — | — | PUT |
 | `/leagues/{leagueId}/umpire-settings` | GET | — | PUT |
 | `/leagues/{leagueId}/umpire-types` | GET, POST | — | — |
 | `/leagues/{leagueId}/umpire-types/{typeId}` | DELETE | — | — |
@@ -356,16 +356,16 @@ The following table groups the published API contract by path and method. A cell
 | `/scoreboard/{gameId}/publish` | — | GET | — |
 | `/scoreboard/{gameId}/socket` | — | GET | — |
 | `/search` | — | GET | — |
-| `/seasons` | — | GET, POST | — |
-| `/seasons/{id}` | — | GET | — |
-| `/seasons/{id}/people` | — | GET | — |
-| `/seasons/{id}/people/{userId}` | — | GET | — |
-| `/seasons/{seasonId}/games` | — | GET | — |
-| `/seasons/{seasonId}/memberships/{teamId}` | PUT, DELETE | — | — |
-| `/seasons/{seasonId}/schedule-settings` | GET, PUT | — | — |
-| `/seasons/{seasonId}/standings` | — | GET | — |
-| `/seasons/{seasonId}/stats` | — | GET | — |
-| `/seasons/{seasonId}/teams` | — | GET | — |
+| `/divisions` | — | GET, POST | — |
+| `/divisions/{id}` | — | GET | — |
+| `/divisions/{id}/people` | — | GET | — |
+| `/divisions/{id}/people/{userId}` | — | GET | — |
+| `/divisions/{divisionId}/games` | — | GET | — |
+| `/divisions/{divisionId}/memberships/{teamId}` | PUT, DELETE | — | — |
+| `/divisions/{divisionId}/schedule-settings` | GET, PUT | — | — |
+| `/divisions/{divisionId}/standings` | — | GET | — |
+| `/divisions/{divisionId}/stats` | — | GET | — |
+| `/divisions/{divisionId}/teams` | — | GET | — |
 | `/sponsor-rows` | GET | — | — |
 | `/sponsors/logos/{logoId}` | PATCH | — | — |
 | `/sponsors/logos/{logoId}/deactivate` | POST | — | — |
@@ -411,4 +411,4 @@ The following table groups the published API contract by path and method. A cell
 | `/videos/{videoId}/highlights` | — | GET | — |
 | `/videos/{videoId}/wall-timeline` | GET | — | — |
 
-The published document contains 344 method/path operations on 287 paths. The messaging reach and proxy reads resolve affiliations and share the aggregate tier. Saving umpire season priority can process 500 seasons and rebuild the requirements response, so it uses the expensive tier. The two raw sponsor uploads, a league's sponsor media and the node's sample video of up to 120 MB, store and probe their files, so they use the expensive tier too. These classifications come from the handlers. The source scan also found ordinary GETs for player names, playback, stills and HLS files, and an aggregate GET for the API document itself. OAuth interaction and provider requests use the ordinary budget in addition to their dedicated limits. The scoreboard dashboard supports both an ordinary HTTP read and an aggregate WebSocket upgrade.
+The published document contains 344 method/path operations on 287 paths. The messaging reach and proxy reads resolve affiliations and share the aggregate tier. Saving umpire division priority can process 500 divisions and rebuild the requirements response, so it uses the expensive tier. The two raw sponsor uploads, a league's sponsor media and the node's sample video of up to 120 MB, store and probe their files, so they use the expensive tier too. These classifications come from the handlers. The source scan also found ordinary GETs for player names, playback, stills and HLS files, and an aggregate GET for the API document itself. OAuth interaction and provider requests use the ordinary budget in addition to their dedicated limits. The scoreboard dashboard supports both an ordinary HTTP read and an aggregate WebSocket upgrade.

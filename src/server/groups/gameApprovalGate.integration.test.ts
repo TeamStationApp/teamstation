@@ -16,12 +16,12 @@ describe('game approval readiness matches Express route semantics', function () 
       .where('key', '=', 'creation.hierarchyReady')
       .execute()
     await f.h.db
-      .insertInto('season_teams')
+      .insertInto('division_teams')
       .values([
-        { season_id: f.seasonA, team_id: f.teamA },
-        { season_id: f.seasonA, team_id: f.teamB }
+        { division_id: f.divisionA, team_id: f.teamA },
+        { division_id: f.divisionA, team_id: f.teamB }
       ])
-      .onConflict(oc => oc.columns(['season_id', 'team_id']).doNothing())
+      .onConflict(oc => oc.columns(['division_id', 'team_id']).doNothing())
       .execute()
   })
   afterEach(async () => {
@@ -29,11 +29,11 @@ describe('game approval readiness matches Express route semantics', function () 
   })
   function proposal(key: string): GameProposal {
     return {
-      sender: { kind: 'season', id: f.seasonA },
+      sender: { kind: 'division', id: f.divisionA },
       game: {
         homeTeamId: f.teamA,
         awayTeamId: f.teamB,
-        seasonId: f.seasonA,
+        divisionId: f.divisionA,
         startAt: '2027-03-02T18:00:00Z',
         venue: null,
         outsideTournament: null,
@@ -67,7 +67,7 @@ describe('game approval readiness matches Express route semantics', function () 
   })
   it('guards every request decision, feed, schedule hide, scheduling read and withdrawal variant before looking up the entity', async () => {
     for (const [method, path] of [
-      ['GET', '/GAME-REQUESTS/?scopeKind=season&scopeId=' + f.seasonA],
+      ['GET', '/GAME-REQUESTS/?scopeKind=division&scopeId=' + f.divisionA],
       ['POST', '/GAME-REQUESTS/inv_demo/ACCEPT/'],
       ['POST', '/GAME-REQUESTS/inv_demo/DECLINE/'],
       ['POST', '/GAME-REQUESTS/inv_demo/WITHDRAW/'],
@@ -102,10 +102,10 @@ describe('game approval readiness matches Express route semantics', function () 
         f.teamB
       )
     ).equals(false)
-    // A guest outside the season still needs its own administrator's consent.
+    // A guest outside the division still needs its own administrator's consent.
     await f.h.db
-      .deleteFrom('season_teams')
-      .where('season_id', '=', f.seasonA)
+      .deleteFrom('division_teams')
+      .where('division_id', '=', f.divisionA)
       .where('team_id', '=', f.teamB)
       .execute()
     const sent = await f.h.request(

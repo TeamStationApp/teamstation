@@ -25,13 +25,13 @@ import {
 
 /**
  * E11, which league's sponsorship each viewer sees (#220): on the `sponsors`
- * world's interleague Dodgers @ Yankees (in the AL season), both leagues have
+ * world's interleague Dodgers @ Yankees (in the AL division), both leagues have
  * a logo and a reel, and the game is recorded so each is given the game's
  * logo and a pre-game reel. The Yankees player sees the AL's, the Dodgers
  * player the NL's, and the Yankees player moved to the Dodgers the NL's on
- * the next open. A member of the AL season, on both sides, sees the hash's
+ * the next open. A member of the AL division, on both sides, sees the hash's
  * league on three opens, as does the NL admin, whose league is a team's and
- * not the season's. Signed out, the read is 401 and the game plays nothing.
+ * not the division's. Signed out, the read is 401 and the game plays nothing.
  *
  * Each read of the API is logged to `eligibility.log`, the token left out;
  * each web open reads the drawn logo's address, which names its league. The
@@ -148,7 +148,7 @@ async function eligibleViewers(ctx: HarnessContext): Promise<void> {
     ctx.artifact('eligibility.log'),
     `# E11 ${ctx.scenarioId} on ${ctx.stack.origin}\n` +
       `# American League ${americanLeague}, National League ${nationalLeague}\n` +
-      `# Dodgers @ Yankees ${gameId} (AL season ${world.ids.season}), Yankees @ Red Sox ${world.ids.yankeesAtRedSox}\n`
+      `# Dodgers @ Yankees ${gameId} (AL division ${world.ids.division}), Yankees @ Red Sox ${world.ids.yankeesAtRedSox}\n`
   )
   // Each league's logo and reel, accepted by its admin.
   for (const [league, role] of [
@@ -235,12 +235,12 @@ async function eligibleViewers(ctx: HarnessContext): Promise<void> {
     await moveTo(dodgers, yankees)
   }
 
-  // Neutral: a member of the game's season, so of both sides, gets the
+  // Neutral: a member of the game's division, so of both sides, gets the
   // hash's league on every open.
   const neutral = world.accounts.neutral
   await sql(
-    'insert into season_members (id, user_id, season_id) values ($1, $2, $3)',
-    [makeId('seasonMember'), neutral.userId, world.ids.season]
+    'insert into division_members (id, user_id, division_id) values ($1, $2, $3)',
+    [makeId('divisionMember'), neutral.userId, world.ids.division]
   )
   const hashed = (userId: string): string =>
     pickSide(gameId, userId) === 'home' ? americanLeague : nationalLeague
@@ -248,7 +248,7 @@ async function eligibleViewers(ctx: HarnessContext): Promise<void> {
     const read = await apiRead(
       ctx,
       seen,
-      `neutral (AL season member), open ${open}: the hash gives ${pickSide(gameId, neutral.userId)}`,
+      `neutral (AL division member), open ${open}: the hash gives ${pickSide(gameId, neutral.userId)}`,
       gameId,
       'neutral'
     )
@@ -283,12 +283,12 @@ async function eligibleViewers(ctx: HarnessContext): Promise<void> {
   await visitor.close()
 
   // Boundary: the NL admin's league is the Dodgers' but not the AL
-  // season's, so it is neutral here; the AL season's own game it cannot
+  // division's, so it is neutral here; the AL division's own game it cannot
   // open at all.
   const boundary = await apiRead(
     ctx,
     seen,
-    `NL admin on Dodgers @ Yankees (AL season): the hash gives ${pickSide(gameId, world.accounts.nlAdmin.userId)}`,
+    `NL admin on Dodgers @ Yankees (AL division): the hash gives ${pickSide(gameId, world.accounts.nlAdmin.userId)}`,
     gameId,
     'nlAdmin'
   )
@@ -296,7 +296,7 @@ async function eligibleViewers(ctx: HarnessContext): Promise<void> {
   const outside = await apiRead(
     ctx,
     seen,
-    'NL admin on Yankees @ Red Sox (AL season, no NL team)',
+    'NL admin on Yankees @ Red Sox (AL division, no NL team)',
     world.ids.yankeesAtRedSox,
     'nlAdmin'
   )

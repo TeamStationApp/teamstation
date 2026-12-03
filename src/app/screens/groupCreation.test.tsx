@@ -24,7 +24,7 @@ import { pageOf, pageOfGames } from '../../test/pageOf'
 import { NoticesProvider, ScreenNotices } from '../../test/screenNotices'
 import { DateRangePicker } from '../components/DateRangePicker'
 import { GroupPictureChooser } from '../components/GroupPictureChooser'
-import { seasonParticipantDestination } from '../navigation/seasonParticipant'
+import { divisionParticipantDestination } from '../navigation/divisionParticipant'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { CreateGroupScreen } from './CreateGroupScreen'
 import { GroupLinkScreen } from './GroupLinkScreen'
@@ -98,7 +98,7 @@ const detail = asGroupDetail({
   group,
   parents: [],
   children: [],
-  participatingSeasons: [],
+  participatingDivisions: [],
   competingTeams: [],
   staff: [],
   games: [],
@@ -130,22 +130,22 @@ const notification: Notification = {
 }
 
 describe('creation and organization interface behavior', () => {
-  it('labels a season by kind and league in search, and by its dates in group linking', async () => {
+  it('labels a division by kind and league in search, and by its dates in group linking', async () => {
     const api = client()
-    const season = {
+    const division = {
       ...group,
-      kind: 'season' as const,
+      kind: 'division' as const,
       startsOn: '2027-03-01',
       endsOn: '2027-05-31'
     }
-    api.discoverGroups = async () => [season]
-    api.ownGroups = async () => [season]
+    api.discoverGroups = async () => [division]
+    api.ownGroups = async () => [division]
     const server = new FakeSearchServer(() => ({
       results: [
         {
-          kind: 'season',
-          id: season.id,
-          name: season.name,
+          kind: 'division',
+          id: division.id,
+          name: division.name,
           imageUrl: null,
           cityLine: 'Demo City, Demo Region',
           associations: 'Demo League',
@@ -166,7 +166,7 @@ describe('creation and organization interface behavior', () => {
     await fill(SEARCH_PLACEHOLDER, 'Demo')
     await settle()
     const row = document.querySelector('[data-testid="search-result-row"]')!
-    expect(row.textContent).includes('Season')
+    expect(row.textContent).includes('Division')
     expect(row.textContent).includes('Demo City, Demo Region')
     expect(row.textContent).includes('Demo League')
     await act(async () => {
@@ -178,7 +178,7 @@ describe('creation and organization interface behavior', () => {
         client={api}
         choice={{
           subject: { kind: 'league', id: 'league_demo' },
-          targetKind: 'season',
+          targetKind: 'division',
           direction: 'children',
           relationship: 'parent'
         }}
@@ -217,10 +217,10 @@ describe('creation and organization interface behavior', () => {
     ]
     api.group = async () => ({
       ...detail,
-      group: { ...group, kind: 'season', id: 'sea_demo' }
+      group: { ...group, kind: 'division', id: 'sea_demo' }
     })
-    api.seasonGamesPage = async (_id, query) => pageOfGames([], query)
-    api.seasonTeams = async () => participants
+    api.divisionGamesPage = async (_id, query) => pageOfGames([], query)
+    api.divisionTeams = async () => participants
     api.standings = async () =>
       participants.map(item => ({
         teamId: item.id,
@@ -244,15 +244,15 @@ describe('creation and organization interface behavior', () => {
     await mount(
       <GroupScreen
         client={api}
-        groupRef={{ kind: 'season', id: 'sea_demo' }}
+        groupRef={{ kind: 'division', id: 'sea_demo' }}
         initialTab="teams"
         onOpen={() => {
           throw new Error(
-            'Season participant bypassed its permission-aware opener'
+            'Division participant bypassed its permission-aware opener'
           )
         }}
         onOpenTeam={team =>
-          destinations.push(seasonParticipantDestination(team))
+          destinations.push(divisionParticipantDestination(team))
         }
         onCreate={() => {}}
         onSettings={() => {}}
@@ -281,7 +281,7 @@ describe('creation and organization interface behavior', () => {
     const base = {
       homeTeam: { id: group.id, name: group.name },
       awayTeam: { id: 'tem_guest', name: 'Demo Guest' },
-      seasonId: 'sea_host',
+      divisionId: 'sea_host',
       startAt: '2027-03-02T18:00:00Z',
       venue: 'Demo Field',
       homeScore: 4,
@@ -364,7 +364,7 @@ describe('creation and organization interface behavior', () => {
             awayTeamId: 'tem_guest',
             homeTeamName: group.name,
             awayTeamName: 'Demo Guest',
-            seasonId: 'sea_host',
+            divisionId: 'sea_host',
             startAt: '2027-03-02T18:00:00Z',
             venue: null,
             status: 'scheduled',
@@ -535,7 +535,7 @@ describe('creation and organization interface behavior', () => {
     await press('Create Team')
     expect(saved).property('locality').deep.equals(locality)
   })
-  it('uses a league confirmed timezone for a season created through a reloaded parent reference', async () => {
+  it('uses a league confirmed timezone for a division created through a reloaded parent reference', async () => {
     const api = client()
     api.group = async () => ({
       ...detail,
@@ -556,7 +556,7 @@ describe('creation and organization interface behavior', () => {
     api.createGroup = async body => {
       zone = body.timezone ?? ''
       return {
-        id: 'season_new',
+        id: 'division_new',
         kind: body.kind,
         name: body.name,
         imageUrl: null
@@ -565,18 +565,18 @@ describe('creation and organization interface behavior', () => {
     await mount(
       <CreateGroupScreen
         client={api}
-        kind="season"
+        kind="division"
         parent={{ kind: 'league', id: 'league_parent' }}
         onCreated={() => {}}
         onCancel={() => {}}
       />
     )
-    await fill('Season name', 'Demo New Season')
+    await fill('Division name', 'Demo New Division')
     await press('Continue')
     await press(seasonTimeFrames()[1].label)
     await press('Continue')
     await press('Use initials')
-    await press('Create Season')
+    await press('Create Division')
     expect(zone).equals('America/New_York')
   })
   it('retains loaded invitation details offline, disables decisions and clears them on an explicit access refusal', async () => {
@@ -882,7 +882,7 @@ describe('creation and organization interface behavior', () => {
     await press('Use initials')
     expect(changed).deep.equals({ initials: true })
   })
-  it('keeps season creation retryable, preserves its name, and supports previous step and custom cancellation', async () => {
+  it('keeps division creation retryable, preserves its name, and supports previous step and custom cancellation', async () => {
     const api = client()
     let saved = ''
     let completed = false
@@ -892,41 +892,41 @@ describe('creation and organization interface behavior', () => {
     await mount(
       <CreateGroupScreen
         client={api}
-        kind="season"
+        kind="division"
         onCreated={() => {
           completed = true
         }}
         onCancel={() => {}}
       />
     )
-    await fill('Season name', 'Demo Classic')
+    await fill('Division name', 'Demo Classic')
     await press('Continue')
     await press('Custom time frame')
     await press('Cancel')
     await press(seasonTimeFrames()[0].label)
     await press('Continue')
     await press('Use initials')
-    await press('Create Season')
+    await press('Create Division')
     expect(document.body.textContent).includes('Save offline')
     await press('Previous step')
     await press('Previous step')
     expect(
       document.querySelector<HTMLInputElement>(
-        'input[aria-label="Season name"]'
+        'input[aria-label="Division name"]'
       )!.value
     ).equals('Demo Classic')
     api.createGroup = async fields => {
       saved = fields.name
       return {
-        id: 'season_demo',
-        kind: 'season',
+        id: 'division_demo',
+        kind: 'division',
         name: fields.name,
         imageUrl: null
       }
     }
     await press('Continue')
     await press('Continue')
-    await press('Create Season')
+    await press('Create Division')
     expect(saved).equals('Demo Classic')
     expect(completed).equals(true)
   })
@@ -985,11 +985,11 @@ describe('creation and organization interface behavior', () => {
       id: 'league_old',
       name: 'Demo Old League'
     }
-    const season = {
+    const division = {
       ...group,
-      kind: 'season' as const,
-      id: 'season_current',
-      name: 'Demo Current Season'
+      kind: 'division' as const,
+      id: 'division_current',
+      name: 'Demo Current Division'
     }
     let resolveOld!: (value: typeof detail) => void
     let resolveNew!: (value: typeof detail) => void
@@ -1006,7 +1006,7 @@ describe('creation and organization interface behavior', () => {
           })
     let parent: unknown
     const screen = (ref: {
-      kind: 'league' | 'season'
+      kind: 'league' | 'division'
       id: string
     }): React.ReactElement => (
       <GroupScreen
@@ -1027,19 +1027,21 @@ describe('creation and organization interface behavior', () => {
     await act(async () => {
       root!.render(
         <ThemeProvider>
-          <NoticesProvider notices={notices}>{screen(season)}</NoticesProvider>
+          <NoticesProvider notices={notices}>
+            {screen(division)}
+          </NoticesProvider>
         </ThemeProvider>
       )
     })
     expect(document.body.textContent).not.includes(league.name)
     expect(document.body.textContent).not.includes('Create Team')
     await act(async () => {
-      resolveNew({ ...detail, group: season })
+      resolveNew({ ...detail, group: division })
     })
     await act(async () => {
       resolveOld({ ...detail, group: league })
     })
-    expect(document.body.textContent).includes(season.name)
+    expect(document.body.textContent).includes(division.name)
     expect(document.body.textContent).not.includes(league.name)
     await act(async () => {
       ;[...document.querySelectorAll<HTMLElement>('[role="tab"]')]
@@ -1047,7 +1049,7 @@ describe('creation and organization interface behavior', () => {
         .click()
     })
     await press('Create team')
-    expect(parent).deep.equals({ kind: 'season', id: season.id })
+    expect(parent).deep.equals({ kind: 'division', id: division.id })
   })
   it('does not restore an older group refresh after a newer access refusal', async () => {
     const api = client()
@@ -1195,8 +1197,8 @@ describe('creation and organization interface behavior', () => {
     await press('Use initials')
     await press('Save photo')
   })
-  it('titles league and season settings by their kind', async () => {
-    for (const kind of ['league', 'season'] as const) {
+  it('titles league and division settings by their kind', async () => {
+    for (const kind of ['league', 'division'] as const) {
       const api = client()
       api.group = async () => ({
         ...detail,
@@ -1211,7 +1213,7 @@ describe('creation and organization interface behavior', () => {
       )
       const text = document.body.textContent
       expect(text).includes(
-        kind === 'league' ? 'League Settings' : 'Season Settings'
+        kind === 'league' ? 'League Settings' : 'Division Settings'
       )
       expect(text).not.includes('Child relationships')
       expect(text).not.includes('Break parent relationship')

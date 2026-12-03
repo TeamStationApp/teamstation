@@ -255,7 +255,7 @@ describe('pill label clearance', () => {
         stacked
         selected="all"
         tabs={[
-          { id: 'all', label: 'All seasons' },
+          { id: 'all', label: 'All divisions' },
           { id: 'spring', label: 'Spring Regular' }
         ]}
         onSelect={id => {

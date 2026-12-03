@@ -33,9 +33,9 @@ import {
  * `GET /users?forTeam=`, through the real router.
  *
  * The coach coaches the Falcons and is a member of the Owls, which are in no
- * league. The Falcons play the Herons in the current Fall season of the
- * Ridgeview league. The Bears are in that season too, the Hawks in the
- * league's other season, the Pirates only in a season that ended yesterday,
+ * league. The Falcons play the Herons in the current Fall division of the
+ * Ridgeview league. The Bears are in that division too, the Hawks in the
+ * league's other division, the Pirates only in a division that ended yesterday,
  * and the Gulls and Mets in another league, outside the coach's reach: their
  * players are outsiders to him, whom no search finds.
  */
@@ -124,7 +124,7 @@ describe('roster candidates', function () {
       ])
       .execute()
     await d
-      .insertInto('seasons')
+      .insertInto('divisions')
       .values([
         {
           id: 'sea_candFall',
@@ -194,14 +194,14 @@ describe('roster candidates', function () {
       ])
       .execute()
     await d
-      .insertInto('season_teams')
+      .insertInto('division_teams')
       .values([
-        { season_id: 'sea_candFall', team_id: team.falcons },
-        { season_id: 'sea_candFall', team_id: team.herons },
-        { season_id: 'sea_candFall', team_id: team.bears },
-        { season_id: 'sea_candWinter', team_id: team.hawks },
-        { season_id: 'sea_candOld', team_id: team.pirates },
-        { season_id: 'sea_candCoast', team_id: team.gulls }
+        { division_id: 'sea_candFall', team_id: team.falcons },
+        { division_id: 'sea_candFall', team_id: team.herons },
+        { division_id: 'sea_candFall', team_id: team.bears },
+        { division_id: 'sea_candWinter', team_id: team.hawks },
+        { division_id: 'sea_candOld', team_id: team.pirates },
+        { division_id: 'sea_candCoast', team_id: team.gulls }
       ])
       .execute()
 
@@ -290,7 +290,7 @@ describe('roster candidates', function () {
         id: GAME,
         home_team_id: team.falcons,
         away_team_id: team.herons,
-        season_id: 'sea_candFall',
+        division_id: 'sea_candFall',
         start_at: new Date(),
         status: 'scheduled',
         guests: JSON.stringify({ [team.herons]: [ohtaniGumbo, placeholder] })
@@ -376,12 +376,12 @@ describe('roster candidates', function () {
   const names = (body: any[]): string[] => body.map(row => row.shortName)
   const id = (name: string): string => people[name]
 
-  it('ranks the asker’s own teams, the game’s season, then the league, and leaves the team and the game out', async function () {
+  it('ranks the asker’s own teams, the game’s division, then the league, and leaves the team and the game out', async function () {
     const answer = await ask(COACH, { forTeam: team.falcons, forGame: GAME })
     expect(answer.status).equals(200)
     // The players in the coach's reach, each tier by name. The coach
     // himself and the Falcons' viewer, who hold places on his teams, and the
-    // Herons' scorekeeper, on a team of the game's season, play nowhere and
+    // Herons' scorekeeper, on a team of the game's division, play nowhere and
     // are not offered.
     expect(
       answer.body.map((row: any) => [row.shortName, row.tier])
@@ -390,7 +390,7 @@ describe('roster candidates', function () {
       ['Cody B', 'mine'],
       ['Cody B', 'mine'],
       ['Mookie B', 'mine'],
-      ['Corbin B', 'season'],
+      ['Corbin B', 'division'],
       ['Max F', 'league'],
       ['Paul S', 'league']
     ])
@@ -416,14 +416,14 @@ describe('roster candidates', function () {
       expect(ids).not.includes(id(left))
   })
 
-  it('takes the team’s own seasons without a game, and lists a guest of the game again', async function () {
+  it('takes the team’s own divisions without a game, and lists a guest of the game again', async function () {
     const answer = await ask(COACH, { forTeam: team.falcons })
     expect(answer.status).equals(200)
     expect(names(answer.body)).includes('Shohei O')
     expect(names(answer.body)).includes('Ryan H')
     expect(
       answer.body.find((row: any) => row.shortName === 'Ryan H').tier
-    ).equals('season')
+    ).equals('division')
     expect(names(answer.body)).not.includes('Clayton K')
   })
 
@@ -641,7 +641,7 @@ describe('roster candidates', function () {
   })
 
   it('finds nobody the asker reads short by a surname the row hides', async function () {
-    // The coach reads Mookie (his own Owls) and Corbin (in the season) short.
+    // The coach reads Mookie (his own Owls) and Corbin (in the division) short.
     for (const q of ['bet', 'betts', 'burnes', 'bur'])
       expect(
         names(
@@ -671,7 +671,7 @@ describe('roster candidates', function () {
   })
 
   it('finds a hidden hyphenated surname typed whole with the first name', async function () {
-    // The coach reads him short, on the Bears in the Falcons' season.
+    // The coach reads him short, on the Bears in the Falcons' division.
     const ikf = await person('Isiah Kiner-Falefa', { teamId: team.bears })
     try {
       for (const q of ['isiah kiner-falefa', 'Isiah Kiner Falefa']) {
@@ -734,7 +734,7 @@ describe('roster candidates', function () {
   })
 
   it('reads on past rows a hidden surname found, to fill the answer', async function () {
-    // Both play on the Bears, in the Falcons' season, read short by the
+    // Both play on the Bears, in the Falcons' division, read short by the
     // coach: the first, by first name, is found by his surname alone.
     const hidden = await person('Adam Wainwright', { teamId: team.bears })
     const shown = await person('Walker Buehler', { teamId: team.bears })
@@ -782,7 +782,7 @@ describe('roster candidates', function () {
   }
 
   it('finds John past a thousand hidden Johnsons in one answer', async function () {
-    // Bears, in the Falcons' season, read short by the coach: every Davey…
+    // Bears, in the Falcons' division, read short by the coach: every Davey…
     // Johnson holds "john" in his hidden surname, and none is found by it.
     const hidden = await bears(
       Array.from(
@@ -871,7 +871,7 @@ describe('roster candidates', function () {
     expect(JSON.stringify(answer.body)).not.includes('Hillcrest Hawks')
   })
 
-  it('sends nothing about a person but the card, with teams in a current or future season', async function () {
+  it('sends nothing about a person but the card, with teams in a current or future division', async function () {
     // A member of each team below, the coach sees them all.
     const seen = [team.gulls, team.bears, team.hawks, team.pirates].map(
       teamId => ({
@@ -929,7 +929,7 @@ describe('roster candidates', function () {
       avatarUrl: null,
       cursor: ''
     })
-    // A season starting next month counts.
+    // A division starting next month counts.
     expect(row.teams).deep.equals([
       { teamId: team.gulls, name: 'Coastal Gulls' }
     ])
@@ -939,7 +939,7 @@ describe('roster candidates', function () {
     expect(teamsOf('Corbin B')).deep.equals([
       { teamId: team.bears, name: 'Valley Bears' }
     ])
-    // The Hawks' season ends today; the Pirates' ended yesterday; the Owls are in none.
+    // The Hawks' division ends today; the Pirates' ended yesterday; the Owls are in none.
     expect(teamsOf('Max F')).deep.equals([
       { teamId: team.hawks, name: 'Hillcrest Hawks' }
     ])
@@ -961,7 +961,7 @@ describe('roster candidates', function () {
     try {
       const mookie = await ask(COACH, { forTeam: team.falcons, q: 'mook' })
       // The coach is a member of the Owls: he sees Mookie and his guardian.
-      // The Owls are in no season, so the line does not name them.
+      // The Owls are in no division, so the line does not name them.
       expect(mookie.body.map((row: any) => row.affiliations)).deep.equals([
         'Guardians: Bob M'
       ])
@@ -977,9 +977,9 @@ describe('roster candidates', function () {
     }
   })
 
-  it('names on the line only the teams of a season ending today or later', async function () {
-    // The coach and Mookie are both on the Hawks, whose season ends today,
-    // and on the Pirates, whose season ended yesterday.
+  it('names on the line only the teams of a division ending today or later', async function () {
+    // The coach and Mookie are both on the Hawks, whose division ends today,
+    // and on the Pirates, whose division ended yesterday.
     const places = [
       [id('Dave Roberts'), team.hawks, false],
       [id('Dave Roberts'), team.pirates, false],
@@ -1085,7 +1085,7 @@ describe('roster candidates', function () {
         isAdmin: false,
         scopes: []
       }
-      // In the Herons' season, found by the label each read shows: `S`
+      // In the Herons' division, found by the label each read shows: `S`
       // spoken, `Smith` to a person, so one letter is enough.
       const ask = { teamId: team.herons, q: 's', limit: 50 }
       const spoken = await runSpoken(

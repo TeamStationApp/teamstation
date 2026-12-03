@@ -2,10 +2,10 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
 import {
+  asUmpireDivisions,
   asUmpireNotificationSettings,
   asUmpirePeople,
   asUmpireSchedule,
-  asUmpireSeasons,
   asUmpireSettings,
   asUmpireSort
 } from './umpireCleaners'
@@ -46,51 +46,53 @@ describe('umpire people', () => {
   })
 })
 
-describe('umpire seasons', () => {
-  const season = {
+describe('umpire divisions', () => {
+  const division = {
     id: 'sea_demo',
     name: 'Demo Spring',
     logoUrl: null,
     requirement: null
   }
 
-  it('keeps the league and its picture a season is drawn with', () => {
+  it('keeps the league and its picture a division is drawn with', () => {
     const tile = {
       leagueId: 'lea_demo',
       leaguePictureUrl: 'https://images.example.test/league.png'
     }
-    expect(asUmpireSeasons({ seasons: [{ ...season, ...tile }] })).deep.equals({
-      seasons: [{ ...season, ...tile, priority: null }]
+    expect(
+      asUmpireDivisions({ divisions: [{ ...division, ...tile }] })
+    ).deep.equals({
+      divisions: [{ ...division, ...tile, priority: null }]
     })
   })
 
   it('reads an older answer as no league picture', () => {
-    expect(asUmpireSeasons({ seasons: [season] })).deep.equals({
-      seasons: [
-        { ...season, leagueId: '', leaguePictureUrl: null, priority: null }
+    expect(asUmpireDivisions({ divisions: [division] })).deep.equals({
+      divisions: [
+        { ...division, leagueId: '', leaguePictureUrl: null, priority: null }
       ]
     })
   })
 
-  it('keeps the season’s place in the league order, null for none', () => {
-    const [first, second] = asUmpireSeasons({
-      seasons: [
-        { ...season, priority: 1 },
-        { ...season, priority: null }
+  it('keeps the division’s place in the league order, null for none', () => {
+    const [first, second] = asUmpireDivisions({
+      divisions: [
+        { ...division, priority: 1 },
+        { ...division, priority: null }
       ]
-    }).seasons
+    }).divisions
     expect([first.priority, second.priority]).deep.equals([1, null])
     expect(() =>
-      asUmpireSeasons({ seasons: [{ ...season, priority: 'first' }] })
+      asUmpireDivisions({ divisions: [{ ...division, priority: 'first' }] })
     ).throws()
   })
 })
 
 describe('umpire sort', () => {
   it('reads known keys, first first, and drops keys it does not know', () => {
-    expect(asUmpireSort(['-date', 'seasonPriority'])).deep.equals([
+    expect(asUmpireSort(['-date', 'divisionPriority'])).deep.equals([
       '-date',
-      'seasonPriority'
+      'divisionPriority'
     ])
     expect(asUmpireSort([])).deep.equals([])
     // A key a newer server added drops out; only such keys read as absent.
@@ -107,8 +109,8 @@ describe('umpire sort', () => {
     expect(asUmpireSettings({ ...settings, sort: null }).sort).equals(null)
     expect(asUmpireSettings(settings).sort).equals(undefined)
     expect(
-      asUmpireSettings({ ...settings, sort: ['venue', 'season'] }).sort
-    ).deep.equals(['season'])
+      asUmpireSettings({ ...settings, sort: ['venue', 'division'] }).sort
+    ).deep.equals(['division'])
     expect(asUmpireSettings({ ...settings, sort: ['none'] }).sort).equals(
       undefined
     )

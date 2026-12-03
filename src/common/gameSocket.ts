@@ -44,12 +44,14 @@ import type { WalkUpSong } from './walkUpSong'
  * an index. 5 reads explicit pitcher resets and selected batting slots.
  * 6 holds user topics (the bell, the phone's offline games, Tess's answer),
  * the team and group screen scopes, and a game's `roster` and
- * `defaultLineup` changes.
+ * `defaultLineup` changes. 7 is the first that calls a league's groups of
+ * teams divisions, in paths, fields and values: the API tells an app below
+ * it to update (`MINIMUM_APP_PROTOCOL`).
  * It is the socket's and the API's version only: how the engine
  * folds a log, which a phone's queued saves are judged by, is
  * `FOLD_VERSION`, and moves only when that does.
  */
-export const GAME_SOCKET_PROTOCOL = 6
+export const GAME_SOCKET_PROTOCOL = 7
 
 /**
  * The oldest protocol a game or scope subscribe may name on any server: an
@@ -88,6 +90,15 @@ export function saveProtocolOf(configured: number | undefined): number {
  * refused as the socket refuses its subscribe (`updateRequired`).
  */
 export const PROTOCOL_HEADER = 'x-teamstation-protocol'
+
+/**
+ * The oldest protocol an app's API request may name: an app below it reads
+ * what is now a division by its old names, so the API answers it
+ * `updateRequired` (`server/routes/legacySeasons.ts`), but for the saves a
+ * live scoring session makes. A request naming none, as an API key's or a
+ * script's does, is not held to it.
+ */
+export const MINIMUM_APP_PROTOCOL = 7
 
 /**
  * A stored play as `GET /games/:gameId/events` gives each row: its id, its
@@ -260,8 +271,8 @@ export type GameSocketListener = (event: GameSocketEvent) => void
  */
 export type ScreenScopeName = 'home' | 'schedule' | 'event' | 'team' | 'group'
 
-/** A season, league or node a group screen shows. */
-export type GroupScopeKind = 'season' | 'league' | 'node'
+/** A division, league or node a group screen shows. */
+export type GroupScopeKind = 'division' | 'league' | 'node'
 
 /** One screen's scope: Home, Schedule, one event, one team or one group. */
 export type ScreenScope =

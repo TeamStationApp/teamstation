@@ -16,7 +16,7 @@ import {
 const NOTHING = 'Nothing matches.'
 
 /**
- * Search finds people only inside the reader's own teams, seasons and
+ * Search finds people only inside the reader's own teams, divisions and
  * leagues, by the name the reader is shown, and nobody at all signed out.
  */
 export default searchSpec({

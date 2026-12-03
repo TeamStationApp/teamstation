@@ -3,15 +3,15 @@ import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { Text, View } from 'react-native'
 
 import {
+  asDivisionGame,
   asHomeLists,
-  asSeasonGame,
   asUserMatch,
+  type DivisionGame,
+  type DivisionSummary,
+  type HomeDivision,
   type HomeLeague,
-  type HomeSeason,
   type HomeTeam,
   type LiveNow,
-  type SeasonGame,
-  type SeasonSummary,
   type TeamStationClient,
   type TeamSummary,
   type UserMatch
@@ -62,7 +62,7 @@ import { recentGameIsCurrent } from './recentGameWindow'
 export interface HomeScreenProps {
   client: TeamStationClient
   onOpenTeam: (team: TeamSummary) => void
-  onOpenSeason: (season: SeasonSummary) => void
+  onOpenDivision: (division: DivisionSummary) => void
   onOpenGame: (
     gameId: string,
     title: string,
@@ -91,20 +91,20 @@ const SLOW_LIVE_LIST_MS = 2000
 
 /**
  * The first screen: the last game played, the players you are a guardian of,
- * the teams you belong to, and the seasons you may watch.
+ * the teams you belong to, and the divisions you may watch.
  *
- * Teams above seasons, on Paul's instruction. Being *on* a team is a stronger
- * thing than being allowed to watch a season, and the person opening this app
+ * Teams above divisions, on Paul's instruction. Being *on* a team is a stronger
+ * thing than being allowed to watch a division, and the person opening this app
  * is usually looking for one child's team — so the teams are the first thing
- * under the thumb, and the seasons are there for the wider wander. That
+ * under the thumb, and the divisions are there for the wider wander. That
  * child, for a guardian, is "Your Players", just above the teams.
  */
 export function HomeScreen(props: HomeScreenProps): React.ReactElement {
-  const { client, onOpenTeam, onOpenSeason, onOpenGame } = props
+  const { client, onOpenTeam, onOpenDivision, onOpenGame } = props
   const now = props.now ?? Date.now
   /** The newest played game, when it started less than three days ago. */
   const inWindow = useCallback(
-    (game: SeasonGame | null | undefined): SeasonGame | undefined =>
+    (game: DivisionGame | null | undefined): DivisionGame | undefined =>
       game != null && recentGameIsCurrent(game.startAt, now())
         ? game
         : undefined,
@@ -117,14 +117,14 @@ export function HomeScreen(props: HomeScreenProps): React.ReactElement {
 
   const [players, setPlayers] = useState<UserMatch[]>([])
   const [teams, setTeams] = useState<HomeTeam[]>([])
-  const [seasons, setSeasons] = useState<HomeSeason[]>([])
+  const [divisions, setDivisions] = useState<HomeDivision[]>([])
   const [leagues, setLeagues] = useState<HomeLeague[]>([])
   const [expanded, setExpanded] = useState<HomeListExpanded>({
     teams: false,
-    seasons: false,
+    divisions: false,
     leagues: false
   })
-  const [recent, setRecent] = useState<SeasonGame | undefined>(undefined)
+  const [recent, setRecent] = useState<DivisionGame | undefined>(undefined)
   const [live, setLive] = useState<LiveNow[]>([])
   const [liveUrl, setLiveUrl] = useState<string | undefined>(undefined)
   /** Which game `liveUrl` belongs to, so it is not asked for twice. */
@@ -160,7 +160,7 @@ export function HomeScreen(props: HomeScreenProps): React.ReactElement {
   /** The recent game as the phone last stored it, until the read returns. */
   const paintRecent = useCallback(async (): Promise<void> => {
     const latest = beginRecent()
-    const stored = await client.cached(HOME_RECENT, asArray(asSeasonGame))
+    const stored = await client.cached(HOME_RECENT, asArray(asDivisionGame))
     if (latest() && stored != null) setRecent(inWindow(stored[0]))
   }, [client, beginRecent, inWindow])
   // Each of Home's three loads waits for the home scope's acknowledgement,
@@ -333,7 +333,7 @@ export function HomeScreen(props: HomeScreenProps): React.ReactElement {
       if (!current()) return
       setPlayers(guarded)
       setTeams(home.teams)
-      setSeasons(home.seasons)
+      setDivisions(home.divisions)
       setLeagues(home.leagues)
       setError(undefined)
       loaded.current?.()
@@ -358,7 +358,7 @@ export function HomeScreen(props: HomeScreenProps): React.ReactElement {
     ])
     if (!current() || stored == null) return
     setTeams(stored.teams)
-    setSeasons(stored.seasons)
+    setDivisions(stored.divisions)
     setLeagues(stored.leagues)
     setPlayers(guarded ?? [])
     setLoading(false)
@@ -366,7 +366,7 @@ export function HomeScreen(props: HomeScreenProps): React.ReactElement {
   // A play names its game alone: the lists show no game, so they let it
   // pass, and the recent game and what is live take it. A write that moves
   // what the lists count (a game going final, a video, a new game) names
-  // the game's teams and season too, and those the lists read.
+  // the game's teams and division too, and those the lists read.
   const refreshLists = useScreenScope(loadLists, client, paintLists, {
     passGameNotices: true
   })
@@ -392,14 +392,14 @@ export function HomeScreen(props: HomeScreenProps): React.ReactElement {
       recent.awayScore != null)
 
   const teamWindow = windowHomeList(teams, expanded.teams)
-  const seasonWindow = windowHomeList(seasons, expanded.seasons)
+  const divisionWindow = windowHomeList(divisions, expanded.divisions)
   const leagueWindow = windowHomeList(leagues, expanded.leagues)
   const counts = {
     league: leagues.length,
-    season: seasons.length,
+    division: divisions.length,
     team: teams.length
   }
-  const missingKinds = (['league', 'season', 'team'] as const).filter(
+  const missingKinds = (['league', 'division', 'team'] as const).filter(
     kind => counts[kind] === 0
   )
   const canCreate = props.onCreateGroup != null && error == null
@@ -437,7 +437,7 @@ export function HomeScreen(props: HomeScreenProps): React.ReactElement {
         leagueUri: group.leaguePictureUrl
       }}
       subtitle={
-        group.kind === 'season'
+        group.kind === 'division'
           ? seasonPeriodLabel(group.startsOn, group.endsOn)
           : (group.parentNames[0] ??
             (group.locality == null
@@ -456,10 +456,10 @@ export function HomeScreen(props: HomeScreenProps): React.ReactElement {
   const showEmptyHero = canCreate && missingKinds.length === 3
   const descriptions: Record<GroupKind, string> = {
     league:
-      'Create an organization that runs multiple seasons or tournaments. Leagues represent a longstanding organization that runs repeated seasons with new or recurring teams.',
-    season:
-      'Create a season or tournament with a game schedule for selected teams. A season is a time-scoped duration of games such as Spring 2027, Fall 2026, or 2026 Labor Day Classic. Seasons can be standalone or managed by a league.',
-    team: 'A team is a collection of coaches, staff, and players that can stand alone, be added to a season, and be managed by staff of the team, its parent seasons, or its parent league.'
+      'Create an organization that runs multiple divisions or tournaments. Leagues represent a longstanding organization that runs repeated divisions with new or recurring teams.',
+    division:
+      'Create a division or tournament with a game schedule for selected teams. A division is a time-scoped duration of games such as Spring 2027, Fall 2026, or 2026 Labor Day Classic. Divisions can be standalone or managed by a league.',
+    team: 'A team is a collection of coaches, staff, and players that can stand alone, be added to a division, and be managed by staff of the team, its parent divisions, or its parent league.'
   }
   const creationCards = (kinds: readonly GroupKind[]): React.ReactElement => (
     <View
@@ -718,41 +718,44 @@ export function HomeScreen(props: HomeScreenProps): React.ReactElement {
         </View>
       )}
 
-      {counts.season > 0 && (
+      {counts.division > 0 && (
         <View style={styles.section}>
-          <SectionHeader title="Seasons" actions={sectionActions('season')} />
+          <SectionHeader
+            title="Divisions"
+            actions={sectionActions('division')}
+          />
           <ListCard>
-            {seasonWindow.rows.map(row => {
+            {divisionWindow.rows.map(row => {
               if (row.source === 'follow') {
                 return <View key={row.id}>{followedRow(row)}</View>
               }
-              const season = row
+              const division = row
               return (
                 <ListRow
-                  key={season.id}
-                  title={season.name}
-                  subtitle={`${season.teams} teams · ${season.games} games · ${season.videos} videos`}
+                  key={division.id}
+                  title={division.name}
+                  subtitle={`${division.teams} teams · ${division.games} games · ${division.videos} videos`}
                   group={{
-                    kind: 'season',
-                    id: season.id,
-                    leagueId: season.leagueId,
-                    name: season.name,
-                    uri: season.logoUrl,
-                    leagueUri: season.leaguePictureUrl
+                    kind: 'division',
+                    id: division.id,
+                    leagueId: division.leagueId,
+                    name: division.name,
+                    uri: division.logoUrl,
+                    leagueUri: division.leaguePictureUrl
                   }}
-                  badgeLabel={season.term ?? undefined}
+                  badgeLabel={division.term ?? undefined}
                   badgeTone="neutral"
                   onPress={() => {
                     props.onOpenGroup == null
-                      ? onOpenSeason(season)
-                      : props.onOpenGroup({ kind: 'season', id: season.id })
+                      ? onOpenDivision(division)
+                      : props.onOpenGroup({ kind: 'division', id: division.id })
                   }}
                 />
               )
             })}
           </ListCard>
-          {listToggle('seasons', seasonWindow, () => {
-            toggleList('seasons')
+          {listToggle('divisions', divisionWindow, () => {
+            toggleList('divisions')
           })}
         </View>
       )}
@@ -828,7 +831,7 @@ function startedAtLabel(startedAt: string): string {
 }
 
 /** `Alta Hawks @ Bay Stars`, the way the row in a list reads. */
-function matchup(game: SeasonGame): string {
+function matchup(game: DivisionGame): string {
   const lines = matchupLines(game)
   return matchupTitle(lines)
 }
@@ -836,7 +839,7 @@ function matchup(game: SeasonGame): string {
 /** `QPLL Spring 2026 · 12–3`, or whichever half of that we know. */
 function subtitleFor(team: TeamSummary): string | undefined {
   const parts: string[] = []
-  if (team.record?.seasonName != null) parts.push(team.record.seasonName)
+  if (team.record?.divisionName != null) parts.push(team.record.divisionName)
   else if (team.shortName != null) parts.push(team.shortName)
   if (team.record != null) {
     const { w, l, t } = team.record

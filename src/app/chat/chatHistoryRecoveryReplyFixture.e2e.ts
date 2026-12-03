@@ -444,14 +444,14 @@ async function main(): Promise<void> {
         `const r=await fetch(${JSON.stringify(setup.apiUrl + '/chat/conversations')},{credentials:'include'});if(!r.ok)throw new Error('Fixture list unavailable');return JSON.stringify((await r.json()).map(x=>({id:x.id,scope:x.scope})))`
       )
       const team = scopes.find(row => row.id === conversationId)?.scope
-      const season = scopes.find(row => row.scope?.type === 'season')?.scope
-      assert(team?.type === 'team' && season != null)
+      const division = scopes.find(row => row.scope?.type === 'division')?.scope
+      assert(team?.type === 'team' && division != null)
       save(join(setup.artifacts, 'entity-fixture.json'), {
         source: setup.source,
         conversationId,
         postId: id,
         teams: { hawks: team.id },
-        seasonId: season.id
+        divisionId: division.id
       })
       console.log('Team post ready for its section chat list')
       return

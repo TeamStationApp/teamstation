@@ -4,18 +4,18 @@ import type { GamesPageQuery, Page, TeamStationClient } from '../../common/api'
 
 /**
  * The schedule reads the phone keeps as one set of games: Upcoming, Past,
- * All and Videos, a team's schedule and videos pages, a season's games and a
+ * All and Videos, a team's schedule and videos pages, a division's games and a
  * public games page. Each is recognized here by its path, and stored as one
  * row per game and shape with the page that returned it (`cacheStore.ts`),
  * never under its query string.
  */
 
 /** The game shape a schedule read answers, which its rows are kept as. */
-export type ScheduleShape = 'SeasonGame' | 'GameSummary' | 'PublicGame'
+export type ScheduleShape = 'DivisionGame' | 'GameSummary' | 'PublicGame'
 
 /** What one schedule read is. */
 export interface ScheduleRead {
-  /** `me`, `team:<id>`, `season:<id>` or `group:<id>`. */
+  /** `me`, `team:<id>`, `division:<id>` or `group:<id>`. */
   scope: string
   /**
    * From the query: `when`, then `+videos`, `+<order>`, `+around=<at>` and
@@ -41,8 +41,9 @@ export const WHOLE_LIST = 'list'
 
 export const ME_SCOPE = 'me'
 export const teamScope = (teamId: string): string => `team:${teamId}`
-export const seasonScope = (seasonId: string): string => `season:${seasonId}`
-/** A team's or a season's public page. */
+export const divisionScope = (divisionId: string): string =>
+  `division:${divisionId}`
+/** A team's or a division's public page. */
 export const groupScope = (id: string): string => `group:${id}`
 
 /** The shape of each scope's games. */
@@ -51,7 +52,7 @@ export function shapeOfScope(scope: string): ScheduleShape {
     ? 'GameSummary'
     : scope.startsWith('group:')
       ? 'PublicGame'
-      : 'SeasonGame'
+      : 'DivisionGame'
 }
 
 /**
@@ -145,17 +146,17 @@ export function scheduleReadOf(path: string): ScheduleRead | undefined {
   const allowed = new Set(PAGE_PARAMS)
   let scope: string | undefined
   if (pathname === '/events') {
-    allowed.add('season')
-    const seasons = params.getAll('season')
-    if (seasons.length > 1) return undefined
+    allowed.add('division')
+    const divisions = params.getAll('division')
+    if (divisions.length > 1) return undefined
     scope =
-      seasons.length === 0
+      divisions.length === 0
         ? ME_SCOPE
-        : seasons[0] === ''
+        : divisions[0] === ''
           ? undefined
-          : seasonScope(seasons[0])
+          : divisionScope(divisions[0])
   } else {
-    const match = /^\/(teams|seasons)\/([^/?]+)\/games$/.exec(pathname)
+    const match = /^\/(teams|divisions)\/([^/?]+)\/games$/.exec(pathname)
     const id = match == null ? undefined : decoded(match[2])
     if (match == null || id == null) return undefined
     // A public page first: `/teams/:id/games?public=1` is not the team's own.

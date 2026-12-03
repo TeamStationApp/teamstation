@@ -39,7 +39,7 @@ export interface InningsRequirement {
 }
 
 /**
- * A season's or a team's Playing Time Rules: what a coach's game plan is
+ * A division's or a team's Playing Time Rules: what a coach's game plan is
  * warned against. Nothing here blocks a plan; every enabled rule warns.
  */
 export interface PlayingTimeRules {
@@ -465,7 +465,7 @@ const LEGACY_KEYS = [
   'catcherCountsAsInfield',
   'catcherInningLimit',
   'catcherBlocksIfCatchesFourth',
-  'trackSeasonInfieldBalance',
+  'trackDivisionInfieldBalance',
   'rotateLeadoff',
   'mustPlayNextSuggestions'
 ]
@@ -493,7 +493,7 @@ const isLegacy = (given: Record<string, unknown>): boolean =>
  * players) is infield, and one who did not is outfield. A game-end deadline
  * is none; a catcher limit that was off is none, and the catcher's block on
  * pitching is 4 innings when it was on. Apply in Shortened Games, the fourth
- * inning's block and the season-tracking rules are dropped.
+ * inning's block and the division-tracking rules are dropped.
  */
 function fromLegacy(given: Record<string, unknown>): Record<string, unknown> {
   const old = cleanLegacy(given)
@@ -659,17 +659,17 @@ export function ruleRowEnabled(
 }
 
 /**
- * The rules a team plays by: its own set when it overrides its season's,
- * otherwise its season's, otherwise none.
+ * The rules a team plays by: its own set when it overrides its division's,
+ * otherwise its division's, otherwise none.
  */
 export function inheritedRules(
   own: PlayingTimeRules | null,
-  season: PlayingTimeRules | null
+  division: PlayingTimeRules | null
 ): {
   rules: PlayingTimeRules | null
-  source: 'team' | 'season' | 'none'
+  source: 'team' | 'division' | 'none'
 } {
   if (own != null) return { rules: own, source: 'team' }
-  if (season != null) return { rules: season, source: 'season' }
+  if (division != null) return { rules: division, source: 'division' }
   return { rules: null, source: 'none' }
 }

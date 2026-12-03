@@ -252,7 +252,7 @@ describe('dump worlds', function () {
       const seeded: string[] = []
       const made = await makeDump({
         root: at,
-        world: 'coach-season-dump',
+        world: 'coach-division-dump',
         databaseUrl: 'postgres://stack/teamstation',
         seed: async (source, mailbox) => {
           seeded.push(`${source} ${mailbox}`)
@@ -268,7 +268,7 @@ describe('dump worlds', function () {
       expect(dumped?.[1]).deep.equals(
         dumpArgs(
           'postgres://stack/teamstation',
-          join(scratch, 'coach-season-dump.dump')
+          join(scratch, 'coach-division-dump.dump')
         )
       )
       const accounts = JSON.parse(readFileSync(made.accounts, 'utf8'))
@@ -289,7 +289,7 @@ describe('dump worlds', function () {
     it('refuses a stack that holds accounts, migrations it lacks, a dump over the cap and an unknown world', async function () {
       const attempt = async (
         pg: PgTool,
-        world = 'coach-season-dump'
+        world = 'coach-division-dump'
       ): Promise<string> => {
         const scratch = join(root, `scratch-${n++}`)
         mkdirSync(scratch, { recursive: true })

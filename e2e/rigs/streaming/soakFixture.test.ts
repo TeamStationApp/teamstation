@@ -101,7 +101,7 @@ function fakeDeps(
 }
 
 describe('the soak fixture', function () {
-  it('seeds an account, a team, a season, the game and its synthetic camera', async function () {
+  it('seeds an account, a team, a division, the game and its synthetic camera', async function () {
     const { db, rows } = fakeDb()
     const { deps, calls } = fakeDeps()
     const now = new Date(Date.UTC(2026, 10, 12, 18))
@@ -131,8 +131,8 @@ describe('the soak fixture', function () {
     expect(rows.map(row => row[0])).deep.equals([
       'memberships',
       'teams',
-      'seasons',
-      'season_teams',
+      'divisions',
+      'division_teams',
       'games'
     ])
     const game = rows[4][1] as Record<string, unknown>
@@ -142,8 +142,8 @@ describe('the soak fixture', function () {
       start_at: now,
       status: 'inProgress'
     })
-    const season = rows[2][1] as Record<string, unknown>
-    expect(season.starts_on).equals('2026-01-01')
+    const division = rows[2][1] as Record<string, unknown>
+    expect(division.starts_on).equals('2026-01-01')
     expect(
       calls.filter(call => call[0] === 'stream').map(call => call[4])
     ).deep.equals(['rtmp'])

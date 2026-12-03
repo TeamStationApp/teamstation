@@ -10,7 +10,7 @@ describe('the chat seed table, read back by the end-to-end runs', function () {
   const parent = userIdOfGumbo(123456)
   const seed: ChatSeed = {
     leagueId: 'lea_synthetic',
-    seasonId: 'sea_synthetic',
+    divisionId: 'sea_synthetic',
     teams: { hawks: 'tem_hawks', eagles: 'tem_eagles', owls: 'tem_owls' },
     games: {
       hawksOwlsFinal: 'gam_final',

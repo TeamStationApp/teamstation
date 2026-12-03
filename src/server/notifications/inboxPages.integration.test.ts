@@ -88,8 +88,8 @@ describe('bounded notification tab pages', function () {
           id: randomUUID(),
           kind: 'membership' as const,
           sender_id: userIdOfGumbo(102),
-          sender_scope_type: 'season' as const,
-          sender_scope_id: f.seasonB,
+          sender_scope_type: 'division' as const,
+          sender_scope_id: f.divisionB,
           terms: JSON.stringify({
             kind: 'membership',
             teamId: f.teamA,
@@ -548,8 +548,8 @@ describe('bounded notification tab pages', function () {
       .values({
         id: randomUUID(),
         user_id: userIdOfGumbo(106),
-        scope_type: 'season',
-        scope_id: f.seasonA,
+        scope_type: 'division',
+        scope_id: f.divisionA,
         role: 'admin',
         granted_by: userIdOfGumbo(101)
       })
@@ -938,8 +938,8 @@ describe('bounded notification tab pages', function () {
             .values({
               id: randomUUID(),
               user_id: userIdOfGumbo(reader),
-              scope_type: variant === 'held' ? 'team' : 'season',
-              scope_id: variant === 'held' ? f.teamA : f.seasonA,
+              scope_type: variant === 'held' ? 'team' : 'division',
+              scope_id: variant === 'held' ? f.teamA : f.divisionA,
               role: 'coach',
               granted_by: userIdOfGumbo(101)
             })

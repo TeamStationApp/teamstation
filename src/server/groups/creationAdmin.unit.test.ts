@@ -65,7 +65,7 @@ describe('creator administrator grants', () => {
           return []
         },
         async db => {
-          for (const kind of ['team', 'season', 'league'] as const) {
+          for (const kind of ['team', 'division', 'league'] as const) {
             const body: CreateGroup = {
               kind,
               name: 'Demo Group',
@@ -74,8 +74,8 @@ describe('creator administrator grants', () => {
               endsOn: '2027-05-31',
               timezone: 'UTC',
               ...(kind === 'team'
-                ? { parent: { kind: 'season', id: 'season' } }
-                : kind === 'season'
+                ? { parent: { kind: 'division', id: 'division' } }
+                : kind === 'division'
                   ? { parent: { kind: 'league', id: 'league' } }
                   : {})
             }
@@ -88,10 +88,10 @@ describe('creator administrator grants', () => {
           }
         }
       )
-      expect(checked).deep.equals(['team', 'season', 'league'])
+      expect(checked).deep.equals(['team', 'division', 'league'])
       expect(grants).equals(covered ? 1 : 3)
     })
-    it(`grants a new legacy season before checking team inheritance (covered=${covered})`, async () => {
+    it(`grants a new legacy division before checking team inheritance (covered=${covered})`, async () => {
       mock.method(sync, 'noteScopeChange', () => undefined)
       const grants: string[] = []
       mock.method(
@@ -100,7 +100,7 @@ describe('creator administrator grants', () => {
         async (_db: unknown, ref: GroupRef, options?: { userId?: string }) => {
           expect(options).deep.equals({ userId: 'creator' })
           expect(ref.kind).equals('team')
-          expect(grants).deep.equals(['season'])
+          expect(grants).deep.equals(['division'])
           return covered ? ['creator'] : []
         }
       )
@@ -117,7 +117,7 @@ describe('creator administrator grants', () => {
               }
             ]
           if (sql.startsWith('insert into "scope_roles"'))
-            grants.push(parameters.includes('season') ? 'season' : 'team')
+            grants.push(parameters.includes('division') ? 'division' : 'team')
           if (sql.startsWith('insert into "memberships"')) {
             expect(parameters).includes('owner')
             owners++
@@ -129,14 +129,14 @@ describe('creator administrator grants', () => {
             db,
             {
               name: 'Demo Team',
-              season: { name: 'Demo Season', year: 2027 },
+              division: { name: 'Demo Division', year: 2027 },
               externalIds: []
             },
             { userId: 'creator', isAdmin: false }
           )
         }
       )
-      expect(grants).deep.equals(covered ? ['season'] : ['season', 'team'])
+      expect(grants).deep.equals(covered ? ['division'] : ['division', 'team'])
       expect(owners).equals(1)
     })
   }

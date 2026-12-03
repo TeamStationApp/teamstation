@@ -83,7 +83,7 @@ describe('the game approval routes and the scoreboard', function () {
   const intent = (): GameIntent => ({
     homeTeamId: f.teamB,
     awayTeamId: f.teamA,
-    seasonId: f.seasonB,
+    divisionId: f.divisionB,
     startAt: '2029-07-01T19:00:00.000Z',
     venue: 'Demo Field',
     outsideTournament: null,
@@ -143,7 +143,7 @@ describe('the game approval routes and the scoreboard', function () {
     const answer = await post(
       '/game-requests',
       {
-        sender: { kind: 'season', id: f.seasonB },
+        sender: { kind: 'division', id: f.divisionB },
         game,
         gameId,
         expected,
@@ -158,7 +158,7 @@ describe('the game approval routes and the scoreboard', function () {
     const created = await post(
       '/game-requests',
       {
-        sender: { kind: 'season', id: f.seasonB },
+        sender: { kind: 'division', id: f.divisionB },
         game: intent(),
         idempotencyKey: 'hooked-new-game'
       },
@@ -237,7 +237,7 @@ describe('swapping home and away from the scoring screen', function () {
   const intent = (): GameIntent => ({
     homeTeamId: f.teamB,
     awayTeamId: f.teamA,
-    seasonId: f.seasonB,
+    divisionId: f.divisionB,
     startAt: '2029-07-01T19:00:00.000Z',
     venue: 'Demo Field',
     outsideTournament: null,
@@ -245,14 +245,14 @@ describe('swapping home and away from the scoring screen', function () {
   })
   const json = async (response: Response): Promise<Record<string, unknown>> =>
     (await response.json()) as Record<string, unknown>
-  /** A published game: proposed by the season, accepted by team A. */
+  /** A published game: proposed by the division, accepted by team A. */
   const published = async (key: string): Promise<string> => {
     const sent = await json(
       await f.h.request(
         'POST',
         '/game-requests',
         {
-          sender: { kind: 'season', id: f.seasonB },
+          sender: { kind: 'division', id: f.divisionB },
           game: intent(),
           idempotencyKey: key
         },

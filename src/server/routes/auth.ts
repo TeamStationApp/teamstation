@@ -119,13 +119,13 @@ const asCodeLogin = asObject({
  *
  * A browser gets the ordinary month. A **device** — TS Director, signed in
  * once indoors and then used every weekend from a field where fixing it is
- * the last thing anybody wants to be doing — gets a season, and is named, so
+ * the last thing anybody wants to be doing — gets a division, and is named, so
  * a list of them reads like a list of iPads rather than of user agents.
  */
 const DEVICE_SESSION_DAYS = 180
 
 /**
- * A named device lasts a season. A device model only says what the sign-in
+ * A named device lasts a division. A device model only says what the sign-in
  * is on: it is stored where the name would be, and the session lasts what a
  * browser's does.
  */

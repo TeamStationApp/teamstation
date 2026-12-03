@@ -1,5 +1,5 @@
 /**
- * The People sections of a league, a season and a team, with their Add
+ * The People sections of a league, a division and a team, with their Add
  * Staff, Add Spectator and Add Player actions, and the Affiliations section
  * of a person's account, in Chromium through maestro-d against a real API
  * and web app on a fresh database (`groupFixture`).
@@ -129,8 +129,8 @@ async function main(): Promise<void> {
         {
           id: makeId('scopeRole'),
           user_id: userIdOfGumbo(106),
-          scope_type: 'season',
-          scope_id: f.seasonA,
+          scope_type: 'division',
+          scope_id: f.divisionA,
           role: 'coach',
           granted_by: userIdOfGumbo(101),
           granted_at: new Date()
@@ -138,8 +138,8 @@ async function main(): Promise<void> {
         {
           id: makeId('scopeRole'),
           user_id: userIdOfGumbo(106),
-          scope_type: 'season',
-          scope_id: f.seasonA,
+          scope_type: 'division',
+          scope_id: f.divisionA,
           role: 'scorekeeper',
           granted_by: userIdOfGumbo(101),
           granted_at: new Date()
@@ -218,9 +218,9 @@ async function main(): Promise<void> {
       await contains(page, 'ADMINS')
       if (before) {
         await shoot('league-people-before.png')
-        await open(`/groups/season/${f.seasonA}?tab=people`)
+        await open(`/groups/division/${f.divisionA}?tab=people`)
         await contains(page, 'ADMINS')
-        await shoot('season-people-before.png')
+        await shoot('division-people-before.png')
         await open(teamPeople)
         await contains(page, 'ADMINS')
         await shoot('team-people-before.png')
@@ -246,17 +246,17 @@ async function main(): Promise<void> {
       await contains(page, 'Guardian of Mookie Betts')
       await shoot('league-people-after.png')
       pass('league People: no Players, family, spectators and followers stay')
-      await open(`/groups/season/${f.seasonA}?tab=people`)
+      await open(`/groups/division/${f.divisionA}?tab=people`)
       await contains(page, 'Tim Raines')
       await absent(page, 'PLAYERS')
       await noRow('Mookie Betts')
       assert.ok(await labelled('Add Staff to Demo Regular'))
-      await shoot('season-people-after.png')
-      pass('season People: no Players; Tim under Staff with Add Staff')
+      await shoot('division-people-after.png')
+      pass('division People: no Players; Tim under Staff with Add Staff')
 
       // 2. An empty Staff section offers the blue pill, which opens Add
       // People with nothing checked and adds a member.
-      await open(`/groups/season/${f.playoffs}?tab=people`)
+      await open(`/groups/division/${f.playoffs}?tab=people`)
       await contains(page, 'STAFF')
       await page.waitForSelector('[data-testid="people-add-staff"]')
       const staffCount = await page.evaluate(() => {
@@ -276,7 +276,7 @@ async function main(): Promise<void> {
         return count === null ? null : count.textContent
       })
       assert.equal(staffCount, '0')
-      await shoot('season-empty-staff.png')
+      await shoot('division-empty-staff.png')
       await tap(m, 'Add Staff to Demo Playoffs')
       await contains(page, 'Add People')
       assert.equal(
@@ -291,9 +291,9 @@ async function main(): Promise<void> {
       await contains(page, 'SPECTATORS')
       await contains(page, 'Mike Piazza')
       const added = await db
-        .selectFrom('season_members')
+        .selectFrom('division_members')
         .select('user_id')
-        .where('season_id', '=', f.playoffs)
+        .where('division_id', '=', f.playoffs)
         .where('user_id', '=', userIdOfGumbo(NEWCOMER))
         .execute()
       assert.equal(added.length, 1)
@@ -471,12 +471,12 @@ async function main(): Promise<void> {
       assert.equal(follows.length, 0)
       await tap(m, 'Open Demo Regular')
       await page.waitForFunction(
-        seasonId => location.pathname.includes(seasonId),
+        divisionId => location.pathname.includes(divisionId),
         {},
-        f.seasonA
+        f.divisionA
       )
       pass(
-        'staff pills, Following confirmed and removed, a row opens its season'
+        'staff pills, Following confirmed and removed, a row opens its division'
       )
 
       // 6. A guardian's player.

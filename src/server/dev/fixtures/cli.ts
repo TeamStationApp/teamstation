@@ -3,9 +3,10 @@ import { serverConfig } from '../../serverConfig'
 import type { FixtureManifest, WorldContext } from './accounts'
 import { makeNonce } from './accounts'
 import { DUMP_WORLD_MAILBOX, splitMailbox } from './address'
-import { runAutoSchedulerSeason } from './autoSchedulerSeason'
+import { runAutoSchedulerDivision } from './autoSchedulerDivision'
 import { refuseRealAddresses, runBaseline } from './baseline'
 import { runCoachGame } from './coachGame'
+import { runDivisionRefinements } from './divisionRefinements'
 import { runMessaging, runMessagingDated } from './messaging'
 import { runPackedLeague, runPackedLeagueLimit } from './packedLeague'
 import { runPendingHistory } from './pendingHistory'
@@ -19,7 +20,6 @@ import { runScoringGame } from './scoringGame'
 import { runScoringPreview } from './scoringPreview'
 import { runRosterEdit, runScoringSheets } from './scoringSheets'
 import { runSearch } from './search'
-import { runSeasonRefinements } from './seasonRefinements'
 import { runSettingsLeague } from './settingsLeague'
 import { runSponsors } from './sponsors'
 import { runStreaming } from './streaming'
@@ -63,8 +63,8 @@ export const WORLDS: Record<
   'scoring-preview': runScoringPreview,
   'scoring-sheets': runScoringSheets,
   'roster-edit': runRosterEdit,
-  'auto-scheduler-season': runAutoSchedulerSeason,
-  'season-refinements': runSeasonRefinements,
+  'auto-scheduler-division': runAutoSchedulerDivision,
+  'division-refinements': runDivisionRefinements,
   'settings-league': runSettingsLeague,
   'umpire-leaderboard': runUmpireLeaderboard,
   'umpire-league': runUmpireLeague,

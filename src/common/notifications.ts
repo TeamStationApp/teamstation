@@ -44,7 +44,7 @@ type GroupRequestInput = {
       actions: ParentAction[]
       expected?: Record<string, string>
     }
-  | { kind: 'participation'; teamId: string; seasonId: string }
+  | { kind: 'participation'; teamId: string; divisionId: string }
   | {
       kind: 'person'
       recipientEmail: string
@@ -64,7 +64,7 @@ export type RequestTerms =
   | { kind: 'parent'; preview: ParentPreview }
   | {
       kind: 'participation'
-      seasonId: string
+      divisionId: string
       teamId: string
       range: {
         startsOn: string | null
@@ -226,7 +226,7 @@ const cleanNotification = asObject({
   canResend: asBoolean,
   viewed: asBoolean,
   /**
-   * On a notification that somebody added you to a team, season or league
+   * On a notification that somebody added you to a team, division or league
    * (`type` `grant`): that level, while you are still in it, so you can
    * leave it from here. Null once you have left, and on every other kind.
    */
@@ -234,7 +234,7 @@ const cleanNotification = asObject({
     asEither(
       asNull,
       asObject({
-        kind: asLiteral('league', 'season', 'team'),
+        kind: asLiteral('league', 'division', 'team'),
         id: asString,
         name: asString
       })
@@ -250,7 +250,7 @@ const cleanNotification = asObject({
   /** On a scheduling notice: what it opens. On an umpire notice, its league. */
   venueId: asOptional(asString),
   leagueId: asOptional(asString),
-  seasonId: asOptional(asString),
+  divisionId: asOptional(asString),
   teamId: asOptional(asString)
 })
 type Cleaned = ReturnType<typeof cleanNotification>
@@ -263,7 +263,7 @@ export type Notification = Omit<
   | 'liveStreamId'
   | 'venueId'
   | 'leagueId'
-  | 'seasonId'
+  | 'divisionId'
   | 'teamId'
 > & {
   canReject?: boolean
@@ -273,7 +273,7 @@ export type Notification = Omit<
   liveStreamId?: string
   venueId?: string
   leagueId?: string
-  seasonId?: string
+  divisionId?: string
   teamId?: string
 }
 export const asNotification: (raw: unknown) => Notification = cleanNotification

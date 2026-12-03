@@ -13,12 +13,12 @@ import { PlaceholderTeamForm, type TeamChoice } from './PlaceholderTeamForm'
 
 export interface TeamSelectorAnchor {
   teamId?: string
-  seasonId?: string
+  divisionId?: string
 }
 
-/** The seasons and leagues a row names, else where it plays. */
+/** The divisions and leagues a row names, else where it plays. */
 export function teamRowContext(row: SearchRow): string {
-  const names = [...new Set([...(row.seasonNames ?? []), ...row.parentNames])]
+  const names = [...new Set([...(row.divisionNames ?? []), ...row.parentNames])]
   const parts =
     names.length > 0
       ? names
@@ -76,8 +76,8 @@ export function TeamSelectorScene({
     }
   }, [])
   const searching = query.trim() !== ''
-  const { teamId, seasonId } = anchor
-  const suggesting = teamId != null || seasonId != null
+  const { teamId, divisionId } = anchor
+  const suggesting = teamId != null || divisionId != null
   useEffect(() => {
     let active = true
     setError('')
@@ -91,7 +91,7 @@ export function TeamSelectorScene({
         ? await client.discoverGroups('team', query.trim())
         : await client.relatedTeams({
             ...(teamId == null ? {} : { teamId }),
-            ...(seasonId == null ? {} : { seasonId })
+            ...(divisionId == null ? {} : { divisionId })
           })
     const timer = setTimeout(
       () => {
@@ -110,7 +110,7 @@ export function TeamSelectorScene({
       active = false
       clearTimeout(timer)
     }
-  }, [client, query, searching, suggesting, teamId, seasonId, retry])
+  }, [client, query, searching, suggesting, teamId, divisionId, retry])
   const shown = [
     ...new Map(
       (rows ?? [])
@@ -255,7 +255,7 @@ export function TeamSelectorScene({
                 subtitle={
                   custodianNote ??
                   (custodian == null
-                    ? 'You need to manage a team or season to create a placeholder.'
+                    ? 'You need to manage a team or division to create a placeholder.'
                     : 'A team that is not on TeamStation yet')
                 }
                 subtitleNumberOfLines={2}

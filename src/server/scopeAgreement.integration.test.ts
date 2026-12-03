@@ -190,9 +190,9 @@ describe('who may see what, batched and one at a time', function () {
         'person.scorekeeper',
         'person.guardian',
         'person.teamMember',
-        'person.seasonMember',
+        'person.divisionMember',
         'person.leagueMember',
-        'person.seasonRole',
+        'person.divisionRole',
         'person.leagueRole',
         'person.merged',
         'person.disabled',
@@ -220,7 +220,7 @@ describe('who may see what, batched and one at a time', function () {
   })
 
   for (const mode of ['legacy', 'ready'] as const)
-    describe(`with the season links ${mode === 'ready' ? 'of a ready hierarchy' : 'as they stand before one'}`, function () {
+    describe(`with the division links ${mode === 'ready' ? 'of a ready hierarchy' : 'as they stand before one'}`, function () {
       before(async function () {
         await setHierarchyReady(scratch.db, mode === 'ready')
       })

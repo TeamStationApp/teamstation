@@ -8,7 +8,7 @@ import { describe, it } from 'mocha'
  * Guard the audited identity tiles, as `teamEmblemUsage.test.ts` guards the
  * group ones: every person drawn as initials is drawn by `PersonEmblem`
  * (directly, or through `ListRow`'s `person`), on the colour their account
- * id gives them, and every team, league and season by `TeamEmblem` or
+ * id gives them, and every team, league and division by `TeamEmblem` or
  * `GroupEmblem`. No other file draws initials of its own, and no tile's
  * colour is taken from a name: every tint hashes an id.
  */
@@ -92,7 +92,7 @@ export function tileOffences(file: string, source: string): string[] {
 }
 
 /** The tint functions, each hashing one id. */
-const TINTS = /\b(teamTint|leagueTint|seasonTint|groupTint|personTint)\(/g
+const TINTS = /\b(teamTint|leagueTint|divisionTint|groupTint|personTint)\(/g
 
 /** What a tint's argument may not be: a name, a title or a label. */
 const NAMED = /\b\w*(?:[nN]ame|[tT]itle|[lL]abel)\b|\bname\b/
@@ -138,7 +138,7 @@ describe('identity tile colours', () => {
     for (const call of [
       'teamTint(team.name)',
       'leagueTint(league.displayName)',
-      'seasonTint({ id: season.title })',
+      'divisionTint({ id: division.title })',
       'groupTint({ ...group, id: label })',
       'personTint(person.shortName)',
       'personTint(userId + publicName)',
@@ -151,7 +151,7 @@ describe('identity tile colours', () => {
     for (const call of [
       'teamTint(team.id)',
       'leagueTint(group.leagueId)',
-      'seasonTint({ id: group.id, leagueId: group.leagueId })',
+      'divisionTint({ id: group.id, leagueId: group.leagueId })',
       'groupTint({ ...group, id })',
       'personTint(person.userId)',
       "teamTint('former-member')",
@@ -162,7 +162,7 @@ describe('identity tile colours', () => {
 })
 
 describe('identity tile composition boundaries', () => {
-  it('draws every person, team, league and season tile through its tile', () => {
+  it('draws every person, team, league and division tile through its tile', () => {
     const offences = sources(ROOT).flatMap(path => {
       const file = relative(ROOT, path)
       return tileOffences(file, readFileSync(path, 'utf8')).map(

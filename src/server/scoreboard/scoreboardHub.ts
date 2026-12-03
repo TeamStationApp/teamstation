@@ -680,14 +680,14 @@ export function makeScoreboardHub(
     )
   }
 
-  /** The teams and season that decide who may see this game. */
+  /** The teams and division that decide who may see this game. */
   async function gameScopeOf(gameId: string): Promise<GameScope | undefined> {
     return await db
       .selectFrom('games')
       .select([
         'home_team_id as homeTeamId',
         'away_team_id as awayTeamId',
-        'season_id as seasonId'
+        'division_id as divisionId'
       ])
       .where('id', '=', gameId)
       .executeTakeFirst()

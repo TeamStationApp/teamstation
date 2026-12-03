@@ -16,7 +16,7 @@ import { AGE_COLUMNS, bandOfRow } from '../users/age'
  * eligible: they are in their chats and can be messaged, and the read gate
  * (`requireChatAge`) keeps them from reading until they give an age.
  *
- * Direct roles only: a role on a league or season is never a role on its
+ * Direct roles only: a role on a league or division is never a role on its
  * teams here ("only admins of the team, not carried over").
  *
  * | Kind | Members |
@@ -24,9 +24,9 @@ import { AGE_COLUMNS, bandOfRow } from '../users/age'
  * | `teamStaff` | team staff: direct `admin`, `coach`, `scorekeeper`, `songkeeper`, and `owner`/`manager` memberships |
  * | `teamMembers` | team staff, the team's players, its plain `member` memberships, and the guardians of its players |
  * | `teamFans` | the team's followers who are no team's player, and team staff |
- * | `seasonStaff` | any direct role on the season or its league |
- * | `seasonAllStaff` | season staff, and team staff of every full team in it |
- * | `seasonAnnouncements` | All Staff, every full team's Members, `season_members`, and the league's `league_members` |
+ * | `divisionStaff` | any direct role on the division or its league |
+ * | `divisionAllStaff` | division staff, and team staff of every full team in it |
+ * | `divisionAnnouncements` | All Staff, every full team's Members, `division_members`, and the league's `league_members` |
  * | `leagueOrg` | any direct role on the league |
  * | `leagueUmpires` | the league's umpires (`league_umpires`) accepted into it, as their umpire schedule decides (`umpireAcceptance`), while it manages umpires |
  *
@@ -35,17 +35,17 @@ import { AGE_COLUMNS, bandOfRow } from '../users/age'
  */
 
 export type ScopeKind = Exclude<ChatKind, 'dm'>
-export type ScopeType = 'team' | 'season' | 'league'
+export type ScopeType = 'team' | 'division' | 'league'
 
 export const TEAM_KINDS: readonly ScopeKind[] = [
   'teamStaff',
   'teamMembers',
   'teamFans'
 ]
-export const SEASON_KINDS: readonly ScopeKind[] = [
-  'seasonStaff',
-  'seasonAllStaff',
-  'seasonAnnouncements'
+export const DIVISION_KINDS: readonly ScopeKind[] = [
+  'divisionStaff',
+  'divisionAllStaff',
+  'divisionAnnouncements'
 ]
 export const LEAGUE_KINDS: readonly ScopeKind[] = ['leagueOrg', 'leagueUmpires']
 
@@ -53,22 +53,22 @@ export const LEAGUE_KINDS: readonly ScopeKind[] = ['leagueOrg', 'leagueUmpires']
 export const NAMING_KINDS: readonly ChatKind[] = [
   'teamStaff',
   'teamMembers',
-  'seasonStaff',
-  'seasonAllStaff',
+  'divisionStaff',
+  'divisionAllStaff',
   'leagueOrg'
 ]
 
 export function scopeTypeOf(kind: ScopeKind): ScopeType {
   if (TEAM_KINDS.includes(kind)) return 'team'
-  if (SEASON_KINDS.includes(kind)) return 'season'
+  if (DIVISION_KINDS.includes(kind)) return 'division'
   return 'league'
 }
 
 export function kindsOf(type: ScopeType): readonly ScopeKind[] {
   return type === 'team'
     ? TEAM_KINDS
-    : type === 'season'
-      ? SEASON_KINDS
+    : type === 'division'
+      ? DIVISION_KINDS
       : LEAGUE_KINDS
 }
 
@@ -132,16 +132,16 @@ export async function fullTeams(
   return rows.map(row => row.id)
 }
 
-/** The full, unmerged teams playing in a season. */
-export async function seasonFullTeams(
+/** The full, unmerged teams playing in a division. */
+export async function divisionFullTeams(
   db: Kysely<Database>,
-  seasonId: string
+  divisionId: string
 ): Promise<string[]> {
   const rows = await db
-    .selectFrom('season_teams')
-    .innerJoin('teams', 'teams.id', 'season_teams.team_id')
+    .selectFrom('division_teams')
+    .innerJoin('teams', 'teams.id', 'division_teams.team_id')
     .select(['teams.id'])
-    .where('season_teams.season_id', '=', seasonId)
+    .where('division_teams.division_id', '=', divisionId)
     .where('teams.kind', '=', 'full')
     .where('teams.merged_into', 'is', null)
     .execute()
@@ -185,22 +185,22 @@ export async function leagueRoleIds(
   return rows.map(row => row.user_id)
 }
 
-/** Season staff: any direct role on the season or on its league. */
-export async function seasonStaffIds(
+/** Division staff: any direct role on the division or on its league. */
+export async function divisionStaffIds(
   db: Kysely<Database>,
-  seasonIds: string[]
+  divisionIds: string[]
 ): Promise<string[]> {
-  if (seasonIds.length === 0) return []
+  if (divisionIds.length === 0) return []
   const roles = await db
     .selectFrom('scope_roles')
     .select(['user_id'])
-    .where('scope_type', '=', 'season')
-    .where('scope_id', 'in', seasonIds)
+    .where('scope_type', '=', 'division')
+    .where('scope_id', 'in', divisionIds)
     .execute()
   const leagues = await db
-    .selectFrom('seasons')
+    .selectFrom('divisions')
     .select(['league_id'])
-    .where('id', 'in', seasonIds)
+    .where('id', 'in', divisionIds)
     .where('league_id', 'is not', null)
     .execute()
   const leagueIds = leagues.flatMap(row =>
@@ -360,42 +360,46 @@ export async function audienceOf(
       )
       return new Set([...[...fans].filter(id => !players.has(id)), ...staff])
     }
-    case 'seasonStaff':
+    case 'divisionStaff':
       return await eligibleSurvivors(
         db,
-        await seasonStaffIds(db, [scopeId]),
+        await divisionStaffIds(db, [scopeId]),
         now
       )
-    case 'seasonAllStaff': {
-      const teams = await seasonFullTeams(db, scopeId)
+    case 'divisionAllStaff': {
+      const teams = await divisionFullTeams(db, scopeId)
       return await eligibleSurvivors(
         db,
         [
-          ...(await seasonStaffIds(db, [scopeId])),
+          ...(await divisionStaffIds(db, [scopeId])),
           ...(await teamStaffIds(db, teams))
         ],
         now
       )
     }
-    case 'seasonAnnouncements': {
-      const teams = await seasonFullTeams(db, scopeId)
-      const seasonMembers = await db
-        .selectFrom('season_members')
+    case 'divisionAnnouncements': {
+      const teams = await divisionFullTeams(db, scopeId)
+      const divisionMembers = await db
+        .selectFrom('division_members')
         .select(['user_id'])
-        .where('season_id', '=', scopeId)
+        .where('division_id', '=', scopeId)
         .execute()
       const leagueMembers = await db
         .selectFrom('league_members')
-        .innerJoin('seasons', 'seasons.league_id', 'league_members.league_id')
+        .innerJoin(
+          'divisions',
+          'divisions.league_id',
+          'league_members.league_id'
+        )
         .select(['league_members.user_id'])
-        .where('seasons.id', '=', scopeId)
+        .where('divisions.id', '=', scopeId)
         .execute()
       return await eligibleSurvivors(
         db,
         [
-          ...(await seasonStaffIds(db, [scopeId])),
+          ...(await divisionStaffIds(db, [scopeId])),
           ...(await teamMemberIds(db, teams)),
-          ...seasonMembers.map(row => row.user_id),
+          ...divisionMembers.map(row => row.user_id),
           ...leagueMembers.map(row => row.user_id)
         ],
         now

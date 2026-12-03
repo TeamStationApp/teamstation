@@ -53,7 +53,7 @@ export interface DirectoryPerson {
   affiliations: string
 }
 
-/** A role on a team, season or league, as User Management words it. */
+/** A role on a team, division or league, as User Management words it. */
 export type AffiliationRole =
   | 'admin'
   | 'head coach'
@@ -66,9 +66,9 @@ export type AffiliationRole =
   | 'member'
   | 'following'
 
-/** A team, season or league somebody belongs to, holds a role on or follows. */
+/** A team, division or league somebody belongs to, holds a role on or follows. */
 export interface Affiliation {
-  kind: 'team' | 'season' | 'league'
+  kind: 'team' | 'division' | 'league'
   id: string
   name: string
   roles: AffiliationRole[]
@@ -121,7 +121,7 @@ export const asPersonAdministration: Cleaner<PersonAdministration> = asObject({
   lastActiveAt: asNullableString,
   affiliations: asArray(
     asObject({
-      kind: asValue('team', 'season', 'league'),
+      kind: asValue('team', 'division', 'league'),
       id: asString,
       name: asString,
       roles: asArray(

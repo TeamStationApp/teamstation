@@ -65,7 +65,7 @@ async function main(): Promise<void> {
     const otherLeague = await pageFor(102)
     const created = await f.h.request(
       'POST',
-      '/seasons',
+      '/divisions',
       {
         name: 'Demo Extra Standalone',
         startsOn: '2027-03-01',
@@ -86,22 +86,22 @@ async function main(): Promise<void> {
           {
             operation: 'attach',
             child: { kind: 'team', id: f.standaloneTeam },
-            parent: { kind: 'season', id: f.standaloneSeason }
+            parent: { kind: 'division', id: f.standaloneDivision }
           }
         ])
       )
     )
     await owner.goto(
       f.h.origin +
-        `/groups/team/${f.standaloneTeam}/link?target=season&relationship=parent&direction=parents`,
+        `/groups/team/${f.standaloneTeam}/link?target=division&relationship=parent&direction=parents`,
       { waitUntil: 'domcontentloaded' }
     )
     await fill(owner, 'Search by name or city', 'Demo Extra Standalone')
     await press(owner, 'Choose Demo Extra Standalone')
-    await text(owner, 'Two or more parent seasons must share a league')
+    await text(owner, 'Two or more parent divisions must share a league')
     for (const name of ['Demo Standalone', 'Demo Extra Standalone']) {
       await press(owner, 'Add another parent change')
-      await press(owner, 'Find a season')
+      await press(owner, 'Find a division')
       await fill(owner, 'Search additional group', name)
       await press(owner, `Choose change ${name}`)
       await fill(owner, 'Search additional group', 'Demo League A')
@@ -141,16 +141,16 @@ async function main(): Promise<void> {
     expect(
       (
         await f.h.db
-          .selectFrom('season_team_parents')
-          .select('season_id')
+          .selectFrom('division_team_parents')
+          .select('division_id')
           .where('team_id', '=', f.standaloneTeam)
           .execute()
       )
-        .map(row => row.season_id)
+        .map(row => row.division_id)
         .sort()
-    ).deep.equals([extra, f.standaloneSeason].sort())
+    ).deep.equals([extra, f.standaloneDivision].sort())
     lines.push(
-      'E5/E13 review PASS: the real interface resolves a second standalone-parent conflict into one explicit three-action batch; independent team/season and league administrators approve the exact terms; both seasons and the team share one league'
+      'E5/E13 review PASS: the real interface resolves a second standalone-parent conflict into one explicit three-action batch; independent team/division and league administrators approve the exact terms; both divisions and the team share one league'
     )
 
     await league.goto(f.h.origin + '/account', {
@@ -235,27 +235,27 @@ async function main(): Promise<void> {
       ).locality
     ).deep.equals(locality)
     await league.goto(
-      f.h.origin + `/create/season?parentKind=league&parentId=${f.leagueA}`,
+      f.h.origin + `/create/division?parentKind=league&parentId=${f.leagueA}`,
       { waitUntil: 'domcontentloaded' }
     )
-    await fill(league, 'Season name', 'Demo Context Season')
+    await fill(league, 'Division name', 'Demo Context Division')
     await press(league, 'Continue')
     await press(league, 'Fall 2026')
     await press(league, 'Continue')
     await press(league, 'Use initials')
-    await press(league, 'Create Season')
-    await league.waitForSelector('[aria-label="Season settings"]')
+    await press(league, 'Create Division')
+    await league.waitForSelector('[aria-label="Division settings"]')
     expect(
       (
         await f.h.db
-          .selectFrom('seasons')
+          .selectFrom('divisions')
           .select('timezone')
-          .where('name', '=', 'Demo Context Season')
+          .where('name', '=', 'Demo Context Division')
           .executeTakeFirstOrThrow()
       ).timezone
     ).equals('America/New_York')
     lines.push(
-      'E3/E4 review PASS: a reloaded contextual team prefills its parent locality; a league-launched season uses the league locality timezone'
+      'E3/E4 review PASS: a reloaded contextual team prefills its parent locality; a league-launched division uses the league locality timezone'
     )
 
     const participation = await f.h.request(
@@ -263,7 +263,7 @@ async function main(): Promise<void> {
       '/relationship-requests',
       {
         kind: 'participation',
-        seasonId: f.seasonB,
+        divisionId: f.divisionB,
         teamId: f.standaloneTeam,
         sender: { kind: 'team', id: f.standaloneTeam },
         idempotencyKey: 'review-preserved-competition'
@@ -290,7 +290,7 @@ async function main(): Promise<void> {
         game: {
           homeTeamId: f.standaloneTeam,
           awayTeamId: f.teamB,
-          seasonId: null,
+          divisionId: null,
           startAt: '2027-07-01T19:00:00Z',
           venue: 'Demo park',
           status: 'scheduled'
@@ -351,16 +351,16 @@ async function main(): Promise<void> {
     ).equals(f.leagueB)
     expect(
       await f.h.db
-        .selectFrom('season_team_parents')
-        .select('season_id')
+        .selectFrom('division_team_parents')
+        .select('division_id')
         .where('team_id', '=', f.standaloneTeam)
         .execute()
     ).length(0)
     expect(
       await f.h.db
-        .selectFrom('season_teams')
+        .selectFrom('division_teams')
         .select('team_id')
-        .where('season_id', '=', f.seasonB)
+        .where('division_id', '=', f.divisionB)
         .where('team_id', '=', f.standaloneTeam)
         .where('active', '=', true)
         .execute()
@@ -369,7 +369,7 @@ async function main(): Promise<void> {
       await f.h.db.selectFrom('games').select('id').orderBy('id').execute()
     ).deep.equals(priorGames)
     lines.push(
-      'E5/E13 review PASS: an explicit cross-league detach/attach batch uses the child administrator’s removal consent and the destination league’s acceptance, removes incompatible parent seasons, and preserves competition membership and approved game IDs'
+      'E5/E13 review PASS: an explicit cross-league detach/attach batch uses the child administrator’s removal consent and the destination league’s acceptance, removes incompatible parent divisions, and preserves competition membership and approved game IDs'
     )
 
     // A host proposal has three independent parties; the team can retract an
@@ -378,11 +378,11 @@ async function main(): Promise<void> {
       'POST',
       '/game-requests',
       {
-        sender: { kind: 'season', id: f.seasonA },
+        sender: { kind: 'division', id: f.divisionA },
         game: {
           homeTeamId: f.standaloneTeam,
           awayTeamId: f.teamB,
-          seasonId: f.seasonA,
+          divisionId: f.divisionA,
           startAt: '2027-07-02T19:00:00Z',
           venue: 'Demo pending park',
           status: 'scheduled'
@@ -418,9 +418,9 @@ async function main(): Promise<void> {
       '/relationship-requests',
       {
         kind: 'participation',
-        seasonId: f.seasonA,
+        divisionId: f.divisionA,
         teamId: f.standaloneTeam,
-        sender: { kind: 'season', id: f.seasonA },
+        sender: { kind: 'division', id: f.divisionA },
         idempotencyKey: 'review-cache'
       },
       101
@@ -445,9 +445,9 @@ async function main(): Promise<void> {
         '/relationship-requests',
         {
           kind: 'participation',
-          seasonId: f.seasonA,
+          divisionId: f.divisionA,
           teamId: f.standaloneTeam,
-          sender: { kind: 'season', id: f.seasonA },
+          sender: { kind: 'division', id: f.divisionA },
           idempotencyKey: `browser-page-${index}`
         },
         101
@@ -567,10 +567,10 @@ async function main(): Promise<void> {
       'E12 review PASS: browser transport failures retain the loaded inbox; a refused decision leaves the card; the detail opens by its address'
     )
     await f.h.db
-      .insertInto('seasons')
+      .insertInto('divisions')
       .values(
         Array.from({ length: 51 }, (_, index) => ({
-          id: `season_browser_extra_${index}`,
+          id: `division_browser_extra_${index}`,
           name: `Demo Future ${index}`,
           year: 2040,
           league_id: f.leagueA,
@@ -585,8 +585,8 @@ async function main(): Promise<void> {
       .values(
         Array.from({ length: 51 }, (_, index) => ({
           id: `role_browser_extra_${index}`,
-          scope_type: 'season' as const,
-          scope_id: `season_browser_extra_${index}`,
+          scope_type: 'division' as const,
+          scope_id: `division_browser_extra_${index}`,
           user_id: userIdOfGumbo(101),
           role: 'admin' as const,
           granted_by: userIdOfGumbo(101),
@@ -598,8 +598,8 @@ async function main(): Promise<void> {
       waitUntil: 'domcontentloaded'
     })
     await press(league, 'Add Game')
-    // A team page's game is a scrimmage or exhibition in no season, however
-    // many seasons its administrator keeps; seasons schedule their own games.
+    // A team page's game is a scrimmage or exhibition in no division, however
+    // many divisions its administrator keeps; divisions schedule their own games.
     await text(league, 'always creates a scrimmage/exhibition game')
     expect(
       await league.evaluate(() =>
@@ -611,24 +611,24 @@ async function main(): Promise<void> {
               '[aria-hidden="true"], [data-testid="navigation-sidebar"]'
             ) == null &&
             label !== null &&
-            /season/i.test(label)
+            /division/i.test(label)
           )
         })
       )
     ).equals(false)
     lines.push(
-      'E4/E6 review PASS: an administrator with more than fifty owned seasons creates a team game as an exhibition, with no season to choose'
+      'E4/E6 review PASS: an administrator with more than fifty owned divisions creates a team game as an exhibition, with no division to choose'
     )
 
     const frozenGame = await f.h.request(
       'POST',
       '/game-requests',
       {
-        sender: { kind: 'season', id: f.seasonA },
+        sender: { kind: 'division', id: f.divisionA },
         game: {
           homeTeamId: f.teamA,
           awayTeamId: f.teamB,
-          seasonId: f.seasonA,
+          divisionId: f.divisionA,
           startAt: '2027-04-01T19:00:00Z',
           status: 'scheduled'
         },
@@ -800,21 +800,21 @@ async function main(): Promise<void> {
     )
     expect(leagueCreated.status).equals(201)
     const navigationLeague = (await leagueCreated.json()) as { id: string }
-    const seasonCreated = await f.h.request(
+    const divisionCreated = await f.h.request(
       'POST',
-      '/seasons',
+      '/divisions',
       {
-        name: 'Demo Navigation Season',
+        name: 'Demo Navigation Division',
         startsOn: '2027-03-01',
         endsOn: '2027-05-31',
         timezone: 'UTC',
         parent: { kind: 'league', id: navigationLeague.id },
-        idempotencyKey: 'browser-navigation-season'
+        idempotencyKey: 'browser-navigation-division'
       },
       101
     )
-    expect(seasonCreated.status).equals(201)
-    const navigationSeason = (await seasonCreated.json()) as { id: string }
+    expect(divisionCreated.status).equals(201)
+    const navigationDivision = (await divisionCreated.json()) as { id: string }
     const navigation = await pageFor(101)
     await navigation.goto(
       f.h.origin + `/groups/league/${navigationLeague.id}`,
@@ -845,10 +845,10 @@ async function main(): Promise<void> {
     // The page read again, by its address, while the league's read is held.
     await navigation.reload({ waitUntil: 'domcontentloaded' })
     await held
-    await press(navigation, 'Open Demo Navigation Season')
-    await navigation.waitForSelector('[aria-label="Season settings"]')
-    // The league's read, let go once the season is on show, either answers
-    // late or is abandoned with its screen; neither may replace the season.
+    await press(navigation, 'Open Demo Navigation Division')
+    await navigation.waitForSelector('[aria-label="Division settings"]')
+    // The league's read, let go once the division is on show, either answers
+    // late or is abandoned with its screen; neither may replace the division.
     const leagueRead = (url: string): boolean =>
       new URL(url).pathname === `/api/v1/leagues/${navigationLeague.id}`
     const oldResponse = new Promise<void>(resolve => {
@@ -865,11 +865,11 @@ async function main(): Promise<void> {
     // open under interception. A moment for the late read to land, if it would.
     await new Promise(resolve => setTimeout(resolve, 1_000))
     expect(new URL(navigation.url()).pathname).equals(
-      `/groups/season/${navigationSeason.id}`
+      `/groups/division/${navigationDivision.id}`
     )
     expect(
       await navigation.evaluate(() => document.body.textContent)
-    ).not.includes('Create Season')
+    ).not.includes('Create Division')
     await navigation.screenshot({
       path: join(artifacts, 'group-navigation-current.png')
     })
@@ -878,13 +878,13 @@ async function main(): Promise<void> {
     if ((await navigation.$('[aria-label="Placeholder team"]')) !== null)
       await press(navigation, 'Team')
     expect(new URL(navigation.url()).searchParams.get('parentKind')).equals(
-      'season'
+      'division'
     )
     expect(new URL(navigation.url()).searchParams.get('parentId')).equals(
-      navigationSeason.id
+      navigationDivision.id
     )
     lines.push(
-      'E20 QA PASS: a late league read cannot replace the current season or change its Create Team parent'
+      'E20 QA PASS: a late league read cannot replace the current division or change its Create Team parent'
     )
 
     f.h.objects.clear()

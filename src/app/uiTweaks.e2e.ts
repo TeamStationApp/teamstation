@@ -279,15 +279,19 @@ async function main(): Promise<void> {
     for (const [name, path, expected] of [
       ['member-staff', `/teams/${f.teamA}?tab=team`, 'ADMINS'],
       ['relationship-cards', `/leagues/${f.leagueA}`, 'Winter Weekends'],
-      ['season-teams-card', `/seasons/${f.seasonA}?tab=teams`, 'Orchard Owls'],
+      [
+        'division-teams-card',
+        `/divisions/${f.divisionA}?tab=teams`,
+        'Orchard Owls'
+      ],
       [
         'manage-players-card',
         `/groups/team/${f.teamA}/settings`,
         'MANAGE PLAYERS'
       ],
       [
-        'season-label',
-        `/groups/season/${f.seasonA}/settings`,
+        'division-label',
+        `/groups/division/${f.divisionA}/settings`,
         'Winter Weekends'
       ],
       [

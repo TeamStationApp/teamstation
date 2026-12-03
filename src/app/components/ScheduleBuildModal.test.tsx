@@ -378,7 +378,7 @@ describe('ScheduleBuildModal', function () {
       publishedAt: null,
       published: [],
       teams: [],
-      seasons: [],
+      divisions: [],
       fields: []
     }
     let session: BuildSession | undefined
@@ -1056,13 +1056,15 @@ describe('ScheduleBuildModal', function () {
       await start()
       await act(async () => {
         finish?.(
-          new HttpError('conflict', 'These seasons have games', {
+          new HttpError('conflict', 'These divisions have games', {
             existingGames: 3
           })
         )
       })
       expect(modalShown()).equals(false)
-      expect(outcome).deep.equals(['threw HttpError: These seasons have games'])
+      expect(outcome).deep.equals([
+        'threw HttpError: These divisions have games'
+      ])
     })
   })
 })

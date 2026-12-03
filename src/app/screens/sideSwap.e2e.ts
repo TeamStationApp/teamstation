@@ -399,9 +399,9 @@ describe('home and away swapped before the first pitch', function () {
       file,
       `insert into scope_roles (id, user_id, scope_type, scope_id, role)
          values ('sr_' || md5(random()::text), $1, 'team', $2, 'admin'),
-                ('sr_' || md5(random()::text), $1, 'season', $3, 'admin')
+                ('sr_' || md5(random()::text), $1, 'division', $3, 'admin')
          on conflict do nothing returning scope_type, role`,
-      [fixture.users.headCoach.userId, fixture.teams.home, fixture.seasonId]
+      [fixture.users.headCoach.userId, fixture.teams.home, fixture.divisionId]
     )
     const token = await tokenOf(fixture, 'headCoach')
     const startAt = new Date(Date.now() + 3 * 86400_000).toISOString()

@@ -21,7 +21,7 @@ const asTopic = asLiteral('badge', 'offlineSet', 'tess')
  * What a person's user topic should read again, as the database triggers
  * (`130refreshNotices`) and the server's own notices say it: whom by their
  * ids (`u`), by the scopes a request's sides ask (`s`), or by the teams of a
- * game or a season link (`g`, `l` when roles carried down may have moved).
+ * game or a division link (`g`, `l` when roles carried down may have moved).
  * `at` makes it a moment, not a change: when the topic next changes with
  * nothing written.
  */
@@ -29,7 +29,7 @@ export const asUserNoticePayload = asObject({
   t: asTopic,
   u: asOptional(asArray(asString)),
   s: asOptional(
-    asArray(asTuple(asLiteral('league', 'season', 'team', 'user'), asString))
+    asArray(asTuple(asLiteral('league', 'division', 'team', 'user'), asString))
   ),
   g: asOptional(asArray(asString)),
   l: asOptional(asBoolean),
@@ -113,7 +113,7 @@ const BADGE_NOTICES_HELD = 'teamstation.badge_notices_held'
 export interface BadgeAudience {
   users: readonly string[]
   sides?: ReadonlyArray<
-    readonly ['league' | 'season' | 'team' | 'user', string]
+    readonly ['league' | 'division' | 'team' | 'user', string]
   >
 }
 

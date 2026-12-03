@@ -5,6 +5,7 @@ import {
   MAX_API_KEY_NAME,
   MAX_API_KEYS
 } from '../common/apiKeys'
+import { MINIMUM_APP_PROTOCOL } from '../common/gameSocket'
 import {
   HIT_TRAJECTORIES,
   MOVEMENT_REASONS,
@@ -40,7 +41,7 @@ import { nullableGumboIdSchema, userIdSchema } from './userIdSchema'
 import { venuePaths } from './venues/venuesOpenApi'
 
 const PUBLIC_NAME =
-  "The name as the caller may read it: the full name for a caller who may read it (a guardian, the player, staff of a team they play on), and otherwise the public name, first name and last initial unless the player's league, season or team chose another format."
+  "The name as the caller may read it: the full name for a caller who may read it (a guardian, the player, staff of a team they play on), and otherwise the public name, first name and last initial unless the player's league, division or team chose another format."
 
 const videoCollectionParameters = [
   {
@@ -466,7 +467,7 @@ const pushPaths = {
       security: [{ bearer: [] }],
       summary: "Register this device's push address (signed-in sessions only)",
       description:
-        "An APNs device token, an FCM registration token, or a browser's PushSubscription (its JSON text or the object) from a known push service. The registration belongs to this session and is live while the session is: signing out stops it. The same token, or a subscription with the same endpoint, posted again moves to the posting session and replaces the stored address and switches, and is sent to again if a push service had refused it for good. The three switches are this device's own, as its Account shows them: chat wakes go only to registrations with `messages` on, RSVP reminders only to those with `rsvpEvents` on, and League management notices (Umpire Management Notifications) only to those with `leagueManagement` on. `messages` and `rsvpEvents` left out are off; `leagueManagement` left out is on. Each person keeps the 20 registrations they posted most recently; a new one past that removes their least recently posted. The newer chat kinds the request names in `x-teamstation-chat-kinds` (`leagueUmpires`) are kept with the registration: a chat of such a kind wakes only registrations that named it, as only their app lists it.",
+        "An APNs device token, an FCM registration token, or a browser's PushSubscription (its JSON text or the object) from a known push service. The registration belongs to this session and is live while the session is: signing out stops it. The same token, or a subscription with the same endpoint, posted again moves to the posting session and replaces the stored address and switches, and is sent to again if a push service had refused it for good. The three switches are this device's own, as its Account shows them: chat wakes go only to registrations with `messages` on, RSVP reminders only to those with `rsvpEvents` on, and League management notices (Umpire Management Notifications) only to those with `leagueManagement` on. `messages` and `rsvpEvents` left out are off; `leagueManagement` left out is on. Each person keeps the 20 registrations they posted most recently; a new one past that removes their least recently posted. The newer chat kinds the request names in `x-teamstation-chat-kinds` (`leagueUmpires`, `divisionStaff`, `divisionAllStaff`, `divisionAnnouncements`) are kept with the registration: a chat of such a kind wakes only registrations that named it, as only their app lists it.",
       requestBody: {
         required: true,
         content: {
@@ -570,7 +571,7 @@ const graphqlPaths = {
     post: {
       security: [{ bearer: [] }],
       summary:
-        'Read teams, games, players, seasons and stat lines with one GraphQL query',
+        'Read teams, games, players, divisions and stat lines with one GraphQL query',
       description: `Read-only: the schema has a query type and no mutation or subscription. Each field is read from the REST route that serves it, as you, so a field holds exactly what that route gives you — a short name where you may not see the full one, a game’s non-member view, a stat line only for a game you may open — and a field that route refuses is an error, with its status in \`extensions.status\`, and null. Introspection is open. An API key needs any read permission to send a query, and each field’s own family to read it. At most ${MAX_QUERY_LENGTH} characters, ${MAX_DEPTH} levels deep and ${MAX_READS} route reads a query.`,
       requestBody: {
         required: true,
@@ -671,7 +672,7 @@ const accountPaths = {
       security: [{ bearer: [] }],
       summary: 'Delete your account (signed-in sessions only)',
       description:
-        'Irrecoverable. For the account and every account merged into it: renames it "Deleted user", which every play, highlight, lineup, scoreboard and notification naming it reads, none keeping a copy; removes its email addresses, password, uploaded pictures, bats and throws, walk-up songs, family links, roles, follows, tags, notifications and push addresses; spends pending sign-in codes; marks it deleted, which keeps it disabled for good; and revokes its sessions, tokens, grants and stream keys. Plays, stats, roster places, RSVPs and import ids stay, under that name. Refused for the last node administrator and for the last effective administrator of a team, season or league, naming every such group.',
+        'Irrecoverable. For the account and every account merged into it: renames it "Deleted user", which every play, highlight, lineup, scoreboard and notification naming it reads, none keeping a copy; removes its email addresses, password, uploaded pictures, bats and throws, walk-up songs, family links, roles, follows, tags, notifications and push addresses; spends pending sign-in codes; marks it deleted, which keeps it disabled for good; and revokes its sessions, tokens, grants and stream keys. Plays, stats, roster places, RSVPs and import ids stay, under that name. Refused for the last node administrator and for the last effective administrator of a team, division or league, naming every such group.',
       responses: {
         204: { description: 'Deleted' },
         409: {
@@ -991,7 +992,7 @@ const schedulePageParams = [
   }
 ]
 
-/** What a schedule's rows take beside its page, on a team or a season. */
+/** What a schedule's rows take beside its page, on a team or a division. */
 const scheduleListParams = [
   {
     name: 'when',
@@ -1375,7 +1376,7 @@ const scopeTypeParam = {
   name: 'scopeType',
   in: 'path',
   required: true,
-  schema: { type: 'string', enum: ['league', 'season', 'team'] }
+  schema: { type: 'string', enum: ['league', 'division', 'team'] }
 }
 const scopeIdParam = {
   name: 'scopeId',
@@ -1412,7 +1413,7 @@ const kindParam = {
   name: 'kind',
   in: 'path',
   required: true,
-  schema: { type: 'string', enum: ['league', 'season', 'team'] }
+  schema: { type: 'string', enum: ['league', 'division', 'team'] }
 }
 const idParam = {
   name: 'id',
@@ -1531,7 +1532,7 @@ const pictureAnswer = {
 /** How both picture routes are described, after their first line. */
 const pictureRules =
   '**Who may call:** an administrator of the team (set on the team, its ' +
-  'season or its league, or its owner or manager) or a site ' +
+  'division or its league, or its owner or manager) or a site ' +
   'administrator. Anyone else gets 403; a team the caller cannot see gets ' +
   '404.\n\n' +
   '**The body:** `image` `{contentType, base64}` and `source` (`import` or ' +
@@ -2162,7 +2163,7 @@ const gumboSchemas = {
           '`launchAngle` is the angle the scorer dragged on the field. ' +
           '`totalDistance` and `coordinates` are where the scorer put the ' +
           "ball, sized by the game's fence distance (`fenceDistanceFt` on " +
-          '`GET /games/{gameId}`, 200 feet unless the game, its season or ' +
+          '`GET /games/{gameId}`, 200 feet unless the game, its division or ' +
           'its league says otherwise). Radar launchSpeed is mph, only for fair balls in play; a ' +
           'dictated angle, the untouched default, or one estimated from a ' +
           'trajectory alone stays in the `teamStation` record.',
@@ -2364,7 +2365,15 @@ export function openApiDocument(version: string): OpenApiDocument {
         'answers with the same shape, and every request and response is ' +
         'checked by a cleaner on both sides. Requests share account and IP rate limits. ' +
         'A 429 rateLimited response from the API traffic limiter gives the wait in ' +
-        'seconds in Retry-After and details.retryAfterSec.'
+        'seconds in Retry-After and details.retryAfterSec. ' +
+        `A request whose x-teamstation-protocol header names a protocol below ${MINIMUM_APP_PROTOCOL}, ` +
+        'from an app older than divisions, answers 503 unavailable with ' +
+        'details.reason updateRequired, except the live-scoring routes such an ' +
+        'app needs to finish a game: POST and GET /games/{gameId}/events, ' +
+        'POST /games/{gameId}/lineups, PUT /games/{gameId}/unroster, ' +
+        'POST /games/{gameId}/swap-sides, PUT and DELETE ' +
+        '/games/{gameId}/tags/{targetId}, and GET /time. A request without ' +
+        'the header, as an API key or a script sends, is not held to it.'
     },
     servers: [{ url: '/api/v1' }],
     components: {
@@ -2629,11 +2638,11 @@ export function openApiDocument(version: string): OpenApiDocument {
         BattingRow: battingSchema,
         PitchingRow: pitchingSchema,
         StandingsRow: standingsSchema,
-        SeasonStats: {
+        DivisionStats: {
           type: 'object',
-          required: ['seasonId', 'batting', 'pitching'],
+          required: ['divisionId', 'batting', 'pitching'],
           properties: {
-            seasonId: { type: 'string' },
+            divisionId: { type: 'string' },
             batting: {
               type: 'array',
               items: { $ref: '#/components/schemas/BattingRow' }
@@ -2847,7 +2856,7 @@ export function openApiDocument(version: string): OpenApiDocument {
           type: 'object',
           required: ['id', 'code', 'url', 'scopeType', 'scopeId', 'uses'],
           description:
-            'A standing offer to let somebody watch a league, a season or a ' +
+            'A standing offer to let somebody watch a league, a division or a ' +
             'team. `url` is the address to hand out, which is the same ' +
             '`/i/<code>` path PeerTube used so that links already in ' +
             'mailboxes keep working.',
@@ -2855,7 +2864,7 @@ export function openApiDocument(version: string): OpenApiDocument {
             id: { type: 'string' },
             code: { type: 'string' },
             url: { type: 'string' },
-            scopeType: { type: 'string', enum: ['league', 'season', 'team'] },
+            scopeType: { type: 'string', enum: ['league', 'division', 'team'] },
             scopeId: { type: 'string' },
             label: { type: ['string', 'null'] },
             maxUses: { type: ['integer', 'null'] },
@@ -2885,7 +2894,7 @@ export function openApiDocument(version: string): OpenApiDocument {
               type: 'object',
               required: ['kind', 'id', 'name'],
               properties: {
-                kind: { type: 'string', enum: ['league', 'season', 'team'] },
+                kind: { type: 'string', enum: ['league', 'division', 'team'] },
                 id: { type: 'string' },
                 name: { type: 'string' }
               }
@@ -2910,7 +2919,7 @@ export function openApiDocument(version: string): OpenApiDocument {
               type: 'array',
               items: { $ref: '#/components/schemas/ScopeGrant' }
             },
-            seasons: {
+            divisions: {
               type: 'array',
               items: { $ref: '#/components/schemas/ScopeGrant' }
             },
@@ -2936,7 +2945,7 @@ export function openApiDocument(version: string): OpenApiDocument {
                 properties: {
                   kind: {
                     type: 'string',
-                    enum: ['league', 'season', 'team']
+                    enum: ['league', 'division', 'team']
                   },
                   id: { type: 'string' },
                   name: { type: 'string' }
@@ -3168,7 +3177,7 @@ export function openApiDocument(version: string): OpenApiDocument {
             'videographer'
           ],
           description:
-            'What somebody may do on a league, season or team and everything ' +
+            'What somebody may do on a league, division or team and everything ' +
             'inside it. `admin` holds every flag without having one set. ' +
             '`assistant` may do everything `coach` may, and `scorekeeper` ' +
             'everything `songkeeper` may.'
@@ -3219,16 +3228,16 @@ export function openApiDocument(version: string): OpenApiDocument {
           required: [
             'teamId',
             'teamName',
-            'seasonId',
-            'seasonName',
-            'seasonYear',
+            'divisionId',
+            'divisionName',
+            'divisionYear',
             'jersey',
             'positions',
             'current',
             'logoUrl'
           ],
           description:
-            'A team a player has played for, once for each season it is in, ' +
+            'A team a player has played for, once for each division it is in, ' +
             'belongs to or played in. `jersey` and `positions` are their ' +
             'membership’s, null and empty on a team they only have stats ' +
             'for. `current` is whether they are a player on it now, under any ' +
@@ -3236,9 +3245,9 @@ export function openApiDocument(version: string): OpenApiDocument {
           properties: {
             teamId: { type: 'string' },
             teamName: { type: 'string' },
-            seasonId: { type: ['string', 'null'] },
-            seasonName: { type: ['string', 'null'] },
-            seasonYear: { type: ['integer', 'null'] },
+            divisionId: { type: ['string', 'null'] },
+            divisionName: { type: ['string', 'null'] },
+            divisionYear: { type: ['integer', 'null'] },
             jersey: { type: ['string', 'null'] },
             positions: { type: 'array', items: { type: 'string' } },
             current: { type: 'boolean' },
@@ -3270,8 +3279,8 @@ export function openApiDocument(version: string): OpenApiDocument {
           ],
           description:
             'One person on a team\u2019s roster. Somebody listed without a ' +
-            'membership of the team (staff given their role on its season ' +
-            'or league, a member of its season or league, a guardian of one ' +
+            'membership of the team (staff given their role on its division ' +
+            'or league, a member of its division or league, a guardian of one ' +
             'of its players, or a follower) has `role` `member`, `isPlayer` ' +
             'false, no jersey, no positions and no walk-up song.',
           properties: {
@@ -3352,10 +3361,10 @@ export function openApiDocument(version: string): OpenApiDocument {
               ],
               description:
                 'The first that fits: `admin` (owner, manager, or the ' +
-                'admin role on the team, its season or its league), ' +
+                'admin role on the team, its division or its league), ' +
                 '`staff` (any role flag there), `player`, `family` (a ' +
                 'guardian of one of its players), `spectator` (a member of ' +
-                'the team, its season or its league), `follower` (follows ' +
+                'the team, its division or its league), `follower` (follows ' +
                 'the team, or a team merged into it).'
             },
             isHeadCoach: {
@@ -3367,7 +3376,7 @@ export function openApiDocument(version: string): OpenApiDocument {
               type: 'array',
               items: { $ref: '#/components/schemas/RoleFlag' },
               description:
-                'The flags given on the team, its season or its league, in ' +
+                'The flags given on the team, its division or its league, in ' +
                 'flag order. Implied roles are not listed.'
             },
             inheritedFrom: {
@@ -3376,15 +3385,15 @@ export function openApiDocument(version: string): OpenApiDocument {
                 '`staffRoles`, or for a spectator `member`), the highest ' +
                 'level giving it when that is above the team: a team coach ' +
                 'who also coaches the league is `{ level: league, role: ' +
-                'coach }`, and a member of the team\u2019s season `{ level: ' +
-                'season, role: member }`. Null when the team gives it, and ' +
+                'coach }`, and a member of the team\u2019s division `{ level: ' +
+                'division, role: member }`. Null when the team gives it, and ' +
                 'for players, family and followers.',
               oneOf: [
                 {
                   type: 'object',
                   required: ['level', 'role'],
                   properties: {
-                    level: { type: 'string', enum: ['season', 'league'] },
+                    level: { type: 'string', enum: ['division', 'league'] },
                     role: {
                       oneOf: [
                         { $ref: '#/components/schemas/Role' },
@@ -3406,7 +3415,7 @@ export function openApiDocument(version: string): OpenApiDocument {
               type: 'array',
               items: { type: 'string' },
               description:
-                'On a season\u2019s or league\u2019s people list, the teams ' +
+                'On a division\u2019s or league\u2019s people list, the teams ' +
                 'a player plays on there. Absent from a team\u2019s roster.'
             },
             guardianOf: {
@@ -3434,14 +3443,14 @@ export function openApiDocument(version: string): OpenApiDocument {
           type: 'object',
           required: ['context', 'person', 'guardianOf', 'sections', 'viewer'],
           description:
-            'One person as a team, season or league sees them, for the ' +
+            'One person as a team, division or league sees them, for the ' +
             'profile opened from its people list.',
           properties: {
             context: {
               type: 'object',
               required: ['kind', 'id', 'name'],
               properties: {
-                kind: { type: 'string', enum: ['league', 'season', 'team'] },
+                kind: { type: 'string', enum: ['league', 'division', 'team'] },
                 id: { type: 'string' },
                 name: { type: 'string' }
               }
@@ -3477,7 +3486,7 @@ export function openApiDocument(version: string): OpenApiDocument {
               type: 'array',
               description:
                 'The players they guard who play now on a team the level ' +
-                'reaches (the team; any team of the season; any team of ' +
+                'reaches (the team; any team of the division; any team of ' +
                 'the league), each with the first such team by name.',
               items: {
                 type: 'object',
@@ -3493,8 +3502,8 @@ export function openApiDocument(version: string): OpenApiDocument {
             sections: {
               type: 'array',
               description:
-                'A team\u2019s profile: the team, all its seasons as one, ' +
-                'its league. A season\u2019s: the season and its league. A ' +
+                'A team\u2019s profile: the team, all its divisions as one, ' +
+                'its league. A division\u2019s: the division and its league. A ' +
                 'league\u2019s: the league. A level with no group is left ' +
                 'out. `roles` and `member` are what was given at that level ' +
                 'itself; `editable` is true only for the level the profile ' +
@@ -3513,7 +3522,7 @@ export function openApiDocument(version: string): OpenApiDocument {
                 properties: {
                   level: {
                     type: 'string',
-                    enum: ['league', 'season', 'team']
+                    enum: ['league', 'division', 'team']
                   },
                   groups: {
                     type: 'array',
@@ -3547,7 +3556,7 @@ export function openApiDocument(version: string): OpenApiDocument {
                     type: 'boolean',
                     description:
                       'A team section whose membership is a player. False ' +
-                      'on a season or league section, and on a team ' +
+                      'on a division or league section, and on a team ' +
                       'membership that is not a player.'
                   }
                 }
@@ -3612,7 +3621,7 @@ export function openApiDocument(version: string): OpenApiDocument {
           type: 'object',
           required: ['kind', 'id', 'name', 'roles'],
           properties: {
-            kind: { type: 'string', enum: ['league', 'season', 'team'] },
+            kind: { type: 'string', enum: ['league', 'division', 'team'] },
             id: { type: 'string' },
             name: { type: 'string' },
             roles: {
@@ -3659,7 +3668,7 @@ export function openApiDocument(version: string): OpenApiDocument {
             scope: {
               type: 'object',
               properties: {
-                kind: { type: 'string', enum: ['league', 'season', 'team'] },
+                kind: { type: 'string', enum: ['league', 'division', 'team'] },
                 id: { type: 'string' },
                 name: { type: 'string' },
                 safesportLao: {
@@ -3676,7 +3685,7 @@ export function openApiDocument(version: string): OpenApiDocument {
                 'The levels around this one, named, so a tick can say which',
               properties: {
                 leagues: { type: 'array', items: namedThing },
-                seasons: { type: 'array', items: namedThing },
+                divisions: { type: 'array', items: namedThing },
                 teams: { type: 'array', items: namedThing }
               }
             },
@@ -4404,7 +4413,7 @@ export function openApiDocument(version: string): OpenApiDocument {
           summary: 'What the caller may do, team by team',
           description:
             'Every team on which the caller holds any role, with the roles ' +
-            'they hold there: set on the team, carried down from its season ' +
+            'they hold there: set on the team, carried down from its division ' +
             'or league, every role on a team they administer, and ' +
             '`songkeeper` wherever they are `scorekeeper`. A site ' +
             'admin holds every role on every team. `guardianOf` lists the ' +
@@ -4445,7 +4454,7 @@ export function openApiDocument(version: string): OpenApiDocument {
         get: {
           summary: 'The lists Home shows',
           description:
-            'Teams, seasons, and leagues the caller has a tie to, apart ' +
+            'Teams, divisions, and leagues the caller has a tie to, apart ' +
             'from the site-admin flag. A direct tie on the row itself ' +
             '(a staff flag, a membership, a follow, or a team a guarded ' +
             'player plays on now) comes before a row reached only by ' +
@@ -4454,9 +4463,9 @@ export function openApiDocument(version: string): OpenApiDocument {
             'then name, then id. Each entry has `direct` and `source` ' +
             '(`member` or `follow`). A follow whose group is gone is left ' +
             'out. The five-row window is the client\u2019s. A member ' +
-            'season carries `leagueId` and `leaguePictureUrl`, its ' +
+            'division carries `leagueId` and `leaguePictureUrl`, its ' +
             'league\u2019s signed picture (null without one), as a followed ' +
-            'season\u2019s public group does.',
+            'division\u2019s public group does.',
           security: [{ bearer: [] }],
           responses: {
             200: {
@@ -4465,10 +4474,10 @@ export function openApiDocument(version: string): OpenApiDocument {
                 'application/json': {
                   schema: {
                     type: 'object',
-                    required: ['teams', 'seasons', 'leagues'],
+                    required: ['teams', 'divisions', 'leagues'],
                     properties: {
                       teams: { type: 'array', items: { type: 'object' } },
-                      seasons: { type: 'array', items: { type: 'object' } },
+                      divisions: { type: 'array', items: { type: 'object' } },
                       leagues: { type: 'array', items: { type: 'object' } }
                     }
                   }
@@ -4485,7 +4494,7 @@ export function openApiDocument(version: string): OpenApiDocument {
           description:
             'At most three games, across every team, on either side of which ' +
             'the caller was given the scorekeeper role as such (on the team, ' +
-            'its season or its league; administering a team gives none), ' +
+            'its division or its league; administering a team gives none), ' +
             'that the caller may see and score in full and that start within ' +
             'the next 96 hours, soonest first, ties by id. A game named in ' +
             '`held` that has started stays while under six hours past its ' +
@@ -4557,16 +4566,16 @@ export function openApiDocument(version: string): OpenApiDocument {
       '/me/affiliations': {
         get: {
           summary:
-            'The leagues, seasons, teams and players the caller belongs to',
+            'The leagues, divisions, teams and players the caller belongs to',
           description:
-            'Each league, season and team the caller holds a tie to on the ' +
-            'group itself, and nothing a league or season carries down: ' +
+            'Each league, division and team the caller holds a tie to on the ' +
+            'group itself, and nothing a league or division carries down: ' +
             '`roles` (`admin` and the staff flags set there, with ' +
             '`headCoach`), `player` (plays on the team), `member` (a ' +
             'membership with no role) and `following` (the signed-in ' +
             'account follows it). Owners and managers of a team are ' +
             '`admin`. Merged and external teams are left out. Groups come ' +
-            'leagues, seasons, then teams, each by name. `players` are the ' +
+            'leagues, divisions, then teams, each by name. `players` are the ' +
             'players the caller is a guardian of, by the short name the ' +
             'roster gives them, with the names of the teams they play on now.',
           security: [{ bearer: [] }],
@@ -4596,7 +4605,7 @@ export function openApiDocument(version: string): OpenApiDocument {
                           properties: {
                             kind: {
                               type: 'string',
-                              enum: ['league', 'season', 'team']
+                              enum: ['league', 'division', 'team']
                             },
                             id: { type: 'string' },
                             group: { type: 'object' },
@@ -4666,19 +4675,20 @@ export function openApiDocument(version: string): OpenApiDocument {
       },
       '/teams': {
         get: {
-          summary: 'The teams this person belongs to, or a season\u2019s teams',
+          summary:
+            'The teams this person belongs to, or a division\u2019s teams',
           description:
-            'Without `season`: regular teams only, never an opponent from ' +
-            'outside a season. A site administrator gets every team; anybody ' +
+            'Without `division`: regular teams only, never an opponent from ' +
+            'outside a division. A site administrator gets every team; anybody ' +
             'else the teams they may see.\n\n' +
-            '`season` may be repeated, and lists the teams of those seasons ' +
+            '`division` may be repeated, and lists the teams of those divisions ' +
             'instead, whoever the caller belongs to: its regular teams, and ' +
             'with `kind=external` or `kind=any` the placeholder teams on either ' +
-            'side of its games (`kind=external` lists only those). A season ' +
+            'side of its games (`kind=external` lists only those). A division ' +
             'the caller can neither see nor schedule games in answers 404. A ' +
             'merged team is listed as the team it was merged into, and each ' +
             'team once. `kind` defaults to `full`; any other value needs ' +
-            '`season` (400 `kind needs season`).\n\n' +
+            '`division` (400 `kind needs division`).\n\n' +
             'Each team carries `externalIds`, the ids other systems know it ' +
             'by (any system or kind), sorted, and `kind`, `full` or ' +
             '`external`. `externalId` may be repeated, and narrows the list ' +
@@ -4691,7 +4701,7 @@ export function openApiDocument(version: string): OpenApiDocument {
               in: 'query',
               schema: { type: 'string', default: '' },
               description:
-                'With hasVideo: case-insensitive public name substring; omitted: all. Results add optional videoSeason {name, leagueName}, null without a season, from the latest accessible recorded game; latestVideoAt is the newest visible upload time and videoRelationship is member (including guardian), following, admin, or other, in that priority order.'
+                'With hasVideo: case-insensitive public name substring; omitted: all. Results add optional videoDivision {name, leagueName}, null without a division, from the latest accessible recorded game; latestVideoAt is the newest visible upload time and videoRelationship is member (including guardian), following, admin, or other, in that priority order.'
             },
             {
               name: 'limit',
@@ -4719,7 +4729,7 @@ export function openApiDocument(version: string): OpenApiDocument {
               description:
                 'Public discovery by group name, city or region; used with ' +
                 'view=public. Each public team row also carries ' +
-                '`seasonNames`, the seasons it is in, newest first, and ' +
+                '`divisionNames`, the divisions it is in, newest first, and ' +
                 '`staffNames`, its staff as public short names (`First L.`), ' +
                 'coaches first; nobody who has not named themselves yet.'
             },
@@ -4729,21 +4739,21 @@ export function openApiDocument(version: string): OpenApiDocument {
               schema: { type: 'string', maxLength: 120 },
               description:
                 'Suggests the teams a game against this team is likely to ' +
-                'be with, at most 50: the same season, the same league, ' +
+                'be with, at most 50: the same division, the same league, ' +
                 'opponents within six months, then the same region, each ' +
                 'team once and never this one or a merged team. Needs ' +
                 '`view=public` (400) and an empty `query` (400 `relatedTeam ' +
-                'and relatedSeason do not combine with query`); an unknown ' +
+                'and relatedDivision do not combine with query`); an unknown ' +
                 'team answers 404. Leaving it out keeps the search.'
             },
             {
-              name: 'relatedSeason',
+              name: 'relatedDivision',
               in: 'query',
               schema: { type: 'string', maxLength: 120 },
               description:
-                'Suggests around this season as well, or alone: its teams ' +
+                'Suggests around this division as well, or alone: its teams ' +
                 'first, then its league\u2019s. The same rules as ' +
-                '`relatedTeam`; an unknown season answers 404.'
+                '`relatedTeam`; an unknown division answers 404.'
             },
             {
               name: 'externalId',
@@ -4754,13 +4764,13 @@ export function openApiDocument(version: string): OpenApiDocument {
               description: "Another service's ids for the team"
             },
             {
-              name: 'season',
+              name: 'division',
               in: 'query',
               schema: { type: 'array', items: { type: 'string' } },
               style: 'form',
               explode: true,
               description:
-                'Seasons whose teams to list. Leaving it out lists the ' +
+                'Divisions whose teams to list. Leaving it out lists the ' +
                 'teams this person belongs to.'
             },
             {
@@ -4772,8 +4782,8 @@ export function openApiDocument(version: string): OpenApiDocument {
                 default: 'full'
               },
               description:
-                'Which teams of the seasons: their own, the placeholder teams ' +
-                'their games were played against, or both. Needs `season` ' +
+                'Which teams of the divisions: their own, the placeholder teams ' +
+                'their games were played against, or both. Needs `division` ' +
                 'unless `full`.'
             }
           ],
@@ -4786,19 +4796,19 @@ export function openApiDocument(version: string): OpenApiDocument {
         },
         post: {
           summary:
-            'Make a team, standalone or in a season, known by external ids',
+            'Make a team, standalone or in a division, known by external ids',
           description:
             '**Who may call:** anybody signed in. The caller becomes the ' +
-            'administrator of the team, and of a season the call makes, and, ' +
+            'administrator of the team, and of a division the call makes, and, ' +
             'unless they are a site administrator, the team\u2019s owner, so ' +
             'it lists among their teams. ' +
-            'Putting the team in an existing season takes an administrator ' +
-            'of that season or its league, or a site administrator.\n\n' +
-            '**The body:** `name` is trimmed and 1-100 characters. `season` ' +
-            'is optional; without it the team is standalone, in no season. ' +
-            'It is `{id}`, an existing season (404 when there is none, 403 ' +
+            'Putting the team in an existing division takes an administrator ' +
+            'of that division or its league, or a site administrator.\n\n' +
+            '**The body:** `name` is trimmed and 1-100 characters. `division` ' +
+            'is optional; without it the team is standalone, in no division. ' +
+            'It is `{id}`, an existing division (404 when there is none, 403 ' +
             'when the caller does not administer it or its league), or ' +
-            '`{name, year}`: the first season with that name in that year, ' +
+            '`{name, year}`: the first division with that name in that year, ' +
             'ignoring case and outer spaces, that the caller administers, ' +
             'else a new one in no league. `name` is ' +
             '1-100 characters after trimming and `year` a whole year from ' +
@@ -4808,14 +4818,14 @@ export function openApiDocument(version: string): OpenApiDocument {
             '**What it does:** when any of the external ids (the same ' +
             'system, kind and id) already names a team the caller can see, ' +
             'nothing is made and the answer is 200 with that team (the one ' +
-            'it was merged into, if it was) and `season: null`. The ' +
+            'it was merged into, if it was) and `division: null`. The ' +
             'body\u2019s other ids nothing holds are recorded on it only when ' +
             'the caller administers it. An id on a ' +
             'team the caller cannot see, or on something other than a team, ' +
             'is 409, and nothing is made. Otherwise, in one transaction, a ' +
-            'regular team is made, put in the season, and given the ids, and ' +
-            'the answer is 201 with the season and whether this call made ' +
-            'it, or `season: null` for a standalone team.',
+            'regular team is made, put in the division, and given the ids, and ' +
+            'the answer is 201 with the division and whether this call made ' +
+            'it, or `division: null` for a standalone team.',
           security: [{ bearer: [] }],
           requestBody: {
             required: true,
@@ -4826,7 +4836,7 @@ export function openApiDocument(version: string): OpenApiDocument {
                   required: ['name'],
                   properties: {
                     name: { type: 'string', minLength: 1, maxLength: 100 },
-                    season: {
+                    division: {
                       nullable: true,
                       oneOf: [
                         {
@@ -4881,12 +4891,12 @@ export function openApiDocument(version: string): OpenApiDocument {
                 'application/json': {
                   schema: {
                     type: 'object',
-                    required: ['id', 'name', 'created', 'season'],
+                    required: ['id', 'name', 'created', 'division'],
                     properties: {
                       id: { type: 'string' },
                       name: { type: 'string' },
                       created: { type: 'boolean', enum: [false] },
-                      season: { type: 'null' }
+                      division: { type: 'null' }
                     }
                   }
                 }
@@ -4894,18 +4904,18 @@ export function openApiDocument(version: string): OpenApiDocument {
             },
             201: {
               description:
-                'The team was made, in this season or, with `season: null`, ' +
+                'The team was made, in this division or, with `division: null`, ' +
                 'standalone',
               content: {
                 'application/json': {
                   schema: {
                     type: 'object',
-                    required: ['id', 'name', 'created', 'season'],
+                    required: ['id', 'name', 'created', 'division'],
                     properties: {
                       id: { type: 'string' },
                       name: { type: 'string' },
                       created: { type: 'boolean', enum: [true] },
-                      season: {
+                      division: {
                         type: 'object',
                         nullable: true,
                         required: ['id', 'name', 'year', 'created'],
@@ -4965,9 +4975,9 @@ export function openApiDocument(version: string): OpenApiDocument {
             '**Who may call:** a signed-in human administrator of the team, ' +
             'directly or through a true management parent, or a node admin. A plain ' +
             'member or parent gets 403; a team the caller can ' +
-            'neither see nor administer gets 404. A season or league admin ' +
+            'neither see nor administer gets 404. A division or league admin ' +
             'must administer both proposed participating teams ' +
-            'to publish a mutating row immediately; the hosting season is no additional consent side. Otherwise the row is ' +
+            'to publish a mutating row immediately; the hosting division is no additional consent side. Otherwise the row is ' +
             '`forbidden`: Additional approval is required; use game proposals. ' +
             'All identity, game, external-ID and audit changes for that row roll back. ' +
             'Until ownership setup is complete, mutating rows are refused; ' +
@@ -4981,16 +4991,16 @@ export function openApiDocument(version: string): OpenApiDocument {
             'matched one, `opponent` may change the opponent and `side` may ' +
             'swap the sides (below). ' +
             '`startAt` is required, an ISO 8601 date-time with `Z` or an ' +
-            'offset. On new rows an explicit `seasonId` may name an authorized ' +
+            'offset. On new rows an explicit `divisionId` may name an authorized ' +
             'host even for nonmembers and dates outside its reference range. ' +
-            'Omission selects only an unambiguous eligible active season by ' +
+            'Omission selects only an unambiguous eligible active division by ' +
             'the request calendar day, then year; overlaps require an explicit ID. ' +
-            'A held legacy row retains its stored season. Use game proposals ' +
+            'A held legacy row retains its stored division. Use game proposals ' +
             'for outside games (explicit null) or host changes. ' +
             '`venue` (at most 200 characters) and `status` (`scheduled` ' +
             'or `cancelled`) are optional; omitted, a held game keeps its own. ' +
             '`fenceDistanceFt` (whole feet, 1 to 600) is optional too: ' +
-            "omitted, a new game is played to its season's or league's " +
+            "omitted, a new game is played to its division's or league's " +
             'fence and a held game keeps its own, as does one with plays. ' +
             '`externalId` is optional `{system, id, kind?}`, with `system` and ' +
             '`kind` matching `^[a-z][a-zA-Z0-9]{0,31}$` and `kind` defaulting ' +
@@ -5007,14 +5017,14 @@ export function openApiDocument(version: string): OpenApiDocument {
             'at-bat under way), its home and away teams swap, their scores ' +
             'with them, and the row is `updated`. A game with plays, or ' +
             'between two regular teams, keeps its sides, and the row is ' +
-            'answered by its other fields. The season never changes, and a ' +
+            'answered by its other fields. The division never changes, and a ' +
             'game matched by time rather than by id keeps its sides. ' +
-            'Without a match, a game in the same season ' +
+            'Without a match, a game in the same division ' +
             'between the same two teams at the same time takes the id. ' +
             'Otherwise the row creates a game. A row without `externalId` ' +
             'always creates one. An opponent named by `name` is a team of the ' +
-            'season with that name, else the oldest placeholder team of that ' +
-            'name, else a new placeholder team with explicit host-season custody. ' +
+            'division with that name, else the oldest placeholder team of that ' +
+            'name, else a new placeholder team with explicit host-division custody. ' +
             'An existing placeholder team retains its custodian and requires that ' +
             'custodian approval. A withdrawn game cannot be restored or revised. ' +
             'Unchanged retries do not require fresh counterpart consent; new ' +
@@ -5060,7 +5070,7 @@ export function openApiDocument(version: string): OpenApiDocument {
             "takes no id. So does a `name` that is this team's own. A " +
             "`name` that is the opponent's changes nothing, whatever team " +
             "holds the row's id. Otherwise the row's opponent is found by " +
-            'its id, as above, then by its `name`: a team of the season or ' +
+            'its id, as above, then by its `name`: a team of the division or ' +
             'a placeholder team of that name, else a new placeholder team. A ' +
             '`{teamId}` naming the opponent changes nothing; naming another ' +
             "team moves the game to it. When the row's id is held by the game's " +
@@ -5079,12 +5089,12 @@ export function openApiDocument(version: string): OpenApiDocument {
             'at-bat under way) keeps its opponent, and the row is answered by ' +
             'its other fields; `GET /events` marks such a game, and one ' +
             'between two regular teams, `opponentFixed`. A move onto a regular ' +
-            'team already playing this team in the same season at the ' +
+            'team already playing this team in the same division at the ' +
             "game's time or the row's is a `conflict`: `<team> already has " +
             'this game`.\n\n' +
             '**Answers:** `result` is `created`, `updated`, `unchanged` or ' +
             "`error`, with `gameId` and the game's `status` after the row. " +
-            'Error codes: `invalid`, `notFound`, `conflict`, `noSeason`, ' +
+            'Error codes: `invalid`, `notFound`, `conflict`, `noDivision`, ' +
             '`forbidden`.',
           security: [{ bearer: [] }],
           parameters: [teamIdParam],
@@ -5113,7 +5123,7 @@ export function openApiDocument(version: string): OpenApiDocument {
                           timezone: {
                             type: 'string',
                             description:
-                              'Valid IANA timezone, retained on update when omitted; defaults to the hosting season timezone or UTC on creation.'
+                              'Valid IANA timezone, retained on update when omitted; defaults to the hosting division timezone or UTC on creation.'
                           },
                           opponent: {
                             oneOf: [
@@ -5163,7 +5173,7 @@ export function openApiDocument(version: string): OpenApiDocument {
                           },
                           side: { type: 'string', enum: ['home', 'away'] },
                           startAt: { type: 'string', format: 'date-time' },
-                          seasonId: { type: 'string' },
+                          divisionId: { type: 'string' },
                           venue: {
                             type: 'string',
                             nullable: true,
@@ -5248,7 +5258,7 @@ export function openApiDocument(version: string): OpenApiDocument {
                                     'invalid',
                                     'notFound',
                                     'conflict',
-                                    'noSeason',
+                                    'noDivision',
                                     'forbidden'
                                   ]
                                 },
@@ -5287,7 +5297,7 @@ export function openApiDocument(version: string): OpenApiDocument {
             'answers each row in order. Each row is a person another system ' +
             'knows by `externalId`.\n\n' +
             '**Who may call:** an administrator of the team (set on the ' +
-            'team, its season or its league, or its owner or manager) or a ' +
+            'team, its division or its league, or its owner or manager) or a ' +
             'site administrator. Anyone else gets 403; a team the caller ' +
             'cannot see gets 404. A person an external id already names, ' +
             'and who is not on the team, joins as any existing player does: ' +
@@ -5405,7 +5415,7 @@ export function openApiDocument(version: string): OpenApiDocument {
             'ever taken away. Add the players first, so guardian links find ' +
             'them.\n\n' +
             '**Who may call:** an administrator of the team (set on the ' +
-            'team, its season or its league, or its owner or manager) or a ' +
+            'team, its division or its league, or its owner or manager) or a ' +
             'site administrator. Anyone else gets 403; a team the caller ' +
             'cannot see gets 404.\n\n' +
             '**A row:** `firstName` and `lastName` (trimmed, at most 100 ' +
@@ -5627,7 +5637,7 @@ export function openApiDocument(version: string): OpenApiDocument {
           summary: 'One game and its videos',
           description:
             '`fenceDistanceFt` is the fence the game is played to, in feet: ' +
-            "the game's own, else its season's, else that season's " +
+            "the game's own, else its division's, else that division's " +
             "league's, else 200. A game with plays keeps the fence it had " +
             'when they began. `canScore` is whether the caller may post its ' +
             'plays: a scorekeeper of either team, which every admin of it ' +
@@ -5637,7 +5647,7 @@ export function openApiDocument(version: string): OpenApiDocument {
             'assists (the coach or assistant flag, which every admin of the ' +
             'team holds), and so whose lineup they may save. ' +
             '`assignedRoles` lists the caller’s roles by `away` and `home`, ' +
-            'including season/league inheritance but excluding implied privileges. ' +
+            'including division/league inheritance but excluding implied privileges. ' +
             'It filters hero actions only; authorization flags remain unchanged. ' +
             '`scoreboard` is `{ open, mayOverride }`: ' +
             "whether the game's scoreboard is open, and whether the caller " +
@@ -5732,15 +5742,15 @@ export function openApiDocument(version: string): OpenApiDocument {
           description:
             'Whole feet, 1 to 600, from home plate to the fence, which ' +
             "sizes the ball's `totalDistance` and `coordinates` on the " +
-            "game's plays. `null` clears the game's own, so its season's, " +
+            "game's plays. `null` clears the game's own, so its division's, " +
             "its league's or 200 feet applies. The fence is fixed once the " +
             'game has plays, whatever its status: the post that stores its ' +
             "first keeps the fence they were sized by (the post's " +
             '`fenceDistanceFt`, else the one the game resolves to then), ' +
-            'whatever its season or league later sets, and this answers 409 ' +
+            'whatever its division or league later sets, and this answers 409 ' +
             'while the game has plays. **Who may call:** ' +
             'a site admin, an admin of either team (an admin `scope_roles` ' +
-            "team row, or its owner or manager), or an admin of the game's season " +
+            "team row, or its owner or manager), or an admin of the game's division " +
             'or its league. Anybody else who can see the game gets 403; a ' +
             'game the caller cannot see, or that does not exist, 404.',
           security: [{ bearer: [] }],
@@ -6014,7 +6024,7 @@ export function openApiDocument(version: string): OpenApiDocument {
             'in play; otherwise it is `scheduled`. Cancelled games stay cancelled. ' +
             "The post that stores a game's first plays, whatever its status, " +
             'fixes its fence at the `fenceDistanceFt` it gives, else the one ' +
-            'the game resolves to then, so a later season or league change ' +
+            'the game resolves to then, so a later division or league change ' +
             'never resizes its plays. ' +
             'The stats builder counts batting and pitching lines from these ' +
             'plays. Every counted play needs `about.inning`, ' +
@@ -6033,7 +6043,7 @@ export function openApiDocument(version: string): OpenApiDocument {
             'lacks a required field is still stored: the builder marks the ' +
             'game `incomplete` with the reason and leaves any earlier ' +
             '`game_player_stats` rows untouched. **Who may call:** a ' +
-            'scorekeeper of either team, set on the team, its season or its ' +
+            'scorekeeper of either team, set on the team, its division or its ' +
             'league, which every admin of them is, and a site admin. Anybody ' +
             'else who can see the game gets 403. Tagged activity edits that ' +
             'cannot be disambiguated without structured event identities return ' +
@@ -7426,7 +7436,7 @@ export function openApiDocument(version: string): OpenApiDocument {
           ],
           responses: {
             200: {
-              description: 'The person, with `teams` newest season first',
+              description: 'The person, with `teams` newest division first',
               content: {
                 'application/json': {
                   schema: {
@@ -7506,13 +7516,13 @@ export function openApiDocument(version: string): OpenApiDocument {
             'Every figure is a sum of that player\u2019s per-game stat lines, ' +
             'so a total here and a line in a box score are the same rows ' +
             'added up differently. Unfiltered is a career. The answer carries ' +
-            'the seasons, teams and years there are to choose from, which is ' +
+            'the divisions, teams and years there are to choose from, which is ' +
             'what the filter on the page offers. `rates.era` is earned runs ' +
-            "per game, a game being the season's or league's ERA innings " +
+            "per game, a game being the division's or league's ERA innings " +
             '(six unless set), and is absent for a pitcher with no outs. ' +
             '`splits`, last in the answer, holds the rows the totals are ' +
             'the sum of: `by` `team` for a career, one row per team; `by` ' +
-            '`game` under a season, team or year, one row per game with its ' +
+            '`game` under a division, team or year, one row per game with its ' +
             'opponent and side. Each of `splits.batting` and ' +
             '`splits.pitching` lists only rows with that kind of line, ' +
             'newest first, each `{ split, line }`, its rates worked out the ' +
@@ -7521,10 +7531,10 @@ export function openApiDocument(version: string): OpenApiDocument {
           parameters: [
             userIdParam,
             {
-              name: 'seasonId',
+              name: 'divisionId',
               in: 'query',
               schema: { type: 'string' },
-              description: 'Only games in this season'
+              description: 'Only games in this division'
             },
             {
               name: 'teamId',
@@ -7555,7 +7565,7 @@ export function openApiDocument(version: string): OpenApiDocument {
             'the next page, and `withoutVideo` counts plays read for the page ' +
             'that no recording covers. A page is full unless the list ends ' +
             'or 500 plays were read for it, so a short page can still have a ' +
-            '`nextBefore`, and only a null one ends the list. `seasonId`, `teamId` and `year` ' +
+            '`nextBefore`, and only a null one ends the list. `divisionId`, `teamId` and `year` ' +
             'narrow the games the same way `/players/{userId}/stats` does, ' +
             'before the page is cut; `teamId` is the team the player played ' +
             'for. With none of them the answer is the career. Each highlight ' +
@@ -7577,10 +7587,10 @@ export function openApiDocument(version: string): OpenApiDocument {
               description: 'Page size; 20 unless set, never more than 50'
             },
             {
-              name: 'seasonId',
+              name: 'divisionId',
               in: 'query',
               schema: { type: 'string' },
-              description: 'Only games in this season'
+              description: 'Only games in this division'
             },
             {
               name: 'teamId',
@@ -7612,10 +7622,10 @@ export function openApiDocument(version: string): OpenApiDocument {
           parameters: [
             userIdParam,
             {
-              name: 'seasonId',
+              name: 'divisionId',
               in: 'query',
               schema: { type: 'string' },
-              description: 'Only this season'
+              description: 'Only this division'
             },
             {
               name: 'eventType',
@@ -7646,19 +7656,19 @@ export function openApiDocument(version: string): OpenApiDocument {
           }
         }
       },
-      '/seasons': {
-        ...(creationPaths(errorResponse)['/seasons'] as object),
+      '/divisions': {
+        ...(creationPaths(errorResponse)['/divisions'] as object),
         get: {
-          summary: 'The seasons you may watch',
+          summary: 'The divisions you may watch',
           description:
-            'Each season carries `startsOn` and `endsOn` (`YYYY-MM-DD`, or ' +
+            'Each division carries `startsOn` and `endsOn` (`YYYY-MM-DD`, or ' +
             'null), reference dates for sorting, independent of game dates. ' +
-            '`team` may be repeated, and narrows the list to the seasons ' +
-            'those teams play in. Asked that way, a season the caller may ' +
+            '`team` may be repeated, and narrows the list to the divisions ' +
+            'those teams play in. Asked that way, a division the caller may ' +
             'schedule games in counts as one they may see. Leaving it out ' +
-            'lists every season the caller may watch. `leagueId` is the ' +
-            'season\u2019s league or null, and `leaguePictureUrl` that ' +
-            'league\u2019s signed picture (null without one), which a season ' +
+            'lists every division the caller may watch. `leagueId` is the ' +
+            'division\u2019s league or null, and `leaguePictureUrl` that ' +
+            'league\u2019s signed picture (null without one), which a division ' +
             'with no `logoUrl` of its own is drawn with.',
           security: [{}, { bearer: [] }],
           parameters: [
@@ -7682,26 +7692,26 @@ export function openApiDocument(version: string): OpenApiDocument {
               schema: { type: 'array', items: { type: 'string' } },
               style: 'form',
               explode: true,
-              description: 'Teams whose seasons to list'
+              description: 'Teams whose divisions to list'
             }
           ],
           responses: {
             200: {
               description:
-                'Explicit season viewing grants are bounded to its games. Competition membership creates no private team or season scope.'
+                'Explicit division viewing grants are bounded to its games. Competition membership creates no private team or division scope.'
             },
             400: errorResponse,
             401: errorResponse
           }
         }
       },
-      '/seasons/{seasonId}/teams': {
+      '/divisions/{divisionId}/teams': {
         get: {
-          summary: "A season's teams",
+          summary: "A division's teams",
           security: [{ bearer: [] }],
           parameters: [
             {
-              name: 'seasonId',
+              name: 'divisionId',
               in: 'path',
               required: true,
               schema: { type: 'string' }
@@ -7710,24 +7720,24 @@ export function openApiDocument(version: string): OpenApiDocument {
           responses: {
             200: {
               description:
-                'Season-owned child teams, active competition members and canonical committed game participants, including placeholders and canceled historical participants. TeamSummary adds seasonCategory inSeason/exhibition/unscheduled and canViewPrivate matching private team endpoint visibility; parent-only teams without games and canceled-only participants are unscheduled. Membership/management links are never created by this read.'
+                'Division-owned child teams, active competition members and canonical committed game participants, including placeholders and canceled historical participants. TeamSummary adds divisionCategory inSeason/exhibition/unscheduled and canViewPrivate matching private team endpoint visibility; parent-only teams without games and canceled-only participants are unscheduled. Membership/management links are never created by this read.'
             },
             404: errorResponse
           }
         }
       },
-      '/seasons/{seasonId}/games': {
+      '/divisions/{divisionId}/games': {
         get: {
-          summary: "The games a season's public page shows",
+          summary: "The games a division's public page shows",
           description:
             'To anybody, signed in or not, and only with `public` and ' +
-            '`paged`: a member reads a season through `GET /events?season=…`. ' +
+            '`paged`: a member reads a division through `GET /events?division=…`. ' +
             '`counts` take in the whole public list. Without `public` the ' +
             'path answers 404.',
           security: [{}, { bearer: [] }],
           parameters: [
             {
-              name: 'seasonId',
+              name: 'divisionId',
               in: 'path',
               required: true,
               schema: { type: 'string' }
@@ -8012,9 +8022,9 @@ export function openApiDocument(version: string): OpenApiDocument {
       '/users/{userId}/administration': {
         get: {
           summary:
-            'A signed-in node administrator reads one account: every address, its last use, and every team, season and league it belongs to, holds a role on or follows',
+            'A signed-in node administrator reads one account: every address, its last use, and every team, division and league it belongs to, holds a role on or follows',
           description:
-            'Across every row merged into the account. Each affiliation is `{kind, id, name, roles}`, teams first, then seasons, then leagues, by name; roles are any of admin, head coach, coach, assistant, scorekeeper, songkeeper, videographer, player, member and following, in that order. A team’s owner or manager is its admin. Merged-away teams are left out. A merged or unknown account is 404.',
+            'Across every row merged into the account. Each affiliation is `{kind, id, name, roles}`, teams first, then divisions, then leagues, by name; roles are any of admin, head coach, coach, assistant, scorekeeper, songkeeper, videographer, player, member and following, in that order. A team’s owner or manager is its admin. Merged-away teams are left out. A merged or unknown account is 404.',
           security: [{ bearer: [] }],
           parameters: [
             {
@@ -8106,18 +8116,18 @@ export function openApiDocument(version: string): OpenApiDocument {
             'team in that game) may add to it, as the search socket finds ' +
             'people in mode `people`, lexicographic only: everybody live in ' +
             "the caller's reach (a membership or role on the caller's teams, " +
-            'seasons and leagues, their seasons and leagues, and this ' +
-            "team's season and league), and the caller's own wards; nobody " +
+            'divisions and leagues, their divisions and leagues, and this ' +
+            "team's division and league), and the caller's own wards; nobody " +
             'outside it, however much `q` holds. With no `q`, nearest first ' +
             'by `tier` (`mine`: on a team you are on or hold a role on, or ' +
-            "a person you guard; `season`: on a team in the game's season, " +
-            'or any season the team is in; `league`: anybody else in the ' +
+            "a person you guard; `division`: on a team in the game's division, " +
+            'or any division the team is in; `league`: anybody else in the ' +
             'reach), then by name; with `q`, by how well the name you are ' +
             'shown matches it. ' +
             'Players already on the team, and with `forGame` ' +
             'anybody already in that game, are left out. Each row adds ' +
             '`shortParts`, `bats`, `throws`, `teams` (the teams they play for ' +
-            'in a season ending today or later), `affiliations` (the line ' +
+            'in a division ending today or later), `affiliations` (the line ' +
             'under the name, as on the account search), `tier` and `cursor` ' +
             '(always empty: the search answers once, at most 20 rows, with ' +
             'no further pages, and a request with `after` answers `[]`), and ' +
@@ -8132,7 +8142,7 @@ export function openApiDocument(version: string): OpenApiDocument {
             {
               name: 'forGroupKind',
               in: 'query',
-              schema: { type: 'string', enum: ['team', 'season', 'league'] },
+              schema: { type: 'string', enum: ['team', 'division', 'league'] },
               description:
                 'Account search destination kind; requires forGroupId. Omitted: existing collection modes.'
             },
@@ -8199,7 +8209,7 @@ export function openApiDocument(version: string): OpenApiDocument {
               in: 'query',
               schema: { type: 'string', minLength: 1 },
               description:
-                'With forTeam: a game the team plays in. Its season ranks players, and anybody already in it is left out.'
+                'With forTeam: a game the team plays in. Its division ranks players, and anybody already in it is left out.'
             },
             {
               name: 'q',
@@ -8260,8 +8270,8 @@ export function openApiDocument(version: string): OpenApiDocument {
             'Anybody signed in. `q` needs at least 2 characters (400 ' +
             'otherwise) and matches anywhere in the name, ignoring case. At ' +
             'most 20 full, unmerged teams, by name, each ' +
-            '`{id, name, logoUrl, seasons: [{id, title}], following}`, where ' +
-            'a season title is `<league> <season>` when it has a league.',
+            '`{id, name, logoUrl, divisions: [{id, title}], following}`, where ' +
+            'a division title is `<league> <division>` when it has a league.',
           security: [{ bearer: [] }],
           parameters: [
             {
@@ -8343,7 +8353,7 @@ export function openApiDocument(version: string): OpenApiDocument {
             'For anybody who can see the team or follows it. The people ' +
             'with a direct `admin`, `coach`, `assistant`, `scorekeeper` or `songkeeper` ' +
             'role on the team, and its owners and managers as `admin`; ' +
-            'roles on its season or league do not count. Each is ' +
+            'roles on its division or league do not count. Each is ' +
             '`{userId, shortName, avatarUrl, roles, isHeadCoach?}`, administrators first. isHeadCoach marks the designated team Manager/Head Coach.',
           security: [{ bearer: [] }],
           parameters: [teamIdParam],
@@ -8359,8 +8369,8 @@ export function openApiDocument(version: string): OpenApiDocument {
           summary:
             'Everybody on a team: administrators, staff, players, family, spectators and followers',
           description:
-            'Every member of the team, every member of its seasons and its ' +
-            'league, everybody given a role on the team, its seasons or its ' +
+            'Every member of the team, every member of its divisions and its ' +
+            'league, everybody given a role on the team, its divisions or its ' +
             'league, every guardian of one of its players, and everybody ' +
             'who follows it (or a team merged into it) from an account that ' +
             'is open and not disabled, each once, in the first `section` ' +
@@ -8414,7 +8424,7 @@ export function openApiDocument(version: string): OpenApiDocument {
           description:
             'Makes a user who cannot sign in, with no e-mail address, and a ' +
             'player membership on the team. A coach, assistant or scorekeeper ' +
-            'of the team — the flag set on the team, its season or its league ' +
+            'of the team — the flag set on the team, its division or its league ' +
             '— an admin of any of those, or a site admin. Anybody else, and a ' +
             'team that does not exist, gets 404. At least one name part is ' +
             'required. `jersey` and `positions` are this membership. `bats` ' +
@@ -8628,7 +8638,7 @@ export function openApiDocument(version: string): OpenApiDocument {
           summary: 'The chats the caller is in',
           description:
             'Scope chats (Staff, Members and Fans of a team; Staff, All Staff ' +
-            'and Announcements of a season; a league’s Org and, while it ' +
+            'and Announcements of a division; a league’s Org and, while it ' +
             'manages umpires, its Umpires, `leagueUmpires`) and DMs, each ' +
             '`{id, kind, title, scope, scopeName, lastSeq, lastMessageAt, ' +
             'unread, canPost, canModerate, locked, noHolder, closed, ' +
@@ -8638,7 +8648,8 @@ export function openApiDocument(version: string): OpenApiDocument {
             'members, and those who left after the caller joined), and is ' +
             'empty for a scope chat. `lastMessageAt` is null before the ' +
             'first message. A chat of a kind added since the first eight ' +
-            '(`leagueUmpires`) is listed only when the request names it in ' +
+            '(`leagueUmpires`, and from 2.0 `divisionStaff`, `divisionAllStaff` ' +
+            'and `divisionAnnouncements`) is listed only when the request names it in ' +
             '`x-teamstation-chat-kinds` (comma-separated), so a client built ' +
             'before it never meets a kind it cannot read. Somebody who is not an account, or is under ' +
             '13 by birth month, is in none. Additive `preferences` describes ' +
@@ -8647,7 +8658,7 @@ export function openApiDocument(version: string): OpenApiDocument {
             'including a deleted post; edits, reactions and preferences do not change post recency. ' +
             'Additive `avatarName` and `avatarUrl` describe the scope’s own identity ' +
             'and signed image URL, or null for a DM. Additive `leagueId` and ' +
-            '`leaguePictureUrl` are a season chat\u2019s league and its signed ' +
+            '`leaguePictureUrl` are a division chat\u2019s league and its signed ' +
             'picture, which its tile falls back on; null for every other chat. ' +
             'DM people have an optional ' +
             '`avatarUrl`, null for former members. Older responses may omit these fields.',
@@ -8940,7 +8951,7 @@ export function openApiDocument(version: string): OpenApiDocument {
             'staff, peers and relatives), and the DM must keep the pair rule: ' +
             'every other member of a minor’s DM is their team’s admin, ' +
             'coach, assistant, owner or manager, a player of 13–17 or one no ' +
-            'more than 4 years older sharing a team or season, or their adult ' +
+            'more than 4 years older sharing a team or division, or their adult ' +
             'guardian or family (403 `notCandidate` with `userIds` or ' +
             '`playerIds`); and, in a SafeSport LAO league, the MAAPP rule ' +
             '(409 `adultRequired` with `playerIds`). An open one-to-one between the same two is ' +
@@ -9593,7 +9604,7 @@ export function openApiDocument(version: string): OpenApiDocument {
             'ciphertext is at most 64 KiB. 409: `closed`, `staleIdentity` ' +
             '(not the sender’s current identity), `staleEpoch` (not the ' +
             'latest epoch), `locked` (no box for it). In Announcements only ' +
-            'season staff post, edit and delete (403 `notStaff`); anybody ' +
+            'division staff post, edit and delete (403 `notStaff`); anybody ' +
             'reacts. `delete` targets the sender’s own messages (403 ' +
             '`notYours`), `moderatorDelete` needs a moderator (403 ' +
             '`notModerator`); targets are posts, edits or reactions in this ' +
@@ -10014,7 +10025,7 @@ export function openApiDocument(version: string): OpenApiDocument {
           description:
             'The league’s newest recording with a home-plate angle (a title ' +
             'with the word “home”), else its newest recording, from a game ' +
-            'in one of its seasons or with one of its teams: `{kind: ' +
+            'in one of its divisions or with one of its teams: `{kind: ' +
             '"recording", videoId, url, window, overlay}`, `url` as ' +
             '`/videos/{videoId}/playback` answers it and `window` 30:00–32:00 ' +
             'of a recording that long, else its first two minutes. Another ' +
@@ -10058,16 +10069,16 @@ export function openApiDocument(version: string): OpenApiDocument {
         get: {
           summary: 'The sponsored rows a Schedule shows',
           description:
-            'Exactly one of `team`, `season` or `scope=me`: the live ' +
+            'Exactly one of `team`, `division` or `scope=me`: the live ' +
             'sponsored rows of every league that manages a team in that ' +
             'Schedule (`teams.league_id`), by start, each `{id, leagueId, ' +
             'logoUrl, backgroundUrl, title, message, url, textColor, ' +
             'startsAt}`. A team is read as its Schedule is: by anybody ' +
             'signed in who may open the team (404 otherwise), and with ' +
-            '`public=1` by anybody, signed out too. A season by its members ' +
+            '`public=1` by anybody, signed out too. A division by its members ' +
             'and role holders (404 otherwise), and with `public=1` by ' +
             'anybody. `scope=me` reads the teams of the signed-in person’s ' +
-            'own Schedule: their teams and every team of their seasons.',
+            'own Schedule: their teams and every team of their divisions.',
           security: [{}, { bearer: [] }],
           parameters: [
             {
@@ -10077,10 +10088,10 @@ export function openApiDocument(version: string): OpenApiDocument {
               description: 'A team’s Schedule'
             },
             {
-              name: 'season',
+              name: 'division',
               in: 'query',
               schema: { type: 'string' },
-              description: 'A season’s Schedule'
+              description: 'A division’s Schedule'
             },
             {
               name: 'scope',
@@ -10093,7 +10104,7 @@ export function openApiDocument(version: string): OpenApiDocument {
               in: 'query',
               schema: { type: 'string', enum: ['1'] },
               description:
-                'With `team` or `season`: read as its public page, signed in or not'
+                'With `team` or `division`: read as its public page, signed in or not'
             }
           ],
           responses: {
@@ -10213,7 +10224,8 @@ export function openApiDocument(version: string): OpenApiDocument {
             'kind, title}, messageId, reporter: {userId, shortName}, sender: ' +
             '{userId, shortName}, kind, sentAt, plaintext, verified, ' +
             'createdAt, resolvedAt}`. A report from a chat of a newer kind ' +
-            '(`leagueUmpires`) is listed only when the request names that kind ' +
+            '(`leagueUmpires`, `divisionStaff`, `divisionAllStaff`, ' +
+            '`divisionAnnouncements`) is listed only when the request names that kind ' +
             'in `x-teamstation-chat-kinds`.',
           security: [{ bearer: [] }],
           parameters: [
@@ -10252,7 +10264,7 @@ export function openApiDocument(version: string): OpenApiDocument {
           summary: "Set a player's name, jersey, positions, bats and throws",
           description:
             'For a coach, assistant or scorekeeper of the team — the flag ' +
-            'set on the team, its season or its league — an admin of any of ' +
+            'set on the team, its division or its league — an admin of any of ' +
             'those, a guardian of the player, or a site admin. ' +
             'Anybody else, and a user who is not a player on the team, gets ' +
             '404. Send only the fields to change; a body with none is 400. ' +
@@ -10411,7 +10423,7 @@ export function openApiDocument(version: string): OpenApiDocument {
           summary: "Set a player's walk-up song on a team",
           description:
             'For a songkeeper or scorekeeper of the team — the flag set on ' +
-            'the team, its season or its league — an admin of any of those, ' +
+            'the team, its division or its league — an admin of any of those, ' +
             'a guardian of the player, or a site ' +
             'admin. Anybody else, and a user who is not a player on the ' +
             'team, gets 404; a bad body is 400. Replaces any song the player ' +
@@ -10477,10 +10489,10 @@ export function openApiDocument(version: string): OpenApiDocument {
               }
             },
             {
-              name: 'seasonId',
+              name: 'divisionId',
               in: 'query',
               schema: { type: 'string' },
-              description: 'One season, or every season when unset'
+              description: 'One division, or every division when unset'
             }
           ],
           responses: {
@@ -10523,7 +10535,7 @@ export function openApiDocument(version: string): OpenApiDocument {
       },
       '/invites': {
         get: {
-          summary: 'The invite codes for one league, season or team',
+          summary: 'The invite codes for one league, division or team',
           description:
             'Answers `canInvite: false` with an empty list for somebody who ' +
             'can see the page but does not administer it, so the panel ' +
@@ -10534,7 +10546,7 @@ export function openApiDocument(version: string): OpenApiDocument {
               name: 'scopeType',
               in: 'query',
               required: true,
-              schema: { type: 'string', enum: ['league', 'season', 'team'] }
+              schema: { type: 'string', enum: ['league', 'division', 'team'] }
             },
             {
               name: 'scopeId',
@@ -10569,7 +10581,7 @@ export function openApiDocument(version: string): OpenApiDocument {
         post: {
           summary: 'Make an invite code',
           description:
-            'Administrators only, of the very league, season or team named ' +
+            'Administrators only, of the very league, division or team named ' +
             '— and rights inherit downwards, so a league administrator may ' +
             'invite to any of its teams. A code of your own is allowed; ' +
             'left out, one is generated.',
@@ -10584,7 +10596,7 @@ export function openApiDocument(version: string): OpenApiDocument {
                   properties: {
                     scopeType: {
                       type: 'string',
-                      enum: ['league', 'season', 'team']
+                      enum: ['league', 'division', 'team']
                     },
                     scopeId: { type: 'string' },
                     code: { type: 'string' },
@@ -10691,7 +10703,7 @@ export function openApiDocument(version: string): OpenApiDocument {
                         properties: {
                           kind: {
                             type: 'string',
-                            enum: ['league', 'season', 'team']
+                            enum: ['league', 'division', 'team']
                           },
                           id: { type: 'string' },
                           name: { type: 'string' }
@@ -10792,9 +10804,9 @@ export function openApiDocument(version: string): OpenApiDocument {
         get: {
           summary: 'Who can see this, and how',
           description:
-            'The page behind the gear on a team, season or league card. ' +
+            'The page behind the gear on a team, division or league card. ' +
             '`tree` names the levels around this one, so a tick in the ' +
-            'people table can say which season or league it stands for. ' +
+            'people table can say which division or league it stands for. ' +
             'Answers 404 to anybody who does not administer the scope.',
           security: [{ bearer: [] }],
           parameters: [scopeTypeParam, scopeIdParam],
@@ -10817,7 +10829,7 @@ export function openApiDocument(version: string): OpenApiDocument {
           summary: 'Say whether a league is a SafeSport LAO',
           description:
             'For the league’s own administrators and site admins; anybody ' +
-            'else, a season admin included, gets 404. `{lao: true}` marks the ' +
+            'else, a division admin included, gets 404. `{lao: true}` marks the ' +
             'league as a SafeSport Local Affiliated Organization, which binds ' +
             'it to the MAAPP. Audited. Answers `{leagueId, safesportLao}`.',
           security: [{ bearer: [] }],
@@ -10851,11 +10863,11 @@ export function openApiDocument(version: string): OpenApiDocument {
       },
       '/manage/{scopeType}/{scopeId}/field': {
         put: {
-          summary: "Set or clear a league's or season's fence distance",
+          summary: "Set or clear a league's or division's fence distance",
           description:
             'Whole feet, 1 to 600, from home plate to the fence on this ' +
-            "league's or season's fields. A game takes its own, else its " +
-            "season's, else its league's, else 200. `null` clears this " +
+            "league's or division's fields. A game takes its own, else its " +
+            "division's, else its league's, else 200. `null` clears this " +
             "level's. A team has no field of its own: `team` answers 400. " +
             'Answers 404 to anybody who does not administer the scope.',
           security: [{ bearer: [] }],
@@ -10879,7 +10891,7 @@ export function openApiDocument(version: string): OpenApiDocument {
                     properties: {
                       scopeType: {
                         type: 'string',
-                        enum: ['league', 'season']
+                        enum: ['league', 'division']
                       },
                       scopeId: { type: 'string' },
                       fenceDistanceFt
@@ -10990,7 +11002,7 @@ export function openApiDocument(version: string): OpenApiDocument {
         delete: {
           summary: 'Take away what this level grants',
           description:
-            'Only this level. A team administrator cannot remove the season ' +
+            'Only this level. A team administrator cannot remove the division ' +
             'membership that also lets somebody watch, which is not theirs ' +
             'and would drop that person from every other team in it.',
           security: [{ bearer: [] }],
@@ -11134,7 +11146,7 @@ export function openApiDocument(version: string): OpenApiDocument {
       },
       '/me/groups/{kind}/{id}': {
         delete: {
-          summary: 'Leave a team, season or league',
+          summary: 'Leave a team, division or league',
           description:
             'Takes away your membership of it and every role you hold ' +
             'there. What a level above gives you is left there, to leave ' +
@@ -11167,7 +11179,7 @@ export function openApiDocument(version: string): OpenApiDocument {
             'Keeps the level\u2019s membership and your other roles. A role ' +
             'you do not hold there changes nothing. Refuses (409) only when ' +
             'no active administrator would remain, counting inherited league ' +
-            'and season administrators. Site-wide status alone does not count.',
+            'and division administrators. Site-wide status alone does not count.',
           security: [{ bearer: [] }],
           parameters: [kindParam, idParam, roleOnlyParam],
           responses: {
@@ -11180,7 +11192,7 @@ export function openApiDocument(version: string): OpenApiDocument {
         }
       },
       ...Object.fromEntries(
-        (['seasons', 'leagues'] as const).map(collection => [
+        (['divisions', 'leagues'] as const).map(collection => [
           `/${collection}/{id}/people`,
           {
             get: {
@@ -11229,7 +11241,7 @@ export function openApiDocument(version: string): OpenApiDocument {
         ])
       ),
       ...Object.fromEntries(
-        (['teams', 'seasons', 'leagues'] as const).map(collection => [
+        (['teams', 'divisions', 'leagues'] as const).map(collection => [
           `/${collection}/{id}/people/{userId}`,
           {
             get: {
@@ -11734,15 +11746,15 @@ export function openApiDocument(version: string): OpenApiDocument {
           summary: 'Games and team events, filtered by the query string',
           description:
             'The one list. `scope=visible` (the default) is every game you ' +
-            'may see: your teams, and every game of a season opened to you. ' +
+            'may see: your teams, and every game of a division opened to you. ' +
             'A site administrator sees every game. `scope=run` is every game ' +
             'you may score — owner, manager, or an admin of the team, its ' +
-            'season or its league — and omits cancelled games. Somebody who ' +
+            'division or its league — and omits cancelled games. Somebody who ' +
             'runs nothing gets an empty array. `scope=film` is every game ' +
-            'you may film — a videographer of the team, its season or its ' +
+            'you may film — a videographer of the team, its division or its ' +
             'league, which every admin of them is — and omits cancelled ' +
             'games. Somebody who films nothing gets an empty array.\n\n' +
-            '`season` may be repeated. On `scope=visible`, a season you ' +
+            '`division` may be repeated. On `scope=visible`, a division you ' +
             'cannot see is 404. `when` is `all` (newest first), `upcoming` ' +
             '(no score and still ahead, soonest first), `past` (the rest), ' +
             '`future` (still ahead, scored or not, soonest first), ' +
@@ -11764,7 +11776,7 @@ export function openApiDocument(version: string): OpenApiDocument {
             '`prevCursor` is set on any page with rows before it; send either ' +
             'back as `cursor` with the same query to read on. A first page ' +
             'has `counts`: `total`, `upcoming`, `withVideo`, `videos` and ' +
-            '`newestSeasonId`, for the whole list leaving out `when` and ' +
+            '`newestDivisionId`, for the whole list leaving out `when` and ' +
             '`hasVideo`. `around=next` opens a first page on the row the app ' +
             'opens a schedule on, named by `anchorId`, with `limit / 2` rows ' +
             'before it and `limit` from it, in `asc` order, and its cursors ' +
@@ -11792,7 +11804,7 @@ export function openApiDocument(version: string): OpenApiDocument {
               schema: { type: 'string', enum: ['visible', 'run', 'film'] }
             },
             {
-              name: 'season',
+              name: 'division',
               in: 'query',
               schema: { type: 'array', items: { type: 'string' } },
               style: 'form',
@@ -11976,7 +11988,8 @@ export function openApiDocument(version: string): OpenApiDocument {
       },
       '/search': {
         get: {
-          summary: 'Search leagues, seasons, teams and people over a WebSocket',
+          summary:
+            'Search leagues, divisions, teams and people over a WebSocket',
           description:
             'The search field\u2019s socket. Opening a socket can return HTTP 429 with Retry-After. A search refused by the traffic limit closes the socket with 1013 and a wait in seconds. Frames are JSON text of at most ' +
             "4096 bytes. Send `{ type: 'search', seq, text, location, " +
@@ -11992,7 +12005,7 @@ export function openApiDocument(version: string): OpenApiDocument {
             '`seq` only; a newer frame cancels it, and with no Jev key or ' +
             'no Jev answer it never comes. No answer is sent once a newer ' +
             'frame\u2019s has been. An empty text with no pill answers ' +
-            '`results: []`. A row is `{ kind: league | season | team, id, ' +
+            '`results: []`. A row is `{ kind: league | division | team, id, ' +
             'name, imageUrl, cityLine, associations, follow }`, `follow` ' +
             'being `follow`, `following` or null (signed out, or the ' +
             "reader's own group), or `{ kind: 'person', userId, name, " +
@@ -12551,7 +12564,7 @@ export function openApiDocument(version: string): OpenApiDocument {
           description:
             'Tap the link on a laptop while TS Director is still waiting, and ' +
             'this is how the iPad finds out: it polls with a secret only it ' +
-            'holds. `deviceName` asks for a session that lasts a season and ' +
+            'holds. `deviceName` asks for a session that lasts a division and ' +
             'is named, which is what a Director wants and a browser does not.',
           requestBody: {
             required: true,
@@ -12584,15 +12597,15 @@ export function openApiDocument(version: string): OpenApiDocument {
           }
         }
       },
-      '/seasons/{seasonId}/stats': {
+      '/divisions/{divisionId}/stats': {
         get: {
-          summary: 'Authorized season batting and pitching aggregates',
+          summary: 'Authorized division batting and pitching aggregates',
           description:
-            'Requires private season access. Adds only stored stat rows from visible games assigned to this season. Each name is full where the caller may read it and shortened otherwise. Public discovery never receives this resource.',
+            'Requires private division access. Adds only stored stat rows from visible games assigned to this division. Each name is full where the caller may read it and shortened otherwise. Public discovery never receives this resource.',
           security: [{ bearer: [] }],
           parameters: [
             {
-              name: 'seasonId',
+              name: 'divisionId',
               in: 'path',
               required: true,
               schema: { type: 'string' }
@@ -12601,10 +12614,10 @@ export function openApiDocument(version: string): OpenApiDocument {
           responses: {
             200: {
               description:
-                'Season aggregates using the same rate calculations as team stats.',
+                'Division aggregates using the same rate calculations as team stats.',
               content: {
                 'application/json': {
-                  schema: { $ref: '#/components/schemas/SeasonStats' }
+                  schema: { $ref: '#/components/schemas/DivisionStats' }
                 }
               }
             },
@@ -12612,18 +12625,18 @@ export function openApiDocument(version: string): OpenApiDocument {
           }
         }
       },
-      '/seasons/{seasonId}/standings': {
+      '/divisions/{divisionId}/standings': {
         get: {
-          summary: "A season's table",
+          summary: "A division's table",
           description:
-            'For anybody in the season or a season or league that opened ' +
+            'For anybody in the division or a division or league that opened ' +
             'itself to them, and for anybody else signed in once a team is ' +
-            'active in it (each team page shows its place); a season with ' +
+            'active in it (each team page shows its place); a division with ' +
             'no active team answers them 404.',
           security: [{ bearer: [] }],
           parameters: [
             {
-              name: 'seasonId',
+              name: 'divisionId',
               in: 'path',
               required: true,
               schema: { type: 'string' }
@@ -12633,7 +12646,7 @@ export function openApiDocument(version: string): OpenApiDocument {
               in: 'query',
               schema: { type: 'boolean', default: true },
               description:
-                'False excludes exhibitions. Omission preserves inclusion of every season game.'
+                'False excludes exhibitions. Omission preserves inclusion of every division game.'
             }
           ],
           responses: {

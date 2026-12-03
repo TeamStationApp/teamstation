@@ -8,7 +8,7 @@ import { battingTotals, pitchingTotals } from './boxScoreTotals'
 const batter = (
   id: number,
   line: { ab: number; h: number; r?: number; bb?: number; k?: number },
-  seasonAvg: number | null = null
+  divisionAvg: number | null = null
 ): ReturnType<typeof asBattingRow> =>
   asBattingRow({
     userId: userIdOfGumbo(id),
@@ -27,7 +27,7 @@ const batter = (
     hbp: id === 2 ? 1 : 0,
     rbi: id,
     rates: {},
-    seasonAvg
+    divisionAvg
   })
 
 const pitcher = (
@@ -71,9 +71,9 @@ describe('box score totals arithmetic', function () {
       hbp: 1,
       pa: 10
     })
-    expect(total.seasonAvg).equals(3 / 9)
-    // Not the mean of the season averages on the rows.
-    expect(total.seasonAvg).not.equals((0.4 + 0.1 + 0.25) / 3)
+    expect(total.divisionAvg).equals(3 / 9)
+    // Not the mean of the division averages on the rows.
+    expect(total.divisionAvg).not.equals((0.4 + 0.1 + 0.25) / 3)
   })
 
   it('adds nothing for a batter in the order who has not come to the plate', function () {
@@ -86,12 +86,12 @@ describe('box score totals arithmetic', function () {
     }
     const total = battingTotals([batter(1, { ab: 3, h: 1 }), waiting])
     expect(total).deep.include({ ab: 3, h: 1, pa: 3, hr: 1, rbi: 1 })
-    expect(total.seasonAvg).equals(1 / 3)
+    expect(total.divisionAvg).equals(1 / 3)
   })
 
   it('has no average with no at-bats', function () {
     const total = battingTotals([batter(4, { ab: 0, h: 0, bb: 2 })])
-    expect(total.seasonAvg).equals(null)
+    expect(total.divisionAvg).equals(null)
     expect(total.bb).equals(2)
     expect(battingTotals([]).teamId).equals(null)
   })

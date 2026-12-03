@@ -58,8 +58,8 @@ export async function umpireFixture(
     })
     .execute()
   await f.h.db
-    .insertInto('season_teams')
-    .values({ season_id: f.seasonA, team_id: f.teamA, active: true })
+    .insertInto('division_teams')
+    .values({ division_id: f.divisionA, team_id: f.teamA, active: true })
     .onConflict(oc => oc.doNothing())
     .execute()
   await f.h.db
@@ -72,13 +72,13 @@ export async function umpireFixture(
     })
     .execute()
   await f.h.db
-    .insertInto('season_umpire_requirements')
+    .insertInto('division_umpire_requirements')
     .values({
-      season_id: f.seasonA,
+      division_id: f.divisionA,
       level_id: 'ulv_majors'
     })
     .execute()
-  await seedUmpireCounts(f.h.db, f.seasonA)
+  await seedUmpireCounts(f.h.db, f.divisionA)
   await f.h.db
     .insertInto('umpire_certifications')
     .values(
@@ -98,7 +98,7 @@ export async function umpireFixture(
       id: 'gam_umpire',
       home_team_id: f.teamA,
       away_team_id: f.teamB,
-      season_id: f.seasonA,
+      division_id: f.divisionA,
       start_at: new Date('2027-04-03T00:00:00Z'),
       end_at: new Date('2027-04-03T02:00:00Z'),
       timezone: 'America/Los_Angeles',

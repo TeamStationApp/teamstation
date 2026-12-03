@@ -33,7 +33,7 @@ import { teamRoutes } from './teams'
  * Both are read from the credits the stored plays carry. A player is found
  * by the user id on the credit, under any row that is them, and a game whose
  * plays nobody has credited yet still shows its plays rather than an empty
- * list. A player's list narrows to a season, a team or a year as their stats
+ * list. A player's list narrows to a division, a team or a year as their stats
  * do.
  */
 const adminUrl = testDatabaseUrl
@@ -91,9 +91,9 @@ const minutesIn = (minutes: number, start = RECORDING): string =>
 /** The game whose highlights are worded from their credits' structure. */
 const NAMED = new Date('2026-07-04T18:00:00.000Z')
 
-/** Dee Gordon's three games, for the season, team and year filters. */
+/** Dee Gordon's three games, for the division, team and year filters. */
 const DEE_AWAY = new Date('2026-05-09T18:00:00.000Z')
-const DEE_SEASON = new Date('2026-06-06T18:00:00.000Z')
+const DEE_DIVISION = new Date('2026-06-06T18:00:00.000Z')
 const DEE_LAST_YEAR = new Date('2025-05-03T18:00:00.000Z')
 
 describe('the highlight routes', function () {
@@ -110,7 +110,7 @@ describe('the highlight routes', function () {
   const oldGame = makeId('game')
   const oldVideo = makeId('video')
   const other = makeId('team')
-  const season = makeId('season')
+  const division = makeId('division')
   const replacedLive = makeId('video')
   const shownLive = makeId('video')
   const namedGame = { gameId: makeId('game'), videoId: makeId('video') }
@@ -121,7 +121,7 @@ describe('the highlight routes', function () {
       .length
   const deeGames = {
     away: { gameId: makeId('game'), videoId: makeId('video') },
-    season: { gameId: makeId('game'), videoId: makeId('video') },
+    division: { gameId: makeId('game'), videoId: makeId('video') },
     lastYear: { gameId: makeId('game'), videoId: makeId('video') }
   }
 
@@ -304,8 +304,8 @@ describe('the highlight routes', function () {
     // named on it could never open there.
     expect(byEvent.get('evt_dee_away')?.videoId).equals(deeGames.away.videoId)
     // Shown beside the program file, still not the one chosen.
-    expect(byEvent.get('evt_dee_season')?.videoId).equals(
-      deeGames.season.videoId
+    expect(byEvent.get('evt_dee_division')?.videoId).equals(
+      deeGames.division.videoId
     )
     // Timed on the program file, as the game page's own list times it.
     const own = await get(`/videos/${deeGames.away.videoId}/highlights`)
@@ -347,19 +347,21 @@ describe('the highlight routes', function () {
 
     it('answers every game with no filter', async function () {
       expect(await dees()).deep.equals([
-        'evt_dee_season',
+        'evt_dee_division',
         'evt_dee_away',
         'evt_dee_last_year'
       ])
     })
 
-    it('narrows to a season', async function () {
-      expect(await dees(`?seasonId=${season}`)).deep.equals(['evt_dee_season'])
+    it('narrows to a division', async function () {
+      expect(await dees(`?divisionId=${division}`)).deep.equals([
+        'evt_dee_division'
+      ])
     })
 
     it('narrows to the team they played for, not a team they played against', async function () {
       expect(await dees(`?teamId=${away}`)).deep.equals([
-        'evt_dee_season',
+        'evt_dee_division',
         'evt_dee_away'
       ])
       expect(await dees(`?teamId=${other}`)).deep.equals(['evt_dee_last_year'])
@@ -383,7 +385,7 @@ describe('the highlight routes', function () {
     it('narrows to a calendar year', async function () {
       expect(await dees('?year=2025')).deep.equals(['evt_dee_last_year'])
       expect(await dees('?year=2026')).deep.equals([
-        'evt_dee_season',
+        'evt_dee_division',
         'evt_dee_away'
       ])
     })
@@ -392,16 +394,16 @@ describe('the highlight routes', function () {
       const career = await dees()
       expect(await dees('?year=26')).deep.equals(career)
       expect(await dees('?year=twenty')).deep.equals(career)
-      expect(await dees('?seasonId=&teamId=&year=')).deep.equals(career)
+      expect(await dees('?divisionId=&teamId=&year=')).deep.equals(career)
     })
 
     it('narrows before the page is cut, and pages through what is left', async function () {
       const first = await get(
         `/players/${userIdOfGumbo(dee.userId)}/highlights?teamId=${away}&limit=1`
       )
-      expect(eventIdsOf(first.body)).deep.equals(['evt_dee_season'])
+      expect(eventIdsOf(first.body)).deep.equals(['evt_dee_division'])
       expect(first.body.nextBefore).equals(
-        `${minutesIn(10, DEE_SEASON)}|evt_dee_season`
+        `${minutesIn(10, DEE_DIVISION)}|evt_dee_division`
       )
 
       const second = await get(
@@ -415,7 +417,7 @@ describe('the highlight routes', function () {
 
     it('answers an empty page when nothing is left', async function () {
       const answer = await get(
-        `/players/${userIdOfGumbo(dee.userId)}/highlights?seasonId=${season}&year=2025`
+        `/players/${userIdOfGumbo(dee.userId)}/highlights?divisionId=${division}&year=2025`
       )
       expect(answer.body).deep.equals({
         highlights: [],
@@ -618,11 +620,11 @@ describe('the highlight routes', function () {
       ])
       .execute()
     await db
-      .insertInto('seasons')
+      .insertInto('divisions')
       .values({
         starts_on: `2026-03-01`,
         ends_on: `2026-05-31`,
-        id: season,
+        id: division,
         name: 'Summer 2026',
         year: 2026
       })
@@ -633,19 +635,19 @@ describe('the highlight routes', function () {
       .where('id', '=', userIdOfGumbo(bee.userId))
       .execute()
 
-    // Dee played for Away twice, once in a season, and for Other last year,
+    // Dee played for Away twice, once in a division, and for Other last year,
     // and Home was the other side every time.
     const games: Array<{
       gameId: string
       videoId: string
       start: Date
-      seasonId?: string
+      divisionId?: string
       awayTeamId?: string
     }> = [
       { gameId: creditedGame, videoId: creditedVideo, start: RECORDING },
       { gameId: oldGame, videoId: oldVideo, start: RECORDING },
       { ...deeGames.away, start: DEE_AWAY },
-      { ...deeGames.season, start: DEE_SEASON, seasonId: season },
+      { ...deeGames.division, start: DEE_DIVISION, divisionId: division },
       { ...deeGames.lastYear, start: DEE_LAST_YEAR, awayTeamId: other },
       { ...namedGame, start: NAMED }
     ]
@@ -656,7 +658,7 @@ describe('the highlight routes', function () {
           id: game.gameId,
           home_team_id: home,
           away_team_id: game.awayTeamId ?? away,
-          season_id: game.seasonId ?? null,
+          division_id: game.divisionId ?? null,
           start_at: game.start,
           status: 'final'
         })
@@ -694,18 +696,18 @@ describe('the highlight routes', function () {
         replaced_by: deeGames.away.videoId
       })
       .execute()
-    // Dee's season game has a live recording that is still shown, beside
+    // Dee's division game has a live recording that is still shown, beside
     // its program file: the program file is the one a game is watched on.
     await db
       .insertInto('videos')
       .values({
         id: shownLive,
-        game_id: deeGames.season.gameId,
+        game_id: deeGames.division.gameId,
         kind: 'live',
         title: 'Home vs Away — Primary',
         storage: 'spaces',
         status: 'ready',
-        start_at: new Date(DEE_SEASON.getTime() - 30_000),
+        start_at: new Date(DEE_DIVISION.getTime() - 30_000),
         duration_sec: 7200
       })
       .execute()
@@ -767,11 +769,11 @@ describe('the highlight routes', function () {
         credits: [credit('Evan L', eve.userId, null)]
       },
       {
-        id: 'evt_dee_season',
-        gameId: deeGames.season.gameId,
+        id: 'evt_dee_division',
+        gameId: deeGames.division.gameId,
         atBatIndex: 0,
         minutes: 10,
-        start: DEE_SEASON,
+        start: DEE_DIVISION,
         credits: [credit('Dee G', dee.userId)]
       },
       {

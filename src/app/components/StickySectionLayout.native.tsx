@@ -98,7 +98,7 @@ export function StickySectionLayout({
         <ContentInsetContext.Provider value={side}>
           {hero}
           <Animated.View
-            testID="sticky-season-sections"
+            testID="sticky-division-sections"
             onLayout={event => {
               sectionTop.value = headerHeight + event.nativeEvent.layout.y
               sectionHeight.value = event.nativeEvent.layout.height

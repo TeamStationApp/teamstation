@@ -2,9 +2,9 @@ import React, { useState } from 'react'
 import { Text, View } from 'react-native'
 
 import { daysBetween, monthDay } from '../../common/calendarDates'
+import { addWindowPeriod } from '../../common/divisionScheduling'
 import { addDays } from '../../common/fieldAvailability'
 import { calendarDateText } from '../../common/groupCreation'
-import { addWindowPeriod } from '../../common/seasonScheduling'
 import {
   asWindowPeriods,
   LEGACY_WINDOW_START,
@@ -21,7 +21,7 @@ import { VENUE_OPEN_DEFAULT, WeeklyHoursEditor } from './WeeklyHoursEditor'
 
 type Choosing = { index: number; end: 'from' | 'until' } | 'add'
 
-/** Dated weekly availability shared by venues, fields and seasons. */
+/** Dated weekly availability shared by venues, fields and divisions. */
 export function TimeWindowsEditor({
   value,
   onChange,
@@ -40,7 +40,7 @@ export function TimeWindowsEditor({
   label?: string
   openDefault?: { start: string; end: string }
   /**
-   * Every window ends on a date, as a season's do: one added without an end
+   * Every window ends on a date, as a division's do: one added without an end
    * runs to the next window, or to `endDate` (today at the earliest), and
    * an end can be moved but not taken away.
    */
@@ -139,7 +139,7 @@ export function TimeWindowsEditor({
                     ? 'When the next period begins'
                     : endDate == null || requireEnd
                       ? 'No end date'
-                      : 'End of season'
+                      : 'End of division'
               }
               openLabel={`Change the end of ${label} from ${dateName(period.from)}`}
               onOpen={

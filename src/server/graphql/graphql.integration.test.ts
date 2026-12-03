@@ -248,14 +248,14 @@ describe('the GraphQL API', function () {
     it('gives a short name and a year only where a listing carried them, and says so', async function () {
       const answer = await ask(
         101,
-        `{ team(id: "${f.teamA}") { shortName } seasons { id year } season(id: "${f.seasonA}") { year }
+        `{ team(id: "${f.teamA}") { shortName } divisions { id year } division(id: "${f.divisionA}") { year }
            shortName: __type(name: "Team") { fields { name description } }
-           year: __type(name: "Season") { fields { name description } } }`
+           year: __type(name: "Division") { fields { name description } } }`
       )
       expect(answer.body.data.team.shortName).equals(null)
-      expect(answer.body.data.season.year).equals(null)
-      const listed = answer.body.data.seasons.find(
-        (season: { id: string }) => season.id === f.seasonA
+      expect(answer.body.data.division.year).equals(null)
+      const listed = answer.body.data.divisions.find(
+        (division: { id: string }) => division.id === f.divisionA
       )
       expect(listed.year).to.be.a('number')
       const described = (type: string, field: string): string =>
@@ -484,7 +484,7 @@ describe('the GraphQL API', function () {
   describe('stats from the database', function () {
     const STATS = `query ($filter: StatsFilter, $groupBy: [StatsGroup!], $perspective: StatsPerspective!, $orderBy: StatsOrder, $limit: Int) {
       stats(filter: $filter, groupBy: $groupBy, perspective: $perspective, orderBy: $orderBy, limit: $limit) {
-        player { id name } team { id name } opponent { id name } season { id name }
+        player { id name } team { id name } opponent { id name } division { id name }
         side outs runners firstPitch games pa ab h hr k rbi avg slg ops kRate
         firstPitchKnown firstPitchStrikeRate firstPitchBallRate whip ip outsMade
         pitches pitchedPa pitchesPerPa
@@ -554,7 +554,7 @@ describe('the GraphQL API', function () {
       expect(firstBall.body.data.stats[0]).deep.include({ pa: 3, h: 2, k: 1 })
     })
 
-    it('splits by home and away, by opponent, by season and by dates', async function () {
+    it('splits by home and away, by opponent, by division and by dates', async function () {
       const filter = { playerId: alfonso }
       const byOpponent = await stats(105, {
         filter,
@@ -582,12 +582,12 @@ describe('the GraphQL API', function () {
         filter: { ...filter, from: '2026-09-10T00:00:00Z' }
       })
       expect(since.body.data.stats[0]).deep.include({ pa: 4, games: 1 })
-      const bySeason = await stats(105, { filter, groupBy: ['SEASON'] })
+      const byDivision = await stats(105, { filter, groupBy: ['DIVISION'] })
       expect(
-        (bySeason.body.data.stats as Array<{ season: { id: string } }>)
-          .map(line => line.season.id)
+        (byDivision.body.data.stats as Array<{ division: { id: string } }>)
+          .map(line => line.division.id)
           .sort()
-      ).deep.equals([f.playoffs, f.seasonA].sort())
+      ).deep.equals([f.playoffs, f.divisionA].sort())
       const team = await stats(105, {
         filter: { teamId: f.teamA },
         groupBy: ['PLAYER', 'TEAM']
@@ -978,7 +978,7 @@ describe('the GraphQL API', function () {
       expect(long.status).equals(400)
       const tooDeep = await ask(
         207,
-        `{ season(id: "${f.seasonA}") { teams { games { homeTeam { games { awayTeam { games { homeTeam { games { awayTeam { games { id } } } } } } } } } } } }`
+        `{ division(id: "${f.divisionA}") { teams { games { homeTeam { games { awayTeam { games { homeTeam { games { awayTeam { games { id } } } } } } } } } } } }`
       )
       expect(tooDeep.status).equals(400)
       expect(tooDeep.body.errors?.[0].message).includes(`${MAX_DEPTH} levels`)
@@ -987,7 +987,7 @@ describe('the GraphQL API', function () {
       const throughFragments = await ask(
         207,
         `fragment Side on Team { games { homeTeam { games { awayTeam { games { homeTeam { games { awayTeam { id } } } } } } } } }
-        { season(id: "${f.seasonA}") { teams { ...Side ... on Team { id } } } }`
+        { division(id: "${f.divisionA}") { teams { ...Side ... on Team { id } } } }`
       )
       expect(throughFragments.status).equals(400)
       expect(throughFragments.body.errors?.[0].message).includes('levels')
@@ -996,7 +996,7 @@ describe('the GraphQL API', function () {
       const chain = Array.from(
         { length: 25 },
         (_, i) =>
-          `fragment F${i} on Query { seasons { id } ${i < 24 ? `...F${i + 1} ...F${i + 1}` : ''} }`
+          `fragment F${i} on Query { divisions { id } ${i < 24 ? `...F${i + 1} ...F${i + 1}` : ''} }`
       ).join(' ')
       const started = Date.now()
       const doubled = await ask(207, `query { ...F0 } ${chain}`)
