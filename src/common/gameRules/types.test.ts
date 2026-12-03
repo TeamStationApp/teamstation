@@ -2,7 +2,12 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
 import { PRESETS } from './presets'
-import { asGameRules, GAME_RULE_KEYS, type GameRules } from './types'
+import {
+  asGameRules,
+  deepFreeze,
+  GAME_RULE_KEYS,
+  type GameRules
+} from './types'
 
 const complete = (): GameRules =>
   JSON.parse(JSON.stringify(PRESETS['ipride.C'].rules)) as GameRules
@@ -108,5 +113,10 @@ describe('game rules', function () {
         'Game rules must be an object'
       )
     }
+  })
+
+  it('freezes a constant through an already frozen part', function () {
+    const value = deepFreeze({ a: Object.freeze({ b: [1] }) })
+    expect(Object.isFrozen(value.a.b)).equals(true)
   })
 })

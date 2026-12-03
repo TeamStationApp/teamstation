@@ -75,7 +75,7 @@ export interface GameRules {
   fullLineup: number
   shortLineup: 'batPresent' | 'automaticOut'
   // Stats
-  /** The innings ERA is measured over; null keeps the team's own setting. */
+  /** The innings ERA is measured over; null keeps the season's or league's `era_innings`. */
   eraInnings: number | null
   decisions: 'none' | 'mlb' | 'ncaa'
   winStarterInnings: { full: number; shortGame: number } | null
@@ -253,11 +253,12 @@ export function cleanGameRules(raw: unknown, path = ''): GameRules {
 /** A complete set of rules, or a `TypeError` naming the bad switch. */
 export const asGameRules = (raw: unknown): GameRules => cleanGameRules(raw)
 
-/** Freezes a constant and everything in it. */
-export function deepFreeze<T>(value: T): T {
-  if (typeof value === 'object' && value != null && !Object.isFrozen(value)) {
+/** Freezes a constant and everything in it, an already frozen part's contents included. */
+export function deepFreeze<T>(value: T, seen = new WeakSet<object>()): T {
+  if (typeof value === 'object' && value != null && !seen.has(value)) {
+    seen.add(value)
     Object.freeze(value)
-    for (const item of Object.values(value)) deepFreeze(item)
+    for (const item of Object.values(value)) deepFreeze(item, seen)
   }
   return value
 }

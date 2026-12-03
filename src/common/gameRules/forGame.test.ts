@@ -12,6 +12,7 @@ import {
 import type { DivisionPair } from './pairs'
 import { type PresetId, PRESETS } from './presets'
 import { type ResolvedGameRules, resolveGameRules } from './resolve'
+import { rulesSummary } from './summary'
 import type { GameRules } from './types'
 
 const chain = (
@@ -103,13 +104,6 @@ describe('a game’s rules', function () {
       expect(game.choices).deep.equals({})
       expect(game.homeRunLimit).deep.equals({ home: 1, away: 1 })
     })
-
-    it('lists both pending choices in order', function () {
-      expect(
-        forGame({ pair: pairOf({ homeRuns: 'choose', runLimit: 'choose' }) })
-          .pending
-      ).deep.equals(['homeRuns', 'runLimit'])
-    })
   })
 
   describe('run limits', function () {
@@ -176,9 +170,41 @@ describe('a game’s rules', function () {
       expect(no.choices).deep.equals({ runLimit: false })
       expect(no.pending).deep.equals([])
     })
+
+    it('lists both pending choices in order', function () {
+      expect(
+        rulesForGame({
+          homeRules: capped,
+          awayRules: A,
+          pair: pairOf({ homeRuns: 'choose', runLimit: 'choose' })
+        }).pending
+      ).deep.equals(['homeRuns', 'runLimit'])
+    })
+
+    it('asks no run-limit choice when neither chain has a run limit, and drops its answer', function () {
+      for (const choices of [{}, { runLimit: true }]) {
+        const game = forGame({ pair: pairOf({ runLimit: 'choose' }), choices })
+        expect(game.pending).deep.equals([])
+        expect(game.choices).deep.equals({})
+        expect(game.runsPerHalfInning).equals(null)
+      }
+    })
   })
 
   describe('the rest of the game’s rules', function () {
+    it('puts the game’s home limit and run limit in its rules, so they read as the game from the home side', function () {
+      const game = forGame({
+        pair: pairOf({ homeRuns: 'higher', runLimit: { runs: 5 } })
+      })
+      expect(game.homeRunLimit).deep.equals({ home: 5, away: 5 })
+      expect(game.rules.homeRunLimit).equals(5)
+      expect(game.rules.runsPerHalfInning).deep.equals(game.runsPerHalfInning)
+      expect(rulesSummary(game.rules)).to.include('HR limit 5')
+      const own = forGame({ pair: null })
+      expect(own.homeRunLimit).deep.equals({ home: 1, away: 5 })
+      expect(own.rules.homeRunLimit).equals(1)
+    })
+
     it('is an exhibition only when the pair says so', function () {
       expect(forGame({ pair: pairOf({ exhibition: true }) }).exhibition).equals(
         true

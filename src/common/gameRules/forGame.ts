@@ -24,11 +24,17 @@ export type PendingChoice = 'homeRuns' | 'runLimit'
 /**
  * The rules one game is played under: the home team's division chain for
  * the shared switches, each team's home-run limit after the pair rule, and
- * the choices still to answer. A game stores this once its first play is.
+ * the choices still to answer. A game locks this in when it first stores
+ * anything scored, the first pitch included.
  */
 export interface GameRulesForGame {
   presetId: PresetId
-  /** Shared switches, from the home team's division chain. */
+  /**
+   * Shared switches, from the home team's division chain, with the game's
+   * own home-run limit for the home team and its run limit, so a summary of
+   * it describes the game from the home side. The away team's limit is
+   * `homeRunLimit.away`: read the limits from the top-level fields.
+   */
   rules: GameRules
   homeRunLimit: { home: number | null; away: number | null }
   runsPerHalfInning: GameRules['runsPerHalfInning']
@@ -100,15 +106,18 @@ export function rulesForGame({
   } else if (pair != null) homeRuns = pair.homeRuns
 
   let runsPerHalfInning = homeRules.rules.runsPerHalfInning
-  const runLimit = pair?.runLimit ?? 'off'
+  const chainLimit =
+    homeRules.rules.runsPerHalfInning ?? awayRules.rules.runsPerHalfInning
+  // With no run limit on either chain, a choice would change nothing.
+  const runLimit =
+    pair?.runLimit === 'choose' && chainLimit == null
+      ? 'off'
+      : (pair?.runLimit ?? 'off')
   if (runLimit === 'choose') {
     if (given.runLimit == null) pending.push('runLimit')
     else {
       answered.runLimit = given.runLimit
-      runsPerHalfInning = given.runLimit
-        ? (homeRules.rules.runsPerHalfInning ??
-          awayRules.rules.runsPerHalfInning)
-        : null
+      runsPerHalfInning = given.runLimit ? chainLimit : null
     }
   } else if (runLimit !== 'off') {
     runsPerHalfInning = {
@@ -118,14 +127,19 @@ export function rulesForGame({
     }
   }
 
+  const homeRunLimit = homeRunLimits(
+    homeRuns,
+    homeRules.rules.homeRunLimit,
+    awayRules.rules.homeRunLimit
+  )
   return checkGameRulesForGame({
     presetId: homeRules.presetId,
-    rules: homeRules.rules,
-    homeRunLimit: homeRunLimits(
-      homeRuns,
-      homeRules.rules.homeRunLimit,
-      awayRules.rules.homeRunLimit
-    ),
+    rules: {
+      ...homeRules.rules,
+      homeRunLimit: homeRunLimit.home,
+      runsPerHalfInning
+    },
+    homeRunLimit,
     runsPerHalfInning,
     exhibition: pair?.exhibition ?? false,
     pending,
