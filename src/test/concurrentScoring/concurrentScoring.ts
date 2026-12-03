@@ -20,6 +20,14 @@ import { startingSetup, teamsOf } from '../../common/scoring/startingSetup'
 import { testPasswordKdf } from '../passwordFixtures'
 import type { E2eContext, FixtureManifest, WebSession } from './context'
 
+/**
+ * How long two scorers have to agree after one acts, before the screens are
+ * compared once: 5 s. The servers are in the cloud and the bench devices on
+ * gigabit both ways, so this is a sync bound, not a measured latency (Paul,
+ * 2026-12-03).
+ */
+const PEER_SYNC_ALLOWANCE_MS = 5000
+
 export interface ScoringClient {
   m: any
   page: WebSession['page'] | null
@@ -169,22 +177,22 @@ export class ConcurrentScoringRig {
   }
 
   async converge(author: number, action: string): Promise<void> {
-    // Device inspection is not network synchronization: allow three seconds,
-    // then inspect once. Record its extra transport cost without counting it
+    // Device inspection is not network synchronization: allow the peer sync
+    // allowance, then inspect once. Record its extra transport cost without counting it
     // as app latency or retrying a mismatched screen into a pass.
-    await new Promise(resolve => setTimeout(resolve, 3000))
+    await new Promise(resolve => setTimeout(resolve, PEER_SYNC_ALLOWANCE_MS))
     const inspectedAt = Date.now()
     const [expected, actual] = await Promise.all([
       this.summary(author),
       this.summary(1 - author)
     ])
     await this.ctx.checkpoint(
-      `sync-${author}-${action}-allowance3000ms-inspection${Date.now() - inspectedAt}ms`,
+      `sync-${author}-${action}-allowance${PEER_SYNC_ALLOWANCE_MS}ms-inspection${Date.now() - inspectedAt}ms`,
       {
         readBack: async () => {
           if (expected === '' || expected !== actual)
             throw new Error(
-              `Scorer states differ after three seconds for ${action}: ${expected} / ${actual}`
+              `Scorer states differ after ${PEER_SYNC_ALLOWANCE_MS / 1000} s for ${action}: ${expected} / ${actual}`
             )
         }
       }
@@ -294,7 +302,10 @@ export class ConcurrentScoringRig {
     acknowledgedAt = Date.now()
   ): Promise<void> {
     await new Promise(resolve =>
-      setTimeout(resolve, Math.max(0, acknowledgedAt + 3000 - Date.now()))
+      setTimeout(
+        resolve,
+        Math.max(0, acknowledgedAt + PEER_SYNC_ALLOWANCE_MS - Date.now())
+      )
     )
     const inspectionStarted = Date.now()
     const actual = await this.lineup(index)
@@ -404,7 +415,7 @@ export class ConcurrentScoringRig {
       await new Promise(resolve => setTimeout(resolve, 100))
       events = await read()
     }
-    await new Promise(resolve => setTimeout(resolve, 3000))
+    await new Promise(resolve => setTimeout(resolve, PEER_SYNC_ALLOWANCE_MS))
     // Undo can save several current-play revisions without changing the
     // completed count. Compare the screens with storage at inspection time,
     // not an intermediate revision seen while waiting for completion.
