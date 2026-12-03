@@ -2,6 +2,7 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
 import { liveEventsBody } from './api'
+import { BASEBALL_GAME_RULES } from './gameRules/forGame'
 import { MLB_EVENT_TYPES, STORED_EVENT_TYPES } from './gumbo/reference'
 import {
   eventTypeName,
@@ -48,6 +49,24 @@ describe('a Gumbo play', function () {
     expect(() =>
       asPostEventsBody({ plays: [], scoringBase: { at: -1 } })
     ).to.throw()
+  })
+  it('keeps the rules a post was folded with, and drops rules that do not read', function () {
+    const rules = {
+      ...BASEBALL_GAME_RULES,
+      presetId: 'ipride.C',
+      divisions: { home: { id: 'div_a', class: 'C' }, away: null }
+    }
+    expect(asPostEventsBody({ plays: [], rules }).rules).deep.equals(rules)
+    expect(asPostEventsBody({ plays: [] }).rules).equals(undefined)
+    expect(
+      asPostEventsBody({ plays: [], rules: { presetId: 'ipride.C' } }).rules
+    ).equals(undefined)
+    expect(
+      asPostEventsBody({
+        plays: [],
+        rules: { ...BASEBALL_GAME_RULES, presetId: 'nonsense' }
+      }).rules
+    ).equals(undefined)
   })
   it('rejects a play with no about.atBatIndex', function () {
     expect(() => asGumboPlay({ result: { eventType: 'single' } })).to.throw(

@@ -10,6 +10,7 @@ import {
 } from '../../common/scoring/playsLost'
 import type { Database, GamesTable } from '../db/database'
 import { gamePlaysDigest, lineupsBefore } from '../events/postPlays'
+import { RELEASED_LOCK } from '../gameRules/lock'
 import { notifyGameChange, notifyPlaysChanged } from '../socket/gameChanges'
 import { requestGameStats } from '../statsBuilder/request'
 import { gameSwapEffect } from './swapEffect'
@@ -150,6 +151,8 @@ export async function swapOrReset(
       linescore: null,
       lineup_started_at: null,
       fence_distance_ft: null,
+      // Unlocked until the next first pitch locks the new sides' rules.
+      ...RELEASED_LOCK,
       ingest_status: 'ok',
       ingest_message: null,
       // Worked out again from the lineups the game is rewound to.

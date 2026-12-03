@@ -46,12 +46,14 @@ import type { WalkUpSong } from './walkUpSong'
  * the team and group screen scopes, and a game's `roster` and
  * `defaultLineup` changes. 7 is the first that calls a league's groups of
  * teams divisions, in paths, fields and values: the API tells an app below
- * it to update (`MINIMUM_APP_PROTOCOL`).
+ * it to update (`MINIMUM_APP_PROTOCOL`). 8 is the first that folds with a
+ * game's rules; below it, a game whose rules do not fold like Baseball
+ * answers `updateRequired` (`MINIMUM_GAME_RULES_PROTOCOL`).
  * It is the socket's and the API's version only: how the engine
  * folds a log, which a phone's queued saves are judged by, is
  * `FOLD_VERSION`, and moves only when that does.
  */
-export const GAME_SOCKET_PROTOCOL = 7
+export const GAME_SOCKET_PROTOCOL = 8
 
 /**
  * The oldest protocol a game or scope subscribe may name on any server: an
@@ -68,6 +70,14 @@ export const MINIMUM_SAVE_PROTOCOL = 5
 
 /** Replay clients fold stored actions; rendered score-only views do not. */
 export const MINIMUM_OVERRIDE_REPLAY_PROTOCOL = 5
+
+/**
+ * The oldest protocol a person's app may name to read or save the plays of a
+ * game whose rules do not fold like Baseball: an app below it folds every
+ * game as Baseball, so it is answered `updateRequired` for such a game. API
+ * keys and machines are not held to it.
+ */
+export const MINIMUM_GAME_RULES_PROTOCOL = 8
 
 /**
  * The minimum a server holds subscribes to: its config's, never below

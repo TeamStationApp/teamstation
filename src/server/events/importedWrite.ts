@@ -4,7 +4,6 @@ import { captureException } from '@sentry/node'
 import type { Kysely } from 'kysely'
 import { DatabaseError } from 'pg'
 
-import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
 import type { GumboPlay } from '../../common/gumboPlay'
 import { teamStationOf } from '../../common/scoring/document'
 import { storedRecordOf } from '../../common/scoring/gumbo'
@@ -21,6 +20,8 @@ import {
 import type { GameTeam, Side } from '../../common/scoring/state'
 import { storedForm, withNames } from '../../common/scoring/storedNames'
 import type { Database } from '../db/database'
+import { loadGameRules } from '../gameRules/loadGameRules'
+import { lockGameRules } from '../gameRules/lock'
 import { radarSettings } from '../nodeSettings'
 import { resolveScoringGame } from '../scoring/openRow'
 import { ScoringProjectionConflict } from '../scoring/projection'
@@ -179,7 +180,13 @@ export async function writeImportedRecords(
   let unreadable = false
   let converted: ImportedRecords = { records: new Map(), corrections: [] }
   let built: Json[]
-  const rules = BASEBALL_GAME_RULES
+  // The rules the records are folded with: the game's locked ones, locked
+  // now when it holds plays and has none yet. A game this write leaves
+  // without plays is not locked by it, and folds with what it resolves to.
+  const rules =
+    rows.length > 0
+      ? await lockGameRules(trx, game.id, null)
+      : await loadGameRules(trx, game.id)
   try {
     converted = importedRecords(
       {

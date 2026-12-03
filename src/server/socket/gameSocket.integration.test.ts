@@ -11,7 +11,10 @@ import { Pool } from 'pg'
 import WebSocket from 'ws'
 
 import { asPostedEdits } from '../../common/api'
-import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
+import {
+  BASEBALL_GAME_RULES,
+  type GameRulesForGame
+} from '../../common/gameRules/forGame'
 import {
   GAME_SOCKET_PROTOCOL,
   type GameSocketReply,
@@ -34,6 +37,7 @@ import { hashToken } from '../auth/tokens'
 import type { ChangeFeed, FeedChannel, FeedHandlers } from '../changeFeed/feed'
 import { FEED_APPLICATION_NAME, PostgresFeed } from '../changeFeed/postgresFeed'
 import { type Database, makeDatabase } from '../db/database'
+import { loadGameRules } from '../gameRules/loadGameRules'
 import { jsonBody } from '../jsonBody'
 import { withActor } from '../middleware/withAuth'
 import { errorHandler } from '../middleware/withErrors'
@@ -218,11 +222,17 @@ describe('the game socket (U14)', function () {
     return await listener.next(frame => 'id' in frame && frame.id === id, from)
   }
 
-  /** The events route, as the scoring screen's store, posting as the scorer. */
-  const store: EventStore = {
+  /**
+   * The events route, as the scoring screen's store, posting as the scorer:
+   * with `rules`, the rules the game was served with, as the app posts them.
+   */
+  const storeOf = (gameId: string, rules?: GameRulesForGame): EventStore => ({
     load: async () => {
-      const response = await fetch(`${base}/games/${scored}/events`, {
-        headers: { authorization: `Bearer ${SCORER}` }
+      const response = await fetch(`${base}/games/${gameId}/events`, {
+        headers: {
+          [PROTOCOL_HEADER]: String(GAME_SOCKET_PROTOCOL),
+          authorization: `Bearer ${SCORER}`
+        }
       })
       const read = (await response.json()) as {
         plays: Array<{ gumbo: GumboPlay }>
@@ -236,7 +246,7 @@ describe('the game socket (U14)', function () {
       }
     },
     save: async (_gameId, change) => {
-      const response = await fetch(`${base}/games/${scored}/events`, {
+      const response = await fetch(`${base}/games/${gameId}/events`, {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
@@ -252,7 +262,8 @@ describe('the game socket (U14)', function () {
           remove: change.remove,
           ...(change.currentPlay === undefined
             ? {}
-            : { currentPlay: change.currentPlay })
+            : { currentPlay: change.currentPlay }),
+          ...(rules === undefined ? {} : { rules })
         })
       })
       const answer: unknown = await response.json()
@@ -260,7 +271,8 @@ describe('the game socket (U14)', function () {
       // A live post answers its edits: the session reads their digests.
       return asPostedEdits(answer)
     }
-  }
+  })
+  const store = storeOf(scored)
   let session: ScoringSession | undefined
   async function apply(...actions: ScoringAction[]): Promise<void> {
     for (const action of actions)
@@ -1007,7 +1019,7 @@ describe('the game socket (U14)', function () {
 
     it('subscribes protocol 3 and 5, refuses none, 1 or 2 with updateRequired, and sends the refused nothing later', async function () {
       // Only a save of plays needs 5: an app of protocol 3 still follows.
-      expect(GAME_SOCKET_PROTOCOL).equals(7)
+      expect(GAME_SOCKET_PROTOCOL).equals(8)
       const watcher = await listen(VIEWER)
       watcher.send({ type: 'subscribe', gameId: scored, id: 'w1', protocol: 3 })
       expect(
@@ -1172,6 +1184,207 @@ describe('the game socket (U14)', function () {
         await strict.close()
         await new Promise(resolve => plain.close(resolve))
       }
+    })
+
+    describe('a game whose rules do not fold like Baseball', function () {
+      const RULES_KEY = 'tsk_socket_rules_scorer'
+      // Teams of their own, so the first pitches here set no default lineup
+      // the main game's teams would otherwise take at theirs.
+      const RULES_TEAMS = {
+        away: { id: makeId('team'), name: 'Rules Away' },
+        home: { id: makeId('team'), name: 'Rules Home' }
+      }
+      const rulesSetup = newSetup(RULES_TEAMS, {
+        away: rosterOf(awayPlayers),
+        home: rosterOf(homePlayers)
+      })
+      rulesSetup.sides.away.battingOrder =
+        rulesSetup.sides.away.battingOrder.slice(0, 9)
+      before(async function () {
+        await db!
+          .insertInto('teams')
+          .values([
+            { id: RULES_TEAMS.home.id, name: 'Rules Home', kind: 'full' },
+            { id: RULES_TEAMS.away.id, name: 'Rules Away', kind: 'full' }
+          ])
+          .execute()
+        await db!
+          .insertInto('memberships')
+          .values({
+            id: makeId('membership'),
+            user_id: userIdOfGumbo(viewer.userId),
+            team_id: RULES_TEAMS.home.id,
+            role: 'member'
+          })
+          .execute()
+        await db!
+          .insertInto('user_api_keys')
+          .values({
+            id: makeId('userApiKey'),
+            user_id: userIdOfGumbo(scorer.userId),
+            name: 'Rules key',
+            token_hash: hashToken(RULES_KEY),
+            secret_sealed: 'v1.unused',
+            permissions: ['gameEvents:read']
+          })
+          .execute()
+      })
+
+      /** A new game between the two teams, with these rules stored on it. */
+      async function gameWith(gameRules: unknown): Promise<string> {
+        const id = makeId('game')
+        await db!
+          .insertInto('games')
+          .values({
+            id,
+            home_team_id: RULES_TEAMS.home.id,
+            away_team_id: RULES_TEAMS.away.id,
+            start_at: new Date(),
+            game_rules: gameRules == null ? null : JSON.stringify(gameRules)
+          })
+          .execute()
+        return id
+      }
+
+      /** Subscribes at this protocol. */
+      async function subscribedAt(
+        listener: Listener,
+        gameId: string,
+        protocol: number
+      ): Promise<void> {
+        const id = makeId('game')
+        const from = listener.frames.length
+        listener.send({ type: 'subscribe', gameId, id, protocol })
+        expect(
+          await listener.next(frame => 'id' in frame && frame.id === id, from)
+        ).deep.include({ type: 'subscribed', gameId })
+      }
+
+      /** The kinds of change a listener heard for a game from `from`. */
+      const kindsOf = (
+        listener: Listener,
+        gameId: string,
+        from: number
+      ): string[] =>
+        listener.frames
+          .slice(from)
+          .filter(frame => frame.type === 'change' && frame.gameId === gameId)
+          .map(frame => (frame.type === 'change' ? frame.kind : ''))
+
+      /** The last `playEdits` data a listener heard for a game from `from`. */
+      const editsOf = (
+        listener: Listener,
+        gameId: string,
+        from: number
+      ): PlayEditsData => {
+        const frame = listener.frames
+          .slice(from)
+          .findLast(
+            frame =>
+              frame.type === 'change' &&
+              frame.gameId === gameId &&
+              frame.kind === 'playEdits'
+          )
+        if (frame?.type !== 'change' || frame.kind !== 'playEdits')
+          throw new Error(`No play edits in ${JSON.stringify(listener.frames)}`)
+        return frame.data
+      }
+
+      /**
+       * Scores the first pitch, which has every viewer read the game again as
+       * its lineups appear, then a second, whose frames are compared. Answers
+       * where each listener's frames for the second pitch begin.
+       */
+      async function twoPitches(
+        gameId: string,
+        listeners: Listener[]
+      ): Promise<number[]> {
+        // As the app scores it: folded with the rules the game serves, which
+        // each save carries.
+        const rules = await loadGameRules(db!, gameId)
+        const scoring = await ScoringSession.open(
+          storeOf(gameId, rules),
+          gameId,
+          { gamePk: gameId, teams: RULES_TEAMS, setup: rulesSetup, rules }
+        )
+        const pitch = async (action: ScoringAction): Promise<number[]> => {
+          const from = listeners.map(listener => listener.frames.length)
+          expect(scoring.apply(action).problems).deep.equals([])
+          await scoring.flush()
+          expect(scoring.problem).equals(null)
+          for (const [i, listener] of listeners.entries()) {
+            for (const kind of ['game', 'playEdits'])
+              await listener.next(
+                frame =>
+                  frame.type === 'change' &&
+                  frame.gameId === gameId &&
+                  frame.kind === kind,
+                from[i]
+              )
+          }
+          await wait(150)
+          return from
+        }
+        await pitch(ball)
+        return await pitch(strike)
+      }
+
+      it('sends a person’s app below 8 only the re-read frame of its play edits, in order, and 8 and a key the edits', async function () {
+        const ruled = await gameWith({ preset: 'ipride.C' })
+        const current = await listen(VIEWER)
+        const older = await listen(VIEWER)
+        const key = await listen(RULES_KEY)
+        await subscribedAt(current, ruled, GAME_SOCKET_PROTOCOL)
+        await subscribedAt(older, ruled, 7)
+        await subscribedAt(key, ruled, 7)
+        const [atCurrent, atOlder, atKey] = await twoPitches(ruled, [
+          current,
+          older,
+          key
+        ])
+        const edits = editsOf(current, ruled, atCurrent)
+        expect(edits.edits).deep.equals([])
+        expect(edits.currentPlay).to.have.nested.property('about.atBatIndex', 0)
+        expect(editsOf(older, ruled, atOlder)).deep.equals({
+          generation: edits.generation,
+          digest: edits.digest,
+          namesDigest: edits.namesDigest,
+          fromDigest: null,
+          edits: null
+        })
+        expect(editsOf(key, ruled, atKey).edits).deep.equals([])
+        // The re-read frame waited on the game's rules, and the frames after
+        // it waited on it: the older app hears them in the order made.
+        const heard = kindsOf(current, ruled, atCurrent)
+        expect(heard).includes('playEdits').and.includes('game')
+        expect(kindsOf(older, ruled, atOlder)).deep.equals(heard)
+        const from = older.frames.length
+        await db!.transaction().execute(async trx => {
+          await notifyGameChange(trx, { game: ruled, kind: 'game' })
+        })
+        await older.next(
+          frame =>
+            frame.type === 'change' &&
+            frame.gameId === ruled &&
+            frame.kind === 'game',
+          from
+        )
+        expect(kindsOf(older, ruled, atOlder)).deep.equals([...heard, 'game'])
+        for (const listener of [current, older, key]) listener.ws.terminate()
+      })
+
+      it('sends a person’s app below 8 the edits on a Baseball game', async function () {
+        const plain = await gameWith(null)
+        const current = await listen(VIEWER)
+        const older = await listen(VIEWER)
+        await subscribedAt(current, plain, GAME_SOCKET_PROTOCOL)
+        await subscribedAt(older, plain, 7)
+        const [atCurrent, atOlder] = await twoPitches(plain, [current, older])
+        const edits = editsOf(current, plain, atCurrent)
+        expect(edits.edits).deep.equals([])
+        expect(editsOf(older, plain, atOlder)).deep.equals(edits)
+        for (const listener of [current, older]) listener.ws.terminate()
+      })
     })
   })
 

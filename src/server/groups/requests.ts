@@ -31,6 +31,7 @@ import type { Actor } from '../auth/sessions'
 import { lockKeys } from '../db/advisoryLocks'
 import { atomic } from '../db/atomic'
 import type { Database, GroupRequestsTable } from '../db/database'
+import { noteUnlockedGamesBelow } from '../gameRules/unlockedGames'
 import { grantAt, notifyGrant } from '../invites/grants'
 import { snapshotRequestInformation } from '../notifications/requestInformation'
 import { assertGuardianAge } from '../people/guardians'
@@ -1147,6 +1148,12 @@ export async function finishRelationshipRequest(
           .execute()
     )
     noteScopeChange(db, { teamId: terms.teamId, divisionId: terms.divisionId })
+    // The team's games not locked yet resolve through this division now.
+    await noteUnlockedGamesBelow(
+      db,
+      { kind: 'team', id: terms.teamId },
+      clock.now()
+    )
   } else if (terms.kind === 'membership' || terms.kind === 'videographer') {
     const approval = sides.find(side => side.scope_type === 'team')!
     const scope = { kind: 'team' as const, id: terms.teamId }

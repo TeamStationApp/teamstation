@@ -154,6 +154,7 @@ import { migration132NotificationInboxIndexes } from './132notificationInboxInde
 import { migration133BadgeNoticesHold } from './133badgeNoticesHold'
 import { migration134SeasonsToDivisions } from './134seasonsToDivisions'
 import { migration135ThinSeasons } from './135thinSeasons'
+import { migration136GameRules } from './136gameRules'
 
 /** Every migration, in the order they were written. */
 export const migrations: Migration[] = [
@@ -311,5 +312,6 @@ export const migrations: Migration[] = [
   migration132NotificationInboxIndexes,
   migration133BadgeNoticesHold,
   migration134SeasonsToDivisions,
-  migration135ThinSeasons
+  migration135ThinSeasons,
+  migration136GameRules
 ]

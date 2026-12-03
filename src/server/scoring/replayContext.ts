@@ -1,10 +1,10 @@
 import type { Kysely } from 'kysely'
 
-import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
 import { recordOf } from '../../common/scoring/gumbo'
 import type { SessionContext, StoredGame } from '../../common/scoring/session'
 import { teamsOfRow } from '../../common/teamLists'
 import type { Database } from '../db/database'
+import { loadGameRules } from '../gameRules/loadGameRules'
 import { fenceDistanceFor } from '../games/fenceDistance'
 
 /**
@@ -44,7 +44,8 @@ export async function contextOf(
 
 /**
  * What a game's context reads besides its plays: the teams, the fence and the
- * rules the game is played under.
+ * rules the game is played under (its locked rules once it has stored
+ * anything scored, else what it resolves to today).
  */
 export interface ContextParts {
   teams: SessionContext['teams']
@@ -69,6 +70,6 @@ export async function contextParts(
   return {
     teams: { away: team(game.away_team_id), home: team(game.home_team_id) },
     fenceDistanceFt: await fenceDistanceFor(db, gameId),
-    rules: BASEBALL_GAME_RULES
+    rules: await loadGameRules(db, gameId)
   }
 }
