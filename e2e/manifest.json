@@ -5416,8 +5416,79 @@
       "file": "e2e/tests/people/search/reach.e2e.ts"
     },
     {
-      "id": "platform/analytics/sponsor-events#ios-app",
-      "title": "Sponsor reel views, sponsored row views and taps are recorded with the viewer, or the device when signed out",
+      "id": "platform/analytics/signup-funnel#signup-funnel",
+      "title": "Signup, onboarding, search, follow, join, sign-out and sign-in reach the analytics with the right actors and no typed values",
+      "kind": "e2e",
+      "covers": [
+        "src/app/observability/AnalyticsContext.tsx",
+        "src/app/observability/lifecycle.ts",
+        "src/app/screens/LoginScreen.tsx",
+        "src/app/screens/OnboardingScreen.tsx",
+        "src/app/screens/SearchScreen.tsx",
+        "src/app/screens/JoinScreen.tsx",
+        "src/server/observability/analytics.ts",
+        "src/server/observability/query.ts",
+        "src/common/observability/contract.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "observability-funnel"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [
+        "mail-capture"
+      ],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "quarantine": {
+        "reason": "app bug: the Search tab sends no search_submitted since it moved onto the search socket; fixed on paul/e2eFixSearchSubmittedEvent, TeamStation pull request 475",
+        "since": "2026-12-01"
+      },
+      "spec": "platform/analytics/signup-funnel",
+      "file": "e2e/tests/platform/analytics/signup-funnel.e2e.ts"
+    },
+    {
+      "id": "platform/analytics/sponsor-events#web",
+      "title": "On the web, sponsor reel views, sponsored row views and taps are recorded with the viewer, or the device when signed out",
       "kind": "e2e",
       "covers": [
         "src/common/observability/contract.ts",
@@ -5435,23 +5506,19 @@
       "exclusive": false,
       "surfaces": {
         "web-chromium": {
-          "devices": []
-        },
-        "ios-app": {
-          "devices": [
-            {
-              "role": "phone",
-              "needs": [
-                "ios-phone"
-              ],
-              "hardware": "none"
-            }
-          ]
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "video"
+            ],
+            "codecs": [
+              "hevc"
+            ]
+          }
         }
       },
-      "services": [
-        "web"
-      ],
+      "services": [],
       "apps": [],
       "secrets": [],
       "costUsd": 0,
@@ -5467,8 +5534,8 @@
       "file": "e2e/tests/platform/analytics/sponsor-events.e2e.ts"
     },
     {
-      "id": "platform/analytics/sponsor-events#web",
-      "title": "Sponsor reel views, sponsored row views and taps are recorded with the viewer, or the device when signed out",
+      "id": "platform/analytics/sponsor-events-app#ios-app",
+      "title": "In the iPhone app, sponsor reel views, sponsored row views and taps are recorded with the viewer, or the device when signed out",
       "kind": "e2e",
       "covers": [
         "src/common/observability/contract.ts",
@@ -5476,7 +5543,6 @@
         "src/app/sponsors/viewTimers.ts",
         "src/app/sponsors/sponsorRowEvents.ts",
         "src/app/sponsors/SponsoredScheduleRow.tsx",
-        "src/app/components/usePagedFollow.ts",
         "src/app/observability/AnalyticsContext.tsx"
       ],
       "stack": "isolated",
@@ -5485,8 +5551,59 @@
       ],
       "exclusive": false,
       "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "sendsNoMail": true,
+      "minutes": 10,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "platform/analytics/sponsor-events-app",
+      "file": "e2e/tests/platform/analytics/sponsor-events-app.e2e.ts"
+    },
+    {
+      "id": "platform/analytics/video-watch#video-watch",
+      "title": "Playing, pausing, seeking, leaving and finishing a game video reach the analytics as the viewer’s watched time",
+      "kind": "e2e",
+      "covers": [
+        "src/app/observability/useVideoAnalytics.ts",
+        "src/app/observability/watchPlayer.ts",
+        "src/common/observability/watch.ts",
+        "src/server/observability/analytics.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "observability-funnel"
+      ],
+      "exclusive": false,
+      "surfaces": {
         "web-chromium": {
-          "devices": []
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "video"
+            ],
+            "codecs": [
+              "hevc"
+            ]
+          }
         },
         "ios-app": {
           "devices": [
@@ -5495,27 +5612,35 @@
               "needs": [
                 "ios-phone"
               ],
-              "hardware": "none"
+              "simulator": "allowed"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "allowed"
             }
           ]
         }
       },
-      "services": [
-        "web"
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
       ],
-      "apps": [],
       "secrets": [],
       "costUsd": 0,
-      "sendsNoMail": true,
-      "minutes": 8,
+      "minutes": 6,
       "guards": [],
-      "faults": [
-        "blank-screen",
-        "hidden-element"
-      ],
+      "faults": [],
       "manual": false,
-      "spec": "platform/analytics/sponsor-events",
-      "file": "e2e/tests/platform/analytics/sponsor-events.e2e.ts"
+      "spec": "platform/analytics/video-watch",
+      "file": "e2e/tests/platform/analytics/video-watch.e2e.ts"
     },
     {
       "id": "platform/browser/observation#network",
@@ -5547,6 +5672,954 @@
       "sendsNoMail": true,
       "spec": "platform/browser/observation",
       "file": "e2e/tests/platform/browser/observation.integration.ts"
+    },
+    {
+      "id": "platform/button-icons/actions#control-actions",
+      "title": "Button-icon controls act, and their artwork sits centred, on the web at phone and desktop sizes",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/Button.tsx",
+        "src/app/components/ButtonIcon.tsx",
+        "src/app/components/SettingsGear.tsx",
+        "src/app/components/AppNav.tsx",
+        "src/app/stream/overlay/OverlayButton.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "platform/button-icons/actions",
+      "file": "e2e/tests/platform/button-icons/actions.e2e.ts"
+    },
+    {
+      "id": "platform/button-icons/actions#plan-icons-centred",
+      "title": "Button-icon controls act, and their artwork sits centred, on the web at phone and desktop sizes",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/Button.tsx",
+        "src/app/components/ButtonIcon.tsx",
+        "src/app/components/SettingsGear.tsx",
+        "src/app/components/AppNav.tsx",
+        "src/app/stream/overlay/OverlayButton.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "platform/button-icons/actions",
+      "file": "e2e/tests/platform/button-icons/actions.e2e.ts"
+    },
+    {
+      "id": "platform/button-icons/actions#scoring-controls",
+      "title": "Button-icon controls act, and their artwork sits centred, on the web at phone and desktop sizes",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/Button.tsx",
+        "src/app/components/ButtonIcon.tsx",
+        "src/app/components/SettingsGear.tsx",
+        "src/app/components/AppNav.tsx",
+        "src/app/stream/overlay/OverlayButton.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "platform/button-icons/actions",
+      "file": "e2e/tests/platform/button-icons/actions.e2e.ts"
+    },
+    {
+      "id": "platform/button-icons/actions#screen-gallery",
+      "title": "Button-icon controls act, and their artwork sits centred, on the web at phone and desktop sizes",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/Button.tsx",
+        "src/app/components/ButtonIcon.tsx",
+        "src/app/components/SettingsGear.tsx",
+        "src/app/components/AppNav.tsx",
+        "src/app/stream/overlay/OverlayButton.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "platform/button-icons/actions",
+      "file": "e2e/tests/platform/button-icons/actions.e2e.ts"
+    },
+    {
+      "id": "platform/button-icons/actions-app#control-actions",
+      "title": "Button-icon controls act on the principal fixture app",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/Button.tsx",
+        "src/app/components/ButtonIcon.tsx",
+        "src/app/components/SettingsGear.tsx",
+        "src/app/components/AppNav.tsx",
+        "src/app/stream/overlay/OverlayButton.tsx",
+        "src/test/buttonIcons.native.tsx"
+      ],
+      "stack": "none",
+      "fixtures": [],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "button-icons-fixture-ios",
+        "button-icons-fixture-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 3,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "platform/button-icons/actions-app",
+      "file": "e2e/tests/platform/button-icons/actions-app.e2e.ts"
+    },
+    {
+      "id": "platform/button-icons/actions-app#scoring-controls",
+      "title": "Button-icon controls act on the principal fixture app",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/Button.tsx",
+        "src/app/components/ButtonIcon.tsx",
+        "src/app/components/SettingsGear.tsx",
+        "src/app/components/AppNav.tsx",
+        "src/app/stream/overlay/OverlayButton.tsx",
+        "src/test/buttonIcons.native.tsx"
+      ],
+      "stack": "none",
+      "fixtures": [],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "button-icons-fixture-ios",
+        "button-icons-fixture-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 3,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "platform/button-icons/actions-app",
+      "file": "e2e/tests/platform/button-icons/actions-app.e2e.ts"
+    },
+    {
+      "id": "platform/button-icons/glyph-gallery#action-targets",
+      "title": "Native button glyphs keep their advances, sit centred on their targets and act",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/ButtonIcon.tsx",
+        "src/app/components/iconText.native.ts",
+        "src/app/components/iconCodepoints.ts",
+        "src/test/buttonIcons.gallery.native.tsx"
+      ],
+      "stack": "none",
+      "fixtures": [],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "button-icons-gallery-ios",
+        "button-icons-gallery-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "platform/button-icons/glyph-gallery",
+      "file": "e2e/tests/platform/button-icons/glyph-gallery.e2e.ts"
+    },
+    {
+      "id": "platform/button-icons/glyph-gallery#disabled-semantics",
+      "title": "Native button glyphs keep their advances, sit centred on their targets and act",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/ButtonIcon.tsx",
+        "src/app/components/iconText.native.ts",
+        "src/app/components/iconCodepoints.ts",
+        "src/test/buttonIcons.gallery.native.tsx"
+      ],
+      "stack": "none",
+      "fixtures": [],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "button-icons-gallery-ios",
+        "button-icons-gallery-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "platform/button-icons/glyph-gallery",
+      "file": "e2e/tests/platform/button-icons/glyph-gallery.e2e.ts"
+    },
+    {
+      "id": "platform/button-icons/glyph-gallery#font-glyphs",
+      "title": "Native button glyphs keep their advances, sit centred on their targets and act",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/ButtonIcon.tsx",
+        "src/app/components/iconText.native.ts",
+        "src/app/components/iconCodepoints.ts",
+        "src/test/buttonIcons.gallery.native.tsx"
+      ],
+      "stack": "none",
+      "fixtures": [],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "button-icons-gallery-ios",
+        "button-icons-gallery-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "platform/button-icons/glyph-gallery",
+      "file": "e2e/tests/platform/button-icons/glyph-gallery.e2e.ts"
+    },
+    {
+      "id": "platform/button-icons/glyph-gallery#glyph-centres",
+      "title": "Native button glyphs keep their advances, sit centred on their targets and act",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/ButtonIcon.tsx",
+        "src/app/components/iconText.native.ts",
+        "src/app/components/iconCodepoints.ts",
+        "src/test/buttonIcons.gallery.native.tsx"
+      ],
+      "stack": "none",
+      "fixtures": [],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "button-icons-gallery-ios",
+        "button-icons-gallery-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "platform/button-icons/glyph-gallery",
+      "file": "e2e/tests/platform/button-icons/glyph-gallery.e2e.ts"
+    },
+    {
+      "id": "platform/button-icons/glyph-gallery#text-advances",
+      "title": "Native button glyphs keep their advances, sit centred on their targets and act",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/ButtonIcon.tsx",
+        "src/app/components/iconText.native.ts",
+        "src/app/components/iconCodepoints.ts",
+        "src/test/buttonIcons.gallery.native.tsx"
+      ],
+      "stack": "none",
+      "fixtures": [],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "button-icons-gallery-ios",
+        "button-icons-gallery-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "platform/button-icons/glyph-gallery",
+      "file": "e2e/tests/platform/button-icons/glyph-gallery.e2e.ts"
+    },
+    {
+      "id": "platform/button-icons/glyph-gallery-scaled#font-glyphs-scaled",
+      "title": "Native font glyphs scale once with a large system font, with the cap and opt-out kept",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/ButtonIcon.tsx",
+        "src/app/components/iconText.native.ts",
+        "src/app/components/iconCodepoints.ts",
+        "src/test/buttonIcons.gallery.native.tsx"
+      ],
+      "stack": "none",
+      "fixtures": [],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "button-icons-gallery-ios",
+        "button-icons-gallery-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 15,
+      "guards": [],
+      "faults": [],
+      "manual": true,
+      "spec": "platform/button-icons/glyph-gallery-scaled",
+      "file": "e2e/tests/platform/button-icons/glyph-gallery-scaled.e2e.ts"
+    },
+    {
+      "id": "platform/display-names/labels-and-tiles#admin-reads-full-name",
+      "title": "Each reader sees people named in full or short as their role allows, twins told apart by their lines, and every tile on its tint",
+      "kind": "e2e",
+      "covers": [
+        "src/server/users/readerNames.ts",
+        "src/server/users/nameBook.ts",
+        "src/common/names.ts",
+        "src/app/components/teamTile.ts",
+        "src/app/components/initials.ts",
+        "src/app/components/FittedInitials.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "display-names"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 3,
+      "guards": [],
+      "faults": [
+        "layout-shift",
+        "missing-font"
+      ],
+      "manual": false,
+      "spec": "platform/display-names/labels-and-tiles",
+      "file": "e2e/tests/platform/display-names/labels-and-tiles.e2e.ts"
+    },
+    {
+      "id": "platform/display-names/labels-and-tiles#member-reads-short-names",
+      "title": "Each reader sees people named in full or short as their role allows, twins told apart by their lines, and every tile on its tint",
+      "kind": "e2e",
+      "covers": [
+        "src/server/users/readerNames.ts",
+        "src/server/users/nameBook.ts",
+        "src/common/names.ts",
+        "src/app/components/teamTile.ts",
+        "src/app/components/initials.ts",
+        "src/app/components/FittedInitials.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "display-names"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 3,
+      "guards": [],
+      "faults": [
+        "layout-shift",
+        "missing-font"
+      ],
+      "manual": false,
+      "spec": "platform/display-names/labels-and-tiles",
+      "file": "e2e/tests/platform/display-names/labels-and-tiles.e2e.ts"
+    },
+    {
+      "id": "platform/display-names/labels-and-tiles#picker-full-name",
+      "title": "Each reader sees people named in full or short as their role allows, twins told apart by their lines, and every tile on its tint",
+      "kind": "e2e",
+      "covers": [
+        "src/server/users/readerNames.ts",
+        "src/server/users/nameBook.ts",
+        "src/common/names.ts",
+        "src/app/components/teamTile.ts",
+        "src/app/components/initials.ts",
+        "src/app/components/FittedInitials.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "display-names"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 3,
+      "guards": [],
+      "faults": [
+        "layout-shift",
+        "missing-font"
+      ],
+      "manual": false,
+      "spec": "platform/display-names/labels-and-tiles",
+      "file": "e2e/tests/platform/display-names/labels-and-tiles.e2e.ts"
+    },
+    {
+      "id": "platform/display-names/labels-and-tiles#practice-coach-full",
+      "title": "Each reader sees people named in full or short as their role allows, twins told apart by their lines, and every tile on its tint",
+      "kind": "e2e",
+      "covers": [
+        "src/server/users/readerNames.ts",
+        "src/server/users/nameBook.ts",
+        "src/common/names.ts",
+        "src/app/components/teamTile.ts",
+        "src/app/components/initials.ts",
+        "src/app/components/FittedInitials.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "display-names"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 3,
+      "guards": [],
+      "faults": [
+        "layout-shift",
+        "missing-font"
+      ],
+      "manual": false,
+      "spec": "platform/display-names/labels-and-tiles",
+      "file": "e2e/tests/platform/display-names/labels-and-tiles.e2e.ts"
+    },
+    {
+      "id": "platform/display-names/labels-and-tiles#practice-coach-short",
+      "title": "Each reader sees people named in full or short as their role allows, twins told apart by their lines, and every tile on its tint",
+      "kind": "e2e",
+      "covers": [
+        "src/server/users/readerNames.ts",
+        "src/server/users/nameBook.ts",
+        "src/common/names.ts",
+        "src/app/components/teamTile.ts",
+        "src/app/components/initials.ts",
+        "src/app/components/FittedInitials.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "display-names"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 3,
+      "guards": [],
+      "faults": [
+        "layout-shift",
+        "missing-font"
+      ],
+      "manual": false,
+      "spec": "platform/display-names/labels-and-tiles",
+      "file": "e2e/tests/platform/display-names/labels-and-tiles.e2e.ts"
+    },
+    {
+      "id": "platform/display-names/labels-and-tiles#roster-guardian-line",
+      "title": "Each reader sees people named in full or short as their role allows, twins told apart by their lines, and every tile on its tint",
+      "kind": "e2e",
+      "covers": [
+        "src/server/users/readerNames.ts",
+        "src/server/users/nameBook.ts",
+        "src/common/names.ts",
+        "src/app/components/teamTile.ts",
+        "src/app/components/initials.ts",
+        "src/app/components/FittedInitials.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "display-names"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 3,
+      "guards": [],
+      "faults": [
+        "layout-shift",
+        "missing-font"
+      ],
+      "manual": false,
+      "spec": "platform/display-names/labels-and-tiles",
+      "file": "e2e/tests/platform/display-names/labels-and-tiles.e2e.ts"
+    },
+    {
+      "id": "platform/display-names/labels-and-tiles#season-coach-reads-held-player",
+      "title": "Each reader sees people named in full or short as their role allows, twins told apart by their lines, and every tile on its tint",
+      "kind": "e2e",
+      "covers": [
+        "src/server/users/readerNames.ts",
+        "src/server/users/nameBook.ts",
+        "src/common/names.ts",
+        "src/app/components/teamTile.ts",
+        "src/app/components/initials.ts",
+        "src/app/components/FittedInitials.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "display-names"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 3,
+      "guards": [],
+      "faults": [
+        "layout-shift",
+        "missing-font"
+      ],
+      "manual": false,
+      "spec": "platform/display-names/labels-and-tiles",
+      "file": "e2e/tests/platform/display-names/labels-and-tiles.e2e.ts"
+    },
+    {
+      "id": "platform/display-names/labels-and-tiles#season-draws-league-picture",
+      "title": "Each reader sees people named in full or short as their role allows, twins told apart by their lines, and every tile on its tint",
+      "kind": "e2e",
+      "covers": [
+        "src/server/users/readerNames.ts",
+        "src/server/users/nameBook.ts",
+        "src/common/names.ts",
+        "src/app/components/teamTile.ts",
+        "src/app/components/initials.ts",
+        "src/app/components/FittedInitials.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "display-names"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 3,
+      "guards": [],
+      "faults": [
+        "layout-shift",
+        "missing-font"
+      ],
+      "manual": false,
+      "spec": "platform/display-names/labels-and-tiles",
+      "file": "e2e/tests/platform/display-names/labels-and-tiles.e2e.ts"
+    },
+    {
+      "id": "platform/display-names/labels-and-tiles#tiles-on-tints",
+      "title": "Each reader sees people named in full or short as their role allows, twins told apart by their lines, and every tile on its tint",
+      "kind": "e2e",
+      "covers": [
+        "src/server/users/readerNames.ts",
+        "src/server/users/nameBook.ts",
+        "src/common/names.ts",
+        "src/app/components/teamTile.ts",
+        "src/app/components/initials.ts",
+        "src/app/components/FittedInitials.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "display-names"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 3,
+      "guards": [],
+      "faults": [
+        "layout-shift",
+        "missing-font"
+      ],
+      "manual": false,
+      "spec": "platform/display-names/labels-and-tiles",
+      "file": "e2e/tests/platform/display-names/labels-and-tiles.e2e.ts"
+    },
+    {
+      "id": "platform/display-names/labels-and-tiles#twin-names-with-lines",
+      "title": "Each reader sees people named in full or short as their role allows, twins told apart by their lines, and every tile on its tint",
+      "kind": "e2e",
+      "covers": [
+        "src/server/users/readerNames.ts",
+        "src/server/users/nameBook.ts",
+        "src/common/names.ts",
+        "src/app/components/teamTile.ts",
+        "src/app/components/initials.ts",
+        "src/app/components/FittedInitials.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "display-names"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 3,
+      "guards": [],
+      "faults": [
+        "layout-shift",
+        "missing-font"
+      ],
+      "manual": false,
+      "spec": "platform/display-names/labels-and-tiles",
+      "file": "e2e/tests/platform/display-names/labels-and-tiles.e2e.ts"
     },
     {
       "id": "platform/dump-world/sign-in#coach-sees-team",
@@ -5582,6 +6655,589 @@
       "sendsNoMail": true,
       "spec": "platform/dump-world/sign-in",
       "file": "e2e/tests/platform/dump-world/sign-in.e2e.ts"
+    },
+    {
+      "id": "platform/existing-player/native-adds#guardian-rejects-add",
+      "title": "A coach adds existing players from scoring and team settings, saves a player, and a guardian rejects an add, on the app",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/ExistingPlayerSheet.tsx",
+        "src/app/scoring/PlayerEntrySheet.tsx",
+        "src/app/scoring/RosterEditor.tsx",
+        "src/app/screens/AddPlayerScene.tsx",
+        "src/server/teams/addExistingPlayer.ts",
+        "src/server/users/rosterCandidates.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "existing-player"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "quarantine": {
+        "reason": "app bug: on Android the existing-player sheet leaves the focused Search players field under the keyboard (ExistingPlayerSheet KeyboardAvoidingView has no offset); fixed on paul/e2eFixExistingPlayerKeyboard, TeamStation pull request 472",
+        "since": "2026-12-01",
+        "scenarios": [
+          "scoring-rosters-add-existing"
+        ]
+      },
+      "spec": "platform/existing-player/native-adds",
+      "file": "e2e/tests/platform/existing-player/native-adds.e2e.ts"
+    },
+    {
+      "id": "platform/existing-player/native-adds#player-settings-save",
+      "title": "A coach adds existing players from scoring and team settings, saves a player, and a guardian rejects an add, on the app",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/ExistingPlayerSheet.tsx",
+        "src/app/scoring/PlayerEntrySheet.tsx",
+        "src/app/scoring/RosterEditor.tsx",
+        "src/app/screens/AddPlayerScene.tsx",
+        "src/server/teams/addExistingPlayer.ts",
+        "src/server/users/rosterCandidates.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "existing-player"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "quarantine": {
+        "reason": "app bug: on Android the existing-player sheet leaves the focused Search players field under the keyboard (ExistingPlayerSheet KeyboardAvoidingView has no offset); fixed on paul/e2eFixExistingPlayerKeyboard, TeamStation pull request 472",
+        "since": "2026-12-01",
+        "scenarios": [
+          "scoring-rosters-add-existing"
+        ]
+      },
+      "spec": "platform/existing-player/native-adds",
+      "file": "e2e/tests/platform/existing-player/native-adds.e2e.ts"
+    },
+    {
+      "id": "platform/existing-player/native-adds#scoring-rosters-add-existing",
+      "title": "A coach adds existing players from scoring and team settings, saves a player, and a guardian rejects an add, on the app",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/ExistingPlayerSheet.tsx",
+        "src/app/scoring/PlayerEntrySheet.tsx",
+        "src/app/scoring/RosterEditor.tsx",
+        "src/app/screens/AddPlayerScene.tsx",
+        "src/server/teams/addExistingPlayer.ts",
+        "src/server/users/rosterCandidates.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "existing-player"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "quarantine": {
+        "reason": "app bug: on Android the existing-player sheet leaves the focused Search players field under the keyboard (ExistingPlayerSheet KeyboardAvoidingView has no offset); fixed on paul/e2eFixExistingPlayerKeyboard, TeamStation pull request 472",
+        "since": "2026-12-01",
+        "scenarios": [
+          "scoring-rosters-add-existing"
+        ]
+      },
+      "spec": "platform/existing-player/native-adds",
+      "file": "e2e/tests/platform/existing-player/native-adds.e2e.ts"
+    },
+    {
+      "id": "platform/existing-player/native-adds#team-settings-create-and-add",
+      "title": "A coach adds existing players from scoring and team settings, saves a player, and a guardian rejects an add, on the app",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/ExistingPlayerSheet.tsx",
+        "src/app/scoring/PlayerEntrySheet.tsx",
+        "src/app/scoring/RosterEditor.tsx",
+        "src/app/screens/AddPlayerScene.tsx",
+        "src/server/teams/addExistingPlayer.ts",
+        "src/server/users/rosterCandidates.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "existing-player"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "quarantine": {
+        "reason": "app bug: on Android the existing-player sheet leaves the focused Search players field under the keyboard (ExistingPlayerSheet KeyboardAvoidingView has no offset); fixed on paul/e2eFixExistingPlayerKeyboard, TeamStation pull request 472",
+        "since": "2026-12-01",
+        "scenarios": [
+          "scoring-rosters-add-existing"
+        ]
+      },
+      "spec": "platform/existing-player/native-adds",
+      "file": "e2e/tests/platform/existing-player/native-adds.e2e.ts"
+    },
+    {
+      "id": "platform/existing-player/offline-search#add-player-offline",
+      "title": "Add Player says searching needs a connection when the server does not answer, on the app",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/AddPlayerScene.tsx",
+        "src/app/scoring/ExistingPlayerSheet.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "existing-player"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 5,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "platform/existing-player/offline-search",
+      "file": "e2e/tests/platform/existing-player/offline-search.e2e.ts"
+    },
+    {
+      "id": "platform/ios-scene/background-typing#background-keeps-typing",
+      "title": "Typing on the iOS sign-in screen survives a trip to the background",
+      "kind": "e2e",
+      "covers": [
+        "ios/TeamStation/SceneDelegate.swift",
+        "ios/TeamStation/AppDelegate.swift",
+        "src/app/screens/LoginScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 3,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "platform/ios-scene/background-typing",
+      "file": "e2e/tests/platform/ios-scene/background-typing.e2e.ts"
+    },
+    {
+      "id": "platform/ios-scene/links#cold-scheme-link",
+      "title": "The iOS app launches through its scene, and takes a scheme link closed or running",
+      "kind": "e2e",
+      "covers": [
+        "ios/TeamStation/SceneDelegate.swift",
+        "ios/TeamStation/AppDelegate.swift",
+        "ios/TeamStation/LinkLaunchOptions.swift",
+        "src/app/screens/SignInLinkScreen.tsx",
+        "src/app/screens/LoginScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 3,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "platform/ios-scene/links",
+      "file": "e2e/tests/platform/ios-scene/links.e2e.ts"
+    },
+    {
+      "id": "platform/ios-scene/links#relaunch",
+      "title": "The iOS app launches through its scene, and takes a scheme link closed or running",
+      "kind": "e2e",
+      "covers": [
+        "ios/TeamStation/SceneDelegate.swift",
+        "ios/TeamStation/AppDelegate.swift",
+        "ios/TeamStation/LinkLaunchOptions.swift",
+        "src/app/screens/SignInLinkScreen.tsx",
+        "src/app/screens/LoginScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 3,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "platform/ios-scene/links",
+      "file": "e2e/tests/platform/ios-scene/links.e2e.ts"
+    },
+    {
+      "id": "platform/ios-scene/links#running-scheme-link",
+      "title": "The iOS app launches through its scene, and takes a scheme link closed or running",
+      "kind": "e2e",
+      "covers": [
+        "ios/TeamStation/SceneDelegate.swift",
+        "ios/TeamStation/AppDelegate.swift",
+        "ios/TeamStation/LinkLaunchOptions.swift",
+        "src/app/screens/SignInLinkScreen.tsx",
+        "src/app/screens/LoginScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 3,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "platform/ios-scene/links",
+      "file": "e2e/tests/platform/ios-scene/links.e2e.ts"
+    },
+    {
+      "id": "platform/ios-scene/tablet-orientations#tablet-orientations",
+      "title": "The iPad sign-in screen holds in landscape and portrait",
+      "kind": "e2e",
+      "covers": [
+        "ios/TeamStation/SceneDelegate.swift",
+        "src/app/screens/LoginScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "tablet",
+              "needs": [
+                "ipad"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 2,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "platform/ios-scene/tablet-orientations",
+      "file": "e2e/tests/platform/ios-scene/tablet-orientations.e2e.ts"
+    },
+    {
+      "id": "platform/ios-scene/web-links#cold-web-link",
+      "title": "The iOS app takes a universal link closed or running",
+      "kind": "e2e",
+      "covers": [
+        "ios/TeamStation/SceneDelegate.swift",
+        "ios/TeamStation/AppDelegate.swift",
+        "ios/TeamStation/LinkLaunchOptions.swift",
+        "src/app/screens/SignInLinkScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 3,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "platform/ios-scene/web-links",
+      "file": "e2e/tests/platform/ios-scene/web-links.e2e.ts"
+    },
+    {
+      "id": "platform/ios-scene/web-links#running-web-link",
+      "title": "The iOS app takes a universal link closed or running",
+      "kind": "e2e",
+      "covers": [
+        "ios/TeamStation/SceneDelegate.swift",
+        "ios/TeamStation/AppDelegate.swift",
+        "ios/TeamStation/LinkLaunchOptions.swift",
+        "src/app/screens/SignInLinkScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 3,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "platform/ios-scene/web-links",
+      "file": "e2e/tests/platform/ios-scene/web-links.e2e.ts"
     },
     {
       "id": "platform/node-admin/ios-app-banner-safari#native-safari",
@@ -5690,6 +7346,84 @@
       "file": "e2e/tests/platform/node-admin/jev-key.e2e.ts"
     },
     {
+      "id": "platform/node-admin/radar-window-safari#node-radar-window",
+      "title": "The node administrator sets the radar pitch window with Safari’s adjustable wheel",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/NodeSettingsCard.tsx",
+        "src/server/nodeSettings.ts",
+        "src/server/routes/nodeAdministration.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "scoring-game"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-safari-ios": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 3,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "platform/node-admin/radar-window-safari",
+      "file": "e2e/tests/platform/node-admin/radar-window-safari.e2e.ts"
+    },
+    {
+      "id": "platform/node-admin/sponsor-placement#drawn-at-settings",
+      "title": "A game draws its sponsor logo and reel where the node’s placement settings put them",
+      "kind": "e2e",
+      "covers": [
+        "src/common/nodeSettings.ts",
+        "src/server/nodeSettings.ts",
+        "src/app/player/sponsors/**"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "sponsors"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "video"
+            ],
+            "codecs": [
+              "hevc"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "sendsNoMail": true,
+      "minutes": 10,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "platform/node-admin/sponsor-placement",
+      "file": "e2e/tests/platform/node-admin/sponsor-placement.e2e.ts"
+    },
+    {
       "id": "platform/node-admin/sponsor-settings#edit-and-reset",
       "title": "The node administrator places sponsor logos and reels per layout, resets them, and replaces the sponsor sample video",
       "kind": "e2e",
@@ -5708,13 +7442,14 @@
       "exclusive": true,
       "surfaces": {
         "web-chromium": {
-          "devices": []
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
         }
       },
-      "services": [
-        "web",
-        "api"
-      ],
+      "services": [],
       "apps": [],
       "secrets": [],
       "costUsd": 0,
@@ -5748,13 +7483,14 @@
       "exclusive": true,
       "surfaces": {
         "web-chromium": {
-          "devices": []
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
         }
       },
-      "services": [
-        "web",
-        "api"
-      ],
+      "services": [],
       "apps": [],
       "secrets": [],
       "costUsd": 0,
@@ -5768,6 +7504,678 @@
       "manual": false,
       "spec": "platform/node-admin/sponsor-settings",
       "file": "e2e/tests/platform/node-admin/sponsor-settings.e2e.ts"
+    },
+    {
+      "id": "platform/node-admin/user-management#failed-page-retry",
+      "title": "A node administrator reads every login and session, finds and edits a person, and nobody else can",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/UserManagementScreen.tsx",
+        "src/app/screens/NodeAdministrationScreen.tsx",
+        "src/app/screens/AdminAccountScreen.tsx",
+        "src/app/screens/nodeOnly.ts",
+        "src/server/admin/userActivity.ts",
+        "src/server/admin/userDirectory.ts",
+        "src/server/routes/nodeAdministration.ts",
+        "src/server/auth/sessions.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "user-management"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [
+        "api-hang",
+        "api-500",
+        "api-garbage",
+        "socket-drop"
+      ],
+      "manual": false,
+      "spec": "platform/node-admin/user-management",
+      "file": "e2e/tests/platform/node-admin/user-management.e2e.ts"
+    },
+    {
+      "id": "platform/node-admin/user-management#non-admin-refused",
+      "title": "A node administrator reads every login and session, finds and edits a person, and nobody else can",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/UserManagementScreen.tsx",
+        "src/app/screens/NodeAdministrationScreen.tsx",
+        "src/app/screens/AdminAccountScreen.tsx",
+        "src/app/screens/nodeOnly.ts",
+        "src/server/admin/userActivity.ts",
+        "src/server/admin/userDirectory.ts",
+        "src/server/routes/nodeAdministration.ts",
+        "src/server/auth/sessions.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "user-management"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [
+        "api-hang",
+        "api-500",
+        "api-garbage",
+        "socket-drop"
+      ],
+      "manual": false,
+      "spec": "platform/node-admin/user-management",
+      "file": "e2e/tests/platform/node-admin/user-management.e2e.ts"
+    },
+    {
+      "id": "platform/node-admin/user-management#phone-columns",
+      "title": "A node administrator reads every login and session, finds and edits a person, and nobody else can",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/UserManagementScreen.tsx",
+        "src/app/screens/NodeAdministrationScreen.tsx",
+        "src/app/screens/AdminAccountScreen.tsx",
+        "src/app/screens/nodeOnly.ts",
+        "src/server/admin/userActivity.ts",
+        "src/server/admin/userDirectory.ts",
+        "src/server/routes/nodeAdministration.ts",
+        "src/server/auth/sessions.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "user-management"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [
+        "api-hang",
+        "api-500",
+        "api-garbage",
+        "socket-drop"
+      ],
+      "manual": false,
+      "spec": "platform/node-admin/user-management",
+      "file": "e2e/tests/platform/node-admin/user-management.e2e.ts"
+    },
+    {
+      "id": "platform/node-admin/user-management#recent-logins-paging",
+      "title": "A node administrator reads every login and session, finds and edits a person, and nobody else can",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/UserManagementScreen.tsx",
+        "src/app/screens/NodeAdministrationScreen.tsx",
+        "src/app/screens/AdminAccountScreen.tsx",
+        "src/app/screens/nodeOnly.ts",
+        "src/server/admin/userActivity.ts",
+        "src/server/admin/userDirectory.ts",
+        "src/server/routes/nodeAdministration.ts",
+        "src/server/auth/sessions.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "user-management"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [
+        "api-hang",
+        "api-500",
+        "api-garbage",
+        "socket-drop"
+      ],
+      "manual": false,
+      "spec": "platform/node-admin/user-management",
+      "file": "e2e/tests/platform/node-admin/user-management.e2e.ts"
+    },
+    {
+      "id": "platform/node-admin/user-management#recent-sessions-devices",
+      "title": "A node administrator reads every login and session, finds and edits a person, and nobody else can",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/UserManagementScreen.tsx",
+        "src/app/screens/NodeAdministrationScreen.tsx",
+        "src/app/screens/AdminAccountScreen.tsx",
+        "src/app/screens/nodeOnly.ts",
+        "src/server/admin/userActivity.ts",
+        "src/server/admin/userDirectory.ts",
+        "src/server/routes/nodeAdministration.ts",
+        "src/server/auth/sessions.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "user-management"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [
+        "api-hang",
+        "api-500",
+        "api-garbage",
+        "socket-drop"
+      ],
+      "manual": false,
+      "spec": "platform/node-admin/user-management",
+      "file": "e2e/tests/platform/node-admin/user-management.e2e.ts"
+    },
+    {
+      "id": "platform/node-admin/user-management#sidebar-row-opens-node",
+      "title": "A node administrator reads every login and session, finds and edits a person, and nobody else can",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/UserManagementScreen.tsx",
+        "src/app/screens/NodeAdministrationScreen.tsx",
+        "src/app/screens/AdminAccountScreen.tsx",
+        "src/app/screens/nodeOnly.ts",
+        "src/server/admin/userActivity.ts",
+        "src/server/admin/userDirectory.ts",
+        "src/server/routes/nodeAdministration.ts",
+        "src/server/auth/sessions.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "user-management"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [
+        "api-hang",
+        "api-500",
+        "api-garbage",
+        "socket-drop"
+      ],
+      "manual": false,
+      "spec": "platform/node-admin/user-management",
+      "file": "e2e/tests/platform/node-admin/user-management.e2e.ts"
+    },
+    {
+      "id": "platform/node-admin/user-management#user-list-search-and-edit",
+      "title": "A node administrator reads every login and session, finds and edits a person, and nobody else can",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/UserManagementScreen.tsx",
+        "src/app/screens/NodeAdministrationScreen.tsx",
+        "src/app/screens/AdminAccountScreen.tsx",
+        "src/app/screens/nodeOnly.ts",
+        "src/server/admin/userActivity.ts",
+        "src/server/admin/userDirectory.ts",
+        "src/server/routes/nodeAdministration.ts",
+        "src/server/auth/sessions.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "user-management"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [
+        "api-hang",
+        "api-500",
+        "api-garbage",
+        "socket-drop"
+      ],
+      "manual": false,
+      "spec": "platform/node-admin/user-management",
+      "file": "e2e/tests/platform/node-admin/user-management.e2e.ts"
+    },
+    {
+      "id": "platform/observability/app-crashes#js-and-native-crash-indexed",
+      "title": "The apps’ JavaScript and native crashes reach the log collector, sanitized, after the relaunch",
+      "kind": "e2e",
+      "covers": [
+        "src/app/sentry.ts",
+        "src/app/sentrySdk.native.ts",
+        "src/app/observability/log.ts",
+        "src/app/components/BuildInfoModal.tsx",
+        "src/common/observability/**"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "observability-funnel"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [
+        "log-collector"
+      ],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 6,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "platform/observability/app-crashes",
+      "file": "e2e/tests/platform/observability/app-crashes.e2e.ts"
+    },
+    {
+      "id": "platform/observability/web-errors#collector-cors",
+      "title": "The web build’s errors reach the log collector sanitized, and the collector takes rows only from the app’s origin",
+      "kind": "e2e",
+      "covers": [
+        "src/app/sentry.ts",
+        "src/app/sentrySdk.ts",
+        "src/app/observability/log.ts",
+        "src/app/components/BuildInfoModal.tsx",
+        "src/common/observability/**"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "observability-funnel"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [
+        "log-collector"
+      ],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "platform/observability/web-errors",
+      "file": "e2e/tests/platform/observability/web-errors.e2e.ts"
+    },
+    {
+      "id": "platform/observability/web-errors#test-error-indexed",
+      "title": "The web build’s errors reach the log collector sanitized, and the collector takes rows only from the app’s origin",
+      "kind": "e2e",
+      "covers": [
+        "src/app/sentry.ts",
+        "src/app/sentrySdk.ts",
+        "src/app/observability/log.ts",
+        "src/app/components/BuildInfoModal.tsx",
+        "src/common/observability/**"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "observability-funnel"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [
+        "log-collector"
+      ],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "platform/observability/web-errors",
+      "file": "e2e/tests/platform/observability/web-errors.e2e.ts"
+    },
+    {
+      "kind": "e2e",
+      "covers": [
+        "src/app/sync/**",
+        "src/app/components/OfflineBanner.tsx",
+        "src/app/scoring/**",
+        "src/app/screens/**",
+        "android/app/src/main/java/app/teamstation/app/network/**",
+        "ios/TeamStation/Connections/**"
+      ],
+      "stack": "isolated",
+      "exclusive": true,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "id": "platform/offline/cached-screens#cold-relaunch-offline",
+      "title": "Screens opened online paint again on a relaunch with the network dropped, under the offline banner, and the phone reads only what it opened",
+      "fixtures": [
+        "offline-cache",
+        "coach-game"
+      ],
+      "minutes": 20,
+      "spec": "platform/offline/cached-screens",
+      "file": "e2e/tests/platform/offline/cached-screens.e2e.ts"
+    },
+    {
+      "kind": "e2e",
+      "covers": [
+        "src/app/sync/**",
+        "src/app/components/OfflineBanner.tsx",
+        "src/app/scoring/**",
+        "src/app/screens/**",
+        "android/app/src/main/java/app/teamstation/app/network/**",
+        "ios/TeamStation/Connections/**"
+      ],
+      "stack": "isolated",
+      "exclusive": true,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "id": "platform/offline/cached-screens#online-warm",
+      "title": "Screens opened online paint again on a relaunch with the network dropped, under the offline banner, and the phone reads only what it opened",
+      "fixtures": [
+        "offline-cache",
+        "coach-game"
+      ],
+      "minutes": 20,
+      "spec": "platform/offline/cached-screens",
+      "file": "e2e/tests/platform/offline/cached-screens.e2e.ts"
+    },
+    {
+      "kind": "e2e",
+      "covers": [
+        "src/app/sync/**",
+        "src/app/components/OfflineBanner.tsx",
+        "src/app/scoring/**",
+        "src/app/screens/**",
+        "android/app/src/main/java/app/teamstation/app/network/**",
+        "ios/TeamStation/Connections/**"
+      ],
+      "stack": "isolated",
+      "exclusive": true,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "id": "platform/offline/cached-screens#prefetch-discipline",
+      "title": "Screens opened online paint again on a relaunch with the network dropped, under the offline banner, and the phone reads only what it opened",
+      "fixtures": [
+        "offline-cache",
+        "coach-game"
+      ],
+      "minutes": 20,
+      "spec": "platform/offline/cached-screens",
+      "file": "e2e/tests/platform/offline/cached-screens.e2e.ts"
+    },
+    {
+      "kind": "e2e",
+      "covers": [
+        "src/app/sync/**",
+        "src/app/components/OfflineBanner.tsx",
+        "src/app/scoring/**",
+        "src/app/screens/**",
+        "android/app/src/main/java/app/teamstation/app/network/**",
+        "ios/TeamStation/Connections/**"
+      ],
+      "stack": "isolated",
+      "exclusive": true,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "id": "platform/offline/cached-screens#relaunch-banners",
+      "title": "Screens opened online paint again on a relaunch with the network dropped, under the offline banner, and the phone reads only what it opened",
+      "fixtures": [
+        "offline-cache",
+        "coach-game"
+      ],
+      "minutes": 20,
+      "spec": "platform/offline/cached-screens",
+      "file": "e2e/tests/platform/offline/cached-screens.e2e.ts"
     },
     {
       "id": "platform/offline/held-edits#clear-from-banner",
@@ -5787,7 +8195,7 @@
       "fixtures": [
         "coach-game"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "ios-app": {
           "devices": [
@@ -5833,7 +8241,7 @@
       "fixtures": [
         "coach-game"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "ios-app": {
           "devices": [
@@ -5879,7 +8287,7 @@
       "fixtures": [
         "coach-game"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "ios-app": {
           "devices": [
@@ -5925,7 +8333,7 @@
       "fixtures": [
         "coach-game"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "ios-app": {
           "devices": [
@@ -5971,7 +8379,7 @@
       "fixtures": [
         "coach-game"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "ios-app": {
           "devices": [
@@ -6013,7 +8421,7 @@
       "fixtures": [
         "coach-game"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "ios-app": {
           "devices": [
@@ -6042,24 +8450,1307 @@
       "file": "e2e/tests/platform/offline/in-flight-save.e2e.ts"
     },
     {
-      "id": "platform/push/browser#dms-mentions-reminders",
-      "title": "A browser's notification switches are its own, a DM, a mention and an RSVPed event's reminder notify it and nothing else does, and a tap opens what it is about",
+      "kind": "e2e",
+      "covers": [
+        "src/app/sync/**",
+        "src/app/components/OfflineBanner.tsx",
+        "src/app/scoring/**",
+        "src/app/screens/**",
+        "android/app/src/main/java/app/teamstation/app/network/**",
+        "ios/TeamStation/Connections/**"
+      ],
+      "stack": "isolated",
+      "exclusive": true,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "id": "platform/offline/queued-writes#add-existing-offline",
+      "title": "With the network dropped, pitches, swaps, Add Existing and Create Player are kept and queued, and reach the server once, in order",
+      "fixtures": [
+        "offline-cache",
+        "coach-game"
+      ],
+      "minutes": 20,
+      "spec": "platform/offline/queued-writes",
+      "file": "e2e/tests/platform/offline/queued-writes.e2e.ts"
+    },
+    {
+      "kind": "e2e",
+      "covers": [
+        "src/app/sync/**",
+        "src/app/components/OfflineBanner.tsx",
+        "src/app/scoring/**",
+        "src/app/screens/**",
+        "android/app/src/main/java/app/teamstation/app/network/**",
+        "ios/TeamStation/Connections/**"
+      ],
+      "stack": "isolated",
+      "exclusive": true,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "id": "platform/offline/queued-writes#create-player-offline",
+      "title": "With the network dropped, pitches, swaps, Add Existing and Create Player are kept and queued, and reach the server once, in order",
+      "fixtures": [
+        "offline-cache",
+        "coach-game"
+      ],
+      "minutes": 20,
+      "spec": "platform/offline/queued-writes",
+      "file": "e2e/tests/platform/offline/queued-writes.e2e.ts"
+    },
+    {
+      "kind": "e2e",
+      "covers": [
+        "src/app/sync/**",
+        "src/app/components/OfflineBanner.tsx",
+        "src/app/scoring/**",
+        "src/app/screens/**",
+        "android/app/src/main/java/app/teamstation/app/network/**",
+        "ios/TeamStation/Connections/**"
+      ],
+      "stack": "isolated",
+      "exclusive": true,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "id": "platform/offline/queued-writes#create-team-offline",
+      "title": "With the network dropped, pitches, swaps, Add Existing and Create Player are kept and queued, and reach the server once, in order",
+      "fixtures": [
+        "offline-cache",
+        "coach-game"
+      ],
+      "minutes": 20,
+      "spec": "platform/offline/queued-writes",
+      "file": "e2e/tests/platform/offline/queued-writes.e2e.ts"
+    },
+    {
+      "kind": "e2e",
+      "covers": [
+        "src/app/sync/**",
+        "src/app/components/OfflineBanner.tsx",
+        "src/app/scoring/**",
+        "src/app/screens/**",
+        "android/app/src/main/java/app/teamstation/app/network/**",
+        "ios/TeamStation/Connections/**"
+      ],
+      "stack": "isolated",
+      "exclusive": true,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "id": "platform/offline/queued-writes#drain-in-order",
+      "title": "With the network dropped, pitches, swaps, Add Existing and Create Player are kept and queued, and reach the server once, in order",
+      "fixtures": [
+        "offline-cache",
+        "coach-game"
+      ],
+      "minutes": 20,
+      "spec": "platform/offline/queued-writes",
+      "file": "e2e/tests/platform/offline/queued-writes.e2e.ts"
+    },
+    {
+      "kind": "e2e",
+      "covers": [
+        "src/app/sync/**",
+        "src/app/components/OfflineBanner.tsx",
+        "src/app/scoring/**",
+        "src/app/screens/**",
+        "android/app/src/main/java/app/teamstation/app/network/**",
+        "ios/TeamStation/Connections/**"
+      ],
+      "stack": "isolated",
+      "exclusive": true,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "id": "platform/offline/queued-writes#drain-once",
+      "title": "With the network dropped, pitches, swaps, Add Existing and Create Player are kept and queued, and reach the server once, in order",
+      "fixtures": [
+        "offline-cache",
+        "coach-game"
+      ],
+      "minutes": 20,
+      "spec": "platform/offline/queued-writes",
+      "file": "e2e/tests/platform/offline/queued-writes.e2e.ts"
+    },
+    {
+      "kind": "e2e",
+      "covers": [
+        "src/app/sync/**",
+        "src/app/components/OfflineBanner.tsx",
+        "src/app/scoring/**",
+        "src/app/screens/**",
+        "android/app/src/main/java/app/teamstation/app/network/**",
+        "ios/TeamStation/Connections/**"
+      ],
+      "stack": "isolated",
+      "exclusive": true,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "id": "platform/offline/queued-writes#swap-offline",
+      "title": "With the network dropped, pitches, swaps, Add Existing and Create Player are kept and queued, and reach the server once, in order",
+      "fixtures": [
+        "offline-cache",
+        "coach-game"
+      ],
+      "minutes": 20,
+      "spec": "platform/offline/queued-writes",
+      "file": "e2e/tests/platform/offline/queued-writes.e2e.ts"
+    },
+    {
+      "kind": "e2e",
+      "covers": [
+        "src/app/sync/**",
+        "src/app/components/OfflineBanner.tsx",
+        "src/app/scoring/**",
+        "src/app/screens/**",
+        "android/app/src/main/java/app/teamstation/app/network/**",
+        "ios/TeamStation/Connections/**"
+      ],
+      "stack": "isolated",
+      "exclusive": true,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "id": "platform/offline/stalled-link#drain-without-relaunch",
+      "title": "On a stalled link scoring waits only for its deadline, Confirm Swap, Refresh and leaving scoring never wait, and the queue drains without a relaunch",
+      "fixtures": [
+        "offline-cache"
+      ],
+      "minutes": 15,
+      "spec": "platform/offline/stalled-link",
+      "file": "e2e/tests/platform/offline/stalled-link.e2e.ts"
+    },
+    {
+      "kind": "e2e",
+      "covers": [
+        "src/app/sync/**",
+        "src/app/components/OfflineBanner.tsx",
+        "src/app/scoring/**",
+        "src/app/screens/**",
+        "android/app/src/main/java/app/teamstation/app/network/**",
+        "ios/TeamStation/Connections/**"
+      ],
+      "stack": "isolated",
+      "exclusive": true,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "id": "platform/offline/stalled-link#exit-stalled",
+      "title": "On a stalled link scoring waits only for its deadline, Confirm Swap, Refresh and leaving scoring never wait, and the queue drains without a relaunch",
+      "fixtures": [
+        "offline-cache"
+      ],
+      "minutes": 15,
+      "spec": "platform/offline/stalled-link",
+      "file": "e2e/tests/platform/offline/stalled-link.e2e.ts"
+    },
+    {
+      "kind": "e2e",
+      "covers": [
+        "src/app/sync/**",
+        "src/app/components/OfflineBanner.tsx",
+        "src/app/scoring/**",
+        "src/app/screens/**",
+        "android/app/src/main/java/app/teamstation/app/network/**",
+        "ios/TeamStation/Connections/**"
+      ],
+      "stack": "isolated",
+      "exclusive": true,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "id": "platform/offline/stalled-link#refresh-stalled",
+      "title": "On a stalled link scoring waits only for its deadline, Confirm Swap, Refresh and leaving scoring never wait, and the queue drains without a relaunch",
+      "fixtures": [
+        "offline-cache"
+      ],
+      "minutes": 15,
+      "spec": "platform/offline/stalled-link",
+      "file": "e2e/tests/platform/offline/stalled-link.e2e.ts"
+    },
+    {
+      "kind": "e2e",
+      "covers": [
+        "src/app/sync/**",
+        "src/app/components/OfflineBanner.tsx",
+        "src/app/scoring/**",
+        "src/app/screens/**",
+        "android/app/src/main/java/app/teamstation/app/network/**",
+        "ios/TeamStation/Connections/**"
+      ],
+      "stack": "isolated",
+      "exclusive": true,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "id": "platform/offline/stalled-link#stall-deadline",
+      "title": "On a stalled link scoring waits only for its deadline, Confirm Swap, Refresh and leaving scoring never wait, and the queue drains without a relaunch",
+      "fixtures": [
+        "offline-cache"
+      ],
+      "minutes": 15,
+      "spec": "platform/offline/stalled-link",
+      "file": "e2e/tests/platform/offline/stalled-link.e2e.ts"
+    },
+    {
+      "kind": "e2e",
+      "covers": [
+        "src/app/sync/**",
+        "src/app/components/OfflineBanner.tsx",
+        "src/app/scoring/**",
+        "src/app/screens/**",
+        "android/app/src/main/java/app/teamstation/app/network/**",
+        "ios/TeamStation/Connections/**"
+      ],
+      "stack": "isolated",
+      "exclusive": true,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "id": "platform/offline/stalled-link#swap-stalled",
+      "title": "On a stalled link scoring waits only for its deadline, Confirm Swap, Refresh and leaving scoring never wait, and the queue drains without a relaunch",
+      "fixtures": [
+        "offline-cache"
+      ],
+      "minutes": 15,
+      "spec": "platform/offline/stalled-link",
+      "file": "e2e/tests/platform/offline/stalled-link.e2e.ts"
+    },
+    {
+      "kind": "e2e",
+      "covers": [
+        "src/app/sync/**",
+        "src/app/components/OfflineBanner.tsx",
+        "src/app/scoring/**",
+        "src/app/screens/**",
+        "android/app/src/main/java/app/teamstation/app/network/**",
+        "ios/TeamStation/Connections/**"
+      ],
+      "stack": "isolated",
+      "exclusive": true,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "id": "platform/offline/stalled-tag#tag-stalled",
+      "title": "On a stalled link saving an event tag closes its editor at once, and the tag shows on its play",
+      "fixtures": [
+        "offline-cache"
+      ],
+      "minutes": 8,
+      "spec": "platform/offline/stalled-tag",
+      "file": "e2e/tests/platform/offline/stalled-tag.e2e.ts"
+    },
+    {
+      "id": "platform/people-affiliations/add-by-address#empty-staff-add-by-address",
+      "title": "A season's empty Staff offers its add, and Add People adds a person by address",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/PeopleList.tsx",
+        "src/app/components/SectionHeader.tsx",
+        "src/server/routes/teams.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "people-affiliations"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [
+        "mail-capture"
+      ],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 3,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "platform/people-affiliations/add-by-address",
+      "file": "e2e/tests/platform/people-affiliations/add-by-address.e2e.ts"
+    },
+    {
+      "id": "platform/people-affiliations/sections-and-affiliations#affiliations-direct-only",
+      "title": "People sections list the right people with their adds beside the counts, and Affiliations list only direct places",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/PeopleList.tsx",
+        "src/app/components/AffiliationList.tsx",
+        "src/app/components/SectionHeader.tsx",
+        "src/app/components/PersonAffiliationLine.tsx",
+        "src/app/screens/AccountScreen.tsx",
+        "src/server/routes/me.ts",
+        "src/server/routes/teams.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "people-affiliations"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "platform/people-affiliations/sections-and-affiliations",
+      "file": "e2e/tests/platform/people-affiliations/sections-and-affiliations.e2e.ts"
+    },
+    {
+      "id": "platform/people-affiliations/sections-and-affiliations#affiliations-pills-and-unfollow",
+      "title": "People sections list the right people with their adds beside the counts, and Affiliations list only direct places",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/PeopleList.tsx",
+        "src/app/components/AffiliationList.tsx",
+        "src/app/components/SectionHeader.tsx",
+        "src/app/components/PersonAffiliationLine.tsx",
+        "src/app/screens/AccountScreen.tsx",
+        "src/server/routes/me.ts",
+        "src/server/routes/teams.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "people-affiliations"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "platform/people-affiliations/sections-and-affiliations",
+      "file": "e2e/tests/platform/people-affiliations/sections-and-affiliations.e2e.ts"
+    },
+    {
+      "id": "platform/people-affiliations/sections-and-affiliations#follower-sees-no-adds",
+      "title": "People sections list the right people with their adds beside the counts, and Affiliations list only direct places",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/PeopleList.tsx",
+        "src/app/components/AffiliationList.tsx",
+        "src/app/components/SectionHeader.tsx",
+        "src/app/components/PersonAffiliationLine.tsx",
+        "src/app/screens/AccountScreen.tsx",
+        "src/server/routes/me.ts",
+        "src/server/routes/teams.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "people-affiliations"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "platform/people-affiliations/sections-and-affiliations",
+      "file": "e2e/tests/platform/people-affiliations/sections-and-affiliations.e2e.ts"
+    },
+    {
+      "id": "platform/people-affiliations/sections-and-affiliations#guardian-affiliation-opens-player",
+      "title": "People sections list the right people with their adds beside the counts, and Affiliations list only direct places",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/PeopleList.tsx",
+        "src/app/components/AffiliationList.tsx",
+        "src/app/components/SectionHeader.tsx",
+        "src/app/components/PersonAffiliationLine.tsx",
+        "src/app/screens/AccountScreen.tsx",
+        "src/server/routes/me.ts",
+        "src/server/routes/teams.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "people-affiliations"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "platform/people-affiliations/sections-and-affiliations",
+      "file": "e2e/tests/platform/people-affiliations/sections-and-affiliations.e2e.ts"
+    },
+    {
+      "id": "platform/people-affiliations/sections-and-affiliations#league-people-no-players",
+      "title": "People sections list the right people with their adds beside the counts, and Affiliations list only direct places",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/PeopleList.tsx",
+        "src/app/components/AffiliationList.tsx",
+        "src/app/components/SectionHeader.tsx",
+        "src/app/components/PersonAffiliationLine.tsx",
+        "src/app/screens/AccountScreen.tsx",
+        "src/server/routes/me.ts",
+        "src/server/routes/teams.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "people-affiliations"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "platform/people-affiliations/sections-and-affiliations",
+      "file": "e2e/tests/platform/people-affiliations/sections-and-affiliations.e2e.ts"
+    },
+    {
+      "id": "platform/people-affiliations/sections-and-affiliations#season-people-staff",
+      "title": "People sections list the right people with their adds beside the counts, and Affiliations list only direct places",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/PeopleList.tsx",
+        "src/app/components/AffiliationList.tsx",
+        "src/app/components/SectionHeader.tsx",
+        "src/app/components/PersonAffiliationLine.tsx",
+        "src/app/screens/AccountScreen.tsx",
+        "src/server/routes/me.ts",
+        "src/server/routes/teams.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "people-affiliations"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "platform/people-affiliations/sections-and-affiliations",
+      "file": "e2e/tests/platform/people-affiliations/sections-and-affiliations.e2e.ts"
+    },
+    {
+      "id": "platform/people-affiliations/sections-and-affiliations#team-adds-beside-counts",
+      "title": "People sections list the right people with their adds beside the counts, and Affiliations list only direct places",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/PeopleList.tsx",
+        "src/app/components/AffiliationList.tsx",
+        "src/app/components/SectionHeader.tsx",
+        "src/app/components/PersonAffiliationLine.tsx",
+        "src/app/screens/AccountScreen.tsx",
+        "src/server/routes/me.ts",
+        "src/server/routes/teams.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "people-affiliations"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "platform/people-affiliations/sections-and-affiliations",
+      "file": "e2e/tests/platform/people-affiliations/sections-and-affiliations.e2e.ts"
+    },
+    {
+      "id": "platform/pickers/wheel#privacy-picker",
+      "title": "The privacy and time pop-ups use the native wheel where the surface has one and the scrolling column elsewhere, and keep the value chosen",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/Wheel.tsx",
+        "src/app/components/IosWheel.tsx",
+        "src/app/components/ScrollWheel.tsx",
+        "src/app/components/wheelProps.ts",
+        "src/app/components/EventScheduleFields.tsx",
+        "src/app/screens/PlayerNamePrivacyRow.tsx",
+        "src/common/playerNamePrivacy.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "team-with-roster"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        },
+        "web-safari-ios": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        },
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 6,
+      "guards": [],
+      "faults": [
+        "app-crash"
+      ],
+      "manual": false,
+      "spec": "platform/pickers/wheel",
+      "file": "e2e/tests/platform/pickers/wheel.e2e.ts"
+    },
+    {
+      "id": "platform/pickers/wheel#time-picker",
+      "title": "The privacy and time pop-ups use the native wheel where the surface has one and the scrolling column elsewhere, and keep the value chosen",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/Wheel.tsx",
+        "src/app/components/IosWheel.tsx",
+        "src/app/components/ScrollWheel.tsx",
+        "src/app/components/wheelProps.ts",
+        "src/app/components/EventScheduleFields.tsx",
+        "src/app/screens/PlayerNamePrivacyRow.tsx",
+        "src/common/playerNamePrivacy.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "team-with-roster"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        },
+        "web-safari-ios": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        },
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 6,
+      "guards": [],
+      "faults": [
+        "app-crash"
+      ],
+      "manual": false,
+      "spec": "platform/pickers/wheel",
+      "file": "e2e/tests/platform/pickers/wheel.e2e.ts"
+    },
+    {
+      "id": "platform/playing-time/rules-inheritance#narrow-screens",
+      "title": "A team follows its season’s playing time rules until it overrides them, and the rules read and save in innings or outs on any phone width",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/PlayingTimeRulesScreen.tsx",
+        "src/common/playingTimeRules.ts",
+        "src/server/routes/groups.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "group-hierarchy"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "guards": [],
+      "faults": [
+        "wrong-data",
+        "not-saved"
+      ],
+      "manual": false,
+      "spec": "platform/playing-time/rules-inheritance",
+      "file": "e2e/tests/platform/playing-time/rules-inheritance.e2e.ts"
+    },
+    {
+      "id": "platform/playing-time/rules-inheritance#reshaped-rules-innings-outs",
+      "title": "A team follows its season’s playing time rules until it overrides them, and the rules read and save in innings or outs on any phone width",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/PlayingTimeRulesScreen.tsx",
+        "src/common/playingTimeRules.ts",
+        "src/server/routes/groups.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "group-hierarchy"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "guards": [],
+      "faults": [
+        "wrong-data",
+        "not-saved"
+      ],
+      "manual": false,
+      "spec": "platform/playing-time/rules-inheritance",
+      "file": "e2e/tests/platform/playing-time/rules-inheritance.e2e.ts"
+    },
+    {
+      "id": "platform/playing-time/rules-inheritance#settings-rows",
+      "title": "A team follows its season’s playing time rules until it overrides them, and the rules read and save in innings or outs on any phone width",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/PlayingTimeRulesScreen.tsx",
+        "src/common/playingTimeRules.ts",
+        "src/server/routes/groups.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "group-hierarchy"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "guards": [],
+      "faults": [
+        "wrong-data",
+        "not-saved"
+      ],
+      "manual": false,
+      "spec": "platform/playing-time/rules-inheritance",
+      "file": "e2e/tests/platform/playing-time/rules-inheritance.e2e.ts"
+    },
+    {
+      "id": "platform/playing-time/rules-inheritance#team-follows-then-overrides",
+      "title": "A team follows its season’s playing time rules until it overrides them, and the rules read and save in innings or outs on any phone width",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/PlayingTimeRulesScreen.tsx",
+        "src/common/playingTimeRules.ts",
+        "src/server/routes/groups.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "group-hierarchy"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "guards": [],
+      "faults": [
+        "wrong-data",
+        "not-saved"
+      ],
+      "manual": false,
+      "spec": "platform/playing-time/rules-inheritance",
+      "file": "e2e/tests/platform/playing-time/rules-inheritance.e2e.ts"
+    },
+    {
+      "id": "platform/push/browser#ask-not-now-kept",
+      "title": "A browser's notification switches are its own, the ask is asked once, a DM, a mention and an RSVPed event's reminder notify it and nothing else does, and a tap opens what it is about",
       "kind": "e2e",
       "covers": [
         "e2e/rigs/push/**",
-        "scripts/push-coverage.mjs",
         "scripts/serviceWorkerBuild.mjs",
-        "src/app/notifications.e2e.ts",
         "src/app/platform/notificationSwitches*",
+        "src/app/platform/notificationSettings*",
         "src/app/platform/pushDevice*",
         "src/app/platform/pushState.ts",
         "src/app/push/**",
+        "src/app/screens/AccountScreen.tsx",
         "src/app/web/sw.ts",
+        "src/common/push.ts",
+        "src/server/dev/fixtures/pushTeam.ts",
         "src/server/push/**",
         "src/server/routes/push.ts"
       ],
       "stack": "isolated",
-      "fixtures": [],
+      "fixtures": [
+        "push-team"
+      ],
       "exclusive": true,
       "surfaces": {
         "web-chromium": {
@@ -6076,24 +9767,552 @@
       "apps": [],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 5,
+      "minutes": 40,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "api-garbage",
+        "socket-drop"
+      ],
       "manual": false,
       "spec": "platform/push/browser",
       "file": "e2e/tests/platform/push/browser.e2e.ts"
     },
     {
-      "id": "platform/push/phone#dms-mentions-reminders",
-      "title": "A DM, a mention and an RSVPed event’s reminder notify the phone, decrypted on it, and a tap opens what each is about",
+      "id": "platform/push/browser#ask-refused-hint",
+      "title": "A browser's notification switches are its own, the ask is asked once, a DM, a mention and an RSVPed event's reminder notify it and nothing else does, and a tap opens what it is about",
+      "kind": "e2e",
+      "covers": [
+        "e2e/rigs/push/**",
+        "scripts/serviceWorkerBuild.mjs",
+        "src/app/platform/notificationSwitches*",
+        "src/app/platform/notificationSettings*",
+        "src/app/platform/pushDevice*",
+        "src/app/platform/pushState.ts",
+        "src/app/push/**",
+        "src/app/screens/AccountScreen.tsx",
+        "src/app/web/sw.ts",
+        "src/common/push.ts",
+        "src/server/dev/fixtures/pushTeam.ts",
+        "src/server/push/**",
+        "src/server/routes/push.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "push-team"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [
+        "push-capture"
+      ],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 40,
+      "guards": [],
+      "faults": [
+        "api-garbage",
+        "socket-drop"
+      ],
+      "manual": false,
+      "spec": "platform/push/browser",
+      "file": "e2e/tests/platform/push/browser.e2e.ts"
+    },
+    {
+      "id": "platform/push/browser#dm-mention-notify",
+      "title": "A browser's notification switches are its own, the ask is asked once, a DM, a mention and an RSVPed event's reminder notify it and nothing else does, and a tap opens what it is about",
+      "kind": "e2e",
+      "covers": [
+        "e2e/rigs/push/**",
+        "scripts/serviceWorkerBuild.mjs",
+        "src/app/platform/notificationSwitches*",
+        "src/app/platform/notificationSettings*",
+        "src/app/platform/pushDevice*",
+        "src/app/platform/pushState.ts",
+        "src/app/push/**",
+        "src/app/screens/AccountScreen.tsx",
+        "src/app/web/sw.ts",
+        "src/common/push.ts",
+        "src/server/dev/fixtures/pushTeam.ts",
+        "src/server/push/**",
+        "src/server/routes/push.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "push-team"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [
+        "push-capture"
+      ],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 40,
+      "guards": [],
+      "faults": [
+        "api-garbage",
+        "socket-drop"
+      ],
+      "manual": false,
+      "spec": "platform/push/browser",
+      "file": "e2e/tests/platform/push/browser.e2e.ts"
+    },
+    {
+      "id": "platform/push/browser#league-management-switch",
+      "title": "A browser's notification switches are its own, the ask is asked once, a DM, a mention and an RSVPed event's reminder notify it and nothing else does, and a tap opens what it is about",
+      "kind": "e2e",
+      "covers": [
+        "e2e/rigs/push/**",
+        "scripts/serviceWorkerBuild.mjs",
+        "src/app/platform/notificationSwitches*",
+        "src/app/platform/notificationSettings*",
+        "src/app/platform/pushDevice*",
+        "src/app/platform/pushState.ts",
+        "src/app/push/**",
+        "src/app/screens/AccountScreen.tsx",
+        "src/app/web/sw.ts",
+        "src/common/push.ts",
+        "src/server/dev/fixtures/pushTeam.ts",
+        "src/server/push/**",
+        "src/server/routes/push.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "push-team"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [
+        "push-capture"
+      ],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 40,
+      "guards": [],
+      "faults": [
+        "api-garbage",
+        "socket-drop"
+      ],
+      "manual": false,
+      "spec": "platform/push/browser",
+      "file": "e2e/tests/platform/push/browser.e2e.ts"
+    },
+    {
+      "id": "platform/push/browser#refused-keeps-switch",
+      "title": "A browser's notification switches are its own, the ask is asked once, a DM, a mention and an RSVPed event's reminder notify it and nothing else does, and a tap opens what it is about",
+      "kind": "e2e",
+      "covers": [
+        "e2e/rigs/push/**",
+        "scripts/serviceWorkerBuild.mjs",
+        "src/app/platform/notificationSwitches*",
+        "src/app/platform/notificationSettings*",
+        "src/app/platform/pushDevice*",
+        "src/app/platform/pushState.ts",
+        "src/app/push/**",
+        "src/app/screens/AccountScreen.tsx",
+        "src/app/web/sw.ts",
+        "src/common/push.ts",
+        "src/server/dev/fixtures/pushTeam.ts",
+        "src/server/push/**",
+        "src/server/routes/push.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "push-team"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [
+        "push-capture"
+      ],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 40,
+      "guards": [],
+      "faults": [
+        "api-garbage",
+        "socket-drop"
+      ],
+      "manual": false,
+      "spec": "platform/push/browser",
+      "file": "e2e/tests/platform/push/browser.e2e.ts"
+    },
+    {
+      "id": "platform/push/browser#reminder-and-taps",
+      "title": "A browser's notification switches are its own, the ask is asked once, a DM, a mention and an RSVPed event's reminder notify it and nothing else does, and a tap opens what it is about",
+      "kind": "e2e",
+      "covers": [
+        "e2e/rigs/push/**",
+        "scripts/serviceWorkerBuild.mjs",
+        "src/app/platform/notificationSwitches*",
+        "src/app/platform/notificationSettings*",
+        "src/app/platform/pushDevice*",
+        "src/app/platform/pushState.ts",
+        "src/app/push/**",
+        "src/app/screens/AccountScreen.tsx",
+        "src/app/web/sw.ts",
+        "src/common/push.ts",
+        "src/server/dev/fixtures/pushTeam.ts",
+        "src/server/push/**",
+        "src/server/routes/push.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "push-team"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [
+        "push-capture"
+      ],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 40,
+      "guards": [],
+      "faults": [
+        "api-garbage",
+        "socket-drop"
+      ],
+      "manual": false,
+      "spec": "platform/push/browser",
+      "file": "e2e/tests/platform/push/browser.e2e.ts"
+    },
+    {
+      "id": "platform/push/browser#rsvp-ask",
+      "title": "A browser's notification switches are its own, the ask is asked once, a DM, a mention and an RSVPed event's reminder notify it and nothing else does, and a tap opens what it is about",
+      "kind": "e2e",
+      "covers": [
+        "e2e/rigs/push/**",
+        "scripts/serviceWorkerBuild.mjs",
+        "src/app/platform/notificationSwitches*",
+        "src/app/platform/notificationSettings*",
+        "src/app/platform/pushDevice*",
+        "src/app/platform/pushState.ts",
+        "src/app/push/**",
+        "src/app/screens/AccountScreen.tsx",
+        "src/app/web/sw.ts",
+        "src/common/push.ts",
+        "src/server/dev/fixtures/pushTeam.ts",
+        "src/server/push/**",
+        "src/server/routes/push.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "push-team"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [
+        "push-capture"
+      ],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 40,
+      "guards": [],
+      "faults": [
+        "api-garbage",
+        "socket-drop"
+      ],
+      "manual": false,
+      "spec": "platform/push/browser",
+      "file": "e2e/tests/platform/push/browser.e2e.ts"
+    },
+    {
+      "id": "platform/push/browser#seen-and-read-clear",
+      "title": "A browser's notification switches are its own, the ask is asked once, a DM, a mention and an RSVPed event's reminder notify it and nothing else does, and a tap opens what it is about",
+      "kind": "e2e",
+      "covers": [
+        "e2e/rigs/push/**",
+        "scripts/serviceWorkerBuild.mjs",
+        "src/app/platform/notificationSwitches*",
+        "src/app/platform/notificationSettings*",
+        "src/app/platform/pushDevice*",
+        "src/app/platform/pushState.ts",
+        "src/app/push/**",
+        "src/app/screens/AccountScreen.tsx",
+        "src/app/web/sw.ts",
+        "src/common/push.ts",
+        "src/server/dev/fixtures/pushTeam.ts",
+        "src/server/push/**",
+        "src/server/routes/push.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "push-team"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [
+        "push-capture"
+      ],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 40,
+      "guards": [],
+      "faults": [
+        "api-garbage",
+        "socket-drop"
+      ],
+      "manual": false,
+      "spec": "platform/push/browser",
+      "file": "e2e/tests/platform/push/browser.e2e.ts"
+    },
+    {
+      "id": "platform/push/browser#switches-per-device",
+      "title": "A browser's notification switches are its own, the ask is asked once, a DM, a mention and an RSVPed event's reminder notify it and nothing else does, and a tap opens what it is about",
+      "kind": "e2e",
+      "covers": [
+        "e2e/rigs/push/**",
+        "scripts/serviceWorkerBuild.mjs",
+        "src/app/platform/notificationSwitches*",
+        "src/app/platform/notificationSettings*",
+        "src/app/platform/pushDevice*",
+        "src/app/platform/pushState.ts",
+        "src/app/push/**",
+        "src/app/screens/AccountScreen.tsx",
+        "src/app/web/sw.ts",
+        "src/common/push.ts",
+        "src/server/dev/fixtures/pushTeam.ts",
+        "src/server/push/**",
+        "src/server/routes/push.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "push-team"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [
+        "push-capture"
+      ],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 40,
+      "guards": [],
+      "faults": [
+        "api-garbage",
+        "socket-drop"
+      ],
+      "manual": false,
+      "spec": "platform/push/browser",
+      "file": "e2e/tests/platform/push/browser.e2e.ts"
+    },
+    {
+      "id": "platform/push/league-management#digest-opens-schedule",
+      "title": "A league admin opts in to Umpire Management Notifications with the ask, gets one missing-umpires digest a day that opens the schedule on its first game, and hears of umpires' sign-ups and withdrawals, pushed only while League management is on",
+      "kind": "e2e",
+      "covers": [
+        "e2e/rigs/push/**",
+        "src/app/push/**",
+        "src/app/screens/NotificationsScreen.tsx",
+        "src/app/umpires/UmpireNotificationsScreen.tsx",
+        "src/app/web/sw.ts",
+        "src/server/dev/fixtures/umpireLeague.ts",
+        "src/server/notifications/**",
+        "src/server/push/**",
+        "src/server/routes/notifications.ts",
+        "src/server/routes/umpires.ts",
+        "src/server/umpires/notices.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "umpire-league",
+        "umpire-digest"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [
+        "push-capture"
+      ],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 20,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "platform/push/league-management",
+      "file": "e2e/tests/platform/push/league-management.e2e.ts"
+    },
+    {
+      "id": "platform/push/league-management#signups-withdrawals",
+      "title": "A league admin opts in to Umpire Management Notifications with the ask, gets one missing-umpires digest a day that opens the schedule on its first game, and hears of umpires' sign-ups and withdrawals, pushed only while League management is on",
+      "kind": "e2e",
+      "covers": [
+        "e2e/rigs/push/**",
+        "src/app/push/**",
+        "src/app/screens/NotificationsScreen.tsx",
+        "src/app/umpires/UmpireNotificationsScreen.tsx",
+        "src/app/web/sw.ts",
+        "src/server/dev/fixtures/umpireLeague.ts",
+        "src/server/notifications/**",
+        "src/server/push/**",
+        "src/server/routes/notifications.ts",
+        "src/server/routes/umpires.ts",
+        "src/server/umpires/notices.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "umpire-league",
+        "umpire-digest"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [
+        "push-capture"
+      ],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 20,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "platform/push/league-management",
+      "file": "e2e/tests/platform/push/league-management.e2e.ts"
+    },
+    {
+      "id": "platform/push/league-management#umpire-opt-in-ask",
+      "title": "A league admin opts in to Umpire Management Notifications with the ask, gets one missing-umpires digest a day that opens the schedule on its first game, and hears of umpires' sign-ups and withdrawals, pushed only while League management is on",
+      "kind": "e2e",
+      "covers": [
+        "e2e/rigs/push/**",
+        "src/app/push/**",
+        "src/app/screens/NotificationsScreen.tsx",
+        "src/app/umpires/UmpireNotificationsScreen.tsx",
+        "src/app/web/sw.ts",
+        "src/server/dev/fixtures/umpireLeague.ts",
+        "src/server/notifications/**",
+        "src/server/push/**",
+        "src/server/routes/notifications.ts",
+        "src/server/routes/umpires.ts",
+        "src/server/umpires/notices.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "umpire-league",
+        "umpire-digest"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [
+        "push-capture"
+      ],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 20,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "platform/push/league-management",
+      "file": "e2e/tests/platform/push/league-management.e2e.ts"
+    },
+    {
+      "id": "platform/push/phone#ask-flow",
+      "title": "The app asks about notifications at the right moments; a DM, a mention and an RSVPed event’s reminder notify the phone and a tap opens what each is about; a seen, read, signed-out or refused phone shows nothing",
       "kind": "e2e",
       "covers": [
         "android/app/src/*/java/app/teamstation/app/push/**",
         "e2e/rigs/push/**",
         "ios/TeamStation/Push/**",
         "ios/TeamStationNotifications/**",
-        "mobile/test/teamStationAppNotifications.e2e.ts",
-        "scripts/push-coverage.mjs",
         "src/app/platform/notificationSwitches*",
         "src/app/platform/pushDevice*",
         "src/app/platform/pushState.ts",
@@ -6102,7 +10321,9 @@
         "src/server/routes/push.ts"
       ],
       "stack": "isolated",
-      "fixtures": [],
+      "fixtures": [
+        "push-team"
+      ],
       "exclusive": true,
       "surfaces": {
         "android-app": {
@@ -6147,6 +10368,709 @@
       "file": "e2e/tests/platform/push/phone.e2e.ts"
     },
     {
+      "id": "platform/push/phone#ask-refused-opens-settings",
+      "title": "The app asks about notifications at the right moments; a DM, a mention and an RSVPed event’s reminder notify the phone and a tap opens what each is about; a seen, read, signed-out or refused phone shows nothing",
+      "kind": "e2e",
+      "covers": [
+        "android/app/src/*/java/app/teamstation/app/push/**",
+        "e2e/rigs/push/**",
+        "ios/TeamStation/Push/**",
+        "ios/TeamStationNotifications/**",
+        "src/app/platform/notificationSwitches*",
+        "src/app/platform/pushDevice*",
+        "src/app/platform/pushState.ts",
+        "src/app/push/**",
+        "src/server/push/**",
+        "src/server/routes/push.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "push-team"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone",
+                "push"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "push"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [
+        "push-capture"
+      ],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 25,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "platform/push/phone",
+      "file": "e2e/tests/platform/push/phone.e2e.ts"
+    },
+    {
+      "id": "platform/push/phone#cold-launch-tap",
+      "title": "The app asks about notifications at the right moments; a DM, a mention and an RSVPed event’s reminder notify the phone and a tap opens what each is about; a seen, read, signed-out or refused phone shows nothing",
+      "kind": "e2e",
+      "covers": [
+        "android/app/src/*/java/app/teamstation/app/push/**",
+        "e2e/rigs/push/**",
+        "ios/TeamStation/Push/**",
+        "ios/TeamStationNotifications/**",
+        "src/app/platform/notificationSwitches*",
+        "src/app/platform/pushDevice*",
+        "src/app/platform/pushState.ts",
+        "src/app/push/**",
+        "src/server/push/**",
+        "src/server/routes/push.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "push-team"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone",
+                "push"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "push"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [
+        "push-capture"
+      ],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 25,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "platform/push/phone",
+      "file": "e2e/tests/platform/push/phone.e2e.ts"
+    },
+    {
+      "id": "platform/push/phone#dm-mention-reminder-taps",
+      "title": "The app asks about notifications at the right moments; a DM, a mention and an RSVPed event’s reminder notify the phone and a tap opens what each is about; a seen, read, signed-out or refused phone shows nothing",
+      "kind": "e2e",
+      "covers": [
+        "android/app/src/*/java/app/teamstation/app/push/**",
+        "e2e/rigs/push/**",
+        "ios/TeamStation/Push/**",
+        "ios/TeamStationNotifications/**",
+        "src/app/platform/notificationSwitches*",
+        "src/app/platform/pushDevice*",
+        "src/app/platform/pushState.ts",
+        "src/app/push/**",
+        "src/server/push/**",
+        "src/server/routes/push.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "push-team"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone",
+                "push"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "push"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [
+        "push-capture"
+      ],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 25,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "platform/push/phone",
+      "file": "e2e/tests/platform/push/phone.e2e.ts"
+    },
+    {
+      "id": "platform/push/phone#refused-blocked",
+      "title": "The app asks about notifications at the right moments; a DM, a mention and an RSVPed event’s reminder notify the phone and a tap opens what each is about; a seen, read, signed-out or refused phone shows nothing",
+      "kind": "e2e",
+      "covers": [
+        "android/app/src/*/java/app/teamstation/app/push/**",
+        "e2e/rigs/push/**",
+        "ios/TeamStation/Push/**",
+        "ios/TeamStationNotifications/**",
+        "src/app/platform/notificationSwitches*",
+        "src/app/platform/pushDevice*",
+        "src/app/platform/pushState.ts",
+        "src/app/push/**",
+        "src/server/push/**",
+        "src/server/routes/push.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "push-team"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone",
+                "push"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "push"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [
+        "push-capture"
+      ],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 25,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "platform/push/phone",
+      "file": "e2e/tests/platform/push/phone.e2e.ts"
+    },
+    {
+      "id": "platform/push/phone#seen-and-read-clear",
+      "title": "The app asks about notifications at the right moments; a DM, a mention and an RSVPed event’s reminder notify the phone and a tap opens what each is about; a seen, read, signed-out or refused phone shows nothing",
+      "kind": "e2e",
+      "covers": [
+        "android/app/src/*/java/app/teamstation/app/push/**",
+        "e2e/rigs/push/**",
+        "ios/TeamStation/Push/**",
+        "ios/TeamStationNotifications/**",
+        "src/app/platform/notificationSwitches*",
+        "src/app/platform/pushDevice*",
+        "src/app/platform/pushState.ts",
+        "src/app/push/**",
+        "src/server/push/**",
+        "src/server/routes/push.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "push-team"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone",
+                "push"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "push"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [
+        "push-capture"
+      ],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 25,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "platform/push/phone",
+      "file": "e2e/tests/platform/push/phone.e2e.ts"
+    },
+    {
+      "id": "platform/push/phone#signed-out-silent",
+      "title": "The app asks about notifications at the right moments; a DM, a mention and an RSVPed event’s reminder notify the phone and a tap opens what each is about; a seen, read, signed-out or refused phone shows nothing",
+      "kind": "e2e",
+      "covers": [
+        "android/app/src/*/java/app/teamstation/app/push/**",
+        "e2e/rigs/push/**",
+        "ios/TeamStation/Push/**",
+        "ios/TeamStationNotifications/**",
+        "src/app/platform/notificationSwitches*",
+        "src/app/platform/pushDevice*",
+        "src/app/platform/pushState.ts",
+        "src/app/push/**",
+        "src/server/push/**",
+        "src/server/routes/push.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "push-team"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone",
+                "push"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "push"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [
+        "push-capture"
+      ],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 25,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "platform/push/phone",
+      "file": "e2e/tests/platform/push/phone.e2e.ts"
+    },
+    {
+      "id": "platform/scoring-render/defensive-throws#defensive-throws",
+      "title": "The field draws the interpreter’s 6-4-3, 3-1 and a failed pickoff through to completion",
+      "kind": "e2e",
+      "covers": [
+        "src/app/field/BaseballScreen.tsx",
+        "src/app/scoring/scoringMachine.ts",
+        "src/app/scoring/scoringMotion.ts",
+        "src/test/scoringDefense.fixture.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        },
+        "web-safari-ios": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "platform/scoring-render/defensive-throws",
+      "file": "e2e/tests/platform/scoring-render/defensive-throws.e2e.ts"
+    },
+    {
+      "id": "platform/tv-login/browser-approval#account-shows-tv-entry",
+      "title": "A person signs a TV in from a browser, by its code or its QR link",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/TeamStationTvScreen.tsx",
+        "src/app/screens/AccountScreen.tsx",
+        "src/common/tvLogin.ts",
+        "src/server/auth/tvLogin.ts",
+        "src/server/routes/auth.ts",
+        "src/server/routes/appLinks.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "team-with-roster"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 3,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "platform/tv-login/browser-approval",
+      "file": "e2e/tests/platform/tv-login/browser-approval.e2e.ts"
+    },
+    {
+      "id": "platform/tv-login/browser-approval#approve-by-code",
+      "title": "A person signs a TV in from a browser, by its code or its QR link",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/TeamStationTvScreen.tsx",
+        "src/app/screens/AccountScreen.tsx",
+        "src/common/tvLogin.ts",
+        "src/server/auth/tvLogin.ts",
+        "src/server/routes/auth.ts",
+        "src/server/routes/appLinks.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "team-with-roster"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 3,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "platform/tv-login/browser-approval",
+      "file": "e2e/tests/platform/tv-login/browser-approval.e2e.ts"
+    },
+    {
+      "id": "platform/tv-login/browser-approval#qr-cancel-then-login",
+      "title": "A person signs a TV in from a browser, by its code or its QR link",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/TeamStationTvScreen.tsx",
+        "src/app/screens/AccountScreen.tsx",
+        "src/common/tvLogin.ts",
+        "src/server/auth/tvLogin.ts",
+        "src/server/routes/auth.ts",
+        "src/server/routes/appLinks.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "team-with-roster"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 3,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "platform/tv-login/browser-approval",
+      "file": "e2e/tests/platform/tv-login/browser-approval.e2e.ts"
+    },
+    {
+      "id": "platform/tv-login/browser-approval#wrong-server-refused",
+      "title": "A person signs a TV in from a browser, by its code or its QR link",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/TeamStationTvScreen.tsx",
+        "src/app/screens/AccountScreen.tsx",
+        "src/common/tvLogin.ts",
+        "src/server/auth/tvLogin.ts",
+        "src/server/routes/auth.ts",
+        "src/server/routes/appLinks.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "team-with-roster"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 3,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "platform/tv-login/browser-approval",
+      "file": "e2e/tests/platform/tv-login/browser-approval.e2e.ts"
+    },
+    {
+      "id": "platform/tv-login/email-return#signed-out-email-return",
+      "title": "A signed-out browser signs in from the mail and comes back to approve the TV",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/TeamStationTvScreen.tsx",
+        "src/common/tvLogin.ts",
+        "src/server/auth/tvLogin.ts",
+        "src/server/routes/auth.ts",
+        "src/server/routes/appLinks.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "team-with-roster"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [
+        "mail-capture"
+      ],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 3,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "platform/tv-login/email-return",
+      "file": "e2e/tests/platform/tv-login/email-return.e2e.ts"
+    },
+    {
+      "id": "platform/tv-login/phone-link#phone-approves-tv-link",
+      "title": "A signed-in phone opens a TV link and approves the TV",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/TeamStationTvScreen.tsx",
+        "src/app/navigation/routes.ts",
+        "src/common/tvLogin.ts",
+        "src/server/auth/tvLogin.ts",
+        "src/server/routes/auth.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "team-with-roster"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 3,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "platform/tv-login/phone-link",
+      "file": "e2e/tests/platform/tv-login/phone-link.e2e.ts"
+    },
+    {
+      "id": "platform/tv-login/tv-qr#tv-qr-to-phone",
+      "title": "A signed-out TV shows its QR code, and a phone signs it in",
+      "kind": "e2e",
+      "covers": [
+        "src/app/tv/TvApp.tsx",
+        "src/app/tv/session.ts",
+        "src/app/screens/TeamStationTvScreen.tsx",
+        "src/server/auth/tvLogin.ts",
+        "src/server/routes/auth.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "team-with-roster"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            },
+            {
+              "role": "tv",
+              "needs": [
+                "apple-tv"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-tv"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "platform/tv-login/tv-qr",
+      "file": "e2e/tests/platform/tv-login/tv-qr.e2e.ts"
+    },
+    {
       "id": "platform/web/main-flows#chat",
       "title": "The web app’s main flows work on the queued client, in Chrome, Safari on an iPhone and Chrome on an Android phone",
       "kind": "e2e",
@@ -6165,7 +11089,7 @@
         "streaming",
         "packed-league"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "web-chromium": {
           "devices": [],
@@ -6231,7 +11155,7 @@
         "streaming",
         "packed-league"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "web-chromium": {
           "devices": [],
@@ -6297,7 +11221,7 @@
         "streaming",
         "packed-league"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "web-chromium": {
           "devices": [],
@@ -6363,7 +11287,7 @@
         "streaming",
         "packed-league"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "web-chromium": {
           "devices": [],
@@ -6429,7 +11353,7 @@
         "streaming",
         "packed-league"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "web-chromium": {
           "devices": [],
@@ -6495,7 +11419,7 @@
         "streaming",
         "packed-league"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "web-chromium": {
           "devices": [],
@@ -6561,7 +11485,7 @@
         "streaming",
         "packed-league"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "web-chromium": {
           "devices": [],
@@ -6627,7 +11551,7 @@
         "streaming",
         "packed-league"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "web-chromium": {
           "devices": [],
@@ -6693,7 +11617,7 @@
         "streaming",
         "packed-league"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "web-chromium": {
           "devices": [],
@@ -6741,7 +11665,257 @@
       "file": "e2e/tests/platform/web/main-flows.e2e.ts"
     },
     {
-      "id": "platform/web/scoring-viewport#above-toolbar",
+      "id": "platform/web/scoring-runner-plays#failed-pickoff",
+      "title": "A scorer records pickoffs, errors, passed balls, wild pitches and radar speeds on the web scoring screen",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/ScoringScreen.tsx",
+        "src/app/scoring/runnerDrag.ts",
+        "src/app/scoring/scoringMachine.ts",
+        "src/app/field/BaseballScreen.tsx",
+        "src/server/routes/scoreboard.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "scoring-game"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-safari-ios": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "platform/web/scoring-runner-plays",
+      "file": "e2e/tests/platform/web/scoring-runner-plays.e2e.ts"
+    },
+    {
+      "id": "platform/web/scoring-runner-plays#misplay-credit",
+      "title": "A scorer records pickoffs, errors, passed balls, wild pitches and radar speeds on the web scoring screen",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/ScoringScreen.tsx",
+        "src/app/scoring/runnerDrag.ts",
+        "src/app/scoring/scoringMachine.ts",
+        "src/app/field/BaseballScreen.tsx",
+        "src/server/routes/scoreboard.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "scoring-game"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-safari-ios": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "platform/web/scoring-runner-plays",
+      "file": "e2e/tests/platform/web/scoring-runner-plays.e2e.ts"
+    },
+    {
+      "id": "platform/web/scoring-runner-plays#passed-ball-wild-pitch",
+      "title": "A scorer records pickoffs, errors, passed balls, wild pitches and radar speeds on the web scoring screen",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/ScoringScreen.tsx",
+        "src/app/scoring/runnerDrag.ts",
+        "src/app/scoring/scoringMachine.ts",
+        "src/app/field/BaseballScreen.tsx",
+        "src/server/routes/scoreboard.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "scoring-game"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-safari-ios": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "platform/web/scoring-runner-plays",
+      "file": "e2e/tests/platform/web/scoring-runner-plays.e2e.ts"
+    },
+    {
+      "id": "platform/web/scoring-runner-plays#radar-speeds",
+      "title": "A scorer records pickoffs, errors, passed balls, wild pitches and radar speeds on the web scoring screen",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/ScoringScreen.tsx",
+        "src/app/scoring/runnerDrag.ts",
+        "src/app/scoring/scoringMachine.ts",
+        "src/app/field/BaseballScreen.tsx",
+        "src/server/routes/scoreboard.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "scoring-game"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-safari-ios": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "platform/web/scoring-runner-plays",
+      "file": "e2e/tests/platform/web/scoring-runner-plays.e2e.ts"
+    },
+    {
+      "id": "platform/web/scoring-runner-plays#undo-after-window",
+      "title": "A scorer records pickoffs, errors, passed balls, wild pitches and radar speeds on the web scoring screen",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/ScoringScreen.tsx",
+        "src/app/scoring/runnerDrag.ts",
+        "src/app/scoring/scoringMachine.ts",
+        "src/app/field/BaseballScreen.tsx",
+        "src/server/routes/scoreboard.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "scoring-game"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-safari-ios": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "platform/web/scoring-runner-plays",
+      "file": "e2e/tests/platform/web/scoring-runner-plays.e2e.ts"
+    },
+    {
+      "id": "platform/web/scoring-toolbar#above-toolbar",
       "title": "Scoring fits above the phone browser toolbar as it folds and opens",
       "kind": "e2e",
       "covers": [
@@ -6760,41 +11934,52 @@
             {
               "role": "phone",
               "needs": [
-                "ios"
+                "ios-phone",
+                "gpu"
               ],
-              "hardware": "required"
+              "simulator": "never"
             }
-          ]
+          ],
+          "browser": {
+            "role": "peer",
+            "needs": [
+              "gpu"
+            ]
+          }
         },
         "web-chrome-android": {
           "devices": [
             {
               "role": "phone",
               "needs": [
-                "android"
+                "android-phone",
+                "gpu"
               ],
-              "hardware": "required"
+              "simulator": "never"
             }
-          ]
+          ],
+          "browser": {
+            "role": "peer",
+            "needs": [
+              "gpu"
+            ]
+          }
         }
       },
-      "services": [
-        "web",
-        "api"
-      ],
+      "services": [],
       "apps": [],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 6,
+      "minutes": 18,
       "guards": [],
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "spec": "platform/web/scoring-viewport",
+      "spec": "platform/web/scoring-toolbar",
       "file": "e2e/tests/platform/web/scoring-toolbar.e2e.ts"
     },
     {
-      "id": "platform/web/scoring-viewport#bottom-strip",
+      "id": "platform/web/scoring-toolbar#bottom-strip",
       "title": "Scoring fits above the phone browser toolbar as it folds and opens",
       "kind": "e2e",
       "covers": [
@@ -6813,37 +11998,48 @@
             {
               "role": "phone",
               "needs": [
-                "ios"
+                "ios-phone",
+                "gpu"
               ],
-              "hardware": "required"
+              "simulator": "never"
             }
-          ]
+          ],
+          "browser": {
+            "role": "peer",
+            "needs": [
+              "gpu"
+            ]
+          }
         },
         "web-chrome-android": {
           "devices": [
             {
               "role": "phone",
               "needs": [
-                "android"
+                "android-phone",
+                "gpu"
               ],
-              "hardware": "required"
+              "simulator": "never"
             }
-          ]
+          ],
+          "browser": {
+            "role": "peer",
+            "needs": [
+              "gpu"
+            ]
+          }
         }
       },
-      "services": [
-        "web",
-        "api"
-      ],
+      "services": [],
       "apps": [],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 6,
+      "minutes": 18,
       "guards": [],
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "spec": "platform/web/scoring-viewport",
+      "spec": "platform/web/scoring-toolbar",
       "file": "e2e/tests/platform/web/scoring-toolbar.e2e.ts"
     },
     {
@@ -6854,8 +12050,10 @@
         "e2e/fixtures/viewportProbe/index.html",
         "src/app/field/useFieldSurface.ts"
       ],
-      "stack": "seat",
-      "fixtures": [],
+      "stack": "isolated",
+      "fixtures": [
+        "coach-game"
+      ],
       "exclusive": false,
       "surfaces": {
         "web-safari-ios": {
@@ -6863,9 +12061,10 @@
             {
               "role": "phone",
               "needs": [
-                "ios"
+                "ios-phone",
+                "gpu"
               ],
-              "hardware": "required"
+              "simulator": "never"
             }
           ]
         },
@@ -6874,16 +12073,15 @@
             {
               "role": "phone",
               "needs": [
-                "android"
+                "android-phone",
+                "gpu"
               ],
-              "hardware": "required"
+              "simulator": "never"
             }
           ]
         }
       },
-      "services": [
-        "web"
-      ],
+      "services": [],
       "apps": [],
       "secrets": [],
       "costUsd": 0,
