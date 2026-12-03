@@ -233,7 +233,8 @@ export default defineHarness({
   ],
   stack: 'isolated',
   fixtures: ['coach-game', 'streaming', 'packed-league'],
-  exclusive: false,
+  // `offline-scoring` sets `api-hang` on the whole stack.
+  exclusive: true,
   // The scoring screen draws in 3D: every browser and phone has a GPU, so
   // the phones are physical.
   surfaces: {
