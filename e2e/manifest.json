@@ -15443,7 +15443,7 @@
       "fixtures": [
         "scoreboard-games"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "web-chromium": {
           "devices": [],
@@ -15478,7 +15478,7 @@
       "fixtures": [
         "scoreboard-games"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "web-chromium": {
           "devices": [],
@@ -15513,7 +15513,7 @@
       "fixtures": [
         "scoreboard-games"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "web-chromium": {
           "devices": [],
@@ -15548,7 +15548,7 @@
       "fixtures": [
         "scoreboard-games"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "web-chromium": {
           "devices": [],
@@ -15583,7 +15583,7 @@
       "fixtures": [
         "scoreboard-games"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "web-chromium": {
           "devices": [],
@@ -15618,7 +15618,7 @@
       "fixtures": [
         "scoreboard-games"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "web-chromium": {
           "devices": [],
@@ -15653,7 +15653,7 @@
       "fixtures": [
         "scoreboard-games"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "web-chromium": {
           "devices": [],
