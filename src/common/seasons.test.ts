@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { resolveGameRules } from './gameRules/resolve'
 import {
   asAddSeasonPlayer,
   asCreateSeason,

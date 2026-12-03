@@ -3,6 +3,10 @@ import { type Kysely, sql } from 'kysely'
 import type { Page } from '../../common/api'
 import { notFound } from '../../common/errors'
 import {
+  asStoredGameRules,
+  type StoredGameRules
+} from '../../common/gameRules/stored'
+import {
   calendarDateText,
   type GroupKind,
   type GroupRef
@@ -21,6 +25,7 @@ import type {
   TeamBrief
 } from '../../common/publicGroups'
 import { publicStaffName } from '../../common/publicStaffName'
+import { servedGameRules } from '../../common/servedGameRules'
 import {
   canManageRoster,
   givenRoleLevelsOnTeam,
@@ -33,6 +38,7 @@ import type { Actor } from '../auth/sessions'
 import type { Database } from '../db/database'
 import { isRealVideo } from '../db/realVideos'
 import { eventWindow, type ParsedEventList } from '../events/eventListQuery'
+import { groupGameRules } from '../gameRules/chain'
 import { gameIsLive } from '../games/gameLive'
 import { hasScoringEventsSql } from '../games/scoringActivity'
 import { imageUrl, PROFILE_SIZE } from '../media/imageUrls'
@@ -458,7 +464,7 @@ export const storedPlayingTimeRules = (
   raw: unknown
 ): PlayingTimeRules | null => (raw == null ? null : asPlayingTimeRules(raw))
 
-type RulesFields = 'playingTimeRules' | 'divisionPlayingTimeRules'
+type RulesFields = 'playingTimeRules' | 'divisionPlayingTimeRules' | 'gameRules'
 
 /** Group detail as served: the rules go only to an administrator. */
 export type ServedGroupDetail = Omit<GroupDetail, RulesFields> &
@@ -856,6 +862,8 @@ export async function groupDetail(
     playerNamePrivacyFormat: privacy.format,
     playerNamePrivacyInheritedFrom: privacy.inheritedFrom,
     ...(canManage ? await playingTimeRulesOf(db, ref) : {}),
+    ...(canManage ? { gameRules: await storedGameRulesOf(db, ref) } : {}),
+    resolvedGameRules: servedGameRules(await groupGameRules(db, ref)),
     canManage,
     canManagePeople:
       actor == null || actor.apiTokenId != null

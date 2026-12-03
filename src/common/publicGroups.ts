@@ -14,6 +14,7 @@ import {
 
 import { asLiteral } from './asLiteral'
 import { withEventMetadata } from './eventInfo'
+import { asStoredGameRules, type StoredGameRules } from './gameRules/stored'
 import { asLeagueAgeCutoff } from './leagueAge'
 import { asLocality } from './locality'
 import {
@@ -23,6 +24,7 @@ import {
 import { asPlayingTimeRules } from './playingTimeRules'
 import { asRole } from './roles'
 import { asSeasonRef, type SeasonRef } from './seasons'
+import { asServedGameRules } from './servedGameRules'
 
 const nullable =
   <T>(clean: (raw: unknown) => T) =>
@@ -137,7 +139,7 @@ function asPublicStaff(
     return { ...person, isHeadCoach: asBoolean(raw.isHeadCoach) }
   return person
 }
-export const asGroupDetail = asObject({
+const cleanGroupDetail = asObject({
   group: asEditableGroup,
   parents: asArray(asPublicGroup),
   children: asArray(asPublicGroup),
@@ -234,9 +236,33 @@ export const asGroupDetail = asObject({
       })
     ),
     null
-  )
+  ),
+  /**
+   * The Game Rules this level stores itself, for its administrators only:
+   * null is none set here, so it follows the levels above it.
+   */
+  gameRules: (raw: unknown): StoredGameRules | null | undefined =>
+    raw === undefined
+      ? undefined
+      : raw === null
+        ? null
+        : asStoredGameRules(raw),
+  /**
+   * The Game Rules this group resolves to, with where each switch came from;
+   * for a team, through the division it plays in. Left out when the answer
+   * carries none, or none this app can read.
+   */
+  resolvedGameRules: asServedGameRules
 })
-export type GroupDetail = ReturnType<typeof asGroupDetail>
+export type GroupDetail = ReturnType<typeof cleanGroupDetail>
+
+/** A group's detail; a Game Rules field the answer does not carry is left out. */
+export function asGroupDetail(raw: unknown): GroupDetail {
+  const detail = cleanGroupDetail(raw)
+  if (detail.gameRules === undefined) delete detail.gameRules
+  if (detail.resolvedGameRules === undefined) delete detail.resolvedGameRules
+  return detail
+}
 
 /**
  * A division or a league alone (`view=brief`): these three as `GroupDetail` has
