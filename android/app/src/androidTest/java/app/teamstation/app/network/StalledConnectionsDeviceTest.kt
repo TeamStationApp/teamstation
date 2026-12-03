@@ -20,7 +20,7 @@ import org.junit.runner.RunWith
  * taken and the kernel's zero-window probes go on: Linux ends those at the
  * user timeout from 5.11 (the Pixel 10 runs 6.6). A stalled link's resends
  * end at the same timeout; that path is shown on the phone by
- * `offlineDevice.e2e.ts` step 8.
+ * `platform/offline/stalled-link#drain-without-relaunch`.
  */
 @RunWith(AndroidJUnit4::class)
 class StalledConnectionsDeviceTest {
