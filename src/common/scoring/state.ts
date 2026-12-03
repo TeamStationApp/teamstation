@@ -340,8 +340,8 @@ export function lineupsOf(state: GameState): Lineups {
 /** The result of an appearance filed as a runner’s out between pitches. */
 export const RUNNER_OUT_EVENT = 'Runner out'
 
-/** One play as the game holds it, in GUMBO's shape, with session ids. */
-export const asGamePlay = asObject({
+/** Every field of a play: `asGamePlay` below. */
+const asPlayFields = asObject({
   about: asObject({
     atBatIndex: asSessionId,
     inning: asNumber,
@@ -433,6 +433,12 @@ export const asGamePlay = asObject({
       outSubtype: asOptional(asString),
       contactKind: asOptional(asLiteral('swing', 'bunt')),
       foulCaught: asOptional(asBoolean),
+      /** Under the game's rules, a foul with two strikes struck the batter out. */
+      foulOut: asOptional(asBoolean),
+      /** Under the game's rules, the batter struck out hit by his own batted ball. */
+      ownBall: asOptional(asBoolean),
+      /** A bunt where the game's rules allow none: the batter is out. */
+      illegalBunt: asOptional(asBoolean),
       homeRunKind: asOptional(asLiteral('out-of-park', 'in-park')),
       landingHeight: asOptional(asNumber),
       /**
@@ -489,6 +495,21 @@ export const asGamePlay = asObject({
     })
   })
 })
+/** The play details only a game's rules make, each written only when true. */
+const RULE_DETAILS = ['foulOut', 'ownBall', 'illegalBunt'] as const
+/**
+ * One play as the game holds it, in GUMBO's shape, with session ids. Where a
+ * bare `asObject` writes every declared key, absent ones as undefined, the
+ * rule details are left out when absent, so a play without them keeps
+ * exactly the keys it had before they were declared.
+ */
+export const asGamePlay: Cleaner<ReturnType<typeof asPlayFields>> = raw => {
+  const play = asPlayFields(raw)
+  const detail = play.source.teamstation
+  for (const key of RULE_DETAILS)
+    if (detail[key] === undefined) Reflect.deleteProperty(detail, key)
+  return play
+}
 export type GamePlay = ReturnType<typeof asGamePlay>
 
 export interface GamePlayer {
@@ -603,6 +624,7 @@ export type ResolutionOutcome =
   | 'Walk'
   | 'Strikeout'
   | 'Balk'
+  | 'Illegal Pitch'
   | 'Batter Out — Other'
   | 'Dropped Third Strike'
   | 'Manual placement'
@@ -619,7 +641,7 @@ export interface Resolution {
   automaticAward?: boolean
   errorPending?: boolean
   homeRunKind?: 'out-of-park' | 'in-park'
-  /** A balk moves runners without ending the appearance. */
+  /** A balk or an illegal pitch moves runners without ending the appearance. */
   sameAppearance?: boolean
   answeredChoice?: {
     route: ReturnType<typeof asChoiceRelay>
@@ -721,6 +743,11 @@ export interface GameState {
       defense: Partial<Record<Position, PlayerRef | null>>
       /** Absent until the engine first sees the half. */
       errorlessOuts?: ErrorlessOuts
+      /**
+       * Courtesy fouls the batter at the plate has used; present only in a
+       * game whose two-strike foul gives courtesy fouls (`{courtesyFouls}`).
+       */
+      courtesyFoulsUsed?: number
     }
     boxscore: { teams: Record<Side, GameSide> }
     plays: { allPlays: GamePlay[]; currentPlay: GamePlay | null }
@@ -1126,7 +1153,8 @@ export const asGameState: Cleaner<GameState> = exactly(
           )
         }),
         defense: asDefenseOf(asRef),
-        errorlessOuts: asOptional(asErrorlessOuts)
+        errorlessOuts: asOptional(asErrorlessOuts),
+        courtesyFoulsUsed: asOptional(asNumber)
       }),
       boxscore: asObject({ teams: asObject({ away: asSide, home: asSide }) }),
       plays: asObject({

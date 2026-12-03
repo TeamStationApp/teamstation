@@ -1,5 +1,6 @@
+import type { GameRules } from '../gameRules/types'
 import type { RunnerReason, ScoringAction, Trajectory } from './actions'
-import type { GameRulesForGame } from './gameRules'
+import { type GameRulesForGame, rulesOf } from './gameRules'
 import {
   addPlayer,
   applyRoster,
@@ -173,7 +174,9 @@ export const CAUGHT_BALL_RETURN_OUT_REASONS = [
 /**
  * The reasons a scorer chooses from for a runner who moved between pitches,
  * or, with `caughtBall`, for one put out back at his base on a caught ball,
- * in a game played under `rules`. No rule changes the lists yet.
+ * in a game played under `rules`: without the plays the rules turn off
+ * (`ruledOut`), and with Left Base Early for an out where the rules make it
+ * one. A list the rules leave as it is, as baseball's, is the list itself.
  */
 export function runnerReasons(
   move: {
@@ -184,11 +187,35 @@ export function runnerReasons(
   },
   rules: GameRulesForGame
 ): readonly string[] {
-  if (move.decision === 'safe') return ADVANCE_SAFE_REASONS
-  if (move.from !== move.to) return ADVANCE_OUT_REASONS
+  if (move.decision === 'safe')
+    return reasonsUnder(ADVANCE_SAFE_REASONS, rules.rules, false)
+  if (move.from !== move.to)
+    return reasonsUnder(ADVANCE_OUT_REASONS, rules.rules, true)
   return move.caughtBall === true
     ? CAUGHT_BALL_RETURN_OUT_REASONS
-    : STATIONARY_OUT_REASONS
+    : reasonsUnder(STATIONARY_OUT_REASONS, rules.rules, true)
+}
+
+/**
+ * `reasons` without the plays `rules` turn off, and for an out with Left
+ * Base Early before Other where the rules make it an out. `reasons` itself
+ * when nothing changes.
+ */
+export function reasonsUnder<T extends string>(
+  reasons: readonly T[],
+  rules: GameRules,
+  out: boolean
+): readonly string[] {
+  const off: readonly string[] = ruledOut(rules)
+  const kept: string[] = reasons.filter(reason => !off.includes(reason))
+  if (out && rules.outReasons.includes('leftBaseEarly')) {
+    const other = kept.indexOf('Other')
+    kept.splice(other < 0 ? kept.length : other, 0, 'Left Base Early')
+  }
+  return kept.length === reasons.length &&
+    kept.every((reason, i) => reason === reasons[i])
+    ? reasons
+    : kept
 }
 
 /** The engine's reason for a runner out the scorer chose from a menu. */
@@ -316,6 +343,7 @@ export type MoreAction =
   | 'Wild Pitch'
   | 'Passed Ball'
   | 'Balk'
+  | 'Illegal Pitch'
   | 'Put Batter on Base'
   | 'Batter Out — Other'
   | 'Place a Runner (Tiebreaker)'
@@ -324,12 +352,63 @@ export type MoreAction =
   | "Catcher's Interference"
   | 'Dropped Third Strike'
 
+/** Why the More menu does not offer a play the game's rules turn off. */
+export const RULED_OUT = "Not used under this game's rules"
+
+/** A baseball play a game's rules can turn off, by the name the menus use. */
+export type RuledOutPlay =
+  | 'Steal'
+  | 'Caught Stealing'
+  | 'Defensive Indifference'
+  | 'Picked Off'
+  | 'Safe from Pickoff'
+  | 'Wild Pitch'
+  | 'Passed Ball'
+  | 'Balk'
+  | 'Dropped Third Strike'
+
 /**
- * Why one of the "more" actions cannot happen now, as far as the game goes, or
- * undefined when it can. The screen adds its own reasons — a play still being
- * drawn, a gesture in progress — before it asks this.
+ * The baseball plays `rules` turn off, by the names the More menu and the
+ * runner reasons use; none for baseball. The More menu, the runner reasons,
+ * dictation's tools and its prompt all read this one list.
+ */
+export function ruledOut(rules: GameRules): RuledOutPlay[] {
+  const off: RuledOutPlay[] = []
+  if (!rules.stealing)
+    off.push('Steal', 'Caught Stealing', 'Defensive Indifference')
+  if (!rules.pickoffs) off.push('Picked Off', 'Safe from Pickoff')
+  if (!rules.wildPitchPassedBall) off.push('Wild Pitch', 'Passed Ball')
+  if (rules.infraction === 'illegalPitch') off.push('Balk')
+  if (!rules.droppedThirdStrike) off.push('Dropped Third Strike')
+  return off
+}
+
+/**
+ * Why the More menu does not offer one of its actions now, or undefined when
+ * it does: `RULED_OUT` for a play the game's rules turn off (the illegal
+ * pitch where they call it a balk), otherwise `playEligibility`. A menu rule:
+ * the engine still applies such a play when it is posted.
  */
 export function moreEligibility(
+  state: GameState,
+  action: MoreAction
+): string | undefined {
+  const rules = rulesOf(state).rules
+  if (
+    (ruledOut(rules) as string[]).includes(action) ||
+    (action === 'Illegal Pitch' && rules.infraction === 'balk')
+  )
+    return RULED_OUT
+  return playEligibility(state, action)
+}
+
+/**
+ * Why one of the "more" actions cannot happen now, as far as the game goes, or
+ * undefined when it can, under any rules. The screen adds its own reasons — a
+ * play still being drawn, a gesture in progress — before it asks this. An
+ * illegal pitch needs only a batter at the plate.
+ */
+export function playEligibility(
   state: GameState,
   action: MoreAction
 ): string | undefined {
@@ -343,7 +422,8 @@ export function moreEligibility(
     return 'Choose the next batter first'
   if (
     action === 'Dropped Third Strike' &&
-    (state.liveData.linescore.strikes !== 2 ||
+    (state.liveData.linescore.strikes !==
+      rulesOf(state).rules.strikesForOut - 1 ||
       (baseIds(state)[0] != null && state.liveData.linescore.outs < 2))
   )
     return 'Requires two strikes and first empty or two outs'
@@ -366,9 +446,10 @@ export function tiebreakerSetupError(state: GameState): string | undefined {
   if (state.pending != null) return 'Finish the current play first'
   if (!line.isTopInning) return 'Available only at the start of a top inning'
   const { currentPlay, allPlays } = state.liveData.plays
+  const { startBalls, startStrikes } = rulesOf(state).rules
   if (
-    line.balls !== 0 ||
-    line.strikes !== 0 ||
+    line.balls !== startBalls ||
+    line.strikes !== startStrikes ||
     allPlays.some(
       play =>
         play.about.inning === line.currentInning &&

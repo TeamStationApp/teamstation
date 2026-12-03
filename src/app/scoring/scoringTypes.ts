@@ -97,6 +97,7 @@ export interface PendingPlay {
     | 'Walk'
     | 'Strikeout'
     | 'Balk'
+    | 'Illegal Pitch'
     | 'Batter Out — Other'
     | 'Dropped Third Strike'
     | 'Manual placement'

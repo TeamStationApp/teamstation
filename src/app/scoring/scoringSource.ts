@@ -8,10 +8,12 @@ import { type TagChoices, tagTargets } from '../../common/eventTags'
 import {
   cleanAction,
   FOLD_VERSION,
+  GAME_RULES_SINCE,
   KEEPS_AT_BAT_SINCE,
   keepsAtBat,
   OVERRIDE_SLOTS_SINCE,
   type ScoringAction,
+  usesGameRules,
   usesOverrideSlots
 } from '../../common/scoring/actions'
 import { BASEBALL_GAME_RULES } from '../../common/scoring/gameRules'
@@ -188,6 +190,7 @@ function foldsDiffer(stored: StoredGame, version: number): boolean {
       Array.isArray(record?.actions) &&
       record.actions.some(action => {
         if (version < KEEPS_AT_BAT_SINCE && keepsAtBat(action)) return true
+        if (version < GAME_RULES_SINCE && usesGameRules(action)) return true
         return version < OVERRIDE_SLOTS_SINCE && usesOverrideSlots(action)
       })
     )

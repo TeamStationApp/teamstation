@@ -485,12 +485,16 @@ describe('baseball folds as it did at the fork point', function () {
         expect(is[key], key).deep.equals(was[key])
     })
 
-  it('offers the dictation tools it offered, at the same fold version', function () {
-    expect(CURRENT.toolSchema(RULES)).deep.equals(base.toolSchema(RULES))
-    expect(CURRENT.rosterToolSchema(RULES)).deep.equals(
-      base.rosterToolSchema(RULES)
+  it('offers the dictation tools it offered, and folds at version 6', function () {
+    // As strings, so key order counts, as it does in the bytes a model is sent.
+    expect(JSON.stringify(CURRENT.toolSchema(RULES))).equals(
+      JSON.stringify(base.toolSchema(RULES))
     )
-    expect(CURRENT.FOLD_VERSION).equals(5)
-    expect(base.FOLD_VERSION).equals(5)
+    expect(JSON.stringify(CURRENT.rosterToolSchema(RULES))).equals(
+      JSON.stringify(base.rosterToolSchema(RULES))
+    )
+    expect(CURRENT.FOLD_VERSION).equals(6)
+    // The fork point folds at 5 until this fold reaches develop, then at 6.
+    expect([5, 6]).includes(base.FOLD_VERSION)
   })
 })

@@ -212,6 +212,8 @@ function actionType(runner: Runner): string | null {
       return 'passed_ball'
     case 'Balk':
       return 'balk'
+    case 'Illegal Pitch':
+      return 'illegal_pitch'
     case 'Steal':
       return `stolen_base_${target(to)}`
     case 'Caught Stealing':
@@ -288,8 +290,14 @@ function movementReason(runner: Runner, onThrow: boolean): string {
   }
   // A base for every runner on a pitch out of play, never a throw's.
   if (reason === 'Pitch Out of Play') return 'r_adv_play'
-  // A balk moves every runner up, but only the batter forces one.
-  if (runner.movement.forced === true && reason !== 'Balk') return 'r_adv_force'
+  // A balk or an illegal pitch moves every runner up, but only the batter
+  // forces one.
+  if (
+    runner.movement.forced === true &&
+    reason !== 'Balk' &&
+    reason !== 'Illegal Pitch'
+  )
+    return 'r_adv_force'
   if (reason === 'Steal') return `r_stolen_base_${target(to)}`
   if (onThrow) return 'r_adv_throw'
   return 'r_adv_play'
@@ -442,6 +450,7 @@ const BALL_CALLS: ReadonlySet<string> = new Set(['B', 'H'])
 /** The event types of what a play came to without a pitch, by the engine's name. */
 const PLAY_ACTION_TYPES: Record<string, string> = {
   balk: 'balk',
+  illegal_pitch: 'illegal_pitch',
   placed_runner: 'runner_placed',
   intent_walk: 'intent_walk',
   catcher_interference: 'catcher_interf',
@@ -456,7 +465,11 @@ const BATTER_ACTIONS: ReadonlySet<string> = new Set([
   'ts_batter_out'
 ])
 /** The pitcher's doing: the sentence names him. */
-const PITCHER_ACTIONS: ReadonlySet<string> = new Set(['balk', 'wild_pitch'])
+const PITCHER_ACTIONS: ReadonlySet<string> = new Set([
+  'balk',
+  'illegal_pitch',
+  'wild_pitch'
+])
 
 function scoredRunner(runner: Runner): boolean {
   return runner.movement.runScored === true && !runner.movement.isOut
@@ -837,6 +850,7 @@ function actionDocument(
       : runnerEventType(first, playType)
   const isBaseRunningPlay =
     eventType === 'balk' ||
+    eventType === 'illegal_pitch' ||
     (eventType !== 'runner_placed' &&
       made.some(runner => runner.details.byAction === true))
   const { description, said } = actionDescription(
