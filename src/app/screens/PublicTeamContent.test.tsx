@@ -46,7 +46,7 @@ const game = (
     id: 'game',
     homeTeam: { id: 'home', name: 'Demo Home' },
     awayTeam: { id: 'away', name: 'Demo Away' },
-    seasonId: null,
+    divisionId: null,
     startAt: '2026-10-01T18:00:00Z',
     venue: 'Field One',
     status: 'final',
@@ -90,7 +90,7 @@ async function show(
     group,
     parents: [{ ...group, kind: 'league', id: 'league' }],
     children: [],
-    participatingSeasons: [{ ...group, kind: 'season', id: 'season' }],
+    participatingDivisions: [{ ...group, kind: 'division', id: 'division' }],
     competingTeams: [],
     games: [game()],
     staff: [{ name: 'Demo A.', roles: ['coach', 'admin'] }],
@@ -177,11 +177,15 @@ describe('minimal public team information', () => {
         {
           name: 'Mike T.',
           roles: ['coach', 'scorekeeper'],
-          inheritedFrom: { level: 'season', role: 'coach' }
+          inheritedFrom: { level: 'division', role: 'coach' }
         }
       ]
     })
-    for (const text of ['League admin', 'Season coach', 'Coach · Scorekeeper'])
+    for (const text of [
+      'League admin',
+      'Division coach',
+      'Coach · Scorekeeper'
+    ])
       expect(document.body.textContent).includes(text)
     expect(document.querySelector('[role="button"], a, [tabindex="0"]')).equals(
       null
@@ -195,7 +199,7 @@ describe('minimal public team information', () => {
     for (const text of [
       'Demo City',
       'Parent league: Demo Team',
-      'Participating season: Demo Team',
+      'Participating division: Demo Team',
       'Demo A.',
       'Coach',
       'Placeholder team',
@@ -231,7 +235,7 @@ describe('minimal public team information', () => {
   })
 
   describe('its lists', () => {
-    const season = Array.from({ length: 60 }, (_row, index) =>
+    const division = Array.from({ length: 60 }, (_row, index) =>
       game({
         id: `game${index}`,
         startAt: new Date(Date.UTC(2026, 3, index + 1)).toISOString(),
@@ -247,7 +251,7 @@ describe('minimal public team information', () => {
       )
 
     it('reads the schedule by page, in the order it is played', async () => {
-      await show('schedule', { games: [] }, undefined, publicClient(season))
+      await show('schedule', { games: [] }, undefined, publicClient(division))
       expect(asked).deep.equals([
         { kind: 'team', id: 'demo', query: { order: 'asc' } }
       ])
@@ -262,7 +266,7 @@ describe('minimal public team information', () => {
     })
 
     it('asks Videos for games with a video, and reads the note from counts', async () => {
-      await show('videos', { games: [] }, undefined, publicClient(season))
+      await show('videos', { games: [] }, undefined, publicClient(division))
       expect(asked).deep.equals([
         { kind: 'team', id: 'demo', query: { order: 'asc', hasVideo: true } }
       ])
@@ -270,7 +274,7 @@ describe('minimal public team information', () => {
       expect(hasRow(0)).equals(true)
       expect(hasRow(1)).equals(false)
       // More than the first page holds: the list's, not what is loaded.
-      const many = season.map(row => ({ ...row, videoCount: 1 }))
+      const many = division.map(row => ({ ...row, videoCount: 1 }))
       await show('videos', { games: [] }, undefined, publicClient(many))
       expect(document.body.textContent).includes('60 with video')
       expect(hasRow(59)).equals(false)

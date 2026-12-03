@@ -28,11 +28,11 @@ export const LOU = 607
 export const RICKEY = 608
 /** Dave Winfield, Rickey Henderson's guardian, on no level, who may reject the add. */
 export const DAVE = 609
-/** Kirby Puckett, a coach of Lakeshore's season and of no team in it. */
+/** Kirby Puckett, a coach of Lakeshore's division and of no team in it. */
 export const KIRBY = 610
 
 export interface DisplayNamesWorld {
-  /** Demo Owls, beside Demo Hawks (`f.teamA`) in Lakeshore's season. */
+  /** Demo Owls, beside Demo Hawks (`f.teamA`) in Lakeshore's division. */
   owls: string
   /** Demo Hawks' practice, with Lou Piniella's and Josh Smith's replies. */
   practice: string
@@ -42,13 +42,13 @@ export interface DisplayNamesWorld {
  * The world the display names pass reads, invented throughout: the league
  * Lakeshore (the fixture's league A, now with a picture), administered by
  * Derek Jeter and Cal Ripken, with Barry Larkin a member of it and nothing
- * more; Demo Hawks and Demo Owls in its season (the fixture's season A,
+ * more; Demo Hawks and Demo Owls in its division (the fixture's division A,
  * which has no picture of its own); Josh Smith on Demo Hawks, guarded by Ken
  * Griffey, and Josh Staumont on Demo Owls, guarded by Tony Gwynn. The two
  * guardians are on no level. Lou Piniella coaches Demo Hawks and is going
  * to its practice. Rickey Henderson is on Demo Owls only by an open roster
  * add, guarded by Dave Winfield, who is on no level; Kirby Puckett coaches
- * the season and no team of it.
+ * the division and no team of it.
  *
  * Written with data writes and routes both this branch and the one before it
  * have, so the same file takes the before screenshots there.
@@ -114,7 +114,7 @@ export async function seedDisplayNames(
         [
           [CAL, 'league', f.leagueA, 'admin'],
           [LOU, 'team', f.teamA, 'coach'],
-          [KIRBY, 'season', f.seasonA, 'coach']
+          [KIRBY, 'division', f.divisionA, 'coach']
         ] as const
       ).map(([id, scopeType, scopeId, role]) => ({
         id: makeId('scopeRole'),
@@ -143,7 +143,7 @@ export async function seedDisplayNames(
       name: 'Demo Owls',
       idempotencyKey: `display-names-owls-${Date.now()}`,
       locality: demoLocality,
-      parent: { kind: 'season', id: f.seasonA }
+      parent: { kind: 'division', id: f.divisionA }
     },
     DEREK
   )
@@ -201,7 +201,7 @@ export async function seedDisplayNames(
       await recordPlayerAdd(trx, actor(DEREK), applied, 'applied', f.clock)
     ).not.equals(null)
   })
-  // The league has a picture from the catalog; its season has none.
+  // The league has a picture from the catalog; its division has none.
   const picture = await f.h.request(
     'PUT',
     `/groups/league/${f.leagueA}`,

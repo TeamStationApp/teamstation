@@ -1,10 +1,10 @@
 import type { RoleFlag } from '../../common/roles'
 import { lstrings } from '../locales/strings'
 
-/** `Team admin`, `Season admin`, `League admin`. */
-export function adminLabel(scopeKind: 'league' | 'season' | 'team'): string {
+/** `Team admin`, `Division admin`, `League admin`. */
+export function adminLabel(scopeKind: 'league' | 'division' | 'team'): string {
   if (scopeKind === 'team') return lstrings.role_team_admin
-  if (scopeKind === 'season') return lstrings.role_season_admin
+  if (scopeKind === 'division') return lstrings.role_division_admin
   return lstrings.role_league_admin
 }
 

@@ -9,7 +9,7 @@ import { nextGameIndex } from '../../common/nextGame'
 import { userIdOfGumbo } from '../../common/userId'
 import { type GroupFixture, groupFixture } from '../../test/groupFixtures'
 import { encodeScheduleCursor } from '../schedule/scheduleCursor'
-import { scheduleOf } from './seasons'
+import { scheduleOf } from './divisions'
 
 /**
  * `GET /events` and `GET /teams/:teamId/games` a page at a time, on real rows:
@@ -23,7 +23,7 @@ const DAY = 24 * 60 * 60 * 1000
 interface Row {
   id: string
   startAt: string
-  seasonId: string | null
+  divisionId: string | null
   videoCount: number
   awayScore: number | null
   status: string
@@ -78,7 +78,7 @@ describe('schedule pages', function () {
       id: makeId('game'),
       home_team_id: f.teamA,
       away_team_id: f.teamB,
-      season_id: f.seasonA,
+      division_id: f.divisionA,
       start_at: at(offset),
       status: offset < 0 ? 'final' : 'scheduled',
       home_score: offset < 0 ? 3 : null,
@@ -88,10 +88,10 @@ describe('schedule pages', function () {
     const rows = Array.from({ length: 24 }, (_, index) =>
       game((index - 12) * 2 * DAY + DAY / 2)
     )
-    // Eight games on one instant, one of them in the other season.
+    // Eight games on one instant, one of them in the other division.
     const tiedAt = -3 * DAY
     const ties = Array.from({ length: 8 }, (_, index) =>
-      game(tiedAt, index === 3 ? { season_id: f.playoffs } : {})
+      game(tiedAt, index === 3 ? { division_id: f.playoffs } : {})
     )
     tied = ties.map(row => row.id)
     rows.push(...ties)
@@ -119,7 +119,7 @@ describe('schedule pages', function () {
     const unseen = game(-2 * DAY, {
       home_team_id: f.standaloneTeam,
       away_team_id: f.standaloneTeam,
-      season_id: f.standaloneSeason
+      division_id: f.standaloneDivision
     })
     idleTeam = makeId('team')
     overTeam = makeId('team')
@@ -134,7 +134,7 @@ describe('schedule pages', function () {
       game(-(index + 1) * DAY, {
         home_team_id: overTeam,
         away_team_id: f.teamB,
-        season_id: f.seasonB
+        division_id: f.divisionB
       })
     )
     await f.h.db
@@ -209,7 +209,7 @@ describe('schedule pages', function () {
       game: {
         homeTeamId: f.teamB,
         awayTeamId: f.teamA,
-        seasonId: f.seasonA,
+        divisionId: f.divisionA,
         // As a request stores it: not the spelling the database gives back.
         startAt: start.toISOString().replace(/\.\d+Z$/, 'Z'),
         venue: 'Demo Field',
@@ -217,7 +217,7 @@ describe('schedule pages', function () {
         status: 'scheduled'
       },
       affectedTeamIds: [f.teamA, f.teamB],
-      hostSeasonIds: [f.seasonA],
+      hostDivisionIds: [f.divisionA],
       gameId: null,
       proposedGameId: gameId,
       expected: null,
@@ -295,7 +295,7 @@ describe('schedule pages', function () {
   describe('walking every page (U1)', function () {
     const lists = (): string[] => [
       '/events',
-      `/events?season=${f.seasonA}`,
+      `/events?division=${f.divisionA}`,
       `/teams/${f.teamA}/games`
     ]
 
@@ -353,7 +353,7 @@ describe('schedule pages', function () {
       }
       const visible = {
         teamIds: new Set<string>(),
-        seasonIds: new Set<string>(),
+        divisionIds: new Set<string>(),
         isAdmin: true
       }
       const statements: Array<{ sql: string; parameters: readonly unknown[] }> =
@@ -661,7 +661,7 @@ describe('schedule pages', function () {
       expect(page.prevCursor).equals(null)
     })
 
-    it('opens a season that is over on the last one played', async () => {
+    it('opens a division that is over on the last one played', async () => {
       const page: Answer = await read(
         `/teams/${overTeam}/games?paged=1&around=next&limit=4`,
         105
@@ -687,7 +687,7 @@ describe('schedule pages', function () {
           upcoming: 0,
           withVideo: 0,
           videos: 0,
-          newestSeasonId: null
+          newestDivisionId: null
         }
       })
     })
@@ -701,7 +701,8 @@ describe('schedule pages', function () {
       ).length,
       withVideo: rows.filter(row => row.videoCount > 0).length,
       videos: rows.reduce((total, row) => total + row.videoCount, 0),
-      newestSeasonId: rows.find(row => row.seasonId != null)?.seasonId ?? null
+      newestDivisionId:
+        rows.find(row => row.divisionId != null)?.divisionId ?? null
     })
 
     it('are on a first page, right for the whole list, whatever the when', async () => {
@@ -730,24 +731,24 @@ describe('schedule pages', function () {
       expect(second.anchorId).equals(null)
     })
 
-    it("read the newest season over rows that have none, as today's find", async () => {
+    it("read the newest division over rows that have none, as today's find", async () => {
       const whole: Row[] = await read(`/teams/${f.teamA}/games`)
-      // The newest row is a practice, and practices have no season.
-      expect(whole[0].seasonId).equals(null)
+      // The newest row is a practice, and practices have no division.
+      expect(whole[0].divisionId).equals(null)
       const page: Answer = await read(
         `/teams/${f.teamA}/games?paged=1&limit=1&order=asc`
       )
-      expect(page.counts?.newestSeasonId).equals(
-        whole.find(row => row.seasonId != null)?.seasonId
+      expect(page.counts?.newestDivisionId).equals(
+        whole.find(row => row.divisionId != null)?.divisionId
       )
     })
 
-    it('hold to the season asked for', async () => {
-      const whole: Row[] = await read(`/events?season=${f.playoffs}`)
+    it('hold to the division asked for', async () => {
+      const whole: Row[] = await read(`/events?division=${f.playoffs}`)
       expect(whole.length).equals(1)
-      const page: Answer = await read(`/events?season=${f.playoffs}&paged=1`)
+      const page: Answer = await read(`/events?division=${f.playoffs}&paged=1`)
       expect(page.counts).deep.equals(expected(whole))
-      expect(page.counts?.newestSeasonId).equals(f.playoffs)
+      expect(page.counts?.newestDivisionId).equals(f.playoffs)
     })
 
     it('hold to what a scope may reach', async () => {
@@ -775,7 +776,7 @@ describe('schedule pages', function () {
           id: makeId('game'),
           home_team_id: f.standaloneTeam,
           away_team_id: f.standaloneTeam,
-          season_id: f.standaloneSeason,
+          division_id: f.standaloneDivision,
           start_at: new Date(Date.now() + 90 * DAY),
           status: 'scheduled'
         })

@@ -29,7 +29,7 @@ const loaded = (withField: boolean): LoadedGame => ({
   game: {
     homeTeamId: 'home',
     awayTeamId: 'away',
-    seasonId: null,
+    divisionId: null,
     startAt: '2027-04-10T14:00:00.000Z',
     venue: 'Example Park',
     outsideTournament: null,

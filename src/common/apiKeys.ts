@@ -12,7 +12,7 @@ export const API_KEY_AREAS = [
   'gameEvents',
   'schedule',
   'league',
-  'season',
+  'division',
   'team',
   'umpire'
 ] as const
@@ -38,7 +38,7 @@ export const API_KEY_AREA_LABELS: Record<
     subtext: 'View and create games and events'
   },
   league: { title: 'League details' },
-  season: { title: 'Season details' },
+  division: { title: 'Division details' },
   team: { title: 'Team details' },
   umpire: { title: 'Umpire management' }
 }

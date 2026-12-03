@@ -438,7 +438,7 @@ async function eventStreamFlow(
     logoMediaId: logoMedia.mediaId,
     backgroundMediaId: backgroundMedia.mediaId,
     title: 'Ridgeview Auto',
-    message: 'Oil changes for every coach this season.',
+    message: 'Oil changes for every coach this division.',
     url: 'https://example.test/oil',
     textColor: 'dark',
     startsAt: new Date(Date.now() + 3 * 86_400_000).toISOString()

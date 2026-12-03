@@ -44,7 +44,7 @@ function sameScopes(a: VisibleScopes | undefined, b: VisibleScopes): boolean {
   return (
     a.isAdmin === b.isAdmin &&
     sorted(a.teamIds) === sorted(b.teamIds) &&
-    sorted(a.seasonIds) === sorted(b.seasonIds) &&
+    sorted(a.divisionIds) === sorted(b.divisionIds) &&
     sorted(a.guardedIds) === sorted(b.guardedIds)
   )
 }
@@ -55,7 +55,7 @@ function sameRoles(a: RoleScopes | undefined, b: RoleScopes): boolean {
     JSON.stringify(
       ROLES.map(role => [
         [...scopes[role].leagueIds].sort(),
-        [...scopes[role].seasonIds].sort(),
+        [...scopes[role].divisionIds].sort(),
         [...scopes[role].teamIds].sort()
       ])
     )

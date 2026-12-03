@@ -47,21 +47,21 @@ async function seed(f) {
         id,
         home_team_id: f.teamA,
         away_team_id: f.teamB,
-        season_id: f.seasonA,
+        division_id: f.divisionA,
         start_at: new Date(Date.now() + (i + 1) * 3600000),
         status: 'scheduled'
       }))
     )
     .execute()
   await db
-    .insertInto('season_teams')
+    .insertInto('division_teams')
     .values(
       [f.teamA, f.teamB].map(teamId => ({
         team_id: teamId,
-        season_id: f.seasonA
+        division_id: f.divisionA
       }))
     )
-    .onConflict(oc => oc.columns(['season_id', 'team_id']).doNothing())
+    .onConflict(oc => oc.columns(['division_id', 'team_id']).doNothing())
     .execute()
   await db
     .insertInto('system_settings')
@@ -81,8 +81,8 @@ async function seed(f) {
     roles.push({
       id: randomUUID(),
       user_id: userId,
-      scope_id: f.seasonA,
-      scope_type: 'season',
+      scope_id: f.divisionA,
+      scope_type: 'division',
       role: 'admin'
     })
     if (n === 101)
@@ -357,7 +357,7 @@ async function schedule(base, f, { tokens }) {
     const rows = Array.from({ length: count }, (_, i) => ({
       opponent: { teamId: i % 2 === 0 ? f.teamB : 'tem_fixture_missing' },
       side: 'home',
-      seasonId: f.seasonA,
+      divisionId: f.divisionA,
       startAt: new Date(Date.UTC(2029, 1, count, i)).toISOString(),
       externalId: { system: 'fixture', id: 'schedule-' + count + '-' + i }
     }))

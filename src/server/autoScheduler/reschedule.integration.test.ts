@@ -7,7 +7,7 @@ import type {
   SchedulePreview
 } from '../../common/schedulePreviews'
 import { userIdOfGumbo } from '../../common/userId'
-import { SEASON_A_SETTINGS } from '../../test/autoSchedulerFixture'
+import { DIVISION_A_SETTINGS } from '../../test/autoSchedulerFixture'
 import { type SchedulerWorld, schedulerWorld } from '../../test/schedulerWorld'
 import { listenScreenScopes } from '../../test/screenScopeNotices'
 
@@ -35,9 +35,9 @@ describe('rescheduling published games', function () {
     ).filter(row => row.recorded_recipients.includes(userIdOfGumbo(101))).length
   const setVisitorsActive = async (active: boolean): Promise<void> => {
     await w.fx.f.h.db
-      .updateTable('season_teams')
+      .updateTable('division_teams')
       .set({ active })
-      .where('season_id', '=', w.fx.f.seasonA)
+      .where('division_id', '=', w.fx.f.divisionA)
       .where('team_id', '=', w.fx.teams.Visitors)
       .execute()
   }
@@ -73,7 +73,7 @@ describe('rescheduling published games', function () {
       game_id: string | null
       home_team_id: string
       away_team_id: string
-      season_id: string
+      division_id: string
     }>
   > =>
     await w.fx.f.h.db
@@ -84,7 +84,7 @@ describe('rescheduling published games', function () {
         'game_id',
         'home_team_id',
         'away_team_id',
-        'season_id'
+        'division_id'
       ])
       .where('preview_id', '=', previewId)
       .orderBy('game_key')
@@ -180,7 +180,7 @@ describe('rescheduling published games', function () {
     }>(101, 'GET', `/games/${first.game_id}/scheduling`)
     expect(scheduling.status).equals(200)
     const rainout = await w.call(101, 'POST', '/game-requests', {
-      sender: { kind: 'season', id: w.fx.f.seasonA },
+      sender: { kind: 'division', id: w.fx.f.divisionA },
       gameId: first.game_id,
       expected: scheduling.body.version,
       game: { ...scheduling.body.game, status: 'cancelled' },
@@ -223,7 +223,7 @@ describe('rescheduling published games', function () {
     else game.awayTeamId = w.fx.teams.Rockets
     if (game.homeTeamId === game.awayTeamId) game.awayTeamId = w.fx.teams.Foxes
     const changed = await w.call(101, 'POST', '/game-requests', {
-      sender: { kind: 'season', id: w.fx.f.seasonA },
+      sender: { kind: 'division', id: w.fx.f.divisionA },
       gameId: visitors.game_id,
       expected: scheduling.body.version,
       game,
@@ -285,13 +285,13 @@ describe('rescheduling published games', function () {
       { option: 0, rejectedGameKeys: [scheduled.game_key, waiting.game_key] }
     )
     expect(edited.status).equals(200)
-    // Open screens of its teams and season are told it left them.
+    // Open screens of its teams and division are told it left them.
     try {
       for (const ids of [
         { gameId: scheduled.game_id! },
         { teamId: scheduled.home_team_id },
         { teamId: scheduled.away_team_id },
-        { seasonId: scheduled.season_id }
+        { divisionId: scheduled.division_id }
       ])
         await notices.named(mark, ids)
     } finally {
@@ -343,7 +343,7 @@ describe('rescheduling published games', function () {
     }>(101, 'GET', `/games/${scheduled.game_id}/scheduling`)
     expect(scheduling.body.canPropose).equals(false)
     const restore = await w.call(101, 'POST', '/game-requests', {
-      sender: { kind: 'season', id: w.fx.f.seasonA },
+      sender: { kind: 'division', id: w.fx.f.divisionA },
       gameId: scheduled.game_id,
       expected: scheduling.body.version,
       game: { ...scheduling.body.game, status: 'scheduled' },
@@ -357,7 +357,7 @@ describe('rescheduling published games', function () {
       { teamId: scheduled.home_team_id }
     )
     expect(withdrawal.body.reason).equals('rescheduled')
-    // The season's schedule leaves it out.
+    // The division's schedule leaves it out.
     const events = await w.call<Array<{ id: string }>>(
       101,
       'GET',
@@ -504,10 +504,15 @@ describe('rescheduling published games', function () {
   })
 
   it('keeps a listed game listed when its re-placement is rejected, though the build moves another game of the same teams', async () => {
-    await w.call(101, 'PUT', `/seasons/${w.fx.f.seasonA}/schedule-settings`, {
-      ...SEASON_A_SETTINGS,
-      regularGames: 12
-    })
+    await w.call(
+      101,
+      'PUT',
+      `/divisions/${w.fx.f.divisionA}/schedule-settings`,
+      {
+        ...DIVISION_A_SETTINGS,
+        regularGames: 12
+      }
+    )
     const built = await w.call<SchedulePreview>(
       101,
       'POST',
@@ -537,7 +542,7 @@ describe('rescheduling published games', function () {
       version: string
     }>(101, 'GET', `/games/${theirs[0].game_id}/scheduling`)
     await w.call(101, 'POST', '/game-requests', {
-      sender: { kind: 'season', id: w.fx.f.seasonA },
+      sender: { kind: 'division', id: w.fx.f.divisionA },
       gameId: theirs[0].game_id,
       expected: scheduling.body.version,
       game: { ...scheduling.body.game, status: 'cancelled' },

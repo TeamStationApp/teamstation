@@ -56,16 +56,16 @@ async function main(): Promise<void> {
     for (const [name, path, kind, id] of [
       ['team', `/teams/${fixture.teams.hawks}`, 'team', fixture.teams.hawks],
       [
-        'season',
-        `/groups/season/${fixture.seasonId}`,
-        'season',
-        fixture.seasonId
+        'division',
+        `/groups/division/${fixture.divisionId}`,
+        'division',
+        fixture.divisionId
       ]
     ]) {
       const target = phase === 'before' ? path : path + '?tab=chats'
       await m.openBrowser({ url: TS_CHAT_WEB + target })
       await m.assertVisible({
-        text: name === 'team' ? 'Team sections' : 'Season sections',
+        text: name === 'team' ? 'Team sections' : 'Division sections',
         timeout: 15000
       })
       if (phase === 'before') {
@@ -87,7 +87,7 @@ async function main(): Promise<void> {
           timeout: 15000
         })
       const tabs: string[] = await read(
-        `Array.from(document.querySelectorAll('[aria-label="${name === 'team' ? 'Team' : 'Season'} sections"] [role="tab"]')).map(x=>x.textContent)`
+        `Array.from(document.querySelectorAll('[aria-label="${name === 'team' ? 'Team' : 'Division'} sections"] [role="tab"]')).map(x=>x.textContent)`
       )
       assert.equal(
         tabs[tabs.indexOf('Chats') - 1],

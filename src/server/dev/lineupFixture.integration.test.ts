@@ -130,7 +130,7 @@ describe('development game fixtures', function () {
       expect(parsed).to.deep.equal(fixture)
       expect(Object.keys(parsed)).to.deep.equal([
         'gameId',
-        'seasonId',
+        'divisionId',
         'teams',
         'users',
         'players'
@@ -151,13 +151,13 @@ describe('development game fixtures', function () {
     it('schedules one game between Visitors and Hosts', async function () {
       const game = await db!
         .selectFrom('games')
-        .select(['home_team_id', 'away_team_id', 'season_id', 'status'])
+        .select(['home_team_id', 'away_team_id', 'division_id', 'status'])
         .where('id', '=', fixture.gameId)
         .executeTakeFirstOrThrow()
       expect(game).to.deep.equal({
         home_team_id: fixture.teams.home,
         away_team_id: fixture.teams.away,
-        season_id: fixture.seasonId,
+        division_id: fixture.divisionId,
         status: 'scheduled'
       })
       const teams = await db!

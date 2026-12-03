@@ -43,7 +43,7 @@ import { type Clock, realClock } from '../groups/requests'
 import { canScheduleFor, currentActor } from '../groups/rights'
 import { imageUrl } from '../media/imageUrls'
 import type { MediaContext } from '../media/mediaContext'
-import type { ScheduleRow } from '../routes/seasons'
+import type { ScheduleRow } from '../routes/divisions'
 import { mayScheduleIn, scheduleRights } from '../schedule/scheduleGames'
 import { noteScopeChange } from '../socket/syncRevision'
 import { recheckUmpireAssignments } from '../umpires/assignments'
@@ -52,7 +52,7 @@ import { refreshFieldWarnings } from '../venues/fieldWarnings'
 
 type ResolvedEvent = Omit<EventInfo, 'attendees' | 'replyUserIds'> & {
   teamIds: string[]
-  seasonId: string | null
+  divisionId: string | null
 }
 const iso = (date: Date | null): string | null => date?.toISOString() ?? null
 
@@ -90,7 +90,7 @@ export async function resolveEvent(
       title: event.title,
       teamId: event.team_id,
       teamIds: [event.team_id],
-      seasonId: null,
+      divisionId: null,
       teamName: team.name,
       startAt: event.start_at.toISOString(),
       endAt: iso(event.end_at),
@@ -116,7 +116,7 @@ export async function resolveEvent(
   const canViewAttendance = canSeeGame(scopes, {
     homeTeamId: game.home_team_id,
     awayTeamId: game.away_team_id,
-    seasonId: game.season_id
+    divisionId: game.division_id
   })
   const rights = await scheduleRights(db, fresh.userId, fresh.isAdmin)
   const team = await db
@@ -137,7 +137,7 @@ export async function resolveEvent(
     title: null,
     teamId: game.home_team_id,
     teamIds: [game.home_team_id, game.away_team_id],
-    seasonId: game.season_id,
+    divisionId: game.division_id,
     teamName: team.name,
     startAt: game.start_at.toISOString(),
     endAt: iso(game.end_at),
@@ -149,8 +149,8 @@ export async function resolveEvent(
     status: game.status,
     canViewAttendance,
     canManage:
-      mayScheduleIn(rights, game.home_team_id, game.season_id) ||
-      mayScheduleIn(rights, game.away_team_id, game.season_id) ||
+      mayScheduleIn(rights, game.home_team_id, game.division_id) ||
+      mayScheduleIn(rights, game.away_team_id, game.division_id) ||
       (await canScheduleFor(db, fresh, {
         kind: 'team',
         id: game.home_team_id
@@ -197,7 +197,7 @@ async function gameField(
 }
 
 /**
- * Direct event attendance deliberately does not inherit season/league people.
+ * Direct event attendance deliberately does not inherit division/league people.
  * The people `reader` may read in full are named in full.
  */
 async function eventPeople(
@@ -330,7 +330,7 @@ async function eventPeople(
     .where('user_id', 'in', parent.userIds)
     .execute()
   // RSVP eligibility is explicit on a participating team, never inherited
-  // from a season/league, site administration, or guardianship alone.
+  // from a division/league, site administration, or guardianship alone.
   const eventStaff = await db
     .selectFrom('scope_roles')
     .select('user_id')
@@ -490,7 +490,7 @@ export async function readEventInfo(
   const requested = teamId == null ? undefined : await survivingTeam(db, teamId)
   if (requested != null && !choices.some(team => team.id === requested))
     throw notFound()
-  const { teamIds, seasonId, ...info } = event
+  const { teamIds, divisionId, ...info } = event
   if (!event.canViewAttendance)
     return { ...info, replyUserIds: [], attendees: [], attendanceTeams: [] }
   let selected =
@@ -869,7 +869,7 @@ export async function teamEventDetail(
     homeTeamName: event.teamName,
     awayTeamId: '',
     awayTeamName: '',
-    seasonId: null,
+    divisionId: null,
     homeScore: null,
     awayScore: null,
     ingestStatus: 'none',
@@ -900,7 +900,7 @@ export function teamEventSchedule(
     awayTeamExternal: false,
     homeLogoPath: logoPath,
     awayLogoPath: null,
-    seasonId: null,
+    divisionId: null,
     startAt: row.start_at.toISOString(),
     endAt: iso(row.end_at),
     venue: row.venue,

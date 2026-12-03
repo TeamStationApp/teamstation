@@ -11,7 +11,7 @@ import { googlePlacesStub } from './googlePlacesStub'
 /**
  * The scheduler's world as E6 leaves it, for server tests: Example Park
  * claimed by leagueA with Field 1, G1 and a second game on it, the two
- * exhibition teams flagged, seasonA's settings, and seasonA and Field 1
+ * exhibition teams flagged, divisionA's settings, and divisionA and Field 1
  * chosen for the run.
  */
 export interface SchedulerWorld {

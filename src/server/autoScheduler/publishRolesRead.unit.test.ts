@@ -31,7 +31,7 @@ const row: PreviewRow = {
     replaceGameIds: [],
     reschedules: [],
     teams: [],
-    seasons: [],
+    divisions: [],
     fields: [],
     preparation: {}
   },
@@ -120,7 +120,7 @@ describe('a publication’s rights', () => {
       ...row,
       input: {
         ...(row.input as object),
-        seasons: [{ id: 'season', name: 'Spring', timezone: 'UTC' }],
+        divisions: [{ id: 'division', name: 'Spring', timezone: 'UTC' }],
         reschedules: listed
       }
     }
@@ -141,9 +141,9 @@ describe('a publication’s rights', () => {
     mock.method(cancel, 'noticeTeams', async () => undefined)
     mock.method(propose, 'proposePlanned', async () => undefined)
     mock.method(reschedule, 'gamesToReschedule', async () => [
-      ...listed.map(ref => ({ ...ref, seasonId: 'season' })),
+      ...listed.map(ref => ({ ...ref, divisionId: 'division' })),
       // Listed since the build, so it stays listed.
-      { previewId: 'p2', gameKey: 'k4', seasonId: 'season' }
+      { previewId: 'p2', gameKey: 'k4', divisionId: 'division' }
     ])
     const resolved: unknown[][] = []
     await withQueryReplies(
@@ -178,13 +178,13 @@ describe('a publication’s rights', () => {
     await withRolesRead(db, async () => {
       expect(await fact(db, 'teams:a:name')).equals('teams:a:name read')
       expect(await fact(db, 'teams:a:name')).equals('teams:a:name read')
-      expect(await fact(db, 'seasons:s:name')).equals('seasons:s:name read')
+      expect(await fact(db, 'divisions:s:name')).equals('divisions:s:name read')
       // Another transaction reads for itself.
       await fact({}, 'teams:a:name')
     })
     expect(reads).deep.equals([
       'teams:a:name',
-      'seasons:s:name',
+      'divisions:s:name',
       'teams:a:name'
     ])
     reads.length = 0

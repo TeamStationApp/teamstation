@@ -21,16 +21,16 @@ it('cleans every umpire client response and persists each management action', as
     expect((await client.umpireSettings(f.leagueA)).sort).equals(null)
     expect(
       await client.setUmpireSettings(f.leagueA, {
-        sort: ['seasonPriority', '-date']
+        sort: ['divisionPriority', '-date']
       })
     ).deep.equals({
       management: true,
       credits: false,
-      sort: ['seasonPriority', '-date']
+      sort: ['divisionPriority', '-date']
     })
     expect(
       (await client.umpireSchedule(f.leagueA, 'view=schedule')).sort
-    ).deep.equals(['seasonPriority', '-date'])
+    ).deep.equals(['divisionPriority', '-date'])
     expect(
       (await client.umpireSchedule(f.leagueA, 'view=schedule&sort=none')).sort
     ).deep.equals([])
@@ -60,20 +60,20 @@ it('cleans every umpire client response and persists each management action', as
       .setUmpireNotifications(f.leagueA, { daysBefore: 31 })
       .catch((error: unknown) => error)
     expect(refused).property('status', 400)
-    const ordered = await client.setUmpireSeasonPriority(f.leagueA, [
-      f.seasonA,
+    const ordered = await client.setUmpireDivisionPriority(f.leagueA, [
+      f.divisionA,
       f.playoffs
     ])
     expect(ordered.map(s => [s.id, s.priority])).deep.equals([
-      [f.seasonA, 1],
+      [f.divisionA, 1],
       [f.playoffs, 2]
     ])
     const level = await client.addUmpireLevel(f.leagueA, 'minors')
     expect((await client.umpireLevels(f.leagueA)).length).equals(2)
-    const seasons = await client.umpireRequirements(f.leagueA)
-    expect(seasons.some(s => s.id === f.seasonA)).equals(true)
+    const divisions = await client.umpireRequirements(f.leagueA)
+    expect(divisions.some(s => s.id === f.divisionA)).equals(true)
     await client.setUmpireRequirements(f.leagueA, {
-      seasonIds: [f.seasonA],
+      divisionIds: [f.divisionA],
       levelId: level.id,
       types: fixtureCounts(true, 2)
     })

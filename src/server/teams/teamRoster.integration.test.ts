@@ -44,13 +44,13 @@ describe('scoring roster HTTP contract', function () {
   let address: string
   let created = false
   const team = makeId('team')
-  const season = makeId('season')
+  const division = makeId('division')
   const opponent = makeId('team')
   const game = makeId('game')
   const video = makeId('video')
   const child = 1
   const coach = 2
-  const seasonMember = 3
+  const divisionMember = 3
   const outsider = 4
   before(async function () {
     attachInt8Parser()
@@ -68,24 +68,24 @@ describe('scoring roster HTTP contract', function () {
       ])
       .execute()
     await db
-      .insertInto('seasons')
+      .insertInto('divisions')
       .values({
         starts_on: `2026-03-01`,
         ends_on: `2026-05-31`,
-        id: season,
+        id: division,
         name: 'Fall',
         year: 2026
       })
       .execute()
     await db
-      .insertInto('season_teams')
-      .values({ team_id: team, season_id: season })
+      .insertInto('division_teams')
+      .values({ team_id: team, division_id: division })
       .execute()
     // This fixture explicitly models management in addition to competition.
 
     await db
-      .insertInto('season_team_parents')
-      .values({ team_id: team, season_id: season })
+      .insertInto('division_team_parents')
+      .values({ team_id: team, division_id: division })
       .execute()
     await insertFixtureUsers(db, [
       {
@@ -105,8 +105,8 @@ describe('scoring roster HTTP contract', function () {
         throws: null
       },
       {
-        id: userIdOfGumbo(seasonMember),
-        legacyId: 'usr_season_member',
+        id: userIdOfGumbo(divisionMember),
+        legacyId: 'usr_division_member',
         display_name: 'Frank Francisco',
         bats: 'left',
         throws: 'right'
@@ -137,16 +137,16 @@ describe('scoring roster HTTP contract', function () {
       ])
       .execute()
     await db
-      .insertInto('season_members')
+      .insertInto('division_members')
       .values([
         {
-          id: 'membership-season-member',
-          season_id: season,
-          user_id: userIdOfGumbo(seasonMember)
+          id: 'membership-division-member',
+          division_id: division,
+          user_id: userIdOfGumbo(divisionMember)
         },
         {
           id: 'membership-child',
-          season_id: season,
+          division_id: division,
           user_id: userIdOfGumbo(child)
         }
       ])
@@ -157,7 +157,7 @@ describe('scoring roster HTTP contract', function () {
         id: game,
         home_team_id: opponent,
         away_team_id: team,
-        season_id: season,
+        division_id: division,
         start_at: new Date('2026-09-22T10:00:00Z'),
         ingest_status: 'ok'
       })
@@ -257,7 +257,7 @@ describe('scoring roster HTTP contract', function () {
     if (created) await admin.query(`drop database "${name}"`)
     await admin?.end()
   })
-  it('returns handedness and exact ids for the team\u2019s members and its season\u2019s, the manager first', async function () {
+  it('returns handedness and exact ids for the team\u2019s members and its division\u2019s, the manager first', async function () {
     const response = await fetch(address, {
       headers: { 'x-test-user': String(coach) }
     })
@@ -270,7 +270,7 @@ describe('scoring roster HTTP contract', function () {
       'player',
       'spectator'
     ])
-    // A player who is a member of the season too is a player.
+    // A player who is a member of the division too is a player.
     expect(roster[1].inheritedFrom).equals(null)
     // The coach reads their player in full, beside the public label.
     expect(roster[1]).includes({
@@ -283,10 +283,10 @@ describe('scoring roster HTTP contract', function () {
       isPlayer: true
     })
     expect(roster[1].positions).deep.equals(['P', 'SS'])
-    // A member of the season is a member of its teams, with no place on them.
+    // A member of the division is a member of its teams, with no place on them.
     expect(roster[2]).includes({
-      userId: userIdOfGumbo(seasonMember),
-      gumboId: seasonMember,
+      userId: userIdOfGumbo(divisionMember),
+      gumboId: divisionMember,
       shortName: 'Frank F',
       bats: 'left',
       throws: 'right',
@@ -296,16 +296,16 @@ describe('scoring roster HTTP contract', function () {
     })
     expect(roster[2].compactName).equals(undefined)
     expect(roster[2].inheritedFrom).deep.equals({
-      level: 'season',
+      level: 'division',
       role: 'member'
     })
     expect(roster[0]).includes({ bats: null, throws: null })
     // The people match. `self` and the names follow whoever is reading: the
-    // coach reads themselves and their player in full, the season's member
-    // only themselves. Somebody in neither the team nor its season reads the
+    // coach reads themselves and their player in full, the division's member
+    // only themselves. Somebody in neither the team nor its division reads the
     // same people in the non-member view, every name and no face.
     const asMember = await fetch(address, {
-      headers: { 'x-test-user': String(seasonMember) }
+      headers: { 'x-test-user': String(divisionMember) }
     })
     expect(asMember.status).equals(200)
     const memberRoster = ((await asMember.json()) as unknown[]).map(
@@ -405,13 +405,13 @@ describe('scoring roster HTTP contract', function () {
       shortName: 'Jordan Pacheco',
       h: 1,
       ab: 2,
-      seasonAvg: 0.5
+      divisionAvg: 0.5
     })
     expect(box.pitching[0]).includes({
       userId: userIdOfGumbo(child),
       ip: '1.0'
     })
-    const stats = await get(`/teams/${team}/stats?seasonId=${season}`)
+    const stats = await get(`/teams/${team}/stats?divisionId=${division}`)
     expect(stats).is.an('array')
     const highlights = asHighlightsResponse(
       await get(`/videos/${video}/highlights`)
@@ -500,7 +500,7 @@ describe('scoring roster HTTP contract', function () {
       endMs: 25000
     })
     expect(byUser.get(userIdOfGumbo(coach))).equals(null)
-    expect(byUser.get(userIdOfGumbo(seasonMember))).equals(null)
+    expect(byUser.get(userIdOfGumbo(divisionMember))).equals(null)
     const there = await read(`/teams/${opponent}/roster`)
     if (!Array.isArray(there)) throw new Error('Expected roster array')
     const theirs = there.map(asRosterEntry)
@@ -590,20 +590,20 @@ describe('roster sections', function () {
       })
       .execute()
   }
-  /** A season member: listed there, as nobody is only for playing. */
-  const seasonMember = async (userId: number): Promise<void> => {
+  /** A division member: listed there, as nobody is only for playing. */
+  const divisionMember = async (userId: number): Promise<void> => {
     await f.h.db
-      .insertInto('season_members')
+      .insertInto('division_members')
       .values({
-        id: makeId('seasonMember'),
+        id: makeId('divisionMember'),
         user_id: userIdOfGumbo(userId),
-        season_id: f.seasonA
+        division_id: f.divisionA
       })
       .execute()
   }
   const give = async (
     userId: number,
-    scopeType: 'league' | 'season' | 'team',
+    scopeType: 'league' | 'division' | 'team',
     scopeId: string,
     role: Role
   ): Promise<void> => {
@@ -669,15 +669,15 @@ describe('roster sections', function () {
       .execute()
 
     const { raw, roster } = await read()
-    const { admin, seasonCoach, teamCoach, assistant, scorekeeper } = f.people
+    const { admin, divisionCoach, teamCoach, assistant, scorekeeper } = f.people
     expect(placed(roster)).deep.equals(
       [
         [admin, 'admin', { level: 'league', role: 'admin' }],
-        // The team's own staff by name, then the season's.
+        // The team's own staff by name, then the division's.
         [teamCoach, 'staff', null],
         [scorekeeper, 'staff', null],
         [assistant, 'staff', null],
-        [seasonCoach, 'staff', { level: 'season', role: 'coach' }],
+        [divisionCoach, 'staff', { level: 'division', role: 'coach' }],
         [201, 'player', null],
         [202, 'player', null],
         [203, 'player', null],
@@ -698,7 +698,7 @@ describe('roster sections', function () {
     expect(byUser.get(userIdOfGumbo(scorekeeper))?.staffRoles).deep.equals([
       'scorekeeper'
     ])
-    expect(byUser.get(userIdOfGumbo(seasonCoach))?.staffRoles).deep.equals([
+    expect(byUser.get(userIdOfGumbo(divisionCoach))?.staffRoles).deep.equals([
       'coach'
     ])
     expect(byUser.get(userIdOfGumbo(admin))?.staffRoles).deep.equals([])
@@ -709,8 +709,8 @@ describe('roster sections', function () {
       jersey: '7',
       isPlayer: true
     })
-    // A guardian, a season coach and a follower have no place on the team.
-    for (const id of [f.people.guardian, seasonCoach, f.people.follower])
+    // A guardian, a division coach and a follower have no place on the team.
+    for (const id of [f.people.guardian, divisionCoach, f.people.follower])
       expect(byUser.get(userIdOfGumbo(id))).to.include({
         role: 'member',
         isPlayer: false,
@@ -732,18 +732,18 @@ describe('roster sections', function () {
     for (const entry of raw) expect(entry).not.to.have.property('group')
   })
 
-  it('lists the members of the team\u2019s season and league as spectators after its own, pilled with the level', async function () {
+  it('lists the members of the team\u2019s division and league as spectators after its own, pilled with the level', async function () {
     const member = async (
       userId: number,
-      level: 'season' | 'league'
+      level: 'division' | 'league'
     ): Promise<void> => {
-      if (level === 'season')
+      if (level === 'division')
         await f.h.db
-          .insertInto('season_members')
+          .insertInto('division_members')
           .values({
-            id: makeId('seasonMember'),
+            id: makeId('divisionMember'),
             user_id: userIdOfGumbo(userId),
-            season_id: f.seasonA
+            division_id: f.divisionA
           })
           .execute()
       else
@@ -768,20 +768,20 @@ describe('roster sections', function () {
       })
       .execute()
     await user(250, 'Sid Fernandez')
-    await member(250, 'season')
+    await member(250, 'division')
     await user(251, 'Lou Limmer')
     await member(251, 'league')
     // Both: the league is the higher.
     await user(252, 'Brett Butler')
-    await member(252, 'season')
+    await member(252, 'division')
     await member(252, 'league')
     // Through a row since closed into the one they sign in as.
     await user(254, 'Cy Young')
     await user(253, 'Cy Young', 254)
-    await member(253, 'season')
+    await member(253, 'division')
     // A disabled member is nobody's spectator.
     await user(255, 'Don Drysdale')
-    await member(255, 'season')
+    await member(255, 'division')
     await f.h.db
       .updateTable('users')
       .set({ disabled_at: new Date() })
@@ -789,7 +789,7 @@ describe('roster sections', function () {
       .execute()
     // A player, a guardian and a coach keep the place they had.
     for (const id of [201, f.people.guardian, f.people.teamCoach])
-      await member(id, 'season')
+      await member(id, 'division')
 
     const { roster } = await read()
     expect(
@@ -799,9 +799,9 @@ describe('roster sections', function () {
         [230, 'spectator', null],
         // Then by name: Brett B, Cy Y, Lou L, Sid F.
         [252, 'spectator', { level: 'league', role: 'member' }],
-        [254, 'spectator', { level: 'season', role: 'member' }],
+        [254, 'spectator', { level: 'division', role: 'member' }],
         [251, 'spectator', { level: 'league', role: 'member' }],
-        [250, 'spectator', { level: 'season', role: 'member' }]
+        [250, 'spectator', { level: 'division', role: 'member' }]
       ].map(([id, ...rest]) => [userIdOfGumbo(id as number), ...rest])
     )
     const byUser = new Map(roster.map(row => [row.userId, row]))
@@ -926,9 +926,12 @@ describe('roster sections', function () {
     }
     const hawks = await row(`/teams/${f.teamA}/roster`, f.people.admin)
     const other = await row(`/teams/${comets}/roster`, f.people.admin)
-    // A player is on the season's list only through another tie there.
-    await seasonMember(201)
-    const season = await row(`/seasons/${f.seasonA}/people`, f.people.admin)
+    // A player is on the division's list only through another tie there.
+    await divisionMember(201)
+    const division = await row(
+      `/divisions/${f.divisionA}/people`,
+      f.people.admin
+    )
     // A reader who sees his full name and one who reads his team's format
     // get the one id, which alone colours his tile.
     await f.h.db
@@ -944,13 +947,13 @@ describe('roster sections', function () {
     const member = await row(`/teams/${f.teamA}/roster`, f.people.follower)
     expect(member.shortName).equals('A Soriano')
     expect(hawks.shortName).equals('Alfonso Soriano')
-    for (const entry of [hawks, other, season, member]) {
+    for (const entry of [hawks, other, division, member]) {
       expect(entry.userId).equals(alfonso)
       expect(entry).not.have.property('publicName')
     }
   })
 
-  it('lines each person up on the team’s roster with only that team’s family, and with the teams on a season’s list', async function () {
+  it('lines each person up on the team’s roster with only that team’s family, and with the teams on a division’s list', async function () {
     // Tim also guards a player of a team nobody here may see.
     await user(230, 'Willie Mays')
     await f.h.db
@@ -1004,20 +1007,20 @@ describe('roster sections', function () {
     const member = await lines(f.people.follower)
     expect(member.get(tim)).equals('Guardian of Alfonso S')
     expect(member.get(alfonso)).equals('Guardians: Tim R')
-    // A season's list names the teams the reader may see: the league's
+    // A division's list names the teams the reader may see: the league's
     // administrator sees both of Alfonso's, and not Willie's. Alfonso is on
-    // it as a member of the season, as nobody is there only for playing.
-    await seasonMember(201)
-    const season = await f.h.request(
+    // it as a member of the division, as nobody is there only for playing.
+    await divisionMember(201)
+    const division = await f.h.request(
       'GET',
-      `/seasons/${f.seasonA}/people`,
+      `/divisions/${f.divisionA}/people`,
       undefined,
       f.people.admin
     )
-    expect(season.status).equals(200)
-    const people = ((await season.json()) as { people: unknown[] }).people.map(
-      asRosterEntry
-    )
+    expect(division.status).equals(200)
+    const people = (
+      (await division.json()) as { people: unknown[] }
+    ).people.map(asRosterEntry)
     expect(people.find(row => row.userId === tim)?.affiliations).equals(
       'Guardian of Alfonso Soriano · Demo Comets, Demo Hawks'
     )
@@ -1088,7 +1091,7 @@ describe('roster sections', function () {
     const follow = async (
       userId: number,
       groupId: string,
-      groupType: 'league' | 'season' | 'team' = 'team'
+      groupType: 'league' | 'division' | 'team' = 'team'
     ): Promise<void> => {
       await f.h.db
         .insertInto('follows')
@@ -1121,7 +1124,7 @@ describe('roster sections', function () {
       .execute()
     await follow(230, f.teamA)
     await follow(201, f.teamA)
-    // Nobody disabled, no closed row, and no follower of the season alone.
+    // Nobody disabled, no closed row, and no follower of the division alone.
     await user(262, 'Dizzy Dean')
     await follow(262, f.teamA)
     await f.h.db
@@ -1133,7 +1136,7 @@ describe('roster sections', function () {
     await user(263, 'Gus Triandos', 264)
     await follow(263, f.teamA)
     await user(265, 'Sammy Sosa')
-    await follow(265, f.seasonA, 'season')
+    await follow(265, f.divisionA, 'division')
 
     const { roster } = await read()
     // By name: Freddie F, Grant H, Mo V; and last.
@@ -1192,7 +1195,7 @@ describe('roster sections', function () {
   })
 
   it('pills the highest level holding the placing role, and only that role', async function () {
-    const { teamCoach, assistant, scorekeeper, seasonCoach } = f.people
+    const { teamCoach, assistant, scorekeeper, divisionCoach } = f.people
     // A team coach who coaches the whole league too.
     await give(teamCoach, 'league', f.leagueA, 'coach')
     // An assistant of the team who keeps score for the league: the
@@ -1204,7 +1207,7 @@ describe('roster sections', function () {
         [scorekeeper, 'staff', null],
         [assistant, 'staff', null],
         [teamCoach, 'staff', { level: 'league', role: 'coach' }],
-        [seasonCoach, 'staff', { level: 'season', role: 'coach' }]
+        [divisionCoach, 'staff', { level: 'division', role: 'coach' }]
       ].map(([id, ...rest]) => [userIdOfGumbo(id as number), ...rest])
     )
     const byUser = new Map(roster.map(row => [row.userId, row]))
@@ -1248,7 +1251,7 @@ describe('roster sections', function () {
   })
 
   it('leaves out a disabled guardian or inherited staff member, and keeps a disabled member', async function () {
-    const { guardian, seasonCoach, scorekeeper } = f.people
+    const { guardian, divisionCoach, scorekeeper } = f.people
     const disable = async (id: number): Promise<void> => {
       await f.h.db
         .updateTable('users')
@@ -1257,10 +1260,10 @@ describe('roster sections', function () {
         .execute()
     }
     const before = (await read()).roster.map(row => row.userId)
-    for (const id of [guardian, seasonCoach, scorekeeper])
+    for (const id of [guardian, divisionCoach, scorekeeper])
       expect(before, String(id)).includes(userIdOfGumbo(id))
     await disable(guardian)
-    await disable(seasonCoach)
+    await disable(divisionCoach)
     await disable(scorekeeper)
 
     const { roster } = await read()
@@ -1269,7 +1272,7 @@ describe('roster sections', function () {
       false
     )
     expect(
-      roster.some(row => row.userId === userIdOfGumbo(seasonCoach))
+      roster.some(row => row.userId === userIdOfGumbo(divisionCoach))
     ).equals(false)
     expect(roster.filter(row => row.section === 'family')).deep.equals([])
     // A member stays, as before, though the role no longer counts.

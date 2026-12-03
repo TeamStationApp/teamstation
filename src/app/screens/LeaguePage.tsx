@@ -61,14 +61,14 @@ export interface LeaguePageProps {
   onTab?: (tab: string, correcting?: TabCorrection) => void
 }
 
-type TabId = 'seasons' | 'teams' | 'chats' | 'people'
+type TabId = 'divisions' | 'teams' | 'chats' | 'people'
 
 /**
- * A league: its seasons, its teams and its people, one tab each; the people
+ * A league: its divisions, its teams and its people, one tab each; the people
  * for its members and role holders.
  *
- * No schedule: a league outlives many seasons, and their games belong on the
- * season pages. Every season and team here is a child of the league, shown as
+ * No schedule: a league outlives many divisions, and their games belong on the
+ * division pages. Every division and team here is a child of the league, shown as
  * a card that opens it, with a ⋮ that breaks the link.
  */
 export function LeaguePage(props: LeaguePageProps): React.ReactElement {
@@ -78,7 +78,7 @@ export function LeaguePage(props: LeaguePageProps): React.ReactElement {
   const { group } = detail
   const league: GroupRef = { kind: 'league', id: group.id }
   const tabs = [
-    { id: 'seasons' as const, label: 'Seasons' },
+    { id: 'divisions' as const, label: 'Divisions' },
     { id: 'teams' as const, label: 'Teams' },
     { id: 'chats' as const, label: 'Chats' },
     // Its members and role holders read the league's people.
@@ -87,7 +87,7 @@ export function LeaguePage(props: LeaguePageProps): React.ReactElement {
       : [])
   ]
   const allowedTab = (id?: string): TabId =>
-    tabs.some(item => item.id === id) ? (id as TabId) : 'seasons'
+    tabs.some(item => item.id === id) ? (id as TabId) : 'divisions'
   const [tab, setTab] = useState<TabId>(allowedTab(initialTab))
   useEffect(() => {
     const next = allowedTab(initialTab)
@@ -101,7 +101,7 @@ export function LeaguePage(props: LeaguePageProps): React.ReactElement {
     onTab?.(next, correcting)
   }
   // Not Now on the age sheet returns to the tab chosen before Chats.
-  useChatsTabGate(tab, 'seasons', chooseTab)
+  useChatsTabGate(tab, 'divisions', chooseTab)
   const [creatingTeam, setCreatingTeam] = useState(false)
   const breaker = useBreakParent(client, props.onChanged, {
     danger: true,
@@ -138,14 +138,16 @@ export function LeaguePage(props: LeaguePageProps): React.ReactElement {
     )
   )
 
-  const seasons = detail.children
-    .filter(child => child.kind === 'season')
+  const divisions = detail.children
+    .filter(child => child.kind === 'division')
     .sort((a, b) => {
       // Most recent start first, whenever it ends; no dates last.
       const start = (b.startsOn ?? '').localeCompare(a.startsOn ?? '')
       return start !== 0 ? start : a.name.localeCompare(b.name)
     })
-  const seasonNames = new Map(seasons.map(season => [season.id, season.name]))
+  const divisionNames = new Map(
+    divisions.map(division => [division.id, division.name])
+  )
   const childTeamIds = new Set(
     detail.children.filter(child => child.kind === 'team').map(team => team.id)
   )
@@ -190,21 +192,21 @@ export function LeaguePage(props: LeaguePageProps): React.ReactElement {
       )}
       <TabPages page={tab} index={tabs.findIndex(item => item.id === tab)}>
         <View key={tab} style={styles.page}>
-          {tab === 'seasons' && (
+          {tab === 'divisions' && (
             <View style={styles.section}>
               <SectionHeader
-                title="Seasons"
-                note={String(seasons.length)}
+                title="Divisions"
+                note={String(divisions.length)}
                 actions={
                   detail.canManage
                     ? [
                         {
                           label: 'Add',
-                          accessibilityLabel: 'Add season',
+                          accessibilityLabel: 'Add division',
                           onPress: () => {
                             onLink({
                               subject: league,
-                              targetKind: 'season',
+                              targetKind: 'division',
                               relationship: 'parent',
                               direction: 'children'
                             })
@@ -212,39 +214,42 @@ export function LeaguePage(props: LeaguePageProps): React.ReactElement {
                         },
                         {
                           label: 'Create',
-                          accessibilityLabel: 'Create season',
+                          accessibilityLabel: 'Create division',
                           onPress: () => {
-                            onCreate('season', league, group.locality)
+                            onCreate('division', league, group.locality)
                           }
                         }
                       ]
                     : undefined
                 }
               />
-              {seasons.length === 0 && (
+              {divisions.length === 0 && (
                 <Card>
                   <Text style={styles.muted}>
-                    No seasons in this league yet.
+                    No divisions in this league yet.
                   </Text>
                 </Card>
               )}
-              <ActionList bounded={seasons.length > 0}>
-                {seasons.map(season => (
+              <ActionList bounded={divisions.length > 0}>
+                {divisions.map(division => (
                   <GroupRelationshipRow
-                    key={season.id}
-                    group={season}
-                    detail={seasonPeriodLabel(season.startsOn, season.endsOn)}
+                    key={division.id}
+                    group={division}
+                    detail={seasonPeriodLabel(
+                      division.startsOn,
+                      division.endsOn
+                    )}
                     onOpen={() => {
-                      onOpen({ kind: 'season', id: season.id })
+                      onOpen({ kind: 'division', id: division.id })
                     }}
-                    label={`Leave ${season.name} from ${group.name}`}
+                    label={`Leave ${division.name} from ${group.name}`}
                     disabled={breaker.busy}
                     onLeave={
                       !detail.canManage
                         ? undefined
                         : () => {
                             breaker.review(
-                              { kind: 'season', id: season.id },
+                              { kind: 'division', id: division.id },
                               league
                             )
                           }
@@ -258,7 +263,7 @@ export function LeaguePage(props: LeaguePageProps): React.ReactElement {
                     <ListCard>
                       <ListRow
                         title="Auto-Scheduler"
-                        subtitle="Fields, season settings and schedules"
+                        subtitle="Fields, division settings and schedules"
                         emblemIcon="event"
                         onPress={() => {
                           props.onAutoScheduler?.(league)
@@ -322,14 +327,14 @@ export function LeaguePage(props: LeaguePageProps): React.ReactElement {
                       onOpen({ kind: 'team', id: team.id })
                     }}
                     links={(
-                      detail.teamSeasons.find(row => row.teamId === team.id)
-                        ?.seasonIds ?? []
+                      detail.teamDivisions.find(row => row.teamId === team.id)
+                        ?.divisionIds ?? []
                     )
-                      .filter(id => seasonNames.has(id))
+                      .filter(id => divisionNames.has(id))
                       .map(id => ({
-                        label: seasonNames.get(id)!,
+                        label: divisionNames.get(id)!,
                         onPress: () => {
-                          onOpen({ kind: 'season', id })
+                          onOpen({ kind: 'division', id })
                         }
                       }))}
                     label={`Leave ${team.name} from ${group.name}`}

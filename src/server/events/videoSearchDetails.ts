@@ -19,15 +19,15 @@ export async function videoSearchDetails(
   if (gameIds.length === 0) return { teams, players }
   const games = await db
     .selectFrom('games')
-    .leftJoin('seasons', 'seasons.id', 'games.season_id')
-    .leftJoin('leagues', 'leagues.id', 'seasons.league_id')
+    .leftJoin('divisions', 'divisions.id', 'games.division_id')
+    .leftJoin('leagues', 'leagues.id', 'divisions.league_id')
     .select([
       'games.id',
       'games.home_team_id',
       'games.away_team_id',
       'games.currentPlay',
       'games.pregame',
-      'seasons.name as seasonName',
+      'divisions.name as divisionName',
       'leagues.name as leagueName'
     ])
     .where('games.id', 'in', [...new Set(gameIds)])
@@ -36,8 +36,8 @@ export async function videoSearchDetails(
     .execute()
   for (const game of games) {
     for (const id of [game.away_team_id, game.home_team_id]) {
-      if (!teams.has(id) && game.seasonName !== null)
-        teams.set(id, { name: game.seasonName, leagueName: game.leagueName })
+      if (!teams.has(id) && game.divisionName !== null)
+        teams.set(id, { name: game.divisionName, leagueName: game.leagueName })
     }
   }
   if (!includePlayers) return { teams, players }

@@ -36,8 +36,8 @@ export function GroupRelationshipRow({
     detail ??
     (group.kind === 'league'
       ? 'League'
-      : group.kind === 'season'
-        ? 'Season'
+      : group.kind === 'division'
+        ? 'Division'
         : undefined)
   return (
     <ActionRow
@@ -99,7 +99,7 @@ export function GroupRelationshipRow({
 export function relationshipDetails(group: PublicGroup): string | undefined {
   const parts = [
     group.external ? 'Placeholder team' : null,
-    group.kind === 'season' && group.startsOn != null && group.endsOn != null
+    group.kind === 'division' && group.startsOn != null && group.endsOn != null
       ? seasonPeriodLabel(group.startsOn, group.endsOn)
       : null,
     ...group.parentNames,

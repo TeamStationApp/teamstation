@@ -26,6 +26,7 @@ import {
   UmpireSettingsCard,
   type UmpireSettingsDestination
 } from '../umpires/UmpireSettingsCard'
+import { DivisionParticipations } from './DivisionParticipations'
 import { GroupGameSchedule } from './GroupGameSchedule'
 import { InvitationsWaiting } from './InvitationsWaiting'
 import { ManagementCard, type ManagementCardProps } from './ManagementCard'
@@ -33,7 +34,6 @@ import { ParentOrganizations } from './ParentOrganizations'
 import { ParticipationList } from './ParticipationList'
 import { PlayerNamePrivacyRow } from './PlayerNamePrivacyRow'
 import { SafesportRow } from './SafesportRow'
-import { SeasonParticipations } from './SeasonParticipations'
 
 export function GroupSettingsScreen({
   client,
@@ -56,10 +56,10 @@ export function GroupSettingsScreen({
   onChanged?: () => void
   onRequest?: (id: string) => void
   onLocation?: (ref: GroupRef) => void
-  /** A season's Time frame row: opens the screen that sets its date range. */
+  /** A division's Time frame row: opens the screen that sets its date range. */
   onOpenTimeFrame?: (ref: GroupRef) => void
-  /** A season's or team's Playing Time Rules row: opens the rules. */
-  onOpenPlayingTime?: (ref: { kind: 'season' | 'team'; id: string }) => void
+  /** A division's or team's Playing Time Rules row: opens the rules. */
+  onOpenPlayingTime?: (ref: { kind: 'division' | 'team'; id: string }) => void
   onAddPeople?: (ref: GroupRef) => void
   onInvites?: (ref: GroupRef) => void
   onUmpires?: (screen: UmpireSettingsDestination) => void
@@ -202,7 +202,7 @@ export function GroupSettingsScreen({
               name={detail.group.name}
               uri={detail.group.imageUrl}
               secondary={
-                kind === 'season'
+                kind === 'division'
                   ? dates
                   : detail.group.locality == null
                     ? 'Location not set'
@@ -261,7 +261,7 @@ export function GroupSettingsScreen({
                     </Text>
                   )}
                 </View>
-                {kind !== 'season' && (
+                {kind !== 'division' && (
                   <LocationRow
                     value={detail.group.locality}
                     onPress={
@@ -276,14 +276,14 @@ export function GroupSettingsScreen({
                     }
                   />
                 )}
-                {kind === 'season' && (
+                {kind === 'division' && (
                   <>
                     <ListRow
                       title={dates}
                       subtitle="Time frame"
                       onPress={() => {
                         onOpenTimeFrame?.({
-                          kind: 'season',
+                          kind: 'division',
                           id: detail.group.id
                         })
                       }}
@@ -357,11 +357,11 @@ export function GroupSettingsScreen({
               />
             )}
             {detail.group.kind === 'team' && (
-              <SeasonParticipations
+              <DivisionParticipations
                 key={detail.group.id}
                 client={client}
                 teamId={detail.group.id}
-                seasons={detail.participatingSeasons}
+                divisions={detail.participatingDivisions}
                 disabled={busy}
                 onLeft={() => {
                   setRevision(value => value + 1)
@@ -369,12 +369,12 @@ export function GroupSettingsScreen({
                 }}
               />
             )}
-            {detail.group.kind === 'season' && (
+            {detail.group.kind === 'division' && (
               <View style={styles.section}>
                 <ParticipationList
                   client={client}
                   owner={{
-                    kind: 'season',
+                    kind: 'division',
                     id: detail.group.id,
                     name: detail.group.name
                   }}
@@ -422,21 +422,21 @@ export function GroupSettingsScreen({
 /** The detail line of the Playing Time Rules row: whose rules apply. */
 export function playingTimeRowDetail(detail: GroupDetail): string {
   if (detail.playingTimeRules != null)
-    return detail.group.kind === 'season'
-      ? lstrings.playing_time_row_season
-      : detail.seasonPlayingTimeRules != null
+    return detail.group.kind === 'division'
+      ? lstrings.playing_time_row_division
+      : detail.divisionPlayingTimeRules != null
         ? lstrings.playing_time_row_overridden
         : lstrings.playing_time_row_team
-  return detail.seasonPlayingTimeRules != null
-    ? lstrings.playing_time_row_season
+  return detail.divisionPlayingTimeRules != null
+    ? lstrings.playing_time_row_division
     : lstrings.playing_time_row_off
 }
 
 export function settingsTitle(kind: GroupRef['kind']): string {
   return kind === 'league'
     ? 'League Settings'
-    : kind === 'season'
-      ? 'Season Settings'
+    : kind === 'division'
+      ? 'Division Settings'
       : 'Team Settings'
 }
 const getStyles = cacheStyles((theme: Theme) => ({

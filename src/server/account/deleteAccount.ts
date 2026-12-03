@@ -41,7 +41,7 @@ export { DELETED_NAME }
  * those addresses are spent for the same reason, and every session, machine
  * token, OAuth grant and stream key of each row is revoked.
  *
- * A person who is the last effective administrator of a team, season or league
+ * A person who is the last effective administrator of a team, division or league
  * cannot delete their account until somebody else administers it, as with
  * suspension; nor can the last node administrator.
  *

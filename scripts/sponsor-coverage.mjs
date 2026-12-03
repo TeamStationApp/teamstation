@@ -126,13 +126,13 @@ const appSuites = [
   'src/app/player/sponsors/useGameVolume.test.tsx',
   'src/app/player/multiCam/useMultiCam.test.tsx',
   'src/app/tv/TransportVideo.test.tsx',
-  // Sponsored rows in the combined, team, public team and season Schedules,
+  // Sponsored rows in the combined, team, public team and division Schedules,
   // and the paged lists' complete start (M6).
   'src/app/screens/GamesFeedScreen.test.tsx',
   'src/app/screens/TeamScreen.test.tsx',
   'src/app/screens/teamSchedule.test.tsx',
   'src/app/screens/PublicTeamContent.test.tsx',
-  'src/app/screens/SeasonPresentation.test.tsx',
+  'src/app/screens/DivisionPresentation.test.tsx',
   'src/app/hooks/usePagedList.test.tsx',
   // Reel views, row views and taps, the lists' viewable rows, the provider's
   // store and the TV's provider (M7).

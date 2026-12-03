@@ -11,11 +11,11 @@ import {
 
 const scopes = (
   teamIds: string[],
-  seasonIds: string[],
+  divisionIds: string[],
   isAdmin = false
 ): VisibleScopes => ({
   teamIds: new Set(teamIds),
-  seasonIds: new Set(seasonIds),
+  divisionIds: new Set(divisionIds),
   isAdmin
 })
 
@@ -23,7 +23,7 @@ describe('access', function () {
   const game = {
     homeTeamId: 'tem_home',
     awayTeamId: 'tem_away',
-    seasonId: 'sea_spring'
+    divisionId: 'sea_spring'
   }
 
   it("shows a team's own people that team's games", function () {
@@ -35,19 +35,19 @@ describe('access', function () {
     expect(canSeeGame(scopes(['tem_other'], []), game)).equals(false)
   })
 
-  it('shows a game when its season has been opened up', function () {
+  it('shows a game when its division has been opened up', function () {
     expect(canSeeGame(scopes(['tem_other'], ['sea_spring']), game)).equals(true)
   })
 
-  it('does not let an opened season cover a game outside it', function () {
-    const other = { ...game, seasonId: 'sea_fall' }
+  it('does not let an opened division cover a game outside it', function () {
+    const other = { ...game, divisionId: 'sea_fall' }
     expect(canSeeGame(scopes(['tem_other'], ['sea_spring']), other)).equals(
       false
     )
   })
 
-  it('never lets a seasonless game be opened up by a season', function () {
-    const friendly = { ...game, seasonId: null }
+  it('never lets a divisionless game be opened up by a division', function () {
+    const friendly = { ...game, divisionId: null }
     expect(canSeeGame(scopes(['tem_other'], ['sea_spring']), friendly)).equals(
       false
     )
@@ -62,14 +62,14 @@ describe('access', function () {
     expect(canSeeTeam(scopes(['tem_home'], ['sea_spring']), 'tem_home')).equals(
       true
     )
-    // Being able to watch a season's games does not make you a team member.
+    // Being able to watch a division's games does not make you a team member.
     expect(canSeeTeam(scopes([], ['sea_spring']), 'tem_home')).equals(false)
   })
 
   it('separates managing from watching', function () {
     const admin: AdminScopes = {
       leagueIds: new Set(),
-      seasonIds: new Set(),
+      divisionIds: new Set(),
       teamIds: new Set(['tem_home']),
       isAdmin: false
     }

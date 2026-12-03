@@ -99,7 +99,7 @@ async function fixture(): Promise<Stack> {
       id: gameId,
       home_team_id: f.teamA,
       away_team_id: f.teamB,
-      season_id: f.seasonA,
+      division_id: f.divisionA,
       start_at: new Date(),
       end_at: new Date(Date.now() + 2 * 3600_000),
       status: 'scheduled'

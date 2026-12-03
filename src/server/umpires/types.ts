@@ -13,7 +13,7 @@ export async function types(
     .selectFrom('umpire_types as t')
     .select(['t.id', 't.name', 't.position'])
     .select(
-      sql<boolean>`exists(select 1 from season_umpire_type_requirements r where r.type_id=t.id)
+      sql<boolean>`exists(select 1 from division_umpire_type_requirements r where r.type_id=t.id)
       or exists(select 1 from umpire_certifications c where c.type_id=t.id)
       or exists(select 1 from umpire_assignments a where split_part(a.slot,':',1)=t.id)`.as(
         'inUse'
@@ -61,17 +61,17 @@ export async function addType(
     .insertInto('umpire_types')
     .values({ ...type, league_id: league })
     .execute()
-  const seasons = await db
-    .selectFrom('season_umpire_requirements as r')
-    .innerJoin('seasons as s', 's.id', 'r.season_id')
-    .select('r.season_id')
+  const divisions = await db
+    .selectFrom('division_umpire_requirements as r')
+    .innerJoin('divisions as s', 's.id', 'r.division_id')
+    .select('r.division_id')
     .where('s.league_id', '=', league)
     .execute()
-  if (seasons.length > 0)
+  if (divisions.length > 0)
     await db
-      .insertInto('season_umpire_type_requirements')
+      .insertInto('division_umpire_type_requirements')
       .values(
-        seasons.map(s => ({
+        divisions.map(s => ({
           ...s,
           type_id: type.id,
           required_count: 1,
@@ -79,7 +79,7 @@ export async function addType(
         }))
       )
       .execute()
-  return { ...type, inUse: seasons.length > 0 }
+  return { ...type, inUse: divisions.length > 0 }
 }
 export async function removeType(
   db: Transaction<Database>,

@@ -140,13 +140,13 @@ async function main(): Promise<void> {
   // A game nobody has scored, between the fixture's teams.
   const gameId = makeId('game')
   await sql(
-    `insert into games (id, home_team_id, away_team_id, season_id, start_at, venue, status)
+    `insert into games (id, home_team_id, away_team_id, division_id, start_at, venue, status)
      values ($1, $2, $3, $4, now(), 'Names Field', 'scheduled')`,
-    [gameId, fixture.teams.home, fixture.teams.away, fixture.seasonId]
+    [gameId, fixture.teams.home, fixture.teams.away, fixture.divisionId]
   )
   await note(
     LOG,
-    `$ # a new game ${gameId}: visitors at hosts, in the fixture's season`
+    `$ # a new game ${gameId}: visitors at hosts, in the fixture's division`
   )
   // A session already made for the scorer, kept in the environment only, or
   // a new one: sign-in codes are rate limited.

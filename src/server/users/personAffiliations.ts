@@ -279,7 +279,7 @@ export async function personAffiliations(
         reader != null && rows.includes(reader.userId),
         memberships
           .filter(m => m.is_player && canon(m.user_id) === personId)
-          .map(m => ({ teamId: m.team_id, seasonId: null }))
+          .map(m => ({ teamId: m.team_id, divisionId: null }))
       ) || rows.some(row => scopes.guardedIds?.has(row) === true)
     )
   }

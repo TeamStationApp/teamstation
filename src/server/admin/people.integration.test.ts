@@ -468,7 +468,7 @@ describe('one person, however many rows', function () {
 
   it('keeps the name with a surname on it', function () {
     const bare = { last_name: null }
-    // The row a scorer used all season is usually the bare one, and it is
+    // The row a scorer used all division is usually the bare one, and it is
     // usually the one with the history, so the survivor has to take the name
     // rather than the other way round.
     expect(isFullerName({ last_name: 'Kelly' }, bare)).equals(true)

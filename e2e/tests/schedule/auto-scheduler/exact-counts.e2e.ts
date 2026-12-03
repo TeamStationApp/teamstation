@@ -26,7 +26,7 @@ import {
   requested,
   RESULT,
   RUNNING_LINE,
-  SHORT_SEASON_LINES,
+  SHORT_DIVISION_LINES,
   warnings,
   WORKER
 } from '../../../rigs/schedule/autoScheduler'
@@ -279,7 +279,7 @@ export default defineHarness({
       })
       await web.m.takeScreenshot(ctx.artifact('preview-after.png'))
       await ctx.checkpoint('preview-counts', {
-        expect: SHORT_SEASON_LINES.map(text => ({ text })),
+        expect: SHORT_DIVISION_LINES.map(text => ({ text })),
         readBack: async () => {
           expectExactCounts(await countsShown(web))
         }
@@ -362,7 +362,7 @@ export default defineHarness({
         ].join('\n')
       )
       await ctx.checkpoint('reused', {
-        expect: SHORT_SEASON_LINES.map(text => ({ text })),
+        expect: SHORT_DIVISION_LINES.map(text => ({ text })),
         readBack: async () => {
           expect(await requested(web, WORKER)).lengthOf(1)
           expect(await requested(web, MODULE)).lengthOf(1)

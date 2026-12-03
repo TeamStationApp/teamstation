@@ -3,8 +3,8 @@ import { mock } from 'node:test'
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 
-import { season } from '../../common/autoScheduler/fixtures.test'
-import { boundedSeasonWindows } from '../../common/seasonScheduling'
+import { division } from '../../common/autoScheduler/fixtures.test'
+import { boundedDivisionWindows } from '../../common/divisionScheduling'
 import type { FieldChanges, VenueChanges } from '../../common/venues'
 import { weeklyWindow } from '../../common/windowPeriods'
 import { migrations } from '../../migrate/migrations'
@@ -13,9 +13,9 @@ import { fieldFacts } from '../venues/fieldWarnings'
 import * as ownership from '../venues/ownership'
 import { updateField, updateVenue, type VenueServices } from '../venues/venues'
 import {
-  saveSeasonScheduleSettings,
-  scheduleSetup,
-  seasonScheduleSettings
+  divisionScheduleSettings,
+  saveDivisionScheduleSettings,
+  scheduleSetup
 } from './setup'
 
 const hours = [{ weekday: 6, start: '08:00', end: '18:00' }]
@@ -114,13 +114,13 @@ describe('device scheduling persistence boundaries', () => {
     }
   })
   it('writes selected fields, preserves omitted choices, drops stale stored fields and refuses unavailable added ones', async () => {
-    const open = season().settings
+    const open = division().settings
     const settings = {
       ...open,
-      windows: boundedSeasonWindows(open.windows, open.startsOn, open.endsOn)
+      windows: boundedDivisionWindows(open.windows, open.startsOn, open.endsOn)
     }
     const row = {
-      season_id: 'sea_demo',
+      division_id: 'sea_demo',
       field_ids: ['fld_one'],
       field_size: '50/70',
       game_minutes: 90,
@@ -159,7 +159,9 @@ describe('device scheduling persistence boundaries', () => {
       }
       await withQueryReplies(
         query => {
-          if (query.sql.startsWith('insert into "season_schedule_settings"')) {
+          if (
+            query.sql.startsWith('insert into "division_schedule_settings"')
+          ) {
             wrote = true
             expect(query.parameters).deep.includes(
               mode === 'chosen' || mode === 'omitted' ? ['fld_one'] : []
@@ -167,9 +169,9 @@ describe('device scheduling persistence boundaries', () => {
             return []
           }
           if (query.sql.includes('pg_advisory_xact_lock')) return []
-          if (query.sql.includes('from "season_schedule_settings"'))
+          if (query.sql.includes('from "division_schedule_settings"'))
             return [stored]
-          if (query.sql.includes('from "seasons"'))
+          if (query.sql.includes('from "divisions"'))
             return [
               {
                 id: 'sea_demo',
@@ -193,7 +195,7 @@ describe('device scheduling persistence boundaries', () => {
         },
         async db => {
           if (added) {
-            const error = await saveSeasonScheduleSettings(
+            const error = await saveDivisionScheduleSettings(
               db,
               'sea_demo',
               wanted
@@ -201,16 +203,16 @@ describe('device scheduling persistence boundaries', () => {
             expect(error).instanceOf(Error)
             expect(wrote).equals(false)
           } else {
-            await saveSeasonScheduleSettings(db, 'sea_demo', wanted)
+            await saveDivisionScheduleSettings(db, 'sea_demo', wanted)
             expect(wrote).equals(true)
           }
         }
       )
     }
   })
-  it('dates a season by its windows, and ends and cuts an older client’s open windows to the dates it sends', async () => {
+  it('dates a division by its windows, and ends and cuts an older client’s open windows to the dates it sends', async () => {
     const settings = {
-      ...season().settings,
+      ...division().settings,
       fieldIds: [],
       startsOn: '2027-01-01',
       endsOn: '2027-12-31',
@@ -223,13 +225,13 @@ describe('device scheduling persistence boundaries', () => {
     await withQueryReplies(
       query => {
         if (query.sql.includes('pg_advisory_xact_lock')) return []
-        if (query.sql.startsWith('insert into "season_schedule_settings"')) {
+        if (query.sql.startsWith('insert into "division_schedule_settings"')) {
           writes.push([...query.parameters])
           return []
         }
-        if (query.sql.includes('from "season_schedule_settings"')) return []
+        if (query.sql.includes('from "division_schedule_settings"')) return []
         if (query.sql.includes('from "league_schedule_setups"')) return []
-        if (query.sql.includes('from "seasons"'))
+        if (query.sql.includes('from "divisions"'))
           return [
             {
               id: 'sea_demo',
@@ -242,17 +244,17 @@ describe('device scheduling persistence boundaries', () => {
         throw new Error(query.sql)
       },
       async db => {
-        await saveSeasonScheduleSettings(db, 'sea_demo', settings)
+        await saveDivisionScheduleSettings(db, 'sea_demo', settings)
         // An older app's window after the dates it sends would vanish, so it
         // is refused and nothing is written.
-        const lost = await saveSeasonScheduleSettings(db, 'sea_demo', {
+        const lost = await saveDivisionScheduleSettings(db, 'sea_demo', {
           ...settings,
           endsOn: '2027-06-15',
           windows: [...settings.windows, { from: '2027-07-01', hours }]
         }).catch((error: unknown) => error)
-        expect(String(lost)).includes('end date within the season')
+        expect(String(lost)).includes('end date within the division')
         expect(writes).has.length(1)
-        await saveSeasonScheduleSettings(db, 'sea_demo', {
+        await saveDivisionScheduleSettings(db, 'sea_demo', {
           ...settings,
           startsOn: '2027-03-15',
           endsOn: '2027-05-20',
@@ -280,7 +282,7 @@ describe('device scheduling persistence boundaries', () => {
   it('refuses an older app’s change of only the dates its windows set', async () => {
     const windows = [{ from: '2027-04-01', until: '2027-06-30', hours }]
     const stored = {
-      season_id: 'sea_demo',
+      division_id: 'sea_demo',
       field_ids: [],
       field_size: '50/70',
       game_minutes: 90,
@@ -300,13 +302,13 @@ describe('device scheduling persistence boundaries', () => {
     await withQueryReplies(
       query => {
         if (query.sql.includes('pg_advisory_xact_lock')) return []
-        if (query.sql.startsWith('insert into "season_schedule_settings"')) {
+        if (query.sql.startsWith('insert into "division_schedule_settings"')) {
           wrote++
           return []
         }
-        if (query.sql.includes('from "season_schedule_settings"'))
+        if (query.sql.includes('from "division_schedule_settings"'))
           return [stored]
-        if (query.sql.includes('from "seasons"'))
+        if (query.sql.includes('from "divisions"'))
           return [
             {
               id: 'sea_demo',
@@ -320,21 +322,21 @@ describe('device scheduling persistence boundaries', () => {
       },
       async db => {
         const settings = {
-          ...season().settings,
+          ...division().settings,
           fieldIds: [],
           startsOn: '2027-04-01',
           endsOn: '2027-06-30',
           windows
         }
-        const moved = await saveSeasonScheduleSettings(db, 'sea_demo', {
+        const moved = await saveDivisionScheduleSettings(db, 'sea_demo', {
           ...settings,
           endsOn: '2027-08-31'
         }).catch((error: unknown) => error)
         expect(String(moved)).includes('Update the app to change them')
         expect(wrote).equals(0)
         // Unchanged dates, or new windows, save.
-        await saveSeasonScheduleSettings(db, 'sea_demo', settings)
-        await saveSeasonScheduleSettings(db, 'sea_demo', {
+        await saveDivisionScheduleSettings(db, 'sea_demo', settings)
+        await saveDivisionScheduleSettings(db, 'sea_demo', {
           ...settings,
           endsOn: '2027-08-31',
           windows: [{ ...windows[0], until: '2027-08-31' }]
@@ -343,10 +345,10 @@ describe('device scheduling persistence boundaries', () => {
       }
     )
   })
-  it('gives a season never saved the fields its league chose for runs, in its size', async () => {
+  it('gives a division never saved the fields its league chose for runs, in its size', async () => {
     await withQueryReplies(
       query => {
-        if (query.sql.includes('from "season_schedule_settings"')) return []
+        if (query.sql.includes('from "division_schedule_settings"')) return []
         if (query.sql.includes('from "league_schedule_setups"'))
           return [
             { league_id: 'lea_demo', field_ids: ['fld_big', 'fld_small'] }
@@ -356,7 +358,7 @@ describe('device scheduling persistence boundaries', () => {
             { id: 'fld_big', sizes: ['60/90'] },
             { id: 'fld_small', sizes: ['46/60'] }
           ]
-        if (query.sql.includes('from "seasons"'))
+        if (query.sql.includes('from "divisions"'))
           return [
             {
               id: 'sea_demo',
@@ -369,25 +371,25 @@ describe('device scheduling persistence boundaries', () => {
         throw new Error(query.sql)
       },
       async db => {
-        const found = await seasonScheduleSettings(db, 'sea_demo')
+        const found = await divisionScheduleSettings(db, 'sea_demo')
         expect(found.saved).equals(false)
         // The default size is 60/90, so only that field.
         expect(found.settings.fieldIds).deep.equals(['fld_big'])
       }
     )
   })
-  it('lists the union of season selections and legacy run selections', async () => {
+  it('lists the union of division selections and legacy run selections', async () => {
     await withQueryReplies(
       query => {
         if (query.sql.includes('from "league_schedule_setups"'))
           return [
             {
-              season_ids: ['sea_demo'],
+              division_ids: ['sea_demo'],
               field_ids: ['legacy'],
               added_field_ids: []
             }
           ]
-        if (query.sql.includes('from "seasons"'))
+        if (query.sql.includes('from "divisions"'))
           return [
             {
               id: 'sea_demo',
@@ -399,10 +401,10 @@ describe('device scheduling persistence boundaries', () => {
               ends_on: '2027-06-30'
             }
           ]
-        if (query.sql.includes('from "season_schedule_settings"'))
+        if (query.sql.includes('from "division_schedule_settings"'))
           return [
             {
-              season_id: 'sea_demo',
+              division_id: 'sea_demo',
               field_ids: ['fld_one'],
               field_size: '50/70',
               windows,
@@ -426,9 +428,9 @@ describe('device scheduling persistence boundaries', () => {
           'fld_one',
           'legacy'
         ])
-        expect(setup.seasons[0].settings.fieldIds).deep.equals(['fld_one'])
-        // The season's own dates, which bound windows copied into it.
-        expect(setup.seasons[0].seasonDates).deep.equals({
+        expect(setup.divisions[0].settings.fieldIds).deep.equals(['fld_one'])
+        // The division's own dates, which bound windows copied into it.
+        expect(setup.divisions[0].divisionDates).deep.equals({
           startsOn: '2027-03-01',
           endsOn: '2027-06-30'
         })

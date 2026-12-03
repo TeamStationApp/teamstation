@@ -13,7 +13,7 @@ afterEach(async () => {
   await act(async () => root?.unmount())
   document.body.replaceChildren()
 })
-describe('the native season layout', () => {
+describe('the native division layout', () => {
   it('places its hero before its raised section strip and clears the overlay header', async () => {
     const host = document.createElement('div')
     document.body.append(host)
@@ -25,27 +25,27 @@ describe('the native season layout', () => {
             <StickySectionLayout
               hero={
                 <View>
-                  <Text>Season identity</Text>
+                  <Text>Division identity</Text>
                 </View>
               }
-              sections={<Text>Season sections</Text>}
+              sections={<Text>Division sections</Text>}
               onScroll={() => undefined}
             >
-              <Text>Season games</Text>
+              <Text>Division games</Text>
             </StickySectionLayout>
           </HeaderSlotProvider>
         </ThemeProvider>
       )
     })
     const content = host.textContent!
-    expect(content.indexOf('Season identity')).lessThan(
-      content.indexOf('Season sections')
+    expect(content.indexOf('Division identity')).lessThan(
+      content.indexOf('Division sections')
     )
-    expect(content.indexOf('Season sections')).lessThan(
-      content.indexOf('Season games')
+    expect(content.indexOf('Division sections')).lessThan(
+      content.indexOf('Division games')
     )
     const sticky = host.querySelector<HTMLElement>(
-      '[data-testid="sticky-season-sections"]'
+      '[data-testid="sticky-division-sections"]'
     )!
     expect(getComputedStyle(sticky).zIndex).equals('3')
     expect(sticky.style.transform).contains('translateY(0px)')

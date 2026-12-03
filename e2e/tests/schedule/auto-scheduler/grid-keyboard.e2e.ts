@@ -2,34 +2,34 @@ import { expect } from 'chai'
 
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import {
-  gridError,
-  inside,
-  revealCell,
-  steer
-} from '../../../rigs/schedule/gridOnPhone'
-import {
   literal,
   type Node,
   nodesOf,
   openStageApp,
   stagePaths
-} from '../../../rigs/schedule/seasonStages'
+} from '../../../rigs/schedule/divisionStages'
+import {
+  gridError,
+  inside,
+  revealCell,
+  steer
+} from '../../../rigs/schedule/gridOnPhone'
 
 /**
- * On an iPhone, the season grid's open cell rises above the keyboard, and
+ * On an iPhone, the division grid's open cell rises above the keyboard, and
  * opening a cell keeps the grid where it was sideways (legacy I3c,
  * `src/app/autoSchedulerFixesIOS.e2e.ts`): one tap on the next cell saves
  * the open one and opens it, wholly in view.
  */
 
-const SELECT_SEASONS = '(?i)select seasons to auto schedule\\.'
+const SELECT_DIVISIONS = '(?i)select divisions to auto schedule\\.'
 
 async function cellAboveKeyboard(ctx: HarnessContext): Promise<void> {
   const { m, ids, names, visit } = await openStageApp(ctx, 'setup')
-  const season = ids.season
-  const cellId = (column: string): string => `grid-cell-${season}-${column}`
+  const division = ids.division
+  const cellId = (column: string): string => `grid-cell-${division}-${column}`
   const inputId = (column: string): string =>
-    `grid-cell-input-${season}-${column}`
+    `grid-cell-input-${division}-${column}`
   const byId = async (id: string): Promise<Node> => {
     const until = Date.now() + 20000
     for (;;) {
@@ -42,7 +42,7 @@ async function cellAboveKeyboard(ctx: HarnessContext): Promise<void> {
     }
   }
   await visit(stagePaths(ids).scheduler)
-  await m.assertVisible({ text: SELECT_SEASONS, timeout: 20000 })
+  await m.assertVisible({ text: SELECT_DIVISIONS, timeout: 20000 })
   await revealCell(m, cellId('gameMinutes'))
   /** Drags the page until Game MINS sits within `slack` of `at` down it. */
   const placeRow = async (
@@ -108,7 +108,7 @@ async function cellAboveKeyboard(ctx: HarnessContext): Promise<void> {
         node.type === 'ScrollView' &&
         inside(
           node,
-          all.find(item => item.id === 'season-schedule-grid')
+          all.find(item => item.id === 'division-schedule-grid')
         )
     )
   const pair = async (): Promise<{ error: number; line: number }> => {
@@ -194,14 +194,14 @@ async function cellAboveKeyboard(ctx: HarnessContext): Promise<void> {
 export default defineHarness({
   id: 'schedule/auto-scheduler/grid-keyboard',
   title:
-    "On an iPhone the season grid's open cell rises above the keyboard, and opening a cell keeps the grid where it was",
+    "On an iPhone the division grid's open cell rises above the keyboard, and opening a cell keeps the grid where it was",
   kind: 'e2e',
   covers: [
-    'src/app/screens/SeasonScheduleGrid.tsx',
+    'src/app/screens/DivisionScheduleGrid.tsx',
     'src/app/screens/AutoSchedulerScreen.tsx'
   ],
   stack: 'isolated',
-  fixtures: ['auto-scheduler-season'],
+  fixtures: ['auto-scheduler-division'],
   exclusive: false,
   surfaces: {
     'ios-app': {

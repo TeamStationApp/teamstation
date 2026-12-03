@@ -91,11 +91,11 @@ function scoringGame(games = 1): Fixture {
       .split('\n')
       .filter(line => line.startsWith(`${key}=`))
       .map(line => line.slice(key.length + 1))
-  // The fixture makes its league, season and teams afresh and names nobody
+  // The fixture makes its league, division and teams afresh and names nobody
   // their scorekeeper, so the scorer is made one of each game's two teams:
-  // without it the game page offers no Score. On a stack, a season's roles
-  // reach only teams it parents (season_team_parents, 3cbcb71f2), and the
-  // fixture's teams are in the season with no such parent.
+  // without it the game page offers no Score. On a stack, a division's roles
+  // reach only teams it parents (division_team_parents, 3cbcb71f2), and the
+  // fixture's teams are in the division with no such parent.
   for (const game of value('GAME_ID'))
     sql(
       `INSERT INTO scope_roles (id, user_id, scope_type, scope_id, role)

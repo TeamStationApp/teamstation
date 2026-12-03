@@ -72,7 +72,7 @@ export async function webFunnel(
   assert(typeof actor.data === 'string' && actor.data !== '')
   await m.openLink({ link: origin + '/discover' })
   await fill(m, {
-    'Search leagues, seasons, teams and people': fixtures.joinTeam.name
+    'Search leagues, divisions, teams and people': fixtures.joinTeam.name
   })
   await m.assertVisible({ text: fixtures.joinTeam.name, timeout: 15000 })
   const opened = await m.evalBrowserScript({

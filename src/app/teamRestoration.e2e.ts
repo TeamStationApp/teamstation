@@ -16,7 +16,7 @@ import {
   maestro,
   tap
 } from '../../e2e/rigs/refinementsMaestro'
-import { refinementsFixture } from '../test/seasonGameRefinementsFixture'
+import { refinementsFixture } from '../test/divisionGameRefinementsFixture'
 
 /** Finished follow-up, with genuine HTTP routes and isolated synthetic data. */
 async function main(): Promise<void> {
@@ -256,7 +256,7 @@ async function main(): Promise<void> {
       await visit(path)
       await shell()
     }
-    await visit(`/groups/season/${f.seasonA}?tab=teams`)
+    await visit(`/groups/division/${f.divisionA}?tab=teams`)
     await b.m.scrollUntilVisible({
       element: { css: '[aria-label="Open Demo Hawks"]' },
       centerElement: true,
@@ -264,7 +264,7 @@ async function main(): Promise<void> {
     })
     await tap(b.m, 'Open Demo Hawks')
     await shell()
-    await visit(`/groups/season/${f.seasonA}`)
+    await visit(`/groups/division/${f.divisionA}`)
     await tap(b.m, 'Open Demo Hawks')
     await shell()
     await visit(`/groups/league/${f.leagueA}`)
@@ -272,15 +272,15 @@ async function main(): Promise<void> {
     await tap(b.m, 'Open Demo Hawks')
     await shell()
     await visit('/discover')
-    await fill(b.m, 'Search leagues, seasons, teams and people', 'Demo Hawks')
+    await fill(b.m, 'Search leagues, divisions, teams and people', 'Demo Hawks')
     await tap(b.m, 'Open Demo Hawks, Demo City, Demo Region')
     await shell()
     await pass(
-      'B3 Home, season Teams/standings, league children, Search and private/group/legacy-tab addresses'
+      'B3 Home, division Teams/standings, league children, Search and private/group/legacy-tab addresses'
     )
-    await visit(`/groups/season/${f.seasonA}`)
+    await visit(`/groups/division/${f.divisionA}`)
     await contains(b.page, 'PH means placeholder team.')
-    await capture(b.m, artifacts, 'season-tabs-after.png')
+    await capture(b.m, artifacts, 'division-tabs-after.png')
     await capture(b.m, artifacts, 'standings-ph-after.png')
     expect(
       await diagnostic(

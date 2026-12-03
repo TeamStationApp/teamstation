@@ -44,8 +44,8 @@ export function CreateGroupScreen({
   onCancel
 }: CreateGroupScreenProps): React.ReactElement {
   const styles = getStyles(useTheme())
-  // Created from Home, with no parent given, a team or season can still be
-  // taken in by the leagues and seasons its creator administers: those are
+  // Created from Home, with no parent given, a team or division can still be
+  // taken in by the leagues and divisions its creator administers: those are
   // offered as the last step, when there are any.
   const asksParents = kind !== 'league' && parent == null && custodian == null
   const [administered, setAdministered] = useState<PublicGroup[]>([])
@@ -64,16 +64,18 @@ export function CreateGroupScreen({
     }
   }, [asksParents, client])
   const adminLeagues = administered.filter(group => group.kind === 'league')
-  const adminSeasons =
-    kind === 'team' ? administered.filter(group => group.kind === 'season') : []
-  const [parents, setParents] = useState<ParentChoice>({ seasonIds: [] })
+  const adminDivisions =
+    kind === 'team'
+      ? administered.filter(group => group.kind === 'division')
+      : []
+  const [parents, setParents] = useState<ParentChoice>({ divisionIds: [] })
   const steps = [
     ...(kind === 'league'
       ? ['name', 'location', 'photo']
-      : kind === 'season'
+      : kind === 'division'
         ? ['name', 'range', 'photo']
         : ['name', 'location', 'photo']),
-    ...(asksParents && adminLeagues.length + adminSeasons.length > 0
+    ...(asksParents && adminLeagues.length + adminDivisions.length > 0
       ? ['parents']
       : [])
   ]
@@ -111,7 +113,7 @@ export function CreateGroupScreen({
             undefined
           if (kind === 'team' && inherited != null)
             setLocality(value => value ?? inherited)
-          if (kind === 'season' && inherited?.timezone != null)
+          if (kind === 'division' && inherited?.timezone != null)
             setTimezone(inherited.timezone)
           setContextError('')
         },
@@ -156,12 +158,12 @@ export function CreateGroupScreen({
     locked.current = true
     setBusy(true)
     setError('')
-    // The first season chosen is the parent the group is created under (its
+    // The first division chosen is the parent the group is created under (its
     // league follows from it); every other choice is linked straight after.
     const chosenParent: GroupRef | undefined =
       parent ??
-      (parents.seasonIds[0] != null
-        ? { kind: 'season', id: parents.seasonIds[0] }
+      (parents.divisionIds[0] != null
+        ? { kind: 'division', id: parents.divisionIds[0] }
         : parents.leagueId != null
           ? { kind: 'league', id: parents.leagueId }
           : undefined)
@@ -187,17 +189,17 @@ export function CreateGroupScreen({
         ...fields,
         idempotencyKey: submitted.current.key
       })
-      const more: ParentAction[] = parents.seasonIds.slice(1).map(id => ({
+      const more: ParentAction[] = parents.divisionIds.slice(1).map(id => ({
         operation: 'attach',
         child: { kind, id: created.id },
-        parent: { kind: 'season', id }
+        parent: { kind: 'division', id }
       }))
       if (more.length > 0)
         try {
           await client.changeParents(await client.parentPreview(more))
         } catch (error) {
           throw new Error(
-            `${name.trim()} was created, but not every season could take it in: ${error instanceof Error ? error.message : 'retry'}. Retry to add the rest.`
+            `${name.trim()} was created, but not every division could take it in: ${error instanceof Error ? error.message : 'retry'}. Retry to add the rest.`
           )
         }
       onCreated({ kind, id: created.id })
@@ -220,9 +222,9 @@ export function CreateGroupScreen({
   }
   const title =
     step === 'parents'
-      ? kind === 'season'
-        ? 'Add Season to League'
-        : 'Add Team to Season or League'
+      ? kind === 'division'
+        ? 'Add Division to League'
+        : 'Add Team to Division or League'
       : `Create ${custodian == null ? '' : 'Placeholder '}${kind[0].toUpperCase()}${kind.slice(1)}`
   return (
     <Screen>
@@ -232,8 +234,8 @@ export function CreateGroupScreen({
           <>
             <TextField
               label={
-                kind === 'season'
-                  ? 'Season name'
+                kind === 'division'
+                  ? 'Division name'
                   : kind === 'team'
                     ? 'Team name'
                     : 'League name'
@@ -243,14 +245,14 @@ export function CreateGroupScreen({
               placeholder={
                 kind === 'league'
                   ? 'North Park Little League, Springfield Little League, or San Diego Blazers'
-                  : kind === 'season'
-                    ? '2027 Spring Season or Labor Day Classic'
+                  : kind === 'division'
+                    ? '2027 Spring Division or Labor Day Classic'
                     : 'Hawks'
               }
             />
             {kind === 'league' && (
               <Text style={styles.hint}>
-                Use the name of the organization that organizes seasons and
+                Use the name of the organization that organizes divisions and
                 teams on a recurring basis. This name should not represent a
                 time period for a schedule.
               </Text>
@@ -306,9 +308,9 @@ export function CreateGroupScreen({
         )}
         {step === 'parents' && (
           <ParentChooser
-            kind={kind === 'season' ? 'season' : 'team'}
+            kind={kind === 'division' ? 'division' : 'team'}
             leagues={adminLeagues}
-            seasons={adminSeasons}
+            divisions={adminDivisions}
             choice={parents}
             onChange={setParents}
           />

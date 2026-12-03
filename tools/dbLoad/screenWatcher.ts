@@ -37,7 +37,7 @@ export function screenRoutes(
     '/events?played=1&limit=1',
     '/live',
     '/teams',
-    '/seasons',
+    '/divisions',
     '/me/groups',
     '/me/follows'
   ].map(path => ({ path, route: path }))

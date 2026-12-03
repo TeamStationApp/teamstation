@@ -53,7 +53,7 @@ export interface PeopleAdd {
 }
 
 /**
- * A team's roster, or a season's or league's people: Admins, Staff, Players,
+ * A team's roster, or a division's or league's people: Admins, Staff, Players,
  * Family members, Spectators and Followers. The server decides who is in
  * which section; this draws them in order and leaves out an empty one,
  * unless it is `kept`.
@@ -215,8 +215,8 @@ export function peopleSubtitle<T extends PersonPresentation>(
 
 /**
  * The pill on somebody given their place by a level above, naming the
- * highest one: `Season coach`, `League admin`, and for a member of a season
- * or league above `Season spectator`.
+ * highest one: `Division coach`, `League admin`, and for a member of a division
+ * or league above `Division spectator`.
  */
 export function inheritedPill(
   person: Pick<RosterEntry, 'inheritedFrom'>
@@ -227,7 +227,7 @@ export function inheritedPill(
     lstrings.roster_inherited_pill,
     from.level === 'league'
       ? lstrings.roster_level_league
-      : lstrings.roster_level_season,
+      : lstrings.roster_level_division,
     lstrings[`roster_role_${from.role}`]
   )
 }

@@ -22,20 +22,20 @@ describe('game-bounded historical box-score averages', function () {
   afterEach(async () => {
     await f?.h.close()
   })
-  for (const mode of ['outside', 'season'] as const) {
+  for (const mode of ['outside', 'division'] as const) {
     it(`keeps unrelated opponent hits private in an approved ${mode} game, while authorized averages remain complete`, async () => {
       const sent = await f.h.request(
         'POST',
         '/game-requests',
         {
           sender: {
-            kind: mode === 'outside' ? 'team' : 'season',
-            id: mode === 'outside' ? f.teamA : f.seasonA
+            kind: mode === 'outside' ? 'team' : 'division',
+            id: mode === 'outside' ? f.teamA : f.divisionA
           },
           game: {
             homeTeamId: f.teamA,
             awayTeamId: f.teamB,
-            seasonId: mode === 'outside' ? null : f.seasonA,
+            divisionId: mode === 'outside' ? null : f.divisionA,
             startAt: '2027-03-20T19:00:00.000Z',
             venue: null,
             outsideTournament: null,
@@ -61,7 +61,7 @@ describe('game-bounded historical box-score averages', function () {
           id: 'gam_demo_private_average',
           home_team_id: f.teamB,
           away_team_id: f.standaloneTeam,
-          season_id: mode === 'outside' ? f.seasonB : f.seasonA,
+          division_id: mode === 'outside' ? f.divisionB : f.divisionA,
           start_at: new Date('2027-03-19T19:00:00Z'),
           status: 'final'
         })
@@ -113,11 +113,11 @@ describe('game-bounded historical box-score averages', function () {
           batting: Array<{
             userId: number
             h: number
-            seasonAvg: number | null
+            divisionAvg: number | null
           }>
         }
         expect(body.batting[0]).includes({ userId: userIdOfGumbo(104), h: 0 })
-        return body.batting[0].seasonAvg
+        return body.batting[0].divisionAvg
       }
       expect(await average(106)).equals(0)
       expect(await average(102)).equals(0.5)

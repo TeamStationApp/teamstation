@@ -24,7 +24,7 @@ describe('league-defined umpire types', function () {
     if (clock == null) delete process.env.TS_UMPIRE_NOW
     else process.env.TS_UMPIRE_NOW = clock
   })
-  it('creates arbitrary types, defaults configured seasons and preserves unconfigured seasons', async () => {
+  it('creates arbitrary types, defaults configured divisions and preserves unconfigured divisions', async () => {
     const t = await client.addUmpireType(f.leagueA, '  1st  ')
     expect(t.name).equals('1st')
     expect(t.inUse).equals(true)
@@ -33,12 +33,14 @@ describe('league-defined umpire types', function () {
       'Field',
       '1st'
     ])
-    const seasons = await client.umpireRequirements(f.leagueA)
+    const divisions = await client.umpireRequirements(f.leagueA)
     expect(
-      seasons.find(s => s.id === f.seasonA)!.requirement!.types
+      divisions.find(s => s.id === f.divisionA)!.requirement!.types
     ).deep.include({ typeId: t.id, required: 1, optional: 0 })
     expect(
-      seasons.filter(s => s.id !== f.seasonA).every(s => s.requirement === null)
+      divisions
+        .filter(s => s.id !== f.divisionA)
+        .every(s => s.requirement === null)
     ).equals(true)
     for (const name of ['', ' ', '1ST', 'x'.repeat(101), null])
       expect(
@@ -77,7 +79,7 @@ describe('league-defined umpire types', function () {
   it('checks pairwise permissions, rejects stale catalogs, and deletes only the selected type dependencies', async () => {
     const t = await client.addUmpireType(f.leagueA, 'Third base')
     const payload = {
-      seasonIds: [f.seasonA],
+      divisionIds: [f.divisionA],
       levelId: 'ulv_majors',
       types: fixtureCounts(true, 1)
     }
@@ -148,7 +150,7 @@ describe('league-defined umpire types', function () {
     await client.removeUmpireType(f.leagueA, 'uty_plate')
     await client.removeUmpireType(f.leagueA, 'uty_field')
     expect(await client.umpireTypes(f.leagueA)).deep.equals([])
-    await f.h.db.deleteFrom('season_umpire_requirements').execute()
+    await f.h.db.deleteFrom('division_umpire_requirements').execute()
     const t = await client.addUmpireType(f.leagueA, 'Ump')
     expect(t.inUse).equals(false)
     for (const types of [
@@ -164,7 +166,7 @@ describe('league-defined umpire types', function () {
           await f.h.request(
             'PUT',
             `/leagues/${f.leagueA}/umpire-requirements`,
-            { seasonIds: [f.seasonA], levelId: 'ulv_majors', types },
+            { divisionIds: [f.divisionA], levelId: 'ulv_majors', types },
             101
           )
         ).status

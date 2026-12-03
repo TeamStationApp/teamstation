@@ -77,7 +77,7 @@ export interface MergeTeamsReport {
 
 interface GameRow {
   id: string
-  season_id: string | null
+  division_id: string | null
   home_team_id: string
   away_team_id: string
   start_at: Date
@@ -87,54 +87,54 @@ interface GameRow {
 /**
  * The same fixture, however the two clubs wrote it down.
  *
- * Same season, same minute, same two teams — **as an unordered pair**, because
+ * Same division, same minute, same two teams — **as an unordered pair**, because
  * the two accounts routinely disagree about who was at home. On 2026-05-20 one
  * said Hawks away at Bay Widows and the other said Bay Widows away at NP5
  * Houser, which is the same game seen from two dugouts.
  */
 function fixtureKey(game: GameRow): string {
   const pair = [game.home_team_id, game.away_team_id].sort().join('|')
-  return `${game.season_id ?? ''}|${game.start_at.toISOString()}|${pair}`
+  return `${game.division_id ?? ''}|${game.start_at.toISOString()}|${pair}`
 }
 
 /**
- * Merges the source team's exhibition flags into the kept team's, season by
- * season. Where both take part (a `season_teams` or `season_team_parents`
+ * Merges the source team's exhibition flags into the kept team's, division by
+ * division. Where both take part (a `division_teams` or `division_team_parents`
  * row), the kept team is an exhibition team only if both were, so it stays a
  * participant if either side was one; a missing flag row reads as not an
  * exhibition team. Where the kept team does not take part, the source's
  * flag moves to it. Where only the kept team takes part, its flag stays.
  */
-async function mergeSeasonFlags(
+async function mergeDivisionFlags(
   trx: Kysely<Database>,
   fromTeamId: string,
   intoTeamId: string
 ): Promise<void> {
   const takesPart = (teamId: string): RawBuilder<unknown> =>
-    sql`select season_id from season_teams where team_id = ${teamId}
-      union select season_id from season_team_parents where team_id = ${teamId}`
+    sql`select division_id from division_teams where team_id = ${teamId}
+      union select division_id from division_team_parents where team_id = ${teamId}`
   await sql`with both_part as (
       (${takesPart(fromTeamId)}) intersect (${takesPart(intoTeamId)})
     )
-    insert into season_team_flags (season_id, team_id, exhibition)
-    select b.season_id, ${intoTeamId},
+    insert into division_team_flags (division_id, team_id, exhibition)
+    select b.division_id, ${intoTeamId},
       coalesce(t.exhibition, false) and coalesce(s.exhibition, false)
     from both_part b
-    left join season_team_flags t on t.season_id = b.season_id and t.team_id = ${intoTeamId}
-    left join season_team_flags s on s.season_id = b.season_id and s.team_id = ${fromTeamId}
-    where t.season_id is not null or s.season_id is not null
-    on conflict (season_id, team_id) do update set exhibition = excluded.exhibition`.execute(
+    left join division_team_flags t on t.division_id = b.division_id and t.team_id = ${intoTeamId}
+    left join division_team_flags s on s.division_id = b.division_id and s.team_id = ${fromTeamId}
+    where t.division_id is not null or s.division_id is not null
+    on conflict (division_id, team_id) do update set exhibition = excluded.exhibition`.execute(
     trx
   )
-  await sql`insert into season_team_flags (season_id, team_id, exhibition)
-    select s.season_id, ${intoTeamId}, s.exhibition from season_team_flags s
+  await sql`insert into division_team_flags (division_id, team_id, exhibition)
+    select s.division_id, ${intoTeamId}, s.exhibition from division_team_flags s
     where s.team_id = ${fromTeamId}
-      and s.season_id not in (${takesPart(intoTeamId)})
-    on conflict (season_id, team_id) do update set exhibition = excluded.exhibition`.execute(
+      and s.division_id not in (${takesPart(intoTeamId)})
+    on conflict (division_id, team_id) do update set exhibition = excluded.exhibition`.execute(
     trx
   )
   await trx
-    .deleteFrom('season_team_flags')
+    .deleteFrom('division_team_flags')
     .where('team_id', '=', fromTeamId)
     .execute()
 }
@@ -314,8 +314,8 @@ export async function mergeTeams(
   // on every read, so it follows them here; the stat lines' team is rewritten
   // by the stats builder, which each moved game is sent to below.
   const references: Array<[string, string]> = [
-    ['season_teams', 'team_id'],
-    ['season_team_flags', 'team_id'],
+    ['division_teams', 'team_id'],
+    ['division_team_flags', 'team_id'],
     ['memberships', 'team_id'],
     ['team_events', 'team_id'],
     ['games', 'home_team_id'],
@@ -379,15 +379,15 @@ export async function mergeTeams(
     // Again under the teams' locks: a game between them may have been
     // scheduled since the report.
     await refuseGamesBetween(trx, from, into)
-    // The flags and privacy first, while both teams' seasons still read as
+    // The flags and privacy first, while both teams' divisions still read as
     // they were: `mergeParents` is about to move the source's parent rows.
-    await mergeSeasonFlags(trx, fromTeamId, intoTeamId)
+    await mergeDivisionFlags(trx, fromTeamId, intoTeamId)
     const stricter = await stricterOfTeams(trx, fromTeamId, intoTeamId)
     await mergeParents(trx, fromTeamId, intoTeamId, true)
     await keepPrivacy(trx, intoTeamId, stricter)
     // The survivor keeps its own Playing Time Rules. With none of its own it
     // takes the other team's override, which the games moved to it were
-    // judged by, rather than falling back to a season's.
+    // judged by, rather than falling back to a division's.
     await sql`update teams target set playing_time_rules = source.playing_time_rules
       from teams source
       where target.id = ${intoTeamId} and source.id = ${fromTeamId}
@@ -467,11 +467,11 @@ export async function mergeTeams(
     await sql`delete from memberships source using memberships target where source.team_id = ${fromTeamId} and target.team_id = ${intoTeamId} and source.user_id = target.user_id`.execute(
       trx
     )
-    await sql`update season_teams target set active = target.active or source.active, joined_at = least(target.joined_at, source.joined_at)
-      from season_teams source where target.team_id = ${intoTeamId} and source.team_id = ${fromTeamId} and target.season_id = source.season_id`.execute(
+    await sql`update division_teams target set active = target.active or source.active, joined_at = least(target.joined_at, source.joined_at)
+      from division_teams source where target.team_id = ${intoTeamId} and source.team_id = ${fromTeamId} and target.division_id = source.division_id`.execute(
       trx
     )
-    await sql`delete from season_teams source using season_teams target where source.team_id = ${fromTeamId} and target.team_id = ${intoTeamId} and source.season_id = target.season_id`.execute(
+    await sql`delete from division_teams source using division_teams target where source.team_id = ${fromTeamId} and target.team_id = ${intoTeamId} and source.division_id = target.division_id`.execute(
       trx
     )
     const movedGames = await trx
@@ -550,7 +550,7 @@ export async function mergeTeams(
     if (await hierarchyReady(trx))
       await requireAdministrator(trx, { kind: 'team', id: intoTeamId })
 
-    // `memberships` and `season_teams` can now hold the same person or team
+    // `memberships` and `division_teams` can now hold the same person or team
     // twice, and both have a unique constraint, so the duplicates go rather
     // than being left to fail the next insert. Only the kept team gained
     // rows, so only its rows are looked at. Plain SQL: a delete keyed on a
@@ -576,11 +576,11 @@ export async function mergeTeams(
       .where('group_type', '=', 'team')
       .where('group_id', '=', fromTeamId)
       .execute()
-    // `season_teams` has no id of its own — it is the pair — so the duplicate
+    // `division_teams` has no id of its own — it is the pair — so the duplicate
     // is removed by keeping the earliest row for each pair instead.
     await sql`
-      delete from season_teams a using season_teams b
-      where a.season_id = b.season_id
+      delete from division_teams a using division_teams b
+      where a.division_id = b.division_id
         and a.team_id = b.team_id
         and a.joined_at > b.joined_at
     `.execute(trx)
@@ -689,7 +689,7 @@ export async function mergeTeams(
       await sql`insert into game_umpire_notes(game_id, note_type_id, value)
         select ${fixture.keptGameId}, n.note_type_id, n.value
         from game_umpire_notes n join umpire_note_types t on t.id=n.note_type_id
-        join games g on g.id=${fixture.keptGameId} join seasons s on s.id=g.season_id
+        join games g on g.id=${fixture.keptGameId} join divisions s on s.id=g.division_id
         where n.game_id=${fixture.retiredGameId} and t.league_id=s.league_id
         on conflict do nothing`.execute(trx)
       // A coach's plan goes to the kept game, unless his team has one there.
@@ -760,7 +760,7 @@ async function planFixtures(
     .selectFrom('games')
     .select(expression => [
       'games.id as id',
-      'games.season_id as season_id',
+      'games.division_id as division_id',
       'games.home_team_id as home_team_id',
       'games.away_team_id as away_team_id',
       'games.start_at as start_at',
@@ -787,7 +787,7 @@ async function planFixtures(
   // Group as the fixture would look *after* the merge.
   const asMerged = rows.map(row => ({
     id: row.id,
-    season_id: row.season_id,
+    division_id: row.division_id,
     home_team_id:
       row.home_team_id === fromTeamId ? intoTeamId : row.home_team_id,
     away_team_id:

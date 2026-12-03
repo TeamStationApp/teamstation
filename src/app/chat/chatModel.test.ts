@@ -82,8 +82,8 @@ describe('the chat list’s grouping', function () {
       chat({
         id: 'p-group-new',
         preferences,
-        kind: 'seasonAllStaff',
-        scope: { type: 'season', id: 'sea_test' },
+        kind: 'divisionAllStaff',
+        scope: { type: 'division', id: 'sea_test' },
         lastPostAt: '2027-04-03T10:00:00Z'
       }),
       chat({
@@ -144,14 +144,14 @@ describe('the chat list’s grouping', function () {
       canStartDm([
         chat({ kind: 'teamFans' }),
         chat({ kind: 'dm', scope: null }),
-        chat({ kind: 'seasonAnnouncements' })
+        chat({ kind: 'divisionAnnouncements' })
       ])
     ).equals(false)
     for (const kind of [
       'teamStaff',
       'teamMembers',
-      'seasonStaff',
-      'seasonAllStaff',
+      'divisionStaff',
+      'divisionAllStaff',
       'leagueOrg'
     ] as const) {
       expect(canStartDm([chat({ kind })]), kind).equals(true)

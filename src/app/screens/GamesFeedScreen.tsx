@@ -9,10 +9,10 @@ import React, {
 import { Text, View } from 'react-native'
 
 import {
-  asSeasonGame,
+  asDivisionGame,
+  type DivisionGame,
   type GamesPageQuery,
   type ListCounts,
-  type SeasonGame,
   type TeamStationClient
 } from '../../common/api'
 import type { SponsoredRow } from '../../common/sponsors/types'
@@ -95,9 +95,9 @@ const WHEN_TABS = [
 /** A row's height before it has been measured, as each list draws them. */
 const ROW_HEIGHT = { schedule: 140, videos: 130 }
 
-const gameId = (game: SeasonGame): string => game.id
+const gameId = (game: DivisionGame): string => game.id
 const itemKey = keyWithSponsored(gameId)
-const startOf = (game: SeasonGame): string | null => game.startAt
+const startOf = (game: DivisionGame): string | null => game.startAt
 
 /** The person's own Schedule's sponsored rows. */
 const MY_ROWS = { scope: 'me' } as const
@@ -119,8 +119,8 @@ function useGamesList(
   mode: GamesFeedScreenProps['mode'],
   when: When,
   answered: React.RefObject<AnsweredAt>
-): PagedRows<SeasonGame> {
-  return usePagedList<SeasonGame>({
+): PagedRows<DivisionGame> {
+  return usePagedList<DivisionGame>({
     listKey: `${mode}-${when}`,
     auto: false,
     keyOf: gameId,
@@ -145,7 +145,7 @@ function countOf(
 }
 
 /**
- * Every game the signed-in person may see, across all their seasons.
+ * Every game the signed-in person may see, across all their divisions.
  *
  * Two of the four destinations are this screen with a different filter —
  * Videos is the games that were recorded, Schedule is all of them — so they
@@ -203,7 +203,7 @@ export function GamesFeedScreen(
   // under the slide when the read for the new one returns. A failed read
   // stays on its own pill for the same reason.
   const answered = useRef<AnsweredAt>({})
-  const lists: Record<When, PagedRows<SeasonGame>> = {
+  const lists: Record<When, PagedRows<DivisionGame>> = {
     upcoming: useGamesList(client, mode, 'upcoming', answered),
     past: useGamesList(client, mode, 'past', answered),
     all: useGamesList(client, mode, 'all', answered)
@@ -250,7 +250,7 @@ export function GamesFeedScreen(
       client,
       ME_SCOPE,
       queryOf(mode, list),
-      asSeasonGame
+      asDivisionGame
     )
     if (stored != null) paint(stored)
   }, [client, list, mode, paint])
@@ -348,7 +348,7 @@ export function GamesFeedScreen(
  * A spinner until the games are in.
  */
 function GameCards(props: {
-  list: PagedRows<SeasonGame>
+  list: PagedRows<DivisionGame>
   /** Which games the list holds, and so which sponsored rows go among them. */
   when: When
   sponsored: readonly SponsoredRow[]
@@ -377,7 +377,7 @@ function GameCards(props: {
     [ends, rows, sponsored, when]
   )
   const renderRow = useCallback(
-    (game: WithSponsored<SeasonGame>) =>
+    (game: WithSponsored<DivisionGame>) =>
       isSponsored(game) ? (
         <View style={styles.cell} testID="sponsored-row-cell">
           <SponsoredScheduleRow {...game.row} tracked={game.row} />
@@ -439,7 +439,7 @@ function GameCards(props: {
  * arriving, or a row's refresh, leaves the others as they are.
  */
 const GameCardRow = memo(function GameCardRow(props: {
-  game: SeasonGame
+  game: DivisionGame
   mode: GamesFeedScreenProps['mode']
   narrow: boolean
   offline: boolean

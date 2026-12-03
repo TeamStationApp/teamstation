@@ -75,7 +75,7 @@ describe('072seasonDates required season ranges', function () {
   })
 })
 
-describe('072seasonDates HTTP update', function () {
+describe('072divisionDates HTTP update', function () {
   this.timeout(60000)
   let f: GroupFixture
   before(async () => {
@@ -84,8 +84,8 @@ describe('072seasonDates HTTP update', function () {
   after(async () => {
     await f?.h.close()
   })
-  it('refuses either explicit null and reversed ranges without changing a valid season', async () => {
-    const path = `/groups/season/${f.seasonA}`
+  it('refuses either explicit null and reversed ranges without changing a valid division', async () => {
+    const path = `/groups/division/${f.divisionA}`
     for (const body of [
       { startsOn: null },
       { endsOn: null },
@@ -94,7 +94,7 @@ describe('072seasonDates HTTP update', function () {
       const response = await f.h.request('PUT', path, body, 101)
       expect(response.status).equals(400)
       expect(JSON.stringify(await response.json())).includes(
-        'A season needs a start and an end'
+        'A division needs a start and an end'
       )
     }
     expect(
@@ -114,28 +114,28 @@ describe('072seasonDates HTTP update', function () {
       (await f.h.request('PUT', path, { startsOn: '2027-05-01' }, 101)).status
     ).equals(200)
     const row = await f.h.db
-      .selectFrom('seasons')
+      .selectFrom('divisions')
       .select(['starts_on', 'ends_on'])
-      .where('id', '=', f.seasonA)
+      .where('id', '=', f.divisionA)
       .executeTakeFirstOrThrow()
     expect(calendarDateText(row.starts_on)).equals('2027-05-01')
     expect(calendarDateText(row.ends_on)).equals('2027-06-01')
   })
-  it('creates a named season with the requested year spring dates', async () => {
+  it('creates a named division with the requested year spring dates', async () => {
     const team = await createTeam(
       f.h.db,
       {
         name: 'Demo New Team',
         externalIds: [],
-        season: { name: 'Demo New Season', year: 2029 }
+        division: { name: 'Demo New Division', year: 2029 }
       },
       { userId: userIdOfGumbo(101), isAdmin: false }
     )
-    expect(team.season).not.equals(null)
+    expect(team.division).not.equals(null)
     const row = await f.h.db
-      .selectFrom('seasons')
+      .selectFrom('divisions')
       .selectAll()
-      .where('id', '=', team.season!.id)
+      .where('id', '=', team.division!.id)
       .executeTakeFirstOrThrow()
     expect(calendarDateText(row.starts_on)).equals('2029-03-01')
     expect(calendarDateText(row.ends_on)).equals('2029-05-31')

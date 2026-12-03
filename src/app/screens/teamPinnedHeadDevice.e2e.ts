@@ -10,7 +10,7 @@
 // JavaScript was bundled to call: Metro runs with
 // TS_API_BASE_URL=http://<TS_FIXTURE_HOST>:<TS_FIXTURE_PORT>/api/v1.
 // TS_FIXTURE_PORT defaults to 9317. TS_FIXTURE_SEASON (normal, the default,
-// or over) picks the fixture's season; run E13 alone with over as well.
+// or over) picks the fixture's division; run E13 alone with over as well.
 // TEST_ONLY is a comma list of scenario ids
 // (default all). P1–P3, a player's page, need TS_FIXTURE_COACH=1: the viewer
 // coaches the team and keeps its songs, so Walk-up and Settings are offered. `before` captures and logs without asserting.
@@ -33,7 +33,7 @@ import { basename, join, resolve } from 'node:path'
 
 import {
   FIRST_ROW,
-  type FixtureSeason,
+  type FixtureDivision,
   LAST_ROW,
   NEXT_ROW,
   PLAYER_CARD_LINE,
@@ -108,7 +108,7 @@ const label = (node: Element): string =>
 async function serveFixture(
   host: string,
   port: number,
-  season: FixtureSeason,
+  division: FixtureDivision,
   coach: boolean
 ): Promise<Server> {
   const now = Date.now()
@@ -120,7 +120,7 @@ async function serveFixture(
       (method, path) => {
         console.log(`fixture: unanswered ${method} ${path}`)
       },
-      season,
+      division,
       coach
     )
     response.writeHead(answer.status, { 'content-type': 'application/json' })
@@ -144,7 +144,8 @@ async function main(): Promise<void> {
   const only = (process.env.TEST_ONLY ?? '').split(',').filter(id => id !== '')
   const wanted = (id: string): boolean => only.length === 0 || only.includes(id)
   await mkdir(artifacts, { recursive: true })
-  const season = (process.env.TS_FIXTURE_SEASON ?? 'normal') as FixtureSeason
+  const division = (process.env.TS_FIXTURE_SEASON ??
+    'normal') as FixtureDivision
   const coach = process.env.TS_FIXTURE_COACH === '1'
   const players = ['P1', 'P2', 'P3', 'P5']
   // A player's scenarios need the coach: run on their own with it, or skipped.
@@ -155,7 +156,7 @@ async function main(): Promise<void> {
   const server = await serveFixture(
     required('TS_FIXTURE_HOST'),
     Number(process.env.TS_FIXTURE_PORT ?? 9317),
-    season,
+    division,
     coach
   )
 
@@ -670,7 +671,7 @@ async function main(): Promise<void> {
     if (wanted('E13')) {
       // E13 — from the anchor, a drag up still pins the pills, with the
       // anchored game right under them. Run with TS_FIXTURE_SEASON=over as
-      // well: a finished season opens at its last game, and its page must
+      // well: a finished division opens at its last game, and its page must
       // stop there rather than scroll that game away under the pills.
       let before = await open('?tab=schedule')
       let pinned: Layout | undefined
@@ -683,7 +684,7 @@ async function main(): Promise<void> {
         pinned != null && pinned.pill.y < rest.pill.y - tolerance,
         'E13: dragging up from the anchor pins the pills'
       )
-      const anchor = season === 'over' ? LAST_ROW : NEXT_ROW
+      const anchor = division === 'over' ? LAST_ROW : NEXT_ROW
       const row = pinned?.rows[anchor]?.y
       check(
         row != null &&
@@ -700,11 +701,11 @@ async function main(): Promise<void> {
           await headerReadsName(await capture(), headerRow),
           'E13: the name is in the header'
         )
-      // A season too short to fill the screen stops with its anchored game
+      // A division too short to fill the screen stops with its anchored game
       // still right under the pinned pills. A full one goes on scrolling, so
       // its last games can be reached.
       const end = await dragToEnd(-200)
-      if (season === 'over') {
+      if (division === 'over') {
         check(
           near(end.rows[anchor]?.y, start(end)),
           `E13: the page stops with ${anchor} under the pinned pills`
@@ -715,7 +716,7 @@ async function main(): Promise<void> {
           last != null &&
             last.y >= end.pill.y + end.pill.height &&
             last.y + last.height <= (await screen()).height,
-          `E13: a full season scrolls on to its last game, ${LAST_ROW}`
+          `E13: a full division scrolls on to its last game, ${LAST_ROW}`
         )
       }
     }
@@ -836,7 +837,7 @@ async function main(): Promise<void> {
         'P3: dragged back down, the card and pills are where they began'
       )
 
-      // P5 — Stats, pinned, then a season with no pitching: the tab is
+      // P5 — Stats, pinned, then a division with no pitching: the tab is
       // shorter where it is, and the pills stay pinned with Stats under them.
       if (wanted('P5')) {
         let up = await read()

@@ -57,7 +57,7 @@ export interface ScreenScopeGateOptions extends ScreenScopeTimers {
   coalesceMs?: number
   /**
    * A notice this load does not show, which reads nothing: Home's lists of
-   * teams and seasons let a notice of one game alone pass, and a game's
+   * teams and divisions let a notice of one game alone pass, and a game's
    * screen its own game's notice from a post (`byPost`), whose play frames
    * read it already.
    */

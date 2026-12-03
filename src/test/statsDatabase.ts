@@ -49,12 +49,12 @@ export function statsDatabase(label: string): {
       ])
       .execute()
     await db
-      .insertInto('seasons')
+      .insertInto('divisions')
       .values({
         starts_on: `2026-03-01`,
         ends_on: `2026-05-31`,
         id: 'sea_demo',
-        name: 'Demo Season',
+        name: 'Demo Division',
         year: 2026
       })
       .execute()
@@ -65,7 +65,7 @@ export function statsDatabase(label: string): {
         start_at: new Date('2026-01-01T00:00:00Z'),
         home_team_id: 'tem_home',
         away_team_id: 'tem_away',
-        season_id: 'sea_demo'
+        division_id: 'sea_demo'
       })
       .execute()
   })

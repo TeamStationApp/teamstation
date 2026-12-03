@@ -44,7 +44,7 @@ export const OVERLAY = '[data-testid="Tess overlay"]'
 export const VIEWER = `${OVERLAY} [data-testid="Tess rich viewer"]`
 export const VIEWER_CLOSE = `${OVERLAY} [role="button"][aria-label="Close"]`
 /**
- * Team, season and league tiles, which the app tints by id (`teamTile.ts`):
+ * Team, division and league tiles, which the app tints by id (`teamTile.ts`):
  * the fixture's ids are new each run, so a golden leaves them out.
  */
 // Every one drawn: maestro-d masks one element a selector finds.
@@ -136,7 +136,7 @@ export interface TessStack {
   f: {
     teamA: string
     teamB: string
-    seasonA: string
+    divisionA: string
     leagueA: string
     standaloneTeam: string
   }
@@ -377,7 +377,7 @@ export async function withTess(
     toWire(
       tessScript({
         teamA: id('teamA'),
-        seasonA: id('season'),
+        divisionA: id('division'),
         may3: games.may3,
         scheduled: games.scheduled,
         links,
@@ -423,7 +423,7 @@ export async function withTess(
     f: {
       teamA: id('teamA'),
       teamB: id('teamB'),
-      seasonA: id('season'),
+      divisionA: id('division'),
       leagueA: id('league'),
       standaloneTeam: id('standaloneTeam')
     },

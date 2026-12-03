@@ -657,14 +657,14 @@ export async function prepareRecoveryFixture(args: string[]): Promise<string> {
         environment.CHAT_UI_PENDING_AUDIT = relay.audit
       }
       if (values.scenario === 'reader') {
-        // A season admin's announcement, which the reader may read but not
+        // A division admin's announcement, which the reader may read but not
         // answer. The admin is a fresh provider; the reader enrolled above.
         const admin = await fixtureProvider(owner.apiUrl, people.S, out, 'S')
         try {
           const announcements = (await admin.client.chatConversations()).find(
-            row => row.kind === 'seasonAnnouncements'
+            row => row.kind === 'divisionAnnouncements'
           )
-          assert(announcements != null, 'Season announcements are required')
+          assert(announcements != null, 'Division announcements are required')
           await admin.engine.open(announcements.id)
           const post = await admin.engine.sendText(
             announcements.id,
@@ -686,7 +686,7 @@ export async function prepareRecoveryFixture(args: string[]): Promise<string> {
         )
         assert.equal(entity.source, owner.source)
         assert.equal(entity.conversationId, protectedRoom.id)
-        requireFixtureFields(entity, ['postId', 'teams.hawks', 'seasonId'])
+        requireFixtureFields(entity, ['postId', 'teams.hawks', 'divisionId'])
         environment.TS_CHAT_FIXTURE = join(out, 'entity-fixture.json')
         environment.TS_CHAT_ARTIFACTS = environment.CHAT_UI_ARTIFACTS
         environment.TS_CHAT_WEB = owner.webUrl

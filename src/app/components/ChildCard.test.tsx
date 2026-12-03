@@ -30,7 +30,7 @@ async function menuRight(frame?: PaneFrame): Promise<number> {
       title="Demo Hawks"
       imageUrl={null}
       onPress={() => undefined}
-      actions={[{ label: 'Leave season', onPress: () => undefined }]}
+      actions={[{ label: 'Leave division', onPress: () => undefined }]}
     />
   )
   await render(
@@ -42,7 +42,7 @@ async function menuRight(frame?: PaneFrame): Promise<number> {
   )
   await click(byLabel('More for Demo Hawks'))
   await settle()
-  const menu = byLabel('Leave season').parentElement!
+  const menu = byLabel('Leave division').parentElement!
   return Number.parseFloat(menu.style.right)
 }
 

@@ -9,7 +9,7 @@
 //   MAESTRO_D=statsTablesTotals MAESTRO_D_CLIENT_ROOT=~/git/maestro-d \
 //   TEST_DEVICE=<udid> TEST_APP_ID=app.teamstation.app|com.apple.mobilesafari \
 //   TEST_URL=http://<lan>:8170 TEST_SEED=<seed.json> TEST_TOKEN=<token> \
-//   TEST_ARTIFACT_DIR=<dir> [TEST_SECTION=team|season|box|coach|replay|player|filter|empty] \
+//   TEST_ARTIFACT_DIR=<dir> [TEST_SECTION=team|division|box|coach|replay|player|filter|empty] \
 //   [TEST_TEAM_ID=<the Apple team that signs WebDriverAgent on a real iPhone>] \
 //   [TEST_CAPTURE_ONLY=1] [TEST_SHOT_SUFFIX=before|after] \
 //   node -r sucrase/register src/app/screens/statsTables.e2e.ts
@@ -96,9 +96,9 @@ const flatten = (node: Node): Node[] => [
   ...(node.children ?? []).flatMap(flatten)
 ]
 
-/** The replay seed's teams and season, which the box score and team use. */
+/** The replay seed's teams and division, which the box score and team use. */
 const PINES = 'tem_replayPines'
-const REPLAY_SEASON = 'sea_replaySeedSeason'
+const REPLAY_DIVISION = 'sea_replaySeedDivision'
 
 async function main(): Promise<void> {
   const device = required('TEST_DEVICE')
@@ -249,11 +249,11 @@ async function main(): Promise<void> {
       console.log(`${surface}: team tables passed`)
     }
 
-    if (run('season')) {
-      await open(`/seasons/${REPLAY_SEASON}?tab=stats`, '.*BATTING.*')
+    if (run('division')) {
+      await open(`/divisions/${REPLAY_DIVISION}?tab=stats`, '.*BATTING.*')
       await sideways('Open Juan Soto', 'PIK')
-      await shot('season-batting-scrolled')
-      console.log(`${surface}: season tables passed`)
+      await shot('division-batting-scrolled')
+      console.log(`${surface}: division tables passed`)
     }
 
     if (run('box')) {

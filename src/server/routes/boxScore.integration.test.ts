@@ -26,7 +26,7 @@ const adminUrl = testDatabaseUrl
 const scratchName = `teamstation_boxscore_${Date.now()}`
 const scratchUrl = adminUrl.replace(/\/[^/]*$/, `/${scratchName}`)
 
-const season = makeId('season')
+const division = makeId('division')
 const home = makeId('team')
 const away = makeId('team')
 const gameId = makeId('game')
@@ -107,11 +107,11 @@ describe('GET /games/:gameId/box-score stats', function () {
 
     const now = new Date()
     await db
-      .insertInto('seasons')
+      .insertInto('divisions')
       .values({
         starts_on: `2026-03-01`,
         ends_on: `2026-05-31`,
-        id: season,
+        id: division,
         name: 'Fall',
         year: 2026,
         era_innings: 6
@@ -147,7 +147,7 @@ describe('GET /games/:gameId/box-score stats', function () {
         id: gameId,
         home_team_id: home,
         away_team_id: away,
-        season_id: season,
+        division_id: division,
         start_at: now,
         status: 'final'
       })

@@ -38,7 +38,7 @@ import { scriptLiteral } from '../../../rigs/pageScript'
  * where a scenario says), on the stack's web build, against the
  * `replay-league` world: the replay fixture's game final, in progress,
  * imported then scored and imported whole, and the rally game, with a
- * season member, a league member and the home side's scorer to sign in as.
+ * division member, a league member and the home side's scorer to sign in as.
  *
  * - `pills`: the final and the in-progress game's pills offer Replay and
  *   Live.
@@ -52,7 +52,7 @@ import { scriptLiteral } from '../../../rigs/pageScript'
  *   whose health says it has no narration. `no-announcer` is the opposite:
  *   with no speech, the volume button asks for no sentence, of the page or
  *   of the server.
- * - `live`: a season member follows the game in progress from its Live pill
+ * - `live`: a division member follows the game in progress from its Live pill
  *   while the scorer, in a second browser, plays on, through the viewer's
  *   pause and 30 s offline, then ends the game.
  * - `controls`, `board`: where the replay's controls, card, deck and box
@@ -103,7 +103,7 @@ const worldGame = (
 ): string => run().world.ids[key]
 /** The world's people, by role. */
 const LEAGUE = 'league'
-const SEASON = 'season'
+const DIVISION = 'division'
 const SCORER = 'scorer'
 /** The phase the legacy proving runs called `after`: this checkout. */
 const PHASE: string = 'after'
@@ -1333,7 +1333,7 @@ async function live(): Promise<void> {
     })
     await scorer.assertVisible({ text: 'Ball', timeout: 30000 })
 
-    await signInWeb(viewer, SEASON)
+    await signInWeb(viewer, DIVISION)
     await openGame(viewer, worldGame('inProgressGame'))
     const labels = await pillLabels(viewer)
     assert.ok(labels.includes('Live'), `pills ${labels.join(', ')}`)
@@ -1565,7 +1565,7 @@ async function liveAnnouncer(): Promise<void> {
       url: `${webOrigin()}/games/${worldGame('inProgressGame')}/score`
     })
     await scorer.assertVisible({ text: 'Ball', timeout: 30000 })
-    await signInWeb(viewer, SEASON)
+    await signInWeb(viewer, DIVISION)
     await viewer.openBrowser({
       url: `${webOrigin()}/games/${worldGame('inProgressGame')}/replay`
     })
@@ -2335,7 +2335,7 @@ async function rewindLive(): Promise<void> {
       url: `${webOrigin()}/games/${worldGame('inProgressGame')}/score`
     })
     await scorer.assertVisible({ text: 'Ball', timeout: 30000 })
-    await signInWeb(viewer, SEASON)
+    await signInWeb(viewer, DIVISION)
     await openReplay(viewer, worldGame('inProgressGame'))
     await evalJson<boolean>(viewer, CARD_LOG)
     const opened = await cardUntil(
@@ -2611,7 +2611,7 @@ async function rewindAnnouncer(m: Device): Promise<void> {
 }
 
 /**
- * The scorer puts a ball in play while a season member follows: nothing
+ * The scorer puts a ball in play while a division member follows: nothing
  * shows until the ball is placed, then the hit and its result. (`PHASE` is
  * `after`; the base build was only recorded, as `before`.)
  */
@@ -2636,7 +2636,7 @@ async function liveInPlay(): Promise<void> {
       url: `${webOrigin()}/games/${worldGame('inProgressGame')}/score`
     })
     await scorer.assertVisible({ text: 'Ball', timeout: 30000 })
-    await signInWeb(viewer, SEASON)
+    await signInWeb(viewer, DIVISION)
     await openReplay(viewer, worldGame('inProgressGame'))
     await evalJson<boolean>(viewer, CARD_LOG)
     const opened = await cardUntil(

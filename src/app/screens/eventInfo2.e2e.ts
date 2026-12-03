@@ -191,7 +191,7 @@ async function main(): Promise<void> {
         id: gameId,
         home_team_id: f.teamA,
         away_team_id: f.teamB,
-        season_id: null,
+        division_id: null,
         start_at: new Date('2027-04-10T19:00:00Z'),
         end_at: new Date('2027-04-10T21:00:00Z'),
         venue: 'Demo Field',
@@ -887,7 +887,7 @@ async function main(): Promise<void> {
         id: overnightId,
         home_team_id: f.teamA,
         away_team_id: f.teamB,
-        season_id: null,
+        division_id: null,
         start_at: new Date('2027-04-11T06:30:00Z'),
         end_at: null
       })
@@ -1489,7 +1489,7 @@ async function main(): Promise<void> {
         id: endingId,
         home_team_id: f.teamA,
         away_team_id: f.teamB,
-        season_id: null,
+        division_id: null,
         start_at: new Date(Date.now() - 10800000 + 25000),
         end_at: null
       })

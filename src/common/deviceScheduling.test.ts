@@ -1,8 +1,8 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import { field, input, season } from './autoScheduler/fixtures.test'
-import { LocalClock, seasonSlots } from './autoScheduler/slots'
+import { division, field, input } from './autoScheduler/fixtures.test'
+import { divisionSlots, LocalClock } from './autoScheduler/slots'
 import {
   coversGame,
   effectiveAvailability,
@@ -109,24 +109,24 @@ describe('dated scheduling availability', () => {
       ])
     ).throws('overlap')
   })
-  it('offers only explicitly selected matching fields for each season', () => {
-    const first = season({ fieldIds: ['fld_one'] })
-    const second = season({ fieldIds: ['fld_two'] }, { id: 'sea_two' })
+  it('offers only explicitly selected matching fields for each division', () => {
+    const first = division({ fieldIds: ['fld_one'] })
+    const second = division({ fieldIds: ['fld_two'] }, { id: 'sea_two' })
     const run = input({
-      seasons: [first, second],
+      divisions: [first, second],
       fields: [field(), field({ id: 'fld_two' })]
     })
     for (const selected of [first, second]) {
-      const slots = seasonSlots(run, selected, new LocalClock()).slots
+      const slots = divisionSlots(run, selected, new LocalClock()).slots
       expect(slots.length).greaterThan(0)
       expect([...new Set(slots.map(slot => slot.fieldId))]).deep.equals(
         selected.settings.fieldIds
       )
     }
     first.settings.fieldIds = []
-    expect(seasonSlots(run, first, new LocalClock()).slots).deep.equals([])
+    expect(divisionSlots(run, first, new LocalClock()).slots).deep.equals([])
     first.settings.fieldIds = ['fld_two']
     run.fields[1].sizes = ['60/90']
-    expect(seasonSlots(run, first, new LocalClock()).slots).deep.equals([])
+    expect(divisionSlots(run, first, new LocalClock()).slots).deep.equals([])
   })
 })

@@ -93,7 +93,7 @@ async function main(): Promise<void> {
     if (platform === 'web') {
       await m.evalBrowserScript({
         script: `
-        for (const label of ['Babe Ruth', 'Comets, Example Season · 3–2']) {
+        for (const label of ['Babe Ruth', 'Comets, Example Division · 3–2']) {
           const row = document.querySelector('[aria-label="' + label + '"]');
           if (!row) throw new Error('Missing row: ' + label);
           const box = row.getBoundingClientRect();

@@ -155,11 +155,11 @@ async function main(): Promise<void> {
 
     // ...a member of the Regular season, and following League A.
     await db
-      .insertInto('season_members')
+      .insertInto('division_members')
       .values({
-        id: makeId('seasonMember'),
+        id: makeId('divisionMember'),
         user_id: userIdOfGumbo(RAINES),
-        season_id: f.seasonA,
+        division_id: f.divisionA,
         joined_at: new Date()
       })
       .execute()
@@ -431,7 +431,7 @@ async function main(): Promise<void> {
     await press(node, 'Tim Raines')
     await text(node, 'Head coach')
     await text(node, 'Unverified')
-    await text(node, 'Season · Member')
+    await text(node, 'Division · Member')
     await text(node, 'League · Following')
     await node.screenshot({ path: join(artifacts!, 'user-list-details.png') })
     await node.evaluate(() => {

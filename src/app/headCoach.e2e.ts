@@ -50,13 +50,13 @@ async function main(): Promise<void> {
     const { fieldId } = await seedThrough(fx, 'E7')
     const fieldIds = [fieldId!, await seedHarborField(fx)]
     await api(fx, 101, 'PUT', `/leagues/${f.leagueA}/schedule-setup`, {
-      seasonIds: [f.seasonA],
+      divisionIds: [f.divisionA],
       fieldIds
     })
     await f.h.db
-      .updateTable('season_schedule_settings')
+      .updateTable('division_schedule_settings')
       .set({ field_ids: fieldIds })
-      .where('season_id', '=', f.seasonA)
+      .where('division_id', '=', f.divisionA)
       .execute()
     const first = userIdOfGumbo(104)
     const second = userIdOfGumbo(106)
@@ -245,7 +245,7 @@ async function main(): Promise<void> {
         .insertInto('games')
         .values({
           id,
-          season_id: f.seasonB,
+          division_id: f.divisionB,
           home_team_id: f.teamB,
           away_team_id: 'tem_account',
           start_at: new Date(game.startAt),

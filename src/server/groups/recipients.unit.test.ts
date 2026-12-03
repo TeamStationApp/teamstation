@@ -27,7 +27,7 @@ function scopes(
 ): RoleScopes {
   const set = (ids: string[] = []): RoleScopes['admin'] => ({
     leagueIds: new Set(ids.filter(id => id.startsWith('lea'))),
-    seasonIds: new Set(ids.filter(id => id.startsWith('sea'))),
+    divisionIds: new Set(ids.filter(id => id.startsWith('sea'))),
     teamIds: new Set(ids.filter(id => id.startsWith('tem')))
   })
   const out = Object.fromEntries(
@@ -122,10 +122,10 @@ describe('recipients and roles read once', () => {
       expect(
         await adminRecipients(db, [{ kind: 'team', id: 'tem_kept' }])
       ).deep.equals(['u_site', 'u_owner'])
-      // A season nobody named runs, and a team in no list.
+      // A division nobody named runs, and a team in no list.
       expect(
         await adminRecipients(db, [
-          { kind: 'season', id: 'sea_a' },
+          { kind: 'division', id: 'sea_a' },
           { kind: 'team', id: 'tem_other' }
         ])
       ).deep.equals(['u_site'])
@@ -209,7 +209,7 @@ describe('recipients and roles read once', () => {
       ...Object.keys(TEAMS).map(id => ({ kind: 'team', id }) as const),
       { kind: 'team', id: 'tem_coached' } as const,
       { kind: 'league', id: 'lea_a' } as const,
-      { kind: 'season', id: 'sea_a' } as const
+      { kind: 'division', id: 'sea_a' } as const
     ]
     await withQueryReplies(answer, async db => {
       for (const group of groups) {
@@ -330,8 +330,8 @@ describe('recipients and roles read once', () => {
     const actor = { userId: 'u_a', isAdmin: false, scopes: [] }
     await withQueryReplies(replies, async db => {
       await withRolesRead(db, async () => {
-        await requireScheduler(db, actor, { kind: 'season', id: 'sea_kept' })
-        await requireScheduler(db, actor, { kind: 'season', id: 'sea_kept' })
+        await requireScheduler(db, actor, { kind: 'division', id: 'sea_kept' })
+        await requireScheduler(db, actor, { kind: 'division', id: 'sea_kept' })
         await requireGroupAdmin(db, actor, { kind: 'team', id: 'tem_full' })
         await requireGroupAdmin(db, actor, { kind: 'team', id: 'tem_full' })
       })
@@ -350,10 +350,10 @@ describe('recipients and roles read once', () => {
         refused = (error as Error).message
       }
       expect(refused).not.equal('')
-      // Another's season is not this person's to schedule for.
+      // Another's division is not this person's to schedule for.
       refused = ''
       try {
-        await requireScheduler(db, actor, { kind: 'season', id: 'sea_other' })
+        await requireScheduler(db, actor, { kind: 'division', id: 'sea_other' })
       } catch (error) {
         refused = (error as Error).message
       }

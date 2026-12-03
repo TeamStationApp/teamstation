@@ -25,10 +25,10 @@ describe('minimal group creation HTTP service', function () {
     await f?.h.close()
   })
   it('preserves parent-only context, explicit fixture administration and independent locality', async () => {
-    const { h, teamA, seasonA, leagueA } = f
+    const { h, teamA, divisionA, leagueA } = f
     expect(
       await h.db
-        .selectFrom('season_teams')
+        .selectFrom('division_teams')
         .selectAll()
         .where('team_id', '=', teamA)
         .execute()
@@ -42,10 +42,10 @@ describe('minimal group creation HTTP service', function () {
     ).deep.equals({ league_id: leagueA, locality: demoLocality })
     expect(
       await h.db
-        .selectFrom('season_team_parents')
+        .selectFrom('division_team_parents')
         .selectAll()
         .where('team_id', '=', teamA)
-        .where('season_id', '=', seasonA)
+        .where('division_id', '=', divisionA)
         .execute()
     ).length(1)
     expect(
@@ -122,7 +122,7 @@ describe('minimal group creation HTTP service', function () {
         await f.h.request('POST', '/teams', {
           ...body,
           idempotencyKey: 'forbidden-parent',
-          parent: { kind: 'season', id: f.seasonB }
+          parent: { kind: 'division', id: f.divisionB }
         })
       ).status
     ).equals(403)
@@ -183,23 +183,23 @@ describe('minimal group creation HTTP service', function () {
     expect(() => asGroupKind('player')).throws(TypeError)
     expect(() => asGroupRef({ kind: 'team', id: '' })).throws(TypeError)
     expect(() => asCreateGroup(null)).throws(TypeError)
-    const season = {
-      kind: 'season',
+    const division = {
+      kind: 'division',
       name: 'Demo One Day',
       startsOn: '2027-05-01',
       endsOn: '2027-05-01',
       timezone: 'UTC',
-      idempotencyKey: 'one-day-season'
+      idempotencyKey: 'one-day-division'
     }
-    expect(asCreateGroup(season).startsOn).equals('2027-05-01')
+    expect(asCreateGroup(division).startsOn).equals('2027-05-01')
     for (const raw of [
-      { ...season, startsOn: 'bad' },
-      { ...season, startsOn: '2027-02-30' },
-      { ...season, endsOn: '2027-04-30' },
-      { ...season, timezone: 'Bad/Time' },
-      { ...season, parent: { kind: 'season', id: 's' } },
-      { ...season, picture: { catalogId: 'baseball', image: {} } },
-      { ...season, idempotencyKey: 'x' }
+      { ...division, startsOn: 'bad' },
+      { ...division, startsOn: '2027-02-30' },
+      { ...division, endsOn: '2027-04-30' },
+      { ...division, timezone: 'Bad/Time' },
+      { ...division, parent: { kind: 'division', id: 's' } },
+      { ...division, picture: { catalogId: 'baseball', image: {} } },
+      { ...division, idempotencyKey: 'x' }
     ])
       expect(() => asCreateGroup(raw)).throws(TypeError)
   })

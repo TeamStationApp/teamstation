@@ -3,14 +3,15 @@ import { sql } from 'kysely'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 
 import type {
+  DivisionScheduleSettings,
   ScheduleSettings,
-  ScheduleSetup,
-  SeasonScheduleSettings
-} from '../../common/seasonScheduling'
+  ScheduleSetup
+} from '../../common/divisionScheduling'
 import { userIdOfGumbo } from '../../common/userId'
 import { migration111ScheduleWeekParts } from '../../migrate/migrations/111scheduleWeekParts'
+import { withSeasonNames } from '../../migrate/testDatabase'
 import { type GroupFixture, groupFixture } from '../../test/groupFixtures'
-import { chosenSeasonIds, scheduleSetup } from '../scheduler/setup'
+import { chosenDivisionIds, scheduleSetup } from '../scheduler/setup'
 import { CLAIM_WAIT_MS } from '../venues/ownership'
 
 const SETTINGS: ScheduleSettings = {
@@ -48,26 +49,26 @@ describe('scheduling setup routes', function () {
     return JSON.parse(text) as T
   }
   const flag = async (
-    seasonId: string,
+    divisionId: string,
     teamId: string,
     exhibition: unknown,
     user = 101
   ): Promise<Response> =>
     await f.h.request(
       'PUT',
-      `/seasons/${seasonId}/memberships/${teamId}`,
+      `/divisions/${divisionId}/memberships/${teamId}`,
       { exhibition },
       user
     )
-  /** A team taking part actively, not owned by the season. */
-  const activeTeam = async (id: string, seasonId: string): Promise<void> => {
+  /** A team taking part actively, not owned by the division. */
+  const activeTeam = async (id: string, divisionId: string): Promise<void> => {
     await f.h.db
       .insertInto('teams')
       .values({ id, name: `Demo ${id}` })
       .execute()
     await f.h.db
-      .insertInto('season_teams')
-      .values({ season_id: seasonId, team_id: id, joined_at: new Date() })
+      .insertInto('division_teams')
+      .values({ division_id: divisionId, team_id: id, joined_at: new Date() })
       .execute()
   }
   /** A venue with one field, claimed by a league. */
@@ -123,8 +124,8 @@ describe('scheduling setup routes', function () {
   })
 
   it('saves weekly portion caps, preserves omitted fields, and validates new values', async () => {
-    const path = `/seasons/${f.seasonA}/schedule-settings`
-    const initial = await json<SeasonScheduleSettings>(
+    const path = `/divisions/${f.divisionA}/schedule-settings`
+    const initial = await json<DivisionScheduleSettings>(
       await f.h.request('GET', path, undefined, 101)
     )
     expect(initial.settings).includes({
@@ -141,7 +142,7 @@ describe('scheduling setup routes', function () {
     await json(await f.h.request('PUT', path, settings, 101))
     const { maxGamesOnWeekdays, maxGamesOnWeekend, preferGameOn, ...legacy } =
       settings
-    const saved = await json<SeasonScheduleSettings>(
+    const saved = await json<DivisionScheduleSettings>(
       await f.h.request('PUT', path, { ...legacy, gameMinutes: 90 }, 101)
     )
     expect(saved.settings).includes({
@@ -170,15 +171,20 @@ describe('scheduling setup routes', function () {
     expect((await f.h.request('PUT', path, settings, 102)).status).equals(403)
   })
 
-  it('migrates populated season settings to checked defaults and reverses the columns', async () => {
-    const path = `/seasons/${f.seasonA}/schedule-settings`
-    const initial = await json<SeasonScheduleSettings>(
+  it('migrates populated division settings to checked defaults and reverses the columns', async () => {
+    const path = `/divisions/${f.divisionA}/schedule-settings`
+    const initial = await json<DivisionScheduleSettings>(
       await f.h.request('GET', path, undefined, 101)
     )
     await json(await f.h.request('PUT', path, initial.settings, 101))
-    await sql.raw(migration111ScheduleWeekParts.down).execute(f.h.db)
-    await sql.raw(migration111ScheduleWeekParts.up).execute(f.h.db)
-    const saved = await json<SeasonScheduleSettings>(
+    await withSeasonNames(
+      async text => await sql.raw(text).execute(f.h.db),
+      async () => {
+        await sql.raw(migration111ScheduleWeekParts.down).execute(f.h.db)
+        await sql.raw(migration111ScheduleWeekParts.up).execute(f.h.db)
+      }
+    )
+    const saved = await json<DivisionScheduleSettings>(
       await f.h.request('GET', path, undefined, 101)
     )
     expect(saved.settings).includes({
@@ -193,7 +199,7 @@ describe('scheduling setup routes', function () {
     ]) {
       let rejected = false
       await sql
-        .raw(`update season_schedule_settings set ${assignment}`)
+        .raw(`update division_schedule_settings set ${assignment}`)
         .execute(f.h.db)
         .catch(() => {
           rejected = true
@@ -202,37 +208,44 @@ describe('scheduling setup routes', function () {
     }
   })
 
-  it('flags exhibition teams for a season admin, parent-managed or active, and lists them as exhibition teams', async () => {
-    await activeTeam('tem_active', f.seasonA)
-    expect((await flag(f.seasonA, f.teamA, true, 102)).status).equals(403)
-    expect((await flag(f.seasonA, f.teamA, 'yes')).status).equals(400)
-    expect((await flag(f.seasonA, f.teamB, true)).status).equals(404)
-    expect(await json(await flag(f.seasonA, f.teamA, true))).deep.equals({
-      seasonId: f.seasonA,
+  it('flags exhibition teams for a division admin, parent-managed or active, and lists them as exhibition teams', async () => {
+    await activeTeam('tem_active', f.divisionA)
+    expect((await flag(f.divisionA, f.teamA, true, 102)).status).equals(403)
+    expect((await flag(f.divisionA, f.teamA, 'yes')).status).equals(400)
+    expect((await flag(f.divisionA, f.teamB, true)).status).equals(404)
+    expect(await json(await flag(f.divisionA, f.teamA, true))).deep.equals({
+      divisionId: f.divisionA,
       teamId: f.teamA,
       exhibition: true
     })
-    await json(await flag(f.seasonA, 'tem_active', true))
-    await json(await flag(f.seasonA, 'tem_active', false))
+    await json(await flag(f.divisionA, 'tem_active', true))
+    await json(await flag(f.divisionA, 'tem_active', false))
     const teams = await json<
-      Array<{ id: string; exhibition: boolean; seasonCategory: string }>
-    >(await f.h.request('GET', `/seasons/${f.seasonA}/teams`, undefined, 101))
+      Array<{ id: string; exhibition: boolean; divisionCategory: string }>
+    >(
+      await f.h.request(
+        'GET',
+        `/divisions/${f.divisionA}/teams`,
+        undefined,
+        101
+      )
+    )
     expect(
-      teams.map(team => [team.id, team.exhibition, team.seasonCategory])
+      teams.map(team => [team.id, team.exhibition, team.divisionCategory])
     ).deep.equals([
       [f.teamA, true, 'exhibition'],
       ['tem_active', false, 'unscheduled']
     ])
   })
 
-  it('reads defaults, then round-trips a season’s settings, for its league’s admin', async () => {
-    const path = `/seasons/${f.seasonA}/schedule-settings`
+  it('reads defaults, then round-trips a division’s settings, for its league’s admin', async () => {
+    const path = `/divisions/${f.divisionA}/schedule-settings`
     expect(
-      await json<SeasonScheduleSettings>(
+      await json<DivisionScheduleSettings>(
         await f.h.request('GET', path, undefined, 101)
       )
     ).deep.equals({
-      seasonId: f.seasonA,
+      divisionId: f.divisionA,
       saved: false,
       settings: {
         fieldIds: [],
@@ -279,23 +292,23 @@ describe('scheduling setup routes', function () {
         (await f.h.request('PUT', path, bad, 101)).status,
         JSON.stringify(bad)
       ).equals(400)
-    const saved = await json<SeasonScheduleSettings>(
+    const saved = await json<DivisionScheduleSettings>(
       await f.h.request('PUT', path, SETTINGS, 101)
     )
     expect(saved).deep.equals({
-      seasonId: f.seasonA,
+      divisionId: f.divisionA,
       saved: true,
       settings: {
         ...SETTINGS,
         // Windows sent without end dates end at the next one and at the
-        // season's last day; the season's dates are those they cover.
+        // division's last day; the division's dates are those they cover.
         windows: [
           { ...SETTINGS.windows[1], until: '2027-03-31' },
           { ...SETTINGS.windows[0], until: '2027-05-31' }
         ]
       }
     })
-    // A period's end date is kept, and read back, and dates the season.
+    // A period's end date is kept, and read back, and dates the division.
     const ended = [
       { ...SETTINGS.windows[1], until: '2027-03-20' },
       { ...SETTINGS.windows[0], until: '2027-04-30' }
@@ -320,12 +333,12 @@ describe('scheduling setup routes', function () {
     expect(
       await json(await f.h.request('GET', path, undefined, 101))
     ).deep.equals({ ...saved, settings: { ...SETTINGS, windows: [] } })
-    // A season outside any league can't be scheduled.
+    // A division outside any league can't be scheduled.
     expect(
       (
         await f.h.request(
           'GET',
-          `/seasons/${f.standaloneSeason}/schedule-settings`,
+          `/divisions/${f.standaloneDivision}/schedule-settings`,
           undefined,
           103
         )
@@ -335,7 +348,7 @@ describe('scheduling setup routes', function () {
       (
         await f.h.request(
           'GET',
-          '/seasons/sea_missing/schedule-settings',
+          '/divisions/sea_missing/schedule-settings',
           undefined,
           105
         )
@@ -343,14 +356,14 @@ describe('scheduling setup routes', function () {
     ).equals(404)
   })
 
-  it('writes no zone to a season with its settings, and supersedes none of its pending requests', async () => {
-    const path = `/seasons/${f.seasonA}/schedule-settings`
+  it('writes no zone to a division with its settings, and supersedes none of its pending requests', async () => {
+    const path = `/divisions/${f.divisionA}/schedule-settings`
     const stored = async (): Promise<string> =>
       (
         await f.h.db
-          .selectFrom('seasons')
+          .selectFrom('divisions')
           .select('timezone')
-          .where('id', '=', f.seasonA)
+          .where('id', '=', f.divisionA)
           .executeTakeFirstOrThrow()
       ).timezone
     const sent = await f.h.request(
@@ -359,9 +372,9 @@ describe('scheduling setup routes', function () {
       {
         kind: 'participation',
         teamId: f.teamB,
-        seasonId: f.seasonA,
-        sender: { kind: 'season', id: f.seasonA },
-        idempotencyKey: 'season-settings-no-zone'
+        divisionId: f.divisionA,
+        sender: { kind: 'division', id: f.divisionA },
+        idempotencyKey: 'division-settings-no-zone'
       },
       101
     )
@@ -369,7 +382,7 @@ describe('scheduling setup routes', function () {
     const { id } = (await sent.json()) as { id: string }
     expect(await stored()).equals('UTC')
     // A zone sent with the settings is not part of them, and is ignored.
-    const saved = await json<SeasonScheduleSettings>(
+    const saved = await json<DivisionScheduleSettings>(
       await f.h.request(
         'PUT',
         path,
@@ -391,19 +404,21 @@ describe('scheduling setup routes', function () {
     ).equals('pending')
   })
 
-  it('reads the chosen seasons still of the league, in the order the setup lists them', async () => {
-    expect(await chosenSeasonIds(f.h.db, f.leagueA)).deep.equals([])
-    // Another league's season is not one of this league's run.
+  it('reads the chosen divisions still of the league, in the order the setup lists them', async () => {
+    expect(await chosenDivisionIds(f.h.db, f.leagueA)).deep.equals([])
+    // Another league's division is not one of this league's run.
     await f.h.db
       .insertInto('league_schedule_setups')
       .values({
         league_id: f.leagueA,
-        season_ids: [f.playoffs, f.seasonB, f.seasonA]
+        division_ids: [f.playoffs, f.divisionB, f.divisionA]
       })
       .execute()
-    const ids = await chosenSeasonIds(f.h.db, f.leagueA)
-    expect(ids).deep.equals([f.playoffs, f.seasonA])
-    expect(ids).deep.equals((await scheduleSetup(f.h.db, f.leagueA)).seasonIds)
+    const ids = await chosenDivisionIds(f.h.db, f.leagueA)
+    expect(ids).deep.equals([f.playoffs, f.divisionA])
+    expect(ids).deep.equals(
+      (await scheduleSetup(f.h.db, f.leagueA)).divisionIds
+    )
   })
 
   it('keeps the fields added from other venues listed, checked or not, until they are removed', async () => {
@@ -420,21 +435,21 @@ describe('scheduling setup routes', function () {
     expect((await read()).addedFieldIds).deep.equals([])
     // Add field chooses a field and adds it to the list.
     const added = await put({
-      seasonIds: [],
+      divisionIds: [],
       fieldIds: [own, unclaimed, other],
       addedFieldIds: [unclaimed, other]
     })
     expect(added.addedFieldIds).deep.equals([unclaimed, other])
     expect(listed(added)).deep.equals([unclaimed, other, own])
     // Unchecked, both stay listed; a save that leaves the list out keeps it.
-    const unchecked = await put({ seasonIds: [], fieldIds: [own] })
+    const unchecked = await put({ divisionIds: [], fieldIds: [own] })
     expect(unchecked.fieldIds).deep.equals([own])
     expect(unchecked.addedFieldIds).deep.equals([unclaimed, other])
     expect(listed(unchecked)).deep.equals([unclaimed, other, own])
     expect(listed(await read())).deep.equals([unclaimed, other, own])
     // Remove takes one off the list.
     const removed = await put({
-      seasonIds: [],
+      divisionIds: [],
       fieldIds: [own],
       addedFieldIds: [other]
     })
@@ -445,20 +460,24 @@ describe('scheduling setup routes', function () {
       const response = await f.h.request(
         'PUT',
         path,
-        { seasonIds: [], fieldIds: [], addedFieldIds },
+        { divisionIds: [], fieldIds: [], addedFieldIds },
         101
       )
       expect(response.status, JSON.stringify(addedFieldIds)).equals(400)
     }
     const unknown = await put({
-      seasonIds: [],
+      divisionIds: [],
       fieldIds: [own],
       addedFieldIds: ['fld_missing', other, other]
     })
     expect(unknown.addedFieldIds).deep.equals([other])
     // Deleted, an unchecked added field is no longer listed, and a chosen
     // one is listed as deleted, not as added.
-    await put({ seasonIds: [], fieldIds: [own, other], addedFieldIds: [other] })
+    await put({
+      divisionIds: [],
+      fieldIds: [own, other],
+      addedFieldIds: [other]
+    })
     await f.h.db
       .updateTable('venue_fields')
       .set({ deleted_at: new Date() })
@@ -470,7 +489,7 @@ describe('scheduling setup routes', function () {
       true
     )
     const resent = await put({
-      seasonIds: [],
+      divisionIds: [],
       fieldIds: [own],
       addedFieldIds: deleted.addedFieldIds
     })
@@ -486,7 +505,7 @@ describe('scheduling setup routes', function () {
       await json<ScheduleSetup>(await f.h.request('PUT', path, body, 101))
     // Both added, the other league's unchecked.
     const open = await put({
-      seasonIds: [],
+      divisionIds: [],
       fieldIds: [own, unclaimed],
       addedFieldIds: [unclaimed, other]
     })
@@ -497,13 +516,13 @@ describe('scheduling setup routes', function () {
       .set({ deleted_at: new Date() })
       .where('id', '=', other)
       .execute()
-    // A season's checkbox resends the list the screen holds, and saves.
+    // A division's checkbox resends the list the screen holds, and saves.
     const toggled = await put({
-      seasonIds: [f.seasonA],
+      divisionIds: [f.divisionA],
       fieldIds: open.fieldIds,
       addedFieldIds: open.addedFieldIds
     })
-    expect(toggled.seasonIds).deep.equals([f.seasonA])
+    expect(toggled.divisionIds).deep.equals([f.divisionA])
     expect(toggled.fieldIds).deep.equals([own, unclaimed])
     expect(toggled.addedFieldIds).deep.equals([unclaimed])
     const stored = await f.h.db
@@ -517,7 +536,7 @@ describe('scheduling setup routes', function () {
       'PUT',
       path,
       {
-        seasonIds: [f.seasonA],
+        divisionIds: [f.divisionA],
         fieldIds: [own, other],
         addedFieldIds: [unclaimed, other]
       },
@@ -527,7 +546,7 @@ describe('scheduling setup routes', function () {
     expect(await chosen.text()).includes('Choose fields that exist')
   })
 
-  it('takes a field removed from the list off every season of the league, keeping the league’s own', async () => {
+  it('takes a field removed from the list off every division of the league, keeping the league’s own', async () => {
     const path = `/leagues/${f.leagueA}/schedule-setup`
     const added = await venue('ven_added', null)
     const own = await venue('ven_mine', f.leagueA)
@@ -535,20 +554,20 @@ describe('scheduling setup routes', function () {
       await f.h.request(
         'PUT',
         path,
-        { seasonIds: [], fieldIds: [], addedFieldIds: [added, own] },
+        { divisionIds: [], fieldIds: [], addedFieldIds: [added, own] },
         101
       )
     )
-    const settingsPath = (season: string): string =>
-      `/seasons/${season}/schedule-settings`
-    for (const season of [f.seasonA, f.playoffs]) {
-      const { settings } = await json<SeasonScheduleSettings>(
-        await f.h.request('GET', settingsPath(season), undefined, 101)
+    const settingsPath = (division: string): string =>
+      `/divisions/${division}/schedule-settings`
+    for (const division of [f.divisionA, f.playoffs]) {
+      const { settings } = await json<DivisionScheduleSettings>(
+        await f.h.request('GET', settingsPath(division), undefined, 101)
       )
       await json(
         await f.h.request(
           'PUT',
-          settingsPath(season),
+          settingsPath(division),
           { ...settings, fieldIds: [added, own] },
           101
         )
@@ -562,7 +581,7 @@ describe('scheduling setup routes', function () {
         'PUT',
         path,
         {
-          seasonIds: [],
+          divisionIds: [],
           fieldIds: [],
           addedFieldIds: [later],
           removedFieldIds: []
@@ -576,7 +595,7 @@ describe('scheduling setup routes', function () {
         'PUT',
         path,
         {
-          seasonIds: [],
+          divisionIds: [],
           fieldIds: [],
           addedFieldIds: [],
           removedFieldIds: [added, own, later]
@@ -584,9 +603,9 @@ describe('scheduling setup routes', function () {
         101
       )
     )
-    for (const season of [f.seasonA, f.playoffs]) {
-      const { settings } = await json<SeasonScheduleSettings>(
-        await f.h.request('GET', settingsPath(season), undefined, 101)
+    for (const division of [f.divisionA, f.playoffs]) {
+      const { settings } = await json<DivisionScheduleSettings>(
+        await f.h.request('GET', settingsPath(division), undefined, 101)
       )
       expect(settings.fieldIds).deep.equals([own])
     }
@@ -599,7 +618,11 @@ describe('scheduling setup routes', function () {
       await f.h.request(
         'PUT',
         path,
-        { seasonIds: [f.seasonA], fieldIds: [field], addedFieldIds: [field] },
+        {
+          divisionIds: [f.divisionA],
+          fieldIds: [field],
+          addedFieldIds: [field]
+        },
         101
       )
     )
@@ -607,12 +630,12 @@ describe('scheduling setup routes', function () {
       await f.h.request('PUT', path, { avoidHeadCoachConflicts: false }, 105)
     )
     expect(saved.avoidHeadCoachConflicts).equals(false)
-    expect(saved.seasonIds).deep.equals([f.seasonA])
+    expect(saved.divisionIds).deep.equals([f.divisionA])
     expect(saved.fieldIds).deep.equals([field])
     expect(saved.addedFieldIds).deep.equals([field])
   })
 
-  it('chooses the league’s seasons and any field in the registry, for a league admin only', async () => {
+  it('chooses the league’s divisions and any field in the registry, for a league admin only', async () => {
     const own = await venue('ven_own', f.leagueA)
     const other = await venue('ven_other', f.leagueB)
     const unclaimed = await venue('ven_none', null)
@@ -623,19 +646,19 @@ describe('scheduling setup routes', function () {
       .set({ deleted_at: new Date() })
       .where('id', '=', gone)
       .execute()
-    await activeTeam('tem_active', f.seasonA)
-    await json(await flag(f.seasonA, f.teamA, true))
+    await activeTeam('tem_active', f.divisionA)
+    await json(await flag(f.divisionA, f.teamA, true))
     const path = `/leagues/${f.leagueA}/schedule-setup`
     expect((await f.h.request('GET', path, undefined, 102)).status).equals(403)
     expect(
-      (await f.h.request('PUT', path, { seasonIds: [], fieldIds: [] }, 102))
+      (await f.h.request('PUT', path, { divisionIds: [], fieldIds: [] }, 102))
         .status
     ).equals(403)
     const first = await json<ScheduleSetup>(
       await f.h.request('GET', path, undefined, 101)
     )
     expect(first).include({ leagueId: f.leagueA })
-    expect(first.seasonIds).deep.equals([])
+    expect(first.divisionIds).deep.equals([])
     expect(first.fields.map(field => field.id)).deep.equals([own])
     expect(first.fields[0]).deep.include({
       name: 'Field 1',
@@ -647,10 +670,12 @@ describe('scheduling setup routes', function () {
       ours: true,
       ownerNames: ['Demo League A']
     })
-    expect(first.seasons.map(season => season.id).sort()).deep.equals(
-      [f.seasonA, f.playoffs].sort()
+    expect(first.divisions.map(division => division.id).sort()).deep.equals(
+      [f.divisionA, f.playoffs].sort()
     )
-    expect(first.seasons.find(season => season.id === f.seasonA)).deep.include({
+    expect(
+      first.divisions.find(division => division.id === f.divisionA)
+    ).deep.include({
       participants: 1,
       exhibitionTeams: 1,
       teams: [
@@ -660,9 +685,9 @@ describe('scheduling setup routes', function () {
       saved: false
     })
     for (const bad of [
-      { seasonIds: [f.seasonB], fieldIds: [] },
-      { seasonIds: 'all', fieldIds: [] },
-      { seasonIds: [''], fieldIds: [] },
+      { divisionIds: [f.divisionB], fieldIds: [] },
+      { divisionIds: 'all', fieldIds: [] },
+      { divisionIds: [''], fieldIds: [] },
       []
     ])
       expect(
@@ -674,7 +699,7 @@ describe('scheduling setup routes', function () {
       const response = await f.h.request(
         'PUT',
         path,
-        { seasonIds: [], fieldIds },
+        { divisionIds: [], fieldIds },
         101
       )
       const text = await response.text()
@@ -688,13 +713,13 @@ describe('scheduling setup routes', function () {
         'PUT',
         path,
         {
-          seasonIds: [f.seasonA, f.seasonA],
+          divisionIds: [f.divisionA, f.divisionA],
           fieldIds: [own, other, unclaimed, waiting]
         },
         101
       )
     )
-    expect(chosen.seasonIds).deep.equals([f.seasonA])
+    expect(chosen.divisionIds).deep.equals([f.divisionA])
     expect(chosen.fieldIds).deep.equals([own, other, unclaimed, waiting])
     // Chosen fields of other venues are listed with the league's, each with
     // whose venue it is.
@@ -746,7 +771,7 @@ describe('scheduling setup routes', function () {
       await f.h.request(
         'PUT',
         path,
-        { seasonIds: [f.seasonA], fieldIds: [waiting] },
+        { divisionIds: [f.divisionA], fieldIds: [waiting] },
         101
       )
     )

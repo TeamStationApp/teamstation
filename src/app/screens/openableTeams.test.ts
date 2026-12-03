@@ -5,7 +5,7 @@ import { openableTeams } from './openableTeams'
 
 const mine = [{ id: 'tem_titan', name: 'Titan Force 11U' }]
 const inSeason = [
-  { id: 'tem_titan', name: 'Titan (season copy)' },
+  { id: 'tem_titan', name: 'Titan (division copy)' },
   { id: 'tem_elmMeadow', name: 'Elm Meadow Impact 11U' }
 ]
 
@@ -15,7 +15,7 @@ describe('which sides of a game open a team', function () {
     expect(found.get('tem_titan')?.name).equals('Titan Force 11U')
   })
 
-  it('opens the opponent when it plays in the same season', function () {
+  it('opens the opponent when it plays in the same division', function () {
     const found = openableTeams(
       [mine, inSeason],
       ['tem_titan', 'tem_elmMeadow']
@@ -23,13 +23,13 @@ describe('which sides of a game open a team', function () {
     expect([...found.keys()]).deep.equals(['tem_titan', 'tem_elmMeadow'])
   })
 
-  it('leaves an opponent from outside the season alone', function () {
+  it('leaves an opponent from outside the division alone', function () {
     // No roster, no page — so its name is a name and the press never happens.
     const found = openableTeams([mine, inSeason], ['tem_titan', 'tem_guests'])
     expect(found.has('tem_guests')).equals(false)
   })
 
-  it('prefers your own copy of a team to the season s', function () {
+  it('prefers your own copy of a team to the division s', function () {
     const found = openableTeams([mine, inSeason], ['tem_titan'])
     expect(found.get('tem_titan')?.name).equals('Titan Force 11U')
   })

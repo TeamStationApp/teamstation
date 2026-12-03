@@ -57,10 +57,10 @@ describe('real event info and guardian attendance', function () {
       )
     })
     await f.h.db
-      .insertInto('season_teams')
-      .values({ season_id: f.seasonA, team_id: f.teamA })
+      .insertInto('division_teams')
+      .values({ division_id: f.divisionA, team_id: f.teamA })
       .onConflict(oc =>
-        oc.columns(['season_id', 'team_id']).doUpdateSet({ active: true })
+        oc.columns(['division_id', 'team_id']).doUpdateSet({ active: true })
       )
       .execute()
     await f.h.db
@@ -69,7 +69,7 @@ describe('real event info and guardian attendance', function () {
         id: gameId,
         home_team_id: f.teamA,
         away_team_id: f.teamB,
-        season_id: f.seasonA,
+        division_id: f.divisionA,
         start_at: new Date(startAt)
       })
       .execute()
@@ -563,7 +563,7 @@ describe('real event info and guardian attendance', function () {
       read.attendees.find(row => row.userId === userIdOfGumbo(101))?.staffRoles
     ).deep.equals(['admin'])
   })
-  it('never defaults a season viewer to an inaccessible participating roster', async () => {
+  it('never defaults a division viewer to an inaccessible participating roster', async () => {
     await seedEventInfo2People(f, gameId)
     const hosted = 'gam_private_guests'
     await f.h.db
@@ -572,7 +572,7 @@ describe('real event info and guardian attendance', function () {
         id: hosted,
         home_team_id: f.teamB,
         away_team_id: f.standaloneTeam,
-        season_id: f.seasonA,
+        division_id: f.divisionA,
         start_at: new Date(startAt)
       })
       .execute()
@@ -697,10 +697,10 @@ describe('real event info and guardian attendance', function () {
       .and.not.includes(id)
     expect(JSON.stringify(visitor)).not.includes('Team dinner')
     expect(JSON.stringify(visitor)).not.includes(body().address)
-    const season = await (
-      await f.h.request('GET', `/events?season=${f.seasonA}&when=all`)
+    const division = await (
+      await f.h.request('GET', `/events?division=${f.divisionA}&when=all`)
     ).json()
-    expect(season.map((row: { id: string }) => row.id)).includes(id)
+    expect(division.map((row: { id: string }) => row.id)).includes(id)
     for (const query of [
       'scope=run',
       'scope=film',
@@ -932,7 +932,7 @@ describe('real event info and guardian attendance', function () {
   })
   it('requires direct membership or direct admin/coach roles for the viewer’s own reply', async () => {
     await seedEventInfo2People(f, gameId)
-    // Inherited season membership, league membership and site admin are insufficient.
+    // Inherited division membership, league membership and site admin are insufficient.
     for (const viewer of [109, 110, 105]) {
       expect((await info(gameId, viewer)).replyUserIds).not.includes(
         userIdOfGumbo(viewer)
@@ -1452,7 +1452,7 @@ describe('real event info and guardian attendance', function () {
     const id = await create()
     const made = await f.h.request('POST', '/teams', {
       name: 'Demo Hawks Copy',
-      parent: { kind: 'season', id: f.seasonA },
+      parent: { kind: 'division', id: f.divisionA },
       locality: {
         city: 'Demo City',
         region: 'Demo Region',
@@ -1470,7 +1470,7 @@ describe('real event info and guardian attendance', function () {
         id: 'gam_info_duplicate',
         home_team_id: target,
         away_team_id: f.teamB,
-        season_id: f.seasonA,
+        division_id: f.divisionA,
         start_at: new Date(startAt),
         end_at: new Date(endAt),
         address: '1 Demo Way',

@@ -645,7 +645,7 @@ export const RECIPES: Record<string, Recipe> = {
       }
     ]
   },
-  // The replay seed's season and team, and the stats tables seed's player
+  // The replay seed's division and team, and the stats tables seed's player
   // and games, whose ids the script reads from the seed's JSON (TEST_SEED).
   'src/app/screens/statsKeys.e2e.ts': async context => {
     seedReplay(context.cwd)

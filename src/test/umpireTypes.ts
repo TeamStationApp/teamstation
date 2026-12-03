@@ -36,29 +36,29 @@ export async function seedUmpireTypes(
 }
 export async function seedUmpireCounts(
   db: Kysely<Database>,
-  season: string,
+  division: string,
   plate = true,
   field = 1,
   optional = 0
 ): Promise<void> {
   await db
-    .insertInto('season_umpire_type_requirements')
+    .insertInto('division_umpire_type_requirements')
     .values([
       {
-        season_id: season,
+        division_id: division,
         type_id: 'uty_plate',
         required_count: plate ? 1 : 0,
         optional_count: 0
       },
       {
-        season_id: season,
+        division_id: division,
         type_id: 'uty_field',
         required_count: field,
         optional_count: optional
       }
     ])
     .onConflict(oc =>
-      oc.columns(['season_id', 'type_id']).doUpdateSet(eb => ({
+      oc.columns(['division_id', 'type_id']).doUpdateSet(eb => ({
         required_count: eb.ref('excluded.required_count'),
         optional_count: eb.ref('excluded.optional_count')
       }))

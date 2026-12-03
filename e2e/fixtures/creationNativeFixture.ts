@@ -53,8 +53,8 @@ async function main(): Promise<void> {
         '/relationship-requests',
         {
           kind: 'participation',
-          sender: { kind: 'season', id: fixture.seasonB },
-          seasonId: fixture.seasonB,
+          sender: { kind: 'division', id: fixture.divisionB },
+          divisionId: fixture.divisionB,
           teamId: fixture.teamA,
           idempotencyKey: 'native-pending-approval'
         },
@@ -77,7 +77,7 @@ async function main(): Promise<void> {
         origin: fixture.h.origin,
         port: address.port,
         teamA: fixture.teamA,
-        seasonA: fixture.seasonA
+        divisionA: fixture.divisionA
       })
     )
     writeFileSync(

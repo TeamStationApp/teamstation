@@ -15,7 +15,7 @@ import { type SearchReach, searchReach } from './reach'
  * What a search reads about its reader alone, whatever was typed, kept for
  * one search socket so that a reader typing a word reads it once and not
  * once a keystroke: their reach (`searchReach`, by `forTeam` and the game's
- * season), the rows they guard (`guardedRows`), what they may see
+ * division), the rows they guard (`guardedRows`), what they may see
  * (`visibleScopes`), what `mayViewFullNames` reads about them
  * (`fullNameGrants`). The groups they follow are not kept: a Follow or
  * Unfollow goes over REST, and the next search must show it, so each search
@@ -38,7 +38,7 @@ export interface ReaderCacheOptions {
 
 /** One reader's reads, as a search asks for them. */
 export interface ReaderReads {
-  reach: (forTeam?: string, forSeason?: string | null) => Promise<SearchReach>
+  reach: (forTeam?: string, forDivision?: string | null) => Promise<SearchReach>
   guarded: () => Promise<string[]>
   scopes: () => Promise<VisibleScopes>
   grants: () => Promise<FullNameGrants>
@@ -87,10 +87,10 @@ export function readerCache(options: ReaderCacheOptions = {}): ReaderCache {
         owner = who
       }
       return {
-        reach: async (forTeam, forSeason) =>
+        reach: async (forTeam, forDivision) =>
           await kept(
-            `reach ${forTeam ?? ''} ${forSeason ?? ''}`,
-            async () => await searchReach(db, actor, forTeam, forSeason)
+            `reach ${forTeam ?? ''} ${forDivision ?? ''}`,
+            async () => await searchReach(db, actor, forTeam, forDivision)
           ),
         guarded: async () =>
           await kept(

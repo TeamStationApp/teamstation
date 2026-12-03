@@ -59,7 +59,7 @@ const paths = [
 })
 run('node', ['src/migrate/requirePostgres18.js'])
 const suites = [
-  'src/server/schedule/seasonParticipantConsent.integration.test.ts',
+  'src/server/schedule/divisionParticipantConsent.integration.test.ts',
   'src/server/schedule/gameApprovals.integration.test.ts',
   'src/server/schedule/batchApproval.integration.test.ts',
   'src/server/schedule/teamSchedulingRoles.integration.test.ts',

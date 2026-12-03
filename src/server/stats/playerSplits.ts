@@ -37,7 +37,7 @@ export interface PlayerSplits {
 
 /**
  * A player's total, split into the rows it is the sum of: by team for a
- * career, by game for a season, a team or a year.
+ * career, by game for a division, a team or a year.
  *
  * Each row is the same arithmetic as the total, over its own lines, so a row
  * exists only where that kind of line exists — a team they only pitched for
@@ -105,7 +105,7 @@ export async function playerSplits(
     const split: StatSplit = {
       teamId: first.teamId,
       teamName: first.teamName,
-      seasonName: latest.seasonName,
+      divisionName: latest.divisionName,
       gameId: by === 'game' ? first.gameId : null,
       startAt: isoOf(latest.startAt),
       opponentName:

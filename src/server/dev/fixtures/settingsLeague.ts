@@ -17,14 +17,14 @@ import {
  * `seedSettingsCleanup3` (`src/test/settingsCleanup3Fixture.ts`) left them,
  * written here as rows under this run's nonce.
  *
- * - Willow Woods, a league its `admin` runs, with the seasons Winter
+ * - Willow Woods, a league its `admin` runs, with the divisions Winter
  *   Weekends (2027) and Spring Playoffs (2028); Winter Wolves plays in both,
  *   is a child of Winter Weekends, and has a scheduled, a live and a final
  *   game against Orchard Owls on 10 April 2027, a practice and a team
  *   meeting that evening, and Ichiro Suzuki (`player`) on its roster.
- * - Demo League B, run by `visitor`, with its season and Orchard Owls.
- * - A standalone season and team, run by `coach`.
- * - Mudcats, the team screen's season either side of the day the world was
+ * - Demo League B, run by `visitor`, with its division and Orchard Owls.
+ * - A standalone division and team, run by `coach`.
+ * - Mudcats, the team screen's division either side of the day the world was
  *   seeded (`teamScheduleGames` in `src/test/teamScheduleFixture.ts`, whose
  *   page answers the legacy runs stubbed), with `slugger` and a full roster,
  *   and `admin` on it, so the schedule feed shows its games.
@@ -97,7 +97,7 @@ const MUDCATS_PLAYERS = [
 
 const DAY = 24 * 60 * 60 * 1000
 
-/** One game of the Mudcats' season, as `teamScheduleGames` lays them out. */
+/** One game of the Mudcats' division, as `teamScheduleGames` lays them out. */
 export interface MudcatsGame {
   opponent: string
   home: boolean
@@ -164,7 +164,7 @@ async function insertLeague(
   return id
 }
 
-async function insertSeason(
+async function insertDivision(
   db: Kysely<Database>,
   values: {
     name: string
@@ -174,10 +174,10 @@ async function insertSeason(
     endsOn: string
   }
 ): Promise<string> {
-  const id = makeId('season')
+  const id = makeId('division')
   const now = new Date()
   await db
-    .insertInto('seasons')
+    .insertInto('divisions')
     .values({
       id,
       name: values.name,
@@ -195,7 +195,7 @@ async function insertSeason(
 
 async function insertTeam(
   db: Kysely<Database>,
-  values: { name: string; league: string | null; parentSeason?: string }
+  values: { name: string; league: string | null; parentDivision?: string }
 ): Promise<string> {
   const id = makeId('team')
   const now = new Date()
@@ -212,10 +212,10 @@ async function insertTeam(
       updated_at: now
     })
     .execute()
-  if (values.parentSeason != null)
+  if (values.parentDivision != null)
     await db
-      .insertInto('season_team_parents')
-      .values({ team_id: id, season_id: values.parentSeason })
+      .insertInto('division_team_parents')
+      .values({ team_id: id, division_id: values.parentDivision })
       .execute()
   return id
 }
@@ -223,7 +223,7 @@ async function insertTeam(
 async function grantAdmin(
   db: Kysely<Database>,
   userId: string,
-  scopeType: 'league' | 'season' | 'team',
+  scopeType: 'league' | 'division' | 'team',
   scopeId: string
 ): Promise<void> {
   await db
@@ -282,7 +282,7 @@ async function insertGame(
   values: {
     home: string
     away: string
-    season: string | null
+    division: string | null
     startAt: Date
     endAt?: Date
     venue: string
@@ -298,7 +298,7 @@ async function insertGame(
       id,
       home_team_id: values.home,
       away_team_id: values.away,
-      season_id: values.season,
+      division_id: values.division,
       start_at: values.startAt,
       end_at: values.endAt ?? null,
       timezone: 'UTC',
@@ -344,28 +344,28 @@ async function seedGroups(
 ): Promise<Record<string, string>> {
   const leagueA = await insertLeague(db, `Willow Woods ${nonce}`)
   const leagueB = await insertLeague(db, `Demo League B ${nonce}`)
-  const seasonA = await insertSeason(db, {
+  const divisionA = await insertDivision(db, {
     name: `Winter Weekends ${nonce}`,
     league: leagueA,
     year: 2027,
     startsOn: '2027-03-01',
     endsOn: '2027-05-31'
   })
-  const playoffs = await insertSeason(db, {
+  const playoffs = await insertDivision(db, {
     name: `Spring Playoffs ${nonce}`,
     league: leagueA,
     year: 2028,
     startsOn: '2028-03-01',
     endsOn: '2028-05-31'
   })
-  const seasonB = await insertSeason(db, {
+  const divisionB = await insertDivision(db, {
     name: `Demo Tournament ${nonce}`,
     league: leagueB,
     year: 2027,
     startsOn: '2027-03-01',
     endsOn: '2027-05-31'
   })
-  const standaloneSeason = await insertSeason(db, {
+  const standaloneDivision = await insertDivision(db, {
     name: `Demo Standalone ${nonce}`,
     league: null,
     year: 2027,
@@ -375,12 +375,12 @@ async function seedGroups(
   const teamA = await insertTeam(db, {
     name: `Winter Wolves ${nonce}`,
     league: leagueA,
-    parentSeason: seasonA
+    parentDivision: divisionA
   })
   const teamB = await insertTeam(db, {
     name: `Orchard Owls ${nonce}`,
     league: leagueB,
-    parentSeason: seasonB
+    parentDivision: divisionB
   })
   const standaloneTeam = await insertTeam(db, {
     name: `Demo Visitors ${nonce}`,
@@ -388,24 +388,24 @@ async function seedGroups(
   })
   for (const [scope, id] of [
     ['league', leagueA],
-    ['season', seasonA],
-    ['season', playoffs],
+    ['division', divisionA],
+    ['division', playoffs],
     ['team', teamA]
   ] as const)
     await grantAdmin(db, people.admin.userId, scope, id)
   for (const [scope, id] of [
     ['league', leagueB],
-    ['season', seasonB],
+    ['division', divisionB],
     ['team', teamB]
   ] as const)
     await grantAdmin(db, people.visitor.userId, scope, id)
-  await grantAdmin(db, people.coach.userId, 'season', standaloneSeason)
+  await grantAdmin(db, people.coach.userId, 'division', standaloneDivision)
   await grantAdmin(db, people.coach.userId, 'team', standaloneTeam)
-  for (const season of [seasonA, playoffs])
+  for (const division of [divisionA, playoffs])
     await db
-      .insertInto('season_teams')
+      .insertInto('division_teams')
       .values({
-        season_id: season,
+        division_id: division,
         team_id: teamA,
         joined_at: new Date('2027-01-01T00:00:00Z'),
         active: true
@@ -422,7 +422,7 @@ async function seedGroups(
     games[name] = await insertGame(db, {
       home: teamA,
       away: teamB,
-      season: seasonA,
+      division: divisionA,
       startAt: EVENING.start,
       endAt: EVENING.end,
       venue: 'Demo Field',
@@ -433,10 +433,10 @@ async function seedGroups(
   return {
     leagueA,
     leagueB,
-    seasonA,
+    divisionA,
     playoffs,
-    seasonB,
-    standaloneSeason,
+    divisionB,
+    standaloneDivision,
     teamA,
     teamB,
     standaloneTeam,
@@ -447,7 +447,7 @@ async function seedGroups(
 }
 
 /**
- * The team screen's season, as rows the page reads through the API: what
+ * The team screen's division, as rows the page reads through the API: what
  * `teamScheduleAnswer` answered the legacy runs.
  */
 async function seedMudcats(
@@ -462,7 +462,7 @@ async function seedMudcats(
     name: `${TEAM_NAME} ${nonce}`,
     league: null
   })
-  const season = await insertSeason(db, {
+  const division = await insertDivision(db, {
     name: `Spring ${nonce}`,
     league: null,
     year: 2026,
@@ -470,14 +470,14 @@ async function seedMudcats(
     endsOn: day(games[games.length - 1].startAt)
   })
   await db
-    .insertInto('season_teams')
-    .values({ season_id: season, team_id: mudcats, active: true })
+    .insertInto('division_teams')
+    .values({ division_id: division, team_id: mudcats, active: true })
     .execute()
   await addMember(db, mudcats, people.admin.userId, false)
   await addMember(db, mudcats, people.slugger.userId, true)
   for (const [first, last] of MUDCATS_PLAYERS)
     await rosterPlayer(db, mudcats, first, last)
-  const ids: Record<string, string> = { mudcats, mudcatsSeason: season }
+  const ids: Record<string, string> = { mudcats, mudcatsDivision: division }
   let lastFinal: string | undefined
   for (const game of games) {
     const opponent = await insertTeam(db, {
@@ -487,7 +487,7 @@ async function seedMudcats(
     const id = await insertGame(db, {
       home: game.home ? mudcats : opponent,
       away: game.home ? opponent : mudcats,
-      season,
+      division,
       startAt: game.startAt,
       venue: game.venue,
       status: game.status,
@@ -497,7 +497,7 @@ async function seedMudcats(
     if (game.status === 'final') lastFinal = id
   }
   // The slugger's line in the last game played, so his Stats tab has a
-  // season to filter by.
+  // division to filter by.
   const gumbo = await ensureGumboId(db, people.slugger.userId)
   await db
     .insertInto('game_player_stats')
@@ -538,7 +538,7 @@ async function seedWatchGame(
   const watchGame = await insertGame(db, {
     home: owls,
     away: eagles,
-    season: null,
+    division: null,
     startAt: EVENING.start,
     endAt: EVENING.end,
     venue: 'Demo Field',

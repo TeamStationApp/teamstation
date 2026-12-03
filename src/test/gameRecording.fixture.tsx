@@ -26,7 +26,7 @@ const game = asGameDetail({
   awayTeamId: 'away',
   homeTeamName: 'Owls',
   awayTeamName: 'Hawks',
-  seasonId: null,
+  divisionId: null,
   startAt: null,
   venue: null,
   status: 'scheduled',

@@ -99,7 +99,7 @@ export interface NewSession {
 }
 
 export interface SessionOptions {
-  /** How long it lasts. A browser gets a month; a Director gets a season. */
+  /** How long it lasts. A browser gets a month; a Director gets a division. */
   days?: number
   /** What this session is, when it is a thing rather than a browser tab. */
   deviceName?: string

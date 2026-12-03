@@ -6,7 +6,7 @@ import { sql } from 'kysely'
 import { after, afterEach, before, beforeEach, describe, it } from 'mocha'
 import WebSocket from 'ws'
 
-import { type SeasonGame, TeamStationClient } from '../../common/api'
+import { type DivisionGame, TeamStationClient } from '../../common/api'
 import {
   GAME_SOCKET_PROTOCOL,
   GameSocket,
@@ -59,7 +59,7 @@ describe('S1: subscribed comes before the schedule read, and a notice during it 
         id: gameId,
         home_team_id: f.teamA,
         away_team_id: f.teamB,
-        season_id: f.seasonA,
+        division_id: f.divisionA,
         start_at: new Date()
       })
       .execute()
@@ -109,7 +109,7 @@ describe('S1: subscribed comes before the schedule read, and a notice during it 
    */
   async function schedule(
     when: 'beforeTheRead' | 'afterTheRead'
-  ): Promise<{ gets: number; seen: SeasonGame | undefined }> {
+  ): Promise<{ gets: number; seen: DivisionGame | undefined }> {
     const token = f.h.tokens.get(101)!
     let gets = 0
     let committing: Promise<void> | undefined
@@ -144,7 +144,7 @@ describe('S1: subscribed comes before the schedule read, and a notice during it 
       token,
       WebSocketImpl: WebSocket as unknown as WebSocketConstructor
     })
-    let seen: SeasonGame | undefined
+    let seen: DivisionGame | undefined
     let loaded!: () => void
     let done = new Promise<void>(resolve => {
       loaded = resolve
@@ -296,7 +296,7 @@ describe('no revision on any read a screen scope uses', function () {
         id: gameId,
         home_team_id: f.teamA,
         away_team_id: f.teamB,
-        season_id: f.seasonA,
+        division_id: f.divisionA,
         start_at: new Date()
       })
       .execute()
@@ -309,7 +309,7 @@ describe('no revision on any read a screen scope uses', function () {
   it('answers each GET the phone caches with no x-teamstation-revision', async function () {
     const reads = [
       '/teams',
-      '/seasons',
+      '/divisions',
       '/me/groups',
       '/me/follows',
       '/users?guardedBy=me',

@@ -13,25 +13,25 @@ export type SponsorSide = 'home' | 'away'
 /**
  * Where a viewer belongs, as written and not carried down: the teams they
  * are a member of or hold a role on (or their guarded child plays on now),
- * and the seasons and leagues they are a member of or hold a role on.
+ * and the divisions and leagues they are a member of or hold a role on.
  *
  * Not carried down, because a league's admin is not associated with each of
- * its teams: only with those of a game in one of the league's own seasons.
+ * its teams: only with those of a game in one of the league's own divisions.
  */
 export interface ViewerAssociation {
   teamIds: ReadonlySet<string>
-  seasonIds: ReadonlySet<string>
+  divisionIds: ReadonlySet<string>
   leagueIds: ReadonlySet<string>
 }
 
-/** What the pick reads of a game: its teams', season's and leagues' ids. */
+/** What the pick reads of a game: its teams', division's and leagues' ids. */
 export interface SponsorGame {
   id: string
   homeTeamId: string
   awayTeamId: string
-  seasonId: string | null
-  /** The league of the game's season, which may be neither team's. */
-  seasonLeagueId: string | null
+  divisionId: string | null
+  /** The league of the game's division, which may be neither team's. */
+  divisionLeagueId: string | null
   /** Each team's own league (`teams.league_id`), which sponsors it. */
   homeLeagueId: string | null
   awayLeagueId: string | null
@@ -49,16 +49,17 @@ export function pickSide(gameId: string, viewerId: string): SponsorSide {
 
 /**
  * The sides a viewer is associated with: a team they belong to; both, for
- * one of the game's season; and a team of the season's league, for one of
+ * one of the game's division; and a team of the division's league, for one of
  * that league.
  */
 export function associatedSides(
   viewer: ViewerAssociation,
   game: SponsorGame
 ): SponsorSide[] {
-  const inSeason = game.seasonId != null && viewer.seasonIds.has(game.seasonId)
+  const inSeason =
+    game.divisionId != null && viewer.divisionIds.has(game.divisionId)
   const inLeague =
-    game.seasonLeagueId != null && viewer.leagueIds.has(game.seasonLeagueId)
+    game.divisionLeagueId != null && viewer.leagueIds.has(game.divisionLeagueId)
   const sides: SponsorSide[] = []
   for (const [side, teamId, leagueId] of [
     ['home', game.homeTeamId, game.homeLeagueId],
@@ -67,7 +68,7 @@ export function associatedSides(
     if (
       viewer.teamIds.has(teamId) ||
       inSeason ||
-      (inLeague && leagueId === game.seasonLeagueId)
+      (inLeague && leagueId === game.divisionLeagueId)
     )
       sides.push(side)
   return sides
@@ -101,15 +102,15 @@ export async function sponsorGame(
 ): Promise<SponsorGame | undefined> {
   const row = await db
     .selectFrom('games')
-    .leftJoin('seasons', 'seasons.id', 'games.season_id')
+    .leftJoin('divisions', 'divisions.id', 'games.division_id')
     .leftJoin('teams as home', 'home.id', 'games.home_team_id')
     .leftJoin('teams as away', 'away.id', 'games.away_team_id')
     .select([
       'games.id as id',
       'games.home_team_id as homeTeamId',
       'games.away_team_id as awayTeamId',
-      'games.season_id as seasonId',
-      'seasons.league_id as seasonLeagueId',
+      'games.division_id as divisionId',
+      'divisions.league_id as divisionLeagueId',
       'home.league_id as homeLeagueId',
       'away.league_id as awayLeagueId'
     ])
@@ -118,7 +119,7 @@ export async function sponsorGame(
   if (row == null) return undefined
   return {
     ...row,
-    seasonLeagueId: row.seasonLeagueId ?? null,
+    divisionLeagueId: row.divisionLeagueId ?? null,
     homeLeagueId: row.homeLeagueId ?? null,
     awayLeagueId: row.awayLeagueId ?? null
   }
@@ -126,7 +127,7 @@ export async function sponsorGame(
 
 /**
  * `ViewerAssociation` of one person, read now, so a membership moved since
- * the last read moves the pick with it. Season and league memberships are
+ * the last read moves the pick with it. Division and league memberships are
  * read across every row of the person, as `visibleScopes` reads them, since
  * a merge leaves them where they were written.
  */
@@ -135,7 +136,7 @@ export async function viewerAssociation(
   userId: string
 ): Promise<ViewerAssociation> {
   const teamIds = new Set<string>()
-  const seasonIds = new Set<string>()
+  const divisionIds = new Set<string>()
   const leagueIds = new Set<string>()
   const roles = await db
     .selectFrom('scope_roles')
@@ -145,8 +146,8 @@ export async function viewerAssociation(
   for (const role of roles)
     (role.scope_type === 'team'
       ? teamIds
-      : role.scope_type === 'season'
-        ? seasonIds
+      : role.scope_type === 'division'
+        ? divisionIds
         : leagueIds
     ).add(role.scope_id)
   const memberships = await db
@@ -156,12 +157,12 @@ export async function viewerAssociation(
     .execute()
   for (const row of memberships) teamIds.add(row.team_id)
   const rows = (await onePerson(db, userId)).userIds
-  const seasons = await db
-    .selectFrom('season_members')
-    .select('season_id')
+  const divisions = await db
+    .selectFrom('division_members')
+    .select('division_id')
     .where('user_id', '=', anyOf(rows))
     .execute()
-  for (const row of seasons) seasonIds.add(row.season_id)
+  for (const row of divisions) divisionIds.add(row.division_id)
   const leagues = await db
     .selectFrom('league_members')
     .select('league_id')
@@ -173,7 +174,7 @@ export async function viewerAssociation(
     await guardedRows(db, userId)
   ))
     teamIds.add(teamId)
-  return { teamIds, seasonIds, leagueIds }
+  return { teamIds, divisionIds, leagueIds }
 }
 
 /** The league whose sponsorship this viewer sees on this game, or null. */

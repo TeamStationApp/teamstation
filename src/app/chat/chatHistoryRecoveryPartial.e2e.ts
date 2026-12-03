@@ -838,7 +838,7 @@ export async function partialRecovery(
         scenario === 'E6'
           ? (await (await asPerson('Hk')).chatConversations()).find(
               row =>
-                row.kind === 'seasonAnnouncements' &&
+                row.kind === 'divisionAnnouncements' &&
                 !row.canPost &&
                 !row.closed
             )
@@ -1131,14 +1131,14 @@ export async function partialRecovery(
       const readerApi = await asPerson('B')
       const readOnly = (await readerApi.chatConversations()).find(
         chat =>
-          chat.kind === 'seasonAnnouncements' && !chat.canPost && !chat.closed
+          chat.kind === 'divisionAnnouncements' && !chat.canPost && !chat.closed
       )
       assert(readOnly != null, 'A genuinely read-only audience is required')
       const reader = await attach('B', 'read-only-recipient')
       await open(reader, readOnly.id)
       await blocked(
         reader,
-        'Only season staff post here. You can react.',
+        'Only division staff post here. You can react.',
         'read-only-blocked.png'
       )
       await close(reader)

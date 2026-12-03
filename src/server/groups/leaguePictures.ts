@@ -7,7 +7,7 @@ import type { SpaceSettings } from '../media/spacesHls'
 
 /**
  * Each league's picture (`leagues.logo_path`), signed, by league id, in one
- * read: what a season with no picture of its own is drawn with
+ * read: what a division with no picture of its own is drawn with
  * (`leaguePictureUrl`). A league without one, or that is gone, has no entry.
  */
 export async function leaguePictures(

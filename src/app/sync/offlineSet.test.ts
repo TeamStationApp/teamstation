@@ -1,7 +1,7 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import type { MyRoles, SeasonGame } from '../../common/api'
+import type { DivisionGame, MyRoles } from '../../common/api'
 import { HttpError } from '../../common/errors'
 import type {
   GameSocketEvent,
@@ -39,7 +39,7 @@ function entry(
     awayTeamId: away,
     started: false,
     schedule: {
-      ...stub<SeasonGame>(),
+      ...stub<DivisionGame>(),
       id,
       startAt: '2026-11-24T18:00:00.000Z'
     },

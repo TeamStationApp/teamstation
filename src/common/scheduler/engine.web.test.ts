@@ -173,7 +173,7 @@ function harness(
   return { options, workers, fetches, logs }
 }
 
-const RUN = input({ seasons: [], fields: [] })
+const RUN = input({ divisions: [], fields: [] })
 
 describe('the web’s scheduler engine', function () {
   it('fetches the checked module once, posts it to one worker, and builds there', async function () {

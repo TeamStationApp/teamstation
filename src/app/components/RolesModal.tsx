@@ -13,7 +13,7 @@ export interface RolesModalProps {
   /** Whose roles are being changed. */
   displayName: string
   /** The level this page administers, which is the only one on offer. */
-  scopeKind: 'league' | 'season' | 'team'
+  scopeKind: 'league' | 'division' | 'team'
   scopeName: string
   /** The roles set on this level itself, which are what Save changes. */
   held: Role[]

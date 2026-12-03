@@ -13,7 +13,7 @@ import { demoLocality, type GroupFixture, groupFixture } from './groupFixtures'
 import { insertFixtureUsers } from './insertFixtureUsers'
 
 /**
- * The guardians-and-roles world, on `groupFixture`'s leagues, seasons and
+ * The guardians-and-roles world, on `groupFixture`'s leagues, divisions and
  * teams, with the media routes mounted and stills already in the Space.
  *
  * Demo Hawks (`teamA`, in Demo Regular of Demo League A) has five players.
@@ -28,19 +28,19 @@ import { insertFixtureUsers } from './insertFixtureUsers'
  * Playoffs, which nobody else here belongs to.
  *
  * Users from `groupFixture`: 101 Babe Ruth (alex@example.com) created and
- * administers League A, its seasons and Demo Hawks; 105 is a site admin.
+ * administers League A, its divisions and Demo Hawks; 105 is a site admin.
  * Every person here who signs in has a session in `h.tokens` and a verified
  * address, so `h.request(…, id)` acts as them and a browser can sign in by
  * code.
  */
 export interface GuardianFixture extends GroupFixture {
   people: {
-    /** Babe Ruth, administrator of the league, its season and the team. */
+    /** Babe Ruth, administrator of the league, its division and the team. */
     admin: number
     /** José Alvarez, site administrator. */
     siteAdmin: number
     /** Mike Trout, coach of Demo Regular. */
-    seasonCoach: number
+    divisionCoach: number
     /** Ichiro, coach of Demo Hawks. */
     teamCoach: number
     /** Owen Miller, assistant of Demo Hawks. */
@@ -188,7 +188,7 @@ async function seed(f: GroupFixture): Promise<GuardianFixture> {
 
   const role = async (
     userId: number,
-    scopeType: 'league' | 'season' | 'team',
+    scopeType: 'league' | 'division' | 'team',
     scopeId: string,
     name: Role
   ): Promise<void> => {
@@ -205,7 +205,7 @@ async function seed(f: GroupFixture): Promise<GuardianFixture> {
       })
       .execute()
   }
-  await role(103, 'season', f.seasonA, 'coach')
+  await role(103, 'division', f.divisionA, 'coach')
   await role(104, 'team', f.teamA, 'coach')
   await role(210, 'team', f.teamA, 'assistant')
   await role(209, 'team', f.teamA, 'scorekeeper')
@@ -251,7 +251,7 @@ async function seed(f: GroupFixture): Promise<GuardianFixture> {
       name: 'Demo Comets',
       idempotencyKey: 'guardian-fixture-second-team',
       locality: demoLocality,
-      parent: { kind: 'season', id: f.playoffs }
+      parent: { kind: 'division', id: f.playoffs }
     },
     101
   )
@@ -298,7 +298,7 @@ async function seed(f: GroupFixture): Promise<GuardianFixture> {
         id: g.id,
         home_team_id: g.home,
         away_team_id: g.away,
-        season_id: f.seasonA,
+        division_id: f.divisionA,
         start_at: g.startAt,
         venue: 'Demo Field',
         status: 'final',
@@ -438,7 +438,7 @@ async function seed(f: GroupFixture): Promise<GuardianFixture> {
     people: {
       admin: 101,
       siteAdmin: 105,
-      seasonCoach: 103,
+      divisionCoach: 103,
       teamCoach: 104,
       assistant: 210,
       scorekeeper: 209,

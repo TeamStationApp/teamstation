@@ -33,13 +33,13 @@ describe('group and inbox client contracts over real HTTP', function () {
     await f?.h.close()
   })
   it('cleans discovery, owned groups and minimal public profiles without granting access', async () => {
-    for (const kind of ['league', 'season', 'team'] as const)
+    for (const kind of ['league', 'division', 'team'] as const)
       expect((await client.discoverGroups(kind, 'Demo')).length).greaterThan(0)
     const own = await client.ownGroups()
-    expect(own.some(group => group.id === f.seasonA)).equals(true)
+    expect(own.some(group => group.id === f.divisionA)).equals(true)
     expect(own.some(group => group.id === f.teamB)).equals(false)
     await client.group({ kind: 'league', id: f.leagueA })
-    await client.group({ kind: 'season', id: f.seasonA })
+    await client.group({ kind: 'division', id: f.divisionA })
     const detail = await client.group({ kind: 'team', id: f.teamA })
     expect(detail.canManage).equals(true)
     expect(asGroupDetail(detail)).deep.equals(detail)
@@ -61,7 +61,7 @@ describe('group and inbox client contracts over real HTTP', function () {
     ).equals(400)
   })
   it('uploads group pictures, reuses catalog objects and keeps independent settings and retry identity', async () => {
-    for (const kind of ['league', 'season', 'team'] as const) {
+    for (const kind of ['league', 'division', 'team'] as const) {
       const group = await client.createGroup({
         kind,
         name: `Demo Picture ${kind}`,
@@ -88,7 +88,7 @@ describe('group and inbox client contracts over real HTTP', function () {
       await client.updateGroup(ref, { picture: { image: accountTestPicture } })
       await afterCommitsSettled()
       expect(f.h.objects.size).equals(before)
-      if (kind !== 'season') {
+      if (kind !== 'division') {
         const changed = { ...demoLocality, city: 'Own Different City' }
         expect(
           (await client.updateGroup(ref, { locality: changed })).locality
@@ -123,11 +123,11 @@ describe('group and inbox client contracts over real HTTP', function () {
       idempotencyKey: 'catalog-team-once'
     })
     expect(saved.imageUrl).includes('/images/catalog/')
-    for (const kind of ['team', 'league', 'season']) {
+    for (const kind of ['team', 'league', 'division']) {
       f.h.controls.failPut = true
       const failed = await f.h.request(
         'POST',
-        `/${kind === 'team' ? 'teams' : kind === 'league' ? 'leagues' : 'seasons'}`,
+        `/${kind === 'team' ? 'teams' : kind === 'league' ? 'leagues' : 'divisions'}`,
         {
           name: 'Failed picture',
           locality: demoLocality,
@@ -168,7 +168,7 @@ describe('group and inbox client contracts over real HTTP', function () {
       {
         operation: 'detach',
         child: { kind: 'team', id: f.teamA },
-        parent: { kind: 'season', id: f.seasonA }
+        parent: { kind: 'division', id: f.divisionA }
       }
     ])
     expect(asParentPreview(preview)).deep.equals(preview)
@@ -197,7 +197,7 @@ describe('group and inbox client contracts over real HTTP', function () {
     const sent = await client.inviteRelationship({
       kind: 'participation',
       teamId: f.teamA,
-      seasonId: f.seasonB,
+      divisionId: f.divisionB,
       sender: { kind: 'team', id: f.teamA },
       idempotencyKey: 'sdk-competition'
     })
@@ -220,32 +220,32 @@ describe('group and inbox client contracts over real HTTP', function () {
         id: 'gam_participation_contract',
         home_team_id: f.teamA,
         away_team_id: f.teamB,
-        season_id: f.seasonB,
+        division_id: f.divisionB,
         start_at: new Date('2027-04-10T19:00:00Z'),
         status: 'scheduled'
       })
       .execute()
-    await client.endParticipation(f.seasonB, f.teamA)
+    await client.endParticipation(f.divisionB, f.teamA)
     expect(
       (await client.group({ kind: 'team', id: f.teamA })).parents
     ).deep.equals(beforeParents)
     expect(
       await f.h.db
         .selectFrom('games')
-        .select(['home_team_id', 'season_id', 'status'])
+        .select(['home_team_id', 'division_id', 'status'])
         .where('id', '=', 'gam_participation_contract')
         .executeTakeFirstOrThrow()
     ).deep.equals({
       home_team_id: f.teamA,
-      season_id: f.seasonB,
+      division_id: f.divisionB,
       status: 'scheduled'
     })
     expect(
       (
         await f.h.db
-          .selectFrom('season_teams')
+          .selectFrom('division_teams')
           .select('active')
-          .where('season_id', '=', f.seasonB)
+          .where('division_id', '=', f.divisionB)
           .where('team_id', '=', f.teamA)
           .executeTakeFirstOrThrow()
       ).active
@@ -253,7 +253,7 @@ describe('group and inbox client contracts over real HTTP', function () {
     const again = await client.inviteRelationship({
       kind: 'participation',
       teamId: f.teamA,
-      seasonId: f.seasonB,
+      divisionId: f.divisionB,
       sender: { kind: 'team', id: f.teamA },
       idempotencyKey: 'sdk-competition'
     })
@@ -262,7 +262,7 @@ describe('group and inbox client contracts over real HTTP', function () {
     const pending = await client.inviteRelationship({
       kind: 'participation',
       teamId: f.teamA,
-      seasonId: f.seasonB,
+      divisionId: f.divisionB,
       sender: { kind: 'team', id: f.teamA },
       idempotencyKey: 'sdk-resend-first'
     })
@@ -333,7 +333,7 @@ describe('group and inbox client contracts over real HTTP', function () {
         custodians: [
           {
             teamId: 'legacyNoCustodian',
-            custodian: { kind: 'season', id: f.seasonB }
+            custodian: { kind: 'division', id: f.divisionB }
           }
         ]
       },

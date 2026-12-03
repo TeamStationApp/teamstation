@@ -16,7 +16,7 @@ import { accountAffiliationsOf } from './accountAffiliations'
 import type { Reader } from './readerNames'
 
 /**
- * `GET /me/affiliations`: the account screen's list of the leagues, seasons
+ * `GET /me/affiliations`: the account screen's list of the leagues, divisions
  * and teams somebody belongs to directly, with how, and the players they
  * guard.
  */
@@ -27,7 +27,7 @@ describe('the account’s affiliations', function () {
   /** Administers League A, and holds nothing of his own under it. */
   const LEAGUE_ADMIN = 104
   /** Coach and assistant of Demo Regular. */
-  const SEASON_STAFF = 301
+  const DIVISION_STAFF = 301
   /** Head coach of Demo Hawks by a role on the team. */
   const HEAD_COACH = 302
   /** Owns Demo Eagles. */
@@ -35,7 +35,7 @@ describe('the account’s affiliations', function () {
   /** Plays on Demo Hawks, and only that. */
   const PLAYER = 304
   /** A member of Demo Regular. */
-  const SEASON_MEMBER = 305
+  const DIVISION_MEMBER = 305
   /** Follows Demo Eagles, and nothing else. */
   const FOLLOWER = 306
   /** Follows Demo Hawks and is a member of it. */
@@ -55,11 +55,11 @@ describe('the account’s affiliations', function () {
     f = await groupFixture()
     const db = f.h.db
     for (const [id, name, into] of [
-      [SEASON_STAFF, 'Sparky Anderson'],
+      [DIVISION_STAFF, 'Sparky Anderson'],
       [HEAD_COACH, 'Tommy Lasorda'],
       [OWNER, 'Walter Alston'],
       [PLAYER, 'Mookie Betts'],
-      [SEASON_MEMBER, 'Sam Fuld'],
+      [DIVISION_MEMBER, 'Sam Fuld'],
       [FOLLOWER, 'Frank Francisco'],
       [FOLLOWING_MEMBER, 'Fred Lynn'],
       [GUARDIAN, 'Freddie Freeman'],
@@ -85,7 +85,7 @@ describe('the account’s affiliations', function () {
     }
     const role = async (
       userId: number,
-      scopeType: 'league' | 'season' | 'team',
+      scopeType: 'league' | 'division' | 'team',
       scopeId: string,
       given: Role,
       headCoach = false
@@ -120,7 +120,7 @@ describe('the account’s affiliations', function () {
     }
     const follow = async (
       userId: number,
-      kind: 'league' | 'season' | 'team',
+      kind: 'league' | 'division' | 'team',
       id: string
     ): Promise<void> => {
       await db
@@ -134,17 +134,17 @@ describe('the account’s affiliations', function () {
     }
 
     await role(LEAGUE_ADMIN, 'league', f.leagueA, 'admin')
-    await role(SEASON_STAFF, 'season', f.seasonA, 'coach')
-    await role(SEASON_STAFF, 'season', f.seasonA, 'assistant')
+    await role(DIVISION_STAFF, 'division', f.divisionA, 'coach')
+    await role(DIVISION_STAFF, 'division', f.divisionA, 'assistant')
     await role(HEAD_COACH, 'team', f.teamA, 'coach', true)
     await member(OWNER, f.teamB, { role: 'owner' })
     await member(PLAYER, f.teamA, { player: true })
     await db
-      .insertInto('season_members')
+      .insertInto('division_members')
       .values({
-        id: makeId('seasonMember'),
-        user_id: userIdOfGumbo(SEASON_MEMBER),
-        season_id: f.seasonA
+        id: makeId('divisionMember'),
+        user_id: userIdOfGumbo(DIVISION_MEMBER),
+        division_id: f.divisionA
       })
       .execute()
     await follow(FOLLOWER, 'team', f.teamB)
@@ -175,11 +175,11 @@ describe('the account’s affiliations', function () {
 
     // The old row is a member of Demo Playoffs and follows League B.
     await db
-      .insertInto('season_members')
+      .insertInto('division_members')
       .values({
-        id: makeId('seasonMember'),
+        id: makeId('divisionMember'),
         user_id: userIdOfGumbo(MERGED_OLD),
-        season_id: f.playoffs
+        division_id: f.playoffs
       })
       .execute()
     await follow(MERGED_OLD, 'league', f.leagueB)
@@ -226,12 +226,12 @@ describe('the account’s affiliations', function () {
     ])
   })
 
-  it('lists the creator of a league, its seasons and a team, leagues first', async () => {
+  it('lists the creator of a league, its divisions and a team, leagues first', async () => {
     const answer = await read(101)
     expect(answer.groups.map(row => [row.kind, row.group.name])).deep.equals([
       ['league', 'Demo League A'],
-      ['season', 'Demo Playoffs'],
-      ['season', 'Demo Regular'],
+      ['division', 'Demo Playoffs'],
+      ['division', 'Demo Regular'],
       ['team', 'Demo Hawks'],
       ['team', 'Demo Hawks']
     ])
@@ -240,11 +240,11 @@ describe('the account’s affiliations', function () {
   })
 
   it('carries each staff flag and the head coach', async () => {
-    expect(rows(await read(SEASON_STAFF))).deep.equals([
+    expect(rows(await read(DIVISION_STAFF))).deep.equals([
       [
-        'season',
+        'division',
         'Demo Regular',
-        ties('season', { roles: ['coach', 'assistant'] })
+        ties('division', { roles: ['coach', 'assistant'] })
       ]
     ])
     expect(rows(await read(HEAD_COACH))).deep.equals([
@@ -263,8 +263,8 @@ describe('the account’s affiliations', function () {
     expect(rows(await read(PLAYER))).deep.equals([
       ['team', 'Demo Hawks', ties('team', { player: true })]
     ])
-    expect(rows(await read(SEASON_MEMBER))).deep.equals([
-      ['season', 'Demo Regular', ties('season', { member: true })]
+    expect(rows(await read(DIVISION_MEMBER))).deep.equals([
+      ['division', 'Demo Regular', ties('division', { member: true })]
     ])
     expect(rows(await read(FOLLOWER))).deep.equals([
       ['team', 'Demo Eagles', ties('team', { following: true })]
@@ -308,7 +308,7 @@ describe('the account’s affiliations', function () {
 
   it('counts a merged account’s ties, but not a follow left on its old row', async () => {
     expect(rows(await read(MERGED))).deep.equals([
-      ['season', 'Demo Playoffs', ties('season', { member: true })]
+      ['division', 'Demo Playoffs', ties('division', { member: true })]
     ])
   })
 

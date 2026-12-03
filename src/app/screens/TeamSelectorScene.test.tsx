@@ -34,7 +34,7 @@ const owls = row({
   id: 'tem_owls',
   name: 'Demo Owls',
   parentNames: ['Demo League A'],
-  seasonNames: ['Demo Regular', 'Demo Fall'],
+  divisionNames: ['Demo Regular', 'Demo Fall'],
   staffNames: ['Ichiro', 'Mike T.']
 })
 const herons = row({
@@ -63,7 +63,7 @@ const custodian = asPublicGroup({
 })
 
 interface Asked {
-  related: Array<{ teamId?: string; seasonId?: string }>
+  related: Array<{ teamId?: string; divisionId?: string }>
   searched: string[]
 }
 
@@ -92,7 +92,7 @@ function api(
       parents: [],
       children: [],
       competingTeams: [],
-      participatingSeasons: [],
+      participatingDivisions: [],
       staff: [],
       games: [],
       canManage: ref.id !== 'tem_herons'
@@ -140,9 +140,9 @@ describe('team selector scene', () => {
 
   it('suggests teams before a search, without the excluded or repeated ones', async () => {
     const { client, asked } = api()
-    await open(client, { anchor: { teamId: 'tem_hawks', seasonId: 'sea_a' } })
+    await open(client, { anchor: { teamId: 'tem_hawks', divisionId: 'sea_a' } })
     expect(asked.related).deep.equals([
-      { teamId: 'tem_hawks', seasonId: 'sea_a' }
+      { teamId: 'tem_hawks', divisionId: 'sea_a' }
     ])
     expect(text()).includes('Choose Away Team')
     expect(text()).includes('Suggested')
@@ -150,7 +150,7 @@ describe('team selector scene', () => {
     expect(
       document.querySelectorAll('[data-testid="team-result-tem_owls"]')
     ).length(1)
-    // Seasons then leagues on the second line, staff on the third.
+    // Divisions then leagues on the second line, staff on the third.
     expect(text()).includes('Demo Regular · Demo Fall · Demo League A')
     expect(
       document.querySelector('[data-testid="team-staff-tem_owls"]')?.textContent
@@ -340,17 +340,17 @@ describe('team selector scene', () => {
     const { client } = api()
     await open(client, { custodians: [] })
     expect(text()).includes(
-      'You need to manage a team or season to create a placeholder.'
+      'You need to manage a team or division to create a placeholder.'
     )
     // The row is there to explain itself, and opens nothing.
     expect(find('Create Placeholder Team')).equals(undefined)
     expect(text()).not.includes('Kept by')
   })
 
-  it('orders custodians: the source team, a team in the game, its season, then any', () => {
+  it('orders custodians: the source team, a team in the game, its division, then any', () => {
     const group = (
       id: string,
-      kind: 'team' | 'season',
+      kind: 'team' | 'division',
       external = false
     ): PublicGroup =>
       asPublicGroup({
@@ -363,24 +363,25 @@ describe('team selector scene', () => {
       })
     const any = group('tem_any', 'team')
     const placeholder = group('tem_placeholder', 'team', true)
-    const season = group('sea_game', 'season')
+    const division = group('sea_game', 'division')
     const participant = group('tem_eagles', 'team')
     const source = group('tem_hawks', 'team')
     expect(
-      orderCustodians([any, placeholder, season, participant, source], {
+      orderCustodians([any, placeholder, division, participant, source], {
         sourceTeamId: 'tem_hawks',
         participantIds: ['tem_eagles'],
-        seasonIds: ['sea_game']
+        divisionIds: ['sea_game']
       }).map(found => found.id)
     ).deep.equals(['tem_hawks', 'tem_eagles', 'sea_game', 'tem_any'])
     expect(
-      orderCustodians([any, season], { participantIds: [], seasonIds: [] }).map(
-        found => found.id
-      )
+      orderCustodians([any, division], {
+        participantIds: [],
+        divisionIds: []
+      }).map(found => found.id)
     ).deep.equals(['tem_any', 'sea_game'])
   })
 
-  it('names a row by where it plays when it has no seasons', () => {
+  it('names a row by where it plays when it has no divisions', () => {
     expect(teamRowContext(herons)).equals('Demo City, Demo Region, US')
     expect(teamRowContext(visitors)).equals('Placeholder')
     expect(teamRowContext(hawks)).equals('')

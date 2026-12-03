@@ -30,7 +30,7 @@ export interface BadgeProps {
  * A short status, read at a glance down a list: `W 4–0`, `1st Place`, `Active`.
  *
  * A win and a loss differ in hue, not only in the letter, because the letter is
- * the thing a parent scanning a season will not stop to read. `live` pulses
+ * the thing a parent scanning a division will not stop to read. `live` pulses
  * nothing and spins nothing — it is simply the one warm colour on an otherwise
  * green screen, which is enough to find it.
  */

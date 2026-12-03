@@ -53,11 +53,11 @@ describe('invitation display snapshots', function () {
       'POST',
       '/game-requests',
       {
-        sender: { kind: 'season', id: f.seasonA },
+        sender: { kind: 'division', id: f.divisionA },
         game: {
           homeTeamId: f.teamA,
           awayTeamId: f.teamB,
-          seasonId: f.seasonA,
+          divisionId: f.divisionA,
           startAt: '2027-04-01T19:00:00Z',
           venue: 'Demo Original Park',
           status: 'scheduled'
@@ -85,7 +85,7 @@ describe('invitation display snapshots', function () {
       (
         await f.h.request(
           'PUT',
-          `/groups/season/${f.seasonA}`,
+          `/groups/division/${f.divisionA}`,
           { name: 'Demo Renamed Regular', timezone: 'America/New_York' },
           101
         )
@@ -105,9 +105,9 @@ describe('invitation display snapshots', function () {
         groups: {
           [`team:${f.teamA}`]: 'Demo Hawks',
           [`team:${f.teamB}`]: 'Demo Eagles',
-          [`season:${f.seasonA}`]: 'Demo Regular'
+          [`division:${f.divisionA}`]: 'Demo Regular'
         },
-        // The terms carry the zone, so no season's is read.
+        // The terms carry the zone, so no division's is read.
         zones: {}
       }
     })
@@ -130,7 +130,7 @@ describe('invitation display snapshots', function () {
         game: {
           homeTeamId: f.teamA,
           awayTeamId: f.teamB,
-          seasonId: f.seasonA,
+          divisionId: f.divisionA,
           startAt: '2027-04-01T19:00:00Z',
           status: 'scheduled',
           notes: 'Field 1',
@@ -239,7 +239,7 @@ describe('invitation display snapshots', function () {
         game: {
           homeTeamId: f.teamA,
           awayTeamId: f.teamB,
-          seasonId: f.seasonA,
+          divisionId: f.divisionA,
           startAt: '2027-04-01T19:00:00Z',
           endAt: '2027-04-01T22:00:00Z',
           timezone: 'America/Los_Angeles',
@@ -344,7 +344,7 @@ describe('invitation display snapshots', function () {
     const game = {
       homeTeamId: f.teamA,
       awayTeamId: f.teamB,
-      seasonId: f.seasonA,
+      divisionId: f.divisionA,
       startAt: '2027-04-01T19:00:00Z',
       venue: 'Demo Park',
       status: 'scheduled'
@@ -424,7 +424,7 @@ describe('invitation display snapshots', function () {
         game: {
           homeTeamId: f.teamA,
           awayTeamId: f.teamB,
-          seasonId: f.seasonA,
+          divisionId: f.divisionA,
           startAt: '2027-04-01T19:00:00Z',
           status: 'scheduled'
         },
@@ -468,7 +468,7 @@ describe('invitation display snapshots', function () {
       .execute()
     const shown = await information(id, 102)
     expect(shown.description).equals(
-      'Babe Ruth from Demo Hawks proposed Demo Eagles at Demo Hawks in Demo Regular, Apr 1, 2027, 7:00 PM (UTC) at Demo Legacy Revision Field, scheduled, Exhibition: Off. Previously Demo Eagles at Demo Hawks, in Demo Regular, Apr 1, 2027, 7:00 PM (UTC), scheduled, Exhibition: Off. This changes neither management parents nor season participation.'
+      'Babe Ruth from Demo Hawks proposed Demo Eagles at Demo Hawks in Demo Regular, Apr 1, 2027, 7:00 PM (UTC) at Demo Legacy Revision Field, scheduled, Exhibition: Off. Previously Demo Eagles at Demo Hawks, in Demo Regular, Apr 1, 2027, 7:00 PM (UTC), scheduled, Exhibition: Off. This changes neither management parents nor division participation.'
     )
     await f.h.db
       .updateTable('teams')
@@ -503,7 +503,7 @@ describe('invitation display snapshots', function () {
                     actions: [
                       {
                         operation: 'attach',
-                        child: { kind: 'season', id: f.standaloneSeason },
+                        child: { kind: 'division', id: f.standaloneDivision },
                         parent: { kind: 'league', id: f.leagueB }
                       }
                     ],
@@ -511,9 +511,9 @@ describe('invitation display snapshots', function () {
                   }
                 : {
                     kind,
-                    sender: { kind: 'season', id: f.seasonB },
+                    sender: { kind: 'division', id: f.divisionB },
                     teamId: f.teamA,
-                    seasonId: f.seasonB,
+                    divisionId: f.divisionB,
                     idempotencyKey: 'snapshot-participation'
                   },
               102
@@ -539,9 +539,9 @@ describe('invitation display snapshots', function () {
       const before = await information(id, user)
       for (const [groupKind, groupId, administrator] of [
         ['team', f.teamA, 101],
-        ['season', f.seasonB, 102],
+        ['division', f.divisionB, 102],
         ['league', f.leagueB, 102],
-        ['season', f.standaloneSeason, 103]
+        ['division', f.standaloneDivision, 103]
       ] as const)
         expect(
           (

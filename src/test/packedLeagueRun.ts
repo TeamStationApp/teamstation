@@ -1,16 +1,16 @@
 import type {
+  EngineDivision,
   EngineField,
-  EngineInput,
-  EngineSeason
+  EngineInput
 } from '../common/autoScheduler/types'
 import type { WeekdayHours } from '../common/venues'
 import type { WindowPeriod } from '../common/windowPeriods'
 
 /**
  * A synthetic league packed to its field time, the shape of a real one with
- * every name invented: six seasons on five fields, one field shared by two
- * seasons, two unlit fields that close at sunset, six managers coaching in
- * two seasons, weekday and weekend maximums, an Easter Saturday and the week
+ * every name invented: six divisions on five fields, one field shared by two
+ * divisions, two unlit fields that close at sunset, six managers coaching in
+ * two divisions, weekday and weekend maximums, an Easter Saturday and the week
  * after it blacked out, and a daylight-saving change on March 14.
  *
  * Settled exactly it gives S1 10, S2 10, S3 12, S4 14, S5 16 and S6 16 games
@@ -111,7 +111,7 @@ const FIELDS: EngineField[] = [
   }
 ]
 
-interface SeasonShape {
+interface DivisionShape {
   name: string
   teams: number
   field: string
@@ -123,7 +123,7 @@ interface SeasonShape {
   hours: WeekdayHours[]
 }
 
-const SHAPES: SeasonShape[] = [
+const SHAPES: DivisionShape[] = [
   {
     name: 'S1',
     teams: 6,
@@ -198,7 +198,7 @@ const SHAPES: SeasonShape[] = [
   }
 ]
 
-/** The teams that share a manager, by season and team number. */
+/** The teams that share a manager, by division and team number. */
 const SHARED: Array<[[number, number], [number, number]]> = [
   [
     [0, 3],
@@ -235,16 +235,16 @@ const BLACKOUTS = [
   '2027-04-02'
 ]
 
-export const teamId = (season: number, team: number): string =>
-  `tem_s${season + 1}t${team}`
+export const teamId = (division: number, team: number): string =>
+  `tem_s${division + 1}t${team}`
 
-/** The synthetic packed league as an engine input, every season in the run. */
+/** The synthetic packed league as an engine input, every division in the run. */
 export function packedLeagueRun(
-  overrides: { seasons?: (season: EngineSeason) => EngineSeason } = {}
+  overrides: { divisions?: (division: EngineDivision) => EngineDivision } = {}
 ): EngineInput {
   const teamNames: Record<string, string> = {}
   const headCoaches: Record<string, string> = {}
-  const seasons = SHAPES.map((shape, s): EngineSeason => {
+  const divisions = SHAPES.map((shape, s): EngineDivision => {
     const participants = Array.from({ length: shape.teams }, (_, t) =>
       teamId(s, t + 1)
     )
@@ -282,7 +282,7 @@ export function packedLeagueRun(
     headCoaches[teamId(sb, tb)] = headCoaches[teamId(sa, ta)]
   return {
     headCoaches,
-    seasons: seasons.map(overrides.seasons ?? (season => season)),
+    divisions: divisions.map(overrides.divisions ?? (division => division)),
     fields: FIELDS.map(field => ({ ...field })),
     bookings: [],
     fixed: [],

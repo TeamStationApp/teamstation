@@ -12,7 +12,7 @@ import { wordsOf } from '../../common/search/match'
  */
 export const HOME_LISTS = 'home.lists'
 export const HOME_TEAMS = 'home.teams'
-export const HOME_SEASONS = 'home.seasons'
+export const HOME_DIVISIONS = 'home.divisions'
 export const HOME_GROUPS = 'home.groups'
 export const HOME_FOLLOWS = 'home.follows'
 export const HOME_GUARDED = 'home.guarded'
@@ -105,7 +105,7 @@ export function candidatesQueryOf(path: string): string {
 const FIXED: Record<string, string> = {
   '/me/home': HOME_LISTS,
   '/teams': HOME_TEAMS,
-  '/seasons': HOME_SEASONS,
+  '/divisions': HOME_DIVISIONS,
   '/me/groups': HOME_GROUPS,
   '/me/follows': HOME_FOLLOWS,
   '/users?guardedBy=me': HOME_GUARDED,

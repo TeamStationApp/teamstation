@@ -92,8 +92,8 @@ describe('the umpire seed statements', function () {
     const { sql, sent } = recorder()
     const fall = await addFallMinors(sql, WORLD, 2)
     expect(fall.games).lengthOf(2)
-    const season = sent[0][1]
-    expect(season).deep.equals([
+    const division = sent[0][1]
+    expect(division).deep.equals([
       fall.fall,
       'lea_1',
       'Fall Minors',
@@ -102,10 +102,10 @@ describe('the umpire seed statements', function () {
       '2038-06-30',
       'America/Los_Angeles'
     ])
-    expect(sent.filter(([text]) => text.includes('season_teams'))).lengthOf(2)
+    expect(sent.filter(([text]) => text.includes('division_teams'))).lengthOf(2)
     const firstGame = JSON.parse(String(sent.at(-2)![1][1]))
     expect(firstGame).deep.include({
-      season_id: fall.fall,
+      division_id: fall.fall,
       notes: null,
       start_at: '2038-04-03T21:00:00.000Z'
     })
@@ -147,8 +147,8 @@ describe('the umpire seed statements', function () {
     expect(sent.map(([text]) => text.split(' where')[0])).deep.equals([
       'delete from umpire_certifications',
       'delete from league_umpires',
-      'delete from season_umpire_type_requirements',
-      'delete from season_umpire_requirements',
+      'delete from division_umpire_type_requirements',
+      'delete from division_umpire_requirements',
       'delete from umpire_levels',
       'delete from umpire_types',
       'update leagues set umpire_management = $1, umpire_credits = $2'

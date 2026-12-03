@@ -27,7 +27,7 @@ export function modalRendererFixture(kind: string): ScoringState {
       homeTeamId: 'home',
       awayTeamName: 'Owls',
       homeTeamName: 'Hawks',
-      seasonId: null,
+      divisionId: null,
       startAt: null,
       venue: null,
       status: 'scheduled',

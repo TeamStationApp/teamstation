@@ -1,7 +1,11 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import { field, input, season } from '../../common/autoScheduler/fixtures.test'
+import {
+  division,
+  field,
+  input
+} from '../../common/autoScheduler/fixtures.test'
 import { buildSchedule, engineResult } from '../../common/scheduler/engine'
 import { deviceInput, type Snapshot } from './snapshot'
 
@@ -13,15 +17,15 @@ const snap = (): Snapshot => ({
   replaceGameIds: [],
   reschedules: [],
   teams: [],
-  seasons: [],
+  divisions: [],
   fields: [field()]
 })
 describe('the input a device searches', () => {
-  it('sends the device tokens for other games, outside teams, seasons and coaches, and its games name only the run’s own', async () => {
+  it('sends the device tokens for other games, outside teams, divisions and coaches, and its games name only the run’s own', async () => {
     const held = snap()
     const engine = {
       ...held.engine,
-      seasons: [season({ regularGames: 1, exhibitionGames: 0 })],
+      divisions: [division({ regularGames: 1, exhibitionGames: 0 })],
       headCoaches: { tem_hawks: 'usr_coach', tem_outside: 'usr_coach' },
       bookings: [
         {
@@ -35,7 +39,7 @@ describe('the input a device searches', () => {
       ],
       weeklyGames: [
         {
-          seasonId: 'sea_other_league',
+          divisionId: 'sea_other_league',
           fieldId: 'fld_other_league',
           teamIds: ['tem_hawks', 'tem_outside'],
           start: Date.parse('2027-03-06T13:00:00Z')
@@ -60,13 +64,13 @@ describe('the input a device searches', () => {
     expect(sent.bookings[0]).includes({ key: 'busy:1' })
     expect(sent.bookings[0].teamIds).deep.equals(['team:1'])
     expect(sent.weeklyGames?.[0]).deep.includes({
-      seasonId: 'season:1',
+      divisionId: 'division:1',
       fieldId: null,
       teamIds: ['tem_hawks', 'team:1']
     })
-    expect(sent.seasons).deep.equals(engine.seasons)
+    expect(sent.divisions).deep.equals(engine.divisions)
     const own = new Set([
-      ...engine.seasons.flatMap(each => [
+      ...engine.divisions.flatMap(each => [
         ...each.participants,
         ...each.exhibitionTeams
       ])

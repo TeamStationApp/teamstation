@@ -122,13 +122,13 @@ export default defineHarness({
         },
         admin.m
       )
-      // The second game, booked through the API as the season.
+      // The second game, booked through the API as the division.
       const sent = (await pageApiOk(admin.m, 'POST', '/game-requests', {
-        sender: { kind: 'season', id: ids.fieldsSeason },
+        sender: { kind: 'division', id: ids.fieldsDivision },
         game: {
           homeTeamId: ids.fieldsTeamComets,
           awayTeamId: ids.fieldsTeamBears,
-          seasonId: ids.fieldsSeason,
+          divisionId: ids.fieldsDivision,
           startAt: SECOND_START,
           endAt: SECOND_END,
           timezone: 'America/New_York',
@@ -207,7 +207,7 @@ export default defineHarness({
       // A completed game on the field, last October.
       const done = `gam_${randomBytes(12).toString('base64url')}`
       await sql(
-        `insert into games (id, home_team_id, away_team_id, season_id, start_at,
+        `insert into games (id, home_team_id, away_team_id, division_id, start_at,
            end_at, timezone, venue, address, latitude, longitude, field_id,
            field_size, status, created_at, updated_at)
          values ($1, $2, $3, $4, '2026-10-10T14:00:00Z', '2026-10-10T16:00:00Z',
@@ -217,7 +217,7 @@ export default defineHarness({
           done,
           ids.gamesTeamFoxes,
           ids.gamesTeamRockets,
-          ids.gamesSeason,
+          ids.gamesDivision,
           named.park,
           ids.gamesField
         ]

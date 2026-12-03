@@ -31,8 +31,8 @@ import { insertFixtureUsers } from './insertFixtureUsers'
 import { seedUmpireTypes } from './umpireTypes'
 
 /**
- * Tess end to end: the group fixture's leagues, seasons and teams with a
- * season of games, a game with two camera angles, an umpire, the Tess routes
+ * Tess end to end: the group fixture's leagues, divisions and teams with a
+ * division of games, a game with two camera angles, an umpire, the Tess routes
  * answering from a scripted model, and dictation that hears one sentence.
  *
  * Demo Hawks is two teams here: the account harness's own and the group
@@ -166,7 +166,7 @@ function standingsOf(origin: string): string {
  */
 function gameAgainstEagles(
   teamA: string,
-  seasonA: string,
+  divisionA: string,
   day: number,
   month: 'May' | 'June'
 ): Record<string, unknown> {
@@ -180,7 +180,7 @@ function gameAgainstEagles(
           startAt: `${date}T10:00:00-07:00`,
           opponent: { name: 'Demo Eagles' },
           side: 'home',
-          seasonId: seasonA,
+          divisionId: divisionA,
           venue: 'Demo Field'
         }
       ]
@@ -205,14 +205,14 @@ const NEWSLETTER = Array.from(
 /** The scripted model's answers, by what the person said. */
 export function tessScript(fixture: {
   teamA: string
-  seasonA: string
+  divisionA: string
   may3: string
   scheduled: string
   links: TessFixture['links']
   players: TessFixture['players']
   origin: () => string
 }): ScriptEntry[] {
-  const { teamA, seasonA, may3, scheduled, links, players, origin } = fixture
+  const { teamA, divisionA, may3, scheduled, links, players, origin } = fixture
   return [
     {
       // Two reads, each after a thought, then the answer: streamed, so the
@@ -288,7 +288,7 @@ export function tessScript(fixture: {
       rounds: [
         tool(
           'confirmChange',
-          gameAgainstEagles(teamA, seasonA, 15, 'May'),
+          gameAgainstEagles(teamA, divisionA, 15, 'May'),
           'I can add that game for you.'
         ),
         text('Hold Confirm under the table to add the game.')
@@ -303,15 +303,15 @@ export function tessScript(fixture: {
           [
             {
               name: 'confirmChange',
-              input: gameAgainstEagles(teamA, seasonA, 22, 'May')
+              input: gameAgainstEagles(teamA, divisionA, 22, 'May')
             },
             {
               name: 'confirmChange',
-              input: gameAgainstEagles(teamA, seasonA, 29, 'May')
+              input: gameAgainstEagles(teamA, divisionA, 29, 'May')
             },
             {
               name: 'confirmChange',
-              input: gameAgainstEagles(teamA, seasonA, 5, 'June')
+              input: gameAgainstEagles(teamA, divisionA, 5, 'June')
             }
           ],
           'I can schedule those three games.'
@@ -383,7 +383,7 @@ export function tessScript(fixture: {
     {
       // Slower still, for the queue: a piece every 400 ms for over a minute,
       // long enough to queue, remove and edit messages under it.
-      match: /write the season newsletter/i,
+      match: /write the division newsletter/i,
       rounds: [{ ...text(NEWSLETTER), delayMs: 400 }]
     },
     {
@@ -391,7 +391,7 @@ export function tessScript(fixture: {
       rounds: [
         tool(
           'confirmChange',
-          gameAgainstEagles(teamA, seasonA, 12, 'June'),
+          gameAgainstEagles(teamA, divisionA, 12, 'June'),
           'I can add that game for you.'
         ),
         text('Hold Confirm under the table to add the game on 12 June.')
@@ -631,12 +631,12 @@ export async function tessFixture(
         })
         .execute()
     }
-    const season = f.seasonA
+    const division = f.divisionA
     await db
-      .insertInto('season_teams')
+      .insertInto('division_teams')
       .values(
         [f.teamA, f.teamB].map(team => ({
-          season_id: season,
+          division_id: division,
           team_id: team,
           active: true
         }))
@@ -652,7 +652,7 @@ export async function tessFixture(
           id: finals[index],
           home_team_id: home ? f.teamA : f.teamB,
           away_team_id: home ? f.teamB : f.teamA,
-          season_id: f.seasonA,
+          division_id: f.divisionA,
           start_at: saturday(index),
           end_at: new Date(saturday(index).getTime() + 2 * 3600_000),
           timezone: 'UTC',
@@ -670,7 +670,7 @@ export async function tessFixture(
         id: may3,
         home_team_id: f.teamA,
         away_team_id: f.teamB,
-        season_id: f.seasonA,
+        division_id: f.divisionA,
         start_at: new Date('2027-05-03T18:00:00Z'),
         end_at: new Date('2027-05-03T20:00:00Z'),
         timezone: 'UTC',
@@ -687,7 +687,7 @@ export async function tessFixture(
         id: scheduled,
         home_team_id: f.teamA,
         away_team_id: f.teamB,
-        season_id: f.seasonA,
+        division_id: f.divisionA,
         start_at: new Date('2027-05-22T18:00:00Z'),
         end_at: new Date('2027-05-22T20:00:00Z'),
         timezone: 'UTC',
@@ -752,7 +752,7 @@ export async function tessFixture(
     model.setScript(
       tessScript({
         teamA: f.teamA,
-        seasonA: f.seasonA,
+        divisionA: f.divisionA,
         may3,
         scheduled,
         links,

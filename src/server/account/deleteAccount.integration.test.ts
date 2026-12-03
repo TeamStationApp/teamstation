@@ -817,7 +817,7 @@ describe('deleting an account', function () {
         id: 'gam_deleteSlotNotice',
         home_team_id: 'tem_slotHome',
         away_team_id: 'tem_slotAway',
-        season_id: null,
+        division_id: null,
         start_at: new Date('2030-03-03T00:00:00Z'),
         end_at: new Date('2030-03-03T02:00:00Z'),
         timezone: 'America/Los_Angeles'
