@@ -3330,10 +3330,14 @@ export function ConversationScreen(
           onScroll={event => {
             const { x = 0, y } = event.nativeEvent.contentOffset
             const previous = gestureOffset.current
-            // Web motion is observed before RNW throttles notifications. Native
+            // Web motion is observed before RNW throttles notifications. iOS
             // packets still cancel on actual motion or uncertain coordinates.
+            // Android reports a reader's drag, fling or wheel by its begin
+            // callbacks; an offset alone there is the list moving itself, as
+            // when it holds the rows still for an older page.
             if (
               Platform.OS !== 'web' &&
+              Platform.OS !== 'android' &&
               (!Number.isFinite(x) ||
                 !Number.isFinite(y) ||
                 x !== previous.x ||
@@ -3353,6 +3357,8 @@ export function ConversationScreen(
             rememberNativeScroll(event, 'momentum')
           }}
           onMomentumScrollBegin={() => {
+            // A wheel starts no drag on Android, only this momentum.
+            if (Platform.OS === 'android') gestureGeneration.current += 1
             if (
               Platform.OS !== 'web' &&
               mounted.current &&
