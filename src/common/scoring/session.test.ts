@@ -23,6 +23,7 @@ import { asGumboPlay, type CurrentPlay, type GumboPlay } from '../gumboPlay'
 import type { ScoringAction } from './actions'
 import { comparablePlay } from './comparable'
 import { PlayFolder } from './document'
+import { BASEBALL_GAME_RULES } from './gameRules'
 import { recordOf, storedRecordOf } from './gumbo'
 import { errorCredits, lineScore } from './linescore'
 import { addPlayer } from './lineup'
@@ -286,7 +287,12 @@ class Clock {
   }
 }
 
-const context = { gamePk: 'g1', teams: TEAMS, setup: setupOf(game()) }
+const context = {
+  gamePk: 'g1',
+  teams: TEAMS,
+  setup: setupOf(game()),
+  rules: BASEBALL_GAME_RULES
+}
 const ball: ScoringAction = { type: 'pitch', call: 'B' }
 const strike: ScoringAction = { type: 'pitch', call: 'C' }
 
@@ -4648,7 +4654,7 @@ describe('a scoring session that waits only for a pitcher (U15)', function () {
     for (const position of POSITIONS)
       if (!positions.includes(position))
         setup.sides.home.defense[position] = null
-    return { gamePk: 'g1', teams: TEAMS, setup }
+    return { gamePk: 'g1', teams: TEAMS, setup, rules: BASEBALL_GAME_RULES }
   }
 
   it('takes a pitch with only a pitcher on the field', async () => {
@@ -4683,7 +4689,7 @@ describe('a scoring session after the defense is cleared (U35)', function () {
     const session = await ScoringSession.open(
       new FakeStore(),
       'g1',
-      { gamePk: 'g1', teams: TEAMS, setup },
+      { gamePk: 'g1', teams: TEAMS, setup, rules: BASEBALL_GAME_RULES },
       { ...new Clock().options, requireCurrentSetup: true }
     )
     const cleared = setupOf(game())

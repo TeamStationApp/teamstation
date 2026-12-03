@@ -1,4 +1,5 @@
 import type { RunnerReason, ScoringAction, Trajectory } from './actions'
+import type { GameRulesForGame } from './gameRules'
 import {
   addPlayer,
   applyRoster,
@@ -171,14 +172,18 @@ export const CAUGHT_BALL_RETURN_OUT_REASONS = [
 
 /**
  * The reasons a scorer chooses from for a runner who moved between pitches,
- * or, with `caughtBall`, for one put out back at his base on a caught ball.
+ * or, with `caughtBall`, for one put out back at his base on a caught ball,
+ * in a game played under `rules`. No rule changes the lists yet.
  */
-export function runnerReasons(move: {
-  decision?: 'safe' | 'out'
-  from: number
-  to: number
-  caughtBall?: boolean
-}): readonly string[] {
+export function runnerReasons(
+  move: {
+    decision?: 'safe' | 'out'
+    from: number
+    to: number
+    caughtBall?: boolean
+  },
+  rules: GameRulesForGame
+): readonly string[] {
   if (move.decision === 'safe') return ADVANCE_SAFE_REASONS
   if (move.from !== move.to) return ADVANCE_OUT_REASONS
   return move.caughtBall === true
@@ -210,13 +215,14 @@ export const GROUND_OUTS: readonly string[] = ['Ground Out', 'Out at First']
 
 /**
  * Whether `id` can field a ball: a player on defense, or a stand-in at a
- * position nobody plays.
+ * position of the game (`positions`) nobody plays.
  */
 export function canField(
   defense: Readonly<Partial<Record<Position, { id: number } | null>>>,
-  id: FielderRef
+  id: FielderRef,
+  positions: readonly Position[]
 ): boolean {
-  if (isPosition(id)) return defense[id] == null
+  if (isPosition(id)) return positions.includes(id) && defense[id] == null
   return Object.values(defense).some(player => player?.id === id)
 }
 

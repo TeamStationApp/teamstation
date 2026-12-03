@@ -27,6 +27,7 @@ import {
   type ExistingRosterPlayer,
   PLAYER_POSITIONS as STORED_POSITIONS
 } from '../../common/playerSettings'
+import { rulesOf } from '../../common/scoring/gameRules'
 import { pitchThrown } from '../../common/scoring/lineup'
 import { withoutReaderNames } from '../../common/scoring/readerNames'
 import { gameRosterEntries } from '../../common/scoring/rosterAvailability'
@@ -108,8 +109,9 @@ import { editRosterRows, lineupQrOffer } from './scoringRosterEdit'
 import { baseIds, battingSide } from './scoringSelectors'
 import { ScoringError, ScoringSheetHeight } from './ScoringSheet'
 import {
+  ALL_POSITIONS,
   type Position,
-  POSITIONS,
+  positionsFor,
   type ScoringSessionState,
   type ScoringState,
   type Side
@@ -607,7 +609,7 @@ export function RosterEditor({
                 0,
                 gumboId
               )
-            for (const position of POSITIONS)
+            for (const position of ALL_POSITIONS)
               if (
                 old.defense[position] === gumboId &&
                 team.defense[position] == null
@@ -861,7 +863,8 @@ export function RosterEditor({
   const clearDefense = (): void => {
     edit(next => {
       const field = next.liveData.boxscore.teams[side].defense
-      for (const position of POSITIONS) field[position] = null
+      for (const position of positionsFor(rulesOf(next).rules))
+        field[position] = null
     })
   }
   const validation = rosterError(
@@ -1232,6 +1235,7 @@ export function RosterEditor({
             {defense && (
               <DefensiveField
                 defense={team.defense}
+                positions={positionsFor(rulesOf(state.session).rules)}
                 compact={height < 500}
                 display={fieldName}
                 // Short on the card, in full to a screen reader.
@@ -1242,7 +1246,7 @@ export function RosterEditor({
                   if (!team.players.includes(player)) return
                   edit(next => {
                     const field = next.liveData.boxscore.teams[side].defense
-                    const from = POSITIONS.find(p => field[p] === player)
+                    const from = ALL_POSITIONS.find(p => field[p] === player)
                     if (from === position) return
                     // A fielder dropped on another position swaps with the
                     // man there; a roster card replaces him.

@@ -15,6 +15,7 @@ import { memoryStore, type ScoringSource } from '../app/scoring/scoringSource'
 import { type Position, POSITIONS } from '../app/scoring/scoringTypes'
 import { ThemeProvider } from '../app/theme/ThemeContext'
 import { asGameDetail, asRosterEntry, TeamStationClient } from '../common/api'
+import { BASEBALL_GAME_RULES } from '../common/gameRules/forGame'
 import { shortName } from '../common/names'
 import { freshGame } from '../common/scoring/rules'
 import { ScoringSession } from '../common/scoring/session'
@@ -104,7 +105,13 @@ const source: ScoringSource = {
     ScoringSession.start(
       memoryStore(),
       game.id,
-      freshGame(game.id, initial.gameData.teams, setupOf(initial)),
+      freshGame(
+        game.id,
+        initial.gameData.teams,
+        setupOf(initial),
+        undefined,
+        BASEBALL_GAME_RULES
+      ),
       { requireCurrentSetup: true }
     )
 }

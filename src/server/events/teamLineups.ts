@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 
 import type { Kysely } from 'kysely'
 
+import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
 import type { CurrentPlay, GumboPlay } from '../../common/gumboPlay'
 import { recordOf } from '../../common/scoring/gumbo'
 import {
@@ -55,7 +56,8 @@ export async function lineupContext(
       away: { id: game.away_team_id, name: nameOf(game.away_team_id) },
       home: { id: game.home_team_id, name: nameOf(game.home_team_id) }
     },
-    fenceDistanceFt: await fenceDistanceFor(db, game.id)
+    fenceDistanceFt: await fenceDistanceFor(db, game.id),
+    rules: BASEBALL_GAME_RULES
   }
 }
 
@@ -335,22 +337,26 @@ export function defaultOf(raw: unknown): StoredDefaultLineup | null {
   }
 }
 
-/** Each person of a stored lineup, through `turn`. */
+/**
+ * Each person of a stored lineup, through `turn`. A position the lineup has
+ * no key for, or holds `undefined` at, stays absent.
+ */
 function mapLineup<From, To>(
   lineup: {
     batters: From[]
-    defense: Record<Position, From | null>
+    defense: Partial<Record<Position, From | null>>
   },
   turn: (person: From) => To
-): { batters: To[]; defense: Record<Position, To | null> } {
+): { batters: To[]; defense: Partial<Record<Position, To | null>> } {
   return {
     batters: lineup.batters.map(turn),
     defense: Object.fromEntries(
-      Object.entries(lineup.defense).map(([position, person]) => [
-        position,
-        person == null ? null : turn(person)
-      ])
-    ) as Record<Position, To | null>
+      Object.entries(lineup.defense).flatMap(([position, person]) =>
+        person === undefined
+          ? []
+          : [[position, person == null ? null : turn(person)]]
+      )
+    )
   }
 }
 

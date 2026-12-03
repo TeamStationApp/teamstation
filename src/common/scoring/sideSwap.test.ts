@@ -4,6 +4,7 @@ import { describe, it } from 'mocha'
 import { game, TEAMS } from '../../test/scoringGames'
 import type { CurrentPlay, GumboPlay } from '../gumboPlay'
 import type { LineupAction, ScoringAction } from './actions'
+import { BASEBALL_GAME_RULES } from './gameRules'
 import {
   recordOf,
   replayPlays,
@@ -37,7 +38,12 @@ class Store implements EventStore {
   }
 }
 
-const context = { gamePk: 'g1', teams: TEAMS, setup: setupOf(game()) }
+const context = {
+  gamePk: 'g1',
+  teams: TEAMS,
+  setup: setupOf(game()),
+  rules: BASEBALL_GAME_RULES
+}
 const exchanged = (setup: GameSetup): GameSetup => ({
   ...setup,
   sides: { home: setup.sides.away, away: setup.sides.home }
@@ -46,7 +52,8 @@ const exchanged = (setup: GameSetup): GameSetup => ({
 const swappedContext = {
   gamePk: 'g1',
   teams: { home: TEAMS.away, away: TEAMS.home },
-  setup: exchanged(context.setup)
+  setup: exchanged(context.setup),
+  rules: BASEBALL_GAME_RULES
 }
 
 /** The at-bat a session leaves open after these actions. */

@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, it } from 'mocha'
 
 import type { TeamStationClient } from '../../common/api'
 import { HttpError } from '../../common/errors'
+import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
 import { PlayFolder } from '../../common/scoring/document'
 import { withReaderNames } from '../../common/scoring/readerNames'
 import type { StoredGame } from '../../common/scoring/session'
@@ -219,7 +220,12 @@ describe('concurrent scoring saved-play checks', function () {
   it('replays saved actions independently of both screen summaries', async function () {
     const initial = game()
     const setup = setupOf(initial)
-    rig.savedContext = { gamePk: 'g1', teams: TEAMS, setup }
+    rig.savedContext = {
+      gamePk: 'g1',
+      teams: TEAMS,
+      setup,
+      rules: BASEBALL_GAME_RULES
+    }
     rig.savedSummary = ConcurrentScoringRig.prototype.savedSummary.bind(rig)
     const old = rig.savedSummary({ plays: [], currentPlay: null })
     const state = after(initial, ball)
@@ -249,7 +255,12 @@ describe('concurrent scoring saved-play checks', function () {
   it('compares the authorized spoken player names rather than the field labels', function () {
     const initial = game()
     const setup = setupOf(initial)
-    rig.savedContext = { gamePk: 'g1', teams: TEAMS, setup }
+    rig.savedContext = {
+      gamePk: 'g1',
+      teams: TEAMS,
+      setup,
+      rules: BASEBALL_GAME_RULES
+    }
     rig.savedSummary = ConcurrentScoringRig.prototype.savedSummary.bind(rig)
     const state = after(initial, ball)
     const saved: StoredGame = {

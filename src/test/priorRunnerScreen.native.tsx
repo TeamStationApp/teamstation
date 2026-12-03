@@ -8,6 +8,7 @@ import { scoringClock } from '../app/scoring/scoringClock'
 import { ScoringScreen } from '../app/scoring/ScoringScreen'
 import { ThemeProvider } from '../app/theme/ThemeContext'
 import { TeamStationClient } from '../common/api'
+import { BASEBALL_GAME_RULES } from '../common/gameRules/forGame'
 import { storedRecordOf } from '../common/scoring/gumbo'
 import { baseIds } from '../common/scoring/lineup'
 import { ScoringSession } from '../common/scoring/session'
@@ -119,7 +120,8 @@ export function Root(): React.ReactElement {
                           {
                             gamePk: game.gameId,
                             teams: game.opening.gameData.teams,
-                            setup: setupOf(game.opening)
+                            setup: setupOf(game.opening),
+                            rules: BASEBALL_GAME_RULES
                           },
                           { setTimer: () => null, clearTimer: () => undefined }
                         )

@@ -4,6 +4,7 @@ import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
 
 import { modalFixture } from '../../../e2e/fixtures/scoringModalsFixture'
+import { BASEBALL_GAME_RULES } from '../../common/scoring/gameRules'
 import {
   recordOf,
   replayPlays,
@@ -406,7 +407,8 @@ async function main(): Promise<void> {
         away: { id: 'away', name: 'Owls' },
         home: { id: 'home', name: 'Hawks' }
       },
-      setup
+      setup,
+      rules: BASEBALL_GAME_RULES
     })
     assert.deepEqual(result.problems, [])
     return result.state

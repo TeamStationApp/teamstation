@@ -35,10 +35,10 @@ import {
 } from '../../common/scoring/rules'
 import { applyAction } from '../../common/scoring/session'
 import {
+  ALL_POSITIONS,
   fenceOf,
   type GameState,
-  type Position,
-  POSITIONS
+  type Position
 } from '../../common/scoring/state'
 import { fieldingLocation } from '../field/fieldingLocation'
 import { BASES } from '../field/fieldModel'
@@ -289,7 +289,7 @@ function decide(
       return {
         ask: {
           question: 'Who made the error?',
-          options: POSITIONS.flatMap(position => {
+          options: ALL_POSITIONS.flatMap(position => {
             const ref = defense[position]
             return ref == null
               ? []
@@ -334,7 +334,7 @@ const COVERS: Partial<Record<Destination, 'C' | '3B' | '1B'>> = {
  */
 function secondCover(
   fielder: number | undefined,
-  at: (position: (typeof POSITIONS)[number]) => number | undefined
+  at: (position: Position) => number | undefined
 ): '2B' | 'SS' {
   return fielder != null && (fielder === at('SS') || fielder === at('3B'))
     ? '2B'
@@ -345,7 +345,7 @@ function secondCover(
 function coverAt(
   to: Destination,
   fielder: number | undefined,
-  at: (position: (typeof POSITIONS)[number]) => number | undefined
+  at: (position: Position) => number | undefined
 ): 'C' | '1B' | '2B' | '3B' | 'SS' | undefined {
   if (to === '2B') return secondCover(fielder, at)
   return COVERS[to]
@@ -500,9 +500,7 @@ function placeSaid(transcript: string): boolean {
  * Each fielder as the words name him, and the base an infielder is named by
  * when a ball is hit to him ("pops out to second").
  */
-const FIELDER_NOUNS: ReadonlyArray<
-  [string, (typeof POSITIONS)[number], string?]
-> = [
+const FIELDER_NOUNS: ReadonlyArray<[string, Position, string?]> = [
   ['catcher', 'C'],
   ['pitcher', 'P'],
   ['first baseman', '1B', 'first'],
@@ -780,7 +778,7 @@ export function sentenceDefaults(
       const fieldedBy =
         next.fielder == null
           ? groundFielder(transcript)
-          : POSITIONS.find(place => defense[place]?.id === next.fielder)
+          : ALL_POSITIONS.find(place => defense[place]?.id === next.fielder)
       const reach = grounder ? NEAR : INFIELD_REACH
       if (
         next.depth != null &&
@@ -803,7 +801,7 @@ export function sentenceDefaults(
       // is the model's guess: the play finds its own.
       if (
         next.fielder != null &&
-        !POSITIONS.some(place => defense[place]?.id === next.fielder) &&
+        !ALL_POSITIONS.some(place => defense[place]?.id === next.fielder) &&
         !namedFielder(game, transcript, next.fielder)
       )
         delete next.fielder
@@ -1080,7 +1078,7 @@ interface BaseOut {
   /** Where the words of it start. */
   at: number
   /** The fielder the words say made it, by position; else the ball's. */
-  by?: (typeof POSITIONS)[number]
+  by?: Position
   /** The words say he threw there. */
   thrown: boolean
 }
@@ -1091,8 +1089,8 @@ function clauseBefore(transcript: string, at: number): string {
 }
 
 /** The fielder a clause names by position, the last one said. */
-function fielderIn(clause: string): (typeof POSITIONS)[number] | undefined {
-  let found: { at: number; position: (typeof POSITIONS)[number] } | undefined
+function fielderIn(clause: string): Position | undefined {
+  let found: { at: number; position: Position } | undefined
   for (const [noun, position] of FIELDER_NOUNS)
     for (const match of clause.matchAll(new RegExp(`\\b(?:${noun})\\b`, 'gi')))
       if (found == null || match.index > found.at)
@@ -1229,8 +1227,7 @@ function baseOuts(
   const defense = atBall.liveData.linescore.defense
   const offense = atBall.liveData.linescore.offense
   const on = [offense.first?.id, offense.second?.id, offense.third?.id]
-  const at = (position: (typeof POSITIONS)[number]): number | undefined =>
-    defense[position]?.id
+  const at = (position: Position): number | undefined => defense[position]?.id
   const sentence = [...actions]
   const outs: ScoringAction[] = []
   for (const out of said) {
@@ -1980,7 +1977,7 @@ function explicitChoice(
     calls.filter(c => c.out).length < 3 - game.liveData.linescore.outs
   )
     return actions
-  const idOf = (position: (typeof POSITIONS)[number]): number | undefined =>
+  const idOf = (position: Position): number | undefined =>
     game.liveData.linescore.defense[position]?.id
   const route = chainOf([ball.fielder, ...receiversSaid(words).all.map(idOf)])
   let cursor = 0
@@ -2114,7 +2111,7 @@ function choiceRelayLocations(
               ? (action.runnerLocation ?? BASES[destinationBase(action.to) % 4])
               : (positions.get(id) ?? BASES[0])
           if (hop === 0) return positions.get(id) ?? BASES[0]
-          const position = POSITIONS.find(
+          const position = ALL_POSITIONS.find(
             p => game.liveData.linescore.defense[p]?.id === id
           )
           const base =
@@ -2174,7 +2171,7 @@ function choiceRelayLocations(
 /** Where a ground ball or a bunt was hit, said as "to third" or "to short". */
 const GROUND_WORD =
   'ground(?:er| ?ball)?|grabber|chopper|roller|hopper|bunt(?:s|ed)?|sacrifice(?: bunt)?|sac bunt|tapper|tapped'
-const GROUND_AT: Record<string, (typeof POSITIONS)[number]> = {
+const GROUND_AT: Record<string, Position> = {
   shortstop: 'SS',
   short: 'SS',
   pitcher: 'P',
@@ -2191,9 +2188,7 @@ const GROUND_AT: Record<string, (typeof POSITIONS)[number]> = {
  * The infielder a ground ball was hit to, from the words. A throw's "to
  * first" and a runner's "to third" are not where the ball was hit.
  */
-function groundFielder(
-  transcript: string
-): (typeof POSITIONS)[number] | undefined {
+function groundFielder(transcript: string): Position | undefined {
   const match = new RegExp(
     `\\b(?:${GROUND_WORD})\\b(?:(?!\\b(?:and|but|he|she|they|runner|throw|thrown|throws|tags?|tagged|goes|went|out|safe)\\b)[^.;]){0,40}?\\b(?:to|toward|towards)\\s+(?:the\\s+)?(third baseman|second baseman|first baseman|shortstop|pitcher|catcher|short|first|second|third)(?:\\s+base)?\\b`,
     'i'
@@ -2210,7 +2205,7 @@ function namedFielder(
 ): boolean {
   if (namesPlayer(game, id, transcript)) return true
   const defense = game.liveData.linescore.defense
-  const position = POSITIONS.find(place => defense[place]?.id === id)
+  const position = ALL_POSITIONS.find(place => defense[place]?.id === id)
   const noun = FIELDER_NOUNS.find(([, place]) => place === position)?.[0]
   return noun != null && new RegExp(`\\b(?:${noun})\\b`, 'i').test(transcript)
 }
@@ -2227,9 +2222,8 @@ function namedAt(
   thrower: number
 ): number | undefined {
   const defense = game.liveData.linescore.defense
-  const idOf = (position: (typeof POSITIONS)[number]): number | undefined =>
-    defense[position]?.id
-  const legal = (position: (typeof POSITIONS)[number]): boolean =>
+  const idOf = (position: Position): number | undefined => defense[position]?.id
+  const legal = (position: Position): boolean =>
     to === '2B'
       ? position === '2B' || position === 'SS'
       : to === 'home'
@@ -2252,7 +2246,7 @@ function namedAt(
     )
       return idOf(position)
   }
-  for (const position of POSITIONS) {
+  for (const position of ALL_POSITIONS) {
     if (!legal(position)) continue
     const id = idOf(position)
     if (id == null || id === thrower || !namesPlayer(game, id, transcript))
@@ -2278,8 +2272,7 @@ function creditThrowOuts(
   transcript: string
 ): ScoringAction[] {
   const defense = game.liveData.linescore.defense
-  const idOf = (position: (typeof POSITIONS)[number]): number | undefined =>
-    defense[position]?.id
+  const idOf = (position: Position): number | undefined => defense[position]?.id
   const positions = new Map(
     scoringFieldPlayers({
       session: game,
@@ -2680,7 +2673,7 @@ const BATTER_SAFE =
 /** A double play off a ball in the air: the rules' own, not this one. */
 const IN_THE_AIR =
   /\b(?:line drive|liner|lines (?:out|into|to)|lined (?:out|into|to)|fly ball|fly out|flies|flied|pop ?ups?|pop fly|pops? (?:up|out to)|popped (?:up|out)|doubled?(?:\s+\w+){0,3}\s+off|doubles(?:\s+\w+){0,3}\s+off)\b/i
-const POSITION_WORDS: Record<string, (typeof POSITIONS)[number]> = {
+const POSITION_WORDS: Record<string, Position> = {
   1: 'P',
   2: 'C',
   3: '1B',
@@ -2715,7 +2708,7 @@ const POSITION_CHAIN = new RegExp(
  * three, or of two right before the double play ("6-3 double play"). A count
  * ("the two-one pitch") is two numbers anywhere else, and is passed over.
  */
-function chainSaid(transcript: string): Array<(typeof POSITIONS)[number]> {
+function chainSaid(transcript: string): Position[] {
   for (const match of transcript.matchAll(POSITION_CHAIN)) {
     const tokens =
       match[1] != null
@@ -2760,13 +2753,13 @@ function doublePlaySaid(transcript: string): 'done' | 'denied' | 'unsaid' {
  * say covered first ("the pitcher covers first"), who takes the last throw.
  */
 function receiversSaid(transcript: string): {
-  all: Array<(typeof POSITIONS)[number]>
-  between: Array<(typeof POSITIONS)[number]>
-  atFirst?: (typeof POSITIONS)[number]
+  all: Position[]
+  between: Position[]
+  atFirst?: Position
 } {
   const found: Array<{
     index: number
-    position: (typeof POSITIONS)[number]
+    position: Position
     atFirst: boolean
   }> = []
   for (const [noun, position] of FIELDER_NOUNS)
@@ -2796,9 +2789,7 @@ const THROWS =
   /^\s*,?\s*(?:who\s+)?(?:throws|threw|fires|fired|relays|relayed|flips|flipped)\b/i
 
 /** The base a double play's pivot takes the throw at. */
-function pivotBase(
-  pivot: (typeof POSITIONS)[number] | undefined
-): Destination | undefined {
+function pivotBase(pivot: Position | undefined): Destination | undefined {
   return pivot === 'C'
     ? 'home'
     : pivot === '3B'
@@ -2809,7 +2800,7 @@ function pivotBase(
 }
 
 /** The fielders the words name by position ("the shortstop"). */
-function fieldersNamed(transcript: string): Array<(typeof POSITIONS)[number]> {
+function fieldersNamed(transcript: string): Position[] {
   return FIELDER_NOUNS.filter(([noun]) =>
     new RegExp(`\\b(?:${noun})\\b`, 'i').test(transcript)
   ).map(([, position]) => position)
@@ -3016,14 +3007,15 @@ function doublePlay(
     move => atNext(move) || (ahead(move) && named(move.to))
   )
   const defense = game.liveData.linescore.defense
-  const idOf = (position: (typeof POSITIONS)[number]): number | undefined =>
-    defense[position]?.id
+  const idOf = (position: Position): number | undefined => defense[position]?.id
   const first = idOf('1B')
   const saidPositions = chainSaid(transcript)
   const chainIds = saidPositions.map(idOf)
   // The fielders the words name taking the throws, after the one the ball
   // went to: "he throws to the shortstop covering second, on to first".
-  const ballAt = POSITIONS.find(position => idOf(position) === inPlay.fielder)
+  const ballAt = ALL_POSITIONS.find(
+    position => idOf(position) === inPlay.fielder
+  )
   const receivers = receiversSaid(transcript)
   // The pivot is the first of them who could take a throw at a base; the
   // first baseman named last takes the throw to first.
@@ -3365,7 +3357,7 @@ export function sentenceQuestion(
         results > 1 && whose != null
           ? `Who caught ${nameOf(game, whose)}'s ball?`
           : 'Who caught it?',
-      options: POSITIONS.flatMap(position => {
+      options: ALL_POSITIONS.flatMap(position => {
         const ref = defense[position]
         if (ref == null) return []
         const withFielder =
@@ -3511,8 +3503,12 @@ export function sentenceQuestion(
 }
 
 /** The base a fielder takes a pickoff throw at. */
-const PICKOFF_COVERS: Partial<Record<(typeof POSITIONS)[number], Destination>> =
-  { '1B': '1B', '2B': '2B', SS: '2B', '3B': '3B' }
+const PICKOFF_COVERS: Partial<Record<Position, Destination>> = {
+  '1B': '1B',
+  '2B': '2B',
+  SS: '2B',
+  '3B': '3B'
+}
 
 /**
  * Where a pickoff was: at the base of the fielder who took the throw, or
@@ -3524,7 +3520,7 @@ function pickoffBase(
 ): Destination | undefined {
   const defense = game.liveData.linescore.defense
   const receiver = pickoff.fielders?.at(-1)
-  const position = POSITIONS.find(
+  const position = ALL_POSITIONS.find(
     place => receiver != null && defense[place]?.id === receiver
   )
   return (position == null ? undefined : PICKOFF_COVERS[position]) ?? pickoff.to
@@ -3623,10 +3619,8 @@ function runnerClauses(
  * to first". The first one said, so "pitcher to the second baseman" is the
  * pitcher's throw.
  */
-function throwerSaid(
-  transcript: string
-): (typeof POSITIONS)[number] | undefined {
-  let found: { index: number; position: (typeof POSITIONS)[number] } | undefined
+function throwerSaid(transcript: string): Position | undefined {
+  let found: { index: number; position: Position } | undefined
   for (const [noun, position] of FIELDER_NOUNS) {
     const re = new RegExp(
       `\\b(?:by|from)\\s+(?:the\\s+)?(?:${noun})\\b|\\b(?:${noun})\\b(?:'s)?\\s+throw|\\b(?:${noun})\\b[^.]{0,24}\\b(?:throws|threw|throwing|picks|picked)\\b|\\b(?:${noun})\\b(?=\\s+to\\b)`,
@@ -3652,8 +3646,7 @@ function runningOutFielders(
   transcript: string
 ): number[] | undefined {
   const defense = game.liveData.linescore.defense
-  const idOf = (position: (typeof POSITIONS)[number]): number | undefined =>
-    defense[position]?.id
+  const idOf = (position: Position): number | undefined => defense[position]?.id
   const said = throwerSaid(transcript)
   const to = action.to
   if (to == null) return undefined
