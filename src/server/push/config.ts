@@ -19,6 +19,8 @@ export interface PushSettings {
   iosFiltering: boolean
   /** Where the log transport writes, or null for none. */
   logFile: string | null
+  /** Every message is written to the log file and none is sent on. */
+  logOnly: boolean
   /** How long a chat post waits before its wakes are sent. */
   chatHoldSeconds: number
 }
@@ -47,6 +49,7 @@ export function pushSettings(config: Pick<ServerConfig, 'push'>): PushSettings {
     webPush: complete(push?.webPush),
     iosFiltering: push?.iosFiltering ?? false,
     logFile: push?.logFile == null || push.logFile === '' ? null : push.logFile,
+    logOnly: push?.logOnly ?? false,
     chatHoldSeconds: Math.max(0, push?.chatHoldSeconds ?? CHAT_HOLD_SECONDS)
   }
 }
@@ -79,6 +82,12 @@ export interface PushTransportOptions {
  * A key that cannot be read (a truncated or mis-escaped PEM) leaves its own
  * service off, and says so in `log`: a notification setting never stops the
  * server, nor the other services.
+ *
+ * With `logOnly` the log is the only transport: every message is written and
+ * none reaches APNs, FCM or a browser's push service, though Web Push's key is
+ * still handed out so browsers subscribe. An end-to-end stack's headless
+ * browsers subscribe at a real push service that refuses its pushes as gone,
+ * which would drop their registrations.
  */
 export function pushTransports(
   settings: PushSettings,
@@ -114,7 +123,9 @@ export function pushTransports(
     ...(android == null ? {} : { android: limited(android) }),
     ...(web == null ? {} : { web: limited(web) })
   }
-  return settings.logFile == null
-    ? transports
-    : withLog(logTransport(settings.logFile), transports)
+  if (settings.logFile == null) return settings.logOnly ? {} : transports
+  return withLog(
+    logTransport(settings.logFile),
+    settings.logOnly ? {} : transports
+  )
 }
