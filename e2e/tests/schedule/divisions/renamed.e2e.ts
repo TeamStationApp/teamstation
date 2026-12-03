@@ -376,7 +376,11 @@ async function leagueToGame(ctx: HarnessContext): Promise<void> {
   await scrollTo(web, names.leagueA)
   await tap(web, names.leagueA)
   await pathMatches(web, exactly(`/groups/league/${ids.league}`))
-  await contains(web, `Open ${names.regular}`)
+  // The row's open action is named only in its label, never in its text.
+  await web.page.waitForSelector(
+    `[role="button"][aria-label=${JSON.stringify(`Open ${names.regular}`)}]`,
+    { timeout: 30000 }
+  )
   const leagueTabs = await tabsOnTop(web)
   expect(leagueTabs.names).includes('Divisions')
   expect(leagueTabs.selected).deep.equals(['Divisions'])
