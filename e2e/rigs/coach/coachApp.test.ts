@@ -10,13 +10,15 @@ import {
   ERROR_PLAN,
   type Found,
   literal,
+  type Rect,
   savePlan,
   scrollTo,
   serverKeptOnHubPhone,
   signedInName,
   signedOutUnlessAs,
   stackSql,
-  teamPath
+  teamPath,
+  windowOf
 } from './coachApp'
 
 /** A context whose stack has these control routes, or none. */
@@ -222,6 +224,32 @@ describe('the game plan rig', function () {
   it("opens a team at its own page's address", function () {
     expect(teamPath('tem_home')).equals('/teams/tem_home')
     expect(teamPath('a b')).equals('/teams/a%20b')
+  })
+
+  it("takes the root's bounds as the window, else the largest bounded node", function () {
+    const box = (width: number, height: number): Rect => ({
+      x: 0,
+      y: 0,
+      width,
+      height
+    })
+    expect(
+      windowOf({ bounds: box(402, 874), children: [{ bounds: box(900, 900) }] })
+    ).deep.equals(box(402, 874))
+    // A Device Farm iPhone's root has no bounds; its status bar may come first.
+    expect(
+      windowOf({
+        children: [
+          { type: 'StatusBar', bounds: box(402, 54) },
+          {
+            type: 'Application',
+            bounds: box(402, 874),
+            children: [{ bounds: box(40, 40) }]
+          }
+        ]
+      })
+    ).deep.equals(box(402, 874))
+    expect(windowOf({ children: [{ text: 'no bounds' }] })).equals(undefined)
   })
 
   it('matches a line literally, whatever it holds', function () {
