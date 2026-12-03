@@ -539,6 +539,14 @@ async function twoDivisions(ctx: HarnessContext): Promise<void> {
   await pathMatches(web, exactly(leaguePath))
   await shows(web, playoffs)
   await shows(web, names.regular)
+  // Home's list beside the League page names the same seasons, so wait for
+  // the League page itself: its tab bar comes once the league has loaded.
+  await web.page.waitForFunction(
+    () =>
+      document.querySelectorAll('[data-scene-role="top"] [role="tab"]').length >
+      0,
+    { timeout: 30000 }
+  )
   const leagueTabs = await tabsOnTop(web)
   expect(leagueTabs.names).deep.equals([
     'Seasons',
