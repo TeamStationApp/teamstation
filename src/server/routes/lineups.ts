@@ -24,7 +24,6 @@ import {
   unauthorized
 } from '../../common/errors'
 import { asExternalIdAt } from '../../common/externalIds'
-import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
 import {
   asPostEventsBody,
   type CurrentPlay,
@@ -93,6 +92,7 @@ import {
   storedLineupsDigest,
   type TeamSideLineups
 } from '../events/teamLineups'
+import { loadGameRules } from '../gameRules/loadGameRules'
 import { ensureExternalGuests } from '../games/externalGuests'
 import { fenceDistanceFor, gameHasPlays } from '../games/fenceDistance'
 import {
@@ -906,7 +906,8 @@ async function saveSide(
  * screen of somebody who `sees` the teams it does opens it: the teams'
  * rosters as they stand, never topped up with made-up players, each arranged
  * as its team's default lineup when he may see that team (as
- * `GET /teams/:teamId/default-lineup` asks), else in roster order.
+ * `GET /teams/:teamId/default-lineup` asks), else in roster order, fielding
+ * the positions the game's rules have.
  */
 export async function startingContext(
   db: Trx,
@@ -925,6 +926,7 @@ export async function startingContext(
     .select(['id', 'name', 'logo_path', 'default_lineup'])
     .where('id', 'in', [game.home_team_id, game.away_team_id])
     .execute()
+  const rules = await loadGameRules(db, gameId)
   const row = (id: string): (typeof rows)[number] | undefined =>
     rows.find(item => item.id === id)
   const teams = {
@@ -966,10 +968,11 @@ export async function startingContext(
             )?.lineup
           : null
       },
-      false
+      false,
+      rules.rules
     ),
     fenceDistanceFt: await fenceDistanceFor(db, gameId),
-    rules: BASEBALL_GAME_RULES
+    rules
   }
 }
 

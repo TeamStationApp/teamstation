@@ -166,7 +166,7 @@ describe('scoring record versions at the events route', () => {
     }
   })
   it('refuses an events or playback read below protocol 7 before reading the game, and answers one at 7', async () => {
-    expect(GAME_SOCKET_PROTOCOL).equals(8)
+    expect(GAME_SOCKET_PROTOCOL).equals(9)
     mock.method(eventTags, 'eventTagsNeedRepair', async () => false)
     mock.method(
       naming,

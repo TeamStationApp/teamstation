@@ -101,6 +101,9 @@ const WRITES: readonly RegExp[] = [
   // The scoring screen's home/away exchange, which rewrites the open
   // at-bat's lineups.
   /^\/games\/[^/]+\/swap-sides(\/|$)/,
+  // Re-locks the rules of a game in progress and refuses its scorer's next
+  // save: an administrator's, from the game.
+  /^\/games\/[^/]+\/rules\/reapply$/,
   /^\/games\/[^/]+\/live-streams(\/|$)/,
   /^\/director(\/|$)/
 ]
@@ -120,6 +123,10 @@ export const ALLOWED_GAME_WRITES: readonly string[] = [
   'DELETE /games/{gameId}/umpire-slots',
   'PUT /games/{gameId}/field',
   'PUT /games/{gameId}/division',
+  // The game's own rules and the choices its division pair leaves, set up
+  // before its first pitch: both answer 409 once it is locked.
+  'PUT /games/{gameId}/rules',
+  'PUT /games/{gameId}/rules/choices',
   'PUT /games/{gameId}/umpire-notes/{typeId}',
   'POST /games/{gameId}/withdrawals'
 ]

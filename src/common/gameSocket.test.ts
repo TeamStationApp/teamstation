@@ -117,8 +117,8 @@ const last = (): FakeSocket => FakeSocket.made[FakeSocket.made.length - 1]
 
 /** U16: the shared client, against a fake WebSocket. */
 describe('the protocol floors', function () {
-  it('names protocol 8, and every save and every replay needs 7', function () {
-    expect(GAME_SOCKET_PROTOCOL).equals(8)
+  it('names protocol 9, and every save and every replay needs 7', function () {
+    expect(GAME_SOCKET_PROTOCOL).equals(9)
     expect(MINIMUM_SAVE_PROTOCOL).equals(7)
     expect(MINIMUM_OVERRIDE_REPLAY_PROTOCOL).equals(7)
     // Following a game or a screen still takes only 3.

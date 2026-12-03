@@ -158,6 +158,14 @@ describe("Tess's deny list", function () {
     expect(refused('PUT', '/games/gam_1/field')).equals(false)
   })
 
+  it("may propose a game's own rules and choices before its first pitch, never a re-apply", function () {
+    expect(refused('GET', '/games/gam_1/rules')).equals(false)
+    expect(refused('PUT', '/games/gam_1/rules')).equals(false)
+    expect(refused('PUT', '/games/gam_1/rules/choices')).equals(false)
+    // Re-locking a game in progress refuses its scorer's next save.
+    expect(refused('POST', '/games/gam_1/rules/reapply')).equals(true)
+  })
+
   it('denies or explicitly allows every mounted write route under a game', function () {
     const writes = [...new Set(apiRoutes())].filter(
       route => !route.startsWith('GET ') && / \/games\/\{[^}]+\}\//.test(route)

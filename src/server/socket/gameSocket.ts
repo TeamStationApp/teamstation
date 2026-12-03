@@ -7,6 +7,7 @@ import { type RawData, type WebSocket, WebSocketServer } from 'ws'
 
 import { asLiteral } from '../../common/asLiteral'
 import {
+  type GameChange,
   type GameSocketErrorCode,
   type GameSocketReply,
   MINIMUM_OVERRIDE_REPLAY_PROTOCOL,
@@ -15,6 +16,7 @@ import {
   TYPING_INTERVAL_MS,
   type UserTopic
 } from '../../common/gameSocket'
+import { foldsLikeBaseball } from '../../common/servedGameRules'
 import {
   canSeeGame,
   canSeeTeam,
@@ -39,6 +41,8 @@ import type { ChangeFeed } from '../changeFeed/feed'
 import { PostgresFeed } from '../changeFeed/postgresFeed'
 import { mayPost, type PostingStanding } from '../chat/messages'
 import { type Database, isConnectionUnavailable } from '../db/database'
+import { olderApp } from '../gameRules/gate'
+import { loadGameRules } from '../gameRules/loadGameRules'
 import { requestAnswerers } from '../notifications/inbox'
 import { statDivision } from '../seasons/crossDivision'
 import { ageBandOfUser } from '../users/age'
@@ -285,6 +289,12 @@ interface Connection {
   topicsDue: Set<UserTopic>
   /** The teams this person was given the scorekeeper role on, once read. */
   scorerTeams: Promise<Set<string>> | undefined
+  /**
+   * Each game's last frame still waiting on its rules for an app below
+   * `MINIMUM_GAME_RULES_PROTOCOL`: the game's next frame waits on it, so
+   * they go out in the order they were made.
+   */
+  rulesTurns: Map<string, Promise<void>>
 }
 
 /** Each frame's bytes, for as long as somebody still holds the frame. */
@@ -302,6 +312,32 @@ function encodedFrame(frame: GameSocketReply): Buffer {
     encodedFrames.set(frame, encoded)
   }
   return encoded
+}
+
+/**
+ * Whether a delivered change's game folds like Baseball, read once for every
+ * socket that hears it: the fanout hands each the same change.
+ */
+const baseballFolds = new WeakMap<GameChange, Promise<boolean>>()
+
+/**
+ * Whether an app that folds every game as Baseball may be sent the edits of
+ * this change: its game's rules (locked, else resolved) fold like Baseball.
+ * A failed read answers no, so such an app is only told to read again.
+ */
+async function foldsAsBaseball(
+  db: Kysely<Database>,
+  message: GameChange
+): Promise<boolean> {
+  let folds = baseballFolds.get(message)
+  if (folds == null) {
+    folds = loadGameRules(db, message.gameId).then(
+      foldsLikeBaseball,
+      () => false
+    )
+    baseballFolds.set(message, folds)
+  }
+  return await folds
 }
 
 /**
@@ -1377,6 +1413,66 @@ export function attachGameSocket(
     reply(connection, { type: 'typed', conversationId, id })
   }
 
+  /** A `playEdits` frame without its edits: the app reads the game again. */
+  const readAgainOf = (
+    message: Extract<GameChange, { kind: 'playEdits' }>
+  ): GameChange => ({
+    ...message,
+    data: {
+      generation: message.data.generation,
+      digest: message.data.digest,
+      namesDigest: message.data.namesDigest,
+      fromDigest: null,
+      edits: null
+    }
+  })
+
+  /**
+   * Sends a change's frame. A person's app below
+   * `MINIMUM_GAME_RULES_PROTOCOL` folds every game as Baseball, so a
+   * `playEdits` frame with edits waits on the game's rules and goes out
+   * without its edits when they do not fold like Baseball: the app reads the
+   * game again, which the events route answers `updateRequired`. Its frames
+   * for the game wait on one another, so they keep their order. Any other
+   * subscription is sent at once.
+   */
+  const deliver = (
+    connection: Connection,
+    message: GameChange,
+    frame: GameChange
+  ): void => {
+    const { gameId } = message
+    const waiting = connection.rulesTurns.get(gameId)
+    if (
+      waiting == null &&
+      !olderApp(connection.actor, connection.gameProtocols.get(gameId))
+    ) {
+      reply(connection, frame)
+      return
+    }
+    const turn: Promise<void> = (waiting ?? Promise.resolve())
+      .then(async () => {
+        if (
+          frame.kind === 'playEdits' &&
+          frame.data.edits != null &&
+          olderApp(connection.actor, connection.gameProtocols.get(gameId)) &&
+          !(await foldsAsBaseball(db, message))
+        ) {
+          reply(connection, readAgainOf(frame))
+          return
+        }
+        reply(connection, frame)
+      })
+      .catch((error: unknown) => {
+        log(`game socket: sending ${gameId}: ${String(error)}`)
+      })
+      .finally(() => {
+        if (connection.rulesTurns.get(gameId) === turn)
+          connection.rulesTurns.delete(gameId)
+      })
+    connection.rulesTurns.set(gameId, turn)
+  }
+
   const connected = (
     ws: WebSocket,
     actor: Actor,
@@ -1419,19 +1515,10 @@ export function attachGameSocket(
             (connection.gameProtocols.get(message.gameId) ?? 0) <
               MINIMUM_OVERRIDE_REPLAY_PROTOCOL
           ) {
-            reply(connection, {
-              ...message,
-              data: {
-                generation: message.data.generation,
-                digest: message.data.digest,
-                namesDigest: message.data.namesDigest,
-                fromDigest: null,
-                edits: null
-              }
-            })
+            deliver(connection, message, readAgainOf(message))
             return
           }
-          reply(connection, message)
+          deliver(connection, message, message)
         },
         token,
         userId: actor.userId,
@@ -1446,7 +1533,8 @@ export function attachGameSocket(
       typedAt: Number.NEGATIVE_INFINITY,
       topics: new Set(),
       topicsDue: new Set(),
-      scorerTeams: undefined
+      scorerTeams: undefined,
+      rulesTurns: new Map()
     }
     // Chat frames only for a session whose person may read chat (an age
     // band of 13 to 17 or adult, read at the upgrade). The app reconnects
