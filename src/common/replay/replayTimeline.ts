@@ -1,4 +1,7 @@
-import { BASEBALL_GAME_RULES } from '../gameRules/forGame'
+import {
+  BASEBALL_GAME_RULES,
+  type GameRulesForGame
+} from '../gameRules/forGame'
 import type { ScoringAction } from '../scoring/actions'
 import { recordOf, replayPlays, storedRecordOf } from '../scoring/gumbo'
 import type { SessionContext, StoredGame } from '../scoring/session'
@@ -202,6 +205,8 @@ export function replayContextOf(
     awayLogoUrl?: string | null
     homeLogoUrl?: string | null
     fenceDistanceFt?: number
+    /** The game's rules, as `GET /games/:gameId` serves them; Baseball without. */
+    rules?: GameRulesForGame
   },
   stored: StoredGame
 ): SessionContext | null {
@@ -229,7 +234,7 @@ export function replayContextOf(
     },
     setup: first.setupBefore,
     fenceDistanceFt: game.fenceDistanceFt,
-    rules: BASEBALL_GAME_RULES
+    rules: game.rules ?? BASEBALL_GAME_RULES
   }
 }
 

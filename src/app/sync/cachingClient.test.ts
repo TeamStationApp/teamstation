@@ -10,6 +10,12 @@ import {
   type RosterCandidate,
   TeamStationClient
 } from '../../common/api'
+import {
+  type GameRulesForGame,
+  rulesForGame
+} from '../../common/gameRules/forGame'
+import { type PresetId, PRESETS } from '../../common/gameRules/presets'
+import type { SessionLog } from '../../common/scoring/session'
 import { userIdOfGumbo } from '../../common/userId'
 import { nodeSqliteExecutor } from '../../test/nodeSqliteExecutor'
 import { pageOf } from '../../test/pageOf'
@@ -36,6 +42,7 @@ import {
   networkOnly,
   rosterKey
 } from './documentKeys'
+import type { OutboxOptions } from './outbox'
 import {
   divisionScope,
   groupScope,
@@ -1944,6 +1951,72 @@ describe('CachingClient', function () {
       expect(
         (await cold.scheduleGames(ME_SCOPE, 'upcoming', asDivisionGame)).items
       ).deep.equals([])
+    })
+  })
+
+  describe('the outbox’s rebuild of a queued save', function () {
+    const rulesOf = (presetId: PresetId): GameRulesForGame =>
+      rulesForGame({
+        homeRules: { presetId, rules: PRESETS[presetId].rules },
+        awayRules: { presetId, rules: PRESETS[presetId].rules }
+      })
+    const log: SessionLog = {
+      actions: [{ type: 'pitch', call: 'B' }],
+      times: [null]
+    }
+    /** The client's queue option, as the outbox calls it. */
+    const rebuildOf = (
+      client: CachingClient
+    ): NonNullable<OutboxOptions['rebuildEvents']> =>
+      (client as unknown as { outbox: { options: OutboxOptions } }).outbox
+        .options.rebuildEvents!
+
+    async function served(
+      detail: Record<string, unknown>
+    ): Promise<CachingClient> {
+      const roster = (first: number): unknown[] =>
+        Array.from({ length: 9 }, (_, i) => ({
+          ...(rosterEntry(first + i) as object),
+          gumboId: first + i
+        }))
+      const net = server({
+        '/games/g1': { body: detail },
+        '/teams/away/roster': { body: roster(101) },
+        '/teams/home/roster': { body: roster(201) },
+        '/teams/away/default-lineup': {
+          body: { lineup: null, fromGameId: null, setAt: null }
+        },
+        '/teams/home/default-lineup': {
+          body: { lineup: null, fromGameId: null, setAt: null }
+        },
+        '/games/g1/events': { body: { plays: [], currentPlay: null } }
+      })
+      const client = clientOf(net.fetch)
+      client.openFor('usr_1')
+      // The phone's copies the rebuild reads, as the scoring screen left them.
+      for (const path of [
+        '/games/g1',
+        '/teams/away/roster',
+        '/teams/home/roster'
+      ])
+        await rawRead(client, path)
+      return client
+    }
+
+    it('folds with the rules it is given, else the phone’s copy’s, and posts none when neither has any', async function () {
+      const iprideC = rulesOf('ipride.C')
+      const iprideA = rulesOf('ipride.A')
+      const ruled = await served({ ...gameFixture, rules: iprideC })
+      const given = await rebuildOf(ruled)('g1', log, undefined, iprideA)
+      expect(given?.rules).deep.equals(iprideA)
+      expect(given?.currentPlay?.playEvents).length(1)
+      expect((await rebuildOf(ruled)('g1', log, undefined))?.rules).deep.equals(
+        iprideC
+      )
+      const bare = await served({ ...gameFixture })
+      const unruled = await rebuildOf(bare)('g1', log, undefined)
+      expect(unruled).not.equals(null)
+      expect(unruled).not.to.have.property('rules')
     })
   })
 })

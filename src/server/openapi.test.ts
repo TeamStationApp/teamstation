@@ -36,6 +36,7 @@ import { eventRoutes } from './routes/events'
 import { followRoutes } from './routes/follows'
 import { gameApprovalRoutes } from './routes/gameApprovals'
 import { gamePlanRoutes } from './routes/gamePlans'
+import { gameRulesRoutes } from './routes/gameRules'
 import { graphqlRoutes } from './routes/graphql'
 import { groupRoutes } from './routes/groups'
 import { guardianRoutes } from './routes/guardians'
@@ -199,6 +200,7 @@ describe('the API document', function () {
       ...routesOf(graphqlRoutes({ db, origin: () => 'http://127.0.0.1' })),
       ...routesOf(divisionRoutes(db, media)),
       ...routesOf(seasonRoutes(db, media)),
+      ...routesOf(gameRulesRoutes(db)),
       ...routesOf(eventInfoRoutes(db, media)),
       ...routesOf(eventListRoutes(db, media)),
       ...routesOf(teamRoutes(db, media)),
@@ -276,6 +278,7 @@ describe('the API document', function () {
       ...routesOf(graphqlRoutes({ db, origin: () => 'http://127.0.0.1' })),
       ...routesOf(divisionRoutes(db, media)),
       ...routesOf(seasonRoutes(db, media)),
+      ...routesOf(gameRulesRoutes(db)),
       ...routesOf(eventInfoRoutes(db, media)),
       ...routesOf(eventListRoutes(db, media)),
       ...routesOf(teamRoutes(db, media)),

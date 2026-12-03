@@ -73,6 +73,8 @@ import {
   type GamePlan,
   type PlanColumnCell
 } from './gamePlan'
+import { asGameRulesForGame, type GameRulesForGame } from './gameRules/forGame'
+import type { GameChoices, StoredGameRules } from './gameRules/stored'
 import { GAME_SOCKET_PROTOCOL, PROTOCOL_HEADER } from './gameSocket'
 import type { GameStatistics, StatisticsQuery } from './gameStatistics'
 import {
@@ -211,6 +213,7 @@ import {
   type SeasonRef,
   type UpdateSeason
 } from './seasons'
+import { asGameRulesAnswer, type GameRulesAnswer } from './servedGameRules'
 import { type ServerSentEvent, serverSentEvents } from './serverSentEvents'
 import type {
   GameSponsors,
@@ -1195,7 +1198,7 @@ export const asLineScoreSide = asObject({
 
 export type LineScoreSide = ReturnType<typeof asLineScoreSide>
 
-export const asGameDetail = withEventMetadata(
+const asGameDetailFields = withEventMetadata(
   asObject({
     umpires: asOptional(
       asEither(
@@ -1336,7 +1339,23 @@ export const asGameDetail = withEventMetadata(
     videos: asArray(asVideoSummary)
   })
 )
-export type GameDetail = ReturnType<typeof asGameDetail>
+export type GameDetail = ReturnType<typeof asGameDetailFields> & {
+  /**
+   * The rules the game is played under: the locked ones once it has stored
+   * anything scored, else what it resolves to today. Absent from a server
+   * from before Game Rules, from a detail that does not clean, and from the
+   * game a phone-side swap wrote; a reader that folds then takes
+   * `BASEBALL_GAME_RULES`, and the app posts no rules for it.
+   */
+  rules?: GameRulesForGame
+}
+
+/** A game's detail; its `rules` are left out when absent or not valid. */
+export function asGameDetail(raw: unknown): GameDetail {
+  const detail = asGameDetailFields(raw)
+  const rules = asGameRulesForGame((raw as { rules?: unknown }).rules)
+  return rules == null ? detail : { ...detail, rules }
+}
 
 export const asHighlight = asObject({
   eventId: asString,
@@ -1852,6 +1871,7 @@ export function liveEventsBody(change: SaveChange): Record<string, unknown> {
     ...(change.fenceDistanceFt === undefined
       ? {}
       : { fenceDistanceFt: change.fenceDistanceFt }),
+    ...(change.rules === undefined ? {} : { rules: change.rules }),
     ...(change.lineupsBase === undefined
       ? {}
       : { lineupsBase: change.lineupsBase }),
@@ -5896,6 +5916,8 @@ export class TeamStationClient {
       seasonId?: string
       /** False takes the season's dates back; an override is set by dates. */
       datesOverridden?: false
+      /** A league's, division's or team's stored Game Rules; null clears them. */
+      gameRules?: StoredGameRules | null
     }
   ): Promise<PublicGroup> {
     return await this.request(
@@ -6980,6 +7002,50 @@ export class TeamStationClient {
       asGameDetail,
       undefined,
       readOptions(options)
+    )
+  }
+
+  /** The rules a game is played under, and whether its first pitch locked them. */
+  async gameRules(gameId: string): Promise<GameRulesAnswer> {
+    return await this.request(
+      'GET',
+      `/games/${encodeURIComponent(gameId)}/rules`,
+      asGameRulesAnswer
+    )
+  }
+
+  /** Answers what a division pair leaves to game start; refused once locked. */
+  async setGameRuleChoices(
+    gameId: string,
+    choices: GameChoices
+  ): Promise<GameRulesAnswer> {
+    return await this.request(
+      'PUT',
+      `/games/${encodeURIComponent(gameId)}/rules/choices`,
+      asGameRulesAnswer,
+      choices
+    )
+  }
+
+  /** The game's own preset and overrides, for both sides; null clears them. */
+  async setGameRules(
+    gameId: string,
+    gameRules: StoredGameRules | null
+  ): Promise<GameRulesAnswer> {
+    return await this.request(
+      'PUT',
+      `/games/${encodeURIComponent(gameId)}/rules`,
+      asGameRulesAnswer,
+      { gameRules }
+    )
+  }
+
+  /** Locks a game in progress under what its rules resolve to today. */
+  async reapplyGameRules(gameId: string): Promise<GameRulesAnswer> {
+    return await this.request(
+      'POST',
+      `/games/${encodeURIComponent(gameId)}/rules/reapply`,
+      asGameRulesAnswer
     )
   }
 

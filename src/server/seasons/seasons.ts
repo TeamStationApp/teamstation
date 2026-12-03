@@ -6,6 +6,11 @@ import {
 } from 'kysely'
 
 import { badRequest, conflict, notFound } from '../../common/errors'
+import {
+  asDivisionPairs,
+  type DivisionPair
+} from '../../common/gameRules/pairs'
+import { asStoredGameRules } from '../../common/gameRules/stored'
 import { makeId } from '../../common/ids'
 import type {
   CreateSeason,
@@ -15,8 +20,11 @@ import type {
   SeasonSummary,
   UpdateSeason
 } from '../../common/seasons'
+import { sameJson, servedGameRules } from '../../common/servedGameRules'
 import type { Actor } from '../auth/sessions'
 import type { Database } from '../db/database'
+import { seasonGameRules } from '../gameRules/chain'
+import { noteUnlockedGamesBelow } from '../gameRules/unlockedGames'
 import { leaguePictures } from '../groups/leaguePictures'
 import { canAdminister } from '../groups/rights'
 import { imageUrl, PROFILE_SIZE } from '../media/imageUrls'
@@ -55,6 +63,7 @@ const COPIED_COLUMNS = [
   'picture_catalog_id',
   'term',
   'playing_time_rules',
+  'game_rules',
   'fence_distance_ft',
   'era_innings',
   'spectator_access',
@@ -188,15 +197,67 @@ export async function seasonPage(
 }
 
 /**
+ * The season's division pairs that name only its own divisions. A division
+ * can leave its season without the season being written (a move to another
+ * season, or out of its league), so its pairs stay in `division_pairs`: they
+ * are neither served, kept by the next save, nor applied.
+ */
+export async function seasonPairs(
+  db: Kysely<Database>,
+  seasonId: string,
+  raw: unknown
+): Promise<DivisionPair[]> {
+  const pairs = asDivisionPairs(raw)
+  if (pairs.length === 0) return pairs
+  const held = new Set(
+    (
+      await db
+        .selectFrom('divisions')
+        .select('id')
+        .where('season_id', '=', seasonId)
+        .execute()
+    ).map(row => row.id)
+  )
+  return pairs.filter(pair => held.has(pair.a) && held.has(pair.b))
+}
+
+/** What only a season's administrators read: its own rules and pairs. */
+type AdminFields = 'gameRules' | 'divisionPairs'
+
+/** A season as served: its stored rules go only to an administrator. */
+export type ServedSeasonDetail = Omit<SeasonDetail, AdminFields> &
+  Partial<Pick<SeasonDetail, AdminFields>>
+
+/** The season's own stored rules and its pairs, for its administrators. */
+async function storedRulesOf(
+  db: Kysely<Database>,
+  seasonId: string
+): Promise<Pick<SeasonDetail, AdminFields>> {
+  const row = await db
+    .selectFrom('seasons')
+    .select(['game_rules', 'division_pairs'])
+    .where('id', '=', seasonId)
+    .executeTakeFirstOrThrow()
+  const pairs = await seasonPairs(db, seasonId, row.division_pairs)
+  return {
+    gameRules:
+      row.game_rules == null ? null : asStoredGameRules(row.game_rules),
+    divisionPairs: pairs.length === 0 ? null : pairs
+  }
+}
+
+/**
  * One season, with its league and whether `actor` may manage it (its
- * league's administrators may). 404 when there is none.
+ * league's administrators may), and the Game Rules it resolves to; its
+ * administrators also read its own rules and division pairs. 404 when there
+ * is none.
  */
 export async function seasonDetail(
   db: Kysely<Database>,
   space: SpaceSettings,
   seasonId: string,
   actor?: Actor
-): Promise<SeasonDetail> {
+): Promise<ServedSeasonDetail> {
   const row = await seasonsQuery(db)
     .innerJoin('leagues', 'leagues.id', 'seasons.league_id')
     .select(['leagues.name as leagueName', 'leagues.logo_path'])
@@ -205,6 +266,13 @@ export async function seasonDetail(
   if (row == null) throw notFound()
   const { leagueName, logo_path: logoPath, ...season } = row
   const [summary] = await summaries(db, space, [season])
+  const canManage =
+    actor == null || actor.apiTokenId != null
+      ? false
+      : await canAdminister(db, actor, {
+          kind: 'league',
+          id: season.leagueId
+        })
   return {
     ...summary,
     league: {
@@ -212,13 +280,9 @@ export async function seasonDetail(
       name: leagueName,
       logoUrl: imageUrl(space, logoPath, PROFILE_SIZE)
     },
-    canManage:
-      actor == null || actor.apiTokenId != null
-        ? false
-        : await canAdminister(db, actor, {
-            kind: 'league',
-            id: season.leagueId
-          })
+    canManage,
+    ...(canManage ? await storedRulesOf(db, seasonId) : {}),
+    resolvedGameRules: servedGameRules(await seasonGameRules(db, seasonId))
   }
 }
 
@@ -265,11 +329,17 @@ async function datedDivisions(
 }
 
 /**
- * Renames the season or changes its dates. A date sent alone keeps the stored
- * other one, and the end may not precede the start. The new dates reach every
- * division that takes the season's (`seasons_dates_to_divisions`); those
- * whose dates changed have their pending requests superseded, since the
- * terms named the old dates, and are noted. Answers those divisions.
+ * Renames the season, changes its dates, or sets its Game Rules and division
+ * pairs. A date sent alone keeps the stored other one, and the end may not
+ * precede the start. The new dates reach every division that takes the
+ * season's (`seasons_dates_to_divisions`); those whose dates changed have
+ * their pending requests superseded, since the terms named the old dates,
+ * and are noted. A pair naming a division outside the season is dropped,
+ * not refused (`seasonPairs`), and none left stores null. When the rules or
+ * pairs change, the season's unlocked games around now are noted
+ * (`noteUnlockedGamesBelow`). The caller holds
+ * the parent graph's lock, as a division's move does, so no division leaves
+ * between the read and the write. Answers the divisions whose dates changed.
  */
 export async function updateSeason(
   trx: Transaction<Database>,
@@ -286,10 +356,38 @@ export async function updateSeason(
   if (endsOn < startsOn) throw badRequest('End date precedes start date')
   if (Object.keys(fields).length === 0) return []
   const before = await datedDivisions(trx, seasonId)
+  const pairs =
+    fields.divisionPairs == null
+      ? fields.divisionPairs
+      : await seasonPairs(trx, seasonId, fields.divisionPairs)
+  const rulesBefore = await trx
+    .selectFrom('seasons')
+    .select(['game_rules', 'division_pairs'])
+    .where('id', '=', seasonId)
+    .executeTakeFirst()
+  const gameRules =
+    fields.gameRules === undefined ? undefined : (fields.gameRules ?? null)
+  const divisionPairs =
+    pairs === undefined
+      ? undefined
+      : pairs == null || pairs.length === 0
+        ? null
+        : pairs
   await trx
     .updateTable('seasons')
     .set({
       ...(fields.name == null ? {} : { name: fields.name }),
+      ...(gameRules === undefined
+        ? {}
+        : {
+            game_rules: gameRules == null ? null : JSON.stringify(gameRules)
+          }),
+      ...(divisionPairs === undefined
+        ? {}
+        : {
+            division_pairs:
+              divisionPairs == null ? null : JSON.stringify(divisionPairs)
+          }),
       starts_on: startsOn,
       ends_on: endsOn,
       timezone: fields.timezone ?? season.timezone,
@@ -303,6 +401,14 @@ export async function updateSeason(
     .map(([id]) => id)
   if (changed.length > 0) await supersedeDatedRequests(trx, changed, at)
   for (const id of changed) noteScopeChange(trx, groupScopeIds('division', id))
+  // Every game of its divisions not locked yet is served other rules now.
+  if (
+    (gameRules !== undefined &&
+      !sameJson(rulesBefore?.game_rules ?? null, gameRules)) ||
+    (divisionPairs !== undefined &&
+      !sameJson(rulesBefore?.division_pairs ?? null, divisionPairs))
+  )
+    await noteUnlockedGamesBelow(trx, { kind: 'season', id: seasonId }, at)
   return changed
 }
 
@@ -322,6 +428,41 @@ export async function deleteSeason(
     .executeTakeFirst()
   if (held != null) throw conflict('Move or remove its divisions first')
   await trx.deleteFrom('seasons').where('id', '=', seasonId).execute()
+}
+
+/**
+ * Appends to the season's division pairs the source season's pairs whose two
+ * divisions were both copied, naming the copies. A pair with a division that
+ * was not copied is not carried.
+ */
+async function copyPairs(
+  trx: Transaction<Database>,
+  seasonId: string,
+  fromSeasonId: string,
+  copyOf: ReadonlyMap<string, string>
+): Promise<void> {
+  const rows = await trx
+    .selectFrom('seasons')
+    .select(['id', 'division_pairs'])
+    .where('id', 'in', [seasonId, fromSeasonId])
+    .execute()
+  const pairsOf = (id: string): DivisionPair[] =>
+    asDivisionPairs(rows.find(row => row.id === id)?.division_pairs)
+  const carried = pairsOf(fromSeasonId).flatMap(pair => {
+    const a = copyOf.get(pair.a)
+    const b = copyOf.get(pair.b)
+    return a == null || b == null ? [] : [{ ...pair, a, b }]
+  })
+  if (carried.length === 0) return
+  await trx
+    .updateTable('seasons')
+    .set({
+      division_pairs: JSON.stringify(
+        asDivisionPairs([...pairsOf(seasonId), ...carried])
+      )
+    })
+    .where('id', '=', seasonId)
+    .execute()
 }
 
 /**
@@ -396,6 +537,12 @@ export async function copyDivisions(
         .execute()
     copies.push(id)
   }
+  await copyPairs(
+    trx,
+    seasonId,
+    fromSeasonId,
+    new Map(sources.map((source, i) => [source.id, copies[i]]))
+  )
   await reorderDivisions(trx, season.leagueId, copies)
   for (const id of copies) noteScopeChange(trx, groupScopeIds('division', id))
   return copies
