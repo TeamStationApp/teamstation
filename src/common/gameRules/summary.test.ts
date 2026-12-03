@@ -1,25 +1,26 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import { PRESETS } from './presets'
+import { type PresetId, PRESETS } from './presets'
 import { rulesSummary, statFlags } from './summary'
 
 describe('game rules summary', function () {
-  it('reads Baseball as baseball rules', function () {
-    expect(rulesSummary(PRESETS.baseball.rules)).equals('Baseball rules')
-  })
-
-  it('reads usaSoftball.slowpitch.mens.C', function () {
-    expect(rulesSummary(PRESETS['usaSoftball.slowpitch.mens.C'].rules)).equals(
+  const presetLines: Array<[PresetId, string]> = [
+    ['baseball', 'Baseball rules'],
+    [
+      'usaSoftball.slowpitch.mens.C',
       'Count starts 1-1 · Two-strike foul is an out · No stealing · HR limit 5, extra HR is an out · 10 fielders'
-    )
-  })
-
-  it('reads ipride.C as the scoring screen and settings show it', function () {
-    expect(rulesSummary(PRESETS['ipride.C'].rules)).equals(
+    ],
+    [
+      'ipride.C',
       'Count starts 1-1 · 1 courtesy foul · No stealing · HR limit 1, extra HR ends the inning · 10 fielders'
-    )
-  })
+    ]
+  ]
+  for (const [id, line] of presetLines) {
+    it(`${id} reads "${line}"`, function () {
+      expect(rulesSummary(PRESETS[id].rules)).equals(line)
+    })
+  }
 
   it('names walks, strikeouts and courtesy fouls that differ', function () {
     expect(
