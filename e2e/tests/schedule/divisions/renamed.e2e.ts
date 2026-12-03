@@ -10,6 +10,7 @@ import {
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
+import { scriptLiteral } from '../../../rigs/pageScript'
 import {
   apiAs,
   contains,
@@ -121,10 +122,17 @@ async function readsDivision(web: WebSession, where: string): Promise<void> {
   ).deep.equals([])
 }
 
-/** The texts of the tabs on the screen on top, and which is selected. */
+/**
+ * The texts of the tabs on the screen on top, and which is selected, once a
+ * screen with tabs is on top: while a push slides, its screens are incoming
+ * and outgoing, and neither is on top.
+ */
 async function tabsOnTop(
   web: WebSession
 ): Promise<{ names: string[]; selected: string[] }> {
+  await web.page.waitForSelector('[data-scene-role="top"] [role="tab"]', {
+    timeout: 15000
+  })
   return await web.page.evaluate(() => {
     const names: string[] = []
     const selected: string[] = []
@@ -146,7 +154,7 @@ async function tabsOnTop(
  */
 async function markNames(web: WebSession, nonce: string): Promise<void> {
   await web.m.evalBrowserScript({
-    script: `const nonce = ${JSON.stringify(nonce)}
+    script: `const nonce = ${scriptLiteral(nonce)}
       for (const node of document.querySelectorAll('body *'))
         if (Array.from(node.childNodes).some(child =>
           child.nodeType === 3 && String(child.textContent).includes(nonce)))
@@ -164,7 +172,7 @@ async function unmarkNames(web: WebSession): Promise<void> {
 async function cancelSheet(web: WebSession, title: string): Promise<void> {
   await web.m.evalBrowserScript({
     script: `const heading = Array.from(document.querySelectorAll('[role="heading"]'))
-        .find(n => String(n.textContent).trim() === ${JSON.stringify(title)})
+        .find(n => String(n.textContent).trim() === ${scriptLiteral(title)})
       const cancel = heading && heading.parentElement &&
         heading.parentElement.querySelector('[role="button"][aria-label="Cancel"]')
       if (cancel) cancel.setAttribute('data-e2e-tap', 'sheet')`

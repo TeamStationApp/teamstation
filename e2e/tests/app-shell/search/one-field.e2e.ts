@@ -105,7 +105,7 @@ export default searchSpec({
             kinds.add(rowKind(row))
           expect(
             [...kinds].sort((a, b) => (a ?? '').localeCompare(b ?? ''))
-          ).deep.equals(['League', 'Person', 'Division', 'Team'])
+          ).deep.equals(['Division', 'League', 'Person', 'Team'])
           expect(
             rows.find(row => rowName(row) === own)?.follow,
             'no Follow on the coach’s own team'

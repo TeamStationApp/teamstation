@@ -7,6 +7,7 @@ import {
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
+import { scriptLiteral } from '../../../rigs/pageScript'
 import {
   at,
   boxTexts,
@@ -144,7 +145,7 @@ async function scrollUnderPinnedRows(
   await web.m.evalBrowserScript({
     script: `
       const found = [...document.querySelectorAll('div, span')].find(
-        node => node.childElementCount === 0 && node.textContent === ${JSON.stringify(text)})
+        node => node.childElementCount === 0 && node.textContent === ${scriptLiteral(text)})
       const rows = document.querySelector('[data-testid="previewPinnedRows"]')
       if (found === undefined || rows === null) return 'none'
       found.scrollIntoView({ block: 'start' })

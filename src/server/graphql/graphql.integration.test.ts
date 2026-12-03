@@ -354,6 +354,81 @@ describe('the GraphQL API', function () {
     })
   })
 
+  describe('divisions', function () {
+    it('reads a division’s teams, standings and lines as the division routes give them, and a game’s division', async function () {
+      const answer = await ask(
+        101,
+        `query ($division: ID!, $game: ID!, $team: ID!) {
+          division(id: $division) {
+            teams { id name }
+            standings { team { id name } wins losses ties }
+            batting { name h }
+            pitching { name outs }
+          }
+          game(id: $game) { division { id name } }
+          team(id: $team) { pitching(divisionId: $division) { name outs } }
+        }`,
+        { division: f.divisionA, game: f.games[0].id, team: f.teamA }
+      )
+      expect(answer.body.errors).equals(undefined)
+      const { division, game, team } = answer.body.data
+      const rest = async <T>(path: string): Promise<T> =>
+        (await (await f.h.request('GET', path, undefined, 101)).json()) as T
+      interface Line {
+        shortName: string
+        h: number
+        outs: number
+      }
+      const teams = await rest<Array<{ id: string; name: string }>>(
+        `/divisions/${f.divisionA}/teams`
+      )
+      expect(division.teams).deep.equals(
+        teams.map(row => ({ id: row.id, name: row.name }))
+      )
+      const standings = await rest<
+        Array<{
+          teamId: string
+          teamName: string
+          w: number
+          l: number
+          t: number
+        }>
+      >(`/divisions/${f.divisionA}/standings`)
+      expect(division.standings).to.have.length.above(0)
+      expect(division.standings).deep.equals(
+        standings.map(row => ({
+          team: { id: row.teamId, name: row.teamName },
+          wins: row.w,
+          losses: row.l,
+          ties: row.t
+        }))
+      )
+      const stats = await rest<{ batting: Line[]; pitching: Line[] }>(
+        `/divisions/${f.divisionA}/stats`
+      )
+      expect(division.batting).deep.equals(
+        stats.batting.map(line => ({ name: line.shortName, h: line.h }))
+      )
+      expect(division.pitching).deep.equals(
+        stats.pitching.map(line => ({ name: line.shortName, outs: line.outs }))
+      )
+      const detail = await rest<{ group: { name: string } }>(
+        `/divisions/${f.divisionA}`
+      )
+      expect(game.division).deep.equals({
+        id: f.divisionA,
+        name: detail.group.name
+      })
+      const pitching = await rest<Line[]>(
+        `/teams/${f.teamA}/stats?kind=pitching&divisionId=${f.divisionA}`
+      )
+      expect(team.pitching).to.have.length.above(0)
+      expect(team.pitching).deep.equals(
+        pitching.map(line => ({ name: line.shortName, outs: line.outs }))
+      )
+    })
+  })
+
   describe('stat lines', function () {
     const LINES = `query ($game: ID!) {
       game(id: $game) { statLines { player { id } batting { h hr } pitching { k } } }

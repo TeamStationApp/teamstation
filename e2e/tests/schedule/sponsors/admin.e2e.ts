@@ -12,6 +12,7 @@ import {
   type WebSession
 } from '../../../core/spec'
 import { stackControl } from '../../../rigs/media/stackSpace'
+import { scriptLiteral } from '../../../rigs/pageScript'
 import { type League, league, LOGO_PREVIEW, REEL_PREVIEW } from './sponsorAdmin'
 import { clip, dateTimeKeys, picture, pngSize, probe } from './sponsorMedia'
 
@@ -77,7 +78,7 @@ async function signInAsAdmin(
 /** Taps the element at `css` once it is in the middle of the window. */
 async function tapCss(web: WebSession, css: string): Promise<void> {
   await web.m.evalBrowserScript({
-    script: `const target = document.querySelector(${JSON.stringify(css)})
+    script: `const target = document.querySelector(${scriptLiteral(css)})
       if (target != null) target.scrollIntoView({ block: 'center' })`
   })
   await web.m.tapOn({ css, timeout: 15_000 })
@@ -87,7 +88,7 @@ async function tapCss(web: WebSession, css: string): Promise<void> {
 async function tapButton(web: WebSession, label: string): Promise<void> {
   await web.m.evalBrowserScript({
     script: `const target = [...document.querySelectorAll('[role="button"]')]
-        .find(node => node.textContent === ${JSON.stringify(label)})
+        .find(node => node.textContent === ${scriptLiteral(label)})
       if (target != null) target.scrollIntoView({ block: 'center' })`
   })
   await web.m.tapOn({ text: label, role: 'button', timeout: 15_000 })

@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto'
 import { expect } from 'chai'
 
 import { defineHarness } from '../../../core/spec'
+import { scriptLiteral } from '../../../rigs/pageScript'
 import {
   byLabel,
   element,
@@ -102,7 +103,7 @@ export default defineHarness({
       await tapLast(admin.m, 'Save')
       await until(
         admin.page,
-        `location.pathname === ${JSON.stringify(`/games/${g1}`)}`
+        `location.pathname === ${scriptLiteral(`/games/${g1}`)}`
       )
       await ctx.checkpoint(
         'g1-on-field',

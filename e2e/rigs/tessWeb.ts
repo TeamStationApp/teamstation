@@ -17,6 +17,7 @@ import type {
 import { toWire } from '../faults/standIns'
 import { fakeMicrophone } from './fakeMicrophone'
 import { stackMedia } from './media/stackSpace'
+import { scriptLiteral } from './pageScript'
 
 /**
  * Tess in this machine's browser, on the pool stack's web build: each
@@ -468,7 +469,7 @@ export async function withTess(
       ...(options.liveClock === true ? {} : { clock: PINNED_CLOCK }),
       ...(options.video === true ? { h264: true } : {}),
       beforeLoad: `${STEADY_CARET}
-        ;(${fakeMicrophone.toString()})(${JSON.stringify(toneWav())})`
+        ;(${fakeMicrophone.toString()})(${scriptLiteral(toneWav())})`
     }
   )
   const { m, page } = session
@@ -556,7 +557,7 @@ export async function withTess(
     },
     clearField: async () => {
       await m.evalBrowserScript({
-        script: `document.querySelector(${JSON.stringify(FIELD)}).select()`
+        script: `document.querySelector(${scriptLiteral(FIELD)}).select()`
       })
       await m.pressKey({ key: 'Backspace' })
       await eventually(async () => {

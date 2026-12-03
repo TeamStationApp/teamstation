@@ -7,6 +7,7 @@ import {
   type WebSession
 } from '../../../core/spec'
 import type { HTTPRequest, HTTPResponse } from '../../../core/web'
+import { scriptLiteral } from '../../../rigs/pageScript'
 import { stackSql } from '../../../rigs/umpires/seed'
 import {
   LOS_ANGELES,
@@ -328,7 +329,7 @@ async function align(
 ): Promise<void> {
   await script(
     web,
-    `document.querySelector('[data-testid="umpire-table-${source}-scroll"]').scrollLeft = ${x}`
+    `document.querySelector(${scriptLiteral(`[data-testid="umpire-table-${source}-scroll"]`)}).scrollLeft = ${scriptLiteral(x)}`
   )
   await until(
     web,
@@ -612,7 +613,7 @@ export default defineHarness({
       // before the tap. Only vertically, so the table stays at 650.
       await script(
         web,
-        `document.querySelector('[data-testid="${note}"]').scrollIntoView({ block: 'center', inline: 'nearest' })`
+        `document.querySelector(${scriptLiteral(`[data-testid="${note}"]`)}).scrollIntoView({ block: 'center', inline: 'nearest' })`
       )
       await align(web, 'body', 650)
       await tapCss(web, `[data-testid="${note}"]`)

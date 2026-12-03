@@ -1,4 +1,5 @@
 import type { WebSession } from '../../core/spec'
+import { scriptLiteral } from '../pageScript'
 import { EMBLEMS } from '../tessWeb'
 
 /**
@@ -27,7 +28,7 @@ export function umpireGolden(...mask: Array<Record<string, unknown>>): {
 
 /** `value` as a literal in a script maestro-d runs on the page. */
 export function literal(value: unknown): string {
-  return JSON.stringify(value)
+  return scriptLiteral(value)
 }
 
 /** Runs `body` on the page through maestro-d; its `return` comes back as text. */

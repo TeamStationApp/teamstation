@@ -9,6 +9,7 @@ import {
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
+import { scriptLiteral } from '../../../rigs/pageScript'
 import {
   apiGet,
   bodyText,
@@ -64,7 +65,7 @@ const WORLD_LIMIT = `
       return response
     const body = await response.json()
     window.__solverLimits.push(body.solverLimitMs)
-    body.solverLimitMs = ${WORLD_LIMIT_MS}
+    body.solverLimitMs = ${scriptLiteral(WORLD_LIMIT_MS)}
     return new Response(JSON.stringify(body), {
       status: response.status,
       headers: response.headers

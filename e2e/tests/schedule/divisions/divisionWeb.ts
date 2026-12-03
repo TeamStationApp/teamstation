@@ -4,6 +4,7 @@ import { expect } from 'chai'
 import type { FixtureAccount, FixtureManifest } from '../../../core/fixtures'
 import type { HarnessContext, WebSession } from '../../../core/spec'
 import { api, type Reply, sql } from '../../../rigs/eventWeb'
+import { scriptLiteral } from '../../../rigs/pageScript'
 
 /**
  * The `division-refinements` world on the web, for the `schedule/divisions/*`
@@ -313,8 +314,8 @@ export async function tap(
     return
   }
   await web.m.evalBrowserScript({
-    script: `const label = ${JSON.stringify(text)}
-      const own = Array.from(document.querySelectorAll('[role="${role}"]')).find(n =>
+    script: `const label = ${scriptLiteral(text)}
+      const own = Array.from(document.querySelectorAll(${scriptLiteral(`[role="${role}"]`)})).find(n =>
         (n.getAttribute('aria-label') === label || String(n.textContent).trim() === label) &&
         n.closest('[data-testid="navigation-sidebar"]') === null &&
         n.getBoundingClientRect().width > 0)
@@ -423,7 +424,7 @@ export async function pickTime(web: WebSession, time: string): Promise<void> {
     ['period', hour < 12 ? 0 : 1, hour < 12 ? 0 : 1]
   ] as const) {
     await web.m.evalBrowserScript({
-      script: `document.querySelector('[data-testid="event-time-${column}-wheel"]').scrollTo({top:${index * 44},behavior:'instant'})`
+      script: `document.querySelector(${scriptLiteral(`[data-testid="event-time-${column}-wheel"]`)}).scrollTo({top:${scriptLiteral(index * 44)},behavior:'instant'})`
     })
     await web.m.tapOn({ id: `event-time-${column}-${option}` })
   }

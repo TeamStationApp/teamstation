@@ -288,7 +288,7 @@ const FIRST_CARD = (press = false): string => `
     // With \`press\`, the rewind is pressed in the same moment, at "Play ball!".
     const answer = () => {
       const card = read(), at = Date.now();
-      if (${press} && card.startsWith('Play ball!'))
+      if (${scriptLiteral(press)} && card.startsWith('Play ball!'))
         document.querySelector('[data-testid="replay-rewind"]').click();
       return { card, box: box(), at };
     };
@@ -865,7 +865,7 @@ const CROWD_LOG = `
     const aac = document.createElement('audio').canPlayType('audio/mp4; codecs="mp4a.40.2"') !== '';
     window.__crowdStandIn = !aac;
     if (!aac) {
-      const seconds = ${CROWD_STAND_IN_SECONDS}, rate = 8000, n = seconds * rate;
+      const seconds = ${scriptLiteral(CROWD_STAND_IN_SECONDS)}, rate = 8000, n = seconds * rate;
       const wav = new DataView(new ArrayBuffer(44 + n));
       const text = (at, value) => { for (let i = 0; i < value.length; i++) wav.setUint8(at + i, value.charCodeAt(i)); };
       text(0, 'RIFF'); wav.setUint32(4, 36 + n, true); text(8, 'WAVEfmt ');

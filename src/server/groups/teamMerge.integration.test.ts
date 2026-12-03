@@ -158,6 +158,48 @@ describe('parent-safe team identity merging', function () {
       ).merged_into
     ).equals(null)
   })
+  it('refuses to join two teams parented by different divisions of no league', async () => {
+    await f.h.db
+      .insertInto('divisions')
+      .values({
+        id: 'mergeOtherStandalone',
+        name: 'Demo Other Standalone',
+        year: 2027,
+        starts_on: '2027-03-01',
+        ends_on: '2027-05-31',
+        league_id: null
+      })
+      .execute()
+    await f.h.db
+      .insertInto('teams')
+      .values([
+        { id: 'mergeUnleaguedA', name: 'Demo Unleagued A', kind: 'full' },
+        { id: 'mergeUnleaguedB', name: 'Demo Unleagued B', kind: 'full' }
+      ])
+      .execute()
+    await f.h.db
+      .insertInto('division_team_parents')
+      .values([
+        { division_id: f.standaloneDivision, team_id: 'mergeUnleaguedA' },
+        { division_id: 'mergeOtherStandalone', team_id: 'mergeUnleaguedB' }
+      ])
+      .execute()
+    await rejects(
+      mergeParents(f.h.db, 'mergeUnleaguedA', 'mergeUnleaguedB', true),
+      'conflict'
+    )
+    expect(
+      await f.h.db
+        .selectFrom('division_team_parents')
+        .select(['division_id', 'team_id'])
+        .where('team_id', 'in', ['mergeUnleaguedA', 'mergeUnleaguedB'])
+        .orderBy('team_id')
+        .execute()
+    ).deep.equals([
+      { division_id: f.standaloneDivision, team_id: 'mergeUnleaguedA' },
+      { division_id: 'mergeOtherStandalone', team_id: 'mergeUnleaguedB' }
+    ])
+  })
   it('unions compatible parents, direct roles and overlapping active competition without dropping administration', async () => {
     const response = await f.h.request(
       'POST',

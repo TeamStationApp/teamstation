@@ -175,6 +175,10 @@ const report = spawnSync(
     '**/*.e2e.ts',
     '--exclude',
     'src/test/**',
+    // Types only: every importer takes it as `import type`, so no test loads
+    // it and it has no line to run.
+    '--exclude',
+    'src/common/autoScheduler/types.ts',
     '--exclude-after-remap'
   ],
   { stdio: 'inherit' }
