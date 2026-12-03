@@ -1,0 +1,135 @@
+import { expect } from 'chai'
+
+import { BlockedError } from '../../core/result'
+import type { HarnessContext, StackControl, WebSession } from '../../core/spec'
+import type { GoldenOptions } from '../../core/visual'
+
+/**
+ * What the group hierarchy's web specs share: an iPhone-sized touch page on
+ * the stack, signed in as a world's role, and the page reads both specs
+ * make. The page is read here, never acted on: every tap, scroll and resize
+ * goes through maestro-d or the session.
+ */
+
+/** An iPhone's window, as the legacy passes drove it. */
+export const PHONE = { width: 402, height: 874 }
+
+/**
+ * A touch page of `size`, signed in as `role` of the world seeded last.
+ * `still` asks for reduced motion, so nothing on the page moves by itself:
+ * an affiliation line too long for its row is a ticker that scrolls through
+ * it, and a golden must not catch it part way.
+ */
+export async function signedInPage(
+  ctx: HarnessContext,
+  role: string,
+  size = PHONE,
+  options: { still?: boolean } = {}
+): Promise<WebSession> {
+  const web = await ctx.browser(size, {
+    touch: size,
+    ...(options.still === true ? { reducedMotion: true } : {})
+  })
+  web.page.setDefaultTimeout(30000)
+  await web.m.openLink({ link: `${ctx.stack.origin}/sign-in` })
+  await ctx.signIn(role, web.m)
+  return web
+}
+
+/** Opens `path` on the stack and waits for `text` on it. */
+export async function open(
+  ctx: HarnessContext,
+  web: WebSession,
+  path: string,
+  text: string
+): Promise<void> {
+  await web.m.openLink({ link: `${ctx.stack.origin}${path}` })
+  await contains(web, text)
+}
+
+/**
+ * Waits for `text` on the page as shown: `innerText`, so a hidden tab pane
+ * or a scene behind the top one does not count.
+ */
+export async function contains(web: WebSession, text: string): Promise<void> {
+  await web.page.waitForFunction(
+    (wanted: string) => document.body.innerText.includes(wanted),
+    {},
+    text
+  )
+}
+
+/** Fails when `text` is anywhere in the page. */
+export async function absent(web: WebSession, text: string): Promise<void> {
+  const body = await web.page.evaluate(() => String(document.body.textContent))
+  expect(body, `"${text}" is not on the page`).not.includes(text)
+}
+
+/** Brings the first leaf reading exactly `text` to the middle of its scroller. */
+export async function scrollTo(web: WebSession, text: string): Promise<void> {
+  await web.m.evalBrowserScript({
+    script: `const leaf = Array.from(document.querySelectorAll('body *')).find(
+      node => node.children.length === 0 && node.textContent === ${JSON.stringify(text)})
+    if (leaf !== undefined) leaf.scrollIntoView({ block: 'center' })`
+  })
+}
+
+/** The attribute `stableGolden` marks what differs from seed to seed with. */
+export const VOLATILE = 'data-e2e-volatile'
+
+/**
+ * A golden for the screen as it is now, with what differs between two seeds
+ * of the same world masked: every name and every field's value carrying the
+ * world's nonce, and every initials tile, whose tint is drawn from its id.
+ * They are marked with an attribute, which draws nothing, so one CSS mask
+ * finds them all. `also` names more of what varies, as CSS selectors each
+ * of whose drawn matches is masked: rows whose order follows their ids.
+ * `texts` are patterns for leaf texts that follow the clock the world was
+ * seeded at, such as an event's day and time.
+ */
+export async function stableGolden(
+  web: WebSession,
+  nonce: string,
+  also: string[] = [],
+  texts: RegExp[] = []
+): Promise<GoldenOptions> {
+  const patterns = JSON.stringify(texts.map(text => [text.source, text.flags]))
+  await web.m.evalBrowserScript({
+    // A block, so a second run on the same page declares its names afresh.
+    script: `{ const patterns = ${patterns}.map(([source, flags]) => new RegExp(source, flags))
+    for (const node of document.querySelectorAll('body *')) {
+      if ('value' in node && String(node.value).includes(${JSON.stringify(nonce)})) {
+        node.setAttribute('${VOLATILE}', '')
+        continue
+      }
+      if (node.children.length !== 0) continue
+      const text = String(node.textContent)
+      if (text.includes(${JSON.stringify(nonce)})) node.setAttribute('${VOLATILE}', '')
+      else if (patterns.some(pattern => pattern.test(text)))
+        node.setAttribute('${VOLATILE}', '')
+      else if (/^[A-Z0-9]{1,2}$/.test(text) && node.parentElement !== null)
+        node.parentElement.setAttribute('${VOLATILE}', '')
+    } }`
+  })
+  return {
+    mask: [`[${VOLATILE}]`, ...also].map(css => ({ css, every: true }))
+  }
+}
+
+/** The stack's own database, for setup a scenario makes beside its world. */
+export function control(ctx: HarnessContext): StackControl {
+  const found = ctx.stack.control
+  if (found == null)
+    throw new BlockedError('this stack has no control routes to set up with')
+  return found
+}
+
+/** A group's detail as the signed-in reader's API answers it. */
+export async function readGroup<T>(web: WebSession, path: string): Promise<T> {
+  const answer = await web.page.evaluate(async (where: string) => {
+    const response = await fetch(where, { credentials: 'include' })
+    return { status: response.status, body: await response.text() }
+  }, `/api/v1${path}`)
+  expect(answer.status, `GET ${path}: ${answer.body}`).equals(200)
+  return JSON.parse(answer.body) as T
+}
