@@ -30,6 +30,7 @@ import {
   freshGame,
   ordinal,
   refOf,
+  resetCount,
   startAppearance,
   updateDefense
 } from './lineup'
@@ -594,8 +595,7 @@ function fromDocuments(start: GameState, plays: GumboPlay[]): GameState {
   line.isTopInning = half === 'top'
   line.inningState = half === 'top' ? 'Top' : 'Bottom'
   line.outs = outs
-  line.balls = 0
-  line.strikes = 0
+  resetCount(state)
   line.offense = {
     batter: null,
     first: refOf(state, bases[0]),

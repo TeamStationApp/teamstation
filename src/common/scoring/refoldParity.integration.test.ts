@@ -7,7 +7,12 @@ import { after, before, describe, it } from 'mocha'
 
 import { asCurrentPlay, asGumboPlay, type GumboPlay } from '../gumboPlay'
 import { userIdOfGumbo } from '../userId'
-import { FOLD_VERSION, type ScoringAction, toolSchema } from './actions'
+import {
+  FOLD_VERSION,
+  GAME_RULES_SINCE,
+  type ScoringAction,
+  toolSchema
+} from './actions'
 import { applyActions } from './apply'
 import { statLines } from './credits'
 import { documentOf } from './document'
@@ -485,12 +490,18 @@ describe('baseball folds as it did at the fork point', function () {
         expect(is[key], key).deep.equals(was[key])
     })
 
-  it('offers the dictation tools it offered, at the same fold version', function () {
-    expect(CURRENT.toolSchema(RULES)).deep.equals(base.toolSchema(RULES))
-    expect(CURRENT.rosterToolSchema(RULES)).deep.equals(
-      base.rosterToolSchema(RULES)
+  it('offers the dictation tools it offered, and folds at the game-rules version or later', function () {
+    // As strings, so key order counts, as it does in the bytes a model is sent.
+    expect(JSON.stringify(CURRENT.toolSchema(RULES))).equals(
+      JSON.stringify(base.toolSchema(RULES))
     )
-    expect(CURRENT.FOLD_VERSION).equals(5)
-    expect(base.FOLD_VERSION).equals(5)
+    expect(JSON.stringify(CURRENT.rosterToolSchema(RULES))).equals(
+      JSON.stringify(base.rosterToolSchema(RULES))
+    )
+    expect(CURRENT.FOLD_VERSION).equals(FOLD_VERSION)
+    expect(FOLD_VERSION).at.least(GAME_RULES_SINCE)
+    // The fork point folds at the version before the game's rules until this
+    // fold reaches develop, then at this one's.
+    expect(base.FOLD_VERSION).within(GAME_RULES_SINCE - 1, FOLD_VERSION)
   })
 })

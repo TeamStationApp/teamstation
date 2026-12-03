@@ -8,12 +8,14 @@ import { type TagChoices, tagTargets } from '../../common/eventTags'
 import {
   cleanAction,
   FOLD_VERSION,
+  GAME_RULES_SINCE,
   KEEPS_AT_BAT_SINCE,
   keepsAtBat,
   OVERRIDE_SLOTS_SINCE,
   RUNNER_CHAIN_SINCE,
   type ScoringAction,
   THIRD_OUT_CHOICE_SINCE,
+  usesGameRules,
   usesOverrideSlots,
   usesRunnerChain
 } from '../../common/scoring/actions'
@@ -248,7 +250,13 @@ function endsHalfOnChoice(play: unknown): boolean {
   )
 }
 
-/** Whether a stored game uses semantics that the queued save could not read. */
+/**
+ * Whether a stored game uses semantics that the queued save could not read.
+ * A build below fold 8 is held where the game holds an action only fold 8
+ * reads (an own-ball `U` pitch, a hit batter's `inZone`, an illegal pitch, a
+ * rule reason). A softball game with only ordinary actions is not told apart
+ * until the game's rules reach `StoredGame`.
+ */
 function foldsDiffer(stored: StoredGame, version: number): boolean {
   return [...stored.plays, stored.currentPlay].some(play => {
     if (version < THIRD_OUT_CHOICE_SINCE && endsHalfOnChoice(play)) return true
@@ -266,6 +274,7 @@ function foldsDiffer(stored: StoredGame, version: number): boolean {
       Array.isArray(record?.actions) &&
       record.actions.some(action => {
         if (version < KEEPS_AT_BAT_SINCE && keepsAtBat(action)) return true
+        if (version < GAME_RULES_SINCE && usesGameRules(action)) return true
         return version < OVERRIDE_SLOTS_SINCE && usesOverrideSlots(action)
       })
     )

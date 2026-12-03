@@ -4,6 +4,8 @@ import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { PerspectiveCamera } from 'three'
 
+import { rulesForGame } from '../../common/gameRules/forGame'
+import { PRESETS } from '../../common/gameRules/presets'
 import { applyAction } from '../../common/scoring/session'
 import { asGameState } from '../../common/scoring/state'
 import { completeMotions } from '../../test/scoringHelpers'
@@ -686,6 +688,61 @@ describe('runner decisions', function () {
       type: 'RUNNER_REASON',
       reason: 'Other'
     })
+    await render(initial())
+  })
+  it('offers the reasons a game’s rules allow', async function () {
+    const chain = {
+      presetId: 'ipride.C',
+      rules: PRESETS['ipride.C'].rules
+    } as const
+    const shown = (label: string): boolean =>
+      document.querySelector(`[aria-label="${label}"]`) != null
+    /** A runner on first, proposed to `to`, in a game under that preset. */
+    const proposed = (to: number): ScoringState => {
+      const state = initial()
+      state.session.gameData.rules = rulesForGame({
+        homeRules: chain,
+        awayRules: chain
+      })
+      state.session.liveData.linescore.offense.first = playerRef(
+        state.session,
+        2
+      )
+      return scoringReducer(state, { type: 'RUNNER_PROPOSE', id: 2, to })
+    }
+    await render(
+      scoringReducer(proposed(2), { type: 'RUNNER_DECIDE', decision: 'safe' })
+    )
+    for (const reason of ['Throwing Error', 'Fielding Error', 'Other'])
+      expect(shown(reason), reason).equals(true)
+    for (const reason of [
+      'Steal',
+      'Wild Pitch',
+      'Passed Ball',
+      'Defensive Indifference'
+    ])
+      expect(shown(reason), reason).equals(false)
+    await render(
+      scoringReducer(proposed(2), { type: 'RUNNER_DECIDE', decision: 'out' })
+    )
+    for (const reason of [
+      'Offensive Interference',
+      'Out on Appeal',
+      'Left Base Early',
+      'Other'
+    ])
+      expect(shown(reason), reason).equals(true)
+    expect(shown('Caught Stealing')).equals(false)
+    await click('Left Base Early')
+    expect(received.at(-1)).deep.equals({
+      type: 'RUNNER_REASON',
+      reason: 'Left Base Early'
+    })
+    await render(
+      scoringReducer(proposed(1), { type: 'RUNNER_DECIDE', decision: 'out' })
+    )
+    expect(shown('Left Base Early'), 'Left Base Early back').equals(true)
+    expect(shown('Picked Off')).equals(false)
     await render(initial())
   })
   it('has only Out for a current-play hold and leaves defensive completion to the toast', async function () {
