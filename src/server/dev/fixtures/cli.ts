@@ -3,6 +3,7 @@ import { serverConfig } from '../../serverConfig'
 import type { FixtureManifest, WorldContext } from './accounts'
 import { makeNonce } from './accounts'
 import { DUMP_WORLD_MAILBOX, splitMailbox } from './address'
+import { runAutoSchedulerSeason } from './autoSchedulerSeason'
 import { refuseRealAddresses, runBaseline } from './baseline'
 import { runCoachGame } from './coachGame'
 import { runMessaging, runMessagingDated } from './messaging'
@@ -18,10 +19,15 @@ import { runScoringGame } from './scoringGame'
 import { runScoringPreview } from './scoringPreview'
 import { runRosterEdit, runScoringSheets } from './scoringSheets'
 import { runSearch } from './search'
+import { runSeasonRefinements } from './seasonRefinements'
+import { runSettingsLeague } from './settingsLeague'
 import { runSponsors } from './sponsors'
 import { runStreaming } from './streaming'
 import { runTeamWithRoster } from './teamWithRoster'
 import { runTess } from './tess'
+import { runUmpireLeaderboard } from './umpireLeaderboard'
+import { runUmpireLeague } from './umpireLeague'
+import { runUserIds } from './userIds'
 
 /**
  * Builds a database from nothing:
@@ -56,7 +62,13 @@ export const WORLDS: Record<
   'scoring-game': runScoringGame,
   'scoring-preview': runScoringPreview,
   'scoring-sheets': runScoringSheets,
-  'roster-edit': runRosterEdit
+  'roster-edit': runRosterEdit,
+  'auto-scheduler-season': runAutoSchedulerSeason,
+  'season-refinements': runSeasonRefinements,
+  'settings-league': runSettingsLeague,
+  'umpire-leaderboard': runUmpireLeaderboard,
+  'umpire-league': runUmpireLeague,
+  'user-ids': runUserIds
 }
 
 export function refuseWithoutTestSettings(testSettings: boolean): void {
