@@ -4,6 +4,7 @@ import { describe, it } from 'mocha'
 import { after, ball, F, game, strike, walk } from '../../test/scoringGames'
 import type { ScoringAction } from './actions'
 import { applyAction } from './apply'
+import { BASEBALL_GAME_RULES } from './gameRules'
 import { homeRunKind, isFair, PARK } from './park'
 import {
   ADVANCE_OUT_REASONS,
@@ -32,6 +33,7 @@ import {
   type GameState,
   type Position,
   POSITIONS,
+  positionsFor,
   setupOf
 } from './state'
 
@@ -86,26 +88,34 @@ describe('batted-ball rules', function () {
 
 describe('what the game allows between pitches', function () {
   it('offers reasons by what the runner did', function () {
-    expect(runnerReasons({ decision: 'safe', from: 1, to: 2 })).equals(
-      ADVANCE_SAFE_REASONS
+    expect(
+      runnerReasons({ decision: 'safe', from: 1, to: 2 }, BASEBALL_GAME_RULES)
+    ).equals(ADVANCE_SAFE_REASONS)
+    expect(
+      runnerReasons({ decision: 'out', from: 1, to: 2 }, BASEBALL_GAME_RULES)
+    ).equals(ADVANCE_OUT_REASONS)
+    expect(runnerReasons({ from: 1, to: 1 }, BASEBALL_GAME_RULES)).equals(
+      STATIONARY_OUT_REASONS
     )
-    expect(runnerReasons({ decision: 'out', from: 1, to: 2 })).equals(
-      ADVANCE_OUT_REASONS
-    )
-    expect(runnerReasons({ from: 1, to: 1 })).equals(STATIONARY_OUT_REASONS)
   })
 
   it('offers Did Not Tag Up for a runner put out back at his base on a catch', function () {
     expect(
-      runnerReasons({ decision: 'out', from: 1, to: 1, caughtBall: true })
+      runnerReasons(
+        { decision: 'out', from: 1, to: 1, caughtBall: true },
+        BASEBALL_GAME_RULES
+      )
     ).equals(CAUGHT_BALL_RETURN_OUT_REASONS)
     expect(CAUGHT_BALL_RETURN_OUT_REASONS[0]).equals(DID_NOT_TAG_UP)
     expect(
-      runnerReasons({ decision: 'out', from: 1, to: 2, caughtBall: true })
+      runnerReasons(
+        { decision: 'out', from: 1, to: 2, caughtBall: true },
+        BASEBALL_GAME_RULES
+      )
     ).equals(ADVANCE_OUT_REASONS)
-    expect(runnerReasons({ decision: 'out', from: 1, to: 1 })).equals(
-      STATIONARY_OUT_REASONS
-    )
+    expect(
+      runnerReasons({ decision: 'out', from: 1, to: 1 }, BASEBALL_GAME_RULES)
+    ).equals(STATIONARY_OUT_REASONS)
   })
 
   it('records Did Not Tag Up as the catch that doubled the runner off', function () {
@@ -403,11 +413,24 @@ describe('what scoring waits for (U12)', function () {
 describe('who can field a ball', function () {
   it('is a player on defense, or a stand-in at a position nobody plays', function () {
     const defense = copyState(game().liveData.linescore.defense)
-    expect(canField(defense, F.SS)).equals(true)
-    expect(canField(defense, 1)).equals(false)
-    expect(canField(defense, 'SS')).equals(false)
+    expect(canField(defense, F.SS, POSITIONS)).equals(true)
+    expect(canField(defense, 1, POSITIONS)).equals(false)
+    expect(canField(defense, 'SS', POSITIONS)).equals(false)
     defense.SS = null
-    expect(canField(defense, 'SS')).equals(true)
-    expect(canField(defense, F.SS)).equals(false)
+    expect(canField(defense, 'SS', POSITIONS)).equals(true)
+    expect(canField(defense, F.SS, POSITIONS)).equals(false)
+  })
+  it('is a stand-in only at a position the game fields', function () {
+    const defense = copyState(game().liveData.linescore.defense)
+    expect(defense.SF).equals(undefined)
+    expect(canField(defense, 'SF', POSITIONS)).equals(false)
+    expect(canField(defense, 'SF', positionsFor({ fielders: 10 }))).equals(true)
+    expect(canField(defense, 'EF', positionsFor({ fielders: 10 }))).equals(
+      false
+    )
+    defense.SF = { id: F.SS, fullName: 'Short' }
+    expect(canField(defense, 'SF', positionsFor({ fielders: 10 }))).equals(
+      false
+    )
   })
 })

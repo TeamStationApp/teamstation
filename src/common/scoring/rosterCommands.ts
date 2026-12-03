@@ -16,14 +16,16 @@ import {
   modelNameOf,
   shortName
 } from './actions'
+import { type GameRulesForGame, rulesOf } from './gameRules'
 import { addPlayer, baseIds, battingSide, begun, ordinal } from './lineup'
 import {
+  ALL_POSITIONS,
   asSessionId,
   copyState,
   type GamePlayer,
   type GameState,
   type Position,
-  POSITIONS,
+  positionsFor,
   type Side,
   withoutUndefined
 } from './state'
@@ -162,7 +164,7 @@ const asSlot = (raw: unknown): number | 'end' => {
   if (slot < 1) throw new TypeError(`Expected a place from 1, got ${slot}`)
   return slot
 }
-const asPosition = asLiteral(...POSITIONS)
+const asPosition = asLiteral(...ALL_POSITIONS)
 
 /**
  * The cleaners of each command, given how its players and its team are
@@ -464,9 +466,12 @@ const APPLY: {
     const defense = staging.state.liveData.boxscore.teams[staging.side].defense
     const displaced = new Set<number>()
     const placed = new Map<number, Position>()
+    const positions = positionsFor(rulesOf(staging.state).rules)
     for (const { player, position } of command.places) {
       member(staging, player)
-      for (const held of POSITIONS)
+      if (!positions.includes(position))
+        refuse(`${position} is not a position in this game`)
+      for (const held of ALL_POSITIONS)
         if (defense[held] === player) defense[held] = null
       const holder = defense[position]
       if (holder != null && holder !== player) displaced.add(holder)
@@ -478,7 +483,7 @@ const APPLY: {
       staging.lines.push(`${nameOf(staging.state, player)} to ${position}`)
     // Whoever lost his place keeps his slot in the order.
     for (const player of displaced)
-      if (!POSITIONS.some(position => defense[position] === player))
+      if (!ALL_POSITIONS.some(position => defense[position] === player))
         staging.lines.push(`${nameOf(staging.state, player)} off the field`)
   },
 
@@ -809,7 +814,7 @@ export function rosterPrompt(state: GameState, sides: readonly Side[]): string {
           const player = state.gameData.players[id]
           const jersey = player.jersey.trim()
           const slot = team.battingOrder.indexOf(id)
-          const position = POSITIONS.find(at => team.defense[at] === id)
+          const position = ALL_POSITIONS.find(at => team.defense[at] === id)
           const roles = [
             ...(slot < 0 ? [] : [`bats ${ordinal(slot + 1)}`]),
             ...(position == null ? [] : [`plays ${position}`])
@@ -873,7 +878,7 @@ function rosterTool(
  * input is the command as said (`SaidRosterCommand`) without its `type`,
  * which is the tool's name.
  */
-export function rosterToolSchema(): RosterTool[] {
+export function rosterToolSchema(rules: GameRulesForGame): RosterTool[] {
   return [
     rosterTool(
       'addPlayer',
@@ -967,7 +972,7 @@ export function rosterToolSchema(): RosterTool[] {
               player: playerField('The player'),
               position: {
                 type: 'string',
-                enum: POSITIONS,
+                enum: positionsFor(rules.rules),
                 description: 'Where he plays'
               }
             },

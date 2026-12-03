@@ -2,9 +2,9 @@ import type { ScoringAction } from '../../common/scoring/actions'
 import { overrideOf } from '../../common/scoring/rules'
 import { type Applied, applyAction } from '../../common/scoring/session'
 import {
+  ALL_POSITIONS,
   copyGame,
   type GameState,
-  POSITIONS,
   setupOf
 } from '../../common/scoring/state'
 import type { OverrideDraft } from './scoringTypes'
@@ -100,7 +100,7 @@ export function overrideActions(
       index === slot ? pinchHitter : id
     )
     if (!team.battingOrder.includes(draft.batter))
-      for (const position of POSITIONS)
+      for (const position of ALL_POSITIONS)
         if (team.defense[position] === draft.batter)
           team.defense[position] = null
     const action: ScoringAction = {

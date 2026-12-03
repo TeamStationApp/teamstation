@@ -24,6 +24,7 @@ import {
   PlayFolder,
   type PlayStamp
 } from './document'
+import type { GameRulesForGame } from './gameRules'
 import { upgradeRecord } from './legacyRecord'
 import {
   freshGame,
@@ -354,6 +355,7 @@ export function replayPlays(
     teams: Record<Side, GameTeam>
     setup: GameSetup
     fenceDistanceFt?: number
+    rules: GameRulesForGame
   },
   onAction?: (
     state: GameState,
@@ -380,7 +382,8 @@ export function replayPlays(
     context.gamePk,
     context.teams,
     setup,
-    context.fenceDistanceFt
+    context.fenceDistanceFt,
+    context.rules
   )
   if (prefix.length > 0) state = fromDocuments(state, prefix)
   const base = state

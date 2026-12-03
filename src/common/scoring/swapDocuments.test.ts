@@ -6,6 +6,7 @@ import { memoryStore } from '../../app/scoring/scoringSource'
 import { scoringSession } from '../../test/scoringSession'
 import type { CurrentPlay, GumboPlay } from '../gumboPlay'
 import type { ScoringAction } from './actions'
+import { BASEBALL_GAME_RULES } from './gameRules'
 import { recordOf, replayPlays, storedRecordOf } from './gumbo'
 import { playsLost } from './playsLost'
 import { ScoringSession } from './session'
@@ -74,7 +75,8 @@ function leadoffOf(events: Record<string, unknown>): number | undefined {
     {
       gamePk: 'g1',
       teams: SWAPPED_TEAMS,
-      setup: setupOf(scoringSession(gameFixture))
+      setup: setupOf(scoringSession(gameFixture)),
+      rules: BASEBALL_GAME_RULES
     }
   )
   return state.liveData.linescore.offense.batter?.id

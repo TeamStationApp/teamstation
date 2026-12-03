@@ -16,7 +16,7 @@ import {
 import {
   JERSEY_MAX_LENGTH,
   PLAYER_NAME_MAX_LENGTH,
-  PLAYER_POSITIONS
+  STORED_PLAYER_POSITIONS
 } from '../common/playerSettings'
 import { PITCH_HEIGHTS, PITCH_SIDES } from '../common/scoring/pitchLocation'
 import { PITCH_TYPE_CODES } from '../common/scoring/pitchType'
@@ -6581,7 +6581,10 @@ export function openApiDocument(version: string): OpenApiDocument {
                     },
                     positions: {
                       type: 'array',
-                      items: { type: 'string', enum: [...PLAYER_POSITIONS] }
+                      items: {
+                        type: 'string',
+                        enum: [...STORED_PLAYER_POSITIONS]
+                      }
                     },
                     bats: {
                       type: 'string',
@@ -8474,7 +8477,7 @@ export function openApiDocument(version: string): OpenApiDocument {
                       type: 'array',
                       items: {
                         type: 'string',
-                        enum: [...PLAYER_POSITIONS]
+                        enum: [...STORED_PLAYER_POSITIONS]
                       }
                     },
                     bats: {
@@ -10312,7 +10315,7 @@ export function openApiDocument(version: string): OpenApiDocument {
                       type: 'array',
                       items: {
                         type: 'string',
-                        enum: [...PLAYER_POSITIONS]
+                        enum: [...STORED_PLAYER_POSITIONS]
                       },
                       description:
                         'Replaces every position; stored once each, in this order.'

@@ -9,6 +9,7 @@ import {
   type ScoringAction,
   toolSchema
 } from '../../common/scoring/actions'
+import { BASEBALL_GAME_RULES } from '../../common/scoring/gameRules'
 import {
   rosterPrompt,
   rosterToolSchema
@@ -268,8 +269,10 @@ describe('dictated force plays, live', function () {
           baseUrl: anthropic.baseUrl ?? 'https://api.anthropic.com/v1',
           model: 'claude-haiku-5-5',
           api: 'messages',
-          tools: toolSchema().filter(t => t.name !== 'lineup'),
-          rosterTools: rosterToolSchema()
+          tools: toolSchema(BASEBALL_GAME_RULES).filter(
+            t => t.name !== 'lineup'
+          ),
+          rosterTools: rosterToolSchema(BASEBALL_GAME_RULES)
         },
         `${promptContext(before.session)}\nROSTERS\n${rosterPrompt(before.session, ['away', 'home'])}`,
         c.said

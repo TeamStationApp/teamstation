@@ -21,6 +21,7 @@ import {
   type ScoringAuthorship
 } from './authorship'
 import { fenceOf, foldInputsOf, type PlayFolder } from './document'
+import type { GameRulesForGame } from './gameRules'
 import {
   FINAL_INDEX,
   foldFinal,
@@ -285,6 +286,8 @@ export interface SessionContext {
    * ball. `DEFAULT_FENCE_DISTANCE_FT` when not given.
    */
   fenceDistanceFt?: number
+  /** The rules the game is played under. */
+  rules: GameRulesForGame
 }
 export interface LineupRecovery {
   /** Original rejected scoring identity, retained through lineup-only retries. */

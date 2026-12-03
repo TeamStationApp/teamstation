@@ -7,6 +7,7 @@ import {
   scoringReducer
 } from '../../app/scoring/scoringMachine'
 import { asPostedEdits } from '../../common/api'
+import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
 import type { PlayEditsData } from '../../common/gameSocket'
 import {
   asPostEventsBody,
@@ -767,7 +768,7 @@ describe('scoring mutation ordering', function () {
               }
             },
             gameId,
-            { gamePk: gameId, ...context },
+            { gamePk: gameId, ...context, rules: BASEBALL_GAME_RULES },
             {
               setTimer: () => null,
               clearTimer: () => undefined
@@ -881,7 +882,7 @@ describe('scoring mutation ordering', function () {
           }
         },
         gameId,
-        { gamePk: gameId, ...context },
+        { gamePk: gameId, ...context, rules: BASEBALL_GAME_RULES },
         {
           now: () => new Date(++now),
           setTimer: () => null,

@@ -1663,7 +1663,8 @@ export const enUs = {
   tess_change_retry_in: 'Retry in %ss',
   tess_step_running: '%s, in progress',
   tess_step_done: '%s, done',
-  tess_step_failed: '%s, failed'
+  tess_step_failed: '%s, failed',
+  remote_log_pitch_own_ball: 'Hit by own ball'
 }
 
 export type StringKey = keyof typeof enUs

@@ -13,6 +13,7 @@ import {
   tagMetadata,
   tagTargets
 } from '../../common/eventTags'
+import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
 import {
   GAME_SOCKET_PROTOCOL,
   MINIMUM_SAVE_PROTOCOL,
@@ -893,7 +894,7 @@ describe('posting and reading plays', function () {
     const session = await ScoringSession.open(
       store,
       named,
-      { gamePk: named, teams, setup },
+      { gamePk: named, teams, setup, rules: BASEBALL_GAME_RULES },
       { setTimer: () => null, clearTimer: () => undefined }
     )
     for (const action of [
@@ -4406,7 +4407,8 @@ describe('the team default lineup a live post keeps (U10)', function () {
     return await ScoringSession.open(store(gameId), gameId, {
       gamePk: gameId,
       teams: TEAMS,
-      setup
+      setup,
+      rules: BASEBALL_GAME_RULES
     })
   }
   async function apply(
@@ -5339,7 +5341,8 @@ describe('U21 the half-inning ends a live post leaves', function () {
     const session = await ScoringSession.open(store, gameId, {
       gamePk: gameId,
       teams: TEAMS,
-      setup
+      setup,
+      rules: BASEBALL_GAME_RULES
     })
     // Two strikeouts: the half goes on.
     await apply(session, strike, strike, strike, strike, strike, strike)

@@ -5,9 +5,11 @@ import type { CurrentPlay, GumboPlay } from '../gumboPlay'
 import { userIdOfGumbo } from '../userId'
 import type { ScoringAction } from './actions'
 import { applyAction } from './apply'
+import { BASEBALL_GAME_RULES } from './gameRules'
 import { addPlayer, freshGame, newSetup } from './lineup'
 import {
   asLineup,
+  asStoredDefaultLineup,
   confirmedSides,
   type Lineup,
   type LineupChange,
@@ -63,7 +65,12 @@ function setup(): GameSetup {
   made.sides.away.battingOrder = made.sides.away.battingOrder.slice(0, 9)
   return made
 }
-const context = { gamePk: 'g1', teams: TEAMS, setup: setup() }
+const context = {
+  gamePk: 'g1',
+  teams: TEAMS,
+  setup: setup(),
+  rules: BASEBALL_GAME_RULES
+}
 
 /**
  * A server in memory, as the session sees one: it keeps the stored forms a
@@ -405,7 +412,8 @@ describe('lineup history (U9)', function () {
       { plays: [imported], currentPlay: null },
       {
         gamePk: 'g1',
-        teams: TEAMS
+        teams: TEAMS,
+        rules: BASEBALL_GAME_RULES
       }
     )
     expect(read.begun).equals(true)
@@ -426,7 +434,7 @@ describe('lineup history (U9)', function () {
     expect(
       readLineups(
         { plays: [], currentPlay: null },
-        { gamePk: 'g1', teams: TEAMS }
+        { gamePk: 'g1', teams: TEAMS, rules: BASEBALL_GAME_RULES }
       ).begun
     ).equals(false)
   })
@@ -498,6 +506,66 @@ describe('lineup history (U9)', function () {
     ).equals(false)
     expect(asLineup(JSON.parse(JSON.stringify(a)))).deep.equals(a)
     expect(() => asLineup({ batters: [{ userId: 'x' }] })).throws()
+  })
+
+  it('cleans a lineup and a stored default with SF, and a baseball one with only the nine', function () {
+    const person = (userId: number | null, name: string): LineupPerson => ({
+      gumboId: userId,
+      name,
+      jersey: '4'
+    })
+    const empty = Object.fromEntries(
+      POSITIONS.map(position => [position, null])
+    ) as Record<Position, LineupPerson | null>
+    const nine: Lineup = {
+      batters: [person(1, 'Ann')],
+      defense: { ...empty, P: person(1, 'Ann') }
+    }
+    const read = asLineup(JSON.parse(JSON.stringify(nine)))
+    expect(read).deep.equals(nine)
+    expect(Object.keys(read.defense).sort()).deep.equals([...POSITIONS].sort())
+    const softball = {
+      ...nine,
+      defense: { ...nine.defense, SF: person(2, 'Bo'), EF: null }
+    }
+    expect(asLineup(JSON.parse(JSON.stringify(softball)))).deep.equals(softball)
+
+    // A stored default names a placeholder only; a player's absent name
+    // reads back absent, as an undefined key, as it always has.
+    const stored = {
+      lineup: {
+        batters: [{ gumboId: 1, jersey: '4' }],
+        defense: { ...empty, P: { gumboId: 1, jersey: '4' } }
+      },
+      fromGameId: null,
+      setAt: null
+    }
+    const kept = asStoredDefaultLineup(JSON.parse(JSON.stringify(stored)))
+    const player = { gumboId: 1, name: undefined, jersey: '4' }
+    expect(kept).deep.equals({
+      ...stored,
+      lineup: {
+        batters: [player],
+        defense: { ...stored.lineup.defense, P: player }
+      }
+    })
+    expect(Object.keys(kept.lineup!.defense).sort()).deep.equals(
+      [...POSITIONS].sort()
+    )
+    const withSF = {
+      ...stored,
+      lineup: {
+        ...stored.lineup,
+        defense: {
+          ...stored.lineup.defense,
+          SF: { gumboId: null, name: 'Guest', jersey: '' }
+        }
+      }
+    }
+    expect(
+      asStoredDefaultLineup(JSON.parse(JSON.stringify(withSF))).lineup!.defense
+        .SF
+    ).deep.equals({ gumboId: null, name: 'Guest', jersey: '' })
   })
 
   it('names each person of an engine lineup as the game knows him', function () {
@@ -596,7 +664,13 @@ describe('a side left unseen', function () {
   })
 
   it('replays a shown roster only for a side still on the unseen order', function () {
-    const start = freshGame('g1', TEAMS, setup())
+    const start = freshGame(
+      'g1',
+      TEAMS,
+      setup(),
+      undefined,
+      BASEBALL_GAME_RULES
+    )
     const blind = rosterOrder()
     const held = applyAction(start, blind)
     expect(held.problems).deep.equals([])
