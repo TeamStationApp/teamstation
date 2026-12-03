@@ -158,9 +158,10 @@ export interface Scorer {
  * The screen's own window, in the hierarchy's units: the `Window` node, or,
  * in a tree with none (Android's), the largest bounded node. Android lists
  * its windows in no fixed order, and the first may be the status bar
- * (1080×132), which would put every control below it off the window.
+ * (1080×132), which would put every control below it off the window. The
+ * runner's browser draws no bounds at all: there it is undefined.
  */
-export function windowOf(nodes: Node[]): NonNullable<Node['bounds']> {
+export function windowOf(nodes: Node[]): Node['bounds'] {
   const named = nodes.find(node => node.type === 'Window')?.bounds
   if (named != null) return named
   let window: Node['bounds']
@@ -171,7 +172,6 @@ export function windowOf(nodes: Node[]): NonNullable<Node['bounds']> {
       window = b
     }
   }
-  if (window == null) throw new Error('The screen has no bounds')
   return window
 }
 
@@ -293,7 +293,7 @@ export function scorerOn(
     label: string
   ): Promise<{
     node: Node | undefined
-    window: NonNullable<Node['bounds']>
+    window: Node['bounds']
   }> => {
     const all = flat((await m.hierarchy()) as Node)
     return {
@@ -311,11 +311,30 @@ export function scorerOn(
     const b = node.bounds!
     await point(b.x + b.width / 2, b.y + b.height / 2)
   }
-  const texts = async (): Promise<string[]> =>
-    (await nodes()).flatMap(node => {
+  /**
+   * Whether the empty pitcher's marker is drawn, read from a screenshot:
+   * Safari leaves the field's painted nameplates out of its accessibility
+   * tree, so in a phone browser its label is never in the hierarchy.
+   */
+  const emptyPitcherDrawn = async (): Promise<boolean> => {
+    const window = windowOf(flat((await m.hierarchy()) as Node))
+    if (window == null) return false
+    try {
+      emptyPitcherTarget(Buffer.from(await m.screenshot()), window.width)
+      return true
+    } catch {
+      return false
+    }
+  }
+  const texts = async (): Promise<string[]> => {
+    const found = (await nodes()).flatMap(node => {
       const text = textOf(node)
       return text == null ? [] : [text]
     })
+    return phoneBrowser && (await emptyPitcherDrawn())
+      ? [...found, EMPTY_PITCHER]
+      : found
+  }
   const shown = async (pattern: string, timeout = 30000): Promise<void> => {
     const wanted = new RegExp(pattern)
     const until = Date.now() + timeout
@@ -328,7 +347,10 @@ export function scorerOn(
         wanted.test(all.map(node => textOf(node) ?? '').join(' ')) ||
         // In the runner's browser maestro-d's hierarchy leaves out a sheet's
         // text: the page's own text is read instead.
-        (web != null && wanted.test(await pageText(web)))
+        (web != null && wanted.test(await pageText(web))) ||
+        (phoneBrowser &&
+          pattern === EMPTY_PITCHER &&
+          (await emptyPitcherDrawn()))
       )
         return
       if (Date.now() > until) throw new Error(`Not on screen: ${pattern}`)
@@ -348,6 +370,7 @@ export function scorerOn(
       // Safari leaves the field's painted nameplates out of its
       // accessibility tree: the empty pitcher's marker, in a screenshot.
       const window = windowOf(flat((await m.hierarchy()) as Node))
+      if (window == null) throw new Error('Safari drew no window to look in')
       const { x, y } = emptyPitcherTarget(
         Buffer.from(await m.screenshot()),
         window.width
@@ -361,24 +384,29 @@ export function scorerOn(
       await pause()
       look = await pressable(label)
     }
-    if (look.node == null) {
+    if (look.node?.bounds == null || look.window == null) {
       // A label Safari's toolbar also draws would match Safari's own there.
-      if (phoneBrowser && SAFARI_TOOLBAR.has(label))
+      if (look.node == null && phoneBrowser && SAFARI_TOOLBAR.has(label))
         throw new Error(
           `${label} is not on the page after ${timing.draw / 1000} s (Safari's own ${label} is never pressed for it)`
         )
-      // Not in the hierarchy by name: maestro-d's own text match.
+      // Not in the hierarchy by name, or named with no point to press (the
+      // runner's browser draws no bounds): maestro-d's own text match.
       await m.tapOn({ text: `^${literal(label)}$`, timeout: 15000 })
       await pause()
       return
     }
-    if (offWindow(look.node.bounds!, look.window)) {
+    if (offWindow(look.node.bounds, look.window)) {
       // Drawn past the window's edge (a row a list grew by pushed it below
       // the fold): scrolled into view and looked for again, never pressed
       // off screen, where maestro-d refuses the point.
       await reach(label)
       look = await pressable(label)
-      if (look.node == null || offWindow(look.node.bounds!, look.window))
+      if (
+        look.node?.bounds == null ||
+        look.window == null ||
+        offWindow(look.node.bounds, look.window)
+      )
         throw new Error(`${label} is drawn off screen, even once reached`)
     }
     await centre(look.node)
@@ -403,6 +431,8 @@ export function scorerOn(
       const all = flat((await m.hierarchy()) as Node)
       const page = pageOf(all)
       const window = windowOf(all)
+      // The runner's browser draws no bounds: nothing to measure or move.
+      if (window == null) return
       const target = named(page, label)?.bounds
       const limit = clearFoot(page, window, label, native, foot)
       if (
