@@ -20906,7 +20906,8 @@
             {
               "role": "phone",
               "needs": [
-                "ios-tablet"
+                "ipad",
+                "gpu"
               ],
               "hardware": "none"
             }
@@ -20917,7 +20918,8 @@
             {
               "role": "phone",
               "needs": [
-                "ios-tablet"
+                "ipad",
+                "gpu"
               ],
               "hardware": "none"
             }
