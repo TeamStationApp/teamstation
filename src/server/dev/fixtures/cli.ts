@@ -5,11 +5,18 @@ import { makeNonce } from './accounts'
 import { DUMP_WORLD_MAILBOX, splitMailbox } from './address'
 import { refuseRealAddresses, runBaseline } from './baseline'
 import { runCoachGame } from './coachGame'
+import { runDisplayNames } from './displayNames'
+import { runExistingPlayer } from './existingPlayer'
+import { runGroupHierarchy } from './groupHierarchy'
 import { runMessaging, runMessagingDated } from './messaging'
+import { runObservabilityFunnel } from './observabilityFunnel'
+import { runOfflineCache } from './offlineCache'
 import { runPackedLeague, runPackedLeagueLimit } from './packedLeague'
 import { runPendingHistory } from './pendingHistory'
+import { runPeopleAffiliations } from './peopleAffiliations'
 import { runPlayerLayouts } from './playerLayouts'
 import { runProductionShape } from './productionShape'
+import { runPushTeam } from './pushTeam'
 import { runRefreshNotices } from './refreshNotices'
 import { runReplayGames } from './replayGames'
 import { runReplayLeague } from './replayLeague'
@@ -22,6 +29,8 @@ import { runSponsors } from './sponsors'
 import { runStreaming } from './streaming'
 import { runTeamWithRoster } from './teamWithRoster'
 import { runTess } from './tess'
+import { runUmpireDigest, runUmpireLeague } from './umpireLeague'
+import { runUserManagement } from './userManagement'
 
 /**
  * Builds a database from nothing:
@@ -56,7 +65,17 @@ export const WORLDS: Record<
   'scoring-game': runScoringGame,
   'scoring-preview': runScoringPreview,
   'scoring-sheets': runScoringSheets,
-  'roster-edit': runRosterEdit
+  'roster-edit': runRosterEdit,
+  'group-hierarchy': runGroupHierarchy,
+  'display-names': runDisplayNames,
+  'people-affiliations': runPeopleAffiliations,
+  'user-management': runUserManagement,
+  'offline-cache': runOfflineCache,
+  'push-team': runPushTeam,
+  'umpire-league': runUmpireLeague,
+  'umpire-digest': runUmpireDigest,
+  'observability-funnel': runObservabilityFunnel,
+  'existing-player': runExistingPlayer
 }
 
 export function refuseWithoutTestSettings(testSettings: boolean): void {
