@@ -616,10 +616,15 @@ export default defineHarness({
       )
       await align(web, 'body', 650)
       await tapCss(web, `[data-testid="${note}"]`)
-      await web.m.inputText({
-        text: 'Blue',
-        css: `[data-testid="umpire-note-input-${ids.game}-${it.layout.color}"]`
-      })
+      // The editor the tap opens renders once more before it settles, so it
+      // is typed into only once it holds the focus.
+      const editor = `[data-testid="umpire-note-input-${ids.game}-${it.layout.color}"]`
+      await until(
+        web,
+        (css: string) => document.activeElement === document.querySelector(css),
+        editor
+      )
+      await web.m.inputText({ text: 'Blue', css: editor })
       await tap(web, 'Schedule filters')
       await tap(web, 'Cancel')
       await until(
