@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 
@@ -13,11 +13,13 @@ import {
   type EventStore,
   ScoringSession
 } from '../../../src/common/scoring/session'
+import { REEL_MAX_BITRATE } from '../../../src/common/sponsors/limits'
 import type { GameSponsors } from '../../../src/common/sponsors/types'
 import { type Database, makeDatabase } from '../../../src/server/db/database'
 import type { FixtureManifest } from '../../../src/server/dev/fixtures/accounts'
 import { nodeDatabaseUrl } from '../../core/dropletStack'
 import { eventually } from '../../core/readback'
+import { HarnessError } from '../../core/result'
 import type { E2eContext, WebSession } from '../../core/spec'
 import type { DropletPublisher } from '../streaming/dropletPublisher'
 import { apiToken } from './recordingSeek'
@@ -82,6 +84,14 @@ export async function acceptReel(
   await run(ffmpeg(), syntheticClipArgs(REEL_MS / 1000, file, 880), {
     maxBuffer: 1 << 24
   })
+  // The server refuses a reel over REEL_MAX_BITRATE; an encode that came out
+  // over it is the harness's, said here rather than as the app's refusal.
+  const bitRate = (statSync(file).size * 8 * 1000) / REEL_MS
+  if (bitRate > REEL_MAX_BITRATE) {
+    throw new HarnessError(
+      `the generated reel is ${Math.round(bitRate / 1000)} kbit/s, over the ${REEL_MAX_BITRATE / 1000} kbit/s a reel may be: check the ffmpeg the run uses (${ffmpeg()})`
+    )
+  }
   const media = await setup.admin.uploadSponsorMedia(
     setup.league,
     'reel',

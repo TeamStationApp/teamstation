@@ -67,6 +67,12 @@ export function syntheticClipArgs(
     '60',
     '-b:v',
     '600k',
+    // A cap, not just an average: a reel may be at most 1.7 Mbit/s
+    // (REEL_MAX_BITRATE), and an average alone let one encode reach 2 Mbit/s.
+    '-maxrate',
+    '800k',
+    '-bufsize',
+    '1600k',
     '-c:a',
     'aac',
     '-b:a',
