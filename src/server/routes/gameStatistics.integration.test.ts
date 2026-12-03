@@ -322,7 +322,7 @@ describe('unified box-score HTTP resource', function () {
       { type: 'pitch', call: 'B' },
       { type: 'pitch', call: 'C' }
     ])
-    expect(GAME_SOCKET_PROTOCOL).equals(8)
+    expect(GAME_SOCKET_PROTOCOL).equals(9)
     for (const protocol of [undefined, 3, 5, 6]) {
       await refused(await read('events', protocol))
       await refused(await read('playback', protocol))

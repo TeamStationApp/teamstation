@@ -17,7 +17,10 @@ import {
   usesOverrideSlots,
   usesRunnerChain
 } from '../../common/scoring/actions'
-import { BASEBALL_GAME_RULES } from '../../common/scoring/gameRules'
+import {
+  BASEBALL_GAME_RULES,
+  type GameRulesForGame
+} from '../../common/scoring/gameRules'
 import { gameRosterEntries } from '../../common/scoring/rosterAvailability'
 import {
   type EventStore,
@@ -87,20 +90,38 @@ export interface HeldOpening {
   defaults: DefaultLineups
 }
 
+/**
+ * The context a session opens a game with. Its rules are the game's as the
+ * server served them (`rules`, when given, wins), Baseball for a detail
+ * that carries none, and its starting lineups field the positions they name.
+ */
 function context(
   game: GameDetail,
   away: RosterEntry[],
   home: RosterEntry[],
   defaults: DefaultLineups = {},
-  fillRoster = true
+  fillRoster = true,
+  rules: GameRulesForGame = game.rules ?? BASEBALL_GAME_RULES
 ): Parameters<typeof ScoringSession.open>[2] {
   return {
     gamePk: game.id,
     teams: teamsOf(game),
-    setup: startingSetup(game, away, home, defaults, fillRoster),
+    setup: startingSetup(game, away, home, defaults, fillRoster, rules.rules),
     fenceDistanceFt: game.fenceDistanceFt,
-    rules: BASEBALL_GAME_RULES
+    rules
   }
+}
+
+/**
+ * A change as the app posts it: without `rules` when the game it was folded
+ * for carried none (a detail from before Game Rules, or the game a phone-side
+ * swap wrote), so the server locks the rules it resolves itself. The app
+ * posts only rules the server served.
+ */
+function servedOnly(change: SaveChange, served: boolean): SaveChange {
+  if (served || change.rules === undefined) return change
+  const { rules: _, ...rest } = change
+  return rest
 }
 
 /** How the scoring screen, or Coach Game, opens a game. */
@@ -296,6 +317,9 @@ export interface GameReads {
  * the server's plays: what is sent in place of that save, whose plays an
  * older build folded and may name at other indexes. The server's log has to
  * be where `log` began, action for action; only what follows is played.
+ * It folds with `rules` when given (the rules a game locked, which refused
+ * the save), else the phone's copy of the game's, else Baseball, and the
+ * change carries the rules it folded with, but none when neither gave any.
  *
  * Null when the game or a roster is not there to read, when an action of the
  * log no longer reads, when the server's log no longer plays, is not where
@@ -305,7 +329,8 @@ export interface GameReads {
 export async function rebuildGameEvents(
   gameId: string,
   log: SessionLog,
-  reads: GameReads
+  reads: GameReads,
+  rules?: GameRulesForGame
 ): Promise<SaveChange | null> {
   const actions: ScoringAction[] = []
   for (const raw of log.actions) {
@@ -332,7 +357,14 @@ export async function rebuildGameEvents(
       }
     },
     gameId,
-    context(game, away, home, await reads.defaults(game), false),
+    context(
+      game,
+      away,
+      home,
+      await reads.defaults(game),
+      false,
+      rules ?? game.rules ?? BASEBALL_GAME_RULES
+    ),
     {
       requireCurrentSetup: true,
       reconcileSetup: (setup, state) =>
@@ -361,7 +393,7 @@ export async function rebuildGameEvents(
     )
     if (applied.problems.length > 0) return null
   }
-  return server.wholeChange()
+  return servedOnly(server.wholeChange(), (rules ?? game.rules) != null)
 }
 
 /** Scores into the server's copy of the game as it is played. */
@@ -470,10 +502,15 @@ export class ServerScoringSource implements ScoringSource {
           await readTeams(after)
           stored = await client.gameEvents(gameId)
         }
-        // Home and away were swapped: the record now names the new sides.
+        // Home and away were swapped, or the game's rules are not the ones
+        // the session holds (a first pitch locked others, or an admin
+        // re-applied them): the record now names the new sides, and folds
+        // with the rules read.
         if (
           currentGame.homeTeamId !== held.home ||
-          currentGame.awayTeamId !== held.away
+          currentGame.awayTeamId !== held.away ||
+          JSON.stringify(currentGame.rules ?? BASEBALL_GAME_RULES) !==
+            JSON.stringify(held.context.rules)
         )
           held = {
             home: currentGame.homeTeamId,
@@ -489,7 +526,11 @@ export class ServerScoringSource implements ScoringSource {
         return { ...stored, context: held.context }
       },
       save: async (gameId, change, handoff) =>
-        await client.saveGameEvents(gameId, change, handoff)
+        await client.saveGameEvents(
+          gameId,
+          servedOnly(change, currentGame.rules != null),
+          handoff
+        )
     }
     const session = await ScoringSession.open(store, game.id, held.context, {
       requireCurrentSetup: true,

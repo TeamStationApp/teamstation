@@ -9,6 +9,7 @@ import {
 
 import { asLiteral } from './asLiteral'
 import { isFenceDistance } from './fenceDistance'
+import { asGameRulesForGame, type GameRulesForGame } from './gameRules/forGame'
 import {
   type GumboEventType,
   isGumboEventType,
@@ -278,6 +279,14 @@ const asPostEventsShape = asObject({
   fenceDistanceFt: (raw: unknown): number | undefined =>
     isFenceDistance(raw) ? raw : undefined,
   /**
+   * The rules the plays were folded with, as the server served them for the
+   * game. A game's first scored post locks them in; a later post whose rules
+   * fold otherwise than the locked ones is refused as stale. Rules that do
+   * not read are left out, as a post with none, and the server locks its own.
+   */
+  rules: (raw: unknown): GameRulesForGame | undefined =>
+    asGameRulesForGame(raw) ?? undefined,
+  /**
    * On a live post: the lineups digest the sender last read or saved. When
    * the game's lineups have moved on since, the post is refused, so a
    * scorer's save never undoes a lineup somebody else saved meanwhile.
@@ -304,7 +313,11 @@ const asPostEventsShape = asObject({
   replaceFinal: asOptional(asBoolean)
 })
 
-export type PostEventsBody = ReturnType<typeof asPostEventsShape>
+/** A checked post. A body built by hand may leave out `rules`, as a post without them. */
+export type PostEventsBody = Omit<
+  ReturnType<typeof asPostEventsShape>,
+  'rules'
+> & { rules?: GameRulesForGame }
 
 /**
  * `holder` with a legacy `eventType` renamed to its listed code, or `holder`

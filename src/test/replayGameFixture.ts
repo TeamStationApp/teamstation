@@ -1,4 +1,10 @@
-import { BASEBALL_GAME_RULES } from '../common/gameRules/forGame'
+import {
+  BASEBALL_GAME_RULES,
+  type GameRulesForGame,
+  rulesForGame
+} from '../common/gameRules/forGame'
+import { PRESETS } from '../common/gameRules/presets'
+import type { GameRules } from '../common/gameRules/types'
 import type { CurrentPlay, GumboPlay } from '../common/gumboPlay'
 import type { ScoringAction } from '../common/scoring/actions'
 import { applyAction } from '../common/scoring/apply'
@@ -73,7 +79,8 @@ export const HOME_PLAYERS: Player[] = [
  * gives each player's scoring id; a seed passes the ids it allocated.
  */
 export function replaySetup(
-  gumboIdOf: (player: Player) => number = player => player.gumboId
+  gumboIdOf: (player: Player) => number = player => player.gumboId,
+  rules: Pick<GameRules, 'fielders'> = BASEBALL_GAME_RULES.rules
 ): GameSetup {
   const roster = (
     players: Player[]
@@ -88,7 +95,8 @@ export function replaySetup(
   const setup = newSetup(
     REPLAY_TEAMS,
     { away: roster(AWAY_PLAYERS), home: roster(HOME_PLAYERS) },
-    false
+    false,
+    rules
   )
   for (const [side, players] of [
     ['away', AWAY_PLAYERS],
@@ -162,12 +170,15 @@ export class MemoryStore implements EventStore {
 
 export const REPLAY_GAME_ID = 'gam_replayFixture'
 
-export function replayContext(setup = replaySetup()): SessionContext {
+export function replayContext(
+  setup = replaySetup(),
+  rules: GameRulesForGame = BASEBALL_GAME_RULES
+): SessionContext {
   return {
     gamePk: REPLAY_GAME_ID,
     teams: REPLAY_TEAMS,
     setup,
-    rules: BASEBALL_GAME_RULES
+    rules
   }
 }
 
@@ -470,12 +481,13 @@ export async function rallyGame(setup = replaySetup()): Promise<StoredGame> {
 export async function scored(
   actions: ScoringAction[],
   setup = replaySetup(),
-  store = new MemoryStore()
+  store = new MemoryStore(),
+  rules: GameRulesForGame = BASEBALL_GAME_RULES
 ): Promise<StoredGame> {
   const session = await ScoringSession.open(
     store,
     REPLAY_GAME_ID,
-    replayContext(setup),
+    replayContext(setup, rules),
     {
       now: () => new Date('2026-09-26T17:00:00Z'),
       setTimer: () => null,
@@ -491,6 +503,51 @@ export async function scored(
   }
   await session.flush()
   return store.stored()
+}
+
+/** iPride C on both sides: ten fielders, the tenth at SF. */
+export const TEN_FIELDER_RULES: GameRulesForGame = rulesForGame({
+  homeRules: { presetId: 'ipride.C', rules: PRESETS['ipride.C'].rules },
+  awayRules: { presetId: 'ipride.C', rules: PRESETS['ipride.C'].rules }
+})
+
+/** The home side's bench player, who bats tenth and plays SF under ten fielders. */
+export const SHORT_FIELDER = HOME_PLAYERS[9]
+
+/** Both lineups under ten fielders: the home side's tenth batter plays SF. */
+export function tenFielderSetup(): GameSetup {
+  const setup = replaySetup(undefined, TEN_FIELDER_RULES.rules)
+  const home = setup.sides.home
+  home.battingOrder.push(SHORT_FIELDER.gumboId)
+  home.defense.SF = SHORT_FIELDER.gumboId
+  return setup
+}
+
+/**
+ * A game scored under ten fielders, cut after its first out: Soto's fly to
+ * short center, caught by the home side's short fielder. Folded with its
+ * rules the catch is an out and the short fielder's putout. Baseball's nine
+ * fielders have nobody at SF, so a Baseball fold of the same plays records
+ * no out.
+ */
+export async function shortFielderGame(): Promise<StoredGame> {
+  const setup = tenFielderSetup()
+  return await scored(
+    [
+      {
+        type: 'ballInPlay',
+        contact: 'swing',
+        launchAngle: 30,
+        location: { x: 6, z: -70 },
+        fielder: SHORT_FIELDER.gumboId
+      },
+      { type: 'result', eventType: 'field_out', outBy: 'catch' },
+      close
+    ],
+    setup,
+    new MemoryStore(),
+    TEN_FIELDER_RULES
+  )
 }
 
 /** The finished game. */

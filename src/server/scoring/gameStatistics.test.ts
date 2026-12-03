@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
 import {
   statisticsForAction,
   statisticsForCount,
@@ -16,7 +17,10 @@ import { replaySourceOf } from '../../common/replay/replaySource'
 import {
   finalGame,
   importedThenScoredGame,
-  replayContext
+  replayContext,
+  SHORT_FIELDER,
+  shortFielderGame,
+  TEN_FIELDER_RULES
 } from '../../test/replayGameFixture'
 import { statisticsQuery } from './gameStatistics'
 import {
@@ -123,6 +127,33 @@ describe('unified historical game statistics', function () {
     expect(statisticsForAction(stats, null)).deep.equals(stats.initial)
     const first = stats.boxes[0]
     expect(statisticsForAction(stats, first.position)).deep.equals(first.box)
+  })
+  it('folds the boxes with the rules the game serves, and a Baseball game as before', async () => {
+    const stored = await shortFielderGame()
+    // With its ten fielders the short fielder's catch is an out, and he
+    // bats tenth in the home box.
+    const ten = historicalStatistics(
+      { ...game, rules: TEN_FIELDER_RULES },
+      stored
+    )
+    const last = ten.boxes.at(-1)?.box
+    expect(last?.home.pitching.map(line => line.outs)).deep.equals([1])
+    expect(last?.home.batting.map(row => row.id).at(-1)).equals(
+      SHORT_FIELDER.gumboId
+    )
+    // Baseball's nine fielders have nobody at SF: the same plays fold no box
+    // past the starting one, and no out.
+    for (const rules of [undefined, BASEBALL_GAME_RULES]) {
+      const nine = historicalStatistics({ ...game, rules }, stored)
+      expect(nine.boxes).deep.equals([])
+      expect(nine.initial?.home.pitching.map(line => line.outs)).deep.equals([
+        0
+      ])
+    }
+    const final = await finalGame()
+    expect(
+      historicalStatistics({ ...game, rules: BASEBALL_GAME_RULES }, final)
+    ).deep.equals(historicalStatistics(game, final))
   })
   it('matches the replay action cursor at every delivery boundary, including close-play actions', async () => {
     const stored = await finalGame()
