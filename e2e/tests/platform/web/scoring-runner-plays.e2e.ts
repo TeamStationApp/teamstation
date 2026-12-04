@@ -3,6 +3,7 @@ import { expect } from 'chai'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { openRadarPublisher } from '../../../rigs/platform/radarPublisher'
 import {
+  FIELDING,
   lastPitch,
   openScoringRunner,
   pause,
@@ -34,12 +35,12 @@ async function hit(
   } else await r.tap('^Single$')
   if (caughtFoul)
     await r.m.dragAndDrop({
-      from: { text: '^Host 06$', index: 0 },
+      from: await r.at(FIELDING['Host 06']),
       to: { point: '10%,60%' },
       holdDuration: 500,
       duration: 1200
     })
-  else await r.m.tapOn({ text: '^Host 08$', index: 0 })
+  else await r.m.tapOn(await r.at(FIELDING['Host 08']))
   await r.m.dragAndDrop({
     from: { point: '50%,55%' },
     to: { point: out ? '50%,50%' : '50%,65%' },
@@ -146,7 +147,7 @@ async function misplayCredit(ctx: HarnessContext): Promise<void> {
       ],
       golden: {}
     })
-    await r.m.tapOn({ text: '^Host 05$', index: 0 })
+    await r.m.tapOn(await r.at(FIELDING['Host 05']))
     await r.wait(
       'defender credit',
       async () => (await r.current()).runners?.at(-1)?.credits?.length === 1
@@ -159,7 +160,7 @@ async function misplayCredit(ctx: HarnessContext): Promise<void> {
       await pause(500)
       await r.drag(THIRD)
       await r.tap(`^${reason}$`)
-      await r.m.tapOn({ text: '^Host 05$', index: 0 })
+      await r.m.tapOn(await r.at(FIELDING['Host 05']))
       await ctx.checkpoint(`${key}-error-reuse-${reuse ? 'shared' : 'own'}`, {
         expect: [{ text: 'Was this the same error?' }],
         golden: {}

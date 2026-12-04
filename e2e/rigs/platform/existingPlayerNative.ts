@@ -195,15 +195,7 @@ export async function pinUnderHeader(
         slop = Math.min(last.length - moved, cap)
       else if (moved <= 0) slop = Math.min(last.length + 1, cap)
     }
-    const top = Math.max(
-      ...heads
-        .map(pattern => boundsOf(nodes, pattern))
-        .map(bounds =>
-          bounds == null || bounds.y + bounds.height > screen.height / 3
-            ? 0
-            : bounds.y + bounds.height
-        )
-    )
+    const top = headerBottom(nodes, heads, screen)
     if (top === 0)
       throw new Error(`No header (${header.join(', ')}) to pin ${anchor} under`)
     const off = row.y - Math.round(top + screen.height * gap)
@@ -229,6 +221,33 @@ export async function pinUnderHeader(
     await settle(m, 3000)
     last = { y: row.y, way, length }
   }
+}
+
+/**
+ * The lowest bottom edge of a node `heads` names in the screen's top third,
+ * or 0. Every match counts, not the first: a phone with three-button
+ * navigation lists its bar's own Back, at the foot of the screen, before
+ * the app's.
+ */
+export function headerBottom(
+  nodes: Node[],
+  heads: RegExp[],
+  screen: { height: number }
+): number {
+  return Math.max(
+    0,
+    ...nodes
+      .filter(
+        node =>
+          node.bounds != null &&
+          node.bounds.height > 0 &&
+          node.bounds.y + node.bounds.height <= screen.height / 3 &&
+          [node.text, node.accessibilityText].some(
+            said => said != null && heads.some(pattern => pattern.test(said))
+          )
+      )
+      .map(node => node.bounds!.y + node.bounds!.height)
+  )
 }
 
 /**
