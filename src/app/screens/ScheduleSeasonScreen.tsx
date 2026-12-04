@@ -352,6 +352,12 @@ export function ScheduleSeasonScreen({
         />
         <ListCard>
           {setup?.fields.map(field => {
+            // A cached, previously chosen field can still be removed.
+            if (
+              field.sizes.length === 0 &&
+              settings.fieldIds?.includes(field.id) !== true
+            )
+              return null
             const compatible =
               !field.deleted && field.sizes.includes(settings.fieldSize)
             return (
@@ -486,6 +492,7 @@ export function ScheduleSeasonScreen({
       </View>
       {picking && setup != null && (
         <FieldPickerScene
+          forGames
           client={client}
           onClose={() => {
             setPicking(false)

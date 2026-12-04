@@ -51216,6 +51216,41 @@
       "file": "e2e/tests/schedule/auto-scheduler/owner-field-setup.e2e.ts"
     },
     {
+      "id": "schedule/auto-scheduler/practice-only-field#add-without-size",
+      "title": "A practice-only field can be saved without a size and stays out of game choices",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/VenueScreen.tsx",
+        "src/app/screens/FieldScreen.tsx",
+        "src/app/screens/FieldPickerScene.tsx",
+        "src/app/screens/ScheduleSeasonScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "auto-scheduler-season"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 6,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/practice-only-field",
+      "file": "e2e/tests/schedule/auto-scheduler/practice-only-field.e2e.ts"
+    },
+    {
       "id": "schedule/auto-scheduler/run-fields#unclaimed-field",
       "title": "A season's run takes a field of a venue nobody has claimed, builds and publishes on it, and keeps it listed once unchecked",
       "kind": "e2e",
