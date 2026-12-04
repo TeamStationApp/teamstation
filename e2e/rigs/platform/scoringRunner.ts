@@ -1,6 +1,7 @@
 import type { TeamStationClient } from '../../../src/common/api'
 import type { FixtureManifest } from '../../core/fixtures'
 import type { HarnessContext } from '../../core/spec'
+import { maestroDriver, playerAt } from '../fieldPointer'
 import { labelCss } from '../schedule/seasonStages'
 
 /**
@@ -26,6 +27,8 @@ export interface ScoringRunner {
   tap: (text: string) => Promise<void>
   /** Undo, until the stored actions are back to `count`. */
   undo: (count: number) => Promise<void>
+  /** Where to press on the player at `position` ("R1", "CF") now. */
+  at: (position: string) => Promise<Record<string, unknown>>
   /** Drags the runner (`Visitor 01`) to a screen point. */
   drag: (point?: string) => Promise<void>
   /** Drags the runner to second base's side and picks `reason`. */
@@ -79,6 +82,14 @@ export function fieldLabel(name: string): string {
   const [first, ...rest] = name.split(' ')
   return `^${escaped([first, rest.join(' ').charAt(0)].join(' '))}$`
 }
+
+/** Where the world's first nine hosts field, batting one to nine, P to RF. */
+export const FIELDING: Record<string, string> = Object.fromEntries(
+  ['P', 'C', '1B', '2B', '3B', 'SS', 'LF', 'CF', 'RF'].map((position, i) => [
+    `Host 0${i + 1}`,
+    position
+  ])
+)
 
 /** The last pitch of a stored at-bat. */
 export function lastPitch(play: any): any {
@@ -148,14 +159,29 @@ export async function openScoringRunner(
   const tap = async (text: string): Promise<void> => {
     await m.tapOn({ text })
   }
+  const at = async (position: string): Promise<Record<string, unknown>> => {
+    if (ctx.surface !== 'web-chromium') {
+      const name =
+        position === 'R1'
+          ? RUNNER
+          : Object.keys(FIELDING).find(host => FIELDING[host] === position)
+      if (name == null) throw new Error(`No player plays ${position}`)
+      return { text: fieldLabel(name), index: 0 }
+    }
+    // Once the field is at rest: a press while players still run to their
+    // places is lost to the motion.
+    const [x, y] = await playerAt(maestroDriver(m), position)
+    return { point: `${Math.round(x)},${Math.round(y)}` }
+  }
   const drag = async (point = '39%,44.5%'): Promise<void> => {
     await m.dragAndDrop({
-      from: { text: fieldLabel(RUNNER), index: 0 },
+      from: await at('R1'),
       to: { point },
       holdDuration: 500,
       duration: 1800
     })
   }
+
   const runner: ScoringRunner = {
     m,
     world,
@@ -166,6 +192,7 @@ export async function openScoringRunner(
     actions,
     wait,
     tap,
+    at,
     drag,
     undo: async count => {
       await tap('^Undo.*')

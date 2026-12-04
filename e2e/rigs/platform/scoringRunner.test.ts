@@ -1,7 +1,7 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import { fieldLabel, onBase, pitchSelector } from './scoringRunner'
+import { FIELDING, fieldLabel, onBase, pitchSelector } from './scoringRunner'
 
 describe('the scoring runner rig', function () {
   describe('pitchSelector', function () {
@@ -51,6 +51,13 @@ describe('the scoring runner rig', function () {
   describe('fieldLabel', function () {
     it("is the field's short name: the first name and the last name's initial", function () {
       expect(fieldLabel('Visitor 01')).equals('^Visitor 0$')
+    })
+  })
+
+  describe('FIELDING', function () {
+    it("names the world's fielders by position, P to RF", function () {
+      expect(FIELDING['Host 06']).equals('SS')
+      expect(FIELDING['Host 08']).equals('CF')
     })
   })
 })
