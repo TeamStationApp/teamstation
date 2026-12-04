@@ -9,7 +9,7 @@ import * as rights from '../groups/rights'
 import type { MediaContext } from '../media/mediaContext'
 import { scheduleOf } from '../routes/seasons'
 import * as warnings from '../venues/fieldWarnings'
-import { teamEventDetail, updateEventInfo } from './eventInfo'
+import { resolveEvent, teamEventDetail, updateEventInfo } from './eventInfo'
 
 const actor = { userId: 'reader', isAdmin: true, scopes: [] }
 const media: MediaContext = {
@@ -106,6 +106,8 @@ describe('season attribution on team events', () => {
         team_id: 'team',
         teamName: 'Hawks',
         logoPath: null,
+        field_id: season == null ? null : 'north',
+        fieldName: season == null ? null : 'North diamond',
         season_id: season,
         event_type: 'practice',
         title: 'Practice',
@@ -114,7 +116,7 @@ describe('season attribution on team events', () => {
         start_at: new Date('2027-04-10T14:00:00Z'),
         end_at: null,
         timezone: 'UTC',
-        venue: null,
+        venue: 'Example Park',
         address: null,
         latitude: null,
         longitude: null,
@@ -124,11 +126,23 @@ describe('season attribution on team events', () => {
         query => {
           if (query.sql.includes('from "team_events"')) return [event]
           if (query.sql.includes('from "teams"')) return [{ name: 'Hawks' }]
+          if (query.sql.includes('from "venue_fields"'))
+            return [{ name: 'North diamond' }]
           return []
         },
         async db => {
           const rows = await scheduleOf(db, media, { seasonIds: ['regular'] })
           expect(rows.map(row => row.seasonId)).deep.equals([season])
+          expect(rows[0].venue).equals(
+            season == null ? 'Example Park' : 'Example Park · North diamond'
+          )
+          const info = await resolveEvent(db, actor, event.id, {
+            withField: true
+          })
+          expect(info.venue).equals('Example Park')
+          expect(info.practiceFieldName).equals(
+            season == null ? undefined : 'North diamond'
+          )
           const detail = await teamEventDetail(db, actor, event.id)
           expect(detail?.seasonId).equals(season)
         }

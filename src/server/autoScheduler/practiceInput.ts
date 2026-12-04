@@ -49,10 +49,12 @@ export async function practiceInput(
   const seasons = await Promise.all(
     seasonIds.map(async id => {
       const practiceDates: Record<string, string[]> = {}
+      const occupiedPracticeDates: Record<string, string[]> = {}
       return {
         id,
         timezone: byId.get(id)!.timezone,
         practiceDates,
+        occupiedPracticeDates,
         teamIds: teams.filter(row => row.season_id === id).map(t => t.id),
         settings: await practiceSettingsOf(db, id)
       }
@@ -101,7 +103,7 @@ export async function practiceInput(
     fieldIds: fields,
     teamIds,
     from: new Date(now.getTime() - 8 * 86400000),
-    keepScheduledFor: teamIds
+    includePendingMoves: true
   }
   const games = await occupancy(db, query, clock)
   const events = await teamEventHolds(db, query)
@@ -141,6 +143,10 @@ export async function practiceInput(
         season.timezone
       )
       dates.add(date)
+      if (practiceSeason !== undefined) {
+        const occupied = (season.occupiedPracticeDates[team] ??= [])
+        occupied.push(date)
+      }
       if (practiceSeason === null || practiceSeason === season.id) {
         const existing = (season.practiceDates[team] ??= [])
         existing.push(date)
@@ -177,7 +183,12 @@ export async function practiceInput(
       teamIds.includes(id)
     )
     if (affected.length === 0) continue
-    teamBusy.push({ teamIds: affected, start: game.start, end: game.end })
+    teamBusy.push({
+      teamIds: affected,
+      start: game.start,
+      end: game.end,
+      game: true
+    })
     for (const id of affected) addDay(id, game.start)
   }
   return {

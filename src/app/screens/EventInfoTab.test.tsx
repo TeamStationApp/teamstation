@@ -365,6 +365,21 @@ describe('event Info location and family controls', () => {
         ?.textContent
     ).equals(message)
   })
+  it('shows the assigned practice diamond beside the park name', async () => {
+    await render(
+      clientFor({
+        ...initial(),
+        eventKind: 'event',
+        eventType: 'practice',
+        venue: 'Example Park',
+        address: '1 Example Way',
+        practiceFieldName: 'North diamond'
+      })
+    )
+    expect(
+      document.querySelector('[data-testid="event-place"]')?.textContent
+    ).equals('Example Park · North diamond')
+  })
   it('titles a field-linked game with its venue and field, and routes to the field’s point', async () => {
     const client = clientFor({
       ...initial(),

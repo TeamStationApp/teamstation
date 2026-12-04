@@ -345,6 +345,10 @@ describe('the event info cleaner’s field', () => {
     longitude: -75.2191
   }
   it('keeps a game’s field with its id, name, size and point', () => {
+    expect(
+      asEventInfo({ ...answer, practiceFieldName: 'North diamond' })
+        .practiceFieldName
+    ).equals('North diamond')
     expect(asEventInfo({ ...answer, field: FIELD }).field).deep.equals(FIELD)
     expect(
       asEventInfo({ ...answer, field: { ...FIELD, size: 'T-ball' } }).field

@@ -49,7 +49,7 @@ import {
   stackRemux,
   stackServerConfig
 } from './remux'
-import { captureOf, mapSettings } from './stackConfig'
+import { captureOf, mapSettings, readLivePlacesProfile } from './stackConfig'
 import {
   indexReader,
   type MediaCatalogue,
@@ -621,6 +621,7 @@ export interface FaultServerOptions {
   target: string
   places?: { host: string; port: number }
   setMapProfile?: ReturnType<typeof mapSettings>
+  readLivePlaces?: () => ReturnType<typeof readLivePlacesProfile>
   token: string
   /** The stand-ins' ports, their own fixed ones by default (tests use 0). */
   modelPort?: number
@@ -688,6 +689,7 @@ export async function startFaultServer(
       ? undefined
       : await startStandIns({
           setMapProfile: options.setMapProfile,
+          readLivePlaces: options.readLivePlaces,
           ...(options.modelPort == null
             ? {}
             : { modelPort: options.modelPort }),
@@ -899,6 +901,8 @@ export function parseFaultServerArgs(
       ? {}
       : {
           places: hostPort(values['--places'], '--places'),
+          readLivePlaces: () =>
+            readLivePlacesProfile(join(checkout, 'serverConfig.json')),
           setMapProfile: mapSettings(
             join(checkout, 'serverConfig.json'),
             values['--places']

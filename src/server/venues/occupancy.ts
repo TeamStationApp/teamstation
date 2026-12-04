@@ -32,6 +32,8 @@ export interface Booking {
 
 /** Where to look: some fields, some teams, or both. */
 export interface OccupancyQuery {
+  /** Practice placement reserves both the current and every proposed interval until consent. */
+  includePendingMoves?: boolean
   /** Pending changes still leave these teams committed to the published game. */
   keepScheduledFor?: string[]
   fieldIds?: string[]
@@ -120,7 +122,9 @@ export async function occupancy(
   const keepTeams = new Set(query.keepScheduledFor)
   const commitments = [...bookings.values()].filter(
     booking =>
-      keepTeams.has(booking.homeTeamId) || keepTeams.has(booking.awayTeamId)
+      query.includePendingMoves === true ||
+      keepTeams.has(booking.homeTeamId) ||
+      keepTeams.has(booking.awayTeamId)
   )
   const requests = await db
     .selectFrom('group_requests')
@@ -174,7 +178,11 @@ export async function occupancy(
       end
     }
     bookings.set(key, proposal)
-    if (keepTeams.has(game.homeTeamId) || keepTeams.has(game.awayTeamId))
+    if (
+      query.includePendingMoves === true ||
+      keepTeams.has(game.homeTeamId) ||
+      keepTeams.has(game.awayTeamId)
+    )
       commitments.push(proposal)
   }
   // All intervals refer to the same underlying game. Callers replacing
@@ -184,7 +192,9 @@ export async function occupancy(
   )
   return [
     ...bookings.values(),
-    ...retained.map(booking => ({ ...booking, managerOnly: true }))
+    ...(query.includePendingMoves === true
+      ? retained
+      : retained.map(booking => ({ ...booking, managerOnly: true })))
   ].sort((a, b) => a.start - b.start)
 }
 

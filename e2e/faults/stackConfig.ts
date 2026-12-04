@@ -10,6 +10,7 @@ import {
 } from 'node:fs'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 
+import type { LivePlacesFixture } from '../fixtures/livePlaces'
 import { MAIL_PORT } from './mailCapture'
 import { selfSignedCert } from './selfSignedCert'
 import { MODEL_PORT, SPEECH_PATH, SPEECH_PORT } from './standIns'
@@ -97,6 +98,50 @@ export function standInConfig(
             logOnly: true
           }
         })
+  }
+}
+
+/** Only return the provider mode and the explicit test fixture, never credentials. */
+export function readLivePlacesProfile(file: string): {
+  live: boolean
+  fixture: LivePlacesFixture | null
+} {
+  const config = JSON.parse(readFileSync(file, 'utf8'))
+  const places = config.googlePlaces
+  const live =
+    typeof places?.apiKey === 'string' &&
+    places.apiKey.trim() !== '' &&
+    places.apiKey.trim() !== 'stub' &&
+    (places.baseUrl === undefined ||
+      places.baseUrl === 'https://places.googleapis.com')
+  const fixtureFile = join(dirname(file), 'e2eLivePlaces.json')
+  if (!live || !existsSync(fixtureFile)) return { live, fixture: null }
+  const { address, query, bounds } =
+    JSON.parse(readFileSync(fixtureFile, 'utf8')) ?? {}
+  if (
+    typeof address !== 'string' ||
+    address.trim() === '' ||
+    address.length > 500 ||
+    typeof query !== 'string' ||
+    query.trim().length < 2 ||
+    query.length > 120 ||
+    bounds == null
+  )
+    return { live, fixture: null }
+  const { south, north, west, east } = bounds
+  if (
+    ![south, north, west, east].every(Number.isFinite) ||
+    south < -90 ||
+    north > 90 ||
+    west < -180 ||
+    east > 180 ||
+    south >= north ||
+    west >= east
+  )
+    return { live, fixture: null }
+  return {
+    live,
+    fixture: { address, query, bounds: { south, north, west, east } }
   }
 }
 

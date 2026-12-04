@@ -11,8 +11,9 @@ import {
   type ScriptEntry
 } from '../../src/test/fakeAnthropic'
 import type { PlacesOverride } from '../core/placesStub'
+import { PLACES_PROBE, STAND_IN_PROBE_ID } from '../fixtures/livePlaces'
 import { ScoringOutage } from './scoringOutage'
-import type { MapProfile } from './stackConfig'
+import type { MapProfile, readLivePlacesProfile } from './stackConfig'
 
 /**
  * The services a stack's server calls that a test scripts: Tess's model and
@@ -188,6 +189,15 @@ export function placesOverride(standIns: StandIns): PlacesOverride {
     const state = standIns.mapProviders
     const pathname = new URL(path, 'http://places').pathname
     if (
+      method === 'POST' &&
+      pathname === '/v1/places:searchText' &&
+      (body as { textQuery?: unknown } | null)?.textQuery === PLACES_PROBE
+    )
+      return {
+        status: 200,
+        body: { places: [{ ...harbor, id: STAND_IN_PROBE_ID }] }
+      }
+    if (
       state.mode != null &&
       method === 'POST' &&
       pathname === '/v1/places:searchText'
@@ -344,6 +354,7 @@ export interface StandIns {
   places: Map<string, ScriptedPlace | null>
   mapProviders: MapProviders
   setMapProfile?: (profile: MapProfile) => boolean
+  readLivePlaces?: () => ReturnType<typeof readLivePlacesProfile>
   speechUrl: string
   close: () => Promise<void>
 }
@@ -355,6 +366,7 @@ export async function startStandIns(
     modelPort?: number
     speechPort?: number
     setMapProfile?: (profile: MapProfile) => boolean
+    readLivePlaces?: () => ReturnType<typeof readLivePlacesProfile>
   } = {}
 ): Promise<StandIns> {
   const host = options.host ?? '127.0.0.1'
@@ -381,6 +393,7 @@ export async function startStandIns(
     places: new Map(),
     mapProviders: { mode: null, google: 0, photon: 0 },
     setMapProfile: options.setMapProfile,
+    readLivePlaces: options.readLivePlaces,
     eventGates: new Map(),
     speechUrl: recogniser.url,
     close: async () => {
@@ -623,6 +636,16 @@ export function standInRoute(
       const { google, photon } = standIns.mapProviders
       return { google, photon }
     })
+  } else if (route === 'map-providers/profile' && req.method === 'GET') {
+    try {
+      json(
+        res,
+        200,
+        standIns.readLivePlaces?.() ?? { live: false, fixture: null }
+      )
+    } catch {
+      json(res, 503, { error: 'The stack’s Places settings could not be read' })
+    }
   } else if (route === 'map-providers/profile' && req.method === 'PUT') {
     put(body => {
       if (

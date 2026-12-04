@@ -139,13 +139,17 @@ async function publishAndShortfalls(ctx: HarnessContext): Promise<void> {
   for (const team of localTeams) {
     await visit('/teams/' + team + '?tab=schedule')
     await pageHolds(web, 'Practice')
-    await pageHolds(web, world.names.park)
+    const practice = stored.find(p => p.team_id === team)!
+    const field = preview.fieldNames[String(practice.field_id)]
+    await pageHolds(web, world.names.park + ' · ' + field)
     if (team === ids.team('Hawks')) {
       await web.m.scrollUntilVisible({
         element: { text: 'Practice' },
         centerElement: true
       })
       await web.m.takeScreenshot(ctx.artifact('team-schedule-after.png'))
+      await visit('/games/' + String(practice.id) + '?tab=info')
+      await pageHolds(web, world.names.park + ' · ' + field)
     }
   }
   const guest = await ctx.browser(DESKTOP)

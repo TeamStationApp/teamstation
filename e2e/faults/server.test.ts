@@ -930,21 +930,23 @@ describe('the fault server’s command line', function () {
   it('reads its options and the token from its file', function () {
     const file = join(mkdtempSync(join(tmpdir(), 'e2e-faults-')), 'token')
     writeFileSync(file, `${TOKEN}\n`)
-    const { remux, valkey, setMapProfile, ...parsed } = parseFaultServerArgs(
-      [
-        '--listen',
-        '127.0.0.1:9200',
-        '--target',
-        'http://127.0.0.1:9100',
-        '--places',
-        '127.0.0.1:9300',
-        '--token-file',
-        file
-      ],
-      {}
-    )
+    const { remux, valkey, setMapProfile, readLivePlaces, ...parsed } =
+      parseFaultServerArgs(
+        [
+          '--listen',
+          '127.0.0.1:9200',
+          '--target',
+          'http://127.0.0.1:9100',
+          '--places',
+          '127.0.0.1:9300',
+          '--token-file',
+          file
+        ],
+        {}
+      )
     expect(typeof remux).equals('function')
     expect(typeof setMapProfile).equals('function')
+    expect(typeof readLivePlaces).equals('function')
     // The Valkey reader comes from the checkout's serverConfig.json when it
     // names redis.url (valkeyFromConfig's own test); it connects on its first read.
     expect(valkey == null || typeof valkey.read === 'function').equals(true)

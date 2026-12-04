@@ -25,6 +25,7 @@ import {
   MAIL_FROM,
   makeMailCert,
   mapSettings,
+  readLivePlacesProfile,
   rewriteConfigFile,
   standInConfig,
   vapidPair,
@@ -43,6 +44,52 @@ describe('a stack’s server config, pointed at the captures', function () {
       chatHoldSeconds: 1
     }
   }
+
+  it('reports only the live provider mode and the allowed runtime location fields', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'places-profile-'))
+    const file = join(dir, 'serverConfig.json')
+    const fixture = {
+      address: 'Demo Park',
+      query: 'Demo field',
+      bounds: { south: 10, north: 20, west: 30, east: 40 }
+    }
+    function profile(
+      googlePlaces: unknown,
+      e2eLivePlaces?: unknown
+    ): ReturnType<typeof readLivePlacesProfile> {
+      writeFileSync(file, JSON.stringify({ googlePlaces }))
+      const fixtureFile = join(dir, 'e2eLivePlaces.json')
+      if (e2eLivePlaces === undefined) rmSync(fixtureFile, { force: true })
+      else writeFileSync(fixtureFile, JSON.stringify(e2eLivePlaces))
+      return readLivePlacesProfile(file)
+    }
+    try {
+      for (const places of [
+        undefined,
+        { apiKey: 'stub' },
+        { apiKey: 'private-key', baseUrl: 'https://stand-in.example.test' }
+      ]) {
+        expect(profile(places, fixture)).deep.equals({
+          live: false,
+          fixture: null
+        })
+      }
+      const live = { apiKey: 'private-key' }
+      expect(profile(live)).deep.equals({ live: true, fixture: null })
+      expect(
+        profile(live, { ...fixture, bounds: { ...fixture.bounds, west: 90 } })
+      ).deep.equals({ live: true, fixture: null })
+      expect(
+        profile(live, {
+          ...fixture,
+          ignored: 'private',
+          bounds: { ...fixture.bounds, ignored: 'private' }
+        })
+      ).deep.equals({ live: true, fixture })
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
 
   it('restores only the provider settings suspended by a keyless or unconfigured run', () => {
     const dir = mkdtempSync(join(tmpdir(), 'map-settings-'))

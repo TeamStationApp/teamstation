@@ -163,10 +163,11 @@ export function EventInfoTab({
   const longitude = info?.longitude
   // A game on a registry field names it after its venue: "Example Park ·
   // Field 1".
+  const fieldName = info?.field?.name ?? info?.practiceFieldName
   const place =
-    info?.field == null
+    fieldName == null
       ? info?.venue
-      : [info.venue?.trim(), info.field.name]
+      : [info?.venue?.trim(), fieldName]
           .filter(part => part != null && part !== '')
           .join(' · ')
   useEffect(() => {

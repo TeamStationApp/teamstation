@@ -1,6 +1,71 @@
 import { FIELD_SIZES } from '../../common/venues'
 import { timedBlackoutsSchema } from '../venues/venuesOpenApi'
 
+export const weeklyHours = {
+  type: 'array',
+  description:
+    'At most one range per weekday (0 is Sunday); times are HH:MM on 5-minute steps, in local time.',
+  items: {
+    type: 'object',
+    required: ['weekday', 'start', 'end'],
+    properties: {
+      weekday: { type: 'integer', minimum: 0, maximum: 6 },
+      start: { type: 'string', pattern: '^\\d{2}:\\d{2}$' },
+      end: { type: 'string', pattern: '^\\d{2}:\\d{2}$' }
+    }
+  }
+}
+
+const practiceSettings = {
+  type: 'object',
+  properties: {
+    fieldIds: { type: 'array', items: { type: 'string' }, default: [] },
+    practiceMinutes: {
+      type: 'integer',
+      minimum: 30,
+      maximum: 240,
+      multipleOf: 30,
+      default: 90
+    },
+    sameSlot: { type: 'boolean', default: true },
+    blocks: {
+      type: 'array',
+      maxItems: 20,
+      items: {
+        type: 'object',
+        required: [
+          'from',
+          'until',
+          'hours',
+          'weekdayPractices',
+          'weekendPractices'
+        ],
+        properties: {
+          from: { type: 'string', format: 'date' },
+          until: { type: 'string', format: 'date' },
+          hours: {
+            ...weeklyHours,
+            description: 'Practice hours use 30-minute steps in local time.'
+          },
+          weekdayPractices: { type: 'integer', minimum: 0, maximum: 7 },
+          weekendPractices: { type: 'integer', minimum: 0, maximum: 2 },
+          blackouts: {
+            type: 'array',
+            items: { type: 'string', format: 'date' },
+            maxItems: 366
+          },
+          timedBlackouts: timedBlackoutsSchema
+        }
+      }
+    }
+  }
+}
+
+export const savedPractices = {
+  ...practiceSettings,
+  required: ['fieldIds', 'practiceMinutes', 'sameSlot', 'blocks']
+}
+
 /** The Auto-Scheduler setup's paths, merged into `openApiDocument`. */
 export function schedulingSetupPaths(
   errorResponse: unknown
@@ -22,20 +87,6 @@ export function schedulingSetupPaths(
     required: true,
     content: { 'application/json': { schema } }
   })
-  const weeklyHours = {
-    type: 'array',
-    description:
-      'At most one range per weekday (0 is Sunday); times are HH:MM on 5-minute steps, in local time.',
-    items: {
-      type: 'object',
-      required: ['weekday', 'start', 'end'],
-      properties: {
-        weekday: { type: 'integer', minimum: 0, maximum: 6 },
-        start: { type: 'string', pattern: '^\\d{2}:\\d{2}$' },
-        end: { type: 'string', pattern: '^\\d{2}:\\d{2}$' }
-      }
-    }
-  }
   const settings = {
     type: 'object',
     required: [
@@ -128,46 +179,6 @@ export function schedulingSetupPaths(
       }
     }
   }
-  const practiceSettings = {
-    type: 'object',
-    properties: {
-      fieldIds: { type: 'array', items: { type: 'string' }, default: [] },
-      practiceMinutes: {
-        type: 'integer',
-        minimum: 30,
-        maximum: 240,
-        multipleOf: 30,
-        default: 90
-      },
-      sameSlot: { type: 'boolean', default: true },
-      blocks: {
-        type: 'array',
-        maxItems: 20,
-        items: {
-          type: 'object',
-          required: [
-            'from',
-            'until',
-            'hours',
-            'weekdayPractices',
-            'weekendPractices'
-          ],
-          properties: {
-            from: { type: 'string', format: 'date' },
-            until: { type: 'string', format: 'date' },
-            hours: {
-              ...weeklyHours,
-              description: 'Practice hours use 30-minute steps in local time.'
-            },
-            weekdayPractices: { type: 'integer', minimum: 0, maximum: 7 },
-            weekendPractices: { type: 'integer', minimum: 0, maximum: 2 },
-            blackouts: settings.properties.blackouts,
-            timedBlackouts: timedBlackoutsSchema
-          }
-        }
-      }
-    }
-  }
   const fieldIdString = { type: 'string' }
   const savedField = {
     type: 'object',
@@ -198,10 +209,6 @@ export function schedulingSetupPaths(
       ours: { type: 'boolean' },
       ownerNames: { type: 'array', items: fieldIdString }
     }
-  }
-  const savedPractices = {
-    ...practiceSettings,
-    required: ['fieldIds', 'practiceMinutes', 'sameSlot', 'blocks']
   }
   const practiceResponse = (schema: unknown): unknown => ({
     200: {

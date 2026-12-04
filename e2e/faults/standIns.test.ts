@@ -13,6 +13,7 @@ import { speechSettings } from '../../src/server/replay/speech'
 import { asServerConfig } from '../../src/server/serverConfigSchema'
 import { text } from '../../src/test/fakeAnthropic'
 import { startPlacesStub } from '../core/placesStub'
+import { PLACES_PROBE, STAND_IN_PROBE_ID } from '../fixtures/livePlaces'
 import {
   parseStackConfigArgs,
   rewriteConfigFile,
@@ -211,6 +212,20 @@ describe('the stack stand-ins', function () {
       status: 400,
       body: { error: 'Expected hold, stale or refuse' }
     })
+  })
+
+  it('recognizes a live-provider probe even when the stack runs its ordinary stand-in', async () => {
+    const endpoint = served.url + '/__e2e/map-providers/profile'
+    expect((await call(endpoint, 'GET')).body).deep.equals({
+      live: false,
+      fixture: null
+    })
+    const answer = placesOverride(standIns)('POST', '/v1/places:searchText', {
+      textQuery: PLACES_PROBE
+    })
+    expect(
+      (answer?.body as { places: Array<{ id: string }> }).places[0].id
+    ).equals(STAND_IN_PROBE_ID)
   })
 
   it('scripts a place for a query, a query with none, and clears them all', async function () {

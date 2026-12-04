@@ -1,3 +1,9 @@
+import {
+  savedPractices,
+  weeklyHours
+} from '../scheduler/schedulingSetupOpenApi'
+import { timedBlackoutsSchema } from '../venues/venuesOpenApi'
+
 /** The device builds the selected seasons' practices and the league admin reviews and publishes them. */
 export function practicePreviewPaths(
   errorResponse: unknown
@@ -22,6 +28,79 @@ export function practicePreviewPaths(
   })
   const string = { type: 'string' }
   const dateTime = { type: 'string', format: 'date-time' }
+  const integer = { type: 'integer' }
+  const date = { type: 'string', format: 'date' }
+  const nullableDate = { type: ['string', 'null'], format: 'date' }
+  const array = (items: unknown): Record<string, unknown> => ({
+    type: 'array',
+    items
+  })
+  const dictionary = (
+    additionalProperties: unknown
+  ): Record<string, unknown> => ({
+    type: 'object',
+    additionalProperties
+  })
+  const object = (
+    properties: Record<string, unknown>,
+    optional: string[] = []
+  ): Record<string, unknown> => ({
+    type: 'object',
+    properties,
+    required: Object.keys(properties).filter(name => !optional.includes(name))
+  })
+  const dates = dictionary(array(date))
+  const availability = object(
+    {
+      startsOn: nullableDate,
+      endsOn: nullableDate,
+      timezone: string,
+      hours: weeklyHours,
+      windows: array(
+        object({ from: date, until: date, hours: weeklyHours }, ['until'])
+      ),
+      blackouts: array(date),
+      timedBlackouts: timedBlackoutsSchema
+    },
+    ['windows', 'timedBlackouts']
+  )
+  const input = object(
+    {
+      seasons: array(
+        object(
+          {
+            id: string,
+            timezone: string,
+            settings: savedPractices,
+            teamIds: array(string),
+            practiceDates: dates,
+            occupiedPracticeDates: dates
+          },
+          ['practiceDates', 'occupiedPracticeDates']
+        )
+      ),
+      fields: array(object({ id: string, name: string, availability })),
+      fieldBusy: array(
+        object({ fieldId: string, start: integer, end: integer })
+      ),
+      gameDays: dates,
+      gameDaysByTimezone: dictionary(dates),
+      teamBusy: array(
+        object(
+          {
+            teamIds: array(string),
+            start: integer,
+            end: integer,
+            game: { type: 'boolean' }
+          },
+          ['game']
+        )
+      ),
+      headCoaches: dictionary(string),
+      notBefore: integer
+    },
+    ['gameDaysByTimezone']
+  )
   const practice = {
     type: 'object',
     required: ['key', 'seasonId', 'teamId', 'fieldId', 'startAt', 'endAt'],
@@ -121,7 +200,10 @@ export function practicePreviewPaths(
         responses: {
           201: {
             description:
-              'An id and a practice engine input. Outside team and coach identifiers are opaque tokens.'
+              'An id and a practice engine input. Outside team and coach identifiers are opaque tokens.',
+            content: {
+              'application/json': { schema: object({ id: string, input }) }
+            }
           },
           ...errors
         }

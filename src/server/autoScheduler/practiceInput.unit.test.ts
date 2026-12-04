@@ -164,6 +164,9 @@ describe('practice preparation calendar', () => {
           clock
         )
         expect(coach.mock.calls[0].arguments[1]).deep.equals(['mine'])
+        expect(getGames.mock.calls[0].arguments[1]?.includePendingMoves).equals(
+          true
+        )
         expect(getGames.mock.calls[0].arguments[1]?.teamIds).to.have.members([
           'mine',
           'outside'
@@ -191,7 +194,8 @@ describe('practice preparation calendar', () => {
         expect(input.teamBusy).to.deep.include({
           teamIds: ['outside'],
           start,
-          end
+          end,
+          game: true
         })
         const safe = practiceDeviceInput({
           ...input,
@@ -257,6 +261,10 @@ describe('practice preparation calendar', () => {
         expect(input.seasons.map(season => season.practiceDates)).to.deep.equal(
           [{ mine: ['2027-03-01'] }, {}]
         )
+        expect(input.seasons.map(s => s.occupiedPracticeDates)).deep.equals([
+          { mine: ['2027-03-01'] },
+          { mine: ['2027-03-02'] }
+        ])
         expect(input.gameDaysByTimezone).deep.equals({
           UTC: { mine: ['2027-03-02'] },
           'America/New_York': { mine: ['2027-03-01'] }

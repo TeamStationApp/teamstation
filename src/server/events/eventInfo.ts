@@ -82,8 +82,21 @@ export async function resolveEvent(
       .select('name')
       .where('id', '=', event.team_id)
       .executeTakeFirstOrThrow()
+    const practiceField =
+      options.withField === true &&
+      event.event_type === 'practice' &&
+      event.field_id != null
+        ? await db
+            .selectFrom('venue_fields')
+            .select('name')
+            .where('id', '=', event.field_id)
+            .executeTakeFirst()
+        : undefined
     return {
       id,
+      ...(practiceField == null
+        ? {}
+        : { practiceFieldName: practiceField.name }),
       eventKind: 'event',
       eventType: event.event_type,
       notes: event.notes,
@@ -895,7 +908,8 @@ export async function teamEventDetail(
 export function teamEventSchedule(
   row: Selectable<TeamEventsTable>,
   teamName: string,
-  logoPath: string | null
+  logoPath: string | null,
+  fieldName: string | null
 ): ScheduleRow {
   return {
     id: row.id,
@@ -915,7 +929,10 @@ export function teamEventSchedule(
     seasonId: row.season_id,
     startAt: row.start_at.toISOString(),
     endAt: iso(row.end_at),
-    venue: row.venue,
+    venue:
+      row.event_type === 'practice' && fieldName != null
+        ? [row.venue, fieldName].filter(Boolean).join(' · ')
+        : row.venue,
     address: row.address,
     latitude: row.latitude,
     longitude: row.longitude,

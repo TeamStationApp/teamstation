@@ -725,6 +725,8 @@ export async function scheduleOf(
     let eventQuery = db
       .selectFrom('team_events')
       .innerJoin('teams', 'teams.id', 'team_events.team_id')
+      .leftJoin('venue_fields', 'venue_fields.id', 'team_events.field_id')
+      .select('venue_fields.name as fieldName')
       .selectAll('team_events')
       .select(['teams.name as teamName', 'teams.logo_path as logoPath'])
     if (filter.teamId != null)
@@ -753,7 +755,9 @@ export async function scheduleOf(
         ...filter.visible.teamIds
       ])
     for (const row of await eventQuery.execute())
-      nonGames.push(teamEventSchedule(row, row.teamName, row.logoPath))
+      nonGames.push(
+        teamEventSchedule(row, row.teamName, row.logoPath, row.fieldName)
+      )
   }
   const nowMs = effectiveNow.getTime()
   let combined = [
