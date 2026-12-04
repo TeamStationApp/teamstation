@@ -103,20 +103,25 @@ export default defineHarness({
             exchange.method === 'POST' &&
             bare(exchange.path).endsWith(`/games/${game}${SCORED}`)
         )
-      expect(saves.length, 'the refused save and its rebased one').equals(2)
-      const [refused, rebased] = saves
-      expect(refused.body.rules?.presetId, 'the refused save').equals(C)
-      expect(refused.status, 'the refused save').equals(409)
-      expect(refused.answer.code, 'the refusal').equals('conflict')
-      expect(refused.answer.details.stale, 'the refusal').equals(true)
-      expect(refused.answer.details.reason, 'the refusal').equals(
-        'rulesChanged'
-      )
-      expect(
-        refused.answer.details.rules.presetId,
-        "the refusal's locked rules"
-      ).equals(A)
-      const refusedAt = world.exchanges.indexOf(refused)
+      // The session may send its refused save again with its history, as
+      // it does on any stale refusal, before it reads the game and rebases.
+      expect(saves.length, 'the refused saves and the rebased one').within(2, 3)
+      const refusals = saves.slice(0, -1)
+      const rebased = saves[saves.length - 1]
+      for (const refused of refusals) {
+        expect(refused.body.rules?.presetId, 'the refused save').equals(C)
+        expect(refused.status, 'the refused save').equals(409)
+        expect(refused.answer.code, 'the refusal').equals('conflict')
+        expect(refused.answer.details.stale, 'the refusal').equals(true)
+        expect(refused.answer.details.reason, 'the refusal').equals(
+          'rulesChanged'
+        )
+        expect(
+          refused.answer.details.rules.presetId,
+          "the refusal's locked rules"
+        ).equals(A)
+      }
+      const refusedAt = world.exchanges.indexOf(refusals[refusals.length - 1])
       const rebasedAt = world.exchanges.indexOf(rebased)
       expect(
         world.exchanges
