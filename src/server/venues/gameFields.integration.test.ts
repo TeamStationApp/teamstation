@@ -1,4 +1,5 @@
 import { expect } from 'chai'
+import { sql } from 'kysely'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 
 import type { GameIntent } from '../../common/gameApprovals'
@@ -501,6 +502,76 @@ describe('games on registry fields', function () {
     await request('POST', `/game-requests/${move.id}/decline`, {}, 102)
     expect(await reservations([FIELD, SINGLE])).deep.equals([FIELD])
   })
+
+  for (const state of ['accepted', 'pending'] as const)
+    it(`sends a visitor one empty summary after its only ${state} game is cleared`, async () => {
+      const proposed = await propose({ awayTeamId: f.teamB })
+      if (state === 'accepted') {
+        const accepted = await request(
+          'POST',
+          `/game-requests/${proposed.id}/accept`,
+          {},
+          102
+        )
+        expect(accepted.status).equals('accepted')
+      } else expect(proposed.status).equals('pending')
+      const send = async (seasonId: string): Promise<void> => {
+        await request('POST', `/leagues/${f.leagueA}/schedule-sends`, {
+          seasonIds: [seasonId]
+        })
+      }
+      const notices = async (): Promise<
+        Array<{ metadata: unknown; recorded_recipients: string[] }>
+      > =>
+        await f.h.db
+          .selectFrom('notification_events')
+          .select(['metadata', 'recorded_recipients'])
+          .where('source_type', '=', 'schedulePublished')
+          .where(sql<boolean>`metadata->>'teamId' = ${f.teamB}`)
+          .orderBy('created_at')
+          .execute()
+      await send(f.seasonA)
+      const first = await notices()
+      expect(first).length(1)
+      if (state === 'pending')
+        expect(first[0].metadata).deep.includes({
+          description:
+            'Demo Regular: 1 game (1 awaiting another league’s approval), 0 practices, Jul 7'
+        })
+      const path = `/leagues/${f.leagueA}/schedule-clearings`
+      const selection = {
+        seasonIds: [f.seasonA],
+        games: true,
+        practices: false,
+        from: '2029-07-07',
+        until: '2029-07-07'
+      }
+      const review = await request<ClearReview>(
+        'POST',
+        path + '?dryRun=1',
+        selection
+      )
+      expect(review.games).deep.equals({
+        cleared: state === 'accepted' ? 1 : 0,
+        kept: 0
+      })
+      expect(review.pendingRequests).equals(state === 'pending' ? 1 : 0)
+      await request('POST', path, {
+        ...selection,
+        reviewToken: review.reviewToken
+      })
+      await send(f.playoffs)
+      expect(await notices()).length(1)
+      await send(f.seasonA)
+      const sent = await notices()
+      expect(sent).length(2)
+      expect(sent[1].metadata).deep.includes({
+        description: 'Demo Regular: 0 games, 0 practices'
+      })
+      expect(sent[1].recorded_recipients).includes(userIdOfGumbo(102))
+      await send(f.seasonA)
+      expect(await notices()).deep.equals(sent)
+    })
 
   it('silently forgets a cleared move’s warning and notifies again when the same game is proposed there', async () => {
     // The comparison starts the previous day and the original game starts

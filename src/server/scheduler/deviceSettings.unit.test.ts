@@ -421,6 +421,14 @@ describe('device scheduling persistence boundaries', () => {
               ends_on: '2027-06-30'
             }
           ]
+        if (query.sql.includes('from "season_schedule_sends"'))
+          return [
+            {
+              season_id: 'sea_demo',
+              changed_at: new Date('2027-04-15T16:00:00Z'),
+              sent_at: new Date('2027-04-10T15:00:00Z')
+            }
+          ]
         if (query.sql.includes('from "season_schedule_settings"'))
           return [
             {
@@ -450,6 +458,10 @@ describe('device scheduling persistence boundaries', () => {
           'legacy',
           'practice'
         ])
+        expect(setup.seasons[0]).includes({
+          changedAt: '2027-04-15T16:00:00.000Z',
+          sentAt: '2027-04-10T15:00:00.000Z'
+        })
         expect(setup.fieldIds).deep.equals(['legacy'])
         expect(setup.addedFieldIds).deep.equals([])
         expect(setup.seasons[0].settings.fieldIds).deep.equals(['fld_one'])
