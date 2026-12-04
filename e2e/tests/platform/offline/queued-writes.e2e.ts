@@ -3,6 +3,7 @@ import { expect } from 'chai'
 import type { FixtureManifest } from '../../../core/fixtures'
 import type { HarnessContext } from '../../../core/spec'
 import {
+  enterPlayerName,
   OFFLINE_MASK,
   type OfflinePhone,
   openOfflinePhone,
@@ -32,6 +33,7 @@ import {
 } from '../../../rigs/platform/requestLog'
 import { recordedSwap } from '../../../rigs/platform/swapTiming'
 import { SWAP_MS, withinBudget } from '../../../rigs/platform/timing'
+import { scorerOn } from '../../../rigs/scoring/scorerSheets'
 
 /**
  * What the scorer enters with the phone's traffic dropped (maestro-d
@@ -123,15 +125,25 @@ async function createPlayerOffline(
   await m.extendedWaitUntil({ visible: { text: 'Ball' }, timeout: 30000 })
   await m.tapOn({ text: 'Open scoring menu' })
   await m.tapOn({ text: 'Set Team Rosters' })
+  // With a full roster the button sits below the fold on a shorter phone.
+  await phone.reveal(/^Create Player$/)
   await m.tapOn({ text: 'Create Player' })
-  // The sheet's fields share their names with their labels and the keyboard
-  // moves the sheet: the first field where it opens, Return to the next.
-  await m.tapOn({ point: '26%,30%' })
-  await m.inputText({ text: `${PLAYER.first}\n` })
-  await m.inputText({ text: `${PLAYER.last}\n` })
+  // The sheet rig finds each field by its label, waits for it and the
+  // keyboard to hold still, types and reads back: raw typing drops keys on
+  // iOS 27 while the keyboard settles.
+  const sheet = scorerOn(m, ctx.surface, ctx.stack.origin, name =>
+    ctx.artifact(name)
+  )
+  await enterPlayerName(sheet, PLAYER)
+  // Return moves on to the jersey, whose number pad only its Done closes:
+  // Return never does, and the sheet's button sits under the keyboard.
+  await m.pressKey({ key: 'Enter' })
   await m.tapOn({ text: 'Done' })
-  // Create Player is also the sheet's title and the button behind it.
-  await m.tapOn({ point: '50%,77%' })
+  // Create Player is also the sheet's title and the roster's row behind it:
+  // on iOS the sheet's own button, the topmost; Android's tree names no
+  // buttons, so there the point where the sheet draws it.
+  if (phone.platform === 'ios') await phone.tapTopButton(/^Create Player$/)
+  else await m.tapOn({ point: '50%,77%' })
   await m.extendedWaitUntil({ visible: { text: PLAYER_SHORT }, timeout: 15000 })
   await pauseMs(1000)
   await ctx.checkpoint(
@@ -139,6 +151,10 @@ async function createPlayerOffline(
     { expect: [{ text: PLAYER_SHORT }], golden },
     m
   )
+  // A narrow phone shows the sheet as tabs, opened on Roster, where a tap
+  // edits the player: the lineup is its own tab there.
+  if ((await phone.find(/^Lineup$/)) != null)
+    await m.tapOn({ text: '^Lineup$' })
   // A tap puts him at the end of the lineup; a quick swipe scrolls it.
   await m.tapOn({ text: PLAYER_SHORT })
   await pauseMs(1000)
@@ -148,7 +164,7 @@ async function createPlayerOffline(
   await pauseMs(1000)
   await ctx.checkpoint(
     'lineup-offline',
-    { expect: [{ text: PLAYER_SHORT }], golden },
+    { expect: [{ text: PLAYER_SHORT }, { text: 'Save Rosters' }], golden },
     m
   )
   await m.tapOn({ text: 'Save Rosters' })
