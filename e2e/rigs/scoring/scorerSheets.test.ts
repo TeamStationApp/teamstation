@@ -19,6 +19,7 @@ import {
   open,
   openScorer,
   PAGE_TEXT,
+  safariChromeTop,
   scorerOn,
   signedOut,
   textOf,
@@ -97,14 +98,18 @@ const PLAYER_FIELDS = ['First Name', 'Last Name', 'Jersey Number']
  * is left out of the normalized tree. A field in `redraws` drops the keys
  * of a whole string that arrive while it redraws after the first: it keeps
  * the first and last of them ("Jose" reads "Je"), and each key typed on
- * its own.
+ * its own. With `lifts` the keyboard lifts the sheet once a field first
+ * takes focus, as iOS 27's does: each look at the tree finds the fields
+ * 20 higher, until they are 60 up (one field's place), and keys typed
+ * while it is still rising are dropped but the first.
  */
 function playerSheet({
   deaf = [] as string[],
   unlisted = [] as string[],
   redraws = [] as string[],
   reportsFocus = false,
-  focusLags = 0
+  focusLags = 0,
+  lifts = false
 } = {}): { m: any; values: Record<string, string>; steps: unknown[][] } {
   const steps: unknown[][] = []
   const values: Record<string, string> = Object.fromEntries(
@@ -113,10 +118,15 @@ function playerSheet({
   let focused: string | undefined
   let losing: string | undefined
   let lag = 0
-  const y = (index: number): number => 100 + index * 60
+  // Looks at the tree since the keyboard came up; none while it is down.
+  let looks: number | undefined
+  const rising = (): boolean => looks != null && looks < 3
+  const y = (index: number): number =>
+    100 + index * 60 - Math.min(60, 20 * (looks ?? 0))
   const m = {
     hierarchy: async (): Promise<Node> => {
       if (lag > 0) lag--
+      if (looks != null) looks++
       return screen([
         ...PLAYER_FIELDS.flatMap((name, index): Node[] =>
           unlisted.includes(name)
@@ -156,6 +166,7 @@ function playerSheet({
         (_, index) => at >= y(index) && at < y(index) + 40
       )
       lag = focusLags
+      if (lifts && focused != null && looks == null) looks = 0
     },
     pressKey: async (key: string) => {
       steps.push(['pressKey', key])
@@ -172,6 +183,10 @@ function playerSheet({
       const target = losing ?? focused
       losing = undefined
       if (target == null || deaf.includes(target)) return
+      if (rising()) {
+        values[target] += text[0]
+        return
+      }
       values[target] +=
         redraws.includes(target) && text.length > 2
           ? text[0] + text[text.length - 1]
@@ -439,6 +454,30 @@ describe('scorerSheets', function () {
     expect(typed).deep.equals(['Jose', 'J', 'o', 's', 'e'])
   })
 
+  it('types where a field is once the keyboard has lifted the sheet, and only once it holds still', async function () {
+    const { m, values, steps } = playerSheet({ lifts: true })
+    const s = scorerOn(m, 'ios-app', 'https://stack.example.test', artifact)
+    await s.input('First Name', 'Jose')
+    // Typed whole after the sheet stopped rising: no key dropped, and
+    // nothing went to Last Name, which rose into First Name's old place.
+    expect(values).deep.equals({
+      'First Name': 'Jose',
+      'Last Name': '',
+      'Jersey Number': ''
+    })
+    const typed = steps.flatMap(row =>
+      row[0] === 'inputText' ? [(row[1] as { text: string }).text] : []
+    )
+    expect(typed).deep.equals(['Jose'])
+    // The next field is pressed where it is now, 60 up.
+    await s.input('Last Name', 'Lopez')
+    expect(values['Last Name']).equals('Lopez')
+    expect(steps.filter(row => row[0] === 'tapOn').at(-1)).deep.equals([
+      'tapOn',
+      { point: '110,120' }
+    ])
+  })
+
   it('fails naming a field that typing changed and that cannot be found to put back', async function () {
     const { m, values } = playerSheet({ unlisted: ['First Name'] })
     values['First Name'] = 'Jose'
@@ -566,6 +605,60 @@ describe('scorerSheets', function () {
     expect(clearFoot([], window, 'Done', false)).equals(700)
     expect(clearFoot([], window, 'Create Player', false)).equals(690)
     expect(clearFoot([], window, 'Done', false, 120)).equals(680)
+  })
+
+  it("keeps a phone browser's control clear of Safari's own bottom toolbar, wherever Safari 26 or 27 draws it", function () {
+    // iOS 27.2's Safari (iPhone15Gray, 12-03): the address bar at the top and
+    // a toolbar of its own at the foot, its buttons at y 776.
+    const window = box(0, 0, 393, 852)!
+    const placeholder: Node = {
+      text: 'Create Placeholder Player',
+      type: 'Button',
+      bounds: { x: 17, y: 700, width: 359, height: 45 }
+    }
+    const form: Node = {
+      text: 'First Name',
+      type: 'TextField',
+      bounds: box(17, 141)
+    }
+    const page = [placeholder, form]
+    const toolbar: Node[] = [
+      'Back',
+      'Forward',
+      'Share',
+      'Bookmarks',
+      'All Tabs'
+    ].map((text, i) => ({
+      text,
+      type: 'Button',
+      bounds: { x: 36 + 67 * i, y: 776, width: 48, height: 48 }
+    }))
+    // Safari's own Back high on the screen (a page's header) is not the toolbar.
+    const high: Node = { text: 'Back', type: 'Button', bounds: box(0, 60) }
+    const chrome = safariChromeTop([...page, ...toolbar, high], page, window)
+    expect(chrome).equals(776)
+    const limit = clearFoot(
+      page,
+      window,
+      placeholder.text!,
+      false,
+      undefined,
+      chrome
+    )
+    expect(limit).equals(770)
+    // The button that never came clear under the fixed allowance (852 - 110 = 742).
+    expect(placeholder.bounds!.y + placeholder.bounds!.height).is.at.most(limit)
+    expect(clearFoot(page, window, placeholder.text!, false)).equals(742)
+    // A page's own Back is never Safari's toolbar.
+    expect(safariChromeTop([...page, high], page, window)).equals(undefined)
+    expect(safariChromeTop(page, page, window)).equals(undefined)
+    // A caller's own foot still wins, and the app ignores Safari.
+    expect(
+      clearFoot(page, window, placeholder.text!, false, 120, chrome)
+    ).equals(732)
+    expect(
+      clearFoot(page, window, placeholder.text!, true, undefined, chrome)
+    ).equals(852)
   })
 
   it("reaches a sheet's bottom button in the app, and scrolls a browser either way", async function () {

@@ -268,6 +268,59 @@ describe('typeIntoField', function () {
     ])
   })
 
+  it('types once the field and the keyboard hold still, so no key is lost to the keyboard lifting the view', async function () {
+    const typed: string[] = []
+    let held = ''
+    let looks: number | undefined
+    // iOS 27: for three looks after the tap the keyboard is still rising and
+    // the field moving up with it; keys typed then keep the first and lose
+    // the next three ("e2e+team" read back "eteam").
+    const rising = (): boolean => looks != null && looks < 3
+    await typeIntoField(
+      {
+        hierarchy: async () => {
+          const up = Math.min(3, looks ?? 0) * 30
+          if (looks != null) looks++
+          return {
+            children: [
+              {
+                text: 'E-mail address',
+                bounds: { x: 10, y: 400 - up, width: 300, height: 40 }
+              },
+              ...(looks == null
+                ? []
+                : [
+                    {
+                      type: 'Keyboard',
+                      bounds: { x: 0, y: 800 - up * 3, width: 390, height: 300 }
+                    }
+                  ])
+            ]
+          }
+        },
+        hierarchyRaw: async () =>
+          `<XCUIElementTypeTextField name="E-mail address" value="${held}"/>`,
+        tapOn: async () => {
+          looks ??= 0
+        },
+        eraseText: async () => {
+          held = ''
+        },
+        inputText: async (value: { text: string }) => {
+          typed.push(value.text)
+          held += rising()
+            ? value.text.slice(0, 1) + value.text.slice(4)
+            : value.text
+        }
+      },
+      FIELD,
+      'e2e+team@example.com',
+      { focusMs: 20, anyFocusMs: 10 }
+    )
+    expect(held).equals('e2e+team@example.com')
+    expect(typed).deep.equals(['e2e+team@example.com'])
+  })
+
   it('taps once more when another field keeps focus, then fails without typing', async function () {
     const calls: unknown[] = []
     let taps = 0
