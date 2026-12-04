@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- added: Practice schedules can keep a team’s weekly slot or rotate early and late practices around games and shared coaches.
 - added: League administrators can choose practice fields, length and weekly frequency for each season, with hours and blackouts for each practice block.
 - added: Venue owners can create practice-only fields by leaving every game size unchecked.
 - added: League administrators can narrow a field’s hours and blackout dates for their league’s schedule.
