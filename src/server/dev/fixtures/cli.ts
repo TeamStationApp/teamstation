@@ -2,14 +2,29 @@ import { makeDatabase } from '../../db/database'
 import { serverConfig } from '../../serverConfig'
 import type { FixtureManifest, WorldContext } from './accounts'
 import { makeNonce } from './accounts'
+import { runAddPeople } from './addPeople'
 import { DUMP_WORLD_MAILBOX, splitMailbox } from './address'
 import { runAutoSchedulerSeason } from './autoSchedulerSeason'
 import { refuseRealAddresses, runBaseline } from './baseline'
 import { runCoachGame } from './coachGame'
 import { runDisplayNames } from './displayNames'
 import { runExistingPlayer } from './existingPlayer'
+import { runGameHero } from './gameHero'
 import { runGroupHierarchy } from './groupHierarchy'
+import { runGuardians } from './guardians'
+import { runHeadCoachSeason } from './headCoachSeason'
+import { runHomeCards } from './homeCards'
+import { runHomeLiveGame } from './homeLiveGame'
+import {
+  runGroupCorners,
+  runGroupReview,
+  runGroupReviewCatalog,
+  runLeaguePair
+} from './leaguePair'
+import { runLongLists } from './longLists'
+import { runMapVenue } from './mapVenue'
 import { runMessaging, runMessagingDated } from './messaging'
+import { runNamePrivacy } from './namePrivacy'
 import { runObservabilityFunnel } from './observabilityFunnel'
 import { runOfflineCache } from './offlineCache'
 import { runPackedLeague, runPackedLeagueLimit } from './packedLeague'
@@ -29,9 +44,16 @@ import { runSearch } from './search'
 import { runSeasonRefinements } from './seasonRefinements'
 import { runSettingsLeague } from './settingsLeague'
 import { runSponsors } from './sponsors'
+import { runStackTransitions } from './stackTransitions'
+import { runStatsTables } from './statsTables'
+import { runStepDown } from './stepDown'
 import { runStreaming } from './streaming'
+import { runTeamPlayers } from './teamPlayers'
+import { runTeamRestoration } from './teamRestoration'
+import { runTeamSchedule } from './teamSchedule'
 import { runTeamWithRoster } from './teamWithRoster'
 import { runTess } from './tess'
+import { runUiTweaks } from './uiTweaks'
 import { runUmpireLeaderboard } from './umpireLeaderboard'
 import { runUmpireLeague } from './umpireLeague'
 import { runUmpireDigest, runUmpireNotices } from './umpireNotices'
@@ -87,7 +109,27 @@ export const WORLDS: Record<
   'umpire-notices': runUmpireNotices,
   'umpire-digest': runUmpireDigest,
   'observability-funnel': runObservabilityFunnel,
-  'existing-player': runExistingPlayer
+  'existing-player': runExistingPlayer,
+  'league-pair': runLeaguePair,
+  'group-corners': runGroupCorners,
+  'group-review': runGroupReview,
+  'group-review-catalog': runGroupReviewCatalog,
+  guardians: runGuardians,
+  'name-privacy': runNamePrivacy,
+  'add-people': runAddPeople,
+  'head-coach-season': runHeadCoachSeason,
+  'team-restoration': runTeamRestoration,
+  'stats-tables': runStatsTables,
+  'team-schedule': runTeamSchedule,
+  'team-players': runTeamPlayers,
+  'home-cards': runHomeCards,
+  'stack-transitions': runStackTransitions,
+  'game-hero': runGameHero,
+  'ui-tweaks': runUiTweaks,
+  'map-venue': runMapVenue,
+  'home-live-game': runHomeLiveGame,
+  'long-lists': runLongLists,
+  'step-down': runStepDown
 }
 
 export function refuseWithoutTestSettings(testSettings: boolean): void {

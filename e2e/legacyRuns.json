@@ -1830,24 +1830,6 @@
       "needs": "android-phone"
     }
   ],
-  "src/app/screens/homeCoalesce.e2e.ts": [
-    {
-      "label": "coalesce",
-      "args": [
-        "--scenario",
-        "coalesce"
-      ],
-      "needs": "web"
-    },
-    {
-      "label": "shown",
-      "args": [
-        "--scenario",
-        "shown"
-      ],
-      "needs": "web"
-    }
-  ],
   "src/app/scoring/fieldSoundsDevice.e2e.ts": [
     {
       "label": "ios",
@@ -2331,100 +2313,6 @@
       "blocked": "same"
     }
   ],
-  "src/app/screens/teamPinnedHeadDevice.e2e.ts": [
-    {
-      "label": "ios-all",
-      "env": {
-        "TEST_PLATFORM": "ios",
-        "TEST_PHASE": "after"
-      },
-      "needs": "ios-sim"
-    },
-    {
-      "label": "ios-players",
-      "env": {
-        "TEST_PLATFORM": "ios",
-        "TEST_PHASE": "after",
-        "TEST_ONLY": "P1,P2,P3,P5",
-        "TS_FIXTURE_COACH": "1"
-      },
-      "needs": "ios-sim"
-    },
-    {
-      "label": "ios-E13-over",
-      "env": {
-        "TEST_PLATFORM": "ios",
-        "TEST_PHASE": "after",
-        "TEST_ONLY": "E13",
-        "TS_FIXTURE_SEASON": "over"
-      },
-      "needs": "ios-sim"
-    },
-    {
-      "label": "android-all",
-      "env": {
-        "TEST_PLATFORM": "android",
-        "TEST_PHASE": "after"
-      },
-      "needs": "android-phone"
-    },
-    {
-      "label": "android-players",
-      "env": {
-        "TEST_PLATFORM": "android",
-        "TEST_PHASE": "after",
-        "TEST_ONLY": "P1,P2,P3,P5",
-        "TS_FIXTURE_COACH": "1"
-      },
-      "needs": "android-phone"
-    },
-    {
-      "label": "android-E13-over",
-      "env": {
-        "TEST_PLATFORM": "android",
-        "TEST_PHASE": "after",
-        "TEST_ONLY": "E13",
-        "TS_FIXTURE_SEASON": "over"
-      },
-      "needs": "android-phone"
-    }
-  ],
-  "src/app/screens/longListsNative.e2e.ts": [
-    {
-      "label": "ios",
-      "env": {
-        "TS_LONG_LISTS_PLATFORM": "ios",
-        "TS_LONG_LISTS_CASES": "E1,E2,E3,E4,E5,E6,E7,E8,E9,E10,E11,E12"
-      },
-      "needs": "ios-sim"
-    },
-    {
-      "label": "android",
-      "env": {
-        "TS_LONG_LISTS_PLATFORM": "android",
-        "TS_LONG_LISTS_CASES": "E1,E2,E3,E4,E5,E6,E7,E8,E9,E10,E11,E12"
-      },
-      "needs": "android-phone"
-    }
-  ],
-  "src/app/navigation/stackTransitionsNative.e2e.ts": [
-    {
-      "label": "ios",
-      "env": {
-        "TS_STACK_PLATFORM": "ios",
-        "TS_STACK_CASES": "N1,N2,N3,N4"
-      },
-      "needs": "ios-phone"
-    },
-    {
-      "label": "android",
-      "env": {
-        "TS_STACK_PLATFORM": "android",
-        "TS_STACK_CASES": "N1,N4,N6,N7"
-      },
-      "needs": "android-phone"
-    }
-  ],
   "src/app/walkup/walkUpOffline.e2e.ts": [
     {
       "label": "E1",
@@ -2467,88 +2355,6 @@
       "needs": "ios-phone"
     }
   ],
-  "src/app/screens/statsTables.e2e.ts": [
-    {
-      "label": "native",
-      "env": {
-        "TEST_APP_ID": "app.teamstation.app"
-      },
-      "needs": "ios-phone"
-    },
-    {
-      "label": "safari",
-      "env": {
-        "TEST_APP_ID": "com.apple.mobilesafari"
-      },
-      "needs": "ios-phone"
-    }
-  ],
-  "src/app/sentry.e2e.ts": [
-    {
-      "label": "ios",
-      "env": {
-        "TS_SENTRY_PLATFORM": "ios"
-      },
-      "needs": "ios-sim"
-    },
-    {
-      "label": "android",
-      "env": {
-        "TS_SENTRY_PLATFORM": "android"
-      },
-      "needs": "android-phone"
-    }
-  ],
-  "src/app/addPeopleNative.e2e.ts": [
-    {
-      "label": "ios",
-      "env": {
-        "TS_ADD_PEOPLE_PLATFORM": "ios"
-      },
-      "needs": "ios-sim"
-    },
-    {
-      "label": "android",
-      "env": {
-        "TS_ADD_PEOPLE_PLATFORM": "android"
-      },
-      "needs": "android-phone"
-    }
-  ],
-  "src/app/playerNamePrivacyNative.e2e.ts": [
-    {
-      "label": "android",
-      "env": {
-        "TS_PRIVACY_PLATFORM": "android"
-      },
-      "needs": "android-phone"
-    },
-    {
-      "label": "ios",
-      "env": {
-        "TS_PRIVACY_PLATFORM": "ios"
-      },
-      "needs": "ios-phone"
-    }
-  ],
-  "src/app/creationNative.e2e.ts": [
-    {
-      "label": "ios",
-      "env": {
-        "TS_CREATION_PLATFORM": "ios"
-      },
-      "needs": "ios-sim",
-      "blocked": "TS_CREATION_NATIVE_FLOW: 'OS-only vectors are supplied privately alongside the isolated fixture', and nothing in the repository writes a NativeFlow"
-    },
-    {
-      "label": "android",
-      "env": {
-        "TS_CREATION_PLATFORM": "android"
-      },
-      "needs": "android-phone",
-      "blocked": "same"
-    }
-  ],
   "scripts/walkup-native.mjs": [
     {
       "label": "ios",
@@ -2561,34 +2367,10 @@
       "needs": "android-phone"
     }
   ],
-  "src/app/screens/statsMembership.e2e.ts": [
-    {
-      "label": "ios-sim",
-      "needs": "ios-sim"
-    }
-  ],
   "src/app/screens/coachRoster.simulator.e2e.ts": [
     {
       "label": "ios-sim",
       "needs": "ios-sim"
-    }
-  ],
-  "src/test/gameHeroActions.e2e.ts": [
-    {
-      "label": "ios-sim",
-      "needs": "ios-sim"
-    }
-  ],
-  "src/app/screens/expandedStats.e2e.ts": [
-    {
-      "label": "ios-phone",
-      "needs": "ios-phone"
-    }
-  ],
-  "src/app/teamRestorationIOS.e2e.ts": [
-    {
-      "label": "ios-phone",
-      "needs": "ios-phone"
     }
   ],
   "src/app/scoring/defensiveScoringNative.e2e.ts": [
@@ -2661,15 +2443,6 @@
       "blocked": "EVENT_TAGS_EDGE_CONFIG names a private fault-control server that is not in the repository"
     }
   ],
-  "src/app/addPeople.e2e.ts": [
-    {
-      "label": "web",
-      "needs": "web",
-      "env": {
-        "TS_ADD_PEOPLE_WORK": "{legacy:addPeople.e2e}/work"
-      }
-    }
-  ],
   "src/app/scoring/scoringOverrides.e2e.ts": [
     {
       "label": "safari",
@@ -2710,18 +2483,6 @@
         "FOCUS_PLATFORM": "android",
         "FOCUS_APP": "app.teamstation.app"
       }
-    }
-  ],
-  "src/app/uiTweaks.e2e.ts": [
-    {
-      "label": "ui",
-      "env": {"TS_UI_SCOPE": "ui"},
-      "needs": "web"
-    },
-    {
-      "label": "playback",
-      "env": {"TS_UI_SCOPE": "playback"},
-      "needs": "hevc"
     }
   ],
   "src/app/scoring/scoring.e2e.ts": [
