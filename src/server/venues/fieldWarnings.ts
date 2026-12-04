@@ -10,12 +10,14 @@ import {
   effectiveAvailability
 } from '../../common/fieldAvailability'
 import { calendarDateText } from '../../common/groupCreation'
+import { narrowAvailability } from '../../common/leagueFieldWindows'
 import { asFieldSize, asWeeklyHours, fieldSizeLabel } from '../../common/venues'
 import { asWindowPeriods } from '../../common/windowPeriods'
 import type { Database, GamesTable } from '../db/database'
 import { readOnce } from '../db/readOnce'
 import { type Clock, realClock } from '../groups/requests'
 import { schedulingRecipients } from '../groups/rights'
+import { gameFieldWindowsOf } from './leagueFieldWindows'
 import { collides, occupancy } from './occupancy'
 import { recordNotice } from './venueNotices'
 import { venueDefaults } from './venues'
@@ -141,6 +143,10 @@ export async function warningsOf(
   const live = games.filter(game => upcoming(game, now))
   const fieldIds = [...new Set(live.map(game => game.field_id!))]
   const facts = await fieldFacts(db, fieldIds)
+  const overrides = await gameFieldWindowsOf(
+    db,
+    live.map(game => game.id)
+  )
   const bookings = await occupancy(db, { fieldIds, from: now }, clock)
   const result = new Map<string, FieldWarning[]>(
     games.map(game => [game.id, []])
@@ -168,7 +174,7 @@ export async function warningsOf(
     const end = game.end_at?.getTime() ?? start + DEFAULT_EVENT_DURATION_MS
     if (
       !coversGame(
-        field.availability,
+        narrowAvailability(field.availability, overrides.get(game.id) ?? null),
         new Date(start).toISOString(),
         new Date(end).toISOString()
       )

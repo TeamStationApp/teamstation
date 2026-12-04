@@ -137,9 +137,9 @@ export type CreationRoute =
   /** A preview of a league's schedule. */
   | { name: 'schedulePreview'; leagueId: string; previewId: string }
   /** A venue in the registry, or a Google place not yet in it. */
-  | { name: 'venue'; venueId: string }
-  | { name: 'venuePlace'; placeId: string }
-  | { name: 'venueField'; venueId: string; fieldId: string }
+  | { name: 'venue'; venueId: string; leagueId?: string }
+  | { name: 'venuePlace'; placeId: string; leagueId?: string }
+  | { name: 'venueField'; venueId: string; fieldId: string; leagueId?: string }
 
 export function isCreationRoute(route: {
   name: string
@@ -382,6 +382,13 @@ function peopleRoute(
   if (kind === 'team') return { name: 'team', teamId: id }
   if (kind === 'season') return { name: 'season', seasonId: id }
   return { name: 'league', leagueId: id }
+}
+
+/** Public venue links carry a league only when opened in a league’s scheduler. */
+export function venueLeagueContext(leagueId?: string | null): {
+  leagueId?: string
+} {
+  return leagueId == null || leagueId === '' ? {} : { leagueId }
 }
 
 /** `/games/g1?video=v1&t=734` → the game, the video, and where in it. */
@@ -683,19 +690,26 @@ export function parseRoute(path: string, search = ''): Route {
             ? undefined
             : whenOf(query.get('when'), 'past')
       }
-    case 'venues':
+    case 'venues': {
+      const context = venueLeagueContext(query.get('leagueId'))
       if (id == null) return { name: 'home' }
       if (id === 'place')
         return parts[2] == null
           ? { name: 'home' }
-          : { name: 'venuePlace', placeId: decodeURIComponent(parts[2]) }
+          : {
+              name: 'venuePlace',
+              placeId: decodeURIComponent(parts[2]),
+              ...context
+            }
       if (parts[2] === 'fields' && parts[3] != null)
         return {
           name: 'venueField',
           venueId: decodeURIComponent(id),
-          fieldId: decodeURIComponent(parts[3])
+          fieldId: decodeURIComponent(parts[3]),
+          ...context
         }
-      return { name: 'venue', venueId: decodeURIComponent(id) }
+      return { name: 'venue', venueId: decodeURIComponent(id), ...context }
+    }
     case 'leagues':
       if (id == null) return { name: 'home' }
       if (parts[2] != null) return peopleRoute('league', id, parts)
@@ -944,11 +958,16 @@ export function routePath(route: Route): string {
     case 'schedulePreview':
       return `/groups/league/${encodeURIComponent(route.leagueId)}/scheduler/previews/${encodeURIComponent(route.previewId)}`
     case 'venue':
-      return `/venues/${encodeURIComponent(route.venueId)}`
     case 'venuePlace':
-      return `/venues/place/${encodeURIComponent(route.placeId)}`
-    case 'venueField':
-      return `/venues/${encodeURIComponent(route.venueId)}/fields/${encodeURIComponent(route.fieldId)}`
+    case 'venueField': {
+      const path =
+        route.name === 'venuePlace'
+          ? `/venues/place/${encodeURIComponent(route.placeId)}`
+          : `/venues/${encodeURIComponent(route.venueId)}${route.name === 'venueField' ? '/fields/' + encodeURIComponent(route.fieldId) : ''}`
+      return route.leagueId == null
+        ? path
+        : `${path}?leagueId=${encodeURIComponent(route.leagueId)}`
+    }
     case 'groupLink':
       return `/groups/${route.kind}/${encodeURIComponent(route.id)}/link?target=${route.targetKind}&relationship=${route.relationship}&direction=${route.direction}`
     case 'createGroup': {
