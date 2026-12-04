@@ -225,6 +225,7 @@ export interface EventHolds {
   practiceDays: Array<{
     teamId: string
     seasonId?: string
+    seasonTimezone?: string
     start: number
     date: string
     timezone: string
@@ -254,6 +255,13 @@ export async function teamEventHolds(
       'end_at',
       'timezone'
     ])
+    .select(eb =>
+      eb
+        .selectFrom('seasons')
+        .select('timezone')
+        .whereRef('seasons.id', '=', 'team_events.season_id')
+        .as('season_timezone')
+    )
     .where('status', '=', 'scheduled')
     .where(eb =>
       eb.or([
@@ -295,6 +303,9 @@ export async function teamEventHolds(
         holds.practiceDays.push({
           teamId: row.team_id,
           ...(row.season_id != null && { seasonId: row.season_id }),
+          ...(row.season_timezone != null && {
+            seasonTimezone: row.season_timezone
+          }),
           start,
           date: gameCalendarDay(row.start_at.toISOString(), row.timezone),
           timezone: row.timezone

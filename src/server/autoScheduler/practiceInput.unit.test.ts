@@ -2,9 +2,10 @@ import assert from 'node:assert/strict'
 import { mock } from 'node:test'
 
 import { expect } from 'chai'
-import { afterEach, describe, it } from 'mocha'
+import { afterEach, beforeEach, describe, it } from 'mocha'
 
 import { withQueryReplies } from '../../test/queryReplies'
+import * as access from '../access'
 import * as settings from '../scheduler/practiceSettings'
 import * as setup from '../scheduler/setup'
 import * as facts from '../venues/fieldWarnings'
@@ -13,6 +14,7 @@ import * as calendar from '../venues/occupancy'
 import { practiceDeviceInput, practiceInput } from './practiceInput'
 import * as snapshots from './snapshot'
 
+const actor = { userId: 'admin', scopes: [], isAdmin: true }
 const clock = { now: () => new Date('2027-01-10T05:00:00Z') }
 const start = Date.parse('2027-03-02T02:30:00Z')
 const end = start + 7_200_000
@@ -26,6 +28,9 @@ const ownSeason = {
   ends_on: '2027-05-15'
 }
 describe('practice preparation calendar', () => {
+  beforeEach(() => {
+    mock.method(access, 'roleScopes', async () => ({ isAdmin: true }))
+  })
   afterEach(() => {
     mock.restoreAll()
   })
@@ -159,6 +164,7 @@ describe('practice preparation calendar', () => {
       async db => {
         const { input, teamNames, seasonNames } = await practiceInput(
           db,
+          actor,
           'L',
           ['s'],
           clock
@@ -237,7 +243,8 @@ describe('practice preparation calendar', () => {
           start,
           date: '2027-03-01',
           seasonId: 's',
-          timezone: ownSeason.timezone
+          seasonTimezone: ownSeason.timezone,
+          timezone: 'UTC'
         }
       ]
     }))
@@ -257,10 +264,23 @@ describe('practice preparation calendar', () => {
         ]
       ],
       async db => {
-        const { input } = await practiceInput(db, 'L', ['s', 'utc'], clock)
+        const { input } = await practiceInput(
+          db,
+          actor,
+          'L',
+          ['s', 'utc'],
+          clock
+        )
         expect(input.seasons.map(season => season.practiceDates)).to.deep.equal(
           [{ mine: ['2027-03-01'] }, {}]
         )
+        expect(input.practiceDayHolds).deep.equals([
+          {
+            teamId: 'mine',
+            start: Date.parse('2027-03-01T05:00Z'),
+            end: Date.parse('2027-03-02T05:00Z')
+          }
+        ])
         expect(input.seasons.map(s => s.occupiedPracticeDates)).deep.equals([
           { mine: ['2027-03-01'] },
           { mine: ['2027-03-02'] }
@@ -290,7 +310,7 @@ describe('practice preparation calendar', () => {
         ]
       ],
       async db => {
-        const { input } = await practiceInput(db, 'L', ['s'], clock)
+        const { input } = await practiceInput(db, actor, 'L', ['s'], clock)
         expect(input.headCoaches).deep.equals({})
         expect(input.fieldBusy).deep.equals([])
         expect(input.gameDays).deep.equals({})
@@ -317,7 +337,7 @@ describe('practice preparation calendar', () => {
       ]
     }))
     await withQueryReplies([['from "season_teams"', []]], async db => {
-      await assert.rejects(practiceInput(db, 'L', ['s'], clock), {
+      await assert.rejects(practiceInput(db, actor, 'L', ['s'], clock), {
         code: 'badRequest',
         message: 'Choose at most 731 days across the practice blocks'
       })
@@ -326,14 +346,14 @@ describe('practice preparation calendar', () => {
   it('rejects missing seasons and seasons belonging to another league before reading teams', async () => {
     const read = mock.method(setup, 'seasonRows', async () => [])
     await withQueryReplies([], async db => {
-      await assert.rejects(practiceInput(db, 'L', [], clock), {
+      await assert.rejects(practiceInput(db, actor, 'L', [], clock), {
         code: 'badRequest'
       })
-      await assert.rejects(practiceInput(db, 'L', ['gone'], clock), {
+      await assert.rejects(practiceInput(db, actor, 'L', ['gone'], clock), {
         code: 'badRequest'
       })
       read.mock.mockImplementation(async () => [ownSeason])
-      await assert.rejects(practiceInput(db, 'other', ['s'], clock), {
+      await assert.rejects(practiceInput(db, actor, 'other', ['s'], clock), {
         code: 'badRequest'
       })
     })

@@ -3,7 +3,7 @@ import { ActivityIndicator, Text, View } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
 import { addDays, monthDay } from '../../common/calendarDates'
-import { eventLocalRange } from '../../common/eventTime'
+import { eventLocalRange, zoneName } from '../../common/eventTime'
 import { weekdayOf } from '../../common/fieldAvailability'
 import { gameCalendarDay } from '../../common/gameTime'
 import type { PracticePreview } from '../../common/practicePreviews'
@@ -223,6 +223,8 @@ export function PracticePreviewScreen({
                               p.endAt,
                               preview.timezones[p.seasonId]
                             ) +
+                            ' ' +
+                            zoneName(p.startAt, preview.timezones[p.seasonId]) +
                             ' · ' +
                             preview.fieldNames[p.fieldId]
                           }

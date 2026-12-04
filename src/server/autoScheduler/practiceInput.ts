@@ -5,8 +5,12 @@ import { gameCalendarDay } from '../../common/gameTime'
 import { narrowAvailability } from '../../common/leagueFieldWindows'
 import type { PracticeInput } from '../../common/practiceScheduler/buildPractices'
 import { checkPracticeHorizon } from '../../common/practiceSettings'
+import { wallInstant } from '../../common/weeklyHours'
+import { roleScopes } from '../access'
+import type { Actor } from '../auth/sessions'
 import type { Database } from '../db/database'
 import type { Clock } from '../groups/requests'
+import { schedulesFor } from '../groups/rights'
 import { practiceSettingsOf } from '../scheduler/practiceSettings'
 import { seasonRows } from '../scheduler/setup'
 import { fieldFacts } from '../venues/fieldWarnings'
@@ -25,6 +29,7 @@ export interface PracticeSnapshot {
 /** Builds the same local calendars for the device and for the final publication recheck. */
 export async function practiceInput(
   db: Db,
+  actor: Actor,
   leagueId: string,
   seasonIds: string[],
   clock: Clock
@@ -37,15 +42,23 @@ export async function practiceInput(
   )
     throw badRequest('Choose seasons of this league')
   const byId = new Map(rows.map(row => [row.id, row]))
-  const teams = await db
+  const membersOfSeasons = await db
     .selectFrom('season_teams')
     .innerJoin('teams', 'teams.id', 'season_teams.team_id')
     .select(['season_teams.season_id', 'teams.id', 'teams.name'])
     .where('season_teams.season_id', 'in', seasonIds)
     .where('season_teams.active', '=', true)
+    .where('teams.kind', '=', 'full')
+    .where('teams.merged_into', 'is', null)
     .orderBy('season_teams.season_id')
     .orderBy('teams.id')
     .execute()
+  const scopes = await roleScopes(db, actor.userId, actor.isAdmin)
+  const teams = membersOfSeasons.filter(({ id }) => {
+    // Full teams have their own calendars and administer themselves.
+    const team = { kind: 'team' as const, id }
+    return schedulesFor(scopes, team, team)
+  })
   const seasons = await Promise.all(
     seasonIds.map(async id => {
       const practiceDates: Record<string, string[]> = {}
@@ -163,8 +176,18 @@ export async function practiceInput(
     start: hold.start,
     end: hold.end
   }))
-  for (const practice of events.practiceDays)
+  const practiceDayHolds: NonNullable<PracticeInput['practiceDayHolds']> = []
+  for (const practice of events.practiceDays) {
     addDay(practice.teamId, practice.start, practice.seasonId ?? null)
+    if (!members.includes(practice.teamId)) continue
+    const zone = practice.seasonTimezone ?? practice.timezone
+    const day = gameCalendarDay(new Date(practice.start).toISOString(), zone)
+    practiceDayHolds.push({
+      teamId: practice.teamId,
+      start: wallInstant(day, '00:00', zone),
+      end: wallInstant(day, '24:00', zone)
+    })
+  }
   for (const game of games) {
     if (
       game.managerOnly !== true &&
@@ -196,6 +219,7 @@ export async function practiceInput(
       seasons,
       fields: selected,
       fieldBusy,
+      practiceDayHolds,
       teamBusy,
       gameDays: zones.length === 1 ? datesOf(daysByZone.get(zones[0])!) : {},
       ...(zones.length > 1 && {

@@ -86,7 +86,7 @@ export async function preparePracticePreview(
 ): Promise<PracticePreparation> {
   return await atomic(db, async trx => {
     await requireGroupAdmin(trx, actor, { kind: 'league', id: leagueId })
-    const snapshot = await practiceInput(trx, leagueId, seasonIds, clock)
+    const snapshot = await practiceInput(trx, actor, leagueId, seasonIds, clock)
     const input = practiceDeviceInput(snapshot.input)
     await trx
       .deleteFrom('practice_previews')
@@ -234,7 +234,13 @@ export async function publishPracticePreview(
             .orderBy('venue_fields.id')
             .forShare()
             .execute()
-    const fresh = await practiceInput(trx, row.league_id, row.season_ids, clock)
+    const fresh = await practiceInput(
+      trx,
+      actor,
+      row.league_id,
+      row.season_ids,
+      clock
+    )
     const stale = practiceConflicts(fresh.input, result.practices)
     if (stale.length > 0)
       throw conflict(

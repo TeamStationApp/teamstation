@@ -4,6 +4,7 @@ import { expect } from 'chai'
 
 import type { GameIntent } from '../../../../src/common/gameApprovals'
 import { gameCalendarDay } from '../../../../src/common/gameTime'
+import { makeId } from '../../../../src/common/ids'
 import type { SchedulePreview } from '../../../../src/common/schedulePreviews'
 import type { ScheduleSettings } from '../../../../src/common/seasonScheduling'
 import type { VenueDetail } from '../../../../src/common/venues'
@@ -32,11 +33,38 @@ import {
 
 async function publishAndShortfalls(ctx: HarnessContext): Promise<void> {
   const world = await openPracticeWorld(ctx)
-  const { on: calendarDate } = world
-  const { web, ids, manifest, visit } = world
+  const { ids, manifest } = world
   await buildAndPublishGames(world)
   await selectSeasons(world, [ids.season, ids.playoffs])
+  // The Visitors give this admin a team scheduling role for this scenario.
+  const grant = makeId('scopeRole')
+  await sqlRows(
+    ctx,
+    `insert into scope_roles (id, scope_type, scope_id, user_id, role, granted_by)
+     values ($1, 'team', $2, $3, 'assistant', $4)`,
+    [
+      grant,
+      ids.team('Visitors'),
+      manifest.accounts.practiceAdmin.userId,
+      manifest.accounts.outsideAdmin.userId
+    ]
+  )
+  try {
+    await verifyPublishedTeamCalendars(ctx, world)
+  } finally {
+    await sqlRows(ctx, 'delete from scope_roles where id=$1', [grant])
+  }
+}
+
+async function verifyPublishedTeamCalendars(
+  ctx: HarnessContext,
+  world: Awaited<ReturnType<typeof openPracticeWorld>>
+): Promise<void> {
+  const { on: calendarDate, web, ids, manifest, visit } = world
   const preview = await buildPracticeRun(world)
+  expect(preview.practices.some(p => p.teamId === ids.team('Visitors'))).equals(
+    true
+  )
   expect(new Set(preview.practices.map(p => p.seasonId))).deep.equals(
     new Set([ids.season, ids.playoffs])
   )
@@ -493,7 +521,7 @@ async function gameOnPracticeWarning(ctx: HarnessContext): Promise<void> {
       '/seasons/' + ids.playoffs + '/memberships/' + ids.team(n)
     )
   await selectSeasons(world, [ids.playoffs])
-  async function practiceOn(date: string): Promise<string> {
+  async function selectPracticeDate(date: string): Promise<void> {
     await api(web, 'PUT', '/seasons/' + ids.playoffs + '/practice-settings', {
       fieldIds: [field],
       practiceMinutes: 90,
@@ -510,6 +538,9 @@ async function gameOnPracticeWarning(ctx: HarnessContext): Promise<void> {
         }
       ]
     })
+  }
+  async function practiceOn(date: string): Promise<string> {
+    await selectPracticeDate(date)
     const preview = await buildPracticeRun(world)
     expect(preview.practices).length(1)
     expect(preview.practices[0]).includes({
@@ -619,29 +650,55 @@ async function gameOnPracticeWarning(ctx: HarnessContext): Promise<void> {
   await web.m.waitForAnimationToEnd()
   await web.m.takeScreenshot(ctx.artifact('game-on-practice-warning-after.png'))
 
-  // A pending move reserves the proposed slot. Until accepted, team schedules
-  // still display the manual game at its original time, and must warn it when
-  // a practice subsequently takes that vacated slot.
-  const original = await manualGame(calendarDate('2027-04-17'))
-  const material = await api<{ version: string; game: GameIntent }>(
-    guest,
-    'GET',
-    '/games/' + original + '/scheduling'
-  )
-  const move = await api<Sent>(guest, 'POST', '/game-requests', {
-    sender: { kind: 'team', id: ids.team('Visitors') },
-    initiatingTeamId: ids.team('Visitors'),
-    gameId: original,
-    expected: material.version,
-    game: {
-      ...material.game,
-      startAt: calendarDate('2027-04-17T18:00:00Z'),
-      endAt: calendarDate('2027-04-17T19:30:00Z')
-    },
-    idempotencyKey: 'move-for-warning-' + manifest.nonce
-  })
-  expect(move.status).equals('pending')
-  const second = await practiceOn(calendarDate('2027-04-17'))
+  // Both times remain reserved until the opponent accepts the proposed move.
+  const date = calendarDate('2027-04-17')
+  const original = await manualGame(date)
+  async function proposeMove(start: string, end: string): Promise<string> {
+    const material = await api<{ version: string; game: GameIntent }>(
+      guest,
+      'GET',
+      '/games/' + original + '/scheduling'
+    )
+    const move = await api<Sent>(guest, 'POST', '/game-requests', {
+      sender: { kind: 'team', id: ids.team('Visitors') },
+      initiatingTeamId: ids.team('Visitors'),
+      gameId: original,
+      expected: material.version,
+      game: {
+        ...material.game,
+        startAt: date + 'T' + start + ':00Z',
+        endAt: date + 'T' + end + ':00Z'
+      },
+      idempotencyKey: 'move-for-warning-' + manifest.nonce + '-' + start
+    })
+    expect(move.status).equals('pending')
+    return move.id
+  }
+  async function acceptMove(request: string): Promise<void> {
+    const accepted = await api<Sent>(
+      web,
+      'POST',
+      '/game-requests/' + request + '/accept',
+      {
+        idempotencyKey: 'accept-move-' + request
+      }
+    )
+    expect(accepted.status).equals('accepted')
+  }
+  const later = await proposeMove('18:00', '19:30')
+  await selectPracticeDate(date)
+  const held = await buildPracticeRun(world)
+  expect(held.practices).deep.equals([])
+  expect(
+    held.shortfalls.some(
+      s => s.teamId === ids.team('Kestrels') && s.cause === 'noFieldTime'
+    )
+  ).equals(true)
+  await api(web, 'DELETE', '/practice-previews/' + held.id)
+  await acceptMove(later)
+  const second = await practiceOn(date)
+  // An agreed manual move back into the practice produces the field warning.
+  await acceptMove(await proposeMove('14:00', '15:30'))
   await checkWarning(original, second)
   const removed = await clearPracticeCalendar(world, {
     seasonIds: [ids.playoffs],

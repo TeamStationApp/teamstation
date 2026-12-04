@@ -8,6 +8,7 @@ import { Pool } from 'pg'
 import { gameCalendarDay } from '../../../common/gameTime'
 import { makeId } from '../../../common/ids'
 import { passwordBytes } from '../../../common/passwordProtocol'
+import type { PracticePreparation } from '../../../common/practicePreviews'
 import { buildPractices } from '../../../common/practiceScheduler/buildPractices'
 import type { ClearReview } from '../../../common/scheduleClearing'
 import { wallInstant } from '../../../common/weeklyHours'
@@ -75,6 +76,12 @@ describe('auto-scheduler-season world', function () {
     // theirs: the gate runs many integration files at once on one cluster.
     await createMigratedDatabase(adminPool, scratchName, migrations)
     db = makeDatabase(scratchUrl)
+    // Competition membership and permission parents are independent after setup.
+    await db
+      .insertInto('system_settings')
+      .values({ key: 'creation.hierarchyReady', value: true })
+      .onConflict(oc => oc.column('key').doUpdateSet({ value: true }))
+      .execute()
     world = await runAutoSchedulerSeason({
       db,
       mailbox: MAILBOX,
@@ -505,6 +512,67 @@ describe('auto-scheduler-season world', function () {
       writer.release()
       await pool.end()
     }
+  })
+
+  it('uses the visiting team’s own scheduling roles for preparation and rechecks them at publication', async () => {
+    const database = the()
+    const { accounts, ids } = world
+    const teamId = ids.practiceTeamVisitors
+    const actor = {
+      userId: accounts.practiceAdmin.userId,
+      isAdmin: false,
+      scopes: []
+    }
+    const on = practiceCalendar(world.practiceStartsOn!)
+    const clock = { now: () => new Date(on('2027-02-25T12:00:00Z')) }
+    const prepare = async (): Promise<PracticePreparation> =>
+      await preparePracticePreview(
+        database,
+        actor,
+        ids.practiceLeague,
+        [ids.practiceSeason],
+        clock
+      )
+    const first = await prepare()
+    expect(first.input.seasons[0].teamIds).includes(ids.practiceTeamHawks)
+    expect(first.input.seasons[0].teamIds).not.includes(teamId)
+
+    const grant = makeId('scopeRole')
+    await database
+      .insertInto('scope_roles')
+      .values({
+        id: grant,
+        user_id: actor.userId,
+        scope_type: 'team',
+        scope_id: teamId,
+        role: 'assistant',
+        granted_by: accounts.outsideAdmin.userId
+      })
+      .execute()
+    const second = await prepare()
+    const result = buildPractices(second.input)
+    const visitor = result.practices.find(p => p.teamId === teamId)
+    assert(visitor != null)
+    const open = await completePracticePreview(
+      database,
+      actor,
+      second.id,
+      result,
+      clock
+    )
+    await database.deleteFrom('scope_roles').where('id', '=', grant).execute()
+    await assert.rejects(
+      publishPracticePreview(database, actor, open.id, clock),
+      {
+        code: 'conflict'
+      }
+    )
+    const written = await database
+      .selectFrom('team_events')
+      .select('id')
+      .where('practice_preview_id', '=', open.id)
+      .execute()
+    expect(written).deep.equals([])
   })
 
   it('rejects a newly occupied practice without partial inserts, then publishes the same preview only once', async () => {

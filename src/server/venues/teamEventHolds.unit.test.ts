@@ -17,7 +17,7 @@ const practice = {
   timezone: 'America/New_York'
 }
 const rows = [
-  practice,
+  { ...practice, season_id: 'spring', season_timezone: 'America/Chicago' },
   {
     ...practice,
     id: 'meeting',
@@ -92,6 +92,8 @@ describe('published and hand-made events hold team and field time', () => {
         expect(holds.practiceDays).deep.equals([
           {
             teamId: 'local',
+            seasonId: 'spring',
+            seasonTimezone: 'America/Chicago',
             start: +start,
             date: '2027-03-14',
             timezone: 'America/New_York'

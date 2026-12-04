@@ -128,7 +128,7 @@ describe('manager-aware preview decisions without a database', () => {
       windows: [
         {
           from: '2027-03-01',
-          until: '2027-03-10',
+          until: '2027-03-13',
           hours: [{ weekday: 6, start: '10:00', end: '12:00' }]
         }
       ],
@@ -155,8 +155,8 @@ describe('manager-aware preview decisions without a database', () => {
         {
           key: 'field-practice',
           fieldId: venue.id,
-          start: outside.start,
-          end: outside.end,
+          start: outside.end + 3600000,
+          end: outside.end + 7200000,
           practice: true
         }
       ],
@@ -217,7 +217,7 @@ describe('manager-aware preview decisions without a database', () => {
           ['from "scope_roles"', teamRows.slice(0, 1)],
           ['from "users"', [{ id: 'coach' }]],
           ['from "scope_roles"', teamRows],
-          ...(!overlap ? [['from "teams"', []] as [string, unknown[]]] : [])
+          ['from "teams"', []]
         ],
         async db => {
           const build = snapshot(
@@ -273,8 +273,8 @@ describe('manager-aware preview decisions without a database', () => {
             expect(byKey.get('practice-field:field-practice')).deep.includes({
               fieldId: venue.id,
               teamIds: [],
-              start: outside.start,
-              end: outside.end
+              start: outside.end + 3600000,
+              end: outside.end + 7200000
             })
             expect(byKey.get('team-event:external-practice')).deep.includes({
               teamIds: ['external'],

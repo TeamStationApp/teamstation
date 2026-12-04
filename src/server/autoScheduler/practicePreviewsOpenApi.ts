@@ -60,7 +60,7 @@ export function practicePreviewPaths(
         object({ from: date, until: date, hours: weeklyHours }, ['until'])
       ),
       blackouts: array(date),
-      timedBlackouts: timedBlackoutsSchema
+      timedBlackouts: array(timedBlackoutsSchema.items)
     },
     ['windows', 'timedBlackouts']
   )
@@ -83,6 +83,9 @@ export function practicePreviewPaths(
       fieldBusy: array(
         object({ fieldId: string, start: integer, end: integer })
       ),
+      practiceDayHolds: array(
+        object({ teamId: string, start: integer, end: integer })
+      ),
       gameDays: dates,
       gameDaysByTimezone: dictionary(dates),
       teamBusy: array(
@@ -99,7 +102,7 @@ export function practicePreviewPaths(
       headCoaches: dictionary(string),
       notBefore: integer
     },
-    ['gameDaysByTimezone']
+    ['gameDaysByTimezone', 'practiceDayHolds']
   )
   const practice = {
     type: 'object',

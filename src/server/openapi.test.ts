@@ -170,6 +170,11 @@ describe('the API document', function () {
       prep.properties.input.properties.seasons.items.properties.settings
         .required
     ).includes('blocks')
+    const effective =
+      prep.properties.input.properties.fields.items.properties.availability
+        .properties.timedBlackouts
+    expect(effective.items.required).to.have.members(['date', 'start', 'end'])
+    expect(effective).not.to.have.property('maxItems')
     const counts =
       paths['/leagues/{leagueId}/schedule-clearings'].post.responses[200]
         .content['application/json'].schema

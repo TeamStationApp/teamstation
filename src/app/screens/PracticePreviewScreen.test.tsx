@@ -82,7 +82,7 @@ describe('practice preview screen', () => {
       'WEEK OF MAR 1',
       'WEEK OF MAR 8',
       'Sunday, March 7',
-      '7:00 PM',
+      'EST · North diamond',
       'North diamond',
       'Hawks',
       'Bears'
