@@ -147,6 +147,9 @@ export const API_KEY_FAMILIES: Record<ApiKeyArea, readonly string[]> = {
     'GET /teams/{teamId}/games',
     'GET /divisions/{divisionId}/games',
     'GET /games/{gameId}',
+    // Whose division the game counts in.
+    'GET /games/{gameId}/division',
+    'PUT /games/{gameId}/division',
     'GET /games/{gameId}/scheduling',
     'GET /game-requests',
     'GET /events',
