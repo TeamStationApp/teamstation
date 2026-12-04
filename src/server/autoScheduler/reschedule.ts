@@ -15,7 +15,8 @@ import {
   type StoredRequest
 } from '../groups/requests'
 import { withdrawGameRequest } from '../schedule/gameApprovals'
-import { cancelAsRescheduled, noticeTeams, type Tallies } from './cancel'
+import { cancelAsRescheduled, type Tallies } from './cancel'
+import { markSchedulesChanged } from './scheduleChanges'
 
 type Db = Kysely<Database>
 
@@ -312,5 +313,9 @@ export async function rejectPublished(
       if (request?.status === 'pending')
         await withdrawGameRequest(trx, actor, row.request_id, clock)
     }
-  await noticeTeams(trx, tallies, { actorId: actor.userId })
+  await markSchedulesChanged(
+    trx,
+    rows.map(row => row.season_id),
+    clock.now()
+  )
 }

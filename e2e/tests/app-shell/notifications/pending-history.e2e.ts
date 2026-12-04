@@ -8,6 +8,11 @@ import { defineE2e } from '../../../core/spec'
 import { clearSignInLimits, PHONE_WINDOW } from '../../../rigs/coach/coachApp'
 
 const PENDING = '/api/v1/me/notifications'
+function menuButton(label: 'Account' | 'Notifications'): { css: string } {
+  return {
+    css: `[data-testid="header-menu-panel"] [role="button"][aria-label="${label}"]`
+  }
+}
 
 export default defineE2e({
   id: 'app-shell/notifications/pending-history',
@@ -105,10 +110,7 @@ export default defineE2e({
               }
             const open = async (): Promise<void> => {
               await session.m.tapOn({ text: 'Account, .*' })
-              await session.m.tapOn({
-                text: '^Notifications$',
-                childOf: { id: 'header-menu-panel' }
-              })
+              await session.m.tapOn(menuButton('Notifications'))
             }
             await open()
             const first = await read()
@@ -164,10 +166,7 @@ export default defineE2e({
                 expect(active.size).equals(0)
               })
               await session.m.tapOn({ text: 'Account, .*' })
-              await session.m.tapOn({
-                text: '^Account$',
-                childOf: { id: 'header-menu-panel' }
-              })
+              await session.m.tapOn(menuButton('Account'))
               await open()
               await ctx.checkpoint('returned-to-pending', {
                 readBack: async () => {
@@ -350,10 +349,7 @@ export default defineE2e({
               return value
             }
             await session.m.tapOn({ text: 'Account, .*' })
-            await session.m.tapOn({
-              text: '^Notifications$',
-              childOf: { id: 'header-menu-panel' }
-            })
+            await session.m.tapOn(menuButton('Notifications'))
             for (const mode of ['Sent', 'History', 'Pending']) {
               await session.m.tapOn({ text: `^${mode}$` })
               const query =

@@ -251,7 +251,7 @@ export function schedulingSetupPaths(
   const setup = {
     200: {
       description:
-        '{ leagueId, seasonIds, fieldIds, addedFieldIds, avoidHeadCoachConflicts (default true), seasons, fields }: the chosen seasons and fields, the fields added from other venues, none deleted, every season of the league with its settings and team counts, and the fields of the league’s venues, every added field and any other chosen field; each field has ours, true when the league owns its venue, and ownerNames, the leagues whose claims on the venue count, by name'
+        '{ leagueId, seasonIds, fieldIds, addedFieldIds, avoidHeadCoachConflicts (default true), seasons, fields }: the chosen seasons and fields, the fields added from other venues, none deleted, every season of the league with its settings, team counts, and nullable changedAt and sentAt timestamps, and the fields of the league’s venues, every added field and any other chosen field; each field has ours, true when the league owns its venue, and ownerNames, the leagues whose claims on the venue count, by name'
     },
     ...errors
   }

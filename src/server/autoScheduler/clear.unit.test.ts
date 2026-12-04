@@ -18,7 +18,7 @@ import * as publication from './publish'
 const actor = { userId: 'admin', scopes: [], isAdmin: false }
 const clock = { now: () => new Date('2027-03-01T15:00:00Z') }
 const choice = {
-  seasonIds: ['regular', 'playoffs'],
+  seasonIds: ['regular', 'playoffs', 'untouched'],
   from: '2027-03-01',
   until: '2027-04-30',
   games: true,
@@ -54,6 +54,24 @@ describe('clearing a league schedule', () => {
     const queries: string[] = []
     await withQueryReplies(
       q => {
+        if (
+          q.sql.startsWith('select distinct "season_id" from "season_teams"')
+        ) {
+          expect(q.parameters).deep.includes(['away'])
+          return [{ season_id: 'playoffs' }]
+        }
+        if (q.sql.startsWith('insert into "season_schedule_sends"')) {
+          expect(q.parameters).to.have.deep.members([
+            clock.now(),
+            'playoffs',
+            clock.now(),
+            'regular',
+            clock.now()
+          ])
+          expect(q.sql).includes('do update set "changed_at"')
+          queries.push(q.sql)
+          return []
+        }
         queries.push(q.sql)
         if (q.sql.startsWith('select') && q.sql.includes('from "games"')) {
           expect(q.sql).includes('games.start_at at time zone')
@@ -66,6 +84,7 @@ describe('clearing a league schedule', () => {
           return [
             {
               id: 'open',
+              season_id: 'regular',
               status: 'scheduled',
               start_at: new Date('2027-03-01T16:00:00Z')
             },
@@ -81,6 +100,7 @@ describe('clearing a league schedule', () => {
             },
             {
               id: 'played',
+              season_id: 'untouched',
               status: 'final',
               start_at: new Date('2027-03-01T08:00:00Z')
             }
@@ -100,8 +120,8 @@ describe('clearing a league schedule', () => {
           ])
           expect(q.sql).not.includes('expires_at')
           return [
-            { id: 'held', game_id: null },
-            { id: 'sent', game_id: 'open' }
+            { id: 'held', game_id: null, proposal_season_id: 'regular' },
+            { id: 'sent', game_id: 'open', proposal_season_id: null }
           ]
         }
         if (
@@ -120,8 +140,13 @@ describe('clearing a league schedule', () => {
             'playoffs'
           ])
           return [
-            { id: 'scheduler', team_id: 'home', field_id: 'field' },
-            { id: 'manual', team_id: 'away', field_id: null }
+            {
+              id: 'scheduler',
+              team_id: 'home',
+              field_id: 'field',
+              season_id: 'regular'
+            },
+            { id: 'manual', team_id: 'away', field_id: null, season_id: null }
           ]
         }
         if (
@@ -183,6 +208,11 @@ describe('clearing a league schedule', () => {
           { teamId: 'home' },
           { teamId: 'away' }
         ])
+        expect(
+          queries.filter(sql =>
+            sql.startsWith('insert into "season_schedule_sends"')
+          )
+        ).length(1)
         expect(notice.mock.callCount()).equals(0)
       }
     )

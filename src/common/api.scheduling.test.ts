@@ -108,6 +108,30 @@ function client(answers: unknown[]): {
 }
 
 describe('api client scheduling setup', () => {
+  it('keeps an untouched season’s null send marks and reads recorded change and send times', async () => {
+    const marks = [
+      { changedAt: null, sentAt: null },
+      { changedAt: '2027-03-01T10:00:00Z', sentAt: '2027-03-02T14:00:00Z' }
+    ]
+    const seasons = marks.map((stamps, i) => ({
+      ...SETUP.seasons[0],
+      id: `sea_${i}`,
+      ...stamps
+    }))
+    const { api } = client([{ ...SETUP, seasons }])
+    expect((await api.scheduleSetup('lea/a')).seasons).deep.equals(seasons)
+  })
+
+  it('sends the selected seasons and reads the team and released approval counts', async () => {
+    const counts = { teams: 4, released: 2 }
+    const { api, calls } = client([counts])
+    const ids = ['spring', 'playoffs']
+    expect(await api.sendSchedules('league/a', ids)).deep.equals(counts)
+    expect(calls).deep.equals([
+      ['POST', '/api/v1/leagues/league%2Fa/schedule-sends', { seasonIds: ids }]
+    ])
+  })
+
   it('previews a clearing and applies the same chosen seasons, dates and event kinds', async () => {
     const counts = { games: { cleared: 2, kept: 1 }, practices: { deleted: 4 } }
     const actual = { ...counts, games: { cleared: 1, kept: 2 } }

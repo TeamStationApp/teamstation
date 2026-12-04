@@ -320,8 +320,15 @@ export const asSeasonScheduleSettings = asObject({
 })
 export type SeasonScheduleSettings = ReturnType<typeof asSeasonScheduleSettings>
 
+/** Older setups omit a stamp; a season with no recorded change or send has null. */
+function asScheduleStamp(raw: unknown): string | null | undefined {
+  return raw === undefined ? undefined : asNullableString(raw)
+}
+
 /** One of the league's seasons, as the setup lists them. */
 const asWireSetupSeason = asObject({
+  changedAt: asScheduleStamp,
+  sentAt: asScheduleStamp,
   id: asString,
   name: asString,
   year: asNumber,
@@ -344,13 +351,22 @@ const asWireSetupSeason = asObject({
 })
 export type SetupSeason = Omit<
   ReturnType<typeof asWireSetupSeason>,
-  'seasonDates'
-> & { seasonDates?: { startsOn: string; endsOn: string } }
+  'seasonDates' | 'changedAt' | 'sentAt'
+> & {
+  changedAt?: string | null
+  sentAt?: string | null
+  seasonDates?: { startsOn: string; endsOn: string }
+}
 
-/** A season of the setup; one from a server without its own dates has none. */
+/** Keep missing fields absent on setup responses from older servers. */
 export function asSetupSeason(raw: unknown): SetupSeason {
-  const { seasonDates, ...season } = asWireSetupSeason(raw)
-  return seasonDates == null ? season : { ...season, seasonDates }
+  const { seasonDates, changedAt, sentAt, ...season } = asWireSetupSeason(raw)
+  return {
+    ...season,
+    ...(seasonDates == null ? {} : { seasonDates }),
+    ...(changedAt === undefined ? {} : { changedAt }),
+    ...(sentAt === undefined ? {} : { sentAt })
+  }
 }
 
 /** A field in the registry the run may use, and whose venue it is. */

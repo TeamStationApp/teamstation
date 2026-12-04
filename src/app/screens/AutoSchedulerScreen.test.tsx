@@ -362,6 +362,117 @@ describe('the Auto-Scheduler setup', () => {
     else process.env.TZ = zone
   })
 
+  it('shows the changed season after publication, sends checked seasons, and reloads their status', async () => {
+    let setup = setupOf()
+    const fake = fakeClient(setup)
+    let reads = 0
+    fake.client.scheduleSetup = async () => {
+      reads++
+      return setup
+    }
+    const sends: string[][] = []
+    fake.client.sendSchedules = async (league, ids) => {
+      expect(league).equals('lea_a')
+      sends.push(ids)
+      setup = {
+        ...setup,
+        seasons: setup.seasons.map(s =>
+          ids.includes(s.id) ? { ...s, sentAt: '2027-03-01T15:10:00Z' } : s
+        )
+      }
+      return { teams: 4, released: 1 }
+    }
+    await showCoverable(fake.client)
+    expect(text()).not.includes('Changes not sent')
+    await coverAndReveal(() => {
+      setup = {
+        ...setup,
+        seasons: setup.seasons.map(s =>
+          s.id === 'sea_a'
+            ? { ...s, changedAt: '2027-03-01T10:00:00-05:00' }
+            : s
+        )
+      }
+    })
+    const names = (): string =>
+      document.querySelector('[data-testid="season-schedule-names"]')!
+        .textContent!
+    expect(names()).includes('Demo RegularChanges not sent')
+    expect(names()).not.includes('Demo FallChanges not sent')
+    await tapText('Send notifications…')
+    const sheet = (): HTMLElement =>
+      document.querySelector<HTMLElement>(
+        '[data-testid="schedule-send-sheet"]'
+      )!
+    expect(
+      sheet().querySelector('[aria-label="Demo Regular"]')?.textContent
+    ).includes('Changes not sent')
+    await tapLabel('Demo Fall')
+    await tapLabel('Send seasonal notifications')
+    await settle(20)
+    expect(sends).deep.equals([['sea_a', 'sea_c']])
+    expect(reads).equals(3)
+    expect(names()).not.includes('Changes not sent')
+    expect(text()).includes('Schedule notifications sent.')
+    await tapText('Send notifications…')
+    expect(sheet().textContent).not.includes('Changes not sent')
+    await tapLabel('Send seasonal notifications')
+    expect(sends).deep.equals([['sea_a', 'sea_c'], ['sea_a']])
+    await coverAndReveal(() => {
+      setup = {
+        ...setup,
+        seasons: setup.seasons.map(s =>
+          s.id === 'sea_a'
+            ? { ...s, changedAt: '2027-03-01T08:00:00-08:00' }
+            : s
+        )
+      }
+    })
+    expect(names()).includes('Demo RegularChanges not sent')
+    expect(names()).not.includes('Demo FallChanges not sent')
+  })
+
+  it('requires a selected season, guards repeat taps while sending and permits retry or cancellation', async () => {
+    const fake = fakeClient(setupOf({ seasonIds: [] }))
+    let attempts = 0
+    let rejectSend: (cause: unknown) => void = () => undefined
+    fake.client.sendSchedules = async () => {
+      attempts++
+      return await new Promise((_resolve, reject) => {
+        rejectSend = reject
+      })
+    }
+    await show(fake.client, { fieldManager: 0, seasons: [], builds: 0 })
+    await tapText('Send notifications…')
+    const confirm = (): HTMLElement =>
+      document.querySelector<HTMLElement>(
+        '[aria-label="Send seasonal notifications"]'
+      )!
+    expect(disabled(confirm())).equals(true)
+    await tapLabel('Demo Fall')
+    await tapLabel('Demo Fall')
+    expect(disabled(confirm())).equals(true)
+    await tapLabel('Demo Regular')
+    const button = confirm()
+    await act(async () => {
+      button.click()
+      button.click()
+    })
+    expect(attempts).equals(1)
+    await act(async () => {
+      rejectSend(new Error('Try again shortly'))
+    })
+    expect(text()).includes('Try again shortly')
+    await tapLabel('Send seasonal notifications')
+    await act(async () => {
+      rejectSend('Unavailable')
+    })
+    expect(text()).includes('Could not send the schedule notifications.')
+    await tapText('Cancel')
+    expect(hasLabel('Send seasonal notifications')).equals(false)
+    expect(attempts).equals(2)
+  })
+
   it('reviews a multi-season clearing, lets the administrator change its range, and clears only after confirmation', async () => {
     const fake = fakeClient(setupOf())
     const requests: Array<[ClearSelection, boolean]> = []

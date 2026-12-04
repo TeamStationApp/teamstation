@@ -908,7 +908,12 @@ export async function finishGameRequest(
   await recheckUmpireAssignments(trx, gameId)
   await trx
     .updateTable('group_requests')
-    .set({ status: 'accepted', game_id: gameId, resolved_at: clock.now() })
+    .set({
+      status: 'accepted',
+      held: false,
+      game_id: gameId,
+      resolved_at: clock.now()
+    })
     .where('id', '=', id)
     .execute()
   if (terms.gameId != null)
@@ -1168,7 +1173,8 @@ function requestRow(
   body: GameProposal,
   proposal: ProposalTerms,
   id: string,
-  sent: Date
+  sent: Date,
+  hold = false
 ): Insertable<GroupRequestsTable> {
   return {
     id,
@@ -1177,8 +1183,11 @@ function requestRow(
     sender_scope_type: body.sender.kind,
     sender_scope_id: body.sender.id,
     terms: proposal.terms,
+    held: hold,
     sent_at: sent,
-    expires_at: new Date(sent.getTime() + 7 * 24 * 3600 * 1000),
+    expires_at: hold
+      ? new Date('9999-12-31T00:00:00Z')
+      : new Date(sent.getTime() + 7 * 24 * 3600 * 1000),
     game_id: proposal.terms.gameId,
     initiating_team_id: proposal.initiatingTeamId
   }
@@ -1223,8 +1232,8 @@ export async function senderName(
 }
 
 /** The sender's own notice of a request it sent. */
-function sentNotice(
-  fresh: Actor,
+export function sentNotice(
+  fresh: Pick<Actor, 'userId'>,
   id: string,
   organization: string,
   sent: Date
@@ -1248,6 +1257,8 @@ export async function proposeGame(
   clock: Clock = realClock,
   resumingRequestId?: string,
   options: {
+    /** When the scheduler sends its requests in a later administrator action. */
+    hold?: boolean
     /** Server-only: the Auto-Scheduler preview publishing this game. */
     schedulePreviewId?: string
     /**
@@ -1382,15 +1393,17 @@ export async function proposeGame(
     }
     await trx
       .insertInto('group_requests')
-      .values(requestRow(fresh, body, proposal, id, sent))
+      .values(requestRow(fresh, body, proposal, id, sent, options.hold))
       .execute()
     for (const side of await sideRows(trx, fresh, terms, id, sent))
       await trx.insertInto('group_request_sides').values(side).execute()
-    await trx
-      .insertInto('notification_events')
-      .values(sentNotice(fresh, id, await senderName(trx, body.sender), sent))
-      .execute()
-    await snapshotRequestInformation(trx, id)
+    if (options.hold !== true) {
+      await trx
+        .insertInto('notification_events')
+        .values(sentNotice(fresh, id, await senderName(trx, body.sender), sent))
+        .execute()
+      await snapshotRequestInformation(trx, id)
+    }
     await trx
       .insertInto('creation_idempotency')
       .values({
@@ -1447,7 +1460,7 @@ export async function proposeGames(
   actor: Actor,
   bodies: GameProposal[],
   clock: Clock = realClock,
-  options: { schedulePreviewId?: string } = {}
+  options: { schedulePreviewId?: string; hold?: boolean } = {}
 ): Promise<StoredRequest[]> {
   if (
     bodies.some(body => body.gameId != null) ||
@@ -1476,7 +1489,7 @@ async function sendProposals(
   actor: Actor,
   bodies: GameProposal[],
   clock: Clock,
-  options: { schedulePreviewId?: string }
+  options: { schedulePreviewId?: string; hold?: boolean }
 ): Promise<StoredRequest[]> {
   await lockKeys(trx, [
     'creation:parent-graph',
@@ -1531,7 +1544,8 @@ async function sendProposals(
   const sending = answers.filter(
     (answer): answer is Sending => 'proposal' in answer
   )
-  if (sending.length > 0) await sendAll(trx, fresh, sending, clock)
+  if (sending.length > 0)
+    await sendAll(trx, fresh, sending, clock, options.hold === true)
   return answers.map(answer =>
     'proposal' in answer ? answer.request! : answer
   )
@@ -1542,7 +1556,8 @@ async function sendAll(
   trx: Transaction<Database>,
   fresh: Actor,
   sending: Sending[],
-  clock: Clock
+  clock: Clock,
+  hold: boolean
 ): Promise<void> {
   const byId = new Map(sending.map(each => [each.id, each]))
   for (const run of runsOf(sending))
@@ -1550,7 +1565,7 @@ async function sendAll(
       .insertInto('group_requests')
       .values(
         run.map(each =>
-          requestRow(fresh, each.body, each.proposal, each.id, each.sent)
+          requestRow(fresh, each.body, each.proposal, each.id, each.sent, hold)
         )
       )
       .returningAll()
@@ -1567,7 +1582,7 @@ async function sendAll(
   // Each sender's notice, with the names its text reads frozen as
   // `snapshotRequestInformation` freezes them.
   const notices: Array<Insertable<NotificationEventsTable>> = []
-  for (const each of sending) {
+  for (const each of hold ? [] : sending) {
     const notice = sentNotice(fresh, each.id, each.organization, each.sent)
     notices.push({
       ...notice,
@@ -1620,6 +1635,7 @@ async function sendAll(
       .updateTable('group_requests')
       .set({
         status: 'accepted',
+        held: false,
         // Each game's id is its request's proposed one (`gameId` above).
         game_id: sql<string>`terms->>'proposedGameId'`,
         resolved_at: resolved
@@ -1680,6 +1696,7 @@ export async function decideGameRequest(
     await lockKeys(trx, ['creation:parent-graph', `request:${id}`])
     const fresh = await currentActor(trx, actor)
     const request = await requestById(trx, id)
+    if (request.held) throw notFound()
     const terms = request.terms as GameRequestTerms
     if (decision === 'accept') await lockForSwap(trx, terms.gameId, terms.game)
     const permitted = []
@@ -1926,7 +1943,7 @@ export async function withdrawGameRequest(
         .where('request_id', '=', id)
         .where('rejected_at', 'is not', null)
         .executeTakeFirst()
-      if (options.resending !== true && rejected == null)
+      if (!request.held && options.resending !== true && rejected == null)
         await requestNeedsAttention(trx, request, 'withdrawn', fresh.userId)
     }
     await refreshFieldWarnings(
@@ -2096,6 +2113,7 @@ export async function scheduleProposals(
       )
     )
     .where('group_requests.kind', '=', 'game')
+    .where('group_requests.held', '=', false)
     .where('group_requests.status', 'in', [
       'pending',
       'declined',

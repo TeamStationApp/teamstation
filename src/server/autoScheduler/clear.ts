@@ -13,6 +13,7 @@ import { refreshFieldWarnings } from '../venues/fieldWarnings'
 import { cancelAsRescheduled } from './cancel'
 import { lockScheduleForWrite } from './previews'
 import { resolveListed } from './publish'
+import { markSchedulesChanged } from './scheduleChanges'
 
 type Db = Kysely<Database>
 
@@ -37,12 +38,18 @@ export async function clearSchedule(
       games: { cleared: 0, kept: 0 },
       practices: { deleted: 0 }
     }
+    const changedSeasons = new Set<string>()
     const now = clock.now()
     if (choice.games) {
       const games = await trx
         .selectFrom('games')
         .innerJoin('seasons', 'seasons.id', 'games.season_id')
-        .select(['games.id', 'games.start_at', 'games.status'])
+        .select([
+          'games.id',
+          'games.season_id',
+          'games.start_at',
+          'games.status'
+        ])
         .where('games.season_id', 'in', choice.seasonIds)
         .where('games.status', '!=', 'cancelled')
         .where(
@@ -57,7 +64,13 @@ export async function clearSchedule(
       counts.games.kept = games.length - upcoming.length
       const requests = await trx
         .selectFrom('group_requests')
-        .select(['id', 'game_id'])
+        .select([
+          'id',
+          'game_id',
+          sql<string | null>`terms->'game'->>'seasonId'`.as(
+            'proposal_season_id'
+          )
+        ])
         .where('kind', '=', 'game')
         .where('status', '=', 'pending')
         .where(eb =>
@@ -88,6 +101,16 @@ export async function clearSchedule(
           new Map(),
           'cleared'
         )
+        const removedIds = new Set(removed)
+        for (const game of games)
+          if (game.season_id != null && removedIds.has(game.id))
+            changedSeasons.add(game.season_id)
+        for (const request of requests)
+          if (
+            request.proposal_season_id != null &&
+            choice.seasonIds.includes(request.proposal_season_id)
+          )
+            changedSeasons.add(request.proposal_season_id)
         counts.games.cleared = removed.length
         if (removed.length > 0)
           await trx
@@ -133,7 +156,7 @@ export async function clearSchedule(
     if (choice.practices) {
       const practices = await trx
         .selectFrom('team_events')
-        .select(['id', 'team_id', 'field_id'])
+        .select(['id', 'team_id', 'field_id', 'season_id'])
         .where('event_type', '=', 'practice')
         .where(eb =>
           eb.or([
@@ -164,6 +187,23 @@ export async function clearSchedule(
           .deleteFrom('team_events')
           .where('id', '=', anyOf(practices.map(p => p.id)))
           .execute()
+        const manualTeams = new Set<string>()
+        for (const practice of practices) {
+          if (practice.season_id == null) manualTeams.add(practice.team_id)
+          else changedSeasons.add(practice.season_id)
+        }
+        if (manualTeams.size > 0) {
+          const memberships = await trx
+            .selectFrom('season_teams')
+            .select('season_id')
+            .distinct()
+            .where('team_id', '=', anyOf([...manualTeams]))
+            .where('active', '=', true)
+            .where('season_id', 'in', choice.seasonIds)
+            .execute()
+          for (const membership of memberships)
+            changedSeasons.add(membership.season_id)
+        }
         await refreshFieldWarnings(
           trx,
           practices.map(p => p.field_id),
@@ -175,6 +215,7 @@ export async function clearSchedule(
           noteScopeChange(trx, { teamId })
       }
     }
+    await markSchedulesChanged(trx, changedSeasons, now)
     return counts
   })
 }

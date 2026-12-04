@@ -31,7 +31,7 @@ import { requireGroupAdmin } from '../groups/rights'
 import { chosenSeasonIds, seasonRows, settingsOf } from '../scheduler/setup'
 import { occupancy, teamEventHolds } from '../venues/occupancy'
 import { blackoutBookings } from './blackoutBookings'
-import { noticeTeams, type Tallies } from './cancel'
+import type { Tallies } from './cancel'
 import {
   holdingOf,
   refreshPlacementFields,
@@ -44,6 +44,7 @@ import {
   rejectPublished
 } from './reschedule'
 import { type Holding, managerConflict } from './rules'
+import { markSchedulesChanged } from './scheduleChanges'
 import {
   deviceInput,
   headCoachesOf,
@@ -810,7 +811,11 @@ export async function editPreview(
       }
       const tallies: Tallies = new Map()
       await proposePlanned(trx, actor, row.id, snap, games, clock, tallies)
-      await noticeTeams(trx, tallies, { actorId: actor.userId })
+      await markSchedulesChanged(
+        trx,
+        games.map(game => game.seasonId),
+        clock.now()
+      )
       // The published option lists them with its own games, where they can
       // be rejected like any other.
       if (games.length > 0) {

@@ -14,7 +14,7 @@ import * as staff from '../teams/teamStaff'
 import * as facts from '../venues/fieldWarnings'
 import * as leagueWindows from '../venues/leagueFieldWindows'
 import * as calendar from '../venues/occupancy'
-import * as notices from './cancel'
+import * as venueNotices from '../venues/venueNotices'
 import { ruleContext } from './placementChecks'
 import { editPreview, preparePreview } from './previews'
 import * as proposals from './propose'
@@ -608,13 +608,72 @@ describe('manager-aware preview decisions without a database', () => {
     )
   })
 
+  it('marks an added game’s season and updates its published preview without a schedule notice', async () => {
+    const published = { ...row, status: 'published', published_option: 0 }
+    mock.method(rights, 'requireGroupAdmin', async () => undefined)
+    mock.method(rescheduling, 'publishedStates', async () => [])
+    mock.method(proposals, 'proposePlanned', async () => undefined)
+    mock.method(snapshotModule, 'headCoachesOf', async () => ({}))
+    mock.method(calendar, 'occupancy', async () => [])
+    const told = mock.method(
+      venueNotices,
+      'recordNotices',
+      async () => undefined
+    )
+    let edits = 0
+    let markerWrites = 0
+    await withQueryReplies(
+      q => {
+        if (q.sql.includes('from "schedule_previews"')) return [published]
+        if (q.sql.includes('pg_advisory_xact_lock')) return []
+        if (
+          q.sql.includes('from "season_schedule_settings"') ||
+          q.sql.includes('from "league_field_windows"')
+        )
+          return []
+        if (q.sql.includes('from "venue_fields"')) return [sharedFieldRow]
+        if (q.sql.startsWith('insert into "season_schedule_sends"')) {
+          expect(q.parameters).to.have.deep.members([
+            division.id,
+            clock.now(),
+            clock.now()
+          ])
+          markerWrites++
+          return []
+        }
+        if (q.sql.startsWith('update "schedule_previews"')) {
+          expect(
+            q.parameters.some(
+              value => typeof value === 'string' && value.includes(game.startAt)
+            )
+          ).equals(true)
+          edits++
+          return []
+        }
+        throw new Error(q.sql)
+      },
+      async db => {
+        const changed = await editPreview(
+          db,
+          actor,
+          row.id,
+          { option: 0, rejectedGameKeys: [], addedGames: [game] },
+          clock
+        )
+        expect(changed.status).equals('published')
+      }
+    )
+    expect(edits).equals(1)
+    expect(markerWrites).equals(1)
+    expect(told.mock.callCount()).equals(0)
+  })
   it('checks the live manager only when adding to a published option', async () => {
     const published = { ...row, status: 'published', published_option: 0 }
     mock.method(rights, 'requireGroupAdmin', async () => undefined)
     mock.method(rescheduling, 'rejectPublished', async () => undefined)
     mock.method(rescheduling, 'publishedStates', async () => [])
     mock.method(proposals, 'proposePlanned', async () => undefined)
-    mock.method(notices, 'noticeTeams', async () => undefined)
+
     mock.method(snapshotModule, 'headCoachesOf', async () => managers)
     const lookup = mock.method(calendar, 'occupancy', async () => [outside])
     await withQueryReplies(

@@ -13,7 +13,8 @@ it('applies and rolls back the practice scheduling migrations from an existing d
     '135leagueFieldWindows',
     '136practiceOnlyFields',
     '137practiceSettings',
-    '138practiceRuns'
+    '138practiceRuns',
+    '139scheduleSends'
   ]
   const start = migrations.findIndex(step => step.name === expected[0])
   expect(start).greaterThan(0)
@@ -50,6 +51,8 @@ it('applies and rolls back the practice scheduling migrations from an existing d
   )
   expect(history).deep.equals(deployed)
   const appliedSql = ddl.join('\n')
+  expect(appliedSql).includes('add column held boolean not null default false')
+  expect(appliedSql).includes('drop table season_schedule_sends')
   expect(appliedSql).includes('create table practice_previews')
   expect(appliedSql).includes(
     "delete from game_field_warnings where kind='practiceConflict'"

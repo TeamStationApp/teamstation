@@ -9,6 +9,7 @@ import {
   asPreviewRequest,
   asPreviewResult
 } from '../../common/schedulePreviews'
+import { MAX_SETUP_SEASONS } from '../../common/seasonScheduling'
 import type { Actor } from '../auth/sessions'
 import { clearSchedule } from '../autoScheduler/clear'
 import {
@@ -22,6 +23,7 @@ import {
 } from '../autoScheduler/previews'
 import { publishPreview } from '../autoScheduler/publish'
 import { gamesToReschedule } from '../autoScheduler/reschedule'
+import { sendSchedules } from '../autoScheduler/send'
 import type { Database } from '../db/database'
 import { type Clock, realClock } from '../groups/requests'
 import { requireGroupAdmin } from '../groups/rights'
@@ -82,6 +84,31 @@ export function schedulePreviewRoutes(
   )
   const clock = options.clock ?? realClock
   const testSettings = options.testSettings === true
+  router.post(
+    '/leagues/:leagueId/schedule-sends',
+    requireActor,
+    withAsync(async (req, res) => {
+      if (
+        !isRecord(req.body) ||
+        !Array.isArray(req.body.seasonIds) ||
+        req.body.seasonIds.length === 0 ||
+        req.body.seasonIds.length > MAX_SETUP_SEASONS ||
+        !req.body.seasonIds.every(
+          (id: unknown) => typeof id === 'string' && id.length > 0
+        )
+      )
+        throw badRequest('Choose the seasons to send')
+      res.json(
+        await sendSchedules(
+          db,
+          actor(req),
+          param(req.params.leagueId),
+          req.body.seasonIds,
+          clock
+        )
+      )
+    })
+  )
   // Builds were once made here, on the server; the device makes them now,
   // from a preparation. An app from before that is told to update instead
   // of being sent a reply it cannot read.

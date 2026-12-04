@@ -1,0 +1,208 @@
+import { type Insertable, type Kysely, sql, type Transaction } from 'kysely'
+
+import { badRequest } from '../../common/errors'
+import type { Actor } from '../auth/sessions'
+import { atomic } from '../db/atomic'
+import type { Database } from '../db/database'
+import { withRolesRead } from '../db/readOnce'
+import { runsOf } from '../db/runs'
+import { type Clock, realClock } from '../groups/requests'
+import { schedulingRecipients } from '../groups/rights'
+import { frozenNamesOf } from '../notifications/requestInformation'
+import { senderName, sentNotice } from '../schedule/gameApprovals'
+import { seasonRows } from '../scheduler/setup'
+import { type Notice, recordNotices } from '../venues/venueNotices'
+import { lockScheduleForWrite } from './previews'
+
+type Db = Kysely<Database>
+interface TeamSeasonSummary {
+  team_id: string
+  team_name: string
+  season_id: string
+  season_name: string
+  games: number
+  awaiting: number
+  practices: number
+  first_day: string | null
+  last_day: string | null
+}
+
+/** Each participant's current numbers, including the zeroes of an emptied season. */
+async function summaries(
+  db: Db,
+  ids: string[],
+  now: Date
+): Promise<TeamSeasonSummary[]> {
+  const result = await sql<TeamSeasonSummary>`
+    with calendar as (
+      select g.season_id, side.team_id,
+        (g.start_at at time zone coalesce(g.timezone, s.timezone, 'UTC'))::date as day,
+        'game' as kind
+      from games g
+      join seasons s on s.id = g.season_id
+      cross join lateral (values (g.home_team_id), (g.away_team_id)) side(team_id)
+      where g.season_id = any(${ids}::text[]) and g.status <> 'cancelled'
+
+      union all
+      select s.id, side.team_id,
+        ((r.terms->'game'->>'startAt')::timestamptz at time zone
+          coalesce(r.terms->'game'->>'timezone', s.timezone, 'UTC'))::date,
+        'awaiting'
+      from group_requests r
+      join seasons s on s.id = r.terms->'game'->>'seasonId'
+      cross join lateral (values
+        (r.terms->'game'->>'homeTeamId'), (r.terms->'game'->>'awayTeamId')
+      ) side(team_id)
+      where s.id = any(${ids}::text[]) and r.kind = 'game' and r.status = 'pending'
+        and r.expires_at > ${now} and r.terms->'game'->>'status' <> 'cancelled'
+
+      union all
+      select e.season_id, e.team_id, (e.start_at at time zone e.timezone)::date, 'practice'
+      from team_events e
+      where e.season_id = any(${ids}::text[]) and e.event_type = 'practice' and e.status = 'scheduled'
+    ), members as (
+      select season_id, team_id from season_teams
+      where active and season_id = any(${ids}::text[])
+      union
+      select season_id, team_id from calendar
+    )
+    select m.team_id, t.name as team_name, m.season_id, s.name as season_name,
+      count(*) filter (where c.kind in ('game', 'awaiting'))::int as games,
+      count(*) filter (where c.kind = 'awaiting')::int as awaiting,
+      count(*) filter (where c.kind = 'practice')::int as practices,
+      min(c.day)::text as first_day, max(c.day)::text as last_day
+    from members m
+    join teams t on t.id = m.team_id
+    join seasons s on s.id = m.season_id
+    left join calendar c on c.team_id = m.team_id and c.season_id = m.season_id
+    group by m.team_id, t.name, m.season_id, s.name
+    order by t.name, m.team_id, s.name, m.season_id
+  `.execute(db)
+  return result.rows
+}
+const dayLabel = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'UTC',
+  month: 'short',
+  day: 'numeric'
+})
+function describeSummary(row: TeamSeasonSummary): string {
+  const waiting =
+    row.awaiting === 0
+      ? ''
+      : ` (${row.awaiting} awaiting another league’s approval)`
+  const dates =
+    row.first_day == null || row.last_day == null
+      ? ''
+      : ', ' +
+        [...new Set([row.first_day, row.last_day])]
+          .map(d => dayLabel.format(new Date(d + 'T12:00:00Z')))
+          .join(' – ')
+  return `${row.season_name}: ${row.games} game${row.games === 1 ? '' : 's'}${waiting}, ${row.practices} practice${row.practices === 1 ? '' : 's'}${dates}`
+}
+async function release(
+  trx: Transaction<Database>,
+  ids: string[],
+  now: Date
+): Promise<number> {
+  const rows = await trx
+    .updateTable('group_requests')
+    .set({
+      held: false,
+      sent_at: now,
+      expires_at: new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000)
+    })
+    .where('kind', '=', 'game')
+    .where('status', '=', 'pending')
+    .where('held', '=', true)
+    .where('sender_scope_type', '=', 'season')
+    .where('sender_scope_id', 'in', ids)
+    .returningAll()
+    .execute()
+  await withRolesRead(trx, async () => {
+    const notices: Array<Insertable<Database['notification_events']>> = []
+    for (const row of rows) {
+      const name = await senderName(trx, {
+        kind: 'season',
+        id: row.sender_scope_id!
+      })
+      const notice = sentNotice({ userId: row.sender_id }, row.id, name, now)
+      notices.push({
+        ...notice,
+        metadata: {
+          ...(notice.metadata as object),
+          frozen: await frozenNamesOf(trx, row)
+        }
+      })
+    }
+    for (const run of runsOf(notices))
+      await trx.insertInto('notification_events').values(run).execute()
+  })
+  return rows.length
+}
+
+/** Tell each team's scheduling staff once, combining its selected seasons. */
+async function noticeTeams(
+  trx: Transaction<Database>,
+  actor: Actor,
+  ids: string[],
+  now: Date
+): Promise<number> {
+  const teams = new Map<string, TeamSeasonSummary[]>()
+  for (const row of await summaries(trx, ids, now)) {
+    const records = teams.get(row.team_id)
+    if (records === undefined) teams.set(row.team_id, [row])
+    else records.push(row)
+  }
+  return await withRolesRead(trx, async () => {
+    const notices: Notice[] = []
+    for (const [teamId, rows] of teams) {
+      const recipients = await schedulingRecipients(trx, [
+        { kind: 'team', id: teamId }
+      ])
+      if (recipients.length === 0) continue
+      notices.push({
+        type: 'schedulePublished',
+        actorId: actor.userId,
+        recipients,
+        title: 'Schedule for ' + rows[0].team_name,
+        description: rows.map(describeSummary).join('\n'),
+        metadata: {
+          teamId,
+          ...(rows.length === 1 ? { seasonId: rows[0].season_id } : {})
+        }
+      })
+    }
+    await recordNotices(trx, notices)
+    return notices.length
+  })
+}
+
+export async function sendSchedules(
+  db: Db,
+  actor: Actor,
+  leagueId: string,
+  seasonIds: string[],
+  clock: Clock = realClock
+): Promise<{ teams: number; released: number }> {
+  return await atomic(db, async trx => {
+    await lockScheduleForWrite(trx, actor, leagueId)
+    const ids = [...new Set(seasonIds)].sort()
+    const seasons = await seasonRows(trx, ids)
+    if (
+      ids.length === 0 ||
+      seasons.length !== ids.length ||
+      seasons.some(s => s.league_id !== leagueId)
+    )
+      throw badRequest('Choose seasons of this league')
+    const now = clock.now()
+    const released = await release(trx, ids, now)
+    const teams = await noticeTeams(trx, actor, ids, now)
+    for (const run of runsOf(ids))
+      await trx
+        .insertInto('season_schedule_sends')
+        .values(run.map(seasonId => ({ season_id: seasonId, sent_at: now })))
+        .onConflict(oc => oc.column('season_id').doUpdateSet({ sent_at: now }))
+        .execute()
+    return { teams, released }
+  })
+}

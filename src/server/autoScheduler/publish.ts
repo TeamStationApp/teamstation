@@ -10,7 +10,7 @@ import type { Database } from '../db/database'
 import { withRolesRead } from '../db/readOnce'
 import { runsOf } from '../db/runs'
 import type { Clock } from '../groups/requests'
-import { cancelAsRescheduled, noticeTeams, type Tallies } from './cancel'
+import { cancelAsRescheduled, type Tallies } from './cancel'
 import {
   currentHoldings,
   editsOf,
@@ -26,6 +26,7 @@ import {
 import { type ProposeOptions, proposePlanned } from './propose'
 import { gamesToReschedule } from './reschedule'
 import { ruleProblem } from './rules'
+import { markSchedulesChanged } from './scheduleChanges'
 import {
   pendingSchedulerProposals,
   type RescheduleRef,
@@ -360,7 +361,11 @@ export async function publishPreview(
         })
         .where('id', '=', row.id)
         .execute()
-      await noticeTeams(trx, tallies, { actorId: actor.userId })
+      await markSchedulesChanged(
+        trx,
+        [...tallies.values()].flatMap(tally => [...tally.seasonIds]),
+        clock.now()
+      )
     })
     return await counts()
   })

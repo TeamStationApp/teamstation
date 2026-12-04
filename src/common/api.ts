@@ -6390,6 +6390,19 @@ export class TeamStationClient {
     )
   }
 
+  /** Release pending game approvals and send the selected seasons' current team summaries. */
+  async sendSchedules(
+    leagueId: string,
+    seasonIds: string[]
+  ): Promise<{ teams: number; released: number }> {
+    return await this.request(
+      'POST',
+      `/leagues/${encodeURIComponent(leagueId)}/schedule-sends`,
+      asObject({ teams: asNumber, released: asNumber }),
+      { seasonIds }
+    )
+  }
+
   /** The league's Auto-Scheduler setup: its seasons, fields and choices. */
   async scheduleSetup(leagueId: string): Promise<ScheduleSetup> {
     return await this.request(

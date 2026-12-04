@@ -60,7 +60,7 @@ export async function proposePlanned(
   )
   const proposing = games.filter(game => !done.has(game.key))
   const bodies = proposing.map(game => proposalOf(previewId, snap, game))
-  const context = { schedulePreviewId: previewId }
+  const context = { schedulePreviewId: previewId, hold: true }
   const rows = (
     game: PlannedGame,
     request: StoredRequest

@@ -16,6 +16,21 @@ const DAY_MS = 24 * 60 * 60 * 1000
 describe('rescheduling published games', function () {
   this.timeout(240000)
   let w: SchedulerWorld
+  const sendWaiting = async (): Promise<void> => {
+    const leagueId = w.fx.f.leagueA
+    const seasons = await w.fx.f.h.db
+      .selectFrom('seasons')
+      .select('id')
+      .where('league_id', '=', leagueId)
+      .execute()
+    const sent = await w.call(
+      101,
+      'POST',
+      `/leagues/${leagueId}/schedule-sends`,
+      { seasonIds: seasons.map(s => s.id) }
+    )
+    expect(sent.status).equals(200)
+  }
   const listed = async (): Promise<GameToReschedule[]> => {
     const answer = await w.call<{ items: GameToReschedule[] }>(
       101,
@@ -108,6 +123,7 @@ describe('rescheduling published games', function () {
 
   it('lists declined, withdrawn and expired proposals, telling the league’s admins of the first two', async () => {
     const preview = await published(true)
+    await sendWaiting()
     const waiting = (await rows(preview.id)).filter(row => row.game_id == null)
     expect(waiting.length).equals(5)
     expect(await listed()).deep.equals([])
@@ -328,13 +344,7 @@ describe('rescheduling published games', function () {
       .select('metadata')
       .where('source_type', '=', 'schedulePublished')
       .execute()
-    expect(
-      removed.some(row =>
-        (row.metadata as { description: string }).description.includes(
-          '1 earlier game removed'
-        )
-      )
-    ).equals(true)
+    expect(removed).deep.equals([])
     // A rescheduled game can't be brought back.
     const scheduling = await w.call<{
       canPropose: boolean
@@ -368,6 +378,7 @@ describe('rescheduling published games', function () {
 
   it('recalculates just the listed teams, counting their waiting games, and resolves them on publishing', async () => {
     const preview = await published(true)
+    await sendWaiting()
     const waiting = (await rows(preview.id)).filter(row => row.game_id == null)
     let declined: (typeof waiting)[number] | undefined
     for (const row of waiting)
@@ -428,6 +439,7 @@ describe('rescheduling published games', function () {
 
   it('resends a declined proposal with its preview, so accepting it links the game', async () => {
     const preview = await published(true)
+    await sendWaiting()
     const [first] = (await rows(preview.id)).filter(row => row.game_id == null)
     await w.call(103, 'POST', `/game-requests/${first.request_id}/decline`)
     expect(await attention()).equals(1)
@@ -463,6 +475,7 @@ describe('rescheduling published games', function () {
 
   it('resolves a listed game rejected from the recalculation and added back by hand', async () => {
     const preview = await published(true)
+    await sendWaiting()
     const waiting = (await rows(preview.id)).filter(row => row.game_id == null)
     let declined: (typeof waiting)[number] | undefined
     for (const row of waiting)

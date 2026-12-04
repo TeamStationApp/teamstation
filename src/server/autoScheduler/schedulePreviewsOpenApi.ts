@@ -1,3 +1,4 @@
+import { MAX_SETUP_SEASONS } from '../../common/seasonScheduling'
 import { FIELD_SIZES } from '../../common/venues'
 
 /** The Auto-Scheduler preview paths, merged into `openApiDocument`. */
@@ -75,6 +76,47 @@ export function schedulePreviewPaths(
           200: {
             description:
               'Counts of cleared and kept games, and deleted practices.'
+          },
+          ...errors
+        }
+      }
+    },
+    '/leagues/{leagueId}/schedule-sends': {
+      post: {
+        summary:
+          'Send season schedule summaries and release waiting game requests',
+        security: [{ bearer: [] }],
+        description:
+          'A league administrator can send again to repeat the summaries. Each waiting approval is released once.',
+        parameters: [pathId('leagueId')],
+        requestBody: jsonBody({
+          type: 'object',
+          required: ['seasonIds'],
+          properties: {
+            seasonIds: {
+              type: 'array',
+              minItems: 1,
+              maxItems: MAX_SETUP_SEASONS,
+              items: { type: 'string', minLength: 1 }
+            }
+          }
+        }),
+        responses: {
+          200: {
+            description:
+              'The number of teams notified and approval requests released by this send.',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['teams', 'released'],
+                  properties: {
+                    teams: { type: 'integer', minimum: 0 },
+                    released: { type: 'integer', minimum: 0 }
+                  }
+                }
+              }
+            }
           },
           ...errors
         }

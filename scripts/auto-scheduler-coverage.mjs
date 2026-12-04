@@ -59,6 +59,11 @@ if (!unitOnly && process.env.TS_MANAGER_COACH_COVERAGE !== '1') {
 
 /** The `.test.ts` suites, run together under mocha. */
 const tsSuites = [
+  'src/server/autoScheduler/send.unit.test.ts',
+  'src/server/schedule/pendingProjection.unit.test.ts',
+  'src/server/notifications/inbox.unit.test.ts',
+  'src/server/notifications/pendingRequests.test.ts',
+  'src/server/notifications/inboxProjection.test.ts',
   'src/migrate/practiceSchedulingMigrations.unit.test.ts',
   'src/common/api.test.ts',
   'src/common/practiceScheduler/device.test.ts',

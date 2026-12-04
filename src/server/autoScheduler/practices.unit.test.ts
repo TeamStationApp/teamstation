@@ -281,12 +281,23 @@ describe('practice previews and publication', () => {
       async () => undefined
     )
     const update = mock.method(sync, 'noteScopeChange', () => undefined)
+    let changed = 0
     let row = open
     let location = false
     let inserted: readonly unknown[] = []
     const writes: string[] = []
     await withQueryReplies(
       q => {
+        if (q.sql.startsWith('insert into "season_schedule_sends"')) {
+          expect(q.parameters).to.have.deep.members([
+            clock.now(),
+            's',
+            clock.now()
+          ])
+          expect(q.sql).includes('do update set "changed_at"')
+          changed++
+          return []
+        }
         if (q.sql.includes('pg_advisory_xact_lock')) return []
         if (q.sql.includes('from "practice_previews"')) return [row]
         if (q.sql.includes('from "venue_fields"'))
@@ -328,6 +339,7 @@ describe('practice previews and publication', () => {
           code: 'conflict'
         })
         location = true
+        expect(changed).equals(0)
         const done = await publishPracticePreview(db, actor, 'p', clock)
         expect(done.status).equals('published')
         expect(writes).length(1)
@@ -349,6 +361,7 @@ describe('practice previews and publication', () => {
         expect(await publishPracticePreview(db, actor, 'p', clock)).deep.equals(
           done
         )
+        expect(changed).equals(1)
         expect(writes).length(1)
       }
     )

@@ -571,6 +571,76 @@ describe('auto-scheduler-season world', function () {
     ).equals(0)
   })
 
+  it('marks only the changed season of a mixed clearing and preserves both timestamps on a retry', async () => {
+    const db = the()
+    const actor = {
+      userId: world.accounts.practiceAdmin.userId,
+      isAdmin: false,
+      scopes: []
+    }
+    const season = world.ids.practiceSeason
+    const other = world.ids.practicePlayoffs
+    const stamp = async (
+      id: string
+    ): Promise<{ changed_at: Date | null; sent_at: Date | null } | undefined> =>
+      await db
+        .selectFrom('season_schedule_sends')
+        .select(['changed_at', 'sent_at'])
+        .where('season_id', '=', id)
+        .executeTakeFirst()
+    const unchanged = await stamp(other)
+    await db
+      .insertInto('team_events')
+      .values({
+        id: makeId('teamEvent'),
+        title: 'Regular season only',
+        team_id: world.ids.practiceTeamHawks,
+        season_id: season,
+        event_type: 'practice',
+        start_at: new Date('2027-09-25T14:00:00Z'),
+        end_at: new Date('2027-09-25T15:00:00Z'),
+        timezone: 'UTC'
+      })
+      .execute()
+    const choice = {
+      seasonIds: [season, other],
+      from: '2027-09-25',
+      until: '2027-09-25',
+      games: false,
+      practices: true
+    }
+    const clock = { now: () => new Date('2027-07-30T12:00:00Z') }
+    expect(
+      (
+        await clearSchedule(
+          db,
+          actor,
+          world.ids.practiceLeague,
+          choice,
+          false,
+          clock
+        )
+      ).practices.deleted
+    ).equals(1)
+    const after = await stamp(season)
+    expect(after?.changed_at).deep.equals(clock.now())
+    expect(await stamp(other)).deep.equals(unchanged)
+    expect(
+      (
+        await clearSchedule(
+          db,
+          actor,
+          world.ids.practiceLeague,
+          choice,
+          false,
+          { now: () => new Date('2027-08-01T12:00:00Z') }
+        )
+      ).practices.deleted
+    ).equals(0)
+    expect(await stamp(season)).deep.equals(after)
+    expect(await stamp(other)).deep.equals(unchanged)
+  })
+
   it('refuses through the script guard unless testSettings is true', async function () {
     const saved = serverConfig.testSettings
     serverConfig.testSettings = false
