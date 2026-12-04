@@ -84,6 +84,21 @@ async function addWithoutSize(ctx: HarnessContext): Promise<void> {
       expect(fields).not.includes(name)
     }
   })
+  await visit(paths.season(ids.season))
+  await tapText(web, 'Practices')
+  await pageHolds(web, name)
+  await ctx.checkpoint('season-practice-list-includes-sizeless-field', {
+    readBack: async () => {
+      await pageHolds(web, 'PRACTICE FIELDS')
+      const checked = await web.page.evaluate((label: string) => {
+        const field = document.querySelector(
+          '[role="checkbox"][aria-label="' + label + '"]'
+        )
+        return field === null ? null : field.getAttribute('aria-checked')
+      }, name)
+      expect(checked).equals('false')
+    }
+  })
 }
 
 export default defineHarness({
