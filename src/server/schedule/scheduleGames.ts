@@ -27,7 +27,12 @@ import { gameHasPlays } from '../games/fenceDistance'
 import { scoredInTeamStation } from '../games/opponentFixed'
 import { retargetGameTeams } from '../games/retargetTeams'
 import { maySwapSides, swapGameSides } from '../games/swapSides'
-import { currentActor, requireGroupAdmin } from '../groups/rights'
+import {
+  canAdminister,
+  currentActor,
+  requireGroupAdmin
+} from '../groups/rights'
+import { teamDivisionForGame } from '../seasons/teamDivision'
 import { notifyGameChange, notifyPlaysChanged } from '../socket/gameChanges'
 import { noteGameFigures, noteScopeChange } from '../socket/syncRevision'
 import { requestGameStats } from '../statsBuilder/request'
@@ -474,12 +479,19 @@ async function applyRow(
     }
   }
 
-  const division = resolveDivision(context, row, startAt)
-  mustMaySchedule(context, division.id, division.name)
+  const resolved = resolveDivision(context, row, startAt)
+  mustMaySchedule(context, resolved.id, resolved.name)
   const opponentId =
     row.opponent == null
       ? undefined
-      : await resolveRowOpponent(trx, context, division.id, row, known)
+      : await resolveRowOpponent(trx, context, resolved.id, row, known)
+  const divisionId = await filedDivision(
+    trx,
+    context,
+    row,
+    resolved.id,
+    opponentId
+  )
 
   if (externalId != null && opponentId != null) {
     // The other team of the game may have scheduled it already, under its
@@ -498,7 +510,7 @@ async function applyRow(
         'exhibition',
         'timezone'
       ])
-      .where('division_id', '=', division.id)
+      .where('division_id', '=', divisionId)
       .where('start_at', '=', startAt)
       .where(eb =>
         eb.or([
@@ -544,7 +556,7 @@ async function applyRow(
       id: gameId,
       home_team_id: row.side === 'home' ? teamId : opponentId,
       away_team_id: row.side === 'home' ? opponentId : teamId,
-      division_id: division.id,
+      division_id: divisionId,
       start_at: startAt,
       venue: row.venue ?? null,
       status,
@@ -556,7 +568,7 @@ async function applyRow(
           await trx
             .selectFrom('divisions')
             .select('timezone')
-            .where('id', '=', division.id)
+            .where('id', '=', divisionId)
             .executeTakeFirst()
         )?.timezone ??
         'UTC'
@@ -567,6 +579,30 @@ async function applyRow(
   // A new game on its division's row and its teams' lists.
   await noteGameFigures(trx, gameId)
   return { result: 'created', gameId, status }
+}
+
+/**
+ * Where a new row's game is filed. An away row that names no division goes
+ * in the home team's division of the same season, when the home team has one
+ * there and the caller administers it; any other row, in the division it
+ * resolved to.
+ */
+async function filedDivision(
+  trx: Transaction<Database>,
+  context: Context,
+  row: ScheduleGameRow,
+  resolvedId: string,
+  opponentId: string | undefined
+): Promise<string> {
+  if (row.divisionId != null || row.side !== 'away' || opponentId == null)
+    return resolvedId
+  const home = await teamDivisionForGame(trx, resolvedId, opponentId)
+  if (home == null || home === resolvedId) return resolvedId
+  const administers = await canAdminister(trx, context.actor, {
+    kind: 'division',
+    id: home
+  })
+  return administers ? home : resolvedId
 }
 
 function mustMaySchedule(
