@@ -45,6 +45,7 @@ const SAFARI_TOOLBAR = new Set([
   'Forward',
   'Share',
   'Tabs',
+  'All Tabs',
   'Bookmarks'
 ])
 
@@ -221,18 +222,47 @@ export const ROSTER_FOOTER = 'Save Rosters'
 const PLAYER_FORM = 'First Name'
 
 /**
+ * The top of the toolbar Safari draws along the bottom of the screen: its own
+ * Back, Share, Tabs… buttons, outside the page, in the window's lower half.
+ * Undefined where none shows. Safari 26 and 27 draw it at different heights
+ * (27 moves the address bar to the top and leaves a toolbar of its own at the
+ * foot), so a fixed allowance either hides a control above it or calls one
+ * covered that is clear of it.
+ */
+export function safariChromeTop(
+  all: Node[],
+  page: Node[],
+  window: NonNullable<Node['bounds']>
+): number | undefined {
+  const inPage = new Set(page)
+  const middle = window.y + window.height / 2
+  const tops = all
+    .filter(
+      node =>
+        !inPage.has(node) &&
+        node.bounds != null &&
+        node.bounds.y > middle &&
+        SAFARI_TOOLBAR.has(textOf(node) ?? '')
+    )
+    .map(node => node.bounds!.y)
+  return tops.length === 0 ? undefined : Math.min(...tops)
+}
+
+/**
  * The lowest a control `label` may reach on screen and still be pressed.
  * While the roster sheet is open (its footer on screen, no player form over
  * it), 6 above the footer, on every surface. Otherwise, in the app, the
  * window's foot, where a sheet's own bottom button sits (Settings' Done); in
- * a browser, `foot` above it, clear of the toolbar.
+ * a browser, `foot` above it when given, else 6 above Safari's own bottom
+ * toolbar (`chrome`) when it shows, else a fixed allowance for it.
  */
 export function clearFoot(
   nodes: Node[],
   window: NonNullable<Node['bounds']>,
   label: string,
   native: boolean,
-  foot?: number
+  foot?: number,
+  chrome?: number
 ): number {
   const footer =
     label === ROSTER_FOOTER ? undefined : named(nodes, ROSTER_FOOTER)?.bounds
@@ -240,6 +270,7 @@ export function clearFoot(
   if (footer != null && !form) return footer.y - 6
   const bottom = window.y + window.height
   if (native) return bottom
+  if (foot == null && chrome != null) return chrome - 6
   return bottom - (foot ?? (label === 'Done' ? 100 : 110))
 }
 
@@ -436,7 +467,10 @@ export function scorerOn(
       // The runner's browser draws no bounds: nothing to measure or move.
       if (window == null) return
       const target = named(page, label)?.bounds
-      const limit = clearFoot(page, window, label, native, foot)
+      const chrome = phoneBrowser
+        ? safariChromeTop(all, page, window)
+        : undefined
+      const limit = clearFoot(page, window, label, native, foot, chrome)
       if (
         target != null &&
         target.height > 0 &&
