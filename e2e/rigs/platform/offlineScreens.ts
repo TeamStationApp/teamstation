@@ -5,6 +5,7 @@ import { launchAppFresh } from '../../core/cloudPhone'
 import type { FixtureAccount } from '../../core/fixtures'
 import type { HarnessContext } from '../../core/spec'
 import { appLink, pointAtStack } from '../app/pointAtStack'
+import type { Scorer } from '../scoring/scorerSheets'
 
 /**
  * The offline specs' phone: the caller's TeamStation build on the leased
@@ -154,6 +155,31 @@ export class OfflinePhone {
     return undefined
   }
 
+  /**
+   * Presses the topmost button `name` labels: the last one on screen, as a
+   * sheet comes after what it covers. A row behind a sheet can share a
+   * button's label (Set Team Rosters' Create Player).
+   */
+  async tapTopButton(name: RegExp, timeout = 15000): Promise<void> {
+    const end = Date.now() + timeout
+    for (;;) {
+      const button = (await this.nodes())
+        .filter(
+          n =>
+            n.type === 'Button' &&
+            (name.test(label(n)) || name.test(n.id ?? '')) &&
+            this.onScreen(n)
+        )
+        .at(-1)
+      if (button != null) {
+        await this.tapNode(button)
+        return
+      }
+      if (Date.now() > end) throw new Error(`No button ${String(name)}`)
+      await pause(500)
+    }
+  }
+
   async tapNode(n: Node, duration?: number): Promise<void> {
     const b = n.bounds
     if (b == null) throw new Error(`"${label(n)}" has no bounds to tap`)
@@ -216,6 +242,26 @@ export class OfflinePhone {
       if ((await this.find(name, this.aboveTabBar)) != null) return
       if ((await this.find(name)) == null) return
       await this.swipeUp(0.7, 0.45)
+    }
+  }
+
+  /**
+   * Swipes a row the screen holds below its visible part up into reach,
+   * as `lift` does for one under the tab bar: `find` sees only what is on
+   * screen, so a row below the fold (a sheet with more rows than fit) is
+   * found in the whole hierarchy.
+   */
+  async reveal(name: RegExp): Promise<void> {
+    for (let i = 0; i < 3; i++) {
+      const row = (await this.nodes()).find(
+        n =>
+          (name.test(label(n)) || name.test(n.id ?? '')) &&
+          n.bounds != null &&
+          n.bounds.width > 0
+      )
+      if (row == null) return
+      if (this.onScreen(row) && this.aboveTabBar(row)) return
+      await this.swipeUp(0.7, 0.35)
     }
   }
 
@@ -609,6 +655,20 @@ export function offlineLineLit(png: Buffer): number {
         lit++
     }
   return total === 0 ? 0 : lit / total
+}
+
+/**
+ * Types a new player's names into the player sheet through the sheet rig's
+ * `input`, which finds each field by its label, presses it where it is
+ * drawn, waits for it to hold still, types, reads back and retypes a miss:
+ * raw typing drops keys on iOS 27 while the keyboard settles.
+ */
+export async function enterPlayerName(
+  sheet: Pick<Scorer, 'input'>,
+  name: { first: string; last: string }
+): Promise<void> {
+  await sheet.input('First Name', name.first)
+  await sheet.input('Last Name', name.last)
 }
 
 /**
