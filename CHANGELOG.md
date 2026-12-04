@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- added: League administrators can send team schedule summaries and release interleague approval requests when their schedules are ready. The Auto-Scheduler shows which seasons have unsent changes.
+
 - added: League administrators can clear games and practices by season and date, review the counts before confirming, and keep games already played or started.
 
 - added: League administrators can preview and publish practices for selected seasons. The preview explains weekly shortfalls, and games account for published practices.
