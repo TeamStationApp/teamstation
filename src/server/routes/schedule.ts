@@ -1,3 +1,4 @@
+import { asObject, asString } from 'cleaners'
 import { Router } from 'express'
 import type { Kysely } from 'kysely'
 
@@ -5,17 +6,22 @@ import {
   badRequest,
   conflict,
   forbidden,
+  HttpError,
   notFound,
   unauthorized
 } from '../../common/errors'
 import { asFenceDistanceBody } from '../../common/fenceDistance'
+import { systemCancelled } from '../../common/gameApprovals'
 import { asScheduleGamesBody } from '../../common/scheduleGames'
+import { WITHDRAWN_GAME } from '../../common/scoring/playsLost'
 import { canSeeGame, canSeeTeam, visibleScopes } from '../access'
+import type { Actor } from '../auth/sessions'
 import { lockKeys } from '../db/advisoryLocks'
 import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
 import { gameHasPlays, resolvedFenceDistance } from '../games/fenceDistance'
-import { canAdminister, currentActor } from '../groups/rights'
+import { maySwapSides } from '../games/swapSides'
+import { canAdminister, canScheduleFor, currentActor } from '../groups/rights'
 import { cleanBody } from '../jsonBody'
 import { setAudit } from '../middleware/withAudit'
 import { requireActor } from '../middleware/withAuth'
@@ -23,10 +29,17 @@ import { withAsync } from '../middleware/withErrors'
 import {
   mayScheduleIn,
   scheduleGames,
+  type ScheduleRights,
   scheduleRights
 } from '../schedule/scheduleGames'
-import { noteScopeChange } from '../socket/syncRevision'
+import { teamDivisionForGame } from '../seasons/teamDivision'
+import { notifyGameChange } from '../socket/gameChanges'
+import { noteGameFigures, noteScopeChange } from '../socket/syncRevision'
+import { requestGameStats } from '../statsBuilder/request'
 import { tellGameWritten } from './gameWritten'
+
+export const DIVISION_MOVE_REFUSED =
+  'A game can move to another division only before the first pitch'
 
 /**
  * A team's schedule, and a game's field, written through the API.
@@ -214,7 +227,279 @@ export function scheduleRoutes(
     })
   )
 
+  /**
+   * Where a game counts: its division, the home and the away team's division
+   * for it, whether the caller may move it to the other one, and whether it is
+   * still before the first pitch. A game the caller cannot see answers 404.
+   */
+  router.get(
+    '/games/:gameId/division',
+    requireActor,
+    withAsync(async (req, res) => {
+      const actor = req.actor
+      if (actor == null) throw unauthorized()
+      const game = await seenGame(db, actor, pathParam(req.params.gameId))
+      res.json(await divisionAnswer(db, actor, game))
+    })
+  )
+
+  /**
+   * Moves a game that has not started to its home or its away team's
+   * division, for a caller who may schedule one of its teams and may
+   * schedule for that division. Both divisions' screens and lists hear of
+   * it, the game's screens read it again, and its stats are rebuilt.
+   */
+  router.put(
+    '/games/:gameId/division',
+    requireActor,
+    withAsync(async (req, res) => {
+      const actor = req.actor
+      if (actor == null) throw unauthorized()
+      const gameId = pathParam(req.params.gameId)
+      const game = await seenGame(db, actor, gameId)
+      const rights = await scheduleRights(db, actor.userId, actor.isAdmin)
+      if (!schedulesTeamOf(rights, game)) throw forbidden(MOVE_FORBIDDEN)
+      const { divisionId } = cleanBody(asMoveDivisionBody, req.body)
+      const target = await targetDivision(db, game, divisionId)
+      if (
+        !(await canScheduleFor(db, actor, { kind: 'division', id: divisionId }))
+      )
+        throw forbidden(
+          `Only an administrator of ${target.name} may move a game into it`
+        )
+      if (divisionId === game.division_id) {
+        res.json(await divisionAnswer(db, actor, game))
+        return
+      }
+
+      // Under the keys a swap and a withdrawal of this game take, so each
+      // waits for the others; the first-pitch guard is read after the row
+      // lock, as a post of the game's first play takes it.
+      // `atomic`: its last statements tell both divisions' screens.
+      const moved = await atomic(db, async trx => {
+        await lockKeys(trx, ['creation:parent-graph', `game:${gameId}`])
+        const current = await trx
+          .selectFrom('users')
+          .select(['is_admin', 'disabled_at', 'merged_into'])
+          .where('id', '=', actor.userId)
+          .executeTakeFirst()
+        if (
+          current == null ||
+          current.disabled_at != null ||
+          current.merged_into != null
+        )
+          throw unauthorized()
+        const live = { ...actor, isAdmin: current.is_admin }
+        const locked = await trx
+          .selectFrom('games')
+          .select(DIVISION_GAME_COLUMNS)
+          .where('id', '=', gameId)
+          .forUpdate()
+          .executeTakeFirst()
+        if (locked == null) throw notFound()
+        if (
+          !schedulesTeamOf(
+            await scheduleRights(trx, actor.userId, current.is_admin),
+            locked
+          ) ||
+          !(await canScheduleFor(trx, live, {
+            kind: 'division',
+            id: divisionId
+          }))
+        )
+          throw forbidden(
+            'Administrator authority changed. Reload before moving this game.'
+          )
+        if (systemCancelled(locked.cancellation_reason))
+          throw conflict(WITHDRAWN_GAME)
+        if (!(await maySwapSides(trx, locked)))
+          throw conflict(DIVISION_MOVE_REFUSED)
+        await targetDivision(trx, locked, divisionId)
+        if (locked.division_id === divisionId) return locked
+        await trx
+          .updateTable('games')
+          .set({ division_id: divisionId, updated_at: new Date() })
+          .where('id', '=', gameId)
+          .execute()
+        await noteGameFigures(trx, gameId, locked)
+        await notifyGameChange(trx, { game: gameId, kind: 'game' })
+        await requestGameStats(trx, gameId)
+        return { ...locked, division_id: divisionId }
+      })
+
+      setAudit(res.locals, {
+        entityType: 'game',
+        entityId: gameId,
+        before: { divisionId: game.division_id },
+        after: { divisionId }
+      })
+      res.json(await divisionAnswer(db, actor, moved))
+    })
+  )
+
   return router
+}
+
+const MOVE_FORBIDDEN =
+  'Only an admin of its teams, its division or its league may move a game to another division'
+
+/** What a game's division answer and its move read of it. */
+const DIVISION_GAME_COLUMNS = [
+  'id',
+  'home_team_id',
+  'away_team_id',
+  'division_id',
+  'status',
+  'currentPlay',
+  'cancellation_reason'
+] as const
+
+interface DivisionGame {
+  id: string
+  home_team_id: string
+  away_team_id: string
+  division_id: string | null
+  status: string
+  currentPlay: unknown
+  cancellation_reason: string | null
+}
+
+/** A division a game may count in: its home or its away team's for it. */
+interface DivisionOption {
+  divisionId: string
+  name: string
+  teamId: string
+}
+
+const asMoveDivisionBody = asObject({
+  divisionId: (raw: unknown): string => {
+    const id = asString(raw)
+    if (id === '') throw new TypeError('divisionId names no division')
+    return id
+  }
+})
+
+/** The game, or 404 when there is none or the caller cannot see it. */
+async function seenGame(
+  db: Kysely<Database>,
+  actor: Actor,
+  gameId: string
+): Promise<DivisionGame> {
+  const game = await db
+    .selectFrom('games')
+    .select(DIVISION_GAME_COLUMNS)
+    .where('id', '=', gameId)
+    .executeTakeFirst()
+  if (game == null) throw notFound()
+  const scopes = await visibleScopes(db, actor.userId, actor.isAdmin)
+  const seen = canSeeGame(scopes, {
+    homeTeamId: game.home_team_id,
+    awayTeamId: game.away_team_id,
+    divisionId: game.division_id
+  })
+  if (!seen) throw notFound()
+  return game
+}
+
+/** Whether the caller schedules one of the game's teams in its division. */
+function schedulesTeamOf(rights: ScheduleRights, game: DivisionGame): boolean {
+  return (
+    mayScheduleIn(rights, game.home_team_id, game.division_id) ||
+    mayScheduleIn(rights, game.away_team_id, game.division_id)
+  )
+}
+
+/** The home and then the away team's division for the game, those it has. */
+async function divisionOptions(
+  db: Kysely<Database>,
+  game: DivisionGame
+): Promise<DivisionOption[]> {
+  const options: DivisionOption[] = []
+  for (const teamId of [game.home_team_id, game.away_team_id]) {
+    const divisionId = await teamDivisionForGame(db, game.division_id, teamId)
+    if (divisionId == null) continue
+    const { name } = await db
+      .selectFrom('divisions')
+      .select('name')
+      .where('id', '=', divisionId)
+      .executeTakeFirstOrThrow()
+    options.push({ divisionId, name, teamId })
+  }
+  return options
+}
+
+/** The option `divisionId` names, or 400. */
+async function targetDivision(
+  db: Kysely<Database>,
+  game: DivisionGame,
+  divisionId: string
+): Promise<DivisionOption> {
+  const option = (await divisionOptions(db, game)).find(
+    candidate => candidate.divisionId === divisionId
+  )
+  if (option != null) return option
+  const named = await db
+    .selectFrom('divisions')
+    .select('name')
+    .where('id', '=', divisionId)
+    .executeTakeFirst()
+  throw badRequest(
+    named == null
+      ? 'Choose the home or the away team’s division'
+      : `${named.name} is neither team’s division for this game`
+  )
+}
+
+/**
+ * Whether the caller may schedule for the division, as a move into it asks.
+ * A machine token manages no organization, so it may not.
+ */
+async function schedulesFor(
+  db: Kysely<Database>,
+  actor: Actor,
+  divisionId: string
+): Promise<boolean> {
+  try {
+    return await canScheduleFor(db, actor, { kind: 'division', id: divisionId })
+  } catch (error) {
+    if (error instanceof HttpError && error.code === 'forbidden') return false
+    throw error
+  }
+}
+
+/**
+ * Where the game counts, where it could, whether this caller may move it to
+ * another of those divisions, and whether it is still before the first pitch.
+ */
+async function divisionAnswer(
+  db: Kysely<Database>,
+  actor: Actor,
+  game: DivisionGame
+): Promise<{
+  divisionId: string | null
+  options: DivisionOption[]
+  canMove: boolean
+  movable: boolean
+}> {
+  const options = await divisionOptions(db, game)
+  const others = options.filter(
+    option => option.divisionId !== game.division_id
+  )
+  let canMove = false
+  if (
+    others.length > 0 &&
+    schedulesTeamOf(await scheduleRights(db, actor.userId, actor.isAdmin), game)
+  )
+    for (const option of others)
+      if (await schedulesFor(db, actor, option.divisionId)) canMove = true
+  return {
+    divisionId: game.division_id,
+    options,
+    canMove,
+    movable:
+      !systemCancelled(game.cancellation_reason) &&
+      (await maySwapSides(db, game))
+  }
 }
 
 /** A path segment, or 404 for one Express could not give as one string. */
