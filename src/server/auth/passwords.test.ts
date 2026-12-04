@@ -1,7 +1,11 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import { passwordBytes } from '../../common/passwordProtocol'
+import { hexBytes, passwordBytes } from '../../common/passwordProtocol'
+import {
+  PASSWORD_VECTORS,
+  VECTOR_PARAMETERS
+} from '../../common/passwordVectors'
 import {
   testPasswordKdf,
   testPasswordParameters
@@ -10,6 +14,7 @@ import {
   createPasswordRecord,
   decoyParameters,
   hashPassword,
+  matchingClientHash,
   nativeArgon,
   PasswordHasher,
   passwordMatches,
@@ -161,5 +166,120 @@ describe('native server Argon2id', function () {
     await third
     releases[0]()
     await first
+  })
+
+  it("derives each fixed vector's client hashes from its bytes", async () => {
+    for (const vector of PASSWORD_VECTORS) {
+      expect(
+        await nativeArgon(hexBytes(vector.legacyBytes), VECTOR_PARAMETERS),
+        vector.id
+      ).equals(vector.legacyHash)
+      expect(
+        await nativeArgon(hexBytes(vector.canonicalBytes), VECTOR_PARAMETERS),
+        vector.id
+      ).equals(vector.canonicalHash)
+    }
+  })
+
+  it('verifies every candidate, against a decoy when there is no record', async () => {
+    const record = await createPasswordRecord(
+      'a1'.repeat(32),
+      testPasswordParameters
+    )
+    const counted = async (
+      candidates: string[],
+      stored: string | null
+    ): Promise<[number, number]> => {
+      let calls = 0
+      const found = await matchingClientHash(
+        candidates,
+        stored,
+        undefined,
+        async (hash, against, accountId) => {
+          calls++
+          return await passwordMatches(hash, against, accountId)
+        }
+      )
+      return [found, calls]
+    }
+    const canonical = 'a1'.repeat(32)
+    const other = 'b2'.repeat(32)
+    const third = 'c3'.repeat(32)
+    expect(await counted([canonical, other, third], record)).deep.equals([0, 3])
+    expect(await counted([other, canonical, third], record)).deep.equals([1, 3])
+    expect(await counted([other, third, 'd4'.repeat(32)], record)).deep.equals([
+      -1, 3
+    ])
+    // Unknown account or no password: the same work, never a match.
+    expect(await counted([canonical, other, third], null)).deep.equals([-1, 3])
+    expect(await counted([canonical], 'not a record')).deep.equals([-1, 1])
+  })
+
+  it('matches each fixed vector by its canonical or legacy hash', async () => {
+    for (const vector of PASSWORD_VECTORS.filter(
+      v => v.canonicalHash !== v.legacyHash
+    )) {
+      const legacyRecord = await createPasswordRecord(
+        vector.legacyHash,
+        VECTOR_PARAMETERS
+      )
+      expect(
+        await matchingClientHash(
+          [vector.canonicalHash, vector.legacyHash],
+          legacyRecord
+        ),
+        vector.id
+      ).equals(1)
+      const canonicalRecord = await createPasswordRecord(
+        vector.canonicalHash,
+        VECTOR_PARAMETERS
+      )
+      expect(
+        await matchingClientHash(
+          [vector.canonicalHash, vector.legacyHash],
+          canonicalRecord
+        ),
+        vector.id
+      ).equals(0)
+    }
+  })
+
+  it("keeps a record's own costs only when asked to", async () => {
+    const low = { ...VECTOR_PARAMETERS, iterations: 2 }
+    const kept = readPasswordRecord(
+      await createPasswordRecord('e5'.repeat(32), low, undefined, true)
+    )
+    expect(kept!.client).deep.equals(low)
+    let refused = false
+    await createPasswordRecord('e5'.repeat(32), low).catch(() => {
+      refused = true
+    })
+    expect(refused).equals(true)
+  })
+
+  it('marks a decoy as often as real records are marked, the same way for each address', async () => {
+    const addresses = Array.from({ length: 200 }, (_, i) => `n${i}@example.com`)
+    const marked = (fraction: number): string[] =>
+      addresses.filter(
+        email => decoyParameters(email, 'secret', fraction).normalized === true
+      )
+    expect(marked(0)).deep.equals([])
+    expect(marked(1)).deep.equals(addresses)
+    const half = marked(0.5)
+    expect(half.length).within(60, 140)
+    // An address marked at a fraction stays marked as the fraction grows.
+    for (const email of half)
+      expect(decoyParameters(email, 'secret', 0.75).normalized).equals(true)
+    expect(marked(0.5)).deep.equals(half)
+    expect(decoyParameters('n1@example.com', 'secret')).not.has.property(
+      'normalized'
+    )
+  })
+
+  it('marks development seeds canonical', async () => {
+    expect(
+      readPasswordRecord(await hashPassword('invented passphrase'))!.client
+        .normalized
+    ).equals(true)
   })
 })
