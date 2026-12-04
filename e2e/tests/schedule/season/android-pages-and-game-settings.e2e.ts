@@ -253,15 +253,18 @@ async function nativeTap(m: any, text: string, scope?: Scope): Promise<void> {
  * heading shows, twice at most.
  */
 async function openPlaceholderForm(m: any): Promise<void> {
+  let missed: unknown
   for (let tap = 1; tap <= 2; tap++) {
     await nativeTap(m, 'Create Placeholder Team')
     try {
       await m.assertVisible({ text: 'TEAM NAME', timeout: 15000 })
       return
-    } catch {}
+    } catch (error) {
+      missed = error
+    }
   }
   throw new Error(
-    'Create Placeholder Team never opened the placeholder form: the team picker stayed after two taps'
+    `Create Placeholder Team never opened the placeholder form: the team picker stayed after two taps (${String(missed)})`
   )
 }
 
