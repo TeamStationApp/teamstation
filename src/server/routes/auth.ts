@@ -6,7 +6,11 @@ import { type Kysely, sql } from 'kysely'
 import { asAccountEmail } from '../../common/accountSettings'
 import { asSession } from '../../common/api'
 import { badRequest, unauthorized, unavailable } from '../../common/errors'
-import { asClientHash, rejectRawPassword } from '../../common/passwordProtocol'
+import {
+  asClientHash,
+  asLegacyClientHashes,
+  rejectRawPassword
+} from '../../common/passwordProtocol'
 import { safeNext } from '../../common/signInReturn'
 import { asTvPlatform, defaultTvAppOrigin } from '../../common/tvLogin'
 import { allowedAppOrigin } from '../appLinks/appOrigin'
@@ -22,8 +26,9 @@ import {
 import type { FoundUser } from '../auth/emails'
 import { findUserByEmail, primaryEmail } from '../auth/emails'
 import {
+  createPasswordRecord,
   decoyParameters,
-  passwordMatches,
+  matchingClientHash,
   readPasswordRecord
 } from '../auth/passwords'
 import {
@@ -66,6 +71,8 @@ export function asDeviceModel(raw: unknown): string {
 const asPasswordLogin = asObject({
   email: asString,
   clientHash: asClientHash,
+  /** The hashes of the password's other forms (`legacyPasswordForms`). */
+  legacyClientHashes: asOptional(asLegacyClientHashes, []),
   deviceModel: asOptional(asDeviceModel)
 })
 
@@ -474,23 +481,46 @@ export function authRoutes(db: Kysely<Database>, options: AuthOptions): Router {
         email,
         clientIp(req)
       )
-      await chargePasswordAttempt(db, rules)
+      // The canonical hash first, then the legacy ones, each charged as an
+      // attempt before anything is checked.
+      const candidates = [
+        body.clientHash,
+        ...body.legacyClientHashes.filter(hash => hash !== body.clientHash)
+      ]
+      await chargePasswordAttempt(db, rules, candidates.length)
       // An address of an account that was merged into another finds the
       // account that was kept, so it signs in with that account's password;
       // the merged account's own password is no longer anybody's.
       const user = await findUserByEmail(db, email)
 
-      // Keep the failure message uniform. The public parameter handshake can
-      // still distinguish accounts with non-default stored hashing costs.
-      const ok =
-        user != null &&
-        user.loginEnabled &&
-        (await passwordMatches(body.clientHash, user.passwordHash, user.id))
-      if (!ok || user == null) {
+      // Keep the failure message uniform, and the work: every candidate is
+      // verified whether or not the account exists. The public parameter
+      // handshake can still distinguish accounts with non-default stored
+      // hashing costs.
+      const found = await matchingClientHash(
+        candidates,
+        user?.loginEnabled === true ? user.passwordHash : null,
+        user?.id ?? `unknown:${email}`
+      )
+      if (found < 0 || user?.loginEnabled !== true) {
         throw unauthorized(
           'Wrong e-mail or password. Use an email code to sign in and set a new password'
         )
       }
+      // The record moves to the canonical hash, marked so, with the costs it
+      // already has, in the session's own transaction: when a legacy hash
+      // matched, or when the canonical one matched a record not yet marked
+      // (the client offered legacy hashes because it was not).
+      const saved = readPasswordRecord(user.passwordHash)!.client
+      const upgrade =
+        found > 0 || (saved.normalized !== true && candidates.length > 1)
+          ? await createPasswordRecord(
+              body.clientHash,
+              { ...saved, normalized: true },
+              user.id,
+              true
+            )
+          : undefined
 
       const session = await db.transaction().execute(async tx => {
         const current = await tx
@@ -505,6 +535,12 @@ export function authRoutes(db: Kysely<Database>, options: AuthOptions): Router {
           current.merged_into != null
         )
           throw unauthorized('Your password changed. Please sign in again')
+        if (upgrade != null)
+          await tx
+            .updateTable('users')
+            .set({ password_hash: upgrade, updated_at: new Date() })
+            .where('id', '=', user.id)
+            .execute()
         return await createSession(
           tx,
           user.id,
@@ -819,17 +855,21 @@ function cleanBody<T>(cleaner: (raw: unknown) => T, raw: unknown): T {
   }
 }
 
-/** Serialize quota accounting before launching a memory-hard hash. */
+/**
+ * Serialize quota accounting before launching a memory-hard hash. `cost` is
+ * the number of candidate hashes the request asks to have checked.
+ */
 async function chargePasswordAttempt(
   db: Kysely<Database>,
-  rules: LimitRule[]
+  rules: LimitRule[],
+  cost = 1
 ): Promise<void> {
   await db.transaction().execute(async tx => {
     for (const key of rules.map(rule => `${rule.scope}:${rule.key}`).sort())
       await sql`select pg_advisory_xact_lock(hashtext('password-limits'), hashtext(${key}))`.execute(
         tx
       )
-    await checkLimits(tx, rules)
-    await recordAttempts(tx, rules)
+    await checkLimits(tx, rules, cost)
+    await recordAttempts(tx, rules, cost)
   })
 }

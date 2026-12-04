@@ -81,12 +81,21 @@ export async function nativeArgon(
   return result.toString('hex')
 }
 const hasher = new PasswordHasher()
+/**
+ * A stored record of a client hash. `keepCosts` writes it with the client
+ * parameters a record already has, which may be below today's minimum for new
+ * passwords (an upgrade from a legacy hash on sign-in); otherwise the
+ * parameters must meet that minimum.
+ */
 export async function createPasswordRecord(
   clientHash: string,
   parameters: ArgonParameters,
-  accountId?: string
+  accountId?: string,
+  keepCosts = false
 ): Promise<string> {
-  const client = asNewPasswordParameters(parameters)
+  const client = keepCosts
+    ? asArgonParameters(parameters)
+    : asNewPasswordParameters(parameters)
   const input = Buffer.from(asClientHash(clientHash), 'hex')
   const server = {
     ...client,
@@ -131,6 +140,44 @@ export async function passwordMatches(
     input.fill(0)
   }
 }
+/**
+ * A record no client hash matches, for verifying a sign-in against when the
+ * account is unknown, disabled or has no readable password, so that path does
+ * the same Argon2 work as a real account's. Made once per process.
+ */
+let decoyRecord: Promise<string> | undefined
+async function decoy(): Promise<string> {
+  decoyRecord ??= createPasswordRecord(
+    randomBytes(32).toString('hex'),
+    clientParameters(passwordSalt(), DEFAULT_PASSWORD_COSTS)
+  )
+  return await decoyRecord
+}
+
+/**
+ * Which of `candidates` (the canonical client hash first, then legacy ones)
+ * the stored record matches, or -1. Every candidate is verified, against a
+ * decoy record when `stored` is unreadable, so a match, a wrong password and an
+ * unknown account all take `candidates.length` verifications. `accountKey`
+ * names whose verification this is (the account's id, or for an unknown one
+ * the address asked about), so one account's or address's attempts run one at
+ * a time, as a real account's do, and never hold up another's.
+ */
+export async function matchingClientHash(
+  candidates: string[],
+  stored: string | null,
+  accountKey?: string,
+  verify: typeof passwordMatches = passwordMatches
+): Promise<number> {
+  const record = readPasswordRecord(stored) == null ? await decoy() : stored
+  let found = -1
+  for (const [i, candidate] of candidates.entries()) {
+    const matches = await verify(candidate, record, accountKey)
+    if (matches && found < 0 && record === stored) found = i
+  }
+  return found
+}
+
 export function decoyParameters(
   email: string,
   secret: string
@@ -139,12 +186,16 @@ export function decoyParameters(
     .update(`password-parameters:${email}`)
     .digest('hex')
     .slice(0, 32)
-  return clientParameters(salt)
+  // Marked canonical, as a real account's record is once it holds the NFC hash.
+  return { ...clientParameters(salt), normalized: true }
 }
 
 /** Only local development seeds accept plaintext; HTTP routes accept clientHash exclusively. */
 export async function hashPassword(password: string): Promise<string> {
-  const client = clientParameters(passwordSalt(), DEFAULT_PASSWORD_COSTS)
+  const client = {
+    ...clientParameters(passwordSalt(), DEFAULT_PASSWORD_COSTS),
+    normalized: true as const
+  }
   const bytes = passwordBytes(password)
   try {
     return await createPasswordRecord(await hasher.run(bytes, client), client)

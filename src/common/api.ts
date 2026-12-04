@@ -112,6 +112,7 @@ import {
   checkNewPassword,
   clientParameters,
   type ClientPasswordCosts,
+  legacyClientHashesOf,
   type PasswordKdf,
   type ResetAuthorization
 } from './passwordProtocol'
@@ -5338,6 +5339,7 @@ export class TeamStationClient {
     if (account.passwordNeedsUpgrade && reset == null)
       throw new Error('Verify an email code to set a new password')
     let currentClientHash: string | undefined
+    let currentLegacyClientHashes: string[] = []
     if (account.hasPassword && reset == null) {
       if (account.passwordParameters == null || currentPassword == null)
         throw new Error(
@@ -5346,9 +5348,21 @@ export class TeamStationClient {
       currentClientHash = asClientHash(
         await derive(currentPassword, account.passwordParameters.client)
       )
+      currentLegacyClientHashes =
+        account.passwordParameters.client.normalized === true
+          ? []
+          : await legacyClientHashesOf(
+              derive,
+              currentPassword,
+              account.passwordParameters.client
+            )
       checkActive()
     }
-    const parameters = clientParameters(account.newPasswordSalt, costs)
+    // Hashed from the NFC form, which the stored record then says.
+    const parameters = {
+      ...clientParameters(account.newPasswordSalt, costs),
+      normalized: true as const
+    }
     const clientHash = asClientHash(await derive(password, parameters))
     checkActive()
     return await this.request(
@@ -5359,6 +5373,9 @@ export class TeamStationClient {
         clientHash,
         clientParameters: parameters,
         currentClientHash,
+        ...(currentLegacyClientHashes.length > 0
+          ? { currentLegacyClientHashes }
+          : {}),
         reset
       }
     )
@@ -5415,9 +5432,15 @@ export class TeamStationClient {
       { email }
     )
     const clientHash = asClientHash(await derive(password, parameters))
+    // A record marked canonical holds the NFC hash: no legacy form can match.
+    const legacyClientHashes =
+      parameters.normalized === true
+        ? []
+        : await legacyClientHashesOf(derive, password, parameters)
     const session = await this.request('POST', '/auth/password', asSession, {
       email,
       clientHash,
+      ...(legacyClientHashes.length > 0 ? { legacyClientHashes } : {}),
       deviceModel: this.deviceModel
     })
     this.token = session.token
