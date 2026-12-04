@@ -18,6 +18,7 @@ import {
 } from 'react-native'
 
 import { MAX_ATTACHMENTS } from '../../common/chatContent'
+import { HttpError } from '../../common/errors'
 import { Button, Icon, Screen } from '../components'
 import { CardThemeScope } from '../components/ActionRow'
 import { Card } from '../components/Card'
@@ -2084,8 +2085,27 @@ export function ConversationScreen(
             setFailed(false)
           }
         })
-        .catch(() => {
-          if (live && tries >= OPEN_TRIES) setFailed(true)
+        .catch((error: unknown) => {
+          if (!live) return
+          const jump = props.search?.snapshot().jump
+          if (
+            jump?.conversationId === conversationId &&
+            error instanceof HttpError &&
+            error.code === 'offline' &&
+            engine
+              .chatSearchSource?.()
+              .conversations.some(
+                row =>
+                  row.chat.id === conversationId &&
+                  row.messages.some(
+                    message =>
+                      message.id === jump.messageId && message.status === 'ok'
+                  )
+              ) === true
+          ) {
+            // The refresh needs the network; this authorized target is already readable.
+            setSearchReady(conversationId)
+          } else if (tries >= OPEN_TRIES) setFailed(true)
         })
         .finally(() => {
           opening = false

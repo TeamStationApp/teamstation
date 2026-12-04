@@ -4,6 +4,7 @@ import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
 
+import { HttpError } from '../../common/errors'
 import { userIdOfGumbo } from '../../common/userId'
 import { HeaderSlotProvider } from '../components/headerSlot'
 import { ThemeProvider } from '../theme/ThemeContext'
@@ -1326,6 +1327,34 @@ describe('web chat search in virtualized history', function () {
 })
 
 describe('web chat search jump cancellation and retry', function () {
+  it('opens the highlighted cached result when the conversation cannot refresh offline', async function () {
+    const state = fixture(view({ messages: history(45) }))
+    const order = (): string[] => state.shown.messages.map(row => row.id)
+    browserLayout(order)
+    state.engine.open = async () => {
+      throw new HttpError('offline', 'Offline')
+    }
+    state.engine.chatSearchSource = () => ({
+      conversations: [
+        {
+          chat: state.shown.conversation,
+          memberNames: [],
+          messages: state.shown.messages
+        }
+      ],
+      loading: false,
+      failed: false
+    })
+    const owner = topZero()
+    owner.search.pick('cnv_1', 'msg_121')
+    await render(state.engine, owner, 'cnv_1', true)
+    scrollExtent(order)
+    const highlighted = (): boolean =>
+      (host!.querySelector<HTMLElement>('[data-testid="chat-message-msg_121"]')
+        ?.style.backgroundColor ?? '') !== ''
+    await settle(highlighted)
+    expect(highlighted()).equals(true)
+  })
   it('leaves browser search geometry unavailable to native views', function () {
     expect(nativeSearchOffset({}, {}, {})).equals(undefined)
   })

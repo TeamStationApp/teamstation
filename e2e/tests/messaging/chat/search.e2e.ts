@@ -207,29 +207,37 @@ async function wide(ctx: HarnessContext): Promise<void> {
     }
     await web.m.takeScreenshot({ path: ctx.artifact('wide-after.png') })
     await replaceQuery(web, 'chalk bucket')
-    // Start observing before the tap. The row highlight lasts only 1.5 s.
-    await Promise.all([
-      web.page.waitForFunction(
-        (id: string) => {
-          const row = document.querySelector<HTMLElement>(
-            '[data-testid="chat-message-' + id + '"]'
-          )
-          if (row == null) return false
-          const bounds = row.getBoundingClientRect()
-          const color = getComputedStyle(row).backgroundColor
-          return (
-            bounds.height > 0 &&
-            bounds.top >= 0 &&
-            bounds.bottom <= window.innerHeight &&
-            color !== 'transparent' &&
-            color !== 'rgba(0, 0, 0, 0)'
-          )
-        },
-        { timeout: 15000 },
-        cacheOnly.id
-      ),
-      web.m.tapOn({ id: resultId(cacheOnly.id), timeout: 15000 })
-    ])
+    // The unread page is already on this device. A cold conversation open
+    // must still reveal its exact original when the browser loses the network.
+    await web.m.assertVisible({ id: resultId(cacheOnly.id) })
+    await web.page.setOfflineMode(true)
+    try {
+      // Start observing before the tap. The row highlight lasts only 1.5 s.
+      await Promise.all([
+        web.page.waitForFunction(
+          (id: string) => {
+            const row = document.querySelector<HTMLElement>(
+              '[data-testid="chat-message-' + id + '"]'
+            )
+            if (row == null) return false
+            const bounds = row.getBoundingClientRect()
+            const color = getComputedStyle(row).backgroundColor
+            return (
+              bounds.height > 0 &&
+              bounds.top >= 0 &&
+              bounds.bottom <= window.innerHeight &&
+              color !== 'transparent' &&
+              color !== 'rgba(0, 0, 0, 0)'
+            )
+          },
+          { timeout: 15000 },
+          cacheOnly.id
+        ),
+        web.m.tapOn({ id: resultId(cacheOnly.id), timeout: 15000 })
+      ])
+    } finally {
+      await web.page.setOfflineMode(false)
+    }
     await ctx.checkpoint(
       'cached-document-exact-post',
       {
