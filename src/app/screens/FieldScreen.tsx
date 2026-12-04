@@ -233,17 +233,16 @@ export function FieldScreen({
         </View>
         <View style={styles.section}>
           <SectionHeader title="Field sizes" />
+          {field.sizes.length === 0 && (
+            <Text style={styles.sentence}>Practice only</Text>
+          )}
           <ListCard>
             {FIELD_SIZES.map(size => (
               <CheckRow
                 key={size}
                 label={fieldSizeLabel(size)}
                 checked={field.sizes.includes(size)}
-                disabled={
-                  !editable ||
-                  busy ||
-                  (field.sizes.length === 1 && field.sizes.includes(size))
-                }
+                disabled={!editable || busy}
                 onToggle={() => {
                   const next = field.sizes.includes(size)
                     ? field.sizes.filter(item => item !== size)
