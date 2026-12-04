@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto'
+
 import {
   type Kysely,
   type SelectQueryBuilder,
@@ -39,8 +41,6 @@ import { orderDivisions, reorderDivisions } from './order'
 
 /** How many seasons a page holds when the reader does not say. */
 export const SEASON_PAGE = 20
-/** The most seasons one page may hold. */
-export const MOST_SEASONS = 50
 
 const CALENDAR = 'YYYY-MM-DD'
 
@@ -222,12 +222,35 @@ export async function seasonDetail(
   }
 }
 
-/** Makes a season in its league, holding no division yet. */
+/**
+ * Makes a season in its league, holding no division yet, and answers its id.
+ * Its retry key replays, as a group's create does (`creation_idempotency`):
+ * the same key with the same details answers the season it made first, and
+ * makes nothing; with other details it is 409. The caller holds the key's
+ * lock (`creationLock`).
+ */
 export async function createSeason(
   trx: Transaction<Database>,
+  userId: Actor['userId'],
   body: CreateSeason,
   at: Date
 ): Promise<string> {
+  const hash = createHash('sha256')
+    .update(JSON.stringify({ kind: 'season', ...body }))
+    .digest('hex')
+  const held = await trx
+    .selectFrom('creation_idempotency')
+    .select(['body_hash', 'response'])
+    .where('user_id', '=', userId)
+    .where('key', '=', body.idempotencyKey)
+    .executeTakeFirst()
+  if (held != null) {
+    if (held.body_hash !== hash)
+      throw conflict(
+        'This retry key already belongs to different season details'
+      )
+    return (held.response as { id: string }).id
+  }
   const id = makeId('season')
   await trx
     .insertInto('seasons')
@@ -242,7 +265,56 @@ export async function createSeason(
       updated_at: at
     })
     .execute()
+  await trx
+    .insertInto('creation_idempotency')
+    .values({
+      user_id: userId,
+      key: body.idempotencyKey,
+      body_hash: hash,
+      response: { id }
+    })
+    .execute()
   return id
+}
+
+/** The lock a create with this retry key holds, as a group's create does. */
+export function creationLock(
+  userId: Actor['userId'],
+  idempotencyKey: string
+): string {
+  return `creation:${userId}:${idempotencyKey}`
+}
+
+/**
+ * A division renamed takes the season of its own along: one that holds it
+ * alone and is still named as it was, as every season the migration and its
+ * league's default make is. Then the season's name stays the division's, and
+ * the labels that leave out a season named as its division still do. A season
+ * named otherwise, or holding other divisions too, keeps its name.
+ */
+export async function renameOwnSeason(
+  trx: Transaction<Database>,
+  division: { id: string; seasonId: string; was: string; now: string },
+  at: Date
+): Promise<void> {
+  if (division.was === division.now) return
+  await trx
+    .updateTable('seasons')
+    .set({ name: division.now, updated_at: at })
+    .where('id', '=', division.seasonId)
+    .where('name', '=', division.was)
+    .where(eb =>
+      eb.not(
+        eb.exists(
+          eb
+            .selectFrom('divisions')
+            .select('divisions.id')
+            .where('divisions.season_id', '=', division.seasonId)
+            .where('divisions.id', '<>', division.id)
+        )
+      )
+    )
+    .execute()
 }
 
 /** Each of the season's divisions that takes its dates, with those dates. */
@@ -344,7 +416,9 @@ export async function copyDivisions(
   const from = seasons.find(row => row.id === fromSeasonId)
   if (fromSeasonId === seasonId)
     throw badRequest('Choose another season of this league')
-  if (from?.leagueId !== season.leagueId)
+  // Deleted since the sheet was read, say: not there, not another league's.
+  if (from == null) throw notFound('Choose a season of this league')
+  if (from.leagueId !== season.leagueId)
     throw conflict('That season belongs to another league')
   const sources = orderDivisions(
     await trx

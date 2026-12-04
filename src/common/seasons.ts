@@ -10,7 +10,12 @@ import {
 } from 'cleaners'
 
 import { asAccountName } from './accountSettings'
-import { asCalendarDate, isRecord } from './groupCreation'
+import {
+  asCalendarDate,
+  asRetryKey,
+  asTimezone,
+  isRecord
+} from './groupCreation'
 
 /**
  * A season (`szn_`) belongs to a league and groups the league's divisions
@@ -25,6 +30,22 @@ const asNullable = <T>(cleaner: Cleaner<T>): Cleaner<T | null> =>
 /** The season a division is in, as every division payload names it. */
 export const asSeasonRef = asObject({ id: asString, name: asString })
 export type SeasonRef = ReturnType<typeof asSeasonRef>
+
+/**
+ * A division's season, as the labels that put the two together name it:
+ * Home's second line, the League page's team chips, search's associations
+ * line. A season named as its division, as every season the migration and a
+ * league's own default make is, adds nothing to the division's name, so it is
+ * left out.
+ */
+export function seasonBeside(
+  divisionName: string,
+  season: SeasonRef | null | undefined
+): string | undefined {
+  return season == null || season.name === divisionName
+    ? undefined
+    : season.name
+}
 
 /** One division of a season, in the season's order. */
 export const asSeasonDivision = asObject({
@@ -61,6 +82,33 @@ export const asSeasonPage = asObject({
 })
 export type SeasonPage = ReturnType<typeof asSeasonPage>
 
+/** The most seasons one page of `GET /seasons` holds. */
+export const MOST_SEASONS = 50
+
+/** What reads a page of a league's seasons: the client's `seasons`. */
+export interface SeasonReader {
+  seasons: (
+    leagueId: string,
+    page: { limit: number; offset: number }
+  ) => Promise<SeasonPage>
+}
+
+/** Every season of the league, newest-ending first, a full page at a time. */
+export async function readEverySeason(
+  reader: SeasonReader,
+  leagueId: string
+): Promise<SeasonSummary[]> {
+  const seasons: SeasonSummary[] = []
+  for (;;) {
+    const page = await reader.seasons(leagueId, {
+      limit: MOST_SEASONS,
+      offset: seasons.length
+    })
+    seasons.push(...page.seasons)
+    if (!page.more || page.seasons.length === 0) return seasons
+  }
+}
+
 /**
  * One season (`GET /seasons/:seasonId`, and every season write's answer), with
  * its league and whether the reader may manage it.
@@ -83,6 +131,8 @@ export interface CreateSeason {
   startsOn: string
   endsOn: string
   timezone: string
+  /** Sent again with the same details, the create answers as it first did. */
+  idempotencyKey: string
 }
 
 /** The body of `PUT /seasons/:seasonId`: only what changes. */
@@ -91,16 +141,6 @@ export interface UpdateSeason {
   startsOn?: string
   endsOn?: string
   timezone?: string
-}
-
-function asTimezone(raw: unknown): string {
-  if (typeof raw !== 'string') throw new TypeError('Choose a timezone')
-  try {
-    new Intl.DateTimeFormat('en', { timeZone: raw }).format()
-  } catch {
-    throw new TypeError('Choose a valid timezone')
-  }
-  return raw
 }
 
 function asSeasonDate(raw: unknown): string {
@@ -123,7 +163,8 @@ export function asCreateSeason(raw: unknown): CreateSeason {
     name: asAccountName(raw.name),
     startsOn: asSeasonDate(raw.startsOn),
     endsOn: asSeasonDate(raw.endsOn),
-    timezone: asTimezone(raw.timezone)
+    timezone: asTimezone(raw.timezone),
+    idempotencyKey: asRetryKey(raw.idempotencyKey)
   }
   checkDateOrder(season.startsOn, season.endsOn)
   return season

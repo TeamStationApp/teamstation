@@ -426,12 +426,13 @@ describe('a division joining a season of its new league', function () {
       'message',
       'The parent relationships changed. Review a fresh invitation or preview.'
     )
-    expect(
-      await previewParents(f.h.db, joinFall()).then(
-        () => null,
-        (error: unknown) => error
-      )
-    ).property('message', 'That season belongs to another league')
+    // Deleted, it is not there: not another league's.
+    const missing = await previewParents(f.h.db, joinFall()).then(
+      () => null,
+      (error: unknown) => error
+    )
+    expect(missing).property('code', 'notFound')
+    expect(missing).property('message', 'Choose a season of this league')
     expect(
       await f.h.db
         .selectFrom('divisions')

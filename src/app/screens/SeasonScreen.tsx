@@ -3,10 +3,11 @@ import { Text, View } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
 import type { GroupRef } from '../../common/groupCreation'
-import type {
-  SeasonDetail,
-  SeasonDivision,
-  SeasonSummary
+import {
+  readEverySeason,
+  type SeasonDetail,
+  type SeasonDivision,
+  type SeasonSummary
 } from '../../common/seasons'
 import { seasonPeriodLabel } from '../../common/seasonTimeFrames'
 import {
@@ -29,9 +30,6 @@ import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { moveDivision } from '../umpires/UmpireRequirementsScreen'
 import type { GroupLinkChoice } from './GroupScreen'
 import { divisionInSeason } from './seasonNames'
-
-/** The most `GET /seasons` answers at once. */
-const SEASON_READ_LIMIT = 50
 
 export interface SeasonScreenProps {
   client: TeamStationClient
@@ -91,8 +89,14 @@ export function SeasonScreen(props: SeasonScreenProps): React.ReactElement {
   }, [begin, client, seasonId])
   useNoticedRead(load)
 
-  /** Runs one change at a time; its answer, when it is the season, is shown. */
-  const run = (change: () => Promise<SeasonDetail | undefined>): void => {
+  /**
+   * Runs one change at a time; its answer, when it is the season, is shown,
+   * then `saved` runs. While one runs, nothing that starts another is offered.
+   */
+  const run = (
+    change: () => Promise<SeasonDetail | undefined>,
+    saved?: () => void
+  ): void => {
     if (working.current) return
     working.current = true
     setBusy(true)
@@ -100,6 +104,7 @@ export function SeasonScreen(props: SeasonScreenProps): React.ReactElement {
     change()
       .then(answer => {
         if (answer != null) setSeason(answer)
+        saved?.()
       })
       .catch((caught: unknown) => {
         setActionError(
@@ -114,18 +119,7 @@ export function SeasonScreen(props: SeasonScreenProps): React.ReactElement {
 
   /** The league's seasons but this one, for the copy and add sheets. */
   const readOthers = (leagueId: string): void => {
-    const read = async (): Promise<SeasonSummary[]> => {
-      const seasons: SeasonSummary[] = []
-      for (;;) {
-        const page = await client.seasons(leagueId, {
-          limit: SEASON_READ_LIMIT,
-          offset: seasons.length
-        })
-        seasons.push(...page.seasons)
-        if (!page.more || page.seasons.length === 0) return seasons
-      }
-    }
-    read()
+    readEverySeason(client, leagueId)
       .then(seasons => {
         setOthers(seasons.filter(other => other.id !== seasonId))
       })
@@ -176,12 +170,20 @@ export function SeasonScreen(props: SeasonScreenProps): React.ReactElement {
     setActionError('')
     setOrder(season.divisions)
   }
+  // The order arranged stays on show until the save answers: it is the
+  // season's then, and after a failure it is still there to save again.
   const finishSort = (): void => {
     const ids = shown.map(division => division.id)
-    setOrder(undefined)
-    if (ids.join() === season.divisions.map(division => division.id).join())
+    if (ids.join() === season.divisions.map(division => division.id).join()) {
+      setOrder(undefined)
       return
-    run(async () => await client.sortSeasonDivisions(seasonId, ids))
+    }
+    run(
+      async () => await client.sortSeasonDivisions(seasonId, ids),
+      () => {
+        setOrder(undefined)
+      }
+    )
   }
   const divisionRow = (
     division: SeasonDivision,
@@ -292,7 +294,7 @@ export function SeasonScreen(props: SeasonScreenProps): React.ReactElement {
           <SectionHeader
             title="Divisions"
             actions={
-              !season.canManage
+              !season.canManage || busy
                 ? undefined
                 : sorting
                   ? [

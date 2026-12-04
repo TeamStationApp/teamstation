@@ -52,12 +52,17 @@ create index divisions_season on divisions (season_id);
 -- A league division written with no season gets one of its own, as up gave
 -- the existing ones; leaving its league clears its season and its override.
 -- An update that leaves league_id alone is never touched, so a season of
--- another league, or none, reaches divisions_season_league.
+-- another league, or none, reaches divisions_season_league. An insert of a
+-- division that is already there makes none: a before trigger runs ahead of
+-- on conflict, so an upsert's season would stay behind, empty.
 create function divisions_default_season() returns trigger
 language plpgsql as $fn$
 begin
   if tg_op = 'INSERT' then
     if new.league_id is null or new.season_id is not null then
+      return new;
+    end if;
+    if exists (select 1 from divisions where id = new.id) then
       return new;
     end if;
   else

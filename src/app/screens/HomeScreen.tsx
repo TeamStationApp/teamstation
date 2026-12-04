@@ -20,6 +20,7 @@ import type { GroupKind, GroupRef } from '../../common/groupCreation'
 import { windowHomeList } from '../../common/homeList'
 import { localityLabel } from '../../common/locality'
 import type { PublicGroup } from '../../common/publicGroups'
+import { seasonBeside } from '../../common/seasons'
 import { creationIcons } from '../assets'
 import {
   Button,
@@ -57,7 +58,6 @@ import {
   writeHomeListExpanded
 } from './homeListExpanded'
 import { recentGameIsCurrent } from './recentGameWindow'
-import { seasonBeside } from './seasonNames'
 
 export interface HomeScreenProps {
   client: TeamStationClient

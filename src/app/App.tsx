@@ -480,6 +480,22 @@ function isImmersive(frame: Pushed | undefined): boolean {
   )
 }
 
+/**
+ * A screen anyone may see, signed in or not: Search, and the pages a link
+ * from it, or a public page's own links, reach. A season's is one: anybody
+ * reads it (`GET /seasons/:seasonId`), and a public division's hero opens it.
+ */
+function isPublicSurface(tab: NavTabId, top: Pushed | undefined): boolean {
+  return (
+    (tab === 'search' && top == null) ||
+    top?.name === 'discover' ||
+    top?.name === 'group' ||
+    top?.name === 'team' ||
+    top?.name === 'game' ||
+    top?.name === 'season'
+  )
+}
+
 // Reporting starts as this module loads, once the modules it imports have run,
 // so a failure from then on is reported. Both entry points, web and native,
 // import this module.
@@ -1738,15 +1754,7 @@ function Shell(props: AppProps): React.ReactElement {
   useEffect(() => {
     // Not while signed out: rewriting the address to `/` before the password
     // field has even been typed into throws away the link that brought them.
-    if (
-      session == null &&
-      !(tab === 'search' && top == null) &&
-      top?.name !== 'discover' &&
-      top?.name !== 'group' &&
-      top?.name !== 'team' &&
-      top?.name !== 'game'
-    )
-      return
+    if (session == null && !isPublicSurface(tab, top)) return
     // Nor while an invitation is open, for the same reason.
     if (joining != null) return
     if (route.name === 'oauthApprove' || route.name === 'oauthNative') return
@@ -2558,13 +2566,11 @@ function Shell(props: AppProps): React.ReactElement {
     )
   }
 
-  const publicSurface =
-    (tab === 'search' && top == null) ||
-    top?.name === 'discover' ||
-    top?.name === 'group' ||
-    top?.name === 'team' ||
-    top?.name === 'game'
-  if (session == null && props.fieldPreview !== true && !publicSurface) {
+  if (
+    session == null &&
+    props.fieldPreview !== true &&
+    !isPublicSurface(tab, top)
+  ) {
     // The sign-in screen must not be drawn until the question is answered: a
     // flash of it is how a link to a game becomes a link to the sign-in
     // screen. The mark and a spinner rather than a blank page, because on a

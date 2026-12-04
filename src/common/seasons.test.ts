@@ -6,7 +6,11 @@ import {
   asSeasonDetail,
   asSeasonPage,
   asSeasonRef,
-  asUpdateSeason
+  asUpdateSeason,
+  MOST_SEASONS,
+  readEverySeason,
+  seasonBeside,
+  type SeasonPage
 } from './seasons'
 
 const division = {
@@ -30,7 +34,8 @@ const create = {
   name: '  Spring   2027 ',
   startsOn: '2027-03-01',
   endsOn: '2027-05-31',
-  timezone: 'America/Chicago'
+  timezone: 'America/Chicago',
+  idempotencyKey: 'create-season-1'
 }
 
 function refusal(read: () => unknown): string {
@@ -41,6 +46,51 @@ function refusal(read: () => unknown): string {
   }
   return 'accepted'
 }
+
+describe('a season beside its division', () => {
+  it('names a season only when it is not named as its division', () => {
+    expect(seasonBeside('C', { id: 'szn_a', name: 'Spring 2027' })).equals(
+      'Spring 2027'
+    )
+    expect(seasonBeside('C', { id: 'szn_c', name: 'C' })).equals(undefined)
+    expect(seasonBeside('C', null)).equals(undefined)
+    expect(seasonBeside('C', undefined)).equals(undefined)
+  })
+})
+
+describe('every season of a league', () => {
+  it('reads page after page, the most a page holds, until none remain', async () => {
+    const all = Array.from({ length: MOST_SEASONS + 3 }, (unused, i) => ({
+      ...summary,
+      id: `szn_${i}`
+    }))
+    const asked: unknown[] = []
+    const seasons = async (
+      leagueId: string,
+      page: { limit: number; offset: number }
+    ): Promise<SeasonPage> => {
+      asked.push([leagueId, page])
+      return {
+        seasons: all.slice(page.offset, page.offset + page.limit),
+        more: page.offset + page.limit < all.length
+      }
+    }
+    expect(
+      (await readEverySeason({ seasons }, 'lea_metro')).map(one => one.id)
+    ).deep.equals(all.map(one => one.id))
+    expect(asked).deep.equals([
+      ['lea_metro', { limit: MOST_SEASONS, offset: 0 }],
+      ['lea_metro', { limit: MOST_SEASONS, offset: MOST_SEASONS }]
+    ])
+    // A page that says more but holds none ends the reading.
+    expect(
+      await readEverySeason(
+        { seasons: async () => ({ seasons: [], more: true }) },
+        'lea_metro'
+      )
+    ).deep.equals([])
+  })
+})
 
 describe('season cleaners', () => {
   it('reads a page of seasons, a season and a division’s season', () => {
@@ -64,7 +114,7 @@ describe('season cleaners', () => {
     expect(() => asSeasonDetail(summary)).throws(TypeError)
   })
 
-  it('takes a new season with its league, a tidy name, its dates and timezone', () => {
+  it('takes a new season with its league, a tidy name, its dates, timezone and retry key', () => {
     expect(asCreateSeason(create)).deep.equals({
       ...create,
       name: 'Spring 2027'
@@ -109,6 +159,10 @@ describe('season cleaners', () => {
     expect(
       refusal(() => asCreateSeason({ ...create, timezone: 'Mars/Olympus' }))
     ).equals('Choose a valid timezone')
+    for (const idempotencyKey of [undefined, 7, 'short', 'x'.repeat(121)])
+      expect(
+        refusal(() => asCreateSeason({ ...create, idempotencyKey }))
+      ).equals('Creation needs a retry key')
   })
 
   it('keeps only the fields an edit sends', () => {

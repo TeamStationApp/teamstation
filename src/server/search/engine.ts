@@ -10,6 +10,7 @@ import type {
   SearchPersonResult,
   SearchResult
 } from '../../common/search/types'
+import { seasonBeside } from '../../common/seasons'
 import { asUserId } from '../../common/userId'
 import { visibleScopes } from '../access'
 import type { Actor } from '../auth/sessions'
@@ -223,10 +224,7 @@ async function associationsOf(
     if (group.kind === 'division') {
       // Its season beside its league, unless it is named as the division,
       // as each division's own season is: then it adds nothing.
-      const season =
-        group.season == null || group.season.name === group.name
-          ? undefined
-          : group.season.name
+      const season = seasonBeside(group.name, group.season)
       out.set(
         key,
         [league, season]

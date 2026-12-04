@@ -138,18 +138,26 @@ export function seasonPaths(errorResponse: unknown): Record<string, unknown> {
       post: {
         summary: 'Make a season in a league you administer',
         description:
-          'It holds no division yet. A division joins it when it is created in it (`POST /divisions` with `seasonId`), moved into it (`PUT /groups/division/{id}` with `seasonId`), linked into it, or copied into it. ' +
+          'It holds no division yet. A division joins it when it is created in it (`POST /divisions` with `seasonId`), moved into it (`PUT /groups/division/{id}` with `seasonId`), linked into it, or copied into it. `idempotencyKey` is the create’s retry key, as every create’s is: sent again with the same details it answers the season it made first and makes nothing; with other details it is 409. ' +
           dates,
         security: [{ bearer: [] }],
         requestBody: body({
           type: 'object',
-          required: ['leagueId', 'name', 'startsOn', 'endsOn', 'timezone'],
+          required: [
+            'leagueId',
+            'name',
+            'startsOn',
+            'endsOn',
+            'timezone',
+            'idempotencyKey'
+          ],
           properties: {
             leagueId: { type: 'string' },
             name: { type: 'string', minLength: 1, maxLength: 120 },
             startsOn: date,
             endsOn: date,
-            timezone: { type: 'string' }
+            timezone: { type: 'string' },
+            idempotencyKey: { type: 'string', minLength: 8, maxLength: 120 }
           }
         }),
         responses: {
@@ -197,7 +205,7 @@ export function seasonPaths(errorResponse: unknown): Record<string, unknown> {
       post: {
         summary: 'Copy another season’s divisions into this one',
         description:
-          'For its league’s administrators. `fromSeasonId` is another season of the same league (409 otherwise). One division is made in this season for each of that season’s, in its order, with its name, age group, picture, term, Playing Time Rules, fence distance, ERA innings, spectator access, player name privacy and schedule settings; never its teams, games, people, roles, umpire needs or dates, which are this season’s. The copies join the end of the league division order.',
+          'For its league’s administrators. `fromSeasonId` is another season of the same league: 409 for another league’s, 404 for one there is not. One division is made in this season for each of that season’s, in its order, with its name, age group, picture, term, Playing Time Rules, fence distance, ERA innings, spectator access, player name privacy and schedule settings; never its teams, games, people, roles, umpire needs or dates, which are this season’s. The copies join the end of the league division order.',
         security: [{ bearer: [] }],
         parameters: [seasonId],
         requestBody: body({

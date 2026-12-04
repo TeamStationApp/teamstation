@@ -8,6 +8,7 @@ import {
   asSessionUser,
   TeamStationClient
 } from '../common/api'
+import { HttpError } from '../common/errors'
 import type { GroupRef } from '../common/groupCreation'
 import { asGroupDetail, asPublicGroup } from '../common/publicGroups'
 import {
@@ -205,6 +206,46 @@ describe('a league’s seasons in the app', () => {
     }
   })
 
+  it('opens a season signed out, by its address and from a public division’s hero', async () => {
+    signedIn()
+    proto.whoAmI = async () => {
+      throw new HttpError('unauthorized', 'Sign in')
+    }
+    proto.season = async id => ({
+      ...seasonOf(id, 'Demo Regular'),
+      canManage: false
+    })
+    proto.group = async (ref: GroupRef) =>
+      asGroupDetail({
+        nonMemberView: true,
+        group: ref.kind === 'league' ? league : regular,
+        parents: ref.kind === 'league' ? [] : [league],
+        children: ref.kind === 'league' ? [regular] : [],
+        competingTeams: [],
+        participatingDivisions: [],
+        staff: [],
+        games: [],
+        canManage: false,
+        canViewPrivate: false
+      })
+    await open('/seasons/szn_a')
+    expect(address()).equals('/seasons/szn_a')
+    expect(text()).includes('PARENT LEAGUE')
+    expect(text()).includes('Demo Regular')
+    // Nothing to change: no gear, Sort or "+".
+    expect(find('Season settings')).equals(undefined)
+    expect(find('Add divisions')).equals(undefined)
+    await act(async () => {
+      root?.unmount()
+    })
+    host?.remove()
+    await open(`/groups/division/${regular.id}`)
+    await press('Open season Demo Regular')
+    await settle()
+    expect(address()).equals('/seasons/szn_a')
+    expect(text()).includes('PARENT LEAGUE')
+  })
+
   it('creates a season from the League page and opens it', async () => {
     const sent = signedIn()
     await open(`/groups/league/${league.id}`)
@@ -223,9 +264,11 @@ describe('a league’s seasons in the app', () => {
         name: 'Spring 2027',
         startsOn: preset.startsOn,
         endsOn: preset.endsOn,
-        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        idempotencyKey: sent.created[0]?.idempotencyKey
       }
     ])
+    expect(sent.created[0].idempotencyKey).match(/^create-/)
     expect(address()).equals('/seasons/szn_new')
   })
 

@@ -71,7 +71,8 @@ describe('a league’s seasons', function () {
       name: seasonName,
       startsOn,
       endsOn,
-      timezone: 'UTC'
+      timezone: 'UTC',
+      idempotencyKey: `create-${makeId('season')}`
     })
     expect(made.status, seasonName).equals(201)
     return await detail(made)
@@ -410,7 +411,8 @@ describe('a league’s seasons', function () {
       name: '  Demo   Summer ',
       startsOn: '2027-06-01',
       endsOn: '2027-08-31',
-      timezone: 'America/Chicago'
+      timezone: 'America/Chicago',
+      idempotencyKey: 'create-demo-summer'
     }
     // Without a league, it is no 2.0 season: the 1.x filter's, and 400 here.
     const { leagueId: _, ...leagueless } = body
@@ -421,7 +423,8 @@ describe('a league’s seasons', function () {
       [{ name: '' }, 'Enter a name between 1 and 120 characters'],
       [{ endsOn: '2027-05-01' }, 'End date must not precede start date'],
       [{ startsOn: undefined }, 'A season needs a start and an end'],
-      [{ timezone: 'Mars/Base' }, 'Choose a valid timezone']
+      [{ timezone: 'Mars/Base' }, 'Choose a valid timezone'],
+      [{ idempotencyKey: undefined }, 'Creation needs a retry key']
     ] as const) {
       const answer = await call('POST', '/seasons', { ...body, ...change })
       expect(answer.status, words).equals(400)
@@ -437,7 +440,8 @@ describe('a league’s seasons', function () {
     expect(await status('POST', '/seasons', body, 104)).equals(403)
     const made = await call('POST', '/seasons', body)
     expect(made.status).equals(201)
-    expect(await detail(made)).deep.include({
+    const season = await detail(made)
+    expect(season).deep.include({
       name: 'Demo Summer',
       startsOn: '2027-06-01',
       endsOn: '2027-08-31',
@@ -446,6 +450,27 @@ describe('a league’s seasons', function () {
       canManage: true,
       divisions: []
     })
+    // Sent again, as a Retry after a lost answer is, it answers the season it
+    // made and makes no other; the same key with other details is refused.
+    const again = await call('POST', '/seasons', body)
+    expect(again.status).equals(201)
+    expect((await detail(again)).id).equals(season.id)
+    const other = await call('POST', '/seasons', {
+      ...body,
+      name: 'Demo Autumn'
+    })
+    expect(other.status).equals(409)
+    expect(await message(other)).equals(
+      'This retry key already belongs to different season details'
+    )
+    expect(
+      await f.h.db
+        .selectFrom('seasons')
+        .select('id')
+        .where('league_id', '=', f.leagueA)
+        .where('name', 'in', ['Demo Summer', 'Demo Autumn'])
+        .execute()
+    ).deep.equals([{ id: season.id }])
   })
 
   it('edits a season’s name and dates with a division’s date checks', async function () {
@@ -764,8 +789,14 @@ describe('a league’s seasons', function () {
     expect(await message(crossed)).equals(
       'That season belongs to another league'
     )
+    // One there is not, deleted since the sheet was read, is not there.
+    const missing = await call('POST', `/seasons/${target.id}/copy-divisions`, {
+      fromSeasonId: 'szn_missing'
+    })
+    expect(missing.status).equals(404)
+    expect(await message(missing)).equals('Choose a season of this league')
     for (const [fromSeasonId, code] of [
-      ['szn_missing', 409],
+      ['szn_missing', 404],
       [target.id, 400],
       [undefined, 400],
       [7, 400]

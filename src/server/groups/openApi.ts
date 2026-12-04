@@ -42,7 +42,7 @@ const action = {
       type: 'string',
       pattern: '^szn_',
       description:
-        'Only on an `attach` of a division to a league: the league season it joins, whose dates it takes. Without it the division gets a season of its own. A season of another league answers 409, as does one where a team of the division already plays in another of its divisions.'
+        'Only on an `attach` of a division to a league: the league season it joins, whose dates it takes. Without it the division gets a season of its own. A season of another league answers 409, as does one where a team of the division already plays in another of its divisions; one there is not answers 404.'
     }
   }
 }
@@ -432,7 +432,7 @@ export function creationPaths(errorResponse: unknown): Record<string, unknown> {
         security: [{ bearer: [] }],
         parameters: [parameter('kind'), parameter('id')],
         description:
-          'Changing division dates or timezone never moves a game; affected pending competition invitations are superseded. Dates or a timezone sent for a division with a season set its override: it keeps them as its own, whatever the season\u2019s dates become.',
+          'Changing division dates or timezone never moves a game; affected pending competition invitations are superseded. Dates or a timezone sent for a division with a season set its override: it keeps them as its own, whatever the season\u2019s dates become. A division renamed renames the season of its own with it: one that holds it alone and is still named as it was.',
         requestBody: body({
           type: 'object',
           properties: {

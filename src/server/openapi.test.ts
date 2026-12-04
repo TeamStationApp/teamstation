@@ -616,8 +616,10 @@ describe('the API document', function () {
       'name',
       'startsOn',
       'endsOn',
-      'timezone'
+      'timezone',
+      'idempotencyKey'
     ])
+    expect(paths['/seasons'].post.description).includes('retry key')
     expect(paths['/seasons'].post.responses[201]).not.equals(undefined)
     const read = paths['/seasons/{seasonId}'].get
     expect(read.security).equals(undefined)

@@ -70,7 +70,8 @@ describe('api client seasons', () => {
       name: 'Spring 2027',
       startsOn: '2027-03-01',
       endsOn: '2027-05-31',
-      timezone: 'America/Chicago'
+      timezone: 'America/Chicago',
+      idempotencyKey: 'create-season-1'
     }
     expect(await api.createSeason(body)).deep.equals(detail)
     expect(

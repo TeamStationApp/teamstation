@@ -175,15 +175,33 @@ export function CreateGroupScreen({
           : step === 'parents'
             ? true
             : range != null
+  /**
+   * One retry key for one set of details: a Retry of the same details sends
+   * it again, so a create that was made but whose answer was lost answers
+   * as it first did; changed details make a new one.
+   */
+  const retryKey = (fields: object): string => {
+    const serialized = JSON.stringify(fields)
+    if (submitted.current?.body !== serialized)
+      submitted.current = {
+        body: serialized,
+        key: `create-${Date.now()}-${Math.random().toString(36).slice(2)}`
+      }
+    return submitted.current.key
+  }
   /** A season of the league it is made in, with its dates. */
   const saveSeason = async (): Promise<void> => {
     if (parent == null || range == null) return
-    const created = await client.createSeason({
+    const fields = {
       leagueId: parent.id,
       name,
       startsOn: range.startsOn,
       endsOn: range.endsOn,
       timezone
+    }
+    const created = await client.createSeason({
+      ...fields,
+      idempotencyKey: retryKey({ kind: 'season', ...fields })
     })
     onCreated({ kind: 'season', id: created.id })
   }
@@ -229,16 +247,10 @@ export function CreateGroupScreen({
       ...(custodian == null ? {} : { external: true, custodian }),
       ...(seasonId == null ? {} : { seasonId })
     }
-    const serialized = JSON.stringify(fields)
-    if (submitted.current?.body !== serialized)
-      submitted.current = {
-        body: serialized,
-        key: `create-${Date.now()}-${Math.random().toString(36).slice(2)}`
-      }
     try {
       const created = await client.createGroup({
         ...fields,
-        idempotencyKey: submitted.current.key
+        idempotencyKey: retryKey(fields)
       })
       const more: ParentAction[] = parents.divisionIds.slice(1).map(id => ({
         operation: 'attach',

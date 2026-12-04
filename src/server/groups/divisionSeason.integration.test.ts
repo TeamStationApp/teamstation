@@ -163,6 +163,56 @@ describe("a division's season and its dates", function () {
     expect((await placed(f.playoffs)).seasonId).equals(FALL)
   })
 
+  it('renames the season of its own with a division, and no season named otherwise or holding another', async () => {
+    const seasonOf = async (
+      divisionId: string
+    ): Promise<{ id: string; name: string }> =>
+      await f.h.db
+        .selectFrom('seasons')
+        .innerJoin('divisions', 'divisions.season_id', 'seasons.id')
+        .select(['seasons.id', 'seasons.name'])
+        .where('divisions.id', '=', divisionId)
+        .executeTakeFirstOrThrow()
+    // Its own: holding it alone, named as it was.
+    const own = await seasonOf(f.playoffs)
+    expect(own.name).equals('Demo Playoffs')
+    const renamed = await put(f.playoffs, { name: 'Demo Finals' })
+    expect(renamed.status).equals(200)
+    expect(await renamed.json()).deep.include({
+      name: 'Demo Finals',
+      season: { id: own.id, name: 'Demo Finals' }
+    })
+    expect(await seasonOf(f.playoffs)).deep.equals({
+      id: own.id,
+      name: 'Demo Finals'
+    })
+    // In a season named otherwise, that season keeps its name.
+    expect((await put(f.playoffs, { seasonId: FALL })).status).equals(200)
+    expect((await put(f.playoffs, { name: 'Demo Semis' })).status).equals(200)
+    expect(await seasonOf(f.playoffs)).deep.equals({
+      id: FALL,
+      name: 'Fall 2028'
+    })
+    // Named as the division but holding another one too, it keeps it.
+    const regular = await seasonOf(f.divisionA)
+    expect(regular.name).equals('Demo Regular')
+    await f.h.db
+      .insertInto('divisions')
+      .values({
+        id: makeId('division'),
+        league_id: f.leagueA,
+        season_id: regular.id,
+        name: 'Demo Extra',
+        year: 2027,
+        starts_on: '2027-03-01',
+        ends_on: '2027-05-31',
+        timezone: 'UTC'
+      })
+      .execute()
+    expect((await put(f.divisionA, { name: 'Demo Majors' })).status).equals(200)
+    expect(await seasonOf(f.divisionA)).deep.equals(regular)
+  })
+
   it('moves an overridden division with its own dates, its override and its pending requests', async () => {
     expect(
       (

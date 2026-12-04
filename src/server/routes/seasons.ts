@@ -2,7 +2,11 @@ import { type Request, Router } from 'express'
 import type { Kysely } from 'kysely'
 
 import { badRequest, unauthorized } from '../../common/errors'
-import { asCreateSeason, asUpdateSeason } from '../../common/seasons'
+import {
+  asCreateSeason,
+  asUpdateSeason,
+  MOST_SEASONS
+} from '../../common/seasons'
 import type { Actor } from '../auth/sessions'
 import { lockKeys } from '../db/advisoryLocks'
 import { atomic } from '../db/atomic'
@@ -15,8 +19,8 @@ import { withAsync } from '../middleware/withErrors'
 import {
   copyDivisions,
   createSeason,
+  creationLock,
   deleteSeason,
-  MOST_SEASONS,
   SEASON_PAGE,
   seasonDetail,
   seasonPage,
@@ -121,12 +125,15 @@ export function seasonRoutes(
       const actor = actorOf(req)
       const body = clean(asCreateSeason, req.body)
       const id = await atomic(db, async trx => {
-        await lockKeys(trx, ['creation:parent-graph'])
+        await lockKeys(trx, [
+          'creation:parent-graph',
+          creationLock(actor.userId, body.idempotencyKey)
+        ])
         await requireGroupAdmin(trx, actor, {
           kind: 'league',
           id: body.leagueId
         })
-        return await createSeason(trx, body, clock.now())
+        return await createSeason(trx, actor.userId, body, clock.now())
       })
       res.status(201).json(await seasonDetail(db, media.space, id, actor))
     })

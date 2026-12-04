@@ -247,7 +247,7 @@ describe('a division linked to a league through PUT /parent-links', function () 
     })
   })
 
-  it("refuses another league's season, and a team already in another division of the season, changing nothing", async () => {
+  it("refuses another league's season, one there is not, and a team already in another division of the season, changing nothing", async () => {
     const seasonOf = async (divisionId: string): Promise<string> =>
       (
         await f.h.db
@@ -264,6 +264,12 @@ describe('a division linked to a league through PUT /parent-links', function () 
     expect(await elsewhere.json()).property(
       'message',
       'That season belongs to another league'
+    )
+    const missing = await link([action('attach', 'szn_missing')])
+    expect(missing.status).equals(404)
+    expect(await missing.json()).property(
+      'message',
+      'Choose a season of this league'
     )
     await f.h.db
       .insertInto('division_teams')

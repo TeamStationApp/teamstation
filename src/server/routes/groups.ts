@@ -17,6 +17,7 @@ import {
   asCreateGroup,
   asGroupKind,
   asGroupRef,
+  asTimezone,
   calendarDateText,
   type GroupRef,
   isRecord
@@ -95,6 +96,7 @@ import {
   refuseSeasonConflict,
   withDivisionConflict
 } from '../seasons/divisionConflict'
+import { renameOwnSeason } from '../seasons/seasons'
 import { notifyLiveGamesRenamed } from '../socket/gameChanges'
 import { groupScopeIds, noteScopeChange } from '../socket/syncRevision'
 import { followMerges } from '../teams/followMerges'
@@ -1169,15 +1171,34 @@ export function groupRoutes(
             : ref.kind === 'division'
               ? 'divisions'
               : 'teams'
-        if (req.body?.name != null)
+        if (req.body?.name != null) {
+          const name = clean(asAccountName, req.body.name)
+          const division =
+            ref.kind === 'division'
+              ? await trx
+                  .selectFrom('divisions')
+                  .select(['name', 'season_id'])
+                  .where('id', '=', ref.id)
+                  .executeTakeFirst()
+              : undefined
           await trx
             .updateTable(table)
-            .set({
-              name: clean(asAccountName, req.body.name),
-              updated_at: clock.now()
-            })
+            .set({ name, updated_at: clock.now() })
             .where('id', '=', ref.id)
             .execute()
+          // The season of its own keeps its name: still the division's.
+          if (division?.season_id != null)
+            await renameOwnSeason(
+              trx,
+              {
+                id: ref.id,
+                seasonId: division.season_id,
+                was: division.name,
+                now: name
+              },
+              clock.now()
+            )
+        }
         const privacy = privacyChange
           ? req.body.playerNamePrivacy === null
             ? null
@@ -1328,12 +1349,7 @@ export function groupRoutes(
           if (start == null || end == null)
             throw badRequest('A division needs a start and an end')
           if (end < start) throw badRequest('End date precedes start date')
-          const timezone = req.body.timezone ?? row.timezone
-          try {
-            new Intl.DateTimeFormat('en', { timeZone: timezone }).format()
-          } catch {
-            throw badRequest('Choose a timezone')
-          }
+          const timezone = clean(asTimezone, req.body.timezone ?? row.timezone)
           // A division in a season keeps these as its own from now on.
           await trx
             .updateTable('divisions')

@@ -5,7 +5,11 @@ import type { TeamStationClient } from '../../common/api'
 import type { GroupKind, GroupRef } from '../../common/groupCreation'
 import { localityLabel } from '../../common/locality'
 import type { GroupDetail, PublicGroup } from '../../common/publicGroups'
-import type { SeasonSummary } from '../../common/seasons'
+import {
+  MOST_SEASONS,
+  readEverySeason,
+  type SeasonSummary
+} from '../../common/seasons'
 import { seasonPeriodLabel } from '../../common/seasonTimeFrames'
 import { type TabCorrection, useChatsTabGate } from '../chat/AgeGate'
 import { type ChatLink, ChatLinks } from '../chat/ChatLinks'
@@ -40,8 +44,6 @@ import { useBreakParent } from './useBreakParent'
 
 /** The seasons the Seasons tab reads at a time, and See more adds. */
 const SEASON_PAGE = 20
-/** The most `GET /seasons` answers at once: a reread's page. */
-const SEASON_READ_LIMIT = 50
 /** The seasons the Divisions tab shows at first. */
 const DIVISION_SEASONS = 2
 
@@ -620,22 +622,6 @@ export function LeaguePage(props: LeaguePageProps): React.ReactElement {
   )
 }
 
-/** Every season of the league, newest-ending first, a page of 50 at a time. */
-async function readEverySeason(
-  client: TeamStationClient,
-  leagueId: string
-): Promise<SeasonSummary[]> {
-  const seasons: SeasonSummary[] = []
-  for (;;) {
-    const page = await client.seasons(leagueId, {
-      limit: SEASON_READ_LIMIT,
-      offset: seasons.length
-    })
-    seasons.push(...page.seasons)
-    if (!page.more || page.seasons.length === 0) return seasons
-  }
-}
-
 /** The league's seasons, as far as they are loaded, and how to load more. */
 interface LeagueSeasons {
   /** Undefined until the first read answers. */
@@ -671,7 +657,7 @@ function useLeagueSeasons(
         let remaining = true
         while (remaining && seasons.length < count) {
           const page = await client.seasons(leagueId, {
-            limit: Math.min(SEASON_READ_LIMIT, count - seasons.length),
+            limit: Math.min(MOST_SEASONS, count - seasons.length),
             offset: seasons.length
           })
           seasons.push(...page.seasons)

@@ -303,6 +303,41 @@ describe('135: seasons group a league’s divisions', function () {
     expect((await division('sea_thin_new')).seasonId).equals(made.seasonId)
   })
 
+  it('makes no season for an insert of a division that is already there, as a seed run again is', async function () {
+    await addDivision('sea_thin_seeded', LEAGUE_A, 'Demo Seeded')
+    const seeded = await division('sea_thin_seeded')
+    const count = async (): Promise<number> =>
+      Number(
+        (
+          await rows<{ n: string }>(
+            'select count(*) as n from seasons where league_id = $1',
+            [LEAGUE_A]
+          )
+        )[0].n
+      )
+    const before = await count()
+    // The before trigger runs ahead of on conflict: it must see the row.
+    await run(
+      `insert into divisions (id, league_id, name, year, starts_on, ends_on, timezone)
+      values ('sea_thin_seeded', $1, 'Demo Seeded', 2027, '2027-03-01', '2027-05-31', 'UTC')
+      on conflict (id) do nothing`,
+      [LEAGUE_A]
+    )
+    expect(await count()).equals(before)
+    expect(await division('sea_thin_seeded')).deep.equals(seeded)
+    // A plain insert of it is refused, and leaves no season either.
+    expect(
+      (
+        await refusal(
+          `insert into divisions (id, league_id, name, year, starts_on, ends_on, timezone)
+          values ('sea_thin_seeded', $1, 'Demo Seeded', 2027, '2027-03-01', '2027-05-31', 'UTC')`,
+          [LEAGUE_A]
+        )
+      ).code
+    ).equals('23505')
+    expect(await count()).equals(before)
+  })
+
   it('refuses a season of another league, none on a league division, and one on a league-less division (TS002)', async function () {
     await addDivision('sea_thin_b', LEAGUE_B, 'Demo B')
     const other = await seasonOf('sea_thin_b')

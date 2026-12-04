@@ -524,7 +524,8 @@ async function createSeason(
     name: made.name,
     startsOn: dayOf(s, made.starts),
     endsOn: dayOf(s, made.ends),
-    timezone: 'UTC'
+    timezone: 'UTC',
+    idempotencyKey: `${s.world.nonce}-${made.name.replace(/\W+/g, '-')}`
   })
   expect(reply.status, JSON.stringify(reply.body)).equals(201)
   return reply.body

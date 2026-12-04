@@ -71,17 +71,34 @@ export function calendarDateText(value: unknown): string | null {
     return `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, '0')}-${String(value.getDate()).padStart(2, '0')}`
   throw new TypeError('Invalid stored calendar date')
 }
+/**
+ * A create's retry key (`creation_idempotency`): sent again with the same
+ * details, the create answers as it first did and makes nothing new.
+ */
+export function asRetryKey(value: unknown): string {
+  if (typeof value !== 'string' || value.length < 8 || value.length > 120)
+    throw new TypeError('Creation needs a retry key')
+  return value
+}
+/** A timezone the platform knows, as dated groups keep it. */
+export function asTimezone(value: unknown): string {
+  if (typeof value !== 'string') throw new TypeError('Choose a timezone')
+  try {
+    new Intl.DateTimeFormat('en', { timeZone: value }).format()
+  } catch {
+    throw new TypeError('Choose a valid timezone')
+  }
+  return value
+}
 export function asCreateGroup(raw: unknown): CreateGroup {
   if (!isRecord(raw)) throw new TypeError('Enter the group details')
   const kind = asGroupKind(raw.kind)
   const name = asAccountName(raw.name)
-  if (
-    typeof raw.idempotencyKey !== 'string' ||
-    raw.idempotencyKey.length < 8 ||
-    raw.idempotencyKey.length > 120
-  )
-    throw new TypeError('Creation needs a retry key')
-  const result: CreateGroup = { kind, name, idempotencyKey: raw.idempotencyKey }
+  const result: CreateGroup = {
+    kind,
+    name,
+    idempotencyKey: asRetryKey(raw.idempotencyKey)
+  }
   // A placeholder team may be named before anybody knows where it plays.
   if (
     kind !== 'division' &&
@@ -105,14 +122,7 @@ export function asCreateGroup(raw: unknown): CreateGroup {
     result.endsOn = asCalendarDate(raw.endsOn)
     if (result.endsOn < result.startsOn)
       throw new TypeError('End date must not precede start date')
-    if (typeof raw.timezone !== 'string')
-      throw new TypeError('Choose a timezone')
-    try {
-      new Intl.DateTimeFormat('en', { timeZone: raw.timezone }).format()
-    } catch {
-      throw new TypeError('Choose a valid timezone')
-    }
-    result.timezone = raw.timezone
+    result.timezone = asTimezone(raw.timezone)
   }
   if (raw.parent != null) {
     result.parent = asGroupRef(raw.parent)

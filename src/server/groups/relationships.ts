@@ -135,7 +135,9 @@ export async function previewParents(
     affected.set(groupKey(action.child), action.child)
     affected.set(groupKey(action.parent), action.parent)
     if (action.seasonId != null) {
-      if (original.seasons.get(action.seasonId) !== action.parent.id)
+      const league = original.seasons.get(action.seasonId)
+      if (league == null) throw notFound('Choose a season of this league')
+      if (league !== action.parent.id)
         throw conflict('That season belongs to another league')
       seasons.set(`season:${action.seasonId}`, action.parent.id)
     }

@@ -16,7 +16,7 @@ import {
   asPublicGame,
   asPublicGroup
 } from '../../common/publicGroups'
-import { asSeasonDetail } from '../../common/seasons'
+import { asSeasonDetail, type CreateSeason } from '../../common/seasons'
 import { seasonTimeFrames } from '../../common/seasonTimeFrames'
 import { userIdOfGumbo } from '../../common/userId'
 import { FakeSearchServer } from '../../test/fakeSearchSocket'
@@ -597,7 +597,7 @@ describe('creation and organization interface behavior', () => {
         }
       }
     })
-    const sent: unknown[] = []
+    const sent: CreateSeason[] = []
     let fail = true
     api.createSeason = async body => {
       sent.push(body)
@@ -634,15 +634,53 @@ describe('creation and organization interface behavior', () => {
     expect(created).deep.equals([])
     fail = false
     await press('Create Season')
+    // Retry sends the same details under the same retry key, so a season
+    // made whose answer was lost is answered, not made twice.
+    const key = sent[0].idempotencyKey
+    expect(key.length).within(8, 120)
     const body = {
       leagueId: 'league_parent',
       name: 'Spring 2027',
       startsOn: preset.startsOn,
       endsOn: preset.endsOn,
-      timezone: 'America/New_York'
+      timezone: 'America/New_York',
+      idempotencyKey: key
     }
     expect(sent).deep.equals([body, body])
     expect(created).deep.equals([{ kind: 'season', id: 'szn_new' }])
+  })
+  it('sends a season changed after a failed create under a new retry key', async () => {
+    const api = client()
+    api.group = async () => ({
+      ...detail,
+      group: { ...group, kind: 'league', id: 'league_parent' }
+    })
+    const sent: CreateSeason[] = []
+    api.createSeason = async body => {
+      sent.push(body)
+      throw new Error('Season offline')
+    }
+    await mount(
+      <CreateGroupScreen
+        client={api}
+        kind="season"
+        parent={{ kind: 'league', id: 'league_parent' }}
+        onCreated={() => {}}
+        onCancel={() => {}}
+      />
+    )
+    await fill('Season name', 'Spring 2027')
+    await press('Continue')
+    const [first, second] = seasonTimeFrames()
+    await press(first.label)
+    await press('Create Season')
+    await press(second.label)
+    await press('Create Season')
+    expect(sent.map(body => body.startsOn)).deep.equals([
+      first.startsOn,
+      second.startsOn
+    ])
+    expect(sent[1].idempotencyKey).not.equals(sent[0].idempotencyKey)
   })
   it("creates a division in a season with no date step, the season's sent with it", async () => {
     const api = client()
