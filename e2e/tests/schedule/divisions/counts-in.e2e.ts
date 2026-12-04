@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/prefer-nullish-coalescing -- Serialized page callbacks cannot capture Sucrase's generated helper functions. */
 import { appendFileSync } from 'node:fs'
 
 import { expect } from 'chai'
@@ -192,7 +193,8 @@ async function choices(
     for (const node of Array.from(
       document.querySelectorAll('[role="radio"]')
     )) {
-      const label = node.getAttribute('aria-label') ?? ''
+      const named = node.getAttribute('aria-label')
+      const label = named === null ? '' : named
       if (!label.startsWith('Counts in ')) continue
       found[label.slice('Counts in '.length)] = {
         checked: node.getAttribute('aria-checked') === 'true',
@@ -208,8 +210,10 @@ async function choose(web: WebSession, division: string): Promise<void> {
   const css = `[role="radio"][aria-label="Counts in ${division}"]`
   await web.m.tapOn({ css, timeout: STEP_MS })
   await web.page.waitForFunction(
-    (selector: string) =>
-      document.querySelector(selector)?.getAttribute('aria-checked') === 'true',
+    (selector: string) => {
+      const node = document.querySelector(selector)
+      return node !== null && node.getAttribute('aria-checked') === 'true'
+    },
     { timeout: STEP_MS },
     css
   )
@@ -282,7 +286,12 @@ async function moveBeforeFirstPitch(ctx: HarnessContext): Promise<void> {
   // 1. Counts in shows both divisions, S2 chosen; choosing S1 moves it.
   await openSettings(run, web)
   await ctx.checkpoint('counts-in-shown', {
-    expect: [{ text: 'Counts in' }, { text: 'S2' }, { text: 'S1' }],
+    expect: [
+      { text: 'Counts in' },
+      { text: 'S2' },
+      { text: 'S1' },
+      { text: 'Swap home and away' }
+    ],
     readBack: async () => {
       const answer = await countsIn(run)
       expect(answer.divisionId).equals(ids.S2)
@@ -339,9 +348,13 @@ async function moveBeforeFirstPitch(ctx: HarnessContext): Promise<void> {
   })
   await web.m.takeScreenshot(ctx.artifact('move-prompt.png'))
   await tap(web, 'Move to S1')
-  await shows(web, 'Counts in S1.')
+  // The form closes on the game, saying so for a few seconds.
+  await shows(
+    web,
+    `Home and away swapped: ${run.s1Team} vs ${run.s2Team}. Counts in S1.`
+  )
   await ctx.checkpoint('moved-with-swap', {
-    expect: [{ text: holding('Counts in S1.') }],
+    expect: [{ text: holding(run.s1Team) }, { text: holding(run.s2Team) }],
     readBack: async () => {
       const game = await run.call('GET', `/games/${run.gameId}`)
       expect(game.body.homeTeamId).equals(ids.tem_s1t1)
