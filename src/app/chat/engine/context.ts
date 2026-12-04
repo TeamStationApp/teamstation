@@ -105,6 +105,24 @@ export const isGone = (error: unknown): boolean =>
  */
 export class KeyHolder {
   private queue: Promise<unknown> = Promise.resolve()
+  private mentionQueue: Promise<unknown> = Promise.resolve()
+
+  /** A rank update can finish while a cryptographic key write is saving. */
+  private install(next: ChatKeyRecord, before: ChatKeyRecord): ChatKeyRecord {
+    const current = this.current
+    this.current =
+      current !== before &&
+      next.userId === current.userId &&
+      next.deviceId === current.deviceId
+        ? {
+            ...next,
+            mentionRanks: current.mentionRanks,
+            mentionScans: current.mentionScans
+          }
+        : next
+    this.changed?.(this.current)
+    return this.current
+  }
 
   constructor(
     private readonly store: ChatKeyStore,
@@ -123,13 +141,12 @@ export class KeyHolder {
     change: (record: ChatKeyRecord) => ChatKeyRecord
   ): Promise<ChatKeyRecord> {
     const run = this.queue.then(async () => {
-      const next = change(this.current)
+      const before = this.current
+      const next = change(before)
       if (next === this.current) return next
       if (!this.live()) throw new StaleChatSetupError()
       await this.store.save(next)
-      this.current = next
-      this.changed?.(next)
-      return next
+      return this.install(next, before)
     })
     this.queue = run.catch(() => undefined)
     return await run
@@ -147,21 +164,30 @@ export class KeyHolder {
       })
       return
     }
-    await this.replace(async () => {
+    const run = this.mentionQueue.then(async () => {
       if (!this.live()) throw new StaleChatSetupError()
-      const next = await save(this.current, latest =>
-        this.live() ? change(latest) : latest
+      const owner = this.current
+      const sameDevice = (): boolean =>
+        this.live() &&
+        owner.userId === this.current.userId &&
+        owner.deviceId === this.current.deviceId
+      const next = await save(owner, latest =>
+        sameDevice() ? change(latest) : latest
       )
-      return { ...this.current, ...next }
+      if (sameDevice()) {
+        this.current = { ...this.current, ...next }
+        this.changed?.(this.current)
+      }
     })
+    this.mentionQueue = run.catch(() => undefined)
+    await run
   }
 
   /** Takes a record somebody else saved (enrolment, a PUK sync). */
   async replace(load: () => Promise<ChatKeyRecord>): Promise<ChatKeyRecord> {
     const run = this.queue.then(async () => {
-      this.current = await load()
-      this.changed?.(this.current)
-      return this.current
+      const before = this.current
+      return this.install(await load(), before)
     })
     this.queue = run.catch(() => undefined)
     return await run

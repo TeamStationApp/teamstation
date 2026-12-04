@@ -701,6 +701,19 @@ export class ChatEngine {
         else this.catchUpCachedHistory(state)
       }
     }
+    const ctx = this.context
+    if (
+      history &&
+      this.options.trackGroupMentions === true &&
+      ctx != null &&
+      this.options.store.updateMentions != null
+    ) {
+      this.later('read-device-mention-ranks', async () => {
+        await ctx.keys.updateMentions(latest => latest)
+        if (this.live && this.context === ctx)
+          this.memory.emit({ type: 'conversations' })
+      })
+    }
     if (history) this.grants()
     this.memory.emit({ type: 'conversations' })
     for (const id of this.active.keys()) {
@@ -900,7 +913,10 @@ export class ChatEngine {
     ) {
       const scope = JSON.stringify([this.options.client.baseUrl, summary.id])
       const ranks = this.context?.keys.record.mentionRanks?.[scope]
-      for (const [sender, post] of Object.entries(ranks ?? {})) {
+      for (const [sender, post] of [
+        ...Object.entries(ranks ?? {}),
+        ...(state.pendingMentions ?? [])
+      ]) {
         if (
           !this.isBlocked(sender) &&
           post.sentAt >= (summary.hiddenBefore ?? '') &&

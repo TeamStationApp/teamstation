@@ -123,7 +123,11 @@ async function stepCommitted(
 function isSealed(value: unknown): value is Sealed {
   if (value == null || typeof value !== 'object') return false
   const sealed = value as { iv?: unknown; ciphertext?: unknown }
-  return sealed.iv != null && sealed.ciphertext != null
+  return (
+    ArrayBuffer.isView(sealed.iv) &&
+    sealed.iv.byteLength === 12 &&
+    Object.prototype.toString.call(sealed.ciphertext) === '[object ArrayBuffer]'
+  )
 }
 
 export function webKeyStore(options: WebKeyStoreOptions = {}): ChatKeyStore {
@@ -421,14 +425,31 @@ export function webKeyStore(options: WebKeyStoreOptions = {}): ChatKeyStore {
     blob: Sealed | undefined
   ): Promise<MentionMetadata> {
     if (blob != null) {
-      const saved = asMentionRecord(
-        JSON.parse(await unseal(db, blob, MENTION_AAD))
-      )
-      if (saved.userId === record.userId && saved.deviceId === record.deviceId)
-        return {
-          mentionRanks: saved.mentionRanks,
-          mentionScans: saved.mentionScans
+      let plain: string | undefined
+      try {
+        plain = await unseal(db, blob, MENTION_AAD)
+      } catch (error) {
+        if (!(
+          error instanceof UnreadableKeyRecordError &&
+          (error.reason === 'invalid' || error.reason === 'undecryptable')
+        ))
+          throw error
+      }
+      if (plain != null) {
+        try {
+          const saved = asMentionRecord(JSON.parse(plain))
+          if (
+            saved.userId === record.userId &&
+            saved.deviceId === record.deviceId
+          )
+            return {
+              mentionRanks: saved.mentionRanks,
+              mentionScans: saved.mentionScans
+            }
+        } catch {
+          // Keys were authenticated separately. Only this optional cache is malformed.
         }
+      }
     }
     return {
       mentionRanks: record.mentionRanks,
@@ -446,9 +467,13 @@ export function webKeyStore(options: WebKeyStoreOptions = {}): ChatKeyStore {
   async function seal(
     db: IDBDatabase,
     plain: string,
-    aad: Uint8Array
+    aad: Uint8Array,
+    createWrap = true
   ): Promise<Sealed> {
-    const key = await wrappingKey(db)
+    const key = createWrap
+      ? await wrappingKey(db)
+      : await read<CryptoKey>(db, WRAP)
+    if (key == null) throw new UnreadableKeyRecordError('wrappingKeyMissing')
     const iv = globalThis.crypto.getRandomValues(new Uint8Array(12))
     const ciphertext = await subtle().encrypt(
       { name: 'AES-GCM', iv, additionalData: aad },
@@ -543,7 +568,9 @@ export function webKeyStore(options: WebKeyStoreOptions = {}): ChatKeyStore {
             // tab saving keys cannot replace it. Damaged metadata cannot lock chat.
             const metadata = await read<Sealed>(db, 'mentions:' + userId)
               .then(async blob =>
-                blob == null ? undefined : await openMentions(db, record, blob)
+                blob == null
+                  ? undefined
+                  : await bounded(openMentions(db, record, blob))
               )
               .catch(() => undefined)
             return { ...record, ...metadata }
@@ -575,10 +602,18 @@ export function webKeyStore(options: WebKeyStoreOptions = {}): ChatKeyStore {
       const slot = recordKey(record.userId)
       const rankSlot = 'mentions:' + record.userId
       let result: MentionMetadata = {}
-      await runSave(async () => {
+      // This independent cache is an optimistic write. A stalled crypto primitive
+      // must release the caller and must never hold the device key write queue.
+      let active = true
+      const ticket = generation
+      let write: IDBTransaction | undefined
+      let connection: IDBDatabase | undefined
+      const currentSession = (): boolean => active && generation === ticket
+      const saveMetadata = async (): Promise<void> => {
         const db = await openOwn()
+        connection = db
         try {
-          for (;;) {
+          while (currentSession()) {
             const [prior, blob] = await Promise.all([
               read<Sealed>(db, slot),
               read<Sealed>(db, rankSlot)
@@ -601,11 +636,14 @@ export function webKeyStore(options: WebKeyStoreOptions = {}): ChatKeyStore {
                 userId: record.userId,
                 deviceId: record.deviceId
               }),
-              MENTION_AAD
+              MENTION_AAD,
+              false
             )
+            if (!currentSession()) break
             // Crypto runs outside IndexedDB transactions. Commit only against the
             // exact pair of envelopes we opened; retry any intervening tab's write.
             const tx = db.transaction(STORE, 'readwrite')
+            write = tx
             const entries = tx.objectStore(STORE)
             const [current, currentBlob]: Array<Sealed | undefined> =
               await Promise.all([
@@ -615,17 +653,30 @@ export function webKeyStore(options: WebKeyStoreOptions = {}): ChatKeyStore {
             const same =
               current != null &&
               equalBytes(current.iv, prior.iv) &&
-              (currentBlob == null
-                ? blob == null
-                : blob != null && equalBytes(currentBlob.iv, blob.iv))
-            if (same) entries.put(mentions, rankSlot)
+              (isSealed(currentBlob) && isSealed(blob)
+                ? equalBytes(currentBlob.iv, blob.iv)
+                : !isSealed(currentBlob) && !isSealed(blob))
+            if (same && currentSession()) entries.put(mentions, rankSlot)
             await outcomeOf(tx)
-            if (same) return
+            write = undefined
+            if (same && currentSession()) return
           }
+          throw new Error('Ranking cache session ended')
         } finally {
           finish(db)
         }
-      })
+      }
+      try {
+        await bounded(saveMetadata())
+      } finally {
+        active = false
+        try {
+          write?.abort()
+        } catch {
+          // Already committed or aborted.
+        }
+        connection?.close()
+      }
       return result
     },
 

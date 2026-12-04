@@ -371,11 +371,11 @@ export async function openPending(
     if (mentions != null) observeMention(ctx, mentions, envelope, next)
   }
   if (mentions != null && mentions.size > 0) {
-    try {
-      await flushMentions(ctx, state)
-    } catch (error) {
+    const work = flushMentions(ctx, state).catch((error: unknown) => {
       ctx.memory.emit({ type: 'error', error })
-    }
+    })
+    if (ctx.detach != null) ctx.detach(work)
+    else await work
   }
   return changed
 }
@@ -496,6 +496,7 @@ export async function syncMentionRanks(
       } else observeMention(ctx, mentions, post, opened)
     }
     if (!current()) return false
+    if (mentions.size > 0) ctx.memory.emit({ type: 'conversations' })
     await flushMentions(ctx, state)
     if (page.length < ctx.pageSize) break
     const last = page[page.length - 1].seq

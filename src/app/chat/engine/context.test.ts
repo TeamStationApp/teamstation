@@ -8,6 +8,7 @@ import {
   b64,
   type ChatKeyRecord,
   type ChatKeyStore,
+  type MentionMetadata,
   newRecord
 } from '../keyRecord'
 import { webKeyStore } from '../keyStore'
@@ -37,6 +38,114 @@ describe('KeyHolder', () => {
     ])
     expect(second.pendingLinkId).equals('clk_second')
   })
+  it('keeps the key queue usable during a stalled optional rank seal and discards its late result', async () => {
+    const factory = new IDBFactory()
+    const record = newRecord(userIdOfGumbo(1), 'cdv_web', newDeviceKeys())
+    let entered!: () => void
+    let release!: () => void
+    const sealing = new Promise<void>(resolve => {
+      entered = resolve
+    })
+    const resume = new Promise<void>(resolve => {
+      release = resolve
+    })
+    const subtle = globalThis.crypto.subtle
+    let stall = true
+    const slow = {
+      generateKey: subtle.generateKey.bind(subtle),
+      decrypt: subtle.decrypt.bind(subtle),
+      encrypt: async (...args: Parameters<SubtleCrypto['encrypt']>) => {
+        if (
+          stall &&
+          new TextDecoder()
+            .decode((args[0] as AesGcmParams).additionalData)
+            .endsWith('/mention-ranks')
+        ) {
+          stall = false
+          entered()
+          await resume
+        }
+        return await subtle.encrypt(...args)
+      }
+    }
+    const store = webKeyStore({
+      indexedDB: factory,
+      subtle: slow as SubtleCrypto,
+      stepTimeoutMs: 150
+    })
+    await store.save(record)
+    const holder = new KeyHolder(store, record)
+    const scans = (through: number): MentionMetadata => ({
+      mentionScans: { room: { through, locked: {}, visibility: '' } }
+    })
+    const pending = holder
+      .updateMentions(() => scans(1))
+      .catch((error: unknown) => error)
+    await sealing
+    await holder.update(current => ({ ...current, pendingLinkId: 'clk_new' }))
+    expect(holder.record.pendingLinkId).equals('clk_new')
+    expect(String(await pending)).contains('could not be opened')
+    await holder.updateMentions(() => scans(2))
+    release()
+    await new Promise<void>(resolve => setImmediate(resolve))
+    expect((await store.load(record.userId))?.mentionScans).deep.equals(
+      scans(2).mentionScans
+    )
+    expect(holder.record.pendingLinkId).equals('clk_new')
+  })
+
+  it('retains a newer device rank when a concurrent account key save finishes', async () => {
+    const account = newRecord(userIdOfGumbo(1), 'cdv_web', newDeviceKeys())
+    const store = webKeyStore({ indexedDB: new IDBFactory() })
+    await store.save(account)
+    const save = store.save
+    let started!: () => void
+    let release!: () => void
+    const writing = new Promise<void>(resolve => {
+      started = resolve
+    })
+    const resume = new Promise<void>(resolve => {
+      release = resolve
+    })
+    store.save = async next => {
+      started()
+      await resume
+      await save(next)
+    }
+    const holder = new KeyHolder(store, account)
+    const keyWrite = holder.update(latest => ({
+      ...latest,
+      pendingLinkId: 'clk_pending'
+    }))
+    await writing
+    const metadata: MentionMetadata = {
+      mentionRanks: {
+        practice: {
+          [userIdOfGumbo(2)]: {
+            id: 'msg_earned',
+            sentAt: '2027-01-01T00:00:00Z'
+          }
+        }
+      },
+      mentionScans: { practice: { through: 8, visibility: '', locked: {} } }
+    }
+    try {
+      await holder.updateMentions(() => metadata)
+    } finally {
+      release()
+    }
+    const updated = await keyWrite
+    expect(updated.pendingLinkId).equals('clk_pending')
+    for (const record of [
+      updated,
+      holder.record,
+      await store.load(account.userId)
+    ]) {
+      expect(record?.mentionRanks).deep.equals(metadata.mentionRanks)
+      expect(record?.mentionScans).deep.equals(metadata.mentionScans)
+    }
+  })
+
   it('keeps an earned, subsequently deleted mention and independent keys across stale browser tabs', async () => {
     const factory = new IDBFactory()
     const tabA = webKeyStore({ indexedDB: factory })

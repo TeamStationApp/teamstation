@@ -1,4 +1,5 @@
 import { expect } from 'chai'
+import { IDBFactory } from 'fake-indexeddb'
 import { describe, it } from 'mocha'
 
 import {
@@ -25,10 +26,12 @@ import {
   newIdentityKey,
   newPukKey
 } from '../../../common/chatCrypto/keys'
+import { newMessageId } from '../../../common/chatCrypto/messageIds'
 import { sealMessage } from '../../../common/chatCrypto/seal'
 import { HttpError } from '../../../common/errors'
 import type { ChatSocketListener } from '../../../common/gameSocket'
 import { userIdOfGumbo } from '../../../common/userId'
+import { groupChats } from '../chatModel'
 import {
   b64,
   newRecord,
@@ -37,6 +40,7 @@ import {
   unb64,
   withEpochKey
 } from '../keyRecord'
+import { webKeyStore } from '../keyStore'
 import { type ChatEngineError, type EngineContext, KeyHolder } from './context'
 import {
   IdentityCache,
@@ -61,7 +65,12 @@ import {
   type ConversationState,
   newConversationState
 } from './store'
-import { openPending, syncEpochs, syncHistoryBoxes } from './sync'
+import {
+  openPending,
+  syncEpochs,
+  syncHistoryBoxes,
+  syncMentionRanks
+} from './sync'
 
 // Fault injection at the platform boundary keeps the real crypto and engine
 // paths intact until the chosen operation fails.
@@ -179,6 +188,84 @@ function fixture(): {
 }
 
 describe('personal conversation rank on this device', () => {
+  it('refreshes an already-scanned tab after another tab saves the earned rank of a deleted original', async () => {
+    const first = fixture()
+    const second = fixture()
+    const room = first.state.summary.id
+    const sender = userIdOfGumbo(2)
+    const stamp = '2027-04-11T12:00:00.000Z'
+    const factory = new IDBFactory()
+    const account = first.ctx.keys.record
+    await webKeyStore({ indexedDB: factory }).save(account)
+    const tabs = [first, second].map(({ ctx, state }) => {
+      const store = webKeyStore({ indexedDB: factory })
+      ctx.keys = new KeyHolder(store, account)
+      ctx.trackGroupMentions = true
+      state.summary.memberCount = 3
+      const direct = {
+        ...state.summary,
+        id: 'cnv_other',
+        memberCount: 2,
+        lastPostAt: '2027-04-10T12:00:00.000Z'
+      }
+      ctx.memory.conversations.set(room, state)
+      ctx.memory.setList([state.summary, direct])
+      ctx.client.chatBlocks = async () => []
+      ctx.client.chatConversations = async () => [state.summary, direct]
+      ctx.client.chatMembers = async () => []
+      const engine = new ChatEngine({
+        client: ctx.client,
+        userId: ctx.userId,
+        store,
+        trackGroupMentions: true,
+        device: { platform: 'web', name: 'Fixture' }
+      })
+      Object.assign(engine, {
+        context: ctx,
+        memory: ctx.memory,
+        blockPolicyPending: false
+      })
+      return engine
+    })
+    const post: ChatMessage = {
+      conversationId: room,
+      id: newMessageId(),
+      seq: 1,
+      epoch: 1,
+      senderUserId: sender,
+      senderIdentityId: 'cid_test',
+      kind: 'post',
+      targetIds: null,
+      attachmentIds: [],
+      nonce: '',
+      ciphertext: '',
+      signature: '',
+      clearedAt: stamp,
+      createdAt: stamp
+    }
+    try {
+      second.ctx.client.chatMessages = async () => [post]
+      await syncMentionRanks(second.ctx, second.state, false)
+      const order = (engine: ChatEngine): string[] =>
+        groupChats(engine.conversations())[0].chats.map(chat => chat.id)
+      expect(order(tabs[1])).deep.equals(['cnv_other', room])
+      first.state.pendingMentions = new Map([
+        [sender, { id: post.id, sentAt: stamp }]
+      ])
+      await openPending(first.ctx, first.state)
+      expect(order(tabs[0])).deep.equals([room, 'cnv_other'])
+      expect(order(tabs[1])).deep.equals(['cnv_other', room])
+      second.ctx.client.chatMessages = async () => {
+        throw new Error('Current checkpoint must avoid replay')
+      }
+      await tabs[1].refresh()
+      await tabs[1].idle()
+      expect(order(tabs[1])).deep.equals([room, 'cnv_other'])
+    } finally {
+      for (const tab of tabs) tab.stop()
+    }
+  })
+
   it('remembers readable original mentions per sender after deletion, block, reload and cutoff changes', async () => {
     const { ctx, state } = fixture()
     const by = (n: number): string => userIdOfGumbo(n)
@@ -257,6 +344,13 @@ describe('personal conversation rank on this device', () => {
     await openPending(ctx, state)
     expect(errors).length(1)
     expect(state.opened.size).equals(5)
+    expect(item().lastMentionAt).equals(at(2))
+    ctx.memory.blockedUserIds.add(by(3))
+    expect(item().lastMentionAt).equals(at(1))
+    state.summary.hiddenBefore = at(3)
+    expect(item().lastMentionAt).equals(null)
+    ctx.memory.blockedUserIds.clear()
+    state.summary.hiddenBefore = null
     // The original can disappear before the write is retried.
     state.opened.delete('msg_2')
     state.envelopes.delete(2)
