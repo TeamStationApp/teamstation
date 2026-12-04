@@ -13,9 +13,15 @@ export type ClientPasswordCosts = Pick<
   ArgonParameters,
   'memoryKiB' | 'iterations' | 'parallelism'
 >
+/**
+ * Derives a client hash. It hashes `passwordBytes(password)`, the canonical
+ * bytes; `asGiven` hashes `legacyPasswordBytes(password)` instead, for the
+ * legacy forms a sign-in also offers.
+ */
 export type PasswordKdf = (
   password: string,
-  parameters: ArgonParameters
+  parameters: ArgonParameters,
+  options?: { asGiven?: boolean }
 ) => Promise<string>
 
 /** Client policy is adjustable; saved account parameters always take precedence at login. */
@@ -36,6 +42,20 @@ export function asHex(raw: unknown, bytes: number): string {
   return raw
 }
 export const asClientHash = (raw: unknown): string => asHex(raw, 32)
+
+/** A request's legacy client hashes: at most MAX_LEGACY_CLIENT_HASHES, all distinct. */
+export function asLegacyClientHashes(raw: unknown): string[] {
+  if (!Array.isArray(raw))
+    throw new TypeError('Expected a list of client hashes')
+  const hashes = raw.map(asClientHash)
+  if (hashes.length > MAX_LEGACY_CLIENT_HASHES)
+    throw new TypeError(
+      `At most ${MAX_LEGACY_CLIENT_HASHES} legacy client hashes are accepted`
+    )
+  if (new Set(hashes).size !== hashes.length)
+    throw new TypeError('Legacy client hashes must be distinct')
+  return hashes
+}
 export function hexBytes(hex: string): Uint8Array {
   return Uint8Array.from(hex.match(/../g) ?? [], value => parseInt(value, 16))
 }
@@ -106,8 +126,53 @@ export function clientParameters(
   })
 }
 
-/** Identical UTF-8 on Hermes, browsers and Node; lone surrogates become U+FFFD. */
+/**
+ * The bytes every client hashes for a password: the UTF-8 of its NFC form, so
+ * an é typed composed on one device and decomposed on another is the same
+ * password. Identical on Hermes, browsers and Node.
+ */
 export function passwordBytes(password: string): Uint8Array {
+  return legacyPasswordBytes(password.normalize('NFC'))
+}
+
+/** Most legacy hashes a sign-in carries: the NFD form, and the form as entered. */
+export const MAX_LEGACY_CLIENT_HASHES = 2
+
+/**
+ * The forms of a password, other than its NFC form, that a record saved
+ * before passwords were normalized can hold: its NFD form when that differs,
+ * and the password as entered when it is neither. Empty for a password that
+ * has one form (any ASCII password).
+ */
+export function legacyPasswordForms(password: string): string[] {
+  const canonical = password.normalize('NFC')
+  const forms = [password.normalize('NFD'), password]
+  return forms.filter(
+    (form, i) => form !== canonical && forms.indexOf(form) === i
+  )
+}
+
+/**
+ * The client hashes of a password's legacy forms (`legacyPasswordForms`), each
+ * derived from its code points as given, for a sign-in or a change of password
+ * to offer beside the canonical one.
+ */
+export async function legacyClientHashesOf(
+  derive: PasswordKdf,
+  password: string,
+  parameters: ArgonParameters
+): Promise<string[]> {
+  const hashes: string[] = []
+  for (const form of legacyPasswordForms(password))
+    hashes.push(asClientHash(await derive(form, parameters, { asGiven: true })))
+  return hashes
+}
+
+/**
+ * The UTF-8 of a password's code points as given, which every client hashed
+ * before passwords were normalized; lone surrogates become U+FFFD.
+ */
+export function legacyPasswordBytes(password: string): Uint8Array {
   const bytes: number[] = []
   for (const character of password) {
     let c = character.codePointAt(0)!
@@ -180,6 +245,8 @@ const cleanUpdate = asObject({
   clientHash: asClientHash,
   clientParameters: asNewPasswordParameters,
   currentClientHash: asOptional(asClientHash),
+  /** The hashes of the current password's other forms (`legacyPasswordForms`). */
+  currentLegacyClientHashes: asOptional(asLegacyClientHashes, []),
   reset: asOptional(asResetAuthorization)
 })
 export function asPasswordUpdate(raw: unknown): ReturnType<typeof cleanUpdate> {

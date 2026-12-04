@@ -13,7 +13,11 @@ export const testPasswordParameters = clientParameters(
   '000102030405060708090a0b0c0d0e0f',
   testPasswordCosts
 )
-export const testPasswordKdf: PasswordKdf = async (password, parameters) =>
+export const testPasswordKdf: PasswordKdf = async (
+  password,
+  parameters,
+  options
+) =>
   await nativePasswordKdf(
     password,
     parameters,
@@ -26,7 +30,8 @@ export const testPasswordKdf: PasswordKdf = async (password, parameters) =>
         parallelism: p.parallelism,
         hashLength: p.hashLength,
         outputType: 'binary'
-      })
+      }),
+    options?.asGiven === true
   )
 
 /** Shared sign-in for Node-driven browser scenarios; never sends the raw fixture password. */

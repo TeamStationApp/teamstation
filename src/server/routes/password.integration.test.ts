@@ -2,7 +2,10 @@ import { expect } from 'chai'
 import { after, before, beforeEach, describe, it } from 'mocha'
 
 import { TeamStationClient } from '../../common/api'
-import { asArgonParameters } from '../../common/passwordProtocol'
+import {
+  asArgonParameters,
+  legacyPasswordForms
+} from '../../common/passwordProtocol'
 import { userIdOfGumbo } from '../../common/userId'
 import { type AccountHarness, accountHarness } from '../../test/accountHarness'
 import {
@@ -531,7 +534,189 @@ describe('password hashing and email-reset HTTP protocol', function () {
           )
       )
     )
-    expect(replies.filter(r => r.status === 401)).length(10)
+    // Every attempt is charged before it is checked: two are over the
+    // address's limit. The rest are verified like a real account's attempts,
+    // one at a time for the address, so concurrent ones may be told to retry.
     expect(replies.filter(r => r.status === 429)).length(2)
+    expect(replies.filter(r => r.status === 401 || r.status === 503)).length(10)
+    expect(replies.filter(r => r.status === 401).length).at.least(1)
+  })
+
+  it('caps one client spraying unknown addresses, each of which costs a verify', async function () {
+    // Every unknown address now costs an Argon2 verify (a decoy), so the cap
+    // on a client's attempts across every address is what bounds the work.
+    // The app trusts its loopback proxy's X-Forwarded-For for the client, as
+    // production's does (src/server/index.ts).
+    this.timeout(240000)
+    const proxied = await accountHarness(undefined, app => {
+      app.set('trust proxy', 'loopback')
+    })
+    try {
+      const attempt = async (client: string, email: string): Promise<number> =>
+        (
+          await fetch(proxied.origin + '/api/v1/auth/password', {
+            method: 'POST',
+            headers: {
+              'content-type': 'application/json',
+              'x-forwarded-for': client
+            },
+            body: JSON.stringify({ email, clientHash: proof })
+          })
+        ).status
+      let refusedAt = -1
+      for (let i = 0; i < 80 && refusedAt < 0; i++) {
+        const status = await attempt('203.0.113.9', `spray-${i}@example.com`)
+        if (status === 429) refusedAt = i
+        else expect(status, `address ${i}`).equals(401)
+      }
+      // Refused within the client's cap (50 an hour), though each address
+      // was tried once, far under its own limit.
+      expect(refusedAt).within(1, 50)
+      const byClient = await proxied.db
+        .selectFrom('rate_events')
+        .select('id')
+        .where('scope', '=', 'password.ip')
+        .where('key', '=', '203.0.113.9')
+        .execute()
+      expect(byClient).length(refusedAt)
+      // Another client is not held up by it.
+      expect(await attempt('203.0.113.10', 'spray-x@example.com')).equals(401)
+    } finally {
+      await proxied.close()
+    }
+  })
+
+  describe('passwords with more than one Unicode form', () => {
+    const composed = 'Accent parity 9 \u00e9'
+    const decomposed = 'Accent parity 9 e\u0301'
+    const withRecordOf = async (hash: string): Promise<string> => {
+      const record = await createPasswordRecord(hash, testPasswordParameters)
+      await h.db
+        .updateTable('users')
+        .set({ password_hash: record })
+        .where('id', '=', userIdOfGumbo(101))
+        .execute()
+      return record
+    }
+    const legacyHashOf = async (password: string): Promise<string> =>
+      await testPasswordKdf(password, testPasswordParameters, { asGiven: true })
+    const canonicalHashOf = async (password: string): Promise<string> =>
+      await testPasswordKdf(password, testPasswordParameters)
+    const post = async (body: Record<string, unknown>): Promise<Response> =>
+      await fetch(h.origin + '/api/v1/auth/password', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ email: 'alex@example.com', ...body })
+      })
+    const client = (): TeamStationClient =>
+      new TeamStationClient({
+        baseUrl: h.origin + '/api/v1',
+        passwordKdf: testPasswordKdf
+      })
+    const charged = async (): Promise<number> =>
+      (
+        await h.db
+          .selectFrom('rate_events')
+          .select('id')
+          .where('scope', '=', 'password.address')
+          .where('key', '=', 'alex@example.com')
+          .execute()
+      ).length
+
+    it('signs in a decomposed record from either form, then holds the canonical one', async () => {
+      expect(legacyPasswordForms(composed)).deep.equals([decomposed])
+      // Saved by a client that hashed the code points as typed (NFD).
+      const legacy = await withRecordOf(await legacyHashOf(decomposed))
+      expect(
+        (await client().signInWithPassword('alex@example.com', composed)).user
+          .id
+      ).equals(userIdOfGumbo(101))
+      const upgraded = await stored()
+      expect(upgraded).not.equals(legacy)
+      expect(readPasswordRecord(upgraded)!.client).deep.equals(
+        readPasswordRecord(legacy)!.client
+      )
+      // Canonical now: the canonical hash alone signs in, the legacy one no longer.
+      const canonical = await canonicalHashOf(composed)
+      expect((await post({ clientHash: canonical })).status).equals(200)
+      expect(
+        (await post({ clientHash: await legacyHashOf(decomposed) })).status
+      ).equals(401)
+      // Typed decomposed later, it is the same password.
+      expect(
+        (await client().signInWithPassword('alex@example.com', decomposed)).user
+          .id
+      ).equals(userIdOfGumbo(101))
+      expect(await stored()).equals(upgraded)
+    })
+
+    it('charges every candidate before checking, and upgrades nothing it refuses', async () => {
+      const legacy = await withRecordOf(await legacyHashOf(decomposed))
+      const wrong = await post({
+        clientHash: 'ab'.repeat(32),
+        legacyClientHashes: ['cd'.repeat(32), 'ef'.repeat(32)]
+      })
+      expect(wrong.status).equals(401)
+      expect(await charged()).equals(3)
+      expect(
+        (
+          await post({
+            clientHash: 'ab'.repeat(32),
+            legacyClientHashes: ['cd'.repeat(32), 'cd'.repeat(32)]
+          })
+        ).status
+      ).equals(400)
+      // A disabled account: the matching legacy hash is refused, the record kept.
+      await h.db
+        .updateTable('users')
+        .set({ login_enabled: false })
+        .where('id', '=', userIdOfGumbo(101))
+        .execute()
+      const matching = {
+        clientHash: await canonicalHashOf(composed),
+        legacyClientHashes: [await legacyHashOf(decomposed)]
+      }
+      expect((await post(matching)).status).equals(401)
+      expect(await stored()).equals(legacy)
+      await h.db
+        .updateTable('users')
+        .set({ login_enabled: true })
+        .where('id', '=', userIdOfGumbo(101))
+        .execute()
+      // Rate-limited (the window filled one attempt at a time): refused
+      // before any check, the record kept.
+      let limited: Response | undefined
+      for (let i = 0; i < 40 && limited == null; i++) {
+        const response = await post({ clientHash: 'ab'.repeat(32) })
+        if (response.status === 429) limited = response
+      }
+      expect(limited?.status).equals(429)
+      expect((await post(matching)).status).equals(429)
+      expect(await stored()).equals(legacy)
+    })
+
+    it("accepts the current password's legacy hash when changing it", async () => {
+      await withRecordOf(await legacyHashOf(decomposed))
+      const signedIn = new TeamStationClient({
+        baseUrl: h.origin + '/api/v1',
+        token: h.tokens.get(101),
+        passwordKdf: testPasswordKdf,
+        passwordTargetMs: 1
+      })
+      await signedIn.setAccountPassword(
+        'new lowercase passphrase',
+        composed,
+        undefined,
+        Promise.resolve(testPasswordCosts)
+      )
+      expect(
+        (
+          await client().signInWithPassword(
+            'alex@example.com',
+            'new lowercase passphrase'
+          )
+        ).user.id
+      ).equals(userIdOfGumbo(101))
+    })
   })
 })
