@@ -2,13 +2,13 @@ import assert from 'node:assert/strict'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 
+import { navTabCss } from '../../e2e/rigs/app/navTab'
 import { recordBrowserCoverage } from '../../e2e/rigs/browserCoverage'
 import {
   type BrowserSession,
   browserSession,
   maestro
 } from '../../e2e/rigs/refinementsMaestro'
-import { navTabCss } from '../test/navTab.e2e'
 import { tessFixture } from '../test/tessFixture'
 
 /**

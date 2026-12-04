@@ -3,12 +3,12 @@ import assert from 'node:assert/strict'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
+import { navTab } from '../../../e2e/rigs/app/navTab'
 import {
   flatten,
   maestroClient,
   type MaestroDevice
 } from '../../test/chat117Maestro.e2e'
-import { navTab } from '../../test/navTab.e2e'
 import { dismissNotificationAskOn } from '../../test/notificationAsk'
 
 const required = (name: string): string => {

@@ -23,7 +23,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 
-import { navTab } from '../../../src/test/navTab.e2e'
+import { navTab } from '../../../e2e/rigs/app/navTab'
 
 const APP_ID = 'app.teamstation.app'
 const FIXTURE_FILE =

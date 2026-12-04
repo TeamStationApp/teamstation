@@ -6,7 +6,6 @@ import { PNG } from 'pngjs'
 
 import type { NavTabId } from '../../../src/app/components/tabBarModel'
 import { TeamStationClient } from '../../../src/common/api'
-import { navTab, navTabId, navTabSelected } from '../../../src/test/navTab.e2e'
 import { testPasswordKdf } from '../../../src/test/passwordFixtures'
 import { launchAppFresh } from '../../core/cloudPhone'
 import { type FixtureAccount, signInWithPassword } from '../../core/fixtures'
@@ -16,6 +15,7 @@ import { BlockedError } from '../../core/result'
 import type { E2eContext } from '../../core/spec'
 import { clearSignInLimits, flatten, type Node } from '../coach/coachApp'
 import { DEVELOP_APP } from '../coach/coachAppLegacy'
+import { navTab, navTabId, navTabSelected } from './navTab'
 import { setServer } from './setServer'
 
 /** Launch the signed-in simulator with the same renderer after visiting Settings. */

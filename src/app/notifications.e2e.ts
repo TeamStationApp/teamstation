@@ -12,6 +12,7 @@ import puppeteer, {
   type Page
 } from 'puppeteer'
 
+import { navTabCss } from '../../e2e/rigs/app/navTab'
 import { TeamStationClient } from '../common/api'
 import { makeId } from '../common/ids'
 import type { ChatRead, ChatWake, EventReminder } from '../common/push'
@@ -25,7 +26,6 @@ import { dueReminders } from '../server/push/rsvpReminders'
 import type { ServerConfig } from '../server/serverConfig'
 import { recordUmpireDigests } from '../server/umpires/notices'
 import { readSeedTable, type SeedTablePerson } from '../test/chatSeedTable'
-import { navTabCss } from '../test/navTab.e2e'
 import { ChatEngine } from './chat/engine/engine'
 import type { ChatKeyRecord } from './chat/keyRecord'
 import { askedKey, switchesKey } from './platform/notificationSwitches'

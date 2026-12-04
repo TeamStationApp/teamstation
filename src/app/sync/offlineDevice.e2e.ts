@@ -57,8 +57,8 @@ import { promisify } from 'node:util'
 
 import { PNG } from 'pngjs'
 
+import { navTab } from '../../../e2e/rigs/app/navTab'
 import { hashEmailCode } from '../../server/auth/tokens'
-import { navTab } from '../../test/navTab.e2e'
 
 /**
  * The commands that reach the seat and the phone's network: an untracked

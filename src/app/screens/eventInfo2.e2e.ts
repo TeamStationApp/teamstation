@@ -8,6 +8,7 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { sql } from 'kysely'
 import type { Browser as CoverageBrowser } from 'puppeteer'
 
+import { navTabCss } from '../../../e2e/rigs/app/navTab'
 import { asEventInfo } from '../../common/eventInfo'
 import { eventArrivalTime, eventHeroLines } from '../../common/eventTime'
 import type { GameRequestTerms } from '../../common/gameApprovals'
@@ -24,7 +25,6 @@ import {
   pointInMapFrame,
   waitInMapFrame
 } from '../../test/mapFrameProbe'
-import { navTabCss } from '../../test/navTab.e2e'
 import { dismissNotificationAskOn } from '../../test/notificationAsk'
 
 interface Browser {

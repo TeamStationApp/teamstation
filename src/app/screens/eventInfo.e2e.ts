@@ -8,6 +8,7 @@ import { basename, join, resolve } from 'node:path'
 import { sql } from 'kysely'
 import type { Browser as CoverageBrowser } from 'puppeteer'
 
+import { navTabCss } from '../../../e2e/rigs/app/navTab'
 import { makeId } from '../../common/ids'
 import { userIdOfGumbo } from '../../common/userId'
 import { SESSION_COOKIE } from '../../server/auth/tokens'
@@ -18,7 +19,6 @@ import {
   pointInMapFrame,
   waitInMapFrame
 } from '../../test/mapFrameProbe'
-import { navTabCss } from '../../test/navTab.e2e'
 
 /** An RSVP pill's test id, by the fixture person's legacy number. */
 const rsvpId = (gumbo: number): string => `event-rsvp-${userIdOfGumbo(gumbo)}`

@@ -4,6 +4,7 @@ import { readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { navTab } from '../../../e2e/rigs/app/navTab'
 import {
   log,
   maestro,
@@ -17,7 +18,6 @@ import {
   navigationControl,
   signInWithFixturePassword
 } from '../../test/navigationControl.e2e'
-import { navTab } from '../../test/navTab.e2e'
 
 /**
  * Pushed screens, the scoring cover, drags back and pill pages on a real phone,

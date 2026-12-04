@@ -1,11 +1,11 @@
 import { strict as assert } from 'node:assert'
 
-import { navTab } from '../../../../src/test/navTab.e2e'
 import { dismissNotificationAskOn } from '../../../../src/test/notificationAsk'
 import { isHubDevice } from '../../../core/maestro'
 import { iosIsSimulator } from '../../../core/prepare'
 import { defineE2e } from '../../../core/spec'
 import { boxOf, flatten, prove } from '../../../rigs/app/keyboardDock'
+import { navTab } from '../../../rigs/app/navTab'
 import { setServer } from '../../../rigs/app/setServer'
 import {
   chatFixture,

@@ -38,6 +38,14 @@ export const EXCUSED: Record<string, Record<string, string>> = {
       'Tess plays no stream of her own. The only video beside her is a generated clip whose element and clock she must leave alone, which those scenarios read directly; whether its picture moves belongs to the video category.',
     'no-audio':
       'Tess plays no sound: her clip has no audio track, and her only audio is the microphone going in, whose loss socket-drop and push-to-talk cover.'
+  },
+  umpires: {
+    'frozen-video':
+      "umpires' scenarios have no stream: the umpire pages play no video.",
+    'no-audio':
+      "umpires' scenarios have no audio: the umpire pages play no sound.",
+    'app-crash':
+      "umpires' scenarios run only in the browser (web-chromium), and app-crash needs a native app."
   }
 }
 

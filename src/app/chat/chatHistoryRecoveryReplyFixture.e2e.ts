@@ -8,8 +8,8 @@ import { DatabaseSync } from 'node:sqlite'
 
 import { executablePath } from 'puppeteer'
 
+import { navTabCss } from '../../../e2e/rigs/app/navTab'
 import { readSeedTable } from '../../test/chatSeedTable'
-import { navTabCss } from '../../test/navTab.e2e'
 import { dismissNotificationAskOn } from '../../test/notificationAsk'
 
 interface Device {

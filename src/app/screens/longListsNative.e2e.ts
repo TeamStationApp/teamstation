@@ -3,6 +3,7 @@ import { execFileSync, spawn } from 'node:child_process'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
+import { navTab } from '../../../e2e/rigs/app/navTab'
 import {
   turnWheel,
   wheelAt,
@@ -27,7 +28,6 @@ import {
   navigationControl,
   signInWithFixturePassword
 } from '../../test/navigationControl.e2e'
-import { navTab } from '../../test/navTab.e2e'
 import { dismissNotificationAskOn } from '../../test/notificationAsk'
 
 /**

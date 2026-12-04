@@ -1,4 +1,11 @@
-import { type NavTabId, navTabId } from '../app/components/tabBarModel'
+/**
+ * The app's tab bar by tab id, as a test taps and checks it: moved from
+ * src/test/navTab.e2e.ts with the legacy suite's end.
+ */
+import {
+  type NavTabId,
+  navTabId
+} from '../../../src/app/components/tabBarModel'
 
 export { navTabId }
 

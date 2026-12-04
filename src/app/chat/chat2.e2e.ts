@@ -30,6 +30,7 @@ import {
   requireAfterArchive,
   sourceBinding
 } from '../../../e2e/fixtures/chat2Fixture'
+import { navTabId } from '../../../e2e/rigs/app/navTab'
 import {
   androidScopedBounds,
   exactText,
@@ -53,7 +54,6 @@ import { blobLength } from '../../common/chatCrypto/stream'
 import { HttpError } from '../../common/errors'
 import { gumboOfUserId } from '../../common/userId'
 import { Chat2UI } from '../../test/chat2Ui'
-import { navTabId } from '../../test/navTab.e2e'
 import {
   decodeRaster,
   type Raster,

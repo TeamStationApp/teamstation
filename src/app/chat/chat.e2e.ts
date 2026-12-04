@@ -9,10 +9,10 @@ import { after, afterEach, describe, it } from 'mocha'
 import { Pool } from 'pg'
 import puppeteer, { type Browser, type Page } from 'puppeteer'
 
+import { navTabCss } from '../../../e2e/rigs/app/navTab'
 import { presignGetUrl } from '../../server/media/presign'
 import type { retainedBrowserAction } from '../../test/chatBrowserLegacyActions.e2e'
 import { readSeedTable } from '../../test/chatSeedTable'
-import { navTabCss } from '../../test/navTab.e2e'
 import { dismissNotificationAsk } from '../../test/notificationAsk'
 
 /**

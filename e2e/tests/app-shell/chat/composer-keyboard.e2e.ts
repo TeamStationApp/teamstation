@@ -1,6 +1,5 @@
 import { expect } from 'chai'
 
-import { navTabId } from '../../../../src/test/navTab.e2e'
 import { defineHarness } from '../../../core/spec'
 import {
   aboveKeyboard,
@@ -13,6 +12,7 @@ import {
   platformOf,
   typeKeys
 } from '../../../rigs/app/keyboardDock'
+import { navTabId } from '../../../rigs/app/navTab'
 import { pointAtStack } from '../../../rigs/app/pointAtStack'
 
 /** The conversation's composer, where it rests. */

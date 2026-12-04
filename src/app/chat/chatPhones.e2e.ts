@@ -44,9 +44,9 @@ import puppeteer, {
   type Page
 } from 'puppeteer'
 
+import { navTabId } from '../../../e2e/rigs/app/navTab'
 import { chatRowText } from '../../test/chatRows'
 import { readSeedTable } from '../../test/chatSeedTable'
-import { navTabId } from '../../test/navTab.e2e'
 import { dismissNotificationAskOn } from '../../test/notificationAsk'
 
 interface Device {

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { mkdir } from 'node:fs/promises'
 import { resolve } from 'node:path'
 
+import { navTabCss } from '../../../e2e/rigs/app/navTab'
 import { verifyWebTransparency } from '../../../e2e/rigs/app/tabBarContrast'
 import { verifyWebTabLabels } from '../../../e2e/rigs/app/tabBarLayout'
 import {
@@ -24,7 +25,6 @@ import {
   navigationFixture,
   type OwnedNavigationFixture
 } from '../../test/navigationFixture.e2e'
-import { navTabCss } from '../../test/navTab.e2e'
 const artifacts = process.env.TS_NAVBAR_ARTIFACTS
 if (artifacts == null) throw new Error('Supply TS_NAVBAR_ARTIFACTS')
 const before = process.argv.includes('before')

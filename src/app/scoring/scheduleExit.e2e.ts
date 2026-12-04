@@ -9,7 +9,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
 
-import { navTab } from '../../test/navTab.e2e'
+import { navTab } from '../../../e2e/rigs/app/navTab'
 
 interface Element {
   text?: string

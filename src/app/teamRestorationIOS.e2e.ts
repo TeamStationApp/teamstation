@@ -4,8 +4,8 @@ import { join } from 'node:path'
 
 import { expect } from 'chai'
 
+import { navTabId } from '../../e2e/rigs/app/navTab'
 import { log, maestro } from '../../e2e/rigs/refinementsMaestro'
-import { navTabId } from '../test/navTab.e2e'
 
 interface Node {
   type?: string

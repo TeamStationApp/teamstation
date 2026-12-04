@@ -1,4 +1,4 @@
-import { navTabId } from '../../src/test/navTab.e2e'
+import { navTabId } from '../../e2e/rigs/app/navTab'
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import {

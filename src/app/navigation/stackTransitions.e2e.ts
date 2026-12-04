@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path'
 
 import type { Page } from 'puppeteer'
 
+import { navTabCss } from '../../../e2e/rigs/app/navTab'
 import {
   browserSession,
   contains,
@@ -21,7 +22,6 @@ import {
   navigationFixture,
   type OwnedNavigationFixture
 } from '../../test/navigationFixture.e2e'
-import { navTabCss } from '../../test/navTab.e2e'
 import { stackBrowserCoverage } from '../../test/stackBrowserCoverage'
 import { seedStack } from '../../test/stackTransitionsSeed'
 

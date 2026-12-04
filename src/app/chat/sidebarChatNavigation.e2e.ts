@@ -4,6 +4,7 @@ import { mkdir } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { promisify } from 'node:util'
 
+import { navTabCss } from '../../../e2e/rigs/app/navTab'
 import {
   type BrowserSession,
   browserSession,
@@ -16,7 +17,6 @@ import {
   navigationFixture,
   type OwnedNavigationFixture
 } from '../../test/navigationFixture.e2e'
-import { navTabCss } from '../../test/navTab.e2e'
 import { dismissNotificationAskOn } from '../../test/notificationAsk'
 import { tessFixture } from '../../test/tessFixture'
 import { sharedChromeReturnsToChat } from './chat2.e2e'

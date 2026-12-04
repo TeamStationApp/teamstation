@@ -64,6 +64,7 @@ import { execFileSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 
+import { navTabCss, navTabId } from '../../../e2e/rigs/app/navTab'
 import {
   turnWheel,
   wheelAt,
@@ -72,7 +73,6 @@ import {
 } from '../../../e2e/rigs/iosWheel'
 import { TeamStationClient } from '../../common/api'
 import { readSeedTable, type SeedTablePerson } from '../../test/chatSeedTable'
-import { navTabCss, navTabId } from '../../test/navTab.e2e'
 import { dismissNotificationAskOn } from '../../test/notificationAsk'
 import { testPasswordKdf } from '../../test/passwordFixtures'
 import { lstrings } from '../locales/strings'
