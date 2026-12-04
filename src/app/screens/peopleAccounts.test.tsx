@@ -188,6 +188,76 @@ describe('account selection screen', () => {
       Keyboard.addListener = listen
     }
   })
+  for (const [os, event] of [
+    ['ios', 'keyboardWillChangeFrame'],
+    ['web', 'keyboardDidShow']
+  ] as const) {
+    it(`keeps the results open and re-bounds them when the keyboard frame changes on ${os}`, async () => {
+      const originalOS = Platform.OS
+      const getDimensions = Dimensions.get.bind(Dimensions)
+      const metrics = Keyboard.metrics?.bind(Keyboard)
+      const listen = Keyboard.addListener.bind(Keyboard)
+      const callbacks = new Map<string, (event: any) => void>()
+      Object.defineProperty(Platform, 'OS', { value: os, configurable: true })
+      Dimensions.get = () => ({
+        width: 375,
+        height: 667,
+        scale: 1,
+        fontScale: 1
+      })
+      Keyboard.metrics = () => ({
+        screenX: 0,
+        screenY: 180,
+        width: 375,
+        height: 300
+      })
+      Keyboard.addListener = ((
+        name: string,
+        callback: (event: any) => void
+      ) => {
+        callbacks.set(name, callback)
+        return {
+          remove() {
+            callbacks.delete(name)
+          }
+        }
+      }) as typeof Keyboard.addListener
+      try {
+        await mount(
+          <AddPeopleScreen
+            client={client()}
+            group={group}
+            scopeName="Demo"
+            onDone={() => {}}
+            onCancel={() => {}}
+          />
+        )
+        await fill('Search users', 'M')
+        await settle()
+        const panel = (): HTMLElement | null =>
+          document.querySelector('[data-testid="account-search-results"]')
+        expect(Number.parseFloat(panel()!.style.maxHeight)).equals(168)
+        // The keyboard's own strip can change its frame after the last key,
+        // with the field where it was: the results stay, bounded above it.
+        await act(async () => {
+          callbacks.get(event)!({ endCoordinates: { screenY: 140 } })
+        })
+        await settle()
+        expect(panel()).not.equals(null)
+        expect(find('Select Mookie B')).not.equals(undefined)
+        expect(Number.parseFloat(panel()!.style.maxHeight)).equals(128)
+      } finally {
+        await unmount()
+        Object.defineProperty(Platform, 'OS', {
+          value: originalOS,
+          configurable: true
+        })
+        Dimensions.get = getDimensions
+        Keyboard.metrics = metrics
+        Keyboard.addListener = listen
+      }
+    })
+  }
   it('selects multiple accounts, excludes selections, removes them and submits pills alone', async () => {
     const api = client()
     const sent: string[] = []

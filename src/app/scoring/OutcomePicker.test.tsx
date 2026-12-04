@@ -188,6 +188,89 @@ describe('ball-in-play outcome menu', function () {
       document.elementsFromPoint = hitTest
     }
   })
+  it('keeps the submenu open across a row a diagonal crosses on its way, and closes it once the pointer rests there', async function () {
+    const chosen: string[] = []
+    await mount(outcome => {
+      chosen.push(outcome)
+    })
+    // Save the host method solely for restoration.
+    // eslint-disable-next-line @typescript-eslint/unbound-method
+    const hitTest = document.elementsFromPoint
+    let hit: Element[] = []
+    document.elementsFromPoint = () => hit
+    const pointer = async (
+      type: string,
+      x: number,
+      y: number
+    ): Promise<void> => {
+      await act(async () => {
+        const event = new window.MouseEvent(type, {
+          bubbles: true,
+          button: 0,
+          clientX: x,
+          clientY: y
+        })
+        Object.defineProperty(event, 'pointerId', { value: 1 })
+        button('Swing in Play').dispatchEvent(event)
+      })
+    }
+    const outPanelAt = (): void => {
+      // The submenu to the main panel's left: its near edge at x 600.
+      const panel = new window.DOMRect(400, 600, 200, 260)
+      button('Batter Out options').getBoundingClientRect = () => panel
+    }
+    try {
+      await pointer('pointerdown', 900, 800)
+      await pointer('pointermove', 900, 700)
+      hit = [button('Batter Out')]
+      await pointer('pointermove', 900, 680)
+      outPanelAt()
+      // Down and left towards Ground Out, across Single.
+      hit = [button('Single')]
+      await pointer('pointermove', 850, 700)
+      expect(button('Ball Caught')).not.equals(null)
+      hit = [button('Ground Out')]
+      await pointer('pointermove', 580, 700)
+      await pointer('pointerup', 580, 700)
+      expect(chosen).deep.equals(['Ground Out'])
+
+      // Resting on a crossed row: once the grace runs out, the submenu goes.
+      await click('Swing in Play')
+      hit = []
+      await pointer('pointerdown', 900, 800)
+      await pointer('pointermove', 900, 700)
+      hit = [button('Batter Out')]
+      await pointer('pointermove', 900, 680)
+      outPanelAt()
+      hit = [button('Single')]
+      await pointer('pointermove', 850, 700)
+      expect(button('Ball Caught')).not.equals(null)
+      const until = Date.now() + 2000
+      while (document.querySelector('[aria-label="Ball Caught"]') != null) {
+        expect(Date.now(), 'the submenu outlived its grace').lessThan(until)
+        await act(async () => {
+          await new Promise(resolve => setTimeout(resolve, 20))
+        })
+      }
+      await pointer('pointerup', 850, 700)
+      expect(chosen).deep.equals(['Ground Out', 'Single'])
+
+      // A row reached heading away from the submenu closes it at once.
+      await click('Swing in Play')
+      hit = []
+      await pointer('pointerdown', 900, 800)
+      await pointer('pointermove', 900, 700)
+      hit = [button('Batter Out')]
+      await pointer('pointermove', 900, 680)
+      outPanelAt()
+      hit = [button('Single')]
+      await pointer('pointermove', 900, 640)
+      expect(document.querySelector('[aria-label="Ball Caught"]')).equals(null)
+      await pointer('pointercancel', 900, 640)
+    } finally {
+      document.elementsFromPoint = hitTest
+    }
+  })
 })
 
 const px = (value: string): number => Number.parseFloat(value)

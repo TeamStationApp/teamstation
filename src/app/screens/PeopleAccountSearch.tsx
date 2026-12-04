@@ -91,12 +91,16 @@ export function PeopleAccountSearch({
   }, [isOpen, close])
   useEffect(() => {
     // The portal is outside keyboard avoidance. Keep its available height even
-    // when the keyboard opened before the first query.
+    // when the keyboard opened before the first query. A frame change keeps
+    // open results, moved to the field: iOS changes the frame after a typed
+    // key, when the keyboard's suggestion strip updates.
     const shown = Keyboard.addListener(
       Platform.OS === 'ios' ? 'keyboardWillChangeFrame' : 'keyboardDidShow',
       event => {
         setKeyboardTop(event.endCoordinates.screenY)
-        close()
+        field.current?.measureInWindow((x, y, width, height) => {
+          setAnchor(open => (open == null ? open : { x, y, width, height }))
+        })
       }
     )
     const hidden = Keyboard.addListener(
