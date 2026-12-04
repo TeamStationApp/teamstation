@@ -13,6 +13,34 @@ const WINDOW_LABEL = 'Pitch window (before and after):'
 const nodes = (n: any): any[] => [n, ...(n.children ?? []).flatMap(nodes)]
 
 /**
+ * Scrolls down until `text` shows, for as long as each scroll brings it
+ * closer: the settings page is long, and how far one scroll goes differs
+ * from phone to phone.
+ */
+async function scrollDownTo(m: any, text: string): Promise<void> {
+  const wanted = new RegExp(text, 's')
+  let last = Infinity
+  for (;;) {
+    try {
+      await m.scrollUntilVisible({
+        element: { text },
+        direction: 'DOWN',
+        timeout: 15000
+      })
+      return
+    } catch (error) {
+      const y: number | undefined = nodes(await m.hierarchy()).find(node =>
+        [node.text, node.accessibilityText].some(
+          said => typeof said === 'string' && wanted.test(said)
+        )
+      )?.bounds?.y
+      if (y == null || y >= last) throw error
+      last = y
+    }
+  }
+}
+
+/**
  * The node administrator sets the radar's pitch window on Node
  * Administration in Safari on an iPhone, where the window's wheel is one
  * adjustable element: each tap on its lower part turns it a step. Saved, the
@@ -53,11 +81,7 @@ export default defineHarness({
       const settings = await api.nodeSettings()
       try {
         const m = await openSignedIn(ctx, '/node')
-        await m.scrollUntilVisible({
-          element: { text: '^Radar pitch window:.*' },
-          direction: 'DOWN',
-          timeout: 15000
-        })
+        await scrollDownTo(m, '^Radar pitch window:.*')
         await ctx.checkpoint('radar-row', {
           expect: [{ text: '^Radar pitch window:.*' }],
           golden: {}
