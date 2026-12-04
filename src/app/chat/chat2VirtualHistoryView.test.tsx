@@ -1298,21 +1298,23 @@ describe('web chat search in virtualized history', function () {
       )
     const restingBottom = controlBottom()
     const select = async (id: string): Promise<void> => {
+      const before = pages
+      const highlighted = (): boolean =>
+        (host!.querySelector<HTMLElement>(
+          '[data-testid="chat-message-' + id + '"]'
+        )?.style.backgroundColor ?? '') !== ''
       await act(async () => {
         owner.search.pick('cnv_1', id)
         await wait()
       })
-      if (id === 'msg_130' && pages === 1) await reportLayout()
+      if (pages > before) await reportLayout()
       const desired = Math.max(0, layout.rowTop(id) + ROW - (VIEWPORT - 72))
-      await settle(() => Math.abs(layout.scrollTop() - desired) < 2)
+      await settle(
+        () => highlighted() && Math.abs(layout.scrollTop() - desired) < 2
+      )
       expect(layout.scrollTop(), id).closeTo(desired, 2)
       expect(controlBottom()).equals(restingBottom + ROW)
-      const bubble = host!.querySelector<HTMLElement>(
-        '[data-testid="chat-message-' + id + '"]'
-      )
-      expect(bubble?.style.backgroundColor, id + ' highlighted')
-        .to.be.a('string')
-        .and.not.equals('')
+      expect(highlighted(), id + ' highlighted').equals(true)
     }
     await select('msg_130')
     expect(pages).equals(1)
