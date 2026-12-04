@@ -48,6 +48,7 @@ describe('API traffic budgets', () => {
       ['GET', '/leagues/one/sponsors', 'ordinary'],
       ['PUT', '/Node/Sponsor-Sample/', 'expensive'],
       ['GET', '/leagues/one/schedule-previews/latest', 'expensive'],
+      ['POST', '/leagues/one/schedule-clearings', 'expensive'],
       ['POST', '/leagues/one/practice-previews/preparations', 'expensive'],
       ['PUT', '/practice-previews/one/result', 'expensive'],
       ['POST', '/me/tess/changes/one/confirm', 'expensive'],
