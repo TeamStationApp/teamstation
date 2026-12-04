@@ -899,6 +899,61 @@
       "file": "e2e/tests/account/password/native-form.e2e.ts"
     },
     {
+      "id": "account/password/native-form#unicode-password-pasted-decomposed",
+      "title": "The app's password form checks a new password as it is typed, and saves one the server accepts",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/AccountScreen.tsx",
+        "src/app/components/NewPasswordFields.tsx",
+        "src/app/platform/passwordKdf.native.ts",
+        "src/app/platform/passwordKdfNative.ts",
+        "src/common/passwordCalibration.ts",
+        "src/common/passwordProtocol.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "team-with-roster"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "user",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "user",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 5,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "account/password/native-form",
+      "file": "e2e/tests/account/password/native-form.e2e.ts"
+    },
+    {
       "id": "account/password/native-parity#pasted",
       "title": "The iOS app hashes the bytes of a non-ASCII password that every other client hashes for it",
       "kind": "e2e",

@@ -253,6 +253,12 @@ export default defineHarness({
     'unicode-password-pasted': async ctx => {
       await unicodeRow(ctx, 'Argon2 parity: \u00e9\u{1F600}', 'pasted')
     },
+    // A decomposed password (é as e U+0301), pasted, as one copied from
+    // somewhere that keeps the decomposed form: the phone saves its NFC form,
+    // which signs in from Node however the password is typed.
+    'unicode-password-pasted-decomposed': async ctx => {
+      await unicodeRow(ctx, 'Argon2 parity: e\u0301', 'pasted')
+    },
     'preparing-while-typing': async ctx => {
       // The form calibrates the device's costs as it opens: the line shows
       // until that ends, a few seconds on a phone. A cloud phone's every read
