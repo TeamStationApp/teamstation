@@ -146,21 +146,37 @@ export function TextField(props: TextFieldProps): React.ReactElement {
               paddingVertical: theme.rem(0.75),
               textAlignVertical: 'top'
             },
-            value !== '' && styles.inputWithClear,
+            // Room for the Clear disc whether or not it shows, so the first
+            // key never relayouts the field: iOS dropped the keys typed while
+            // the field changed size under them.
+            props.locked !== true && styles.inputWithClear,
             focused && styles.inputFocused,
             error != null && styles.inputError,
             props.locked === true && styles.inputLocked
           ]}
         />
-        {value !== '' && props.locked !== true && (
+        {props.locked !== true && (
+          // Always mounted, so typing never adds or removes a view beside the
+          // field; while the field is empty it is invisible, untouchable and
+          // out of the accessibility tree.
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={`Clear ${label}`}
-            disabled={props.disabled}
+            accessibilityElementsHidden={value === ''}
+            importantForAccessibility={
+              value === '' ? 'no-hide-descendants' : 'auto'
+            }
+            aria-hidden={value === ''}
+            pointerEvents={value === '' ? 'none' : 'auto'}
+            disabled={props.disabled === true || value === ''}
             onPress={() => {
               onChangeText('')
             }}
-            style={({ pressed }) => [styles.clear, pressed && styles.pressed]}
+            style={({ pressed }) => [
+              styles.clear,
+              value === '' && styles.clearHidden,
+              pressed && styles.pressed
+            ]}
           >
             <ButtonIcon
               name="close"
@@ -210,6 +226,9 @@ const getStyles = cacheStyles((theme: Theme) => ({
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: theme.clearIconBackgroundColor
+  },
+  clearHidden: {
+    opacity: 0
   },
   pressed: {
     opacity: 0.6
