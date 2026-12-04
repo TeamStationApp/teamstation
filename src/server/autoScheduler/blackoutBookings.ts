@@ -1,4 +1,3 @@
-import { seasonZones } from '../../common/autoScheduler/seasonZones'
 import type {
   EngineBooking,
   EngineField,
@@ -42,7 +41,9 @@ export function blackoutBookings(
             size: null,
             fieldId,
             teamIds,
-            ...(fieldId === null ? { holdsManager: false } : {})
+            ...(fieldId === null
+              ? { holdsManager: false, fieldTimezone: zone }
+              : {})
           })
       }
     }
@@ -57,9 +58,11 @@ export function blackoutBookings(
       []
     )
   }
+  // A participant may also play in another selected season on a different field.
+  const zones = new Set(fields.map(field => field.availability.timezone))
   for (const season of seasons) {
     const teamIds = [...season.participants, ...season.exhibitionTeams]
-    for (const zone of seasonZones(fields, season.settings))
+    for (const zone of zones)
       add(
         season.settings.timedBlackouts ?? [],
         zone,

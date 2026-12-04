@@ -1,6 +1,8 @@
 import { expect } from 'chai'
 import { it } from 'mocha'
 
+import { buildContext } from '../../common/autoScheduler/context'
+import { TeamAvailability } from '../../common/autoScheduler/feasibility'
 import { field, input, season } from '../../common/autoScheduler/fixtures.test'
 import { blackoutBookings } from './blackoutBookings'
 import { ruleContext } from './placementChecks'
@@ -67,6 +69,62 @@ it('sends field and participant holds for in-range spans and rechecks a season c
   expect(ruleProblem(checked, ruleContext(snap, []))).equals(
     'A team already plays at this time.'
   )
+})
+
+it('checks the season’s wall-clock closure only in the field’s time zone', () => {
+  const date = '2027-03-06'
+  const fields = [field({ id: 'east' }), field({ id: 'west' })]
+  fields[0].availability.timezone = 'America/New_York'
+  fields[1].availability.timezone = 'America/Los_Angeles'
+  const division = season({
+    fieldIds: fields.map(f => f.id),
+    timedBlackouts: [{ date, start: '09:00', end: '10:00' }],
+    startsOn: date,
+    endsOn: date
+  })
+  const bookings = blackoutBookings(fields, [division])
+  const engine = { ...input(), seasons: [division], fields, bookings }
+  const snap: Snapshot = {
+    engine,
+    existing: 'workAround',
+    teamIds: null,
+    replaceGameIds: [],
+    knownGameIds: [],
+    reschedules: [],
+    seasons: [],
+    fields: [],
+    teams: []
+  }
+  const run = buildContext(deviceInput(engine))
+  const seasonRun = run.seasons[0]
+  for (const [fieldId, time, closed] of [
+    ['east', '14:00', true],
+    ['east', '17:00', false],
+    ['west', '17:00', true]
+  ] as const) {
+    const start = Date.parse(date + 'T' + time + 'Z')
+    const slot = seasonRun.slots.findIndex(
+      s => s.fieldId === fieldId && s.start === start
+    )
+    expect(slot).greaterThan(-1)
+    expect(seasonRun.teamFree.get(division.participants[0])![slot]).equals(
+      closed ? TeamAvailability.Busy : TeamAvailability.Free
+    )
+    expect(
+      ruleProblem(
+        {
+          key: 'proposed',
+          fieldId,
+          size: division.settings.fieldSize,
+          teamIds: division.participants.slice(0, 2),
+          seasonId: division.id,
+          start,
+          end: start + division.settings.gameMinutes * 60_000
+        },
+        ruleContext(snap, [])
+      )
+    ).equals(closed ? 'A team already plays at this time.' : null)
+  }
 })
 
 it('emits separate engine bookings for both occurrences of a closed half-hour', () => {

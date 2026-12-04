@@ -362,6 +362,29 @@ TEST_CASE("season closures reserve participants without occupying their coach or
   CHECK(occupancy.teamAvailability(season, context->input->teams.find("tem_owls"), *slot) == kFree);
 }
 
+TEST_CASE("a season closure holds its participant only on fields in the booking's zone") {
+  Run run;
+  auto utc = run.fields.front();
+  utc.id = "fld_east";
+  utc.timezone = "UTC";
+  run.fields.push_back(utc);
+  run.seasons.front().fieldIds.push_back(utc.id);
+  const auto start = fixtures::at("2027-03-06T15:00:00Z");
+  run.bookings = {{"", {"tem_hawks"}, false, start, start + 3600000, false, "America/Chicago"}};
+  const auto context = fixtures::context(run);
+  const auto& season = context->seasons[0];
+  Occupancy occupancy(*context);
+  const int hawks = context->input->teams.find("tem_hawks");
+  int checked = 0;
+  for (const Slot& slot : season.slots) {
+    if (slot.start != start) continue;
+    CHECK(occupancy.teamAvailability(season, hawks, slot) ==
+          (slot.field == context->input->fieldNames.find(utc.id) ? kFree : kBusy));
+    ++checked;
+  }
+  CHECK(checked == 2);
+}
+
 TEST_CASE("cancel: a build asked to stop answers the canceled failure") {
   // Asked before it starts: no solve.
   std::atomic<bool> stop{true};

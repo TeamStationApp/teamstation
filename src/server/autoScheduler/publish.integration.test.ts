@@ -138,6 +138,42 @@ describe('publishing a schedule preview', function () {
       expect(option.games.some(game => game.fieldId === harbor)).equals(false)
   })
 
+  it('holds the season, venue and field closures until game publication commits', async () => {
+    const { f } = w.fx
+    const preview = (await build({ mode: 'full', existing: 'workAround' })).body
+    expect(preview.options[0].games.length).greaterThan(0)
+    await atomic(f.h.db, async trx => {
+      await publishPreview(
+        trx,
+        { userId: userIdOfGumbo(101), isAdmin: false, scopes: [] },
+        preview.id,
+        0,
+        f.clock
+      )
+      await f.h.db.transaction().execute(async writer => {
+        const setup = await sql<{
+          acquired: boolean
+        }>`select pg_try_advisory_xact_lock(hashtextextended(${'schedule-setup:' + f.leagueA}, 0)) as acquired`.execute(
+          writer
+        )
+        expect(setup.rows[0].acquired).equals(false)
+        for (const [table, id] of [
+          ['venues', w.venueId],
+          ['venue_fields', w.fieldId]
+        ] as const) {
+          const editable = await writer
+            .selectFrom(table)
+            .select('id')
+            .where('id', '=', id)
+            .forNoKeyUpdate()
+            .skipLocked()
+            .execute()
+          expect(editable, table).deep.equals([])
+        }
+      })
+    })
+  })
+
   it('stores games under its own keys, so a device key naming a later booking collides with nothing, and the booking’s time still blocks', async () => {
     const { f, teams } = w.fx
     const response = await f.h.request(

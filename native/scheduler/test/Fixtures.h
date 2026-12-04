@@ -71,6 +71,7 @@ struct Field {
   bool windows = false;  // give `windows` as one period of the hours
   std::vector<std::string> blackouts;
   int switchMinutes = 30;
+  std::string timezone = "America/Chicago";
 };
 
 struct Game {
@@ -92,6 +93,7 @@ struct Booking {
   int64_t start = 0;
   int64_t end = 0;
   bool holdsManager = true;
+  std::string fieldTimezone{};
 };
 
 struct Required {
@@ -217,7 +219,7 @@ inline std::string request(const Run& run) {
     }
     out.key("blackouts");
     strings(out, field.blackouts);
-    out.key("timezone").string("America/Chicago");
+    out.key("timezone").string(field.timezone);
     out.endObject();
     out.key("switchMinutes").integer(field.switchMinutes);
     out.endObject();
@@ -227,6 +229,7 @@ inline std::string request(const Run& run) {
   for (const Booking& booking : run.bookings) {
     out.beginObject();
     if (booking.managerOnly) out.key("managerOnly").boolean(true);
+    if (!booking.fieldTimezone.empty()) out.key("fieldTimezone").string(booking.fieldTimezone);
     if (!booking.holdsManager) out.key("holdsManager").boolean(false);
     out.key("key").string("bkg");
     out.key("fieldId");

@@ -386,7 +386,8 @@ Occupancy::Occupancy(const RunContext& context) : context_(context) {
   const Input& input = *context.input;
   int64_t id = 0;
   for (const Booking& booking : input.bookings) {
-    const Hold hold{id++, booking.start, booking.end, booking.size, -1};
+    const Hold hold{id++, booking.start, booking.end, booking.size, -1,
+                    booking.fieldTimezone};
     if (booking.holdsManager) managerHolds(booking.teams, hold, true);
     if (booking.managerOnly) continue;
     if (booking.field >= 0) bucketsOf(fields_, booking.field).add(hold);
@@ -467,7 +468,8 @@ uint8_t Occupancy::teamAvailability(const SeasonContext& season, int team,
   const auto buckets = teams_.find(team);
   if (buckets != teams_.end())
     for (const Hold& hold : buckets->second.near(slot.start))
-      if (hold.start < slot.end && slot.start < hold.end) return kBusy;
+      if ((hold.fieldTimezone.empty() || hold.fieldTimezone == context_.zoneOf(season, slot.field)) &&
+          hold.start < slot.end && slot.start < hold.end) return kBusy;
   if (season.settings().doubleheaders == Doubleheaders::Never &&
       gamesOn(season, team, slot.point.day) > 0)
     return kBusy;

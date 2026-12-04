@@ -75,6 +75,10 @@ const sharedFieldRow = {
   default_blackouts: [],
   size_switch_minutes: 30
 }
+const closureLocks: Array<[string, unknown[]]> = [
+  ['pg_advisory_xact_lock', []],
+  ['for share', []]
+]
 const row = {
   id: 'preview',
   league_id: 'league',
@@ -310,6 +314,7 @@ describe('manager-aware preview decisions without a database', () => {
         ['pg_advisory_xact_lock', []],
         ['from "schedule_previews"', [row]],
         ['pg_advisory_xact_lock', []],
+        ...closureLocks,
         ['from "games"', []],
         ['from "group_requests"', []],
         ['from "teams"', []],
@@ -342,6 +347,7 @@ describe('manager-aware preview decisions without a database', () => {
           ['pg_advisory_xact_lock', []],
           ['from "schedule_previews"', [legacy]],
           ['pg_advisory_xact_lock', []],
+          ...closureLocks,
           ['from "games"', []],
           ['from "group_requests"', []],
           ['from "teams"', []],
@@ -444,6 +450,7 @@ describe('manager-aware preview decisions without a database', () => {
           ['pg_advisory_xact_lock', []],
           ['from "schedule_previews"', [older]],
           ['pg_advisory_xact_lock', []],
+          ...closureLocks,
           ['from "games"', []],
           ['from "group_requests"', []],
           ['from "teams"', []],
@@ -494,6 +501,7 @@ describe('manager-aware preview decisions without a database', () => {
         ['pg_advisory_xact_lock', []],
         ['from "schedule_previews"', [row]],
         ['pg_advisory_xact_lock', []],
+        ...closureLocks,
         ['from "games"', []],
         ['from "group_requests"', []],
         ['from "teams"', []],
@@ -709,6 +717,7 @@ describe('manager-aware preview decisions without a database', () => {
       [
         ['from "schedule_previews"', [published]],
         ['pg_advisory_xact_lock', []],
+        ...closureLocks,
         ['from "season_schedule_settings"', []],
         ['from "venue_fields"', [sharedFieldRow]],
         ['from "league_field_windows"', []]

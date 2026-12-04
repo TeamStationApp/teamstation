@@ -15,6 +15,7 @@ import {
   currentHoldings,
   editsOf,
   holdingOf,
+  lockGameClosures,
   lockScheduleForWrite,
   optionsOf,
   previewFor,
@@ -304,6 +305,7 @@ export async function publishPreview(
     const option = optionsOf(row)[optionIndex]
     if (option == null) throw badRequest('Choose one of the preview’s options')
     const games = editedGames(option, editsOf(row), optionIndex)
+    await lockGameClosures(trx, row.league_id, games)
     const stale = await recheck(trx, row, games, clock)
     if (stale.length > 0)
       throw conflict(

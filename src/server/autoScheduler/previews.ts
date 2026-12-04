@@ -129,6 +129,26 @@ export async function lockScheduleForWrite(
   await requireGroupAdmin(trx, actor, { kind: 'league', id: leagueId })
 }
 
+/** Hold the calendar settings and each game's field and venue until the proposal is written. */
+export async function lockGameClosures(
+  trx: Transaction<Database>,
+  leagueId: string,
+  games: ReadonlyArray<{ fieldId: string }>
+): Promise<void> {
+  if (games.length === 0) return
+  await lockKeys(trx, [`schedule-setup:${leagueId}`])
+  await trx
+    .selectFrom('venue_fields')
+    .innerJoin('venues', 'venues.id', 'venue_fields.venue_id')
+    .select('venue_fields.id')
+    .where('venue_fields.id', 'in', [
+      ...new Set(games.map(game => game.fieldId))
+    ])
+    .orderBy('venue_fields.id')
+    .forShare()
+    .execute()
+}
+
 export function snapshotOf(row: PreviewRow): Snapshot {
   return row.input as Snapshot
 }
@@ -792,6 +812,7 @@ export async function editPreview(
     } else {
       // Proposing at once, it waits for the league's other publications.
       await lockScheduleForWrite(trx, actor, row.league_id)
+      await lockGameClosures(trx, row.league_id, body.addedGames)
       await rejectPublished(trx, actor, row, body.rejectedGameKeys, clock)
       const games: PlannedGame[] = []
       const live =

@@ -191,6 +191,8 @@ void readInput(Input& input, const Value& value) {
   }
   for (const Value& entry : list(member(value, "bookings"), "bookings")) {
     Booking booking;
+    if (const Value* zone = optional(entry, "fieldTimezone"))
+      booking.fieldTimezone = text(*zone, "fieldTimezone");
     if (const Value* holds = optional(entry, "holdsManager"))
       booking.holdsManager = flag(*holds, "holdsManager");
     if (const Value* only = optional(entry, "managerOnly"))

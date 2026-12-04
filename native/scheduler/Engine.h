@@ -8,6 +8,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -99,6 +100,7 @@ struct Season {
 };
 
 struct Booking {
+  std::string fieldTimezone;  // nonempty: team hold on fields in this zone only
   bool holdsManager = true;
   bool managerOnly = false;
   int field = -1;  // -1: on no field of the run
@@ -306,6 +308,7 @@ struct Hold {
   Instant end = 0;
   int size = -1;
   Instant bufferMs = -1;  // -1: outside the run
+  std::string_view fieldTimezone{};  // backed by the run's immutable booking
 };
 
 class DayBuckets {

@@ -8,6 +8,8 @@ import { type FieldSize, fieldSizeLabel } from '../../common/venues'
 
 /** A game to check, or something already holding a field or teams. */
 export interface Holding {
+  /** Restrict this participant hold to games on fields in this time zone. */
+  fieldTimezone?: string
   holdsManager?: boolean
   /** Published or proposed interval retained only for the manager while another move is pending. */
   managerOnly?: boolean
@@ -159,7 +161,12 @@ export function ruleProblem(
     }
     const shared = other.teamIds.filter(id => game.teamIds.includes(id))
     if (shared.length === 0) continue
-    if (game.start < other.end && other.start < game.end)
+    if (
+      (other.fieldTimezone === undefined ||
+        other.fieldTimezone === field.availability.timezone) &&
+      game.start < other.end &&
+      other.start < game.end
+    )
       return 'A team already plays at this time.'
     if (
       season?.doubleheaders === 'never' &&
