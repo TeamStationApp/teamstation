@@ -200,14 +200,17 @@ describe('building weekly team practices', () => {
     const built = buildPractices(input)
     expect(built.practices.map(p => p.seasonId)).deep.equals(['other'])
     expect(practiceConflicts(input, built.practices)).deep.equals([])
-    // A new UTC practice after midnight on Tuesday still falls on Monday in New York.
+    // The instants have different New York dates but share Tuesday in UTC.
     delete input.gameDaysByTimezone
     const utcOnly = buildPractices({ ...input, seasons: [spring] }).practices
     const westernOnly = buildPractices({ ...input, seasons: [other] }).practices
     expect(utcOnly[0].startAt).equals(tuesday + 'T00:00:00.000Z')
-    expect(practiceConflicts(input, [...utcOnly, ...westernOnly])).deep.equals(
-      []
-    )
+    expect(practiceConflicts(input, [...utcOnly, ...westernOnly])).deep.equals([
+      westernOnly[0].key
+    ])
+    expect(practiceConflicts(input, [...westernOnly, ...utcOnly])).deep.equals([
+      utcOnly[0].key
+    ])
   })
   it('keeps a Friday fill as the second weekly placement after an existing practice', () => {
     const input = setup({ until: addDays(monday, 13), weekdayPractices: 2 })
@@ -267,9 +270,39 @@ describe('building weekly team practices', () => {
     expect(new Set(dates).size).equals(3)
     expect(dates.filter(day => [6, 0].includes(weekdayOf(day)))).length(1)
   })
+  it('shares a practice day across season zones in either placement order', () => {
+    const zone = 'America/New_York'
+    for (const first of ['east', 'west']) {
+      const easternHours = hours([1], '20:00', '21:00')
+      const utcHours = hours([1], '23:00', '24:00')
+      const input = setup({ hours: easternHours })
+      const eastern = input.seasons[0]
+      eastern.id = first === 'east' ? 'a' : 'z'
+      eastern.timezone = zone
+      eastern.settings.practiceMinutes = 60
+      const other = setup({ hours: utcHours }).seasons[0]
+      other.id = first === 'east' ? 'z' : 'a'
+      other.settings.practiceMinutes = 60
+      other.settings.fieldIds = ['other']
+      input.seasons.push(other)
+      input.fields = [
+        field('east', { timezone: zone, hours: easternHours }),
+        field('other', { hours: utcHours })
+      ]
+      const built = buildPractices(input)
+      expect(built.practices).length(1)
+      expect(built.shortfalls).length(1)
+      expect(practiceConflicts(input, built.practices)).deep.equals([])
+    }
+  })
   it('keeps the full requested count for a partial week, even when it has just one weekday', () => {
     const result = buildPractices(
-      setup({ from: '2027-03-05', until: '2027-03-05', weekdayPractices: 3 })
+      setup({
+        from: '2027-03-05',
+        until: '2027-03-05',
+        weekdayPractices: 3,
+        weekendPractices: 2
+      })
     )
     expect(result.practices).length(1)
     expect(result.shortfalls).to.have.length(1)

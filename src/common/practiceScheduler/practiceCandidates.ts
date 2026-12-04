@@ -73,10 +73,10 @@ export class BusyTimes {
 const STEP = 30 * 60_000
 
 /** Generate a block's local grid once, independently of the number of teams seeking practices. */
-export function practiceWeeks(
+export function* practiceWeekSteps(
   input: PracticeInput,
   fieldsBusy: BusyTimes
-): PracticeWeek[] {
+): Generator<void, PracticeWeek[]> {
   const weeks: PracticeWeek[] = []
   const fields = new Map(input.fields.map(field => [field.id, field]))
   const openings = new Map<string, Interval[]>()
@@ -136,6 +136,7 @@ export function practiceWeeks(
         weekOf <= block.until;
         weekOf = addDays(weekOf, 7)
       ) {
+        yield
         for (const part of ['weekdays', 'weekend'] as const) {
           const wanted =
             part === 'weekdays'
@@ -144,7 +145,13 @@ export function practiceWeeks(
           if (wanted === 0) continue
           const first = addDays(weekOf, part === 'weekdays' ? 0 : 5)
           const last = addDays(weekOf, part === 'weekdays' ? 4 : 6)
-          if (last < today || block.until < today) continue
+          if (
+            last < today ||
+            block.until < today ||
+            last < block.from ||
+            first > block.until
+          )
+            continue
           const scheduled = new Map<string, number>()
           for (const [teamId, dates] of Object.entries(
             season.practiceDates ?? {}
@@ -204,15 +211,19 @@ export function practiceWeeks(
                 date
               )
             )
-            const near = selected.map(field =>
-              openingsNear(
-                field,
-                gameCalendarDay(
-                  new Date(startOfHours).toISOString(),
-                  field.availability.timezone
+            const near: Interval[][] = []
+            for (const field of selected) {
+              yield
+              near.push(
+                openingsNear(
+                  field,
+                  gameCalendarDay(
+                    new Date(startOfHours).toISOString(),
+                    field.availability.timezone
+                  )
                 )
               )
-            )
+            }
             for (
               let start = startOfHours;
               start + duration <= endOfHours;
@@ -226,6 +237,7 @@ export function practiceWeeks(
                 continue
               const minute = localMinute(start, season.timezone)
               for (let index = 0; index < selected.length; index++) {
+                if (index % 128 === 0) yield
                 const fieldId = selected[index].id
                 if (
                   near[index].some(

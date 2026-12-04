@@ -1,27 +1,39 @@
+import { finishSteps } from '../autoScheduler/steps'
 import { daysBetween } from '../calendarDates'
 import { gameCalendarDay } from '../gameTime'
 import { wallInstant } from '../weeklyHours'
 import {
   BusyTimes,
   type PracticeWeek,
-  practiceWeeks,
+  practiceWeekSteps,
   type Slot
 } from './practiceCandidates'
-import type { PlannedPractice, PracticeInput, PracticeShortfall } from './types'
+import type {
+  PlannedPractice,
+  PracticeInput,
+  PracticeResult,
+  PracticeShortfall
+} from './types'
 
 export type { PlannedPractice, PracticeInput, PracticeShortfall } from './types'
 
 /** Fields, team calendars, and the calendars shared by teams with the same head coach. */
 class PracticeCalendar {
   readonly fields = new BusyTimes()
+  private readonly practiceDays = new BusyTimes()
   private readonly teams = new BusyTimes()
   private readonly coaches = new BusyTimes()
   private readonly gameDaysByField = new Map<string, BusyTimes>()
   private readonly datesByZone = new Map<string, Map<string, Set<string>>>()
 
-  constructor(private readonly input: PracticeInput) {
-    for (const hold of input.fieldBusy)
+  constructor(private readonly input: PracticeInput) {}
+
+  *load(): Generator<void, void> {
+    const input = this.input
+    for (const hold of input.fieldBusy) {
+      yield
       this.fields.add(hold.fieldId, hold.start, hold.end)
+    }
     const gameDaysByZone = new Map<string, BusyTimes>()
     for (const field of input.fields) {
       const zone = field.availability.timezone
@@ -30,6 +42,7 @@ class PracticeCalendar {
       this.gameDaysByField.set(field.id, days)
     }
     for (const hold of input.teamBusy) {
+      yield
       for (const team of hold.teamIds) this.holdTeam(team, hold.start, hold.end)
       if (hold.game !== true) continue
       // Publishing this practice first would reserve its field-local day against games.
@@ -68,6 +81,7 @@ class PracticeCalendar {
       this.gameDaysByField
         .get(slot.fieldId)!
         .free(team, slot.start, slot.start + 1) &&
+      this.practiceDays.free(team, slot.start, slot.start + 1) &&
       this.teams.free(team, slot.start, slot.end) &&
       (coach === undefined || this.coaches.free(coach, slot.start, slot.end))
     )
@@ -83,6 +97,12 @@ class PracticeCalendar {
   reserve(team: string, slot: Slot): void {
     this.fields.add(slot.fieldId, slot.start, slot.end)
     this.holdTeam(team, slot.start, slot.end)
+    if (this.datesByZone.size > 1)
+      this.practiceDays.add(
+        team,
+        wallInstant(slot.date, '00:00', slot.timezone),
+        wallInstant(slot.date, '24:00', slot.timezone)
+      )
     for (const [zone, teams] of this.datesByZone) {
       let dates = teams.get(team)
       if (dates === undefined) {
@@ -109,13 +129,13 @@ function preferenceKey(week: PracticeWeek, team: string): string {
   return JSON.stringify([week.season.id, week.block.from, week.part, team])
 }
 
-function chooseSlot(
+function* chooseSlot(
   week: PracticeWeek,
   team: string,
   ordinal: number,
   history: Preferences,
   calendar: PracticeCalendar
-): Slot | undefined {
+): Generator<void, Slot | undefined> {
   const anchor = week.season.settings.sameSlot
     ? history.anchors[ordinal]
     : undefined
@@ -123,7 +143,8 @@ function chooseSlot(
   let bestAnchor = Infinity
   let bestTime = Infinity
   let bestDay = Infinity
-  for (const slot of week.slots) {
+  for (const [index, slot] of week.slots.entries()) {
+    if (index % 128 === 0) yield
     if (!calendar.free(team, slot)) continue
     const sameTime =
       anchor?.weekday === slot.weekday && slot.minute === anchor.minute
@@ -157,14 +178,17 @@ function chooseSlot(
   return best
 }
 
-function shortage(
+function* shortage(
   week: PracticeWeek,
   calendar: PracticeCalendar
-): PracticeShortfall['cause'] {
+): Generator<void, PracticeShortfall['cause']> {
   if (week.dates > 0 && week.dates === week.blackouts) return 'blackout'
-  return week.slots.some(s => calendar.fields.free(s.fieldId, s.start, s.end))
-    ? 'teamBusy'
-    : 'noFieldTime'
+  for (const [index, slot] of week.slots.entries()) {
+    if (index % 128 === 0) yield
+    if (calendar.fields.free(slot.fieldId, slot.start, slot.end))
+      return 'teamBusy'
+  }
+  return 'noFieldTime'
 }
 
 interface Demand {
@@ -174,11 +198,11 @@ interface Demand {
   rotation: number
 }
 
-function demands(
+function* demands(
   weeks: PracticeWeek[],
   firstWeek: string,
   calendar: PracticeCalendar
-): Demand[] {
+): Generator<void, Demand[]> {
   const result: Demand[] = []
   const teamIds = [...new Set(weeks.flatMap(w => w.season.teamIds))].sort()
   const rotation = Math.floor(daysBetween(firstWeek, weeks[0].weekOf) / 7)
@@ -191,7 +215,11 @@ function demands(
   for (const week of weeks) {
     for (const team of week.season.teamIds) {
       let available = 0
-      for (const slot of week.slots) if (calendar.free(team, slot)) available++
+      yield
+      for (const [index, slot] of week.slots.entries()) {
+        if (index % 128 === 0) yield
+        if (calendar.free(team, slot)) available++
+      }
       result.push({ team, week, available, rotation: ranks.get(team)! })
     }
   }
@@ -203,12 +231,16 @@ function demands(
 }
 
 /** Place each team's weekly practices, prioritizing teams with fewer legal times. */
-export function buildPractices(input: PracticeInput): {
-  practices: PlannedPractice[]
-  shortfalls: PracticeShortfall[]
-} {
+export function buildPractices(input: PracticeInput): PracticeResult {
+  return finishSteps(buildPracticeSteps(input))
+}
+
+export function* buildPracticeSteps(
+  input: PracticeInput
+): Generator<void, PracticeResult> {
   const calendar = new PracticeCalendar(input)
-  const weeks = practiceWeeks(input, calendar.fields)
+  yield* calendar.load()
+  const weeks = yield* practiceWeekSteps(input, calendar.fields)
   const practices: PlannedPractice[] = []
   const shortfalls: PracticeShortfall[] = []
   const preferences = new Map<string, Preferences>()
@@ -216,7 +248,7 @@ export function buildPractices(input: PracticeInput): {
     let until = begin + 1
     while (until < weeks.length && weeks[until].weekOf === weeks[begin].weekOf)
       until++
-    for (const { week, team } of demands(
+    for (const { week, team } of yield* demands(
       weeks.slice(begin, until),
       weeks[0].weekOf,
       calendar
@@ -234,7 +266,7 @@ export function buildPractices(input: PracticeInput): {
       }
       let placed = week.scheduled.get(team) ?? 0
       for (; placed < week.wanted; placed++) {
-        const slot = chooseSlot(week, team, placed, history, calendar)
+        const slot = yield* chooseSlot(week, team, placed, history, calendar)
         if (slot === undefined) break
         calendar.reserve(team, slot)
         history.anchors[placed] ??= slot
@@ -259,7 +291,7 @@ export function buildPractices(input: PracticeInput): {
           part: week.part,
           wanted: week.wanted,
           placed,
-          cause: shortage(week, calendar)
+          cause: yield* shortage(week, calendar)
         })
     }
     begin = until
@@ -278,8 +310,9 @@ export function practiceConflicts(
   practices: PlannedPractice[]
 ): string[] {
   const calendar = new PracticeCalendar(input)
+  finishSteps(calendar.load())
   const placements = new Map<string, { week: PracticeWeek; slot: Slot }>()
-  for (const week of practiceWeeks(input, calendar.fields))
+  for (const week of finishSteps(practiceWeekSteps(input, calendar.fields)))
     for (const slot of week.slots)
       placements.set(
         JSON.stringify([week.season.id, slot.fieldId, slot.start]),

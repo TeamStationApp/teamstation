@@ -41,3 +41,8 @@ export interface PracticeShortfall {
   placed: number
   cause: 'blackout' | 'noFieldTime' | 'teamBusy'
 }
+
+export interface PracticeResult {
+  practices: PlannedPractice[]
+  shortfalls: PracticeShortfall[]
+}
