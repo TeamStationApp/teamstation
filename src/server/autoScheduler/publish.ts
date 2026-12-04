@@ -77,18 +77,21 @@ async function recheck(
         problem:
           'A game was proposed in these divisions since this preview was built.'
       })
-  // The games it replaces must still be there to replace.
+  // The games it replaces must still be there to replace, and still count in
+  // these divisions: Counts in may have moved one to the other team's.
   if (snap.replaceGameIds.length > 0) {
     const standing = await trx
       .selectFrom('games')
-      .select(['id', 'status', 'start_at'])
+      .select(['id', 'status', 'start_at', 'division_id'])
       .where('id', 'in', snap.replaceGameIds)
       .execute()
     for (const id of snap.replaceGameIds) {
       const game = standing.find(each => each.id === id)
       if (
         game?.status !== 'scheduled' ||
-        game.start_at.getTime() <= now.getTime()
+        game.start_at.getTime() <= now.getTime() ||
+        game.division_id == null ||
+        !divisionIds.includes(game.division_id)
       )
         stale.push({
           gameKey: id,
