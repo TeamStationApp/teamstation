@@ -240,6 +240,28 @@ describe('personal conversation rank on this device', () => {
     const item = (): ReturnType<ChatEngine['conversations']>[number] =>
       engine.conversations()[0]
     await openPending(ctx, state)
+    expect(ctx.keys.record.mentionRanks).equals(undefined)
+    ctx.trackGroupMentions = true
+    state.summary.memberCount = 2
+    await openPending(ctx, state)
+    expect(ctx.keys.record.mentionRanks).equals(undefined)
+    state.summary.memberCount = 4
+    const save = ctx.keys.updateMentions.bind(ctx.keys)
+    ctx.keys.updateMentions = async () => {
+      throw new Error('Storage busy')
+    }
+    const errors: unknown[] = []
+    ctx.memory.subscribe(event => {
+      if (event.type === 'error') errors.push(event.error)
+    })
+    await openPending(ctx, state)
+    expect(errors).length(1)
+    expect(state.opened.size).equals(5)
+    // The original can disappear before the write is retried.
+    state.opened.delete('msg_2')
+    state.envelopes.delete(2)
+    ctx.keys.updateMentions = save
+    await openPending(ctx, state)
     expect(item()).includes({
       lastOwnPostAt: at(5),
       lastMentionAt: at(2),
@@ -1018,7 +1040,7 @@ describe('independent historical box delivery', () => {
   }
   it('catches up older mentions in an unopened group DM, resumes its cursor and revisits newly readable history', async () => {
     const { ctx, state } = delivery()
-    const { engine } = listening(ctx, true)
+    const { engine, hear } = listening(ctx, true)
     const id = state.summary.id
     const sender = userIdOfGumbo(2)
     const identity = newIdentityKey()
@@ -1104,28 +1126,32 @@ describe('independent historical box delivery', () => {
       await refresh()
       expect(cursors).deep.equals([0, 2, 4, 6])
       const { puks } = ctx.keys.record
-      await openEpochKeys(ctx, id, state, [
-        {
-          epoch: 2,
-          identityId: 'cid_test',
-          pukGeneration: 1,
-          grantedByUserId: ctx.userId,
-          box: b64(
-            hpkeSeal(
-              'grant',
-              puks[0].keys.publicKey,
-              epochAad({
-                conversationId: id,
-                epoch: 2,
-                recipientUserId: ctx.userId,
-                identityId: 'cid_test',
-                generation: 1
-              }),
-              key
-            )
+      const granted = {
+        epoch: 2,
+        identityId: 'cid_test',
+        pukGeneration: 1,
+        grantedByUserId: ctx.userId,
+        box: b64(
+          hpkeSeal(
+            'grant',
+            puks[0].keys.publicKey,
+            epochAad({
+              conversationId: id,
+              epoch: 2,
+              recipientUserId: ctx.userId,
+              identityId: 'cid_test',
+              generation: 1
+            }),
+            key
           )
-        }
-      ])
+        )
+      }
+      const original = ctx.client.chatEpochs
+      ctx.client.chatEpochs = async (...args) => ({
+        ...(await original(...args)),
+        boxes: args[2] == null ? [] : [granted]
+      })
+      hear({ type: 'chat', kind: 'grant', conversationId: id, at: '' })
       await engine.idle()
       expect(cursors.slice(4)).deep.equals([1, 3, 5])
       expect(engine.conversations()[0].lastMentionAt).equals(posts[1].createdAt)

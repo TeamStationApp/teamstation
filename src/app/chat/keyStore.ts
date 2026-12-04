@@ -1,8 +1,10 @@
-import { fromUtf8, utf8 } from '../../common/chatCrypto/bytes'
+import { equalBytes, fromUtf8, utf8 } from '../../common/chatCrypto/bytes'
 import { TimeoutError, withTimeout } from '../../common/withTimeout'
 import {
+  asMentionRecord,
   type ChatKeyRecord,
   type ChatKeyStore,
+  type MentionMetadata,
   recordToJson,
   storedRecordFromJson,
   UnreadableKeyRecordError
@@ -27,6 +29,7 @@ const WRAP = 'wrap'
 export const LEGACY_RECORD_KEY = 'record'
 /** Binds the sealed record to what it is, so no other blob passes for it. */
 const AAD = utf8('ts-chat/v1/key-record')
+const MENTION_AAD = utf8('ts-chat/v1/mention-ranks')
 
 /** The object-store key of one account's sealed record. */
 export function recordKey(userId: string): string {
@@ -384,17 +387,18 @@ export function webKeyStore(options: WebKeyStoreOptions = {}): ChatKeyStore {
     return raced ?? made
   }
 
-  async function openSealed(
+  async function unseal(
     db: IDBDatabase,
-    value: unknown
-  ): Promise<ChatKeyRecord> {
+    value: unknown,
+    aad: Uint8Array
+  ): Promise<string> {
     if (!isSealed(value)) throw new UnreadableKeyRecordError('invalid')
     const key = await read<CryptoKey>(db, WRAP)
     if (key == null) throw new UnreadableKeyRecordError('wrappingKeyMissing')
     let plain: ArrayBuffer
     try {
       plain = await subtle().decrypt(
-        { name: 'AES-GCM', iv: value.iv, additionalData: AAD },
+        { name: 'AES-GCM', iv: value.iv, additionalData: aad },
         key,
         value.ciphertext
       )
@@ -408,7 +412,50 @@ export function webKeyStore(options: WebKeyStoreOptions = {}): ChatKeyStore {
         throw new UnreadableKeyRecordError('undecryptable')
       throw error
     }
-    return storedRecordFromJson(fromUtf8(new Uint8Array(plain)))
+    return fromUtf8(new Uint8Array(plain))
+  }
+
+  async function openMentions(
+    db: IDBDatabase,
+    record: ChatKeyRecord,
+    blob: Sealed | undefined
+  ): Promise<MentionMetadata> {
+    if (blob != null) {
+      const saved = asMentionRecord(
+        JSON.parse(await unseal(db, blob, MENTION_AAD))
+      )
+      if (saved.userId === record.userId && saved.deviceId === record.deviceId)
+        return {
+          mentionRanks: saved.mentionRanks,
+          mentionScans: saved.mentionScans
+        }
+    }
+    return {
+      mentionRanks: record.mentionRanks,
+      mentionScans: record.mentionScans
+    }
+  }
+
+  async function openSealed(
+    db: IDBDatabase,
+    value: unknown
+  ): Promise<ChatKeyRecord> {
+    return storedRecordFromJson(await unseal(db, value, AAD))
+  }
+
+  async function seal(
+    db: IDBDatabase,
+    plain: string,
+    aad: Uint8Array
+  ): Promise<Sealed> {
+    const key = await wrappingKey(db)
+    const iv = globalThis.crypto.getRandomValues(new Uint8Array(12))
+    const ciphertext = await subtle().encrypt(
+      { name: 'AES-GCM', iv, additionalData: aad },
+      key,
+      utf8(plain)
+    )
+    return { iv, ciphertext }
   }
 
   async function keysOf(db: IDBDatabase): Promise<string[]> {
@@ -492,7 +539,14 @@ export function webKeyStore(options: WebKeyStoreOptions = {}): ChatKeyStore {
           if (own != null) {
             const record = await openSealed(db, own)
             await dropLegacyIfOwner(db, userId)
-            return record
+            // Optional ranking data lives beside the key record so even an older
+            // tab saving keys cannot replace it. Damaged metadata cannot lock chat.
+            const metadata = await read<Sealed>(db, 'mentions:' + userId)
+              .then(async blob =>
+                blob == null ? undefined : await openMentions(db, record, blob)
+              )
+              .catch(() => undefined)
+            return { ...record, ...metadata }
           }
           return await migrate(db, userId)
         } finally {
@@ -505,22 +559,74 @@ export function webKeyStore(options: WebKeyStoreOptions = {}): ChatKeyStore {
       await runSave(async () => {
         const db = await openOwn()
         try {
-          const key = await wrappingKey(db)
-          const iv = globalThis.crypto.getRandomValues(new Uint8Array(12))
-          const ciphertext = await subtle().encrypt(
-            { name: 'AES-GCM', iv, additionalData: AAD },
-            key,
-            utf8(recordToJson(record))
-          )
+          const encrypted = await seal(db, recordToJson(record), AAD)
           const transaction = db.transaction(STORE, 'readwrite')
           transaction
             .objectStore(STORE)
-            .put({ iv, ciphertext }, recordKey(record.userId))
+            .put(encrypted, recordKey(record.userId))
           await outcomeOf(transaction)
         } finally {
           finish(db)
         }
       })
+    },
+
+    async updateMentions(record, change): Promise<MentionMetadata> {
+      const slot = recordKey(record.userId)
+      const rankSlot = 'mentions:' + record.userId
+      let result: MentionMetadata = {}
+      await runSave(async () => {
+        const db = await openOwn()
+        try {
+          for (;;) {
+            const [prior, blob] = await Promise.all([
+              read<Sealed>(db, slot),
+              read<Sealed>(db, rankSlot)
+            ])
+            if (prior == null)
+              throw new Error('Chat device is no longer enrolled')
+            const account = storedRecordFromJson(await unseal(db, prior, AAD))
+            if (
+              account.userId !== record.userId ||
+              account.deviceId !== record.deviceId
+            )
+              throw new Error('Chat device is no longer enrolled')
+            const latest = await openMentions(db, account, blob)
+            result = change(latest)
+            if (result === latest) return
+            const mentions = await seal(
+              db,
+              JSON.stringify({
+                ...result,
+                userId: record.userId,
+                deviceId: record.deviceId
+              }),
+              MENTION_AAD
+            )
+            // Crypto runs outside IndexedDB transactions. Commit only against the
+            // exact pair of envelopes we opened; retry any intervening tab's write.
+            const tx = db.transaction(STORE, 'readwrite')
+            const entries = tx.objectStore(STORE)
+            const [current, currentBlob]: Array<Sealed | undefined> =
+              await Promise.all([
+                settled(entries.get(slot)),
+                settled(entries.get(rankSlot))
+              ])
+            const same =
+              current != null &&
+              equalBytes(current.iv, prior.iv) &&
+              (currentBlob == null
+                ? blob == null
+                : blob != null && equalBytes(currentBlob.iv, blob.iv))
+            if (same) entries.put(mentions, rankSlot)
+            await outcomeOf(tx)
+            if (same) return
+          }
+        } finally {
+          finish(db)
+        }
+      })
+      return result
     },
 
     async wipe(userId: string): Promise<void> {
@@ -532,6 +638,7 @@ export function webKeyStore(options: WebKeyStoreOptions = {}): ChatKeyStore {
         try {
           const transaction = db.transaction(STORE, 'readwrite')
           transaction.objectStore(STORE).delete(recordKey(userId))
+          transaction.objectStore(STORE).delete('mentions:' + userId)
           await committed(transaction)
           await dropWrapIfIdle(db)
         } finally {

@@ -8,6 +8,7 @@ import type {
   ChatMessage,
   ChatRead
 } from '../../../common/api'
+import type { MentionRank } from '../keyRecord'
 import type { Opened } from './decrypt'
 
 /**
@@ -29,6 +30,8 @@ export interface ConversationState {
   summary: ChatConversation
   /** Current members, once read. */
   members: ChatMember[] | undefined
+  /** Readable observations still awaiting a successful device write. */
+  pendingMentions?: Map<string, MentionRank>
   memberRevision?: number
   searchMembershipPending?: boolean
   searchMessagesPending?: boolean

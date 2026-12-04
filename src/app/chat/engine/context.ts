@@ -1,6 +1,6 @@
 import type { TeamStationClient } from '../../../common/api'
 import { HttpError } from '../../../common/errors'
-import type { ChatKeyRecord, ChatKeyStore } from '../keyRecord'
+import type { ChatKeyRecord, ChatKeyStore, MentionMetadata } from '../keyRecord'
 import type { IdentityCache } from './decrypt'
 import { type ChatKeysClient, StaleChatSetupError } from './links'
 import type { ChatMemory } from './store'
@@ -135,6 +135,27 @@ export class KeyHolder {
     return await run
   }
 
+  /** A browser writes these observations independently of its key snapshot. */
+  async updateMentions(
+    change: (record: MentionMetadata) => MentionMetadata
+  ): Promise<void> {
+    const save = this.store.updateMentions
+    if (save == null) {
+      await this.update(record => {
+        const next = change(record)
+        return next === record ? record : { ...record, ...next }
+      })
+      return
+    }
+    await this.replace(async () => {
+      if (!this.live()) throw new StaleChatSetupError()
+      const next = await save(this.current, latest =>
+        this.live() ? change(latest) : latest
+      )
+      return { ...this.current, ...next }
+    })
+  }
+
   /** Takes a record somebody else saved (enrolment, a PUK sync). */
   async replace(load: () => Promise<ChatKeyRecord>): Promise<ChatKeyRecord> {
     const run = this.queue.then(async () => {
@@ -162,6 +183,7 @@ export interface EngineContext {
   detach?: (work: Promise<unknown>) => void
   /** False once the engine stopped: detached work ends at its next step. */
   live?: () => boolean
+  trackGroupMentions?: boolean
   /** Recheck waiting mention pages after an epoch key becomes available. */
   epochKeysOpened?: (conversationId: string) => void
   /** Newly read epochs may change which approvals this device can grant. */

@@ -353,7 +353,12 @@ export async function openPending(
   }
   if (newest > state.epochsAfter) await syncEpochs(ctx, state.summary.id)
   let changed = 0
-  const mentions = new Map<string, MentionRank>()
+  const mentions =
+    ctx.trackGroupMentions === true &&
+    state.summary.kind === 'dm' &&
+    state.summary.memberCount > 2
+      ? (state.pendingMentions ??= new Map())
+      : undefined
   for (const envelope of state.envelopes.values()) {
     let next = state.opened.get(envelope.id)
     if (next == null || next.status === 'locked' || next.status === 'lost') {
@@ -363,10 +368,15 @@ export async function openPending(
       if (state.envelopes.get(envelope.seq) !== envelope) continue
       state.opened.set(envelope.id, next)
     }
-    if (state.summary.kind === 'dm')
-      observeMention(ctx, mentions, envelope, next)
+    if (mentions != null) observeMention(ctx, mentions, envelope, next)
   }
-  await saveMentions(ctx, state, mentions)
+  if (mentions != null && mentions.size > 0) {
+    try {
+      await flushMentions(ctx, state)
+    } catch (error) {
+      ctx.memory.emit({ type: 'error', error })
+    }
+  }
   return changed
 }
 
@@ -390,28 +400,37 @@ function observeMention(
   }
 }
 
-async function saveMentions(
+async function flushMentions(
   ctx: EngineContext,
-  state: ConversationState,
-  mentions: Map<string, MentionRank>
+  state: ConversationState
 ): Promise<void> {
-  if (mentions.size > 0 && ctx.client.baseUrl != null) {
-    const scope = JSON.stringify([ctx.client.baseUrl, state.summary.id])
-    await ctx.keys.update(record => {
-      const saved = record.mentionRanks?.[scope]
-      const newer = [...mentions].filter(
-        ([sender, post]) => (saved?.[sender]?.sentAt ?? '') < post.sentAt
-      )
-      if (newer.length === 0 || ctx.memory.state(state.summary.id) !== state)
-        return record
-      return {
-        ...record,
-        mentionRanks: {
-          ...record.mentionRanks,
-          [scope]: { ...saved, ...Object.fromEntries(newer) }
-        }
+  const pending = state.pendingMentions
+  if (pending == null || pending.size === 0) return
+  if (ctx.client.baseUrl == null) return
+  const scope = JSON.stringify([ctx.client.baseUrl, state.summary.id])
+  const known = ctx.keys.record.mentionRanks?.[scope]
+  for (const [sender, post] of pending) {
+    if ((known?.[sender]?.sentAt ?? '') >= post.sentAt) pending.delete(sender)
+  }
+  if (pending.size === 0) return
+  const batch = new Map(pending)
+  await ctx.keys.updateMentions(record => {
+    const saved = record.mentionRanks?.[scope]
+    const newer = [...batch].filter(
+      ([sender, post]) => (saved?.[sender]?.sentAt ?? '') < post.sentAt
+    )
+    if (newer.length === 0 || ctx.memory.state(state.summary.id) !== state)
+      return record
+    return {
+      ...record,
+      mentionRanks: {
+        ...record.mentionRanks,
+        [scope]: { ...saved, ...Object.fromEntries(newer) }
       }
-    })
+    }
+  })
+  for (const [sender, post] of batch) {
+    if (pending.get(sender) === post) pending.delete(sender)
   }
 }
 
@@ -426,6 +445,7 @@ export async function syncMentionRanks(
 ): Promise<boolean> {
   const id = state.summary.id
   if (ctx.client.baseUrl == null || state.summary.lastSeq === 0) return false
+  await flushMentions(ctx, state)
   const scope = JSON.stringify([ctx.client.baseUrl, id])
   const visibility = JSON.stringify([
     state.summary.hiddenBefore,
@@ -440,7 +460,7 @@ export async function syncMentionRanks(
     ctx.live?.() !== false &&
     ctx.memory.state(id) === state &&
     ctx.memory.blockRevision === revision
-  if (history && Object.keys(pending).length > 0) {
+  if ((history || state.historyDue) && Object.keys(pending).length > 0) {
     state.historyDue = true
     await syncEpochs(ctx, id)
   }
@@ -461,7 +481,7 @@ export async function syncMentionRanks(
     if (!current()) return false
     if (page.some(post => post.epoch > state.epochsAfter))
       await syncEpochs(ctx, id)
-    const mentions = new Map<string, MentionRank>()
+    const mentions = (state.pendingMentions ??= new Map())
     for (const post of page) {
       if (!current()) return false
       if (
@@ -476,14 +496,14 @@ export async function syncMentionRanks(
       } else observeMention(ctx, mentions, post, opened)
     }
     if (!current()) return false
-    await saveMentions(ctx, state, mentions)
+    await flushMentions(ctx, state)
     if (page.length < ctx.pageSize) break
     const last = page[page.length - 1].seq
     if (last <= after) throw new Error('Non-advancing mention history page')
     after = last
   }
   if (!current()) return false
-  await ctx.keys.update(record =>
+  await ctx.keys.updateMentions(record =>
     current()
       ? {
           ...record,

@@ -53,6 +53,11 @@ export interface ChatKeyRecord {
   mentionScans?: Record<string, MentionScan>
 }
 
+export type MentionMetadata = Pick<
+  ChatKeyRecord,
+  'mentionRanks' | 'mentionScans'
+>
+
 export interface MentionScan {
   visibility: string
   through: number
@@ -93,6 +98,11 @@ export interface ChatKeyStore {
   load: (userId: string) => Promise<ChatKeyRecord | undefined>
   /** Writes `record` into `record.userId`'s slot. */
   save: (record: ChatKeyRecord) => Promise<void>
+  /** Merge rank metadata across browser tabs without replacing their encryption keys. */
+  updateMentions?: (
+    record: ChatKeyRecord,
+    change: (latest: MentionMetadata) => MentionMetadata
+  ) => Promise<MentionMetadata>
   /** Forgets this account's slot. */
   wipe: (userId: string) => Promise<void>
   /**
@@ -145,6 +155,27 @@ type StoredRecord = Omit<ChatKeyRecord, 'device' | 'identity' | 'puks'> & {
   puks: Array<{ generation: number; keys: StoredKeyPair }>
 }
 
+const mentionFields = {
+  mentionScans: asOptional(
+    asObject(
+      asObject({
+        visibility: asString,
+        through: asNumber,
+        locked: asObject(asNumber)
+      })
+    )
+  ),
+  mentionRanks: asOptional(
+    asObject(asObject(asObject({ id: asString, sentAt: asString })))
+  )
+}
+
+export const asMentionRecord = asObject({
+  userId: asUserId,
+  deviceId: asString,
+  ...mentionFields
+})
+
 const asStoredRecord = (asId: Cleaner<UserId>): Cleaner<StoredRecord> =>
   asObject({
     userId: asId,
@@ -169,18 +200,7 @@ const asStoredRecord = (asId: Cleaner<UserId>): Cleaner<StoredRecord> =>
       (raw: unknown) => asObject(asKey32)(raw) as Record<string, string>,
       {}
     ),
-    mentionScans: asOptional(
-      asObject(
-        asObject({
-          visibility: asString,
-          through: asNumber,
-          locked: asObject(asNumber)
-        })
-      )
-    ),
-    mentionRanks: asOptional(
-      asObject(asObject(asObject({ id: asString, sentAt: asString })))
-    ),
+    ...mentionFields,
     logs: asOptional(
       (raw: unknown) =>
         asObject(asLogHead(asId))(raw) as Record<string, ChatLogHead>,

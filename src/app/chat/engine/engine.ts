@@ -468,9 +468,14 @@ export class ChatEngine {
   /** Work the engine's parts start by themselves stays the engine's own. */
   private contextHooks(): Pick<
     EngineContext,
-    'detach' | 'live' | 'approvalsMayChange' | 'epochKeysOpened'
+    | 'detach'
+    | 'live'
+    | 'approvalsMayChange'
+    | 'epochKeysOpened'
+    | 'trackGroupMentions'
   > {
     return {
+      trackGroupMentions: this.options.trackGroupMentions,
       detach: work => {
         this.track(work)
       },
