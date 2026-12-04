@@ -25,7 +25,8 @@ const practiceMigrations = [
   '134timedBlackouts',
   '135leagueFieldWindows',
   '136practiceOnlyFields',
-  '137practiceSettings'
+  '137practiceSettings',
+  '138practiceRuns'
 ]
 
 /**

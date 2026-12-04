@@ -1,7 +1,16 @@
 import { createECDH } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync
+} from 'node:fs'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 
+import type { LivePlacesFixture } from '../fixtures/livePlaces'
 import { MAIL_PORT } from './mailCapture'
 import { selfSignedCert } from './selfSignedCert'
 import { MODEL_PORT, SPEECH_PATH, SPEECH_PORT } from './standIns'
@@ -51,6 +60,7 @@ export function standInConfig(
   return {
     ...config,
     googlePlaces: { apiKey: 'stub', baseUrl: `http://${places}` },
+    eventGeocoderUrl: `http://${places}/photon/api`,
     tess: {
       ...((config.tess ?? {}) as Record<string, unknown>),
       apiKey: 'stub',
@@ -88,6 +98,105 @@ export function standInConfig(
             logOnly: true
           }
         })
+  }
+}
+
+/** Only return the provider mode and the explicit test fixture, never credentials. */
+export function readLivePlacesProfile(file: string): {
+  live: boolean
+  fixture: LivePlacesFixture | null
+} {
+  const config = JSON.parse(readFileSync(file, 'utf8'))
+  const places = config.googlePlaces
+  const live =
+    typeof places?.apiKey === 'string' &&
+    places.apiKey.trim() !== '' &&
+    places.apiKey.trim() !== 'stub' &&
+    (places.baseUrl === undefined ||
+      places.baseUrl === 'https://places.googleapis.com')
+  const fixtureFile = join(dirname(file), 'e2eLivePlaces.json')
+  if (!live || !existsSync(fixtureFile)) return { live, fixture: null }
+  const { address, query, bounds } =
+    JSON.parse(readFileSync(fixtureFile, 'utf8')) ?? {}
+  if (
+    typeof address !== 'string' ||
+    address.trim() === '' ||
+    address.length > 500 ||
+    typeof query !== 'string' ||
+    query.trim().length < 2 ||
+    query.length > 120 ||
+    bounds == null
+  )
+    return { live, fixture: null }
+  const { south, north, west, east } = bounds
+  if (
+    ![south, north, west, east].every(Number.isFinite) ||
+    south < -90 ||
+    north > 90 ||
+    west < -180 ||
+    east > 180 ||
+    south >= north ||
+    west >= east
+  )
+    return { live, fixture: null }
+  return {
+    live,
+    fixture: { address, query, bounds: { south, north, west, east } }
+  }
+}
+
+export type MapProfile = 'keyless' | 'unconfigured' | 'restore'
+
+/** Temporarily omit the keys a map scenario exercises, preserving the stack's original settings. */
+export function mapSettings(
+  file: string,
+  address: string
+): (profile: MapProfile) => boolean {
+  let removed: Record<string, unknown> = {}
+  return profile => {
+    const config = JSON.parse(readFileSync(file, 'utf8')) as Record<
+      string,
+      unknown
+    >
+    const changes: Record<string, unknown> = {}
+    if (profile === 'restore') {
+      for (const [key, value] of Object.entries(removed)) {
+        if (config[key] != null)
+          throw new Error('The map settings changed during the scenario')
+        config[key] = value
+      }
+      if (Object.keys(removed).length === 0) return false
+    } else {
+      const places = config.googlePlaces as
+        { apiKey?: string; baseUrl?: string } | undefined
+      if (
+        profile === 'unconfigured' &&
+        places != null &&
+        (places.apiKey !== 'stub' || places.baseUrl !== `http://${address}`)
+      )
+        throw new Error('Only the stack’s Places stand-in can be suspended')
+      for (const key of profile === 'unconfigured'
+        ? ['googleMaps', 'googlePlaces']
+        : ['googleMaps']) {
+        if (config[key] == null) continue
+        changes[key] = config[key]
+      }
+      if (Object.keys(changes).length === 0) return false
+      delete config.googleMaps
+      if (profile === 'unconfigured') delete config.googlePlaces
+    }
+    const next = file + '.places-' + process.pid
+    try {
+      writeFileSync(next, JSON.stringify(config, null, 2) + '\n', {
+        flag: 'wx',
+        mode: statSync(file).mode & 0o777
+      })
+      renameSync(next, file)
+    } finally {
+      rmSync(next, { force: true })
+    }
+    removed = profile === 'restore' ? {} : { ...removed, ...changes }
+    return true
   }
 }
 

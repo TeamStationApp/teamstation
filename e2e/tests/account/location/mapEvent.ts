@@ -85,7 +85,8 @@ export async function teamDinner(
   ctx: E2eContext,
   token: string,
   team: string,
-  startAt: string
+  startAt: string,
+  address = '1 Demo Way, Demo City'
 ): Promise<string> {
   const response = await fetch(
     `${ctx.stack.origin.replace(/\/+$/, '')}/api/v1/events`,
@@ -100,7 +101,7 @@ export async function teamDinner(
         eventType: 'other',
         title: 'Team dinner',
         venue: 'Harbor Field',
-        address: '1 Demo Way, Demo City',
+        address,
         startAt,
         timezone: 'UTC',
         idempotencyKey: `google-provider-event-${team}`
