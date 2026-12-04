@@ -164,6 +164,13 @@ describe('the scheduler’s hard rules', () => {
       'visitor',
       'home'
     ])
+    expect(
+      ruleProblem(overlap, {
+        ...rules,
+        others: [{ ...outside, holdsManager: false }]
+      })
+    ).equals(null)
+    expect(ruleProblem({ ...overlap, holdsManager: false }, rules)).equals(null)
     expect(ruleProblem(overlap, rules)).equals(
       'A Manager/Head Coach already has a game at this time.'
     )

@@ -240,8 +240,26 @@ TEST_CASE("the packed league at a 1 s limit: continuing until proven reaches the
   CHECK(targetsOf(result) == std::vector<int>{10, 10, 12, 14, 16, 16});
   CHECK(result.find("provenOptimal")->boolean);
   CHECK(result.find("options")->array[0].find("games")->array.size() == 338);
-  // Causes get at least 5 s each, the limit long spent, and never pause.
-  CHECK(causeRules(result) == std::vector<std::string>{"fieldTime", "weekParts"});
+  // A cause solve has its own deadline after the target is proven. If it
+  // exhausts that budget, the engine reports its field capacity estimate.
+  const std::vector<std::string> bindingRules{"fieldTime", "weekParts"};
+  const auto rules = causeRules(result);
+  std::vector<double> causeMs;
+  for (const auto& event : heard.events) {
+    if (fixtures::text(event.find("kind")) == "phase" && fixtures::text(event.find("phase")) == "cause")
+      causeMs.push_back(fixtures::number(event.find("ms")));
+  }
+  REQUIRE(rules.size() == bindingRules.size());
+  REQUIRE(causeMs.size() == rules.size());
+  for (size_t i = 0; i < rules.size(); ++i) {
+    CAPTURE(i);
+    CAPTURE(rules[i]);
+    CAPTURE(causeMs[i]);
+    if (rules[i] == "capacity")
+      CHECK(causeMs[i] >= kCauseMinimumMs);
+    else
+      CHECK(rules[i] == bindingRules[i]);
+  }
   CHECK(heard.kinds("phase", "phase") ==
         std::vector<std::string>{"context", "model", "targets", "placement", "cause", "cause",
                                  "polish", "options"});

@@ -191,6 +191,8 @@ void readInput(Input& input, const Value& value) {
   }
   for (const Value& entry : list(member(value, "bookings"), "bookings")) {
     Booking booking;
+    if (const Value* holds = optional(entry, "holdsManager"))
+      booking.holdsManager = flag(*holds, "holdsManager");
     if (const Value* only = optional(entry, "managerOnly"))
       booking.managerOnly = flag(*only, "managerOnly");
     booking.field = readField(input, optional(entry, "fieldId"));

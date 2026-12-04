@@ -99,6 +99,7 @@ struct Season {
 };
 
 struct Booking {
+  bool holdsManager = true;
   bool managerOnly = false;
   int field = -1;  // -1: on no field of the run
   int size = -1;   // -1: not known

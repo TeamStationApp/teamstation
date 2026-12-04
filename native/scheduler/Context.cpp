@@ -387,7 +387,7 @@ Occupancy::Occupancy(const RunContext& context) : context_(context) {
   int64_t id = 0;
   for (const Booking& booking : input.bookings) {
     const Hold hold{id++, booking.start, booking.end, booking.size, -1};
-    managerHolds(booking.teams, hold, true);
+    if (booking.holdsManager) managerHolds(booking.teams, hold, true);
     if (booking.managerOnly) continue;
     if (booking.field >= 0) bucketsOf(fields_, booking.field).add(hold);
     for (const int team : booking.teams) bucketsOf(teams_, team).add(hold);
