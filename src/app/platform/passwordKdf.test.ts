@@ -1,6 +1,11 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { bytesHex } from '../../common/passwordProtocol'
+import {
+  PASSWORD_VECTORS,
+  VECTOR_PARAMETERS
+} from '../../common/passwordVectors'
 import { testPasswordParameters } from '../../test/passwordFixtures'
 import { passwordKdf, workerPasswordKdf } from './passwordKdf'
 import { nativePasswordKdf } from './passwordKdfNative'
@@ -109,6 +114,12 @@ describe('password platform adapters', () => {
       expect(result).deep.equals({
         hash: '2c3fd536d6c57a72de37aa167fe3cad0146a547d8a14e13e8fa98f499449044a'
       })
+      for (const vector of PASSWORD_VECTORS) {
+        await scope.onmessage!({
+          data: { password: vector.password, parameters: VECTOR_PARAMETERS }
+        })
+        expect(result, vector.id).deep.equals({ hash: vector.legacyHash })
+      }
       await scope.onmessage!({ data: { password: 'secret', parameters: null } })
       expect(result).deep.equals({ error: true })
     } finally {
@@ -137,6 +148,17 @@ describe('password platform adapters', () => {
       expect.fail('accepted')
     } catch (error) {
       expect(String(error)).includes('too long')
+    }
+  })
+
+  it('hands the native Argon2 module exactly the bytes of each fixed vector', async () => {
+    for (const vector of PASSWORD_VECTORS) {
+      let seen = ''
+      await nativePasswordKdf(vector.password, VECTOR_PARAMETERS, async p => {
+        seen = bytesHex(p.password)
+        return new Uint8Array(32)
+      })
+      expect(seen, vector.id).equals(vector.legacyBytes)
     }
   })
 })

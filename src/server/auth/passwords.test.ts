@@ -1,7 +1,11 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import { passwordBytes } from '../../common/passwordProtocol'
+import { hexBytes, passwordBytes } from '../../common/passwordProtocol'
+import {
+  PASSWORD_VECTORS,
+  VECTOR_PARAMETERS
+} from '../../common/passwordVectors'
 import {
   testPasswordKdf,
   testPasswordParameters
@@ -161,5 +165,18 @@ describe('native server Argon2id', function () {
     await third
     releases[0]()
     await first
+  })
+
+  it("derives each fixed vector's client hashes from its bytes", async () => {
+    for (const vector of PASSWORD_VECTORS) {
+      expect(
+        await nativeArgon(hexBytes(vector.legacyBytes), VECTOR_PARAMETERS),
+        vector.id
+      ).equals(vector.legacyHash)
+      expect(
+        await nativeArgon(hexBytes(vector.canonicalBytes), VECTOR_PARAMETERS),
+        vector.id
+      ).equals(vector.canonicalHash)
+    }
   })
 })

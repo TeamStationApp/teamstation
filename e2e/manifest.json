@@ -840,6 +840,88 @@
       "file": "e2e/tests/account/password/native-form.e2e.ts"
     },
     {
+      "id": "account/password/native-parity#pasted",
+      "title": "The iOS app hashes the bytes of a non-ASCII password that every other client hashes for it",
+      "kind": "e2e",
+      "covers": [
+        "src/common/passwordProtocol.ts",
+        "src/app/platform/passwordKdfNative.ts",
+        "src/app/platform/passwordKdf.native.ts",
+        "src/app/components/NewPasswordFields.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "team-with-roster"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "user",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "account/password/native-parity",
+      "file": "e2e/tests/account/password/native-parity.e2e.ts"
+    },
+    {
+      "id": "account/password/native-parity#typed",
+      "title": "The iOS app hashes the bytes of a non-ASCII password that every other client hashes for it",
+      "kind": "e2e",
+      "covers": [
+        "src/common/passwordProtocol.ts",
+        "src/app/platform/passwordKdfNative.ts",
+        "src/app/platform/passwordKdf.native.ts",
+        "src/app/components/NewPasswordFields.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "team-with-roster"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "user",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "account/password/native-parity",
+      "file": "e2e/tests/account/password/native-parity.e2e.ts"
+    },
+    {
       "id": "account/rate-limits/password#refused-at-the-limit",
       "title": "Too many wrong passwords are refused at the limit, and reset restores it",
       "kind": "e2e",
