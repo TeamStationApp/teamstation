@@ -51045,6 +51045,41 @@
       "file": "e2e/tests/schedule/auto-scheduler/league-build.e2e.ts"
     },
     {
+      "id": "schedule/auto-scheduler/league-field-hours#narrow-and-build",
+      "title": "A league narrows its use of a shared field without changing other leagues’ hours",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/FieldScreen.tsx",
+        "src/server/venues/leagueFieldWindows.ts",
+        "src/common/leagueFieldWindows.ts",
+        "src/server/autoScheduler/snapshot.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "auto-scheduler-season"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 7,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/league-field-hours",
+      "file": "e2e/tests/schedule/auto-scheduler/league-field-hours.e2e.ts"
+    },
+    {
       "id": "schedule/auto-scheduler/map-load-failure#failed-then-retry",
       "title": "A field's map that Google refuses shows the couldn't-load panel with its coordinates, and Retry draws it again",
       "kind": "e2e",

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- added: League administrators can narrow a field’s hours and blackout dates for their league’s schedule.
 - added: Venue, field and season blackout calendars let administrators close part of a day in 30-minute steps.
 - added: Games respect timed blackout periods on venues, fields and seasons.
 - fixed: Lists and pages: on wide screens the cards of a grid of videos or games no longer reload as more load below them, a team's Add Game and a season's actions keep a card's gap below an empty schedule, and the box score in Coach Game keeps a card margin under its last line
