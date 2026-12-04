@@ -46,6 +46,32 @@ describe('practice builds on the device', () => {
     await assert.rejects(reply, /canceled/)
   })
 
+  it('interrupts work after the device search has started', async () => {
+    const stop = new AbortController()
+    let started = false
+    const fieldBusy = Array.from({ length: 300 }, (_, index) => ({
+      get fieldId() {
+        if (!started) {
+          started = true
+          setTimeout(() => {
+            stop.abort()
+          }, 0)
+        }
+        return 'field'
+      },
+      start: index,
+      end: index + 1
+    }))
+    await assert.rejects(
+      buildDevicePractices({ ...input, fieldBusy }, stop.signal),
+      /canceled/
+    )
+    expect(started).equals(true)
+    expect(await buildDevicePractices({ ...input, fieldBusy })).deep.equals(
+      result
+    )
+  })
+
   it('uses the scheduler worker’s practice message and returns its validated reply', async () => {
     const { worker, closed } = fixture((w, message) => {
       expect(message).deep.equals({ type: 'build-practices', input })

@@ -45,6 +45,7 @@ import { useLatestRequest } from '../hooks/useLatestRequest'
 import { edgeMarginRem } from '../layout/margins'
 import { useInsets } from '../platform/safeArea'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
+import { waitForPracticeSettings } from './practiceSettingsWrites'
 import { ScheduleClearSheet } from './ScheduleClearSheet'
 import { gameTimeLabel } from './SchedulePreviewScreen'
 import { ScheduleSendSheet } from './ScheduleSendSheet'
@@ -234,11 +235,13 @@ export function AutoSchedulerScreen({
         const fields = selectedFields(setup.fields, seasons)
         if (!buildable(schedulingChecks(seasons, fields))) return
       }
+      const seasonIds =
+        setup == null ? [] : chosenSeasons(setup).map(season => season.id)
+      if (request === 'practices')
+        await waitForPracticeSettings(client, seasonIds)
       const run =
         request === 'practices'
-          ? scheduleBuild.runPractices(
-              setup == null ? [] : chosenSeasons(setup).map(season => season.id)
-            )
+          ? scheduleBuild.runPractices(seasonIds)
           : scheduleBuild.run(request)
       readyingRef.current = false
       setReadying(false)

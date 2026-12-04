@@ -1,13 +1,20 @@
 import type { PracticeResult } from '../practicePreviews'
-import { buildPractices, type PracticeInput } from './buildPractices'
+import { buildPracticeSteps, type PracticeInput } from './buildPractices'
 
 /** Mobile and other JavaScript runtimes place the practices on the JavaScript thread. */
 export async function buildDevicePractices(
   input: PracticeInput,
   signal?: AbortSignal
 ): Promise<PracticeResult> {
-  // Let the view paint the progress dialog and let a cancellation that is already queued run.
-  await new Promise<void>(resolve => setTimeout(resolve, 0))
-  if (signal?.aborted === true) throw new Error('Practice build canceled')
-  return buildPractices(input)
+  const steps = buildPracticeSteps(input)
+  for (;;) {
+    await new Promise<void>(resolve => setTimeout(resolve, 0))
+    if (signal?.aborted === true) throw new Error('Practice build canceled')
+    const until = Date.now() + 8
+    for (let i = 0; i < 64; i++) {
+      const step = steps.next()
+      if (step.done === true) return step.value
+      if (Date.now() >= until) break
+    }
+  }
 }

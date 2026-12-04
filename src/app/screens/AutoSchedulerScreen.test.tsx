@@ -5,6 +5,7 @@ import { Keyboard, Platform } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
 import { HttpError } from '../../common/errors'
+import { asPracticeSettings } from '../../common/practiceSettings'
 import type { ClearSelection } from '../../common/scheduleClearing'
 import type {
   BuildSession,
@@ -43,6 +44,7 @@ import {
   chosenSeasons,
   latestLabel
 } from './AutoSchedulerScreen'
+import { SeasonPracticesScreen } from './SeasonPracticesScreen'
 
 const SETTINGS: ScheduleSettings = {
   fieldSize: '50/70',
@@ -560,6 +562,56 @@ describe('the Auto-Scheduler setup', () => {
     await tapText('Cancel')
     expect(attempts).equals(3)
     expect(hasLabel('Confirm clearing')).equals(false)
+  })
+
+  it('waits for edits from a closed practice editor and surfaces a rejected save before building', async () => {
+    const fake = fakeClient(setupOf({ seasonIds: ['sea_c'] }))
+    const saved = asPracticeSettings({})
+    fake.client.practiceSettings = async () => ({
+      ...saved,
+      selectedFields: []
+    })
+    const finish: Array<(failure?: Error) => void> = []
+    fake.client.savePracticeSettings = async (_season, next) => {
+      await new Promise<void>((resolve, reject) => {
+        finish.push(failure => {
+          if (failure == null) resolve()
+          else reject(failure)
+        })
+      })
+      return next
+    }
+    let builds = 0
+    fake.client.buildPracticePreview = async () => {
+      builds++
+      throw new Error('Build reached')
+    }
+    await mount(
+      <SeasonPracticesScreen
+        client={fake.client}
+        leagueId="lea_a"
+        seasonId="sea_c"
+      />
+    )
+    await settle(30)
+    await tapLabel('Same night each week')
+    await tapLabel('Same night each week')
+    expect(finish).length(1)
+    await unmount()
+    await show(fake.client, { fieldManager: 0, seasons: [], builds: 0 })
+    await tapText('Build practices')
+    await act(async () => {
+      finish[0]()
+    })
+    expect(finish).length(2)
+    expect(builds).equals(0)
+    await act(async () => {
+      finish[1](new Error('Practice hours could not save'))
+    })
+    expect(text()).includes('Practice hours could not save')
+    expect(builds).equals(0)
+    await tapText('Build practices')
+    expect(builds).equals(1)
   })
 
   it('builds practices for the chosen seasons and opens their practice preview', async () => {

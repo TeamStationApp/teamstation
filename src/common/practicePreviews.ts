@@ -2,16 +2,9 @@ import { asArray, asNumber, asObject, asString, asUnknown } from 'cleaners'
 
 import { asLiteral } from './asLiteral'
 import { asCalendarDate } from './groupCreation'
-import type {
-  PlannedPractice,
-  PracticeInput,
-  PracticeShortfall
-} from './practiceScheduler/buildPractices'
+import type { PracticeInput, PracticeResult } from './practiceScheduler/types'
 
-export interface PracticeResult {
-  practices: PlannedPractice[]
-  shortfalls: PracticeShortfall[]
-}
+export type { PracticeResult } from './practiceScheduler/types'
 
 const asInstant = (raw: unknown): string => {
   const text = asString(raw)
