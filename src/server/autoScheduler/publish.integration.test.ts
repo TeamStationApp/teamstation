@@ -1672,6 +1672,45 @@ describe('publishing a schedule preview', function () {
     expect((await publish(built.body.id)).body.removed).equals(2)
   })
 
+  it('refuses a Replace build once Counts in moved a game it replaces out of its divisions, and leaves the game scheduled', async () => {
+    const built = await build({ mode: 'full', existing: 'replace' })
+    const stored = await w.fx.f.h.db
+      .selectFrom('schedule_previews')
+      .select('input')
+      .where('id', '=', built.body.id)
+      .executeTakeFirstOrThrow()
+    expect(
+      (stored.input as { replaceGameIds: string[] }).replaceGameIds
+    ).includes(G1)
+    await w.fx.f.h.db
+      .updateTable('games')
+      .set({ division_id: w.fx.f.divisionB })
+      .where('id', '=', G1)
+      .execute()
+    const refused = await publish(built.body.id)
+    expect(refused.status).equals(409)
+    expect(
+      (
+        refused.body as unknown as {
+          details: { stale: Array<{ gameKey: string; problem: string }> }
+        }
+      ).details.stale
+    ).to.deep.include({
+      gameKey: G1,
+      problem:
+        'A game this preview replaces was played, canceled or moved since it was built.'
+    })
+    const game = await w.fx.f.h.db
+      .selectFrom('games')
+      .select(['status', 'division_id'])
+      .where('id', '=', G1)
+      .executeTakeFirstOrThrow()
+    expect(game).deep.equals({
+      status: 'scheduled',
+      division_id: w.fx.f.divisionB
+    })
+  })
+
   it('refuses an option whose games’ time has passed since the build', async () => {
     const built = await build({ mode: 'full', existing: 'workAround' })
     const [first] = built.body.options[0].games
