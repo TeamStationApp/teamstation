@@ -68,6 +68,7 @@ export function apiCost(method: string, path: string): ApiCost {
     p === '/admin/analytics/query' ||
     /^\/me\/tess\/(messages|changes\/([^/]+\/)?confirm)$/.test(p) ||
     /^\/(leagues\/[^/]+\/)?(schedule|practice)-previews(\/|$)/.test(p) ||
+    (method === 'POST' && /^\/leagues\/[^/]+\/schedule-clearings$/.test(p)) ||
     (method === 'POST' && /^\/teams\/[^/]+\/games$/.test(p)) ||
     (method === 'DELETE' &&
       (p === '/me/account' || /^\/videos\/[^/]+$/.test(p))) ||

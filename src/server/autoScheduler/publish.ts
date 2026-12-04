@@ -240,7 +240,7 @@ async function placedAgain(
 }
 
 /** Marks these listed games resolved, those of each preview at once. */
-async function resolveListed(
+export async function resolveListed(
   trx: Db,
   refs: RescheduleRef[],
   clock: Clock

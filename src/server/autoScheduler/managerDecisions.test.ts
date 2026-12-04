@@ -4,6 +4,7 @@ import { describe, it } from 'mocha'
 import { withQueryReplies } from '../../test/queryReplies'
 import { teamHeadCoach } from '../teams/teamHeadCoach'
 import { occupancy } from '../venues/occupancy'
+import { gamesToReschedule, publishedStates } from './reschedule'
 import { headCoachesOf } from './snapshot'
 
 describe('manager identity and booking decisions', () => {
@@ -77,6 +78,108 @@ describe('manager identity and booking decisions', () => {
       expect(await headCoachesOf(db, [])).deep.equals({})
       expect(await headCoachesOf(db, ['vacant'])).deep.equals({})
     })
+  })
+
+  it('marks cleared games as resolved and keeps them out of rescheduling, including previously rejected games', async () => {
+    const now = new Date('2027-03-01T00:00:00Z')
+    const clock = { now: () => now }
+    for (const rejectedAt of [null, now]) {
+      const item = {
+        game_id: 'game',
+        game_key: 'slot',
+        request_id: null,
+        season_id: 'season',
+        resolved_at: null,
+        rejected_at: rejectedAt
+      }
+      const cleared = {
+        id: 'game',
+        status: 'cancelled',
+        cancellation_reason: 'cleared'
+      }
+      await withQueryReplies(
+        [
+          ['from "schedule_preview_games"', [item]],
+          ['from "games"', [cleared]],
+          [
+            'from "schedule_preview_games"',
+            [item],
+            q => {
+              expect(q.sql).includes('"games"."cancellation_reason" not in')
+              expect(q.parameters).includes.members(['rescheduled', 'cleared'])
+            }
+          ],
+          ['from "games"', [cleared]]
+        ],
+        async db => {
+          expect(await publishedStates(db, 'preview', clock)).deep.equals([
+            { gameKey: 'slot', gameId: 'game', state: 'resolved' }
+          ])
+          expect(await gamesToReschedule(db, 'league', clock)).deep.equals([])
+        }
+      )
+    }
+  })
+  it('preserves published states for scheduled games, replacements, manual cancellations and pending approvals', async () => {
+    const now = new Date('2027-03-01T00:00:00Z')
+    const games = [
+      { id: 'upcoming', status: 'scheduled', cancellation_reason: null },
+      {
+        id: 'manually-cancelled',
+        status: 'cancelled',
+        cancellation_reason: 'withdrawal'
+      },
+      {
+        id: 'replacement',
+        status: 'cancelled',
+        cancellation_reason: 'rescheduled'
+      },
+      {
+        id: 'rejected-replacement',
+        status: 'cancelled',
+        cancellation_reason: 'rescheduled'
+      },
+      { id: 'rejected-game', status: 'scheduled', cancellation_reason: null }
+    ]
+    const rows = games.map(game => ({
+      game_id: game.id,
+      game_key: game.id,
+      request_id: null,
+      rejected_at: game.id.startsWith('rejected-') ? now : null,
+      resolved_at: game.id === 'rejected-replacement' ? now : null
+    }))
+    const requests = [
+      { id: 'waiting', status: 'pending', expires_at: new Date('2027-03-08') },
+      { id: 'declined', status: 'declined', expires_at: now }
+    ]
+    const proposals = requests.map(request => ({
+      game_id: null,
+      game_key: request.id,
+      request_id: request.id,
+      rejected_at: null,
+      resolved_at: null
+    }))
+    await withQueryReplies(
+      [
+        ['from "schedule_preview_games"', [...rows, ...proposals]],
+        ['from "group_requests"', requests],
+        ['from "games"', games]
+      ],
+      async db => {
+        const states = await publishedStates(db, 'preview', { now: () => now })
+        expect(
+          Object.fromEntries(states.map(row => [row.gameKey, row.state]))
+        ).deep.equals({
+          upcoming: 'scheduled',
+          'manually-cancelled': 'needsRescheduling',
+          replacement: 'resolved',
+          'rejected-replacement': 'rejected',
+          'rejected-game': 'rejected',
+          waiting: 'awaiting',
+          declined: 'needsRescheduling'
+        })
+      }
+    )
   })
 
   it('retains both outstanding proposals and the original time in either proposal order', async () => {
