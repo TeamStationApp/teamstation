@@ -373,9 +373,13 @@ describe('api client scheduling setup', () => {
       [
         'PUT',
         '/api/v1/schedule-previews/spv%2F1',
-        { option: 0, addedGames: [added] }
+        { option: 0, addedGames: [added], supportsScheduleSend: true }
       ],
-      ['POST', '/api/v1/schedule-previews/spv%2F1/publications', { option: 0 }],
+      [
+        'POST',
+        '/api/v1/schedule-previews/spv%2F1/publications',
+        { option: 0, supportsScheduleSend: true }
+      ],
       ['GET', '/api/v1/leagues/lea%2Fa/games-to-reschedule', undefined]
     ])
   })

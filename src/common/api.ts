@@ -6586,7 +6586,7 @@ export class TeamStationClient {
       'PUT',
       `/schedule-previews/${encodeURIComponent(previewId)}`,
       asSchedulePreview,
-      edits
+      { ...edits, supportsScheduleSend: true }
     )
   }
 
@@ -6598,7 +6598,7 @@ export class TeamStationClient {
       'POST',
       `/schedule-previews/${encodeURIComponent(previewId)}/publications`,
       asPublication,
-      { option }
+      { option, supportsScheduleSend: true }
     )
   }
 

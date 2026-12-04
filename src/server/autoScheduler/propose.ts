@@ -1,7 +1,7 @@
 import type { Insertable, Kysely } from 'kysely'
 
 import type { PlannedGame } from '../../common/autoScheduler/types'
-import { unavailable } from '../../common/errors'
+import { gone, unavailable } from '../../common/errors'
 import type { GameProposal } from '../../common/gameApprovals'
 import type { Actor } from '../auth/sessions'
 import type { Database, SchedulePreviewGamesTable } from '../db/database'
@@ -10,6 +10,14 @@ import type { Clock, StoredRequest } from '../groups/requests'
 import { proposeGame, proposeGames } from '../schedule/gameApprovals'
 import { type Tallies, tally } from './cancel'
 import type { Snapshot } from './snapshot'
+
+/** Older apps cannot send notices or release a scheduler's held approvals. */
+export function requireScheduleSendSupport(supported: boolean): void {
+  if (!supported)
+    throw gone(
+      'Update the app or open TeamStation on the web to publish. Then choose Send notifications in the Auto-Scheduler to notify teams and release approval requests.'
+    )
+}
 
 /** How `proposePlanned` proposes a preview's games. */
 export interface ProposeOptions {

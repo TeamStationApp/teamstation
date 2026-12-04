@@ -896,12 +896,12 @@ export default defineHarness({
       const refused = await logged(
         'POST',
         `/schedule-previews/${first.id}/publications`,
-        { option: 0 }
+        { option: 0, supportsScheduleSend: true }
       )
       const published = await logged(
         'POST',
         `/schedule-previews/${built.id}/publications`,
-        { option: 0 }
+        { option: 0, supportsScheduleSend: true }
       )
       writeFileSync(ctx.artifact('scheduler-api.log'), lines.join('\n'))
       await ctx.checkpoint(

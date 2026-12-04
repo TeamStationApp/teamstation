@@ -64,7 +64,7 @@ describe('publishing a schedule preview', function () {
       user,
       'POST',
       `/schedule-previews/${previewId}/publications`,
-      { option }
+      { option, supportsScheduleSend: true }
     )
   const sendWaiting = async (): Promise<void> => {
     const leagueId = w.fx.f.leagueA

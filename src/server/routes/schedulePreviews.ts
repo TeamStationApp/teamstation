@@ -21,6 +21,7 @@ import {
   previewFor,
   previewView
 } from '../autoScheduler/previews'
+import { requireScheduleSendSupport } from '../autoScheduler/propose'
 import { publishPreview } from '../autoScheduler/publish'
 import { gamesToReschedule } from '../autoScheduler/reschedule'
 import { sendSchedules } from '../autoScheduler/send'
@@ -214,7 +215,8 @@ export function schedulePreviewRoutes(
           actor(req),
           param(req.params.previewId),
           body,
-          clock
+          clock,
+          isRecord(req.body) && req.body.supportsScheduleSend === true
         )
       )
     })
@@ -231,6 +233,9 @@ export function schedulePreviewRoutes(
           ? body.option
           : undefined
       if (option == null) throw badRequest('Choose the option to publish')
+      requireScheduleSendSupport(
+        isRecord(body) && body.supportsScheduleSend === true
+      )
       res.json(
         await publishPreview(
           db,

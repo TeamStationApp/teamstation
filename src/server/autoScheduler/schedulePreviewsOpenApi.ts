@@ -298,18 +298,19 @@ export function schedulePreviewPaths(
         summary: 'Reject and add games of one option',
         security: [{ bearer: [] }],
         description:
-          'On an open preview, records the edits against the option: rejected games are left out, and added games, checked against the hard rules, join it. On a published preview both act at once: rejected games come off the schedules or have their proposals withdrawn, and added games are proposed.',
+          'On an open preview, records the edits against the option: rejected games are left out, and added games, checked against the hard rules, join it. On a published preview both act at once: rejected games come off the schedules or have their proposals withdrawn, and added games are proposed. Adding games to a published preview requires supportsScheduleSend.',
         parameters: [pathId('previewId')],
         requestBody: jsonBody({
           type: 'object',
           required: ['option'],
           properties: {
             option: { type: 'integer', minimum: 0, maximum: 2 },
+            supportsScheduleSend: { type: 'boolean' },
             rejectedGameKeys: { type: 'array', items: { type: 'string' } },
             addedGames: { type: 'array', maxItems: 50, items: addedGame }
           }
         }),
-        responses: { 200: preview, ...errors }
+        responses: { 200: preview, 410: errorResponse, ...errors }
       }
     },
     '/schedule-previews/{previewId}/publications': {
@@ -317,18 +318,22 @@ export function schedulePreviewPaths(
         summary: 'Publish one option of a preview',
         security: [{ bearer: [] }],
         description:
-          'Once per preview; a retry answers with what was published. Rechecks every game first and answers 409 with details.stale when something changed. With Replace, the replaced games are canceled as rescheduled. Each game is proposed as its season through the usual approval rules, which decide whether it is scheduled at once or waits for a team’s approval.',
+          'Once per preview; a retry answers with what was published. Rechecks every game first and answers 409 with details.stale when something changed. With Replace, the replaced games are canceled as rescheduled. Each game is proposed as its season through the usual approval rules, which decide whether it is scheduled at once or waits for a team’s approval. Publication is silent. Clients must support the separate schedule-sends action which notifies teams and releases approvals.',
         parameters: [pathId('previewId')],
         requestBody: jsonBody({
           type: 'object',
-          required: ['option'],
-          properties: { option: { type: 'integer', minimum: 0, maximum: 2 } }
+          required: ['option', 'supportsScheduleSend'],
+          properties: {
+            option: { type: 'integer', minimum: 0, maximum: 2 },
+            supportsScheduleSend: { type: 'boolean', enum: [true] }
+          }
         }),
         responses: {
           200: {
             description:
               '{ preview, scheduled, awaiting, removed }: the published preview and its counts'
           },
+          410: errorResponse,
           ...errors
         }
       }

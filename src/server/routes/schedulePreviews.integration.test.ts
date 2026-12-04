@@ -153,10 +153,23 @@ describe('schedule preview routes', function () {
       (await w.call(102, 'GET', `/schedule-previews/${id}`)).status
     ).equals(403)
     expect((await edit(id, { option: 0 }, 102)).status).equals(403)
+    const legacy = await w.call<{ message: string }>(
+      101,
+      'POST',
+      `/schedule-previews/${id}/publications`,
+      { option: 0 }
+    )
+    expect(legacy.status).equals(410)
+    expect(JSON.stringify(legacy.body)).includes('Send notifications')
+    expect(
+      (await w.call<SchedulePreview>(101, 'GET', `/schedule-previews/${id}`))
+        .body.status
+    ).equals('open')
     expect(
       (
         await w.call(102, 'POST', `/schedule-previews/${id}/publications`, {
-          option: 0
+          option: 0,
+          supportsScheduleSend: true
         })
       ).status
     ).equals(403)
@@ -167,7 +180,8 @@ describe('schedule preview routes', function () {
     expect(
       (
         await w.call(101, 'POST', `/schedule-previews/${id}/publications`, {
-          option: 2.5
+          option: 2.5,
+          supportsScheduleSend: true
         })
       ).status
     ).equals(400)
@@ -330,7 +344,7 @@ describe('schedule preview routes', function () {
       101,
       'POST',
       `/schedule-previews/${again.body.id}/publications`,
-      { option: 0 }
+      { option: 0, supportsScheduleSend: true }
     )
     expect(published.body.scheduled).equals(next.games.length)
     const old = await w.call<SchedulePreview>(
@@ -356,7 +370,8 @@ describe('schedule preview routes', function () {
           'POST',
           `/schedule-previews/${built.body.id}/publications`,
           {
-            option: 0
+            option: 0,
+            supportsScheduleSend: true
           }
         )
       ).status
@@ -417,11 +432,17 @@ describe('schedule preview routes', function () {
       101,
       'POST',
       `/schedule-previews/${built.body.id}/publications`,
-      { option: 0 }
+      { option: 0, supportsScheduleSend: true }
     )
     expect(published.body.scheduled).equals(option.games.length - 1)
+    const legacyEdit = await edit(built.body.id, {
+      option: 0,
+      addedGames: [adding(first)]
+    })
+    expect(legacyEdit.status).equals(410)
     const added = await edit(built.body.id, {
       option: 0,
+      supportsScheduleSend: true,
       addedGames: [adding(first)]
     })
     expect(added.status).equals(200)
@@ -444,8 +465,13 @@ describe('schedule preview routes', function () {
     })
     // The same game again now clashes with the one just added.
     expect(
-      (await edit(built.body.id, { option: 0, addedGames: [adding(first)] }))
-        .status
+      (
+        await edit(built.body.id, {
+          option: 0,
+          supportsScheduleSend: true,
+          addedGames: [adding(first)]
+        })
+      ).status
     ).equals(400)
     // And it can be rejected there, which takes it off the schedules.
     const rejected = await edit(built.body.id, {
@@ -590,7 +616,7 @@ describe('schedule preview routes', function () {
       101,
       'POST',
       `/schedule-previews/${first.body.id}/publications`,
-      { option: 0 }
+      { option: 0, supportsScheduleSend: true }
     )
     const published = await latest()
     expect(published.body).include({ id: first.body.id, status: 'published' })
@@ -625,7 +651,8 @@ describe('schedule preview routes', function () {
           'POST',
           `/schedule-previews/${built.body.id}/publications`,
           {
-            option: 0
+            option: 0,
+            supportsScheduleSend: true
           }
         )
       ).status
@@ -669,7 +696,7 @@ describe('schedule preview routes', function () {
       101,
       'POST',
       `/schedule-previews/${built.body.id}/publications`,
-      { option: 0 }
+      { option: 0, supportsScheduleSend: true }
     )
     expect(published.status).equals(200)
     expect(published.body.preview.status).equals('published')
@@ -757,7 +784,7 @@ describe('schedule preview routes', function () {
       101,
       'POST',
       `/schedule-previews/${built.body.id}/publications`,
-      { option: 0 }
+      { option: 0, supportsScheduleSend: true }
     )
     expect(published.status).equals(200)
     const zones = await w.fx.f.h.db

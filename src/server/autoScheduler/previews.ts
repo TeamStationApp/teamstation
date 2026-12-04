@@ -37,7 +37,7 @@ import {
   refreshPlacementFields,
   requireKeepsRules
 } from './placementChecks'
-import { proposePlanned } from './propose'
+import { proposePlanned, requireScheduleSendSupport } from './propose'
 import {
   gamesToReschedule,
   publishedStates,
@@ -702,7 +702,8 @@ export async function editPreview(
   actor: Actor,
   previewId: string,
   body: { option: number; rejectedGameKeys: string[]; addedGames: AddedGame[] },
-  clock: Clock
+  clock: Clock,
+  supportsScheduleSend = true
 ): Promise<SchedulePreview> {
   return await atomic(db, async trx => {
     const row = await previewFor(trx, actor, previewId, { forUpdate: true })
@@ -810,6 +811,8 @@ export async function editPreview(
         .where('id', '=', row.id)
         .execute()
     } else {
+      if (body.addedGames.length > 0)
+        requireScheduleSendSupport(supportsScheduleSend)
       // Proposing at once, it waits for the league's other publications.
       await lockScheduleForWrite(trx, actor, row.league_id)
       await lockGameClosures(trx, row.league_id, body.addedGames)

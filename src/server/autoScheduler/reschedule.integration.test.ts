@@ -74,7 +74,7 @@ describe('rescheduling published games', function () {
       101,
       'POST',
       `/schedule-previews/${built.body.id}/publications`,
-      { option: 0 }
+      { option: 0, supportsScheduleSend: true }
     )
     expect(result.status).equals(200)
     return result.body.preview
@@ -418,7 +418,7 @@ describe('rescheduling published games', function () {
       101,
       'POST',
       `/schedule-previews/${partial.body.id}/publications`,
-      { option: 0 }
+      { option: 0, supportsScheduleSend: true }
     )
     expect(result.status).equals(200)
     expect(await listed()).deep.equals([])
@@ -510,7 +510,7 @@ describe('rescheduling published games', function () {
       101,
       'POST',
       `/schedule-previews/${partial.body.id}/publications`,
-      { option: 0 }
+      { option: 0, supportsScheduleSend: true }
     )
     expect(result.body.scheduled).equals(1)
     expect(await listed()).deep.equals([])
@@ -533,7 +533,8 @@ describe('rescheduling published games', function () {
       'POST',
       `/schedule-previews/${built.body.id}/publications`,
       {
-        option: 0
+        option: 0,
+        supportsScheduleSend: true
       }
     )
     const bears = w.fx.teams.Bears
@@ -576,7 +577,7 @@ describe('rescheduling published games', function () {
       101,
       'POST',
       `/schedule-previews/${partial.body.id}/publications`,
-      { option: 0 }
+      { option: 0, supportsScheduleSend: true }
     )
     expect((await listed()).map(game => game.reason)).deep.equals(['cancelled'])
   })
