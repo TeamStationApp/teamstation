@@ -848,9 +848,11 @@ function actionDocument(
     first == null
       ? (PLAY_ACTION_TYPES[event.details.code] ?? playType)
       : runnerEventType(first, playType)
+  // An illegal pitch with nobody moved (nobody on, or a ball-only penalty)
+  // is only a ball, not base running.
   const isBaseRunningPlay =
     eventType === 'balk' ||
-    eventType === 'illegal_pitch' ||
+    (eventType === 'illegal_pitch' && made.length > 0) ||
     (eventType !== 'runner_placed' &&
       made.some(runner => runner.details.byAction === true))
   const { description, said } = actionDescription(

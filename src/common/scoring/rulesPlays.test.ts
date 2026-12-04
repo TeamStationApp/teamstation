@@ -487,6 +487,7 @@ describe('an illegal pitch', function () {
     const action = eventsOf(stored).find(event => event.type === 'action')!
     const details = action.details as Json
     expect(details.eventType).equals('illegal_pitch')
+    expect(action.isBaseRunningPlay).equals(true)
     expect(details.description).equals(
       'Illegal pitch by Player 1. Player 2 to 2nd. Player 1 scores.'
     )
@@ -511,6 +512,18 @@ describe('an illegal pitch', function () {
     expect(moved).length(2)
     for (const runner of moved)
       expect((runner.details as Json).movementReason).equals('r_adv_play')
+    replayed(start, rules, scored)
+  })
+
+  it('does not mark an illegal pitch that moved nobody as base running', function () {
+    const rules = rulesFor('ipride.C', { illegalPitchPenalty: 'ballOnly' })
+    const start = gameUnder(rules)
+    const scored = score(start, [illegalPitch, ball, ball, close])
+    const stored = scored.plays[0]
+    expect(gumboViolations(stored)).deep.equals([])
+    const action = eventsOf(stored).find(event => event.type === 'action')!
+    expect((action.details as Json).eventType).equals('illegal_pitch')
+    expect(action).not.have.property('isBaseRunningPlay')
     replayed(start, rules, scored)
   })
 })
