@@ -124,7 +124,16 @@ async function enter(
   await m.tapOn({ text: label })
   await m.eraseText({ characters: 100 })
   if (how === 'pasted') {
-    await m.setClipboard({ text: value })
+    try {
+      await m.setClipboard({ text: value })
+    } catch (error) {
+      // maestro-d sets a device's clipboard only through a helper app (L27).
+      if (/helper app|not supported via WDA/.test(String(error)))
+        throw new BlockedError(
+          "lane 0: L27 (maestro-d can't set a physical iPhone's clipboard yet)"
+        )
+      throw error
+    }
     await m.pasteText()
   } else {
     await m.inputText({ text: value })
@@ -216,6 +225,25 @@ async function parity(
     throw new BlockedError(
       `inconclusive for ${inconclusive.join(', ')}: their records matched no candidate encoding twice\n${table}`
     )
+  expect(
+    rows.filter(row => {
+      const id = row.split(' | ')[0].slice(2)
+      return !row.endsWith(`| ${expectedForm(id, how)} |`)
+    }),
+    `vectors the phone hashed in another form than every client does:\n${table}`
+  ).deep.equals([])
+}
+
+/**
+ * The form every client hashes for a vector: its NFC form. Typed, an emoji
+ * never reaches an iOS secure field (it has no emoji keyboard, and the
+ * driver's keys cannot put one there), so a typed emoji vector is saved with
+ * the emoji dropped; that is entry, which the pasted variant covers.
+ */
+function expectedForm(id: string, how: 'pasted' | 'typed'): string {
+  const vector = PASSWORD_VECTORS.find(v => v.id === id)!
+  const emoji = /\p{Extended_Pictographic}/u.test(vector.password)
+  return how === 'typed' && emoji ? 'NFC, emoji dropped' : 'NFC, emoji kept'
 }
 
 export default defineHarness({
@@ -249,12 +277,21 @@ export default defineHarness({
     pasted: async ctx => {
       await parity(ctx, 'pasted')
     },
+    // Typed, every vector a keyboard can enter: a keyboard composes an
+    // accent, so the decomposed vectors are pasted only.
     typed: async ctx => {
-      await parity(ctx, 'typed')
+      await parity(ctx, 'typed', id => !id.endsWith('-nfd'))
     },
-    // The decomposed vectors alone, typed: what iOS makes of a combining mark.
-    'typed-decomposed': async ctx => {
-      await parity(ctx, 'typed', id => id.endsWith('-nfd'))
+    // The decomposed vectors typed by the driver's keys are not a path a
+    // keyboard can take: typeText of a bare U+0301 put something into the
+    // field that matched no candidate encoding, twice, on iOS 27.2.1 (bern's
+    // new iPhone15Pink) and iOS 26.5.2 (milk's iPhone15Pink), 2026-12-04. A
+    // decomposed password reaches a phone by paste, which the pasted
+    // scenario covers.
+    'typed-decomposed': async () => {
+      throw new BlockedError(
+        'the driver cannot type a bare combining mark as a keyboard would (no keyboard sends U+0301 alone); decomposed passwords reach a phone by paste: see the pasted scenario'
+      )
     }
   }
 })
