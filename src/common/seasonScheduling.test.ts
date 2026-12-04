@@ -4,6 +4,7 @@ import { describe, it } from 'mocha'
 import type { WindowPeriod } from './fieldAvailability'
 import {
   addWindowPeriod,
+  asScheduleSettings,
   asSeasonScheduleSettings,
   asWindowPeriods,
   boundedSeasonWindows,
@@ -233,4 +234,24 @@ describe('a season’s dated windows', () => {
     ).deep.equals({ startsOn: '2027-04-01', endsOn: '2027-06-30' })
     expect(windowRange([])).equals(null)
   })
+})
+
+it('validates timed blackouts in season settings and reads old responses with an empty list', () => {
+  const spans = [{ date: '2027-04-04', start: '09:00', end: '13:00' }]
+  const settings = defaultScheduleSettings({
+    ...SPRING,
+    endsOn: '2027-07-31',
+    year: 2027
+  })
+  delete settings.timedBlackouts
+  expect(
+    asScheduleSettings({ ...settings, timedBlackouts: spans }).timedBlackouts
+  ).deep.equals(spans)
+  expect(() =>
+    asScheduleSettings({ ...settings, timedBlackouts: null })
+  ).throws()
+  expect(
+    asSeasonScheduleSettings({ seasonId: 'season', saved: true, settings })
+      .settings.timedBlackouts
+  ).deep.equals([])
 })

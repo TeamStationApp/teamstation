@@ -114,6 +114,7 @@ describe('device scheduling persistence boundaries', () => {
     }
   })
   it('writes selected fields, preserves omitted choices, drops stale stored fields and refuses unavailable added ones', async () => {
+    const spans = [{ date: '2027-03-06', start: '09:00', end: '12:00' }]
     const open = season().settings
     const settings = {
       ...open,
@@ -132,6 +133,7 @@ describe('device scheduling persistence boundaries', () => {
       ends_on: settings.endsOn,
       blackouts: [],
       windows: settings.windows,
+      timed_blackouts: spans,
       max_games_on_weekdays: 2,
       max_games_on_weekend: 2,
       prefer_game_on: 'weekend'
@@ -153,6 +155,7 @@ describe('device scheduling persistence boundaries', () => {
       const stored = { ...row, field_ids: added ? [] : row.field_ids }
       const wanted = {
         ...settings,
+        ...(mode === 'chosen' ? { timedBlackouts: spans } : {}),
         fieldIds:
           mode === 'omitted' ? undefined : mode === 'empty' ? [] : ['fld_one'],
         fieldSize: mode === 'size' ? ('60/90' as const) : ('50/70' as const)
@@ -161,6 +164,9 @@ describe('device scheduling persistence boundaries', () => {
         query => {
           if (query.sql.startsWith('insert into "season_schedule_settings"')) {
             wrote = true
+            if (mode === 'chosen')
+              expect(query.parameters).includes(JSON.stringify(spans))
+            else expect(query.sql).not.includes('"timed_blackouts"')
             expect(query.parameters).deep.includes(
               mode === 'chosen' || mode === 'omitted' ? ['fld_one'] : []
             )
@@ -201,7 +207,12 @@ describe('device scheduling persistence boundaries', () => {
             expect(error).instanceOf(Error)
             expect(wrote).equals(false)
           } else {
-            await saveSeasonScheduleSettings(db, 'sea_demo', wanted)
+            const saved = await saveSeasonScheduleSettings(
+              db,
+              'sea_demo',
+              wanted
+            )
+            expect(saved.settings.timedBlackouts).deep.equals(spans)
             expect(wrote).equals(true)
           }
         }

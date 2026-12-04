@@ -10,6 +10,7 @@ import type {
   PlannedGame,
   ScheduleOption
 } from '../../common/autoScheduler/types'
+import { asTimedBlackouts } from '../../common/blackouts'
 import { badRequest, conflict, notFound } from '../../common/errors'
 import { makeId } from '../../common/ids'
 import {
@@ -28,7 +29,10 @@ import type { Database, SchedulePreviewsTable } from '../db/database'
 import type { Clock } from '../groups/requests'
 import { requireGroupAdmin } from '../groups/rights'
 import { chosenSeasonIds, seasonRows, settingsOf } from '../scheduler/setup'
+import { fieldFacts } from '../venues/fieldWarnings'
 import { occupancy } from '../venues/occupancy'
+import { datesOf } from '../venues/venues'
+import { blackoutBookings } from './blackoutBookings'
 import { noticeTeams, type Tallies } from './cancel'
 import { holdingOf, requireKeepsRules } from './placementChecks'
 import { proposePlanned } from './propose'
@@ -119,6 +123,26 @@ export async function lockScheduleForWrite(
 ): Promise<void> {
   await lockKeys(trx, ['creation:parent-graph', `schedule-league:${leagueId}`])
   await requireGroupAdmin(trx, actor, { kind: 'league', id: leagueId })
+}
+
+/** Hold the calendar settings and each game's field and venue until the proposal is written. */
+export async function lockGameClosures(
+  trx: Transaction<Database>,
+  leagueId: string,
+  games: ReadonlyArray<{ fieldId: string }>
+): Promise<void> {
+  if (games.length === 0) return
+  await lockKeys(trx, [`schedule-setup:${leagueId}`])
+  await trx
+    .selectFrom('venue_fields')
+    .innerJoin('venues', 'venues.id', 'venue_fields.venue_id')
+    .select('venue_fields.id')
+    .where('venue_fields.id', 'in', [
+      ...new Set(games.map(game => game.fieldId))
+    ])
+    .orderBy('venue_fields.id')
+    .forShare()
+    .execute()
 }
 
 export function snapshotOf(row: PreviewRow): Snapshot {
@@ -579,7 +603,13 @@ export async function currentHoldings(
 ): Promise<{ holdings: Holding[]; headCoaches: Record<string, string> }> {
   const settings = await db
     .selectFrom('season_schedule_settings')
-    .select(['season_id', 'max_games_on_weekdays', 'max_games_on_weekend'])
+    .select([
+      'season_id',
+      'max_games_on_weekdays',
+      'max_games_on_weekend',
+      'blackouts',
+      'timed_blackouts'
+    ])
     .where(
       'season_id',
       'in',
@@ -590,10 +620,29 @@ export async function currentHoldings(
     const current = settings.find(row => row.season_id === season.id)
     season.settings = {
       ...season.settings,
+      blackouts: datesOf(current?.blackouts),
+      timedBlackouts: asTimedBlackouts(current?.timed_blackouts ?? []),
       maxGamesOnWeekdays: current?.max_games_on_weekdays ?? 1,
       maxGamesOnWeekend: current?.max_games_on_weekend ?? 1
     }
   }
+  // A blackout can be added, shortened or removed while a preview is open.
+  const fields = await fieldFacts(
+    db,
+    snap.engine.fields.map(field => field.id)
+  )
+  for (const field of snap.engine.fields) {
+    field.availability = {
+      ...field.availability,
+      timedBlackouts: fields.get(field.id)?.availability.timedBlackouts ?? []
+    }
+  }
+  snap.engine.bookings = [
+    ...snap.engine.bookings.filter(
+      booking => !booking.key.startsWith('blackout:')
+    ),
+    ...blackoutBookings(snap.engine.fields, snap.engine.seasons)
+  ]
   const teamIds = [
     ...new Set([
       ...snap.engine.seasons.flatMap(season => [
@@ -710,6 +759,7 @@ export async function editPreview(
             ...snap.engine.bookings
               .filter(
                 booking =>
+                  !booking.key.startsWith('blackout:') &&
                   !booking.key.startsWith('rejected:') &&
                   !booking.key.startsWith('listed:')
               )
@@ -753,6 +803,7 @@ export async function editPreview(
     } else {
       // Proposing at once, it waits for the league's other publications.
       await lockScheduleForWrite(trx, actor, row.league_id)
+      await lockGameClosures(trx, row.league_id, body.addedGames)
       await rejectPublished(trx, actor, row, body.rejectedGameKeys, clock)
       const games: PlannedGame[] = []
       const live =
