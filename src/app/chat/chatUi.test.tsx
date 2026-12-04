@@ -2,6 +2,7 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
+import { Platform } from 'react-native'
 
 import type {
   ChatConversation,
@@ -26,6 +27,7 @@ import { ChatGate } from './ChatGate'
 import { ChatInfoScreen } from './ChatInfoScreen'
 import { ChatLinks } from './ChatLinks'
 import { ChatListScreen } from './ChatListScreen'
+import { ChatSearchSession } from './chatSearchSession'
 import {
   chat,
   measureChatTestViewport,
@@ -2524,4 +2526,137 @@ describe('an attachment on its own', function () {
     // Opened after the view went: its URL is let go at once.
     expect(log).deep.equals(['uri photo.jpg', 'release blob:photo.jpg'])
   })
+})
+
+describe('web chat search controls', function () {
+  it('keeps the native chat list on its existing actions', async function () {
+    const platform = Object.getOwnPropertyDescriptor(Platform, 'OS')!
+    Object.defineProperty(Platform, 'OS', { configurable: true, value: 'ios' })
+    try {
+      const engine = Object.assign(new FakeEngine(), {
+        chatSearchSource: () => ({
+          conversations: [],
+          loading: false,
+          failed: false
+        })
+      })
+      engine.list = [chat()]
+      await render(
+        <ChatListScreen
+          engine={engine}
+          search={new ChatSearchSession()}
+          narrow
+          onOpen={() => {}}
+          onNewMessage={() => {}}
+        />
+      )
+      expect(document.querySelector('[data-testid="chat-search-open"]')).equals(
+        null
+      )
+      expect(button(lstrings.chat_new_message)).not.equals(undefined)
+    } finally {
+      Object.defineProperty(Platform, 'OS', platform)
+    }
+  })
+  for (const narrow of [false, true]) {
+    it(
+      'keeps a query and chooses precise posts on ' +
+        (narrow ? 'narrow' : 'wide') +
+        ' web',
+      async function () {
+        const session = new ChatSearchSession()
+        const current = chat({ title: 'Batting group' })
+        let pending = true
+        let failed = false
+        const retries: boolean[] = []
+        const engine = Object.assign(new FakeEngine(), {
+          chatSearchSource: () => ({
+            conversations: [
+              {
+                chat: current,
+                memberNames: ['Fixture pitcher'],
+                messages: [
+                  message({
+                    id: 'msg_first',
+                    body: 'Café practice',
+                    senderName: 'Cal'
+                  }),
+                  message({
+                    id: 'msg_second',
+                    body: 'Café lineup',
+                    senderName: undefined
+                  })
+                ]
+              }
+            ],
+            loading: pending,
+            failed
+          }),
+          prepareSearchMembers: (retry = false) => {
+            retries.push(retry)
+          }
+        })
+        engine.list = [current]
+        const opened: string[] = []
+        let created = 0
+        await render(
+          <ChatListScreen
+            engine={engine}
+            search={session}
+            narrow={narrow}
+            onOpen={item => opened.push(item.id)}
+            onNewMessage={() => {
+              created++
+            }}
+          />
+        )
+        const clickId = async (id: string): Promise<void> => {
+          const el = document.querySelector<HTMLElement>(
+            '[data-testid="' + id + '"]'
+          )
+          expect(el, id).not.equals(null)
+          await act(async () => {
+            el!.click()
+            await delay(20)
+          })
+        }
+        await clickId('chat-search-open')
+        expect(text()).contains(lstrings.chat_search_reading_members)
+        pending = false
+        failed = true
+        await act(async () => {
+          engine.emit({ type: 'conversations' })
+          await delay(10)
+        })
+        expect(text()).contains(lstrings.chat_search_members_unavailable)
+        await press(lstrings.common_retry)
+        expect(retries).includes(true)
+        await typeInto(lstrings.chat_search_placeholder, 'no match')
+        expect(text()).contains(lstrings.chat_search_no_results)
+        await press('Clear search')
+        expect(document.activeElement).equals(
+          labelled(lstrings.chat_search_placeholder)
+        )
+        await typeInto(lstrings.chat_search_placeholder, 'cafe')
+        expect(opened).deep.equals([])
+        await clickId('chat-search-message-msg_second')
+        const first = session.snapshot().jump!
+        expect(first.messageId).equals('msg_second')
+        expect(session.take(first)).equals(true)
+        expect(session.take(first)).equals(false)
+        await clickId('chat-search-message-msg_first')
+        expect(session.snapshot().jump!.messageId).equals('msg_first')
+        expect(session.take(first)).equals(false)
+        expect(session.snapshot().query).equals('cafe')
+        await typeInto(lstrings.chat_search_placeholder, 'pitcher')
+        await clickId('chat-search-conversation-' + current.id)
+        expect(session.snapshot().jump).equals(undefined)
+        await clickId('chat-search-close')
+        expect(session.snapshot()).deep.equals({ open: false, query: '' })
+        await press(lstrings.chat_new_message)
+        expect(created).equals(1)
+        expect(opened).deep.equals([current.id, current.id, current.id])
+      }
+    )
+  }
 })

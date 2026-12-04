@@ -1,4 +1,10 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore
+} from 'react'
 import {
   FlatList,
   type LayoutChangeEvent,
@@ -28,6 +34,9 @@ import {
   groupChats,
   timeLabel
 } from './chatModel'
+import { ChatActions } from './ChatSearchControls'
+import { ChatSearchPane } from './ChatSearchPane'
+import { ChatSearchSession } from './chatSearchSession'
 import { getChatStyles } from './chatStyles'
 import { ChatViewport, useChatViewport } from './ChatViewport'
 import {
@@ -46,9 +55,17 @@ import type { ChatScreenEngine } from './screenEngine'
 
 export interface ChatListScreenProps {
   engine: Pick<ChatScreenEngine, 'refresh' | 'conversations' | 'subscribe'> &
-    Pick<Partial<ChatScreenEngine>, 'loadPreview' | 'setPreferences'>
+    Pick<
+      Partial<ChatScreenEngine>,
+      | 'loadPreview'
+      | 'setPreferences'
+      | 'chatSearchSource'
+      | 'prepareSearchMembers'
+    >
   onOpen: (chat: ConversationListItem) => void
   onNewMessage: () => void
+  search?: ChatSearchSession
+  searchVisible?: boolean
   now?: () => Date
   embedded?: boolean
   narrow?: boolean
@@ -64,6 +81,14 @@ export interface ChatListScreenProps {
 type Row =
   | { type: 'heading'; key: string; title: string }
   | { type: 'chat'; key: string; chat: ConversationListItem }
+
+// Preserve the list's dimensions and scroll anchor while hiding its tab stops.
+const hiddenSearchList = {
+  visibility: 'hidden',
+  pointerEvents: 'none'
+} as const
+
+const closedSearch = new ChatSearchSession()
 
 export function ChatListScreen(props: ChatListScreenProps): React.ReactElement {
   const { engine } = props
@@ -82,6 +107,28 @@ export function ChatListScreen(props: ChatListScreenProps): React.ReactElement {
   const windowWidth = useWindowDimensions().width
   const narrow = props.narrow ?? windowWidth < CHAT_WIDE_WIDTH
   const [chats, setChats] = useState<ConversationListItem[]>()
+  const session = props.search ?? closedSearch
+  const search = useSyncExternalStore(
+    session.subscribe,
+    session.snapshot,
+    session.snapshot
+  )
+  const enabled =
+    Platform.OS === 'web' &&
+    props.search != null &&
+    engine.chatSearchSource != null
+  const searching = enabled && search.open && props.searchVisible !== false
+  const canStart = chats != null && canStartDm(chats)
+  const actions = (
+    <ChatActions
+      canStart={canStart}
+      onNew={props.onNewMessage}
+      onSearch={() => {
+        session.open()
+      }}
+      narrow={narrow}
+    />
+  )
   const [failed, setFailed] = useState(false)
   const [menu, setMenu] = useState<ConversationListItem>()
   const list = useRef<FlatList<Row>>(null)
@@ -900,10 +947,13 @@ export function ChatListScreen(props: ChatListScreenProps): React.ReactElement {
       )}
       <FlatList
         testID="chat-conversation-list"
+        style={searching ? hiddenSearchList : undefined}
+        accessibilityElementsHidden={searching}
+        aria-hidden={searching}
         data={rows}
         contentContainerStyle={{
           paddingTop: viewport.contentTop,
-          paddingBottom: viewport.contentBottom
+          paddingBottom: viewport.contentBottom + (enabled && narrow ? 48 : 0)
         }}
         keyExtractor={row => row.key}
         viewabilityConfig={viewability}
@@ -1022,15 +1072,19 @@ export function ChatListScreen(props: ChatListScreenProps): React.ReactElement {
               { paddingLeft: gutter.left, paddingRight: gutter.right }
             ]}
           >
-            {chats != null && canStartDm(chats) && (
-              <Button
-                label={lstrings.chat_new_message}
-                kind="primary"
-                icon="edit"
-                compact
-                onPress={props.onNewMessage}
-              />
-            )}
+            {enabled
+              ? narrow
+                ? null
+                : actions
+              : canStart && (
+                  <Button
+                    label={lstrings.chat_new_message}
+                    kind="primary"
+                    icon="edit"
+                    compact
+                    onPress={props.onNewMessage}
+                  />
+                )}
           </View>
         }
         ListEmptyComponent={
@@ -1093,6 +1147,7 @@ export function ChatListScreen(props: ChatListScreenProps): React.ReactElement {
               narrow={narrow}
               gestureGeneration={gestureGeneration}
               onOpen={() => {
+                if (enabled) session.pick(item.chat.id)
                 props.onOpen(item.chat)
               }}
               onMenu={() => {
@@ -1102,6 +1157,39 @@ export function ChatListScreen(props: ChatListScreenProps): React.ReactElement {
           )
         }
       />
+      {enabled && narrow && !searching && props.searchVisible !== false && (
+        <View
+          style={{
+            position: 'absolute',
+            bottom: viewport.composerBottom,
+            left: gutter.left,
+            right: gutter.right
+          }}
+        >
+          {actions}
+        </View>
+      )}
+      {searching && (
+        <ChatSearchPane
+          engine={engine}
+          session={session}
+          query={search.query}
+          canStart={canStart}
+          narrow={narrow}
+          top={viewport.contentTop}
+          bottom={viewport.composerBottom}
+          left={gutter.left}
+          right={gutter.right}
+          onNew={props.onNewMessage}
+          onSelect={hit => {
+            session.pick(
+              hit.chat.id,
+              hit.kind === 'message' ? hit.messageId : undefined
+            )
+            props.onOpen(hit.chat)
+          }}
+        />
+      )}
       {target != null && (
         <ConversationMenu
           conversation={target}

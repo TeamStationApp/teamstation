@@ -112,6 +112,9 @@ export async function datedCaption(
   author: Provider,
   caption: string
 ): Promise<string> {
+  // Keep a full earlier page behind the editable caption on a fresh stack.
+  for (let n = 0; n < 105; ++n)
+    await author.engine.sendText(fixture.conversationId, 'Practice note ' + n)
   const files: OutgoingFile[] = [
     {
       bytes: Buffer.from('Practice plan for Thursday.\n'),
@@ -135,6 +138,12 @@ export async function datedCaption(
     moved.ids.moved.split(',').includes(sent.id),
     'messaging-dated must move the caption back'
   )
+  // The synthetic clock moved outside the chat protocol. Reopen this test
+  // provider from its retained keys so it reads the server's dated original.
+  author.engine.stop()
+  const fresh = await providerFor(fixture, fixture.observer)
+  author.engine = fresh.engine
+  author.approve = fresh.approve
   fixture.datedCaptionId = sent.id
   return sent.id
 }
