@@ -1,4 +1,5 @@
 import { fold } from '../../common/search/match'
+import { lstrings } from '../locales/strings'
 import { conversationTitle } from './chatModel'
 import type { MessageView } from './engine/apply'
 import type { ConversationListItem } from './engine/engine'
@@ -7,6 +8,7 @@ import type { ConversationListItem } from './engine/engine'
 export interface SearchConversation {
   chat: ConversationListItem
   memberNames: readonly string[]
+  rosterKnown?: boolean
   messages: readonly MessageView[]
 }
 
@@ -25,7 +27,7 @@ export type ChatSearchHit =
   | (Hit & {
       kind: 'message'
       messageId: string
-      senderName?: string
+      senderName: string
       excerpt: HighlightedExcerpt
     })
 
@@ -38,9 +40,13 @@ function excerpt(text: string, query: string): HighlightedExcerpt | undefined {
   const start = fold(text).indexOf(query)
   if (start < 0) return undefined
   const end = start + query.length
-  const graphemes = Array.from(
-    new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text)
-  )
+  const graphemes =
+    typeof Intl.Segmenter === 'function'
+      ? Array.from(new Intl.Segmenter().segment(text))
+      : Array.from(text.matchAll(/\P{M}\p{M}*|\p{M}+/gu), match => ({
+          index: match.index,
+          segment: match[0]
+        }))
   let offset = 0
   let first = -1
   let last = 0
@@ -73,7 +79,7 @@ export function searchCachedChats(
   const query = fold(input.trim())
   if (query === '') return []
   const hits: ChatSearchHit[] = []
-  for (const { chat, memberNames, messages } of source) {
+  for (const { chat, memberNames, messages, rosterKnown } of source) {
     if (
       [conversationTitle(chat), chat.title, ...memberNames].some(name =>
         fold(name).includes(query)
@@ -94,7 +100,12 @@ export function searchCachedChats(
           chat,
           messageId: post.id,
           at: post.sentAt,
-          senderName: post.senderName,
+          senderName: post.mine
+            ? lstrings.chat_you
+            : (post.senderName ??
+              (rosterKnown === true
+                ? lstrings.chat_former_member
+                : lstrings.chat_search_sender_unavailable)),
           excerpt: snippet
         })
     }

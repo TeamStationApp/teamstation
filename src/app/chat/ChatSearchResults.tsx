@@ -5,7 +5,7 @@ import { lstrings } from '../locales/strings'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { ChatAvatar } from './ChatAvatar'
 import { conversationIdentity } from './chatIdentityModel'
-import { conversationTitle, timeLabel } from './chatModel'
+import { conversationPill, conversationTitle, timeLabel } from './chatModel'
 import type { ChatSearchHit } from './chatSearch'
 
 function hitKey(hit: ChatSearchHit): string {
@@ -68,15 +68,17 @@ export function ChatSearchResults(props: {
           <ChatAvatar identity={conversationIdentity(item.chat)} />
           <View style={styles.copy}>
             <View style={styles.line}>
-              <Text numberOfLines={1} style={styles.title}>
-                {conversationTitle(item.chat)}
+              <Text numberOfLines={2} style={styles.title}>
+                {[conversationTitle(item.chat), conversationPill(item.chat)]
+                  .filter(Boolean)
+                  .join(' · ')}
               </Text>
               <Text style={styles.secondary}>{timeLabel(item.at)}</Text>
             </View>
             {item.kind === 'message' && (
               <>
                 <Text numberOfLines={1} style={styles.secondary}>
-                  {item.senderName ?? lstrings.chat_search_former_member}
+                  {item.senderName}
                 </Text>
                 <Text numberOfLines={3} style={styles.message}>
                   {item.excerpt.before}

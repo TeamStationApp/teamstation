@@ -787,7 +787,7 @@ export const enUs = {
     'No matches in chat names, members or messages saved on this device.',
   chat_search_reading_members: 'Loading chat members…',
   chat_search_members_unavailable: 'Some member names could not be loaded.',
-  chat_search_former_member: 'Former member',
+  chat_search_sender_unavailable: 'Name unavailable',
   chat_push_mention_title: '%1$s in %2$s',
   chat_push_new_message_from: 'New message from %s',
   chat_push_elsewhere: 'TeamStation',

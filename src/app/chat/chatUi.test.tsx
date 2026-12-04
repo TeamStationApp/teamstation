@@ -2587,6 +2587,15 @@ describe('web chat search controls', function () {
                     senderName: undefined
                   })
                 ]
+              },
+              {
+                chat: chat({
+                  id: 'cnv_staff',
+                  kind: 'teamStaff',
+                  title: 'Hawks Staff'
+                }),
+                memberNames: [],
+                messages: []
               }
             ],
             loading: pending,
@@ -2622,6 +2631,9 @@ describe('web chat search controls', function () {
         }
         await clickId('chat-search-open')
         expect(text()).contains(lstrings.chat_search_reading_members)
+        await typeInto(lstrings.chat_search_placeholder, 'hawks')
+        expect(text()).contains('Hawks · Team Members')
+        expect(text()).contains('Hawks · Team Staff')
         pending = false
         failed = true
         await act(async () => {
@@ -2638,6 +2650,7 @@ describe('web chat search controls', function () {
           labelled(lstrings.chat_search_placeholder)
         )
         await typeInto(lstrings.chat_search_placeholder, 'cafe')
+        expect(text()).contains(lstrings.chat_search_sender_unavailable)
         expect(opened).deep.equals([])
         await clickId('chat-search-message-msg_second')
         const first = session.snapshot().jump!

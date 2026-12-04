@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { lstrings } from '../locales/strings'
 import { searchCachedChats, type SearchConversation } from './chatSearch'
 import { chat, message } from './chatViews.test.helpers'
 
@@ -65,6 +66,39 @@ describe('message search of the viewer’s local chat history', () => {
       senderName: 'Hank C',
       excerpt: { before: '', match: 'PRACTICE', after: ' moved' }
     })
+  })
+
+  it('identifies the viewer and only labels an absent sender as former after the roster is known', () => {
+    const messages = [
+      message({ id: 'msg_1', senderName: undefined, mine: true }),
+      message({ id: 'msg_2', senderName: undefined })
+    ]
+    for (const rosterKnown of [false, true]) {
+      const hits = searchCachedChats([room({ rosterKnown, messages })], 'game')
+      expect(hits[0]).to.include({ senderName: lstrings.chat_you })
+      expect(hits[1]).to.include({
+        senderName: rosterKnown
+          ? lstrings.chat_former_member
+          : lstrings.chat_search_sender_unavailable
+      })
+    }
+  })
+
+  it('preserves original offsets and combining marks without Intl.Segmenter', () => {
+    const segmenter = Object.getOwnPropertyDescriptor(Intl, 'Segmenter')!
+    try {
+      Reflect.deleteProperty(Intl, 'Segmenter')
+      const body = '🧢 Straße Cafe\u0301'
+      const [hit] = searchCachedChats(
+        [room({ messages: [message({ body })] })],
+        'sse cafe'
+      )
+      expect(hit).to.deep.include({
+        excerpt: { before: '🧢 Stra', match: 'ße Cafe\u0301', after: '' }
+      })
+    } finally {
+      Object.defineProperty(Intl, 'Segmenter', segmenter)
+    }
   })
 
   for (const [text, term, match] of [
