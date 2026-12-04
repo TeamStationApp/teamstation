@@ -1,6 +1,11 @@
 import React, { useState } from 'react'
-import { Text, View } from 'react-native'
+import { Pressable, ScrollView, Text, View } from 'react-native'
 
+import {
+  BLACKOUT_STEP_MINUTES,
+  type TimedBlackout,
+  unionTimedBlackouts
+} from '../../common/blackouts'
 import { monthDay } from '../../common/calendarDates'
 import {
   blackoutRanges,
@@ -8,12 +13,18 @@ import {
   MAX_BLACKOUT_DAYS,
   rangeDates
 } from '../../common/venues'
+import { useInsets } from '../platform/safeArea'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { ActionList, ActionRow } from './ActionRow'
 import { Button } from './Button'
 import { DangerText } from './DangerText'
 import { DateRangePicker } from './DateRangePicker'
+import { Modal } from './Modal'
 import { PickerDialog } from './PickerDialog'
+import { RadioMark } from './RadioMark'
+import { settingRowStyles } from './settings/settingRowStyles'
+import { SettingToggleRow } from './settings/SettingToggleRow'
+import { clockLabel } from './WeeklyHoursEditor'
 
 /** "2027-07-04" as "Sunday, July 4, 2027". */
 export function dateLabel(date: string): string {
@@ -52,41 +63,147 @@ export function blackoutRangeLabel({ from, to }: DateRange): {
   }
 }
 
-/**
- * Blackout days listed as ranges of consecutive days, each removable when
- * `onRemove` is given.
- */
+/** Whole-day ranges and partial closures in calendar order. */
 export function BlackoutRangeList({
   dates,
-  onRemove
+  timedValue = [],
+  onRemove,
+  onRemoveTimed
 }: {
   dates: readonly string[]
+  timedValue?: TimedBlackout[]
   onRemove?: (range: DateRange) => void
+  onRemoveTimed?: (span: TimedBlackout) => void
 }): React.ReactElement {
+  const rows = [
+    ...blackoutRanges(dates).map(range => ({
+      key: range.from,
+      ...blackoutRangeLabel(range),
+      handleRemove: onRemove?.bind(null, range)
+    })),
+    ...timedValue.map(span => {
+      const times = `${clockLabel(span.start)} – ${clockLabel(span.end)}`
+      return {
+        key: `${span.date}/${span.start}/${span.end}`,
+        title: `${monthDay(span.date)}, ${times}`,
+        detail: span.date.slice(0, 4),
+        spoken: `${dateLabel(span.date)}, ${times}`,
+        handleRemove: onRemoveTimed?.bind(null, span)
+      }
+    })
+  ].sort((a, b) => a.key.localeCompare(b.key))
   return (
     <ActionList bounded>
-      {blackoutRanges(dates).map(range => {
-        const label = blackoutRangeLabel(range)
-        return (
-          <ActionRow
-            key={range.from}
-            title={label.title}
-            detail={label.detail}
-            end={
-              onRemove == null ? undefined : (
-                <DangerText
-                  label="Remove"
-                  accessibilityLabel={`Remove blackout ${label.spoken}`}
-                  onPress={() => {
-                    onRemove(range)
-                  }}
-                />
-              )
-            }
-          />
-        )
-      })}
+      {rows.map(row => (
+        <ActionRow
+          key={row.key}
+          title={row.title}
+          detail={row.detail}
+          end={
+            row.handleRemove != null && (
+              <DangerText
+                label="Remove"
+                accessibilityLabel={`Remove blackout ${row.spoken}`}
+                onPress={row.handleRemove}
+              />
+            )
+          }
+        />
+      ))}
     </ActionList>
+  )
+}
+
+/** Blackout times are local wall times. Midnight closes the day at 24:00. */
+const halfHours = Array.from(
+  { length: (24 * 60) / BLACKOUT_STEP_MINUTES + 1 },
+  (_, index) => {
+    const minutes = index * BLACKOUT_STEP_MINUTES
+    return `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`
+  }
+)
+
+function BlackoutTimeRow({
+  which,
+  time,
+  options,
+  onChoose
+}: {
+  which: 'Start' | 'End'
+  time: string
+  options: string[]
+  onChoose: (time: string) => void
+}): React.ReactElement {
+  const [open, setOpen] = useState(false)
+  const theme = useTheme()
+  const styles = getStyles(theme)
+  const row = settingRowStyles(theme)
+  const insets = useInsets()
+  const close = (): void => {
+    setOpen(false)
+  }
+  return (
+    <>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`Blackout ${which.toLowerCase()} time`}
+        style={row.row}
+        onPress={() => {
+          setOpen(true)
+        }}
+      >
+        <Text style={[row.title, row.text]}>{which} time</Text>
+        <Text style={styles.time}>{clockLabel(time)}</Text>
+      </Pressable>
+      {open && (
+        <Modal
+          visible
+          animationType="slide"
+          presentationStyle="fullScreen"
+          onRequestClose={close}
+        >
+          <View
+            style={[
+              styles.scene,
+              { paddingTop: insets.top, paddingBottom: insets.bottom }
+            ]}
+          >
+            <View style={row.row}>
+              <Text accessibilityRole="header" style={[row.title, row.text]}>
+                {which} time
+              </Text>
+              <Button
+                label="Cancel"
+                accessibilityLabel="Cancel blackout time"
+                kind="text"
+                textColor={theme.dangerColor}
+                onPress={close}
+              />
+            </View>
+            <ScrollView>
+              {options.map(option => (
+                <Pressable
+                  key={option}
+                  accessibilityRole="button"
+                  accessibilityLabel={clockLabel(option)}
+                  accessibilityState={{ selected: option === time }}
+                  style={[row.row, styles.option]}
+                  onPress={() => {
+                    onChoose(option)
+                    close()
+                  }}
+                >
+                  <Text style={[row.title, row.text]}>
+                    {clockLabel(option)}
+                  </Text>
+                  <RadioMark on={option === time} />
+                </Pressable>
+              ))}
+            </ScrollView>
+          </View>
+        </Modal>
+      )}
+    </>
   )
 }
 
@@ -98,12 +215,16 @@ export function BlackoutRangeList({
 export function BlackoutDatesEditor({
   value,
   onChange,
+  timedValue = [],
+  onTimedChange,
   disabled = false,
   empty = 'No blackout days.',
   today
 }: {
   value: string[]
   onChange: (dates: string[]) => void
+  timedValue?: TimedBlackout[]
+  onTimedChange?: (spans: TimedBlackout[]) => void
   disabled?: boolean
   empty?: string
   /** Where the calendar opens; today when left out. */
@@ -111,27 +232,39 @@ export function BlackoutDatesEditor({
 }): React.ReactElement {
   const styles = getStyles(useTheme())
   const [adding, setAdding] = useState(false)
-  const [refused, setRefused] = useState(false)
+  const [allDay, setAllDay] = useState(true)
+  const [start, setStart] = useState('09:00')
+  const [end, setEnd] = useState('17:00')
+  const [error, setError] = useState('')
   return (
     <View style={styles.list}>
-      {value.length === 0 ? (
+      {value.length === 0 && timedValue.length === 0 ? (
         <Text style={styles.empty}>{empty}</Text>
       ) : (
         <BlackoutRangeList
           dates={value}
+          timedValue={timedValue}
+          onRemoveTimed={
+            disabled || onTimedChange == null
+              ? undefined
+              : span => {
+                  setError('')
+                  onTimedChange(timedValue.filter(item => item !== span))
+                }
+          }
           onRemove={
             disabled
               ? undefined
               : ({ from, to }) => {
-                  setRefused(false)
+                  setError('')
                   onChange(value.filter(date => date < from || date > to))
                 }
           }
         />
       )}
-      {refused && (
+      {error !== '' && (
         <Text accessibilityRole="alert" style={styles.error}>
-          Blackouts can cover at most {MAX_BLACKOUT_DAYS} days.
+          {error}
         </Text>
       )}
       {!disabled && (
@@ -139,6 +272,9 @@ export function BlackoutDatesEditor({
           label="Add blackout dates"
           kind="secondary"
           onPress={() => {
+            setAllDay(true)
+            setStart('09:00')
+            setEnd('17:00')
             setAdding(true)
           }}
         />
@@ -150,19 +286,63 @@ export function BlackoutDatesEditor({
           }}
         >
           <DateRangePicker
+            singleDay={!allDay}
             now={today == null ? undefined : new Date(`${today}T12:00:00`)}
             onChoose={({ startsOn, endsOn }) => {
               setAdding(false)
+              setError('')
+              if (!allDay && onTimedChange != null) {
+                const next = unionTimedBlackouts(timedValue, [
+                  { date: startsOn, start, end }
+                ])
+                if (next.length > MAX_BLACKOUT_DAYS)
+                  setError(
+                    `Choose at most ${MAX_BLACKOUT_DAYS} timed blackouts.`
+                  )
+                else onTimedChange(next)
+                return
+              }
               const next = [
                 ...new Set([...value, ...rangeDates(startsOn, endsOn)])
               ].sort()
-              setRefused(next.length > MAX_BLACKOUT_DAYS)
-              if (next.length <= MAX_BLACKOUT_DAYS) onChange(next)
+              if (next.length > MAX_BLACKOUT_DAYS)
+                setError(
+                  `Blackouts can cover at most ${MAX_BLACKOUT_DAYS} days.`
+                )
+              else onChange(next)
             }}
             onCancel={() => {
               setAdding(false)
             }}
-          />
+          >
+            {onTimedChange != null && (
+              <SettingToggleRow
+                label="All day"
+                value={allDay}
+                onChange={setAllDay}
+              />
+            )}
+            {!allDay && (
+              <>
+                <BlackoutTimeRow
+                  which="Start"
+                  time={start}
+                  options={halfHours.slice(0, -1)}
+                  onChoose={time => {
+                    setStart(time)
+                    if (time >= end)
+                      setEnd(halfHours[halfHours.indexOf(time) + 1])
+                  }}
+                />
+                <BlackoutTimeRow
+                  which="End"
+                  time={end}
+                  options={halfHours.filter(time => time > start)}
+                  onChoose={setEnd}
+                />
+              </>
+            )}
+          </DateRangePicker>
         </PickerDialog>
       )}
     </View>
@@ -170,6 +350,13 @@ export function BlackoutDatesEditor({
 }
 
 const getStyles = cacheStyles((theme: Theme) => ({
+  scene: { flex: 1, backgroundColor: theme.backgroundColor },
+  option: { borderBottomWidth: 1, borderBottomColor: theme.defaultBorderColor },
+  time: {
+    fontFamily: theme.regularTextFont,
+    fontSize: theme.rem(1),
+    color: theme.linkTextColor
+  },
   list: { gap: theme.rem(0.75) },
   empty: {
     fontFamily: theme.regularTextFont,

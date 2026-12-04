@@ -733,6 +733,22 @@ describe('a season of the next schedule', () => {
     }
   })
 
+  it('saves timed season blackouts alongside the existing whole-day closures', async () => {
+    const fake = fakeClient({
+      ...SEASON,
+      settings: {
+        ...SEASON.settings,
+        blackouts: ['2027-04-11'],
+        timedBlackouts: [{ date: '2027-04-04', start: '09:00', end: '13:00' }]
+      }
+    })
+    await show(fake.client)
+    await press('Remove blackout Sunday, April 4, 2027, 9:00 AM – 1:00 PM')
+    await settle(20)
+    expect(fake.saves.at(-1)?.timedBlackouts).deep.equals([])
+    expect(fake.saves.at(-1)?.blackouts).deep.equals(['2027-04-11'])
+  })
+
   it('sets blackout days and exhibition teams', async () => {
     const fake = fakeClient(SEASON)
     await show(fake.client)
