@@ -130,7 +130,13 @@ export function LeaguePage(props: LeaguePageProps): React.ReactElement {
   >()
   /** Every season of the league, for that sheet; undefined while read. */
   const [sheetSeasons, setSheetSeasons] = useState<SeasonSummary[]>()
+  /** Why the sheet did not open, until the seasons are known again. */
   const [sheetError, setSheetError] = useState('')
+  // Each good read of the seasons, the tab's Retry or its next, answers the
+  // sheet's error as well.
+  useEffect(() => {
+    setSheetError('')
+  }, [seasons.list])
   const beginSheet = useLatestRequest()
   const breaker = useBreakParent(client, props.onChanged, {
     danger: true,
@@ -372,7 +378,8 @@ export function LeaguePage(props: LeaguePageProps): React.ReactElement {
                     : undefined
                 }
               />
-              {sheetError !== '' && (
+              {/* The tab's own alert, when it shows, already says so. */}
+              {sheetError !== '' && seasons.error === '' && (
                 <Text accessibilityRole="alert" style={styles.error}>
                   {sheetError}
                 </Text>

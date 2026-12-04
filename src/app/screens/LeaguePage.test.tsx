@@ -71,6 +71,11 @@ function labels(wanted: (label: string) => boolean): string[] {
     .filter(wanted)
 }
 const text = (): string => document.body.textContent ?? ''
+/** The alerts shown, in page order. */
+const alerts = (): string[] =>
+  [...document.querySelectorAll('[role="alert"]')].map(
+    node => node.textContent ?? ''
+  )
 
 const league = asPublicGroup({
   id: 'league_demo',
@@ -650,10 +655,11 @@ describe('the league page', () => {
     await mount(render(api, into, 'divisions'))
     await settle()
     expect(text()).includes('The seasons could not load.')
-    // A league with seasons, whose read failed: no division of its own.
+    // A league with seasons, whose read failed: no division of its own, and
+    // the tab's alert says why, once.
     await press('Create division')
     await settle()
-    expect(text()).includes('The seasons could not load. Retry.')
+    expect(alerts()).deep.equals(['The seasons could not load.'])
     expect(text()).not.includes('Choose a season')
     expect(into.created).deep.equals([])
     // Read again on the press: the sheet asks for the season.
@@ -669,6 +675,50 @@ describe('the league page', () => {
     await press('Create division')
     await settle()
     expect(into.created).deep.equals([['division', undefined]])
+  })
+  it("clears the sheet's error once the seasons are known, and never repeats the tab's", async () => {
+    let fail = true
+    const api = leagueClient(async () => {
+      if (fail) throw new Error('offline')
+      return { seasons, more: false }
+    })
+    await mount(render(api, opened(), 'divisions'))
+    await settle()
+    await press('Add division')
+    await settle()
+    expect(alerts()).deep.equals(['The seasons could not load.'])
+    // The tab's Retry makes them known: no alert is left.
+    fail = false
+    await press('Retry seasons')
+    await settle()
+    expect(alerts()).deep.equals([])
+    expect(button('Open season Spring 2026')).not.equals(undefined)
+  })
+  it("says why the sheet did not open, until the tab's next good read", async () => {
+    let fail = false
+    const all = numbered(1, 45)
+    const api = leagueClient(async paging => {
+      if (fail) throw new Error('offline')
+      return await paged(all)(paging)
+    })
+    await mount(page(api, detail, { initialTab: 'divisions' }))
+    await settle()
+    // The tab holds a page of them, so the sheet reads every one.
+    fail = true
+    await press('Create division')
+    await settle()
+    expect(alerts()).deep.equals(['The seasons could not load. Retry.'])
+    // A new detail reads the seasons again.
+    fail = false
+    await act(async () => {
+      root!.render(
+        <ThemeProvider>
+          {page(api, { ...detail }, { initialTab: 'divisions' })}
+        </ThemeProvider>
+      )
+    })
+    await settle()
+    expect(alerts()).deep.equals([])
   })
   it('says the seasons are loading while the sheet waits for them', async () => {
     let answer: (page: SeasonPage) => void = () => undefined
