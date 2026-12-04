@@ -76,7 +76,30 @@ export function schedulePreviewPaths(
         responses: {
           200: {
             description:
-              'Counts of cleared and kept games, and deleted practices.'
+              'Counts of cleared and kept games, and deleted practices.',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['games', 'practices'],
+                  properties: {
+                    games: {
+                      type: 'object',
+                      required: ['cleared', 'kept'],
+                      properties: {
+                        cleared: { type: 'integer', minimum: 0 },
+                        kept: { type: 'integer', minimum: 0 }
+                      }
+                    },
+                    practices: {
+                      type: 'object',
+                      required: ['deleted'],
+                      properties: { deleted: { type: 'integer', minimum: 0 } }
+                    }
+                  }
+                }
+              }
+            }
           },
           ...errors
         }
