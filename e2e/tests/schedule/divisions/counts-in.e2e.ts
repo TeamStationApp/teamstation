@@ -346,6 +346,11 @@ async function moveBeforeFirstPitch(ctx: HarnessContext): Promise<void> {
       expect((await countsIn(run)).divisionId).equals(ids.S2)
     }
   })
+  await web.m.scrollUntilVisible({
+    element: { text: holding(prompt) },
+    centerElement: true,
+    timeout: STEP_MS
+  })
   await web.m.takeScreenshot(ctx.artifact('move-prompt.png'))
   await tap(web, 'Move to S1')
   // The form closes on the game, saying so for a few seconds.

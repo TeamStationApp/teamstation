@@ -728,36 +728,6 @@ export function GameFormScreen({
                 </View>
               )}
             </Card>
-            {movePrompt != null && (
-              <Card style={styles.card}>
-                <Text style={styles.hint}>
-                  Move this game to {movePrompt.team}'s division too?
-                </Text>
-                <Button
-                  label={`Move to ${movePrompt.division.name}`}
-                  busy={busy}
-                  onPress={() => {
-                    moveDivision(movePrompt.division, movePrompt.notice).catch(
-                      () => undefined
-                    )
-                  }}
-                />
-                <Button
-                  label="Not now"
-                  kind="secondary"
-                  disabled={busy}
-                  onPress={() => {
-                    if (gameId != null)
-                      onSaved({
-                        id: gameId,
-                        status: 'accepted',
-                        gameId,
-                        notice: movePrompt.notice
-                      })
-                  }}
-                />
-              </Card>
-            )}
             <Card style={styles.card}>
               <Text style={styles.section}>Details</Text>
               <EventScheduleFields
@@ -938,6 +908,36 @@ export function GameFormScreen({
             )}
             {creating && sourceKind === 'team' && (
               <Text style={styles.note}>{TEAM_GAME_NOTE}</Text>
+            )}
+            {movePrompt != null && (
+              <Card style={styles.card}>
+                <Text style={styles.hint}>
+                  Move this game to {movePrompt.team}'s division too?
+                </Text>
+                <Button
+                  label={`Move to ${movePrompt.division.name}`}
+                  busy={busy}
+                  onPress={() => {
+                    moveDivision(movePrompt.division, movePrompt.notice).catch(
+                      () => undefined
+                    )
+                  }}
+                />
+                <Button
+                  label="Not now"
+                  kind="secondary"
+                  disabled={busy}
+                  onPress={() => {
+                    if (gameId != null)
+                      onSaved({
+                        id: gameId,
+                        status: 'accepted',
+                        gameId,
+                        notice: movePrompt.notice
+                      })
+                  }}
+                />
+              </Card>
             )}
             <Button
               label={resetShown ? 'Reset and Swap' : 'Save'}
@@ -1125,7 +1125,10 @@ const getStyles = cacheStyles((theme: Theme) => ({
     color: theme.primaryTextColor,
     fontFamily: theme.regularTextFont
   },
-  chosenLabel: { fontFamily: theme.semiBoldTextFont },
+  chosenLabel: {
+    fontFamily: theme.semiBoldTextFont,
+    color: theme.pillActiveTextColor
+  },
   pressed: { backgroundColor: theme.highlightRowActiveBackground },
   inert: { opacity: 0.5 },
   switchRow: {
