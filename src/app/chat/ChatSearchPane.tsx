@@ -85,8 +85,8 @@ export function ChatSearchPane(props: {
       <ChatSearchResults
         query={props.query}
         hits={hits}
-        loadingMembers={source?.loading === true}
-        failedMembers={source?.failed === true}
+        loading={source?.loading === true}
+        failed={source?.failed === true}
         onRetry={() => {
           engine.prepareSearchMembers?.(true)
           setSnapshot({ engine, source: engine.chatSearchSource?.() })

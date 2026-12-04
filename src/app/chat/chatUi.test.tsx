@@ -2630,7 +2630,7 @@ describe('web chat search controls', function () {
           })
         }
         await clickId('chat-search-open')
-        expect(text()).contains(lstrings.chat_search_reading_members)
+        expect(text()).contains(lstrings.chat_search_loading)
         await typeInto(lstrings.chat_search_placeholder, 'hawks')
         expect(text()).contains('Hawks · Team Members')
         expect(text()).contains('Hawks · Team Staff')
@@ -2640,10 +2640,16 @@ describe('web chat search controls', function () {
           engine.emit({ type: 'conversations' })
           await delay(10)
         })
-        expect(text()).contains(lstrings.chat_search_members_unavailable)
+        expect(text()).contains(lstrings.chat_search_partial)
         await press(lstrings.common_retry)
         expect(retries).includes(true)
         await typeInto(lstrings.chat_search_placeholder, 'no match')
+        expect(text()).not.contains(lstrings.chat_search_no_results)
+        failed = false
+        await act(async () => {
+          engine.emit({ type: 'conversations' })
+          await delay(10)
+        })
         expect(text()).contains(lstrings.chat_search_no_results)
         await press('Clear search')
         expect(document.activeElement).equals(

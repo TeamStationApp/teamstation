@@ -15,8 +15,8 @@ function hitKey(hit: ChatSearchHit): string {
 export function ChatSearchResults(props: {
   hits: ChatSearchHit[]
   query: string
-  loadingMembers: boolean
-  failedMembers: boolean
+  loading: boolean
+  failed: boolean
   onRetry: () => void
   onSelect: (hit: ChatSearchHit) => void
   bottomClearance: number
@@ -32,20 +32,18 @@ export function ChatSearchResults(props: {
       keyExtractor={hitKey}
       contentContainerStyle={{ paddingBottom: props.bottomClearance }}
       ListEmptyComponent={
-        props.query.trim() !== '' ? (
+        props.query.trim() !== '' && !props.loading && !props.failed ? (
           <Text style={styles.hint}>{lstrings.chat_search_no_results}</Text>
         ) : undefined
       }
       ListFooterComponent={
-        props.loadingMembers ? (
+        props.loading ? (
           <Text accessibilityLiveRegion="polite" style={styles.hint}>
-            {lstrings.chat_search_reading_members}
+            {lstrings.chat_search_loading}
           </Text>
-        ) : props.failedMembers ? (
+        ) : props.failed ? (
           <View style={styles.errorRow}>
-            <Text style={styles.secondary}>
-              {lstrings.chat_search_members_unavailable}
-            </Text>
+            <Text style={styles.secondary}>{lstrings.chat_search_partial}</Text>
             <Pressable accessibilityRole="button" onPress={props.onRetry}>
               <Text style={styles.retry}>{lstrings.common_retry}</Text>
             </Pressable>
