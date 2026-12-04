@@ -373,6 +373,7 @@ export interface EventInfo extends ReturnType<typeof asInfo> {
   field?: EventField
   /** On a game linked to a registry field: what is wrong with it. */
   fieldWarnings?: EventFieldWarning[]
+  practiceWarnings?: Array<{ eventId: string; message: string }>
   notes?: string | null
   arrivalTimeDelta?: number | null
   eventType?: EventType
@@ -401,6 +402,10 @@ export const asEventInfo: Cleaner<EventInfo> = raw => {
         message: asString
       })
     )(raw.fieldWarnings)
+  if (isRecord(raw) && raw.practiceWarnings !== undefined)
+    answer.practiceWarnings = asArray(
+      asObject({ eventId: asString, message: asString })
+    )(raw.practiceWarnings)
   if (isRecord(raw) && raw.attendanceTeams !== undefined)
     answer.attendanceTeams = asArray(
       asObject({

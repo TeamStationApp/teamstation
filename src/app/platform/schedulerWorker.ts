@@ -1,3 +1,9 @@
+import type { PracticeResult } from '../../common/practicePreviews'
+import {
+  buildPractices,
+  type PracticeInput
+} from '../../common/practiceScheduler/buildPractices'
+
 /**
  * The web's scheduler: a worker the page starts only when it builds a
  * schedule (`src/common/scheduler/engine.web.ts`), running the C++ engine and
@@ -15,11 +21,14 @@
  */
 
 export type SchedulerRequest =
+  | { type: 'build-practices'; input: PracticeInput }
   | { type: 'init'; bytes: ArrayBuffer }
   | { type: 'build'; id: number; request: string }
   | { type: 'decide'; id: number; choice: 'continue' | 'use' | 'cancel' }
 
 export type SchedulerReply =
+  | { type: 'practices'; result: PracticeResult }
+  | { type: 'practice-failed'; reason: string }
   | { type: 'ready' }
   | { type: 'failed'; reason: string }
   | { type: 'progress'; id: number; event: string }
@@ -90,9 +99,24 @@ export function schedulerWorker(
       type?: unknown
       id?: unknown
       bytes?: unknown
+      input?: PracticeInput
       request?: unknown
       choice?: unknown
     } | null
+    if (message?.type === 'build-practices' && message.input != null) {
+      try {
+        post({ type: 'practices', result: buildPractices(message.input) })
+      } catch (error) {
+        post({
+          type: 'practice-failed',
+          reason:
+            error instanceof Error
+              ? error.message
+              : 'Could not build the practices.'
+        })
+      }
+      return
+    }
     if (message?.type === 'decide') {
       const choice = CHOICES[String(message.choice)]
       if (message.id !== running || choice == null) return

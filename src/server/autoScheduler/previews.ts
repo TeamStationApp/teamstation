@@ -29,7 +29,7 @@ import type { Database, SchedulePreviewsTable } from '../db/database'
 import type { Clock } from '../groups/requests'
 import { requireGroupAdmin } from '../groups/rights'
 import { chosenSeasonIds, seasonRows, settingsOf } from '../scheduler/setup'
-import { occupancy } from '../venues/occupancy'
+import { occupancy, teamEventHolds } from '../venues/occupancy'
 import { blackoutBookings } from './blackoutBookings'
 import { noticeTeams, type Tallies } from './cancel'
 import {
@@ -53,6 +53,7 @@ import {
   snapshot,
   upcoming
 } from './snapshot'
+import { teamEventBookings } from './teamEventBookings'
 
 export { holdingOf, requireKeepsRules }
 
@@ -610,7 +611,11 @@ export async function currentHoldings(
   await refreshPlacementFields(db, leagueId, snap)
   snap.engine.bookings = [
     ...snap.engine.bookings.filter(
-      booking => !booking.key.startsWith('blackout:')
+      booking =>
+        !booking.key.startsWith('blackout:') &&
+        !booking.key.startsWith('practice-field:') &&
+        !booking.key.startsWith('team-event:') &&
+        !booking.key.startsWith('practice-day:')
     ),
     ...blackoutBookings(snap.engine.fields, snap.engine.seasons)
   ]
@@ -631,18 +636,13 @@ export async function currentHoldings(
     snap.avoidHeadCoachConflicts === false
       ? {}
       : await headCoachesOf(db, teamIds)
-  const holdings = (
-    await occupancy(
-      db,
-      {
-        fieldIds: snap.engine.fields.map(field => field.id),
-        teamIds: [...new Set([...teamIds, ...Object.keys(headCoaches)])],
-        keepScheduledFor: Object.keys(headCoaches),
-        from: new Date(clock.now().getTime() - 8 * 86400000)
-      },
-      clock
-    )
-  )
+  const query = {
+    fieldIds: snap.engine.fields.map(field => field.id),
+    teamIds: [...new Set([...teamIds, ...Object.keys(headCoaches)])],
+    keepScheduledFor: Object.keys(headCoaches),
+    from: new Date(clock.now().getTime() - 8 * 86400000)
+  }
+  const holdings: Holding[] = (await occupancy(db, query, clock))
     .filter(booking => !leaveOut.includes(booking.key))
     .map(booking => ({
       managerOnly: booking.managerOnly,
@@ -654,6 +654,18 @@ export async function currentHoldings(
       start: booking.start,
       end: booking.end
     }))
+  const participants = new Set(
+    snap.engine.seasons.flatMap(season => [
+      ...season.participants,
+      ...season.exhibitionTeams
+    ])
+  )
+  const liveEvents = teamEventBookings(
+    await teamEventHolds(db, query),
+    participants
+  )
+  snap.engine.bookings.push(...liveEvents)
+  holdings.push(...liveEvents.map(booking => ({ ...booking, seasonId: null })))
   return { headCoaches, holdings }
 }
 

@@ -123,6 +123,7 @@ import { onboardingRoutes } from './routes/onboarding'
 import { peopleRoutes } from './routes/people'
 import { pictureRoutes } from './routes/pictures'
 import { playerRoutes } from './routes/players'
+import { practicePreviewRoutes } from './routes/practicePreviews'
 import { pushRoutes } from './routes/push'
 import { scheduleRoutes } from './routes/schedule'
 import { schedulePreviewRoutes } from './routes/schedulePreviews'
@@ -1035,6 +1036,7 @@ function runWorker(): void {
   )
   app.use('/api/v1', venueRoutes(db, mediaContext, { places: placesProvider }))
   app.use('/api/v1', schedulingSetupRoutes(db))
+  app.use('/api/v1', practicePreviewRoutes(db))
   app.use(
     '/api/v1',
     schedulePreviewRoutes(db, { testSettings: serverConfig.testSettings })

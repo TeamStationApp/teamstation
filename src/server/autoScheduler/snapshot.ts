@@ -19,9 +19,10 @@ import { scheduleSetup } from '../scheduler/setup'
 import { rowsOfPeople, survivors } from '../teams/teamStaff'
 import { fieldFacts } from '../venues/fieldWarnings'
 import { leagueFieldWindowsOf } from '../venues/leagueFieldWindows'
-import { occupancy } from '../venues/occupancy'
+import { occupancy, teamEventHolds } from '../venues/occupancy'
 import { blackoutBookings } from './blackoutBookings'
 import { managerConflict } from './rules'
+import { teamEventBookings } from './teamEventBookings'
 
 export { ruleContext } from './placementChecks'
 
@@ -377,16 +378,14 @@ export async function snapshot(
     ? await headCoachesOf(db, teamIds)
     : {}
   const busyTeams = new Set([...teamIds, ...Object.keys(headCoaches)])
-  const liveBookings = await occupancy(
-    db,
-    {
-      fieldIds,
-      teamIds: [...busyTeams],
-      from: new Date(now.getTime() - 8 * 86400000),
-      keepScheduledFor: Object.keys(headCoaches)
-    },
-    clock
-  )
+  const query = {
+    fieldIds,
+    teamIds: [...busyTeams],
+    from: new Date(now.getTime() - 8 * 86400000),
+    keepScheduledFor: Object.keys(headCoaches)
+  }
+  const liveBookings = await occupancy(db, query, clock)
+  const teamCalendar = await teamEventHolds(db, query)
   const weeklyGames = [
     ...liveBookings
       .filter(
@@ -456,6 +455,7 @@ export async function snapshot(
       end: booking.end
     }))
     .filter(booking => booking.fieldId != null || booking.teamIds.length > 0)
+  bookings.push(...teamEventBookings(teamCalendar, runTeams))
   // A recalculation promises to keep these games. A newly busy manager can
   // make that promise impossible even when the rejected games fit elsewhere.
   if (

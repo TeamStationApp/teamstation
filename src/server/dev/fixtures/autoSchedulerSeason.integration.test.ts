@@ -1,9 +1,13 @@
+import assert from 'node:assert/strict'
+
 import { expect } from 'chai'
 import type { Kysely } from 'kysely'
 import { after, before, describe, it } from 'mocha'
 import { Pool } from 'pg'
 
+import { makeId } from '../../../common/ids'
 import { passwordBytes } from '../../../common/passwordProtocol'
+import { buildPractices } from '../../../common/practiceScheduler/buildPractices'
 import { migrations } from '../../../migrate/migrations'
 import {
   createMigratedDatabase,
@@ -15,6 +19,11 @@ import {
   passwordMatches,
   readPasswordRecord
 } from '../../auth/passwords'
+import {
+  completePracticePreview,
+  preparePracticePreview,
+  publishPracticePreview
+} from '../../autoScheduler/practices'
 import { type Database, makeDatabase } from '../../db/database'
 import { inbox } from '../../notifications/inbox'
 import { serverConfig } from '../../serverConfig'
@@ -107,6 +116,43 @@ describe('auto-scheduler-season world', function () {
     }
   })
 
+  it('provides two practice seasons and fields, an interleague opponent and the head coach’s Tuesday commitment', async () => {
+    const ids = world.ids
+    const seasons = await the()
+      .selectFrom('season_practice_settings')
+      .select(['season_id', 'field_ids', 'practice_minutes'])
+      .where('season_id', 'in', [ids.practiceSeason, ids.practicePlayoffs])
+      .execute()
+    expect(seasons).length(2)
+    for (const season of seasons) {
+      expect(season.field_ids).deep.equals([
+        ids.practiceNorth,
+        ids.practiceSouth
+      ])
+      expect(season.practice_minutes).equals(90)
+    }
+    const coaches = await the()
+      .selectFrom('scope_roles')
+      .select('scope_id')
+      .where('user_id', '=', world.accounts.practiceAdmin.userId)
+      .where('is_head_coach', '=', true)
+      .execute()
+    expect(coaches.map(c => c.scope_id).sort()).deep.equals(
+      [
+        ids.practiceTeamHawks,
+        ids.practiceTeamOwls,
+        ids.practiceOtherCoachTeam
+      ].sort()
+    )
+    const external = await the()
+      .selectFrom('team_events')
+      .select(['team_id', 'start_at', 'end_at'])
+      .where('id', '=', ids.practiceOtherCoachEvent)
+      .executeTakeFirstOrThrow()
+    expect(external.team_id).equals(ids.practiceOtherCoachTeam)
+    expect(external.start_at.toISOString()).equals('2027-03-02T22:00:00.000Z')
+    expect(external.end_at?.toISOString()).equals('2027-03-02T23:30:00.000Z')
+  })
   it('gives each stage its own league, seasons, nine teams and G1', async function () {
     const named = names(world.nonce)
     const leagues = new Set<string>()
@@ -159,7 +205,11 @@ describe('auto-scheduler-season world', function () {
           row => row.id === world.ids[`${stage}Team${name}`]
         )
         expect(team?.league_id, name).equals(
-          name === 'Visitors' ? null : league
+          name === 'Visitors'
+            ? stage === 'practice'
+              ? world.ids.neighbourLeague
+              : null
+            : league
         )
       }
       const parents = await the()
@@ -349,6 +399,77 @@ describe('auto-scheduler-season world', function () {
     expect(again.accounts.setupAdmin.email).not.equals(
       world.accounts.setupAdmin.email
     )
+  })
+
+  it('rejects a newly occupied practice without partial inserts, then publishes the same preview only once', async () => {
+    const database = the()
+    const actor = {
+      userId: world.accounts.practiceAdmin.userId,
+      isAdmin: false,
+      scopes: []
+    }
+    const clock = { now: () => new Date('2027-02-25T12:00:00Z') }
+    const prepared = await preparePracticePreview(
+      database,
+      actor,
+      world.ids.practiceLeague,
+      [world.ids.practiceSeason],
+      clock
+    )
+    const result = buildPractices(prepared.input)
+    expect(result.practices.length).greaterThan(1)
+    const open = await completePracticePreview(
+      database,
+      actor,
+      prepared.id,
+      result,
+      clock
+    )
+    const proposed = open.practices[0]
+    const blocker = makeId('teamEvent')
+    await database
+      .insertInto('team_events')
+      .values({
+        id: blocker,
+        team_id: proposed.teamId,
+        field_id: proposed.fieldId,
+        event_type: 'practice',
+        title: 'Newly booked practice',
+        timezone: 'UTC',
+        start_at: new Date(proposed.startAt),
+        end_at: new Date(proposed.endAt)
+      })
+      .execute()
+    const stored = database
+      .selectFrom('team_events')
+      .select('id')
+      .where('practice_preview_id', '=', open.id)
+    await assert.rejects(
+      publishPracticePreview(database, actor, open.id, clock),
+      (error: unknown) => {
+        assert.ok(
+          error instanceof Error &&
+            'code' in error &&
+            error.code === 'conflict' &&
+            'details' in error
+        )
+        expect(error.details)
+          .to.have.property('stale')
+          .that.includes(proposed.key)
+        return true
+      }
+    )
+    expect(await stored.execute()).deep.equals([])
+    await database.deleteFrom('team_events').where('id', '=', blocker).execute()
+    const published = await Promise.all([
+      publishPracticePreview(database, actor, open.id, clock),
+      publishPracticePreview(database, actor, open.id, clock)
+    ])
+    expect(published.map(view => view.status)).deep.equals([
+      'published',
+      'published'
+    ])
+    expect(await stored.execute()).length(result.practices.length)
   })
 
   it('refuses through the script guard unless testSettings is true', async function () {

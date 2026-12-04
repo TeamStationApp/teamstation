@@ -1,6 +1,5 @@
 import { expect } from 'chai'
 
-import { BlockedError } from '../../../core/result'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import {
   coachToken,
@@ -18,7 +17,7 @@ import {
 
 /**
  * The event map with the stack's Maps web key (the `google-maps` service,
- * from the caller's `googleMaps`), and live Google search (the old
+ * from the caller's `googleMaps`), and live Places searches using the server's own credential (the old
  * `src/app/googleProviderConsistency.e2e.ts`'s E28 map, E30 and `--live`
  * E31). The event map draws Google's map, pans and gives directions; when
  * the Maps script fails (authentication, network, initialisation, or a map
@@ -53,16 +52,6 @@ function sdk(mode: MapMode): string {
     window.google={maps:{importLibrary:async name=>{if(mode==='initialization')throw Error('Synthetic SDK failure');return name==='maps'?{Map}:{AdvancedMarkerElement}}}};
     setTimeout(()=>{if(mode==='authentication')window.gm_authFailure();else window.initEventMap()},0);
   })();`
-}
-
-/**
- * Blocks `live-places` before it reaches Google: its lookups need a stack
- * service that sends them with the caller's key, which lane 0 has not added.
- */
-function placesServiceMissing(): never {
-  throw new BlockedError(
-    'waiting on lane 0: no stack service sends Places lookups to Google with a caller key (google-maps sets only the web map key); E31 searched "park Austin Texas" live for venues and looked up Austin, Texas at latitude 29–31'
-  )
 }
 
 async function eventPage(ctx: HarnessContext): Promise<{
@@ -165,17 +154,43 @@ export default defineHarness({
       await fallsBack(ctx, 'timeout')
     },
     'live-places': async ctx => {
-      placesServiceMissing()
-      // The old `--live`: Google's real Text Search and a coordinate
-      // lookup, through the server's own client, with the caller's key.
-      const { googlePlaces } =
-        await import('../../../../src/server/location/googlePlaces')
-      const live = googlePlaces({ apiKey: ctx.secret('googleMaps') })
-      const venues = await live.eventPlaces('park Austin Texas', 'venue')
-      expect(venues.length).greaterThan(0)
-      const point = await live.coordinates('Austin, Texas, United States')
-      expect(point.latitude).greaterThan(29)
-      expect(point.latitude).lessThan(31)
+      const world = await ctx.fixture('team-with-roster')
+      const web = await ctx.browser(PHONE)
+      const origin = ctx.stack.origin.replace(/\/+$/, '')
+      await web.m.openLink({ link: origin + '/sign-in' })
+      await ctx.signIn('coach', web.m)
+      const token = await coachToken(ctx, world.accounts.coach)
+      const event = await teamDinner(
+        ctx,
+        token,
+        world.ids.team,
+        '2037-04-10T18:00:00.000Z',
+        'Austin, Texas, United States'
+      )
+      // Both calls go through the product server, which owns the Places key.
+      const results = await web.page.evaluate(async (id: string) => {
+        const venues = await fetch(
+          '/api/v1/locations?kind=venue&query=park%20Austin%20Texas'
+        )
+        const location = await fetch(
+          '/api/v1/events/' + encodeURIComponent(id) + '/location'
+        )
+        const found = await venues.json()
+        const point = await location.json()
+        return {
+          searchStatus: venues.status,
+          pointStatus: location.status,
+          provider: found.provider,
+          places: found.places,
+          latitude: point.latitude
+        }
+      }, event)
+      expect(results.searchStatus).equals(200)
+      expect(results.provider).equals('google')
+      expect(results.places.length).greaterThan(0)
+      expect(results.pointStatus).equals(200)
+      expect(results.latitude).greaterThan(29)
+      expect(results.latitude).lessThan(31)
     }
   }
 })

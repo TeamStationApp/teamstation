@@ -32,6 +32,11 @@ import {
  *             season's SEASON_A_SETTINGS with Field 1, and the league's setup
  *             (the Regular season and Field 1 chosen).
  *
+ * - `practice`: + the North and South practice areas, six weeks of practice
+ *             settings for both seasons and the interleague Visitors. The
+ *             Hawks, Owls and neighbouring Pelicans have the same head coach.
+ *             The Pelicans practice March 2 at 5 PM in America/New_York.
+ *
  * No preview or published stage: a preview needs the scheduler engine, which
  * a seed must not depend on, so a scenario starting from one builds (and
  * publishes) it through the page.
@@ -70,7 +75,14 @@ import {
 export const WORLD = 'auto-scheduler-season'
 
 /** The start states, in the order the legacy full pass reached them. */
-export const STAGES = ['base', 'park', 'fields', 'games', 'setup'] as const
+export const STAGES = [
+  'base',
+  'park',
+  'fields',
+  'games',
+  'setup',
+  'practice'
+] as const
 export type Stage = (typeof STAGES)[number]
 
 // Copied from src/test/autoSchedulerFixture.ts.
@@ -184,7 +196,8 @@ const ADMINS: Record<Stage, Person> = {
   park: { first: 'Mookie', last: 'Betts' },
   fields: { first: 'Will', last: 'Smith' },
   games: { first: 'Max', last: 'Muncy' },
-  setup: { first: 'Teoscar', last: 'Hernandez' }
+  setup: { first: 'Teoscar', last: 'Hernandez' },
+  practice: { first: 'Manny', last: 'Machado' }
 }
 
 const DAY_MS = 86_400_000
@@ -696,6 +709,164 @@ async function insertHarbor(
   return { venue, diamond }
 }
 
+/** A separate seeded league keeps the original field and game scenarios independent. */
+async function seedPracticeCalendar(
+  context: WorldContext,
+  ids: Record<string, string>,
+  accounts: Record<string, FixtureAccount>
+): Promise<void> {
+  const { db, nonce } = context
+  const now = new Date()
+  const regular = ids.practiceSeason
+  const playoffs = ids.practicePlayoffs
+  const league = ids.practiceLeague
+  const neighbour = ids.neighbourLeague
+  const otherSeason = await insertSeason(
+    db,
+    {
+      league: neighbour,
+      name: `Neighbour Spring ${nonce}`,
+      timezone: SEASON_TIMEZONE,
+      startsOn: '2027-02-01',
+      endsOn: '2027-05-31'
+    },
+    now
+  )
+  ids.practiceNeighbourSeason = otherSeason
+  const outside = await insertTeam(db, `Pelicans ${nonce}`, {
+    league: neighbour,
+    season: otherSeason
+  })
+  ids.practiceOtherCoachTeam = outside
+  const visitor = ids.practiceTeamVisitors
+  await db
+    .updateTable('teams')
+    .set({ league_id: neighbour })
+    .where('id', '=', visitor)
+    .execute()
+  await db
+    .insertInto('season_team_parents')
+    .values({ team_id: visitor, season_id: otherSeason })
+    .execute()
+  await db
+    .insertInto('season_teams')
+    .values(
+      [outside, visitor].map(teamId => ({
+        team_id: teamId,
+        season_id: otherSeason,
+        active: true
+      }))
+    )
+    .execute()
+  for (const name of ['Kestrels', 'Terns']) {
+    const team = await insertTeam(db, `${name} ${nonce}`, {
+      league,
+      season: playoffs
+    })
+    ids['practiceTeam' + name] = team
+    await db
+      .insertInto('season_teams')
+      .values({ team_id: team, season_id: playoffs, active: true })
+      .execute()
+  }
+  await db
+    .insertInto('season_teams')
+    .values({
+      team_id: ids.practiceTeamHawks,
+      season_id: playoffs,
+      active: true
+    })
+    .execute()
+  const coach = accounts.practiceAdmin.userId
+  await db
+    .insertInto('scope_roles')
+    .values(
+      [ids.practiceTeamHawks, ids.practiceTeamOwls, outside].map(scopeId => ({
+        id: makeId('scopeRole'),
+        user_id: coach,
+        scope_type: 'team' as const,
+        scope_id: scopeId,
+        role: 'coach' as const,
+        is_head_coach: true,
+        granted_by: coach,
+        granted_at: now
+      }))
+    )
+    .execute()
+  const awayPractice = makeId('teamEvent')
+  ids.practiceOtherCoachEvent = awayPractice
+  await db
+    .insertInto('team_events')
+    .values({
+      id: awayPractice,
+      team_id: outside,
+      title: 'Tuesday practice',
+      event_type: 'practice',
+      start_at: new Date('2027-03-02T22:00:00Z'),
+      end_at: new Date('2027-03-02T23:30:00Z'),
+      timezone: SEASON_TIMEZONE,
+      venue: 'Neighbour grounds',
+      status: 'scheduled'
+    })
+    .execute()
+  const practiceFields: string[] = []
+  const hours = [0, 1, 2, 3, 4, 5, 6].map(weekday => ({
+    weekday,
+    start: '08:00',
+    end: '21:00'
+  }))
+  for (const name of ['North practice area', 'South practice area']) {
+    const field = makeId('venueField')
+    practiceFields.push(field)
+    await db
+      .insertInto('venue_fields')
+      .values({
+        id: field,
+        venue_id: ids.practiceVenue,
+        name,
+        sizes: [],
+        hours: JSON.stringify(hours),
+        windows: JSON.stringify(weeklyWindow(hours))
+      })
+      .execute()
+  }
+  ids.practiceNorth = practiceFields[0]
+  ids.practiceSouth = practiceFields[1]
+  const block = {
+    from: '2027-03-01',
+    until: '2027-04-11',
+    hours: hours.map(h => ({
+      ...h,
+      start: h.weekday === 6 || h.weekday === 0 ? '08:00' : '16:00',
+      end: h.weekday === 6 || h.weekday === 0 ? '13:00' : '19:00'
+    })),
+    weekdayPractices: 1,
+    weekendPractices: 1,
+    blackouts: [
+      '2027-03-29',
+      '2027-03-30',
+      '2027-03-31',
+      '2027-04-01',
+      '2027-04-02',
+      '2027-04-03',
+      '2027-04-04'
+    ],
+    timedBlackouts: []
+  }
+  await db
+    .insertInto('season_practice_settings')
+    .values(
+      [regular, playoffs].map(seasonId => ({
+        season_id: seasonId,
+        field_ids: practiceFields,
+        practice_minutes: 90,
+        same_slot: true,
+        blocks: JSON.stringify([block])
+      }))
+    )
+    .execute()
+}
+
 export async function runAutoSchedulerSeason(
   context: WorldContext
 ): Promise<FixtureManifest> {
@@ -727,5 +898,6 @@ export async function runAutoSchedulerSeason(
   ids.harborDiamond = harbor.diamond
   for (const stage of STAGES)
     await seedStage(context, stage, { outsideAdmin }, ids, accounts)
+  await seedPracticeCalendar(context, ids, accounts)
   return { world: WORLD, nonce, accounts, ids }
 }

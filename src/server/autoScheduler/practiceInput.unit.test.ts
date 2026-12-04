@@ -1,0 +1,247 @@
+import assert from 'node:assert/strict'
+import { mock } from 'node:test'
+
+import { expect } from 'chai'
+import { afterEach, describe, it } from 'mocha'
+
+import { withQueryReplies } from '../../test/queryReplies'
+import * as settings from '../scheduler/practiceSettings'
+import * as setup from '../scheduler/setup'
+import * as facts from '../venues/fieldWarnings'
+import * as hours from '../venues/leagueFieldWindows'
+import * as calendar from '../venues/occupancy'
+import { practiceDeviceInput, practiceInput } from './practiceInput'
+import * as snapshots from './snapshot'
+
+const clock = { now: () => new Date('2027-01-10T05:00:00Z') }
+const start = Date.parse('2027-03-02T02:30:00Z')
+const end = start + 7_200_000
+const ownSeason = {
+  id: 's',
+  league_id: 'L',
+  timezone: 'America/New_York',
+  name: 'Spring',
+  year: 2027,
+  starts_on: '2027-02-01',
+  ends_on: '2027-05-15'
+}
+describe('practice preparation calendar', () => {
+  afterEach(() => {
+    mock.restoreAll()
+  })
+  it('reads the run and outside coach’s teams, pending game days, pre-game buffer, team and field holds', async () => {
+    mock.method(setup, 'seasonRows', async () => [ownSeason])
+    mock.method(settings, 'practiceSettingsOf', async () => ({
+      fieldIds: ['f', 'deleted', 'missing'],
+      practiceMinutes: 90,
+      sameSlot: true,
+      blocks: []
+    }))
+    const shared = {
+      timezone: 'America/New_York',
+      startsOn: null,
+      endsOn: null,
+      hours: [],
+      blackouts: []
+    }
+    mock.method(
+      facts,
+      'fieldFacts',
+      async () =>
+        new Map([
+          [
+            'f',
+            { id: 'f', name: 'North', availability: shared, deleted: false }
+          ],
+          [
+            'deleted',
+            { id: 'deleted', name: 'Old', availability: shared, deleted: true }
+          ]
+        ])
+    )
+    mock.method(
+      hours,
+      'leagueFieldWindowsOf',
+      async () =>
+        new Map([
+          [
+            'f',
+            {
+              fieldId: 'f',
+              windows: null,
+              blackouts: ['2027-03-03'],
+              timedBlackouts: []
+            }
+          ]
+        ])
+    )
+    const coach = mock.method(snapshots, 'headCoachesOf', async () => ({
+      mine: 'u',
+      outside: 'u'
+    }))
+    const game = {
+      key: 'g',
+      pending: false,
+      seasonId: 'gameSeason',
+      fieldId: 'f',
+      size: '50/70',
+      homeTeamId: 'mine',
+      awayTeamId: 'opponent',
+      start,
+      end
+    }
+    const getGames = mock.method(calendar, 'occupancy', async () => [
+      game,
+      {
+        ...game,
+        key: 'pending',
+        pending: true,
+        seasonId: null,
+        fieldId: null,
+        homeTeamId: 'outside',
+        awayTeamId: 'other'
+      },
+      {
+        ...game,
+        key: 'previous',
+        managerOnly: true,
+        fieldId: 'f',
+        homeTeamId: 'outside'
+      },
+      {
+        ...game,
+        key: 'use-default',
+        seasonId: 'defaults',
+        start: end,
+        end: end + 3_600_000,
+        homeTeamId: 'visitor',
+        awayTeamId: 'other'
+      },
+      {
+        ...game,
+        key: 'no-season',
+        seasonId: null,
+        start: end + 3_600_000,
+        end: end + 7_200_000,
+        homeTeamId: 'visitor',
+        awayTeamId: 'other'
+      }
+    ])
+    mock.method(calendar, 'teamEventHolds', async () => ({
+      fieldHolds: [
+        { key: 'p', fieldId: 'f', start: 10, end: 20, practice: true }
+      ],
+      teamHolds: [{ key: 'x', teamId: 'outside', start: 30, end: 40 }],
+      practiceDays: [
+        { teamId: 'mine', date: '2027-03-02', timezone: shared.timezone }
+      ]
+    }))
+    await withQueryReplies(
+      [
+        [
+          'from "season_teams"',
+          [{ id: 'mine', name: 'Hawks', season_id: 's' }]
+        ],
+        [
+          'from "league_schedule_setups"',
+          [{ avoid_head_coach_conflicts: true }]
+        ],
+        [
+          'from "season_schedule_settings"',
+          [{ season_id: 'gameSeason', buffer_minutes: 30 }]
+        ]
+      ],
+      async db => {
+        const { input, teamNames, seasonNames } = await practiceInput(
+          db,
+          'L',
+          ['s'],
+          clock
+        )
+        expect(coach.mock.calls[0].arguments[1]).deep.equals(['mine'])
+        expect(getGames.mock.calls[0].arguments[1]?.teamIds).to.have.members([
+          'mine',
+          'outside'
+        ])
+        expect(teamNames).deep.equals({ mine: 'Hawks' })
+        expect(seasonNames).deep.equals({ s: 'Spring' })
+        expect(input.fields).length(1)
+        expect(input.fields[0].availability.blackouts).deep.equals([
+          '2027-03-03'
+        ])
+        expect(input.gameDays).deep.equals({
+          mine: ['2027-03-01', '2027-03-02']
+        })
+        expect(input.fieldBusy).deep.equals([
+          { fieldId: 'f', start: 10, end: 20 },
+          { fieldId: 'f', start: start - 1_800_000, end },
+          { fieldId: 'f', start: end - 900_000, end: end + 3_600_000 },
+          { fieldId: 'f', start: end + 3_600_000, end: end + 7_200_000 }
+        ])
+        expect(input.teamBusy).to.deep.include({
+          teamIds: ['outside'],
+          start: 30,
+          end: 40
+        })
+        expect(input.teamBusy).to.deep.include({
+          teamIds: ['outside'],
+          start,
+          end
+        })
+        const safe = practiceDeviceInput({
+          ...input,
+          gameDays: { ...input.gameDays, outside: ['2027-03-03'] }
+        })
+        expect(safe.headCoaches.mine).equals(safe.headCoaches['team:1'])
+        expect(safe.headCoaches.mine).not.equals('u')
+        expect(safe.gameDays['team:1']).deep.equals(['2027-03-03'])
+        expect(safe.teamBusy.some(h => h.teamIds.includes('team:1'))).equals(
+          true
+        )
+        expect(JSON.stringify(safe)).not.includes('outside')
+        expect(input.headCoaches).deep.equals({ mine: 'u', outside: 'u' })
+      }
+    )
+  })
+  it('skips the coach and game buffer queries when the league turns the rule off and there are no games', async () => {
+    mock.method(setup, 'seasonRows', async () => [ownSeason])
+    mock.method(settings, 'practiceSettingsOf', async () => ({
+      fieldIds: [],
+      practiceMinutes: 30,
+      sameSlot: false,
+      blocks: []
+    }))
+    const coach = mock.method(snapshots, 'headCoachesOf', async () => ({}))
+    await withQueryReplies(
+      [
+        ['from "season_teams"', []],
+        [
+          'from "league_schedule_setups"',
+          [{ avoid_head_coach_conflicts: false }]
+        ]
+      ],
+      async db => {
+        const { input } = await practiceInput(db, 'L', ['s'], clock)
+        expect(input.headCoaches).deep.equals({})
+        expect(input.fieldBusy).deep.equals([])
+        expect(input.gameDays).deep.equals({})
+        expect(coach.mock.callCount()).equals(0)
+      }
+    )
+  })
+  it('rejects missing seasons and seasons belonging to another league before reading teams', async () => {
+    const read = mock.method(setup, 'seasonRows', async () => [])
+    await withQueryReplies([], async db => {
+      await assert.rejects(practiceInput(db, 'L', [], clock), {
+        code: 'badRequest'
+      })
+      await assert.rejects(practiceInput(db, 'L', ['gone'], clock), {
+        code: 'badRequest'
+      })
+      read.mock.mockImplementation(async () => [ownSeason])
+      await assert.rejects(practiceInput(db, 'other', ['s'], clock), {
+        code: 'badRequest'
+      })
+    })
+  })
+})

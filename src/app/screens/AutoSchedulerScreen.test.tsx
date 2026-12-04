@@ -300,6 +300,7 @@ async function show(
       onOpenSeasonPage={seasonId => {
         calls.pages?.push(seasonId)
       }}
+      onOpenPracticePreview={() => undefined}
       onOpenPreview={() => {
         calls.builds++
       }}
@@ -324,6 +325,7 @@ async function showCoverable(client: TeamStationClient): Promise<void> {
         onFieldManager={() => undefined}
         onOpenSeason={() => undefined}
         onOpenSeasonPage={() => undefined}
+        onOpenPracticePreview={() => undefined}
         onOpenPreview={() => undefined}
       />
     </CoverableScene>
@@ -357,6 +359,47 @@ describe('the Auto-Scheduler setup', () => {
   after(() => {
     if (zone == null) delete process.env.TZ
     else process.env.TZ = zone
+  })
+
+  it('builds practices for the chosen seasons and opens their practice preview', async () => {
+    const fake = fakeClient(setupOf({ seasonIds: ['sea_c'] }))
+    const calls: string[][] = []
+    const opened: string[] = []
+    fake.client.buildPracticePreview = async (leagueId, seasonIds, session) => {
+      calls.push([leagueId, ...seasonIds])
+      session?.onProgress?.({ kind: 'phase', phase: 'upload', ms: 1 })
+      return {
+        id: 'ppv_ready',
+        leagueId,
+        status: 'open',
+        practices: [],
+        shortfalls: [],
+        teamNames: {},
+        seasonNames: {},
+        fieldNames: {},
+        timezones: {}
+      }
+    }
+    await mount(
+      <AutoSchedulerScreen
+        client={fake.client}
+        leagueId="lea_a"
+        onFieldManager={() => undefined}
+        onOpenSeason={() => undefined}
+        onOpenSeasonPage={() => undefined}
+        onOpenPreview={() => {
+          throw new Error('Opened a game preview')
+        }}
+        onOpenPracticePreview={id => {
+          opened.push(id)
+        }}
+      />
+    )
+    await settle(50)
+    await tapText('Build practices')
+    await settle(50)
+    expect(calls).deep.equals([['lea_a', 'sea_c']])
+    expect(opened).deep.equals(['ppv_ready'])
   })
 
   it('lists the chosen seasons', () => {
@@ -518,6 +561,7 @@ describe('the Auto-Scheduler setup', () => {
           onFieldManager={() => undefined}
           onOpenSeason={() => undefined}
           onOpenSeasonPage={() => undefined}
+          onOpenPracticePreview={() => undefined}
           onOpenPreview={() => undefined}
         />
       </CoverableScene>
@@ -913,6 +957,7 @@ describe('the Auto-Scheduler setup', () => {
           }}
           onOpenSeason={() => undefined}
           onOpenSeasonPage={() => undefined}
+          onOpenPracticePreview={() => undefined}
           onOpenPreview={() => undefined}
         />
       )
@@ -1284,6 +1329,7 @@ describe('the Auto-Scheduler setup', () => {
         onFieldManager={() => undefined}
         onOpenSeason={() => undefined}
         onOpenSeasonPage={() => undefined}
+        onOpenPracticePreview={() => undefined}
         onOpenPreview={id => {
           opened.push(id)
         }}

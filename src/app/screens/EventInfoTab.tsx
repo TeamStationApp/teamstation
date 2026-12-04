@@ -387,17 +387,23 @@ export function EventInfoTab({
                 {info.notes}
               </Text>
             )}
-            {(info.fieldWarnings ?? []).length > 0 && (
+            {((info.fieldWarnings?.length ?? 0) > 0 ||
+              (info.practiceWarnings?.length ?? 0) > 0) && (
               <View
                 testID="event-field-warnings"
                 accessibilityRole="alert"
                 style={styles.fieldWarnings}
               >
-                {info.fieldWarnings!.map(warning => (
+                {info.fieldWarnings?.map(warning => (
                   <Text
                     key={`${warning.kind}:${warning.message}`}
                     style={styles.fieldWarning}
                   >
+                    {warning.message}
+                  </Text>
+                ))}
+                {info.practiceWarnings?.map(warning => (
+                  <Text key={warning.eventId} style={styles.fieldWarning}>
                     {warning.message}
                   </Text>
                 ))}
