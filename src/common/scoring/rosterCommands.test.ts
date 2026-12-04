@@ -999,7 +999,7 @@ describe('resolving roster commands as said (U2r)', function () {
     ])
   })
 
-  it('refuses a player nobody on the team is, naming the team', function () {
+  it('refuses a player nobody on the team is, naming the team or teams searched', function () {
     const top = live()
     expect(problem(top, [at({ jersey: '42' })])).equals('No #42 on the Hosts')
     expect(problem(top, [at({ name: 'Witt', jersey: '5' })])).equals(
@@ -1007,12 +1007,12 @@ describe('resolving roster commands as said (U2r)', function () {
     )
     expect(
       problem(top, [{ type: 'pinchHitter', player: { name: 'Witt' } }])
-    ).equals('No Witt on the Visitors')
+    ).equals('No player named Witt on the Visitors')
     expect(
       problem(pregame(), [
         { type: 'setLineup', order: [{ name: 'Judge' }, { name: 'Garcia' }] }
       ])
-    ).equals('No Garcia on the Visitors or the Hosts')
+    ).equals('No player named Garcia on the Visitors or the Hosts')
     // A player chosen who is not on the team the command is about.
     expect(problem(top, [{ type: 'pinchHitter', player: id('Witt') }])).equals(
       'No Witt on the Visitors'
@@ -1107,5 +1107,82 @@ describe('resolving roster commands as said (U2r)', function () {
         ]
       }
     ])
+  })
+})
+
+describe('resolving a misheard name to a near match (dictation)', function () {
+  // At the top of the first the visitors bat; their #3 is Betts (id 3).
+  const pinch = (name: string): ChosenRosterCommand[] => [
+    { type: 'pinchHitter', player: { name } }
+  ]
+
+  it('takes the one player whose last name is a single edit from the name said', function () {
+    const top = live()
+    for (const said of ['Bets', 'Bettts', 'Bettz', 'Btets'])
+      expect(resolved(top, pinch(said)), said).deep.equals(
+        resolved(top, pinch('Betts'))
+      )
+  })
+
+  it('prefers an exact name to a near one', function () {
+    const top = live()
+    rename(top, id('Lindor'), 'Francisco', 'Bett')
+    expect(resolved(top, pinch('Bett'))).deep.equals(
+      resolved(top, [{ type: 'pinchHitter', player: id('Lindor') }])
+    )
+  })
+
+  it('keeps a first name said: it must match the near player too', function () {
+    const top = live()
+    rename(top, id('Betts'), 'Mookie', 'Betts')
+    expect(resolved(top, pinch('Mookie Bets'))).deep.equals(
+      resolved(top, pinch('Betts'))
+    )
+    expect(problem(top, pinch('Mike Bets'))).equals(
+      'No player named Mike Bets on the Visitors'
+    )
+  })
+
+  it('says no player has the name when nobody is a single edit away', function () {
+    const top = live()
+    expect(problem(top, pinch('Bes'))).equals(
+      'No player named Bes on the Visitors'
+    )
+    expect(problem(top, pinch('Rodriguez'))).equals(
+      'No player named Rodriguez on the Visitors'
+    )
+  })
+
+  it('says no player has the name when two players are equally near', function () {
+    const top = live()
+    // "Bets" is one edit from Betts and one from Bett.
+    rename(top, id('Lindor'), 'Francisco', 'Bett')
+    expect(problem(top, pinch('Bets'))).equals(
+      'No player named Bets on the Visitors'
+    )
+  })
+
+  it('settles a name said with no team across both teams: an exact name on either wins', function () {
+    const state = pregame()
+    // The hosts' Bett is said exactly; the visitors' Betts is one edit off.
+    rename(state, id('Witt'), 'Bobby', 'Bett')
+    expect(resolved(state, [at({ name: 'Bett' })])).deep.equals(
+      resolved(state, [
+        {
+          type: 'setPositions',
+          places: [{ player: id('Witt'), position: '3B' }]
+        }
+      ])
+    )
+  })
+
+  it('settles a near match across both teams: a tie on one team is no match on either', function () {
+    const state = pregame()
+    // "Bets" is one edit from the visitors' Betts and Bett, and from the hosts' Beets.
+    rename(state, id('Lindor'), 'Francisco', 'Bett')
+    rename(state, id('Witt'), 'Bobby', 'Beets')
+    expect(problem(state, [at({ name: 'Bets' })])).equals(
+      'No player named Bets on the Visitors or the Hosts'
+    )
   })
 })

@@ -12,10 +12,12 @@ import {
   SCORING_FEATURE_HEADER,
   SCORING_FEATURES
 } from '../../../../src/common/scoring/teamRecord'
+import { tool } from '../../../../src/test/fakeAnthropic'
 import type { FixtureManifest } from '../../../core/fixtures'
-import { HarnessError } from '../../../core/result'
+import { BlockedError, HarnessError } from '../../../core/result'
 import type { HarnessContext, WebSession } from '../../../core/spec'
 import type { Page } from '../../../core/web'
+import { toWire } from '../../../faults/standIns'
 import { clearSignInLimits, stackSql } from '../../../rigs/coach/coachApp'
 import {
   type DocumentNetwork,
@@ -1410,7 +1412,12 @@ export function lineupScreen(ctx: HarnessContext): Suite {
     expect(saved.home.defense.P!.name).equals('Ohtani')
   })
 
-  it('S3: puts a pinch hitter said on the scoring screen in the due batter’s slot, and he bats', async function () {
+  /**
+   * S3's steps: "Betts pinch hits" said on the scoring screen with Altuve
+   * due stages Betts in his slot, saves, and Betts bats. Answers what the
+   * API heard and made of it.
+   */
+  const pinchHitterBats = async (): Promise<Record<string, any>> => {
     const fixture = await lineupFixture()
     await topOfSecond(fixture.gameId)
     await scoringMicOn()
@@ -1451,6 +1458,37 @@ export function lineupScreen(ctx: HarnessContext): Suite {
       currentPlay: { matchup: { batter: { fullName: string } } }
     }
     expect(body.currentPlay.matchup.batter.fullName).equals('Betts')
+    return answer
+  }
+
+  it('S3: puts a pinch hitter said on the scoring screen in the due batter’s slot, and he bats', async function () {
+    await pinchHitterBats()
+  })
+
+  it('S3m: takes a misheard pinch hitter said on the scoring screen as the one player he nearly names, and he bats', async function () {
+    const control = ctx.stack.control
+    if (control == null)
+      throw new BlockedError(
+        'this stack has no control routes to script the recogniser and the model'
+      )
+    // The recogniser hears Betts one letter short, and the model names the
+    // pinch hitter as heard: nobody on the roster is called Bets.
+    await control.call('PUT', 'speech', { heard: 'Bets pinch hits.' })
+    await control.call(
+      'PUT',
+      'model/script',
+      toWire([
+        {
+          match: /Bets pinch hits/i,
+          rounds: [tool('pinchHitter', { player: { name: 'Bets' } })]
+        }
+      ])
+    )
+    const answer = await pinchHitterBats()
+    expect(answer.transcript).equals('Bets pinch hits.')
+    expect(answer.roster).deep.equals([
+      { type: 'pinchHitter', player: { name: 'Bets' } }
+    ])
   })
 
   it('S4: stages a pinch runner said on the scoring screen, keeps the order, and one Undo takes it back', async function () {
@@ -1580,5 +1618,9 @@ export const LINEUP_SCENARIOS = {
     'S3: puts a pinch hitter said on the scoring screen in the due batter’s slot, and he bats',
     'S4: stages a pinch runner said on the scoring screen, keeps the order, and one Undo takes it back',
     'S5: refuses a play and a substitution in one sentence in the scoring log, scoring neither'
+  ],
+  /** On the stand-ins, which hear and answer as scripted. */
+  misheard: [
+    'S3m: takes a misheard pinch hitter said on the scoring screen as the one player he nearly names, and he bats'
   ]
 }
