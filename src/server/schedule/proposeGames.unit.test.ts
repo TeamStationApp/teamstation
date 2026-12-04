@@ -188,32 +188,30 @@ function memory(): Memory {
       }
       if (
         sql.startsWith(
-          'update "group_requests" set "status" = $1, "held" = $2, "game_id" = $3, "resolved_at" = $4 where "id" = $5'
+          'update "group_requests" set "status" = $1, "game_id" = $2, "resolved_at" = $3 where "id" = $4'
         )
       ) {
         for (const row of tables.group_requests)
-          if (row.id === p[4])
+          if (row.id === p[3])
             Object.assign(row, {
               status: p[0],
-              held: p[1],
-              game_id: p[2],
-              resolved_at: p[3]
+              game_id: p[1],
+              resolved_at: p[2]
             })
         return []
       }
       if (
         sql.startsWith(
-          'update "group_requests" set "status" = $1, "held" = $2, "game_id" = terms->>\'proposedGameId\', "resolved_at" = $3 where "id" in'
+          'update "group_requests" set "status" = $1, "game_id" = terms->>\'proposedGameId\', "resolved_at" = $2 where "id" in'
         )
       ) {
         const changed: Row[] = []
         for (const row of tables.group_requests)
-          if (p.slice(3).includes(row.id)) {
+          if (p.slice(2).includes(row.id)) {
             Object.assign(row, {
               status: p[0],
-              held: p[1],
               game_id: (row.terms as { proposedGameId: string }).proposedGameId,
-              resolved_at: p[2]
+              resolved_at: p[1]
             })
             changed.push({ ...row })
           }
@@ -457,7 +455,7 @@ describe('proposing new games together', () => {
           ? '9999-12-31T00:00:00.000Z'
           : new Date(+clock.now() + 7 * 86400000).toISOString()
       })
-      expect(accepted?.held).equals(false)
+      expect(accepted?.held).equals(hold)
       expect(games).length(1)
       if (hold) expect(events).deep.equals([])
       else expect(events.length).greaterThan(0)

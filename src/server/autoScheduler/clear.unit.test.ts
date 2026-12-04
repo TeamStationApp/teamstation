@@ -127,8 +127,17 @@ describe('clearing a league schedule', () => {
           ])
           expect(q.sql).not.includes('expires_at')
           return [
-            { id: 'held', game_id: null, proposal_season_id: 'regular' },
-            { id: 'sent', game_id: 'open', proposal_season_id: null }
+            { id: 'held', held: true, proposal_season_id: 'regular' },
+            {
+              id: 'sent',
+              held: false,
+              proposal_season_id: 'regular',
+              terms: {
+                game: { seasonId: 'regular', homeTeamId: 'a', awayTeamId: 'b' },
+                affectedTeamIds: ['a', 'b', 'original'],
+                hostSeasonIds: ['regular', 'previous']
+              }
+            }
           ]
         }
         if (
@@ -218,6 +227,11 @@ describe('clearing a league schedule', () => {
           false
         ])
         expect(note.mock.calls.map(c => c.arguments[1])).deep.equals([
+          { teamId: 'a' },
+          { teamId: 'b' },
+          { teamId: 'original' },
+          { seasonId: 'regular' },
+          { seasonId: 'previous' },
           { teamId: 'home' },
           { teamId: 'away' }
         ])

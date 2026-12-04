@@ -1,6 +1,7 @@
 import { type Insertable, type Kysely, sql, type Transaction } from 'kysely'
 
 import { badRequest } from '../../common/errors'
+import type { GameRequestTerms } from '../../common/gameApprovals'
 import type { Actor } from '../auth/sessions'
 import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
@@ -9,7 +10,11 @@ import { runsOf } from '../db/runs'
 import { type Clock, realClock } from '../groups/requests'
 import { schedulingRecipients } from '../groups/rights'
 import { frozenNamesOf } from '../notifications/requestInformation'
-import { senderName, sentNotice } from '../schedule/gameApprovals'
+import {
+  noteProposalScheduleScopes,
+  senderName,
+  sentNotice
+} from '../schedule/gameApprovals'
 import { seasonRows } from '../scheduler/setup'
 import { type Notice, recordNotices } from '../venues/venueNotices'
 import { lockScheduleForWrite } from './previews'
@@ -34,7 +39,16 @@ async function summaries(
   now: Date
 ): Promise<TeamSeasonSummary[]> {
   const result = await sql<TeamSeasonSummary>`
-    with calendar as (
+    with pending as (
+      select distinct on (logical_id)
+        coalesce(r.game_id, r.terms->>'gameId', r.terms->>'proposedGameId', r.id) as logical_id,
+        s.id as season_id, r.terms->'game' as game, s.timezone
+      from group_requests r
+      join seasons s on s.id = r.terms->'game'->>'seasonId'
+      where s.id = any(${ids}::text[]) and r.kind = 'game' and r.status = 'pending'
+        and r.expires_at > ${now} and r.terms->'game'->>'status' <> 'cancelled'
+      order by logical_id, r.sent_at desc, r.id desc
+    ), calendar as (
       select g.season_id, side.team_id,
         (g.start_at at time zone coalesce(g.timezone, s.timezone, 'UTC'))::date as day,
         'game' as kind
@@ -42,19 +56,17 @@ async function summaries(
       join seasons s on s.id = g.season_id
       cross join lateral (values (g.home_team_id), (g.away_team_id)) side(team_id)
       where g.season_id = any(${ids}::text[]) and g.status <> 'cancelled'
+        and not exists (select 1 from pending p where p.logical_id = g.id)
 
       union all
-      select s.id, side.team_id,
-        ((r.terms->'game'->>'startAt')::timestamptz at time zone
-          coalesce(r.terms->'game'->>'timezone', s.timezone, 'UTC'))::date,
+      select p.season_id, side.team_id,
+        ((p.game->>'startAt')::timestamptz at time zone
+          coalesce(p.game->>'timezone', p.timezone, 'UTC'))::date,
         'awaiting'
-      from group_requests r
-      join seasons s on s.id = r.terms->'game'->>'seasonId'
+      from pending p
       cross join lateral (values
-        (r.terms->'game'->>'homeTeamId'), (r.terms->'game'->>'awayTeamId')
+        (p.game->>'homeTeamId'), (p.game->>'awayTeamId')
       ) side(team_id)
-      where s.id = any(${ids}::text[]) and r.kind = 'game' and r.status = 'pending'
-        and r.expires_at > ${now} and r.terms->'game'->>'status' <> 'cancelled'
 
       union all
       select e.season_id, e.team_id, (e.start_at at time zone e.timezone)::date, 'practice'
@@ -121,6 +133,7 @@ async function release(
   await withRolesRead(trx, async () => {
     const notices: Array<Insertable<Database['notification_events']>> = []
     for (const row of rows) {
+      noteProposalScheduleScopes(trx, row.terms as GameRequestTerms)
       const name = await senderName(trx, {
         kind: 'season',
         id: row.sender_scope_id!

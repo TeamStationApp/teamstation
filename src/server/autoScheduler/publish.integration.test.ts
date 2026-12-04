@@ -265,6 +265,17 @@ describe('publishing a schedule preview', function () {
           }
         })
         .execute()
+      await sendWaiting()
+      const summary = await f.h.db
+        .selectFrom('notification_events')
+        .select('metadata')
+        .where('source_type', '=', 'schedulePublished')
+        .where(sql<boolean>`metadata->>'teamId' = ${teams.Owls}`)
+        .executeTakeFirstOrThrow()
+      const { description } = summary.metadata as { description: string }
+      expect(description.split('\n')).includes(
+        'Demo Regular: 1 game (1 awaiting another league’s approval), 0 practices, Mar 14'
+      )
       const result = await build({ mode: 'full', existing: 'workAround' })
       expect(result.status).equals(201)
       expect(result.body.options.length).greaterThan(0)
@@ -951,6 +962,22 @@ describe('publishing a schedule preview', function () {
     const published = await publish(preview.id)
     expect(published.status).equals(200)
     expect(published.body).include({ scheduled: 19, awaiting: 0, removed: 0 })
+    const requests = await w.fx.f.h.db
+      .selectFrom('group_requests')
+      .select('id')
+      .where('status', '=', 'accepted')
+      .where(sql<boolean>`terms->>'schedulePreviewId' = ${preview.id}`)
+      .execute()
+    expect(requests).length(19)
+    const history = await w.call<{ items: Array<{ requestId?: string }> }>(
+      101,
+      'GET',
+      '/me/notifications?history=1'
+    )
+    expect(history.status).equals(200)
+    const seen = new Set(history.body.items.map(item => item.requestId))
+    expect(requests.filter(row => seen.has(row.id))).deep.equals([])
+
     expect(published.body.preview.status).equals('published')
     const games = await w.fx.f.h.db
       .selectFrom('games')

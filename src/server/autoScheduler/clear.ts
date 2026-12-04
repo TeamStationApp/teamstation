@@ -1,6 +1,7 @@
 import { type Kysely, sql } from 'kysely'
 
 import { badRequest } from '../../common/errors'
+import type { GameRequestTerms } from '../../common/gameApprovals'
 import type { ClearCounts, ClearSelection } from '../../common/scheduleClearing'
 import type { Actor } from '../auth/sessions'
 import { anyOf } from '../db/anyOf'
@@ -9,6 +10,7 @@ import type { Database } from '../db/database'
 import { withRolesRead } from '../db/readOnce'
 import { type Clock, realClock } from '../groups/requests'
 import { canScheduleFor } from '../groups/rights'
+import { noteProposalScheduleScopes } from '../schedule/gameApprovals'
 import { seasonRows } from '../scheduler/setup'
 import { noteScopeChange } from '../socket/syncRevision'
 import { refreshFieldWarnings } from '../venues/fieldWarnings'
@@ -68,7 +70,8 @@ export async function clearSchedule(
         .selectFrom('group_requests')
         .select([
           'id',
-          'game_id',
+          'held',
+          'terms',
           sql<string | null>`terms->'game'->>'seasonId'`.as(
             'proposal_season_id'
           )
@@ -107,12 +110,15 @@ export async function clearSchedule(
         for (const game of games)
           if (game.season_id != null && removedIds.has(game.id))
             changedSeasons.add(game.season_id)
-        for (const request of requests)
+        for (const request of requests) {
+          if (!request.held)
+            noteProposalScheduleScopes(trx, request.terms as GameRequestTerms)
           if (
             request.proposal_season_id != null &&
             choice.seasonIds.includes(request.proposal_season_id)
           )
             changedSeasons.add(request.proposal_season_id)
+        }
         counts.games.cleared = removed.length
         if (removed.length > 0)
           await trx

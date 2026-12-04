@@ -389,25 +389,23 @@ async function notifyProposalChange(
   if (id == null) return
   await notifyGameChange(db, { game: id, kind: 'game' })
   noteScopeChange(db, { gameId: id })
-  noteProposedGame(db, terms)
+  if (terms.gameId == null) noteProposalScheduleScopes(db, terms)
 }
 
-/**
- * A proposed new game has no `games` row, so a notice naming its id reaches
- * nobody's Home or Schedule, which list it all the same: its teams and
- * seasons are told instead.
- */
-function noteProposedGame(db: Kysely<Database>, terms: GameRequestTerms): void {
-  if (terms.gameId != null) return
+/** Tell every team and season whose schedule shows this proposal. */
+export function noteProposalScheduleScopes(
+  db: Kysely<Database>,
+  terms: GameRequestTerms
+): void {
   const teams = new Set([
     terms.game.homeTeamId,
     terms.game.awayTeamId,
-    ...terms.affectedTeamIds
+    ...(terms.affectedTeamIds ?? [])
   ])
   for (const teamId of teams) noteScopeChange(db, { teamId })
   const seasons = new Set([
     ...(terms.game.seasonId == null ? [] : [terms.game.seasonId]),
-    ...terms.hostSeasonIds
+    ...(terms.hostSeasonIds ?? [])
   ])
   for (const seasonId of seasons) noteScopeChange(db, { seasonId })
 }
@@ -910,7 +908,6 @@ export async function finishGameRequest(
     .updateTable('group_requests')
     .set({
       status: 'accepted',
-      held: false,
       game_id: gameId,
       resolved_at: clock.now()
     })
@@ -1419,7 +1416,7 @@ export async function proposeGame(
     await refreshFieldWarnings(trx, [game.fieldId, old?.field_id], clock)
     await notifyGameChange(trx, { game: terms.proposedGameId!, kind: 'game' })
     noteScopeChange(trx, { gameId: terms.proposedGameId! })
-    noteProposedGame(trx, terms)
+    if (terms.gameId == null) noteProposalScheduleScopes(trx, terms)
     return await requestById(trx, id)
   })
   if (acceptedGame != null) options.onAccepted?.(acceptedGame)
@@ -1635,7 +1632,6 @@ async function sendAll(
       .updateTable('group_requests')
       .set({
         status: 'accepted',
-        held: false,
         // Each game's id is its request's proposed one (`gameId` above).
         game_id: sql<string>`terms->>'proposedGameId'`,
         resolved_at: resolved
@@ -1677,7 +1673,7 @@ async function sendAll(
     }
     told.push({ game: terms.proposedGameId!, kind: 'game' })
     noteScopeChange(trx, { gameId: terms.proposedGameId! })
-    noteProposedGame(trx, terms)
+    if (terms.gameId == null) noteProposalScheduleScopes(trx, terms)
   }
   await notifyGameChanges(trx, told)
 }

@@ -9,6 +9,7 @@ import * as rights from '../groups/rights'
 import * as information from '../notifications/requestInformation'
 import * as approvals from '../schedule/gameApprovals'
 import * as setup from '../scheduler/setup'
+import * as sync from '../socket/syncRevision'
 import * as notices from '../venues/venueNotices'
 import * as previews from './previews'
 import { markSchedulesChanged } from './scheduleChanges'
@@ -58,6 +59,7 @@ describe('sending schedule changes', () => {
       { id: 'playoffs', league_id: 'league' }
     ])
     mock.method(approvals, 'senderName', async () => 'Spring')
+    const note = mock.method(sync, 'noteScopeChange', () => undefined)
     const frozen = mock.method(information, 'frozenNamesOf', async () => ({}))
     mock.method(
       rights,
@@ -94,7 +96,14 @@ describe('sending schedule changes', () => {
                   id: 'request',
                   sender_id: 'original',
                   sender_scope_type: 'season',
-                  sender_scope_id: 'regular'
+                  sender_scope_id: 'regular',
+                  terms: {
+                    game: {
+                      seasonId: 'regular',
+                      homeTeamId: 'a',
+                      awayTeamId: 'b'
+                    }
+                  }
                 }
               ]
             : []
@@ -109,7 +118,7 @@ describe('sending schedule changes', () => {
           ])
           return []
         }
-        if (q.sql.includes('with calendar as')) {
+        if (q.sql.includes('calendar as')) {
           expect(q.sql).includes("status <> 'cancelled'")
           expect(q.sql).includes("e.event_type = 'practice'")
           expect(q.sql).includes('from group_requests')
@@ -189,6 +198,11 @@ describe('sending schedule changes', () => {
         ).deep.equals({ teams: 2, released: 0 })
       }
     )
+    expect(note.mock.calls.map(c => c.arguments[1])).deep.equals([
+      { teamId: 'a' },
+      { teamId: 'b' },
+      { seasonId: 'regular' }
+    ])
     expect(frozen.mock.callCount()).equals(1)
     expect(stamped).equals(2)
     expect(messages).length(2)

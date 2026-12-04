@@ -704,6 +704,7 @@ describe('auto-scheduler-season world', function () {
   })
 
   it('marks only the changed season of a mixed clearing and preserves both timestamps on a retry', async () => {
+    const on = practiceCalendar(world.practiceStartsOn!)
     const db = the()
     const actor = {
       userId: world.accounts.practiceAdmin.userId,
@@ -729,19 +730,19 @@ describe('auto-scheduler-season world', function () {
         team_id: world.ids.practiceTeamHawks,
         season_id: season,
         event_type: 'practice',
-        start_at: new Date('2027-09-25T14:00:00Z'),
-        end_at: new Date('2027-09-25T15:00:00Z'),
+        start_at: new Date(on('2027-09-25T14:00:00Z')),
+        end_at: new Date(on('2027-09-25T15:00:00Z')),
         timezone: 'UTC'
       })
       .execute()
     const choice = {
       seasonIds: [season, other],
-      from: '2027-09-25',
-      until: '2027-09-25',
+      from: on('2027-09-25'),
+      until: on('2027-09-25'),
       games: false,
       practices: true
     }
-    const clock = { now: () => new Date('2027-07-30T12:00:00Z') }
+    const clock = { now: () => new Date(on('2027-07-30T12:00:00Z')) }
     expect(
       (
         await clearSchedule(
@@ -765,7 +766,7 @@ describe('auto-scheduler-season world', function () {
           world.ids.practiceLeague,
           choice,
           false,
-          { now: () => new Date('2027-08-01T12:00:00Z') }
+          { now: () => new Date(on('2027-08-01T12:00:00Z')) }
         )
       ).practices.deleted
     ).equals(0)
