@@ -587,6 +587,7 @@ export const SERVER_CODE_FILES = new Set([
   'server/valkey/apiBudgets.js',
   'server/valkey/client.js',
   'server/venues/fieldWarnings.js',
+  'server/venues/leagueFieldWindows.js',
   'server/venues/occupancy.js',
   'server/venues/ownership.js',
   'server/venues/venueNotices.js',
