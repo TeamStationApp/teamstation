@@ -28,24 +28,48 @@ import {
  * record or a hash.
  */
 
-/** The encodings a vector's characters could reach Argon2 as. */
+/**
+ * The encodings a vector's characters could reach Argon2 as: each form of its
+ * accents (NFC, NFD, as entered, the combining mark dropped, or as a spacing
+ * acute) with each form of its emoji (kept, dropped, as one or two U+FFFD, or
+ * with U+FE0F). Named "<accents>, <emoji>"; the canonical one is first.
+ */
 export function candidateForms(password: string): Array<[string, string]> {
   const emoji = /\p{Extended_Pictographic}/gu
-  const forms: Array<[string, string]> = [
-    ['canonical (NFC)', password.normalize('NFC')],
-    ['decomposed (NFD)', password.normalize('NFD')],
-    ['as entered', password],
-    ['emoji as one U+FFFD', password.replace(emoji, '�')],
-    ['emoji as two U+FFFD', password.replace(emoji, '��')],
-    ['emoji dropped', password.replace(emoji, '')],
-    ['emoji with U+FE0F', password.replace(emoji, match => `${match}️`)]
+  const accents: Array<[string, (text: string) => string]> = [
+    ['NFC', text => text.normalize('NFC')],
+    ['NFD', text => text.normalize('NFD')],
+    ['as entered', text => text],
+    [
+      'accent mark dropped',
+      text => text.normalize('NFD').replace(/\p{M}/gu, '')
+    ],
+    [
+      'accent as spacing \u00b4',
+      text => text.normalize('NFD').replace(/\u0301/g, '\u00b4')
+    ]
+  ]
+  const emojis: Array<[string, (text: string) => string]> = [
+    ['emoji kept', text => text],
+    ['emoji dropped', text => text.replace(emoji, '')],
+    ['emoji as one U+FFFD', text => text.replace(emoji, '\uFFFD')],
+    ['emoji as two U+FFFD', text => text.replace(emoji, '\uFFFD\uFFFD')],
+    [
+      'emoji with U+FE0F',
+      text => text.replace(emoji, match => `${match}\uFE0F`)
+    ]
   ]
   const seen = new Set<string>()
-  return forms.filter(([, form]) => {
-    if (seen.has(form)) return false
-    seen.add(form)
-    return true
-  })
+  const forms: Array<[string, string]> = []
+  for (const [accentName, accent] of accents) {
+    for (const [emojiName, emojiForm] of emojis) {
+      const form = emojiForm(accent(password))
+      if (seen.has(form)) continue
+      seen.add(form)
+      forms.push([`${accentName}, ${emojiName}`, form])
+    }
+  }
+  return forms
 }
 
 function controlOf(ctx: HarnessContext): StackControl {
@@ -160,12 +184,15 @@ async function setAndMatch(
  */
 async function parity(
   ctx: HarnessContext,
-  how: 'pasted' | 'typed'
+  how: 'pasted' | 'typed',
+  only?: (id: string) => boolean
 ): Promise<void> {
   const { m, appId, player } = await openAccount(ctx)
   const rows: string[] = []
   const inconclusive: string[] = []
-  for (const vector of PASSWORD_VECTORS.filter(v => v.device)) {
+  for (const vector of PASSWORD_VECTORS.filter(
+    v => v.device && (only == null || only(v.id))
+  )) {
     let found = await setAndMatch(ctx, m, appId, player, vector.password, how)
     if (found === NO_MATCH)
       found = await setAndMatch(ctx, m, appId, player, vector.password, how)
@@ -220,6 +247,10 @@ export default defineHarness({
     },
     typed: async ctx => {
       await parity(ctx, 'typed')
+    },
+    // The decomposed vectors alone, typed: what iOS makes of a combining mark.
+    'typed-decomposed': async ctx => {
+      await parity(ctx, 'typed', id => id.endsWith('-nfd'))
     }
   }
 })
