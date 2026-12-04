@@ -84,6 +84,10 @@ async function summaries(
       select season_id, team_id from season_teams
       where active and season_id = any(${ids}::text[])
       union
+      select p.season_id, p.team_id from season_team_parents p
+      join teams t on t.id = p.team_id and t.merged_into is null
+      where p.season_id = any(${ids}::text[])
+      union
       select season_id, team_id from calendar
     )
     select m.team_id, t.name as team_name, m.season_id, s.name as season_name,

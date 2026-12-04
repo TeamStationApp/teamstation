@@ -242,6 +242,49 @@ describe('publishing a schedule preview', function () {
     expect((await publish(prepared.id)).status).equals(200)
   })
 
+  it('sends a zero-count summary to a season-managed team after clearing its last game', async () => {
+    const { f, teams } = w.fx
+    await f.h.db
+      .updateTable('season_teams')
+      .set({ active: false })
+      .where('season_id', '=', f.seasonA)
+      .where('team_id', '=', teams.Owls)
+      .execute()
+    const path = `/leagues/${f.leagueA}/schedule-clearings`
+    const choice = {
+      seasonIds: [f.seasonA],
+      games: true,
+      practices: false,
+      from: '2027-04-10',
+      until: '2027-04-10'
+    }
+    const review = await w.call<{ reviewToken: string }>(
+      101,
+      'POST',
+      path + '?dryRun=1',
+      choice
+    )
+    expect(review.status).equals(200)
+    const cleared = await w.call<{ games: { cleared: number } }>(
+      101,
+      'POST',
+      path,
+      { ...choice, reviewToken: review.body.reviewToken }
+    )
+    expect(cleared.status).equals(200)
+    expect(cleared.body.games.cleared).greaterThan(0)
+    await sendWaiting()
+    const notice = await f.h.db
+      .selectFrom('notification_events')
+      .select('metadata')
+      .where('source_type', '=', 'schedulePublished')
+      .where(sql<boolean>`metadata->>'teamId' = ${teams.Owls}`)
+      .executeTakeFirstOrThrow()
+    expect(notice.metadata).deep.includes({
+      description: 'Demo Regular: 0 games, 0 practices'
+    })
+  })
+
   for (const moving of [false, true]) {
     it(`builds publishable options around external pending proposals (change=${moving})`, async () => {
       const { f, teams } = w.fx

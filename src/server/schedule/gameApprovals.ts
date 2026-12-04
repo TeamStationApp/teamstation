@@ -511,7 +511,8 @@ async function refreshAroundGame(
   trx: Transaction<Database>,
   gameId: string,
   clock: Clock,
-  otherFieldIds: Array<string | null | undefined> = []
+  otherFieldIds: Array<string | null | undefined> = [],
+  notifyNew = true
 ): Promise<void> {
   const game = await trx
     .selectFrom('games')
@@ -522,7 +523,8 @@ async function refreshAroundGame(
     trx,
     [game?.field_id, ...otherFieldIds],
     clock,
-    game == null ? [] : [gameId]
+    game == null ? [] : [gameId],
+    notifyNew ? 'notify' : 'record'
   )
 }
 
@@ -929,7 +931,7 @@ export async function finishGameRequest(
     .set({ game_id: gameId })
     .where('request_id', '=', id)
     .execute()
-  await refreshAroundGame(trx, gameId, clock, [previousFieldId])
+  await refreshAroundGame(trx, gameId, clock, [previousFieldId], !request.held)
   await notifyGameChange(trx, { game: gameId, kind: 'game' })
   // Published or changed: its season's row and its teams' lists.
   await noteGameFigures(trx, gameId, before)
@@ -1414,7 +1416,13 @@ export async function proposeGame(
     if ((await finishGameRequest(trx, id, clock)) && terms.gameId != null)
       acceptedGame = terms.gameId
     // A proposal left pending holds its field too.
-    await refreshFieldWarnings(trx, [game.fieldId, old?.field_id], clock)
+    await refreshFieldWarnings(
+      trx,
+      [game.fieldId, old?.field_id],
+      clock,
+      [],
+      options.hold === true ? 'record' : 'notify'
+    )
     await notifyGameChange(trx, { game: terms.proposedGameId!, kind: 'game' })
     noteScopeChange(trx, { gameId: terms.proposedGameId! })
     if (terms.gameId == null) noteProposalScheduleScopes(trx, terms)
@@ -1651,7 +1659,8 @@ async function sendAll(
     trx,
     sending.map(each => each.proposal.game.fieldId),
     clock,
-    published.map(each => each.gameId!)
+    published.map(each => each.gameId!),
+    hold ? 'record' : 'notify'
   )
   // Each published game's umpire recheck, as `finishGameRequest` makes it,
   // from one read of the assignments and the games they could touch.

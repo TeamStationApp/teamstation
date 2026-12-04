@@ -92,7 +92,7 @@ export async function cancelAsRescheduled(
     cancelled.map(game => game.field_id),
     clock,
     ids,
-    reason !== 'cleared'
+    'ignore'
   )
   return ids
 }

@@ -258,7 +258,7 @@ describe('clearing a league schedule', () => {
           ['proposed', 'original-field', 'field'],
           clock,
           ['moving-game'],
-          false
+          'ignore'
         ])
         expect(note.mock.calls.map(c => c.arguments[1])).deep.equals([
           { teamId: 'a' },

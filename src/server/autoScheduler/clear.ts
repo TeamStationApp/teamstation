@@ -294,7 +294,7 @@ export async function clearSchedule(
         [...affectedFields],
         clock,
         [...affectedGames],
-        false
+        'ignore'
       )
     await markSchedulesChanged(trx, changedSeasons, now)
     return counts

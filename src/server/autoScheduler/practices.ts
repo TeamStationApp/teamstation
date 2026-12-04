@@ -284,7 +284,7 @@ export async function publishPracticePreview(
         .execute()
     for (const teamId of new Set(result.practices.map(p => p.teamId)))
       noteScopeChange(trx, { teamId })
-    await refreshFieldWarnings(trx, fieldIds, clock)
+    await refreshFieldWarnings(trx, fieldIds, clock, [], 'record')
     await markSchedulesChanged(
       trx,
       values.map(p => p.season_id),
