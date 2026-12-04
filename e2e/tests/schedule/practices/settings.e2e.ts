@@ -110,6 +110,17 @@ async function blocksAndBlackouts(ctx: HarnessContext): Promise<void> {
   await tapText(web, 'Practices')
   await tapLabel(web, 'Field 1')
   await tapLabel(web, 'Practice area')
+  await web.resize({ width: 844, height: 390 })
+  await tapLabel(web, 'Practice length')
+  await tapText(web, '30 minutes')
+  await tapLabel(web, 'Practice length')
+  await tapText(web, '240 minutes')
+  await tapLabel(web, 'Practice length')
+  await tapText(web, 'Cancel')
+  expect(
+    (await api<PracticeSettings>(web, 'GET', path)).practiceMinutes
+  ).equals(240)
+  await web.resize(DESKTOP)
   await tapLabel(web, 'Practice length')
   await tapText(web, '120 minutes')
   await tapLabel(web, 'Practice length')

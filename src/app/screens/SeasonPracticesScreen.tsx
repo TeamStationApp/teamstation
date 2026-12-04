@@ -24,6 +24,10 @@ import { useTitleHandoff } from '../components/useTitleHandoff'
 import { WeeklyHoursEditor } from '../components/WeeklyHoursEditor'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { FieldPickerScene } from './FieldPickerScene'
+import {
+  savePracticeDraft,
+  waitForPracticeSettings
+} from './practiceSettingsWrites'
 
 type Field = Pick<SetupField, 'id' | 'name' | 'venueName' | 'deleted'>
 
@@ -147,7 +151,6 @@ export function SeasonPracticesScreen({
     | {
         saved: PracticeSettings
         draft: PracticeSettings
-        writes: Promise<void>
       }
     | undefined
   >(undefined)
@@ -157,7 +160,9 @@ export function SeasonPracticesScreen({
     setError('')
     Promise.all([
       client.scheduleSetup(leagueId),
-      client.practiceSettings(seasonId)
+      waitForPracticeSettings(client, [seasonId]).then(
+        async () => await client.practiceSettings(seasonId)
+      )
     ])
       .then(([setup, { selectedFields, ...saved }]) => {
         if (!active) return
@@ -173,7 +178,7 @@ export function SeasonPracticesScreen({
             [...setup.fields, ...selectedFields].map(field => [field.id, field])
           ).values()
         ])
-        session.current = { saved, draft: saved, writes: Promise.resolve() }
+        session.current = { saved, draft: saved }
         setSettings(saved)
       })
       .catch((cause: unknown) => {
@@ -211,21 +216,22 @@ export function SeasonPracticesScreen({
     target.draft = next
     setSettings(next)
     setError('')
-    target.writes = target.writes.then(async () => {
-      try {
-        target.saved = await client.savePracticeSettings(seasonId, next)
+    savePracticeDraft(client, seasonId, next).then(
+      saved => {
+        target.saved = saved
         if (session.current === target && target.draft === next) {
           target.draft = target.saved
           setSettings(target.saved)
         }
-      } catch (cause) {
+      },
+      (cause: unknown) => {
         if (session.current === target && target.draft === next) {
           target.draft = target.saved
           setSettings(target.saved)
           showError(cause)
         }
       }
-    })
+    )
   }
   const toggle = (field: Field): void => {
     const id = field.id
@@ -411,6 +417,7 @@ export function SeasonPracticesScreen({
       {length && (
         <ChoiceSheet
           title="Practice length"
+          scrollable
           choices={lengths.map(minutes => ({
             label: `${minutes} minutes`,
             selected: settings?.practiceMinutes === minutes,
