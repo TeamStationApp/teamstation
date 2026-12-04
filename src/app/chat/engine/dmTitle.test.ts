@@ -21,6 +21,7 @@ import {
 } from '../../../common/chatCrypto/messageIds'
 import { sealMessage } from '../../../common/chatCrypto/seal'
 import { HttpError } from '../../../common/errors'
+import type { ChatSocketEvent } from '../../../common/gameSocket'
 import { userIdOfGumbo, userIdOfValue } from '../../../common/userId'
 import { lstrings } from '../../locales/strings'
 import { b64, type ChatKeyStore, newRecord, withEpochKey } from '../keyRecord'
@@ -208,10 +209,12 @@ describe('public chat engine list summaries', () => {
       wipe: async () => {
         throw new Error('List refresh must not reset keys')
       }
-    }
+    },
+    trackGroupMentions = false
   ): ChatEngine {
     return new ChatEngine({
       client: api,
+      trackGroupMentions,
       store,
       userId: me,
       device: { name: 'Unit browser', platform: 'web' }
@@ -413,7 +416,11 @@ describe('public chat engine list summaries', () => {
     }
   })
 
-  function previewFixture(invalid = false): {
+  function previewFixture(
+    invalid = false,
+    web = false
+  ): {
+    appendEdit: (text: string) => ChatMessage
     api: TeamStationClient
     store: ChatKeyStore
     chat: ChatEngine
@@ -596,7 +603,17 @@ describe('public chat engine list summaries', () => {
     return {
       api,
       store,
-      chat: engine(api, store),
+      chat: engine(api, store, web),
+      appendEdit: body => {
+        const edited = seal(5, 'edit', {
+          type: 'edit',
+          targetId: latest.id,
+          body,
+          mentions: []
+        })
+        messages.push(edited)
+        return edited
+      },
       latest,
       expected,
       readCalls: () => reads
@@ -619,6 +636,61 @@ describe('public chat engine list summaries', () => {
     } finally {
       f.chat.stop()
       await f.chat.idle()
+    }
+  })
+
+  it('reconciles inactive cached text on message hints and hides a group while membership is pending', async () => {
+    const f = previewFixture(false, true)
+    const { chat, api } = f
+    const socket = chat as unknown as { hint: (event: ChatSocketEvent) => void }
+    const messages = (): string[] =>
+      chat
+        .chatSearchSource()
+        .conversations.flatMap(room => room.messages.map(post => post.body))
+    try {
+      expect(await chat.start(true)).equals('ready')
+      await chat.loadPreview(conversationId, false)
+      expect(messages()).includes(f.expected)
+      const renamed = 'Revised practice time'
+      const incoming = f.appendEdit(renamed)
+      const listed = await api.chatConversations()
+      api.chatConversations = async () =>
+        listed.map(row => ({ ...row, lastSeq: incoming.seq }))
+      socket.hint({
+        type: 'chat',
+        kind: 'message',
+        conversationId,
+        seq: incoming.seq,
+        at: incoming.createdAt
+      })
+      expect(messages()).not.includes(f.expected)
+      await chat.idle()
+      expect(messages()).includes(renamed)
+      expect(messages()).not.includes(f.expected)
+      expect(f.readCalls()).equals(0)
+      const check = api.chatConversations.bind(api)
+      let grant!: () => void
+      const revalidated = new Promise<void>(resolve => {
+        grant = resolve
+      })
+      api.chatConversations = async () => {
+        await revalidated
+        return await check()
+      }
+      socket.hint({
+        type: 'chat',
+        kind: 'members',
+        conversationId,
+        at: incoming.createdAt
+      })
+      expect(chat.chatSearchSource().conversations).deep.equals([])
+      grant()
+      await chat.idle()
+      expect(messages()).includes(renamed)
+      expect(f.readCalls()).equals(0)
+    } finally {
+      chat.stop()
+      await chat.idle()
     }
   })
 

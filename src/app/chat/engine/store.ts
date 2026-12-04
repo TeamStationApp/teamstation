@@ -29,6 +29,12 @@ export interface ConversationState {
   summary: ChatConversation
   /** Current members, once read. */
   members: ChatMember[] | undefined
+  memberRevision?: number
+  searchMembershipPending?: boolean
+  searchMessagesPending?: boolean
+  searchMessageRevision?: number
+  searchCheckedThrough?: number
+  searchHintThrough?: number
   /** Envelopes by `seq`. */
   envelopes: Map<number, ChatMessage>
   /** What each envelope opened to, by message id. */

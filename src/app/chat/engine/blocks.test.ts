@@ -10,7 +10,8 @@ import {
 import { newDeviceKeys } from '../../../common/chatCrypto/keys'
 import { sealAttachment } from '../../../common/chatCrypto/stream'
 import { userIdOfGumbo } from '../../../common/userId'
-import { chat } from '../chatViews.test.helpers'
+import { searchCachedChats } from '../chatSearch'
+import { chat, member } from '../chatViews.test.helpers'
 import { b64, newRecord } from '../keyRecord'
 import { foldMessages } from './apply'
 import { type EngineContext, KeyHolder } from './context'
@@ -367,5 +368,194 @@ describe('client personal blocking', () => {
       removedBy: 'moderator'
     })
     expect(folded[0].reactions).deep.equals([])
+  })
+})
+describe('web chat cached search source', () => {
+  it('finds held pages in an inactive chat and omits an uncached server match without fetching history', async () => {
+    const f = fixture()
+    const [summary] = await f.client.chatConversations()
+    f.client.chatConversations = async () => [
+      summary,
+      { ...summary, id: 'cnv_other' }
+    ]
+    let historyReads = 0
+    f.client.chatMessages = async () => {
+      historyReads++
+      return [envelope(900, peer)]
+    }
+    try {
+      await f.engine.refresh()
+      const state = f.memory.state(summary.id)!
+      for (let seq = 1; seq <= 351; seq++) {
+        const original = envelope(seq, peer)
+        state.envelopes.set(seq, original)
+        state.opened.set(original.id, {
+          status: 'ok',
+          replacedIdentity: false,
+          content: {
+            type: 'text',
+            body: seq === 1 || seq === 350 ? 'Field practice' : 'Catch',
+            mentions: [],
+            attachments: []
+          }
+        })
+      }
+      state.synced = true
+      state.newestSeq = 351
+      state.oldestSeq = 1
+      const query = (): ReturnType<typeof searchCachedChats> =>
+        searchCachedChats(f.engine.chatSearchSource().conversations, 'PRACTICE')
+      expect(
+        query().map(hit =>
+          hit.kind === 'message' ? hit.messageId : hit.chat.id
+        )
+      ).to.have.members(['msg_1', 'msg_350'])
+      const deletion = envelope(352, peer, 'delete', ['msg_1'])
+      state.envelopes.set(352, deletion)
+      expect(
+        query().map(hit => hit.kind === 'message' && hit.messageId)
+      ).deep.equals(['msg_350'])
+      f.client.chatBlocks = async () => [block]
+      await f.engine.refresh()
+      expect(query()).to.deep.equal([])
+      f.client.chatConversations = async () => [{ ...summary, id: 'cnv_other' }]
+      await f.engine.refresh()
+      expect(
+        f.engine.chatSearchSource().conversations.map(chat => chat.chat.id)
+      ).deep.equals(['cnv_other'])
+      f.engine.stop()
+      expect(f.engine.chatSearchSource().conversations).to.deep.equal([])
+      expect(historyReads).to.equal(0)
+    } finally {
+      f.engine.stop()
+    }
+  })
+
+  it('reads missing group names in bounded batches and retries only failed lookups', async () => {
+    const f = fixture()
+    const [summary] = await f.client.chatConversations()
+    const ids = Array.from({ length: 8 }, (_, i) => 'cnv_group_' + i)
+    f.client.chatConversations = async () => ids.map(id => ({ ...summary, id }))
+    const gates = new Map<string, ReturnType<typeof deferred<boolean>>>()
+    const calls: string[] = []
+    let active = 0
+    let peak = 0
+    let fail = true
+    f.client.chatMembers = async id => {
+      active++
+      peak = Math.max(peak, active)
+      calls.push(id)
+      try {
+        if (id === ids[3] && fail) throw new Error('offline')
+        const gate = gates.get(id)
+        if (gate != null) await gate.promise
+        return [member(peer, 'Sandy Koufax')]
+      } finally {
+        active--
+      }
+    }
+    for (const id of ids.slice(0, 3)) gates.set(id, deferred<boolean>())
+    const waitFor = async (condition: () => boolean): Promise<void> => {
+      for (let i = 0; i < 100 && !condition(); i++) await Promise.resolve()
+      expect(condition()).to.equal(true)
+    }
+    try {
+      await f.engine.refresh()
+      f.engine.prepareSearchMembers()
+      f.engine.prepareSearchMembers()
+      expect(calls).deep.equals(ids.slice(0, 3))
+      expect(f.engine.chatSearchSource().loading).to.equal(true)
+      for (const gate of gates.values()) gate.resolve(true)
+      await waitFor(() => !f.engine.chatSearchSource().loading)
+      expect(f.engine.chatSearchSource().failed).to.equal(true)
+      const hits = (): ReturnType<typeof searchCachedChats> =>
+        searchCachedChats(f.engine.chatSearchSource().conversations, 'koufax')
+      expect(hits()).to.have.length(7)
+      fail = false
+      f.engine.prepareSearchMembers(true)
+      await waitFor(() => !f.engine.chatSearchSource().loading)
+      expect(hits()).to.have.length(8)
+      expect(f.engine.chatSearchSource().failed).to.equal(false)
+      expect(calls).deep.equals([...ids, ids[3]])
+      expect(peak).to.equal(3)
+    } finally {
+      f.engine.stop()
+    }
+  })
+})
+
+describe('web chat member visibility across updates', () => {
+  it('matches visible participants in a named direct chat before it opens', async () => {
+    const f = fixture()
+    await f.engine.refresh()
+    const [room] = await f.client.chatConversations()
+    f.client.chatConversations = async () => [
+      {
+        ...room,
+        kind: 'dm',
+        title: 'Golden gloves',
+        people: [
+          {
+            userId: peer,
+            shortName: 'Fixture Pitcher',
+            avatarUrl: null,
+            left: false
+          }
+        ]
+      }
+    ]
+    try {
+      await syncList({ client: f.client, memory: f.memory })
+      f.client.chatMembers = async () => [member(peer, 'Fixture Pitcher')]
+      f.engine.prepareSearchMembers()
+      const entry = f.engine.chatSearchSource().conversations[0]
+      expect(entry.memberNames).includes('Fixture Pitcher')
+      expect(searchCachedChats([entry], 'pitcher')).to.have.length(1)
+      f.client.chatBlocks = async () => [block]
+      await f.engine.refresh()
+      expect(
+        f.engine.chatSearchSource().conversations[0].memberNames
+      ).not.includes('Fixture Pitcher')
+    } finally {
+      f.engine.stop()
+    }
+  })
+
+  it('discards an outstanding name lookup and queued work after losing a membership', async () => {
+    const f = fixture()
+    const [room] = await f.client.chatConversations()
+    const rooms = Array.from({ length: 5 }, (_, i) => ({
+      ...room,
+      id: 'cnv_scope_' + i
+    }))
+    f.client.chatConversations = async () => rooms
+    const gate = deferred<boolean>()
+    const calls: string[] = []
+    f.client.chatMembers = async id => {
+      calls.push(id)
+      await gate.promise
+      return [member(peer, 'Retired Name')]
+    }
+    try {
+      await f.engine.refresh()
+      f.engine.prepareSearchMembers()
+      expect(calls).deep.equals(rooms.slice(0, 3).map(room => room.id))
+      f.client.chatConversations = async () => []
+      await f.engine.refresh()
+      gate.resolve(true)
+      await new Promise<void>(resolve => setImmediate(resolve))
+      expect(f.engine.chatSearchSource().conversations).deep.equals([])
+      expect(calls).to.have.length(3)
+      f.client.chatConversations = async () => rooms.slice(0, 1)
+      f.client.chatMembers = async () => [member(peer, 'Current Name')]
+      await f.engine.refresh()
+      f.engine.prepareSearchMembers()
+      await new Promise<void>(resolve => setImmediate(resolve))
+      const current = f.engine.chatSearchSource().conversations
+      expect(searchCachedChats(current, 'Retired Name')).deep.equals([])
+      expect(searchCachedChats(current, 'Current Name')).to.have.length(1)
+    } finally {
+      f.engine.stop()
+    }
   })
 })

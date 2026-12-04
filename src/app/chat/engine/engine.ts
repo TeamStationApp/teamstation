@@ -27,6 +27,7 @@ import {
 import type { ChatSocketEvent, GameSocket } from '../../../common/gameSocket'
 import { lstrings, sprintf } from '../../locales/strings'
 import { messagePreview } from '../chatModel'
+import type { SearchConversation } from '../chatSearch'
 import { b64, type ChatKeyStore, epochKeyOf, unb64 } from '../keyRecord'
 import { readPreviewBlob } from '../previewBlob'
 import { rasterDimensions } from '../previewImage'
@@ -61,6 +62,7 @@ import {
 } from './links'
 import { headOf, syncLog } from './log'
 import { replyExcerpt } from './reply'
+import { SearchMembers } from './searchMembers'
 import {
   downloadAttachment,
   type FetchBytes,
@@ -334,6 +336,18 @@ export class ChatEngine {
   private stopped = false
   private existingOnly = false
   private blockPolicyPending = false
+  private readonly searchDirectory = new SearchMembers(
+    state =>
+      this.live &&
+      !this.blockPolicyPending &&
+      state.searchMembershipPending !== true &&
+      this.memory.state(state.summary.id) === state,
+    async id => await this.options.client.chatMembers(id),
+    () => {
+      if (this.live) this.memory.emit({ type: 'conversations' })
+    }
+  )
+
   /** Which approvals this device could grant when the screens last read them. */
   private approvalsShown = ''
 
@@ -558,8 +572,18 @@ export class ChatEngine {
       else this.blockPolicyPending = false
     })
     await this.serial('list', async () => {
+      const memberships = new Map(
+        [...this.memory.conversations.values()]
+          .filter(state => state.searchMembershipPending === true)
+          .map(state => [state, state.memberRevision])
+      )
       await syncList({ client: this.options.client, memory: this.memory })
       for (const state of this.memory.conversations.values()) {
+        if (
+          memberships.has(state) &&
+          state.memberRevision === memberships.get(state)
+        )
+          state.searchMembershipPending = false
         const members = state.members
         if (
           state.summary.kind === 'dm' &&
@@ -570,9 +594,11 @@ export class ChatEngine {
                 members.some(member => member.userId === person.userId)
             ))
         ) {
-          state.members = await this.options.client.chatMembers(
+          const revision = state.memberRevision
+          const current = await this.options.client.chatMembers(
             state.summary.id
           )
+          if (revision === state.memberRevision) state.members = current
         }
       }
     })
@@ -651,14 +677,60 @@ export class ChatEngine {
         })
       }
     }
-    for (const state of this.memory.conversations.values())
+    for (const state of this.memory.conversations.values()) {
       this.catchUpMentions(state.summary.id, history)
+      if (
+        this.options.trackGroupMentions === true &&
+        state.envelopes.size > 0 &&
+        (state.searchMessagesPending === true ||
+          state.summary.lastSeq >
+            Math.max(state.newestSeq, state.searchCheckedThrough ?? 0))
+      ) {
+        state.searchMessagesPending = true
+        if (this.active.has(state.summary.id))
+          this.want(state.summary.id, ['messages'])
+        else this.catchUpCachedHistory(state)
+      }
+    }
     if (history) this.grants()
     this.memory.emit({ type: 'conversations' })
     for (const id of this.active.keys()) {
       if (this.memory.state(id)?.synced === false) this.want(id, ['messages'])
     }
     return this.conversations()
+  }
+
+  /** Update previously held messages independently of searching or showing their pane. */
+  private catchUpCachedHistory(state: ConversationState): void {
+    const id = state.summary.id
+    this.later('cached-history:' + id, async () => {
+      await this.serial(id, async () => {
+        if (
+          !this.live ||
+          this.memory.state(id) !== state ||
+          state.searchMessagesPending !== true
+        )
+          return
+        const revision = state.searchMessageRevision
+        const through = Math.max(
+          state.summary.lastSeq,
+          state.searchHintThrough ?? 0
+        )
+        await syncMessages(this.ctx, id, through)
+        if (revision === state.searchMessageRevision) {
+          state.searchCheckedThrough = through
+          state.searchMessagesPending = false
+        }
+        this.memory.emit({ type: 'conversation', conversationId: id })
+      })
+    })
+  }
+
+  private invalidateSearchMembership(state: ConversationState): void {
+    state.members = undefined
+    state.memberRevision = (state.memberRevision ?? 0) + 1
+    state.searchMembershipPending = true
+    this.searchDirectory.invalidate(state)
   }
 
   /** Catch up independently of opening a pane, preparing previews or reading search results. */
@@ -685,7 +757,78 @@ export class ChatEngine {
     )
   }
 
-  private item(state: ConversationState): ConversationListItem {
+  /** Cached messages, as the conversation renders them after edits and deletions. */
+  private cachedMessages(
+    state: ConversationState,
+    names = new Map(
+      (state.members ?? []).map(member => [member.userId, member.shortName])
+    )
+  ): MessageView[] {
+    if (this.blockPolicyPending) return []
+    return foldMessages({
+      blockedUserIds: this.memory.blockedUserIds,
+      envelopes: state.envelopes.values(),
+      opened: state.opened,
+      me: this.options.userId,
+      names,
+      reads: state.reads
+    })
+  }
+
+  /** A local snapshot for client-side matching. This path makes no requests. */
+  chatSearchSource(): {
+    conversations: SearchConversation[]
+    loading: boolean
+    failed: boolean
+  } {
+    const conversations: SearchConversation[] = []
+    let loading = false
+    let failed = false
+    if (this.live && !this.blockPolicyPending) {
+      for (const state of this.memory.conversations.values()) {
+        if (state.searchMembershipPending === true) continue
+        const memberStatus = this.searchDirectory.status(state)
+        loading ||= memberStatus === 'loading'
+        failed ||= memberStatus === 'failed'
+        const members = this.searchDirectory.members(state) ?? []
+        const names = new Map(
+          members.map(member => [member.userId, member.shortName])
+        )
+        const messages =
+          state.searchMessagesPending === true
+            ? []
+            : this.cachedMessages(state, names)
+        const chat = this.item(state, messages)
+        const memberNames = members
+          .filter(member => !this.isBlocked(member.userId))
+          .flatMap(member =>
+            member.compactName == null
+              ? [member.shortName]
+              : [member.shortName, member.compactName]
+          )
+        // An unopened direct chat already carries its visible participants.
+        if (chat.kind === 'dm' && state.members == null)
+          for (const person of chat.people ?? [])
+            if (!person.left && !this.isBlocked(person.userId))
+              memberNames.push(person.shortName)
+        conversations.push({
+          chat,
+          memberNames,
+          messages
+        })
+      }
+    }
+    return { conversations, loading, failed }
+  }
+
+  prepareSearchMembers(retry = false): void {
+    this.searchDirectory.prepare(this.memory.conversations.values(), retry)
+  }
+
+  private item(
+    state: ConversationState,
+    messages?: MessageView[]
+  ): ConversationListItem {
     const summary = state.summary
     let lastOwnPostAt = summary.lastOwnPostAt ?? null
     let lastPost = {
@@ -736,19 +879,9 @@ export class ChatEngine {
     }
     const latestMessage =
       lastPost.seq > 0 && state.synced
-        ? foldMessages({
-            blockedUserIds: this.memory.blockedUserIds,
-            envelopes: state.envelopes.values(),
-            opened: state.opened,
-            me: this.options.userId,
-            names: new Map(
-              (state.members ?? []).map(member => [
-                member.userId,
-                member.shortName
-              ])
-            ),
-            reads: state.reads
-          }).find(message => message.id === lastPost.id)
+        ? (messages ?? this.cachedMessages(state)).find(
+            message => message.id === lastPost.id
+          )
         : undefined
     const keyed =
       this.context != null &&
@@ -1017,17 +1150,8 @@ export class ChatEngine {
     const names = new Map(
       members.map(member => [member.userId, member.shortName])
     )
-    const conversation = this.item(state)
-    const messages = this.blockPolicyPending
-      ? []
-      : foldMessages({
-          blockedUserIds: this.memory.blockedUserIds,
-          envelopes: state.envelopes.values(),
-          opened: state.opened,
-          me: this.options.userId,
-          names,
-          reads: state.reads
-        })
+    const messages = this.cachedMessages(state, names)
+    const conversation = this.item(state, messages)
     let earlierLost = [...state.opened.values()].some(
       opened => opened.status === 'lost'
     )
@@ -1893,8 +2017,12 @@ export class ChatEngine {
         this.awaitBlockPolicy()
         this.pendingAlerts.clear()
         // Grants may have landed while no hint could reach this device.
-        for (const state of this.memory.conversations.values())
+        for (const state of this.memory.conversations.values()) {
           state.historyDue = true
+          if (this.options.trackGroupMentions === true)
+            this.invalidateSearchMembership(state)
+        }
+        this.memory.emit({ type: 'conversations' })
         this.relist()
         for (const id of this.active.keys()) {
           this.want(id, ['members', 'epochs', 'messages', 'reads'])
@@ -1908,7 +2036,22 @@ export class ChatEngine {
     }
     const id = event.conversationId
     switch (event.kind) {
-      case 'message':
+      case 'message': {
+        const cached = this.memory.state(id)
+        if (
+          this.options.trackGroupMentions === true &&
+          cached != null &&
+          cached.envelopes.size > 0 &&
+          (event.seq == null || event.seq > cached.newestSeq)
+        ) {
+          cached.searchMessageRevision = (cached.searchMessageRevision ?? 0) + 1
+          cached.searchHintThrough = Math.max(
+            cached.searchHintThrough ?? 0,
+            event.seq ?? 0
+          )
+          cached.searchMessagesPending = true
+          this.memory.emit({ type: 'conversation', conversationId: id })
+        }
         if (event.seq != null && event.seq > (this.alertedSeq.get(id) ?? 0)) {
           const pending = this.pendingAlerts.get(id) ?? new Set<number>()
           pending.add(event.seq)
@@ -1917,14 +2060,21 @@ export class ChatEngine {
         this.relist()
         this.want(id, ['messages'])
         return
+      }
       case 'read':
         this.want(id, ['reads'])
         return
-      case 'members':
+      case 'members': {
+        const state = this.memory.state(id)
+        if (this.options.trackGroupMentions === true && state != null) {
+          this.invalidateSearchMembership(state)
+          this.memory.emit({ type: 'conversations' })
+        }
         this.relist()
         this.want(id, ['members'])
         this.grants()
         return
+      }
       case 'epoch':
         this.historyDue(id)
         this.relist()
@@ -2016,7 +2166,14 @@ export class ChatEngine {
       }
       if (parts.has('epochs')) await syncEpochs(ctx, conversationId)
       if (parts.has('messages')) {
+        const state = this.memory.state(conversationId)
+        const revision = state?.searchMessageRevision
+        const through = state?.summary.lastSeq
         await syncMessages(ctx, conversationId)
+        if (state != null && state.searchMessageRevision === revision) {
+          state.searchMessagesPending = false
+          state.searchCheckedThrough = through
+        }
       } else if (parts.has('epochs')) {
         await openPending(ctx, await stateOf(ctx, conversationId))
       }

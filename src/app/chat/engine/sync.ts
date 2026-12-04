@@ -589,7 +589,13 @@ export async function syncMembers(
   conversationId: string
 ): Promise<ConversationState> {
   const state = await stateOf(ctx, conversationId)
+  const revision = state.memberRevision
   const members = await ctx.client.chatMembers(conversationId)
+  if (
+    revision !== state.memberRevision ||
+    ctx.memory.state(conversationId) !== state
+  )
+    return state
   state.members = members
   for (const member of members) {
     if (member.identityKey != null) {

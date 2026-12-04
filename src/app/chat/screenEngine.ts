@@ -31,6 +31,8 @@ export type ChatScreenEngine = Pick<
   Partial<
     Pick<
       ChatEngine,
+      | 'chatSearchSource'
+      | 'prepareSearchMembers'
       | 'setPreferences'
       | 'pinMessage'
       | 'loadPreview'
