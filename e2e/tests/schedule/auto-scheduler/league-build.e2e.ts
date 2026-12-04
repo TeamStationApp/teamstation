@@ -463,7 +463,7 @@ export default defineHarness({
                   game.away_team_id === ids.setupTeamVisitors
               )
             ).equals(true)
-            // One notice for each of the season's nine teams.
+            // Publication is silent until the administrator sends the season.
             expect(
               await notices(
                 ctx,
@@ -471,7 +471,7 @@ export default defineHarness({
                 'seasonId',
                 ids.setupSeason
               )
-            ).equals(9)
+            ).equals(0)
           }
         },
         admin.m
@@ -501,10 +501,20 @@ export default defineHarness({
       await admin.m.takeScreenshot(
         ctx.artifact('season-schedule-published.png')
       )
+      const sent = await pageApiOk(
+        admin.m,
+        'POST',
+        '/leagues/' + ids.setupLeague + '/schedule-sends',
+        { seasonIds: [ids.setupSeason] }
+      )
+      expect(sent.teams).equals(9)
+      expect(
+        await notices(ctx, 'schedulePublished', 'seasonId', ids.setupSeason)
+      ).equals(9)
       const outside = await signedIn(ctx, 'outsideAdmin')
       await visit(ctx, outside, '/notifications')
       await tapText(outside.m, 'History')
-      const told = `${named.regular} schedule updated for ${named.team('Visitors')}`
+      const told = `Schedule for ${named.team('Visitors')}`
       // History lists oldest first and draws only the rows near the window:
       // the publication's game invitations come before its notice, so the
       // notice is at the end, where a person scrolls to it.
@@ -886,12 +896,12 @@ export default defineHarness({
       const refused = await logged(
         'POST',
         `/schedule-previews/${first.id}/publications`,
-        { option: 0 }
+        { option: 0, supportsScheduleSend: true }
       )
       const published = await logged(
         'POST',
         `/schedule-previews/${built.id}/publications`,
-        { option: 0 }
+        { option: 0, supportsScheduleSend: true }
       )
       writeFileSync(ctx.artifact('scheduler-api.log'), lines.join('\n'))
       await ctx.checkpoint(

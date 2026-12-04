@@ -778,7 +778,8 @@ export function SchedulePreviewScreen({
                             : ''
                         ]
                           .filter(part => part !== '')
-                          .join(', ') + '.'
+                          .join(', ') +
+                          '. Choose Send notifications in the Auto-Scheduler to notify teams and release approval requests.'
                       )
                     }).catch(() => undefined)
                   }}
