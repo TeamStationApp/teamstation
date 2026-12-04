@@ -181,7 +181,13 @@ export interface OlderSaveReads {
   server: () => Promise<StoredGame>
 }
 
-/** Whether a stored game uses semantics that the queued save could not read. */
+/**
+ * Whether a stored game uses semantics that the queued save could not read.
+ * A build below fold 6 is held where the game holds an action only fold 6
+ * reads (an own-ball `U` pitch, a hit batter's `inZone`, an illegal pitch, a
+ * rule reason). A softball game with only ordinary actions is not told apart
+ * until the game's rules reach `StoredGame`.
+ */
 function foldsDiffer(stored: StoredGame, version: number): boolean {
   return [...stored.plays, stored.currentPlay].some(play => {
     const record = (play as { teamStation?: { actions?: unknown } } | null)

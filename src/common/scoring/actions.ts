@@ -154,7 +154,10 @@ export const RUNNER_REASONS = [
   'Passed Commitment Line'
 ] as const
 export type RunnerReason = (typeof RUNNER_REASONS)[number]
-/** The reasons only a game rule allows, which dictation does not offer yet. */
+/**
+ * The reasons only a game rule allows. Dictation offers one only under the
+ * rule that allows it; today that is Left Base Early (`outReasons`).
+ */
 export const RULE_REASONS: readonly RunnerReason[] = [
   'Left Base Early',
   'Look-Back Violation',
