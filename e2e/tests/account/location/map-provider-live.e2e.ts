@@ -3,6 +3,11 @@ import { expect } from 'chai'
 import { BlockedError } from '../../../core/result'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import {
+  type LivePlacesFixture,
+  PLACES_PROBE,
+  STAND_IN_PROBE_ID
+} from '../../../fixtures/livePlaces'
+import {
   coachToken,
   controlOf,
   directions,
@@ -18,7 +23,9 @@ import {
 
 /**
  * The event map with the stack's Maps web key (the `google-maps` service,
- * from the caller's `googleMaps`), and live Google search (the old
+ * from the caller's `googleMaps`). Only live-places also needs the stack's
+ * googlePlaces.apiKey on Google's endpoint, and e2eLivePlaces.json beside
+ * the server config with address, query and bounds {south, north, west, east} (the old
  * `src/app/googleProviderConsistency.e2e.ts`'s E28 map, E30 and `--live`
  * E31). The event map draws Google's map, pans and gives directions; when
  * the Maps script fails (authentication, network, initialisation, or a map
@@ -53,16 +60,6 @@ function sdk(mode: MapMode): string {
     window.google={maps:{importLibrary:async name=>{if(mode==='initialization')throw Error('Synthetic SDK failure');return name==='maps'?{Map}:{AdvancedMarkerElement}}}};
     setTimeout(()=>{if(mode==='authentication')window.gm_authFailure();else window.initEventMap()},0);
   })();`
-}
-
-/**
- * Blocks `live-places` before it reaches Google: its lookups need a stack
- * service that sends them with the caller's key, which lane 0 has not added.
- */
-function placesServiceMissing(): never {
-  throw new BlockedError(
-    'waiting on lane 0: no stack service sends Places lookups to Google with a caller key (google-maps sets only the web map key); E31 searched "park Austin Texas" live for venues and looked up Austin, Texas at latitude 29–31'
-  )
 }
 
 async function eventPage(ctx: HarnessContext): Promise<{
@@ -165,17 +162,82 @@ export default defineHarness({
       await fallsBack(ctx, 'timeout')
     },
     'live-places': async ctx => {
-      placesServiceMissing()
-      // The old `--live`: Google's real Text Search and a coordinate
-      // lookup, through the server's own client, with the caller's key.
-      const { googlePlaces } =
-        await import('../../../../src/server/location/googlePlaces')
-      const live = googlePlaces({ apiKey: ctx.secret('googleMaps') })
-      const venues = await live.eventPlaces('park Austin Texas', 'venue')
-      expect(venues.length).greaterThan(0)
-      const point = await live.coordinates('Austin, Texas, United States')
-      expect(point.latitude).greaterThan(29)
-      expect(point.latitude).lessThan(31)
+      const profile = await controlOf(ctx).call('GET', 'map-providers/profile')
+      if (profile.live !== true)
+        throw new BlockedError(
+          'live-places requires the product server to use Google’s Places endpoint with its own API key'
+        )
+      const fixture: LivePlacesFixture | null = profile.fixture
+      if (fixture == null)
+        throw new BlockedError(
+          'live-places requires e2eLivePlaces.json with an address, query and south, north, west, east bounds on the stack'
+        )
+      const world = await ctx.fixture('team-with-roster')
+      const web = await ctx.browser(PHONE)
+      const origin = ctx.stack.origin.replace(/\/+$/, '')
+      await web.m.openLink({ link: origin + '/sign-in' })
+      await ctx.signIn('coach', web.m)
+      const token = await coachToken(ctx, world.accounts.coach)
+      // An API process still using the stand-in receives its distinctive answer.
+      const probe = await fetch(
+        origin +
+          '/api/v1/locations?kind=venue&query=' +
+          encodeURIComponent(PLACES_PROBE),
+        {
+          headers: { authorization: 'Bearer ' + token }
+        }
+      )
+      const lookup = (await probe.json()) as {
+        provider?: string
+        places?: Array<{ id: string }>
+      }
+      if (
+        !probe.ok ||
+        lookup.provider !== 'google' ||
+        lookup.places === undefined ||
+        lookup.places.some(p => p.id === 'google:' + STAND_IN_PROBE_ID)
+      )
+        throw new BlockedError(
+          'The running API did not reach live Google Places'
+        )
+      const event = await teamDinner(
+        ctx,
+        token,
+        world.ids.team,
+        '2037-04-10T18:00:00.000Z',
+        fixture.address
+      )
+      // Both calls go through the product server, which owns the Places key.
+      const results = await web.page.evaluate(
+        async ({ id, query }: { id: string; query: string }) => {
+          const venues = await fetch(
+            '/api/v1/locations?kind=venue&query=' + encodeURIComponent(query)
+          )
+          const location = await fetch(
+            '/api/v1/events/' + encodeURIComponent(id) + '/location'
+          )
+          const found = await venues.json()
+          const point = await location.json()
+          return {
+            searchStatus: venues.status,
+            pointStatus: location.status,
+            provider: found.provider,
+            places: found.places,
+            latitude: point.latitude,
+            longitude: point.longitude
+          }
+        },
+        { id: event, query: fixture.query }
+      )
+      expect(results.searchStatus).equals(200)
+      expect(results.provider).equals('google')
+      expect(results.places.length).greaterThan(0)
+      expect(results.pointStatus).equals(200)
+      expect(results.latitude).within(
+        fixture.bounds.south,
+        fixture.bounds.north
+      )
+      expect(results.longitude).within(fixture.bounds.west, fixture.bounds.east)
     }
   }
 })

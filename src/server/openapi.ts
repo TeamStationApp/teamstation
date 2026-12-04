@@ -24,6 +24,7 @@ import {
   CLIP_MIN_MS,
   WALK_UP_PROVIDERS
 } from '../common/walkUpSong'
+import { practicePreviewPaths } from './autoScheduler/practicePreviewsOpenApi'
 import { schedulePreviewPaths } from './autoScheduler/schedulePreviewsOpenApi'
 import { createEventOperation, eventInfoPaths } from './events/eventInfoOpenApi'
 import { gamePlanPaths } from './games/gamePlansOpenApi'
@@ -3721,6 +3722,7 @@ export function openApiDocument(version: string): OpenApiDocument {
       ...venuePaths(errorResponse),
       ...schedulingSetupPaths(errorResponse),
       ...schedulePreviewPaths(errorResponse),
+      ...practicePreviewPaths(errorResponse),
       ...eventInfoPaths(errorResponse),
       ...gamePlanPaths(errorResponse),
       ...accountPaths,

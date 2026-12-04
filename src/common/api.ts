@@ -134,6 +134,11 @@ import type {
 } from './playerSettings'
 import { asStatSplit, asStatSplitBy } from './playerStatSplits'
 import { asPlayingTimeRules, type PlayingTimeRules } from './playingTimeRules'
+import {
+  asPracticePreparation,
+  asPracticePreview,
+  type PracticePreview
+} from './practicePreviews'
 import { asPracticeSettings, type PracticeSettings } from './practiceSettings'
 import {
   asGroupDetail,
@@ -161,6 +166,7 @@ import {
   type Publication,
   type SchedulePreview
 } from './schedulePreviews'
+import { EngineFailureError } from './scheduler/wire'
 import { asScoreboardState, type ScoreboardState } from './scoreboard'
 import {
   cleanAction,
@@ -6298,6 +6304,96 @@ export class TeamStationClient {
         asObject({ items: asArray(asVenueSummary) })
       )
     ).items
+  }
+
+  /** Prepare the league calendar, place practices on this device, then save the proposed times. */
+  async buildPracticePreview(
+    leagueId: string,
+    seasonIds: string[],
+    session: BuildSession = {}
+  ): Promise<PracticePreview> {
+    const { onProgress, signal } = session
+    const checkAbort = (): void => {
+      if (signal?.aborted === true)
+        throw new EngineFailureError('canceled', 'The build was canceled')
+    }
+    checkAbort()
+    onProgress?.({ kind: 'phase-start', phase: 'preparing' })
+    let started = Date.now()
+    const prepared = await this.request(
+      'POST',
+      '/leagues/' +
+        encodeURIComponent(leagueId) +
+        '/practice-previews/preparations',
+      asPracticePreparation,
+      { seasonIds }
+    )
+    const path = '/practice-previews/' + encodeURIComponent(prepared.id)
+    let sent = false
+    try {
+      onProgress?.({
+        kind: 'phase',
+        phase: 'preparing',
+        ms: Date.now() - started
+      })
+      checkAbort()
+      const { buildDevicePractices } =
+        await import('./practiceScheduler/device')
+      const result = await buildDevicePractices(prepared.input, signal)
+      checkAbort()
+      onProgress?.({ kind: 'phase-start', phase: 'upload' })
+      started = Date.now()
+      sent = true
+      const preview = await this.request(
+        'PUT',
+        path + '/result',
+        asPracticePreview,
+        result
+      )
+      onProgress?.({ kind: 'phase', phase: 'upload', ms: Date.now() - started })
+      return preview
+    } catch (error) {
+      try {
+        await this.request('DELETE', path + '/preparation', asUnknown)
+      } catch (discard) {
+        // A response may be lost after the preview has already been stored.
+        if (
+          sent &&
+          discard instanceof HttpError &&
+          discard.code === 'conflict'
+        ) {
+          const saved = await this.practicePreview(prepared.id)
+          if (saved.status === 'open' || saved.status === 'published')
+            return saved
+        }
+      }
+      checkAbort()
+      throw error
+    }
+  }
+
+  async practicePreview(id: string): Promise<PracticePreview> {
+    return await this.request(
+      'GET',
+      '/practice-previews/' + encodeURIComponent(id),
+      asPracticePreview
+    )
+  }
+
+  async publishPracticePreview(id: string): Promise<PracticePreview> {
+    return await this.request(
+      'POST',
+      '/practice-previews/' + encodeURIComponent(id) + '/publications',
+      asPracticePreview
+    )
+  }
+
+  async discardPracticePreview(id: string): Promise<void> {
+    await this.request(
+      'DELETE',
+      '/practice-previews/' + encodeURIComponent(id),
+      asUnknown
+    )
   }
 
   /** The league's Auto-Scheduler setup: its seasons, fields and choices. */

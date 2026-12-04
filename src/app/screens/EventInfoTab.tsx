@@ -163,10 +163,11 @@ export function EventInfoTab({
   const longitude = info?.longitude
   // A game on a registry field names it after its venue: "Example Park ·
   // Field 1".
+  const fieldName = info?.field?.name ?? info?.practiceFieldName
   const place =
-    info?.field == null
+    fieldName == null
       ? info?.venue
-      : [info.venue?.trim(), info.field.name]
+      : [info?.venue?.trim(), fieldName]
           .filter(part => part != null && part !== '')
           .join(' · ')
   useEffect(() => {
@@ -387,17 +388,23 @@ export function EventInfoTab({
                 {info.notes}
               </Text>
             )}
-            {(info.fieldWarnings ?? []).length > 0 && (
+            {((info.fieldWarnings?.length ?? 0) > 0 ||
+              (info.practiceWarnings?.length ?? 0) > 0) && (
               <View
                 testID="event-field-warnings"
                 accessibilityRole="alert"
                 style={styles.fieldWarnings}
               >
-                {info.fieldWarnings!.map(warning => (
+                {info.fieldWarnings?.map(warning => (
                   <Text
                     key={`${warning.kind}:${warning.message}`}
                     style={styles.fieldWarning}
                   >
+                    {warning.message}
+                  </Text>
+                ))}
+                {info.practiceWarnings?.map(warning => (
+                  <Text key={warning.eventId} style={styles.fieldWarning}>
                     {warning.message}
                   </Text>
                 ))}
