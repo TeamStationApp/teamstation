@@ -1,4 +1,5 @@
 import type { ChatMember } from '../../../common/api'
+import { isGone } from './context'
 import type { ConversationState } from './store'
 
 interface MemberRead {
@@ -16,6 +17,7 @@ export class SearchMembers {
   constructor(
     private readonly current: (state: ConversationState) => boolean,
     private readonly fetch: (id: string) => Promise<ChatMember[]>,
+    private readonly removed: (state: ConversationState) => void,
     private readonly changed: () => void
   ) {}
 
@@ -68,8 +70,11 @@ export class SearchMembers {
         read.members = members
         read.status = 'ready'
       }
-    } catch {
-      read.status = 'failed'
+    } catch (error) {
+      if (isGone(error)) {
+        if (this.current(read.state) && this.reads.get(read.state) === read)
+          this.removed(read.state)
+      } else read.status = 'failed'
     } finally {
       if (!this.current(read.state) && this.reads.get(read.state) === read)
         this.invalidate(read.state)

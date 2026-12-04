@@ -9,6 +9,7 @@ import {
 } from '../../../common/api'
 import { newDeviceKeys } from '../../../common/chatCrypto/keys'
 import { sealAttachment } from '../../../common/chatCrypto/stream'
+import { HttpError } from '../../../common/errors'
 import { userIdOfGumbo } from '../../../common/userId'
 import { searchCachedChats } from '../chatSearch'
 import { chat, member } from '../chatViews.test.helpers'
@@ -18,7 +19,7 @@ import { type EngineContext, KeyHolder } from './context'
 import { IdentityCache } from './decrypt'
 import { ChatEngine } from './engine'
 import type { ChatMemory } from './store'
-import { syncList, syncMessages } from './sync'
+import { syncList, syncMembers, syncMessages } from './sync'
 
 const me = userIdOfGumbo(1)
 const peer = userIdOfGumbo(2)
@@ -542,6 +543,159 @@ describe('web chat member visibility across updates', () => {
         'Fixture Catcher'
       )
       expect(calls).equals(2)
+    } finally {
+      f.engine.stop()
+    }
+  })
+
+  it('replaces a cached DM participant name in both chat and message results when its visibility narrows', async () => {
+    const f = fixture(true)
+    const [room] = await f.client.chatConversations()
+    let label = 'Sandy Koufax'
+    f.client.chatMembers = async () => [
+      member(me, 'Viewer'),
+      member(peer, label)
+    ]
+    f.client.chatConversations = async () => [
+      {
+        ...room,
+        kind: 'dm',
+        memberCount: 2,
+        title: null,
+        people: [
+          { userId: peer, shortName: label, avatarUrl: null, left: false }
+        ]
+      }
+    ]
+    try {
+      await f.engine.refresh()
+      const state = f.memory.state(room.id)!
+      state.members = [member(peer, label)]
+      const original = envelope(1, peer)
+      state.envelopes.set(1, original)
+      state.opened.set(original.id, {
+        status: 'ok',
+        replacedIdentity: false,
+        content: {
+          type: 'text',
+          body: 'Practice',
+          mentions: [],
+          attachments: []
+        }
+      })
+      label = 'Sandy K.'
+      await syncList({ client: f.client, memory: f.memory })
+      const source = f.engine.chatSearchSource().conversations
+      expect(searchCachedChats(source, 'Koufax')).deep.equals([])
+      expect(searchCachedChats(source, 'Practice')[0]).includes({
+        senderName: label
+      })
+      expect(source[0].memberNames).deep.equals([label])
+      expect(source[0].rosterKnown).equals(true)
+      label = 'Pitcher'
+      f.client.chatMembers = async () => {
+        throw new HttpError('notFound', 'Not in this chat')
+      }
+      await f.engine.refresh()
+      expect(f.engine.chatSearchSource().conversations).deep.equals([])
+    } finally {
+      f.engine.stop()
+    }
+  })
+
+  it('drops cached messages on a current roster membership refusal and ignores obsolete refusals', async () => {
+    const f = fixture(true)
+    const [room] = await f.client.chatConversations()
+    const gate = deferred<boolean>()
+    f.client.chatMembers = async () => {
+      await gate.promise
+      throw new HttpError('notFound', 'Not in this chat')
+    }
+    try {
+      await f.engine.refresh()
+      f.engine.prepareSearchMembers()
+      const state = f.memory.state(room.id)!
+      const original = envelope(1, peer)
+      state.envelopes.set(1, original)
+      state.opened.set(original.id, {
+        status: 'ok',
+        replacedIdentity: false,
+        content: {
+          type: 'text',
+          body: 'Practice',
+          mentions: [],
+          attachments: []
+        }
+      })
+      const hits = (): number =>
+        searchCachedChats(f.engine.chatSearchSource().conversations, 'practice')
+          .length
+      expect(hits()).equals(1)
+      // The earlier lookup no longer owns this state's membership.
+      await f.engine.refresh()
+      gate.resolve(true)
+      await new Promise<void>(resolve => setImmediate(resolve))
+      expect(hits()).equals(1)
+      f.engine.prepareSearchMembers()
+      await new Promise<void>(resolve => setImmediate(resolve))
+      expect(hits()).equals(0)
+      expect(f.memory.state(room.id)).equals(undefined)
+      expect(f.engine.chatSearchSource().failed).equals(false)
+    } finally {
+      f.engine.stop()
+    }
+  })
+
+  it('retries an invalidated roster read before returning recipients and refuses a retired chat', async () => {
+    const f = fixture(true)
+    const [room] = await f.client.chatConversations()
+    const record = newRecord(me, 'cdv_test', newDeviceKeys())
+    const ctx: EngineContext = {
+      client: f.client,
+      memory: f.memory,
+      userId: me,
+      pageSize: 20,
+      keys: new KeyHolder(
+        {
+          load: async () => record,
+          save: async () => {},
+          wipe: async () => {},
+          exists: async () => true
+        },
+        record
+      ),
+      identities: new IdentityCache(f.client),
+      refreshKeys: async () => {}
+    }
+    try {
+      for (const keep of [true, false]) {
+        await f.engine.refresh()
+        const started = deferred<boolean>()
+        const gate = deferred<boolean>()
+        let first = true
+        f.client.chatMembers = async () => {
+          if (first) {
+            first = false
+            started.resolve(true)
+            await gate.promise
+            return [member(peer, 'Fixture Pitcher')]
+          }
+          return [member(me, 'Fixture Catcher')]
+        }
+        const pending = syncMembers(ctx, room.id)
+        await started.promise
+        if (keep) await f.engine.refresh()
+        else f.memory.setList([])
+        gate.resolve(true)
+        if (keep)
+          expect(
+            (await pending).members?.map(person => person.userId)
+          ).deep.equals([me])
+        else {
+          const error = await pending.catch((error: unknown) => error)
+          expect(String(error)).includes('Not in chat')
+        }
+      }
     } finally {
       f.engine.stop()
     }

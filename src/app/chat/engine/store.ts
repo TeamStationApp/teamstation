@@ -180,7 +180,19 @@ export class ChatMemory {
           ? previous
           : undefined
       const state = retained ?? newConversationState(summary)
-      const rosterChanged = state.summary.memberCount !== summary.memberCount
+      const old = state.summary
+      const rosterChanged =
+        old.memberCount !== summary.memberCount ||
+        (summary.kind === 'dm' &&
+          (old.people.length !== summary.people.length ||
+            old.people.some((person, index) => {
+              const next = summary.people[index]
+              return (
+                person.userId !== next.userId ||
+                person.shortName !== next.shortName ||
+                person.left !== next.left
+              )
+            })))
       state.summary = summary
       state.summaryTick = this.tick()
       this.conversations.set(summary.id, state)

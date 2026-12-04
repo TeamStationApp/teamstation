@@ -616,21 +616,33 @@ export async function syncMembers(
   ctx: EngineContext,
   conversationId: string
 ): Promise<ConversationState> {
-  const state = await stateOf(ctx, conversationId)
-  const revision = state.memberRevision
-  const members = await ctx.client.chatMembers(conversationId)
-  if (
-    revision !== state.memberRevision ||
-    ctx.memory.state(conversationId) !== state
-  )
-    return state
-  state.members = members
-  for (const member of members) {
-    if (member.identityKey != null) {
-      await pinCurrent(ctx, member.userId, member.identityKey)
+  let state = await stateOf(ctx, conversationId)
+  for (;;) {
+    const revision = state.memberRevision
+    const current = (): boolean =>
+      revision === state.memberRevision &&
+      ctx.memory.state(conversationId) === state
+    try {
+      const members = await ctx.client.chatMembers(conversationId)
+      if (current()) {
+        for (const member of members) {
+          if (member.identityKey != null)
+            await pinCurrent(ctx, member.userId, member.identityKey)
+        }
+        if (current()) {
+          state.members = members
+          return state
+        }
+      }
+    } catch (error) {
+      if (current()) throw error
     }
+    // Never report success with a retired or missing roster to epoch rotation.
+    const next = ctx.memory.state(conversationId)
+    if (next == null)
+      throw new ChatEngineError('notMember', `Not in chat ${conversationId}`)
+    state = next
   }
-  return state
 }
 
 /** Reads every member's read cursor. */

@@ -304,7 +304,7 @@ export class ChatEngine {
   private readonly memory = new ChatMemory(state => {
     if (this.options.trackGroupMentions !== true) return
     this.discardRoster(state)
-    if (state.summary.kind !== 'dm') this.want(state.summary.id, ['members'])
+    this.want(state.summary.id, ['members'])
   })
 
   private readonly options: ChatEngineOptions
@@ -348,6 +348,9 @@ export class ChatEngine {
       state.searchMembershipPending !== true &&
       this.memory.state(state.summary.id) === state,
     async id => await this.options.client.chatMembers(id),
+    state => {
+      this.forgetConversation(state.summary.id)
+    },
     () => {
       if (this.live) this.memory.emit({ type: 'conversations' })
     }
@@ -598,10 +601,23 @@ export class ChatEngine {
             ))
         ) {
           const revision = state.memberRevision
-          const current = await this.options.client.chatMembers(
-            state.summary.id
-          )
-          if (revision === state.memberRevision) state.members = current
+          try {
+            const current = await this.options.client.chatMembers(
+              state.summary.id
+            )
+            if (
+              revision === state.memberRevision &&
+              this.memory.state(state.summary.id) === state
+            )
+              state.members = current
+          } catch (error) {
+            if (!isGone(error)) throw error
+            if (
+              revision === state.memberRevision &&
+              this.memory.state(state.summary.id) === state
+            )
+              this.forgetConversation(state.summary.id)
+          }
         }
       }
     })
@@ -640,12 +656,7 @@ export class ChatEngine {
         } catch (error) {
           if (this.memory.state(id) !== state || this.stopped) return
           if (isGone(error)) {
-            this.memory.conversations.delete(id)
-            this.personalPins.delete(id)
-            this.previewVersions.delete(id)
-            this.pendingAlerts.delete(id)
-            this.alertedSeq.delete(id)
-            this.active.delete(id)
+            this.forgetConversation(id)
           } else {
             // List metadata succeeded. Retain unknown hints for a later read;
             // this optional classification failure must not hide that list.
@@ -670,12 +681,7 @@ export class ChatEngine {
           } catch (error) {
             if (!isGone(error)) throw error
             if (this.stopped || this.memory.state(id) !== state) return
-            this.memory.conversations.delete(id)
-            this.personalPins.delete(id)
-            this.previewVersions.delete(id)
-            this.pendingAlerts.delete(id)
-            this.alertedSeq.delete(id)
-            this.active.delete(id)
+            this.forgetConversation(id)
           }
         })
       }
@@ -727,6 +733,15 @@ export class ChatEngine {
         this.memory.emit({ type: 'conversation', conversationId: id })
       })
     })
+  }
+
+  private forgetConversation(id: string): void {
+    this.memory.conversations.delete(id)
+    this.personalPins.delete(id)
+    this.previewVersions.delete(id)
+    this.pendingAlerts.delete(id)
+    this.alertedSeq.delete(id)
+    this.active.delete(id)
   }
 
   private discardRoster(state: ConversationState): void {
@@ -797,30 +812,40 @@ export class ChatEngine {
         const memberStatus = this.searchDirectory.status(state)
         loading ||= memberStatus === 'loading'
         failed ||= memberStatus === 'failed'
-        const members = this.searchDirectory.members(state) ?? []
+        const members = this.searchDirectory.members(state)
+        const participants =
+          state.summary.kind === 'dm'
+            ? state.summary.people.filter(person => !person.left)
+            : []
         const names = new Map(
-          members.map(member => [member.userId, member.shortName])
+          (members ?? participants).map(member => [
+            member.userId,
+            member.shortName
+          ])
         )
         const messages =
           state.searchMessagesPending === true
             ? []
             : this.cachedMessages(state, names)
         const chat = this.item(state, messages)
-        const memberNames = members
+        const memberNames = (members ?? [])
           .filter(member => !this.isBlocked(member.userId))
           .flatMap(member =>
             member.compactName == null
               ? [member.shortName]
               : [member.shortName, member.compactName]
           )
-        // An unopened direct chat already carries its visible participants.
-        if (chat.kind === 'dm' && state.members == null)
-          for (const person of chat.people ?? [])
-            if (!person.left && !this.isBlocked(person.userId))
+        if (members == null)
+          for (const person of participants)
+            if (!this.isBlocked(person.userId))
               memberNames.push(person.shortName)
         conversations.push({
           chat,
           memberNames,
+          rosterKnown:
+            members != null ||
+            (chat.kind === 'dm' &&
+              participants.length + 1 >= state.summary.memberCount),
           messages
         })
       }
@@ -1065,10 +1090,7 @@ export class ChatEngine {
         }
         throw error
       }
-      this.previewVersions.delete(conversationId)
-      this.memory.conversations.delete(conversationId)
-      this.personalPins.delete(conversationId)
-      this.active.delete(conversationId)
+      this.forgetConversation(conversationId)
       this.memory.emit({ type: 'conversations' })
     } finally {
       const next = this.previewWaiting.shift()
@@ -2188,8 +2210,7 @@ export class ChatEngine {
     } catch (error) {
       if (!isGone(error)) throw error
       // Removed from the chat: it leaves the list, and nothing reads it.
-      this.active.delete(conversationId)
-      this.memory.conversations.delete(conversationId)
+      this.forgetConversation(conversationId)
       this.memory.emit({ type: 'conversations' })
     }
     this.announcePost(conversationId)
