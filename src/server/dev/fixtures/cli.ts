@@ -22,6 +22,7 @@ import { runRefreshNotices } from './refreshNotices'
 import { runReplayGames } from './replayGames'
 import { runReplayLeague } from './replayLeague'
 import { runScoreboardGames } from './scoreboardGames'
+import { runScoringField } from './scoringField'
 import { runScoringGame } from './scoringGame'
 import { runScoringPreview } from './scoringPreview'
 import { runRosterEdit, runScoringSheets } from './scoringSheets'
@@ -68,6 +69,7 @@ export const WORLDS: Record<
   messaging: runMessaging,
   'messaging-dated': runMessagingDated,
   'replay-games': runReplayGames,
+  'scoring-field': runScoringField,
   'scoring-game': runScoringGame,
   'scoring-preview': runScoringPreview,
   'scoring-sheets': runScoringSheets,
