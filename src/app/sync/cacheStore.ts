@@ -271,6 +271,8 @@ export interface CacheTransaction {
 /** The cache as the client uses it. */
 export interface DocumentStore {
   read: (key: string) => Promise<StoredDocument | undefined>
+  /** Cached server answers for this collection and its query pages, newest first. */
+  readServerPages?: (path: string) => Promise<string[]>
   /**
    * Stores a server answer for `key`, unless a queued write holds it, and
    * answers what the key holds afterwards.
@@ -914,6 +916,19 @@ export async function openCacheStore(
 
   return {
     read: async key => await serially(async tx => await readIn(tx, key)),
+    readServerPages: async path =>
+      await serially(async tx => {
+        // '@' immediately follows '?' in SQLite's binary key ordering. These
+        // bounds include every cursor while using the documents key index.
+        const rows = await tx.execute(
+          `SELECT COALESCE(server_body, body) AS body FROM documents
+           WHERE (key = ? OR (key >= ? AND key < ?))
+             AND (pending = 0 OR server_body IS NOT NULL)
+           ORDER BY COALESCE(stored_at, 0) DESC, key`,
+          [path, path + '?', path + '@']
+        )
+        return rows.map(row => String(row.body))
+      }),
     store: async (key, document) =>
       await serially(async tx => {
         const held = await readIn(tx, key)

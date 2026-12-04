@@ -7,6 +7,7 @@ import { expect } from 'chai'
 import {
   asPage,
   asSeasonGame,
+  type ChatMessage,
   type RosterCandidate,
   TeamStationClient
 } from '../../common/api'
@@ -193,8 +194,104 @@ describe('CachingClient', function () {
     return await openCacheStore(executor)
   }
 
-  const clientOf = (fetch: typeof globalThis.fetch): CachingClient =>
-    new CachingClient({ baseUrl: 'http://x/api/v1', fetch, openCache })
+  const clientOf = (
+    fetch: typeof globalThis.fetch,
+    open = openCache
+  ): CachingClient =>
+    new CachingClient({ baseUrl: 'http://x/api/v1', fetch, openCache: open })
+
+  const post = (seq: number): ChatMessage => ({
+    id: 'msg_practice' + seq,
+    conversationId: 'cnv_practice',
+    seq,
+    epoch: 1,
+    senderUserId: userIdOfGumbo(2),
+    senderIdentityId: 'cid_practice',
+    kind: 'post',
+    targetIds: null,
+    nonce: '',
+    ciphertext: 'sealed',
+    signature: '',
+    attachmentIds: [],
+    clearedAt: null,
+    createdAt: '2027-01-01T00:00:00.000Z'
+  })
+
+  it('reads retained chat pages for the current owner without fetching, and keeps cleared originals cleared', async () => {
+    const viewer = userIdOfGumbo(1)
+    const room = 'cnv_practice'
+    const path = '/chat/conversations/' + room + '/messages'
+    const cleared = { ...post(2), clearedAt: post(2).createdAt, ciphertext: '' }
+    const net = server({
+      [path]: { body: [cleared, post(3)] },
+      [path + '?before=3']: { body: [post(1), post(2)] },
+      [path + '?after=3']: {
+        body: [null, { ...post(4), conversationId: 'cnv_other' }]
+      },
+      [path + '?limit=8']: { body: {} },
+      [path + '?limit=9']: { body: [] }
+    })
+    const client = clientOf(net.fetch)
+    expect(await client.cachedChatMessages(viewer, room)).deep.equals([])
+    client.openFor(viewer)
+    await client.chatMessages(room)
+    await client.chatMessages(room, { before: 3 })
+    for (const suffix of ['?after=3', '?limit=8', '?limit=9'])
+      await rawRead(client, path + suffix)
+    stores
+      .get(viewer)!
+      .db.prepare(
+        'UPDATE documents SET body = ?, server_body = NULL WHERE key = ?'
+      )
+      .run('[', path + '?limit=9')
+    net.calls.length = 0
+    net.offline = true
+    expect(await client.cachedChatMessages(viewer, room)).deep.equals([
+      post(1),
+      cleared,
+      post(3)
+    ])
+    expect(await client.cachedChatMessages(userIdOfGumbo(2), room)).deep.equals(
+      []
+    )
+    expect(await client.cachedChatMessages(viewer, 'cnv_other')).deep.equals([])
+    expect(net.calls).deep.equals([])
+  })
+
+  it('discards delayed cached chat pages when the signed-in session changes', async () => {
+    let started!: () => void
+    let release!: () => void
+    const readingPages = new Promise<void>(resolve => {
+      started = resolve
+    })
+    const resume = new Promise<void>(resolve => {
+      release = resolve
+    })
+    const net = server({
+      '/chat/conversations/cnv_practice/messages': { body: [post(1)] }
+    })
+    const client = clientOf(net.fetch, async (userId, origin) => {
+      const store = await openCache(userId, origin)
+      return {
+        ...store,
+        readServerPages: async path => {
+          const rows = await store.readServerPages!(path)
+          started()
+          await resume
+          return rows
+        }
+      }
+    })
+    client.openFor('usr_1')
+    await client.chatMessages('cnv_practice')
+    net.calls.length = 0
+    const reading = client.cachedChatMessages('usr_1', 'cnv_practice')
+    await readingPages
+    client.token = 'next-test-session'
+    release()
+    expect(await reading).deep.equals([])
+    expect(net.calls).deep.equals([])
+  })
 
   it('keeps the people each search for a team found, newest first and each once, for Add Existing Player (U43)', async function () {
     const person = (name: string, cursor: string): unknown => ({

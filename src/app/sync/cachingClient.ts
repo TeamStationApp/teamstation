@@ -1,11 +1,13 @@
-import { asArray, asObject, asString, type Cleaner } from 'cleaners'
+import { asArray, asMaybe, asObject, asString, type Cleaner } from 'cleaners'
 
 import {
+  asChatMessage,
   asGameDetail,
   asPage,
   asRosterEntry,
   asSeasonGame,
   asStoredGameAnswer,
+  type ChatMessage,
   type ClientOptions,
   type GameDetail,
   IDEMPOTENCY_HEADER,
@@ -85,6 +87,8 @@ interface Opened {
   userId: string
   store: Promise<DocumentStore | undefined>
 }
+
+const cachedChatMessage = asMaybe(asChatMessage)
 
 /** Opens one person's cache for the API origin this client sends to. */
 export type OpenDocumentCache = (
@@ -779,6 +783,44 @@ export class CachingClient extends TeamStationClient {
   /** Whose file is open, if any. */
   get cacheUser(): string | undefined {
     return this.opened?.userId
+  }
+
+  /** This session's retained encrypted pages, without a network read. */
+  async cachedChatMessages(
+    userId: string,
+    conversationId: string
+  ): Promise<ChatMessage[]> {
+    const opened = this.owned
+    if (opened?.userId !== userId) return []
+    const store = await opened.store
+    if (store?.readServerPages == null || opened !== this.owned) return []
+    const path =
+      '/chat/conversations/' + encodeURIComponent(conversationId) + '/messages'
+    const pages = await store.readServerPages(path)
+    if (opened !== this.owned) return []
+    const messages = new Map<number, ChatMessage>()
+    for (const body of pages) {
+      let page: unknown
+      try {
+        page = JSON.parse(body)
+      } catch {
+        continue
+      }
+      if (!Array.isArray(page)) continue
+      for (const row of page) {
+        const message = cachedChatMessage(row)
+        if (message?.conversationId !== conversationId) continue
+        // Pages overlap. A cleared original always wins, even if paging later
+        // wrote another cursor's older copy of the same envelope.
+        if (
+          !messages.has(message.seq) ||
+          message.clearedAt != null ||
+          message.ciphertext === ''
+        )
+          messages.set(message.seq, message)
+      }
+    }
+    return [...messages.values()].sort((a, b) => a.seq - b.seq)
   }
 
   /**
