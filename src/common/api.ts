@@ -134,6 +134,7 @@ import type {
 } from './playerSettings'
 import { asStatSplit, asStatSplitBy } from './playerStatSplits'
 import { asPlayingTimeRules, type PlayingTimeRules } from './playingTimeRules'
+import { asPracticeSettings, type PracticeSettings } from './practiceSettings'
 import {
   asGroupDetail,
   asPublicGame,
@@ -200,10 +201,12 @@ import { SEARCH_RESULTS_MAX } from './search/types'
 import {
   asScheduleSetup,
   asSeasonScheduleSettings,
+  asSetupField,
   type ScheduleSettings,
   type ScheduleSetup,
   type ScheduleSetupChoice,
-  type SeasonScheduleSettings
+  type SeasonScheduleSettings,
+  type SetupField
 } from './seasonScheduling'
 import { type ServerSentEvent, serverSentEvents } from './serverSentEvents'
 import type {
@@ -6545,6 +6548,31 @@ export class TeamStationClient {
       leagueHoursPath(leagueId, fieldId),
       leagueHoursResponse,
       changes
+    )
+  }
+
+  async practiceSettings(
+    seasonId: string
+  ): Promise<PracticeSettings & { selectedFields: SetupField[] }> {
+    return await this.request(
+      'GET',
+      `/seasons/${encodeURIComponent(seasonId)}/practice-settings`,
+      raw => ({
+        ...asPracticeSettings(raw),
+        ...asObject({ selectedFields: asArray(asSetupField) })(raw)
+      })
+    )
+  }
+
+  async savePracticeSettings(
+    seasonId: string,
+    settings: PracticeSettings
+  ): Promise<PracticeSettings> {
+    return await this.request(
+      'PUT',
+      `/seasons/${encodeURIComponent(seasonId)}/practice-settings`,
+      asPracticeSettings,
+      settings
     )
   }
 

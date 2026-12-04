@@ -441,6 +441,7 @@ export const SERVER_CODE_FILES = new Set([
   'server/schedule/scheduleCursor.js',
   'server/schedule/scheduleGames.js',
   'server/schedule/seasonGameConsent.js',
+  'server/scheduler/practiceSettings.js',
   'server/scheduler/schedulingSetupOpenApi.js',
   'server/scheduler/setup.js',
   'server/scoreboard/attachScoreboard.js',
