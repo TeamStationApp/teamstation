@@ -118,7 +118,17 @@ describe('password platform adapters', () => {
         await scope.onmessage!({
           data: { password: vector.password, parameters: VECTOR_PARAMETERS }
         })
-        expect(result, vector.id).deep.equals({ hash: vector.legacyHash })
+        expect(result, vector.id).deep.equals({ hash: vector.canonicalHash })
+        await scope.onmessage!({
+          data: {
+            password: vector.password,
+            parameters: VECTOR_PARAMETERS,
+            asGiven: true
+          }
+        })
+        expect(result, `${vector.id} as given`).deep.equals({
+          hash: vector.legacyHash
+        })
       }
       await scope.onmessage!({ data: { password: 'secret', parameters: null } })
       expect(result).deep.equals({ error: true })
@@ -153,12 +163,46 @@ describe('password platform adapters', () => {
 
   it('hands the native Argon2 module exactly the bytes of each fixed vector', async () => {
     for (const vector of PASSWORD_VECTORS) {
-      let seen = ''
-      await nativePasswordKdf(vector.password, VECTOR_PARAMETERS, async p => {
-        seen = bytesHex(p.password)
-        return new Uint8Array(32)
-      })
-      expect(seen, vector.id).equals(vector.legacyBytes)
+      for (const asGiven of [false, true]) {
+        let seen = ''
+        await nativePasswordKdf(
+          vector.password,
+          VECTOR_PARAMETERS,
+          async p => {
+            seen = bytesHex(p.password)
+            return new Uint8Array(32)
+          },
+          asGiven
+        )
+        expect(seen, `${vector.id} asGiven ${String(asGiven)}`).equals(
+          asGiven ? vector.legacyBytes : vector.canonicalBytes
+        )
+      }
     }
+  })
+
+  it('passes asGiven to the worker', async () => {
+    const posted: unknown[] = []
+    const kdf = workerPasswordKdf(() => {
+      const worker = {
+        onmessage: undefined as
+          undefined | ((event: { data: unknown }) => void),
+        onerror: undefined as unknown,
+        postMessage(message: unknown) {
+          posted.push(message)
+          queueMicrotask(() => {
+            worker.onmessage?.({ data: { hash: 'cd'.repeat(32) } })
+          })
+        },
+        terminate() {}
+      }
+      return worker as unknown as Worker
+    })
+    await kdf('x\u00e9', testPasswordParameters)
+    await kdf('x\u00e9', testPasswordParameters, { asGiven: true })
+    expect(posted.map(p => (p as { asGiven: boolean }).asGiven)).deep.equals([
+      false,
+      true
+    ])
   })
 })

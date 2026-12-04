@@ -126,7 +126,12 @@ describe('password API client', () => {
     expect(calls[1].body).deep.equals({
       clientHash: 'ab'.repeat(32),
       currentClientHash: 'ab'.repeat(32),
-      clientParameters: { ...testPasswordParameters, salt: 'ff'.repeat(16) }
+      // A new password is hashed from its NFC form, and says so.
+      clientParameters: {
+        ...testPasswordParameters,
+        salt: 'ff'.repeat(16),
+        normalized: true
+      }
     })
     await client.signInWithPassword(
       'a@example.com',
@@ -179,6 +184,95 @@ describe('password API client', () => {
     } catch (error) {
       expect(String(error)).includes('unavailable')
     }
+  })
+})
+
+describe('legacy client hashes', () => {
+  /** A client whose server answers with `client` for the account's parameters. */
+  const harness = (
+    client: Record<string, unknown>
+  ): {
+    api: TeamStationClient
+    bodies: Array<Record<string, unknown>>
+    derived: Array<[string, boolean]>
+  } => {
+    const bodies: Array<Record<string, unknown>> = []
+    const derived: Array<[string, boolean]> = []
+    const account = {
+      user: {
+        id: userIdOfGumbo(101),
+        gumboId: null,
+        displayName: 'Demo',
+        isAdmin: false,
+        avatarUrl: null
+      },
+      emails: [],
+      hasPassword: true,
+      passwordParameters: {
+        client,
+        server: { ...testPasswordParameters, iterations: 24 }
+      },
+      newPasswordSalt: 'ff'.repeat(16),
+      passwordNeedsUpgrade: false
+    }
+    const api = new TeamStationClient({
+      baseUrl: 'https://example.com/api/v1',
+      passwordCosts: testPasswordCosts,
+      passwordTargetMs: Number.MIN_VALUE,
+      passwordKdf: async (password, _p, options) => {
+        derived.push([password, options?.asGiven === true])
+        return 'ab'.repeat(32)
+      },
+      fetch: async (input, init) => {
+        const route =
+          typeof input === 'string'
+            ? input
+            : input instanceof URL
+              ? input.href
+              : input.url
+        bodies.push(
+          JSON.parse(typeof init?.body === 'string' ? init.body : '{}')
+        )
+        return new Response(
+          JSON.stringify(
+            route.endsWith('/parameters')
+              ? client
+              : route.endsWith('/auth/password')
+                ? { token: 'fixture', expiresAt: 'date', user: account.user }
+                : account
+          )
+        )
+      }
+    })
+    return { api, bodies, derived }
+  }
+  const accented = 'Accent parity 9 \u00e9'
+
+  it('offers legacy hashes only to a record not yet marked canonical', async () => {
+    const unmarked = harness({ ...testPasswordParameters })
+    await unmarked.api.signInWithPassword('a@example.com', accented)
+    expect(unmarked.bodies[1].legacyClientHashes).deep.equals(['ab'.repeat(32)])
+    // An updated client says its hash is of the NFC form.
+    expect(unmarked.bodies[1].normalized).equals(true)
+    expect(unmarked.derived).deep.equals([
+      [accented, false],
+      ['Accent parity 9 e\u0301', true]
+    ])
+    const marked = harness({ ...testPasswordParameters, normalized: true })
+    await marked.api.signInWithPassword('a@example.com', accented)
+    expect(marked.bodies[1]).not.has.property('legacyClientHashes')
+    expect(marked.derived).deep.equals([[accented, false]])
+  })
+
+  it("offers the current password's legacy hashes only to an unmarked record", async () => {
+    const unmarked = harness({ ...testPasswordParameters })
+    await unmarked.api.setAccountPassword('new invented password', accented)
+    expect(unmarked.bodies.at(-1)!.currentLegacyClientHashes).deep.equals([
+      'ab'.repeat(32)
+    ])
+    const marked = harness({ ...testPasswordParameters, normalized: true })
+    await marked.api.setAccountPassword('new invented password', accented)
+    expect(marked.bodies.at(-1)).not.has.property('currentLegacyClientHashes')
   })
 })
 

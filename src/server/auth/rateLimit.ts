@@ -69,7 +69,9 @@ function scaled(limit: number, scale: number): number {
 }
 
 /**
- * Throws when any rule is already used up, and says how long to wait.
+ * Throws when any rule has fewer than `cost` attempts left, and says how long
+ * to wait. A request that tries several candidates (a sign-in carrying legacy
+ * hashes) costs one attempt for each.
  *
  * Checking is separate from recording because the two are not always wanted
  * together: a wrong password should count against the guesser, while a correct
@@ -77,7 +79,8 @@ function scaled(limit: number, scale: number): number {
  */
 export async function checkLimits(
   db: Kysely<Database>,
-  rules: LimitRule[]
+  rules: LimitRule[],
+  cost = 1
 ): Promise<void> {
   const now = Date.now()
   const scale = await rateLimitScale(db)
@@ -94,10 +97,13 @@ export async function checkLimits(
       .limit(limit)
       .execute()
 
-    if (rows.length < limit) continue
+    if (rows.length + cost <= limit) continue
 
-    // The window frees up when its oldest attempt falls out of it.
-    const oldest = new Date(rows[0].at).getTime()
+    // The window frees up enough when that many of its oldest attempts fall
+    // out of it.
+    const freeing =
+      rows[Math.min(rows.length - 1, rows.length + cost - limit - 1)]
+    const oldest = new Date(freeing.at).getTime()
     const retryAfterSec = Math.max(
       1,
       Math.ceil((oldest + rule.windowSec * 1000 - now) / 1000)
@@ -110,24 +116,27 @@ export async function checkLimits(
 }
 
 /**
- * Records an attempt against each rule, and drops that key's attempts that have
- * fallen out of the window.
+ * Records `cost` attempts against each rule, and drops that key's attempts
+ * that have fallen out of the window.
  *
  * Pruning here rather than in a sweeper keeps the table proportional to recent
  * traffic with nothing else to run, remember or monitor.
  */
 export async function recordAttempts(
   db: Kysely<Database>,
-  rules: LimitRule[]
+  rules: LimitRule[],
+  cost = 1
 ): Promise<void> {
   for (const rule of rules) {
     await db
       .insertInto('rate_events')
-      .values({
-        id: makeId('rateEvent'),
-        scope: rule.scope,
-        key: rule.key
-      })
+      .values(
+        Array.from({ length: cost }, () => ({
+          id: makeId('rateEvent'),
+          scope: rule.scope,
+          key: rule.key
+        }))
+      )
       .execute()
 
     await db
