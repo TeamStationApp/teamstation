@@ -194,7 +194,8 @@ function fixture(): {
 function signedPage(
   ctx: EngineContext,
   identityKeys: ReturnType<typeof newIdentityKey>,
-  epochKey: Uint8Array
+  epochKey: Uint8Array,
+  senderUserId = ctx.userId
 ): (seq: number, body: string, targetId?: string) => ChatMessage {
   const room = 'cnv_test'
   return (seq: number, body: string, targetId?: string): ChatMessage => {
@@ -208,7 +209,7 @@ function signedPage(
       conversationId: room,
       epoch: 1,
       messageId: id,
-      senderUserId: ctx.userId,
+      senderUserId,
       kind,
       epochKey,
       identitySecretKey: identityKeys.secretKey,
@@ -219,7 +220,7 @@ function signedPage(
       conversationId: room,
       seq,
       epoch: 1,
-      senderUserId: ctx.userId,
+      senderUserId,
       senderIdentityId: 'cid_test',
       kind,
       targetIds: null,
@@ -574,13 +575,53 @@ describe('personal conversation rank on this device', () => {
 })
 
 describe('restoring readable chat pages from the local document store', () => {
+  it('waits for an explicit history boundary before importing older-format saved pages', async () => {
+    const { ctx, state, room, engine, post } = await savedSearchChat()
+    const old = post(1, 'Before membership')
+    const allowed = post(2, 'After membership')
+    const summary = { ...state.summary, lastSeq: 2 }
+    let pageReads = 0
+    ctx.client.cachedChatMessages = async (_user, _id, observed) => {
+      pageReads++
+      observed?.(2)
+      return [old, allowed]
+    }
+    try {
+      ctx.memory.setList([{ ...summary, hiddenBefore: undefined }])
+      engine.prepareSearchMembers()
+      await engine.idle()
+      expect(pageReads).equals(0)
+      expect(engine.chatSearchSource().conversations[0].messages).deep.equals(
+        []
+      )
+      ctx.memory.setList([{ ...summary, hiddenBefore: allowed.createdAt }])
+      const current = ctx.memory.state(room)!
+      current.epochsAfter = state.epochsAfter
+      current.epochs = state.epochs
+      engine.prepareSearchMembers()
+      await engine.idle()
+      expect(pageReads).equals(1)
+      expect(
+        engine.chatSearchSource().conversations[0].messages.map(row => row.body)
+      ).deep.equals(['After membership'])
+    } finally {
+      engine.stop()
+    }
+  })
+
   it('checks document-only history against a newer summary before delivering its original, and retries failed change reads', async () => {
     const { ctx, state, room, engine, post } = await savedSearchChat()
     const first = post(2, 'Original wording')
     const change = post(51, 'Updated wording', first.id)
     const unrelated = post(50, 'Server only')
     state.summary = { ...state.summary, lastSeq: 51 }
-    ctx.client.cachedChatMessages = async (_owner, _id, observed) => {
+    ctx.client.cachedChatMessages = async (
+      _owner,
+      _id,
+      observed,
+      visibility
+    ) => {
+      expect(visibility).equals(JSON.stringify([null, []]))
       observed?.(49)
       return [first]
     }
@@ -594,7 +635,8 @@ describe('restoring readable chat pages from the local document store', () => {
     })
     let fail = true
     const reads: number[] = []
-    ctx.client.readChatHistoryChanges = async (id, page) => {
+    ctx.client.readChatHistoryChanges = async (id, page, visibility) => {
+      expect(visibility).equals(JSON.stringify([null, []]))
       expect(id).equals(room)
       expect(page.before).equals(52)
       reads.push(page.after!)
@@ -682,6 +724,62 @@ describe('restoring readable chat pages from the local document store', () => {
           .conversations.find(row => row.chat.id === room)
           ?.messages.map(row => row.body)
       ).deep.equals(['Practice notes'])
+    } finally {
+      engine.stop()
+    }
+  })
+
+  it('rechecks a held change interval under the new block policy before showing its wording', async () => {
+    const { ctx, state, engine } = await savedSearchChat()
+    const blocked = userIdOfGumbo(3)
+    const signer = newIdentityKey()
+    const post = signedPage(ctx, signer, new Uint8Array(32).fill(7), blocked)
+    const original = post(1, 'Earlier topic')
+    const removal: ChatMessage = {
+      ...post(4, ''),
+      kind: 'moderatorDelete',
+      targetIds: ['msg_removed']
+    }
+    const edit = post(8, 'Current topic', original.id)
+    ctx.identities = new IdentityCache({
+      chatIdentity: async id => ({
+        id,
+        userId: blocked,
+        publicKey: b64(signer.publicKey),
+        createdAt: original.createdAt,
+        replacedAt: null
+      })
+    })
+    ctx.memory.blockedUserIds.add(blocked)
+    state.summary = { ...state.summary, kind: 'teamMembers', lastSeq: 10 }
+    state.members = []
+    const reads: string[] = []
+    ctx.client.cachedChatMessages = async (_viewer, _room, observed) => {
+      observed?.(original.seq)
+      return [original, removal]
+    }
+    ctx.client.readChatHistoryChanges = async (_room, _page, visibility) => {
+      reads.push(visibility!)
+      return ctx.memory.blockedUserIds.has(blocked) ? [] : [edit]
+    }
+    const matches = (term: string): number =>
+      searchCachedChats(engine.chatSearchSource().conversations, term).length
+    try {
+      engine.prepareSearchMembers()
+      await engine.idle()
+      expect(matches('Earlier topic')).equals(0)
+      expect(state.envelopes.has(removal.seq)).equals(true)
+      const policy = engine as unknown as { applyBlocks: (blocks: []) => void }
+      policy.applyBlocks([])
+      expect(matches('Earlier topic')).equals(0)
+      engine.prepareSearchMembers()
+      await engine.idle()
+      expect(reads).deep.equals([
+        JSON.stringify([null, [blocked]]),
+        JSON.stringify([null, []])
+      ])
+      expect(matches('Current topic')).equals(1)
+      expect(matches('Earlier topic')).equals(0)
     } finally {
       engine.stop()
     }

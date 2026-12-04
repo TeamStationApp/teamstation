@@ -21,12 +21,14 @@ export type ChatEngineClient = ChatKeysClient & {
   noteChatAccessRefused?: (userId: string, conversationId: string) => void
   readChatHistoryChanges?: (
     conversationId: string,
-    page: { after?: number; before?: number; limit?: number }
+    page: { after?: number; before?: number; limit?: number },
+    visibility?: string
   ) => Promise<ChatMessage[]>
   cachedChatMessages?: (
     userId: string,
     conversationId: string,
-    observed?: (through: number) => void
+    observed?: (through: number) => void,
+    visibility?: string
   ) => Promise<ChatMessage[]>
 } & Partial<
     Pick<TeamStationClient, 'baseUrl' | 'token' | 'chatBlocks' | 'setChatBlock'>

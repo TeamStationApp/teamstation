@@ -406,11 +406,15 @@ describe('web chat cached search source', () => {
   it('refolds only the changed room while saved pages load and peers type', async () => {
     const f = fixture(true)
     const [room] = await f.client.chatConversations()
-    const other = { ...room, id: 'cnv_other', kind: 'dm' as const }
-    f.memory.setList([{ ...room, kind: 'dm' }, other])
+    const direct = { ...room, kind: 'dm' as const, memberCount: 2 }
+    const other = { ...direct, id: 'cnv_other' }
+    f.memory.setList([direct, other])
     const ctx = installContext(f)
     const calls = new Map<string, number>()
     for (const [id, state] of f.memory.conversations) {
+      state.members = [member(me, 'Viewer'), member(peer, 'Teammate')]
+      state.synced = true
+      state.newestSeq = 1
       const message = { ...envelope(1, peer), conversationId: id }
       state.envelopes.set(1, message)
       state.opened.set(message.id, {
@@ -423,13 +427,14 @@ describe('web chat cached search source', () => {
           mentions: []
         }
       })
-      const values = state.envelopes.values.bind(state.envelopes)
-      state.envelopes.values = () => {
+      const opened = state.opened.get.bind(state.opened)
+      state.opened.get = key => {
         calls.set(id, (calls.get(id) ?? 0) + 1)
-        return values()
+        return opened(key)
       }
     }
     ctx.client.cachedChatMessages = async () => []
+    f.engine.conversations()
     const first = f.engine.chatSearchSource().conversations
     const baseline = new Map(calls)
     let events = 0
@@ -455,6 +460,48 @@ describe('web chat cached search source', () => {
       expect(second[0].messages[0].status).not.equals('ok')
       expect(calls.get(other.id)).equals(baseline.get(other.id))
       expect(calls.get(room.id)!).greaterThan(baseline.get(room.id)!)
+      let bodyReads = 0
+      const held = second[1].messages[0]
+      const body = held.body
+      Object.defineProperty(held, 'body', {
+        get: () => {
+          bodyReads++
+          return body
+        }
+      })
+      expect(searchCachedChats(second, 'notes')).length(1)
+      const initialBodyReads = bodyReads
+      let lists = 0
+      f.client.chatConversations = async () => {
+        lists++
+        return structuredClone([
+          { ...direct, lastSeq: direct.lastSeq + 1 },
+          other
+        ])
+      }
+      f.client.chatMessages = async () => []
+      const socket = f.engine as unknown as {
+        hint: (event: {
+          type: 'chat'
+          kind: 'message'
+          conversationId: string
+          seq: number
+        }) => void
+      }
+      socket.hint({
+        type: 'chat',
+        kind: 'message',
+        conversationId: room.id,
+        seq: direct.lastSeq + 1
+      })
+      await f.engine.idle()
+      const relisted = f.engine.chatSearchSource().conversations
+      expect(lists).equals(1)
+      expect(relisted[1]).equals(second[1])
+      expect(calls.get(other.id)).equals(baseline.get(other.id))
+      expect(searchCachedChats(relisted, 'notes')).length(1)
+      expect(initialBodyReads).greaterThan(0)
+      expect(bodyReads).equals(initialBodyReads)
     } finally {
       f.engine.stop()
     }
@@ -608,6 +655,72 @@ describe('web chat cached search source', () => {
       f.engine.prepareSearchMembers(true)
       await f.engine.idle()
       expect(f.engine.chatSearchSource().conversations).length(1)
+    } finally {
+      f.engine.stop()
+    }
+  })
+
+  it('invalidates decrypted rooms on a collection refusal until a fresh list confirms access', async () => {
+    const f = fixture(true)
+    const [room] = await f.client.chatConversations()
+    installContext(f)
+    f.memory.setList([room])
+    const state = f.memory.state(room.id)!
+    const message = envelope(1, peer)
+    state.envelopes.set(1, message)
+    state.opened.set(message.id, {
+      status: 'ok',
+      replacedIdentity: false,
+      content: {
+        type: 'text',
+        body: 'Private practice',
+        mentions: [],
+        attachments: []
+      }
+    })
+    const matches = (): number =>
+      searchCachedChats(
+        f.engine.chatSearchSource().conversations,
+        'Private practice'
+      ).length
+    const old = deferred<ChatConversation[]>()
+    f.client.chatConversations = async () => await old.promise
+    const beforeRefusal = syncList({ client: f.client, memory: f.memory })
+    try {
+      expect(matches()).equals(1)
+      f.client.chatConversations = async () => {
+        throw new HttpError('forbidden', 'Chat access denied', {
+          reason: 'underAge'
+        })
+      }
+      await f.engine.refresh().catch(() => undefined)
+      old.resolve([room])
+      await beforeRefusal
+      expect(f.engine.chatSearchSource()).deep.equals({
+        conversations: [],
+        loading: false,
+        failed: true
+      })
+      f.client.chatConversations = async fresh => {
+        if (fresh === true) throw new HttpError('offline', 'Disconnected')
+        return [room]
+      }
+      f.engine.prepareSearchMembers(true)
+      await f.engine.idle()
+      expect(f.engine.chatSearchSource()).deep.equals({
+        conversations: [],
+        loading: false,
+        failed: true
+      })
+      f.client.chatConversations = async fresh => {
+        expect(fresh).equals(true)
+        return [room]
+      }
+      f.engine.prepareSearchMembers(true)
+      await f.engine.idle()
+      expect(f.engine.chatSearchSource().conversations).length(1)
+      expect(f.memory.state(room.id)).not.equals(state)
+      expect(matches()).equals(0)
     } finally {
       f.engine.stop()
     }

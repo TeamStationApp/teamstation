@@ -522,8 +522,8 @@ export const asChatConversation = asObject({
   lastPostAt: asOptional(asNullable(asString), null),
   /** The caller's latest original post, including one subsequently removed. */
   lastOwnPostAt: asOptional(asNullable(asString), null),
-  /** The caller may see original posts at or after this instant. */
-  hiddenBefore: asOptional(asNullable(asString), null),
+  /** An explicit null allows all history. Older summaries omit the boundary. */
+  hiddenBefore: asEither(asString, asValue(null, undefined)),
   lastPostId: asOptional(asNullable(asString), null),
   lastPostSeq: asOptional(asNumber, 0),
   preferences: asOptional(asChatPreferences, {
@@ -9486,15 +9486,14 @@ export interface ChatMessagePage {
 
 export function chatMessagePagePath(
   conversationId: string,
-  page: ChatMessagePage
+  page: ChatMessagePage,
+  changesOnly = false
 ): string {
-  const query = (['after', 'before', 'limit'] as const)
-    .flatMap(name =>
-      page[name] == null
-        ? []
-        : [`${name}=${encodeURIComponent(page[name] ?? 0)}`]
-    )
-    .join('&')
+  const parts = (['after', 'before', 'limit'] as const).flatMap(name =>
+    page[name] == null ? [] : [`${name}=${encodeURIComponent(page[name] ?? 0)}`]
+  )
+  if (changesOnly) parts.push('changesOnly=1')
+  const query = parts.join('&')
   return `${chatPath(conversationId)}/messages${query === '' ? '' : `?${query}`}`
 }
 

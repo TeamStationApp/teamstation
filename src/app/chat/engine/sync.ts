@@ -28,12 +28,16 @@ export async function syncList(
     .filter(state => state.searchMembershipPending === true)
     .map(state => [state, state.memberRevision] as const)
   const request = ctx.memory.tick()
-  const fresh = pending.length > 0 || ctx.memory.refused.size > 0
+  const fresh =
+    ctx.memory.listAccessDenied ||
+    pending.length > 0 ||
+    ctx.memory.refused.size > 0
   let confirmed = fresh
   const list = await ctx.client
     .chatConversations(fresh)
     .catch(async (error: unknown) => {
       if (
+        ctx.memory.listAccessDenied ||
         ctx.memory.refused.size === 0 ||
         !(error instanceof HttpError) ||
         error.code !== 'offline'
@@ -42,6 +46,20 @@ export async function syncList(
       // Retain other authorized rooms offline. This fallback can never readmit a room.
       confirmed = false
       return await ctx.client.chatConversations()
+    })
+    .catch((error: unknown) => {
+      if (
+        request >= ctx.memory.acceptedList &&
+        error instanceof HttpError &&
+        (error.code === 'forbidden' || error.code === 'unauthorized')
+      ) {
+        // A list already in flight when the refusal arrived cannot readmit the viewer.
+        ctx.memory.acceptedList = ctx.memory.tick()
+        ctx.memory.listAccessDenied = true
+        ctx.memory.setList([])
+        ctx.memory.emit({ type: 'conversations' })
+      }
+      throw error
     })
   if (request < ctx.memory.acceptedList) return
   if (revision !== ctx.memory.blockRevision) {
@@ -53,6 +71,7 @@ export async function syncList(
       state.searchMembershipPending = false
   }
   ctx.memory.acceptedList = request
+  ctx.memory.listAccessDenied = false
   ctx.memory.setList(
     list.filter(chat => {
       const refusal = ctx.memory.refused.get(chat.id)
@@ -392,7 +411,7 @@ export async function restoreSearchPages(
   pages: ChatMessage[],
   current: () => boolean
 ): Promise<void> {
-  if (!current()) return
+  if (!current() || state.summary.hiddenBefore === undefined) return
   const toOpen: ChatMessage[] = []
   // Install deletion metadata and encrypted edits before awaiting a key or an
   // identity. An edit's target is private until its signature and body open.
@@ -545,6 +564,18 @@ async function flushMentions(
   }
 }
 
+export function chatHistoryVisibility(
+  ctx: EngineContext,
+  state: ConversationState
+): string {
+  return JSON.stringify([
+    state.summary.hiddenBefore === undefined
+      ? 'unknown'
+      : state.summary.hiddenBefore,
+    [...ctx.memory.blockedUserIds].sort()
+  ])
+}
+
 /** Scan the unseen interval, in pages. Only rank metadata survives each page.
  * A change in membership visibility or blocks invalidates the scanned range.
  * When a key arrives, restart at the earliest unreadable post it can open.
@@ -558,10 +589,7 @@ export async function syncMentionRanks(
   if (ctx.client.baseUrl == null || state.summary.lastSeq === 0) return false
   await flushMentions(ctx, state)
   const scope = JSON.stringify([ctx.client.baseUrl, id])
-  const visibility = JSON.stringify([
-    state.summary.hiddenBefore,
-    [...ctx.memory.blockedUserIds].sort()
-  ])
+  const visibility = chatHistoryVisibility(ctx, state)
   const saved = ctx.keys.record.mentionScans?.[scope]
   const previous = saved?.visibility === visibility ? saved : undefined
   const pending = previous?.locked ?? {}
@@ -665,7 +693,11 @@ export async function syncSparseChanges(
     }
     const page =
       ctx.client.readChatHistoryChanges != null
-        ? await ctx.client.readChatHistoryChanges(id, query)
+        ? await ctx.client.readChatHistoryChanges(
+            id,
+            query,
+            chatHistoryVisibility(ctx, state)
+          )
         : await ctx.client.chatMessages(id, query, true)
     // A confirmation may supply authoritative edits and removals without
     // adding new originals outside the pages already saved for this viewer.

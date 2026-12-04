@@ -83,6 +83,34 @@ function excerpt(text: string, query: string): HighlightedExcerpt | undefined {
   }
 }
 
+interface MatchingPost {
+  post: MessageView
+  snippet: HighlightedExcerpt
+}
+
+// Keep only the current query per immutable message projection. Another chat's
+// incoming post can reorder these hits without scanning their text again.
+const matchesByMessages = new WeakMap<
+  readonly MessageView[],
+  { query: string; matches: MatchingPost[] }
+>()
+
+function matchingPosts(
+  messages: readonly MessageView[],
+  query: string
+): MatchingPost[] {
+  const previous = matchesByMessages.get(messages)
+  if (previous?.query === query) return previous.matches
+  const matches: MatchingPost[] = []
+  for (const post of messages) {
+    if (post.status !== 'ok') continue
+    const snippet = excerpt(post.body, query)
+    if (snippet != null) matches.push({ post, snippet })
+  }
+  matchesByMessages.set(messages, { query, matches })
+  return matches
+}
+
 export function searchCachedChats(
   source: readonly SearchConversation[],
   input: string
@@ -102,23 +130,20 @@ export function searchCachedChats(
         at: chat.lastPostAt === undefined ? chat.lastMessageAt : chat.lastPostAt
       })
     }
-    for (const post of messages) {
-      if (post.status !== 'ok') continue
-      const snippet = excerpt(post.body, query)
-      if (snippet != null)
-        hits.push({
-          kind: 'message',
-          chat,
-          messageId: post.id,
-          at: post.sentAt,
-          senderName: post.mine
-            ? lstrings.chat_you
-            : (post.senderName ??
-              (rosterKnown === true
-                ? lstrings.chat_former_member
-                : lstrings.chat_search_sender_unavailable)),
-          excerpt: snippet
-        })
+    for (const { post, snippet } of matchingPosts(messages, query)) {
+      hits.push({
+        kind: 'message',
+        chat,
+        messageId: post.id,
+        at: post.sentAt,
+        senderName: post.mine
+          ? lstrings.chat_you
+          : (post.senderName ??
+            (rosterKnown === true
+              ? lstrings.chat_former_member
+              : lstrings.chat_search_sender_unavailable)),
+        excerpt: snippet
+      })
     }
   }
   // The chat engine supplies ISO UTC timestamps with consistent precision.

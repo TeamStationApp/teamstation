@@ -183,6 +183,7 @@ export class ChatMemory {
   /** A list started before a refusal cannot restore that membership. */
   readonly refused = new Map<string, number>()
   acceptedList = 0
+  listAccessDenied = false
 
   /** In the server's order. */
   readonly conversations = new Map<string, ConversationState>()
@@ -244,7 +245,9 @@ export class ChatMemory {
         state.searchMessagesPending = true
         state.searchMessagesFailed = false
       }
-      state.summary = summary
+      // Relists decode every room again, including rooms with no changes.
+      if (old !== summary && JSON.stringify(old) !== JSON.stringify(summary))
+        state.summary = summary
       state.summaryTick = this.tick()
       this.conversations.set(summary.id, state)
       if (

@@ -545,7 +545,13 @@ async function clearTargets(
 export async function messagesOf(
   db: Kysely<Database>,
   conversationId: string,
-  page: { after?: number; before?: number; limit: number; userId?: string }
+  page: {
+    after?: number
+    before?: number
+    limit: number
+    userId?: string
+    changesOnly?: boolean
+  }
 ): Promise<ChatMessageView[]> {
   const hidden =
     page.userId == null ? [] : await blockedSenderIds(db, page.userId)
@@ -573,6 +579,13 @@ export async function messagesOf(
       eb.or([
         eb('sender_user_id', 'not in', hidden),
         eb('kind', 'in', ['delete', 'moderatorDelete'])
+      ])
+    )
+  if (page.changesOnly === true)
+    query = query.where(eb =>
+      eb.or([
+        eb('kind', 'in', ['edit', 'delete', 'moderatorDelete']),
+        eb('cleared_at', 'is not', null)
       ])
     )
   if (page.after != null) query = query.where('seq', '>', page.after)

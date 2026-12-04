@@ -5,6 +5,7 @@ import {
   type ChatMessage,
   type ChatMessagePage
 } from '../../common/api'
+import { sha256Hex, utf8 } from '../walkup/localFileId'
 
 const cachedChatMessage = asMaybe(asChatMessage)
 
@@ -18,23 +19,10 @@ function rowId(row: unknown): string {
     : ''
 }
 
-/** Membership and the last sequence returned by the conversation collection. */
-export function chatListSequences(rows: unknown): Map<string, number> {
-  const sequences = new Map<string, number>()
-  if (!Array.isArray(rows)) return sequences
-  for (const row of rows as unknown[]) {
-    const id = rowId(row)
-    if (id === '') continue
-    const seq =
-      row != null && typeof row === 'object' && 'lastSeq' in row
-        ? row.lastSeq
-        : undefined
-    sequences.set(
-      id,
-      typeof seq === 'number' && Number.isSafeInteger(seq) ? seq : 0
-    )
-  }
-  return sequences
+export function chatListIds(rows: unknown): Set<string> {
+  return new Set(
+    Array.isArray(rows) ? rows.map(rowId).filter(id => id !== '') : []
+  )
 }
 
 /** Only a chat history GET uses this page-revision counter. */
@@ -55,8 +43,10 @@ export class ChatDocumentReads {
   private latestList?: {
     at: number
     rows: unknown[]
-    sequences: Map<string, number>
+    ids: Set<string>
   }
+
+  private globalRefusal?: { at: number; denied: boolean }
 
   private readonly pages = new Map<string, number>()
 
@@ -70,11 +60,25 @@ export class ChatDocumentReads {
     this.pageChanged(id)
   }
 
+  /** A later successful membership list can reauthorize chat for this account. */
+  refuseAll(started: number): boolean {
+    if (this.latestList != null && started < this.latestList.at) return false
+    const at = this.start()
+    this.globalRefusal = { at, denied: true }
+    this.latestList = { at, rows: [], ids: new Set() }
+    return true
+  }
+
   allows(id: string, started = this.turn): boolean {
+    if (
+      this.globalRefusal != null &&
+      (this.globalRefusal.denied || started <= this.globalRefusal.at)
+    )
+      return false
     if (
       this.latestList != null &&
       started <= this.latestList.at &&
-      !this.latestList.sequences.has(id)
+      !this.latestList.ids.has(id)
     )
       return false
     const refusal = this.refused.get(id)
@@ -83,6 +87,7 @@ export class ChatDocumentReads {
 
   /** A cached result can hide a room but cannot grant membership. */
   visible(raw: unknown, started = this.turn): unknown {
+    if (this.globalRefusal?.denied === true) return []
     if (this.latestList != null && started < this.latestList.at)
       raw = this.latestList.rows
     if (this.refused.size === 0 || !Array.isArray(raw)) return raw
@@ -94,22 +99,19 @@ export class ChatDocumentReads {
     if (!Array.isArray(raw)) return raw
     if (this.latestList != null && started < this.latestList.at)
       return this.visible(raw, started)
-    const sequences = chatListSequences(raw)
-    for (const id of this.latestList?.sequences.keys() ?? []) {
-      if (sequences.has(id) || this.refused.get(id)?.denied === true) continue
+    if (this.globalRefusal != null) this.globalRefusal.denied = false
+    const ids = chatListIds(raw)
+    for (const id of this.latestList?.ids ?? []) {
+      if (ids.has(id) || this.refused.get(id)?.denied === true) continue
       this.refused.set(id, { at: started, denied: true })
       this.pageChanged(id)
     }
-    for (const id of sequences.keys()) {
+    for (const id of ids) {
       const refusal = this.refused.get(id)
       if (refusal != null && started > refusal.at) refusal.denied = false
     }
-    this.latestList = { at: started, rows: raw, sequences }
+    this.latestList = { at: started, rows: raw, ids }
     return this.visible(raw)
-  }
-
-  lastSequence(id: string): number {
-    return this.latestList?.sequences.get(id) ?? 0
   }
 
   pageChanged(id: string): void {
@@ -125,7 +127,8 @@ export class ChatDocumentReads {
 export function chatChangeDocument(
   room: string,
   page: ChatMessagePage,
-  rows: ChatMessage[]
+  rows: ChatMessage[],
+  visibility?: string
 ): { key: string; revision: string; rows: ChatMessage[] } {
   const after = page.after ?? 0
   const last = rows.at(-1)?.seq ?? after
@@ -149,25 +152,26 @@ export function chatChangeDocument(
       after +
       '&through=' +
       through,
-    revision: after + ':' + through,
+    revision: JSON.stringify([
+      after,
+      through,
+      visibility == null ? null : sha256Hex(utf8(visibility))
+    ]),
     rows: changes
   }
-}
-
-export function observedChatSequence(revision: string): number {
-  const seq = Number(revision)
-  return Number.isSafeInteger(seq) && seq >= 0 ? seq : 0
 }
 
 /** Read the encrypted retained rows and the latest sequence through which every page is checked. */
 export function retainedChatRows(
   room: string,
-  documents: Array<{ body: string; revision: string }>,
-  observed?: (through: number) => void
+  documents: Array<{ body: string; revision: string; changes: boolean }>,
+  observed?: (through: number) => void,
+  visibility?: string
 ): ChatMessage[] {
   const messages = new Map<number, ChatMessage>()
   const ranges: Array<{ after: number; through: number }> = []
-  let through = Infinity
+  let first = Infinity
+  const scope = visibility == null ? undefined : sha256Hex(utf8(visibility))
   for (const doc of documents) {
     let page: unknown
     try {
@@ -176,11 +180,14 @@ export function retainedChatRows(
       continue
     }
     if (!Array.isArray(page)) continue
-    let last = 0
+    let valid = true
     for (const row of page) {
       const message = cachedChatMessage(row)
-      if (message?.conversationId !== room) continue
-      last = Math.max(last, message.seq)
+      if (message?.conversationId !== room) {
+        valid = false
+        continue
+      }
+      if (!doc.changes) first = Math.min(first, message.seq)
       if (
         !messages.has(message.seq) ||
         message.clearedAt != null ||
@@ -188,21 +195,41 @@ export function retainedChatRows(
       )
         messages.set(message.seq, message)
     }
-    const range = /^(\d+):(\d+)$/.exec(doc.revision)
-    if (range != null)
-      ranges.push({ after: Number(range[1]), through: Number(range[2]) })
-    else if (last > 0)
-      through = Math.min(
-        through,
-        Math.max(last, observedChatSequence(doc.revision))
-      )
+    // Only an authoritative change scan under the same membership and block
+    // policy proves that no visible edit or deletion occupied a gap.
+    if (doc.changes && valid && scope != null && doc.revision.startsWith('[')) {
+      try {
+        const range: unknown = JSON.parse(doc.revision)
+        if (
+          Array.isArray(range) &&
+          range[2] === scope &&
+          Number.isSafeInteger(range[0]) &&
+          Number.isSafeInteger(range[1])
+        ) {
+          ranges.push({ after: Number(range[0]), through: Number(range[1]) })
+        }
+      } catch {
+        // Older or damaged metadata proves no interval.
+      }
+    }
   }
-  if (Number.isFinite(through)) {
+  const sorted = [...messages.values()].sort((a, b) => a.seq - b.seq)
+  if (observed != null && Number.isFinite(first)) {
+    // Ordinary pages prove the sequence numbers actually retained. A summary
+    // can advertise a much later head without having supplied the intervening edits.
+    let contiguous: { after: number; through: number } | undefined
+    for (const row of sorted) {
+      if (contiguous == null || row.seq > contiguous.through + 1) {
+        contiguous = { after: row.seq - 1, through: row.seq }
+        ranges.push(contiguous)
+      } else contiguous.through = row.seq
+    }
+    let through = first
     for (const range of ranges.sort((a, b) => a.after - b.after)) {
       if (range.after > through) break
       through = Math.max(through, range.through)
     }
-    observed?.(through)
+    observed(through)
   }
-  return [...messages.values()].sort((a, b) => a.seq - b.seq)
+  return sorted
 }
