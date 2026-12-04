@@ -457,6 +457,7 @@ async function fieldPlace(
           'venues.longitude'
         ])
         .where('venue_fields.id', '=', fieldId)
+        .$if(db.isTransaction, qb => qb.forShare('venue_fields'))
         .executeTakeFirst()
   )
   return field == null

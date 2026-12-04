@@ -359,6 +359,14 @@ describe('games on registry fields', function () {
     expect(notices.map(n => (n.metadata as any).kind)).deep.equals([
       'sizeRemoved'
     ])
+    await request(
+      'PUT',
+      `/venues/${VENUE}/fields/${FIELD}`,
+      { sizes: [] },
+      101,
+      409
+    )
+    expect(await warningKinds(id)).deep.equals(['sizeRemoved'])
     // Set up in that size again, the warning clears.
     await request('PUT', `/venues/${VENUE}/fields/${FIELD}`, {
       sizes: ['46/60', '50/70']
