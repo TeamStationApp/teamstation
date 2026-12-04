@@ -109,15 +109,24 @@ export async function practiceInput(
   const buffers = new Map(
     bufferRows.map(row => [row.season_id, row.buffer_minutes])
   )
-  const gameDays = new Map<string, Set<string>>()
-  function addDay(team: string, day: string): void {
-    let days = gameDays.get(team)
-    if (days === undefined) {
-      days = new Set()
-      gameDays.set(team, days)
+  const zones = [...new Set(seasons.map(season => season.timezone))]
+  const daysByZone = new Map(
+    zones.map(zone => [zone, new Map<string, Set<string>>()])
+  )
+  function addDay(team: string, start: number): void {
+    for (const season of seasons) {
+      if (!season.teamIds.includes(team)) continue
+      const teams = daysByZone.get(season.timezone)!
+      let dates = teams.get(team)
+      if (dates === undefined) {
+        dates = new Set()
+        teams.set(team, dates)
+      }
+      dates.add(gameCalendarDay(new Date(start).toISOString(), season.timezone))
     }
-    days.add(day)
   }
+  const datesOf = (teams: Map<string, Set<string>>): Record<string, string[]> =>
+    Object.fromEntries([...teams].map(([id, dates]) => [id, [...dates].sort()]))
   const fieldBusy: PracticeInput['fieldBusy'] = events.fieldHolds.map(
     ({ fieldId, start, end }) => ({ fieldId, start, end })
   )
@@ -127,7 +136,7 @@ export async function practiceInput(
     end: hold.end
   }))
   for (const practice of events.practiceDays)
-    addDay(practice.teamId, practice.date)
+    addDay(practice.teamId, practice.start)
   for (const game of games) {
     if (
       game.managerOnly !== true &&
@@ -147,15 +156,7 @@ export async function practiceInput(
     )
     if (affected.length === 0) continue
     teamBusy.push({ teamIds: affected, start: game.start, end: game.end })
-    for (const id of affected) {
-      for (const season of seasons) {
-        if (season.teamIds.includes(id))
-          addDay(
-            id,
-            gameCalendarDay(new Date(game.start).toISOString(), season.timezone)
-          )
-      }
-    }
+    for (const id of affected) addDay(id, game.start)
   }
   return {
     input: {
@@ -163,9 +164,12 @@ export async function practiceInput(
       fields: selected,
       fieldBusy,
       teamBusy,
-      gameDays: Object.fromEntries(
-        [...gameDays].map(([id, days]) => [id, [...days].sort()])
-      ),
+      gameDays: zones.length === 1 ? datesOf(daysByZone.get(zones[0])!) : {},
+      ...(zones.length > 1 && {
+        gameDaysByTimezone: Object.fromEntries(
+          [...daysByZone].map(([zone, teams]) => [zone, datesOf(teams)])
+        )
+      }),
       headCoaches,
       notBefore: now.getTime()
     },
@@ -189,11 +193,21 @@ export function practiceDeviceInput(input: PracticeInput): PracticeInput {
   }
   const team = (id: string): string =>
     participants.has(id) ? id : token(outside, 'team:', id)
+  const aliases = (days: Record<string, string[]>): Record<string, string[]> =>
+    Object.fromEntries(
+      Object.entries(days).map(([id, dates]) => [team(id), dates])
+    )
   return {
     ...input,
-    gameDays: Object.fromEntries(
-      Object.entries(input.gameDays).map(([id, days]) => [team(id), days])
-    ),
+    gameDays: aliases(input.gameDays),
+    ...(input.gameDaysByTimezone !== undefined && {
+      gameDaysByTimezone: Object.fromEntries(
+        Object.entries(input.gameDaysByTimezone).map(([zone, days]) => [
+          zone,
+          aliases(days)
+        ])
+      )
+    }),
     teamBusy: input.teamBusy.map(hold => ({
       ...hold,
       teamIds: hold.teamIds.map(team)

@@ -11,6 +11,8 @@ export interface PracticeInput {
   fields: Array<{ id: string; name: string; availability: Availability }>
   fieldBusy: Array<Interval & { fieldId: string }>
   gameDays: Record<string, string[]>
+  /** Per-zone calendars when the selected seasons use different local dates. */
+  gameDaysByTimezone?: Record<string, Record<string, string[]>>
   teamBusy: Array<Interval & { teamIds: string[] }>
   headCoaches: Record<string, string>
   notBefore: number

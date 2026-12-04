@@ -1,4 +1,5 @@
 import { daysBetween } from '../calendarDates'
+import { gameCalendarDay } from '../gameTime'
 import {
   BusyTimes,
   type PracticeWeek,
@@ -14,7 +15,7 @@ class PracticeCalendar {
   readonly fields = new BusyTimes()
   private readonly teams = new BusyTimes()
   private readonly coaches = new BusyTimes()
-  private readonly occupiedDates = new Map<string, Set<string>>()
+  private readonly datesByZone = new Map<string, Map<string, Set<string>>>()
 
   constructor(private readonly input: PracticeInput) {
     for (const hold of input.fieldBusy)
@@ -22,8 +23,13 @@ class PracticeCalendar {
     for (const hold of input.teamBusy) {
       for (const team of hold.teamIds) this.holdTeam(team, hold.start, hold.end)
     }
-    for (const [team, dates] of Object.entries(input.gameDays))
-      this.occupiedDates.set(team, new Set(dates))
+    for (const zone of new Set(input.seasons.map(season => season.timezone))) {
+      const days = input.gameDaysByTimezone?.[zone] ?? input.gameDays
+      this.datesByZone.set(
+        zone,
+        new Map(Object.entries(days).map(([id, dates]) => [id, new Set(dates)]))
+      )
+    }
   }
 
   private holdTeam(team: string, start: number, end: number): void {
@@ -35,7 +41,7 @@ class PracticeCalendar {
   teamFree(team: string, slot: Slot): boolean {
     const coach = this.input.headCoaches[team]
     return (
-      this.occupiedDates.get(team)?.has(slot.date) !== true &&
+      this.datesByZone.get(slot.timezone)!.get(team)?.has(slot.date) !== true &&
       this.teams.free(team, slot.start, slot.end) &&
       (coach === undefined || this.coaches.free(coach, slot.start, slot.end))
     )
@@ -51,12 +57,18 @@ class PracticeCalendar {
   reserve(team: string, slot: Slot): void {
     this.fields.add(slot.fieldId, slot.start, slot.end)
     this.holdTeam(team, slot.start, slot.end)
-    let dates = this.occupiedDates.get(team)
-    if (dates === undefined) {
-      dates = new Set()
-      this.occupiedDates.set(team, dates)
+    for (const [zone, teams] of this.datesByZone) {
+      let dates = teams.get(team)
+      if (dates === undefined) {
+        dates = new Set()
+        teams.set(team, dates)
+      }
+      dates.add(
+        zone === slot.timezone
+          ? slot.date
+          : gameCalendarDay(new Date(slot.start).toISOString(), zone)
+      )
     }
-    dates.add(slot.date)
   }
 }
 

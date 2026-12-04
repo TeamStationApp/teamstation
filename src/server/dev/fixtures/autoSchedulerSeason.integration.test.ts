@@ -5,9 +5,11 @@ import type { Insertable, Kysely } from 'kysely'
 import { after, before, describe, it } from 'mocha'
 import { Pool } from 'pg'
 
+import { gameCalendarDay } from '../../../common/gameTime'
 import { makeId } from '../../../common/ids'
 import { passwordBytes } from '../../../common/passwordProtocol'
 import { buildPractices } from '../../../common/practiceScheduler/buildPractices'
+import { wallInstant } from '../../../common/weeklyHours'
 import { migrations } from '../../../migrate/migrations'
 import {
   createMigratedDatabase,
@@ -445,22 +447,40 @@ describe('auto-scheduler-season world', function () {
       .selectFrom('team_events')
       .select('id')
       .where('practice_preview_id', '=', open.id)
-    await assert.rejects(
-      publishPracticePreview(database, actor, open.id, clock),
-      (error: unknown) => {
-        assert.ok(
-          error instanceof Error &&
-            'code' in error &&
-            error.code === 'conflict' &&
-            'details' in error
-        )
-        expect(error.details)
-          .to.have.property('stale')
-          .that.includes(proposed.key)
-        return true
-      }
+    const zone = prepared.input.seasons[0].timezone
+    const localDate = gameCalendarDay(proposed.startAt, zone)
+    const late = wallInstant(localDate, '23:30', zone)
+    expect(gameCalendarDay(new Date(late).toISOString(), 'UTC')).not.equals(
+      localDate
     )
-    expect(await stored.execute()).deep.equals([])
+    expect(late).greaterThan(Date.parse(proposed.endAt))
+    // Both an overlapping event and a later practice on the same season day bar publication.
+    for (const start of [Date.parse(proposed.startAt), late]) {
+      await database
+        .updateTable('team_events')
+        .set({
+          start_at: new Date(start),
+          end_at: new Date(start + 15 * 60_000)
+        })
+        .where('id', '=', blocker)
+        .execute()
+      await assert.rejects(
+        publishPracticePreview(database, actor, open.id, clock),
+        (error: unknown) => {
+          assert.ok(
+            error instanceof Error &&
+              'code' in error &&
+              error.code === 'conflict' &&
+              'details' in error
+          )
+          expect(error.details)
+            .to.have.property('stale')
+            .that.includes(proposed.key)
+          return true
+        }
+      )
+      expect(await stored.execute()).deep.equals([])
+    }
     await database.deleteFrom('team_events').where('id', '=', blocker).execute()
     const published = await Promise.all([
       publishPracticePreview(database, actor, open.id, clock),

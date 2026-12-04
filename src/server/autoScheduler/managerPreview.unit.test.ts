@@ -165,8 +165,18 @@ describe('manager-aware preview decisions without a database', () => {
         }
       ],
       practiceDays: [
-        { teamId: home, date: '2027-03-05', timezone: 'America/New_York' },
-        { teamId: 'external', date: '2027-03-06', timezone: 'America/New_York' }
+        {
+          teamId: home,
+          start: Date.parse('2027-03-05T12:00Z'),
+          date: '2027-03-05',
+          timezone: 'America/New_York'
+        },
+        {
+          teamId: 'external',
+          start: outside.start,
+          date: '2027-03-06',
+          timezone: 'America/New_York'
+        }
       ]
     }
     const teamRows = Object.keys(managers).map(id => ({
@@ -412,6 +422,7 @@ describe('manager-aware preview decisions without a database', () => {
             ? [
                 {
                   teamId: home,
+                  start: Date.parse(game.startAt),
                   date: '2027-03-06',
                   timezone: 'America/New_York'
                 }

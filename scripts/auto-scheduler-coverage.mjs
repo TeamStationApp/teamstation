@@ -78,6 +78,7 @@ const tsSuites = [
   'src/server/routes/practicePreviewRoutes.unit.test.ts',
   'src/server/middleware/apiRateLimits.test.ts',
   'src/server/routes/eventInfoWarnings.unit.test.ts',
+  'src/server/events/teamEventSeasons.unit.test.ts',
   'src/common/practiceSettings.test.ts',
   'src/common/practiceScheduler/buildPractices.test.ts',
   'src/server/scheduler/practiceSettings.unit.test.ts',

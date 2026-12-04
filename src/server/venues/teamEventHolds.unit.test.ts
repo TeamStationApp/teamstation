@@ -90,9 +90,15 @@ describe('published and hand-made events hold team and field time', () => {
           }
         ])
         expect(holds.practiceDays).deep.equals([
-          { teamId: 'local', date: '2027-03-14', timezone: 'America/New_York' },
+          {
+            teamId: 'local',
+            start: +start,
+            date: '2027-03-14',
+            timezone: 'America/New_York'
+          },
           {
             teamId: 'outside',
+            start: +start,
             date: '2027-03-14',
             timezone: 'America/New_York'
           }

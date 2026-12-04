@@ -133,7 +133,12 @@ describe('practice preparation calendar', () => {
       ],
       teamHolds: [{ key: 'x', teamId: 'outside', start: 30, end: 40 }],
       practiceDays: [
-        { teamId: 'mine', date: '2027-03-02', timezone: shared.timezone }
+        {
+          teamId: 'mine',
+          start: Date.parse('2027-03-03T02:00:00Z'),
+          date: '2027-03-03',
+          timezone: 'UTC'
+        }
       ]
     }))
     await withQueryReplies(
@@ -190,16 +195,68 @@ describe('practice preparation calendar', () => {
         })
         const safe = practiceDeviceInput({
           ...input,
-          gameDays: { ...input.gameDays, outside: ['2027-03-03'] }
+          gameDays: { ...input.gameDays, outside: ['2027-03-03'] },
+          gameDaysByTimezone: { UTC: { outside: ['2027-03-04'] } }
         })
         expect(safe.headCoaches.mine).equals(safe.headCoaches['team:1'])
         expect(safe.headCoaches.mine).not.equals('u')
         expect(safe.gameDays['team:1']).deep.equals(['2027-03-03'])
+        expect(safe.gameDaysByTimezone?.UTC['team:1']).deep.equals([
+          '2027-03-04'
+        ])
         expect(safe.teamBusy.some(h => h.teamIds.includes('team:1'))).equals(
           true
         )
         expect(JSON.stringify(safe)).not.includes('outside')
         expect(input.headCoaches).deep.equals({ mine: 'u', outside: 'u' })
+      }
+    )
+  })
+  it('projects a shared team’s existing practice into each season’s calendar', async () => {
+    mock.method(setup, 'seasonRows', async () => [
+      ownSeason,
+      { ...ownSeason, id: 'utc', timezone: 'UTC' }
+    ])
+    mock.method(settings, 'practiceSettingsOf', async () => ({
+      fieldIds: [],
+      practiceMinutes: 60,
+      sameSlot: true,
+      blocks: []
+    }))
+    mock.method(calendar, 'occupancy', async () => [])
+    mock.method(calendar, 'teamEventHolds', async () => ({
+      fieldHolds: [],
+      teamHolds: [],
+      practiceDays: [
+        {
+          teamId: 'mine',
+          start,
+          date: '2027-03-01',
+          timezone: ownSeason.timezone
+        }
+      ]
+    }))
+    await withQueryReplies(
+      [
+        [
+          'from "season_teams"',
+          ['s', 'utc'].map(seasonId => ({
+            id: 'mine',
+            name: 'Hawks',
+            season_id: seasonId
+          }))
+        ],
+        [
+          'from "league_schedule_setups"',
+          [{ avoid_head_coach_conflicts: false }]
+        ]
+      ],
+      async db => {
+        const { input } = await practiceInput(db, 'L', ['s', 'utc'], clock)
+        expect(input.gameDaysByTimezone).deep.equals({
+          UTC: { mine: ['2027-03-02'] },
+          'America/New_York': { mine: ['2027-03-01'] }
+        })
       }
     )
   })

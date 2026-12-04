@@ -13,6 +13,7 @@ import type { PracticeInput, PracticeShortfall } from './types'
 
 export interface Slot extends Interval {
   date: string
+  timezone: string
   weekday: number
   minute: number
   fieldId: string
@@ -205,6 +206,7 @@ export function practiceWeeks(
                     start,
                     end,
                     date,
+                    timezone: season.timezone,
                     weekday,
                     minute
                   })

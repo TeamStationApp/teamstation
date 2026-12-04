@@ -728,13 +728,24 @@ export async function scheduleOf(
       .select(['teams.name as teamName', 'teams.logo_path as logoPath'])
     if (filter.teamId != null)
       eventQuery = eventQuery.where('team_events.team_id', '=', filter.teamId)
-    if (filter.seasonIds != null)
-      eventQuery = eventQuery.where('team_events.team_id', 'in', eb =>
-        eb
-          .selectFrom('season_teams')
-          .select('team_id')
-          .where('active', '=', true)
-          .where('season_id', 'in', filter.seasonIds!)
+    const seasonIds = filter.seasonIds
+    if (seasonIds != null)
+      eventQuery = eventQuery.where(eb =>
+        eb.or([
+          eb('team_events.season_id', 'in', seasonIds),
+          eb.and([
+            eb('team_events.season_id', 'is', null),
+            eb(
+              'team_events.team_id',
+              'in',
+              eb
+                .selectFrom('season_teams')
+                .select('team_id')
+                .where('active', '=', true)
+                .where('season_id', 'in', seasonIds)
+            )
+          ])
+        ])
       )
     if (filter.visible != null && !filter.visible.isAdmin)
       eventQuery = eventQuery.where('team_events.team_id', 'in', [

@@ -212,7 +212,12 @@ export interface EventHolds {
     practice: boolean
   }>
   teamHolds: Array<{ key: string; teamId: string; start: number; end: number }>
-  practiceDays: Array<{ teamId: string; date: string; timezone: string }>
+  practiceDays: Array<{
+    teamId: string
+    start: number
+    date: string
+    timezone: string
+  }>
 }
 
 export const EVENT_HOLD_MINUTES = 60
@@ -277,6 +282,7 @@ export async function teamEventHolds(
       if (row.event_type === 'practice')
         holds.practiceDays.push({
           teamId: row.team_id,
+          start,
           date: gameCalendarDay(row.start_at.toISOString(), row.timezone),
           timezone: row.timezone
         })

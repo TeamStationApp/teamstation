@@ -85,6 +85,34 @@ function spans(input: PracticeInput): string[][] {
   ])
 }
 describe('building weekly team practices', () => {
+  it('reserves a shared team’s dates separately in each selected season’s time zone', () => {
+    const tuesday = '2027-03-02'
+    const input = setup({
+      from: tuesday,
+      until: tuesday,
+      hours: hours([2], '00:00', '20:00')
+    })
+    const spring = input.seasons[0]
+    const west = 'America/New_York'
+    const other = { ...spring, id: 'other', timezone: west }
+    input.seasons.push(other)
+    input.fields[0].availability.hours = hours(undefined, '00:00', '23:59')
+    input.gameDaysByTimezone = {
+      UTC: { A: [tuesday] },
+      [west]: { A: [monday] }
+    }
+    const built = buildPractices(input)
+    expect(built.practices.map(p => p.seasonId)).deep.equals(['other'])
+    expect(practiceConflicts(input, built.practices)).deep.equals([])
+    // A new UTC practice after midnight on Tuesday still falls on Monday in New York.
+    delete input.gameDaysByTimezone
+    const utcOnly = buildPractices({ ...input, seasons: [spring] }).practices
+    const westernOnly = buildPractices({ ...input, seasons: [other] }).practices
+    expect(utcOnly[0].startAt).equals(tuesday + 'T00:00:00.000Z')
+    expect(practiceConflicts(input, [...utcOnly, ...westernOnly])).deep.equals(
+      []
+    )
+  })
   it('is deterministic, keeps its input intact and uses the chosen fields, length and half-hour grid', () => {
     const input = setup({ weekdayPractices: 2, weekendPractices: 1 })
     input.fields.unshift(field('not-selected'))
