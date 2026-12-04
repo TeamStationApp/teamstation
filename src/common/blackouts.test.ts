@@ -53,6 +53,25 @@ describe('timed blackout spans', () => {
       )
     ).deep.equals([])
   })
+  it('closes both occurrences of repeated clock labels and keeps the intervening open minutes', () => {
+    const day = '2027-11-07'
+    const close = (start: string, end: string): string[][] =>
+      timedBlackoutIntervals(
+        [{ date: day, start, end }],
+        'America/New_York',
+        day
+      ).map(span => [
+        new Date(span.start).toISOString(),
+        new Date(span.end).toISOString()
+      ])
+    expect(close('01:00', '01:30')).deep.equals([
+      ['2027-11-07T05:00:00.000Z', '2027-11-07T05:30:00.000Z'],
+      ['2027-11-07T06:00:00.000Z', '2027-11-07T06:30:00.000Z']
+    ])
+    expect(close('00:30', '02:30')).deep.equals([
+      ['2027-11-07T04:30:00.000Z', '2027-11-07T07:30:00.000Z']
+    ])
+  })
   it('subtracts overlapping, touching and covering spans without mutating open hours', () => {
     const open = [
       { start: 2, end: 12 },

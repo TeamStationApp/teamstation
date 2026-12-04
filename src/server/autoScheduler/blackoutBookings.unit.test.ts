@@ -68,3 +68,21 @@ it('sends field and participant holds for in-range spans and rechecks a season c
     'A team already plays at this time.'
   )
 })
+
+it('emits separate engine bookings for both occurrences of a closed half-hour', () => {
+  const date = '2027-11-07'
+  const diamond = field()
+  diamond.availability.timezone = 'America/New_York'
+  diamond.availability.timedBlackouts = [{ date, start: '01:00', end: '01:30' }]
+  const booked = blackoutBookings([diamond], [], date, date)
+  expect(
+    booked.map(b => [
+      new Date(b.start).toISOString(),
+      new Date(b.end).toISOString()
+    ])
+  ).deep.equals([
+    ['2027-11-07T05:00:00.000Z', '2027-11-07T05:30:00.000Z'],
+    ['2027-11-07T06:00:00.000Z', '2027-11-07T06:30:00.000Z']
+  ])
+  expect(new Set(booked.map(b => b.key)).size).equals(2)
+})

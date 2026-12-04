@@ -4,8 +4,10 @@ import type {
   EngineField,
   EngineSeason
 } from '../../common/autoScheduler/types'
-import type { TimedBlackout } from '../../common/blackouts'
-import { wallInstant } from '../../common/fieldAvailability'
+import {
+  type TimedBlackout,
+  timedBlackoutIntervals
+} from '../../common/blackouts'
 
 /** Timed closures expressed in the engine's existing field and team bookings. */
 export function blackoutBookings(
@@ -27,22 +29,22 @@ export function blackoutBookings(
   ): void {
     for (const span of spans) {
       if (span.date < from || span.date > until) continue
-      const start = wallInstant(span.date, span.start, zone)
-      const end = wallInstant(span.date, span.end, zone)
-      if (end <= start) continue
-      const key = `blackout:${owner}:${span.date}:${span.start}`
-      const existing = bookings.get(key)
-      if (existing != null) existing.end = Math.max(existing.end, end)
-      else
-        bookings.set(key, {
-          key,
-          start,
-          end,
-          size: null,
-          fieldId,
-          teamIds,
-          ...(fieldId === null ? { holdsManager: false } : {})
-        })
+      const intervals = timedBlackoutIntervals([span], zone, span.date)
+      for (const [index, { start, end }] of intervals.entries()) {
+        const key = `blackout:${owner}:${span.date}:${span.start}${index === 0 ? '' : ':' + start}`
+        const existing = bookings.get(key)
+        if (existing != null) existing.end = Math.max(existing.end, end)
+        else
+          bookings.set(key, {
+            key,
+            start,
+            end,
+            size: null,
+            fieldId,
+            teamIds,
+            ...(fieldId === null ? { holdsManager: false } : {})
+          })
+      }
     }
   }
   for (const field of fields) {

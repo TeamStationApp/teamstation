@@ -1,6 +1,7 @@
 import type { Interval } from './fieldAvailability'
 import { asCalendarDate, isRecord } from './groupCreation'
-import { wallInstant, wallMinutes } from './weeklyHours'
+import { wallMinutes } from './weeklyHours'
+import { zoneOffsets } from './zoneOffsets'
 
 /** A partial closure of one local calendar day. The end is exclusive. */
 export interface TimedBlackout {
@@ -54,13 +55,32 @@ export function timedBlackoutIntervals(
   timezone: string,
   date: string
 ): Interval[] {
-  return list
-    .filter(span => span.date === date)
-    .map(span => ({
-      start: wallInstant(date, span.start, timezone),
-      end: wallInstant(date, span.end, timezone)
-    }))
-    .filter(span => span.start < span.end)
+  const spans = list.filter(span => span.date === date)
+  if (spans.length === 0) return []
+  const midnight = Date.parse(date + 'T00:00:00Z')
+  const day = 86400000
+  // Intersect the requested wall times with each constant-offset period.
+  // Overlapping local times on a fall-back day have two real occurrences.
+  const offsets = zoneOffsets(timezone, midnight - day, midnight + 2 * day)
+  return spans.flatMap(span => {
+    const intervals: Interval[] = []
+    for (const [index, offset] of offsets.entries()) {
+      const origin = midnight - offset.offsetMinutes * 60000
+      const start = Math.max(
+        offset.fromUtc,
+        origin + wallMinutes(span.start) * 60000
+      )
+      const end = Math.min(
+        offsets[index + 1]?.fromUtc ?? midnight + 2 * day,
+        origin + wallMinutes(span.end) * 60000
+      )
+      if (start >= end) continue
+      const last = intervals.at(-1)
+      if (last?.end === start) last.end = end
+      else intervals.push({ start, end })
+    }
+    return intervals
+  })
 }
 
 /** Subtract half-open intervals, including overlapping or touching closures. */
