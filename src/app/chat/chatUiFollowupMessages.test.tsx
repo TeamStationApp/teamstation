@@ -160,6 +160,32 @@ async function press(
   await settleChatMessageActions()
 }
 
+/**
+ * The props the screen last gave its history list, read from the fiber of the
+ * list's scroll element.
+ */
+function historyListProps(): { initialScroll?: 'end' } {
+  interface Fiber {
+    memoizedProps?: { initialScroll?: 'end'; keyOf?: unknown }
+    return?: Fiber
+  }
+  const scroller = [...document.querySelectorAll<HTMLElement>('div')].find(
+    node => getComputedStyle(node).overflowY === 'auto'
+  )
+  expect(scroller, 'history scroll element').not.equals(undefined)
+  const key = Object.keys(scroller!).find(name =>
+    name.startsWith('__reactFiber$')
+  )!
+  let fiber = (scroller as unknown as Record<string, Fiber | undefined>)[key]
+  while (fiber != null) {
+    const props = fiber.memoizedProps
+    if (typeof props?.keyOf === 'function' && 'initialScroll' in props)
+      return props
+    fiber = fiber.return
+  }
+  throw Error('Rendered chat history list props unavailable')
+}
+
 function pointer(fine: boolean): void {
   Object.defineProperty(globalThis, 'matchMedia', {
     configurable: true,
@@ -3188,7 +3214,7 @@ describe('chat follow-up conversation message integration', function () {
     expect(getComputedStyle(row).backgroundColor).equals(before)
   })
 
-  it('takes the end target from the history list before a quote jump pages its original in', async function () {
+  it("keeps the history list's end target while a quote jump pages its original in", async function () {
     const engine = new FakeEngine()
     const original = safeMessage({
       id: 'msg_end_original',
@@ -3223,37 +3249,15 @@ describe('chat follow-up conversation message integration', function () {
       })
     // A follower opens at the live end, which the history list scrolls to.
     await screen(engine)
-    const scroller = [...document.querySelectorAll<HTMLElement>('div')].find(
-      node => getComputedStyle(node).overflowY === 'auto'
-    )!
-    const historyProps = (): { initialScroll?: 'end' } => {
-      interface Fiber {
-        memoizedProps?: { initialScroll?: 'end'; keyOf?: unknown }
-        return?: Fiber
-      }
-      const key = Object.keys(scroller).find(name =>
-        name.startsWith('__reactFiber$')
-      )!
-      let fiber = (scroller as unknown as Record<string, Fiber | undefined>)[
-        key
-      ]
-      while (fiber != null) {
-        const props = fiber.memoizedProps
-        if (typeof props?.keyOf === 'function' && 'initialScroll' in props)
-          return props
-        fiber = fiber.return
-      }
-      throw Error('Rendered chat history list props unavailable')
-    }
-    expect(historyProps().initialScroll).equals('end')
+    expect(historyListProps().initialScroll).equals('end')
     await press('Jump to the earlier message this replies to')
     expect(finish, 'The original is still paging in').not.equals(undefined)
-    // Android's list re-arms an end target on every data change while the
-    // reader sits at the end, and would pull the jump back to the end.
+    // A phone's list moves its scroll view to the top when the end target
+    // is taken from it. The jump's own scroll releases the target instead.
     expect(
-      historyProps().initialScroll,
-      'The jump owns the reader before its page lands'
-    ).equals(undefined)
+      historyListProps().initialScroll,
+      'A mounted list keeps its end target while the page lands'
+    ).equals('end')
     await act(async () => {
       finish?.({
         ...engine.current,
@@ -3263,8 +3267,41 @@ describe('chat follow-up conversation message integration', function () {
       })
       await wait()
     })
-    expect(historyProps().initialScroll).equals(undefined)
+    expect(historyListProps().initialScroll).equals('end')
     expect(document.body.textContent).contains('End original body')
+  })
+
+  it("keeps the history list's end target through a pinned row's jump", async function () {
+    const engine = new FakeEngine()
+    const older = safeMessage({
+      id: 'msg_pin_older',
+      seq: 1,
+      body: 'Pinned older body'
+    })
+    const newer = safeMessage({
+      id: 'msg_pin_newer',
+      seq: 2,
+      body: 'Pinned newer body'
+    })
+    engine.current = {
+      ...engine.current,
+      messages: [older, newer],
+      pins: [
+        { messageId: older.id, pinnedAt: '2027-04-01T17:00:00Z' },
+        { messageId: newer.id, pinnedAt: '2027-04-02T17:00:00Z' }
+      ]
+    }
+    await screen(engine)
+    expect(historyListProps().initialScroll).equals('end')
+    await press('Pinned messages: 2')
+    await press('Pinned older body', labelled('Pinned messages'))
+    expect(document.querySelector('[aria-label="Pinned messages"]')).equals(
+      null
+    )
+    expect(
+      historyListProps().initialScroll,
+      'A mounted list keeps its end target through the jump'
+    ).equals('end')
   })
 
   for (const [cancelAt, layoutBeforeResolution] of [

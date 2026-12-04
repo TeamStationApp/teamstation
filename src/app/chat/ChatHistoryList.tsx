@@ -73,6 +73,9 @@ export function ChatHistoryList<T>(
       scrollTo: options => {
         scroll()?.scrollTo({ x: 0, y: options.y, animated: options.animated })
       },
+      scrollToJump: options => {
+        scroll()?.scrollTo({ x: 0, y: options.y, animated: options.animated })
+      },
       scrollToEnd: options => {
         scroll()?.scrollToEnd(options)
       },

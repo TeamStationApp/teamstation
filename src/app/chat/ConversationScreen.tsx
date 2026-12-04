@@ -1693,10 +1693,6 @@ export function ConversationScreen(
       engine.view(conversationId) == null
     )
       return
-    // The jump places the reader from here on. Android's list re-arms its end
-    // target on each data change while the reader is at the end, and would
-    // pull the jump back to the end as its page and pinned row land.
-    initialScroll.current = undefined
     setJumpRetry(undefined)
     setResolvingJump(true)
     endJumpLanding(jumpLanding)
@@ -1788,7 +1784,7 @@ export function ConversationScreen(
         })
         jumpLanding.current = { target, timer: undefined }
         awaitJumpLanding()
-        scroller.current?.scrollTo({
+        scroller.current?.scrollToJump({
           y: target,
           animated: true
         })

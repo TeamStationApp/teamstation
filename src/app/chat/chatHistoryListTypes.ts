@@ -25,6 +25,12 @@ export interface ChatHistoryState {
 /** The history's scroll operations, the same on every platform. */
 export interface ChatHistoryHandle {
   scrollTo: (options: { y: number; animated?: boolean }) => void
+  /**
+   * Places the reader at a jump's target. A phone's list also drops the end
+   * target it opened with, so a later data change cannot pull the reader
+   * back to the end.
+   */
+  scrollToJump: (options: { y: number; animated?: boolean }) => void
   scrollToEnd: (options?: { animated?: boolean }) => void
   /** A row's own measured height, before the list's observer may report it. */
   reportRowHeight: (key: string, height: number) => void
