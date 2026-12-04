@@ -1,7 +1,10 @@
 import { expect } from 'chai'
 
-import { BlockedError } from '../../../core/result'
-import { defineHarness, type HarnessContext } from '../../../core/spec'
+import {
+  defineHarness,
+  type HarnessContext,
+  type StackControl
+} from '../../../core/spec'
 import {
   coachToken,
   controlOf,
@@ -16,18 +19,6 @@ import {
   teamDinner,
   WATCH_DIRECTIONS
 } from './mapEvent'
-
-/**
- * Event places and maps on a pool stack, whose server asks the stack's
- * Places stand-in (`e2e/core/placesStub.ts`, scripted per query through
- * `/__e2e/places`) and has no Maps web key, so the event page draws
- * OpenStreetMap (the old `src/app/googleProviderConsistency.e2e.ts`, E28
- * and E30's unconfigured case, on loopback servers). A venue search answers
- * from Google, a chosen place fills the address and keeps a typed venue
- * name, the event keeps both, and its map pans and gives Google directions.
- * With the stack's Maps key, the Google map and its failures are
- * `account/location/map-provider-live`.
- */
 
 /**
  * Records, in the page, each press, click, focus change and scroll from here
@@ -111,6 +102,95 @@ async function opened(ctx: HarnessContext): Promise<{
   }
 }
 
+interface UpstreamCounts {
+  google: number
+  photon: number
+}
+interface ProviderSearch {
+  provider: string
+  places: Array<{ name: string | null }>
+}
+interface ProviderEvent {
+  web: Awaited<ReturnType<HarnessContext['browser']>>
+  origin: string
+  team: string
+  event: string
+  address: string
+  control: StackControl
+  search: (query: string) => Promise<ProviderSearch>
+  location: () => Promise<Response>
+}
+
+async function configureUpstreams(
+  control: StackControl,
+  mode: 'fail' | 'answer' | 'empty',
+  reset = false
+): Promise<UpstreamCounts> {
+  return (await control.call('PUT', 'map-providers', {
+    mode,
+    reset
+  })) as UpstreamCounts
+}
+async function upstreamCounts(control: StackControl): Promise<UpstreamCounts> {
+  return (await control.call('GET', 'map-providers')) as UpstreamCounts
+}
+
+/** A distinct address gives this run its own persistent Photon cache entry. */
+async function providerEvent(
+  ctx: HarnessContext,
+  mode: 'answer' | 'fail'
+): Promise<ProviderEvent> {
+  const { web, origin, team, token } = await opened(ctx)
+  const control = controlOf(ctx)
+  await configureUpstreams(control, mode, true)
+  const address = '1 Demo Way, ' + team
+  const event = await teamDinner(
+    ctx,
+    token,
+    team,
+    '2037-04-10T18:00:00.000Z',
+    address
+  )
+  const request = async (path: string): Promise<Response> =>
+    await fetch(origin + '/api/v1' + path, {
+      headers: { authorization: 'Bearer ' + token }
+    })
+  const search = async (query: string): Promise<ProviderSearch> => {
+    const response = await request(
+      '/locations?kind=venue&query=' + encodeURIComponent(query)
+    )
+    expect(response.status).equals(200)
+    return await response.json()
+  }
+  const location = async (): Promise<Response> =>
+    await request('/events/' + encodeURIComponent(event) + '/location')
+  return { web, origin, team, event, address, control, search, location }
+}
+
+/** Return the isolated stack to its starting provider settings even if a check fails. */
+function withProviders(
+  profile: 'keyless' | 'unconfigured' | 'keyed',
+  check: (ctx: HarnessContext) => Promise<void>
+): (ctx: HarnessContext) => Promise<void> {
+  return async ctx => {
+    const control = controlOf(ctx)
+    const set = async (value: string): Promise<void> => {
+      const result = await control.call('PUT', 'map-providers/profile', value)
+      if (result.changed === true) await control.restartApi()
+    }
+    try {
+      if (profile !== 'keyed') await set(profile)
+      await check(ctx)
+    } finally {
+      try {
+        await control.call('PUT', 'map-providers', null)
+      } finally {
+        if (profile !== 'keyed') await set('restore')
+      }
+    }
+  }
+}
+
 export default defineHarness({
   id: 'account/location/map-provider',
   title:
@@ -129,20 +209,20 @@ export default defineHarness({
   ],
   stack: 'isolated',
   fixtures: ['team-with-roster'],
-  exclusive: false,
+  exclusive: true,
   surfaces: {
     'web-chromium': { devices: [], browser: { role: 'browser', needs: [] } }
   },
-  services: [],
+  services: ['google-maps'],
   apps: [],
-  secrets: [],
+  secrets: ['googleMaps'],
   costUsd: 0,
   minutes: 5,
   guards: [],
   faults: [],
   manual: false,
   scenarios: {
-    'google-search-keeps-venue': async ctx => {
+    'google-search-keeps-venue': withProviders('keyless', async ctx => {
       const control = controlOf(ctx)
       for (const query of ['Harbor', 'Demo Way'])
         await scriptPlace(control, query, HARBOR)
@@ -231,8 +311,8 @@ export default defineHarness({
       })
       expect(empty.provider).equals('google')
       expect(empty.places).deep.equals([])
-    },
-    'map-without-key': async ctx => {
+    }),
+    'map-without-key': withProviders('keyless', async ctx => {
       const control = controlOf(ctx)
       await scriptPlace(control, '1 Demo Way, Demo City', HARBOR)
       await scriptPlace(control, 'Harbor', HARBOR)
@@ -261,21 +341,110 @@ export default defineHarness({
       await ctx.checkpoint('settings-search', {
         expect: [{ text: 'Powered by Google' }, { text: 'Harbor Field' }]
       })
-    },
-    'places-unconfigured': async () => {
-      throw new BlockedError(
-        "needs a stack whose server has no Google Places key, to see the event map make no Places call (old E30-unconfigured's stub.calls = 0): a pool stack's server always has the Places stand-in"
+    }),
+    'places-unconfigured': withProviders('unconfigured', async ctx => {
+      const { web, origin, event, location, control } = await providerEvent(
+        ctx,
+        'answer'
       )
-    },
-    'google-failure-falls-back': async () => {
-      throw new BlockedError(
-        'waiting on lane 0: the Places stand-in needs a failure mode (an answer of 500 for every request) and the stack a geocoder (Photon) stand-in that counts its calls, for the old E29: a failed Google search falls back to OpenStreetMap, the event geocodes through Photon (latitude 35), Google again once it answers (34), the cached Photon point kept, and a 404 with no Photon call when Google finds nothing'
+      const response = await location()
+      expect(response.status).equals(200)
+      const point = await response.json()
+      expect(point.latitude).equals(35)
+      expect(point).not.to.have.property('googleMapsApiKey')
+      await openMap(web, origin, event)
+      await mapProvider(web.page, 'openstreetmap')
+      await pan(web)
+      await directions(web)
+      expect(await upstreamCounts(control)).deep.equals({
+        google: 0,
+        photon: 1
+      })
+    }),
+    'google-failure-falls-back': withProviders('keyed', async ctx => {
+      const { web, origin, team, event, address, control, search, location } =
+        await providerEvent(ctx, 'fail')
+      const suggested = await search('Harbor ' + team)
+      expect(suggested.provider).equals('openstreetmap')
+      expect(suggested.places.map(p => p.name)).includes('Harbor Field')
+      expect(await upstreamCounts(control)).deep.equals({
+        google: 1,
+        photon: 1
+      })
+      const fallback = await location()
+      expect(fallback.status).equals(200)
+      expect((await fallback.json()).latitude).equals(35)
+      expect(await upstreamCounts(control)).deep.equals({
+        google: 2,
+        photon: 2
+      })
+      await web.m.openLink({
+        link:
+          origin + '/groups/team/' + encodeURIComponent(team) + '/create-game'
+      })
+      await web.m.assertVisible({ text: 'Other', timeout: 20000 })
+      await web.m.tapOn({ text: 'Other' })
+      await fill(web.m, 'Venue name (optional)', 'Harbor ' + team)
+      await web.m.assertVisible({
+        text: '© OpenStreetMap contributors',
+        timeout: 20000
+      })
+      await web.m.tapOn({ text: 'Choose Harbor Field' })
+      await openMap(web, origin, event)
+      await mapProvider(web.page, 'google')
+      const before = await configureUpstreams(control, 'answer')
+      const recovered = await location()
+      expect(recovered.status).equals(200)
+      expect((await recovered.json()).latitude).equals(34)
+      const saved = await control.sql(
+        'SELECT latitude FROM event_geocodes WHERE address=$1',
+        [address.toLowerCase()]
       )
-    },
-    'no-photon-when-google-answers': async () => {
-      throw new BlockedError(
-        "waiting on lane 0: the stack's geocoder (Photon) stand-in must count its calls, for the old E28's photonCalls = 0 after a Google search, a Google map and an empty Google answer"
-      )
-    }
+      expect(saved.rows.map(row => Number(row.latitude))).deep.equals([35])
+      expect(await upstreamCounts(control)).deep.equals({
+        google: before.google + 1,
+        photon: before.photon
+      })
+      const empty = await configureUpstreams(control, 'empty')
+      expect((await location()).status).equals(404)
+      expect(await upstreamCounts(control)).deep.equals({
+        google: empty.google + 1,
+        photon: empty.photon
+      })
+      await web.m.openLink({
+        link: origin + '/games/' + encodeURIComponent(event)
+      })
+      await web.m.assertVisible({
+        text: 'The address could not be located.*',
+        timeout: 20000
+      })
+    }),
+    'no-photon-when-google-answers': withProviders('keyed', async ctx => {
+      const { web, origin, team, event, control, search, location } =
+        await providerEvent(ctx, 'answer')
+      const answer = await search('Harbor ' + team)
+      expect(answer.provider).equals('google')
+      expect(answer.places.map(p => p.name)).includes('Harbor Field')
+      const point = await location()
+      expect(point.status).equals(200)
+      expect((await point.json()).latitude).equals(34)
+      expect(await upstreamCounts(control)).deep.equals({
+        google: 2,
+        photon: 0
+      })
+      await openMap(web, origin, event)
+      await mapProvider(web.page, 'google')
+      await pan(web)
+      await directions(web)
+      const before = await configureUpstreams(control, 'empty')
+      expect(before.photon).equals(0)
+      const absent = await search('No match ' + team)
+      expect(absent.provider).equals('google')
+      expect(absent.places).deep.equals([])
+      expect(await upstreamCounts(control)).deep.equals({
+        google: before.google + 1,
+        photon: 0
+      })
+    })
   }
 })

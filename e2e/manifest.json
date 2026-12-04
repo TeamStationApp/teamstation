@@ -157,7 +157,7 @@
       "fixtures": [
         "team-with-roster"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "web-chromium": {
           "devices": [],
@@ -167,9 +167,13 @@
           }
         }
       },
-      "services": [],
+      "services": [
+        "google-maps"
+      ],
       "apps": [],
-      "secrets": [],
+      "secrets": [
+        "googleMaps"
+      ],
       "costUsd": 0,
       "minutes": 5,
       "guards": [],
@@ -197,7 +201,7 @@
       "fixtures": [
         "team-with-roster"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "web-chromium": {
           "devices": [],
@@ -207,9 +211,13 @@
           }
         }
       },
-      "services": [],
+      "services": [
+        "google-maps"
+      ],
       "apps": [],
-      "secrets": [],
+      "secrets": [
+        "googleMaps"
+      ],
       "costUsd": 0,
       "minutes": 5,
       "guards": [],
@@ -237,7 +245,7 @@
       "fixtures": [
         "team-with-roster"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "web-chromium": {
           "devices": [],
@@ -247,9 +255,13 @@
           }
         }
       },
-      "services": [],
+      "services": [
+        "google-maps"
+      ],
       "apps": [],
-      "secrets": [],
+      "secrets": [
+        "googleMaps"
+      ],
       "costUsd": 0,
       "minutes": 5,
       "guards": [],
@@ -277,7 +289,7 @@
       "fixtures": [
         "team-with-roster"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "web-chromium": {
           "devices": [],
@@ -287,9 +299,13 @@
           }
         }
       },
-      "services": [],
+      "services": [
+        "google-maps"
+      ],
       "apps": [],
-      "secrets": [],
+      "secrets": [
+        "googleMaps"
+      ],
       "costUsd": 0,
       "minutes": 5,
       "guards": [],
@@ -317,7 +333,7 @@
       "fixtures": [
         "team-with-roster"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "web-chromium": {
           "devices": [],
@@ -327,9 +343,13 @@
           }
         }
       },
-      "services": [],
+      "services": [
+        "google-maps"
+      ],
       "apps": [],
-      "secrets": [],
+      "secrets": [
+        "googleMaps"
+      ],
       "costUsd": 0,
       "minutes": 5,
       "guards": [],
@@ -34721,6 +34741,162 @@
       "manual": false,
       "spec": "schedule/league/teams-card",
       "file": "e2e/tests/schedule/league/teams-card.e2e.ts"
+    },
+    {
+      "id": "schedule/practices/build#game-on-practice-warning",
+      "title": "Build and publish season practices around games, other practices and head coaches",
+      "kind": "e2e",
+      "stack": "isolated",
+      "fixtures": [
+        "auto-scheduler-season"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [
+        "push-capture"
+      ],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "covers": [
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/PracticePreviewScreen.tsx",
+        "src/server/autoScheduler/practices.ts",
+        "src/server/venues/occupancy.ts",
+        "src/server/venues/fieldWarnings.ts",
+        "src/app/screens/EventInfoTab.tsx"
+      ],
+      "spec": "schedule/practices/build",
+      "file": "e2e/tests/schedule/practices/build.e2e.ts"
+    },
+    {
+      "id": "schedule/practices/build#head-coach-across-leagues",
+      "title": "Build and publish season practices around games, other practices and head coaches",
+      "kind": "e2e",
+      "stack": "isolated",
+      "fixtures": [
+        "auto-scheduler-season"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [
+        "push-capture"
+      ],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "covers": [
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/PracticePreviewScreen.tsx",
+        "src/server/autoScheduler/practices.ts",
+        "src/server/venues/occupancy.ts",
+        "src/server/venues/fieldWarnings.ts",
+        "src/app/screens/EventInfoTab.tsx"
+      ],
+      "spec": "schedule/practices/build",
+      "file": "e2e/tests/schedule/practices/build.e2e.ts"
+    },
+    {
+      "id": "schedule/practices/build#publish-and-shortfalls",
+      "title": "Build and publish season practices around games, other practices and head coaches",
+      "kind": "e2e",
+      "stack": "isolated",
+      "fixtures": [
+        "auto-scheduler-season"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [
+        "push-capture"
+      ],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "covers": [
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/PracticePreviewScreen.tsx",
+        "src/server/autoScheduler/practices.ts",
+        "src/server/venues/occupancy.ts",
+        "src/server/venues/fieldWarnings.ts",
+        "src/app/screens/EventInfoTab.tsx"
+      ],
+      "spec": "schedule/practices/build",
+      "file": "e2e/tests/schedule/practices/build.e2e.ts"
+    },
+    {
+      "id": "schedule/practices/build#same-night-and-rotation",
+      "title": "Build and publish season practices around games, other practices and head coaches",
+      "kind": "e2e",
+      "stack": "isolated",
+      "fixtures": [
+        "auto-scheduler-season"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [
+        "push-capture"
+      ],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "covers": [
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/PracticePreviewScreen.tsx",
+        "src/server/autoScheduler/practices.ts",
+        "src/server/venues/occupancy.ts",
+        "src/server/venues/fieldWarnings.ts",
+        "src/app/screens/EventInfoTab.tsx"
+      ],
+      "spec": "schedule/practices/build",
+      "file": "e2e/tests/schedule/practices/build.e2e.ts"
     },
     {
       "id": "schedule/practices/settings#blocks-and-blackouts",

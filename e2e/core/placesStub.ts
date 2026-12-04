@@ -36,7 +36,7 @@ export type PlacesOverride = (
   method: string,
   path: string,
   body: unknown
-) => unknown
+) => { status: number; body: unknown } | undefined
 
 /**
  * Google's Places answers from `file`, and, with `jev`, the Jev stand-in's
@@ -66,9 +66,9 @@ export async function startPlacesStub(
     const reply = (body: unknown): void => {
       const method = req.method ?? 'GET'
       const path = req.url ?? '/'
-      const answer =
-        override?.(method, path, body) ?? placesAnswer(answers, method, path)
-      res.writeHead(answer == null ? 404 : 200, {
+      const custom = override?.(method, path, body)
+      const answer = custom?.body ?? placesAnswer(answers, method, path)
+      res.writeHead(custom?.status ?? (answer == null ? 404 : 200), {
         'content-type': 'application/json'
       })
       res.end(JSON.stringify(answer ?? { error: 'not found' }))

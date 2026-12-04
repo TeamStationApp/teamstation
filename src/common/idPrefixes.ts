@@ -41,6 +41,7 @@ export const idPrefixes = {
   rateEvent: 'rte',
   reelPlacement: 'srp',
   scopeRole: 'rol',
+  practicePreview: 'ppv',
   schedulePreview: 'spv',
   season: 'sea',
   seasonMember: 'smb',
