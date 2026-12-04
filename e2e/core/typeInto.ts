@@ -300,7 +300,12 @@ export interface TypingTiming extends FocusTiming {
   slowTypingMs?: number
   /** On a cloud phone, for the field to read back what was typed; CLOUD_READ_BACK_MS by default. */
   readBackMs?: number
+  /** For the focused field and the keyboard to stop moving; STILL_MS by default. */
+  stillMs?: number
 }
+
+/** How long a focused field and its keyboard may go on moving before typing starts anyway. */
+export const STILL_MS = 2000
 
 /** A node as the normalized tree gives it, as far as focus goes. */
 export interface FocusNode {
@@ -308,6 +313,8 @@ export interface FocusNode {
   text?: string
   accessibilityText?: string
   focused?: boolean
+  type?: string
+  bounds?: { x: number; y: number; width: number; height: number }
   children?: FocusNode[]
 }
 
@@ -435,7 +442,7 @@ async function tapUncovered(device: any, selector: object): Promise<void> {
 async function focusField(
   device: any,
   field: FieldRef,
-  timing: Required<FocusTiming>
+  timing: Required<FocusTiming> & Pick<TypingTiming, 'stillMs'>
 ): Promise<void> {
   const byId = ((await treeOf(device)) ?? []).some(node => node.id === field.id)
   const selector = byId ? { id: field.id } : { text: field.name }
@@ -447,11 +454,44 @@ async function focusField(
         node.text === field.name
   for (let tap = 1; tap <= 2; tap++) {
     await tapUncovered(device, selector)
-    if ((await focusOf(device, isField, timing)) !== 'elsewhere') return
+    if ((await focusOf(device, isField, timing)) !== 'elsewhere') {
+      await holdStill(device, isField, timing.stillMs ?? STILL_MS)
+      return
+    }
   }
   throw new Error(
     `${field.name} never took focus: another field kept it after two taps`
   )
+}
+
+/**
+ * Waits, up to `ms`, for the field and the keyboard to be where they were a
+ * look before. A keyboard coming up lifts the view under it, and on iOS 27
+ * keys typed while it rises are lost after the first ("e2e+team" read back
+ * "eteam"). Where the tree has neither, there is nothing to wait for.
+ */
+async function holdStill(
+  device: any,
+  isField: (node: FocusNode) => boolean,
+  ms: number
+): Promise<void> {
+  const where = async (): Promise<string | undefined> => {
+    const nodes = await treeOf(device)
+    const moving = (nodes ?? []).filter(
+      node => node.bounds != null && (isField(node) || node.type === 'Keyboard')
+    )
+    return moving.length === 0
+      ? undefined
+      : JSON.stringify(moving.map(node => node.bounds))
+  }
+  const until = Date.now() + ms
+  let last = await where()
+  while (last != null && Date.now() < until) {
+    await wait(100)
+    const now = await where()
+    if (now === last) return
+    last = now
+  }
 }
 
 /** maestro-d's refusal to type when no keyboard came up and nothing took focus. */
@@ -469,7 +509,7 @@ async function writeField(
   field: FieldRef,
   text: string,
   slow: SlowTyping | undefined,
-  timing: Required<FocusTiming>,
+  timing: Required<FocusTiming> & Pick<TypingTiming, 'stillMs'>,
   beforeTyping?: () => Promise<void>
 ): Promise<void> {
   const once = async (): Promise<void> => {
@@ -662,6 +702,7 @@ export async function typeIntoField(
     anyFocusMs: 500,
     slowTypingMs: SLOW_TYPING_MS,
     readBackMs: CLOUD_READ_BACK_MS,
+    stillMs: STILL_MS,
     ...focus
   }
   const readBack = async (): Promise<string | undefined> =>

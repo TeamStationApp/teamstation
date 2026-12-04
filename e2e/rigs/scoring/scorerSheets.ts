@@ -86,7 +86,9 @@ export const timing = {
   /** With no node reporting focus (iOS, the web), for the tree to report any. */
   anyFocus: 500,
   /** For a typed field's value to read back as typed. */
-  readBack: 1500
+  readBack: 1500,
+  /** For a pressed field to stop moving while the keyboard lifts its sheet. */
+  still: 2000
 }
 
 export const pause = async (ms = timing.step): Promise<void> => {
@@ -473,19 +475,45 @@ export function scorerOn(
   const fieldNamed = (node: Node, label: string): boolean =>
     (textOf(node) === label || node.id === label) &&
     /TextField|EditText|textbox/i.test(node.type ?? 'TextField')
+  /** The field `label` where the tree draws it now. */
+  const fieldOf = async (label: string): Promise<Node | undefined> =>
+    (await nodes()).filter(node => fieldNamed(node, label)).at(-1)
   /**
-   * Presses the field and, where the tree reports focus, waits for it to
-   * hold it: a focus move a Return started can still be under way, and
-   * text typed then goes to the field losing focus.
+   * Waits for the field to stop moving, up to `timing.still`: a keyboard
+   * that comes up lifts the sheet under it (the Create Player sheet rises
+   * about 95 points on iOS 27), and keys typed while it rises are dropped
+   * ("Jose" read back "Jse").
    */
-  const focus = async (field: Node, label: string): Promise<void> => {
+  const still = async (label: string): Promise<void> => {
+    const where = async (): Promise<string> =>
+      JSON.stringify((await fieldOf(label))?.bounds)
+    const until = Date.now() + timing.still
+    let last = await where()
+    while (Date.now() < until) {
+      await pause(Math.min(timing.step, 100))
+      const now = await where()
+      if (now === last) return
+      last = now
+    }
+  }
+  /**
+   * Presses the field where it is drawn now, waits for it to hold still
+   * and, where the tree reports focus, to hold focus: a focus move a Return
+   * started can still be under way, and text typed then goes to the field
+   * losing focus. A press at where the field was before the keyboard
+   * lifted the sheet lands on the field below it.
+   */
+  const focus = async (label: string): Promise<void> => {
     const holds = (node: FocusNode): boolean => fieldNamed(node, label)
     const focusTiming = {
       focusMs: timing.focus,
       anyFocusMs: timing.anyFocus
     }
     for (let press = 1; press <= 2; press++) {
+      const field = await fieldOf(label)
+      if (field?.bounds == null) throw new Error(`No field ${label}`)
       await centre(field)
+      await still(label)
       if ((await focusOf(m, holds, focusTiming)) !== 'elsewhere') return
     }
     throw new Error(`${label} never took focus: another field kept it`)
@@ -507,12 +535,8 @@ export function scorerOn(
     }
   }
   /** Clears the field and types `value`, once it holds focus. */
-  const write = async (
-    field: Node,
-    label: string,
-    value: string
-  ): Promise<void> => {
-    await focus(field, label)
+  const write = async (label: string, value: string): Promise<void> => {
+    await focus(label)
     await m.eraseText({ characters: 200 })
     if (value !== '') await m.inputText({ text: value })
   }
@@ -530,29 +554,24 @@ export function scorerOn(
     for (const [name, held] of before) {
       const now = after?.get(name)
       if (name === label || now == null || now === held) continue
-      const stray = (await nodes())
-        .filter(node => fieldNamed(node, name))
-        .at(-1)
-      if (stray?.bounds == null)
+      if ((await fieldOf(name))?.bounds == null)
         throw new Error(
           `${name} went from ${JSON.stringify(held)} to ${JSON.stringify(now)} while typing ${label}`
         )
-      await write(stray, name, held)
+      await write(name, held)
     }
   }
   /**
    * Replaces what the field holds with `value`, typed whole, and where the
    * surface reads a field back, checks it. A miss is typed again one key
-   * at a time (`typeKeys`, at most SLOW_TYPING_MS): the app's controlled
-   * field drops the keys of a whole string that arrive while it redraws
-   * ("Jose" read back "Je"). Text that strayed into another field is put
-   * back after each try.
+   * at a time (`typeKeys`, at most SLOW_TYPING_MS): a field can drop the
+   * keys of a whole string that arrive while it redraws. Each try presses
+   * the field where it is then (`focus`). Text that strayed into another
+   * field is put back after each try.
    */
   const input = async (label: string, value: string): Promise<void> => {
-    const field = (await nodes()).filter(node => fieldNamed(node, label)).at(-1)
-    if (field?.bounds == null) throw new Error(`No field ${label}`)
     for (let attempt = 1; attempt <= 2; attempt++) {
-      await focus(field, label)
+      await focus(label)
       const before = await readTextFields(m)
       await m.eraseText({ characters: 200 })
       if (value !== '') {

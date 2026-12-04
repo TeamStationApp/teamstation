@@ -97,14 +97,18 @@ const PLAYER_FIELDS = ['First Name', 'Last Name', 'Jersey Number']
  * is left out of the normalized tree. A field in `redraws` drops the keys
  * of a whole string that arrive while it redraws after the first: it keeps
  * the first and last of them ("Jose" reads "Je"), and each key typed on
- * its own.
+ * its own. With `lifts` the keyboard lifts the sheet once a field first
+ * takes focus, as iOS 27's does: each look at the tree finds the fields
+ * 20 higher, until they are 60 up (one field's place), and keys typed
+ * while it is still rising are dropped but the first.
  */
 function playerSheet({
   deaf = [] as string[],
   unlisted = [] as string[],
   redraws = [] as string[],
   reportsFocus = false,
-  focusLags = 0
+  focusLags = 0,
+  lifts = false
 } = {}): { m: any; values: Record<string, string>; steps: unknown[][] } {
   const steps: unknown[][] = []
   const values: Record<string, string> = Object.fromEntries(
@@ -113,10 +117,15 @@ function playerSheet({
   let focused: string | undefined
   let losing: string | undefined
   let lag = 0
-  const y = (index: number): number => 100 + index * 60
+  // Looks at the tree since the keyboard came up; none while it is down.
+  let looks: number | undefined
+  const rising = (): boolean => looks != null && looks < 3
+  const y = (index: number): number =>
+    100 + index * 60 - Math.min(60, 20 * (looks ?? 0))
   const m = {
     hierarchy: async (): Promise<Node> => {
       if (lag > 0) lag--
+      if (looks != null) looks++
       return screen([
         ...PLAYER_FIELDS.flatMap((name, index): Node[] =>
           unlisted.includes(name)
@@ -156,6 +165,7 @@ function playerSheet({
         (_, index) => at >= y(index) && at < y(index) + 40
       )
       lag = focusLags
+      if (lifts && focused != null && looks == null) looks = 0
     },
     pressKey: async (key: string) => {
       steps.push(['pressKey', key])
@@ -172,6 +182,10 @@ function playerSheet({
       const target = losing ?? focused
       losing = undefined
       if (target == null || deaf.includes(target)) return
+      if (rising()) {
+        values[target] += text[0]
+        return
+      }
       values[target] +=
         redraws.includes(target) && text.length > 2
           ? text[0] + text[text.length - 1]
@@ -437,6 +451,30 @@ describe('scorerSheets', function () {
       row[0] === 'inputText' ? [(row[1] as { text: string }).text] : []
     )
     expect(typed).deep.equals(['Jose', 'J', 'o', 's', 'e'])
+  })
+
+  it('types where a field is once the keyboard has lifted the sheet, and only once it holds still', async function () {
+    const { m, values, steps } = playerSheet({ lifts: true })
+    const s = scorerOn(m, 'ios-app', 'https://stack.example.test', artifact)
+    await s.input('First Name', 'Jose')
+    // Typed whole after the sheet stopped rising: no key dropped, and
+    // nothing went to Last Name, which rose into First Name's old place.
+    expect(values).deep.equals({
+      'First Name': 'Jose',
+      'Last Name': '',
+      'Jersey Number': ''
+    })
+    const typed = steps.flatMap(row =>
+      row[0] === 'inputText' ? [(row[1] as { text: string }).text] : []
+    )
+    expect(typed).deep.equals(['Jose'])
+    // The next field is pressed where it is now, 60 up.
+    await s.input('Last Name', 'Lopez')
+    expect(values['Last Name']).equals('Lopez')
+    expect(steps.filter(row => row[0] === 'tapOn').at(-1)).deep.equals([
+      'tapOn',
+      { point: '110,120' }
+    ])
   })
 
   it('fails naming a field that typing changed and that cannot be found to put back', async function () {
