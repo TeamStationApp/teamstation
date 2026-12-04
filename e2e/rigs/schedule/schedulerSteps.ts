@@ -62,7 +62,7 @@ export const FIELD_ONE_HOURS = [
 ]
 export const DIVISION_STARTS_ON = '2027-03-01'
 export const DIVISION_ENDS_ON = '2027-07-31'
-/** The Regular season's windows as the setup stage holds them. */
+/** The Regular division's windows as the setup stage holds them. */
 export const DIVISION_A_WINDOWS = [
   {
     from: DIVISION_STARTS_ON,

@@ -49,11 +49,11 @@ export async function resolveOpponent(
 ): Promise<ResolvedOpponent> {
   const { divisionTeams, known } = options
   const wantedName = teamNameKey(rawName)
-  const inSeason = divisionTeams.find(
+  const inDivision = divisionTeams.find(
     other => teamNameKey(other.name) === wantedName
   )
-  if (inSeason != null) {
-    return { id: inSeason.id, name: inSeason.name, found: 'division' }
+  if (inDivision != null) {
+    return { id: inDivision.id, name: inDivision.name, found: 'division' }
   }
 
   const held = known?.get(wantedName)

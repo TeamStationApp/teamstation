@@ -78,7 +78,7 @@ async function localToField(ctx: HarnessContext): Promise<void> {
     'time zone'
   ]
   expect(await storedZone(stage, ids.playoffs)).equals('UTC')
-  // The Regular season holds America/New_York; the playoffs, the UTC default.
+  // The Regular division holds America/New_York; the playoffs, the UTC default.
   await visit(paths.division(ids.division))
   await pageHolds(web, names.regular)
   await pageHolds(web, LOCAL)
@@ -125,7 +125,7 @@ async function localToField(ctx: HarnessContext): Promise<void> {
   })
 }
 
-/** F2b, from the `setup` stage with the Regular season forced to UTC. */
+/** F2b, from the `setup` stage with the Regular division forced to UTC. */
 async function builtInFieldTime(ctx: HarnessContext): Promise<void> {
   const stage = await openStageWeb(ctx, 'setup', {
     emulation: { timeZone: VIEWER }

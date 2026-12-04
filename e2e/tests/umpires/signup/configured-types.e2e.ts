@@ -130,7 +130,7 @@ export default defineHarness({
     },
 
     // A coach of the playoffs division only (no membership, role or roster
-    // in the regular season) signs up for a regular-season game (#345).
+    // in the regular division) signs up for a regular-season game (#345).
     'division-coach': async ctx => {
       const world = await ctx.fixture('umpire-league')
       const { ids, accounts } = world

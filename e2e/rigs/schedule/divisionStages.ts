@@ -19,7 +19,7 @@ export const WORLD = 'auto-scheduler-division'
  * The start states (`src/server/dev/fixtures/autoSchedulerDivision.ts`):
  * `base` (the league, its Regular and Playoffs divisions, G1), `park` (+ Example
  * Park claimed), `fields` (+ Field 1), `games` (+ G1 and a second game on
- * Field 1) and `setup` (+ exhibition teams, the Regular season's settings and
+ * Field 1) and `setup` (+ exhibition teams, the Regular division's settings and
  * the league's setup). The legacy full pass called them E0, E2, E3, E5, E7.
  */
 export type Stage = 'base' | 'park' | 'fields' | 'games' | 'setup'

@@ -50,7 +50,7 @@ const NO_MEDIA = {
 
 /**
  * What Tess answers about on a phone: the admin's Demo Hawks, in Demo League
- * A's Demo Regular season, with six finals against Demo Eagles, the May 3
+ * A's Demo Regular division, with six finals against Demo Eagles, the May 3
  * game and one still to play; Tony Gwynn plays short for Demo Hawks, and
  * Ozzie Smith for Demo Visitors, a team the admin cannot see. The admin
  * umpires in the league, so the header has its button. The names are the

@@ -153,7 +153,7 @@ async function main(): Promise<void> {
       })
       .execute()
 
-    // ...a member of the Regular season, and following League A.
+    // ...a member of the Regular division, and following League A.
     await db
       .insertInto('division_members')
       .values({

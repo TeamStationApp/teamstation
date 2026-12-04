@@ -10,6 +10,7 @@ import type { Migration } from '../runner'
  * (`audit_log.before`/`after`, the idempotency replays, Tess's messages and
  * analytics) stays as written. Ids keep their `sea_` prefix. A Tess change
  * still pending names 1.x paths, so it is expired; `down` leaves it expired.
+ * The chat triggers it drops and makes again keep the firing mode each had.
  * `up` fails if any season-named object is left.
  */
 export const migration134SeasonsToDivisions: Migration = {
@@ -17,6 +18,21 @@ export const migration134SeasonsToDivisions: Migration = {
   up: `
 -- One transaction writes many rows: the bell hears about them once, never.
 select set_config('teamstation.badge_notices_held', 'on', true);
+
+-- The chat triggers made again below keep the firing mode each has now.
+create temp table chat_trigger_modes as
+  select m.table_name, m.name, t.tgenabled as enabled
+  from (values
+    ('season_members', 'chat_dirty_season_members', 'division_members', 'chat_dirty_division_members'),
+    ('season_members', 'chat_dirty_season_members_update', 'division_members', 'chat_dirty_division_members_update'),
+    ('season_teams', 'chat_dirty_season_teams', 'division_teams', 'chat_dirty_division_teams'),
+    ('season_teams', 'chat_dirty_season_teams_update', 'division_teams', 'chat_dirty_division_teams_update'),
+    ('seasons', 'chat_dirty_seasons', 'divisions', 'chat_dirty_divisions'),
+    ('seasons', 'chat_dirty_seasons_update', 'divisions', 'chat_dirty_divisions_update')
+  ) as m(old_table, old_name, table_name, name)
+  join pg_class c on c.relname = m.old_table
+  join pg_namespace n on n.oid = c.relnamespace and n.nspname = 'public'
+  join pg_trigger t on t.tgrelid = c.oid and t.tgname = m.old_name;
 
 -- Checks and triggers that name the stored value or the old columns go first.
 alter table chat_conversations drop constraint chat_conversations_kind_check;
@@ -184,7 +200,7 @@ update user_api_keys set permissions = array_replace(array_replace(permissions, 
 update leagues set umpire_sort = array_replace(array_replace(array_replace(array_replace(umpire_sort, 'season', 'division'), 'seasonPriority', 'divisionPriority'), '-season', '-division'), '-seasonPriority', '-divisionPriority') where umpire_sort && array['season', 'seasonPriority', '-season', '-seasonPriority'];
 
 -- JSON live code reads; historical JSON stays as written.
-update group_requests set terms = replace(replace(replace(replace(terms::text, '"seasonId":', '"divisionId":'), '"hostSeasonIds":', '"hostDivisionIds":'), '"kind": "season"', '"kind": "division"'), '"season:sea_', '"division:sea_')::jsonb where terms::text ilike '%season%';
+update group_requests set terms = replace(replace(replace(replace(replace(terms::text, '"seasonId":', '"divisionId":'), '"hostSeasonIds":', '"hostDivisionIds":'), '"kind": "season"', '"kind": "division"'), '"season:sea_', '"division:sea_'), 'Changing a season’s league', 'Changing a division’s league')::jsonb where terms::text ilike '%season%';
 update notification_events set metadata = replace(replace(replace(metadata::text, '"seasonId":', '"divisionId":'), '"kind": "season"', '"kind": "division"'), '"season:sea_', '"division:sea_')::jsonb where metadata::text ilike '%season%';
 update schedule_previews set input = replace(replace(input::text, '"seasons":', '"divisions":'), '"seasonId":', '"divisionId":')::jsonb where input::text ilike '%season%';
 update schedule_previews set options = replace(options::text, '"seasonId":', '"divisionId":')::jsonb where options::text ilike '%season%';
@@ -239,6 +255,22 @@ begin
 end $function$
 ;
 
+do $modes$
+declare
+  saved record;
+  enabled_sql text;
+begin
+  for saved in select * from pg_temp.chat_trigger_modes loop
+    enabled_sql := case saved.enabled when 'O' then 'enable' when 'D' then 'disable'
+      when 'R' then 'enable replica' when 'A' then 'enable always' end;
+    if enabled_sql is null then
+      raise exception 'Unexpected mode of trigger %', saved.name;
+    end if;
+    execute format('alter table %I %s trigger %I', saved.table_name, enabled_sql, saved.name);
+  end loop;
+end $modes$;
+drop table pg_temp.chat_trigger_modes;
+
 do $$
 declare
   leftover text;
@@ -279,6 +311,21 @@ end $$;
   down: `
 select set_config('teamstation.badge_notices_held', 'on', true);
 
+-- The chat triggers made again below keep the firing mode each has now.
+create temp table chat_trigger_modes as
+  select m.table_name, m.name, t.tgenabled as enabled
+  from (values
+    ('division_members', 'chat_dirty_division_members', 'season_members', 'chat_dirty_season_members'),
+    ('division_members', 'chat_dirty_division_members_update', 'season_members', 'chat_dirty_season_members_update'),
+    ('division_teams', 'chat_dirty_division_teams', 'season_teams', 'chat_dirty_season_teams'),
+    ('division_teams', 'chat_dirty_division_teams_update', 'season_teams', 'chat_dirty_season_teams_update'),
+    ('divisions', 'chat_dirty_divisions', 'seasons', 'chat_dirty_seasons'),
+    ('divisions', 'chat_dirty_divisions_update', 'seasons', 'chat_dirty_seasons_update')
+  ) as m(old_table, old_name, table_name, name)
+  join pg_class c on c.relname = m.old_table
+  join pg_namespace n on n.oid = c.relnamespace and n.nspname = 'public'
+  join pg_trigger t on t.tgrelid = c.oid and t.tgname = m.old_name;
+
 alter table chat_conversations drop constraint chat_conversations_kind_check;
 alter table chat_conversations drop constraint chat_conversations_scope_of_kind;
 alter table chat_dirty drop constraint chat_dirty_scope_type_check;
@@ -310,7 +357,7 @@ update chat_conversations set kind = 'season' || substr(kind, 9) where kind in (
 update user_api_keys set permissions = array_replace(array_replace(permissions, 'division:read', 'season:read'), 'division:write', 'season:write') where permissions && array['division:read', 'division:write'];
 update leagues set umpire_sort = array_replace(array_replace(array_replace(array_replace(umpire_sort, 'division', 'season'), 'divisionPriority', 'seasonPriority'), '-division', '-season'), '-divisionPriority', '-seasonPriority') where umpire_sort && array['division', 'divisionPriority', '-division', '-divisionPriority'];
 
-update group_requests set terms = replace(replace(replace(replace(terms::text, '"divisionId":', '"seasonId":'), '"hostDivisionIds":', '"hostSeasonIds":'), '"kind": "division"', '"kind": "season"'), '"division:sea_', '"season:sea_')::jsonb where terms::text ilike '%division%';
+update group_requests set terms = replace(replace(replace(replace(replace(terms::text, '"divisionId":', '"seasonId":'), '"hostDivisionIds":', '"hostSeasonIds":'), '"kind": "division"', '"kind": "season"'), '"division:sea_', '"season:sea_'), 'Changing a division’s league', 'Changing a season’s league')::jsonb where terms::text ilike '%division%';
 update notification_events set metadata = replace(replace(replace(metadata::text, '"divisionId":', '"seasonId":'), '"kind": "division"', '"kind": "season"'), '"division:sea_', '"season:sea_')::jsonb where metadata::text ilike '%division%';
 update schedule_previews set input = replace(replace(input::text, '"divisions":', '"seasons":'), '"divisionId":', '"seasonId":')::jsonb where input::text ilike '%division%';
 update schedule_previews set options = replace(options::text, '"divisionId":', '"seasonId":')::jsonb where options::text ilike '%division%';
@@ -493,5 +540,21 @@ begin
   return null;
 end $function$
 ;
+
+do $modes$
+declare
+  saved record;
+  enabled_sql text;
+begin
+  for saved in select * from pg_temp.chat_trigger_modes loop
+    enabled_sql := case saved.enabled when 'O' then 'enable' when 'D' then 'disable'
+      when 'R' then 'enable replica' when 'A' then 'enable always' end;
+    if enabled_sql is null then
+      raise exception 'Unexpected mode of trigger %', saved.name;
+    end if;
+    execute format('alter table %I %s trigger %I', saved.table_name, enabled_sql, saved.name);
+  end loop;
+end $modes$;
+drop table pg_temp.chat_trigger_modes;
 `
 }

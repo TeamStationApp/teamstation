@@ -445,7 +445,7 @@ flowchart LR
 | ---------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | League           | —                       | A league never has a parent.                                                                                                                                                                      |
 | Division           | A league                | At most **one**. To move a division, break the old link first.                                                                                                                                      |
-| Team             | A league and/or divisions | At most **one league**. Any number of divisions, as long as they're **all in that league** (for example, a Regular Season and its Playoffs). A team with no league can have only one parent division. |
+| Team             | A league and/or divisions | At most **one league**. Any number of divisions, as long as they're **all in that league** (for example, a regular-season division and its playoffs). A team with no league can have only one parent division. |
 | Placeholder team | —                       | Never has a parent. It has a custodian instead ([section 9](#9-placeholder-teams-and-their-custodians)).                                                                                          |
 
 A team can never be a parent, so links can't form a loop.
@@ -858,7 +858,7 @@ Because their side can still reject the add. The name, hands and family stay the
 Because your team's league, or a division that is its parent, gave them that role. Their pill says where it comes from. To take it away, change it at that level.
 
 **Can a team have two divisions as parents?**
-Yes, for example a regular season and its playoffs, but both must be in the same league as the team.
+Yes, for example a regular-season division and its playoffs, but both must be in the same league as the team.
 
 **What's the difference between a team with a parent division and a placeholder team kept by a division?**
 A team with a parent has its own admins, and the division's admins manage it _alongside_ them. A placeholder has no admins of its own: the custodian is its only management, and only until a real admin takes it over.

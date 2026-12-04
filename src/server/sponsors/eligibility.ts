@@ -56,7 +56,7 @@ export function associatedSides(
   viewer: ViewerAssociation,
   game: SponsorGame
 ): SponsorSide[] {
-  const inSeason =
+  const inDivision =
     game.divisionId != null && viewer.divisionIds.has(game.divisionId)
   const inLeague =
     game.divisionLeagueId != null && viewer.leagueIds.has(game.divisionLeagueId)
@@ -67,7 +67,7 @@ export function associatedSides(
   ] as const)
     if (
       viewer.teamIds.has(teamId) ||
-      inSeason ||
+      inDivision ||
       (inLeague && leagueId === game.divisionLeagueId)
     )
       sides.push(side)

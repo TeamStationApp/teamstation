@@ -175,14 +175,14 @@ describe('GET /me/home', function () {
     fx.divisionCoach = await division('Coached Division')
     fx.teamInDivision = await team('Inherited Team')
     await flag(flags.id, 'division', fx.divisionCoach, 'coach')
-    await inSeason(fx.divisionCoach, fx.teamInDivision)
+    await inDivision(fx.divisionCoach, fx.teamInDivision)
     fx.leagueCoach = await league('Coached League')
     fx.divisionUnderLeague = await division('Under League', {
       leagueId: fx.leagueCoach
     })
     fx.teamUnderLeague = await team('Under League Team')
     await flag(flags.id, 'league', fx.leagueCoach, 'coach')
-    await inSeason(fx.divisionUnderLeague, fx.teamUnderLeague)
+    await inDivision(fx.divisionUnderLeague, fx.teamUnderLeague)
     fx.divisionAdmin = await division('Admin Division')
     await flag(flags.id, 'division', fx.divisionAdmin, 'admin')
     fx.leagueAdmin = await league('Admin League')
@@ -515,7 +515,7 @@ describe('GET /me/home', function () {
       .execute()
   }
 
-  async function inSeason(divisionId: string, teamId: string): Promise<void> {
+  async function inDivision(divisionId: string, teamId: string): Promise<void> {
     await database()
       .insertInto('division_teams')
       .values({

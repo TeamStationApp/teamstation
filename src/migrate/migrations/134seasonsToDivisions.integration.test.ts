@@ -131,6 +131,9 @@ const personTerms = (w: Words): object => ({
   admin: false,
   flags: []
 })
+/** The line a parent preview adds when a division moves to another league. */
+const leagueChange = (w: Words): string =>
+  `Changing a ${w.kind}’s league clears its umpire requirements, assignments, credits and custom umpire notes. Competition memberships, rosters, games and results are preserved.`
 /** A division's parent state in League A, as `applyParents` checks it. */
 const IN_LEAGUE_A = JSON.stringify([
   LEAGUE_A,
@@ -158,7 +161,8 @@ const parentTerms = (w: Words): object => {
       },
       explanation: [
         'Remove Demo League A as parent of Demo Summer',
-        'Add Demo League B as parent of Demo Summer'
+        'Add Demo League B as parent of Demo Summer',
+        leagueChange(w)
       ]
     }
   }
@@ -468,6 +472,19 @@ const HISTORICAL = [
   }
 ]
 
+/**
+ * The firing mode of each chat trigger 134 drops and makes again: two were
+ * set to another mode than the default before it ran.
+ */
+const modesOf = (w: Words): object => ({
+  [`chat_dirty_${w.kind}_members`]: 'O',
+  [`chat_dirty_${w.kind}_members_update`]: 'R',
+  [`chat_dirty_${w.kind}_teams`]: 'O',
+  [`chat_dirty_${w.kind}_teams_update`]: 'D',
+  [`chat_dirty_${w.kind}s`]: 'O',
+  [`chat_dirty_${w.kind}s_update`]: 'O'
+})
+
 /** The values the rows hold in each version, and the names people gave. */
 const valuesOf = (w: Words): object => ({
   follows: [{ group_type: w.kind }],
@@ -600,6 +617,18 @@ describe('134: seasons become divisions', function () {
       [[LEAGUE_A, LEAGUE_B]]
     )
   })
+  const storedModes = async (w: Words): Promise<object> =>
+    Object.fromEntries(
+      (
+        await live().query<{ name: string; mode: string }>(
+          `select t.tgname as name, t.tgenabled as mode from pg_trigger t
+          join pg_class c on c.oid = t.tgrelid
+          join pg_namespace n on n.oid = c.relnamespace
+          where n.nspname = 'public' and t.tgname = any($1)`,
+          [Object.keys(modesOf(w))]
+        )
+      ).rows.map(row => [row.name, row.mode])
+    )
   const sortedSchema = (
     snapshot: SchemaSnapshot,
     line: (text: string) => string = text => text
@@ -882,6 +911,13 @@ describe('134: seasons become divisions', function () {
       values (now(), $1, 'TS', 'pageView', $2, 1, $3)`,
       [EVENT, ruth, JSON.stringify({ pg: 'season', ty: 'season', id: SPRING })]
     )
+    // Triggers that fire only under replication, or not at all.
+    await run(
+      'alter table season_members enable replica trigger chat_dirty_season_members_update'
+    )
+    await run(
+      'alter table season_teams disable trigger chat_dirty_season_teams_update'
+    )
   }
 
   before(async function () {
@@ -924,6 +960,7 @@ describe('134: seasons become divisions', function () {
 
   it('renames every season table, column, constraint, index, trigger and function', async () => {
     expect(await storedValues(OLD)).deep.equals(valuesOf(OLD))
+    expect(await storedModes(OLD)).deep.equals(modesOf(OLD))
     // 2.0 drops the 1.x sort keys it does not know.
     expect(storedUmpireSort(['-seasonPriority', 'date'])).deep.equals(['date'])
     expect((await migrateUp(live(), migrations)).applied).deep.equals([
@@ -933,6 +970,7 @@ describe('134: seasons become divisions', function () {
       sortedSchema(schema133, text => text.replaceAll('season', 'division'))
     )
     expect(await parentsBody()).equals(body133.replaceAll('season', 'division'))
+    expect(await storedModes(NEW)).deep.equals(modesOf(NEW))
     expect(
       await rows(
         `select relname from pg_class c join pg_namespace n on n.oid = c.relnamespace
@@ -985,6 +1023,16 @@ describe('134: seasons become divisions', function () {
       expect(
         (await jsonOf(each.table, each.column, each.key, each.id)).text
       ).equals(historical.get(`${each.table}.${each.column}:${each.id}`))
+  })
+
+  it("words a pending parent request's 1.x explanation as 2.0 does", async () => {
+    const requests = (
+      await inbox(harness().db, actor(ruth), {}, realClock)
+    ).items.filter(item => item.requestId === PARENT)
+    expect(requests).length(1)
+    expect(requests[0].description)
+      .contains(leagueChange(NEW))
+      .and.not.match(/season/i)
   })
 
   it('expires a pending Tess change that names the old paths or fields', async () => {
@@ -1180,6 +1228,7 @@ describe('134: seasons become divisions', function () {
       sortedSchema(schema133)
     )
     expect(await parentsBody()).equals(body133)
+    expect(await storedModes(OLD)).deep.equals(modesOf(OLD))
     expect(await storedValues(OLD)).deep.equals(valuesOf(OLD))
     for (const each of LIVE)
       expect(

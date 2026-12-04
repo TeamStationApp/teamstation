@@ -55,7 +55,7 @@ async function playoffsWindows(
 async function webPeriods(ctx: HarnessContext): Promise<void> {
   const { web, ids, names, visit } = await openStageWeb(ctx, 'setup')
   const paths = stagePaths(ids)
-  // The Regular season's first period, from Mar 1, ends on May 20. A
+  // The Regular division's first period, from Mar 1, ends on May 20. A
   // division's periods each end on a date (a86703d7e): Mar 1 runs to the day
   // before Jun 1, and Jun 1 to the division's last day.
   await visit(paths.division(ids.division))
@@ -133,7 +133,7 @@ async function webPeriods(ctx: HarnessContext): Promise<void> {
       ).deep.equals([])
     }
   })
-  // The playoffs, with no windows, copy the Regular season's: the divisions
+  // The playoffs, with no windows, copy the Regular division's: the divisions
   // start together, and the June period starts after the playoffs end.
   await visit(paths.division(ids.playoffs))
   await pageHolds(web, NO_WINDOWS)
@@ -192,7 +192,7 @@ async function phoneCopy(ctx: HarnessContext): Promise<void> {
     await m.waitForAnimationToEnd()
   }
   await copy()
-  // The divisions start together, and the Regular season's June period starts
+  // The divisions start together, and the Regular division's June period starts
   // after the playoffs end, so only its first, open-ended period comes
   // across.
   const copied = [{ from: '2027-03-01', until: undefined }]

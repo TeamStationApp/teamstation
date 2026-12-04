@@ -16,7 +16,7 @@ import {
  *
  * THE CONTRACT the auto-scheduler specs read (`<stage>` is one of STAGES):
  *
- * - `base`:   the league, its Regular season with the seven participants
+ * - `base`:   the league, its Regular division with the seven participants
  *             (six it manages, and the Visitors, who only compete) and the
  *             Otters and Herons, its Playoffs division with no teams, and G1
  *             (Hawks at Owls, 2027-04-10 14:00–16:00 UTC, at "Demo Park").
@@ -30,7 +30,7 @@ import {
  *             tells them.
  * - `setup`:  + the Otters and Herons flagged exhibition teams, the Regular
  *             division's DIVISION_A_SETTINGS with Field 1, and the league's setup
- *             (the Regular season and Field 1 chosen).
+ *             (the Regular division and Field 1 chosen).
  *
  * No preview or published stage: a preview needs the scheduler engine, which
  * a seed must not depend on, so a scenario starting from one builds (and
@@ -462,7 +462,7 @@ async function seedStage(
       named.team(name),
       managed ? { league, division } : null
     )
-    // Every team competes in the Regular season.
+    // Every team competes in the Regular division.
     await db
       .insertInto('division_teams')
       .values({ division_id: division, team_id: teams[name], active: true })
@@ -604,7 +604,7 @@ async function insertGamesOnField(
 
 /**
  * `seedSchedulingSetup`'s state: the Otters and Herons flagged exhibition
- * teams, the Regular season's settings on Field 1, and the league's setup.
+ * teams, the Regular division's settings on Field 1, and the league's setup.
  */
 async function insertSetup(
   db: Db,

@@ -161,10 +161,10 @@ export async function runSearch(
         locality: JSON.stringify(at)
       })
       .execute()
-    if (divisionId != null) await inSeason(ids[key], divisionId)
+    if (divisionId != null) await inDivision(ids[key], divisionId)
     return ids[key]
   }
-  const inSeason = async (
+  const inDivision = async (
     teamId: string,
     divisionId: string
   ): Promise<void> => {
@@ -213,7 +213,7 @@ export async function runSearch(
     })
     .where('id', '=', own.id)
     .execute()
-  await inSeason(own.id, current)
+  await inDivision(own.id, current)
   await player(own.id, accounts.child)
   await player(own.id, accounts.teammate)
   await db
