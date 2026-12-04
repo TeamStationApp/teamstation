@@ -12,6 +12,7 @@ import {
 import type { GoldenOptions } from '../../../core/visual'
 import { appLink, openInApp } from '../../../rigs/app/pointAtStack'
 import { stackControl, stackMedia } from '../../../rigs/media/stackSpace'
+import { scriptLiteral } from '../../../rigs/pageScript'
 import {
   analyticsRowsWhen,
   readerToken
@@ -28,7 +29,7 @@ import {
   WEB_APP,
   WEB_VIDEO_EVENTS
 } from '../../../rigs/platform/analyticsRows'
-import { seedGolden } from '../../../rigs/platform/seedMasks'
+import { SEED_VARYING, seedGolden } from '../../../rigs/platform/seedMasks'
 import {
   type Bounds,
   holdMs,
@@ -135,7 +136,17 @@ async function pausedGolden(
   nonce: string
 ): Promise<GoldenOptions> {
   const seeded = await seedGolden(web.m, { nonce, ids: ['emblem'] }, web)
-  return { ...seeded, mask: [...(seeded.mask ?? []), { css: 'video' }] }
+  // The page holds more than one `<video>`, and a plain `video` mask covers
+  // only the first: every drawn one joins the seed mask instead.
+  await web.m.evalBrowserScript({
+    script: `{ const varying = ${scriptLiteral(SEED_VARYING)}
+    for (const video of document.querySelectorAll('video')) {
+      const box = video.getBoundingClientRect()
+      if (box.width > 0 && box.height > 0 && getComputedStyle(video).visibility === 'visible')
+        video.setAttribute(varying, '')
+    } }`
+  })
+  return seeded
 }
 
 /** The full-screen viewer's own address: the video, heard. */
