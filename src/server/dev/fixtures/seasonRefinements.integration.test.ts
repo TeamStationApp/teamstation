@@ -24,7 +24,8 @@ import {
   RESULTS,
   runSeasonRefinements,
   shiftedDate,
-  TEAM_NAMES
+  TEAM_NAMES,
+  UNPLAYED
 } from './seasonRefinements'
 
 const MAILBOX = 'testmailbox@example.test'
@@ -171,7 +172,7 @@ describe('the season-refinements world', function () {
       .where('active', '=', true)
       .execute()
     expect(active.map(row => row.team_id).sort()).deep.equals(
-      ['Hawks', 'Eagles', 'Comets', 'Owls', 'Foxes', 'Unscheduled']
+      ['Hawks', 'Eagles', 'Comets', 'Owls', 'Foxes', 'Unscheduled', ...UNPLAYED]
         .map(key => ids[key])
         .sort()
     )

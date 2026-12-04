@@ -207,22 +207,49 @@ export default defineHarness({
       await ctx.checkpoint('unicode-saved', {
         expect: [{ text: 'Password saved', timeout: 30000 }],
         readBack: async () => {
-          await signsInWith(ctx, player, password)
+          try {
+            await signsInWith(ctx, player, password)
+          } catch (error) {
+            // passwordBytes hashes code points as given, with no
+            // normalization: a phone that typed é decomposed (NFD) saved
+            // other bytes than the composed é (NFC) sent here.
+            const decomposed = password.normalize('NFD')
+            const signsInDecomposed = await signsInWith(ctx, player, decomposed)
+              .then(() => true)
+              .catch(() => false)
+            if (signsInDecomposed)
+              throw new Error(
+                'the phone saved the password with é decomposed (NFD, U+0065 U+0301), not composed (NFC, U+00E9) as sent here: passwordBytes does not normalize, so the composed password cannot sign in'
+              )
+            throw error
+          }
         }
       })
     },
     'preparing-while-typing': async ctx => {
       // The form calibrates the device's costs as it opens: the line shows
-      // until that ends, a few seconds on a phone.
-      await openPasswordForm(ctx)
-      await ctx.checkpoint('preparing', {
-        expect: [
-          {
-            text: 'Preparing password security… You can keep typing.',
-            timeout: 3000
-          }
-        ]
-      })
+      // until that ends, a few seconds on a phone. A cloud phone's every read
+      // is a round trip to AWS, which can outlast the line, so there a miss
+      // is blocked with the round trip it measured.
+      const { m } = await openPasswordForm(ctx)
+      try {
+        await ctx.checkpoint('preparing', {
+          expect: [
+            {
+              text: 'Preparing password security… You can keep typing.',
+              timeout: 3000
+            }
+          ]
+        })
+      } catch (error) {
+        if (!onCloudPhone(m)) throw error
+        const started = Date.now()
+        await m.hierarchy()
+        const seconds = ((Date.now() - started) / 1000).toFixed(1)
+        throw new BlockedError(
+          `physical phone only: the calibration line outlives no cloud read (one read of this phone's screen took ${seconds} s)`
+        )
+      }
     },
     'failed-preparation': async () => {
       throw new BlockedError(

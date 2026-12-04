@@ -551,9 +551,10 @@ async function emptyLeftovers(device: any, field: FieldRef): Promise<void> {
  * never finish. The whole string goes in instead (about 3 s), and the
  * driver retypes characters a redrawn field dropped. The field is read back
  * until it holds the text or `readBackMs` pass, and a field still
- * short is emptied and given the whole string again, for up to
- * `slowTypingMs`. A field that never takes it fails, naming the field and
- * what it reads back, never the text.
+ * short gets its first key alone and then the rest, once
+ * (`typeFirstKeyThenRest`), and is then emptied and given the whole string
+ * again, for up to `slowTypingMs`. A field that never takes it fails,
+ * naming the field and what it reads back, never the text.
  */
 async function typeWholeOnCloud(
   device: any,
@@ -571,6 +572,21 @@ async function typeWholeOnCloud(
   let tries = 1
   let held = await attempt()
   if (held == null || holds(held, text)) return
+  // A field that redraws on its first key (the app's TextField) loses keys
+  // typed meanwhile, and a password field empties itself as it redraws, so
+  // a whole string can miss on every try: the first key alone, then the
+  // rest, once, as on a bench phone, before the whole string again.
+  const rest = await typeFirstKeyThenRest(
+    device,
+    field,
+    text,
+    timing,
+    readBack,
+    async () => {
+      await emptyLeftovers(device, field)
+    }
+  ).catch(() => false)
+  if (rest) return
   const until = Date.now() + timing.slowTypingMs
   const late = (): Error =>
     neverTookText(
@@ -601,10 +617,18 @@ async function typeFirstKeyThenRest(
   field: FieldRef,
   text: string,
   timing: Required<TypingTiming>,
-  readBack: () => Promise<string | undefined>
+  readBack: () => Promise<string | undefined>,
+  beforeTyping?: () => Promise<void>
 ): Promise<boolean> {
   if (text.length < 2) return false
-  await writeField(device, field, text.slice(0, 1), undefined, timing)
+  await writeField(
+    device,
+    field,
+    text.slice(0, 1),
+    undefined,
+    timing,
+    beforeTyping
+  )
   const first = await readBackWithin(
     readBack,
     text.slice(0, 1),
@@ -624,7 +648,8 @@ async function typeFirstKeyThenRest(
  * whole (`typeFirstKeyThenRest`), and only then slowly. The slow typing has
  * `slowTypingMs` in all, and a field still short after it fails, naming
  * the field and how much of the text it shows, never the text. On a cloud
- * phone a miss is typed whole again instead (`typeWholeOnCloud`).
+ * phone a miss gets the first key and the rest once, then the whole string
+ * again, never one key at a time (`typeWholeOnCloud`).
  */
 export async function typeIntoField(
   device: any,

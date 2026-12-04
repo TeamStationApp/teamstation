@@ -15,10 +15,10 @@ export default defineE2e({
   exclusive: true,
   surfaces: {
     'ios-app': {
-      devices: [{ role: 'phone', needs: ['ios-tablet'], hardware: 'none' }]
+      devices: [{ role: 'phone', needs: ['ipad', 'gpu'], hardware: 'none' }]
     },
     'web-safari-ios': {
-      devices: [{ role: 'phone', needs: ['ios-tablet'], hardware: 'none' }]
+      devices: [{ role: 'phone', needs: ['ipad', 'gpu'], hardware: 'none' }]
     }
   },
   services: ['api', 'web'],
