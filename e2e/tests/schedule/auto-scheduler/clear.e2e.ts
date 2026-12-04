@@ -133,7 +133,7 @@ async function gamesAndPractices(ctx: HarnessContext): Promise<void> {
     },
     async counts => {
       dryRunResponse = counts
-      expect(counts).deep.equals(goal)
+      expect(counts).deep.includes(goal)
       await web.m.takeScreenshot(ctx.artifact('clear-confirmation.png'))
       expect(
         await sqlRows(ctx, 'select status from games where id=$1', [
@@ -142,7 +142,8 @@ async function gamesAndPractices(ctx: HarnessContext): Promise<void> {
       ).deep.equals([{ status: 'scheduled' }])
     }
   )
-  expect(result).deep.equals(goal)
+  expect(result).deep.includes(goal)
+  expect(result).deep.equals(dryRunResponse)
   const after = await sqlRows(
     ctx,
     'select id,status,cancellation_reason from games where ' + filter,

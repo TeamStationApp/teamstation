@@ -89,13 +89,15 @@ describe('schedule preview routes', function () {
         updated_by: userIdOfGumbo(w.fx.outsideAdmin)
       })
       .execute()
+    let reviewToken: string | undefined
     for (const query of ['?dryRun=1', '']) {
-      const result = await w.call(
+      const result = await w.call<{ reviewToken: string }>(
         101,
         'POST',
         `/leagues/${f.leagueA}/schedule-clearings${query}`,
         {
           seasonIds: [f.seasonA],
+          reviewToken,
           from: '2027-03-01',
           until: '2027-03-01',
           games: false,
@@ -104,6 +106,7 @@ describe('schedule preview routes', function () {
       )
       expect(result.status).equals(200)
       expect(result.body).deep.includes({ practices: { deleted: 2 } })
+      reviewToken = result.body.reviewToken
       const remaining = await f.h.db
         .selectFrom('team_events')
         .select('id')

@@ -90,12 +90,18 @@ describe('league schedule administration routes', () => {
       const path = '/leagues/league/schedule-clearings'
       for (const preview of [true, false]) {
         expect(
-          await post(route, path, selection, preview ? { dryRun: '1' } : {})
+          await post(
+            route,
+            path,
+            preview ? selection : { ...selection, reviewToken: 'review' },
+            preview ? { dryRun: '1' } : {}
+          )
         ).deep.equals(counts)
         expect(clearSchedule.mock.calls.at(-1)?.arguments.slice(1)).deep.equals(
-          [actor, 'league', selection, preview, clock]
+          [actor, 'league', selection, preview ? undefined : 'review', clock]
         )
       }
+      await assert.rejects(post(route, path, selection), { code: 'badRequest' })
       await assert.rejects(post(route, path, selection, {}, false), {
         code: 'unauthorized'
       })

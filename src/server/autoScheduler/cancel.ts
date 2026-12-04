@@ -59,17 +59,19 @@ export async function cancelAsRescheduled(
     .execute()
   if (cancelled.length === 0) return []
   const ids = cancelled.map(game => game.id)
-  await trx
-    .updateTable('group_requests')
-    .set({
-      status: 'superseded',
-      resolved_at: clock.now(),
-      resolved_by: actorId
-    })
-    .where('kind', 'in', ['game', 'gameChange'])
-    .where('game_id', 'in', ids)
-    .where('status', '=', 'pending')
-    .execute()
+  // A clearing supersedes only the request IDs bound to its confirmation.
+  if (reason !== 'cleared')
+    await trx
+      .updateTable('group_requests')
+      .set({
+        status: 'superseded',
+        resolved_at: clock.now(),
+        resolved_by: actorId
+      })
+      .where('kind', 'in', ['game', 'gameChange'])
+      .where('game_id', 'in', ids)
+      .where('status', '=', 'pending')
+      .execute()
   for (const game of cancelled) {
     tally(tallies, game.home_team_id, game.season_id).removed++
     tally(tallies, game.away_team_id, game.season_id).removed++

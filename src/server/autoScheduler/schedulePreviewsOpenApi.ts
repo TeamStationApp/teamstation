@@ -52,6 +52,8 @@ export function schedulePreviewPaths(
     '/leagues/{leagueId}/schedule-clearings': {
       post: {
         summary: 'Count or clear games and practices for selected seasons',
+        description:
+          'Review with dryRun=1. Confirm with its reviewToken and the same selection. If the records changed, the server returns 409 and the administrator must review again.',
         security: [{ bearer: [] }],
         parameters: [
           pathId('leagueId'),
@@ -70,7 +72,11 @@ export function schedulePreviewPaths(
             from: { type: 'string', format: 'date' },
             until: { type: 'string', format: 'date' },
             games: { type: 'boolean' },
-            practices: { type: 'boolean' }
+            practices: { type: 'boolean' },
+            reviewToken: {
+              type: 'string',
+              description: 'Required on confirmation'
+            }
           }
         }),
         responses: {
@@ -81,8 +87,15 @@ export function schedulePreviewPaths(
               'application/json': {
                 schema: {
                   type: 'object',
-                  required: ['games', 'practices'],
+                  required: [
+                    'games',
+                    'practices',
+                    'pendingRequests',
+                    'reviewToken'
+                  ],
                   properties: {
+                    pendingRequests: { type: 'integer', minimum: 0 },
+                    reviewToken: { type: 'string' },
                     games: {
                       type: 'object',
                       required: ['cleared', 'kept'],

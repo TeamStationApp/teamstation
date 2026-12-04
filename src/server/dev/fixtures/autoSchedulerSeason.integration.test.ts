@@ -9,6 +9,7 @@ import { gameCalendarDay } from '../../../common/gameTime'
 import { makeId } from '../../../common/ids'
 import { passwordBytes } from '../../../common/passwordProtocol'
 import { buildPractices } from '../../../common/practiceScheduler/buildPractices'
+import type { ClearReview } from '../../../common/scheduleClearing'
 import { wallInstant } from '../../../common/weeklyHours'
 import { migrations } from '../../../migrate/migrations'
 import {
@@ -667,40 +668,39 @@ describe('auto-scheduler-season world', function () {
       games: { cleared: 0, kept: 0 },
       practices: { deleted: 2 }
     }
-    expect(
+    const review = async (): Promise<ClearReview> =>
       await clearSchedule(
         db,
         actor,
         world.ids.practiceLeague,
         choice,
-        true,
+        undefined,
         clock
       )
-    ).deep.equals(expected)
+    const confirm = async (token: string): Promise<ClearReview> =>
+      await clearSchedule(
+        db,
+        actor,
+        world.ids.practiceLeague,
+        choice,
+        token,
+        clock
+      )
+    const first = await review()
+    expect(first).deep.includes(expected)
     expect(await remaining()).deep.equals(entries.map(r => r.id).sort())
-    expect(
-      await clearSchedule(
-        db,
-        actor,
-        world.ids.practiceLeague,
-        choice,
-        false,
-        clock
-      )
-    ).deep.equals(expected)
+
+    const additional = add('Newly published practice', team, selected, onDay)
+    await db.insertInto('team_events').values(additional).execute()
+    entries.push(additional)
+    await assert.rejects(confirm(first.reviewToken), { code: 'conflict' })
+    expect(await remaining()).deep.equals(entries.map(r => r.id).sort())
+    const second = await review()
+    expect(second.practices.deleted).equals(3)
+    expect(await confirm(second.reviewToken)).deep.equals(second)
     expect(await remaining()).deep.equals(others.map(r => r.id).sort())
-    expect(
-      (
-        await clearSchedule(
-          db,
-          actor,
-          world.ids.practiceLeague,
-          choice,
-          false,
-          clock
-        )
-      ).practices.deleted
-    ).equals(0)
+    await assert.rejects(confirm(second.reviewToken), { code: 'conflict' })
+    expect((await review()).practices.deleted).equals(0)
   })
 
   it('marks only the changed season of a mixed clearing and preserves both timestamps on a retry', async () => {
@@ -743,32 +743,31 @@ describe('auto-scheduler-season world', function () {
       practices: true
     }
     const clock = { now: () => new Date(on('2027-07-30T12:00:00Z')) }
-    expect(
-      (
-        await clearSchedule(
-          db,
-          actor,
-          world.ids.practiceLeague,
-          choice,
-          false,
-          clock
-        )
-      ).practices.deleted
-    ).equals(1)
+    const run = async (at: typeof clock): Promise<ClearReview> => {
+      const review = await clearSchedule(
+        db,
+        actor,
+        world.ids.practiceLeague,
+        choice,
+        undefined,
+        at
+      )
+      return await clearSchedule(
+        db,
+        actor,
+        world.ids.practiceLeague,
+        choice,
+        review.reviewToken,
+        at
+      )
+    }
+    expect((await run(clock)).practices.deleted).equals(1)
     const after = await stamp(season)
     expect(after?.changed_at).deep.equals(clock.now())
     expect(await stamp(other)).deep.equals(unchanged)
     expect(
-      (
-        await clearSchedule(
-          db,
-          actor,
-          world.ids.practiceLeague,
-          choice,
-          false,
-          { now: () => new Date(on('2027-08-01T12:00:00Z')) }
-        )
-      ).practices.deleted
+      (await run({ now: () => new Date(on('2027-08-01T12:00:00Z')) })).practices
+        .deleted
     ).equals(0)
     expect(await stamp(season)).deep.equals(after)
     expect(await stamp(other)).deep.equals(unchanged)

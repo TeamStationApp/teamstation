@@ -477,17 +477,22 @@ describe('the Auto-Scheduler setup', () => {
 
   it('reviews a multi-season clearing, lets the administrator change its range, and clears only after confirmation', async () => {
     const fake = fakeClient(setupOf())
-    const requests: Array<[ClearSelection, boolean]> = []
-    const counts = { games: { cleared: 3, kept: 2 }, practices: { deleted: 7 } }
+    const requests: Array<[ClearSelection, string | undefined]> = []
+    const counts = {
+      games: { cleared: 3, kept: 2 },
+      practices: { deleted: 7 },
+      pendingRequests: 2,
+      reviewToken: 'review'
+    }
     let refreshes = 0
     const setup = fake.client.scheduleSetup.bind(fake.client)
     fake.client.scheduleSetup = async id => {
       refreshes++
       return await setup(id)
     }
-    fake.client.clearSchedule = async (id, selection, dryRun) => {
+    fake.client.clearSchedule = async (id, selection, reviewToken) => {
       expect(id).equals('lea_a')
-      requests.push([selection, dryRun])
+      requests.push([selection, reviewToken])
       return counts
     }
     await show(fake.client, { fieldManager: 0, seasons: [], builds: 0 })
@@ -505,11 +510,9 @@ describe('the Auto-Scheduler setup', () => {
       games: true,
       practices: true
     }
-    expect(requests).deep.equals([[both, true]])
+    expect(requests).deep.equals([[both, undefined]])
     expect(text()).includes('Games to clear3')
-    expect(text()).includes(
-      'Pending game requests for these seasons and dates will also be withdrawn.'
-    )
+    expect(text()).includes('Pending game requests to withdraw2')
     expect(text()).includes('Started or played games kept2')
     expect(text()).includes('Practices to delete7')
     await tapText('Edit selection')
@@ -522,8 +525,8 @@ describe('the Auto-Scheduler setup', () => {
     await settle(20)
     const practices = { ...both, games: false }
     expect(requests.slice(1)).deep.equals([
-      [practices, true],
-      [practices, false]
+      [practices, undefined],
+      [practices, 'review']
     ])
     expect(hasLabel('Confirm clearing')).equals(false)
     expect(refreshes).equals(2)
@@ -535,8 +538,14 @@ describe('the Auto-Scheduler setup', () => {
     fake.client.clearSchedule = async () => {
       attempts++
       if (attempts === 1) throw new Error('Review unavailable')
-      if (attempts === 3) throw new Error('Clear unavailable')
-      return { games: { cleared: 2, kept: 0 }, practices: { deleted: 0 } }
+      if (attempts === 3)
+        throw new HttpError('conflict', 'Review the clearing again.')
+      return {
+        games: { cleared: 2, kept: 0 },
+        practices: { deleted: 0 },
+        pendingRequests: 0,
+        reviewToken: 'review'
+      }
     }
     await show(fake.client, { fieldManager: 0, seasons: [], builds: 0 })
     await tapText('Clear games and practices…')
@@ -558,9 +567,12 @@ describe('the Auto-Scheduler setup', () => {
     await tapText('Review clearing')
     expect(text()).not.includes('Practices to delete')
     await tapLabel('Confirm clearing')
-    expect(text()).includes('Clear unavailable')
+    expect(text()).includes('Review the clearing again.')
+    expect(hasLabel('Confirm clearing')).equals(false)
+    await tapText('Review clearing')
+    expect(hasLabel('Confirm clearing')).equals(true)
     await tapText('Cancel')
-    expect(attempts).equals(3)
+    expect(attempts).equals(4)
     expect(hasLabel('Confirm clearing')).equals(false)
   })
 

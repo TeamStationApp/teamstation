@@ -58,6 +58,7 @@ describe('clearing a league schedule', () => {
     )
     const note = mock.method(sync, 'noteScopeChange', () => undefined)
     const notice = mock.method(notices, 'recordNotices', async () => undefined)
+    let proposedMove = 'sent'
     const queries: string[] = []
     await withQueryReplies(
       q => {
@@ -127,13 +128,27 @@ describe('clearing a league schedule', () => {
           ])
           expect(q.sql).not.includes('expires_at')
           return [
-            { id: 'held', held: true, proposal_season_id: 'regular' },
             {
-              id: 'sent',
+              id: 'held',
+              kind: 'game',
+              held: true,
+              terms: { game: {} },
+              proposal_season_id: 'regular'
+            },
+            {
+              id: proposedMove,
+              kind: 'game',
               held: false,
               proposal_season_id: 'regular',
               terms: {
-                game: { seasonId: 'regular', homeTeamId: 'a', awayTeamId: 'b' },
+                game: {
+                  seasonId: 'regular',
+                  homeTeamId: 'a',
+                  awayTeamId: 'b',
+                  fieldId: 'proposed'
+                },
+                previous: { fieldId: 'original-field' },
+                gameId: 'moving-game',
                 affectedTeamIds: ['a', 'b', 'original'],
                 hostSeasonIds: ['regular', 'previous']
               }
@@ -197,15 +212,34 @@ describe('clearing a league schedule', () => {
         return []
       },
       async db => {
-        expect(
-          await clearSchedule(db, actor, 'league', choice, true, clock)
-        ).deep.equals(expected)
+        const review = await clearSchedule(
+          db,
+          actor,
+          'league',
+          choice,
+          undefined,
+          clock
+        )
+        expect(review).deep.includes({ ...expected, pendingRequests: 2 })
+        proposedMove = 'replacement-move'
+        await assert.rejects(
+          clearSchedule(db, actor, 'league', choice, review.reviewToken, clock),
+          { code: 'conflict' }
+        )
+        proposedMove = 'sent'
         expect(queries.every(q => q.startsWith('select'))).equals(true)
         for (const method of [cancel, resolve, refresh, note, notice])
           expect(method.mock.callCount()).equals(0)
         expect(
-          await clearSchedule(db, actor, 'league', choice, false, clock)
-        ).deep.equals(expected)
+          await clearSchedule(
+            db,
+            actor,
+            'league',
+            choice,
+            review.reviewToken,
+            clock
+          )
+        ).deep.equals(review)
         expect(cancel.mock.calls[0].arguments.slice(1)).deep.equals([
           ['open'],
           clock,
@@ -221,9 +255,9 @@ describe('clearing a league schedule', () => {
           clock
         ])
         expect(refresh.mock.calls[0].arguments.slice(1)).deep.equals([
-          ['field', null],
+          ['proposed', 'original-field', 'field'],
           clock,
-          [],
+          ['moving-game'],
           false
         ])
         expect(note.mock.calls.map(c => c.arguments[1])).deep.equals([
@@ -271,7 +305,7 @@ describe('clearing a league schedule', () => {
       },
       async db => {
         await assert.rejects(
-          clearSchedule(db, actor, 'league', choice, false, clock),
+          clearSchedule(db, actor, 'league', choice, undefined, clock),
           { code: 'badRequest' }
         )
         expect(kinds).length(0)
@@ -283,10 +317,10 @@ describe('clearing a league schedule', () => {
             actor,
             'league',
             { ...choice, games, practices: !games },
-            false,
+            undefined,
             clock
           )
-          expect(counts).deep.equals({
+          expect(counts).deep.includes({
             games: { cleared: 0, kept: 0 },
             practices: { deleted: 0 }
           })

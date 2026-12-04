@@ -1,8 +1,10 @@
-import { type Kysely, sql } from 'kysely'
+import { createHash } from 'node:crypto'
 
-import { badRequest } from '../../common/errors'
+import { type Kysely, type Selectable, sql } from 'kysely'
+
+import { badRequest, conflict } from '../../common/errors'
 import type { GameRequestTerms } from '../../common/gameApprovals'
-import type { ClearCounts, ClearSelection } from '../../common/scheduleClearing'
+import type { ClearReview, ClearSelection } from '../../common/scheduleClearing'
 import type { Actor } from '../auth/sessions'
 import { anyOf } from '../db/anyOf'
 import { atomic } from '../db/atomic'
@@ -21,15 +23,128 @@ import { markSchedulesChanged } from './scheduleChanges'
 
 type Db = Kysely<Database>
 
+async function selectedGames(
+  trx: Db,
+  choice: ClearSelection,
+  now: Date
+): Promise<{
+  games: Array<{ id: string; season_id: string | null }>
+  upcoming: string[]
+  requests: Array<
+    Pick<
+      Selectable<Database['group_requests']>,
+      'id' | 'held' | 'kind' | 'terms'
+    > & { proposal_season_id: string | null }
+  >
+}> {
+  const games = await trx
+    .selectFrom('games')
+    .innerJoin('seasons', 'seasons.id', 'games.season_id')
+    .select(['games.id', 'games.season_id', 'games.start_at', 'games.status'])
+    .where('games.season_id', 'in', choice.seasonIds)
+    .where('games.status', '!=', 'cancelled')
+    .where(
+      sql<boolean>`(games.start_at at time zone coalesce(games.timezone,seasons.timezone,'UTC'))::date between ${choice.from}::date and ${choice.until}::date`
+    )
+    .orderBy('games.id')
+    .forNoKeyUpdate('games')
+    .execute()
+  const upcoming = games
+    .filter(g => g.status === 'scheduled' && g.start_at > now)
+    .map(g => g.id)
+  const requests = await trx
+    .selectFrom('group_requests')
+    .select([
+      'id',
+      'held',
+      'kind',
+      'terms',
+      sql<string | null>`terms->'game'->>'seasonId'`.as('proposal_season_id')
+    ])
+    .where('kind', 'in', ['game', 'gameChange'])
+    .where('status', '=', 'pending')
+    .where(eb =>
+      eb.or([
+        eb.and([
+          eb('kind', '=', 'game'),
+          eb(sql<string>`terms->'game'->>'seasonId'`, 'in', choice.seasonIds),
+          sql<boolean>`((terms->'game'->>'startAt')::timestamptz at time zone coalesce(terms->'game'->>'timezone',(select timezone from seasons where id=terms->'game'->>'seasonId'),'UTC'))::date between ${choice.from}::date and ${choice.until}::date`
+        ]),
+        ...(upcoming.length === 0 ? [] : [eb('game_id', '=', anyOf(upcoming))])
+      ])
+    )
+    .orderBy('id')
+    .forNoKeyUpdate()
+    .execute()
+
+  return { games, upcoming, requests }
+}
+
+async function selectedPractices(
+  trx: Db,
+  choice: ClearSelection,
+  actor: Actor
+): Promise<{
+  practices: Array<
+    Pick<
+      Selectable<Database['team_events']>,
+      'id' | 'team_id' | 'field_id' | 'season_id'
+    >
+  >
+  manageable: Set<string>
+}> {
+  const inRange = await trx
+    .selectFrom('team_events')
+    .select(['id', 'team_id', 'field_id', 'season_id'])
+    .where('event_type', '=', 'practice')
+    .where(eb =>
+      eb.or([
+        eb('season_id', 'in', choice.seasonIds),
+        eb.and([
+          eb('season_id', 'is', null),
+          eb(
+            'team_id',
+            'in',
+            trx
+              .selectFrom('season_teams')
+              .select('team_id')
+              .where('season_id', 'in', choice.seasonIds)
+              .where('active', '=', true)
+          )
+        ])
+      ])
+    )
+    .where(
+      sql<boolean>`(start_at at time zone timezone)::date between ${choice.from}::date and ${choice.until}::date`
+    )
+    .orderBy('id')
+    .forNoKeyUpdate()
+    .execute()
+  const manualTeams = new Set(
+    inRange.filter(p => p.season_id == null).map(p => p.team_id)
+  )
+  const manageable = await withRolesRead(trx, async () => {
+    const allowed = new Set<string>()
+    for (const id of manualTeams)
+      if (await canScheduleFor(trx, actor, { kind: 'team', id }))
+        allowed.add(id)
+    return allowed
+  })
+  const practices = inRange.filter(
+    p => p.season_id != null || manageable.has(p.team_id)
+  )
+  return { practices, manageable }
+}
+
 /** Count or clear the chosen seasons using the calendar day at the event. */
 export async function clearSchedule(
   db: Db,
   actor: Actor,
   leagueId: string,
   choice: ClearSelection,
-  dryRun = false,
+  reviewed: string | undefined,
   clock: Clock = realClock
-): Promise<ClearCounts> {
+): Promise<ClearReview> {
   return await atomic(db, async trx => {
     await lockScheduleForWrite(trx, actor, leagueId)
     const seasons = await seasonRows(trx, choice.seasonIds)
@@ -38,201 +153,149 @@ export async function clearSchedule(
       seasons.some(s => s.league_id !== leagueId)
     )
       throw badRequest('Choose seasons of this league')
-    const counts: ClearCounts = {
-      games: { cleared: 0, kept: 0 },
-      practices: { deleted: 0 }
-    }
-    const changedSeasons = new Set<string>()
+
     const now = clock.now()
-    if (choice.games) {
-      const games = await trx
-        .selectFrom('games')
-        .innerJoin('seasons', 'seasons.id', 'games.season_id')
-        .select([
-          'games.id',
-          'games.season_id',
-          'games.start_at',
-          'games.status'
-        ])
-        .where('games.season_id', 'in', choice.seasonIds)
-        .where('games.status', '!=', 'cancelled')
-        .where(
-          sql<boolean>`(games.start_at at time zone coalesce(games.timezone,seasons.timezone,'UTC'))::date between ${choice.from}::date and ${choice.until}::date`
-        )
-        .orderBy('games.id')
-        .forNoKeyUpdate('games')
-        .execute()
-      const upcoming = games
-        .filter(g => g.status === 'scheduled' && g.start_at > now)
-        .map(g => g.id)
-      counts.games.kept = games.length - upcoming.length
-      const requests = await trx
-        .selectFrom('group_requests')
-        .select([
-          'id',
-          'held',
-          'terms',
-          sql<string | null>`terms->'game'->>'seasonId'`.as(
-            'proposal_season_id'
-          )
-        ])
-        .where('kind', '=', 'game')
-        .where('status', '=', 'pending')
-        .where(eb =>
-          eb.or([
-            eb.and([
-              eb(
-                sql<string>`terms->'game'->>'seasonId'`,
-                'in',
-                choice.seasonIds
-              ),
-              sql<boolean>`((terms->'game'->>'startAt')::timestamptz at time zone coalesce(terms->'game'->>'timezone',(select timezone from seasons where id=terms->'game'->>'seasonId'),'UTC'))::date between ${choice.from}::date and ${choice.until}::date`
-            ]),
-            ...(upcoming.length === 0
-              ? []
-              : [eb('game_id', '=', anyOf(upcoming))])
-          ])
-        )
-        .orderBy('id')
-        .forNoKeyUpdate()
-        .execute()
-      counts.games.cleared = upcoming.length
-      if (!dryRun) {
-        const removed = await cancelAsRescheduled(
-          trx,
-          upcoming,
-          clock,
+    const { games, upcoming, requests } = choice.games
+      ? await selectedGames(trx, choice, now)
+      : { games: [], upcoming: [], requests: [] }
+    const { practices, manageable } = choice.practices
+      ? await selectedPractices(trx, choice, actor)
+      : { practices: [], manageable: new Set<string>() }
+    const requestIds = requests.map(r => r.id)
+    const practiceIds = practices.map(r => r.id)
+    // Each selection is ordered by id under row locks. Compare identities as
+    // well as counts, so replacing one practice or pending move needs a review.
+    const reviewToken = createHash('sha256')
+      .update(
+        JSON.stringify([
+          leagueId,
           actor.userId,
-          new Map(),
-          'cleared'
-        )
-        const removedIds = new Set(removed)
-        for (const game of games)
-          if (game.season_id != null && removedIds.has(game.id))
-            changedSeasons.add(game.season_id)
-        for (const request of requests) {
-          if (!request.held)
-            noteProposalScheduleScopes(trx, request.terms as GameRequestTerms)
-          if (
-            request.proposal_season_id != null &&
-            choice.seasonIds.includes(request.proposal_season_id)
-          )
-            changedSeasons.add(request.proposal_season_id)
-        }
-        counts.games.cleared = removed.length
-        if (removed.length > 0)
-          await trx
-            .deleteFrom('umpire_assignments')
-            .where('game_id', '=', anyOf(removed))
-            .execute()
-        const requestIds = requests.map(r => r.id)
-        if (requestIds.length > 0)
-          await trx
-            .updateTable('group_requests')
-            .set({
-              status: 'superseded',
-              resolved_at: now,
-              resolved_by: actor.userId
-            })
-            .where('id', '=', anyOf(requestIds))
-            .where('status', '=', 'pending')
-            .execute()
-        if (removed.length > 0 || requestIds.length > 0) {
-          const listed = await trx
-            .selectFrom('schedule_preview_games')
-            .select(['preview_id', 'game_key'])
-            .where('resolved_at', 'is', null)
-            .where(eb =>
-              eb.or([
-                ...(removed.length === 0
-                  ? []
-                  : [eb('game_id', '=', anyOf(removed))]),
-                ...(requestIds.length === 0
-                  ? []
-                  : [eb('request_id', '=', anyOf(requestIds))])
-              ])
-            )
-            .execute()
-          await resolveListed(
-            trx,
-            listed.map(r => ({ previewId: r.preview_id, gameKey: r.game_key })),
-            clock
-          )
-        }
-      }
+          [...choice.seasonIds].sort(),
+          choice.from,
+          choice.until,
+          choice.games,
+          choice.practices,
+          games.map(g => g.id),
+          upcoming,
+          requestIds,
+          practiceIds
+        ])
+      )
+      .digest('hex')
+    const counts: ClearReview = {
+      games: { cleared: upcoming.length, kept: games.length - upcoming.length },
+      practices: { deleted: practices.length },
+      pendingRequests: requests.length,
+      reviewToken
     }
-    if (choice.practices) {
-      const inRange = await trx
-        .selectFrom('team_events')
-        .select(['id', 'team_id', 'field_id', 'season_id'])
-        .where('event_type', '=', 'practice')
-        .where(eb =>
-          eb.or([
-            eb('season_id', 'in', choice.seasonIds),
-            eb.and([
-              eb('season_id', 'is', null),
-              eb(
-                'team_id',
-                'in',
-                trx
-                  .selectFrom('season_teams')
-                  .select('team_id')
-                  .where('season_id', 'in', choice.seasonIds)
-                  .where('active', '=', true)
-              )
-            ])
-          ])
-        )
-        .where(
-          sql<boolean>`(start_at at time zone timezone)::date between ${choice.from}::date and ${choice.until}::date`
-        )
-        .orderBy('id')
-        .forNoKeyUpdate()
-        .execute()
-      const manualTeams = new Set(
-        inRange.filter(p => p.season_id == null).map(p => p.team_id)
+    if (reviewed === undefined) return counts
+    if (reviewed !== reviewToken)
+      throw conflict(
+        'The schedule changed. Review the clearing again before confirming.'
       )
-      const manageable = await withRolesRead(trx, async () => {
-        const allowed = new Set<string>()
-        for (const id of manualTeams)
-          if (await canScheduleFor(trx, actor, { kind: 'team', id }))
-            allowed.add(id)
-        return allowed
-      })
-      const practices = inRange.filter(
-        p => p.season_id != null || manageable.has(p.team_id)
+    const changedSeasons = new Set<string>()
+    const affectedFields = new Set<string>()
+    const affectedGames = new Set<string>()
+    if (choice.games) {
+      const removed = await cancelAsRescheduled(
+        trx,
+        upcoming,
+        clock,
+        actor.userId,
+        new Map(),
+        'cleared'
       )
-      counts.practices.deleted = practices.length
-      if (!dryRun && practices.length > 0) {
+      const removedIds = new Set(removed)
+      for (const game of games)
+        if (game.season_id != null && removedIds.has(game.id))
+          changedSeasons.add(game.season_id)
+      for (const request of requests) {
+        if (request.kind === 'game') {
+          const terms = request.terms as GameRequestTerms
+          if (!request.held) noteProposalScheduleScopes(trx, terms)
+          if (terms.game.fieldId != null) affectedFields.add(terms.game.fieldId)
+          if (terms.previous?.fieldId != null)
+            affectedFields.add(terms.previous.fieldId)
+          if (terms.gameId != null) affectedGames.add(terms.gameId)
+        }
+        if (
+          request.proposal_season_id != null &&
+          choice.seasonIds.includes(request.proposal_season_id)
+        )
+          changedSeasons.add(request.proposal_season_id)
+      }
+      counts.games.cleared = removed.length
+      if (removed.length > 0)
         await trx
-          .deleteFrom('team_events')
-          .where('id', '=', anyOf(practices.map(p => p.id)))
+          .deleteFrom('umpire_assignments')
+          .where('game_id', '=', anyOf(removed))
           .execute()
-        for (const practice of practices)
-          if (practice.season_id != null) changedSeasons.add(practice.season_id)
-        if (manageable.size > 0) {
-          const memberships = await trx
-            .selectFrom('season_teams')
-            .select('season_id')
-            .distinct()
-            .where('team_id', '=', anyOf([...manageable]))
-            .where('active', '=', true)
-            .where('season_id', 'in', choice.seasonIds)
-            .execute()
-          for (const membership of memberships)
-            changedSeasons.add(membership.season_id)
-        }
-        await refreshFieldWarnings(
+      if (requestIds.length > 0)
+        await trx
+          .updateTable('group_requests')
+          .set({
+            status: 'superseded',
+            resolved_at: now,
+            resolved_by: actor.userId
+          })
+          .where('id', '=', anyOf(requestIds))
+          .where('status', '=', 'pending')
+          .execute()
+      if (removed.length > 0 || requestIds.length > 0) {
+        const listed = await trx
+          .selectFrom('schedule_preview_games')
+          .select(['preview_id', 'game_key'])
+          .where('resolved_at', 'is', null)
+          .where(eb =>
+            eb.or([
+              ...(removed.length === 0
+                ? []
+                : [eb('game_id', '=', anyOf(removed))]),
+              ...(requestIds.length === 0
+                ? []
+                : [eb('request_id', '=', anyOf(requestIds))])
+            ])
+          )
+          .execute()
+        await resolveListed(
           trx,
-          practices.map(p => p.field_id),
-          clock,
-          [],
-          false
+          listed.map(r => ({ previewId: r.preview_id, gameKey: r.game_key })),
+          clock
         )
-        for (const teamId of new Set(practices.map(p => p.team_id)))
-          noteScopeChange(trx, { teamId })
       }
     }
+    if (practices.length > 0) {
+      await trx
+        .deleteFrom('team_events')
+        .where('id', '=', anyOf(practiceIds))
+        .execute()
+      for (const practice of practices)
+        if (practice.season_id != null) changedSeasons.add(practice.season_id)
+      if (manageable.size > 0) {
+        const memberships = await trx
+          .selectFrom('season_teams')
+          .select('season_id')
+          .distinct()
+          .where('team_id', '=', anyOf([...manageable]))
+          .where('active', '=', true)
+          .where('season_id', 'in', choice.seasonIds)
+          .execute()
+        for (const membership of memberships)
+          changedSeasons.add(membership.season_id)
+      }
+      for (const practice of practices)
+        if (practice.field_id != null) affectedFields.add(practice.field_id)
+      for (const teamId of new Set(practices.map(p => p.team_id)))
+        noteScopeChange(trx, { teamId })
+    }
+    if (affectedFields.size > 0 || affectedGames.size > 0)
+      await refreshFieldWarnings(
+        trx,
+        [...affectedFields],
+        clock,
+        [...affectedGames],
+        false
+      )
     await markSchedulesChanged(trx, changedSeasons, now)
     return counts
   })

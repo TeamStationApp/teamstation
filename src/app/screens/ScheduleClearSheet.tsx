@@ -2,7 +2,12 @@ import React, { useRef, useState } from 'react'
 import { Text, View } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
-import type { ClearCounts, ClearSelection } from '../../common/scheduleClearing'
+import { HttpError } from '../../common/errors'
+import type {
+  ClearCounts,
+  ClearReview,
+  ClearSelection
+} from '../../common/scheduleClearing'
 import type { ScheduleSetup } from '../../common/seasonScheduling'
 import { formatDateRange } from '../../common/seasonTimeFrames'
 import { Button, ListCard, ListRow, SectionHeader } from '../components'
@@ -50,7 +55,7 @@ export function ScheduleClearSheet({
   const styles = getStyles(theme)
   const [choice, setChoice] = useState(() => initialChoice(setup))
   const [dates, setDates] = useState(false)
-  const [counts, setCounts] = useState<ClearCounts>()
+  const [counts, setCounts] = useState<ClearReview>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const pending = useRef(false)
@@ -73,19 +78,22 @@ export function ScheduleClearSheet({
       const result = await client.clearSchedule(
         leagueId,
         choice,
-        counts === undefined
+        counts?.reviewToken
       )
       if (current()) {
         if (counts === undefined) setCounts(result)
         else onCleared(result)
       }
     } catch (cause) {
-      if (current())
+      if (current()) {
+        if (cause instanceof HttpError && cause.code === 'conflict')
+          setCounts(undefined)
         setError(
           cause instanceof Error
             ? cause.message
             : 'Could not clear the selected schedule.'
         )
+      }
     } finally {
       if (current()) {
         pending.current = false
@@ -195,6 +203,12 @@ export function ScheduleClearSheet({
                   trailing={String(counts.games.kept)}
                 />
               )}
+              {choice.games && (
+                <ListRow
+                  title="Pending game requests to withdraw"
+                  trailing={String(counts.pendingRequests)}
+                />
+              )}
               {choice.practices && (
                 <ListRow
                   title="Practices to delete"
@@ -202,12 +216,6 @@ export function ScheduleClearSheet({
                 />
               )}
             </ListCard>
-            {choice.games && (
-              <Text style={styles.body}>
-                Pending game requests for these seasons and dates will also be
-                withdrawn.
-              </Text>
-            )}
             <Button
               label="Clear"
               accessibilityLabel="Confirm clearing"

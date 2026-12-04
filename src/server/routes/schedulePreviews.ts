@@ -70,13 +70,22 @@ export function schedulePreviewRoutes(
       if (req.query.dryRun !== undefined && req.query.dryRun !== '1')
         throw badRequest('Use dryRun=1 to count a clearing')
       const choice = clean(asClearSelection, req.body)
+      const dryRun = req.query.dryRun === '1'
+      const token =
+        isRecord(req.body) && typeof req.body.reviewToken === 'string'
+          ? req.body.reviewToken
+          : undefined
+      if (!dryRun && (token == null || token === ''))
+        throw badRequest(
+          'Review the clearing in the updated app or on the web before confirming.'
+        )
       res.json(
         await clearSchedule(
           db,
           actor(req),
           param(req.params.leagueId),
           choice,
-          req.query.dryRun === '1',
+          dryRun ? undefined : token,
           clock
         )
       )

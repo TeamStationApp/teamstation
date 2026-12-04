@@ -15,6 +15,11 @@ export interface ClearCounts {
   practices: { deleted: number }
 }
 
+export interface ClearReview extends ClearCounts {
+  pendingRequests: number
+  reviewToken: string
+}
+
 export function asClearSelection(raw: unknown): ClearSelection {
   if (
     !isRecord(raw) ||

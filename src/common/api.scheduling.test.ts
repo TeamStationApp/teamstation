@@ -133,8 +133,12 @@ describe('api client scheduling setup', () => {
   })
 
   it('previews a clearing and applies the same chosen seasons, dates and event kinds', async () => {
-    const counts = { games: { cleared: 2, kept: 1 }, practices: { deleted: 4 } }
-    const actual = { ...counts, games: { cleared: 1, kept: 2 } }
+    const counts = {
+      games: { cleared: 2, kept: 1 },
+      practices: { deleted: 4 },
+      pendingRequests: 1,
+      reviewToken: 'review'
+    }
     const selection = {
       seasonIds: ['regular', 'playoffs'],
       from: '2027-03-01',
@@ -142,17 +146,15 @@ describe('api client scheduling setup', () => {
       games: true,
       practices: true
     }
-    const { api, calls } = client([counts, actual])
-    expect(await api.clearSchedule('league/a', selection, true)).deep.equals(
-      counts
-    )
-    expect(await api.clearSchedule('league/a', selection, false)).deep.equals(
-      actual
-    )
+    const { api, calls } = client([counts, counts])
+    expect(await api.clearSchedule('league/a', selection)).deep.equals(counts)
+    expect(
+      await api.clearSchedule('league/a', selection, counts.reviewToken)
+    ).deep.equals(counts)
     const path = '/api/v1/leagues/league%2Fa/schedule-clearings'
     expect(calls).deep.equals([
       ['POST', path + '?dryRun=1', selection],
-      ['POST', path, selection]
+      ['POST', path, { ...selection, reviewToken: counts.reviewToken }]
     ])
   })
 
