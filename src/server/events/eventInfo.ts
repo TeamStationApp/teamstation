@@ -53,6 +53,7 @@ import { refreshFieldWarnings } from '../venues/fieldWarnings'
 type ResolvedEvent = Omit<EventInfo, 'attendees' | 'replyUserIds'> & {
   teamIds: string[]
   seasonId: string | null
+  registryFieldId: string | null
 }
 const iso = (date: Date | null): string | null => date?.toISOString() ?? null
 
@@ -91,6 +92,7 @@ export async function resolveEvent(
       teamId: event.team_id,
       teamIds: [event.team_id],
       seasonId: event.season_id,
+      registryFieldId: event.field_id,
       teamName: team.name,
       startAt: event.start_at.toISOString(),
       endAt: iso(event.end_at),
@@ -138,6 +140,7 @@ export async function resolveEvent(
     teamId: game.home_team_id,
     teamIds: [game.home_team_id, game.away_team_id],
     seasonId: game.season_id,
+    registryFieldId: game.field_id,
     teamName: team.name,
     startAt: game.start_at.toISOString(),
     endAt: iso(game.end_at),
@@ -490,7 +493,7 @@ export async function readEventInfo(
   const requested = teamId == null ? undefined : await survivingTeam(db, teamId)
   if (requested != null && !choices.some(team => team.id === requested))
     throw notFound()
-  const { teamIds, seasonId, ...info } = event
+  const { teamIds, seasonId, registryFieldId, ...info } = event
   if (!event.canViewAttendance)
     return { ...info, replyUserIds: [], attendees: [], attendanceTeams: [] }
   let selected =
@@ -737,17 +740,9 @@ export async function updateEventInfo(
       )
     const fields = asEventLocationFields(raw, startAt)
     // A game on a registry field takes its address from the field.
-    const onField =
-      event.eventKind === 'game'
-        ? ((
-            await trx
-              .selectFrom('games')
-              .select('field_id')
-              .where('id', '=', id)
-              .executeTakeFirst()
-          )?.field_id ?? null)
-        : null
+    const onField = event.registryFieldId
     if (
+      event.eventKind === 'game' &&
       onField != null &&
       (fields.address !== undefined ||
         fields.latitude !== undefined ||
@@ -823,6 +818,17 @@ export async function updateEventInfo(
         raw.status !== 'cancelled'
       )
         throw new TypeError('Choose scheduled or cancelled')
+      const venue =
+        raw.venue === undefined
+          ? event.venue
+          : eventText(raw.venue, 'Venue', 200)
+      const status = raw.status ?? (event.status as 'scheduled' | 'cancelled')
+      const leaveField =
+        eventType !== 'practice' ||
+        venue !== event.venue ||
+        changedAddress ||
+        coordinates.latitude !== event.latitude ||
+        coordinates.longitude !== event.longitude
       await trx
         .updateTable('team_events')
         .set({
@@ -834,14 +840,21 @@ export async function updateEventInfo(
             raw.timezone === undefined
               ? event.timezone
               : asGameTimezone(raw.timezone),
-          venue:
-            raw.venue === undefined
-              ? event.venue
-              : eventText(raw.venue, 'Venue', 200),
-          status: raw.status ?? (event.status as 'scheduled' | 'cancelled')
+          venue,
+          status,
+          ...(onField != null && leaveField && { field_id: null })
         })
         .where('id', '=', id)
         .execute()
+      if (
+        onField != null &&
+        (leaveField ||
+          event.status !== status ||
+          event.startAt !== startAt ||
+          event.endAt !== end ||
+          event.eventType !== eventType)
+      )
+        await refreshFieldWarnings(trx, [onField], clock)
       noteScopeChange(trx, { teamId: event.teamId })
     }
   })

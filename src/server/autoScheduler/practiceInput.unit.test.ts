@@ -232,6 +232,7 @@ describe('practice preparation calendar', () => {
           teamId: 'mine',
           start,
           date: '2027-03-01',
+          seasonId: 's',
           timezone: ownSeason.timezone
         }
       ]
@@ -253,6 +254,9 @@ describe('practice preparation calendar', () => {
       ],
       async db => {
         const { input } = await practiceInput(db, 'L', ['s', 'utc'], clock)
+        expect(input.seasons.map(season => season.practiceDates)).to.deep.equal(
+          [{ mine: ['2027-03-01'] }, {}]
+        )
         expect(input.gameDaysByTimezone).deep.equals({
           UTC: { mine: ['2027-03-02'] },
           'America/New_York': { mine: ['2027-03-01'] }
@@ -285,6 +289,31 @@ describe('practice preparation calendar', () => {
         expect(coach.mock.callCount()).equals(0)
       }
     )
+  })
+  it('reports an overlong legacy practice calendar to the administrator at preparation', async () => {
+    mock.method(setup, 'seasonRows', async () => [ownSeason])
+    mock.method(settings, 'practiceSettingsOf', async () => ({
+      fieldIds: [],
+      practiceMinutes: 60,
+      sameSlot: false,
+      blocks: [
+        {
+          from: '2027-03-01',
+          until: '2030-03-01',
+          weekdayPractices: 1,
+          weekendPractices: 0,
+          hours: [],
+          blackouts: [],
+          timedBlackouts: []
+        }
+      ]
+    }))
+    await withQueryReplies([['from "season_teams"', []]], async db => {
+      await assert.rejects(practiceInput(db, 'L', ['s'], clock), {
+        code: 'badRequest',
+        message: 'Choose at most 731 days across the practice blocks'
+      })
+    })
   })
   it('rejects missing seasons and seasons belonging to another league before reading teams', async () => {
     const read = mock.method(setup, 'seasonRows', async () => [])

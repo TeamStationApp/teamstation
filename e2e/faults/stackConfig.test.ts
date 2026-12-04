@@ -24,6 +24,7 @@ import {
   MAIL_CAPTURE_DIR,
   MAIL_FROM,
   makeMailCert,
+  mapSettings,
   rewriteConfigFile,
   standInConfig,
   vapidPair,
@@ -42,6 +43,43 @@ describe('a stack’s server config, pointed at the captures', function () {
       chatHoldSeconds: 1
     }
   }
+
+  it('restores only the provider settings suspended by a keyless or unconfigured run', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'map-settings-'))
+    const file = join(dir, 'serverConfig.json')
+    const config = {
+      googleMaps: { webApiKey: 'web' },
+      googlePlaces: { apiKey: 'stub', baseUrl: `http://${PLACES}` },
+      other: 1
+    }
+    try {
+      const set = mapSettings(file, PLACES)
+      for (const profile of ['keyless', 'unconfigured'] as const) {
+        writeFileSync(file, JSON.stringify(config), { mode: 0o600 })
+        expect(set(profile)).equals(true)
+        const stored = JSON.parse(readFileSync(file, 'utf8'))
+        expect(stored.googleMaps).equals(undefined)
+        expect(stored.googlePlaces).deep.equals(
+          profile === 'keyless' ? config.googlePlaces : undefined
+        )
+        expect(set(profile)).equals(false)
+        writeFileSync(file, JSON.stringify({ ...stored, other: 2 }))
+        expect(set('restore')).equals(true)
+        expect(JSON.parse(readFileSync(file, 'utf8'))).deep.equals({
+          ...config,
+          other: 2
+        })
+        expect(set('restore')).equals(false)
+      }
+      writeFileSync(
+        file,
+        JSON.stringify({ ...config, googlePlaces: { apiKey: 'configured' } })
+      )
+      expect(() => set('unconfigured')).throws('stand-in')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
 
   it('sends mail to the capture and pushes to the log, with no APNs or FCM keys', function () {
     const config = standInConfig(written, PLACES, {

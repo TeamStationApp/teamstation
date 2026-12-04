@@ -32,6 +32,7 @@ import {
 
 async function publishAndShortfalls(ctx: HarnessContext): Promise<void> {
   const world = await openPracticeWorld(ctx)
+  const { on: calendarDate } = world
   const { web, ids, manifest, visit } = world
   await buildAndPublishGames(world)
   await selectSeasons(world, [ids.season, ids.playoffs])
@@ -42,7 +43,7 @@ async function publishAndShortfalls(ctx: HarnessContext): Promise<void> {
   expect(preview.practices.length).greaterThan(0)
   expect(
     preview.shortfalls.filter(
-      s => s.weekOf === '2027-03-29' && s.cause === 'blackout'
+      s => s.weekOf === calendarDate('2027-03-29') && s.cause === 'blackout'
     ).length
   ).greaterThan(0)
   await pageHolds(web, 'SHORTFALLS')
@@ -113,8 +114,12 @@ async function publishAndShortfalls(ctx: HarnessContext): Promise<void> {
     expect(local(end) <= (weekend ? '13:00' : '19:00')).equals(true)
     expect(local(start)).matches(/:(00|30)$/)
     expect(end.getTime() - start.getTime()).equals(90 * 60_000)
-    expect(day >= '2027-03-01' && day <= '2027-04-11').equals(true)
-    expect(day < '2027-03-29' || day > '2027-04-04').equals(true)
+    expect(
+      day >= calendarDate('2027-03-01') && day <= calendarDate('2027-04-11')
+    ).equals(true)
+    expect(
+      day < calendarDate('2027-03-29') || day > calendarDate('2027-04-04')
+    ).equals(true)
     const key = String(p.team_id) + ' ' + day
     expect(distinct.has(key)).equals(false)
     distinct.add(key)
@@ -155,6 +160,7 @@ async function publishAndShortfalls(ctx: HarnessContext): Promise<void> {
 
 async function sameNightAndRotation(ctx: HarnessContext): Promise<void> {
   const world = await openPracticeWorld(ctx)
+  const { on: calendarDate } = world
   const { web, ids, manifest, visit } = world
   const season = ids.playoffs
   await selectSeasons(world, [season])
@@ -169,8 +175,8 @@ async function sameNightAndRotation(ctx: HarnessContext): Promise<void> {
     sameSlot: true,
     blocks: [
       {
-        from: '2027-03-01',
-        until: '2027-04-11',
+        from: calendarDate('2027-03-01'),
+        until: calendarDate('2027-04-11'),
         hours,
         weekdayPractices: 1,
         weekendPractices: 0,
@@ -237,11 +243,12 @@ async function sameNightAndRotation(ctx: HarnessContext): Promise<void> {
 
 async function headCoachAcrossLeagues(ctx: HarnessContext): Promise<void> {
   const world = await openPracticeWorld(ctx)
+  const { on: calendarDate } = world
   const { web, ids, manifest, visit } = world
   const paths = stagePaths(ids)
   const setup = '/leagues/' + ids.league + '/schedule-setup'
   const gameField = must(ids.field, 'game field')
-  const date = '2027-03-02'
+  const date = calendarDate('2027-03-02')
   const start = date + 'T22:00:00.000Z'
   const end = date + 'T23:30:00.000Z'
   const hawks = ids.team('Hawks')
@@ -376,7 +383,7 @@ async function headCoachAcrossLeagues(ctx: HarnessContext): Promise<void> {
     end: '21:00'
   }))
   await api(web, 'PUT', '/venues/' + ids.venue + '/fields/' + gameField, {
-    windows: [{ from: date, until: '2027-03-03', hours: broad }]
+    windows: [{ from: date, until: calendarDate('2027-03-03'), hours: broad }]
   })
   for (const seasonId of [ids.season, ids.playoffs]) {
     const path = '/seasons/' + seasonId + '/schedule-settings'
@@ -395,12 +402,12 @@ async function headCoachAcrossLeagues(ctx: HarnessContext): Promise<void> {
       regularGames: seasonId === ids.season ? 2 : 1,
       exhibitionGames: 0,
       startsOn: date,
-      endsOn: '2027-03-03',
+      endsOn: calendarDate('2027-03-03'),
       blackouts: [],
       windows: [
         {
           from: date,
-          until: '2027-03-03',
+          until: calendarDate('2027-03-03'),
           hours: days.map(weekday => ({ weekday, ...time }))
         }
       ]
@@ -422,7 +429,7 @@ async function headCoachAcrossLeagues(ctx: HarnessContext): Promise<void> {
     games.some(
       g =>
         [g.homeTeamId, g.awayTeamId].includes(hawks) &&
-        g.startAt.startsWith('2027-03-03')
+        g.startAt.startsWith(calendarDate('2027-03-03'))
     )
   ).equals(true)
   expect(
@@ -450,6 +457,7 @@ async function headCoachAcrossLeagues(ctx: HarnessContext): Promise<void> {
 
 async function gameOnPracticeWarning(ctx: HarnessContext): Promise<void> {
   const world = await openPracticeWorld(ctx)
+  const { on: calendarDate } = world
   const { web, ids, manifest, visit } = world
   const name = 'Practice and game diamond'
   // Several league fixtures share a display name. Give this particular park a
@@ -465,8 +473,8 @@ async function gameOnPracticeWarning(ctx: HarnessContext): Promise<void> {
   const field = must(venue.fields.find(f => f.name === name)?.id, 'new diamond')
   const windows = [
     {
-      from: '2027-04-01',
-      until: '2027-04-30',
+      from: calendarDate('2027-04-01'),
+      until: calendarDate('2027-04-30'),
       hours: [{ weekday: 6, start: '08:00', end: '18:00' }]
     }
   ]
@@ -514,7 +522,7 @@ async function gameOnPracticeWarning(ctx: HarnessContext): Promise<void> {
     expect(result).length(1)
     return String(result[0].id)
   }
-  const first = await practiceOn('2027-04-10')
+  const first = await practiceOn(calendarDate('2027-04-10'))
   const guest = await ctx.browser(DESKTOP)
   await guest.m.openLink({ link: ctx.stack.origin + '/' })
   const visitorAdmin = await ctx.signIn('outsideAdmin', guest.m)
@@ -571,7 +579,7 @@ async function gameOnPracticeWarning(ctx: HarnessContext): Promise<void> {
       )
     ).length(1)
   }
-  const booked = await manualGame('2027-04-10')
+  const booked = await manualGame(calendarDate('2027-04-10'))
   await checkWarning(booked, first)
   const notices = await sqlRows(
     ctx,
@@ -610,7 +618,7 @@ async function gameOnPracticeWarning(ctx: HarnessContext): Promise<void> {
   // A pending move reserves the proposed slot. Until accepted, team schedules
   // still display the manual game at its original time, and must warn it when
   // a practice subsequently takes that vacated slot.
-  const original = await manualGame('2027-04-17')
+  const original = await manualGame(calendarDate('2027-04-17'))
   const material = await api<{ version: string; game: GameIntent }>(
     guest,
     'GET',
@@ -623,13 +631,13 @@ async function gameOnPracticeWarning(ctx: HarnessContext): Promise<void> {
     expected: material.version,
     game: {
       ...material.game,
-      startAt: '2027-04-17T18:00:00Z',
-      endAt: '2027-04-17T19:30:00Z'
+      startAt: calendarDate('2027-04-17T18:00:00Z'),
+      endAt: calendarDate('2027-04-17T19:30:00Z')
     },
     idempotencyKey: 'move-for-warning-' + manifest.nonce
   })
   expect(move.status).equals('pending')
-  const second = await practiceOn('2027-04-17')
+  const second = await practiceOn(calendarDate('2027-04-17'))
   await checkWarning(original, second)
   const removed = await clearPracticeCalendar(world, {
     seasonIds: [ids.playoffs],

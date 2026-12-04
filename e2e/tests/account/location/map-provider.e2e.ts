@@ -20,12 +20,6 @@ import {
   WATCH_DIRECTIONS
 } from './mapEvent'
 
-/** The ordinary venue and unkeyed map use the stack's scripted Places
- * answers. The fallback, no-Photon and unconfigured cases use the stack's
- * counted upstream fixture (`e2e/fixtures/mapProviderUpstreams.mjs`).
- * Each opens a real team event in the browser and checks the service calls
- * behind the venue suggestions or map. */
-
 /**
  * Records, in the page, each press, click, focus change and scroll from here
  * on, with the labelled control it reached, each change of the address
@@ -173,6 +167,30 @@ async function providerEvent(
   return { web, origin, team, event, address, control, search, location }
 }
 
+/** Return the isolated stack to its starting provider settings even if a check fails. */
+function withProviders(
+  profile: 'keyless' | 'unconfigured' | 'keyed',
+  check: (ctx: HarnessContext) => Promise<void>
+): (ctx: HarnessContext) => Promise<void> {
+  return async ctx => {
+    const control = controlOf(ctx)
+    const set = async (value: string): Promise<void> => {
+      const result = await control.call('PUT', 'map-providers/profile', value)
+      if (result.changed === true) await control.restartApi()
+    }
+    try {
+      if (profile !== 'keyed') await set(profile)
+      await check(ctx)
+    } finally {
+      try {
+        await control.call('PUT', 'map-providers', null)
+      } finally {
+        if (profile !== 'keyed') await set('restore')
+      }
+    }
+  }
+}
+
 export default defineHarness({
   id: 'account/location/map-provider',
   title:
@@ -191,20 +209,20 @@ export default defineHarness({
   ],
   stack: 'isolated',
   fixtures: ['team-with-roster'],
-  exclusive: false,
+  exclusive: true,
   surfaces: {
     'web-chromium': { devices: [], browser: { role: 'browser', needs: [] } }
   },
-  services: [],
+  services: ['google-maps'],
   apps: [],
-  secrets: [],
+  secrets: ['googleMaps'],
   costUsd: 0,
   minutes: 5,
   guards: [],
   faults: [],
   manual: false,
   scenarios: {
-    'google-search-keeps-venue': async ctx => {
+    'google-search-keeps-venue': withProviders('keyless', async ctx => {
       const control = controlOf(ctx)
       for (const query of ['Harbor', 'Demo Way'])
         await scriptPlace(control, query, HARBOR)
@@ -293,8 +311,8 @@ export default defineHarness({
       })
       expect(empty.provider).equals('google')
       expect(empty.places).deep.equals([])
-    },
-    'map-without-key': async ctx => {
+    }),
+    'map-without-key': withProviders('keyless', async ctx => {
       const control = controlOf(ctx)
       await scriptPlace(control, '1 Demo Way, Demo City', HARBOR)
       await scriptPlace(control, 'Harbor', HARBOR)
@@ -323,8 +341,8 @@ export default defineHarness({
       await ctx.checkpoint('settings-search', {
         expect: [{ text: 'Powered by Google' }, { text: 'Harbor Field' }]
       })
-    },
-    'places-unconfigured': async ctx => {
+    }),
+    'places-unconfigured': withProviders('unconfigured', async ctx => {
       const { web, origin, event, location, control } = await providerEvent(
         ctx,
         'answer'
@@ -342,8 +360,8 @@ export default defineHarness({
         google: 0,
         photon: 1
       })
-    },
-    'google-failure-falls-back': async ctx => {
+    }),
+    'google-failure-falls-back': withProviders('keyed', async ctx => {
       const { web, origin, team, event, address, control, search, location } =
         await providerEvent(ctx, 'fail')
       const suggested = await search('Harbor ' + team)
@@ -400,8 +418,8 @@ export default defineHarness({
         text: 'The address could not be located.*',
         timeout: 20000
       })
-    },
-    'no-photon-when-google-answers': async ctx => {
+    }),
+    'no-photon-when-google-answers': withProviders('keyed', async ctx => {
       const { web, origin, team, event, control, search, location } =
         await providerEvent(ctx, 'answer')
       const answer = await search('Harbor ' + team)
@@ -427,6 +445,6 @@ export default defineHarness({
         google: before.google + 1,
         photon: 0
       })
-    }
+    })
   }
 })

@@ -25,6 +25,7 @@ import {
   fromWire,
   gateEvent,
   logForwarded,
+  placesOverride,
   placesQueryKey,
   refuseRequest,
   scriptedPlacesAnswer,
@@ -367,8 +368,7 @@ describe('the scripted Places answers', function () {
       undefined,
       0,
       undefined,
-      (method, path, body) =>
-        scriptedPlacesAnswer(standIns.places, method, path, body)
+      placesOverride(standIns)
     )
     google = googlePlaces({ apiKey: 'e2e', baseUrl: places.url })
   })

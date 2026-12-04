@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 
 import { expect } from 'chai'
-import type { Insertable, Kysely } from 'kysely'
+import { type Insertable, type Kysely, sql } from 'kysely'
 import { after, before, describe, it } from 'mocha'
 import { Pool } from 'pg'
 
@@ -43,6 +43,7 @@ import {
   WORLD
 } from './autoSchedulerSeason'
 import { runFixture } from './cli'
+import { practiceCalendar, practiceStartsOn } from './practiceCalendar'
 
 const MAILBOX = 'testmailbox@example.test'
 const adminUrl = testDatabaseUrl
@@ -119,6 +120,26 @@ describe('auto-scheduler-season world', function () {
     }
   })
 
+  it('rolls the practice calendar into the future and preserves its DST transition', () => {
+    for (const now of [
+      '2026-12-01',
+      '2027-03-15',
+      '2032-12-31',
+      '2040-04-11'
+    ]) {
+      const start = practiceStartsOn(new Date(now))
+      expect(start > now).equals(true)
+      expect(new Date(start).getUTCDay()).equals(1)
+      const on = practiceCalendar(start)
+      const hourInNewYork = (day: string): string =>
+        new Intl.DateTimeFormat('en-GB', {
+          hour: '2-digit',
+          timeZone: 'America/New_York'
+        }).format(new Date(on(day)))
+      expect(hourInNewYork('2027-03-13T12:00:00Z')).equals('07')
+      expect(hourInNewYork('2027-03-14T12:00:00Z')).equals('08')
+    }
+  })
   it('provides two practice seasons and fields, an interleague opponent and the head coach’s Tuesday commitment', async () => {
     const ids = world.ids
     const seasons = await the()
@@ -153,8 +174,12 @@ describe('auto-scheduler-season world', function () {
       .where('id', '=', ids.practiceOtherCoachEvent)
       .executeTakeFirstOrThrow()
     expect(external.team_id).equals(ids.practiceOtherCoachTeam)
-    expect(external.start_at.toISOString()).equals('2027-03-02T22:00:00.000Z')
-    expect(external.end_at?.toISOString()).equals('2027-03-02T23:30:00.000Z')
+    expect(external.start_at.toISOString()).equals(
+      practiceCalendar(world.practiceStartsOn!)('2027-03-02T22:00:00.000Z')
+    )
+    expect(external.end_at?.toISOString()).equals(
+      practiceCalendar(world.practiceStartsOn!)('2027-03-02T23:30:00.000Z')
+    )
   })
   it('gives each stage its own league, seasons, nine teams and G1', async function () {
     const named = names(world.nonce)
@@ -228,7 +253,13 @@ describe('auto-scheduler-season world', function () {
         .executeTakeFirstOrThrow()
       expect(g1.home_team_id).equals(world.ids[`${stage}TeamOwls`])
       expect(g1.away_team_id).equals(world.ids[`${stage}TeamHawks`])
-      expect(g1.start_at.toISOString()).equals('2027-04-10T14:00:00.000Z')
+      expect(g1.start_at.toISOString()).equals(
+        stage === 'practice'
+          ? practiceCalendar(world.practiceStartsOn!)(
+              '2027-04-10T14:00:00.000Z'
+            )
+          : '2027-04-10T14:00:00.000Z'
+      )
     }
     expect(leagues.size).equals(STAGES.length)
     // The Visitors are the outside admin's, in every stage.
@@ -390,28 +421,100 @@ describe('auto-scheduler-season world', function () {
     })
   })
 
-  it('seeds again under another nonce without a clash', async function () {
-    const again = await runAutoSchedulerSeason({
-      db: the(),
-      mailbox: MAILBOX,
-      nonce: makeNonce()
-    })
+  it('seeds an independent future season and rechecks a concurrent field closure before publishing', async function () {
+    const clock = { now: () => new Date('2032-12-31T12:00:00Z') }
+    const again = await runAutoSchedulerSeason(
+      {
+        db: the(),
+        mailbox: MAILBOX,
+        nonce: makeNonce()
+      },
+      clock.now()
+    )
     expect(again.nonce).not.equals(world.nonce)
     for (const [name, id] of Object.entries(again.ids))
       expect(id, name).not.equals(world.ids[name])
     expect(again.accounts.setupAdmin.email).not.equals(
       world.accounts.setupAdmin.email
     )
+    const actor = {
+      userId: again.accounts.practiceAdmin.userId,
+      isAdmin: false,
+      scopes: []
+    }
+    const preview = await preparePracticePreview(
+      the(),
+      actor,
+      again.ids.practiceLeague,
+      [again.ids.practiceSeason],
+      clock
+    )
+    const result = buildPractices(preview.input)
+    expect(result.practices.length).greaterThan(0)
+    const first = result.practices[0]
+    expect(Date.parse(first.startAt)).greaterThan(clock.now().getTime())
+    await completePracticePreview(the(), actor, preview.id, result, clock)
+    const pool = new Pool({ connectionString: scratchUrl })
+    const writer = await pool.connect()
+    try {
+      await writer.query('BEGIN')
+      const {
+        rows: [holder]
+      } = await writer.query<{ pid: number }>('select pg_backend_pid() as pid')
+      await writer.query(
+        'update venue_fields set blackouts=array_append(blackouts, $1::date) where id=$2',
+        [gameCalendarDay(first.startAt, 'America/New_York'), first.fieldId]
+      )
+      const publishing = publishPracticePreview(
+        the(),
+        actor,
+        preview.id,
+        clock
+      ).then(
+        () => null,
+        (error: unknown) => error
+      )
+      // Observe the publisher waiting for this particular writer before releasing the row.
+      const deadline = Date.now() + 10000
+      for (;;) {
+        const blocked = await sql<{
+          waiting: boolean
+        }>`select exists(select 1 from pg_stat_activity where ${holder.pid} = any(pg_blocking_pids(pid))) as waiting`.execute(
+          the()
+        )
+        if (blocked.rows[0].waiting) break
+        if (Date.now() >= deadline)
+          throw new Error(
+            'The practice publisher did not wait for the field writer'
+          )
+        await new Promise(resolve => setTimeout(resolve, 20))
+      }
+      await writer.query('COMMIT')
+      expect(await publishing)
+        .to.have.nested.property('details.stale')
+        .that.includes(first.key)
+      const inserted = await the()
+        .selectFrom('team_events')
+        .select('id')
+        .where('practice_preview_id', '=', preview.id)
+        .execute()
+      expect(inserted).deep.equals([])
+    } finally {
+      await writer.query('ROLLBACK')
+      writer.release()
+      await pool.end()
+    }
   })
 
   it('rejects a newly occupied practice without partial inserts, then publishes the same preview only once', async () => {
+    const on = practiceCalendar(world.practiceStartsOn!)
     const database = the()
     const actor = {
       userId: world.accounts.practiceAdmin.userId,
       isAdmin: false,
       scopes: []
     }
-    const clock = { now: () => new Date('2027-02-25T12:00:00Z') }
+    const clock = { now: () => new Date(on('2027-02-25T12:00:00Z')) }
     const prepared = await preparePracticePreview(
       database,
       actor,
@@ -491,6 +594,14 @@ describe('auto-scheduler-season world', function () {
       'published'
     ])
     expect(await stored.execute()).length(result.practices.length)
+    const next = await preparePracticePreview(
+      database,
+      actor,
+      world.ids.practiceLeague,
+      [world.ids.practiceSeason],
+      clock
+    )
+    expect(buildPractices(next.input).practices).to.deep.equal([])
   })
 
   it('clears scoped and manual practices by local day, preserving another season’s practices for the same team', async () => {

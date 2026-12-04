@@ -271,10 +271,14 @@ describe('practice previews and publication', () => {
     )
   })
   it('rechecks fresh game days, writes attributed team practices once, refreshes fields and avoids notices', async () => {
-    const fresh = mock.method(calendars, 'practiceInput', async () => ({
-      ...snapshot,
-      input: { ...snapshot.input, gameDays: { t: ['2027-03-01'] } }
-    }))
+    let fieldRowsLocked = false
+    const fresh = mock.method(calendars, 'practiceInput', async () => {
+      expect(fieldRowsLocked).equals(true)
+      return {
+        ...snapshot,
+        input: { ...snapshot.input, gameDays: { t: ['2027-03-01'] } }
+      }
+    })
     const fields = mock.method(
       warnings,
       'refreshFieldWarnings',
@@ -300,7 +304,9 @@ describe('practice previews and publication', () => {
         }
         if (q.sql.includes('pg_advisory_xact_lock')) return []
         if (q.sql.includes('from "practice_previews"')) return [row]
-        if (q.sql.includes('from "venue_fields"'))
+        if (q.sql.includes('from "venue_fields"')) {
+          expect(q.sql).includes('for share')
+          fieldRowsLocked = true
           return location
             ? [
                 {
@@ -315,6 +321,7 @@ describe('practice previews and publication', () => {
                 }
               ]
             : []
+        }
         if (q.sql.startsWith('insert into "team_events"')) {
           writes.push(q.sql)
           inserted = q.parameters

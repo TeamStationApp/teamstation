@@ -8,6 +8,7 @@ import {
   type Person,
   type WorldContext
 } from './accounts'
+import { practiceCalendar, practiceStartsOn } from './practiceCalendar'
 
 /*
  * The world `auto-scheduler-season` (`runAutoSchedulerSeason`): the Season
@@ -387,6 +388,7 @@ async function insertPark(
 async function insertFields(
   db: Db,
   venue: string,
+  on: (date: string) => string,
   now: Date
 ): Promise<{ one: string; two: string }> {
   const one = makeId('venueField')
@@ -399,8 +401,8 @@ async function insertFields(
       sizes: ['46/60', '50/70'],
       pin_latitude: FIELD_ONE_PIN.latitude,
       pin_longitude: FIELD_ONE_PIN.longitude,
-      starts_on: '2026-10-01',
-      ends_on: '2027-09-30',
+      starts_on: on('2026-10-01'),
+      ends_on: on('2027-09-30'),
       hours: JSON.stringify(FIELD_ONE_HOURS),
       windows: JSON.stringify(weeklyWindow(FIELD_ONE_HOURS)),
       blackouts: []
@@ -425,6 +427,7 @@ async function insertFields(
 async function seedStage(
   context: WorldContext,
   stage: Stage,
+  on: (date: string) => string,
   shared: { outsideAdmin: FixtureAccount },
   ids: Record<string, string>,
   accounts: Record<string, FixtureAccount>
@@ -448,8 +451,8 @@ async function seedStage(
       league,
       name: named.regular,
       timezone: SEASON_TIMEZONE,
-      startsOn: SEASON_STARTS_ON,
-      endsOn: SEASON_ENDS_ON
+      startsOn: on(SEASON_STARTS_ON),
+      endsOn: on(SEASON_ENDS_ON)
     },
     now
   )
@@ -459,8 +462,8 @@ async function seedStage(
       league,
       name: named.playoffs,
       timezone: 'UTC',
-      startsOn: '2027-03-01',
-      endsOn: '2027-05-31'
+      startsOn: on('2027-03-01'),
+      endsOn: on('2027-05-31')
     },
     now
   )
@@ -491,8 +494,8 @@ async function seedStage(
       home_team_id: teams.Owls,
       away_team_id: teams.Hawks,
       season_id: season,
-      start_at: new Date(G1_START),
-      end_at: new Date(G1_END),
+      start_at: new Date(on(G1_START)),
+      end_at: new Date(on(G1_END)),
       timezone: SEASON_TIMEZONE,
       venue: 'Demo Park',
       address: '100 Demo Avenue, Demo City',
@@ -528,17 +531,18 @@ async function seedStage(
   }
   ids[`${stage}Venue`] = park.venue
   if (at < STAGES.indexOf('fields')) return
-  const fields = await insertFields(db, park.venue, now)
+  const fields = await insertFields(db, park.venue, on, now)
   ids[`${stage}Field`] = fields.one
   ids[`${stage}FieldTwo`] = fields.two
   if (at < STAGES.indexOf('games')) return
   ids[`${stage}Second`] = await insertGamesOnField(
     db,
     { venue: park.venue, field: fields.one, season, g1, teams },
+    on,
     now
   )
   if (at < STAGES.indexOf('setup')) return
-  await insertSetup(db, { league, season, field: fields.one, teams })
+  await insertSetup(db, { league, season, field: fields.one, teams }, on)
 }
 
 /**
@@ -557,6 +561,7 @@ async function insertGamesOnField(
     g1: string
     teams: Record<string, string>
   },
+  on: (date: string) => string,
   now: Date
 ): Promise<string> {
   await db
@@ -589,8 +594,8 @@ async function insertGamesOnField(
       home_team_id: at.teams.Comets,
       away_team_id: at.teams.Bears,
       season_id: at.season,
-      start_at: new Date(SECOND_START),
-      end_at: new Date(SECOND_END),
+      start_at: new Date(on(SECOND_START)),
+      end_at: new Date(on(SECOND_END)),
       timezone: SEASON_TIMEZONE,
       ...onField,
       field_size: '46/60',
@@ -626,7 +631,8 @@ async function insertSetup(
     season: string
     field: string
     teams: Record<string, string>
-  }
+  },
+  on: (date: string) => string
 ): Promise<void> {
   for (const name of EXHIBITION)
     await db
@@ -652,10 +658,12 @@ async function insertSetup(
       max_games_on_weekdays: settings.maxGamesOnWeekdays,
       max_games_on_weekend: settings.maxGamesOnWeekend,
       prefer_game_on: settings.preferGameOn,
-      starts_on: settings.startsOn,
-      ends_on: settings.endsOn,
+      starts_on: on(settings.startsOn),
+      ends_on: on(settings.endsOn),
       blackouts: settings.blackouts,
-      windows: JSON.stringify(settings.windows)
+      windows: JSON.stringify(
+        settings.windows.map(w => ({ ...w, from: on(w.from) }))
+      )
     })
     .execute()
   await db
@@ -712,6 +720,7 @@ async function insertHarbor(
 /** A separate seeded league keeps the original field and game scenarios independent. */
 async function seedPracticeCalendar(
   context: WorldContext,
+  on: (date: string) => string,
   ids: Record<string, string>,
   accounts: Record<string, FixtureAccount>
 ): Promise<void> {
@@ -727,8 +736,8 @@ async function seedPracticeCalendar(
       league: neighbour,
       name: `Neighbour Spring ${nonce}`,
       timezone: SEASON_TIMEZONE,
-      startsOn: '2027-02-01',
-      endsOn: '2027-05-31'
+      startsOn: on('2027-02-01'),
+      endsOn: on('2027-05-31')
     },
     now
   )
@@ -802,8 +811,8 @@ async function seedPracticeCalendar(
       team_id: outside,
       title: 'Tuesday practice',
       event_type: 'practice',
-      start_at: new Date('2027-03-02T22:00:00Z'),
-      end_at: new Date('2027-03-02T23:30:00Z'),
+      start_at: new Date(on('2027-03-02T22:00:00Z')),
+      end_at: new Date(on('2027-03-02T23:30:00Z')),
       timezone: SEASON_TIMEZONE,
       venue: 'Neighbour grounds',
       status: 'scheduled'
@@ -818,8 +827,8 @@ async function seedPracticeCalendar(
       home_team_id: ids.practiceTeamBears,
       away_team_id: ids.practiceTeamComets,
       season_id: regular,
-      start_at: new Date('2027-04-25T15:00:00Z'),
-      end_at: new Date('2027-04-25T17:00:00Z'),
+      start_at: new Date(on('2027-04-25T15:00:00Z')),
+      end_at: new Date(on('2027-04-25T17:00:00Z')),
       timezone: SEASON_TIMEZONE,
       status: 'final',
       home_score: 4,
@@ -859,8 +868,8 @@ async function seedPracticeCalendar(
   ids.practiceNorth = practiceFields[0]
   ids.practiceSouth = practiceFields[1]
   const block = {
-    from: '2027-03-01',
-    until: '2027-04-11',
+    from: on('2027-03-01'),
+    until: on('2027-04-11'),
     hours: hours.map(h => ({
       ...h,
       start: h.weekday === 6 || h.weekday === 0 ? '08:00' : '16:00',
@@ -869,13 +878,13 @@ async function seedPracticeCalendar(
     weekdayPractices: 1,
     weekendPractices: 1,
     blackouts: [
-      '2027-03-29',
-      '2027-03-30',
-      '2027-03-31',
-      '2027-04-01',
-      '2027-04-02',
-      '2027-04-03',
-      '2027-04-04'
+      on('2027-03-29'),
+      on('2027-03-30'),
+      on('2027-03-31'),
+      on('2027-04-01'),
+      on('2027-04-02'),
+      on('2027-04-03'),
+      on('2027-04-04')
     ],
     timedBlackouts: []
   }
@@ -894,10 +903,12 @@ async function seedPracticeCalendar(
 }
 
 export async function runAutoSchedulerSeason(
-  context: WorldContext
+  context: WorldContext,
+  now = new Date()
 ): Promise<FixtureManifest> {
   const { db, nonce } = context
-  const now = new Date()
+  const startsOn = practiceStartsOn(now)
+  const on = practiceCalendar(startsOn)
   const accounts: Record<string, FixtureAccount> = {}
   const ids: Record<string, string> = {}
   const neighbourAdmin = await createAccount(context, WORLD, 'neighbourAdmin', {
@@ -923,7 +934,14 @@ export async function runAutoSchedulerSeason(
   ids.harborVenue = harbor.venue
   ids.harborDiamond = harbor.diamond
   for (const stage of STAGES)
-    await seedStage(context, stage, { outsideAdmin }, ids, accounts)
-  await seedPracticeCalendar(context, ids, accounts)
-  return { world: WORLD, nonce, accounts, ids }
+    await seedStage(
+      context,
+      stage,
+      stage === 'practice' ? on : date => date,
+      { outsideAdmin },
+      ids,
+      accounts
+    )
+  await seedPracticeCalendar(context, on, ids, accounts)
+  return { world: WORLD, nonce, accounts, ids, practiceStartsOn: startsOn }
 }

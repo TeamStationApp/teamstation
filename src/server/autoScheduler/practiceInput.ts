@@ -4,6 +4,7 @@ import { badRequest } from '../../common/errors'
 import { gameCalendarDay } from '../../common/gameTime'
 import { narrowAvailability } from '../../common/leagueFieldWindows'
 import type { PracticeInput } from '../../common/practiceScheduler/buildPractices'
+import { checkPracticeHorizon } from '../../common/practiceSettings'
 import type { Database } from '../db/database'
 import type { Clock } from '../groups/requests'
 import { practiceSettingsOf } from '../scheduler/practiceSettings'
@@ -46,13 +47,23 @@ export async function practiceInput(
     .orderBy('teams.id')
     .execute()
   const seasons = await Promise.all(
-    seasonIds.map(async id => ({
-      id,
-      timezone: byId.get(id)!.timezone,
-      teamIds: teams.filter(row => row.season_id === id).map(t => t.id),
-      settings: await practiceSettingsOf(db, id)
-    }))
+    seasonIds.map(async id => {
+      const practiceDates: Record<string, string[]> = {}
+      return {
+        id,
+        timezone: byId.get(id)!.timezone,
+        practiceDates,
+        teamIds: teams.filter(row => row.season_id === id).map(t => t.id),
+        settings: await practiceSettingsOf(db, id)
+      }
+    })
   )
+  try {
+    for (const season of seasons) checkPracticeHorizon(season.settings.blocks)
+  } catch (error) {
+    if (error instanceof TypeError) throw badRequest(error.message)
+    throw error
+  }
   const fields = [
     ...new Set(seasons.flatMap(season => season.settings.fieldIds))
   ]
@@ -84,13 +95,12 @@ export async function practiceInput(
       ? {}
       : await headCoachesOf(db, members)
   const teamIds = [...new Set([...members, ...Object.keys(headCoaches)])]
-  // A practice earlier today still bars a second practice today. Include the
-  // previous local day across all zones when looking up calendar entries.
+  // Practices earlier in this season-local week still count against its targets.
   const now = clock.now()
   const query = {
     fieldIds: fields,
     teamIds,
-    from: new Date(now.getTime() - 2 * 86400000),
+    from: new Date(now.getTime() - 8 * 86400000),
     keepScheduledFor: teamIds
   }
   const games = await occupancy(db, query, clock)
@@ -113,7 +123,11 @@ export async function practiceInput(
   const daysByZone = new Map(
     zones.map(zone => [zone, new Map<string, Set<string>>()])
   )
-  function addDay(team: string, start: number): void {
+  function addDay(
+    team: string,
+    start: number,
+    practiceSeason?: string | null
+  ): void {
     for (const season of seasons) {
       if (!season.teamIds.includes(team)) continue
       const teams = daysByZone.get(season.timezone)!
@@ -122,7 +136,15 @@ export async function practiceInput(
         dates = new Set()
         teams.set(team, dates)
       }
-      dates.add(gameCalendarDay(new Date(start).toISOString(), season.timezone))
+      const date = gameCalendarDay(
+        new Date(start).toISOString(),
+        season.timezone
+      )
+      dates.add(date)
+      if (practiceSeason === null || practiceSeason === season.id) {
+        const existing = (season.practiceDates[team] ??= [])
+        existing.push(date)
+      }
     }
   }
   const datesOf = (teams: Map<string, Set<string>>): Record<string, string[]> =>
@@ -136,7 +158,7 @@ export async function practiceInput(
     end: hold.end
   }))
   for (const practice of events.practiceDays)
-    addDay(practice.teamId, practice.start)
+    addDay(practice.teamId, practice.start, practice.seasonId ?? null)
   for (const game of games) {
     if (
       game.managerOnly !== true &&

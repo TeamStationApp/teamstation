@@ -211,13 +211,7 @@ export async function publishPracticePreview(
     if (row.status !== 'open')
       throw conflict('Only an open practice preview can be published')
     const result = asPracticeResult(row.result)
-    const fresh = await practiceInput(trx, row.league_id, row.season_ids, clock)
-    const stale = practiceConflicts(fresh.input, result.practices)
-    if (stale.length > 0)
-      throw conflict(
-        'The practice schedule has changed. Build a new preview.',
-        { stale }
-      )
+    await lockKeys(trx, [`schedule-setup:${row.league_id}`])
     const fieldIds = [...new Set(result.practices.map(p => p.fieldId))]
     const fields =
       fieldIds.length === 0
@@ -240,6 +234,13 @@ export async function publishPracticePreview(
             .orderBy('venue_fields.id')
             .forShare()
             .execute()
+    const fresh = await practiceInput(trx, row.league_id, row.season_ids, clock)
+    const stale = practiceConflicts(fresh.input, result.practices)
+    if (stale.length > 0)
+      throw conflict(
+        'The practice schedule has changed. Build a new preview.',
+        { stale }
+      )
     const byId = new Map(fields.map(f => [f.id, f]))
     const vanished = result.practices
       .filter(p => !byId.has(p.fieldId))

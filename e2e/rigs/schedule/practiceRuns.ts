@@ -6,6 +6,7 @@ import type {
   ClearSelection
 } from '../../../src/common/scheduleClearing'
 import type { ScheduleSettings } from '../../../src/common/seasonScheduling'
+import { practiceCalendar } from '../../../src/server/dev/fixtures/practiceCalendar'
 import type { HarnessContext, WebSession } from '../../core/spec'
 import { calendarTo, DESKTOP, tapUncovered } from './schedulerSteps'
 import {
@@ -23,13 +24,15 @@ import {
 /** Browser build actions and signed-in read-backs shared by the practices and send scenarios. */
 export async function openPracticeWorld(
   ctx: HarnessContext
-): Promise<StageWeb> {
+): Promise<StageWeb & { on: (date: string) => string }> {
   const world = await openStageWeb(ctx, 'practice', {
     size: DESKTOP,
     emulation: { observeNetwork: true }
   })
   await world.web.resize(DESKTOP)
-  return world
+  const start = world.manifest.practiceStartsOn
+  if (start == null) throw new Error('The practice fixture has no calendar')
+  return { ...world, on: practiceCalendar(start) }
 }
 export async function selectSeasons(
   world: StageWeb,
@@ -42,8 +45,10 @@ export async function selectSeasons(
     { seasonIds: ids, fieldIds: [world.ids.field] }
   )
 }
-export async function buildAndPublishGames(world: StageWeb): Promise<string> {
-  const { web, ids, visit } = world
+export async function buildAndPublishGames(
+  world: Awaited<ReturnType<typeof openPracticeWorld>>
+): Promise<string> {
+  const { web, ids, visit, on } = world
   const settingsPath = '/seasons/' + ids.season + '/schedule-settings'
   const read = await api<{ settings: ScheduleSettings }>(
     web,
@@ -55,7 +60,7 @@ export async function buildAndPublishGames(world: StageWeb): Promise<string> {
     start: '08:00',
     end: '18:00'
   }))
-  const windows = [{ from: '2027-03-01', until: '2027-04-11', hours }]
+  const windows = [{ from: on('2027-03-01'), until: on('2027-04-11'), hours }]
   await api(web, 'PUT', '/venues/' + ids.venue + '/fields/' + ids.field, {
     windows
   })
@@ -66,8 +71,8 @@ export async function buildAndPublishGames(world: StageWeb): Promise<string> {
     exhibitionGames: 0,
     gameMinutes: 60,
     bufferMinutes: 15,
-    startsOn: '2027-03-01',
-    endsOn: '2027-04-11',
+    startsOn: on('2027-03-01'),
+    endsOn: on('2027-04-11'),
     windows
   })
   await selectSeasons(world, [ids.season])

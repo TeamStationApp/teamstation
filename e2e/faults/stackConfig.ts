@@ -1,5 +1,13 @@
 import { createECDH } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync
+} from 'node:fs'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 
 import { MAIL_PORT } from './mailCapture'
@@ -51,6 +59,7 @@ export function standInConfig(
   return {
     ...config,
     googlePlaces: { apiKey: 'stub', baseUrl: `http://${places}` },
+    eventGeocoderUrl: `http://${places}/photon/api`,
     tess: {
       ...((config.tess ?? {}) as Record<string, unknown>),
       apiKey: 'stub',
@@ -88,6 +97,61 @@ export function standInConfig(
             logOnly: true
           }
         })
+  }
+}
+
+export type MapProfile = 'keyless' | 'unconfigured' | 'restore'
+
+/** Temporarily omit the keys a map scenario exercises, preserving the stack's original settings. */
+export function mapSettings(
+  file: string,
+  address: string
+): (profile: MapProfile) => boolean {
+  let removed: Record<string, unknown> = {}
+  return profile => {
+    const config = JSON.parse(readFileSync(file, 'utf8')) as Record<
+      string,
+      unknown
+    >
+    const changes: Record<string, unknown> = {}
+    if (profile === 'restore') {
+      for (const [key, value] of Object.entries(removed)) {
+        if (config[key] != null)
+          throw new Error('The map settings changed during the scenario')
+        config[key] = value
+      }
+      if (Object.keys(removed).length === 0) return false
+    } else {
+      const places = config.googlePlaces as
+        { apiKey?: string; baseUrl?: string } | undefined
+      if (
+        profile === 'unconfigured' &&
+        places != null &&
+        (places.apiKey !== 'stub' || places.baseUrl !== `http://${address}`)
+      )
+        throw new Error('Only the stack’s Places stand-in can be suspended')
+      for (const key of profile === 'unconfigured'
+        ? ['googleMaps', 'googlePlaces']
+        : ['googleMaps']) {
+        if (config[key] == null) continue
+        changes[key] = config[key]
+      }
+      if (Object.keys(changes).length === 0) return false
+      delete config.googleMaps
+      if (profile === 'unconfigured') delete config.googlePlaces
+    }
+    const next = file + '.places-' + process.pid
+    try {
+      writeFileSync(next, JSON.stringify(config, null, 2) + '\n', {
+        flag: 'wx',
+        mode: statSync(file).mode & 0o777
+      })
+      renameSync(next, file)
+    } finally {
+      rmSync(next, { force: true })
+    }
+    removed = profile === 'restore' ? {} : { ...removed, ...changes }
+    return true
   }
 }
 
