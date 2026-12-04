@@ -91,6 +91,7 @@ struct Booking {
   bool managerOnly = false;
   int64_t start = 0;
   int64_t end = 0;
+  bool holdsManager = true;
 };
 
 struct Required {
@@ -226,6 +227,7 @@ inline std::string request(const Run& run) {
   for (const Booking& booking : run.bookings) {
     out.beginObject();
     if (booking.managerOnly) out.key("managerOnly").boolean(true);
+    if (!booking.holdsManager) out.key("holdsManager").boolean(false);
     out.key("key").string("bkg");
     out.key("fieldId");
     nullable(out, booking.field);

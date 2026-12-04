@@ -10,6 +10,7 @@ import type {
   PlannedGame,
   ScheduleOption
 } from '../../common/autoScheduler/types'
+import { asTimedBlackouts } from '../../common/blackouts'
 import { badRequest, conflict, notFound } from '../../common/errors'
 import { makeId } from '../../common/ids'
 import {
@@ -28,7 +29,9 @@ import type { Database, SchedulePreviewsTable } from '../db/database'
 import type { Clock } from '../groups/requests'
 import { requireGroupAdmin } from '../groups/rights'
 import { chosenSeasonIds, seasonRows, settingsOf } from '../scheduler/setup'
+import { fieldFacts } from '../venues/fieldWarnings'
 import { occupancy } from '../venues/occupancy'
+import { blackoutBookings } from './blackoutBookings'
 import { noticeTeams, type Tallies } from './cancel'
 import { holdingOf, requireKeepsRules } from './placementChecks'
 import { proposePlanned } from './propose'
@@ -579,7 +582,12 @@ export async function currentHoldings(
 ): Promise<{ holdings: Holding[]; headCoaches: Record<string, string> }> {
   const settings = await db
     .selectFrom('season_schedule_settings')
-    .select(['season_id', 'max_games_on_weekdays', 'max_games_on_weekend'])
+    .select([
+      'season_id',
+      'max_games_on_weekdays',
+      'max_games_on_weekend',
+      'timed_blackouts'
+    ])
     .where(
       'season_id',
       'in',
@@ -590,10 +598,28 @@ export async function currentHoldings(
     const current = settings.find(row => row.season_id === season.id)
     season.settings = {
       ...season.settings,
+      timedBlackouts: asTimedBlackouts(current?.timed_blackouts ?? []),
       maxGamesOnWeekdays: current?.max_games_on_weekdays ?? 1,
       maxGamesOnWeekend: current?.max_games_on_weekend ?? 1
     }
   }
+  // A blackout can be added, shortened or removed while a preview is open.
+  const fields = await fieldFacts(
+    db,
+    snap.engine.fields.map(field => field.id)
+  )
+  for (const field of snap.engine.fields) {
+    field.availability = {
+      ...field.availability,
+      timedBlackouts: fields.get(field.id)?.availability.timedBlackouts ?? []
+    }
+  }
+  snap.engine.bookings = [
+    ...snap.engine.bookings.filter(
+      booking => !booking.key.startsWith('blackout:')
+    ),
+    ...blackoutBookings(snap.engine.fields, snap.engine.seasons)
+  ]
   const teamIds = [
     ...new Set([
       ...snap.engine.seasons.flatMap(season => [
@@ -710,6 +736,7 @@ export async function editPreview(
             ...snap.engine.bookings
               .filter(
                 booking =>
+                  !booking.key.startsWith('blackout:') &&
                   !booking.key.startsWith('rejected:') &&
                   !booking.key.startsWith('listed:')
               )

@@ -45,7 +45,15 @@ export function ruleContext(
         }
       ])
     ),
-    others
+    others: [
+      ...others,
+      ...snap.engine.bookings
+        .filter(
+          booking =>
+            booking.fieldId === null && booking.key.startsWith('blackout:')
+        )
+        .map(booking => ({ ...booking, seasonId: null }))
+    ]
   }
 }
 

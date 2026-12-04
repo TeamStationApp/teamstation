@@ -8,6 +8,7 @@ import { type FieldSize, fieldSizeLabel } from '../../common/venues'
 
 /** A game to check, or something already holding a field or teams. */
 export interface Holding {
+  holdsManager?: boolean
   /** Published or proposed interval retained only for the manager while another move is pending. */
   managerOnly?: boolean
   key: string
@@ -52,7 +53,10 @@ export interface RuleContext {
 // A holding's local day by zone and start: checking many games reads the same holdings again.
 const holdingDays = new WeakMap<Holding, Map<string, string>>()
 
-type ManagerBooking = Pick<Holding, 'key' | 'start' | 'end' | 'teamIds'>
+type ManagerBooking = Pick<
+  Holding,
+  'key' | 'start' | 'end' | 'teamIds' | 'holdsManager'
+>
 
 export function managerConflict(
   game: ManagerBooking,
@@ -60,6 +64,8 @@ export function managerConflict(
   managers?: Record<string, string>
 ): boolean {
   return (
+    other.holdsManager !== false &&
+    game.holdsManager !== false &&
     managers != null &&
     game.key !== other.key &&
     game.start < other.end &&

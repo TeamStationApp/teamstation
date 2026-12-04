@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- added: Games respect timed blackout periods on venues, fields and seasons.
+
 ## 1.5.1 (2026-11-30)
 
 - fixed: Sent and History notification tabs stay responsive on accounts with large histories and retain complete pagination
