@@ -115,6 +115,7 @@ const tsSuites = [
   'src/server/auth/apiKeyFamilies.test.ts',
   'src/server/autoScheduler/devicePreview.unit.test.ts',
   'src/server/scheduler/deviceSettings.unit.test.ts',
+  'src/server/scheduler/managerSetup.unit.test.ts',
   'src/server/routes/devicePreviews.unit.test.ts',
   'src/common/deviceScheduling.test.ts',
   'src/common/observability/errors.test.ts',

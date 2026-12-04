@@ -476,7 +476,7 @@ describe('the venue screen', () => {
       method =>
         method === 'createField'
           ? venueDetail({
-              fields: [venueField({ name: 'Tee Field', sizes: ['T-ball'] })],
+              fields: [venueField({ name: 'Practice area', sizes: [] })],
               rights: owner()
             })
           : venueDetail({ rights: owner() })
@@ -498,14 +498,14 @@ describe('the venue screen', () => {
     // T-ball and 46/60 are two choices.
     expect(hasLabel('T-ball')).equals(true)
     expect(hasLabel('46/60')).equals(true)
-    await fill('Field name', 'Tee Field')
-    await tapLabel('T-ball')
+    expect(text()).includes('Leave them unchecked for a practice-only field.')
+    await fill('Field name', 'Practice area')
     await tapText('Add field')
     await settle()
     expect(calls.createField).deep.equals([
-      ['ven_demo', { name: 'Tee Field', sizes: ['T-ball'] }]
+      ['ven_demo', { name: 'Practice area', sizes: [] }]
     ])
-    expect(text()).includes('Tee FieldT-ball')
+    expect(text()).includes('Practice areaPractice only')
     expect(addFieldControls()).deep.equals(['Add'])
     await unmount()
     const reader = fakeClient(venueDetail())
