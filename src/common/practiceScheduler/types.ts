@@ -18,6 +18,8 @@ export interface PracticeInput {
   gameDays: Record<string, string[]>
   /** Per-zone calendars when the selected seasons use different local dates. */
   gameDaysByTimezone?: Record<string, Record<string, string[]>>
+  /** Existing practices hold their team's start date in their original season or event zone. */
+  practiceDayHolds?: Array<Interval & { teamId: string }>
   teamBusy: Array<Interval & { teamIds: string[]; game?: boolean }>
   headCoaches: Record<string, string>
   notBefore: number

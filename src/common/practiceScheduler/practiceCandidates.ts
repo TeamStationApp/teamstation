@@ -19,6 +19,9 @@ export interface Slot extends Interval {
   fieldId: string
 }
 
+/** Local dates, fields and starts to validate for one season. */
+export type SubmittedPracticeDates = Map<string, Map<string, Set<number>>>
+
 export interface PracticeWeek {
   season: PracticeInput['seasons'][number]
   block: PracticeBlock
@@ -72,10 +75,25 @@ export class BusyTimes {
 
 const STEP = 30 * 60_000
 
+function* blockMondays(
+  first: string,
+  until: string,
+  requested?: string[]
+): Generator<string> {
+  if (requested != null) {
+    for (const monday of requested)
+      if (monday >= first && monday <= until) yield monday
+    return
+  }
+  for (let monday = first; monday <= until; monday = addDays(monday, 7))
+    yield monday
+}
+
 /** Generate a block's local grid once, independently of the number of teams seeking practices. */
 export function* practiceWeekSteps(
   input: PracticeInput,
-  fieldsBusy: BusyTimes
+  fieldsBusy: BusyTimes,
+  submitted?: Map<string, SubmittedPracticeDates>
 ): Generator<void, PracticeWeek[]> {
   const weeks: PracticeWeek[] = []
   const fields = new Map(input.fields.map(field => [field.id, field]))
@@ -112,7 +130,19 @@ export function* practiceWeekSteps(
     return open
   }
   for (const season of input.seasons) {
-    checkPracticeHorizon(season.settings.blocks)
+    const requestedDates = submitted?.get(season.id)
+    if (submitted != null && requestedDates == null) continue
+    if (submitted == null) checkPracticeHorizon(season.settings.blocks)
+    const mondays =
+      requestedDates == null
+        ? undefined
+        : [
+            ...new Set(
+              [...requestedDates.keys()].map(day =>
+                addDays(day, -((weekdayOf(day) + 6) % 7))
+              )
+            )
+          ].sort()
     const today = gameCalendarDay(
       new Date(input.notBefore).toISOString(),
       season.timezone
@@ -131,11 +161,7 @@ export function* practiceWeekSteps(
         block.from,
         -((weekdayOf(block.from) + 6) % 7)
       )
-      for (
-        let weekOf = firstMonday;
-        weekOf <= block.until;
-        weekOf = addDays(weekOf, 7)
-      ) {
+      for (const weekOf of blockMondays(firstMonday, block.until, mondays)) {
         yield
         for (const part of ['weekdays', 'weekend'] as const) {
           const wanted =
@@ -152,6 +178,17 @@ export function* practiceWeekSteps(
             first > block.until
           )
             continue
+          // Device search visits all dates. Server validation generates only submitted slots.
+          if (requestedDates != null) {
+            let requested = false
+            for (let day = first; day <= last; day = addDays(day, 1)) {
+              if (requestedDates.has(day)) {
+                requested = true
+                break
+              }
+            }
+            if (!requested) continue
+          }
           const scheduled = new Map<string, number>()
           for (const [teamId, dates] of Object.entries(
             season.practiceDates ?? {}
@@ -186,6 +223,8 @@ export function* practiceWeekSteps(
           ) {
             const date = addDays(weekOf, offset)
             if (date < block.from || date > block.until) continue
+            const requestedFields = requestedDates?.get(date)
+            if (requestedDates != null && requestedFields == null) continue
             week.dates++
             if (closed.has(date)) {
               week.blackouts++
@@ -212,7 +251,11 @@ export function* practiceWeekSteps(
               )
             )
             const near: Interval[][] = []
-            for (const field of selected) {
+            const dayFields =
+              requestedFields == null
+                ? selected
+                : selected.filter(field => requestedFields.has(field.id))
+            for (const field of dayFields) {
               yield
               near.push(
                 openingsNear(
@@ -236,9 +279,14 @@ export function* practiceWeekSteps(
               )
                 continue
               const minute = localMinute(start, season.timezone)
-              for (let index = 0; index < selected.length; index++) {
+              for (let index = 0; index < dayFields.length; index++) {
                 if (index % 128 === 0) yield
-                const fieldId = selected[index].id
+                const fieldId = dayFields[index].id
+                if (
+                  requestedFields != null &&
+                  !requestedFields.get(fieldId)!.has(start)
+                )
+                  continue
                 if (
                   near[index].some(
                     span => span.start <= start && end <= span.end

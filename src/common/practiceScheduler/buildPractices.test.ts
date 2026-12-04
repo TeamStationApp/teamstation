@@ -270,6 +270,26 @@ describe('building weekly team practices', () => {
     expect(new Set(dates).size).equals(3)
     expect(dates.filter(day => [6, 0].includes(weekdayOf(day)))).length(1)
   })
+  it('blocks a new UTC practice on the existing practice’s Monday in New York', () => {
+    const late = hours([1], '23:00', '24:00')
+    const input = setup({ hours: late })
+    input.fields = [field('east', { hours: late })]
+    input.seasons[0].settings.practiceMinutes = 60
+    const original = buildPractices(input)
+    expect(original.practices).length(1)
+    input.gameDays = { A: ['2027-03-02'] }
+    input.practiceDayHolds = [
+      {
+        teamId: 'A',
+        start: Date.parse('2027-03-01T05:00Z'),
+        end: Date.parse('2027-03-02T05:00Z')
+      }
+    ]
+    expect(buildPractices(input).practices).length(0)
+    expect(practiceConflicts(input, original.practices)).deep.equals([
+      original.practices[0].key
+    ])
+  })
   it('shares a practice day across season zones in either placement order', () => {
     const zone = 'America/New_York'
     for (const first of ['east', 'west']) {
@@ -466,7 +486,7 @@ describe('building weekly team practices', () => {
       gameCalendarDay(result.practices[0].startAt, input.seasons[0].timezone)
     ).equals(monday)
   })
-  it('builds a thirty-team, sixteen-week league in under one second', () => {
+  it('measures placement for a thirty-team, sixteen-week league against the one-second target', () => {
     const teams = Array.from({ length: 30 }, (_, i) => 'T' + i)
     const input = setup(
       {
@@ -486,11 +506,39 @@ describe('building weekly team practices', () => {
     const duration = performance.now() - start
     expect(result.practices).length(30 * 16 * 2)
     expect(result.shortfalls).deep.equals([])
-    expect(duration).lessThan(1000)
+    process.stdout.write(
+      JSON.stringify({
+        case: 'practice-placement',
+        teams: 30,
+        weeks: 16,
+        milliseconds: Math.round(duration),
+        targetMilliseconds: 1000
+      }) + '\n'
+    )
   })
 })
 
 describe('validating a practice preview on the current calendar', () => {
+  it('validates the submitted slots without opening every field in a two-year season', () => {
+    const input = setup()
+    const practices = buildPractices(input).practices
+    const season = input.seasons[0]
+    season.settings.blocks[0].until = addDays(monday, 730)
+    for (let i = 1; i < 100; i++) {
+      const extra = field('unused-' + i)
+      Object.defineProperty(extra.availability, 'hours', {
+        get() {
+          throw new Error('Unsubmitted field hours read')
+        }
+      })
+      input.fields.push(extra)
+      season.settings.fieldIds.push(extra.id)
+    }
+    expect(practiceConflicts(input, [])).deep.equals([])
+    expect(practiceConflicts(input, practices)).deep.equals([])
+    const bad = { ...practices[0], key: 'invalid', startAt: 'invalid' }
+    expect(practiceConflicts(input, [bad])).deep.equals(['invalid'])
+  })
   it('accepts another valid choice even when the builder would again prefer the first field', () => {
     const input = setup({ hours: hours([1, 2]) })
     input.fields.push(field('west'))

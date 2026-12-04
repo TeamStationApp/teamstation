@@ -1,12 +1,14 @@
 import { finishSteps } from '../autoScheduler/steps'
 import { daysBetween } from '../calendarDates'
 import { gameCalendarDay } from '../gameTime'
+import { checkPracticeHorizon } from '../practiceSettings'
 import { wallInstant } from '../weeklyHours'
 import {
   BusyTimes,
   type PracticeWeek,
   practiceWeekSteps,
-  type Slot
+  type Slot,
+  type SubmittedPracticeDates
 } from './practiceCandidates'
 import type {
   PlannedPractice,
@@ -33,6 +35,10 @@ class PracticeCalendar {
     for (const hold of input.fieldBusy) {
       yield
       this.fields.add(hold.fieldId, hold.start, hold.end)
+    }
+    for (const hold of input.practiceDayHolds ?? []) {
+      yield
+      this.practiceDays.add(hold.teamId, hold.start, hold.end)
     }
     const gameDaysByZone = new Map<string, BusyTimes>()
     for (const field of input.fields) {
@@ -309,10 +315,41 @@ export function practiceConflicts(
   input: PracticeInput,
   practices: PlannedPractice[]
 ): string[] {
+  for (const season of input.seasons)
+    checkPracticeHorizon(season.settings.blocks)
+  if (practices.length === 0) return []
+  const zones = new Map(
+    input.seasons.map(season => [season.id, season.timezone])
+  )
+  const submitted = new Map<string, SubmittedPracticeDates>()
+  for (const practice of practices) {
+    const zone = zones.get(practice.seasonId)
+    const start = Date.parse(practice.startAt)
+    if (zone == null || !Number.isFinite(start)) continue
+    const date = gameCalendarDay(new Date(start).toISOString(), zone)
+    let days = submitted.get(practice.seasonId)
+    if (days == null) {
+      days = new Map()
+      submitted.set(practice.seasonId, days)
+    }
+    let fields = days.get(date)
+    if (fields == null) {
+      fields = new Map()
+      days.set(date, fields)
+    }
+    let starts = fields.get(practice.fieldId)
+    if (starts == null) {
+      starts = new Set()
+      fields.set(practice.fieldId, starts)
+    }
+    starts.add(start)
+  }
   const calendar = new PracticeCalendar(input)
   finishSteps(calendar.load())
   const placements = new Map<string, { week: PracticeWeek; slot: Slot }>()
-  for (const week of finishSteps(practiceWeekSteps(input, calendar.fields)))
+  for (const week of finishSteps(
+    practiceWeekSteps(input, calendar.fields, submitted)
+  ))
     for (const slot of week.slots)
       placements.set(
         JSON.stringify([week.season.id, slot.fieldId, slot.start]),
