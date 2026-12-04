@@ -30,7 +30,7 @@ const block: ChatBlock = {
   avatarUrl: null,
   createdAt: '2027-01-01T00:00:00Z'
 }
-function fixture(): {
+function fixture(trackGroupMentions = false): {
   engine: ChatEngine
   client: TeamStationClient
   memory: ChatMemory
@@ -63,6 +63,7 @@ function fixture(): {
   }
   client.chatConversations = async () => [summary]
   const engine = new ChatEngine({
+    trackGroupMentions,
     client,
     userId: me,
     device: { name: 'Test', platform: 'web' },
@@ -485,6 +486,67 @@ describe('web chat cached search source', () => {
 })
 
 describe('web chat member visibility across updates', () => {
+  it('retires a pending group roster when a list read changes the count without a membership hint', async () => {
+    const f = fixture(true)
+    const [room] = await f.client.chatConversations()
+    const retired = deferred<Array<ReturnType<typeof member>>>()
+    let calls = 0
+    f.client.chatMembers = async () =>
+      ++calls === 1 ? await retired.promise : [member(me, 'Fixture Catcher')]
+    try {
+      await f.engine.refresh()
+      f.engine.prepareSearchMembers()
+      expect(calls).equals(1)
+      f.client.chatConversations = async () => [{ ...room, memberCount: 1 }]
+      await syncList({ client: f.client, memory: f.memory })
+      f.engine.prepareSearchMembers()
+      retired.resolve([
+        member(me, 'Fixture Catcher'),
+        member(peer, 'Fixture Pitcher')
+      ])
+      await new Promise<void>(resolve => setImmediate(resolve))
+      const source = f.engine.chatSearchSource().conversations
+      expect(searchCachedChats(source, 'Fixture Pitcher')).deep.equals([])
+      expect(searchCachedChats(source, 'Fixture Catcher')).to.have.length(1)
+      expect(calls).equals(2)
+    } finally {
+      f.engine.stop()
+    }
+  })
+
+  it('reuses a ready group roster on message relists and checks same-count replacements on refresh', async () => {
+    const f = fixture(true)
+    let calls = 0
+    f.client.chatMembers = async () => [
+      ++calls === 1
+        ? member(peer, 'Fixture Pitcher')
+        : member(alias, 'Fixture Catcher')
+    ]
+    try {
+      await f.engine.refresh()
+      f.engine.prepareSearchMembers()
+      await new Promise<void>(resolve => setImmediate(resolve))
+      await syncList({ client: f.client, memory: f.memory })
+      f.engine.prepareSearchMembers()
+      expect(calls).equals(1)
+      expect(f.engine.chatSearchSource().conversations[0].memberNames).includes(
+        'Fixture Pitcher'
+      )
+      await f.engine.refresh()
+      expect(
+        f.engine.chatSearchSource().conversations[0].memberNames
+      ).not.includes('Fixture Pitcher')
+      f.engine.prepareSearchMembers()
+      await new Promise<void>(resolve => setImmediate(resolve))
+      expect(f.engine.chatSearchSource().conversations[0].memberNames).includes(
+        'Fixture Catcher'
+      )
+      expect(calls).equals(2)
+    } finally {
+      f.engine.stop()
+    }
+  })
+
   it('matches visible participants in a named direct chat before it opens', async () => {
     const f = fixture()
     await f.engine.refresh()

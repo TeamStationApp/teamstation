@@ -138,6 +138,10 @@ export function newConversationState(
 }
 
 export class ChatMemory {
+  constructor(
+    private readonly refreshRoster?: (state: ConversationState) => void
+  ) {}
+
   blocks: ChatBlock[] = []
   blockedUserIds = new Set<string>()
   blockRevision = 0
@@ -162,7 +166,7 @@ export class ChatMemory {
   private readonly listeners = new Set<ChatEngineListener>()
 
   /** Takes a fresh chat list; chats no longer in it are forgotten. */
-  setList(list: ChatConversation[]): void {
+  setList(list: ChatConversation[], refreshGroups = false): void {
     const kept = new Map(this.conversations)
     this.conversations.clear()
     for (const summary of list) {
@@ -173,9 +177,15 @@ export class ChatMemory {
           ? previous
           : undefined
       const state = retained ?? newConversationState(summary)
+      const rosterChanged = state.summary.memberCount !== summary.memberCount
       state.summary = summary
       state.summaryTick = this.tick()
       this.conversations.set(summary.id, state)
+      if (
+        retained != null &&
+        (rosterChanged || (refreshGroups && summary.kind !== 'dm'))
+      )
+        this.refreshRoster?.(state)
     }
     this.listed = true
   }

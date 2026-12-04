@@ -1249,7 +1249,7 @@ describe('the chat engine (U12)', function () {
       const author = await device('A')
       await device('B')
       const room = await dm('A', ['B'])
-      const tag = 'Bronx practice'
+      const tag = 'Blaze practice'
       const remoteOnly = (await author.engine.sendText(
         room,
         tag + ' only on server'

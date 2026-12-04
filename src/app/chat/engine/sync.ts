@@ -19,15 +19,23 @@ import type { ConversationState } from './store'
 
 /** Reads the chat list again. */
 export async function syncList(
-  ctx: Pick<EngineContext, 'client' | 'memory'>
+  ctx: Pick<EngineContext, 'client' | 'memory'>,
+  refreshGroups = false
 ): Promise<void> {
   const revision = ctx.memory.blockRevision
+  const pending = [...ctx.memory.conversations.values()]
+    .filter(state => state.searchMembershipPending === true)
+    .map(state => [state, state.memberRevision] as const)
   const list = await ctx.client.chatConversations()
   if (revision !== ctx.memory.blockRevision) {
-    await syncList(ctx)
+    await syncList(ctx, refreshGroups)
     return
   }
-  ctx.memory.setList(list)
+  for (const [state, memberRevision] of pending) {
+    if (state.memberRevision === memberRevision)
+      state.searchMembershipPending = false
+  }
+  ctx.memory.setList(list, refreshGroups)
 }
 
 /**

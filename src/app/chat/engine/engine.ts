@@ -301,7 +301,12 @@ const thumbnailKey = (ref: AttachmentRef): string =>
 export class ChatEngine {
   /** Where the device stands; `idle` until `start()`. */
   status: 'idle' | Enrolment['state'] = 'idle'
-  private readonly memory = new ChatMemory()
+  private readonly memory = new ChatMemory(state => {
+    if (this.options.trackGroupMentions !== true) return
+    this.discardRoster(state)
+    if (state.summary.kind !== 'dm') this.want(state.summary.id, ['members'])
+  })
+
   private readonly options: ChatEngineOptions
   private readonly identities: IdentityCache
   private context: EngineContext | undefined
@@ -572,18 +577,11 @@ export class ChatEngine {
       else this.blockPolicyPending = false
     })
     await this.serial('list', async () => {
-      const memberships = new Map(
-        [...this.memory.conversations.values()]
-          .filter(state => state.searchMembershipPending === true)
-          .map(state => [state, state.memberRevision])
+      await syncList(
+        { client: this.options.client, memory: this.memory },
+        history
       )
-      await syncList({ client: this.options.client, memory: this.memory })
       for (const state of this.memory.conversations.values()) {
-        if (
-          memberships.has(state) &&
-          state.memberRevision === memberships.get(state)
-        )
-          state.searchMembershipPending = false
         const members = state.members
         if (
           state.summary.kind === 'dm' &&
@@ -726,11 +724,15 @@ export class ChatEngine {
     })
   }
 
-  private invalidateSearchMembership(state: ConversationState): void {
+  private discardRoster(state: ConversationState): void {
     state.members = undefined
     state.memberRevision = (state.memberRevision ?? 0) + 1
-    state.searchMembershipPending = true
     this.searchDirectory.invalidate(state)
+  }
+
+  private invalidateSearchMembership(state: ConversationState): void {
+    this.discardRoster(state)
+    state.searchMembershipPending = true
   }
 
   /** Catch up independently of opening a pane, preparing previews or reading search results. */
