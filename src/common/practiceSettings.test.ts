@@ -1,7 +1,12 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import { asPracticeSettings, PRACTICE_MINUTES } from './practiceSettings'
+import { addDays } from './calendarDates'
+import {
+  asPracticeSettings,
+  checkPracticeHorizon,
+  PRACTICE_MINUTES
+} from './practiceSettings'
 
 const block = {
   from: '2027-02-02',
@@ -14,6 +19,17 @@ const block = {
 }
 
 describe('a season’s practice settings', () => {
+  it('limits the total active days without counting gaps between blocks', () => {
+    const first = { ...block, until: addDays(block.from, 729) }
+    const last = { ...block, from: '2031-02-01', until: '2031-02-01' }
+    expect(() => {
+      checkPracticeHorizon([first, last])
+    }).not.to.throw()
+    expect(() => {
+      checkPracticeHorizon([first, { ...last, until: '2031-02-02' }])
+    }).to.throw('731 days')
+  })
+
   it('defaults to 90 minutes, the same night, no selected fields and no blocks', () => {
     expect(asPracticeSettings({})).deep.equals({
       fieldIds: [],

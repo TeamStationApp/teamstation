@@ -3,6 +3,7 @@ import type { Kysely } from 'kysely'
 import { badRequest } from '../../common/errors'
 import {
   asPracticeSettings,
+  checkPracticeHorizon,
   type PracticeSettings
 } from '../../common/practiceSettings'
 import type { Actor } from '../auth/sessions'
@@ -50,6 +51,7 @@ export async function savePracticeSettings(
     let settings: PracticeSettings
     try {
       settings = asPracticeSettings(raw)
+      checkPracticeHorizon(settings.blocks)
     } catch (error) {
       if (error instanceof TypeError) throw badRequest(error.message)
       throw error

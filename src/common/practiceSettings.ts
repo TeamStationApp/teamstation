@@ -1,4 +1,5 @@
 import { asTimedBlackouts, type TimedBlackout } from './blackouts'
+import { daysBetween } from './calendarDates'
 import { asCalendarDate, isRecord } from './groupCreation'
 import { asBlackouts } from './venues'
 import { asWeeklyHours, wallMinutes, type WeekdayHours } from './weeklyHours'
@@ -21,6 +22,16 @@ export interface PracticeSettings {
 }
 
 export const PRACTICE_MINUTES = { min: 30, max: 240 } as const
+
+/** Limit expanded calendar dates, including partial weeks, while allowing gaps between blocks. */
+export function checkPracticeHorizon(blocks: PracticeBlock[]): void {
+  const days = blocks.reduce(
+    (sum, block) => sum + daysBetween(block.from, block.until) + 1,
+    0
+  )
+  if (days > 731)
+    throw new TypeError('Choose at most 731 days across the practice blocks')
+}
 
 function count(raw: unknown, max: number): number {
   if (typeof raw !== 'number' || !Number.isInteger(raw) || raw < 0 || raw > max)
