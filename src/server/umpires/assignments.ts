@@ -178,6 +178,67 @@ export async function deleteSlot(
     withdrawal
   }
 }
+/**
+ * After a game moves to another division: drops its umpire assignments in
+ * slots that division's requirements do not have, as saving a division's
+ * requirements does, so no hidden assignment keeps an umpire booked. A
+ * league without umpire management shows none either way and keeps them.
+ */
+export async function dropUnheldUmpireSlots(
+  db: Transaction<Database>,
+  gameId: string
+): Promise<void> {
+  const held = await db
+    .selectFrom('umpire_assignments')
+    .select('slot')
+    .where('game_id', '=', gameId)
+    .execute()
+  if (held.length === 0) return
+  const row = await db
+    .selectFrom('games')
+    .innerJoin('divisions', 'divisions.id', 'games.division_id')
+    .innerJoin('leagues', 'leagues.id', 'divisions.league_id')
+    .leftJoin(
+      'division_umpire_requirements as r',
+      'r.division_id',
+      'divisions.id'
+    )
+    .select([
+      'divisions.id as division_id',
+      'leagues.id as league_id',
+      'leagues.umpire_management',
+      'r.division_id as required'
+    ])
+    .where('games.id', '=', gameId)
+    .executeTakeFirst()
+  if (row?.umpire_management !== true) return
+  const counts =
+    row.required == null
+      ? []
+      : await db
+          .selectFrom('division_umpire_type_requirements')
+          .selectAll()
+          .where('division_id', '=', row.division_id)
+          .execute()
+  const slots = new Set(
+    umpirePositions(
+      await types(db, row.league_id),
+      counts.map(c => ({
+        typeId: c.type_id,
+        required: c.required_count,
+        optional: c.optional_count
+      }))
+    ).map(p => p.slot)
+  )
+  const lost = held.filter(a => !slots.has(a.slot)).map(a => a.slot)
+  if (lost.length === 0) return
+  await db
+    .deleteFrom('umpire_assignments')
+    .where('game_id', '=', gameId)
+    .where('slot', 'in', lost)
+    .execute()
+  noteScopeChange(db, { gameId })
+}
 export async function recheckUmpireAssignments(
   db: Transaction<Database>,
   gameId: string
