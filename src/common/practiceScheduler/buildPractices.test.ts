@@ -85,6 +85,34 @@ function spans(input: PracticeInput): string[][] {
   ])
 }
 describe('building weekly team practices', () => {
+  it('reports shortfalls only for current or upcoming portions of the season-local week', () => {
+    const input = setup({
+      until: addDays(monday, 27),
+      weekdayPractices: 1,
+      weekendPractices: 1
+    })
+    input.fields = []
+    input.seasons[0].timezone = 'America/Los_Angeles'
+    // Saturday in UTC is still Friday evening for this season.
+    input.notBefore = Date.parse('2027-03-20T02:00:00Z')
+    const short = (): string[] =>
+      buildPractices(input).shortfalls.map(s => s.weekOf + ' ' + s.part)
+    expect(short()).deep.equals([
+      '2027-03-15 weekdays',
+      '2027-03-15 weekend',
+      '2027-03-22 weekdays',
+      '2027-03-22 weekend'
+    ])
+    input.notBefore = Date.parse('2027-03-20T12:00:00Z')
+    expect(short()).deep.equals([
+      '2027-03-15 weekend',
+      '2027-03-22 weekdays',
+      '2027-03-22 weekend'
+    ])
+    input.seasons[0].settings.blocks[0].until = '2027-03-18'
+    expect(short()).deep.equals([])
+  })
+
   it('rejects an overlong stored preparation before enumerating weeks', () => {
     const input = setup({ until: addDays(monday, 731) })
     expect(() => buildPractices(input)).to.throw('731 days')
@@ -109,6 +137,48 @@ describe('building weekly team practices', () => {
       remaining.practices.map(p => p.key)
     )
     expect(prior).to.have.length(3)
+  })
+
+  it('checks a game against the candidate practice’s venue day on either side of season midnight', () => {
+    const tuesday = '2027-03-02'
+    const input = setup({
+      from: tuesday,
+      until: tuesday,
+      hours: hours([2], '00:00', '01:30')
+    })
+    input.seasons[0].timezone = 'America/New_York'
+    input.seasons[0].occupiedPracticeDates = {}
+    input.fields = [
+      field('east', {
+        timezone: 'America/Los_Angeles',
+        hours: hours([1], '20:00', '24:00')
+      })
+    ]
+    // Midnight Eastern is still Monday 21:00 on this field.
+    const practice = buildPractices(input).practices
+    expect(practice.map(p => p.startAt)).deep.equals([
+      '2027-03-02T05:00:00.000Z'
+    ])
+    const game = {
+      teamIds: ['A'],
+      start: Date.parse('2027-03-02T02:00Z'),
+      end: Date.parse('2027-03-02T03:00Z'),
+      game: true
+    }
+    input.teamBusy = [game]
+    expect(buildPractices(input).practices).deep.equals([])
+    expect(practiceConflicts(input, practice)).deep.equals([practice[0].key])
+    // A game ending at the start of the field's Monday leaves Monday available.
+    game.start = Date.parse('2027-03-01T06:00Z')
+    game.end = Date.parse('2027-03-01T08:00Z')
+    expect(practiceConflicts(input, practice)).deep.equals([])
+    game.end++
+    expect(practiceConflicts(input, practice)).deep.equals([practice[0].key])
+    // Both events are Tuesday in the season, but the game starts on the field's Tuesday.
+    game.start = Date.parse('2027-03-02T09:00Z')
+    game.end = Date.parse('2027-03-02T10:00Z')
+    input.gameDays = { A: [tuesday] }
+    expect(practiceConflicts(input, practice)).deep.equals([])
   })
 
   it('reserves a shared team’s dates separately in each selected season’s time zone', () => {
@@ -138,6 +208,41 @@ describe('building weekly team practices', () => {
     expect(practiceConflicts(input, [...utcOnly, ...westernOnly])).deep.equals(
       []
     )
+  })
+  it('keeps a Friday fill as the second weekly placement after an existing practice', () => {
+    const input = setup({ until: addDays(monday, 13), weekdayPractices: 2 })
+    input.seasons[0].practiceDates = { A: [monday] }
+    input.notBefore = ms(addDays(monday, 4), '00:00')
+    const dates = buildPractices(input).practices.map(p =>
+      p.startAt.slice(0, 10)
+    )
+    expect(dates).deep.equals(['2027-03-05', '2027-03-08', '2027-03-12'])
+  })
+  it('places practices only inside each real occurrence of the season and field hours', () => {
+    const zone = 'America/New_York'
+    for (const narrowSeason of [false, true]) {
+      const narrow = hours([0], '01:30', '02:00')
+      const broad = hours([0], '00:00', '04:00')
+      const input = setup(
+        {
+          from: '2027-11-07',
+          until: '2027-11-07',
+          hours: narrowSeason ? narrow : broad,
+          weekdayPractices: 0,
+          weekendPractices: 1
+        },
+        ['A', 'B', 'C']
+      )
+      input.seasons[0].timezone = zone
+      input.seasons[0].settings.practiceMinutes = 30
+      input.fields = [
+        field('east', { timezone: zone, hours: narrowSeason ? broad : narrow })
+      ]
+      expect(buildPractices(input).practices.map(p => p.startAt)).deep.equals([
+        '2027-11-07T05:30:00.000Z',
+        '2027-11-07T06:30:00.000Z'
+      ])
+    }
   })
   it('is deterministic, keeps its input intact and uses the chosen fields, length and half-hour grid', () => {
     const input = setup({ weekdayPractices: 2, weekendPractices: 1 })

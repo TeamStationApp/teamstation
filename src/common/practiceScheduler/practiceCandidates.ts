@@ -8,7 +8,7 @@ import {
 } from '../fieldAvailability'
 import { gameCalendarDay } from '../gameTime'
 import { checkPracticeHorizon, type PracticeBlock } from '../practiceSettings'
-import { wallInstant } from '../weeklyHours'
+import { wallTimeIntervals } from '../zoneOffsets'
 import type { PracticeInput, PracticeShortfall } from './types'
 
 export interface Slot extends Interval {
@@ -113,6 +113,10 @@ export function practiceWeeks(
   }
   for (const season of input.seasons) {
     checkPracticeHorizon(season.settings.blocks)
+    const today = gameCalendarDay(
+      new Date(input.notBefore).toISOString(),
+      season.timezone
+    )
     const selected = [...new Set(season.settings.fieldIds)]
       .sort()
       .flatMap(id => {
@@ -140,6 +144,7 @@ export function practiceWeeks(
           if (wanted === 0) continue
           const first = addDays(weekOf, part === 'weekdays' ? 0 : 5)
           const last = addDays(weekOf, part === 'weekdays' ? 4 : 6)
+          if (last < today || block.until < today) continue
           const scheduled = new Map<string, number>()
           for (const [teamId, dates] of Object.entries(
             season.practiceDates ?? {}
@@ -182,10 +187,17 @@ export function practiceWeeks(
             const weekday = (offset + 1) % 7
             const day = hours.get(weekday)
             if (day === undefined) continue
-            const startOfHours = wallInstant(date, day.start, season.timezone)
-            const endOfHours = wallInstant(date, day.end, season.timezone)
+            const open = wallTimeIntervals(
+              date,
+              day.start,
+              day.end,
+              season.timezone
+            )
+            if (open.length === 0) continue
+            const startOfHours = open[0].start
+            const endOfHours = open[open.length - 1].end
             const allowed = subtractIntervals(
-              [{ start: startOfHours, end: endOfHours }],
+              open,
               timedBlackoutIntervals(
                 block.timedBlackouts,
                 season.timezone,

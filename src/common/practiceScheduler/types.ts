@@ -9,13 +9,16 @@ export interface PracticeInput {
     teamIds: string[]
     /** Already scheduled practice dates for each team in this season's time zone. */
     practiceDates?: Record<string, string[]>
+    /** Practices in any season that already occupy a local day for these teams. */
+    occupiedPracticeDates?: Record<string, string[]>
   }>
   fields: Array<{ id: string; name: string; availability: Availability }>
   fieldBusy: Array<Interval & { fieldId: string }>
+  /** Combined season-local game and practice dates for earlier device builds. */
   gameDays: Record<string, string[]>
   /** Per-zone calendars when the selected seasons use different local dates. */
   gameDaysByTimezone?: Record<string, Record<string, string[]>>
-  teamBusy: Array<Interval & { teamIds: string[] }>
+  teamBusy: Array<Interval & { teamIds: string[]; game?: boolean }>
   headCoaches: Record<string, string>
   notBefore: number
 }

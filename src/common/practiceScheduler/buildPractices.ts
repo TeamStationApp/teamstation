@@ -1,5 +1,6 @@
 import { daysBetween } from '../calendarDates'
 import { gameCalendarDay } from '../gameTime'
+import { wallInstant } from '../weeklyHours'
 import {
   BusyTimes,
   type PracticeWeek,
@@ -15,20 +16,42 @@ class PracticeCalendar {
   readonly fields = new BusyTimes()
   private readonly teams = new BusyTimes()
   private readonly coaches = new BusyTimes()
+  private readonly gameDaysByField = new Map<string, BusyTimes>()
   private readonly datesByZone = new Map<string, Map<string, Set<string>>>()
 
   constructor(private readonly input: PracticeInput) {
     for (const hold of input.fieldBusy)
       this.fields.add(hold.fieldId, hold.start, hold.end)
+    const gameDaysByZone = new Map<string, BusyTimes>()
+    for (const field of input.fields) {
+      const zone = field.availability.timezone
+      const days = gameDaysByZone.get(zone) ?? new BusyTimes()
+      gameDaysByZone.set(zone, days)
+      this.gameDaysByField.set(field.id, days)
+    }
     for (const hold of input.teamBusy) {
       for (const team of hold.teamIds) this.holdTeam(team, hold.start, hold.end)
+      if (hold.game !== true) continue
+      // Publishing this practice first would reserve its field-local day against games.
+      // A game ending at midnight occupies only the previous day.
+      for (const [zone, days] of gameDaysByZone) {
+        const first = gameCalendarDay(new Date(hold.start).toISOString(), zone)
+        const last = gameCalendarDay(new Date(hold.end - 1).toISOString(), zone)
+        const from = wallInstant(first, '00:00', zone)
+        const until = wallInstant(last, '24:00', zone)
+        for (const team of hold.teamIds) days.add(team, from, until)
+      }
     }
-    for (const zone of new Set(input.seasons.map(season => season.timezone))) {
-      const days = input.gameDaysByTimezone?.[zone] ?? input.gameDays
-      this.datesByZone.set(
-        zone,
-        new Map(Object.entries(days).map(([id, dates]) => [id, new Set(dates)]))
-      )
+    for (const season of input.seasons) {
+      const zone = season.timezone
+      const days =
+        season.occupiedPracticeDates ??
+        input.gameDaysByTimezone?.[zone] ??
+        input.gameDays
+      const teams = this.datesByZone.get(zone) ?? new Map<string, Set<string>>()
+      for (const [id, dates] of Object.entries(days))
+        teams.set(id, new Set(dates))
+      this.datesByZone.set(zone, teams)
     }
   }
 
@@ -42,6 +65,9 @@ class PracticeCalendar {
     const coach = this.input.headCoaches[team]
     return (
       this.datesByZone.get(slot.timezone)!.get(team)?.has(slot.date) !== true &&
+      this.gameDaysByField
+        .get(slot.fieldId)!
+        .free(team, slot.start, slot.start + 1) &&
       this.teams.free(team, slot.start, slot.end) &&
       (coach === undefined || this.coaches.free(coach, slot.start, slot.end))
     )
@@ -211,7 +237,7 @@ export function buildPractices(input: PracticeInput): {
         const slot = chooseSlot(week, team, placed, history, calendar)
         if (slot === undefined) break
         calendar.reserve(team, slot)
-        if (history.anchors.length === placed) history.anchors.push(slot)
+        history.anchors[placed] ??= slot
         history.weekdays[slot.weekday]++
         if (slot.minute < 17 * 60) history.early++
         else history.late++
