@@ -1,5 +1,6 @@
 import { type Kysely, type Selectable, sql } from 'kysely'
 
+import { asTimedBlackouts, type TimedBlackout } from '../../common/blackouts'
 import {
   badRequest,
   conflict,
@@ -146,6 +147,7 @@ export function fieldOf(
           : hoursOf(row.hours),
     windows,
     blackouts: datesOf(row.blackouts),
+    timedBlackouts: asTimedBlackouts(row.timed_blackouts ?? []),
     photoUrl: imageUrl(media.space, row.photo_path, 640),
     photoLargeUrl: imageUrl(media.space, row.photo_path, 1280)
   }
@@ -159,6 +161,7 @@ export function venueDefaults(
   defaultWindows: WindowPeriod[]
   defaultHours: WeekdayHours[]
   defaultBlackouts: string[]
+  defaultTimedBlackouts: TimedBlackout[]
   timezone: string
 } {
   const defaultWindows = asWindowPeriods(row.default_windows)
@@ -169,6 +172,7 @@ export function venueDefaults(
         : hoursIn(defaultWindows, today),
     defaultWindows,
     defaultBlackouts: datesOf(row.default_blackouts),
+    defaultTimedBlackouts: asTimedBlackouts(row.default_timed_blackouts ?? []),
     timezone: row.timezone
   }
 }
@@ -299,6 +303,7 @@ export async function placeDetail(
     defaultHours: [],
     defaultWindows: [],
     defaultBlackouts: [],
+    defaultTimedBlackouts: [],
     photoUrl: null,
     photoLargeUrl: null,
     owners: [],
@@ -714,6 +719,13 @@ export async function updateVenue(
                 weeklyWindow(changes.defaultHours)
               )
             }),
+        ...(changes.defaultTimedBlackouts === undefined
+          ? {}
+          : {
+              default_timed_blackouts: JSON.stringify(
+                changes.defaultTimedBlackouts
+              )
+            }),
         ...(changes.defaultBlackouts == null
           ? {}
           : { default_blackouts: changes.defaultBlackouts }),
@@ -752,6 +764,7 @@ export async function updateVenue(
       (changes.sizeSwitchMinutes != null ||
         changes.defaultWindows !== undefined ||
         changes.defaultHours != null ||
+        changes.defaultTimedBlackouts !== undefined ||
         changes.defaultBlackouts != null)
     )
       await fieldsChanged(
@@ -780,6 +793,7 @@ function fieldValues(
   ends_on: string | null
   windows: string | null
   hours: string | null
+  timed_blackouts: string
   blackouts: string[]
 }> {
   return {
@@ -814,6 +828,9 @@ function fieldValues(
               ? null
               : JSON.stringify(weeklyWindow(changes.hours))
         }),
+    ...(changes.timedBlackouts === undefined
+      ? {}
+      : { timed_blackouts: JSON.stringify(changes.timedBlackouts) }),
     ...(changes.blackouts == null ? {} : { blackouts: changes.blackouts })
   }
 }
@@ -939,6 +956,7 @@ export async function updateField(
         changes.dates !== undefined ||
         changes.hours !== undefined ||
         changes.windows !== undefined ||
+        changes.timedBlackouts !== undefined ||
         changes.blackouts != null)
     )
       await fieldsChanged(trx, [fieldId])

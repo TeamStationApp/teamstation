@@ -1,4 +1,5 @@
 import { FIELD_SIZES } from '../../common/venues'
+import { timedBlackoutsSchema } from '../venues/venuesOpenApi'
 
 /** The Auto-Scheduler setup's paths, merged into `openApiDocument`. */
 export function schedulingSetupPaths(
@@ -99,6 +100,7 @@ export function schedulingSetupPaths(
       },
       startsOn: { type: 'string', format: 'date' },
       endsOn: { type: 'string', format: 'date' },
+      timedBlackouts: timedBlackoutsSchema,
       blackouts: {
         type: 'array',
         items: { type: 'string', format: 'date' },
