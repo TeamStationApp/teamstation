@@ -1,0 +1,391 @@
+import { expect } from 'chai'
+import { describe, it } from 'mocha'
+
+import { addDays } from '../calendarDates'
+import { type Availability, weekdayOf } from '../fieldAvailability'
+import { gameCalendarDay } from '../gameTime'
+import type { PracticeBlock } from '../practiceSettings'
+import { wallInstant, type WeekdayHours } from '../weeklyHours'
+import {
+  buildPractices,
+  practiceConflicts,
+  type PracticeInput
+} from './buildPractices'
+
+const monday = '2027-03-01'
+const utc = 'UTC'
+function hours(
+  days = [0, 1, 2, 3, 4, 5, 6],
+  start = '16:00',
+  end = '19:00'
+): WeekdayHours[] {
+  return days.map(weekday => ({ weekday, start, end }))
+}
+function field(
+  id: string,
+  changes: Partial<Availability> = {}
+): PracticeInput['fields'][number] {
+  return {
+    id,
+    name: id,
+    availability: {
+      timezone: utc,
+      startsOn: null,
+      endsOn: null,
+      hours: hours(),
+      blackouts: [],
+      ...changes
+    }
+  }
+}
+function setup(
+  block: Partial<PracticeBlock> = {},
+  teamIds = ['A']
+): PracticeInput {
+  return {
+    seasons: [
+      {
+        id: 'spring',
+        timezone: utc,
+        teamIds,
+        settings: {
+          fieldIds: ['east'],
+          practiceMinutes: 90,
+          sameSlot: true,
+          blocks: [
+            {
+              from: monday,
+              until: addDays(monday, 6),
+              hours: hours(),
+              weekdayPractices: 1,
+              weekendPractices: 0,
+              blackouts: [],
+              timedBlackouts: [],
+              ...block
+            }
+          ]
+        }
+      }
+    ],
+    fields: [field('east')],
+    fieldBusy: [],
+    gameDays: {},
+    teamBusy: [],
+    headCoaches: {},
+    notBefore: wallInstant(monday, '00:00', utc)
+  }
+}
+const ms = (day: string, time: string): number => wallInstant(day, time, utc)
+function spans(input: PracticeInput): string[][] {
+  return buildPractices(input).practices.map(p => [
+    p.teamId,
+    p.fieldId,
+    p.startAt.slice(0, 16),
+    p.endAt.slice(0, 16)
+  ])
+}
+describe('building weekly team practices', () => {
+  it('is deterministic, keeps its input intact and uses the chosen fields, length and half-hour grid', () => {
+    const input = setup({ weekdayPractices: 2, weekendPractices: 1 })
+    input.fields.unshift(field('not-selected'))
+    const previous = structuredClone(input)
+    const built = buildPractices(input)
+    expect(buildPractices(input)).deep.equals(built)
+    expect(input).deep.equals(previous)
+    expect(built.shortfalls).deep.equals([])
+    expect(built.practices).length(3)
+    expect(new Set(built.practices.map(p => p.key)).size).equals(3)
+    for (const p of built.practices) {
+      expect(p).deep.includes({
+        seasonId: 'spring',
+        teamId: 'A',
+        fieldId: 'east'
+      })
+      expect(Date.parse(p.endAt) - Date.parse(p.startAt)).equals(90 * 60_000)
+      expect(Date.parse(p.startAt) % 1_800_000).equals(0)
+    }
+    const dates = built.practices.map(p => p.startAt.slice(0, 10))
+    expect(new Set(dates).size).equals(3)
+    expect(dates.filter(day => [6, 0].includes(weekdayOf(day)))).length(1)
+  })
+  it('keeps the full requested count for a partial week, even when it has just one weekday', () => {
+    const result = buildPractices(
+      setup({ from: '2027-03-05', until: '2027-03-05', weekdayPractices: 3 })
+    )
+    expect(result.practices).length(1)
+    expect(result.shortfalls).to.have.length(1)
+    expect(result.shortfalls[0]).deep.includes({
+      weekOf: monday,
+      part: 'weekdays',
+      wanted: 3,
+      placed: 1,
+      teamId: 'A',
+      seasonId: 'spring'
+    })
+  })
+  it('never puts a practice on its team’s game day and reports why the team could not practice', () => {
+    const input = setup({ hours: hours([1, 2]), weekdayPractices: 2 })
+    input.gameDays.A = [monday]
+    const built = buildPractices(input)
+    expect(built.practices.map(p => p.startAt.slice(0, 10))).deep.equals([
+      '2027-03-02'
+    ])
+    expect(built.shortfalls[0]).deep.includes({
+      placed: 1,
+      wanted: 2,
+      cause: 'teamBusy'
+    })
+  })
+  it('fits exactly against a game hold including its pre-game buffer, and may start at game end', () => {
+    const input = setup({ hours: hours([1], '14:00', '20:00') }, [
+      'A',
+      'B',
+      'C'
+    ])
+    input.fields = [field('east', { hours: hours([1], '14:00', '20:00') })]
+    input.fieldBusy = [
+      { fieldId: 'east', start: ms(monday, '15:30'), end: ms(monday, '18:30') }
+    ]
+    const placements = spans(input)
+    expect(placements.map(p => p.slice(2))).deep.equals([
+      [monday + 'T14:00', monday + 'T15:30'],
+      [monday + 'T18:30', monday + 'T20:00']
+    ])
+  })
+  it('takes the team with fewer choices first', () => {
+    const input = setup({ hours: hours([1, 2], '16:00', '17:30') }, ['A', 'Z'])
+    input.gameDays.Z = ['2027-03-02']
+    const sorted = spans(input)
+      .map(([team, , start]) => [team, start])
+      .sort(([left], [right]) => left.localeCompare(right))
+    expect(sorted).deep.equals([
+      ['A', '2027-03-02T16:00'],
+      ['Z', monday + 'T16:00']
+    ])
+  })
+  it('applies the coach’s exact other-team hold, when enabled, and permits touching intervals', () => {
+    const input = setup({ hours: hours([1]) })
+    input.teamBusy = [
+      {
+        teamIds: ['outside'],
+        start: ms(monday, '16:00'),
+        end: ms(monday, '17:30')
+      }
+    ]
+    input.headCoaches = { A: 'coach', outside: 'coach' }
+    expect(spans(input)[0][2]).equals(monday + 'T17:30')
+    input.headCoaches = {}
+    expect(spans(input)[0][2]).equals(monday + 'T16:00')
+  })
+  it('lets different teams share a start on separate fields only with the coach rule off', () => {
+    const input = setup({ hours: hours([1], '16:00', '17:30') }, ['A', 'B'])
+    input.fields.push(field('west'))
+    input.seasons[0].settings.fieldIds.push('west')
+    input.headCoaches = { A: 'coach', B: 'coach' }
+    expect(buildPractices(input).practices).length(1)
+    input.headCoaches = {}
+    const built = buildPractices(input)
+    expect(built.practices).length(2)
+    expect(new Set(built.practices.map(p => p.fieldId)).size).equals(2)
+  })
+  it('keeps the first weekly anchor, uses another field while blocked and returns to the original', () => {
+    const input = setup({ until: '2027-03-21', hours: hours([1, 2]) })
+    input.fields.push(field('west'))
+    input.seasons[0].settings.fieldIds.push('west')
+    const first = buildPractices(input).practices[0]
+    const firstDay = first.startAt.slice(0, 10)
+    const secondDay = addDays(firstDay, 7)
+    input.fieldBusy.push({
+      fieldId: first.fieldId,
+      start: ms(secondDay, '00:00'),
+      end: ms(secondDay, '24:00')
+    })
+    const built = buildPractices(input).practices
+    expect(built).length(3)
+    expect(built[1].fieldId).not.equals(first.fieldId)
+    expect(built[2].fieldId).equals(first.fieldId)
+    expect(built.map(p => p.startAt.slice(11, 16))).deep.equals(
+      Array(3).fill(first.startAt.slice(11, 16))
+    )
+    expect(built.map(p => p.startAt.slice(0, 10))).deep.equals([
+      firstDay,
+      secondDay,
+      addDays(firstDay, 14)
+    ])
+  })
+  it('spreads early and late practices and weekdays when the same night is switched off', () => {
+    const input = setup({ until: '2027-04-25', hours: hours([1, 2]) })
+    input.seasons[0].settings.sameSlot = false
+    const built = buildPractices(input)
+    expect(built.shortfalls).deep.equals([])
+    const early = built.practices.filter(
+      p => p.startAt.slice(11, 16) < '17:00'
+    ).length
+    expect(early).within(3, 5)
+    expect(
+      new Set(built.practices.map(p => weekdayOf(p.startAt.slice(0, 10)))).size
+    ).equals(2)
+  })
+  it('rotates tied teams so a single weekly slot goes to more than one team', () => {
+    const input = setup(
+      { until: '2027-03-28', hours: hours([1], '16:00', '17:30') },
+      ['A', 'B']
+    )
+    const built = buildPractices(input)
+    expect(built.practices).length(4)
+    expect(built.practices.filter(p => p.teamId === 'A')).length(2)
+  })
+  it('distinguishes dates closed all day from the absence of a long enough free field interval', () => {
+    const block = {
+      from: monday,
+      until: monday,
+      hours: hours([1]),
+      weekdayPractices: 1
+    }
+    const closed = setup({ ...block, blackouts: [monday] })
+    expect(buildPractices(closed).shortfalls[0].cause).equals('blackout')
+    const limited = setup({
+      ...block,
+      timedBlackouts: [{ date: monday, start: '16:30', end: '18:30' }]
+    })
+    expect(buildPractices(limited).shortfalls[0].cause).equals('noFieldTime')
+    const busy = setup(block)
+    busy.teamBusy = [
+      { teamIds: ['A'], start: ms(monday, '16:00'), end: ms(monday, '19:00') }
+    ]
+    expect(buildPractices(busy).shortfalls[0].cause).equals('teamBusy')
+  })
+  it('intersects the two time zones and local blackout and field windows, including notBefore', () => {
+    const input = setup({ until: monday, hours: hours([1], '16:00', '19:00') })
+    input.seasons[0].timezone = 'America/New_York'
+    input.fields = [
+      field('east', {
+        timezone: 'America/Chicago',
+        hours: hours([1], '15:15', '18:00'),
+        timedBlackouts: [{ date: monday, start: '17:00', end: '18:00' }]
+      })
+    ]
+    input.notBefore = ms(monday, '21:15')
+    const result = buildPractices(input)
+    expect(result.practices).length(1)
+    expect(result.practices[0].startAt.slice(0, 16)).equals(monday + 'T21:30')
+    expect(result.practices[0].endAt.slice(0, 16)).equals(monday + 'T23:00')
+    expect(
+      gameCalendarDay(result.practices[0].startAt, input.seasons[0].timezone)
+    ).equals(monday)
+  })
+  it('builds a thirty-team, sixteen-week league in under one second', () => {
+    const teams = Array.from({ length: 30 }, (_, i) => 'T' + i)
+    const input = setup(
+      {
+        until: addDays(monday, 16 * 7 - 1),
+        weekdayPractices: 1,
+        weekendPractices: 1,
+        hours: hours(undefined, '08:00', '20:00')
+      },
+      teams
+    )
+    input.fields = Array.from({ length: 5 }, (_, i) =>
+      field('F' + i, { hours: hours(undefined, '08:00', '20:00') })
+    )
+    input.seasons[0].settings.fieldIds = input.fields.map(f => f.id)
+    const start = performance.now()
+    const result = buildPractices(input)
+    const duration = performance.now() - start
+    expect(result.practices).length(30 * 16 * 2)
+    expect(result.shortfalls).deep.equals([])
+    expect(duration).lessThan(1000)
+  })
+})
+
+describe('validating a practice preview on the current calendar', () => {
+  it('accepts another valid choice even when the builder would again prefer the first field', () => {
+    const input = setup({ hours: hours([1, 2]) })
+    input.fields.push(field('west'))
+    input.seasons[0].settings.fieldIds.push('west')
+    const original = buildPractices(input).practices[0]
+    const alternative = {
+      ...original,
+      fieldId: 'west',
+      startAt: '2027-03-02T17:00:00.000Z',
+      endAt: '2027-03-02T18:30:00.000Z'
+    }
+    expect(practiceConflicts(input, [alternative])).deep.equals([])
+    expect(practiceConflicts(input, [original, alternative])).deep.equals([
+      alternative.key
+    ])
+    expect(
+      practiceConflicts(input, [
+        original,
+        { ...alternative, key: 'over-quota' }
+      ])
+    ).deep.equals(['over-quota'])
+    expect(practiceConflicts(input, [])).deep.equals([])
+  })
+  it('identifies outdated choices or a team game on the same day', () => {
+    const input = setup()
+    const valid = buildPractices(input).practices[0]
+    for (const changed of [
+      { fieldId: 'retired' },
+      { seasonId: 'other-season' },
+      { teamId: 'outside' },
+      { endAt: valid.startAt },
+      { startAt: '2027-03-01T16:15:00.000Z' },
+      { startAt: 'invalid' }
+    ]) {
+      expect(practiceConflicts(input, [{ ...valid, ...changed }])).deep.equals([
+        valid.key
+      ])
+    }
+    input.gameDays.A = [monday]
+    expect(practiceConflicts(input, [valid])).deep.equals([valid.key])
+  })
+  it('detects newly occupied fields, and simultaneous submitted practices with the same coach', () => {
+    const input = setup({ hours: hours([1], '16:00', '17:30') }, ['A', 'B'])
+    input.fields.push(field('west'))
+    input.seasons[0].settings.fieldIds.push('west')
+    const practices = buildPractices(input).practices
+    expect(practices).length(2)
+    expect(practiceConflicts(input, practices)).deep.equals([])
+    input.headCoaches = { A: 'one', B: 'one' }
+    expect(practiceConflicts(input, practices)).deep.equals([practices[1].key])
+    input.headCoaches = {}
+    input.fieldBusy = [
+      {
+        fieldId: practices[0].fieldId,
+        start: ms(monday, '15:00'),
+        end: ms(monday, '17:00')
+      }
+    ]
+    expect(practiceConflicts(input, practices)).deep.equals([practices[0].key])
+  })
+  it('keeps a weekly local anchor through daylight saving and starts a new anchor for the next block', () => {
+    const input = setup({
+      until: '2027-03-21',
+      hours: hours([1], '16:00', '17:30')
+    })
+    input.seasons[0].timezone = 'America/New_York'
+    input.fields = [
+      field('east', {
+        timezone: 'America/Chicago',
+        hours: hours([1, 2], '14:00', '20:00')
+      })
+    ]
+    const first = input.seasons[0].settings.blocks[0]
+    input.seasons[0].settings.blocks.push({
+      ...first,
+      from: '2027-03-22',
+      until: '2027-03-28',
+      hours: hours([2], '18:00', '19:30')
+    })
+    const { practices, shortfalls } = buildPractices(input)
+    expect(shortfalls).deep.equals([])
+    expect(practices.map(p => p.startAt)).deep.equals([
+      '2027-03-01T21:00:00.000Z',
+      '2027-03-08T21:00:00.000Z',
+      '2027-03-15T20:00:00.000Z',
+      '2027-03-23T22:00:00.000Z'
+    ])
+    expect(practiceConflicts(input, practices)).deep.equals([])
+  })
+})

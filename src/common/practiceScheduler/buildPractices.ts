@@ -1,0 +1,288 @@
+import { daysBetween } from '../calendarDates'
+import {
+  BusyTimes,
+  type PracticeWeek,
+  practiceWeeks,
+  type Slot
+} from './practiceCandidates'
+import type { PlannedPractice, PracticeInput, PracticeShortfall } from './types'
+
+export type { PlannedPractice, PracticeInput, PracticeShortfall } from './types'
+
+/** Fields, team calendars, and the calendars shared by teams with the same head coach. */
+class PracticeCalendar {
+  readonly fields = new BusyTimes()
+  private readonly teams = new BusyTimes()
+  private readonly coaches = new BusyTimes()
+  private readonly occupiedDates = new Map<string, Set<string>>()
+
+  constructor(private readonly input: PracticeInput) {
+    for (const hold of input.fieldBusy)
+      this.fields.add(hold.fieldId, hold.start, hold.end)
+    for (const hold of input.teamBusy) {
+      for (const team of hold.teamIds) this.holdTeam(team, hold.start, hold.end)
+    }
+    for (const [team, dates] of Object.entries(input.gameDays))
+      this.occupiedDates.set(team, new Set(dates))
+  }
+
+  private holdTeam(team: string, start: number, end: number): void {
+    this.teams.add(team, start, end)
+    const coach = this.input.headCoaches[team]
+    if (coach !== undefined) this.coaches.add(coach, start, end)
+  }
+
+  teamFree(team: string, slot: Slot): boolean {
+    const coach = this.input.headCoaches[team]
+    return (
+      this.occupiedDates.get(team)?.has(slot.date) !== true &&
+      this.teams.free(team, slot.start, slot.end) &&
+      (coach === undefined || this.coaches.free(coach, slot.start, slot.end))
+    )
+  }
+
+  free(team: string, slot: Slot): boolean {
+    return (
+      this.teamFree(team, slot) &&
+      this.fields.free(slot.fieldId, slot.start, slot.end)
+    )
+  }
+
+  reserve(team: string, slot: Slot): void {
+    this.fields.add(slot.fieldId, slot.start, slot.end)
+    this.holdTeam(team, slot.start, slot.end)
+    let dates = this.occupiedDates.get(team)
+    if (dates === undefined) {
+      dates = new Set()
+      this.occupiedDates.set(team, dates)
+    }
+    dates.add(slot.date)
+  }
+}
+
+interface Preferences {
+  anchors: Slot[]
+  weekdays: number[]
+  early: number
+  late: number
+}
+
+function preferenceKey(week: PracticeWeek, team: string): string {
+  return JSON.stringify([week.season.id, week.block.from, week.part, team])
+}
+
+function chooseSlot(
+  week: PracticeWeek,
+  team: string,
+  ordinal: number,
+  history: Preferences,
+  calendar: PracticeCalendar
+): Slot | undefined {
+  const anchor = week.season.settings.sameSlot
+    ? history.anchors[ordinal]
+    : undefined
+  let best: Slot | undefined
+  let bestAnchor = Infinity
+  let bestTime = Infinity
+  let bestDay = Infinity
+  for (const slot of week.slots) {
+    if (!calendar.free(team, slot)) continue
+    const sameTime =
+      anchor?.weekday === slot.weekday && slot.minute === anchor.minute
+    const anchorRank = sameTime ? (slot.fieldId === anchor.fieldId ? 0 : 1) : 2
+    const timeCount = week.season.settings.sameSlot
+      ? 0
+      : slot.minute < 17 * 60
+        ? history.early
+        : history.late
+    const dayCount = week.season.settings.sameSlot
+      ? 0
+      : history.weekdays[slot.weekday]
+    if (
+      anchorRank < bestAnchor ||
+      (anchorRank === bestAnchor &&
+        (timeCount < bestTime ||
+          (timeCount === bestTime && dayCount < bestDay)))
+    ) {
+      best = slot
+      bestAnchor = anchorRank
+      bestTime = timeCount
+      bestDay = dayCount
+      // Slots are in date, local time and field order, giving stable ties.
+      if (
+        anchorRank === 0 ||
+        (week.season.settings.sameSlot && anchor === undefined)
+      )
+        break
+    }
+  }
+  return best
+}
+
+function shortage(
+  week: PracticeWeek,
+  calendar: PracticeCalendar
+): PracticeShortfall['cause'] {
+  if (week.dates > 0 && week.dates === week.blackouts) return 'blackout'
+  return week.slots.some(s => calendar.fields.free(s.fieldId, s.start, s.end))
+    ? 'teamBusy'
+    : 'noFieldTime'
+}
+
+interface Demand {
+  week: PracticeWeek
+  team: string
+  available: number
+  rotation: number
+}
+
+function demands(
+  weeks: PracticeWeek[],
+  firstWeek: string,
+  calendar: PracticeCalendar
+): Demand[] {
+  const result: Demand[] = []
+  const teamIds = [...new Set(weeks.flatMap(w => w.season.teamIds))].sort()
+  const rotation = Math.floor(daysBetween(firstWeek, weeks[0].weekOf) / 7)
+  const ranks = new Map(
+    teamIds.map((id, i) => [
+      id,
+      (i - (rotation % teamIds.length) + teamIds.length) % teamIds.length
+    ])
+  )
+  for (const week of weeks) {
+    for (const team of week.season.teamIds) {
+      let available = 0
+      for (const slot of week.slots) if (calendar.free(team, slot)) available++
+      result.push({ team, week, available, rotation: ranks.get(team)! })
+    }
+  }
+  return result.sort((a, b) => {
+    if (a.available !== b.available) return a.available - b.available
+    if (a.rotation !== b.rotation) return a.rotation - b.rotation
+    return a.week.season.id.localeCompare(b.week.season.id, 'en')
+  })
+}
+
+/** Place each team's weekly practices, prioritizing teams with fewer legal times. */
+export function buildPractices(input: PracticeInput): {
+  practices: PlannedPractice[]
+  shortfalls: PracticeShortfall[]
+} {
+  const calendar = new PracticeCalendar(input)
+  const weeks = practiceWeeks(input, calendar.fields)
+  const practices: PlannedPractice[] = []
+  const shortfalls: PracticeShortfall[] = []
+  const preferences = new Map<string, Preferences>()
+  for (let begin = 0; begin < weeks.length;) {
+    let until = begin + 1
+    while (until < weeks.length && weeks[until].weekOf === weeks[begin].weekOf)
+      until++
+    for (const { week, team } of demands(
+      weeks.slice(begin, until),
+      weeks[0].weekOf,
+      calendar
+    )) {
+      const key = preferenceKey(week, team)
+      let history = preferences.get(key)
+      if (history === undefined) {
+        history = {
+          anchors: [],
+          weekdays: [0, 0, 0, 0, 0, 0, 0],
+          early: 0,
+          late: 0
+        }
+        preferences.set(key, history)
+      }
+      let placed = 0
+      for (; placed < week.wanted; placed++) {
+        const slot = chooseSlot(week, team, placed, history, calendar)
+        if (slot === undefined) break
+        calendar.reserve(team, slot)
+        if (history.anchors.length === placed) history.anchors.push(slot)
+        history.weekdays[slot.weekday]++
+        if (slot.minute < 17 * 60) history.early++
+        else history.late++
+        const startAt = new Date(slot.start).toISOString()
+        practices.push({
+          key: 'practice:' + week.season.id + ':' + team + ':' + startAt,
+          seasonId: week.season.id,
+          teamId: team,
+          fieldId: slot.fieldId,
+          startAt,
+          endAt: new Date(slot.end).toISOString()
+        })
+      }
+      if (placed < week.wanted)
+        shortfalls.push({
+          seasonId: week.season.id,
+          teamId: team,
+          weekOf: week.weekOf,
+          part: week.part,
+          wanted: week.wanted,
+          placed,
+          cause: shortage(week, calendar)
+        })
+    }
+    begin = until
+  }
+  practices.sort((a, b) => {
+    if (a.startAt !== b.startAt) return a.startAt < b.startAt ? -1 : 1
+    if (a.fieldId !== b.fieldId) return a.fieldId < b.fieldId ? -1 : 1
+    return a.key.localeCompare(b.key, 'en')
+  })
+  return { practices, shortfalls }
+}
+
+/** Check the proposed times themselves against the current calendar. Other legal schedules can exist. */
+export function practiceConflicts(
+  input: PracticeInput,
+  practices: PlannedPractice[]
+): string[] {
+  const calendar = new PracticeCalendar(input)
+  const placements = new Map<string, { week: PracticeWeek; slot: Slot }>()
+  for (const week of practiceWeeks(input, calendar.fields))
+    for (const slot of week.slots)
+      placements.set(
+        JSON.stringify([week.season.id, slot.fieldId, slot.start]),
+        { week, slot }
+      )
+  const counts = new Map<string, number>()
+  const keys = new Set<string>()
+  const stale: string[] = []
+  for (const practice of practices) {
+    const choice = placements.get(
+      JSON.stringify([
+        practice.seasonId,
+        practice.fieldId,
+        Date.parse(practice.startAt)
+      ])
+    )
+    if (
+      choice === undefined ||
+      !choice.week.season.teamIds.includes(practice.teamId) ||
+      Date.parse(practice.endAt) !== choice.slot.end ||
+      keys.has(practice.key) ||
+      !calendar.free(practice.teamId, choice.slot)
+    ) {
+      stale.push(practice.key)
+      continue
+    }
+    const key = JSON.stringify([
+      choice.week.season.id,
+      choice.week.block.from,
+      choice.week.weekOf,
+      choice.week.part,
+      practice.teamId
+    ])
+    const count = counts.get(key) ?? 0
+    if (count >= choice.week.wanted) {
+      stale.push(practice.key)
+      continue
+    }
+    keys.add(practice.key)
+    counts.set(key, count + 1)
+    calendar.reserve(practice.teamId, choice.slot)
+  }
+  return stale
+}

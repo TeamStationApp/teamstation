@@ -1,0 +1,226 @@
+import { subtractIntervals, timedBlackoutIntervals } from '../blackouts'
+import { addDays } from '../calendarDates'
+import {
+  fieldWindows,
+  type Interval,
+  mergeIntervals,
+  weekdayOf
+} from '../fieldAvailability'
+import { gameCalendarDay } from '../gameTime'
+import type { PracticeBlock } from '../practiceSettings'
+import { wallInstant } from '../weeklyHours'
+import type { PracticeInput, PracticeShortfall } from './types'
+
+export interface Slot extends Interval {
+  date: string
+  weekday: number
+  minute: number
+  fieldId: string
+}
+
+export interface PracticeWeek {
+  season: PracticeInput['seasons'][number]
+  block: PracticeBlock
+  weekOf: string
+  part: PracticeShortfall['part']
+  wanted: number
+  dates: number
+  blackouts: number
+  slots: Slot[]
+}
+
+/** Each key owns sorted disjoint intervals. A hold finishing at a start leaves that start free. */
+export class BusyTimes {
+  private readonly intervals = new Map<string, Interval[]>()
+
+  private firstEndingAfter(list: Interval[], start: number): number {
+    let left = 0
+    let right = list.length
+    while (left < right) {
+      const middle = Math.floor((left + right) / 2)
+      if (list[middle].end <= start) left = middle + 1
+      else right = middle
+    }
+    return left
+  }
+
+  free(key: string, start: number, end: number): boolean {
+    const list = this.intervals.get(key)
+    if (list === undefined) return true
+    const next = list[this.firstEndingAfter(list, start)]
+    return next === undefined || next.start >= end
+  }
+
+  add(key: string, start: number, end: number): void {
+    let list = this.intervals.get(key)
+    if (list === undefined) {
+      list = []
+      this.intervals.set(key, list)
+    }
+    const first = this.firstEndingAfter(list, start)
+    let last = first
+    while (last < list.length && list[last].start < end) {
+      start = Math.min(start, list[last].start)
+      end = Math.max(end, list[last].end)
+      last++
+    }
+    list.splice(first, last - first, { start, end })
+  }
+}
+
+const STEP = 30 * 60_000
+
+/** Generate a block's local grid once, independently of the number of teams seeking practices. */
+export function practiceWeeks(
+  input: PracticeInput,
+  fieldsBusy: BusyTimes
+): PracticeWeek[] {
+  const weeks: PracticeWeek[] = []
+  const fields = new Map(input.fields.map(field => [field.id, field]))
+  const openings = new Map<string, Interval[]>()
+  const formatters = new Map<string, Intl.DateTimeFormat>()
+  function localMinute(start: number, timezone: string): number {
+    let format = formatters.get(timezone)
+    if (format === undefined) {
+      format = new Intl.DateTimeFormat('en-GB', {
+        timeZone: timezone,
+        hour: '2-digit',
+        minute: '2-digit',
+        hourCycle: 'h23'
+      })
+      formatters.set(timezone, format)
+    }
+    const time = format.format(start)
+    return Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5))
+  }
+  function openingsNear(
+    field: PracticeInput['fields'][number],
+    day: string
+  ): Interval[] {
+    const key = field.id + '/' + day
+    let open = openings.get(key)
+    if (open === undefined) {
+      open = mergeIntervals(
+        [-1, 0, 1].flatMap(offset =>
+          fieldWindows(field.availability, addDays(day, offset))
+        )
+      )
+      openings.set(key, open)
+    }
+    return open
+  }
+  for (const season of input.seasons) {
+    const selected = [...new Set(season.settings.fieldIds)]
+      .sort()
+      .flatMap(id => {
+        const field = fields.get(id)
+        return field === undefined ? [] : [field]
+      })
+    const duration = season.settings.practiceMinutes * 60_000
+    for (const block of season.settings.blocks) {
+      const closed = new Set(block.blackouts)
+      const hours = new Map(block.hours.map(h => [h.weekday, h]))
+      const firstMonday = addDays(
+        block.from,
+        -((weekdayOf(block.from) + 6) % 7)
+      )
+      for (
+        let weekOf = firstMonday;
+        weekOf <= block.until;
+        weekOf = addDays(weekOf, 7)
+      ) {
+        for (const part of ['weekdays', 'weekend'] as const) {
+          const wanted =
+            part === 'weekdays'
+              ? block.weekdayPractices
+              : block.weekendPractices
+          if (wanted === 0) continue
+          const week: PracticeWeek = {
+            season,
+            block,
+            weekOf,
+            part,
+            wanted,
+            dates: 0,
+            blackouts: 0,
+            slots: []
+          }
+          weeks.push(week)
+          for (
+            let offset = part === 'weekdays' ? 0 : 5;
+            offset < (part === 'weekdays' ? 5 : 7);
+            offset++
+          ) {
+            const date = addDays(weekOf, offset)
+            if (date < block.from || date > block.until) continue
+            week.dates++
+            if (closed.has(date)) {
+              week.blackouts++
+              continue
+            }
+            const weekday = (offset + 1) % 7
+            const day = hours.get(weekday)
+            if (day === undefined) continue
+            const startOfHours = wallInstant(date, day.start, season.timezone)
+            const endOfHours = wallInstant(date, day.end, season.timezone)
+            const allowed = subtractIntervals(
+              [{ start: startOfHours, end: endOfHours }],
+              timedBlackoutIntervals(
+                block.timedBlackouts,
+                season.timezone,
+                date
+              )
+            )
+            const near = selected.map(field =>
+              openingsNear(
+                field,
+                gameCalendarDay(
+                  new Date(startOfHours).toISOString(),
+                  field.availability.timezone
+                )
+              )
+            )
+            for (
+              let start = startOfHours;
+              start + duration <= endOfHours;
+              start += STEP
+            ) {
+              const end = start + duration
+              if (
+                start < input.notBefore ||
+                !allowed.some(span => span.start <= start && end <= span.end)
+              )
+                continue
+              const minute = localMinute(start, season.timezone)
+              for (let index = 0; index < selected.length; index++) {
+                const fieldId = selected[index].id
+                if (
+                  near[index].some(
+                    span => span.start <= start && end <= span.end
+                  ) &&
+                  fieldsBusy.free(fieldId, start, end)
+                ) {
+                  week.slots.push({
+                    fieldId,
+                    start,
+                    end,
+                    date,
+                    weekday,
+                    minute
+                  })
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  return weeks.sort((a, b) => {
+    if (a.weekOf !== b.weekOf) return a.weekOf < b.weekOf ? -1 : 1
+    if (a.season.id !== b.season.id) return a.season.id < b.season.id ? -1 : 1
+    if (a.block.from !== b.block.from)
+      return a.block.from < b.block.from ? -1 : 1
+    return a.part.localeCompare(b.part, 'en')
+  })
+}
