@@ -38,6 +38,12 @@ export class ChatSearchSession {
     this.update({ open: false, query: '' })
   }
 
+  /** Retire an outgoing account's scene subscriptions before clearing its state. */
+  retire(): void {
+    this.listeners.clear()
+    this.close()
+  }
+
   query = (query: string): void => {
     if (query !== this.state.query) this.update({ ...this.state, query })
   }

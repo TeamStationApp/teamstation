@@ -26,6 +26,7 @@ import * as NativeScroll from './chatWebInteractions.native'
 import { ChatWorkspace } from './ChatWorkspace'
 import {
   type ChatDraft,
+  chatDraftOwner,
   ChatListNavigationCapture,
   type ChatListPositionCapture,
   type ChatWorkspaceState,
@@ -568,7 +569,29 @@ describe('chat review persistent submission ownership', function () {
       const next = boundary === 'engine' ? new ReviewEngine() : first
       const userId = userIdOfGumbo(boundary === 'user' ? 2 : 1)
       state.listAnchor = { id: 'cnv_aurora', relativeY: 12 }
-      await workspace(next, state, 'cnv_aurora', userId)
+      const search = chatDraftOwner(state, first, userIdOfGumbo(1)).search
+      if (boundary === 'user') {
+        await act(async () => {
+          search.open()
+          search.query('Old search')
+          search.pick('cnv_aurora', 'msg_original')
+        })
+      }
+      const retiredListener = mock.fn()
+      search.subscribe(retiredListener)
+      const errors = mock.method(console, 'error')
+      try {
+        await workspace(next, state, 'cnv_aurora', userId)
+        expect(
+          errors.mock.calls.some(call =>
+            String(call.arguments[0]).includes('Cannot update a component')
+          )
+        ).equals(false)
+      } finally {
+        errors.mock.restore()
+      }
+      expect(retiredListener.mock.callCount()).equals(0)
+      expect(search.snapshot()).deep.equals({ open: false, query: '' })
       expect(
         state.listAnchor,
         'Old session list geometry is not reused'

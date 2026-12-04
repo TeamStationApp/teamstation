@@ -371,7 +371,7 @@ export class ChatDraftOwner {
 
   invalidate(): void {
     this.live = false
-    this.search.close()
+    this.search.retire()
     this.attentionSessions.clear()
     this.ordinary.clear()
     this.pending.clear()
