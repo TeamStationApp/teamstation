@@ -1,6 +1,7 @@
 // The slots and the starting occupancy of a run: slots.ts, context.ts,
 // seasonZones.ts and feasibility.ts.
 #include <algorithm>
+#include <limits>
 #include <set>
 #include <tuple>
 #include <stdexcept>
@@ -41,10 +42,22 @@ std::vector<Interval> hoursOn(const std::vector<WeekdayHours>& hours, int day,
                               const ZoneOffsets& zone) {
   const int weekday = weekdayOf(day);
   std::vector<Interval> out;
-  for (const WeekdayHours& entry : hours)
-    if (entry.weekday == weekday)
-      out.push_back({wallInstant(day, entry.start, zone),
-                     wallInstant(day, entry.end, zone)});
+  const Instant midnight = static_cast<Instant>(day) * kDay;
+  for (const WeekdayHours& entry : hours) {
+    if (entry.weekday != weekday) continue;
+    // Project each span with a constant UTC offset onto the requested wall hours.
+    // This preserves both occurrences of a repeated opening and the gap between them.
+    for (size_t i = 0; i < std::max<size_t>(1, zone.minutes.size()); ++i) {
+      const int offset = zone.minutes.empty() ? 0 : zone.minutes[i];
+      const Instant origin = midnight - offset * kMinute;
+      const Instant from = i == 0 ? std::numeric_limits<Instant>::min() : zone.from[i];
+      const Instant until = i + 1 < zone.from.size() ? zone.from[i + 1]
+                                                     : std::numeric_limits<Instant>::max();
+      const Instant start = std::max(from, origin + entry.start * kMinute);
+      const Instant end = std::min(until, origin + entry.end * kMinute);
+      if (start < end) out.push_back({start, end});
+    }
+  }
   return out;
 }
 

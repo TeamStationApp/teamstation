@@ -77,6 +77,27 @@ TEST_CASE("calendar dates and wall times") {
   CHECK(floorDiv(6, 3) == 2);
 }
 
+TEST_CASE("field and season hours close again during the repeated hour") {
+  for (const bool narrowField : {true, false}) {
+    fixtures::Run run;
+    auto& season = run.seasons.front();
+    season.startsOn = season.endsOn = "2026-11-01";
+    season.gameMinutes = 30;
+    const fixtures::Hours narrow{{0}, "01:30", "02:30"};
+    const fixtures::Hours broad{{0}, "00:00", "04:00"};
+    season.windows = {{season.startsOn, season.endsOn, {narrowField ? broad : narrow}}};
+    run.fields.front().hours = {narrowField ? narrow : broad};
+    const auto context = fixtures::context(run);
+    const auto& slots = context->seasons.front().slots;
+    REQUIRE_FALSE(slots.empty());
+    CHECK(slots.front().start == fixtures::at("2026-11-01T06:30:00Z"));
+    CHECK(slots.back().end == fixtures::at("2026-11-01T08:30:00Z"));
+    for (const Slot& slot : slots)
+      CHECK((slot.end <= fixtures::at("2026-11-01T07:00:00Z") ||
+             slot.start >= fixtures::at("2026-11-01T07:30:00Z")));
+  }
+}
+
 TEST_CASE("wall times read through a zone's offsets, across a daylight-saving change") {
   ZoneOffsets chicago;
   chicago.from = {1788220800000, 1793516400000, 1805011200000, 1825570800000};
