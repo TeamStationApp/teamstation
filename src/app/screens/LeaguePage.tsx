@@ -128,6 +128,10 @@ export function LeaguePage(props: LeaguePageProps): React.ReactElement {
   const [choosingSeason, setChoosingSeason] = useState<
     'create' | 'add' | undefined
   >()
+  /** Every season of the league, for that sheet; undefined while read. */
+  const [sheetSeasons, setSheetSeasons] = useState<SeasonSummary[]>()
+  const [sheetError, setSheetError] = useState('')
+  const beginSheet = useLatestRequest()
   const breaker = useBreakParent(client, props.onChanged, {
     danger: true,
     cancelLabel: 'Cancel'
@@ -183,12 +187,40 @@ export function LeaguePage(props: LeaguePageProps): React.ReactElement {
       ...(seasonId == null ? {} : { seasonId })
     })
   }
-  // In a league with no season yet, as every new league starts, the
-  // division makes its own: no season to ask for.
+  const proceed = (action: 'create' | 'add', seasonId?: string): void => {
+    action === 'create' ? createDivision(seasonId) : addDivision(seasonId)
+  }
+  // The sheet offers every season of the league. In a league the server says
+  // has none, as every new league starts, the division makes its own: no
+  // season to ask for. Until that is known, nothing is made.
   const seasonFirst = (action: 'create' | 'add'): void => {
-    if ((seasons.list ?? []).length === 0)
-      action === 'create' ? createDivision() : addDivision()
-    else setChoosingSeason(action)
+    const current = beginSheet()
+    setSheetError('')
+    const known =
+      seasons.error === '' && !seasons.more ? seasons.list : undefined
+    if (known?.length === 0) {
+      proceed(action)
+      return
+    }
+    setSheetSeasons(known)
+    setChoosingSeason(action)
+    if (known != null) return
+    readEverySeason(client, group.id).then(
+      every => {
+        if (!current()) return
+        if (every.length > 0) {
+          setSheetSeasons(every)
+          return
+        }
+        setChoosingSeason(undefined)
+        proceed(action)
+      },
+      () => {
+        if (!current()) return
+        setChoosingSeason(undefined)
+        setSheetError('The seasons could not load. Retry.')
+      }
+    )
   }
   const seasonsTrouble =
     seasons.error === '' ? null : (
@@ -340,6 +372,11 @@ export function LeaguePage(props: LeaguePageProps): React.ReactElement {
                     : undefined
                 }
               />
+              {sheetError !== '' && (
+                <Text accessibilityRole="alert" style={styles.error}>
+                  {sheetError}
+                </Text>
+              )}
               {seasonsTrouble ??
                 (seasons.list?.length === 0 ? (
                   <Card>
@@ -532,8 +569,8 @@ export function LeaguePage(props: LeaguePageProps): React.ReactElement {
       {breaker.sheet}
       {choosingSeason != null && (
         <ChoiceSheet
-          title="Choose a season"
-          choices={(seasons.list ?? []).map(season => ({
+          title={sheetSeasons == null ? 'Loading seasons…' : 'Choose a season'}
+          choices={(sheetSeasons ?? []).map(season => ({
             label: season.name,
             detail: seasonPeriodLabel(season.startsOn, season.endsOn),
             onPress: () => {
@@ -543,6 +580,7 @@ export function LeaguePage(props: LeaguePageProps): React.ReactElement {
             }
           }))}
           onClose={() => {
+            beginSheet()
             setChoosingSeason(undefined)
           }}
         />
@@ -573,6 +611,22 @@ export function LeaguePage(props: LeaguePageProps): React.ReactElement {
       )}
     </StickySectionLayout>
   )
+}
+
+/** Every season of the league, newest-ending first, a page of 50 at a time. */
+async function readEverySeason(
+  client: TeamStationClient,
+  leagueId: string
+): Promise<SeasonSummary[]> {
+  const seasons: SeasonSummary[] = []
+  for (;;) {
+    const page = await client.seasons(leagueId, {
+      limit: SEASON_READ_LIMIT,
+      offset: seasons.length
+    })
+    seasons.push(...page.seasons)
+    if (!page.more || page.seasons.length === 0) return seasons
+  }
 }
 
 /** The league's seasons, as far as they are loaded, and how to load more. */

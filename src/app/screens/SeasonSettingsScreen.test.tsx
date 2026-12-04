@@ -7,6 +7,7 @@ import type { TeamStationClient } from '../../common/api'
 import type { GroupRef } from '../../common/groupCreation'
 import { asSeasonDetail, type SeasonDetail } from '../../common/seasons'
 import { seasonPeriodLabel } from '../../common/seasonTimeFrames'
+import { SceneShownProvider } from '../components/sceneShown'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { SeasonSettingsScreen } from './SeasonSettingsScreen'
 
@@ -50,7 +51,7 @@ async function fill(label: string, value: string): Promise<void> {
   })
 }
 
-const season = (divisions: number): SeasonDetail =>
+const season = (divisions: number, canManage = true): SeasonDetail =>
   asSeasonDetail({
     id: 'szn_spring',
     name: 'Spring 2027',
@@ -66,7 +67,7 @@ const season = (divisions: number): SeasonDetail =>
       teams: 0
     })),
     league: { id: 'lea_demo', name: 'Demo League', logoUrl: null },
-    canManage: true
+    canManage
   })
 
 interface Fake {
@@ -100,6 +101,25 @@ function fake(shown: SeasonDetail): Fake {
   return f
 }
 
+function screen(
+  f: Fake,
+  opened: string[],
+  deleted: GroupRef[],
+  shown: boolean
+): React.ReactElement {
+  return (
+    <ThemeProvider>
+      <SceneShownProvider value={shown}>
+        <SeasonSettingsScreen
+          client={f.client}
+          seasonId="szn_spring"
+          onOpenTimeFrame={id => opened.push(id)}
+          onDeleted={league => deleted.push(league)}
+        />
+      </SceneShownProvider>
+    </ThemeProvider>
+  )
+}
 async function mount(
   f: Fake,
   opened: string[] = [],
@@ -109,19 +129,22 @@ async function mount(
   document.body.append(host)
   root = createRoot(host)
   await act(async () => {
-    root!.render(
-      <ThemeProvider>
-        <SeasonSettingsScreen
-          client={f.client}
-          seasonId="szn_spring"
-          onOpenTimeFrame={id => opened.push(id)}
-          onDeleted={league => deleted.push(league)}
-        />
-      </ThemeProvider>
-    )
+    root!.render(screen(f, opened, deleted, true))
   })
   await settle()
 }
+/** Covered by another screen, then shown again: it reads again. */
+async function showAgain(f: Fake): Promise<void> {
+  await act(async () => {
+    root!.render(screen(f, [], [], false))
+  })
+  await act(async () => {
+    root!.render(screen(f, [], [], true))
+  })
+  await settle()
+}
+const nameField = (): HTMLInputElement | null =>
+  document.querySelector<HTMLInputElement>('input[aria-label="Season name"]')
 
 describe('Season settings', () => {
   it('saves its name, and opens its dates', async () => {
@@ -189,10 +212,51 @@ describe('Season settings', () => {
     expect(text()).includes('No such season')
     f.fail.read = false
     await press('Retry season')
-    expect(
-      document.querySelector<HTMLInputElement>(
-        'input[aria-label="Season name"]'
-      )?.value
-    ).equals('Spring 2027')
+    expect(nameField()?.value).equals('Spring 2027')
+  })
+
+  it('keeps a name being typed when it reads again', async () => {
+    const f = fake(season(0))
+    await mount(f)
+    await fill('Season name', 'Spring Ba')
+    // The dates' screen, and Back: the read does not put the old name back.
+    await showAgain(f)
+    expect(nameField()?.value).equals('Spring Ba')
+    await press('Save name')
+    expect(f.calls).deep.equals([
+      ['update', 'szn_spring', { name: 'Spring Ba' }]
+    ])
+    expect(nameField()?.value).equals('Spring Ba')
+    // A name left as it was follows the read: renamed elsewhere.
+    await f.client.updateSeason('szn_spring', { name: 'Spring League' })
+    await showAgain(f)
+    expect(nameField()?.value).equals('Spring League')
+  })
+
+  it('offers nothing to change to anyone but the league’s admins', async () => {
+    const f = fake(season(0, false))
+    await mount(f)
+    expect(text()).includes(
+      'Only a current administrator can change these settings.'
+    )
+    expect(nameField()).equals(null)
+    for (const gone of ['Save name', 'Delete season'])
+      expect(button(gone), gone).equals(undefined)
+  })
+
+  it('shows a failed read again in the form’s place', async () => {
+    const f = fake(season(0))
+    await mount(f)
+    expect(button('Delete season')).not.equals(undefined)
+    // Deleted elsewhere: the read on its return answers 404.
+    f.fail.read = true
+    await showAgain(f)
+    expect(text()).includes('No such season')
+    expect(nameField()).equals(null)
+    expect(button('Delete season')).equals(undefined)
+    f.fail.read = false
+    await press('Retry season')
+    expect(nameField()?.value).equals('Spring 2027')
+    expect(text()).not.includes('No such season')
   })
 })

@@ -139,7 +139,9 @@ export function SeasonScreen(props: SeasonScreenProps): React.ReactElement {
       })
   }
 
-  if (season == null)
+  // A read that fails is shown in the season's place, even once one has
+  // loaded: a season deleted elsewhere offers nothing to act on.
+  if (season == null || error !== '')
     return (
       <Screen>
         {error === '' ? (

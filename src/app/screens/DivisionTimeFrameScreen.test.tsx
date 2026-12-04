@@ -52,6 +52,8 @@ interface Fake {
   client: TeamStationClient
   saved: unknown[]
   fail: { save: boolean; load?: boolean }
+  /** Whether the reader is the season's league's admin. */
+  canManage: boolean
 }
 function fake(
   dates: { startsOn: string | null; endsOn: string | null },
@@ -62,13 +64,20 @@ function fake(
 ): Fake {
   const saved: unknown[] = []
   const fail: Fake['fail'] = { save: false }
-  const client = {
-    group: async () => ({
-      group: { id: 'sea1', kind: 'division', ...dates, ...season }
-    }),
+  const f: Fake = {
+    client: undefined as unknown as TeamStationClient,
+    saved,
+    fail,
+    canManage: true
+  }
+  f.client = {
+    group: async () => {
+      if (fail.load === true) throw new Error('No such division')
+      return { group: { id: 'sea1', kind: 'division', ...dates, ...season } }
+    },
     season: async (id: string) => {
       if (fail.load === true) throw new Error('No such season')
-      return { id, name: 'Spring 2027', ...dates }
+      return { id, name: 'Spring 2027', ...dates, canManage: f.canManage }
     },
     updateGroup: async (ref: unknown, fields: unknown) => {
       if (fail.save) throw new Error('The division could not be saved')
@@ -80,7 +89,7 @@ function fake(
       return {}
     }
   } as unknown as TeamStationClient
-  return { client, saved, fail }
+  return f
 }
 async function mount(
   f: Fake,
@@ -363,6 +372,55 @@ describe('a season’s dates, and a season division’s', function () {
       [{ kind: 'division', id: 'sea1' }, { datesOverridden: false }]
     ])
     expect(saved).equals(1)
+  })
+
+  it('saves nothing until its read says whether the division takes its season’s dates', async function () {
+    const f = fake(
+      { startsOn: '2027-03-01', endsOn: '2027-05-31' },
+      { season: spring, datesOverridden: false }
+    )
+    let arrive: () => void = () => undefined
+    const group = f.client.group.bind(f.client)
+    f.client.group = async (ref: never) => {
+      await new Promise<void>(resolve => {
+        arrive = resolve
+      })
+      return await group(ref)
+    }
+    await mount(f)
+    await press('Fall 2026')
+    expect(saveButton()?.getAttribute('aria-disabled')).equals('true')
+    await press('Save')
+    expect(f.saved).deep.equals([])
+    await act(async () => {
+      arrive()
+      await delay(20)
+    })
+    // The season's dates, before anything sets them over it.
+    expect(text()).includes('From the season')
+    expect(saveButton()).equals(undefined)
+  })
+
+  it('saves nothing after its read fails, and says why', async function () {
+    const f = fake({ startsOn: '2027-03-01', endsOn: '2027-05-31' })
+    f.fail.load = true
+    await mount(f)
+    expect(text()).includes('No such division')
+    await press('Fall 2026')
+    expect(saveButton()?.getAttribute('aria-disabled')).equals('true')
+    await press('Save')
+    expect(f.saved).deep.equals([])
+  })
+
+  it('offers a season’s dates for change only to its league’s admins', async function () {
+    const f = fake({ startsOn: '2027-03-01', endsOn: '2027-05-31' })
+    f.canManage = false
+    await mount(f, undefined, { kind: 'season', id: 'szn_spring' })
+    expect(text()).includes(
+      'Only a current administrator can change these settings.'
+    )
+    expect(document.querySelector('[role="tab"]')).equals(null)
+    expect(saveButton()).equals(undefined)
   })
 
   it('edits a division with no season as before', async function () {

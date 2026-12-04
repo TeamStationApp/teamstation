@@ -191,6 +191,32 @@ describe('linking a division into a league season', () => {
     })
   })
 
+  it('offers into a season no division already in its league', async () => {
+    const inLeague = asPublicGroup({
+      kind: 'division',
+      id: 'sea_in_league',
+      name: 'Demo Regular',
+      imageUrl: null,
+      locality: null,
+      leagueId: league.id
+    })
+    const choices = (): string[] =>
+      [...document.querySelectorAll<HTMLElement>('[aria-label]')]
+        .map(node => node.getAttribute('aria-label')!)
+        .filter(label => label.startsWith('Choose '))
+    const api = linkClient([])
+    api.ownGroups = async () => [league, standalone, inLeague]
+    await mount(api, linking('szn_spring'))
+    expect(choices()).deep.equals(['Choose Demo Standalone'])
+    await act(async () => root?.unmount())
+    // Without a season, the list is as it was.
+    await mount(api, linking())
+    expect(choices()).deep.equals([
+      'Choose Demo Standalone',
+      'Choose Demo Regular'
+    ])
+  })
+
   it('sends no season without one', async () => {
     const sent: Sent[] = []
     await mount(linkClient(sent), linking())

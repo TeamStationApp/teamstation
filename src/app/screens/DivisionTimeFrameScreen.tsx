@@ -55,7 +55,9 @@ type SeasonDates = 'from' | 'overridden' | 'none'
  *
  * A division that takes its season's dates shows them, From the season, and
  * Override, which opens the editor; its Save sets the override. An overridden
- * division can take its season's dates back.
+ * division can take its season's dates back. Nothing is saved until the read
+ * says which of these the division is, and a season's dates are offered for
+ * change only to its league's admins.
  */
 export function DivisionTimeFrameScreen({
   client,
@@ -76,7 +78,10 @@ export function DivisionTimeFrameScreen({
   const [season, setSeason] = useState<SeasonName | null>(null)
   const [draft, setDraft] = useState<Range | null>(null)
   const [stored, setStored] = useState<Range | null>(null)
-  const [seasonDates, setSeasonDates] = useState<SeasonDates>('none')
+  /** Undefined until the read answers: until then nothing is saved. */
+  const [seasonDates, setSeasonDates] = useState<SeasonDates | undefined>()
+  /** A season's read says whether the person may change its dates. */
+  const [manage, setManage] = useState(true)
   const [overriding, setOverriding] = useState(false)
   const [wheelYear, setWheelYear] = useState<number | null>(null)
   const [custom, setCustom] = useState(false)
@@ -89,9 +94,12 @@ export function DivisionTimeFrameScreen({
     const read = async (): Promise<{
       range: { startsOn: string | null; endsOn: string | null }
       dates: SeasonDates
+      canManage: boolean
     }> => {
-      if (kind === 'season')
-        return { range: await client.season(id), dates: 'none' }
+      if (kind === 'season') {
+        const season = await client.season(id)
+        return { range: season, dates: 'none', canManage: season.canManage }
+      }
       const { group } = await client.group({ kind: 'division', id })
       return {
         range: { startsOn: group.startsOn, endsOn: group.endsOn },
@@ -100,13 +108,15 @@ export function DivisionTimeFrameScreen({
             ? 'none'
             : group.datesOverridden === true
               ? 'overridden'
-              : 'from'
+              : 'from',
+        canManage: true
       }
     }
     read().then(
-      ({ range, dates }) => {
+      ({ range, dates, canManage }) => {
         if (!live) return
         setSeasonDates(dates)
+        setManage(canManage)
         const { startsOn, endsOn } = range
         if (startsOn == null || endsOn == null) return
         setStored({ startsOn, endsOn })
@@ -152,7 +162,7 @@ export function DivisionTimeFrameScreen({
     }
   })
   const save = async (): Promise<void> => {
-    if (draft == null || saving) return
+    if (draft == null || seasonDates == null || saving) return
     setSaving(true)
     setError('')
     try {
@@ -187,6 +197,21 @@ export function DivisionTimeFrameScreen({
   }
   // Taken from the season, the dates are shown until Override opens them.
   const fromSeason = seasonDates === 'from' && !overriding
+  if (!manage)
+    return (
+      <Screen onScroll={handoff.handleScroll}>
+        <View style={styles.page}>
+          <View ref={handoff.ref} collapsable={false}>
+            <Text style={styles.title} accessibilityRole="header">
+              Set date range
+            </Text>
+          </View>
+          <Text style={styles.hint}>
+            Only a current administrator can change these settings.
+          </Text>
+        </View>
+      </Screen>
+    )
   return (
     <Screen onScroll={handoff.handleScroll}>
       <View style={styles.page}>
@@ -297,7 +322,7 @@ export function DivisionTimeFrameScreen({
           <Button
             label="Save"
             busy={saving}
-            disabled={draft == null}
+            disabled={draft == null || seasonDates == null}
             onPress={() => {
               save().catch(() => undefined)
             }}

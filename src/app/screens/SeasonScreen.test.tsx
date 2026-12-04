@@ -297,6 +297,27 @@ describe('the Season screen', () => {
     expect(labelled('Open ')).deep.equals(['Open C'])
   })
 
+  it('shows a failed read again in the season’s place, with nothing to act on', async () => {
+    const f = fake(spring([division('sea_c', 'C')]))
+    const moves = await mount(f)
+    expect(button('Season settings')).not.equals(undefined)
+    // Deleted elsewhere: the read on its return answers 404.
+    await act(async () => {
+      root!.render(screen(f, moves, false))
+    })
+    f.fail.read = true
+    await act(async () => {
+      root!.render(screen(f, moves, true))
+    })
+    await settle()
+    expect(text()).includes('No such season')
+    for (const gone of ['Season settings', 'Add divisions', 'Open C'])
+      expect(button(gone), gone).equals(undefined)
+    f.fail.read = false
+    await press('Retry season')
+    expect(labelled('Open ')).deep.equals(['Open C'])
+  })
+
   it("creates a division in it from the + menu's first item", async () => {
     const moves = await mount(fake(spring([])))
     await press('Add divisions')

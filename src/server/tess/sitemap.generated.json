@@ -393,6 +393,7 @@
       "tabs": [],
       "settings": [
         "Set date range",
+        "Only a current administrator can change these settings.",
         "Loading…",
         "From the season",
         "Override",
@@ -1231,8 +1232,9 @@
       "tabs": [],
       "settings": [
         "Season Settings",
-        "Loading…",
         "Retry season",
+        "Loading…",
+        "Only a current administrator can change these settings.",
         "Season Details",
         "Season name",
         "Save name",
@@ -1249,6 +1251,7 @@
       "tabs": [],
       "settings": [
         "Set date range",
+        "Only a current administrator can change these settings.",
         "Loading…",
         "From the season",
         "Override",

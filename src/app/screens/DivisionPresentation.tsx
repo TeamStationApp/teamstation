@@ -269,26 +269,43 @@ export function DivisionPresentation(
   // division's group detail is read for that alone; until it answers, the
   // People tab an address asks for is left alone rather than corrected away.
   const [loadedPeople, setLoadedPeople] = useState<boolean | undefined>()
-  // The same read names its league, whose emblem the season row shows.
+  // The same read names its league, whose emblem the season row shows, and
+  // its season, which a move changes after the summary was taken.
   const [loadedLeague, setLoadedLeague] = useState<GroupDetail['parents'][0]>()
+  const [loadedSeason, setLoadedSeason] = useState<
+    GroupDetail['group']['season'] | undefined
+  >()
+  const groupRead = useRef<{ client: TeamStationClient; id: string }>(null)
+  // The division's Settings, or its season moved on a screen pushed over this
+  // page, changes what it shows.
+  const reveals = useSceneReveals()
   useEffect(() => {
     if (publicDetail != null) return
     let active = true
-    setLoadedPeople(undefined)
+    // Read again when shown again: what it showed stays until the answer.
+    const again =
+      groupRead.current?.client === client &&
+      groupRead.current.id === division.id
+    if (!again) {
+      setLoadedPeople(undefined)
+      setLoadedSeason(undefined)
+    }
     client
       .group({ kind: 'division', id: division.id })
       .then(detail => {
         if (!active) return
+        groupRead.current = { client, id: division.id }
         setLoadedPeople(detail.canSeePeople === true)
         setLoadedLeague(detail.parents.find(parent => parent.kind === 'league'))
+        setLoadedSeason(detail.group.season ?? null)
       })
       .catch(() => {
-        if (active) setLoadedPeople(false)
+        if (active && !again) setLoadedPeople(false)
       })
     return () => {
       active = false
     }
-  }, [client, publicDetail, division.id])
+  }, [client, publicDetail, division.id, reveals])
   const seesPeople =
     publicDetail != null
       ? publicDetail.canSeePeople === true
@@ -351,9 +368,14 @@ export function DivisionPresentation(
   const leagueId = publicDetail?.group.leagueId ?? division.leagueId
   const leagueMark =
     publicDetail?.group.leaguePictureUrl ?? division.leaguePictureUrl
-  // Its season: the public page's group names it, a member's summary too.
+  // Its season: the public page's group names it; a member's, the group read
+  // above once it answers, and the summary until then.
   const season =
-    publicDetail != null ? publicDetail.group.season : division.season
+    publicDetail != null
+      ? publicDetail.group.season
+      : loadedSeason === undefined
+        ? division.season
+        : loadedSeason
   const league =
     publicDetail?.parents.find(parent => parent.kind === 'league') ??
     loadedLeague
@@ -400,8 +422,6 @@ export function DivisionPresentation(
     if (initialWhen != null) setWhen(initialWhen)
   }, [initialWhen])
 
-  // The division's Settings, pushed over this page, changes what it shows.
-  const reveals = useSceneReveals()
   // The list on show is read the first time it is, and again each time the
   // division is: a pill chosen after that reads as it arrives, and until then
   // keeps what it holds.

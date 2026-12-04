@@ -22,6 +22,7 @@ import {
   TestChatAge
 } from '../../test/chatAgeTesting'
 import { pageOfGames } from '../../test/pageOf'
+import { SceneShownProvider } from '../components/sceneShown'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { DivisionPresentation } from './DivisionPresentation'
 
@@ -325,6 +326,26 @@ describe('U34 a division’s sponsored rows', function () {
 })
 
 describe("a division's season row", function () {
+  function presentation(
+    shown: typeof division,
+    read: TeamStationClient,
+    onOpenSeason?: (id: string) => void,
+    onShow = true
+  ): React.ReactElement {
+    return (
+      <ThemeProvider>
+        <SceneShownProvider value={onShow}>
+          <DivisionPresentation
+            client={read}
+            division={shown}
+            onOpenGame={() => undefined}
+            onOpenTeam={() => undefined}
+            onOpenSeason={onOpenSeason}
+          />
+        </SceneShownProvider>
+      </ThemeProvider>
+    )
+  }
   async function show(
     shown: typeof division,
     read: TeamStationClient = client,
@@ -334,22 +355,53 @@ describe("a division's season row", function () {
     document.body.appendChild(host)
     root = createRoot(host)
     await act(async () => {
-      root!.render(
-        <ThemeProvider>
-          <DivisionPresentation
-            client={read}
-            division={shown}
-            onOpenGame={() => undefined}
-            onOpenTeam={() => undefined}
-            onOpenSeason={onOpenSeason}
-          />
-        </ThemeProvider>
-      )
+      root!.render(presentation(shown, read, onOpenSeason))
       await delay(20)
     })
   }
   const seasonRow = (): HTMLElement | null =>
     document.querySelector<HTMLElement>('[aria-label^="Open season "]')
+  /** The division's own read: its league, and the season it is in now. */
+  const reading = (
+    season: () => { id: string; name: string }
+  ): TeamStationClient =>
+    new Proxy(
+      {},
+      {
+        get: (_, name) =>
+          name === 'group'
+            ? async () =>
+                asGroupDetail({
+                  group: asPublicGroup({
+                    id: 'sea_spring',
+                    kind: 'division',
+                    name: 'C',
+                    imageUrl: null,
+                    locality: null,
+                    leagueId: 'lea_demo',
+                    season: season()
+                  }),
+                  parents: [
+                    asPublicGroup({
+                      id: 'lea_demo',
+                      kind: 'league',
+                      name: 'Demo League',
+                      imageUrl: null,
+                      locality: null
+                    })
+                  ],
+                  children: [],
+                  participatingDivisions: [],
+                  competingTeams: [],
+                  staff: [],
+                  games: [],
+                  nonMemberView: false,
+                  canManage: false,
+                  canViewPrivate: true
+                })
+            : async () => []
+      }
+    ) as TeamStationClient
 
   it("shows a member's division its season under its name, and opens it", async function () {
     const opened: string[] = []
@@ -366,7 +418,8 @@ describe("a division's season row", function () {
                     kind: 'division',
                     name: 'C',
                     imageUrl: null,
-                    locality: null
+                    locality: null,
+                    season: { id: 'szn_spring', name: 'Spring 2027' }
                   }),
                   parents: [
                     asPublicGroup({
@@ -411,6 +464,38 @@ describe("a division's season row", function () {
       await delay(10)
     })
     expect(opened).deep.equals(['szn_spring'])
+  })
+
+  it('follows a move to another season when it is shown again', async function () {
+    const opened: string[] = []
+    const summary = {
+      ...division,
+      name: 'C',
+      leagueId: 'lea_demo',
+      season: { id: 'szn_spring', name: 'Spring 2027' }
+    }
+    let now = { id: 'szn_spring', name: 'Spring 2027' }
+    const read = reading(() => now)
+    await show(summary, read, id => opened.push(id))
+    expect(seasonRow()?.getAttribute('aria-label')).equals(
+      'Open season Spring 2027'
+    )
+    // Covered, the division moved into Summer 2027, then Back to it.
+    await act(async () => {
+      root!.render(presentation(summary, read, id => opened.push(id), false))
+    })
+    now = { id: 'szn_summer', name: 'Summer 2027' }
+    await act(async () => {
+      root!.render(presentation(summary, read, id => opened.push(id), true))
+      await delay(20)
+    })
+    const row = seasonRow()
+    expect(row?.getAttribute('aria-label')).equals('Open season Summer 2027')
+    await act(async () => {
+      row!.click()
+      await delay(10)
+    })
+    expect(opened).deep.equals(['szn_summer'])
   })
 
   it('names the season without opening it when there is nowhere to go', async function () {

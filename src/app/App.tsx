@@ -1729,8 +1729,12 @@ function Shell(props: AppProps): React.ReactElement {
   const inPlace = useRef(false)
   // The next address takes back the step that opened a declined chat surface
   // (`undoStep`) rather than adding one, so Back does not walk into it again:
-  // `'chat'` the chat steps under it too (a chat link's list), `'step'` one.
-  const undoing = useRef<false | 'chat' | 'step'>(false)
+  // `'chat'` the chat steps under it too (a chat link's list), `'step'` one,
+  // and a test the steps under it that the test names (a deleted season's
+  // screens).
+  const undoing = useRef<false | 'chat' | 'step' | ((path: string) => boolean)>(
+    false
+  )
   useEffect(() => {
     // Not while signed out: rewriting the address to `/` before the password
     // field has even been typed into throws away the link that brought them.
@@ -1757,7 +1761,14 @@ function Shell(props: AppProps): React.ReactElement {
     const address = routeOf(tab, top, filters)
     const before = scoringOriginHistory()
     if (undoing.current !== false)
-      undoStep(address, undoing.current === 'chat' ? isChatPath : undefined)
+      undoStep(
+        address,
+        undoing.current === 'chat'
+          ? isChatPath
+          : undoing.current === 'step'
+            ? undefined
+            : undoing.current
+      )
     else showRoute(address, firstRender.current || inPlace.current)
     const position = scoringOriginHistory()
     // A new branch of browser history invalidates the old Forward visits.
@@ -2998,7 +3009,10 @@ function Shell(props: AppProps): React.ReactElement {
             under.id === league.id
           captureChatLeave(() => {
             intend(onLeague ? 'back' : 'none')
-            inPlace.current = true
+            // The browser's steps for its screens go too, so its Back does
+            // not walk into the deleted season.
+            const deleted = top.seasonId
+            undoing.current = path => isSeasonPath(path, deleted)
             setStacks(current => ({
               ...current,
               [tab]: onLeague
@@ -4775,6 +4789,14 @@ function isSeasonFrame(frame: Pushed, seasonId: string): boolean {
       frame.name === 'seasonSettings' ||
       frame.name === 'seasonTimeFrame') &&
     frame.seasonId === seasonId
+  )
+}
+
+/** Whether an address is one of this season's screens. */
+function isSeasonPath(path: string, seasonId: string): boolean {
+  const own = `/seasons/${encodeURIComponent(seasonId)}`
+  return (
+    path === own || path.startsWith(`${own}/`) || path.startsWith(`${own}?`)
   )
 }
 

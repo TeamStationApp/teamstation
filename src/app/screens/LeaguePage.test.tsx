@@ -624,6 +624,78 @@ describe('the league page', () => {
       }
     ])
   })
+  it('offers every season in the sheet, past those the tabs have loaded', async () => {
+    const asked: Paging[] = []
+    const api = leagueClient(paged(numbered(1, 45)), asked)
+    const into = opened()
+    await mount(render(api, into, 'divisions'))
+    await settle()
+    asked.length = 0
+    await press('Create division')
+    await settle()
+    expect(text()).includes('Choose a season')
+    expect(labels(label => /^Season \d+$/.test(label))).length(45)
+    expect(asked).deep.equals([{ limit: 50, offset: 0 }])
+    await press('Season 45')
+    expect(into.created).deep.equals([['division', 'szn_45']])
+  })
+  it('makes nothing until the seasons are known: read first, or say they could not load', async () => {
+    let fail = true
+    let empty = false
+    const api = leagueClient(async () => {
+      if (fail) throw new Error('offline')
+      return { seasons: empty ? [] : seasons, more: false }
+    })
+    const into = opened()
+    await mount(render(api, into, 'divisions'))
+    await settle()
+    expect(text()).includes('The seasons could not load.')
+    // A league with seasons, whose read failed: no division of its own.
+    await press('Create division')
+    await settle()
+    expect(text()).includes('The seasons could not load. Retry.')
+    expect(text()).not.includes('Choose a season')
+    expect(into.created).deep.equals([])
+    // Read again on the press: the sheet asks for the season.
+    fail = false
+    await press('Add division')
+    await settle()
+    expect(text()).not.includes('The seasons could not load. Retry.')
+    expect(text()).includes('Choose a season')
+    await press('Demo Fall')
+    expect(into.links.map(link => link.seasonId)).deep.equals(['szn_fall'])
+    // A read that answers none: the division makes its own.
+    empty = true
+    await press('Create division')
+    await settle()
+    expect(into.created).deep.equals([['division', undefined]])
+  })
+  it('says the seasons are loading while the sheet waits for them', async () => {
+    let answer: (page: SeasonPage) => void = () => undefined
+    let first = true
+    const api = leagueClient(async () => {
+      if (first) {
+        first = false
+        throw new Error('offline')
+      }
+      return await new Promise<SeasonPage>(resolve => {
+        answer = resolve
+      })
+    })
+    const into = opened()
+    await mount(render(api, into, 'divisions'))
+    await settle()
+    await press('Create division')
+    expect(text()).includes('Loading seasons…')
+    expect(into.created).deep.equals([])
+    // Closed before the answer: the answer opens nothing.
+    await press('Cancel')
+    await act(async () => {
+      answer({ seasons: [], more: false })
+    })
+    await settle()
+    expect(into.created).deep.equals([])
+  })
   it("names each team's divisions with their seasons", async () => {
     const api = leagueClient()
     const into = opened()

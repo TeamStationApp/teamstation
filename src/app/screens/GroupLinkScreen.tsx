@@ -79,6 +79,14 @@ export function GroupLinkScreen({
   ])
   useEffect(() => {
     let active = true
+    // A division already in the league a season was chosen in: linking it
+    // adds nothing, and Add existing division on the Season screen moves it.
+    const inSeasonLeague = (group: PublicGroup): boolean =>
+      choice.seasonId != null &&
+      batchStep == null &&
+      choice.subject.kind === 'league' &&
+      group.kind === 'division' &&
+      group.leagueId === choice.subject.id
     const timer = setTimeout(() => {
       const load =
         query.trim() === ''
@@ -92,7 +100,8 @@ export function GroupLinkScreen({
                 group =>
                   group.kind === lookupKind &&
                   (batchStep != null || group.id !== choice.subject.id) &&
-                  !group.external
+                  !group.external &&
+                  !inSeasonLeague(group)
               )
             )
             setError('')
@@ -112,7 +121,16 @@ export function GroupLinkScreen({
       active = false
       clearTimeout(timer)
     }
-  }, [client, choice.subject.id, lookupKind, batchStep, query, retry])
+  }, [
+    client,
+    choice.subject.kind,
+    choice.subject.id,
+    choice.seasonId,
+    lookupKind,
+    batchStep,
+    query,
+    retry
+  ])
   const review = async (
     changes: ParentAction[],
     current = begin()

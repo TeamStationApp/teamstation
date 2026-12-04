@@ -310,10 +310,14 @@ describe('a league’s seasons in the app', () => {
     await press('Season settings')
     await settle()
     expect(address()).equals('/seasons/szn_empty/settings')
+    const opening = window.history.state?.tsRouteIndex as number
     await press('Delete season')
     await settle(300)
     expect(address()).equals(`/groups/league/${league.id}`)
     expect(find('Season settings')).equals(undefined)
+    // The browser's steps for the season went too: its Back from the league
+    // goes where the league was opened from, not to the deleted season.
+    expect(window.history.state?.tsRouteIndex).equals(opening - 2)
   })
 
   it('creates and links divisions into a season from its + menu', async () => {

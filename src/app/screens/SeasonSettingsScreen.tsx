@@ -30,7 +30,8 @@ export interface SeasonSettingsScreenProps {
 
 /**
  * A season's name, its dates, and Delete season, which only an empty season
- * offers. It reads when first shown and each time it is shown again, so the
+ * offers; to anyone but the league's admins, only that they cannot change
+ * them. It reads when first shown and each time it is shown again, so the
  * dates read as saved on their screen.
  */
 export function SeasonSettingsScreen({
@@ -43,6 +44,10 @@ export function SeasonSettingsScreen({
   const handoff = useTitleHandoff('Season Settings')
   const [season, setSeason] = useState<SeasonDetail | undefined>()
   const [name, setName] = useState('')
+  /** The name the last read gave, so a name being typed is kept. */
+  const lastName = useRef<string | undefined>(undefined)
+  /** Why the season could not be read: then nothing here is offered. */
+  const [loadError, setLoadError] = useState('')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
@@ -54,11 +59,17 @@ export function SeasonSettingsScreen({
       const read = await client.season(seasonId)
       if (!current()) return
       setSeason(read)
-      setName(read.name)
+      // A name being edited is kept: only one left as it was follows the read.
+      const previous = lastName.current
+      setName(typed =>
+        previous == null || typed === previous ? read.name : typed
+      )
+      lastName.current = read.name
+      setLoadError('')
       setError('')
     } catch (caught) {
       if (current())
-        setError(
+        setLoadError(
           caught instanceof Error
             ? caught.message
             : 'The season could not load.'
@@ -84,6 +95,7 @@ export function SeasonSettingsScreen({
     }
   }
   const empty = season?.divisions.length === 0
+  const alert = loadError === '' ? error : loadError
   return (
     <Screen onScroll={handoff.handleScroll}>
       <View style={styles.page}>
@@ -92,23 +104,26 @@ export function SeasonSettingsScreen({
             Season Settings
           </Text>
         </View>
-        {error !== '' && (
+        {alert !== '' && (
           <Text accessibilityRole="alert" style={styles.error}>
-            {error}
+            {alert}
           </Text>
         )}
-        {season == null ? (
-          error === '' ? (
-            <Text style={styles.hint}>Loading…</Text>
-          ) : (
-            <Button
-              label="Retry season"
-              kind="secondary"
-              onPress={() => {
-                load().catch(() => undefined)
-              }}
-            />
-          )
+        {loadError !== '' ? (
+          // Deleted elsewhere, or out of reach: nothing here to act on.
+          <Button
+            label="Retry season"
+            kind="secondary"
+            onPress={() => {
+              load().catch(() => undefined)
+            }}
+          />
+        ) : season == null ? (
+          <Text style={styles.hint}>Loading…</Text>
+        ) : !season.canManage ? (
+          <Text style={styles.hint}>
+            Only a current administrator can change these settings.
+          </Text>
         ) : (
           <>
             <View style={styles.section}>
@@ -134,6 +149,7 @@ export function SeasonSettingsScreen({
                         })
                         setSeason(saved)
                         setName(saved.name)
+                        lastName.current = saved.name
                         setNotice('Name saved')
                       }).catch(() => undefined)
                     }}
