@@ -61,13 +61,13 @@ describe('account', function () {})
   it('falls back to node for a main script and an mjs', function () {
     const ts = legacyCommand(
       'async function main(): Promise<void> {}\nvoid main()',
-      'src/app/uiTweaks.e2e.ts'
+      'src/app/autoScheduler.e2e.ts'
     )
     expect(ts.argv).deep.equals([
       'node',
       '-r',
       'sucrase/register',
-      'src/app/uiTweaks.e2e.ts'
+      'src/app/autoScheduler.e2e.ts'
     ])
     const mjs = legacyCommand(
       'const value = await Promise.resolve(1)\n',

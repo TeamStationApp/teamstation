@@ -132,8 +132,7 @@ node scripts/tab-bar-collect-coverage.mjs node node_modules/.bin/mocha -r sucras
 node scripts/tab-bar-collect-coverage.mjs browser-build
 node scripts/tab-bar-collect-coverage.mjs browser 'app-shell/lists/list-screens#result-pill-phone' --stack "$STACK_ID"
 node scripts/tab-bar-collect-coverage.mjs xctest TeamStationTests/GlassViewTests
-node scripts/tab-bar-collect-coverage.mjs ios node -r sucrase/register e2e/core/cli.ts run 'app-shell/tab-bar/compact#scroll-and-switch' --surface ios-app --stack "$STACK_ID" --device "device=$TS_TAB_IOS"
 npm run coverage.tabBar -- --supplement "$JS_RECEIPT" --supplement "$NATIVE_RECEIPT"
 ```
 
-The browser collector builds the current web release and checks the executing script and its local source map against that build. The simulator collector builds an instrumented app with a temporary bundle ID, runs the provided journey with `TS_TAB_APP_ID` set to that app, and reads its LLVM profiles after backgrounding it. The collector removes its app afterward. Both iOS modes accept `TS_TAB_DERIVED_DATA` for your run's build cache.
+The browser collector builds the current web release and checks the executing script and its local source map against that build. The XCTest mode accepts `TS_TAB_DERIVED_DATA` for your run's build cache.

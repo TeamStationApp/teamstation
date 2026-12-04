@@ -11,10 +11,10 @@ import {
   readFileSync,
   writeFileSync
 } from 'node:fs'
-import { createServer, type Server } from 'node:http'
+import type { Server } from 'node:http'
 import { createServer as createNetServer } from 'node:net'
 import { homedir, tmpdir } from 'node:os'
-import { extname, join, normalize } from 'node:path'
+import { join } from 'node:path'
 
 import type { ChatFixture } from './chatFixture'
 import {
@@ -346,38 +346,6 @@ function scoringFixture(file: string): Recipe {
     )
 }
 
-/** A built fixture served on `port`: its files, and index.html for any other address. */
-async function serveDirectory(
-  directory: string,
-  port: number
-): Promise<Server> {
-  const types: Record<string, string> = {
-    '.html': 'text/html',
-    '.js': 'text/javascript',
-    '.map': 'application/json',
-    '.ttf': 'font/ttf',
-    '.otf': 'font/otf',
-    '.woff2': 'font/woff2'
-  }
-  const server = createServer((request, response) => {
-    const path = normalize(new URL(request.url ?? '/', 'http://x').pathname)
-    const file = join(directory, path)
-    const asked =
-      file.startsWith(directory) && extname(path) !== '' && existsSync(file)
-        ? file
-        : join(directory, 'index.html')
-    response.setHeader(
-      'Content-Type',
-      types[extname(asked)] ?? 'application/octet-stream'
-    )
-    response.end(readFileSync(asked))
-  })
-  await new Promise<void>(resolve => {
-    server.listen(port, '127.0.0.1', resolve)
-  })
-  return server
-}
-
 /**
  * The scenarios that use the announcer: its speaker is offered only by a
  * server with speech (`narration` in its health), as noAnnouncer checks.
@@ -421,8 +389,6 @@ export const BLOCKED: Record<string, string> = {
     'the bundle app.teamstation.app.quietqa it launches has no build recipe in the repository',
   'src/app/chat/chat2.e2e.ts':
     'CHAT2_FIXTURE_FILE needs CHAT_RECOVERY_OWNER_FILE, private server settings nothing in the repository writes',
-  'src/app/uiFixes.e2e.ts':
-    'needs a copy of production in the database (game gam_demo000000000001), which this task does not have',
   'scripts/e2e/observability/run.ts':
     'checks what reaches a deployed log collector: OBSERVABILITY_LOG_URL is that https collector and OBSERVABILITY_SECRETS its credentials, neither of which a local stack has',
   'scripts/e2e/playbackReliability/playbackReliability.e2e.ts':
@@ -608,29 +574,6 @@ export const RECIPES: Record<string, Recipe> = {
     (await scoreboardLog()(context)).map(run =>
       run.blocked == null ? { ...run, needs: 'hevc' } : run
     ),
-  // The scoreboard seed's open game, and its scorer's token in a private file
-  // (never the synced artifacts).
-  'src/app/screens/homeCoalesce.e2e.ts': async context => {
-    const file = 'src/app/screens/homeCoalesce.e2e.ts'
-    const state = await scoreboardSeed(context)
-    const game = state?.games['-10m']
-    if (state == null || game == null) {
-      return [{ blocked: 'the scoreboard seed printed no game id' }]
-    }
-    const tokenFile = join(
-      mkdtempSync(join(tmpdir(), 'homeCoalesce-')),
-      'token'
-    )
-    writeFileSync(tokenFile, state.runner, { mode: 0o600 })
-    const env = {
-      TS_HOME_COALESCE_TOKEN_FILE: tokenFile,
-      TS_HOME_COALESCE_GAME: game
-    }
-    return (tableRecipe(context.cwd, file) ?? [{}]).map(run => ({
-      ...run,
-      env: { ...run.env, ...env }
-    }))
-  },
   // The replay seed's final game, whose pitchers are listed in mound order.
   'src/app/screens/boxScoreOrder.e2e.ts': async context => {
     seedReplay(context.cwd)
@@ -645,39 +588,12 @@ export const RECIPES: Record<string, Recipe> = {
       }
     ]
   },
-  // The replay seed's season and team, and the stats tables seed's player
-  // and games, whose ids the script reads from the seed's JSON (TEST_SEED).
-  'src/app/screens/statsKeys.e2e.ts': async context => {
-    seedReplay(context.cwd)
-    const seeded = spawnSync(
-      process.execPath,
-      ['-r', 'sucrase/register', 'src/server/dev/statsTablesSeed.ts'],
-      { cwd: context.cwd, encoding: 'utf8' }
-    )
-    if (seeded.status !== 0)
-      throw new Error(`statsTablesSeed failed: ${seeded.stderr.slice(-2000)}`)
-    // Its JSON, without whatever the server's modules logged before it.
-    const json = seeded.stdout.slice(seeded.stdout.indexOf('{'))
-    const file = join(mkdtempSync(join(tmpdir(), 'stats-keys-')), 'seed.json')
-    writeFileSync(file, json)
-    return [
-      {
-        env: {
-          TEST_SEED: file,
-          REPLAY_ARTIFACTS: '{legacy:statsKeys.e2e}'
-        }
-      }
-    ]
-  },
   // A fresh fixture in the stack's database, at the path the script reads.
   'scripts/e2e/existingPlayer/existingPlayer.native.e2e.ts': existingPlayer(
     'scripts/e2e/existingPlayer/existingPlayer.native.e2e.ts'
   ),
   'src/app/scoring/existingPlayer.e2e.ts': existingPlayer(
     'src/app/scoring/existingPlayer.e2e.ts'
-  ),
-  'src/app/screens/teamPlayers.e2e.ts': existingPlayer(
-    'src/app/screens/teamPlayers.e2e.ts'
   ),
   'src/app/scoring/gameRosterLayout.e2e.ts': gameRosterLayout,
   // The names fixture in the stack's database, kept out of the synced
@@ -725,70 +641,6 @@ export const RECIPES: Record<string, Recipe> = {
   'src/app/scoring/lineupQr.e2e.ts': scoringFixture(
     'src/app/scoring/lineupQr.e2e.ts'
   ),
-  // Built into a directory of its own, then measured in the simulator's Safari.
-  'src/test/gameHeroActions.e2e.ts': async context => {
-    const fixture = mkdtempSync(join(tmpdir(), 'tsGameHero-'))
-    const built = spawnSync(
-      process.execPath,
-      ['scripts/build-game-hero-fixture.mjs'],
-      {
-        cwd: context.cwd,
-        encoding: 'utf8',
-        env: { ...process.env, TS_HERO_FIXTURE_DIR: fixture }
-      }
-    )
-    if (built.status !== 0)
-      return [{ blocked: `game hero fixture build failed: ${built.stderr}` }]
-    return (
-      tableRecipe(context.cwd, 'src/test/gameHeroActions.e2e.ts') ?? [{}]
-    ).map(run => ({
-      ...run,
-      env: { ...run.env, TS_HERO_FIXTURE_DIR: fixture }
-    }))
-  },
-  // The synthetic preview, built from the production components and served on
-  // a port of its own for the web run.
-  'src/app/components/cardSpacing.e2e.ts': async context => {
-    const fixture = mkdtempSync(join(tmpdir(), 'tsCardSpacing-'))
-    const built = spawnSync(
-      process.execPath,
-      [
-        'scripts/build-web-fixture.mjs',
-        'src/app/components/cardSpacingPreview.tsx',
-        fixture
-      ],
-      { cwd: context.cwd, encoding: 'utf8' }
-    )
-    if (built.status !== 0)
-      return [{ blocked: `card spacing fixture build failed: ${built.stderr}` }]
-    const port = await freePort()
-    let server: Server | undefined
-    return [
-      {
-        label: 'web',
-        needs: 'web',
-        env: {
-          CARD_SPACING_PLATFORM: 'web',
-          CARD_SPACING_DEVICE: 'card-spacing-web',
-          CARD_SPACING_URL: `http://127.0.0.1:${port}/`
-        },
-        prepare: async () => {
-          server = await serveDirectory(fixture, port)
-        },
-        done: async () => {
-          const running = server
-          server = undefined
-          if (running == null) return
-          running.closeAllConnections()
-          await new Promise<void>(resolve => {
-            running.close(() => {
-              resolve()
-            })
-          })
-        }
-      }
-    ]
-  },
   // Its page talks to its own viewer node, not the stack's API: a front of
   // its own, on a port of its own, sends `/api/` there and the rest to the
   // stack's web app; its fake Space is on a loopback port the build lets in.
