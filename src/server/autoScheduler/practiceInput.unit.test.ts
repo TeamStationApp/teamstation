@@ -39,7 +39,7 @@ describe('practice preparation calendar', () => {
     mock.method(settings, 'practiceSettingsOf', async () => ({
       fieldIds: ['f', 'deleted', 'missing'],
       practiceMinutes: 90,
-      sameSlot: true,
+      sameSlot: false,
       blocks: [{ from: '2026-11-01', until: '2027-03-23' }]
     }))
     const shared = {

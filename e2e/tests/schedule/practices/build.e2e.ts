@@ -118,7 +118,7 @@ async function verifyPublishedTeamCalendars(
   )
   const stored = await sqlRows(
     ctx,
-    'select id,team_id,season_id,field_id,start_at,end_at,venue from team_events where practice_preview_id=$1',
+    'select id,team_id,season_id,field_id,start_at,end_at,venue from team_events where practice_preview_id=$1 order by start_at,id',
     [preview.id]
   )
   expect(stored).length(preview.practices.length)
@@ -272,6 +272,26 @@ async function sameNightAndRotation(ctx: HarnessContext): Promise<void> {
     { timeout: 15000 },
     path
   )
+  // Refill only the last week. Five published Fridays should tip the
+  // replacement toward a different weekday and the opposite time band.
+  await clearPracticeCalendar(world, {
+    seasonIds: [season],
+    from: calendarDate('2027-04-05'),
+    until: calendarDate('2027-04-11'),
+    games: false,
+    practices: true
+  })
+  const replacement = await buildPracticeRun(world)
+  for (const id of Object.keys(fixed.teamNames)) {
+    const prior = first.practices.find(p => p.teamId === id)!
+    const added = replacement.practices.filter(p => p.teamId === id)
+    expect(added).length(1)
+    const start = new Date(added[0].startAt)
+    expect(weekdays.format(start)).not.equals('Fri')
+    expect(times.format(start) < '17:00').equals(
+      times.format(new Date(prior.startAt)) >= '17:00'
+    )
+  }
   await clearPracticeCalendar(world, {
     seasonIds: [season],
     from: calendarDate('2027-03-01'),

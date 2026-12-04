@@ -26,13 +26,13 @@ export interface PracticeSnapshot {
   seasonNames: Record<string, string>
 }
 
-/** Earlier placements in these blocks still set the weekly preference after their dates pass. */
+/** Published starts in these blocks guide recurring and rotating schedules, even after their dates pass. */
 async function publishedSlots(
   db: Db,
   season: PracticeInput['seasons'][number]
 ): Promise<NonNullable<typeof season.publishedSlots>> {
-  const { blocks, sameSlot } = season.settings
-  if (!sameSlot || blocks.length === 0 || season.teamIds.length === 0) return []
+  const { blocks } = season.settings
+  if (blocks.length === 0 || season.teamIds.length === 0) return []
   const rows = await db
     .selectFrom('team_events')
     .select([
