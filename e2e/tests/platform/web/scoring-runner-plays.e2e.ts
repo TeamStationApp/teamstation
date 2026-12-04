@@ -71,7 +71,7 @@ async function failedPickoff(ctx: HarnessContext): Promise<void> {
   const baseline = await r.current()
   const actions = baseline.teamStation.actions.length
   // Dropped back on first: a pickoff throw that missed the runner.
-  await r.drag(FIRST)
+  await r.drag(1, 'stay', FIRST)
   await r.wait(
     'failed pickoff',
     async () =>
@@ -95,7 +95,7 @@ async function failedPickoff(ctx: HarnessContext): Promise<void> {
     [2, SECOND],
     [3, THIRD]
   ] as const) {
-    await r.drag(target)
+    await r.drag(base - 1, 'next', target)
     await r.tap('^Steal$')
     await r.wait(
       'stolen base',
@@ -103,7 +103,7 @@ async function failedPickoff(ctx: HarnessContext): Promise<void> {
         (await r.current()).runners.at(-1)?.movement.end === `${base}B`
     )
     const advanced = await r.current()
-    await r.drag(target)
+    await r.drag(base, 'stay', target)
     await r.wait(
       'failed pickoff at advanced base',
       async () =>
@@ -145,7 +145,7 @@ async function misplayCredit(ctx: HarnessContext): Promise<void> {
           text: `Tap the defender who made the ${reason.toLowerCase()}.`
         }
       ],
-      golden: {}
+      golden: await r.golden()
     })
     await r.m.tapOn(await r.at(FIELDING['Host 05']))
     await r.wait(
@@ -158,12 +158,12 @@ async function misplayCredit(ctx: HarnessContext): Promise<void> {
     )
     for (const reuse of [true, false]) {
       await pause(500)
-      await r.drag(THIRD)
+      await r.drag(2, 'next', THIRD)
       await r.tap(`^${reason}$`)
       await r.m.tapOn(await r.at(FIELDING['Host 05']))
       await ctx.checkpoint(`${key}-error-reuse-${reuse ? 'shared' : 'own'}`, {
         expect: [{ text: 'Was this the same error?' }],
-        golden: {}
+        golden: await r.golden()
       })
       await r.tap(reuse ? '^Use previous error$' : '^Record another error$')
       await r.wait(
@@ -203,7 +203,7 @@ async function passedBallWildPitch(ctx: HarnessContext): Promise<void> {
         text: 'Tap Ball, Called Strike, or Swing and Miss for the passed ball.'
       }
     ],
-    golden: {}
+    golden: await r.golden()
   })
   await r.tap('^Called Strike$')
   await r.wait(
@@ -224,7 +224,7 @@ async function passedBallWildPitch(ctx: HarnessContext): Promise<void> {
     await r.choose('Passed Ball')
     await ctx.checkpoint(`passed-ball-previous-${answer.toLowerCase()}`, {
       expect: [{ text: `^${answer}$` }],
-      golden: {}
+      golden: await r.golden()
     })
     await r.tap(`^${answer}$`)
     if (answer === 'NO') await r.tap('^Swing and Miss$')
@@ -249,7 +249,7 @@ async function passedBallWildPitch(ctx: HarnessContext): Promise<void> {
     await r.choose('Wild Pitch')
     await ctx.checkpoint(`wild-pitch-${added ? 'add' : 'previous'}`, {
       expect: [{ text: `^${choice}$` }],
-      golden: {}
+      golden: await r.golden()
     })
     await r.tap(`^${choice}$`)
     await r.wait(

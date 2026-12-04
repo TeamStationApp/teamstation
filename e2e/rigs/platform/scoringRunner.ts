@@ -1,7 +1,14 @@
 import type { TeamStationClient } from '../../../src/common/api'
 import type { FixtureManifest } from '../../core/fixtures'
 import type { HarnessContext } from '../../core/spec'
-import { maestroDriver, playerAt } from '../fieldPointer'
+import type { GoldenOptions } from '../../core/visual'
+import {
+  dropRunner,
+  installSceneProbe,
+  maestroDriver,
+  playerAt
+} from '../fieldPointer'
+import { THREE_STATE } from '../fieldScene.cjs'
 import { labelCss } from '../schedule/seasonStages'
 
 /**
@@ -27,11 +34,17 @@ export interface ScoringRunner {
   tap: (text: string) => Promise<void>
   /** Undo, until the stored actions are back to `count`. */
   undo: (count: number) => Promise<void>
+  /** A golden of the screen now, the scoreboard's team names left out. */
+  golden: () => Promise<GoldenOptions>
   /** Where to press on the player at `position` ("R1", "CF") now. */
   at: (position: string) => Promise<Record<string, unknown>>
-  /** Drags the runner (`Visitor 01`) to a screen point. */
-  drag: (point?: string) => Promise<void>
-  /** Drags the runner to second base's side and picks `reason`. */
+  /**
+   * Drags the runner standing at `base` towards the next base, or holds him
+   * there, and drops him Safe: in a browser onto the target the field lays
+   * out for it, on a phone's browser to `point`.
+   */
+  drag: (base: number, towards: 'next' | 'stay', point: string) => Promise<void>
+  /** Drags the runner on first towards second and picks `reason`. */
   choose: (reason: string) => Promise<void>
   /** Taps a pitch button and waits for it to be stored. */
   sendPitch: (label: string) => Promise<void>
@@ -91,6 +104,55 @@ export const FIELDING: Record<string, string> = Object.fromEntries(
   ])
 )
 
+/** What marks the stand-in over the field's scoreboard. */
+const BOARD_MARK = 'data-e2e-scoreboard'
+
+/**
+ * A page script that lays a transparent stand-in over the 3D scoreboard,
+ * where it draws now, for a golden to mask: the board spells out the teams'
+ * names, which carry the world's nonce. Needs the scene probe.
+ */
+const BOARD_STAND_IN = `{
+  ${THREE_STATE}
+  if (three == null) throw new Error('No field scene: install the scene probe')
+  const board = three.scene.getObjectByName('vintage-scoreboard')
+  if (board == null) throw new Error('No scoreboard in the scene')
+  const xs = [], ys = []
+  board.traverseVisible(mesh => {
+    if (!mesh.geometry) return
+    mesh.geometry.computeBoundingBox()
+    const { min, max } = mesh.geometry.boundingBox
+    for (const x of [min.x, max.x])
+      for (const y of [min.y, max.y])
+        for (const z of [min.z, max.z]) {
+          const v = mesh.localToWorld(mesh.position.clone().set(x, y, z))
+          const [px, py] = project(v.x, v.y, v.z)
+          xs.push(px)
+          ys.push(py)
+        }
+  })
+  let mark = document.querySelector('[${BOARD_MARK}]')
+  if (mark == null) {
+    mark = document.createElement('div')
+    mark.setAttribute('${BOARD_MARK}', '')
+    mark.style.position = 'fixed'
+    mark.style.pointerEvents = 'none'
+    document.body.appendChild(mark)
+  }
+  mark.style.left = Math.min(...xs) + 'px'
+  mark.style.top = Math.min(...ys) + 'px'
+  mark.style.width = Math.max(...xs) - Math.min(...xs) + 'px'
+  mark.style.height = Math.max(...ys) - Math.min(...ys) + 'px'
+}`
+
+/** Who plays `position` ("R1" … "R3", "P" … "RF"): the walked runner, or a host. */
+export function playerIn(position: string): string | undefined {
+  // The scenarios' one runner, on whichever base; RF is a fielder.
+  return /^R[1-3]$/.test(position)
+    ? RUNNER
+    : Object.keys(FIELDING).find(host => FIELDING[host] === position)
+}
+
 /** The last pitch of a stored at-bat. */
 export function lastPitch(play: any): any {
   return (play?.playEvents ?? []).filter((p: any) => p.isPitch).at(-1)
@@ -107,9 +169,15 @@ export async function openSignedIn(
 ): Promise<any> {
   const origin = ctx.stack.origin
   const phone = ctx.surface === 'web-safari-ios'
-  const m = phone
-    ? await ctx.mobileBrowser('phone', `${origin}/sign-in`)
-    : (await ctx.browser(SCORING_WINDOW)).m
+  let m: any
+  if (phone) m = await ctx.mobileBrowser('phone', `${origin}/sign-in`)
+  else {
+    const session = await ctx.browser(SCORING_WINDOW)
+    // The field's scene, which shows where a runner stands and where the
+    // field lays out his Safe target.
+    await installSceneProbe(session.page)
+    m = session.m
+  }
   if (!phone) await m.openLink({ link: `${origin}/sign-in` })
   await ctx.signIn('scorer', m)
   await m.openLink({
@@ -161,10 +229,7 @@ export async function openScoringRunner(
   }
   const at = async (position: string): Promise<Record<string, unknown>> => {
     if (ctx.surface !== 'web-chromium') {
-      const name =
-        position === 'R1'
-          ? RUNNER
-          : Object.keys(FIELDING).find(host => FIELDING[host] === position)
+      const name = playerIn(position)
       if (name == null) throw new Error(`No player plays ${position}`)
       return { text: fieldLabel(name), index: 0 }
     }
@@ -173,9 +238,24 @@ export async function openScoringRunner(
     const [x, y] = await playerAt(maestroDriver(m), position)
     return { point: `${Math.round(x)},${Math.round(y)}` }
   }
-  const drag = async (point = '39%,44.5%'): Promise<void> => {
+  const golden = async (): Promise<GoldenOptions> => {
+    if (ctx.surface !== 'web-chromium') return {}
+    await m.evalBrowserScript({ script: BOARD_STAND_IN })
+    return { mask: [{ css: `[${BOARD_MARK}]` }] }
+  }
+  const drag = async (
+    base: number,
+    towards: 'next' | 'stay',
+    point: string
+  ): Promise<void> => {
+    if (ctx.surface === 'web-chromium') {
+      // A drag onto a fixed point never lands on the target the field lays
+      // out; the field rig's drag starts at the runner and ends on it.
+      await dropRunner(maestroDriver(m), base, 'Safe', towards)
+      return
+    }
     await m.dragAndDrop({
-      from: await at('R1'),
+      from: await at(`R${base}`),
       to: { point },
       holdDuration: 500,
       duration: 1800
@@ -193,6 +273,7 @@ export async function openScoringRunner(
     wait,
     tap,
     at,
+    golden,
     drag,
     undo: async count => {
       await tap('^Undo.*')
@@ -200,7 +281,7 @@ export async function openScoringRunner(
       await pause(400)
     },
     choose: async reason => {
-      await drag()
+      await drag(1, 'next', '39%,44.5%')
       await tap(`^${reason}$`)
     },
     sendPitch: async label => {
@@ -214,5 +295,11 @@ export async function openScoringRunner(
   // A fresh game: four balls put the first visitor on first base.
   for (let i = 0; i < 4; i++) await runner.sendPitch('Ball')
   await m.assertVisible({ text: onBase('first', RUNNER), timeout: 15000 })
+  // The screen can show the walk before the stored game has moved on to the
+  // next batter, and a scenario's baseline is read from the stored game.
+  await wait('the next at-bat stored', async () => {
+    const events = await read()
+    return events.plays.length >= 1 && events.currentPlay?.count?.balls === 0
+  })
   return runner
 }

@@ -1,7 +1,13 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import { FIELDING, fieldLabel, onBase, pitchSelector } from './scoringRunner'
+import {
+  FIELDING,
+  fieldLabel,
+  onBase,
+  pitchSelector,
+  playerIn
+} from './scoringRunner'
 
 describe('the scoring runner rig', function () {
   describe('pitchSelector', function () {
@@ -58,6 +64,22 @@ describe('the scoring runner rig', function () {
     it("names the world's fielders by position, P to RF", function () {
       expect(FIELDING['Host 06']).equals('SS')
       expect(FIELDING['Host 08']).equals('CF')
+    })
+  })
+
+  describe('playerIn', function () {
+    it('names the runner on any base', function () {
+      expect(playerIn('R1')).equals('Visitor 01')
+      expect(playerIn('R3')).equals('Visitor 01')
+    })
+
+    it('names the fielder at a position, right field among them', function () {
+      expect(playerIn('RF')).equals('Host 09')
+      expect(playerIn('SS')).equals('Host 06')
+    })
+
+    it('names nobody at a position no one plays', function () {
+      expect(playerIn('DH')).equals(undefined)
     })
   })
 })
