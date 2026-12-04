@@ -425,6 +425,66 @@ describe('building weekly team practices', () => {
       addDays(firstDay, 14)
     ])
   })
+  it('extends the published Friday time and field across daylight saving and resets them in a new block', () => {
+    const input = setup({ until: '2027-03-21' })
+    const season = input.seasons[0]
+    season.timezone = 'America/New_York'
+    input.fields = ['east', 'west'].map(id =>
+      field(id, { timezone: season.timezone })
+    )
+    season.settings.fieldIds.push('west')
+    season.publishedSlots = [
+      { teamId: 'A', fieldId: 'west', date: '2027-03-05', minute: 17 * 60 },
+      { teamId: 'A', fieldId: 'east', date: '2027-03-12', minute: 17 * 60 }
+    ]
+    input.notBefore = ms('2027-03-15', '12:00')
+    season.settings.blocks.push({
+      ...season.settings.blocks[0],
+      from: '2027-03-22',
+      until: '2027-03-28'
+    })
+    expect(spans(input).map(([, field, start]) => [field, start])).deep.equals([
+      ['west', '2027-03-19T21:00'],
+      ['east', '2027-03-22T20:00']
+    ])
+  })
+
+  it('fills the missing published weekday and weekend slots and returns to a blocked night', () => {
+    const input = setup({
+      until: '2027-04-04',
+      weekdayPractices: 2,
+      weekendPractices: 1
+    })
+    const season = input.seasons[0]
+    input.fields.push(field('west'))
+    season.settings.fieldIds.push('west')
+    season.publishedSlots = [
+      {
+        teamId: 'A',
+        fieldId: 'east',
+        date: '2027-03-02',
+        minute: 16 * 60 + 30
+      },
+      { teamId: 'A', fieldId: 'west', date: '2027-03-07', minute: 17 * 60 },
+      { teamId: 'A', fieldId: 'west', date: '2027-03-09', minute: 16 * 60 },
+      { teamId: 'A', fieldId: 'west', date: '2027-03-12', minute: 17 * 60 },
+      { teamId: 'A', fieldId: 'west', date: '2027-03-19', minute: 17 * 60 }
+    ]
+    input.notBefore = ms('2027-03-15', '00:00')
+    season.practiceDates = { A: ['2027-03-19'] }
+    season.occupiedPracticeDates = { A: ['2027-03-19', '2027-03-23'] }
+    expect(spans(input).map(([, field, start]) => [field, start])).deep.equals([
+      ['east', '2027-03-16T16:30'],
+      ['west', '2027-03-21T17:00'],
+      ['east', '2027-03-22T16:00'],
+      ['west', '2027-03-26T17:00'],
+      ['west', '2027-03-28T17:00'],
+      ['east', '2027-03-30T16:30'],
+      ['west', '2027-04-02T17:00'],
+      ['west', '2027-04-04T17:00']
+    ])
+  })
+
   it('spreads early and late practices and weekdays when the same night is switched off', () => {
     const input = setup({ until: '2027-04-25', hours: hours([1, 2]) })
     input.seasons[0].settings.sameSlot = false

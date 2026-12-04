@@ -1,5 +1,6 @@
 import { finishSteps } from '../autoScheduler/steps'
-import { daysBetween } from '../calendarDates'
+import { addDays, daysBetween } from '../calendarDates'
+import { weekdayOf } from '../fieldAvailability'
 import { gameCalendarDay } from '../gameTime'
 import { checkPracticeHorizon } from '../practiceSettings'
 import { wallInstant } from '../weeklyHours'
@@ -124,15 +125,108 @@ class PracticeCalendar {
   }
 }
 
+type Anchor = Pick<Slot, 'weekday' | 'minute' | 'fieldId'>
+
 interface Preferences {
-  anchors: Slot[]
+  anchors: Array<Anchor | undefined>
+  published: Map<string, Anchor[]>
   weekdays: number[]
   early: number
   late: number
 }
 
-function preferenceKey(week: PracticeWeek, team: string): string {
-  return JSON.stringify([week.season.id, week.block.from, week.part, team])
+function preferencesFor(
+  preferences: Map<string, Preferences>,
+  season: string,
+  blockFrom: string,
+  part: PracticeWeek['part'],
+  team: string
+): Preferences {
+  const key = JSON.stringify([season, blockFrom, part, team])
+  let history = preferences.get(key)
+  if (history === undefined) {
+    history = {
+      anchors: [],
+      published: new Map(),
+      weekdays: [0, 0, 0, 0, 0, 0, 0],
+      early: 0,
+      late: 0
+    }
+    preferences.set(key, history)
+  }
+  return history
+}
+
+/** Match the known nights first. A moved practice (or an older date-only hold)
+ * then counts toward the first remaining weekly placement. */
+function occupiedOrdinals(
+  anchors: Array<Anchor | undefined>,
+  published: Anchor[],
+  scheduled: number
+): number[] {
+  const used = new Set<number>()
+  const ordinals = published.map(slot => {
+    const index = anchors.findIndex(
+      (anchor, i) => anchor?.weekday === slot.weekday && !used.has(i)
+    )
+    if (index >= 0) used.add(index)
+    return index
+  })
+  let next = 0
+  for (let i = 0; i < scheduled; i++) {
+    if (ordinals[i] >= 0) continue
+    while (used.has(next)) next++
+    ordinals[i] = next++
+  }
+  return ordinals
+}
+
+function* publishedPreferences(
+  input: PracticeInput
+): Generator<void, Map<string, Preferences>> {
+  const preferences = new Map<string, Preferences>()
+  for (const season of input.seasons) {
+    if (!season.settings.sameSlot) continue
+    for (const [i, slot] of (season.publishedSlots ?? []).entries()) {
+      if (i % 128 === 0) yield
+      const block = season.settings.blocks.find(
+        b => b.from <= slot.date && slot.date <= b.until
+      )
+      if (block === undefined) continue
+      const weekday = weekdayOf(slot.date)
+      const part = weekday === 0 || weekday === 6 ? 'weekend' : 'weekdays'
+      const wanted =
+        part === 'weekend' ? block.weekendPractices : block.weekdayPractices
+      if (wanted === 0) continue
+      const history = preferencesFor(
+        preferences,
+        season.id,
+        block.from,
+        part,
+        slot.teamId
+      )
+      const weekOf = addDays(slot.date, -((weekday + 6) % 7))
+      let slots = history.published.get(weekOf)
+      if (slots === undefined) {
+        slots = []
+        history.published.set(weekOf, slots)
+      }
+      if (slots.length < wanted)
+        slots.push({ weekday, minute: slot.minute, fieldId: slot.fieldId })
+    }
+  }
+  // Process whole weeks so a surviving second practice still has its own ordinal.
+  // The first published slot for each ordinal remains its anchor through one-offs.
+  for (const history of preferences.values()) {
+    for (const slots of history.published.values()) {
+      yield
+      if (slots.length <= history.anchors.length) continue
+      const ordinals = occupiedOrdinals(history.anchors, slots, slots.length)
+      for (const [i, ordinal] of ordinals.entries())
+        history.anchors[ordinal] ??= slots[i]
+    }
+  }
+  return preferences
 }
 
 function* chooseSlot(
@@ -249,7 +343,7 @@ export function* buildPracticeSteps(
   const weeks = yield* practiceWeekSteps(input, calendar.fields)
   const practices: PlannedPractice[] = []
   const shortfalls: PracticeShortfall[] = []
-  const preferences = new Map<string, Preferences>()
+  const preferences = yield* publishedPreferences(input)
   for (let begin = 0; begin < weeks.length;) {
     let until = begin + 1
     while (until < weeks.length && weeks[until].weekOf === weeks[begin].weekOf)
@@ -259,23 +353,29 @@ export function* buildPracticeSteps(
       weeks[0].weekOf,
       calendar
     )) {
-      const key = preferenceKey(week, team)
-      let history = preferences.get(key)
-      if (history === undefined) {
-        history = {
-          anchors: [],
-          weekdays: [0, 0, 0, 0, 0, 0, 0],
-          early: 0,
-          late: 0
-        }
-        preferences.set(key, history)
-      }
       let placed = week.scheduled.get(team) ?? 0
-      for (; placed < week.wanted; placed++) {
-        const slot = yield* chooseSlot(week, team, placed, history, calendar)
+      if (placed >= week.wanted) continue
+      const history = preferencesFor(
+        preferences,
+        week.season.id,
+        week.block.from,
+        week.part,
+        team
+      )
+      const occupied = new Set(
+        occupiedOrdinals(
+          history.anchors,
+          history.published.get(week.weekOf) ?? [],
+          placed
+        )
+      )
+      for (let ordinal = 0; ordinal < week.wanted; ordinal++) {
+        if (occupied.has(ordinal)) continue
+        const slot = yield* chooseSlot(week, team, ordinal, history, calendar)
         if (slot === undefined) break
         calendar.reserve(team, slot)
-        history.anchors[placed] ??= slot
+        placed++
+        history.anchors[ordinal] ??= slot
         history.weekdays[slot.weekday]++
         if (slot.minute < 17 * 60) history.early++
         else history.late++

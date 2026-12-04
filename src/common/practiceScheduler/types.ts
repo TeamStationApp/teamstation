@@ -9,6 +9,13 @@ export interface PracticeInput {
     teamIds: string[]
     /** Already scheduled practice dates for each team in this season's time zone. */
     practiceDates?: Record<string, string[]>
+    /** Published scheduler placements in chronological order, using this season's local date and minute. */
+    publishedSlots?: Array<{
+      teamId: string
+      fieldId: string
+      date: string
+      minute: number
+    }>
     /** Practices in any season that already occupy a local day for these teams. */
     occupiedPracticeDates?: Record<string, string[]>
   }>
