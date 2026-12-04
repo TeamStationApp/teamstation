@@ -63,6 +63,7 @@ import {
   choiceOpen,
   closesFirst,
   completesHitOffer,
+  countAfterPitch,
   currentSetupError,
   forcedFrom,
   GROUND_OUTS,
@@ -1342,38 +1343,19 @@ function finishOut(ctx: Ctx, call: OutCall): void {
 
 // ---- The actions ----
 
-/**
- * What a pitch adds to the count under the game's rules: a ball, a strike,
- * or nothing, and what strikes the batter out on it. Below two strikes every
- * call but a ball is a strike. With two strikes a foul tip, a called or a
- * swinging strike is strike three; a foul bunt is strike three only where
- * the rules make it one. A foul follows the two-strike foul rule: it stays,
- * strikes the batter out, or uses a courtesy foul until he has none left. A
- * batter hit by his own ball is struck out where the rules say so, and
- * otherwise his pitch is a foul.
- */
+/** What a pitch adds to the count (`countAfterPitch`), using a courtesy foul it takes. */
 function countCall(
   ctx: Ctx,
   call: PitchAction['call']
 ): { add: 'ball' | 'strike' | null; detail?: 'foulOut' | 'ownBall' } {
-  if (call === 'B') return { add: 'ball' }
   const l = line(ctx)
-  const rules = rulesOf(ctx.state).rules
-  if (l.strikes < rules.strikesForOut - 1) return { add: 'strike' }
-  if (call === 'L') return { add: rules.foulBuntOut ? 'strike' : null }
-  if (call === 'U' && rules.ownBallStrikeWithTwoStrikes)
-    return { add: 'strike', detail: 'ownBall' }
-  if (call !== 'F' && call !== 'U') return { add: 'strike' }
-  const foul = rules.twoStrikeFoul
-  if (foul === 'stays') return { add: null }
-  if (foul !== 'out') {
-    const used = l.courtesyFoulsUsed ?? 0
-    if (used < foul.courtesyFouls) {
-      l.courtesyFoulsUsed = used + 1
-      return { add: null }
-    }
-  }
-  return { add: 'strike', detail: 'foulOut' }
+  const { courtesyFoulUsed, ...counted } = countAfterPitch(
+    l,
+    call,
+    rulesOf(ctx.state).rules
+  )
+  if (courtesyFoulUsed) l.courtesyFoulsUsed = (l.courtesyFoulsUsed ?? 0) + 1
+  return counted
 }
 
 function pitch(ctx: Ctx, action: PitchAction): void {

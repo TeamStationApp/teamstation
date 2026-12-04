@@ -1,5 +1,10 @@
 import type { GameRules } from '../gameRules/types'
-import type { RunnerReason, ScoringAction, Trajectory } from './actions'
+import type {
+  PitchCall,
+  RunnerReason,
+  ScoringAction,
+  Trajectory
+} from './actions'
 import { type GameRulesForGame, rulesOf } from './gameRules'
 import {
   addPlayer,
@@ -786,4 +791,42 @@ export function callsAfterThirdOut(
     if (outs + pendingPutouts(calls.slice(0, index)) >= 3) late.add(call.runner)
   }
   return late
+}
+
+/** What one pitch does to the count, read by `countAfterPitch`. */
+export interface PitchCount {
+  add: 'ball' | 'strike' | null
+  detail?: 'foulOut' | 'ownBall'
+  /** The pitch uses one of the batter's courtesy fouls. */
+  courtesyFoulUsed?: true
+}
+
+/**
+ * What a pitch adds to the count under the game's rules: a ball, a strike,
+ * or nothing, and what strikes the batter out on it. Below two strikes every
+ * call but a ball is a strike. With two strikes a foul tip, a called or a
+ * swinging strike is strike three; a foul bunt is strike three only where
+ * the rules make it one. A foul follows the two-strike foul rule: it stays,
+ * strikes the batter out, or uses a courtesy foul until he has none left. A
+ * batter hit by his own ball is struck out where the rules say so, and
+ * otherwise his pitch is a foul. Pure: the engine's `pitch()` applies it,
+ * and anything else that counts pitches reads the count the same way.
+ */
+export function countAfterPitch(
+  count: { strikes: number; courtesyFoulsUsed?: number },
+  call: PitchCall,
+  rules: GameRules
+): PitchCount {
+  if (call === 'B') return { add: 'ball' }
+  if (count.strikes < rules.strikesForOut - 1) return { add: 'strike' }
+  if (call === 'L') return { add: rules.foulBuntOut ? 'strike' : null }
+  if (call === 'U' && rules.ownBallStrikeWithTwoStrikes)
+    return { add: 'strike', detail: 'ownBall' }
+  if (call !== 'F' && call !== 'U') return { add: 'strike' }
+  const foul = rules.twoStrikeFoul
+  if (foul === 'stays') return { add: null }
+  if (foul !== 'out' && (count.courtesyFoulsUsed ?? 0) < foul.courtesyFouls) {
+    return { add: null, courtesyFoulUsed: true }
+  }
+  return { add: 'strike', detail: 'foulOut' }
 }

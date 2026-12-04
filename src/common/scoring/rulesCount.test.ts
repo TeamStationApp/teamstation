@@ -34,7 +34,7 @@ import {
   type Override,
   overrideOf
 } from './lineup'
-import { playEligibility, tiebreakerSetupError } from './rules'
+import { countAfterPitch, playEligibility, tiebreakerSetupError } from './rules'
 import { asGameState, copyState, type GameState, setupOf } from './state'
 
 /** The kit's nine a side: visitors 1-9, the home side 10-18. */
@@ -547,5 +547,40 @@ describe('the tie-breaker setup', function () {
     expect(tiebreakerSetupError(after(start, ball))).equals(
       'Available only before the inning starts'
     )
+  })
+})
+
+describe('the shared count of one pitch', function () {
+  const baseball = PRESETS.baseball.rules
+  const iprideC = PRESETS['ipride.C'].rules
+
+  it('changes nothing it is given, and reports the courtesy foul it would use', function () {
+    const count = { strikes: 2, courtesyFoulsUsed: 0 }
+    expect(countAfterPitch(count, 'F', iprideC)).deep.equals({
+      add: null,
+      courtesyFoulUsed: true
+    })
+    expect(count).deep.equals({ strikes: 2, courtesyFoulsUsed: 0 })
+    expect(
+      countAfterPitch({ strikes: 2, courtesyFoulsUsed: 1 }, 'F', iprideC)
+    ).deep.equals({ add: 'strike', detail: 'foulOut' })
+  })
+
+  it('counts baseball as it always has', function () {
+    expect(countAfterPitch({ strikes: 0 }, 'B', baseball)).deep.equals({
+      add: 'ball'
+    })
+    expect(countAfterPitch({ strikes: 1 }, 'F', baseball)).deep.equals({
+      add: 'strike'
+    })
+    expect(countAfterPitch({ strikes: 2 }, 'F', baseball)).deep.equals({
+      add: null
+    })
+    expect(countAfterPitch({ strikes: 2 }, 'T', baseball)).deep.equals({
+      add: 'strike'
+    })
+    expect(countAfterPitch({ strikes: 2 }, 'L', baseball)).deep.equals({
+      add: 'strike'
+    })
   })
 })

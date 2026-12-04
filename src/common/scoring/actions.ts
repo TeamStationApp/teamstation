@@ -274,7 +274,8 @@ export const PRODUCED_EVENT_TYPES = [
   'ts_courtesy_runner',
   'ts_at_bat_ended',
   'final_score',
-  // Softball's, under its rules; nothing folds them yet.
+  // Softball's, under its rules: the engine folds illegal_pitch; the others
+  // wait for the milestones that score them.
   'ts_hr_over_limit',
   'illegal_pitch',
   'ts_automatic_out',
