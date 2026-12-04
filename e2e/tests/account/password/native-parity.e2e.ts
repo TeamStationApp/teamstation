@@ -136,7 +136,7 @@ const NO_MATCH = 'none of the candidates'
 
 /** The candidate whose bytes the stored record was made from, or NO_MATCH. */
 async function matchingForm(stored: string, password: string): Promise<string> {
-  const { passwordBytes } =
+  const { legacyPasswordBytes } =
     await import('../../../../src/common/passwordProtocol')
   const { nativeArgon, passwordMatches, readPasswordRecord } =
     await import('../../../../src/server/auth/passwords')
@@ -144,7 +144,11 @@ async function matchingForm(stored: string, password: string): Promise<string> {
   if (record == null)
     throw new Error('the stored password record is unreadable')
   for (const [name, form] of candidateForms(password)) {
-    const clientHash = await nativeArgon(passwordBytes(form), record.client)
+    // Each candidate's code points exactly as they are, not normalized.
+    const clientHash = await nativeArgon(
+      legacyPasswordBytes(form),
+      record.client
+    )
     if (await passwordMatches(clientHash, stored)) return name
   }
   return NO_MATCH

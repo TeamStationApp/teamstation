@@ -189,7 +189,8 @@ function fixtureFetch(signedIn: { value: boolean }): void {
       const body = JSON.parse(typeof init.body === 'string' ? init.body : '{}')
       expect(body).deep.equals({
         email: 'runner@example.com',
-        clientHash: 'ab'.repeat(32)
+        clientHash: 'ab'.repeat(32),
+        normalized: true
       })
       signedIn.value = true
       return Response.json({ token: 't', expiresAt: '2099-01-01', user })

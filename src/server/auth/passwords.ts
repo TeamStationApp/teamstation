@@ -1,6 +1,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 
 import { argon2id, hash } from 'argon2'
+import { type Kysely, sql } from 'kysely'
 
 import { unavailable } from '../../common/errors'
 import {
@@ -12,6 +13,7 @@ import {
   DEFAULT_PASSWORD_COSTS,
   passwordBytes
 } from '../../common/passwordProtocol'
+import type { Database } from '../db/database'
 
 export interface PasswordRecord {
   schema: 1
@@ -81,12 +83,21 @@ export async function nativeArgon(
   return result.toString('hex')
 }
 const hasher = new PasswordHasher()
+/**
+ * A stored record of a client hash. `keepCosts` writes it with the client
+ * parameters a record already has, which may be below today's minimum for new
+ * passwords (an upgrade from a legacy hash on sign-in); otherwise the
+ * parameters must meet that minimum.
+ */
 export async function createPasswordRecord(
   clientHash: string,
   parameters: ArgonParameters,
-  accountId?: string
+  accountId?: string,
+  keepCosts = false
 ): Promise<string> {
-  const client = asNewPasswordParameters(parameters)
+  const client = keepCosts
+    ? asArgonParameters(parameters)
+    : asNewPasswordParameters(parameters)
   const input = Buffer.from(asClientHash(clientHash), 'hex')
   const server = {
     ...client,
@@ -131,20 +142,112 @@ export async function passwordMatches(
     input.fill(0)
   }
 }
+/**
+ * A record no client hash matches, for verifying a sign-in against when the
+ * account is unknown, disabled or has no readable password, so that path does
+ * the same Argon2 work as a real account's. Made once per process.
+ */
+let decoyRecord: Promise<string> | undefined
+async function decoy(): Promise<string> {
+  decoyRecord ??= createPasswordRecord(
+    randomBytes(32).toString('hex'),
+    clientParameters(passwordSalt(), DEFAULT_PASSWORD_COSTS)
+  )
+  return await decoyRecord
+}
+
+/**
+ * Which of `candidates` (the canonical client hash first, then legacy ones)
+ * the stored record matches, or -1. Every candidate is verified, against a
+ * decoy record when `stored` is unreadable, so a match, a wrong password and an
+ * unknown account all take `candidates.length` verifications. `accountKey`
+ * names whose verification this is (the account's id, or for an unknown one
+ * the address asked about), so one account's or address's attempts run one at
+ * a time, as a real account's do, and never hold up another's.
+ */
+export async function matchingClientHash(
+  candidates: string[],
+  stored: string | null,
+  accountKey?: string,
+  verify: typeof passwordMatches = passwordMatches
+): Promise<number> {
+  const record = readPasswordRecord(stored) == null ? await decoy() : stored
+  let found = -1
+  for (const [i, candidate] of candidates.entries()) {
+    const matches = await verify(candidate, record, accountKey)
+    if (matches && found < 0 && record === stored) found = i
+  }
+  return found
+}
+
+/**
+ * The parameters an unknown address is answered with, stable for that address.
+ * Marked canonical (`normalized`) as often as real records are: an address is
+ * marked when its own HMAC value falls below `markedFraction`, the share of
+ * real password records already marked. So a handshake does not tell an
+ * account from an unknown address by its mark, and an address once marked
+ * stays marked as the share grows, as a real account does once it signs in.
+ */
 export function decoyParameters(
   email: string,
-  secret: string
+  secret: string,
+  markedFraction = 0
 ): ArgonParameters {
   const salt = createHmac('sha256', secret)
     .update(`password-parameters:${email}`)
     .digest('hex')
     .slice(0, 32)
-  return clientParameters(salt)
+  const draw =
+    parseInt(
+      createHmac('sha256', secret)
+        .update(`password-mark:${email}`)
+        .digest('hex')
+        .slice(0, 8),
+      16
+    ) / 0x100000000
+  return draw < markedFraction
+    ? { ...clientParameters(salt), normalized: true }
+    : clientParameters(salt)
+}
+
+/** How long the share of marked records is reused before it is counted again. */
+const MARKED_FRACTION_MS = 10 * 60_000
+let markedFractionCache: { value: number; at: number } | undefined
+
+/**
+ * The share of password records marked canonical, for decoys to match: a count
+ * over users, kept for MARKED_FRACTION_MS, read outside any lock.
+ */
+export async function markedFraction(
+  db: Kysely<Database>,
+  now = Date.now()
+): Promise<number> {
+  if (
+    markedFractionCache != null &&
+    now - markedFractionCache.at < MARKED_FRACTION_MS
+  )
+    return markedFractionCache.value
+  const { rows } = await sql<{ total: string; marked: string }>`
+    select count(*) as total,
+      count(*) filter (where password_hash::jsonb #>> '{client,normalized}' = 'true') as marked
+    from users where password_hash like '{%'`.execute(db)
+  const total = Number(rows[0]?.total ?? 0)
+  const value = total === 0 ? 0 : Number(rows[0]?.marked ?? 0) / total
+  markedFractionCache = { value, at: now }
+  return value
+}
+
+/** Counts the marked share afresh on the next handshake (after a bulk change, or in a test). */
+export function forgetMarkedFraction(): void {
+  markedFractionCache = undefined
 }
 
 /** Only local development seeds accept plaintext; HTTP routes accept clientHash exclusively. */
 export async function hashPassword(password: string): Promise<string> {
-  const client = clientParameters(passwordSalt(), DEFAULT_PASSWORD_COSTS)
+  const client = {
+    ...clientParameters(passwordSalt(), DEFAULT_PASSWORD_COSTS),
+    normalized: true as const
+  }
   const bytes = passwordBytes(password)
   try {
     return await createPasswordRecord(await hasher.run(bytes, client), client)
