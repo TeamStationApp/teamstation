@@ -1,4 +1,4 @@
-import type { TeamStationClient } from '../../../common/api'
+import type { ChatMessage, TeamStationClient } from '../../../common/api'
 import { HttpError } from '../../../common/errors'
 import type { ChatKeyRecord, ChatKeyStore, MentionMetadata } from '../keyRecord'
 import type { IdentityCache } from './decrypt'
@@ -12,8 +12,15 @@ import type { ChatMemory } from './store'
  */
 
 /** Every API call the engine makes. */
-export type ChatEngineClient = ChatKeysClient &
-  Partial<Pick<TeamStationClient, 'baseUrl' | 'chatBlocks' | 'setChatBlock'>> &
+export type ChatEngineClient = ChatKeysClient & {
+  readonly cacheUser?: string
+  cachedChatMessages?: (
+    userId: string,
+    conversationId: string
+  ) => Promise<ChatMessage[]>
+} & Partial<
+    Pick<TeamStationClient, 'baseUrl' | 'token' | 'chatBlocks' | 'setChatBlock'>
+  > &
   Pick<
     TeamStationClient,
     | 'chatConversations'

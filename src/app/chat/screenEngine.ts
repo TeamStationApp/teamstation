@@ -33,6 +33,7 @@ export type ChatScreenEngine = Pick<
       ChatEngine,
       | 'chatSearchSource'
       | 'prepareSearchMembers'
+      | 'revealCachedSearchMessage'
       | 'setPreferences'
       | 'pinMessage'
       | 'loadPreview'

@@ -11,6 +11,7 @@ import {
   type ChatMessage,
   TeamStationClient
 } from '../../../common/api'
+import type { ChatContent } from '../../../common/chatContent'
 import {
   sealPreviousEpochKey,
   signEpoch,
@@ -31,7 +32,9 @@ import { sealMessage } from '../../../common/chatCrypto/seal'
 import { HttpError } from '../../../common/errors'
 import type { ChatSocketListener } from '../../../common/gameSocket'
 import { userIdOfGumbo } from '../../../common/userId'
+import { testCachingClient } from '../../../test/testCachingClient'
 import { groupChats } from '../chatModel'
+import { searchCachedChats } from '../chatSearch'
 import {
   b64,
   newRecord,
@@ -388,6 +391,179 @@ describe('personal conversation rank on this device', () => {
     })
     expect(item().lastMentionAt).equals(null)
     engine.stop()
+  })
+})
+
+describe('restoring readable chat pages from the local document store', () => {
+  it('opens overlapping retained pages, folds edits and deletions, and reveals just the selected original without a history GET', async () => {
+    const { ctx, state, identityKeys } = fixture()
+    const room = state.summary.id
+    const epochKey = new Uint8Array(32).fill(7)
+    await ctx.keys.update(record => withEpochKey(record, room, 1, epochKey))
+    const original = (
+      seq: number,
+      body: string,
+      targetId?: string
+    ): ChatMessage => {
+      const id = newMessageId()
+      const kind = targetId == null ? 'post' : 'edit'
+      const content: ChatContent =
+        targetId == null
+          ? { type: 'text', body, mentions: [], attachments: [] }
+          : { type: 'edit', body, mentions: [], targetId }
+      const sealed = sealMessage({
+        conversationId: room,
+        epoch: 1,
+        messageId: id,
+        senderUserId: ctx.userId,
+        kind,
+        epochKey,
+        identitySecretKey: identityKeys.secretKey,
+        plaintext: new TextEncoder().encode(JSON.stringify(content))
+      })
+      return {
+        id,
+        conversationId: room,
+        seq,
+        epoch: 1,
+        senderUserId: ctx.userId,
+        senderIdentityId: 'cid_test',
+        kind,
+        targetIds: null,
+        attachmentIds: [],
+        createdAt: new Date(Date.UTC(2027, 0, seq)).toISOString(),
+        clearedAt: null,
+        nonce: b64(sealed.nonce),
+        ciphertext: b64(sealed.ciphertext),
+        signature: b64(sealed.signature)
+      }
+    }
+    const hidden = original(1, 'Practice before cutoff')
+    const kept = original(2, 'Practice original')
+    const deleted = original(3, 'Practice removed')
+    const cleared = original(4, 'Practice cleared')
+    const blocked = {
+      ...original(5, 'Practice blocked'),
+      senderUserId: userIdOfGumbo(3)
+    }
+    const edited = original(7, 'Practice rescheduled', kept.id)
+    const deletion: ChatMessage = {
+      ...original(8, ''),
+      kind: 'moderatorDelete',
+      senderUserId: blocked.senderUserId,
+      targetIds: [deleted.id]
+    }
+    const inMemory = original(12, 'Practice newest')
+    const pages = [
+      [hidden, kept, deleted, cleared, blocked],
+      [
+        deleted,
+        { ...cleared, clearedAt: cleared.createdAt, ciphertext: '' },
+        edited,
+        deletion
+      ]
+    ]
+    const requests: string[] = []
+    const client = testCachingClient({
+      userId: ctx.userId,
+      fetch: async url => {
+        requests.push(
+          typeof url === 'string'
+            ? url
+            : url instanceof URL
+              ? url.href
+              : url.url
+        )
+        const body = pages.shift()
+        if (body == null) throw new Error('Unexpected network request')
+        return new Response(JSON.stringify(body))
+      }
+    })
+    ctx.client = client
+    ctx.memory.conversations.set(room, state)
+    ctx.memory.blockedUserIds.add(blocked.senderUserId)
+    state.summary.hiddenBefore = kept.createdAt
+    state.envelopes.set(inMemory.seq, inMemory)
+    await openPending(ctx, state)
+    state.newestSeq = state.oldestSeq = inMemory.seq
+    state.synced = state.hasEarlier = true
+    const engine = new ChatEngine({
+      userId: ctx.userId,
+      client,
+      trackGroupMentions: true,
+      device: { platform: 'web', name: 'Fixture' },
+      store: {
+        load: async () => ctx.keys.record,
+        exists: async () => true,
+        save: async () => {},
+        wipe: async () => {}
+      }
+    })
+    Object.assign(engine, {
+      context: ctx,
+      memory: ctx.memory,
+      blockPolicyPending: false
+    })
+    try {
+      await client.chatMessages(room, { before: 7 })
+      await client.chatMessages(room, { after: 2, before: 9 })
+      requests.length = 0
+      const results = (): string[] =>
+        searchCachedChats(
+          engine.chatSearchSource().conversations,
+          'Practice'
+        ).flatMap(hit => (hit.kind === 'message' ? [hit.messageId] : []))
+      expect(results()).deep.equals([inMemory.id])
+      engine.prepareSearchMembers()
+      engine.prepareSearchMembers()
+      await engine.idle()
+      expect(results()).to.have.members([kept.id, inMemory.id])
+      expect(
+        searchCachedChats(engine.chatSearchSource().conversations, 'original')
+      ).deep.equals([])
+      expect(engine.view(room)!.messages.map(row => row.id)).deep.equals([
+        inMemory.id
+      ])
+      engine.revealCachedSearchMessage(room, kept.id)
+      expect(
+        engine.view(room)!.messages.find(row => row.id === kept.id)?.body
+      ).equals('Practice rescheduled')
+      expect([state.newestSeq, state.oldestSeq, state.hasEarlier]).deep.equals([
+        12,
+        12,
+        true
+      ])
+      state.searchMembershipPending = true
+      expect(results()).deep.equals([])
+      state.searchMembershipPending = false
+      state.envelopes.delete(kept.seq)
+      state.opened.delete(kept.id)
+      // The SQLite read has completed. Switching sessions while a signature is
+      // waiting on identity verification must still discard the old user's row.
+      const get = ctx.identities.get.bind(ctx.identities)
+      let entered!: () => void
+      let release!: () => void
+      const verifying = new Promise<void>(resolve => {
+        entered = resolve
+      })
+      const resume = new Promise<void>(resolve => {
+        release = resolve
+      })
+      ctx.identities.get = async id => {
+        entered()
+        await resume
+        return await get(id)
+      }
+      engine.prepareSearchMembers()
+      await verifying
+      client.token = 'changed-session'
+      release()
+      await engine.idle()
+      expect(state.envelopes.has(kept.seq)).equals(false)
+      expect(requests).deep.equals([])
+    } finally {
+      engine.stop()
+    }
   })
 })
 

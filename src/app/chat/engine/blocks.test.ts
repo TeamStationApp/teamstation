@@ -11,6 +11,7 @@ import { newDeviceKeys } from '../../../common/chatCrypto/keys'
 import { sealAttachment } from '../../../common/chatCrypto/stream'
 import { HttpError } from '../../../common/errors'
 import { userIdOfGumbo } from '../../../common/userId'
+import { testCachingClient } from '../../../test/testCachingClient'
 import { searchCachedChats } from '../chatSearch'
 import { chat, member } from '../chatViews.test.helpers'
 import { b64, newRecord } from '../keyRecord'
@@ -548,6 +549,131 @@ describe('web chat member visibility across updates', () => {
     }
   })
 
+  it('keeps a membership-hinted conversation hidden when SQLite has its old list and the connection fails after reading blocks', async () => {
+    const f = fixture(true)
+    const [room] = await f.client.chatConversations()
+    let offlineList = false
+    const requests: string[] = []
+    const client = testCachingClient({
+      userId: me,
+      fetch: async url => {
+        const path =
+          typeof url === 'string'
+            ? url
+            : url instanceof URL
+              ? url.href
+              : url.url
+        requests.push(path)
+        if (path.endsWith('/blocks')) return new Response('[]')
+        if (offlineList) throw new TypeError('Offline')
+        return new Response(JSON.stringify([room]))
+      }
+    })
+    const holder = f.engine as unknown as {
+      options: { client: TeamStationClient }
+      hint: (event: {
+        type: 'chat'
+        conversationId: string
+        kind: 'members'
+      }) => void
+    }
+    holder.options.client = client
+    try {
+      await f.engine.refresh()
+      expect(f.engine.chatSearchSource().conversations).length(1)
+      offlineList = true
+      requests.length = 0
+      holder.hint({ type: 'chat', conversationId: room.id, kind: 'members' })
+      expect(f.engine.chatSearchSource().conversations).deep.equals([])
+      await f.engine.idle()
+      expect(requests.map(path => path.split('/').at(-1))).deep.equals([
+        'blocks',
+        'conversations'
+      ])
+      expect(
+        (await client.chatConversations()).map(chat => chat.id)
+      ).deep.equals([room.id])
+      expect(f.engine.chatSearchSource().conversations).deep.equals([])
+      offlineList = false
+      await f.engine.refresh()
+      expect(f.engine.chatSearchSource().conversations).length(1)
+    } finally {
+      f.engine.stop()
+    }
+  })
+
+  it('retires current conversations refused by background history or mention reads and preserves replacements', async () => {
+    for (const mode of ['mentions', 'cached'] as const)
+      for (const replacement of [false, true]) {
+        const f = fixture(true)
+        const [room] = await f.client.chatConversations()
+        const summary = {
+          ...room,
+          kind: 'dm' as const,
+          memberCount: 3,
+          lastSeq: 4
+        }
+        f.memory.setList([summary])
+        const state = f.memory.state(room.id)!
+        const record = newRecord(me, 'cdv_fixture', newDeviceKeys())
+        const ctx: EngineContext = {
+          client: f.client,
+          memory: f.memory,
+          userId: me,
+          pageSize: 2,
+          keys: new KeyHolder(
+            {
+              load: async () => record,
+              save: async () => {},
+              wipe: async () => {},
+              exists: async () => true
+            },
+            record
+          ),
+          identities: new IdentityCache(f.client),
+          refreshKeys: async () => {}
+        }
+        Object.assign(f.engine, {
+          context: ctx,
+          status: 'ready',
+          blockPolicyPending: false
+        })
+        const entered = deferred<boolean>()
+        const gate = deferred<boolean>()
+        f.client.chatMessages = async () => {
+          entered.resolve(true)
+          await gate.promise
+          throw new HttpError('notFound', 'No longer a member')
+        }
+        let notified = false
+        f.engine.subscribe(event => {
+          if (event.type === 'conversations') notified = true
+        })
+        try {
+          const work = f.engine as unknown as {
+            catchUpMentions: (id: string) => void
+            catchUpCachedHistory: (held: typeof state) => void
+          }
+          if (mode === 'mentions') work.catchUpMentions(room.id)
+          else {
+            state.searchMessagesPending = true
+            work.catchUpCachedHistory(state)
+          }
+          await entered.promise
+          if (replacement)
+            f.memory.setList([{ ...summary, hiddenBefore: '2027-02-01' }])
+          gate.resolve(true)
+          await f.engine.idle()
+          expect(f.engine.chatSearchSource().conversations.length).equals(
+            replacement ? 1 : 0
+          )
+          expect(notified).equals(!replacement)
+        } finally {
+          f.engine.stop()
+        }
+      }
+  })
+
   it('replaces a cached DM participant name in both chat and message results when its visibility narrows', async () => {
     const f = fixture(true)
     const [room] = await f.client.chatConversations()
@@ -592,6 +718,29 @@ describe('web chat member visibility across updates', () => {
       })
       expect(source[0].memberNames).deep.equals([label])
       expect(source[0].rosterKnown).equals(true)
+      // The mounted pane replaces its snapshot only when it receives an event.
+      label = 'Fixture'
+      const rosterRead = deferred<boolean>()
+      const finishRoster = deferred<boolean>()
+      let mounted = source
+      f.engine.subscribe(event => {
+        if (event.type === 'conversations')
+          mounted = f.engine.chatSearchSource().conversations
+      })
+      f.client.chatMembers = async () => {
+        rosterRead.resolve(true)
+        await finishRoster.promise
+        throw new Error('Roster unavailable')
+      }
+      const refreshing = f.engine.refresh().catch((error: unknown) => error)
+      await rosterRead.promise
+      expect(searchCachedChats(mounted, 'Sandy')).deep.equals([])
+      expect(searchCachedChats(mounted, 'Practice')[0]).includes({
+        senderName: label
+      })
+      finishRoster.resolve(true)
+      expect(String(await refreshing)).contains('Roster unavailable')
+      expect(searchCachedChats(mounted, 'Sandy')).deep.equals([])
       label = 'Pitcher'
       f.client.chatMembers = async () => {
         throw new HttpError('notFound', 'Not in this chat')
@@ -599,6 +748,40 @@ describe('web chat member visibility across updates', () => {
       await f.engine.refresh()
       expect(f.engine.chatSearchSource().conversations).deep.equals([])
     } finally {
+      f.engine.stop()
+    }
+  })
+
+  it('publishes a confirmed DM removal while a different roster is still loading', async () => {
+    const f = fixture(true)
+    const [room] = await f.client.chatConversations()
+    const first = { ...room, kind: 'dm' as const, memberCount: 2 }
+    const other = { ...first, id: 'cnv_other' }
+    f.client.chatConversations = async () => [first, other]
+    f.client.chatMembers = async () => []
+    const began = deferred<boolean>()
+    const gate = deferred<boolean>()
+    try {
+      await f.engine.refresh()
+      const visible = (): string[] =>
+        f.engine.chatSearchSource().conversations.map(entry => entry.chat.id)
+      let shown = visible()
+      f.engine.subscribe(event => {
+        if (event.type === 'conversations') shown = visible()
+      })
+      f.client.chatMembers = async id => {
+        if (id === first.id) throw new HttpError('notFound', 'Not in this chat')
+        began.resolve(true)
+        await gate.promise
+        return []
+      }
+      const refresh = f.engine.refresh()
+      await began.promise
+      expect(shown).deep.equals([other.id])
+      gate.resolve(true)
+      await refresh
+    } finally {
+      gate.resolve(true)
       f.engine.stop()
     }
   })

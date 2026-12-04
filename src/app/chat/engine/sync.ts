@@ -26,7 +26,7 @@ export async function syncList(
   const pending = [...ctx.memory.conversations.values()]
     .filter(state => state.searchMembershipPending === true)
     .map(state => [state, state.memberRevision] as const)
-  const list = await ctx.client.chatConversations()
+  const list = await ctx.client.chatConversations(pending.length > 0)
   if (revision !== ctx.memory.blockRevision) {
     await syncList(ctx, refreshGroups)
     return
@@ -318,6 +318,10 @@ export function holdsLatest(
   )
 }
 
+function cleared(row: ChatMessage): boolean {
+  return row.clearedAt != null || row.ciphertext === ''
+}
+
 function keep(
   ctx: EngineContext,
   state: ConversationState,
@@ -330,13 +334,78 @@ function keep(
       envelope.kind !== 'moderatorDelete'
     )
       continue
+    state.searchOnly?.delete(envelope.seq)
+    const old = state.envelopes.get(envelope.seq)
+    if (old != null && cleared(old) && !cleared(envelope)) continue
     state.envelopes.set(envelope.seq, envelope)
     // A message read again (cleared since) is opened again.
     const opened = state.opened.get(envelope.id)
-    if (envelope.clearedAt != null && opened?.status !== 'cleared') {
+    if (cleared(envelope) && opened?.status !== 'cleared') {
       state.opened.delete(envelope.id)
     }
   }
+}
+
+/** Add held pages without moving the contiguous network pagination window. */
+export async function restoreSearchPages(
+  ctx: EngineContext,
+  state: ConversationState,
+  pages: ChatMessage[],
+  current: () => boolean
+): Promise<boolean> {
+  const additions: Array<{
+    row: ChatMessage
+    opened: Opened
+    previous?: ChatMessage
+  }> = []
+  for (const row of pages) {
+    if (!current()) return false
+    if (
+      row.conversationId !== state.summary.id ||
+      row.createdAt < (state.summary.hiddenBefore ?? '') ||
+      (ctx.memory.blockedUserIds.has(row.senderUserId) &&
+        row.kind !== 'delete' &&
+        row.kind !== 'moderatorDelete')
+    )
+      continue
+    const previous = state.envelopes.get(row.seq)
+    if (previous != null && (cleared(previous) || !cleared(row))) continue
+    const tombstone =
+      cleared(row) || row.kind === 'delete' || row.kind === 'moderatorDelete'
+    if (
+      !tombstone &&
+      epochKeyOf(ctx.keys.record, row.conversationId, row.epoch) == null
+    )
+      continue
+    if (!tombstone && row.epoch > state.epochsAfter)
+      await syncEpochs(ctx, row.conversationId)
+    const opened = tombstone
+      ? { status: 'cleared' as const }
+      : await openEnvelope(ctx, state, row)
+    if (opened.status === 'ok' || opened.status === 'cleared')
+      additions.push({ row, opened, previous })
+  }
+  if (!current()) return false
+  // Publish originals, edits and tombstones together. A search subscriber cannot
+  // see an old body halfway through opening the edits already on this device.
+  let changed = false
+  for (const { row, opened, previous } of additions) {
+    if (state.envelopes.get(row.seq) !== previous) continue
+    if (previous == null && row.kind === 'post')
+      (state.searchOnly ??= new Set()).add(row.seq)
+    state.envelopes.set(row.seq, row)
+    state.opened.set(row.id, opened)
+    if (
+      ctx.trackGroupMentions === true &&
+      state.summary.kind === 'dm' &&
+      state.summary.memberCount > 2
+    )
+      observeMention(ctx, (state.pendingMentions ??= new Map()), row, opened)
+    changed = true
+  }
+  if (changed && (state.pendingMentions?.size ?? 0) > 0)
+    ctx.detach?.(flushMentions(ctx, state))
+  return changed
 }
 
 /**

@@ -7767,11 +7767,13 @@ export class TeamStationClient {
     )
   }
 
-  async chatConversations(): Promise<ChatConversation[]> {
+  async chatConversations(fromServer = false): Promise<ChatConversation[]> {
     return await this.request(
       'GET',
       '/chat/conversations',
-      ofKnownKinds(asChatConversation, row => row.kind)
+      ofKnownKinds(asChatConversation, row => row.kind),
+      undefined,
+      { fromServer }
     )
   }
 

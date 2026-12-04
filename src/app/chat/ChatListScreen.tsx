@@ -61,6 +61,7 @@ export interface ChatListScreenProps {
       | 'setPreferences'
       | 'chatSearchSource'
       | 'prepareSearchMembers'
+      | 'revealCachedSearchMessage'
     >
   onOpen: (chat: ConversationListItem) => void
   onNewMessage: () => void
@@ -1183,6 +1184,8 @@ export function ChatListScreen(props: ChatListScreenProps): React.ReactElement {
           right={gutter.right}
           onNew={props.onNewMessage}
           onSelect={hit => {
+            if (hit.kind === 'message')
+              engine.revealCachedSearchMessage?.(hit.chat.id, hit.messageId)
             session.pick(
               hit.chat.id,
               hit.kind === 'message' ? hit.messageId : undefined

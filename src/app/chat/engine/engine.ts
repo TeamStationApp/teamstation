@@ -82,6 +82,7 @@ import {
   holdsLatest,
   loadEarlier,
   openPending,
+  restoreSearchPages,
   stateOf,
   syncEpochs,
   syncHistoryBoxes,
@@ -589,6 +590,8 @@ export class ChatEngine {
         { client: this.options.client, memory: this.memory },
         history
       )
+      if (this.options.trackGroupMentions === true)
+        this.memory.emit({ type: 'conversations' })
       for (const state of this.memory.conversations.values()) {
         const members = state.members
         if (
@@ -612,11 +615,7 @@ export class ChatEngine {
               state.members = current
           } catch (error) {
             if (!isGone(error)) throw error
-            if (
-              revision === state.memberRevision &&
-              this.memory.state(state.summary.id) === state
-            )
-              this.forgetConversation(state.summary.id)
+            this.backgroundReadFailed(state, error, revision)
           }
         }
       }
@@ -734,11 +733,17 @@ export class ChatEngine {
         )
           return
         const revision = state.searchMessageRevision
+        const memberRevision = state.memberRevision
         const through = Math.max(
           state.summary.lastSeq,
           state.searchHintThrough ?? 0
         )
-        await syncMessages(this.ctx, id, through)
+        try {
+          await syncMessages(this.ctx, id, through)
+        } catch (error) {
+          this.backgroundReadFailed(state, error, memberRevision)
+          return
+        }
         if (revision === state.searchMessageRevision) {
           state.searchCheckedThrough = through
           state.searchMessagesPending = false
@@ -755,6 +760,23 @@ export class ChatEngine {
     this.pendingAlerts.delete(id)
     this.alertedSeq.delete(id)
     this.active.delete(id)
+  }
+
+  private backgroundReadFailed(
+    state: ConversationState,
+    error: unknown,
+    revision: number | undefined
+  ): void {
+    if (
+      !this.live ||
+      this.memory.state(state.summary.id) !== state ||
+      state.memberRevision !== revision
+    )
+      return
+    if (!isGone(error)) throw error
+    this.forgetConversation(state.summary.id)
+    if (this.options.trackGroupMentions === true)
+      this.memory.emit({ type: 'conversations' })
   }
 
   private discardRoster(state: ConversationState): void {
@@ -780,8 +802,13 @@ export class ChatEngine {
       return
     this.later(`mentions:${id}`, async () => {
       if (this.stopped || this.memory.state(id) !== state) return
-      if (await syncMentionRanks(this.ctx, state, history))
-        this.memory.emit({ type: 'conversations' })
+      const revision = state.memberRevision
+      try {
+        if (await syncMentionRanks(this.ctx, state, history))
+          this.memory.emit({ type: 'conversations' })
+      } catch (error) {
+        this.backgroundReadFailed(state, error, revision)
+      }
     })
   }
 
@@ -797,12 +824,18 @@ export class ChatEngine {
     state: ConversationState,
     names = new Map(
       (state.members ?? []).map(member => [member.userId, member.shortName])
-    )
+    ),
+    search = false
   ): MessageView[] {
     if (this.blockPolicyPending) return []
     return foldMessages({
       blockedUserIds: this.memory.blockedUserIds,
-      envelopes: state.envelopes.values(),
+      envelopes:
+        search || state.searchOnly == null
+          ? state.envelopes.values()
+          : [...state.envelopes.values()].filter(
+              row => state.searchOnly?.has(row.seq) !== true
+            ),
       opened: state.opened,
       me: this.options.userId,
       names,
@@ -820,7 +853,7 @@ export class ChatEngine {
     let loading = false
     let failed = false
     if (this.live && !this.blockPolicyPending) {
-      for (const state of this.memory.conversations.values()) {
+      for (const state of [...this.memory.conversations.values()]) {
         if (state.searchMembershipPending === true) continue
         const memberStatus = this.searchDirectory.status(state)
         loading ||= memberStatus === 'loading'
@@ -839,7 +872,7 @@ export class ChatEngine {
         const messages =
           state.searchMessagesPending === true
             ? []
-            : this.cachedMessages(state, names)
+            : this.cachedMessages(state, names, true)
         const chat = this.item(state, messages)
         const memberNames = (members ?? [])
           .filter(member => !this.isBlocked(member.userId))
@@ -866,8 +899,87 @@ export class ChatEngine {
     return { conversations, loading, failed }
   }
 
+  /** Reveal the selected cached original without advancing history pagination. */
+  revealCachedSearchMessage(conversationId: string, messageId: string): void {
+    const state = this.memory.state(conversationId)
+    if (
+      !this.live ||
+      this.blockPolicyPending ||
+      state == null ||
+      state.searchMembershipPending === true ||
+      state.searchMessagesPending === true ||
+      state.searchOnly == null
+    )
+      return
+    for (const seq of state.searchOnly) {
+      if (state.envelopes.get(seq)?.id === messageId) {
+        state.searchOnly.delete(seq)
+        this.memory.emit({ type: 'conversation', conversationId })
+        return
+      }
+    }
+  }
+
   prepareSearchMembers(retry = false): void {
     this.searchDirectory.prepare(this.memory.conversations.values(), retry)
+    if (
+      !this.live ||
+      this.blockPolicyPending ||
+      this.options.trackGroupMentions !== true ||
+      this.context == null ||
+      this.options.client.cachedChatMessages == null
+    )
+      return
+    this.searchPagesDue = true
+    if (this.readingSearchPages) return
+    this.readingSearchPages = true
+    this.track(
+      this.restoreSearch(this.context).finally(() => {
+        this.readingSearchPages = false
+      })
+    )
+  }
+
+  private searchPagesDue = false
+  private readingSearchPages = false
+
+  private async restoreSearch(ctx: EngineContext): Promise<void> {
+    while (this.searchPagesDue && this.live && !this.blockPolicyPending) {
+      this.searchPagesDue = false
+      for (const state of [...this.memory.conversations.values()]) {
+        if (state.searchMembershipPending === true) continue
+        const revision = this.memory.blockRevision
+        const memberRevision = state.memberRevision
+        const client = this.options.client
+        const token = client.token
+        const current = (): boolean =>
+          this.live &&
+          !this.blockPolicyPending &&
+          this.context === ctx &&
+          client.token === token &&
+          (client.cacheUser == null || client.cacheUser === ctx.userId) &&
+          this.memory.state(state.summary.id) === state &&
+          revision === this.memory.blockRevision &&
+          memberRevision === state.memberRevision &&
+          state.searchMembershipPending !== true
+        try {
+          const pages = await client.cachedChatMessages!(
+            ctx.userId,
+            state.summary.id
+          )
+          if (await restoreSearchPages(ctx, state, pages, current))
+            this.memory.emit({
+              type: 'conversation',
+              conversationId: state.summary.id
+            })
+        } catch (error) {
+          if (!current()) continue
+          if (isGone(error))
+            this.backgroundReadFailed(state, error, memberRevision)
+          else this.memory.emit({ type: 'error', error })
+        }
+      }
+    }
   }
 
   private item(

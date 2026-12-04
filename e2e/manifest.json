@@ -8963,6 +8963,8 @@
         "src/app/chat/ChatSearchPane.tsx",
         "src/app/chat/ChatSearchResults.tsx",
         "src/app/chat/chatSearch.ts",
+        "src/app/sync/cachingClient.ts",
+        "src/app/sync/cacheStore.ts",
         "src/app/chat/ChatWorkspace.tsx",
         "src/app/chat/ConversationScreen.tsx"
       ],
@@ -9000,6 +9002,8 @@
         "src/app/chat/ChatSearchPane.tsx",
         "src/app/chat/ChatSearchResults.tsx",
         "src/app/chat/chatSearch.ts",
+        "src/app/sync/cachingClient.ts",
+        "src/app/sync/cacheStore.ts",
         "src/app/chat/ChatWorkspace.tsx",
         "src/app/chat/ConversationScreen.tsx"
       ],

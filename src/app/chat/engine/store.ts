@@ -38,6 +38,8 @@ export interface ConversationState {
   searchMessageRevision?: number
   searchCheckedThrough?: number
   searchHintThrough?: number
+  /** Sparse cached originals outside the conversation's loaded history window. */
+  searchOnly?: Set<number>
   /** Envelopes by `seq`. */
   envelopes: Map<number, ChatMessage>
   /** What each envelope opened to, by message id. */

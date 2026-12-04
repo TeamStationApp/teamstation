@@ -87,6 +87,9 @@ async function wide(ctx: HarnessContext): Promise<void> {
   const f = await fixtureFor(ctx)
   const { client } = await authenticatedActor(f, f.observer, 'provider')
   const other = (await client.createDm([f.people.teammate.userId])).id
+  const groupDm = (
+    await client.createDm([f.people.sender.userId, f.people.teammate.userId])
+  ).id
   const author = await providerFor(f, f.observer)
   try {
     const group = author.engine
@@ -115,6 +118,14 @@ async function wide(ctx: HarnessContext): Promise<void> {
     }
     await author.engine.markRead(f.conversationId)
     await author.engine.markRead(other)
+    // This DM stays unopened in Chromium. Ranking reads its encrypted page
+    // into the web document cache. Its preview contains only the later post.
+    const cacheOnly = await author.engine.sendText(
+      groupDm,
+      'Bring the chalk bucket.'
+    )
+    assert(cacheOnly != null)
+    await author.engine.sendText(groupDm, 'Practice starts at noon.')
     const { web, enter } = await chatLinkUi(
       ctx,
       f,
@@ -195,6 +206,44 @@ async function wide(ctx: HarnessContext): Promise<void> {
       assert.deepEqual(await observed(), [otherMatch, recent, middle, oldest])
     }
     await web.m.takeScreenshot({ path: ctx.artifact('wide-after.png') })
+    await replaceQuery(web, 'chalk bucket')
+    // Start observing before the tap. The row highlight lasts only 1.5 s.
+    await Promise.all([
+      web.page.waitForFunction(
+        (id: string) => {
+          const row = document.querySelector<HTMLElement>(
+            '[data-testid="chat-message-' + id + '"]'
+          )
+          if (row == null) return false
+          const bounds = row.getBoundingClientRect()
+          const color = getComputedStyle(row).backgroundColor
+          return (
+            bounds.height > 0 &&
+            bounds.top >= 0 &&
+            bounds.bottom <= window.innerHeight &&
+            color !== 'transparent' &&
+            color !== 'rgba(0, 0, 0, 0)'
+          )
+        },
+        { timeout: 15000 },
+        cacheOnly.id
+      ),
+      web.m.tapOn({ id: resultId(cacheOnly.id), timeout: 15000 })
+    ])
+    await ctx.checkpoint(
+      'cached-document-exact-post',
+      {
+        readBack: async () => {
+          assert.equal(new URL(web.page.url()).pathname, '/chat/' + groupDm)
+          const body = await web.page.$eval(
+            '[data-testid="chat-bubble-' + cacheOnly.id + '"]',
+            row => row.textContent
+          )
+          assert.match(body ?? '', /Bring the chalk bucket\./)
+        }
+      },
+      web.m
+    )
   } finally {
     author.engine.stop()
   }
@@ -301,6 +350,8 @@ export default defineHarness({
     'src/app/chat/ChatSearchPane.tsx',
     'src/app/chat/ChatSearchResults.tsx',
     'src/app/chat/chatSearch.ts',
+    'src/app/sync/cachingClient.ts',
+    'src/app/sync/cacheStore.ts',
     'src/app/chat/ChatWorkspace.tsx',
     'src/app/chat/ConversationScreen.tsx'
   ],
