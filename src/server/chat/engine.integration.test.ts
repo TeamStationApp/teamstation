@@ -261,6 +261,7 @@ describe('the chat engine (U12)', function () {
     key: string,
     options: {
       store?: MemoryStore
+      trackGroupMentions?: boolean
       client?: TeamStationClient
       fetchBytes?: FetchBytes
     } = {}
@@ -281,6 +282,7 @@ describe('the chat engine (U12)', function () {
       client,
       socket,
       pageSize: 3,
+      trackGroupMentions: options.trackGroupMentions,
       typingMs: 30,
       ...(options.fetchBytes == null ? {} : { fetchBytes: options.fetchBytes })
     })
@@ -1220,7 +1222,7 @@ describe('the chat engine (U12)', function () {
       return room
     }
 
-    async function observer(): Promise<{
+    async function observer(trackGroupMentions = false): Promise<{
       viewer: Device
       client: SnapshotClient
       events: ChatEngineEvent[]
@@ -1230,7 +1232,11 @@ describe('the chat engine (U12)', function () {
         baseUrl: f().api,
         token: f().tokenOf('B')
       })
-      const viewer = deviceOn('B', 'B', { store: b.store.copy(), client })
+      const viewer = deviceOn('B', 'B', {
+        store: b.store.copy(),
+        client,
+        trackGroupMentions
+      })
       const events: ChatEngineEvent[] = []
       expect(await viewer.engine.start()).equals('ready')
       await viewer.engine.idle()
@@ -1420,6 +1426,62 @@ describe('the chat engine (U12)', function () {
           viewer.engine.stop()
         }
       })
+
+    it('keeps one alert and the newer preview when a web ranking scan finishes late', async function () {
+      const room = await freshRoom()
+      const sender = await device('A')
+      const { viewer, client, events } = await observer(true)
+      const initialTime = f().now
+      const first = gate()
+      const alerted = gate()
+      let held = false
+      viewer.engine.subscribe(event => {
+        if (event.type === 'messageAlert' && event.conversationId === room)
+          alerted.entered()
+      })
+      try {
+        const before = await client.observeRead(room)
+        const mention = (await sender.engine.sendText(room, 'Lineup?', {
+          mentions: [id('B')]
+        }))!
+        client.afterMessages = async (id, page) => {
+          if (
+            id !== room ||
+            page.after !== 0 ||
+            page.before !== mention.seq + 1 ||
+            held
+          )
+            return
+          held = true
+          first.entered()
+          await first.wait
+        }
+        await viewer.engine.refresh()
+        await reached(first.began)
+        f().now = new Date(initialTime.getTime() + 1000)
+        const later = (await sender.engine.sendText(room, 'Newer preview'))!
+        viewer.socket.emit(messageHint(room, later.seq))
+        viewer.socket.emit(messageHint(room, later.seq))
+        await reached(alerted.began)
+        await viewer.engine.loadPreview(room)
+        const chat = (): ReturnType<ChatEngine['conversations']>[number] =>
+          viewer.engine.conversations().find(item => item.id === room)!
+        expect(chat().preview).equals('Newer preview')
+        first.release()
+        await viewer.engine.idle()
+        expect(chat()).includes({
+          preview: 'Newer preview',
+          lastMentionAt: mention.sentAt,
+          lastPostId: later.id
+        })
+        expect(alerts(events, room)).equals(1)
+        expect(await client.observeRead(room)).equals(before)
+      } finally {
+        first.release()
+        f().now = initialTime
+        viewer.engine.stop()
+      }
+    })
 
     it('review2: releases a busy preview at a synchronized revision and retries it without extending reads to a continuing tail', async function () {
       const a = await device('A')

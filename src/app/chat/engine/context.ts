@@ -13,7 +13,7 @@ import type { ChatMemory } from './store'
 
 /** Every API call the engine makes. */
 export type ChatEngineClient = ChatKeysClient &
-  Partial<Pick<TeamStationClient, 'chatBlocks' | 'setChatBlock'>> &
+  Partial<Pick<TeamStationClient, 'baseUrl' | 'chatBlocks' | 'setChatBlock'>> &
   Pick<
     TeamStationClient,
     | 'chatConversations'
@@ -162,6 +162,8 @@ export interface EngineContext {
   detach?: (work: Promise<unknown>) => void
   /** False once the engine stopped: detached work ends at its next step. */
   live?: () => boolean
+  /** Recheck waiting mention pages after an epoch key becomes available. */
+  epochKeysOpened?: (conversationId: string) => void
   /** Newly read epochs may change which approvals this device can grant. */
   approvalsMayChange?: () => void
 }

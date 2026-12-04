@@ -14,7 +14,8 @@ import { splitMailbox } from './address'
 
 const PEOPLE = {
   observer: { first: 'Clayton', last: 'Kershaw' },
-  sender: { first: 'Walker', last: 'Buehler' }
+  sender: { first: 'Walker', last: 'Buehler' },
+  teammate: { first: 'Mookie', last: 'Betts' }
 }
 
 /** Both are adults by their own word, so the chat's age gate lets them through. */
@@ -51,6 +52,13 @@ export async function runMessaging(
     PEOPLE.observer
   )
   const sender = await createAccount(context, world, 'sender', PEOPLE.sender)
+  const teammate = await createAccount(
+    context,
+    world,
+    'teammate',
+    PEOPLE.teammate
+  )
+  await markAdult(context, teammate)
   await markAdult(context, observer)
   await markAdult(context, sender)
   const team = await createTeam(
@@ -60,13 +68,15 @@ export async function runMessaging(
   )
   await db
     .insertInto('memberships')
-    .values({
-      id: makeId('membership'),
-      user_id: observer.userId as never,
-      team_id: team.id,
-      role: 'member',
-      is_player: true
-    })
+    .values(
+      [observer, teammate].map(account => ({
+        id: makeId('membership'),
+        user_id: account.userId as never,
+        team_id: team.id,
+        role: 'member' as const,
+        is_player: true
+      }))
+    )
     .execute()
   await reconcileScope(db, 'teamMembers', team.id)
   const { conversationId } = await createDm(db, sender.userId, [
@@ -75,7 +85,7 @@ export async function runMessaging(
   return {
     world,
     nonce,
-    accounts: { observer, sender },
+    accounts: { observer, sender, teammate },
     ids: { team: team.id, conversation: conversationId }
   }
 }

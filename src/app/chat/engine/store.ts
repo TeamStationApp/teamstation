@@ -160,7 +160,13 @@ export class ChatMemory {
     const kept = new Map(this.conversations)
     this.conversations.clear()
     for (const summary of list) {
-      const state = kept.get(summary.id) ?? newConversationState(summary)
+      const previous = kept.get(summary.id)
+      // A changed history cutoff invalidates every held page and in-flight read.
+      const retained =
+        previous?.summary.hiddenBefore === summary.hiddenBefore
+          ? previous
+          : undefined
+      const state = retained ?? newConversationState(summary)
       state.summary = summary
       state.summaryTick = this.tick()
       this.conversations.set(summary.id, state)

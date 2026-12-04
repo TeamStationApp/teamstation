@@ -66,6 +66,7 @@ interface ConversationRow {
   scope_id: string | null
   closed_at: Date | null
   last_seq: number
+  hidden_before: Date | null
 }
 
 /** One person as `chatNames` reads them: the names a list sorts and searches. */
@@ -230,7 +231,8 @@ export async function conversationsFor(
       'chat_conversations.scope_type',
       'chat_conversations.scope_id',
       'chat_conversations.closed_at',
-      'chat_conversations.last_seq'
+      'chat_conversations.last_seq',
+      'chat_members.hidden_before'
     ])
     .where('chat_members.user_id', '=', userId)
     .where('chat_members.left_at', 'is', null)
@@ -252,8 +254,23 @@ export async function conversationFor(
 ): Promise<ChatConversation> {
   const row = await db
     .selectFrom('chat_conversations')
-    .select(['id', 'kind', 'scope_type', 'scope_id', 'closed_at', 'last_seq'])
-    .where('id', '=', conversationId)
+    .innerJoin(
+      'chat_members',
+      'chat_members.conversation_id',
+      'chat_conversations.id'
+    )
+    .select([
+      'chat_conversations.id',
+      'kind',
+      'scope_type',
+      'scope_id',
+      'closed_at',
+      'last_seq',
+      'hidden_before'
+    ])
+    .where('chat_conversations.id', '=', conversationId)
+    .where('chat_members.user_id', '=', userId)
+    .where('chat_members.left_at', 'is', null)
     .executeTakeFirstOrThrow()
   const [described] = await describe(db, media, [row], userId, isAdmin, reader)
   return described
@@ -356,28 +373,31 @@ async function describe(
   )
   // When each chat last had a message, for the list. The newest envelope
   // of any kind: a reaction or an edit is news in a chat too.
-  const lastAt = new Map(
-    (
-      await db
-        .selectFrom('chat_messages as m')
-        .leftJoin('chat_members as me', join =>
-          join
-            .onRef('me.conversation_id', '=', 'm.conversation_id')
-            .on('me.user_id', '=', userId)
-        )
-        .select([
-          'm.conversation_id',
-          eb => eb.fn.max<Date>('m.created_at').as('at')
-        ])
-        .where('m.conversation_id', 'in', ids)
-        .where(shown)
-        .$if(hidden.length > 0, query =>
-          query.where('m.sender_user_id', 'not in', hidden)
-        )
-        .groupBy('m.conversation_id')
-        .execute()
-    ).map(row => [row.conversation_id, new Date(row.at).toISOString()])
-  )
+  const activityRows = await db
+    .selectFrom('chat_messages as m')
+    .leftJoin('chat_members as me', join =>
+      join
+        .onRef('me.conversation_id', '=', 'm.conversation_id')
+        .on('me.user_id', '=', userId)
+    )
+    .select([
+      'm.conversation_id',
+      eb => eb.fn.max<Date>('m.created_at').as('at'),
+      eb =>
+        eb.fn
+          .max<Date | null>('m.created_at')
+          .filterWhere('m.sender_user_id', '=', userId)
+          .filterWhere('m.kind', '=', 'post')
+          .as('ownAt')
+    ])
+    .where('m.conversation_id', 'in', ids)
+    .where(shown)
+    .$if(hidden.length > 0, query =>
+      query.where('m.sender_user_id', 'not in', hidden)
+    )
+    .groupBy('m.conversation_id')
+    .execute()
+  const activity = new Map(activityRows.map(row => [row.conversation_id, row]))
 
   // Moderation and posting, from the caller's roles.
   const scopes = await roleScopes(db, userId, isAdmin)
@@ -431,7 +451,9 @@ async function describe(
       leaguePictureUrl:
         (scope == null ? undefined : leaguePictures.get(scope)) ?? null,
       lastSeq: Number(row.last_seq),
-      lastMessageAt: lastAt.get(row.id) ?? null,
+      lastMessageAt: activity.get(row.id)?.at.toISOString() ?? null,
+      lastOwnPostAt: activity.get(row.id)?.ownAt?.toISOString() ?? null,
+      hiddenBefore: row.hidden_before?.toISOString() ?? null,
       lastPostAt:
         lastPost.get(row.id) == null
           ? null

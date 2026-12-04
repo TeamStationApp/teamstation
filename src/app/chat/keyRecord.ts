@@ -47,6 +47,22 @@ export interface ChatKeyRecord {
   previousPins: Record<string, string>
   /** How far each chat's membership log is verified, by conversation id. */
   logs: Record<string, ChatLogHead>
+  /** [API base, conversation] → sender → latest authenticated original that mentioned this viewer. */
+  mentionRanks?: Record<string, Record<string, MentionRank>>
+  /** Paged group-DM mention catch-up for each API base and conversation. */
+  mentionScans?: Record<string, MentionScan>
+}
+
+export interface MentionScan {
+  visibility: string
+  through: number
+  /** First still-unreadable post per epoch, to revisit when its key arrives. */
+  locked: Record<string, number>
+}
+
+export interface MentionRank {
+  id: string
+  sentAt: string
 }
 
 /**
@@ -153,6 +169,18 @@ const asStoredRecord = (asId: Cleaner<UserId>): Cleaner<StoredRecord> =>
       (raw: unknown) => asObject(asKey32)(raw) as Record<string, string>,
       {}
     ),
+    mentionScans: asOptional(
+      asObject(
+        asObject({
+          visibility: asString,
+          through: asNumber,
+          locked: asObject(asNumber)
+        })
+      )
+    ),
+    mentionRanks: asOptional(
+      asObject(asObject(asObject({ id: asString, sentAt: asString })))
+    ),
     logs: asOptional(
       (raw: unknown) =>
         asObject(asLogHead(asId))(raw) as Record<string, ChatLogHead>,
@@ -191,6 +219,8 @@ export function recordToJson(record: ChatKeyRecord): string {
     pins: record.pins,
     epochKeys: record.epochKeys,
     previousPins: record.previousPins,
+    mentionRanks: record.mentionRanks,
+    mentionScans: record.mentionScans,
     logs: record.logs
   })
 }
@@ -231,6 +261,8 @@ export function recordFromJson(text: string): ChatKeyRecord {
     pins: pins(raw.pins),
     epochKeys: raw.epochKeys,
     previousPins: pins(raw.previousPins),
+    ...(raw.mentionScans == null ? {} : { mentionScans: raw.mentionScans }),
+    ...(raw.mentionRanks == null ? {} : { mentionRanks: raw.mentionRanks }),
     logs: raw.logs
   }
 }

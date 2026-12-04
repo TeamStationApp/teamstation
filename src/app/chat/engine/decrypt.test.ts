@@ -29,7 +29,14 @@ import { sealMessage } from '../../../common/chatCrypto/seal'
 import { HttpError } from '../../../common/errors'
 import type { ChatSocketListener } from '../../../common/gameSocket'
 import { userIdOfGumbo } from '../../../common/userId'
-import { b64, newRecord, unb64, withEpochKey } from '../keyRecord'
+import {
+  b64,
+  newRecord,
+  recordFromJson,
+  recordToJson,
+  unb64,
+  withEpochKey
+} from '../keyRecord'
 import { type ChatEngineError, type EngineContext, KeyHolder } from './context'
 import {
   IdentityCache,
@@ -104,6 +111,8 @@ function fixture(): {
     lastSeq: 1,
     lastMessageAt: null,
     lastPostAt: null,
+    lastOwnPostAt: null,
+    hiddenBefore: null,
     lastPostId: null,
     lastPostSeq: 0,
     preferences: {
@@ -168,6 +177,103 @@ function fixture(): {
   }
   return { state, ctx, identityKeys }
 }
+
+describe('personal conversation rank on this device', () => {
+  it('remembers readable original mentions per sender after deletion, block, reload and cutoff changes', async () => {
+    const { ctx, state } = fixture()
+    const by = (n: number): string => userIdOfGumbo(n)
+    const at = (n: number): string =>
+      new Date(Date.UTC(2027, 0, n)).toISOString()
+    state.summary.memberCount = 4
+    ctx.memory.conversations.set(state.summary.id, state)
+    const engine = new ChatEngine({
+      client: ctx.client,
+      store: {
+        exists: async () => true,
+        load: async () => ctx.keys.record,
+        save: async () => {},
+        wipe: async () => {}
+      },
+      userId: ctx.userId,
+      device: { platform: 'web', name: 'Fixture' }
+    })
+    Object.assign(engine, {
+      context: ctx,
+      memory: ctx.memory,
+      blockPolicyPending: false
+    })
+    for (const [seq, sender, targets] of [
+      [1, 2, [1]],
+      [2, 3, [1]],
+      [3, 3, [2]],
+      [4, 4, []],
+      [5, 1, [1]]
+    ] as const) {
+      const id = 'msg_' + seq
+      state.envelopes.set(seq, {
+        id,
+        seq,
+        epoch: 1,
+        kind: 'post',
+        createdAt: at(seq),
+        senderUserId: by(sender),
+        conversationId: state.summary.id,
+        senderIdentityId: 'cid_test',
+        targetIds: null,
+        nonce: '',
+        ciphertext: '',
+        signature: '',
+        attachmentIds: [],
+        clearedAt: null
+      })
+      state.opened.set(id, {
+        status: 'ok',
+        replacedIdentity: false,
+        content: {
+          type: 'text',
+          body: '@Viewer',
+          mentions: targets.map(by),
+          attachments: []
+        }
+      })
+    }
+    const item = (): ReturnType<ChatEngine['conversations']>[number] =>
+      engine.conversations()[0]
+    await openPending(ctx, state)
+    expect(item()).includes({
+      lastOwnPostAt: at(5),
+      lastMentionAt: at(2),
+      lastPostAt: at(5)
+    })
+    await openPending(ctx, state)
+    state.envelopes.clear()
+    state.opened.clear()
+    const saved = recordToJson(ctx.keys.record)
+    expect(saved).not.includes('@Viewer')
+    await ctx.keys.replace(async () => recordFromJson(saved))
+    expect(item().lastMentionAt).equals(at(2))
+    ctx.memory.blockedUserIds.add(by(3))
+    expect(item().lastMentionAt).equals(at(1))
+    ctx.memory.blockedUserIds.clear()
+    expect(item().lastMentionAt).equals(at(2))
+    state.summary.memberCount = 2
+    expect(item().lastMentionAt).equals(null)
+    ctx.memory.setList([
+      { ...state.summary, memberCount: 4, hiddenBefore: at(3) }
+    ])
+    expect(item().lastMentionAt).equals(null)
+    expect(ctx.memory.state(state.summary.id)).not.equals(state)
+    ctx.memory.setList([{ ...state.summary, memberCount: 4 }])
+    Object.assign(engine, {
+      options: {
+        client: { baseUrl: 'https://another.example.test' },
+        userId: ctx.userId
+      }
+    })
+    expect(item().lastMentionAt).equals(null)
+    engine.stop()
+  })
+})
 
 describe('chat decryption when the crypto core stops', () => {
   it('does not cache a stopped core as an invalid message', async () => {
@@ -832,7 +938,10 @@ describe('independent historical box delivery', () => {
    * A ready engine on the fixture's context that hears hints, over chats
    * whose one message is under a key this device lacks.
    */
-  function listening(ctx: EngineContext): {
+  function listening(
+    ctx: EngineContext,
+    trackGroupMentions = false
+  ): {
     engine: ChatEngine
     hear: ChatSocketListener
   } {
@@ -840,6 +949,7 @@ describe('independent historical box delivery', () => {
     const engine = new ChatEngine({
       client: ctx.client,
       userId: ctx.userId,
+      trackGroupMentions,
       device: { name: 'Unit device', platform: 'web' },
       store: {
         load: async () => ctx.keys.record,
@@ -906,6 +1016,127 @@ describe('independent historical box delivery', () => {
       }
     }
   }
+  it('catches up older mentions in an unopened group DM, resumes its cursor and revisits newly readable history', async () => {
+    const { ctx, state } = delivery()
+    const { engine } = listening(ctx, true)
+    const id = state.summary.id
+    const sender = userIdOfGumbo(2)
+    const identity = newIdentityKey()
+    ctx.identities = new IdentityCache({
+      chatIdentity: async identityId => ({
+        id: identityId,
+        userId: sender,
+        publicKey: b64(identity.publicKey),
+        createdAt: '2027-01-01T00:00:00Z',
+        replacedAt: null
+      })
+    })
+    const key = new Uint8Array(32).fill(42)
+    await ctx.keys.update(record => withEpochKey(record, id, 1, key))
+    state.summary.memberCount = 3
+    state.summary.lastSeq = 6
+    state.epochsAfter = 2
+    state.epochs.set(2, {
+      ...state.epochs.get(1)!,
+      record: { ...state.epochs.get(1)!.record, epoch: 2, chainBreak: true }
+    })
+    ctx.pageSize = 2
+    const posts: ChatMessage[] = Array.from({ length: 7 }, (_, index) => {
+      const seq = index + 1
+      const fields = {
+        messageId: 'msg_' + seq,
+        conversationId: id,
+        epoch: seq === 2 ? 2 : 1,
+        senderUserId: sender,
+        kind: 'post' as const
+      }
+      const sealed = sealMessage({
+        ...fields,
+        epochKey: key,
+        identitySecretKey: identity.secretKey,
+        plaintext: new TextEncoder().encode(
+          JSON.stringify({
+            type: 'text',
+            body: 'Practice',
+            mentions: seq <= 2 ? [ctx.userId] : [],
+            attachments: []
+          })
+        )
+      })
+      return {
+        ...fields,
+        seq,
+        id: fields.messageId,
+        createdAt: new Date(Date.UTC(2027, 0, seq)).toISOString(),
+        senderIdentityId: 'cid_peer',
+        nonce: b64(sealed.nonce),
+        ciphertext: b64(sealed.ciphertext),
+        signature: b64(sealed.signature),
+        clearedAt: null,
+        attachmentIds: [],
+        targetIds: null
+      }
+    })
+    const cursors: number[] = []
+    ctx.client.chatMessages = async (_id, page) => {
+      const after = page?.after ?? 0
+      cursors.push(after)
+      return posts
+        .filter(
+          post => post.seq > after && post.seq < (page?.before ?? Infinity)
+        )
+        .slice(0, page?.limit)
+    }
+    const refresh = async (): Promise<void> => {
+      await engine.refresh()
+      await engine.idle()
+    }
+    try {
+      await refresh()
+      expect(cursors).deep.equals([0, 2, 4])
+      expect(engine.conversations()[0].lastMentionAt).equals(posts[0].createdAt)
+      expect(state.envelopes.size).equals(0)
+      const saved = recordToJson(ctx.keys.record)
+      await ctx.keys.replace(async () => recordFromJson(saved))
+      await refresh()
+      expect(cursors).deep.equals([0, 2, 4])
+      state.summary.lastSeq = 7
+      await refresh()
+      expect(cursors).deep.equals([0, 2, 4, 6])
+      const { puks } = ctx.keys.record
+      await openEpochKeys(ctx, id, state, [
+        {
+          epoch: 2,
+          identityId: 'cid_test',
+          pukGeneration: 1,
+          grantedByUserId: ctx.userId,
+          box: b64(
+            hpkeSeal(
+              'grant',
+              puks[0].keys.publicKey,
+              epochAad({
+                conversationId: id,
+                epoch: 2,
+                recipientUserId: ctx.userId,
+                identityId: 'cid_test',
+                generation: 1
+              }),
+              key
+            )
+          )
+        }
+      ])
+      await engine.idle()
+      expect(cursors.slice(4)).deep.equals([1, 3, 5])
+      expect(engine.conversations()[0].lastMentionAt).equals(posts[1].createdAt)
+      await refresh()
+      expect(cursors).length(7)
+      expect(state.synced).equals(false)
+      expect(state.readsReady).equals(false)
+    } finally {
+      engine.stop()
+    }
+  })
   it('reads history on a visit to locked history, a refresh, a grant or epoch hint, and a reconnect', async () => {
     const { ctx, state, cursors } = delivery()
     const { engine, hear } = listening(ctx)

@@ -32,26 +32,29 @@ const time = (chat: ConversationListItem): number => {
   return Number.isFinite(value) ? value : 0
 }
 
-/**
- * Personal pins precede other chats; each section ranks DMs before groups,
- * then latest posts with a stable id tie-breaker.
- */
+function qualifyingTime(chat: ConversationListItem): number | undefined {
+  if (chat.kind === 'dm' && chat.memberCount <= 2) return time(chat)
+  const own = Date.parse(chat.lastOwnPostAt ?? '')
+  const mention =
+    chat.kind === 'dm' ? Date.parse(chat.lastMentionAt ?? '') : NaN
+  if (Number.isFinite(mention) && (!Number.isFinite(own) || mention > own))
+    return mention
+  return Number.isFinite(own) ? own : undefined
+}
+
+/** Each section interleaves DMs and personally relevant group posts, then remaining groups. */
 export function groupChats(chats: ConversationListItem[]): ChatGroup[] {
   return ([true, false] as const).flatMap(pinned => {
     const sorted = chats
       .filter(chat => (chat.preferences?.pinned === true) === pinned)
       .sort((a, b) => {
-        const kind = Number(a.kind !== 'dm') - Number(b.kind !== 'dm')
-        const recency = time(b) - time(a)
-        return kind !== 0
-          ? kind
-          : recency !== 0
-            ? recency
-            : a.id < b.id
-              ? -1
-              : a.id > b.id
-                ? 1
-                : 0
+        const aRank = qualifyingTime(a)
+        const bRank = qualifyingTime(b)
+        const priority = Number(bRank != null) - Number(aRank != null)
+        const recency = (bRank ?? time(b)) - (aRank ?? time(a))
+        if (priority !== 0) return priority
+        if (recency !== 0) return recency
+        return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
       })
     return sorted.length === 0
       ? []

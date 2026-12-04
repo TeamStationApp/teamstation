@@ -87,6 +87,8 @@ function summaryOf(wake: ChatWake): ChatConversation {
     lastSeq: wake.seq,
     lastMessageAt: null,
     lastPostAt: null,
+    lastOwnPostAt: null,
+    hiddenBefore: null,
     lastPostId: null,
     lastPostSeq: wake.seq,
     preferences: {

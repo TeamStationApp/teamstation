@@ -1,7 +1,13 @@
 import type { ChatMessage } from '../../../common/api'
-import { epochKeyOf } from '../keyRecord'
+import { epochKeyOf, type MentionRank } from '../keyRecord'
 import { ChatEngineError, type EngineContext, isGone } from './context'
-import { openEnvelope, openEpochKeys, pinCurrent, takeEpochs } from './decrypt'
+import {
+  type Opened,
+  openEnvelope,
+  openEpochKeys,
+  pinCurrent,
+  takeEpochs
+} from './decrypt'
 import type { ConversationState } from './store'
 
 /**
@@ -339,19 +345,152 @@ export async function openPending(
   }
   if (newest > state.epochsAfter) await syncEpochs(ctx, state.summary.id)
   let changed = 0
+  const mentions = new Map<string, MentionRank>()
   for (const envelope of state.envelopes.values()) {
-    const opened = state.opened.get(envelope.id)
-    if (
-      opened != null &&
-      opened.status !== 'locked' &&
-      opened.status !== 'lost'
-    )
-      continue
-    const next = await openEnvelope(ctx, state, envelope)
-    if (opened?.status !== next.status) changed += 1
-    if (state.envelopes.has(envelope.seq)) state.opened.set(envelope.id, next)
+    let next = state.opened.get(envelope.id)
+    if (next == null || next.status === 'locked' || next.status === 'lost') {
+      const was = next?.status
+      next = await openEnvelope(ctx, state, envelope)
+      if (was !== next.status) changed += 1
+      if (state.envelopes.get(envelope.seq) !== envelope) continue
+      state.opened.set(envelope.id, next)
+    }
+    if (state.summary.kind === 'dm')
+      observeMention(ctx, mentions, envelope, next)
   }
+  await saveMentions(ctx, state, mentions)
   return changed
+}
+
+function observeMention(
+  ctx: EngineContext,
+  mentions: Map<string, MentionRank>,
+  envelope: ChatMessage,
+  next: Opened
+): void {
+  if (
+    next.status === 'ok' &&
+    next.content.type === 'text' &&
+    envelope.senderUserId !== ctx.userId &&
+    next.content.mentions.includes(ctx.userId) &&
+    (mentions.get(envelope.senderUserId)?.sentAt ?? '') < envelope.createdAt
+  ) {
+    mentions.set(envelope.senderUserId, {
+      id: envelope.id,
+      sentAt: envelope.createdAt
+    })
+  }
+}
+
+async function saveMentions(
+  ctx: EngineContext,
+  state: ConversationState,
+  mentions: Map<string, MentionRank>
+): Promise<void> {
+  if (mentions.size > 0 && ctx.client.baseUrl != null) {
+    const scope = JSON.stringify([ctx.client.baseUrl, state.summary.id])
+    await ctx.keys.update(record => {
+      const saved = record.mentionRanks?.[scope]
+      const newer = [...mentions].filter(
+        ([sender, post]) => (saved?.[sender]?.sentAt ?? '') < post.sentAt
+      )
+      if (newer.length === 0 || ctx.memory.state(state.summary.id) !== state)
+        return record
+      return {
+        ...record,
+        mentionRanks: {
+          ...record.mentionRanks,
+          [scope]: { ...saved, ...Object.fromEntries(newer) }
+        }
+      }
+    })
+  }
+}
+
+/** Scan the unseen interval, in pages. Only rank metadata survives each page.
+ * A change in membership visibility or blocks invalidates the scanned range.
+ * When a key arrives, restart at the earliest unreadable post it can open.
+ */
+export async function syncMentionRanks(
+  ctx: EngineContext,
+  state: ConversationState,
+  history: boolean
+): Promise<boolean> {
+  const id = state.summary.id
+  if (ctx.client.baseUrl == null || state.summary.lastSeq === 0) return false
+  const scope = JSON.stringify([ctx.client.baseUrl, id])
+  const visibility = JSON.stringify([
+    state.summary.hiddenBefore,
+    [...ctx.memory.blockedUserIds].sort()
+  ])
+  const saved = ctx.keys.record.mentionScans?.[scope]
+  const previous = saved?.visibility === visibility ? saved : undefined
+  const pending = previous?.locked ?? {}
+  const locked: Record<string, number> = {}
+  const revision = ctx.memory.blockRevision
+  const current = (): boolean =>
+    ctx.live?.() !== false &&
+    ctx.memory.state(id) === state &&
+    ctx.memory.blockRevision === revision
+  if (history && Object.keys(pending).length > 0) {
+    state.historyDue = true
+    await syncEpochs(ctx, id)
+  }
+  let after = previous?.through ?? 0
+  for (const [epoch, seq] of Object.entries(pending)) {
+    if (epochKeyOf(ctx.keys.record, id, Number(epoch)) != null) {
+      after = Math.min(after, seq - 1)
+    } else locked[epoch] = seq
+  }
+  const through = state.summary.lastSeq
+  if (after >= through) return false
+  while (after < through && current()) {
+    const page = await ctx.client.chatMessages(id, {
+      after,
+      before: through + 1,
+      limit: ctx.pageSize
+    })
+    if (!current()) return false
+    if (page.some(post => post.epoch > state.epochsAfter))
+      await syncEpochs(ctx, id)
+    const mentions = new Map<string, MentionRank>()
+    for (const post of page) {
+      if (!current()) return false
+      if (
+        post.kind !== 'post' ||
+        post.senderUserId === ctx.userId ||
+        ctx.memory.blockedUserIds.has(post.senderUserId)
+      )
+        continue
+      const opened = await openEnvelope(ctx, state, post)
+      if (opened.status === 'locked' || opened.status === 'lost') {
+        locked[post.epoch] = Math.min(post.seq, locked[post.epoch] ?? post.seq)
+      } else observeMention(ctx, mentions, post, opened)
+    }
+    if (!current()) return false
+    await saveMentions(ctx, state, mentions)
+    if (page.length < ctx.pageSize) break
+    const last = page[page.length - 1].seq
+    if (last <= after) throw new Error('Non-advancing mention history page')
+    after = last
+  }
+  if (!current()) return false
+  await ctx.keys.update(record =>
+    current()
+      ? {
+          ...record,
+          mentionScans: {
+            ...record.mentionScans,
+            [scope]: { through, locked, visibility }
+          }
+        }
+      : record
+  )
+  if (current() && Object.keys(locked).some(epoch => pending[epoch] == null)) {
+    state.historyDue = true
+    await syncEpochs(ctx, id)
+  }
+  return true
 }
 
 /**

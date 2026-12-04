@@ -520,6 +520,10 @@ export const asChatConversation = asObject({
   /** When the newest message was posted, ISO; null before the first. */
   lastMessageAt: asNullable(asString),
   lastPostAt: asOptional(asNullable(asString), null),
+  /** The caller's latest original post, including one subsequently removed. */
+  lastOwnPostAt: asOptional(asNullable(asString), null),
+  /** The caller may see original posts at or after this instant. */
+  hiddenBefore: asOptional(asNullable(asString), null),
   lastPostId: asOptional(asNullable(asString), null),
   lastPostSeq: asOptional(asNumber, 0),
   preferences: asOptional(asChatPreferences, {

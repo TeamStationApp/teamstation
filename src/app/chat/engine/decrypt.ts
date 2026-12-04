@@ -283,6 +283,7 @@ export async function openEpochKeys(
       }
       return next
     })
+    ctx.epochKeysOpened?.(conversationId)
   }
   return { opened: found.size, needKeys }
 }

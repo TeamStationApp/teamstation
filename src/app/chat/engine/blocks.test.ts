@@ -50,6 +50,8 @@ function fixture(): {
     leaguePictureUrl: null,
     lastPostId: null,
     lastPostAt: null,
+    lastOwnPostAt: null,
+    hiddenBefore: null,
     lastPostSeq: 0,
     preferences: {
       pinned: false,
