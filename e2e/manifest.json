@@ -18338,6 +18338,46 @@
       "file": "e2e/tests/schedule/divisions/android-pages-and-game-settings.e2e.ts"
     },
     {
+      "id": "schedule/divisions/counts-in#move-before-first-pitch",
+      "title": "A game between teams of two divisions counts in either team's division, chosen in Game Settings until the first pitch",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/GameFormScreen.tsx",
+        "src/server/routes/schedule.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "packed-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 6,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "not-saved",
+        "wrong-data",
+        "hidden-element",
+        "blank-screen"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "schedule/divisions/counts-in",
+      "file": "e2e/tests/schedule/divisions/counts-in.e2e.ts"
+    },
+    {
       "id": "schedule/divisions/direct-actions#connection-resend",
       "title": "A division administrator's relationships, invitations, people and games save at once with every approval held, and stay requests otherwise",
       "kind": "e2e",

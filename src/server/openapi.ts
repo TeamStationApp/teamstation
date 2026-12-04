@@ -4997,6 +4997,9 @@ export function openApiDocument(version: string): OpenApiDocument {
             'host even for nonmembers and dates outside its reference range. ' +
             'Omission selects only an unambiguous eligible active division by ' +
             'the request calendar day, then year; overlaps require an explicit ID. ' +
+            'A new away row without one is then filed in the home team’s ' +
+            'active division in the same season, when it has one there and ' +
+            'the caller administers that division. ' +
             'A held legacy row retains its stored division. Use game proposals ' +
             'for outside games (explicit null) or host changes. ' +
             '`venue` (at most 200 characters) and `status` (`scheduled` ' +
@@ -10044,6 +10047,75 @@ export function openApiDocument(version: string): OpenApiDocument {
           }
         }
       },
+      '/games/{gameId}/division': {
+        get: {
+          summary: 'Where a game counts, and where it could',
+          description:
+            'For a signed-in caller who can see the game (404 otherwise): ' +
+            '`{divisionId, options, canMove, movable}`. `divisionId` is the ' +
+            'division the game counts in, or null. `options` are the home ' +
+            'and then the away team’s division for the game, those they ' +
+            'have, each `{divisionId, name, teamId}`: the team’s active ' +
+            'division in the season of the game’s division, or, for a ' +
+            'division with no season, that division when the team plays in ' +
+            'it. `canMove` says the caller may move the game to another of ' +
+            'them (`PUT`), `movable` that it is still before the first ' +
+            'pitch and not withdrawn.',
+          security: [{ bearer: [] }],
+          parameters: [gameIdParam],
+          responses: {
+            200: {
+              description: 'Where the game counts',
+              content: gameDivisionAnswer
+            },
+            401: errorResponse,
+            404: errorResponse
+          }
+        },
+        put: {
+          summary: "Move a game to its home or its away team's division",
+          description:
+            'Body `{divisionId}`: one of the game’s `options` (400 for any ' +
+            'other division, or an id that names none). Only before the ' +
+            'first pitch: a game under way or final, with plays stored or ' +
+            'its at-bat past the pregame, answers 409, as does a withdrawn ' +
+            'game. **Who may call:** a site admin, or a caller who may ' +
+            'schedule one of the game’s teams in its division (an admin of ' +
+            'the team, of the game’s division or of its league) and ' +
+            'administers the division the game moves to; anybody else who ' +
+            'can see the game gets 403, and a game the caller cannot see ' +
+            '404. Naming the division the game counts in already changes ' +
+            'nothing. A move tells both divisions’ and both teams’ screens, ' +
+            'and the game’s, and rebuilds its stats. Answers as `GET` does, ' +
+            'after the move.',
+          security: [{ bearer: [] }],
+          parameters: [gameIdParam],
+          requestBody: {
+            required: true,
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['divisionId'],
+                  additionalProperties: false,
+                  properties: { divisionId: { type: 'string', minLength: 1 } }
+                }
+              }
+            }
+          },
+          responses: {
+            200: {
+              description: 'Where the game counts now',
+              content: gameDivisionAnswer
+            },
+            400: errorResponse,
+            401: errorResponse,
+            403: errorResponse,
+            404: errorResponse,
+            409: errorResponse
+          }
+        }
+      },
       '/games/{gameId}/sponsors': {
         get: {
           summary: "The sponsor logo and reels a game's players draw",
@@ -12668,6 +12740,33 @@ export function openApiDocument(version: string): OpenApiDocument {
             404: errorResponse
           }
         }
+      }
+    }
+  }
+}
+
+/** Where a game counts, as `GET /games/{gameId}/division` answers it. */
+const gameDivisionAnswer = {
+  'application/json': {
+    schema: {
+      type: 'object',
+      required: ['divisionId', 'options', 'canMove', 'movable'],
+      properties: {
+        divisionId: { type: 'string', nullable: true },
+        options: {
+          type: 'array',
+          items: {
+            type: 'object',
+            required: ['divisionId', 'name', 'teamId'],
+            properties: {
+              divisionId: { type: 'string' },
+              name: { type: 'string' },
+              teamId: { type: 'string' }
+            }
+          }
+        },
+        canMove: { type: 'boolean' },
+        movable: { type: 'boolean' }
       }
     }
   }

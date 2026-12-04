@@ -7390,6 +7390,35 @@ export class TeamStationClient {
     )
   }
 
+  /**
+   * Where a game counts: its division, the home and the away team's division
+   * for it, whether the caller may move it to the other one, and whether it
+   * is still before the first pitch.
+   */
+  async gameDivision(gameId: string): Promise<GameDivision> {
+    return await this.request(
+      'GET',
+      `/games/${encodeURIComponent(gameId)}/division`,
+      asGameDivision
+    )
+  }
+
+  /**
+   * Moves a game that has not started to its home or its away team's
+   * division, and answers where it counts now.
+   */
+  async moveGameDivision(
+    gameId: string,
+    divisionId: string
+  ): Promise<GameDivision> {
+    return await this.request(
+      'PUT',
+      `/games/${encodeURIComponent(gameId)}/division`,
+      asGameDivision,
+      { divisionId }
+    )
+  }
+
   async saveEventTag(
     gameId: string,
     targetId: string,
@@ -9574,6 +9603,28 @@ export class TeamStationClient {
     return error
   }
 }
+
+/**
+ * Where a game counts (`GET /games/:gameId/division`): its division, and the
+ * home and then the away team's division for the game, those they have.
+ * `canMove` says the caller may move it to another of them, `movable` that
+ * it is still before the first pitch.
+ */
+export interface GameDivision {
+  divisionId: string | null
+  options: Array<{ divisionId: string; name: string; teamId: string }>
+  canMove: boolean
+  movable: boolean
+}
+
+const asGameDivision: Cleaner<GameDivision> = asObject({
+  divisionId: asNullable(asString),
+  options: asArray(
+    asObject({ divisionId: asString, name: asString, teamId: asString })
+  ),
+  canMove: asBoolean,
+  movable: asBoolean
+})
 
 function guardiansPath(teamId: string, userId: string): string {
   return `/teams/${encodeURIComponent(teamId)}/players/${encodeURIComponent(userId)}/guardians`
