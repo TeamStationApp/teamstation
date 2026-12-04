@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- added: A game's Plays tab lists its at-bats half-inning by half-inning, closing each half with its runs, hits, errors and runners left; tap an at-bat to see its pitches. Members of either team can read it
+- added: On a game being scored, the Plays tab follows each new pitch and play down the page; after scrolling up, a Latest play button takes you back
+
 ## 1.5.1 (2026-11-30)
 
 - fixed: Sent and History notification tabs stay responsive on accounts with large histories and retain complete pagination

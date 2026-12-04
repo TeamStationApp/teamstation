@@ -69,6 +69,7 @@ import {
   PinnedContent,
   PinnedSpacer
 } from '../components/PinnedBands'
+import type { PinnedHead } from '../components/pinnedHead'
 import { useSceneReveals, useSceneShown } from '../components/sceneShown'
 import { useScreenBottom } from '../components/Screen'
 import { TabPages } from '../components/TabPages'
@@ -123,7 +124,10 @@ import {
   MAPPING_WAIT_MS,
   type WallMapping
 } from '../player/wallMapping'
+import { LatestPlaysButton } from '../plays/LatestPlaysButton'
+import { PlaysTab } from '../plays/PlaysTab'
 import { HeldGameNotice } from '../scoring/HeldGameNotice'
+import { usePageTailFollow } from '../scoring/tailFollow'
 import type { GameRecording } from '../stream/gameRecording'
 import { playById } from '../stream/playById'
 import { StreamFooter } from '../stream/StreamFooter'
@@ -136,7 +140,7 @@ import { BoxScore } from './BoxScore'
 import { EventInfoTab } from './EventInfoTab'
 import { defaultEventTab, eventEndTime } from './eventTabPolicy'
 import { gameStatusLine, winnerOf } from './format'
-import { gameActions, gameTabs, heroCoachSides } from './gameTabs'
+import { gameActions, gameTabs, hasPlaysPill, heroCoachSides } from './gameTabs'
 import { GameWatchLayout } from './GameWatchLayout'
 import { watchHandoff } from './gameWatchLayoutProps'
 import { showVideoLivePill } from './livePillPolicy'
@@ -272,7 +276,7 @@ export interface GameScreenProps {
   ) => void
 }
 
-type Tab = 'info' | 'boxScore' | 'watch'
+type Tab = 'info' | 'boxScore' | 'watch' | 'plays'
 
 /**
  * What each of a game's videos is called on the strip under the picture.
@@ -474,8 +478,18 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
   /** An explicit Videos entry requests play once its source is ready. */
   const watchPlayRequest = useRef<string | null>(null)
   const explicitSelection = useRef(requestedTab != null)
+  /**
+   * The tab the screen last fell back to from a missing Plays, and for which
+   * game. The address that reports it comes back as `initialTab`; that is
+   * still the screen's choice, not the viewer's.
+   */
+  const fallbackTab = useRef<{ gameId: string; tab: Tab } | null>(null)
   useEffect(() => {
-    explicitSelection.current = requestedTab != null
+    const fellBack =
+      fallbackTab.current?.gameId === gameId &&
+      fallbackTab.current.tab === requestedTab
+    fallbackTab.current = null
+    explicitSelection.current = requestedTab != null && !fellBack
     setTab(requestedTab ?? 'info')
   }, [requestedTab, gameId])
 
@@ -912,12 +926,66 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
   const shortWindow = useRef(false)
   const progress = handoff.progress
   const pinnedHandoff = watchHandoff(handoff, shortWindow)
+  // Plays asked for where there is no Plays pill — an address's `?tab=plays`
+  // on a game nobody has pitched in, or the pill gone after an undo took the
+  // game's last pitch away — is the game's default section instead, and the
+  // address says so (`below` shows nothing for it meanwhile).
+  const playsMissing = game != null && tab === 'plays' && !hasPlaysPill(game)
+  // A game being scored, on its Plays, follows its newest play down the
+  // page, for a viewer who may read the plays.
+  const followPlays =
+    game != null &&
+    tab === 'plays' &&
+    !playsMissing &&
+    game.status === 'inProgress' &&
+    props.signedIn === true &&
+    !game.nonMemberView
+  // The head is made from what the tail hands it, so the tail reads it here.
+  const pinnedRef = useRef<PinnedHead | null>(null)
+  const playsTail = usePageTailFollow({
+    pinned: pinnedRef,
+    enabled: followPlays
+  })
   const { pinned, selectTab } = usePinnedTabs({
     head: { headerHeight, handoff: pinnedHandoff },
     ready: game != null,
     tab,
-    anchorOnRow: false
+    anchorOnRow: false,
+    // Asked only while it is followed: every other tab scrolls untold.
+    onPosition: followPlays ? playsTail.onPosition : undefined,
+    followEnd: playsTail.followEnd
   })
+  pinnedRef.current = pinned
+  // Opening Plays on a live game starts at its end, following, once its
+  // stream has first laid out; after that the head keeps a followed page at
+  // its end as the stream grows (`followEnd`). Which game's plays opened so:
+  // another game, on the same screen, opens at its own end, following,
+  // wherever the last one was left.
+  const playsOpened = useRef<string | undefined>(undefined)
+  if (!followPlays) playsOpened.current = undefined
+  const {
+    resume: resumePlays,
+    pause: handlePlaysDrag,
+    stop: stopPlays
+  } = playsTail
+  const onPlaysLayout = useCallback((): void => {
+    if (!followPlays || playsOpened.current === gameId) return
+    playsOpened.current = gameId
+    resumePlays()
+  }, [followPlays, gameId, resumePlays])
+  // A line opened to read stays where the viewer opened it: the page stops
+  // following rather than carry it up and away to the new end.
+  const onPlaysLineToggle = useCallback((): void => {
+    if (followPlays) stopPlays()
+  }, [followPlays, stopPlays])
+  useEffect(() => {
+    if (game == null || !playsMissing) return
+    explicitSelection.current = false
+    const next = defaultEventTab(game, clockNow)
+    fallbackTab.current = { gameId, tab: next }
+    setTab(next)
+    onTab?.(next)
+  }, [game, gameId, playsMissing, clockNow, onTab])
   const headerScore = useMemo(
     () =>
       game == null ? null : game.eventKind === 'event' ? (
@@ -2097,6 +2165,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
       })
     }
     explicitSelection.current = true
+    fallbackTab.current = null
     selectTab(next)
     setTab(next)
     onTab?.(next)
@@ -2306,7 +2375,13 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
           props.onReplay?.()
           return
         }
-        if (next !== 'info' && next !== 'boxScore' && next !== 'watch') return
+        if (
+          next !== 'info' &&
+          next !== 'boxScore' &&
+          next !== 'watch' &&
+          next !== 'plays'
+        )
+          return
         selectSection(next)
       }}
       size="compact"
@@ -2816,6 +2891,19 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
             }
           />
         )
+      ) : tab === 'plays' ? (
+        playsMissing ? null : (
+          <PlaysTab
+            key={gameId}
+            client={client}
+            game={game}
+            signedIn={props.signedIn}
+            onSignIn={() => props.onSignIn?.()}
+            socket={props.socket}
+            onLayout={onPlaysLayout}
+            onToggleLine={onPlaysLineToggle}
+          />
+        )
       ) : (
         <BoxScore
           membershipAccess={
@@ -2903,7 +2991,13 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
                   ]}
                 />
               ) : (
-                <Screen key="sections" {...pinned.screen} wide>
+                <Screen
+                  key="sections"
+                  {...pinned.screen}
+                  // A finger on the page stops it following the newest play.
+                  onScrollBeginDrag={handlePlaysDrag}
+                  wide
+                >
                   <CardBand part={pinned.cardBand}>{scoreboard}</CardBand>
                   <PillBand part={pinned.pillBand}>{tabs}</PillBand>
                   <TabPages page={tab} index={tabIndex}>
@@ -2919,6 +3013,12 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
                 </Screen>
               )}
             </TabPages>
+            <LatestPlaysButton
+              shown={followPlays && !playsTail.following}
+              bottom={screenBottom + theme.rem(1)}
+              right={theme.rem(1)}
+              onPress={resumePlays}
+            />
           </View>
         </View>
       </LivePillHeld>

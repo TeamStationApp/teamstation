@@ -1,6 +1,6 @@
 import type { GumboPlay } from '../gumboPlay'
 import type { BoardLine, BoardLineSide } from './boardLineTypes'
-import { halfOutcomes, lineScore } from './linescore'
+import { lineScoreOfPlays } from './linescore'
 import type { GameState, Side } from './state'
 
 export type { BoardLine, BoardLineSide }
@@ -96,13 +96,7 @@ export function boardLineOf(
  * say.
  */
 export function boardLineOfPlays(plays: GumboPlay[]): BoardLine {
-  let away: number | null = null
-  let home: number | null = null
-  for (const play of plays) {
-    away = play.result.awayScore ?? away
-    home = play.result.homeScore ?? home
-  }
-  const line = lineScore(plays, halfOutcomes(plays), away, home)
+  const line = lineScoreOfPlays(plays)
   const innings = Math.max(0, ...line.innings.map(inning => inning.num))
   const side = (which: Side): BoardLineSide => {
     const runs: Array<number | null> = []
