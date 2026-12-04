@@ -14,6 +14,7 @@ import {
   createPasswordRecord,
   decoyParameters,
   hashPassword,
+  matchingClientHash,
   nativeArgon,
   PasswordHasher,
   passwordMatches,
@@ -178,5 +179,81 @@ describe('native server Argon2id', function () {
         vector.id
       ).equals(vector.canonicalHash)
     }
+  })
+
+  it('verifies every candidate, against a decoy when there is no record', async () => {
+    const record = await createPasswordRecord(
+      'a1'.repeat(32),
+      testPasswordParameters
+    )
+    const counted = async (
+      candidates: string[],
+      stored: string | null
+    ): Promise<[number, number]> => {
+      let calls = 0
+      const found = await matchingClientHash(
+        candidates,
+        stored,
+        undefined,
+        async (hash, against, accountId) => {
+          calls++
+          return await passwordMatches(hash, against, accountId)
+        }
+      )
+      return [found, calls]
+    }
+    const canonical = 'a1'.repeat(32)
+    const other = 'b2'.repeat(32)
+    const third = 'c3'.repeat(32)
+    expect(await counted([canonical, other, third], record)).deep.equals([0, 3])
+    expect(await counted([other, canonical, third], record)).deep.equals([1, 3])
+    expect(await counted([other, third, 'd4'.repeat(32)], record)).deep.equals([
+      -1, 3
+    ])
+    // Unknown account or no password: the same work, never a match.
+    expect(await counted([canonical, other, third], null)).deep.equals([-1, 3])
+    expect(await counted([canonical], 'not a record')).deep.equals([-1, 1])
+  })
+
+  it('matches each fixed vector by its canonical or legacy hash', async () => {
+    for (const vector of PASSWORD_VECTORS.filter(
+      v => v.canonicalHash !== v.legacyHash
+    )) {
+      const legacyRecord = await createPasswordRecord(
+        vector.legacyHash,
+        VECTOR_PARAMETERS
+      )
+      expect(
+        await matchingClientHash(
+          [vector.canonicalHash, vector.legacyHash],
+          legacyRecord
+        ),
+        vector.id
+      ).equals(1)
+      const canonicalRecord = await createPasswordRecord(
+        vector.canonicalHash,
+        VECTOR_PARAMETERS
+      )
+      expect(
+        await matchingClientHash(
+          [vector.canonicalHash, vector.legacyHash],
+          canonicalRecord
+        ),
+        vector.id
+      ).equals(0)
+    }
+  })
+
+  it("keeps a record's own costs only when asked to", async () => {
+    const low = { ...VECTOR_PARAMETERS, iterations: 2 }
+    const kept = readPasswordRecord(
+      await createPasswordRecord('e5'.repeat(32), low, undefined, true)
+    )
+    expect(kept!.client).deep.equals(low)
+    let refused = false
+    await createPasswordRecord('e5'.repeat(32), low).catch(() => {
+      refused = true
+    })
+    expect(refused).equals(true)
   })
 })

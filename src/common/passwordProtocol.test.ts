@@ -8,12 +8,16 @@ import {
 import {
   asArgonParameters,
   asClientHash,
+  asLegacyClientHashes,
   asNewPasswordParameters,
   asPasswordUpdate,
   bytesHex,
   checkNewPassword,
   clientParameters,
   hexBytes,
+  legacyClientHashesOf,
+  legacyPasswordBytes,
+  legacyPasswordForms,
   newPasswordRequirements,
   passwordBytes,
   rejectRawPassword
@@ -160,15 +164,69 @@ describe('Argon2 password protocol', () => {
     }).not.throws()
   })
 
-  it('encodes each fixed password vector to its bytes', () => {
+  it('encodes each fixed password vector to its canonical and legacy bytes', () => {
     for (const vector of PASSWORD_VECTORS) {
       expect(bytesHex(passwordBytes(vector.password)), vector.id).equals(
+        vector.canonicalBytes
+      )
+      expect(bytesHex(legacyPasswordBytes(vector.password)), vector.id).equals(
         vector.legacyBytes
       )
-      expect(
-        bytesHex(passwordBytes(vector.password.normalize('NFC'))),
-        vector.id
-      ).equals(vector.canonicalBytes)
     }
+  })
+
+  it('lists the forms other than NFC a legacy record can hold', () => {
+    expect(legacyPasswordForms('abcdefghijklmnopq')).deep.equals([])
+    expect(legacyPasswordForms('Emoji 9 \u{1F600}')).deep.equals([])
+    expect(legacyPasswordForms('Accent 9 \u00e9')).deep.equals([
+      'Accent 9 e\u0301'
+    ])
+    expect(legacyPasswordForms('Accent 9 e\u0301')).deep.equals([
+      'Accent 9 e\u0301'
+    ])
+    // Neither NFC nor NFD: an é of each kind.
+    expect(legacyPasswordForms('e\u0301 \u00e9')).deep.equals([
+      'e\u0301 e\u0301',
+      'e\u0301 \u00e9'
+    ])
+  })
+
+  it('derives a legacy client hash per form, from its code points as given', async () => {
+    const calls: Array<[string, boolean]> = []
+    const hashes = await legacyClientHashesOf(
+      async (password, _parameters, options) => {
+        calls.push([password, options?.asGiven === true])
+        return String(calls.length).repeat(64)
+      },
+      'e\u0301 \u00e9',
+      testPasswordParameters
+    )
+    expect(calls).deep.equals([
+      ['e\u0301 e\u0301', true],
+      ['e\u0301 \u00e9', true]
+    ])
+    expect(hashes).deep.equals(['1'.repeat(64), '2'.repeat(64)])
+    expect(
+      await legacyClientHashesOf(
+        async () => {
+          throw new Error('an ASCII password has no legacy form')
+        },
+        'abcdefghijklmnopq',
+        testPasswordParameters
+      )
+    ).deep.equals([])
+  })
+
+  it('accepts at most two distinct legacy client hashes', () => {
+    const a = 'a'.repeat(64)
+    const b = 'b'.repeat(64)
+    expect(asLegacyClientHashes([])).deep.equals([])
+    expect(asLegacyClientHashes([a, b])).deep.equals([a, b])
+    expect(() => asLegacyClientHashes([a, b, 'c'.repeat(64)])).throws(
+      'At most 2'
+    )
+    expect(() => asLegacyClientHashes([a, a])).throws('distinct')
+    expect(() => asLegacyClientHashes(a)).throws('list')
+    expect(() => asLegacyClientHashes(['zz'])).throws('hex')
   })
 })

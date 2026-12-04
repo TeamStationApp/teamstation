@@ -10,7 +10,7 @@ export function workerPasswordKdf(
   createWorker: () => Worker,
   timeoutMs = 30000
 ): PasswordKdf {
-  return async (password, parameters) => {
+  return async (password, parameters, options) => {
     const clean = asArgonParameters(parameters)
     if (password.length > 1024) throw new Error('Password is too long')
     return await new Promise<string>((resolve, reject) => {
@@ -57,7 +57,11 @@ export function workerPasswordKdf(
         )
       }
       try {
-        worker.postMessage({ password, parameters: clean })
+        worker.postMessage({
+          password,
+          parameters: clean,
+          asGiven: options?.asGiven === true
+        })
       } catch {
         finish(
           new Error('Password hashing failed. Try again or use an email code')
