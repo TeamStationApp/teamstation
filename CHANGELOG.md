@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- added: Venue, field and season blackout calendars let administrators close part of a day in 30-minute steps.
 - added: Games respect timed blackout periods on venues, fields and seasons.
 
 ## 1.5.1 (2026-11-30)
