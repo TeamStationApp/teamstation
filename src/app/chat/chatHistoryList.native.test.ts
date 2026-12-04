@@ -41,6 +41,9 @@ describe('native virtualized chat history', function () {
     scrollToEnd: async (options?: { animated?: boolean }) => {
       calls.push(`scrollToEnd ${String(options?.animated)}`)
     },
+    scrollToOffset: async (options: { offset: number; animated?: boolean }) => {
+      calls.push(`scrollToOffset ${options.offset} ${String(options.animated)}`)
+    },
     getState: () => ({
       positionByKey: () => 12,
       isAtEnd: atEnd,
@@ -371,6 +374,24 @@ describe('native virtualized chat history', function () {
       'freeze',
       'scrollToEnd true'
     ])
+  })
+
+  it('places a jump through Legend List, which drops its saved end target', async function () {
+    const { element, state } = harness({ initialScroll: 'end' })
+    await mount(element)
+    const handle = state.handle.current!
+    // Legend keeps an end target from its first scroll and scrolls back to
+    // it on data changes until an imperative scroll of its own supersedes it.
+    handle.scrollToJump({ y: 480, animated: true })
+    handle.scrollToJump({ y: 96, animated: false })
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(calls).deep.equals([
+      'scrollToOffset 480 true',
+      'scrollToOffset 96 false'
+    ])
+    expect(listProps.initialScrollAtEnd).equals(true)
   })
 
   it('enables Android keyboard coordination only while a conversation owns it', async function () {
