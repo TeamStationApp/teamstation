@@ -139,6 +139,7 @@ async function recheck(
     })
   const { holdings, headCoaches } = await currentHoldings(
     trx,
+    row.league_id,
     snap,
     clock,
     snap.replaceGameIds

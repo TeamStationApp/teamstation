@@ -29,11 +29,14 @@ import type { Database, SchedulePreviewsTable } from '../db/database'
 import type { Clock } from '../groups/requests'
 import { requireGroupAdmin } from '../groups/rights'
 import { chosenSeasonIds, seasonRows, settingsOf } from '../scheduler/setup'
-import { fieldFacts } from '../venues/fieldWarnings'
 import { occupancy } from '../venues/occupancy'
 import { blackoutBookings } from './blackoutBookings'
 import { noticeTeams, type Tallies } from './cancel'
-import { holdingOf, requireKeepsRules } from './placementChecks'
+import {
+  holdingOf,
+  refreshPlacementFields,
+  requireKeepsRules
+} from './placementChecks'
 import { proposePlanned } from './propose'
 import {
   gamesToReschedule,
@@ -576,6 +579,7 @@ function planned(game: AddedGame, key: string): PlannedGame {
 /** What holds the run's fields and teams now, from the database. */
 export async function currentHoldings(
   db: Db,
+  leagueId: string,
   snap: Snapshot,
   clock: Clock,
   leaveOut: string[]
@@ -603,17 +607,7 @@ export async function currentHoldings(
       maxGamesOnWeekend: current?.max_games_on_weekend ?? 1
     }
   }
-  // A blackout can be added, shortened or removed while a preview is open.
-  const fields = await fieldFacts(
-    db,
-    snap.engine.fields.map(field => field.id)
-  )
-  for (const field of snap.engine.fields) {
-    field.availability = {
-      ...field.availability,
-      timedBlackouts: fields.get(field.id)?.availability.timedBlackouts ?? []
-    }
-  }
+  await refreshPlacementFields(db, leagueId, snap)
   snap.engine.bookings = [
     ...snap.engine.bookings.filter(
       booking => !booking.key.startsWith('blackout:')
@@ -712,13 +706,18 @@ export async function editPreview(
       const live =
         body.addedGames.length === 0
           ? undefined
-          : await currentHoldings(trx, snap, clock, snap.replaceGameIds)
+          : await currentHoldings(
+              trx,
+              row.league_id,
+              snap,
+              clock,
+              snap.replaceGameIds
+            )
       for (const game of body.addedGames) {
         const next = planned(game, `added:${makeId('game')}`)
         const optionHoldings = kept().map(holdingOf)
         const candidate = holdingOf(next)
-        // Team and field rules retain the preview snapshot. A manager's
-        // calendar can change across leagues while this preview is open.
+        // A manager's calendar can change across leagues while a preview is open.
         if (
           live != null &&
           [...live.holdings, ...optionHoldings].some(other =>
@@ -785,7 +784,7 @@ export async function editPreview(
       const live =
         body.addedGames.length === 0
           ? { holdings: [], headCoaches: {} }
-          : await currentHoldings(trx, snap, clock, [])
+          : await currentHoldings(trx, row.league_id, snap, clock, [])
       for (const game of body.addedGames) {
         const next = planned(game, `added:${makeId('game')}`)
         requireKeepsRules(

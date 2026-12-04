@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- added: League administrators can narrow a field’s hours and blackout dates for their league’s schedule.
 - added: Venue, field and season blackout calendars let administrators close part of a day in 30-minute steps.
 - added: Games respect timed blackout periods on venues, fields and seasons.
 

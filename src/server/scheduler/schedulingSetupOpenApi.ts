@@ -25,7 +25,7 @@ export function schedulingSetupPaths(
   const weeklyHours = {
     type: 'array',
     description:
-      'At most one range per weekday (0 is Sunday); times are HH:MM on 5-minute steps, in the season’s time zone.',
+      'At most one range per weekday (0 is Sunday); times are HH:MM on 5-minute steps, in local time.',
     items: {
       type: 'object',
       required: ['weekday', 'start', 'end'],
@@ -128,6 +128,31 @@ export function schedulingSetupPaths(
       }
     }
   }
+  const leagueHourProperties = {
+    windows: {
+      ...settings.properties.windows,
+      type: ['array', 'null'],
+      description:
+        'Weekly hours in the field’s time zone, limited to each period’s dates. Null keeps the shared field hours. An empty list closes the field for this league.'
+    },
+    blackouts: settings.properties.blackouts,
+    timedBlackouts: timedBlackoutsSchema
+  }
+  const leagueHoursResponse = {
+    200: {
+      description: 'The league’s saved hours and closures on this field.',
+      content: {
+        'application/json': {
+          schema: {
+            type: 'object',
+            required: ['fieldId', 'windows', 'blackouts', 'timedBlackouts'],
+            properties: { fieldId: { type: 'string' }, ...leagueHourProperties }
+          }
+        }
+      }
+    },
+    ...errors
+  }
   const setup = {
     200: {
       description:
@@ -159,6 +184,26 @@ export function schedulingSetupPaths(
         parameters: [pathId('seasonId')],
         requestBody: jsonBody(settings),
         responses: seasonSettings
+      }
+    },
+    '/leagues/{leagueId}/fields/{fieldId}/league-hours': {
+      get: {
+        summary: 'Read a league’s hours and closures on a field',
+        security: [{ bearer: [] }],
+        parameters: [pathId('leagueId'), pathId('fieldId')],
+        responses: leagueHoursResponse
+      },
+      put: {
+        summary: 'Set a league’s hours and closures on a field',
+        description:
+          'A league administrator can narrow availability for that league’s games and practices.',
+        security: [{ bearer: [] }],
+        parameters: [pathId('leagueId'), pathId('fieldId')],
+        requestBody: jsonBody({
+          type: 'object',
+          properties: leagueHourProperties
+        }),
+        responses: leagueHoursResponse
       }
     },
     '/leagues/{leagueId}/schedule-setup': {

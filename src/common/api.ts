@@ -80,6 +80,10 @@ import {
 } from './groupLinks'
 import { asGuests } from './guests'
 import { asCount, asCurrentPlay, asGumboPlay, asIsoTime } from './gumboPlay'
+import {
+  asLeagueFieldWindows,
+  type LeagueFieldWindows
+} from './leagueFieldWindows'
 import { asLocality, type Locality } from './locality'
 import {
   asNodeAccounts,
@@ -4423,6 +4427,17 @@ export interface SponsorRowInput {
   startsAt: string
 }
 
+function leagueHoursResponse(raw: unknown): LeagueFieldWindows {
+  return {
+    ...asObject({ fieldId: asString })(raw),
+    ...asLeagueFieldWindows(raw)
+  }
+}
+
+function leagueHoursPath(leagueId: string, fieldId: string): string {
+  return `/leagues/${encodeURIComponent(leagueId)}/fields/${encodeURIComponent(fieldId)}/league-hours`
+}
+
 export class TeamStationClient {
   private readonly statisticsRequests = new Map<
     string,
@@ -6482,6 +6497,30 @@ export class TeamStationClient {
       `/leagues/${encodeURIComponent(leagueId)}/schedule-setup`,
       asScheduleSetup,
       choice
+    )
+  }
+
+  async leagueFieldHours(
+    leagueId: string,
+    fieldId: string
+  ): Promise<LeagueFieldWindows> {
+    return await this.request(
+      'GET',
+      leagueHoursPath(leagueId, fieldId),
+      leagueHoursResponse
+    )
+  }
+
+  async saveLeagueFieldHours(
+    leagueId: string,
+    fieldId: string,
+    changes: Omit<LeagueFieldWindows, 'fieldId'>
+  ): Promise<LeagueFieldWindows> {
+    return await this.request(
+      'PUT',
+      leagueHoursPath(leagueId, fieldId),
+      leagueHoursResponse,
+      changes
     )
   }
 

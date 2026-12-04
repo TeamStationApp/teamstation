@@ -21,6 +21,11 @@ import {
   seasonScheduleSettings,
   setExhibition
 } from '../scheduler/setup'
+import { refreshFieldWarnings } from '../venues/fieldWarnings'
+import {
+  leagueFieldWindowsOf,
+  saveLeagueFieldWindows
+} from '../venues/leagueFieldWindows'
 
 function actor(req: Request): Actor {
   if (req.actor == null) throw unauthorized()
@@ -114,6 +119,50 @@ export function schedulingSetupRoutes(
       await requireGroupAdmin(db, actor(req), { kind: 'league', id: leagueId })
       const choice = clean(asScheduleSetupChoice, req.body)
       res.json(await saveScheduleSetup(db, leagueId, choice, clock))
+    })
+  )
+  const leagueHoursPath = '/leagues/:leagueId/fields/:fieldId/league-hours'
+  router.get(
+    leagueHoursPath,
+    requireActor,
+    withAsync(async (req, res) => {
+      const leagueId = param(req.params.leagueId)
+      const fieldId = param(req.params.fieldId)
+      await requireGroupAdmin(db, actor(req), { kind: 'league', id: leagueId })
+      const field = await db
+        .selectFrom('venue_fields')
+        .select('id')
+        .where('id', '=', fieldId)
+        .where('deleted_at', 'is', null)
+        .executeTakeFirst()
+      if (field == null) throw notFound()
+      const rows = await leagueFieldWindowsOf(db, leagueId, [fieldId])
+      res.json(
+        rows.get(fieldId) ?? {
+          fieldId,
+          windows: null,
+          blackouts: [],
+          timedBlackouts: []
+        }
+      )
+    })
+  )
+  router.put(
+    leagueHoursPath,
+    requireActor,
+    withAsync(async (req, res) => {
+      const result = await saveLeagueFieldWindows(
+        db,
+        actor(req),
+        param(req.params.leagueId),
+        param(req.params.fieldId),
+        req.body,
+        clock,
+        async (trx, fieldIds) => {
+          await refreshFieldWarnings(trx, fieldIds, clock)
+        }
+      )
+      res.json(result)
     })
   )
   return router
