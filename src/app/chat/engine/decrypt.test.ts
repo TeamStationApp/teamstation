@@ -191,6 +191,98 @@ function fixture(): {
 }
 
 describe('personal conversation rank on this device', () => {
+  it('rechecks the authoritative mention interval after an unblock instead of certifying its older empty cached page', async () => {
+    const { ctx, state, identityKeys } = fixture()
+    const room = state.summary.id
+    const sender = userIdOfGumbo(2)
+    const epochKey = new Uint8Array(32).fill(7)
+    await ctx.keys.update(record => withEpochKey(record, room, 1, epochKey))
+    const id = newMessageId()
+    const kind = 'post'
+    const sealed = sealMessage({
+      conversationId: room,
+      epoch: 1,
+      messageId: id,
+      senderUserId: sender,
+      kind,
+      epochKey,
+      identitySecretKey: identityKeys.secretKey,
+      plaintext: new TextEncoder().encode(
+        JSON.stringify({
+          type: 'text',
+          body: 'Practice',
+          attachments: [],
+          mentions: [ctx.userId]
+        })
+      )
+    })
+    const mention: ChatMessage = {
+      id,
+      conversationId: room,
+      seq: 1,
+      epoch: 1,
+      senderUserId: sender,
+      senderIdentityId: 'cid_sender',
+      kind,
+      targetIds: null,
+      attachmentIds: [],
+      clearedAt: null,
+      createdAt: '2027-03-04T00:00:00Z',
+      nonce: b64(sealed.nonce),
+      ciphertext: b64(sealed.ciphertext),
+      signature: b64(sealed.signature)
+    }
+    ctx.identities = new IdentityCache({
+      chatIdentity: async () => ({
+        id: 'cid_sender',
+        userId: sender,
+        publicKey: b64(identityKeys.publicKey),
+        createdAt: mention.createdAt,
+        replacedAt: null
+      })
+    })
+    let online = true
+    ctx.client = testCachingClient({
+      userId: ctx.userId,
+      fetch: async () => {
+        if (!online) throw new TypeError('Offline')
+        return new Response(
+          JSON.stringify(ctx.memory.blockedUserIds.has(sender) ? [] : [mention])
+        )
+      }
+    })
+    ctx.memory.conversations.set(room, state)
+    state.summary.memberCount = 3
+    const scope = JSON.stringify([ctx.client.baseUrl, room])
+    ctx.memory.blockedUserIds.add(sender)
+    await syncMentionRanks(ctx, state, false)
+    const before = ctx.keys.record.mentionScans?.[scope]
+    expect(before?.through).equals(1)
+    ctx.memory.blockedUserIds.clear()
+    ctx.memory.blockRevision++
+    online = false
+    let failure: unknown
+    try {
+      await syncMentionRanks(ctx, state, false)
+    } catch (error) {
+      failure = error
+    }
+    expect(failure).instanceOf(HttpError)
+    expect(ctx.keys.record.mentionScans?.[scope]).deep.equals(before)
+    expect(
+      await ctx.client.chatMessages(room, { after: 0, before: 2, limit: 50 })
+    ).deep.equals([])
+    online = true
+    await syncMentionRanks(ctx, state, false)
+    expect(ctx.keys.record.mentionRanks?.[scope]?.[sender]).deep.equals({
+      id,
+      sentAt: mention.createdAt
+    })
+    expect(ctx.keys.record.mentionScans?.[scope]?.visibility).not.equals(
+      before?.visibility
+    )
+  })
+
   it('refreshes an already-scanned tab after another tab saves the earned rank of a deleted original', async () => {
     const first = fixture()
     const second = fixture()

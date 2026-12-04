@@ -542,11 +542,15 @@ export async function syncMentionRanks(
   const through = state.summary.lastSeq
   if (after >= through) return false
   while (after < through && current()) {
-    const page = await ctx.client.chatMessages(id, {
-      after,
-      before: through + 1,
-      limit: ctx.pageSize
-    })
+    const page = await ctx.client.chatMessages(
+      id,
+      {
+        after,
+        before: through + 1,
+        limit: ctx.pageSize
+      },
+      true
+    )
     if (!current()) return false
     if (page.some(post => post.epoch > state.epochsAfter))
       await syncEpochs(ctx, id)
