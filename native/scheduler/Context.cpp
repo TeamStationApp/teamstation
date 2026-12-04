@@ -1,6 +1,7 @@
 // The slots and the starting occupancy of a run: slots.ts, context.ts,
 // seasonZones.ts and feasibility.ts.
 #include <algorithm>
+#include <limits>
 #include <set>
 #include <tuple>
 #include <stdexcept>
@@ -41,10 +42,22 @@ std::vector<Interval> hoursOn(const std::vector<WeekdayHours>& hours, int day,
                               const ZoneOffsets& zone) {
   const int weekday = weekdayOf(day);
   std::vector<Interval> out;
-  for (const WeekdayHours& entry : hours)
-    if (entry.weekday == weekday)
-      out.push_back({wallInstant(day, entry.start, zone),
-                     wallInstant(day, entry.end, zone)});
+  const Instant midnight = static_cast<Instant>(day) * kDay;
+  for (const WeekdayHours& entry : hours) {
+    if (entry.weekday != weekday) continue;
+    // Project each span with a constant UTC offset onto the requested wall hours.
+    // This preserves both occurrences of a repeated opening and the gap between them.
+    for (size_t i = 0; i < std::max<size_t>(1, zone.minutes.size()); ++i) {
+      const int offset = zone.minutes.empty() ? 0 : zone.minutes[i];
+      const Instant origin = midnight - offset * kMinute;
+      const Instant from = i == 0 ? std::numeric_limits<Instant>::min() : zone.from[i];
+      const Instant until = i + 1 < zone.from.size() ? zone.from[i + 1]
+                                                     : std::numeric_limits<Instant>::max();
+      const Instant start = std::max(from, origin + entry.start * kMinute);
+      const Instant end = std::min(until, origin + entry.end * kMinute);
+      if (start < end) out.push_back({start, end});
+    }
+  }
   return out;
 }
 
@@ -386,8 +399,9 @@ Occupancy::Occupancy(const RunContext& context) : context_(context) {
   const Input& input = *context.input;
   int64_t id = 0;
   for (const Booking& booking : input.bookings) {
-    const Hold hold{id++, booking.start, booking.end, booking.size, -1};
-    managerHolds(booking.teams, hold, true);
+    const Hold hold{id++, booking.start, booking.end, booking.size, -1,
+                    booking.fieldTimezone};
+    if (booking.holdsManager) managerHolds(booking.teams, hold, true);
     if (booking.managerOnly) continue;
     if (booking.field >= 0) bucketsOf(fields_, booking.field).add(hold);
     for (const int team : booking.teams) bucketsOf(teams_, team).add(hold);
@@ -467,7 +481,8 @@ uint8_t Occupancy::teamAvailability(const SeasonContext& season, int team,
   const auto buckets = teams_.find(team);
   if (buckets != teams_.end())
     for (const Hold& hold : buckets->second.near(slot.start))
-      if (hold.start < slot.end && slot.start < hold.end) return kBusy;
+      if ((hold.fieldTimezone.empty() || hold.fieldTimezone == context_.zoneOf(season, slot.field)) &&
+          hold.start < slot.end && slot.start < hold.end) return kBusy;
   if (season.settings().doubleheaders == Doubleheaders::Never &&
       gamesOn(season, team, slot.point.day) > 0)
     return kBusy;
