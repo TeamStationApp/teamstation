@@ -85,6 +85,32 @@ function spans(input: PracticeInput): string[][] {
   ])
 }
 describe('building weekly team practices', () => {
+  it('rejects an overlong stored preparation before enumerating weeks', () => {
+    const input = setup({ until: addDays(monday, 731) })
+    expect(() => buildPractices(input)).to.throw('731 days')
+    expect(() => practiceConflicts(input, [])).to.throw('731 days')
+  })
+
+  it('fills only the missing weekly practices and rejects placements made stale by another publication', () => {
+    const input = setup({ weekdayPractices: 2, weekendPractices: 1 })
+    const prior = buildPractices(input).practices
+    input.gameDays = { A: [monday] }
+    input.seasons[0].practiceDates = { A: [monday, '2027-02-26', '2027-03-08'] }
+    const remaining = buildPractices(input)
+    expect(remaining.practices).to.have.length(2)
+    expect(remaining.shortfalls).to.deep.equal([])
+    expect(practiceConflicts(input, remaining.practices)).to.deep.equal([])
+    input.seasons[0].practiceDates.A.push('2027-03-04', '2027-03-06')
+    expect(buildPractices(input)).to.deep.equal({
+      practices: [],
+      shortfalls: []
+    })
+    expect(practiceConflicts(input, remaining.practices)).to.deep.equal(
+      remaining.practices.map(p => p.key)
+    )
+    expect(prior).to.have.length(3)
+  })
+
   it('reserves a shared team’s dates separately in each selected season’s time zone', () => {
     const tuesday = '2027-03-02'
     const input = setup({

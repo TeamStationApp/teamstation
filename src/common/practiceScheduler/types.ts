@@ -7,6 +7,8 @@ export interface PracticeInput {
     timezone: string
     settings: PracticeSettings
     teamIds: string[]
+    /** Already scheduled practice dates for each team in this season's time zone. */
+    practiceDates?: Record<string, string[]>
   }>
   fields: Array<{ id: string; name: string; availability: Availability }>
   fieldBusy: Array<Interval & { fieldId: string }>

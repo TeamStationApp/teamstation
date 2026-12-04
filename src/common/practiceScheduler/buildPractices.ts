@@ -206,7 +206,7 @@ export function buildPractices(input: PracticeInput): {
         }
         preferences.set(key, history)
       }
-      let placed = 0
+      let placed = week.scheduled.get(team) ?? 0
       for (; placed < week.wanted; placed++) {
         const slot = chooseSlot(week, team, placed, history, calendar)
         if (slot === undefined) break
@@ -287,7 +287,8 @@ export function practiceConflicts(
       choice.week.part,
       practice.teamId
     ])
-    const count = counts.get(key) ?? 0
+    const count =
+      counts.get(key) ?? choice.week.scheduled.get(practice.teamId) ?? 0
     if (count >= choice.week.wanted) {
       stale.push(practice.key)
       continue

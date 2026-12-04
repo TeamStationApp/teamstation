@@ -7,7 +7,7 @@ import {
   weekdayOf
 } from '../fieldAvailability'
 import { gameCalendarDay } from '../gameTime'
-import type { PracticeBlock } from '../practiceSettings'
+import { checkPracticeHorizon, type PracticeBlock } from '../practiceSettings'
 import { wallInstant } from '../weeklyHours'
 import type { PracticeInput, PracticeShortfall } from './types'
 
@@ -28,6 +28,7 @@ export interface PracticeWeek {
   dates: number
   blackouts: number
   slots: Slot[]
+  scheduled: Map<string, number>
 }
 
 /** Each key owns sorted disjoint intervals. A hold finishing at a start leaves that start free. */
@@ -111,6 +112,7 @@ export function practiceWeeks(
     return open
   }
   for (const season of input.seasons) {
+    checkPracticeHorizon(season.settings.blocks)
     const selected = [...new Set(season.settings.fieldIds)]
       .sort()
       .flatMap(id => {
@@ -136,6 +138,23 @@ export function practiceWeeks(
               ? block.weekdayPractices
               : block.weekendPractices
           if (wanted === 0) continue
+          const first = addDays(weekOf, part === 'weekdays' ? 0 : 5)
+          const last = addDays(weekOf, part === 'weekdays' ? 4 : 6)
+          const scheduled = new Map<string, number>()
+          for (const [teamId, dates] of Object.entries(
+            season.practiceDates ?? {}
+          )) {
+            scheduled.set(
+              teamId,
+              dates.filter(
+                date =>
+                  date >= first &&
+                  date <= last &&
+                  date >= block.from &&
+                  date <= block.until
+              ).length
+            )
+          }
           const week: PracticeWeek = {
             season,
             block,
@@ -144,7 +163,8 @@ export function practiceWeeks(
             wanted,
             dates: 0,
             blackouts: 0,
-            slots: []
+            slots: [],
+            scheduled
           }
           weeks.push(week)
           for (
