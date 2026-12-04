@@ -1,6 +1,7 @@
 import type { TeamStationClient } from '../../../src/common/api'
 import type { FixtureManifest } from '../../core/fixtures'
 import type { HarnessContext } from '../../core/spec'
+import { labelCss } from '../schedule/seasonStages'
 
 /**
  * A scorer on the web scoring screen of a fresh `scoring-game` world, in this
@@ -33,11 +34,50 @@ export interface ScoringRunner {
   sendPitch: (label: string) => Promise<void>
 }
 
+/** The world's first visitor, walked to first base by the seed. */
+const RUNNER = 'Visitor 01'
+
 /** The phone window the web-chromium rows are scored in. */
 export const SCORING_WINDOW = { width: 390, height: 844 }
 
 export const pause = async (ms: number): Promise<void> => {
   await new Promise(resolve => setTimeout(resolve, ms))
+}
+
+/**
+ * Where a tap on the pitch button `label` lands. In a browser the button
+ * itself, by its accessible label: a text match lands on the label inside
+ * it, which has pointer-events none, and maestro-d never finds that
+ * actionable. A phone's browser is read through its hierarchy, by text.
+ */
+export function pitchSelector(
+  surface: string,
+  label: string
+): Record<string, string> {
+  return surface === 'web-chromium'
+    ? { css: labelCss(label) }
+    : { text: `^${label}$` }
+}
+
+const escaped = (text: string): string =>
+  text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+/**
+ * The scoreboard's accessible summary with `name` on `base` ("first base
+ * Visitor 01"): the field itself shows only a short name, which every
+ * visitor shares. Third base ends the summary, so nothing need follow.
+ */
+export function onBase(base: string, name: string): string {
+  return `.* · ${base} base ${escaped(name)}(?: · .*)?`
+}
+
+/**
+ * The field's label for a player: the first name and the last name's
+ * initial, the jersey shown apart ("Visitor 01" reads "Visitor 0").
+ */
+export function fieldLabel(name: string): string {
+  const [first, ...rest] = name.split(' ')
+  return `^${escaped([first, rest.join(' ').charAt(0)].join(' '))}$`
 }
 
 /** The last pitch of a stored at-bat. */
@@ -110,7 +150,7 @@ export async function openScoringRunner(
   }
   const drag = async (point = '39%,44.5%'): Promise<void> => {
     await m.dragAndDrop({
-      from: { text: '^Visitor 01$', index: 0 },
+      from: { text: fieldLabel(RUNNER), index: 0 },
       to: { point },
       holdDuration: 500,
       duration: 1800
@@ -138,7 +178,7 @@ export async function openScoringRunner(
     },
     sendPitch: async label => {
       const before = await actions()
-      await tap(`^${label}$`)
+      await m.tapOn(pitchSelector(ctx.surface, label))
       await wait('pitch persisted', async () => (await actions()) !== before)
       await pause(450)
     }
@@ -146,6 +186,6 @@ export async function openScoringRunner(
   await m.assertVisible({ text: '^Ball$', timeout: 30000 })
   // A fresh game: four balls put the first visitor on first base.
   for (let i = 0; i < 4; i++) await runner.sendPitch('Ball')
-  await m.assertVisible({ text: '^Visitor 01$', timeout: 15000 })
+  await m.assertVisible({ text: onBase('first', RUNNER), timeout: 15000 })
   return runner
 }
