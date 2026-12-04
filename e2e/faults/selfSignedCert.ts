@@ -62,11 +62,15 @@ export interface SelfSignedCert {
   key: string
 }
 
-/** Makes the certificate for `ip`, good from a minute ago for `days`. */
+/**
+ * Makes the certificate for `ip`, good from a minute ago for `days`, its
+ * serial number drawn from `random`.
+ */
 export function selfSignedCert(
   ip = '127.0.0.1',
   days = 30,
-  now = new Date()
+  now = new Date(),
+  random: (size: number) => Buffer = randomBytes
 ): SelfSignedCert {
   if (!isIPv4(ip)) throw new Error(`${ip} is not an IPv4 address`)
   const { publicKey, privateKey } = generateKeyPairSync('ec', {
@@ -75,8 +79,10 @@ export function selfSignedCert(
   const name = sequence(
     der(0x31, sequence(oid('2.5.4.3'), der(0x0c, Buffer.from(ip, 'ascii'))))
   )
-  const serial = randomBytes(16)
-  serial[0] &= 0x7f
+  // A positive INTEGER in its fewest bytes: a first byte of 0x40 to 0x7f,
+  // never 0 (a leading zero DER forbids, "illegal padding") nor a high bit.
+  const serial = random(16)
+  serial[0] = (serial[0] & 0x3f) | 0x40
   const extensions = der(
     0xa3,
     sequence(

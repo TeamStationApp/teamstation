@@ -1,0 +1,23 @@
+/**
+ * The pure part of the membership gate specs (`people/membership/*`):
+ * values in, values out, no page, device or stack.
+ */
+
+/**
+ * The path of the sign-in link in a sign-in e-mail's body
+ * (`/signin/<token>` or `/signin-browser/<token>`), without the server it
+ * names: the scenario opens it on the stack it runs against, as the legacy
+ * module opened the captured link on its own server. `undefined` when the
+ * body holds no such link.
+ */
+export function signInPath(body: string): string | undefined {
+  const found = /https?:\/\/[^\s"'<>]+?(\/signin(?:-browser)?\/[\w-]+)/.exec(
+    body
+  )
+  return found == null ? undefined : found[1]
+}
+
+/** The sign-in code in a sign-in e-mail's subject, or `undefined`. */
+export function signInCodeOf(subject: string): string | undefined {
+  return /^(\d{6}) is your TeamStation sign-in code$/.exec(subject)?.[1]
+}

@@ -24,12 +24,11 @@ export default phoneTabSpec({
     'tap-and-drag': async ctx => {
       const ios = ctx.surface === 'ios-app'
       const chat = ios ? await chatFixture(ctx) : undefined
-      const handset = await openTabBar(
-        ctx,
-        chat == null ? 'member' : 'coach',
-        ios ? 'capsule' : undefined,
-        chat?.person
-      )
+      const handset = await openTabBar(ctx, {
+        role: chat == null ? 'player' : 'coach',
+        renderer: ios ? 'capsule' : undefined,
+        world: chat?.world
+      })
       await handset.assertVisible({ id: 'tab-bar-capsule' })
       if (ios) {
         await handset.assertVisible({ id: 'chat-unread', timeout: 15000 })

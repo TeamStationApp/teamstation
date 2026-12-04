@@ -1,8 +1,11 @@
 import { execFileSync, spawnSync } from 'node:child_process'
-import { copyFileSync, mkdirSync, rmSync } from 'node:fs'
+import { mkdirSync } from 'node:fs'
 
 import { coverageSource } from './coverage-source.mjs'
 
+// The manager and head coach unit gate: the web build, then every changed
+// runtime line the unit suites reach, at 90%. The head-coach browser path is
+// proved end to end by `people/roles/head-coach` through the devops runner.
 const base = process.argv.indexOf('--base')
 const env = {
   ...process.env,
@@ -16,69 +19,46 @@ const env = {
       : process.argv[base + 1]
 }
 mkdirSync('coverage/manager', { recursive: true })
-// The unit and browser counters must come from the same checkout.
-rmSync('coverage/manager/server', { recursive: true, force: true })
-rmSync('coverage/manager/browser.json', { force: true })
-for (const args of [
-  ['src/build.mjs'],
-  ['-r', 'sucrase/register', 'src/app/headCoach.e2e.ts']
-]) {
-  const run = spawnSync(process.execPath, args, {
-    env: {
-      ...env,
-      TS_MANAGER_ARTIFACTS:
-        process.env.TS_MANAGER_ARTIFACTS ?? 'coverage/manager/proof',
-      ...(args[0] === '-r'
-        ? {
-            NODE_V8_COVERAGE: 'coverage/manager/server',
-            TS_MANAGER_BROWSER_COVERAGE: 'coverage/manager/browser.json'
-          }
-        : {})
-    },
-    stdio: 'inherit'
-  })
-  if (run.status !== 0) process.exit(run.status ?? 1)
-}
-for (const mode of ['unit', 'combined']) {
-  const args = ['scripts/auto-scheduler-coverage.mjs']
-  if (mode === 'unit') args.push('--unit')
-  else {
-    args.push('--reuse-unit')
-    env.TS_AUTO_SCHEDULER_BROWSER_COVERAGE = 'coverage/manager/browser.json'
-    env.TS_AUTO_SCHEDULER_SERVER_COVERAGE = 'coverage/manager/server'
-  }
-  const run = spawnSync(process.execPath, args, { env, stdio: 'inherit' })
-  const report = 'coverage/manager/coverage-final.json'
-  if (run.status !== 0) process.exit(run.status ?? 1)
-  if (mode === 'combined') copyFileSync(report, `coverage/manager/${mode}.json`)
-  const check = spawnSync(
-    process.execPath,
-    [
-      'scripts/changed-line-check.cjs',
-      '--base',
-      env.TS_COVERAGE_BASE,
-      '--coverage',
-      `coverage/manager/${mode}.json`,
-      '--ext',
-      '.ts',
-      '--ext',
-      '.tsx',
-      '--min',
-      mode === 'unit' ? '90' : '95',
-      // Only interfaces changed in these two files.
-      '--exclude',
-      'src/common/autoScheduler/types.ts',
-      '--exclude',
-      'src/server/db/database.ts',
-      '--exclude',
-      'src/test',
-      '--exclude',
-      '**/*.test.*',
-      '--exclude',
-      '**/*.e2e.*',
-      'src'
-    ],
-    { stdio: 'inherit' }
-  )
-  if (check.status !== 0) process.exitCode = 1
-}
+const build = spawnSync(process.execPath, ['src/build.mjs'], {
+  env,
+  stdio: 'inherit'
+})
+if (build.status !== 0) process.exit(build.status ?? 1)
+const unit = spawnSync(
+  process.execPath,
+  ['scripts/auto-scheduler-coverage.mjs', '--unit'],
+  { env, stdio: 'inherit' }
+)
+if (unit.status !== 0) process.exit(unit.status ?? 1)
+const check = spawnSync(
+  process.execPath,
+  [
+    'scripts/changed-line-check.cjs',
+    '--base',
+    env.TS_COVERAGE_BASE,
+    '--coverage',
+    'coverage/manager/unit.json',
+    '--ext',
+    '.ts',
+    '--ext',
+    '.tsx',
+    '--min',
+    '90',
+    // A branch that changes no runtime line under src has nothing to gate,
+    // as the suites' own report above says.
+    // Only interfaces changed in these two files.
+    '--exclude',
+    'src/common/autoScheduler/types.ts',
+    '--exclude',
+    'src/server/db/database.ts',
+    '--exclude',
+    'src/test',
+    '--exclude',
+    '**/*.test.*',
+    '--exclude',
+    '**/*.e2e.*',
+    'src'
+  ],
+  { stdio: 'inherit' }
+)
+if (check.status !== 0) process.exitCode = 1
