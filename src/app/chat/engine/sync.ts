@@ -1,4 +1,5 @@
 import type { ChatMessage } from '../../../common/api'
+import { HttpError } from '../../../common/errors'
 import { epochKeyOf, type MentionRank } from '../keyRecord'
 import { ChatEngineError, type EngineContext, isGone } from './context'
 import {
@@ -26,16 +27,42 @@ export async function syncList(
   const pending = [...ctx.memory.conversations.values()]
     .filter(state => state.searchMembershipPending === true)
     .map(state => [state, state.memberRevision] as const)
-  const list = await ctx.client.chatConversations(pending.length > 0)
+  const request = ctx.memory.tick()
+  const fresh = pending.length > 0 || ctx.memory.refused.size > 0
+  let confirmed = fresh
+  const list = await ctx.client
+    .chatConversations(fresh)
+    .catch(async (error: unknown) => {
+      if (
+        ctx.memory.refused.size === 0 ||
+        !(error instanceof HttpError) ||
+        error.code !== 'offline'
+      )
+        throw error
+      // Retain other authorized rooms offline. This fallback can never readmit a room.
+      confirmed = false
+      return await ctx.client.chatConversations()
+    })
+  if (request < ctx.memory.acceptedList) return
   if (revision !== ctx.memory.blockRevision) {
     await syncList(ctx, refreshGroups)
     return
   }
   for (const [state, memberRevision] of pending) {
-    if (state.memberRevision === memberRevision)
+    if (confirmed && state.memberRevision === memberRevision)
       state.searchMembershipPending = false
   }
-  ctx.memory.setList(list, refreshGroups)
+  ctx.memory.acceptedList = request
+  ctx.memory.setList(
+    list.filter(chat => {
+      const refusal = ctx.memory.refused.get(chat.id)
+      if (refusal == null) return true
+      if (!confirmed || refusal > request) return false
+      ctx.memory.refused.delete(chat.id)
+      return true
+    }),
+    refreshGroups
+  )
 }
 
 /**
@@ -322,18 +349,27 @@ function cleared(row: ChatMessage): boolean {
   return row.clearedAt != null || row.ciphertext === ''
 }
 
+function visible(
+  ctx: EngineContext,
+  state: ConversationState,
+  row: ChatMessage
+): boolean {
+  return (
+    row.conversationId === state.summary.id &&
+    row.createdAt >= (state.summary.hiddenBefore ?? '') &&
+    (!ctx.memory.blockedUserIds.has(row.senderUserId) ||
+      row.kind === 'delete' ||
+      row.kind === 'moderatorDelete')
+  )
+}
+
 function keep(
   ctx: EngineContext,
   state: ConversationState,
   envelopes: ChatMessage[]
 ): void {
   for (const envelope of envelopes) {
-    if (
-      ctx.memory.blockedUserIds.has(envelope.senderUserId) &&
-      envelope.kind !== 'delete' &&
-      envelope.kind !== 'moderatorDelete'
-    )
-      continue
+    if (!visible(ctx, state, envelope)) continue
     state.searchOnly?.delete(envelope.seq)
     const old = state.envelopes.get(envelope.seq)
     if (old != null && cleared(old) && !cleared(envelope)) continue
@@ -595,6 +631,42 @@ export async function syncMentionRanks(
   return true
 }
 
+/** Reconcile a change to an unopened chat without fetching the uncached gap
+ * between a retained page and the last observed conversation summary. */
+export async function syncSparseChanges(
+  ctx: EngineContext,
+  state: ConversationState,
+  after: number,
+  through?: number
+): Promise<void> {
+  const id = state.summary.id
+  const policy = ctx.memory.blockRevision
+  const membership = state.memberRevision
+  const current = (): boolean =>
+    ctx.live?.() !== false &&
+    ctx.memory.state(id) === state &&
+    ctx.memory.blockRevision === policy &&
+    state.memberRevision === membership &&
+    state.searchMembershipPending !== true
+  const end = through ?? Infinity
+  while (after < end && current()) {
+    const page = await ctx.client.chatMessages(
+      id,
+      {
+        after,
+        before: through == null ? undefined : through + 1,
+        limit: ctx.pageSize
+      },
+      true
+    )
+    await restoreSearchPages(ctx, state, page, current)
+    if (page.length < ctx.pageSize) break
+    const next = page[page.length - 1].seq
+    if (next <= after) throw new Error('Non-advancing chat history page')
+    after = next
+  }
+}
+
 /**
  * Reads the chat's messages: the latest page on the first look, then
  * every message after the newest read, a page at a time. Answers how many
@@ -603,18 +675,25 @@ export async function syncMentionRanks(
 export async function syncMessages(
   ctx: EngineContext,
   conversationId: string,
-  through?: number
+  through?: number,
+  fresh = false
 ): Promise<number> {
   const state = await stateOf(ctx, conversationId)
+  const fromServer = fresh || state.searchMessagesPending === true
   let arrived = 0
   const revision = ctx.memory.blockRevision
   if (!state.synced) {
-    const page = await ctx.client.chatMessages(conversationId, {
-      before: (through ?? Math.max(state.summary.lastSeq, state.newestSeq)) + 1,
-      limit: ctx.pageSize
-    })
+    const page = await ctx.client.chatMessages(
+      conversationId,
+      {
+        before:
+          (through ?? Math.max(state.summary.lastSeq, state.newestSeq)) + 1,
+        limit: ctx.pageSize
+      },
+      fromServer
+    )
     if (revision !== ctx.memory.blockRevision)
-      return await syncMessages(ctx, conversationId, through)
+      return await syncMessages(ctx, conversationId, through, fromServer)
     keep(ctx, state, page)
     arrived += page.length
     state.hasEarlier = page.length === ctx.pageSize && page[0].seq > 1
@@ -626,12 +705,16 @@ export async function syncMessages(
       state.oldestSeq > state.blockHistoryFloor &&
       state.hasEarlier
     ) {
-      const older = await ctx.client.chatMessages(conversationId, {
-        before: state.oldestSeq,
-        limit: ctx.pageSize
-      })
+      const older = await ctx.client.chatMessages(
+        conversationId,
+        {
+          before: state.oldestSeq,
+          limit: ctx.pageSize
+        },
+        fromServer
+      )
       if (revision !== ctx.memory.blockRevision)
-        return await syncMessages(ctx, conversationId, through)
+        return await syncMessages(ctx, conversationId, through, fromServer)
       keep(ctx, state, older)
       arrived += older.length
       if (older.length > 0) state.oldestSeq = older[0].seq
@@ -640,13 +723,17 @@ export async function syncMessages(
     state.synced = true
   }
   for (;;) {
-    const page = await ctx.client.chatMessages(conversationId, {
-      after: state.newestSeq,
-      before: through == null ? undefined : through + 1,
-      limit: ctx.pageSize
-    })
+    const page = await ctx.client.chatMessages(
+      conversationId,
+      {
+        after: state.newestSeq,
+        before: through == null ? undefined : through + 1,
+        limit: ctx.pageSize
+      },
+      fromServer
+    )
     if (revision !== ctx.memory.blockRevision)
-      return await syncMessages(ctx, conversationId, through)
+      return await syncMessages(ctx, conversationId, through, fromServer)
     keep(ctx, state, page)
     arrived += page.length
     if (page.length > 0) {

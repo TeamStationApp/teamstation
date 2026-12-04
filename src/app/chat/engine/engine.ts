@@ -90,7 +90,8 @@ import {
   syncMembers,
   syncMentionRanks,
   syncMessages,
-  syncReads
+  syncReads,
+  syncSparseChanges
 } from './sync'
 
 /**
@@ -302,11 +303,14 @@ const thumbnailKey = (ref: AttachmentRef): string =>
 export class ChatEngine {
   /** Where the device stands; `idle` until `start()`. */
   status: 'idle' | Enrolment['state'] = 'idle'
-  private readonly memory = new ChatMemory(state => {
-    if (this.options.trackGroupMentions !== true) return
-    this.discardRoster(state)
-    this.want(state.summary.id, ['members'])
-  })
+  private readonly memory = new ChatMemory(
+    state => {
+      if (this.options.trackGroupMentions !== true) return
+      this.discardRoster(state)
+      this.want(state.summary.id, ['members'])
+    },
+    () => this.options.trackGroupMentions === true
+  )
 
   private readonly options: ChatEngineOptions
   private readonly identities: IdentityCache
@@ -590,8 +594,15 @@ export class ChatEngine {
         { client: this.options.client, memory: this.memory },
         history
       )
-      if (this.options.trackGroupMentions === true)
+      if (this.options.trackGroupMentions === true) {
+        for (const state of this.memory.conversations.values()) {
+          if (state.searchMessagesPending !== true) continue
+          if (this.active.has(state.summary.id))
+            this.want(state.summary.id, ['messages'])
+          else this.catchUpCachedHistory(state)
+        }
         this.memory.emit({ type: 'conversations' })
+      }
       for (const state of this.memory.conversations.values()) {
         const members = state.members
         if (
@@ -685,21 +696,8 @@ export class ChatEngine {
         })
       }
     }
-    for (const state of this.memory.conversations.values()) {
+    for (const state of this.memory.conversations.values())
       this.catchUpMentions(state.summary.id, history)
-      if (
-        this.options.trackGroupMentions === true &&
-        state.envelopes.size > 0 &&
-        (state.searchMessagesPending === true ||
-          state.summary.lastSeq >
-            Math.max(state.newestSeq, state.searchCheckedThrough ?? 0))
-      ) {
-        state.searchMessagesPending = true
-        if (this.active.has(state.summary.id))
-          this.want(state.summary.id, ['messages'])
-        else this.catchUpCachedHistory(state)
-      }
-    }
     const ctx = this.context
     if (
       history &&
@@ -734,18 +732,28 @@ export class ChatEngine {
           return
         const revision = state.searchMessageRevision
         const memberRevision = state.memberRevision
+        const blockRevision = this.memory.blockRevision
         const through = Math.max(
           state.summary.lastSeq,
           state.searchHintThrough ?? 0
         )
+        const after = state.searchCheckedThrough ?? state.newestSeq
+        const until = through > after ? through : undefined
         try {
-          await syncMessages(this.ctx, id, through)
+          if (!state.synced && state.searchCheckedThrough != null) {
+            await syncSparseChanges(this.ctx, state, after, until)
+          } else await syncMessages(this.ctx, id, until, true)
         } catch (error) {
           this.backgroundReadFailed(state, error, memberRevision)
           return
         }
-        if (revision === state.searchMessageRevision) {
-          state.searchCheckedThrough = through
+        if (
+          revision === state.searchMessageRevision &&
+          memberRevision === state.memberRevision &&
+          blockRevision === this.memory.blockRevision &&
+          this.memory.state(id) === state
+        ) {
+          state.searchCheckedThrough = Math.max(through, state.newestSeq)
           state.searchMessagesPending = false
         }
         this.memory.emit({ type: 'conversation', conversationId: id })
@@ -754,6 +762,10 @@ export class ChatEngine {
   }
 
   private forgetConversation(id: string): void {
+    if (this.options.trackGroupMentions === true) {
+      this.memory.refused.set(id, this.memory.tick())
+      this.options.client.noteChatAccessRefused?.(this.options.userId, id)
+    }
     this.memory.conversations.delete(id)
     this.personalPins.delete(id)
     this.previewVersions.delete(id)
@@ -967,6 +979,7 @@ export class ChatEngine {
             ctx.userId,
             state.summary.id
           )
+          if (current()) state.searchCheckedThrough ??= state.summary.lastSeq
           if (await restoreSearchPages(ctx, state, pages, current))
             this.memory.emit({
               type: 'conversation',
@@ -1240,6 +1253,8 @@ export class ChatEngine {
     holders.add(holder)
     this.active.set(conversationId, holders)
     let opened: ConversationView
+    const original = this.memory.state(conversationId)
+    const membership = original?.memberRevision
     try {
       if (this.blockPolicyPending) await this.refresh()
       opened = await this.serial(conversationId, async () => {
@@ -1254,7 +1269,11 @@ export class ChatEngine {
         return this.mustView(conversationId)
       })
     } catch (error) {
-      if (isGone(error)) this.active.delete(conversationId)
+      if (isGone(error)) {
+        if (this.options.trackGroupMentions === true && original != null)
+          this.backgroundReadFailed(original, error, membership)
+        else this.active.delete(conversationId)
+      }
       throw error
     }
     this.memory.emit({ type: 'conversation', conversationId })
@@ -2316,6 +2335,8 @@ export class ChatEngine {
     parts: Set<Part>
   ): Promise<void> {
     const ctx = this.ctx
+    const original = this.memory.state(conversationId)
+    const memberRevision = original?.memberRevision
     try {
       if (parts.has('members')) {
         await syncMembers(ctx, conversationId)
@@ -2325,8 +2346,16 @@ export class ChatEngine {
       if (parts.has('messages')) {
         const state = this.memory.state(conversationId)
         const revision = state?.searchMessageRevision
-        const through = state?.summary.lastSeq
-        await syncMessages(ctx, conversationId)
+        const through = Math.max(
+          state?.summary.lastSeq ?? 0,
+          state?.searchHintThrough ?? 0
+        )
+        await syncMessages(
+          ctx,
+          conversationId,
+          undefined,
+          state?.searchMessagesPending === true
+        )
         if (state != null && state.searchMessageRevision === revision) {
           state.searchMessagesPending = false
           state.searchCheckedThrough = through
@@ -2337,7 +2366,11 @@ export class ChatEngine {
       if (parts.has('reads')) await syncReads(ctx, conversationId)
     } catch (error) {
       if (!isGone(error)) throw error
-      // Removed from the chat: it leaves the list, and nothing reads it.
+      if (
+        this.memory.state(conversationId) !== original ||
+        original?.memberRevision !== memberRevision
+      )
+        return
       this.forgetConversation(conversationId)
       this.memory.emit({ type: 'conversations' })
     }

@@ -144,12 +144,16 @@ export function newConversationState(
 
 export class ChatMemory {
   constructor(
-    private readonly refreshRoster?: (state: ConversationState) => void
+    private readonly refreshRoster?: (state: ConversationState) => void,
+    private readonly tracksSearch?: () => boolean
   ) {}
 
   blocks: ChatBlock[] = []
   blockedUserIds = new Set<string>()
   blockRevision = 0
+  /** A list started before a refusal cannot restore that membership. */
+  readonly refused = new Map<string, number>()
+  acceptedList = 0
 
   /** In the server's order. */
   readonly conversations = new Map<string, ConversationState>()
@@ -195,6 +199,21 @@ export class ChatMemory {
                 person.left !== next.left
               )
             })))
+      if (
+        this.tracksSearch?.() === true &&
+        retained != null &&
+        retained.envelopes.size > 0 &&
+        summary.lastSeq >
+          Math.max(
+            old.lastSeq,
+            state.searchCheckedThrough ?? 0,
+            state.newestSeq
+          )
+      ) {
+        state.searchCheckedThrough ??= Math.max(old.lastSeq, state.newestSeq)
+        state.searchMessageRevision = (state.searchMessageRevision ?? 0) + 1
+        state.searchMessagesPending = true
+      }
       state.summary = summary
       state.summaryTick = this.tick()
       this.conversations.set(summary.id, state)

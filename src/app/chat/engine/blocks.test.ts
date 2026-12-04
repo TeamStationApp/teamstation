@@ -82,6 +82,35 @@ function fixture(trackGroupMentions = false): {
     memory: (engine as unknown as { memory: ChatMemory }).memory
   }
 }
+function installContext(
+  f: ReturnType<typeof fixture>,
+  client: EngineContext['client'] = f.client
+): EngineContext {
+  const ctx: EngineContext = {
+    client,
+    memory: f.memory,
+    userId: me,
+    pageSize: 50,
+    keys: new KeyHolder(
+      {
+        load: async () => undefined,
+        save: async () => {},
+        exists: async () => false,
+        wipe: async () => {}
+      },
+      newRecord(me, 'cdv_fixture', newDeviceKeys())
+    ),
+    identities: new IdentityCache(client),
+    refreshKeys: async () => {}
+  }
+  Object.assign(f.engine, {
+    context: ctx,
+    status: 'ready',
+    blockPolicyPending: false
+  })
+  return ctx
+}
+
 function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
   let complete!: (value: T) => void
   const promise = new Promise<T>(resolve => {
@@ -598,6 +627,223 @@ describe('web chat member visibility across updates', () => {
       await f.engine.refresh()
       expect(f.engine.chatSearchSource().conversations).length(1)
     } finally {
+      f.engine.stop()
+    }
+  })
+
+  it('keeps a refused room out of an older in-flight list and a later offline fallback until readmission', async () => {
+    const f = fixture(true)
+    const [room] = await f.client.chatConversations()
+    const other = { ...room, id: 'cnv_other' }
+    f.memory.setList([room, other])
+    Object.assign(f.engine, { blockPolicyPending: false })
+    const old = deferred<ChatConversation[]>()
+    f.client.chatConversations = async () => await old.promise
+    const pending = syncList({ client: f.client, memory: f.memory })
+    f.client.chatMembers = async id => {
+      if (id === room.id) throw new HttpError('notFound', 'Membership ended')
+      return []
+    }
+    f.engine.prepareSearchMembers()
+    await new Promise<void>(resolve => setImmediate(resolve))
+    // A later read of the other room still succeeds.
+    old.resolve([room, other])
+    await pending
+    expect(f.memory.state(room.id)).equals(undefined)
+    let online = false
+    f.client.chatConversations = async fresh => {
+      if (fresh === true && !online)
+        throw new HttpError('offline', 'Disconnected')
+      return [room, other]
+    }
+    await syncList({ client: f.client, memory: f.memory })
+    expect(f.memory.state(room.id)).equals(undefined)
+    online = true
+    await syncList({ client: f.client, memory: f.memory })
+    expect(f.memory.state(room.id)).not.equals(undefined)
+    installContext(f)
+    let denied: unknown
+    try {
+      await f.engine.open(room.id)
+    } catch (error) {
+      denied = error
+    }
+    expect(denied).instanceOf(HttpError)
+    expect(f.memory.state(room.id)).equals(undefined)
+    f.engine.stop()
+  })
+
+  it('leaves a hinted active message hidden after a cache-only empty tail until the deletion arrives', async () => {
+    const f = fixture(true)
+    const [room] = await f.client.chatConversations()
+    f.memory.setList([room])
+    const state = f.memory.state(room.id)!
+    const held = envelope(1, peer)
+    state.envelopes.set(1, held)
+    state.opened.set(held.id, {
+      status: 'ok',
+      replacedIdentity: false,
+      content: {
+        type: 'text',
+        body: 'Practice lineup',
+        mentions: [],
+        attachments: []
+      }
+    })
+    state.newestSeq = state.oldestSeq = 1
+    state.synced = true
+    state.epochsAfter = 1
+    const deletion = envelope(2, peer, 'delete', [held.id])
+    let answer: ChatMessage[] | undefined = []
+    const client = testCachingClient({
+      userId: me,
+      fetch: async () => {
+        if (answer == null) throw new TypeError('Offline')
+        return new Response(JSON.stringify(answer))
+      }
+    })
+    installContext(f, client)
+    const sync = f.engine as unknown as {
+      syncParts: (id: string, parts: Set<'messages'>) => Promise<void>
+    }
+    const matches = (): number =>
+      searchCachedChats(f.engine.chatSearchSource().conversations, 'Practice')
+        .length
+    await client.chatMessages(room.id, { after: 1, limit: 50 })
+    expect(matches()).equals(1)
+    state.searchMessagesPending = true
+    state.searchHintThrough = 2
+    answer = undefined
+    let error: unknown
+    try {
+      await sync.syncParts(room.id, new Set(['messages']))
+    } catch (e) {
+      error = e
+    }
+    expect(error).instanceOf(HttpError)
+    expect(matches()).equals(0)
+    expect(
+      await client.chatMessages(room.id, { after: 1, limit: 50 })
+    ).deep.equals([])
+    answer = [deletion]
+    await sync.syncParts(room.id, new Set(['messages']))
+    expect(matches()).equals(0)
+    expect(state.searchMessagesPending).equals(false)
+    f.engine.stop()
+  })
+
+  it('keeps pages read under an earlier cutoff out of the open conversation when offline', async () => {
+    const f = fixture(true)
+    const [room] = await f.client.chatConversations()
+    const held = envelope(1, peer)
+    const newer = { ...envelope(2, peer), createdAt: '2027-02-01T00:00:00Z' }
+    const summary = { ...room, lastSeq: 2, hiddenBefore: newer.createdAt }
+    let online = true
+    const client = testCachingClient({
+      userId: me,
+      fetch: async url => {
+        if (!online) throw new TypeError('Offline')
+        return new Response(
+          JSON.stringify(
+            (typeof url === 'string'
+              ? url
+              : url instanceof URL
+                ? url.href
+                : url.url
+            ).includes('after=')
+              ? []
+              : [held, newer]
+          )
+        )
+      }
+    })
+    await client.chatMessages(room.id, { before: 3, limit: 50 })
+    await client.chatMessages(room.id, { after: 2, limit: 50 })
+    online = false
+    f.memory.setList([summary])
+    const state = f.memory.state(room.id)!
+    const ctx = installContext(f, client)
+    await syncMessages(ctx, room.id)
+    expect([...state.envelopes.keys()]).deep.equals([2])
+    f.engine.stop()
+  })
+
+  it('reconciles a newer sparse room before an unrelated roster finishes, without fetching an uncached gap on either relist', async () => {
+    const f = fixture(true)
+    const [room] = await f.client.chatConversations()
+    const group = { ...room, lastSeq: 50 }
+    const dm = {
+      ...group,
+      id: 'cnv_other',
+      kind: 'dm' as const,
+      memberCount: 2
+    }
+    f.memory.setList([group, dm])
+    const held = { ...envelope(2, peer), ciphertext: 'cached', epoch: 1 }
+    const state = f.memory.state(room.id)!
+    state.searchOnly = new Set([held.seq])
+    state.envelopes.set(held.seq, held)
+    state.opened.set(held.id, {
+      status: 'ok',
+      replacedIdentity: false,
+      content: {
+        type: 'text',
+        body: 'Practice lineup',
+        mentions: [],
+        attachments: []
+      }
+    })
+    state.searchCheckedThrough = 50
+    installContext(f)
+    const rank = (): number =>
+      searchCachedChats(
+        f.engine.chatSearchSource().conversations,
+        'Practice lineup'
+      ).length
+    const reads: Array<{ after?: number; before?: number }> = []
+    f.client.chatMessages = async (_id, page = {}, fresh) => {
+      reads.push(page)
+      expect(fresh).equals(true)
+      return [envelope(51, peer, 'delete', [held.id])]
+    }
+    const roster = deferred<boolean>()
+    const changed = deferred<boolean>()
+    const entered = deferred<boolean>()
+    let delay = false
+    f.client.chatConversations = async () => [group, dm]
+    f.client.chatMembers = async () => {
+      if (delay) {
+        entered.resolve(true)
+        await roster.promise
+      }
+      return [member(peer, 'Peer')]
+    }
+    f.engine.subscribe(event => {
+      if (
+        event.type === 'conversation' &&
+        event.conversationId === room.id &&
+        state.searchMessagesPending === false
+      )
+        changed.resolve(true)
+    })
+    try {
+      await f.engine.refresh()
+      await f.engine.idle()
+      expect(rank()).equals(1)
+      expect(reads).deep.equals([])
+      f.client.chatConversations = async () => [{ ...group, lastSeq: 51 }, dm]
+      delay = true
+      const refresh = f.engine.refresh()
+      await entered.promise
+      expect(rank()).equals(0)
+      await changed.promise
+      expect(rank()).equals(0)
+      expect(reads).deep.equals([{ after: 50, before: 52, limit: 50 }])
+      expect(state.newestSeq).equals(0)
+      roster.resolve(true)
+      await refresh
+    } finally {
+      roster.resolve(true)
       f.engine.stop()
     }
   })
