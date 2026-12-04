@@ -199,6 +199,7 @@ The following table groups the published API contract by path and method. A cell
 | `/games/{gameId}` | — | GET | — |
 | `/games/{gameId}/box-score` | — | GET | — |
 | `/games/{gameId}/dj` | GET | — | — |
+| `/games/{gameId}/division` | GET, PUT | — | — |
 | `/games/{gameId}/events` | — | GET, POST, PATCH | — |
 | `/games/{gameId}/field` | PUT | — | — |
 | `/games/{gameId}/guest-players` | POST | — | — |
@@ -415,4 +416,4 @@ The following table groups the published API contract by path and method. A cell
 | `/videos/{videoId}/highlights` | — | GET | — |
 | `/videos/{videoId}/wall-timeline` | GET | — | — |
 
-The published document contains 351 method/path operations on 291 paths. The messaging reach and proxy reads resolve affiliations and share the aggregate tier. Saving umpire division priority can process 500 divisions and rebuild the requirements response, so it uses the expensive tier. Copying a season's divisions makes a division and its schedule settings for each division it copies, and sorting a season's divisions rewrites the same league division order, so both use the expensive tier too. The two raw sponsor uploads, a league's sponsor media and the node's sample video of up to 120 MB, store and probe their files, so they use the expensive tier too. These classifications come from the handlers. The source scan also found ordinary GETs for player names, playback, stills and HLS files, and an aggregate GET for the API document itself. OAuth interaction and provider requests use the ordinary budget in addition to their dedicated limits. The scoreboard dashboard supports both an ordinary HTTP read and an aggregate WebSocket upgrade.
+The published document contains 353 method/path operations on 292 paths. The messaging reach and proxy reads resolve affiliations and share the aggregate tier. Saving umpire division priority can process 500 divisions and rebuild the requirements response, so it uses the expensive tier. Copying a season's divisions makes a division and its schedule settings for each division it copies, and sorting a season's divisions rewrites the same league division order, so both use the expensive tier too. The two raw sponsor uploads, a league's sponsor media and the node's sample video of up to 120 MB, store and probe their files, so they use the expensive tier too. These classifications come from the handlers. The source scan also found ordinary GETs for player names, playback, stills and HLS files, and an aggregate GET for the API document itself. OAuth interaction and provider requests use the ordinary budget in addition to their dedicated limits. The scoreboard dashboard supports both an ordinary HTTP read and an aggregate WebSocket upgrade.
