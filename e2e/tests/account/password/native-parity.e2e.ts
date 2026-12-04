@@ -124,7 +124,16 @@ async function enter(
   await m.tapOn({ text: label })
   await m.eraseText({ characters: 100 })
   if (how === 'pasted') {
-    await m.setClipboard({ text: value })
+    try {
+      await m.setClipboard({ text: value })
+    } catch (error) {
+      // maestro-d sets a device's clipboard only through a helper app (L27).
+      if (/helper app|not supported via WDA/.test(String(error)))
+        throw new BlockedError(
+          "lane 0: L27 (maestro-d can't set a physical iPhone's clipboard yet)"
+        )
+      throw error
+    }
     await m.pasteText()
   } else {
     await m.inputText({ text: value })
@@ -216,6 +225,25 @@ async function parity(
     throw new BlockedError(
       `inconclusive for ${inconclusive.join(', ')}: their records matched no candidate encoding twice\n${table}`
     )
+  expect(
+    rows.filter(row => {
+      const id = row.split(' | ')[0].slice(2)
+      return !row.endsWith(`| ${expectedForm(id, how)} |`)
+    }),
+    `vectors the phone hashed in another form than every client does:\n${table}`
+  ).deep.equals([])
+}
+
+/**
+ * The form every client hashes for a vector: its NFC form. Typed, an emoji
+ * never reaches an iOS secure field (it has no emoji keyboard, and the
+ * driver's keys cannot put one there), so a typed emoji vector is saved with
+ * the emoji dropped; that is entry, which the pasted variant covers.
+ */
+function expectedForm(id: string, how: 'pasted' | 'typed'): string {
+  const vector = PASSWORD_VECTORS.find(v => v.id === id)!
+  const emoji = /\p{Extended_Pictographic}/u.test(vector.password)
+  return how === 'typed' && emoji ? 'NFC, emoji dropped' : 'NFC, emoji kept'
 }
 
 export default defineHarness({

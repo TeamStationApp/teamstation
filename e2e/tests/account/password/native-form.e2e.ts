@@ -93,19 +93,79 @@ async function signsInWith(
   password: string
 ): Promise<void> {
   const { TeamStationClient } = await import('../../../../src/common/api')
-  const { passwordBytes } =
+  const { legacyPasswordBytes, passwordBytes } =
     await import('../../../../src/common/passwordProtocol')
   const { nativeArgon } = await import('../../../../src/server/auth/passwords')
   const client = new TeamStationClient({
     baseUrl: `${ctx.stack.origin.replace(/\/+$/, '')}/api/v1`,
-    passwordKdf: async (value: string, parameters: any) =>
-      await nativeArgon(passwordBytes(value), parameters)
+    passwordKdf: async (value, parameters, options) =>
+      await nativeArgon(
+        options?.asGiven === true
+          ? legacyPasswordBytes(value)
+          : passwordBytes(value),
+        parameters
+      )
   })
   const session = await retryWhileBusy(
     'signing in with the password set on the phone',
     async () => await client.signInWithPassword(player.email, password)
   )
   expect(session.user.id).equals(player.userId)
+}
+
+/** Puts `value` in a field by pasting it, which needs the device's clipboard. */
+async function paste(m: any, label: string, value: string): Promise<void> {
+  await m.tapOn({ text: label })
+  await m.eraseText({ characters: 100 })
+  try {
+    await m.setClipboard({ text: value })
+  } catch (error) {
+    // maestro-d sets a physical iPhone's clipboard only through a helper app (L27).
+    if (/helper app|not supported via WDA/.test(String(error)))
+      throw new BlockedError(
+        "lane 0: L27 (maestro-d can't set a physical iPhone's clipboard yet)"
+      )
+    throw error
+  }
+  await m.pasteText()
+  await m.hideKeyboard()
+}
+
+/**
+ * Sets a non-ASCII `password` on the phone (its requirements checked in the
+ * phone's own JavaScript runtime), then signs in with it from this process,
+ * hashing as Node does: the phone's native hash and Node's agree.
+ */
+async function unicodeRow(
+  ctx: HarnessContext,
+  password: string,
+  how: 'typed' | 'pasted'
+): Promise<void> {
+  const { m, player } = await openPasswordForm(ctx)
+  const enter = how === 'typed' ? fill : paste
+  await enter(m, 'New password', password)
+  await enter(m, 'Confirm new password', password)
+  await ctx.checkpoint('unicode-requirements', {
+    expect: [
+      { text: 'At least 8 characters: Complete' },
+      { text: 'An uppercase letter: Complete' },
+      { text: 'A lowercase letter: Complete' },
+      { text: 'A number: Complete' },
+      { text: '✓ Passwords match' },
+      { text: 'Use at most 1024 UTF-8 bytes.', absent: true }
+    ]
+  })
+  await m.scrollUntilVisible({
+    element: { text: 'Save password' },
+    direction: 'DOWN'
+  })
+  await m.tapOn({ text: 'Save password' })
+  await ctx.checkpoint('unicode-saved', {
+    expect: [{ text: 'Password saved', timeout: 30000 }],
+    readBack: async () => {
+      await signsInWith(ctx, player, password)
+    }
+  })
 }
 
 const DEVICES = {
@@ -134,6 +194,7 @@ export default defineHarness({
     'src/app/screens/AccountScreen.tsx',
     'src/app/components/NewPasswordFields.tsx',
     'src/app/platform/passwordKdf.native.ts',
+    'src/app/platform/passwordKdfNative.ts',
     'src/common/passwordCalibration.ts',
     'src/common/passwordProtocol.ts'
   ],
@@ -182,49 +243,15 @@ export default defineHarness({
         }
       })
     },
+    // An accented password, typed: an iOS secure field takes the accent
+    // (composed as it is typed) but not an emoji, which has no key there.
     'unicode-password': async ctx => {
-      // The old benchmark's vector: its requirements in the phone's own
-      // JavaScript runtime, and its hash, native on the phone, matching Node's.
-      const password = 'Argon2 parity: é😀'
-      const { m, player } = await openPasswordForm(ctx)
-      await fill(m, 'New password', password)
-      await fill(m, 'Confirm new password', password)
-      await ctx.checkpoint('unicode-requirements', {
-        expect: [
-          { text: 'At least 8 characters: Complete' },
-          { text: 'An uppercase letter: Complete' },
-          { text: 'A lowercase letter: Complete' },
-          { text: 'A number: Complete' },
-          { text: '✓ Passwords match' },
-          { text: 'Use at most 1024 UTF-8 bytes.', absent: true }
-        ]
-      })
-      await m.scrollUntilVisible({
-        element: { text: 'Save password' },
-        direction: 'DOWN'
-      })
-      await m.tapOn({ text: 'Save password' })
-      await ctx.checkpoint('unicode-saved', {
-        expect: [{ text: 'Password saved', timeout: 30000 }],
-        readBack: async () => {
-          try {
-            await signsInWith(ctx, player, password)
-          } catch (error) {
-            // passwordBytes hashes code points as given, with no
-            // normalization: a phone that typed é decomposed (NFD) saved
-            // other bytes than the composed é (NFC) sent here.
-            const decomposed = password.normalize('NFD')
-            const signsInDecomposed = await signsInWith(ctx, player, decomposed)
-              .then(() => true)
-              .catch(() => false)
-            if (signsInDecomposed)
-              throw new Error(
-                'the phone saved the password with é decomposed (NFD, U+0065 U+0301), not composed (NFC, U+00E9) as sent here: passwordBytes does not normalize, so the composed password cannot sign in'
-              )
-            throw error
-          }
-        }
-      })
+      await unicodeRow(ctx, 'Argon2 parity: \u00e9', 'typed')
+    },
+    // The old benchmark's vector, emoji included, pasted: the only way an
+    // emoji reaches a secure field.
+    'unicode-password-pasted': async ctx => {
+      await unicodeRow(ctx, 'Argon2 parity: \u00e9\u{1F600}', 'pasted')
     },
     'preparing-while-typing': async ctx => {
       // The form calibrates the device's costs as it opens: the line shows
