@@ -218,6 +218,13 @@ export function named(nodes: Node[], label: string): Node | undefined {
 /** The roster sheet's footer, drawn over the foot of the list it saves. */
 export const ROSTER_FOOTER = 'Save Rosters'
 
+/**
+ * The foot a phone browser's control must clear once Safari 27 has collapsed
+ * its bottom toolbar out of the tree while the page scrolled: the slim bar it
+ * leaves and the home indicator under it.
+ */
+export const SAFARI_COLLAPSED_FOOT = 60
+
 /** A field only the player form has: open, it covers the roster footer. */
 const PLAYER_FORM = 'First Name'
 
@@ -460,6 +467,9 @@ export function scorerOn(
     label: string,
     { top = 80, foot, x = 0.65 }: Clearance = {}
   ): Promise<void> => {
+    // Where the control was before the last swipe: a swipe that leaves it
+    // there found the page at its end.
+    let before: string | undefined
     for (let attempt = 0; attempt < 8; attempt++) {
       const all = flat((await m.hierarchy()) as Node)
       const page = pageOf(all)
@@ -478,6 +488,23 @@ export function scorerOn(
         target.y + target.height <= limit
       )
         return
+      // In a phone browser with no toolbar in the tree (Safari 27 collapsed
+      // it while the page scrolled) and a page at its end, the fixed
+      // allowance can hold a control at the form's foot forever: it is clear
+      // once it clears the collapsed bar, and the roster footer when shown.
+      const where = target == null ? undefined : JSON.stringify(target)
+      if (
+        phoneBrowser &&
+        chrome == null &&
+        foot == null &&
+        target != null &&
+        where === before &&
+        target.y >= top &&
+        target.y + target.height <=
+          clearFoot(page, window, label, native, SAFARI_COLLAPSED_FOOT)
+      )
+        return
+      before = where
       // The swipe starts above the limit, so a footer never takes it, and
       // runs back down when the control is above the top. Points in the
       // hierarchy's units: maestro-d reads a `start` string as shares.

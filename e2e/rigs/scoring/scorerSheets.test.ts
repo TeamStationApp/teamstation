@@ -326,6 +326,86 @@ describe('scorerSheets', function () {
     ])
   })
 
+  it("takes a control at a phone page's foot once swipes stop moving it, with Safari 27's toolbar collapsed out of the tree", async function () {
+    // Safari 27 collapses its bottom toolbar while the page scrolls, so no
+    // toolbar node gives its top; the form is at its end and cannot scroll.
+    const page: Node = {
+      type: 'WebView',
+      children: [
+        { text: 'First Name', bounds: box(24, 300, 345, 40) },
+        { text: 'Create Placeholder Player', bounds: box(24, 700, 345, 45) }
+      ]
+    }
+    const shown: Node = {
+      type: 'Window',
+      bounds: box(0, 0, 393, 852),
+      children: [page]
+    }
+    const { m, steps } = device([shown])
+    const s = scorerOn(
+      m,
+      'web-safari-ios',
+      'https://stack.example.test',
+      artifact
+    )
+    // Over the fixed allowance (852 - 110 = 742), yet clear of the bar
+    // Safari collapsed: one swipe learns it no longer moves, not eight.
+    await s.reach('Create Placeholder Player')
+    expect(steps.filter(row => row[0] === 'swipe')).has.length(1)
+    // One the collapsed bar still covers is never taken for clear.
+    const covered: Node = {
+      type: 'Window',
+      bounds: box(0, 0, 393, 852),
+      children: [
+        {
+          type: 'WebView',
+          children: [
+            { text: 'First Name', bounds: box(24, 300, 345, 40) },
+            { text: 'Create Placeholder Player', bounds: box(24, 780, 345, 45) }
+          ]
+        }
+      ]
+    }
+    const low = scorerOn(
+      device([covered]).m,
+      'web-safari-ios',
+      'https://stack.example.test',
+      artifact
+    )
+    await expectThrow(
+      low.reach('Create Placeholder Player'),
+      'Create Placeholder Player never came clear on screen'
+    )
+    // Nor one under the roster sheet's footer, whatever the collapsed bar.
+    const footed: Node = {
+      type: 'Window',
+      bounds: box(0, 0, 393, 852),
+      children: [
+        {
+          type: 'WebView',
+          children: [
+            { text: 'Create Player', bounds: box(24, 700, 345, 45) },
+            {
+              text: 'Save Rosters',
+              type: 'Button',
+              bounds: box(232, 690, 145, 36)
+            }
+          ]
+        }
+      ]
+    }
+    const under = scorerOn(
+      device([footed]).m,
+      'web-safari-ios',
+      'https://stack.example.test',
+      artifact
+    )
+    await expectThrow(
+      under.reach('Create Player'),
+      'Create Player never came clear on screen'
+    )
+  })
+
   it("never presses Safari's own Back for a page's Back the page has not drawn", async function () {
     const page: Node = {
       type: 'WebView',
