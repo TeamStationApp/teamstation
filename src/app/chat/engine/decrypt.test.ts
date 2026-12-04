@@ -69,7 +69,6 @@ import {
   newConversationState
 } from './store'
 import {
-  loadEarlier,
   openPending,
   restoreSearchPages,
   syncEpochs,
@@ -190,6 +189,92 @@ function fixture(): {
     }
   }
   return { state, ctx, identityKeys }
+}
+
+function signedPage(
+  ctx: EngineContext,
+  identityKeys: ReturnType<typeof newIdentityKey>,
+  epochKey: Uint8Array
+): (seq: number, body: string, targetId?: string) => ChatMessage {
+  const room = 'cnv_test'
+  return (seq: number, body: string, targetId?: string): ChatMessage => {
+    const id = newMessageId()
+    const kind = targetId == null ? 'post' : 'edit'
+    const content: ChatContent =
+      targetId == null
+        ? { type: 'text', body, mentions: [], attachments: [] }
+        : { type: 'edit', body, mentions: [], targetId }
+    const sealed = sealMessage({
+      conversationId: room,
+      epoch: 1,
+      messageId: id,
+      senderUserId: ctx.userId,
+      kind,
+      epochKey,
+      identitySecretKey: identityKeys.secretKey,
+      plaintext: new TextEncoder().encode(JSON.stringify(content))
+    })
+    return {
+      id,
+      conversationId: room,
+      seq,
+      epoch: 1,
+      senderUserId: ctx.userId,
+      senderIdentityId: 'cid_test',
+      kind,
+      targetIds: null,
+      attachmentIds: [],
+      createdAt: new Date(Date.UTC(2027, 0, seq)).toISOString(),
+      clearedAt: null,
+      nonce: b64(sealed.nonce),
+      ciphertext: b64(sealed.ciphertext),
+      signature: b64(sealed.signature)
+    }
+  }
+}
+
+function searchEngine(ctx: EngineContext): ChatEngine {
+  const client = ctx.client
+  const engine = new ChatEngine({
+    userId: ctx.userId,
+    client,
+    trackGroupMentions: true,
+    device: { platform: 'web', name: 'Fixture' },
+    store: {
+      load: async () => ctx.keys.record,
+      exists: async () => true,
+      save: async () => {},
+      wipe: async () => {}
+    }
+  })
+  Object.assign(engine, {
+    status: 'ready',
+    context: ctx,
+    memory: ctx.memory,
+    blockPolicyPending: false
+  })
+  return engine
+}
+
+async function savedSearchChat(): Promise<{
+  ctx: EngineContext
+  state: ConversationState
+  room: string
+  engine: ChatEngine
+  post: ReturnType<typeof signedPage>
+}> {
+  const { ctx, state, identityKeys } = fixture()
+  const room = state.summary.id
+  const key = new Uint8Array(32).fill(7)
+  await ctx.keys.update(record => withEpochKey(record, room, 1, key))
+  ctx.memory.conversations.set(room, state)
+  return {
+    ctx,
+    state,
+    room,
+    engine: searchEngine(ctx),
+    post: signedPage(ctx, identityKeys, key)
+  }
 }
 
 describe('personal conversation rank on this device', () => {
@@ -489,49 +574,302 @@ describe('personal conversation rank on this device', () => {
 })
 
 describe('restoring readable chat pages from the local document store', () => {
+  it('checks document-only history against a newer summary before delivering its original, and retries failed change reads', async () => {
+    const { ctx, state, room, engine, post } = await savedSearchChat()
+    const first = post(2, 'Original wording')
+    const change = post(51, 'Updated wording', first.id)
+    const unrelated = post(50, 'Server only')
+    state.summary = { ...state.summary, lastSeq: 51 }
+    ctx.client.cachedChatMessages = async (_owner, _id, observed) => {
+      observed?.(49)
+      return [first]
+    }
+    let entered!: () => void
+    const requested = new Promise<void>(resolve => {
+      entered = resolve
+    })
+    let release!: () => void
+    const waiting = new Promise<void>(resolve => {
+      release = resolve
+    })
+    let fail = true
+    const reads: number[] = []
+    ctx.client.readChatHistoryChanges = async (id, page) => {
+      expect(id).equals(room)
+      expect(page.before).equals(52)
+      reads.push(page.after!)
+      entered()
+      await waiting
+      if (fail) throw new HttpError('offline', 'Disconnected')
+      return [unrelated, change]
+    }
+    const matches = (text: string): ReturnType<typeof searchCachedChats> =>
+      searchCachedChats(engine.chatSearchSource().conversations, text)
+    try {
+      engine.prepareSearchMembers()
+      await requested
+      expect(engine.chatSearchSource()).includes({
+        loading: true,
+        failed: false
+      })
+      expect(matches('Original wording')).deep.equals([])
+      release()
+      await engine.idle()
+      expect(engine.chatSearchSource()).includes({
+        loading: false,
+        failed: true
+      })
+      expect(matches('Original wording')).deep.equals([])
+      fail = false
+      engine.prepareSearchMembers(true)
+      await engine.idle()
+      expect(engine.chatSearchSource()).includes({
+        loading: false,
+        failed: false
+      })
+      expect(matches('Updated wording')).length(1)
+      expect(matches('Original wording')).deep.equals([])
+      expect(matches('Server only')).deep.equals([])
+      expect(reads).deep.equals([49, 49])
+    } finally {
+      engine.stop()
+    }
+  })
+
+  it('restarts an interrupted retained decrypt after an unchanged block confirmation', async () => {
+    const { ctx, room, engine, post } = await savedSearchChat()
+    const first = post(1, 'Practice notes')
+    let reads = 0
+    ctx.client.cachedChatMessages = async () => {
+      reads++
+      return [first]
+    }
+    const identity = ctx.identities.get.bind(ctx.identities)
+    let entered!: () => void
+    const requested = new Promise<void>(resolve => {
+      entered = resolve
+    })
+    let release!: () => void
+    const waiting = new Promise<void>(resolve => {
+      release = resolve
+    })
+    ctx.identities.get = async id => {
+      entered()
+      await waiting
+      return await identity(id)
+    }
+    const policy = engine as unknown as {
+      awaitBlockPolicy: () => void
+      applyBlocks: (blocks: []) => void
+    }
+    try {
+      engine.prepareSearchMembers()
+      await requested
+      policy.awaitBlockPolicy()
+      release()
+      await engine.idle()
+      expect(engine.chatSearchSource()).includes({
+        loading: true,
+        failed: false
+      })
+      policy.applyBlocks([])
+      engine.prepareSearchMembers()
+      await engine.idle()
+      expect(reads).equals(2)
+      expect(
+        engine
+          .chatSearchSource()
+          .conversations.find(row => row.chat.id === room)
+          ?.messages.map(row => row.body)
+      ).deep.equals(['Practice notes'])
+    } finally {
+      engine.stop()
+    }
+  })
+
+  it('retires all results after a denied epoch even if an earlier retained original failed transiently', async () => {
+    const { ctx, state, room, engine, post } = await savedSearchChat()
+    const first = post(1, 'Practice')
+    const second = { ...post(2, 'Second'), epoch: 2 }
+    state.summary = { ...state.summary, lastSeq: 2 }
+    await ctx.keys.update(record =>
+      withEpochKey(record, room, 2, new Uint8Array(32).fill(8))
+    )
+    ctx.client.cachedChatMessages = async (_owner, _id, observed) => {
+      observed?.(2)
+      return [first, second]
+    }
+    ctx.identities.get = async () => {
+      throw new HttpError('offline', 'Disconnected')
+    }
+    ctx.client.chatEpochs = async () => {
+      throw new HttpError('notFound', 'Membership ended')
+    }
+    try {
+      engine.prepareSearchMembers()
+      await engine.idle()
+      expect(ctx.memory.conversations.has(room)).equals(false)
+      expect(engine.chatSearchSource().conversations).deep.equals([])
+    } finally {
+      engine.stop()
+    }
+  })
+
+  it('checks an unsequenced hint received while the only saved original is still in the document store', async () => {
+    const { ctx, room, engine, post } = await savedSearchChat()
+    const first = post(1, 'Original topic')
+    ctx.client.cachedChatMessages = async () => [first]
+    const change = post(3, 'Revised topic', first.id)
+    let reads = 0
+    ctx.client.readChatHistoryChanges = async (id, page) => {
+      expect(id).equals(room)
+      expect(page).includes({ after: 1, before: undefined })
+      reads++
+      return [change]
+    }
+    try {
+      const hints = engine as unknown as {
+        hint: (event: {
+          type: 'chat'
+          kind: 'message'
+          conversationId: string
+        }) => void
+      }
+      hints.hint({ type: 'chat', kind: 'message', conversationId: room })
+      engine.prepareSearchMembers()
+      await engine.idle()
+      expect(reads).equals(1)
+      expect(
+        engine.chatSearchSource().conversations[0].messages.map(row => row.body)
+      ).deep.equals(['Revised topic'])
+    } finally {
+      engine.stop()
+    }
+  })
+
+  it('keeps the saved window available offline and opens the current tail when Latest can reach the server again', async () => {
+    const { ctx, state, room, engine, post } = await savedSearchChat()
+    const first = post(1, 'Earlier practice')
+    const newest = post(100, 'Current day')
+    state.summary = { ...state.summary, lastSeq: 100 }
+    ctx.client.cachedChatMessages = async (_owner, _id, observed) => {
+      observed?.(100)
+      return [first]
+    }
+    ctx.client.chatMembers = async () => {
+      throw new HttpError('offline', 'Disconnected')
+    }
+    ctx.client.chatMessages = async () => {
+      throw new HttpError('offline', 'Disconnected')
+    }
+    try {
+      engine.prepareSearchMembers()
+      await engine.idle()
+      engine.revealCachedSearchMessage(room, first.id)
+      await engine.open(room).catch(() => undefined)
+      engine.restoreLatestWindow(room)
+      await engine.idle()
+      expect(engine.view(room)!.messages.map(row => row.id)).deep.equals([
+        first.id
+      ])
+      ctx.client.chatMessages = async (_id, page = {}) =>
+        page.before === 101 ? [newest] : []
+      engine.restoreLatestWindow(room)
+      await engine.idle()
+      expect(engine.view(room)!.messages.map(row => row.id)).deep.equals([
+        newest.id
+      ])
+      engine.revealCachedSearchMessage(room, first.id)
+      engine.close(room)
+      expect(engine.view(room)!.messages.map(row => row.id)).deep.equals([
+        newest.id
+      ])
+    } finally {
+      engine.stop()
+    }
+  })
+
+  it('opens a distant saved original online with two tail requests, then restores Latest and uses ordinary paging again', async () => {
+    const { ctx, state, room, engine, post } = await savedSearchChat()
+    const old = post(2, 'Earlier lineup')
+    const earlier = post(1, 'First lineup')
+    const latestNeighbor = post(9999, 'Previous lineup')
+    const newest = post(10000, 'Current lineup')
+    ctx.pageSize = 1
+    const acknowledged: number[] = []
+    ctx.client.markChatRead = async (_id, seq) => {
+      acknowledged.push(seq)
+      return { seq }
+    }
+    state.summary = { ...state.summary, lastSeq: 10000, unread: 2 }
+    ctx.client.cachedChatMessages = async (_viewer, _id, observed) => {
+      observed?.(10000)
+      return [old]
+    }
+    ctx.client.chatMembers = async () => []
+    ctx.client.chatLog = async () => []
+    ctx.client.chatEpochs = async () => ({
+      epochs: [],
+      boxes: [],
+      latest: 1,
+      needsRotation: false,
+      noHolder: false
+    })
+    ctx.client.chatReads = async () => []
+    ctx.client.chatPins = async () => []
+    const requests: Array<{ after?: number; before?: number }> = []
+    ctx.client.chatMessages = async (_id, page = {}) => {
+      requests.push(page)
+      if (page.before === 10000) return [latestNeighbor]
+      if (page.before === 2) return [earlier]
+      if (page.before === 10001) return [newest]
+      if (page.after === 10000) return []
+      throw new Error('Unexpected history request')
+    }
+    try {
+      engine.prepareSearchMembers()
+      await engine.idle()
+      engine.revealCachedSearchMessage(room, old.id)
+      const historical = await engine.open(room)
+      expect(historical.messages.map(row => row.id)).deep.equals([old.id])
+      expect(requests).deep.equals([
+        { before: 10001, limit: 1 },
+        { after: 10000, before: undefined, limit: 1 }
+      ])
+      await engine.markRead(room)
+      expect(acknowledged).deep.equals([2])
+      expect(state.summary.unread).equals(2)
+      expect(state.newestSeq).equals(10000)
+      const expanded = await engine.loadEarlier(room)
+      expect(expanded.messages.map(row => row.id)).deep.equals([
+        earlier.id,
+        old.id
+      ])
+      expect(expanded.hasEarlier).equals(false)
+      expect(state.oldestSeq).equals(10000)
+      engine.restoreLatestWindow(room)
+      expect(engine.view(room)!.messages.map(row => row.id)).deep.equals([
+        newest.id
+      ])
+      expect(engine.view(room)!.hasEarlier).equals(true)
+      const tail = await engine.loadEarlier(room)
+      expect(tail.messages.map(row => row.id)).deep.equals([
+        latestNeighbor.id,
+        newest.id
+      ])
+      expect(tail.historyBefore).equals(9999)
+      await engine.markRead(room)
+      expect(state.summary.unread).equals(0)
+    } finally {
+      engine.stop()
+    }
+  })
   it('opens overlapping retained pages, folds edits and deletions, and opens the contiguous retained window around a result without a history GET', async () => {
     const { ctx, state, identityKeys } = fixture()
     const room = state.summary.id
     const epochKey = new Uint8Array(32).fill(7)
     await ctx.keys.update(record => withEpochKey(record, room, 1, epochKey))
-    const original = (
-      seq: number,
-      body: string,
-      targetId?: string
-    ): ChatMessage => {
-      const id = newMessageId()
-      const kind = targetId == null ? 'post' : 'edit'
-      const content: ChatContent =
-        targetId == null
-          ? { type: 'text', body, mentions: [], attachments: [] }
-          : { type: 'edit', body, mentions: [], targetId }
-      const sealed = sealMessage({
-        conversationId: room,
-        epoch: 1,
-        messageId: id,
-        senderUserId: ctx.userId,
-        kind,
-        epochKey,
-        identitySecretKey: identityKeys.secretKey,
-        plaintext: new TextEncoder().encode(JSON.stringify(content))
-      })
-      return {
-        id,
-        conversationId: room,
-        seq,
-        epoch: 1,
-        senderUserId: ctx.userId,
-        senderIdentityId: 'cid_test',
-        kind,
-        targetIds: null,
-        attachmentIds: [],
-        createdAt: new Date(Date.UTC(2027, 0, seq)).toISOString(),
-        clearedAt: null,
-        nonce: b64(sealed.nonce),
-        ciphertext: b64(sealed.ciphertext),
-        signature: b64(sealed.signature)
-      }
-    }
+    const original = signedPage(ctx, identityKeys, epochKey)
     const hidden = original(1, 'Practice before cutoff')
     const kept = original(2, 'Practice original')
     const deleted = original(3, 'Practice removed')
@@ -582,23 +920,7 @@ describe('restoring readable chat pages from the local document store', () => {
     await openPending(ctx, state)
     state.newestSeq = state.oldestSeq = inMemory.seq
     state.synced = state.hasEarlier = true
-    const engine = new ChatEngine({
-      userId: ctx.userId,
-      client,
-      trackGroupMentions: true,
-      device: { platform: 'web', name: 'Fixture' },
-      store: {
-        load: async () => ctx.keys.record,
-        exists: async () => true,
-        save: async () => {},
-        wipe: async () => {}
-      }
-    })
-    Object.assign(engine, {
-      context: ctx,
-      memory: ctx.memory,
-      blockPolicyPending: false
-    })
+    const engine = searchEngine(ctx)
     try {
       await client.chatMessages(room, { before: 7 })
       await client.chatMessages(room, { after: 2, before: 9 })
@@ -629,18 +951,23 @@ describe('restoring readable chat pages from the local document store', () => {
         cleared.id,
         neighbor.id
       ])
-      expect([state.newestSeq, state.oldestSeq, state.hasEarlier]).deep.equals([
-        5,
-        2,
-        true
+      expect([state.newestSeq, state.oldestSeq]).deep.equals([
+        inMemory.seq,
+        inMemory.seq
       ])
+      expect(engine.view(room)!.historyBefore).equals(2)
       expect(requests).deep.equals([])
       pages.push([])
-      await loadEarlier(ctx, room)
+      await engine.loadEarlier(room)
       expect(requests).length(1)
       expect(
         new URL(requests[0], 'https://example.test').searchParams.get('before')
       ).equals('2')
+      engine.restoreLatestWindow(room)
+      expect(engine.view(room)!.messages.map(row => row.id)).deep.equals([
+        inMemory.id
+      ])
+      expect(engine.view(room)!.historyBefore).equals(inMemory.seq)
       // A temporary verification failure in a later row cannot resurrect a
       // known removal or leave a prior body visible underneath an encrypted edit.
       const pendingEdit = original(16, 'Now in the afternoon', inMemory.id)

@@ -8168,19 +8168,12 @@ export class TeamStationClient {
    */
   async chatMessages(
     conversationId: string,
-    page: { after?: number; before?: number; limit?: number } = {},
+    page: ChatMessagePage = {},
     fromServer = false
   ): Promise<ChatMessage[]> {
-    const query = (['after', 'before', 'limit'] as const)
-      .flatMap(name =>
-        page[name] == null
-          ? []
-          : [`${name}=${encodeURIComponent(page[name] ?? 0)}`]
-      )
-      .join('&')
     return await this.request(
       'GET',
-      `${chatPath(conversationId)}/messages${query === '' ? '' : `?${query}`}`,
+      chatMessagePagePath(conversationId, page),
       asArray(asChatMessage),
       undefined,
       { fromServer }
@@ -9483,6 +9476,26 @@ function attachmentPath(attachmentId: string): string {
 /** For the endpoints whose body carries nothing a caller needs. */
 function chatPath(conversationId: string): string {
   return `/chat/conversations/${encodeURIComponent(conversationId)}`
+}
+
+export interface ChatMessagePage {
+  after?: number
+  before?: number
+  limit?: number
+}
+
+export function chatMessagePagePath(
+  conversationId: string,
+  page: ChatMessagePage
+): string {
+  const query = (['after', 'before', 'limit'] as const)
+    .flatMap(name =>
+      page[name] == null
+        ? []
+        : [`${name}=${encodeURIComponent(page[name] ?? 0)}`]
+    )
+    .join('&')
+  return `${chatPath(conversationId)}/messages${query === '' ? '' : `?${query}`}`
 }
 
 const asUnknownOk: Cleaner<null> = () => null

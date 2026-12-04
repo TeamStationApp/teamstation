@@ -403,6 +403,216 @@ describe('client personal blocking', () => {
   })
 })
 describe('web chat cached search source', () => {
+  it('refolds only the changed room while saved pages load and peers type', async () => {
+    const f = fixture(true)
+    const [room] = await f.client.chatConversations()
+    const other = { ...room, id: 'cnv_other', kind: 'dm' as const }
+    f.memory.setList([{ ...room, kind: 'dm' }, other])
+    const ctx = installContext(f)
+    const calls = new Map<string, number>()
+    for (const [id, state] of f.memory.conversations) {
+      const message = { ...envelope(1, peer), conversationId: id }
+      state.envelopes.set(1, message)
+      state.opened.set(message.id, {
+        status: 'ok',
+        replacedIdentity: false,
+        content: {
+          type: 'text',
+          body: 'Game notes',
+          attachments: [],
+          mentions: []
+        }
+      })
+      const values = state.envelopes.values.bind(state.envelopes)
+      state.envelopes.values = () => {
+        calls.set(id, (calls.get(id) ?? 0) + 1)
+        return values()
+      }
+    }
+    ctx.client.cachedChatMessages = async () => []
+    const first = f.engine.chatSearchSource().conversations
+    const baseline = new Map(calls)
+    let events = 0
+    f.engine.subscribe(event => {
+      if (event.type !== 'conversation') return
+      events++
+      f.engine.chatSearchSource()
+    })
+    try {
+      f.engine.prepareSearchMembers()
+      await f.engine.idle()
+      const inner = f.engine as unknown as {
+        typed: (id: string, user: string) => void
+      }
+      inner.typed(room.id, peer)
+      expect(events).greaterThan(1)
+      expect(calls).deep.equals(baseline)
+      expect(f.engine.chatSearchSource().conversations).equals(first)
+      const changed = f.memory.state(room.id)!
+      changed.opened.clear()
+      const second = f.engine.chatSearchSource().conversations
+      expect(second[1]).equals(first[1])
+      expect(second[0].messages[0].status).not.equals('ok')
+      expect(calls.get(other.id)).equals(baseline.get(other.id))
+      expect(calls.get(room.id)!).greaterThan(baseline.get(room.id)!)
+    } finally {
+      f.engine.stop()
+    }
+  })
+
+  it('uses a verified later wording for its own original while an unresolved newer edit keeps only its author’s older text uncertain', async () => {
+    const f = fixture(true)
+    const [room] = await f.client.chatConversations()
+    f.memory.setList([room])
+    const state = f.memory.state(room.id)!
+    installContext(f)
+    const first = envelope(1, peer)
+    const second = envelope(2, peer)
+    const unknown = envelope(3, peer, 'edit')
+    const known = envelope(4, peer, 'edit')
+    const outsider = envelope(5, me, 'edit')
+    for (const row of [first, second, unknown, known, outsider])
+      state.envelopes.set(row.seq, row)
+    for (const row of [first, second])
+      state.opened.set(row.id, {
+        status: 'ok',
+        replacedIdentity: false,
+        content: {
+          type: 'text',
+          body: 'Original topic',
+          attachments: [],
+          mentions: []
+        }
+      })
+    state.opened.set(known.id, {
+      status: 'ok',
+      replacedIdentity: false,
+      content: {
+        type: 'edit',
+        body: 'Confirmed topic',
+        targetId: first.id,
+        mentions: []
+      }
+    })
+    state.opened.set(outsider.id, {
+      status: 'ok',
+      replacedIdentity: false,
+      content: {
+        type: 'edit',
+        body: 'Other topic',
+        targetId: second.id,
+        mentions: []
+      }
+    })
+    const matches = (): string[] =>
+      searchCachedChats(
+        f.engine.chatSearchSource().conversations,
+        'topic'
+      ).flatMap(row => (row.kind === 'message' ? [row.messageId] : []))
+    try {
+      expect(matches()).deep.equals([first.id])
+      const later = envelope(6, peer, 'edit')
+      state.envelopes.set(later.seq, later)
+      expect(matches()).deep.equals([])
+    } finally {
+      f.engine.stop()
+    }
+  })
+
+  it('purges every retained result when ordinary history paging confirms loss of access and ignores an older denied request after rejoin', async () => {
+    for (const replaced of [false, true]) {
+      const f = fixture(true)
+      const [room] = await f.client.chatConversations()
+      f.memory.setList([room])
+      const state = f.memory.state(room.id)!
+      installContext(f)
+      state.synced = true
+      state.oldestSeq = 12
+      state.hasEarlier = true
+      state.envelopes.set(12, envelope(12, peer))
+      const started = deferred<boolean>()
+      const release = deferred<boolean>()
+      f.client.chatMessages = async () => {
+        started.resolve(true)
+        await release.promise
+        throw new HttpError('notFound', 'Membership ended')
+      }
+      try {
+        const read = f.engine.loadEarlier(room.id).then(
+          () => false,
+          () => true
+        )
+        await started.promise
+        if (replaced)
+          f.memory.setList([{ ...room, hiddenBefore: '2027-02-01' }])
+        release.resolve(true)
+        expect(await read).equals(true)
+        expect(f.engine.chatSearchSource().conversations.length).equals(
+          replaced ? 1 : 0
+        )
+      } finally {
+        f.engine.stop()
+      }
+    }
+  })
+
+  it('exposes pending membership and block checks and retries them after a transient failure', async () => {
+    const f = fixture(true)
+    const [room] = await f.client.chatConversations()
+    f.memory.setList([{ ...room, kind: 'dm' }])
+    installContext(f)
+    const state = f.memory.state(room.id)!
+    const inner = f.engine as unknown as {
+      awaitBlockPolicy: () => void
+      invalidateSearchMembership: (roomState: typeof state) => void
+    }
+    let online = false
+    f.client.chatBlocks = async () => {
+      if (!online) throw new Error('Disconnected')
+      return []
+    }
+    f.client.chatMembers = async () => []
+    const rooms = [{ ...room, kind: 'dm' as const }]
+    f.client.chatConversations = async () => rooms
+    try {
+      inner.invalidateSearchMembership(state)
+      expect(f.engine.chatSearchSource()).includes({
+        loading: true,
+        failed: false
+      })
+      inner.awaitBlockPolicy()
+      await f.engine.refresh().catch(() => undefined)
+      expect(f.engine.chatSearchSource()).includes({
+        loading: false,
+        failed: true
+      })
+      expect(f.engine.chatSearchSource().conversations).deep.equals([])
+      online = true
+      f.engine.prepareSearchMembers(true)
+      await f.engine.idle()
+      expect(f.engine.chatSearchSource()).includes({
+        loading: false,
+        failed: false
+      })
+      expect(f.engine.chatSearchSource().conversations).length(1)
+      inner.invalidateSearchMembership(state)
+      f.client.chatConversations = async () => {
+        throw new Error('Disconnected')
+      }
+      await f.engine.refresh().catch(() => undefined)
+      expect(f.engine.chatSearchSource()).includes({
+        loading: false,
+        failed: true
+      })
+      f.client.chatConversations = async () => rooms
+      f.engine.prepareSearchMembers(true)
+      await f.engine.idle()
+      expect(f.engine.chatSearchSource().conversations).length(1)
+    } finally {
+      f.engine.stop()
+    }
+  })
+
   it('finds held pages in an inactive chat and omits an uncached server match without fetching history', async () => {
     const f = fixture()
     const [summary] = await f.client.chatConversations()

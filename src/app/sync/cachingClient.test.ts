@@ -406,6 +406,156 @@ describe('CachingClient', function () {
     expect(await rawRead(client, list)).deep.equals(current)
   })
 
+  it('keeps a list-only removal across late lists, offline reopening and later readmission', async () => {
+    const list = '/chat/conversations'
+    const room = 'cnv_practice'
+    const other = 'cnv_other'
+    const owner = 'usr_1'
+    const page = list + '/' + room + '/messages'
+    const otherPost = { ...post(1), conversationId: other }
+    const routes = {
+      [list]: {
+        body: [
+          { id: room, lastSeq: 2 },
+          { id: other, lastSeq: 1 }
+        ]
+      },
+      [page]: { body: [post(1)] },
+      [list + '/' + other + '/messages']: { body: [otherPost] }
+    }
+    const net = server(routes)
+    const first = clientOf(net.fetch)
+    first.openFor(owner)
+    await rawRead(first, list)
+    await first.chatMessages(room)
+    await first.chatMessages(other)
+    let heldReplies = 0
+    let sent!: () => void
+    let release!: () => void
+    const pending = new Promise<void>(resolve => {
+      sent = resolve
+    })
+    const wait = new Promise<void>(resolve => {
+      release = resolve
+    })
+    const client = clientOf(async (url, init) => {
+      const reply = await net.fetch(url, init)
+      if (heldReplies < 2) {
+        heldReplies += 1
+        if (heldReplies === 2) sent()
+        await wait
+      }
+      return reply
+    })
+    client.openFor(owner)
+    const earlier = rawRead(client, list)
+    const latePage = client.chatMessages(room).then(
+      () => expect.fail('An old history reply cannot reauthorize the room'),
+      (error: unknown) => expect(error).property('code', 'notFound')
+    )
+    await pending
+    routes[list].body = [{ id: other, lastSeq: 1 }]
+    await client.serverRead(list)
+    release()
+    expect(await earlier).deep.equals(routes[list].body)
+    await latePage
+    net.offline = true
+    const reopened = clientOf(net.fetch)
+    reopened.openFor(owner)
+    expect(await rawRead(reopened, list)).deep.equals(routes[list].body)
+    expect(await reopened.cachedChatMessages(owner, room)).deep.equals([])
+    expect(await reopened.cachedChatMessages(owner, other)).deep.equals([
+      otherPost
+    ])
+    net.offline = false
+    routes[list].body.push({ id: room, lastSeq: 3 })
+    await reopened.serverRead(list)
+    expect(await reopened.cachedChatMessages(owner, room)).deep.equals([])
+    routes[page].body = [post(3)]
+    expect(await reopened.chatMessages(room)).deep.equals([post(3)])
+    routes[list].body = [{ id: other, lastSeq: 1 }]
+    await reopened.serverRead(list)
+    expect(await reopened.cachedChatMessages(owner, room)).deep.equals([])
+  })
+
+  it('retires every retained page and the offline list when ordinary history receives a membership refusal', async () => {
+    const list = '/chat/conversations'
+    const room = 'cnv_practice'
+    const page = list + '/' + room + '/messages'
+    const net = server({
+      [list]: { body: [{ id: room, lastSeq: 3 }] },
+      [page]: { body: [post(3)] },
+      [page + '?before=3']: { body: [post(2)] }
+    })
+    const client = clientOf(net.fetch)
+    client.openFor('usr_1')
+    await rawRead(client, list)
+    await client.chatMessages(room)
+    await client.chatMessages(room, { before: 3 })
+    await client.chatMessages(room, { before: 2 }).then(
+      () => expect.fail('Expected refusal'),
+      (error: unknown) => expect(error).property('code', 'notFound')
+    )
+    net.offline = true
+    const reopened = clientOf(net.fetch)
+    reopened.openFor('usr_1')
+    expect(await rawRead(reopened, list)).deep.equals([])
+    expect(await reopened.cachedChatMessages('usr_1', room)).deep.equals([])
+  })
+
+  it('remembers the observed sequence of retained pages and stores only changes from reconciliation', async () => {
+    const list = '/chat/conversations'
+    const room = 'cnv_practice'
+    const path = list + '/' + room + '/messages'
+    const page = { after: 5, before: 9, limit: 6 }
+    const edit = { ...post(8), kind: 'edit' as const }
+    const cleared = { ...post(7), ciphertext: '' }
+    const routes = {
+      [list]: { body: [{ id: room, lastSeq: 5 }] },
+      [path + '?before=3']: { body: [post(2)] },
+      [path + '?after=5&before=9&limit=6']: { body: [post(6), cleared, edit] },
+      [path + '?after=10&limit=1']: { body: [post(11)] }
+    }
+    const net = server(routes)
+    const client = clientOf(net.fetch)
+    client.openFor('usr_1')
+    await rawRead(client, list)
+    await client.chatMessages(room, { before: 3 })
+    routes[list].body[0].lastSeq = 8
+    await rawRead(client, list)
+    await client.chatMessages(room, { before: 3 })
+    let observed: number | undefined
+    const read = async (owner: CachingClient): Promise<ChatMessage[]> =>
+      await owner.cachedChatMessages('usr_1', room, seq => {
+        observed = seq
+      })
+    expect(await read(client)).deep.equals([post(2)])
+    expect(observed).equals(5)
+    expect(await client.readChatHistoryChanges(room, page)).deep.equals([
+      post(6),
+      cleared,
+      edit
+    ])
+    await client.readChatHistoryChanges(room, { after: 10, limit: 1 })
+    net.offline = true
+    const reopened = clientOf(net.fetch)
+    reopened.openFor('usr_1')
+    expect(await read(reopened)).deep.equals([post(2), cleared, edit])
+    expect(observed).equals(8)
+    await reopened.chatMessages(room, page).then(
+      () =>
+        expect.fail(
+          'A reconciliation scan must not supply the ordinary history page'
+        ),
+      (error: unknown) => expect(error).property('code', 'offline')
+    )
+    expect(await reopened.cachedChatMessages('usr_1', 'cnv_other')).deep.equals(
+      []
+    )
+    await reopened.noteChatAccessRefused('usr_1', room)
+    expect(await read(reopened)).deep.equals([])
+  })
+
   it('removes an unreadable stored membership list when a room is refused', async () => {
     const owner = 'usr_1'
     const path = '/chat/conversations'

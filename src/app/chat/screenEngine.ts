@@ -34,6 +34,7 @@ export type ChatScreenEngine = Pick<
       | 'chatSearchSource'
       | 'prepareSearchMembers'
       | 'revealCachedSearchMessage'
+      | 'restoreLatestWindow'
       | 'setPreferences'
       | 'pinMessage'
       | 'loadPreview'

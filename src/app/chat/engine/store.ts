@@ -26,6 +26,27 @@ export interface EpochState {
   valid: boolean
 }
 
+/** Changes to accepted envelopes or decrypted content invalidate this room's search view. */
+class MessageMap<K, V> extends Map<K, V> {
+  revision = 0
+
+  override set(key: K, value: V): this {
+    if (this.get(key) !== value) this.revision++
+    return super.set(key, value)
+  }
+
+  override delete(key: K): boolean {
+    if (!super.delete(key)) return false
+    this.revision++
+    return true
+  }
+
+  override clear(): void {
+    if (this.size > 0) this.revision++
+    super.clear()
+  }
+}
+
 export interface ConversationState {
   summary: ChatConversation
   /** Current members, once read. */
@@ -35,15 +56,23 @@ export interface ConversationState {
   memberRevision?: number
   searchMembershipPending?: boolean
   searchMessagesPending?: boolean
+  searchMessagesFailed?: boolean
+  /** Earliest retained page whose intervening changes still need confirmation. */
+  searchReconcileFrom?: number
+  /** Start of the change interval reconciled through searchCheckedThrough. */
+  searchReconciledFrom?: number
+  /** Historical display interval, independent of the current tail's cursors. */
+  searchWindow?: { first: number; last: number; hasEarlier: boolean }
   searchMessageRevision?: number
   searchCheckedThrough?: number
   searchHintThrough?: number
+  searchHintUnbounded?: boolean
   /** Sparse cached originals outside the conversation's loaded history window. */
   searchOnly?: Set<number>
   /** Envelopes by `seq`. */
-  envelopes: Map<number, ChatMessage>
+  envelopes: MessageMap<number, ChatMessage>
   /** What each envelope opened to, by message id. */
-  opened: Map<string, Opened>
+  opened: MessageMap<string, Opened>
   /** Every epoch read so far, by number. */
   epochs: Map<number, EpochState>
   /** The highest epoch read: the `after` of the next epochs request. */
@@ -116,8 +145,8 @@ export function newConversationState(
   return {
     summary,
     members: undefined,
-    envelopes: new Map(),
-    opened: new Map(),
+    envelopes: new MessageMap(),
+    opened: new MessageMap(),
     epochs: new Map(),
     epochsAfter: 0,
     boxesCursor: '0',
@@ -213,6 +242,7 @@ export class ChatMemory {
         state.searchCheckedThrough ??= Math.max(old.lastSeq, state.newestSeq)
         state.searchMessageRevision = (state.searchMessageRevision ?? 0) + 1
         state.searchMessagesPending = true
+        state.searchMessagesFailed = false
       }
       state.summary = summary
       state.summaryTick = this.tick()

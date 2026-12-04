@@ -366,12 +366,15 @@ function visible(
 function keep(
   ctx: EngineContext,
   state: ConversationState,
-  envelopes: ChatMessage[]
+  envelopes: ChatMessage[],
+  historical = false
 ): void {
   for (const envelope of envelopes) {
     if (!visible(ctx, state, envelope)) continue
-    state.searchOnly?.delete(envelope.seq)
     const old = state.envelopes.get(envelope.seq)
+    if (!historical) state.searchOnly?.delete(envelope.seq)
+    else if (old == null && envelope.kind === 'post')
+      (state.searchOnly ??= new Set()).add(envelope.seq)
     if (old != null && cleared(old) && !cleared(envelope)) continue
     state.envelopes.set(envelope.seq, envelope)
     // A message read again (cleared since) is opened again.
@@ -438,6 +441,7 @@ export async function restoreSearchPages(
       )
         observeMention(ctx, (state.pendingMentions ??= new Map()), row, opened)
     } catch (error) {
+      if (isGone(error)) throw error
       failure ??= error instanceof Error ? error : new Error(String(error))
     }
   }
@@ -639,12 +643,14 @@ export async function syncSparseChanges(
   ctx: EngineContext,
   state: ConversationState,
   after: number,
-  through?: number
-): Promise<void> {
+  through?: number,
+  authorized: () => boolean = () => true
+): Promise<number> {
   const id = state.summary.id
   const policy = ctx.memory.blockRevision
   const membership = state.memberRevision
   const current = (): boolean =>
+    authorized() &&
     ctx.live?.() !== false &&
     ctx.memory.state(id) === state &&
     ctx.memory.blockRevision === policy &&
@@ -652,21 +658,36 @@ export async function syncSparseChanges(
     state.searchMembershipPending !== true
   const end = through ?? Infinity
   while (after < end && current()) {
-    const page = await ctx.client.chatMessages(
-      id,
-      {
-        after,
-        before: through == null ? undefined : through + 1,
-        limit: ctx.pageSize
-      },
-      true
+    const query = {
+      after,
+      before: through == null ? undefined : through + 1,
+      limit: ctx.pageSize
+    }
+    const page =
+      ctx.client.readChatHistoryChanges != null
+        ? await ctx.client.readChatHistoryChanges(id, query)
+        : await ctx.client.chatMessages(id, query, true)
+    // A confirmation may supply authoritative edits and removals without
+    // adding new originals outside the pages already saved for this viewer.
+    await restoreSearchPages(
+      ctx,
+      state,
+      page.filter(
+        row =>
+          row.kind === 'edit' ||
+          row.kind === 'delete' ||
+          row.kind === 'moderatorDelete' ||
+          (row.kind === 'post' && cleared(row)) ||
+          state.envelopes.has(row.seq)
+      ),
+      current
     )
-    await restoreSearchPages(ctx, state, page, current)
-    if (page.length < ctx.pageSize) break
-    const next = page[page.length - 1].seq
+    const next = page.at(-1)?.seq ?? after
+    if (page.length < ctx.pageSize) return Math.max(after, next)
     if (next <= after) throw new Error('Non-advancing chat history page')
     after = next
   }
+  return after
 }
 
 /**
@@ -755,21 +776,32 @@ export async function syncMessages(
 /** Reads one page of older messages. Answers how many arrived. */
 export async function loadEarlier(
   ctx: EngineContext,
-  conversationId: string
+  conversationId: string,
+  window?: ConversationState['searchWindow']
 ): Promise<number> {
   const state = await stateOf(ctx, conversationId)
-  if (!state.synced) return await syncMessages(ctx, conversationId)
-  if (!state.hasEarlier || state.oldestSeq == null) return 0
+  if (window == null && !state.synced)
+    return await syncMessages(ctx, conversationId)
+  const before = window?.first ?? state.oldestSeq
+  if (!(window?.hasEarlier ?? state.hasEarlier) || before == null) return 0
   const revision = ctx.memory.blockRevision
   const page = await ctx.client.chatMessages(conversationId, {
-    before: state.oldestSeq,
+    before,
     limit: ctx.pageSize
   })
   if (revision !== ctx.memory.blockRevision)
     return await syncMessages(ctx, conversationId)
-  keep(ctx, state, page)
-  if (page.length > 0) state.oldestSeq = page[0].seq
-  state.hasEarlier = page.length === ctx.pageSize && page[0].seq > 1
+  // A navigation that completed while the request was in flight owns its window.
+  if (window != null && state.searchWindow !== window) return 0
+  keep(ctx, state, page, window != null)
+  const hasEarlier = page.length === ctx.pageSize && page[0].seq > 1
+  if (window == null) {
+    if (page.length > 0) state.oldestSeq = page[0].seq
+    state.hasEarlier = hasEarlier
+  } else {
+    window.first = page[0]?.seq ?? window.first
+    window.hasEarlier = hasEarlier
+  }
   await openPending(ctx, state)
   return page.length
 }
