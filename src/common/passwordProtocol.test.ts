@@ -18,6 +18,7 @@ import {
   passwordBytes,
   rejectRawPassword
 } from './passwordProtocol'
+import { PASSWORD_VECTORS } from './passwordVectors'
 
 describe('Argon2 password protocol', () => {
   it('preserves UTF-8 bytes including supplementary and malformed characters', () => {
@@ -157,5 +158,17 @@ describe('Argon2 password protocol', () => {
     expect(() => {
       checkNewPassword('é'.repeat(100))
     }).not.throws()
+  })
+
+  it('encodes each fixed password vector to its bytes', () => {
+    for (const vector of PASSWORD_VECTORS) {
+      expect(bytesHex(passwordBytes(vector.password)), vector.id).equals(
+        vector.legacyBytes
+      )
+      expect(
+        bytesHex(passwordBytes(vector.password.normalize('NFC'))),
+        vector.id
+      ).equals(vector.canonicalBytes)
+    }
   })
 })
