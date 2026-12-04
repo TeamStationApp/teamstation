@@ -293,6 +293,134 @@ describe('CachingClient', function () {
     expect(net.calls).deep.equals([])
   })
 
+  it('versions changed pages by room and keeps an offline tail from answering a fresh read', async () => {
+    const room = 'cnv_practice'
+    const owner = 'usr_1'
+    const tail = '/chat/conversations/' + room + '/messages?after=1'
+    const routes = { [tail]: { body: [] as ChatMessage[] } }
+    const net = server(routes)
+    const client = clientOf(net.fetch)
+    client.openFor(owner)
+    const read = async (fresh = false): Promise<ChatMessage[]> =>
+      await client.chatMessages(room, { after: 1 }, fresh)
+    expect(client.cachedChatPageRevision(owner, room)).equals(0)
+    expect(client.cachedChatPageRevision('usr_other', room)).equals(undefined)
+    await read()
+    await read()
+    expect(client.cachedChatPageRevision(owner, room)).equals(1)
+    net.offline = true
+    expect(await read()).deep.equals([])
+    await read(true).then(
+      () => expect.fail('Expected an offline error'),
+      (error: unknown) => expect(error).property('code', 'offline')
+    )
+    net.offline = false
+    routes[tail].body = [post(2)]
+    expect(await read(true)).deep.equals([post(2)])
+    expect(client.cachedChatPageRevision(owner, room)).equals(2)
+    routes[tail].body = [post(3)]
+    expect(await client.serverRead(tail)).deep.equals([post(3)])
+    expect(client.cachedChatPageRevision(owner, room)).equals(3)
+    expect(client.cachedChatPageRevision(owner, 'cnv_other')).equals(0)
+  })
+
+  it('keeps a refused room out of the cache through stale replies and offline reopen until readmission', async () => {
+    const room = 'cnv_practice'
+    const owner = 'usr_1'
+    const list = '/chat/conversations'
+    const path = list + '/' + room + '/messages'
+    const rows = [{ id: room }, { id: 'cnv_other' }]
+    const routes = {
+      [list]: { body: rows },
+      [path]: { body: [post(1)] },
+      [path + '?after=1']: { body: [post(2)] }
+    }
+    const net = server(routes)
+    const client = clientOf(net.fetch)
+    client.openFor(owner)
+    await rawRead(client, list)
+    await client.chatMessages(room)
+    let release!: () => void
+    net.gate = new Promise<void>(resolve => {
+      release = resolve
+    })
+    const stale = rawRead(client, list)
+    const page = client.chatMessages(room, { after: 1 })
+    const denied = page.then(
+      () => expect.fail('Expected revoked history to be refused'),
+      (error: unknown) => expect(error).property('code', 'notFound')
+    )
+    while (net.inFlight < 2) await new Promise(resolve => setImmediate(resolve))
+    await client.noteChatAccessRefused('usr_other', room)
+    await client.noteChatAccessRefused(owner, room)
+    expect(await client.cachedChatMessages(owner, room)).deep.equals([])
+    release()
+    await denied
+    expect(await stale).deep.equals([rows[1]])
+    net.offline = true
+    expect(await rawRead(client, list)).deep.equals([rows[1]])
+    const reopened = clientOf(net.fetch)
+    reopened.openFor(owner)
+    expect(await rawRead(reopened, list)).deep.equals([rows[1]])
+    expect(await reopened.cachedChatMessages(owner, room)).deep.equals([])
+    net.offline = false
+    expect(await rawRead(client, list)).deep.equals(rows)
+    expect(await client.chatMessages(room)).deep.equals([post(1)])
+  })
+
+  it('keeps the readmission history boundary when an earlier list arrives after it', async () => {
+    const list = '/chat/conversations'
+    const room = 'cnv_practice'
+    const owner = 'usr_1'
+    const routes = { [list]: { body: [{ id: room, lastSeq: 1 }] } }
+    const net = server(routes)
+    let hold = false
+    let resume!: () => void
+    let waiting!: () => void
+    const sent = new Promise<void>(resolve => {
+      waiting = resolve
+    })
+    const gate = new Promise<void>(resolve => {
+      resume = resolve
+    })
+    const client = clientOf(async (url, init) => {
+      const response = await net.fetch(url, init)
+      if (hold) {
+        hold = false
+        waiting()
+        await gate
+      }
+      return response
+    })
+    client.openFor(owner)
+    hold = true
+    const stale = client.serverRead(list)
+    await sent
+    await client.noteChatAccessRefused(owner, room)
+    routes[list].body = [{ id: room, lastSeq: 5 }]
+    const current = await client.serverRead(list)
+    expect(current).deep.equals(routes[list].body)
+    resume()
+    expect(await stale).deep.equals(current)
+    net.offline = true
+    expect(await rawRead(client, list)).deep.equals(current)
+  })
+
+  it('removes an unreadable stored membership list when a room is refused', async () => {
+    const owner = 'usr_1'
+    const path = '/chat/conversations'
+    const net = server({ [path]: { body: [] } })
+    const client = clientOf(net.fetch)
+    client.openFor(owner)
+    await rawRead(client, path)
+    const db = stores.get(owner)!.db
+    db.prepare('UPDATE documents SET body = ? WHERE key = ?').run('[', path)
+    await client.noteChatAccessRefused(owner, 'cnv_practice')
+    expect(
+      db.prepare('SELECT body FROM documents WHERE key = ?').get(path)
+    ).equals(undefined)
+  })
+
   it('keeps the people each search for a team found, newest first and each once, for Add Existing Player (U43)', async function () {
     const person = (name: string, cursor: string): unknown => ({
       userId: `usr_${name}`,

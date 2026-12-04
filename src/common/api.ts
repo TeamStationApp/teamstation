@@ -8168,7 +8168,8 @@ export class TeamStationClient {
    */
   async chatMessages(
     conversationId: string,
-    page: { after?: number; before?: number; limit?: number } = {}
+    page: { after?: number; before?: number; limit?: number } = {},
+    fromServer = false
   ): Promise<ChatMessage[]> {
     const query = (['after', 'before', 'limit'] as const)
       .flatMap(name =>
@@ -8180,7 +8181,9 @@ export class TeamStationClient {
     return await this.request(
       'GET',
       `${chatPath(conversationId)}/messages${query === '' ? '' : `?${query}`}`,
-      asArray(asChatMessage)
+      asArray(asChatMessage),
+      undefined,
+      { fromServer }
     )
   }
 

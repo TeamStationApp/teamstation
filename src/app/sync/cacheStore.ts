@@ -273,11 +273,17 @@ export interface DocumentStore {
   read: (key: string) => Promise<StoredDocument | undefined>
   /** Cached server answers for this collection and its query pages, newest first. */
   readServerPages?: (path: string) => Promise<string[]>
+  /** Remove a revoked membership and its retained history in the same transaction. */
+  forgetChat?: (conversationId: string) => Promise<void>
   /**
    * Stores a server answer for `key`, unless a queued write holds it, and
    * answers what the key holds afterwards.
    */
-  store: (key: string, document: ServerDocument) => Promise<StoredDocument>
+  store: (
+    key: string,
+    document: ServerDocument,
+    changed?: () => void
+  ) => Promise<StoredDocument>
   /**
    * Records a server answer for `key` as the server's (`serverDigest`,
    * `serverBody`) even while a queued write holds it; the body too when
@@ -929,7 +935,39 @@ export async function openCacheStore(
         )
         return rows.map(row => String(row.body))
       }),
-    store: async (key, document) =>
+    forgetChat: async conversationId => {
+      await serially(async tx => {
+        const path =
+          '/chat/conversations/' +
+          encodeURIComponent(conversationId) +
+          '/messages'
+        await tx.execute(
+          'DELETE FROM documents WHERE key = ? OR (key >= ? AND key < ?)',
+          [path, path + '?', path + '@']
+        )
+        const key = '/chat/conversations'
+        const list = await readIn(tx, key)
+        if (list == null) return
+        let rows: unknown
+        try {
+          rows = JSON.parse(list.body)
+        } catch {
+          // A malformed membership list cannot authorize offline access.
+        }
+        if (!Array.isArray(rows)) {
+          await tx.execute('DELETE FROM documents WHERE key = ?', [key])
+          return
+        }
+        const body = JSON.stringify(
+          rows.filter(row => row?.id !== conversationId)
+        )
+        await tx.execute(
+          'UPDATE documents SET body = ?, server_body = ? WHERE key = ?',
+          [body, body, key]
+        )
+      })
+    },
+    store: async (key, document, changed) =>
       await serially(async tx => {
         const held = await readIn(tx, key)
         if (held?.pending === true) return held
@@ -954,6 +992,7 @@ export async function openCacheStore(
           ]
         )
         await evictQueried(tx, key)
+        if (held?.body !== document.body) changed?.()
         return { ...document, pending: false, serverBody: document.body }
       }),
     storeServer: async (key, document) =>

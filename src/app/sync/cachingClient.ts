@@ -38,6 +38,7 @@ import {
   type ServerDocument,
   type StoredDocument
 } from './cacheStore'
+import { ChatDocumentReads, chatPageRoom } from './chatDocumentReads'
 import {
   CANDIDATES_KEPT,
   candidatesKey,
@@ -86,6 +87,7 @@ import { whenBack } from './whenBack'
 interface Opened {
   userId: string
   store: Promise<DocumentStore | undefined>
+  chats: ChatDocumentReads
 }
 
 const cachedChatMessage = asMaybe(asChatMessage)
@@ -785,6 +787,30 @@ export class CachingClient extends TeamStationClient {
     return this.opened?.userId
   }
 
+  cachedChatPageRevision(
+    userId: string,
+    conversationId: string
+  ): number | undefined {
+    const opened = this.owned
+    return opened?.userId === userId
+      ? opened.chats.pageRevision(conversationId)
+      : undefined
+  }
+
+  async noteChatAccessRefused(
+    userId: string,
+    conversationId: string
+  ): Promise<void> {
+    const opened = this.owned
+    if (opened?.userId !== userId) return
+    opened.chats.refuse(conversationId)
+    try {
+      await (await opened.store)?.forgetChat?.(conversationId)
+    } catch {
+      // This session still suppresses the refused room if storage is unavailable.
+    }
+  }
+
   /** This session's retained encrypted pages, without a network read. */
   async cachedChatMessages(
     userId: string,
@@ -792,12 +818,20 @@ export class CachingClient extends TeamStationClient {
   ): Promise<ChatMessage[]> {
     const opened = this.owned
     if (opened?.userId !== userId) return []
+    const token = this.token
+    const started = opened.chats.start()
+    if (!opened.chats.allows(conversationId, started)) return []
     const store = await opened.store
     if (store?.readServerPages == null || opened !== this.owned) return []
     const path =
       '/chat/conversations/' + encodeURIComponent(conversationId) + '/messages'
     const pages = await store.readServerPages(path)
-    if (opened !== this.owned) return []
+    if (
+      opened !== this.owned ||
+      token !== this.token ||
+      !opened.chats.allows(conversationId, started)
+    )
+      return []
     const messages = new Map<number, ChatMessage>()
     for (const body of pages) {
       let page: unknown
@@ -859,6 +893,7 @@ export class CachingClient extends TeamStationClient {
     const cleanup = this.cacheCleanups.get(userId)
     this.opened = {
       userId,
+      chats: new ChatDocumentReads(),
       store: (async () => {
         await this.closeQuietly(previous?.store)
         await cleanup?.catch(() => undefined)
@@ -1182,6 +1217,10 @@ export class CachingClient extends TeamStationClient {
    * queued write still holds, and returned.
    */
   async serverRead(path: string): Promise<unknown> {
+    if (path === '/chat/conversations' || chatPageRoom(path) != null)
+      return await this.request('GET', path, asRaw, undefined, {
+        fromServer: true
+      })
     const opened = this.owned
     const key = documentKeyOf(path)
     let raw: unknown
@@ -1408,19 +1447,33 @@ export class CachingClient extends TeamStationClient {
 
     let answered: { raw: unknown } | undefined
     let value: T
+    const list = key === '/chat/conversations'
+    const room = chatPageRoom(key)
+    const start = list || room != null ? opened.chats.start() : 0
+    const ownerToken = this.token
+    const requirePageAccess = (): void => {
+      if (
+        (start !== 0 && (opened !== this.owned || ownerToken !== this.token)) ||
+        (room != null && !opened.chats.allows(room, start))
+      )
+        throw new HttpError('notFound', 'Conversation unavailable')
+    }
+    requirePageAccess()
     try {
       value = await super.request(
         method,
         path,
         raw => {
           const cleaned = cleaner(raw)
-          answered = { raw }
-          return cleaned
+          const current = list ? opened.chats.confirmed(raw, start) : raw
+          answered = { raw: current }
+          return raw === current ? cleaned : cleaner(current)
         },
         body,
         options
       )
     } catch (error: unknown) {
+      requirePageAccess()
       // The server says the record is gone, or no longer this person's: so
       // is the phone's copy, unless a queued write still holds it.
       if (isGone(error)) await this.forgetIn(opened.store, key)
@@ -1436,7 +1489,8 @@ export class CachingClient extends TeamStationClient {
       if (stored == null) throw error
       let answer: T
       try {
-        answer = cleaner(JSON.parse(stored.body))
+        const raw: unknown = JSON.parse(stored.body)
+        answer = cleaner(list ? opened.chats.visible(raw, start) : raw)
       } catch {
         // A document this version cannot read is no document.
         throw error
@@ -1457,6 +1511,7 @@ export class CachingClient extends TeamStationClient {
           refused: 0
         })
       }
+      requirePageAccess()
       return answer
     }
     this.outbox.wake(true)
@@ -1468,12 +1523,24 @@ export class CachingClient extends TeamStationClient {
         withFoundWords(value, candidatesQueryOf(path))
       )
     if (answered?.raw === undefined) return value
-    const kept = await this.storeTo(opened.store, key, {
-      body: JSON.stringify(answered.raw),
-      // Answers carry no revision; the column stays for phones' files.
-      revision: '0',
-      serverDigest: digestOf(answered.raw)
-    })
+    requirePageAccess()
+    const kept = await this.storeTo(
+      opened.store,
+      key,
+      {
+        body: JSON.stringify(answered.raw),
+        // Answers carry no revision; the column stays for phones' files.
+        revision: '0',
+        serverDigest: digestOf(answered.raw)
+      },
+      room == null
+        ? undefined
+        : () => {
+            opened.chats.pageChanged(room)
+          }
+    )
+    requirePageAccess()
+    if (list) return cleaner(opened.chats.visible(answered.raw, start))
     if (kept?.pending !== true) return value
     try {
       return cleaner(JSON.parse(kept.body))
@@ -1821,10 +1888,11 @@ export class CachingClient extends TeamStationClient {
   private async storeTo(
     store: Promise<DocumentStore | undefined>,
     key: string,
-    document: Omit<StoredDocument, 'pending'>
+    document: Omit<StoredDocument, 'pending'>,
+    changed?: () => void
   ): Promise<StoredDocument | undefined> {
     try {
-      return await (await store)?.store(key, document)
+      return await (await store)?.store(key, document, changed)
     } catch {
       return undefined
     }
