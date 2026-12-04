@@ -135,6 +135,18 @@ interface Preferences {
   late: number
 }
 
+const LATE_START = 17 * 60
+
+function countStart(
+  history: Preferences,
+  weekday: number,
+  minute: number
+): void {
+  history.weekdays[weekday]++
+  if (minute < LATE_START) history.early++
+  else history.late++
+}
+
 function preferencesFor(
   preferences: Map<string, Preferences>,
   season: string,
@@ -186,7 +198,6 @@ function* publishedPreferences(
 ): Generator<void, Map<string, Preferences>> {
   const preferences = new Map<string, Preferences>()
   for (const season of input.seasons) {
-    if (!season.settings.sameSlot) continue
     for (const [i, slot] of (season.publishedSlots ?? []).entries()) {
       if (i % 128 === 0) yield
       const block = season.settings.blocks.find(
@@ -205,6 +216,10 @@ function* publishedPreferences(
         part,
         slot.teamId
       )
+      if (!season.settings.sameSlot) {
+        countStart(history, weekday, slot.minute)
+        continue
+      }
       const weekOf = addDays(slot.date, -((weekday + 6) % 7))
       let slots = history.published.get(weekOf)
       if (slots === undefined) {
@@ -251,7 +266,7 @@ function* chooseSlot(
     const anchorRank = sameTime ? (slot.fieldId === anchor.fieldId ? 0 : 1) : 2
     const timeCount = week.season.settings.sameSlot
       ? 0
-      : slot.minute < 17 * 60
+      : slot.minute < LATE_START
         ? history.early
         : history.late
     const dayCount = week.season.settings.sameSlot
@@ -300,12 +315,12 @@ interface Demand {
 
 function* demands(
   weeks: PracticeWeek[],
-  firstWeek: string,
   calendar: PracticeCalendar
 ): Generator<void, Demand[]> {
   const result: Demand[] = []
   const teamIds = [...new Set(weeks.flatMap(w => w.season.teamIds))].sort()
-  const rotation = Math.floor(daysBetween(firstWeek, weeks[0].weekOf) / 7)
+  // Count calendar weeks from a fixed Monday so rebuilding later keeps the same turn.
+  const rotation = daysBetween('1970-01-05', weeks[0].weekOf) / 7
   const ranks = new Map(
     teamIds.map((id, i) => [
       id,
@@ -350,7 +365,6 @@ export function* buildPracticeSteps(
       until++
     for (const { week, team } of yield* demands(
       weeks.slice(begin, until),
-      weeks[0].weekOf,
       calendar
     )) {
       let placed = week.scheduled.get(team) ?? 0
@@ -376,9 +390,7 @@ export function* buildPracticeSteps(
         calendar.reserve(team, slot)
         placed++
         history.anchors[ordinal] ??= slot
-        history.weekdays[slot.weekday]++
-        if (slot.minute < 17 * 60) history.early++
-        else history.late++
+        countStart(history, slot.weekday, slot.minute)
         const startAt = new Date(slot.start).toISOString()
         practices.push({
           key: 'practice:' + week.season.id + ':' + team + ':' + startAt,

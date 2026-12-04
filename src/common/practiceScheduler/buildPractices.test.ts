@@ -498,7 +498,35 @@ describe('building weekly team practices', () => {
       new Set(built.practices.map(p => weekdayOf(p.startAt.slice(0, 10)))).size
     ).equals(2)
   })
-  it('rotates tied teams so a single weekly slot goes to more than one team', () => {
+
+  it('continues the weekday and time rotation when a published block is extended each week', () => {
+    const input = setup({ hours: hours([1, 4]) })
+    const season = input.seasons[0]
+    season.settings.sameSlot = false
+    season.publishedSlots = []
+    const starts: string[] = []
+    for (let week = 0; week < 4; week++) {
+      const from = addDays(monday, week * 7)
+      input.notBefore = ms(from, '00:00')
+      season.settings.blocks[0].until = addDays(from, 6)
+      const { practices, shortfalls } = buildPractices(input)
+      expect(shortfalls).deep.equals([])
+      expect(practices).length(1)
+      const { startAt, teamId, fieldId } = practices[0]
+      starts.push(startAt.slice(0, 16))
+      const date = startAt.slice(0, 10)
+      const minute = (Date.parse(startAt) - ms(date, '00:00')) / 60_000
+      season.publishedSlots.push({ date, minute, teamId, fieldId })
+    }
+    expect(starts).deep.equals([
+      '2027-03-01T16:00',
+      '2027-03-11T17:00',
+      '2027-03-15T16:00',
+      '2027-03-25T17:00'
+    ])
+  })
+
+  it('rotates tied teams in the same order for a full block and weekly extensions', () => {
     const input = setup(
       { until: '2027-03-28', hours: hours([1], '16:00', '17:30') },
       ['A', 'B']
@@ -506,6 +534,14 @@ describe('building weekly team practices', () => {
     const built = buildPractices(input)
     expect(built.practices).length(4)
     expect(built.practices.filter(p => p.teamId === 'A')).length(2)
+    for (let week = 0; week < 4; week++) {
+      const from = addDays(monday, week * 7)
+      input.notBefore = ms(from, '00:00')
+      input.seasons[0].settings.blocks[0].until = addDays(from, 6)
+      const extension = buildPractices(input)
+      expect(extension.practices).deep.equals([built.practices[week]])
+      expect(extension.shortfalls).deep.equals([built.shortfalls[week]])
+    }
   })
   it('distinguishes dates closed all day from the absence of a long enough free field interval', () => {
     const block = {
