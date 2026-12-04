@@ -86,7 +86,14 @@ export async function preparePracticePreview(
 ): Promise<PracticePreparation> {
   return await atomic(db, async trx => {
     await requireGroupAdmin(trx, actor, { kind: 'league', id: leagueId })
-    const snapshot = await practiceInput(trx, actor, leagueId, seasonIds, clock)
+    const snapshot = await practiceInput(
+      trx,
+      actor,
+      leagueId,
+      seasonIds,
+      clock,
+      'prepare'
+    )
     const input = practiceDeviceInput(snapshot.input)
     await trx
       .deleteFrom('practice_previews')

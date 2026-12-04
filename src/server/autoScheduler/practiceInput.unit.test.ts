@@ -40,7 +40,7 @@ describe('practice preparation calendar', () => {
       fieldIds: ['f', 'deleted', 'missing'],
       practiceMinutes: 90,
       sameSlot: true,
-      blocks: []
+      blocks: [{ from: '2026-11-01', until: '2027-03-23' }]
     }))
     const shared = {
       timezone: 'America/New_York',
@@ -159,6 +159,25 @@ describe('practice preparation calendar', () => {
         [
           'from "season_schedule_settings"',
           [{ season_id: 'gameSeason', buffer_minutes: 30 }]
+        ],
+        [
+          'from "team_events"',
+          [{ teamId: 'mine', fieldId: 'f', localStart: '2026-11-06 17:30' }],
+          q => {
+            expect(q.sql).includes('"practice_preview_id" is not null')
+            expect(q.sql).includes('"field_id" is not null')
+            expect(q.parameters).includes.members([
+              'mine',
+              'scheduled',
+              's',
+              'America/New_York'
+            ])
+            expect(q.parameters).not.includes('outside')
+            expect(q.parameters.filter(p => p instanceof Date)).deep.equals([
+              new Date('2026-11-01T04:00:00Z'),
+              new Date('2027-03-24T04:00:00Z')
+            ])
+          }
         ]
       ],
       async db => {
@@ -167,8 +186,12 @@ describe('practice preparation calendar', () => {
           actor,
           'L',
           ['s'],
-          clock
+          clock,
+          'prepare'
         )
+        expect(input.seasons[0].publishedSlots).deep.equals([
+          { teamId: 'mine', fieldId: 'f', date: '2026-11-06', minute: 1050 }
+        ])
         expect(coach.mock.calls[0].arguments[1]).deep.equals(['mine'])
         expect(getGames.mock.calls[0].arguments[1]?.includePendingMoves).equals(
           true

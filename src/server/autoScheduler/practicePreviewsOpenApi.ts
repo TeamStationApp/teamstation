@@ -74,9 +74,12 @@ export function practicePreviewPaths(
             settings: savedPractices,
             teamIds: array(string),
             practiceDates: dates,
-            occupiedPracticeDates: dates
+            occupiedPracticeDates: dates,
+            publishedSlots: array(
+              object({ teamId: string, fieldId: string, date, minute: integer })
+            )
           },
-          ['practiceDates', 'occupiedPracticeDates']
+          ['practiceDates', 'occupiedPracticeDates', 'publishedSlots']
         )
       ),
       fields: array(object({ id: string, name: string, availability })),

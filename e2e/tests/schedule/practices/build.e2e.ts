@@ -218,6 +218,20 @@ async function sameNightAndRotation(ctx: HarnessContext): Promise<void> {
     ]
   }
   const path = '/seasons/' + season + '/practice-settings'
+  // Publish Fridays first. Extending the block opens earlier weekdays while
+  // keeping each team's original local time and field available.
+  await api(web, 'PUT', path, {
+    ...settings,
+    blocks: [
+      {
+        ...settings.blocks[0],
+        until: calendarDate('2027-03-14'),
+        hours: hours.filter(day => day.weekday === 5)
+      }
+    ]
+  })
+  const first = await buildPracticeRun(world)
+  await publishPracticeRun(web, first.id)
   await api(web, 'PUT', path, settings)
   const fixed = await buildPracticeRun(world)
   const weekdays = new Intl.DateTimeFormat('en-US', {
@@ -231,13 +245,18 @@ async function sameNightAndRotation(ctx: HarnessContext): Promise<void> {
     hourCycle: 'h23'
   })
   for (const id of Object.keys(fixed.teamNames)) {
-    const starts = fixed.practices
-      .filter(p => p.teamId === id)
-      .map(p => new Date(p.startAt))
-    expect(starts).length(6)
-    expect(
-      new Set(starts.map(d => weekdays.format(d) + ':' + times.format(d))).size
-    ).equals(1)
+    const prior = first.practices.filter(p => p.teamId === id)
+    const added = fixed.practices.filter(p => p.teamId === id)
+    expect(prior).length(2)
+    expect(added).length(4)
+    const anchor = prior[0]
+    expect(weekdays.format(new Date(anchor.startAt))).equals('Fri')
+    for (const practice of [...prior, ...added]) {
+      const start = new Date(practice.startAt)
+      expect(weekdays.format(start)).equals('Fri')
+      expect(times.format(start)).equals(times.format(new Date(anchor.startAt)))
+      expect(practice.fieldId).equals(anchor.fieldId)
+    }
   }
   await web.m.waitForAnimationToEnd()
   await web.m.takeScreenshot(ctx.artifact('same-night-on.png'))

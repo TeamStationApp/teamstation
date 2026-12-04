@@ -1,11 +1,11 @@
-import type { Kysely } from 'kysely'
+import { type Kysely, sql } from 'kysely'
 
 import { badRequest } from '../../common/errors'
 import { gameCalendarDay } from '../../common/gameTime'
 import { narrowAvailability } from '../../common/leagueFieldWindows'
 import type { PracticeInput } from '../../common/practiceScheduler/buildPractices'
 import { checkPracticeHorizon } from '../../common/practiceSettings'
-import { wallInstant } from '../../common/weeklyHours'
+import { wallInstant, wallMinutes } from '../../common/weeklyHours'
 import { roleScopes } from '../access'
 import type { Actor } from '../auth/sessions'
 import type { Database } from '../db/database'
@@ -26,13 +26,65 @@ export interface PracticeSnapshot {
   seasonNames: Record<string, string>
 }
 
+/** Earlier placements in these blocks still set the weekly preference after their dates pass. */
+async function publishedSlots(
+  db: Db,
+  season: PracticeInput['seasons'][number]
+): Promise<NonNullable<typeof season.publishedSlots>> {
+  const { blocks, sameSlot } = season.settings
+  if (!sameSlot || blocks.length === 0 || season.teamIds.length === 0) return []
+  const rows = await db
+    .selectFrom('team_events')
+    .select([
+      'team_id as teamId',
+      'field_id as fieldId',
+      sql<string>`to_char(start_at at time zone ${season.timezone}, 'YYYY-MM-DD HH24:MI')`.as(
+        'localStart'
+      )
+    ])
+    .where('season_id', '=', season.id)
+    .where('team_id', 'in', season.teamIds)
+    .where('status', '=', 'scheduled')
+    .where('event_type', '=', 'practice')
+    .where('practice_preview_id', 'is not', null)
+    .where('field_id', 'is not', null)
+    .where(eb =>
+      eb.or(
+        blocks.map(block =>
+          eb.and([
+            eb(
+              'start_at',
+              '>=',
+              new Date(wallInstant(block.from, '00:00', season.timezone))
+            ),
+            eb(
+              'start_at',
+              '<',
+              new Date(wallInstant(block.until, '24:00', season.timezone))
+            )
+          ])
+        )
+      )
+    )
+    .orderBy('start_at')
+    .orderBy('id')
+    .execute()
+  return rows.map(row => ({
+    teamId: row.teamId,
+    fieldId: row.fieldId!,
+    date: row.localStart.slice(0, 10),
+    minute: wallMinutes(row.localStart.slice(11))
+  }))
+}
+
 /** Builds the same local calendars for the device and for the final publication recheck. */
 export async function practiceInput(
   db: Db,
   actor: Actor,
   leagueId: string,
   seasonIds: string[],
-  clock: Clock
+  clock: Clock,
+  purpose: 'prepare' | 'recheck' = 'recheck'
 ): Promise<PracticeSnapshot> {
   const rows = await seasonRows(db, seasonIds)
   if (
@@ -216,7 +268,15 @@ export async function practiceInput(
   }
   return {
     input: {
-      seasons,
+      seasons:
+        purpose === 'prepare'
+          ? await Promise.all(
+              seasons.map(async season => ({
+                ...season,
+                publishedSlots: await publishedSlots(db, season)
+              }))
+            )
+          : seasons,
       fields: selected,
       fieldBusy,
       practiceDayHolds,
