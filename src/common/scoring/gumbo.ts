@@ -38,7 +38,7 @@ import {
   asGamePlay,
   asGameSetup,
   copyGame,
-  copyState,
+  copyGameState,
   type GamePlay,
   type GameSetup,
   type GameState,
@@ -500,7 +500,7 @@ function appearedInDocument(
  * the game's list so the next play takes the next index.
  */
 function fromDocuments(start: GameState, plays: GumboPlay[]): GameState {
-  const state = copyState(start)
+  const state = copyGameState(start)
   const line = state.liveData.linescore
   let half: 'top' | 'bottom' = 'top'
   let inning = 1

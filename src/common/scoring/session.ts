@@ -47,6 +47,7 @@ import {
 } from './scoringMutation'
 import {
   copyGame,
+  copyGameState,
   copyState,
   type GamePlay,
   type GameSetup,
@@ -1561,7 +1562,7 @@ export class ScoringSession {
     // actions already in this session qualify; edited/new actions stay strict.
     const history = new Set(preserveHistory ? this.log : [])
     if (preserveHistory) {
-      let trial = copyState(this.base)
+      let trial = copyGameState(this.base)
       for (const action of target) {
         const applied = applyAction(trial, action, {
           inPlace: true,

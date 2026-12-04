@@ -812,6 +812,17 @@ function copyRecord(
 const finishedPlays = new WeakSet<object>()
 
 /**
+ * A deep copy of a whole state. Nothing changes a game's rules, so the copy
+ * holds the same ones instead of copying them each time an action applies.
+ */
+export function copyGameState(state: GameState): GameState {
+  if (!('rules' in state.gameData)) return copyState(state)
+  const { rules, ...gameData } = state.gameData
+  const copy = copyState({ ...state, gameData })
+  return { ...copy, gameData: { ...copy.gameData, rules } }
+}
+
+/**
  * A copy of a game, as `copyState` makes one, that shares the finished plays
  * an earlier copy made rather than copying them again. They are nearly the
  * whole of a game (97% of one 70 plate appearances long), so copying them for

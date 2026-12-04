@@ -21,6 +21,8 @@ import {
   asPosition,
   asSessionId,
   copyGame,
+  copyGameState,
+  copyState,
   defensesWithin,
   type GameSetup,
   type GameState,
@@ -187,6 +189,19 @@ describe('a game’s rules', function () {
     expect(rulesOf(ten)).equals(TEN)
     expect(rulesOf({ gameData: {} })).equals(BASEBALL_GAME_RULES)
     expect(copyGame(ten).gameData.rules).equals(ten.gameData.rules)
+  })
+
+  it('are shared by a whole-state copy, which copies everything else', function () {
+    const ten = tenGame()
+    const copy = copyGameState(ten)
+    expect(copy.gameData.rules).equals(ten.gameData.rules)
+    expect(copy).deep.equals(copyState(ten))
+    expect(copy.liveData).not.equals(ten.liveData)
+    expect(copy.gameData.teams).not.equals(ten.gameData.teams)
+    const { rules, ...gameData } = ten.gameData
+    const without = { ...ten, gameData } as unknown as GameState
+    expect('rules' in copyGameState(without).gameData).equals(false)
+    expect(rules).equals(TEN)
   })
 })
 

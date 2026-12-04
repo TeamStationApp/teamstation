@@ -11,6 +11,7 @@ import {
   ALL_POSITIONS,
   asGamePlay,
   BASE_KEYS,
+  copyGameState,
   copyState,
   defensesWithin,
   fieldInfoOf,
@@ -279,7 +280,7 @@ export function applyRoster(
     replay ? setup.sides : state.liveData.boxscore.teams
   )
   if (error != null) return { error }
-  const next = copyState(state)
+  const next = copyGameState(state)
   next.gameData.players = copyState(setup.players)
   prunePendingLineupEvents(next)
   next.meta.tagOrder = [...setup.tagOrder]
@@ -1293,7 +1294,7 @@ export function applyOverride(
       error:
         'Use whole numbers: inning 1 or higher, scores 0 or higher, balls 0–3, strikes 0–2, outs 0–2.'
     }
-  const next = copyState(state)
+  const next = copyGameState(state)
   const side: Side = draft.top ? 'away' : 'home'
   const opponent: Side = draft.top ? 'home' : 'away'
   const team = next.liveData.boxscore.teams[side]

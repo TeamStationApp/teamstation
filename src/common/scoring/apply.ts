@@ -83,6 +83,7 @@ import {
 import {
   BASE_KEYS,
   copyGame,
+  copyGameState,
   copyState,
   defensesWithin,
   type FielderRef,
@@ -2998,7 +2999,7 @@ export function applyAction(
     if (problem != null) return unchanged({ code: 'notNow', message: problem })
   }
   const played = state.liveData.plays.allPlays.length
-  const copy = inPlace ? state : copyState(state)
+  const copy = inPlace ? state : copyGameState(state)
   delete copy.lineupWarning
   const ctx: Ctx = { state: copy, out: [], charges: chargeBook(copy), replay }
   const lineupBefore = action.type === 'lineup' ? setupOf(copy) : undefined
