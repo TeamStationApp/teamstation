@@ -46,7 +46,7 @@ async function summaries(
       from group_requests r
       join seasons s on s.id = r.terms->'game'->>'seasonId'
       where s.id = any(${ids}::text[]) and r.kind = 'game' and r.status = 'pending'
-        and r.expires_at > ${now} and r.terms->'game'->>'status' <> 'cancelled'
+        and r.expires_at > ${now}
       order by logical_id, r.sent_at desc, r.id desc
     ), calendar as (
       select g.season_id, side.team_id,
@@ -56,7 +56,7 @@ async function summaries(
       join seasons s on s.id = g.season_id
       cross join lateral (values (g.home_team_id), (g.away_team_id)) side(team_id)
       where g.season_id = any(${ids}::text[]) and g.status <> 'cancelled'
-        and not exists (select 1 from pending p where p.logical_id = g.id)
+        and not exists (select 1 from pending p where p.logical_id = g.id and p.game->>'status' <> 'cancelled')
 
       union all
       select p.season_id, side.team_id,
@@ -67,6 +67,14 @@ async function summaries(
       cross join lateral (values
         (p.game->>'homeTeamId'), (p.game->>'awayTeamId')
       ) side(team_id)
+      where p.game->>'status' <> 'cancelled'
+
+      union all
+      select g.season_id, side.team_id, null::date, 'cancellation'
+      from pending p
+      join games g on g.id = p.logical_id and g.status <> 'cancelled' and g.season_id = p.season_id
+      cross join lateral (values (g.home_team_id), (g.away_team_id)) side(team_id)
+      where p.game->>'status' = 'cancelled'
 
       union all
       select e.season_id, e.team_id, (e.start_at at time zone e.timezone)::date, 'practice'
@@ -80,7 +88,7 @@ async function summaries(
     )
     select m.team_id, t.name as team_name, m.season_id, s.name as season_name,
       count(*) filter (where c.kind in ('game', 'awaiting'))::int as games,
-      count(*) filter (where c.kind = 'awaiting')::int as awaiting,
+      count(*) filter (where c.kind in ('awaiting','cancellation'))::int as awaiting,
       count(*) filter (where c.kind = 'practice')::int as practices,
       min(c.day)::text as first_day, max(c.day)::text as last_day
     from members m

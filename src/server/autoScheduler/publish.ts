@@ -263,8 +263,8 @@ export async function resolveListed(
 /**
  * Publishes one option of an open preview, once: it rechecks every game,
  * takes the replaced games off the schedules, proposes the option's games
- * as their seasons, resolves the listed games it placed again, and tells
- * each team's staff what happened to its games. A preview already
+ * as their seasons, resolves the listed games it placed again, and marks
+ * the changed seasons for a separate send to team staff. A preview already
  * published answers with what it published. `options` choose how the
  * games are proposed (`ProposeOptions`), never what is proposed.
  */

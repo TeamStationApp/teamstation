@@ -312,6 +312,34 @@ describe('publishing a schedule preview', function () {
       expect(description.split('\n')).includes(
         'Demo Regular: 1 game (1 awaiting another league’s approval), 0 practices, Mar 14'
       )
+      if (moving) {
+        await f.h.db
+          .updateTable('group_requests')
+          .set({ terms: sql`jsonb_set(terms, '{game,status}', '"cancelled"')` })
+          .where('id', '=', 'external_pending_request')
+          .execute()
+        await f.h.db
+          .deleteFrom('notification_events')
+          .where('source_type', '=', 'schedulePublished')
+          .execute()
+        await sendWaiting()
+        const notice = await f.h.db
+          .selectFrom('notification_events')
+          .select('metadata')
+          .where('source_type', '=', 'schedulePublished')
+          .where(sql<boolean>`metadata->>'teamId' = ${teams.Owls}`)
+          .executeTakeFirstOrThrow()
+        expect(
+          (notice.metadata as { description: string }).description.split('\n')
+        ).includes(
+          'Demo Regular: 1 game (1 awaiting another league’s approval), 0 practices, Mar 13'
+        )
+        await f.h.db
+          .updateTable('group_requests')
+          .set({ terms: sql`jsonb_set(terms, '{game,status}', '"scheduled"')` })
+          .where('id', '=', 'external_pending_request')
+          .execute()
+      }
       const result = await build({ mode: 'full', existing: 'workAround' })
       expect(result.status).equals(201)
       expect(result.body.options.length).greaterThan(0)
