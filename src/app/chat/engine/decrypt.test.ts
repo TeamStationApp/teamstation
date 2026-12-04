@@ -69,7 +69,9 @@ import {
   newConversationState
 } from './store'
 import {
+  loadEarlier,
   openPending,
+  restoreSearchPages,
   syncEpochs,
   syncHistoryBoxes,
   syncMentionRanks
@@ -487,7 +489,7 @@ describe('personal conversation rank on this device', () => {
 })
 
 describe('restoring readable chat pages from the local document store', () => {
-  it('opens overlapping retained pages, folds edits and deletions, and reveals just the selected original without a history GET', async () => {
+  it('opens overlapping retained pages, folds edits and deletions, and opens the contiguous retained window around a result without a history GET', async () => {
     const { ctx, state, identityKeys } = fixture()
     const room = state.summary.id
     const epochKey = new Uint8Array(32).fill(7)
@@ -535,9 +537,10 @@ describe('restoring readable chat pages from the local document store', () => {
     const deleted = original(3, 'Practice removed')
     const cleared = original(4, 'Practice cleared')
     const blocked = {
-      ...original(5, 'Practice blocked'),
+      ...original(6, 'Practice blocked'),
       senderUserId: userIdOfGumbo(3)
     }
+    const neighbor = original(5, 'Bring the mitt')
     const edited = original(7, 'Practice rescheduled', kept.id)
     const deletion: ChatMessage = {
       ...original(8, ''),
@@ -547,7 +550,7 @@ describe('restoring readable chat pages from the local document store', () => {
     }
     const inMemory = original(12, 'Practice newest')
     const pages = [
-      [hidden, kept, deleted, cleared, blocked],
+      [hidden, kept, deleted, cleared, neighbor, blocked],
       [
         deleted,
         { ...cleared, clearedAt: cleared.createdAt, ciphertext: '' },
@@ -620,11 +623,57 @@ describe('restoring readable chat pages from the local document store', () => {
       expect(
         engine.view(room)!.messages.find(row => row.id === kept.id)?.body
       ).equals('Practice rescheduled')
+      expect(engine.view(room)!.messages.map(row => row.id)).to.have.members([
+        kept.id,
+        deleted.id,
+        cleared.id,
+        neighbor.id
+      ])
       expect([state.newestSeq, state.oldestSeq, state.hasEarlier]).deep.equals([
-        12,
-        12,
+        5,
+        2,
         true
       ])
+      expect(requests).deep.equals([])
+      pages.push([])
+      await loadEarlier(ctx, room)
+      expect(requests).length(1)
+      expect(
+        new URL(requests[0], 'https://example.test').searchParams.get('before')
+      ).equals('2')
+      // A temporary verification failure in a later row cannot resurrect a
+      // known removal or leave a prior body visible underneath an encrypted edit.
+      const pendingEdit = original(16, 'Now in the afternoon', inMemory.id)
+      const independent = original(17, 'Practice Tuesday')
+      const clearedKept = { ...kept, ciphertext: '', clearedAt: kept.createdAt }
+      const lookup = ctx.identities.get.bind(ctx.identities)
+      ctx.identities.get = async () => {
+        throw new HttpError('offline', 'Disconnected')
+      }
+      let failure: unknown
+      try {
+        await restoreSearchPages(
+          ctx,
+          state,
+          [clearedKept, pendingEdit, independent],
+          () => true
+        )
+      } catch (error) {
+        failure = error
+      }
+      expect(failure).instanceOf(HttpError)
+      expect(results()).deep.equals([])
+      ctx.identities.get = lookup
+      await restoreSearchPages(
+        ctx,
+        state,
+        [pendingEdit, independent],
+        () => true
+      )
+      expect(results()).deep.equals([independent.id])
+      expect(
+        searchCachedChats(engine.chatSearchSource().conversations, 'afternoon')
+      ).length(1)
       state.searchMembershipPending = true
       expect(results()).deep.equals([])
       state.searchMembershipPending = false
@@ -646,6 +695,10 @@ describe('restoring readable chat pages from the local document store', () => {
         await resume
         return await get(id)
       }
+      // A new page in the current tab invalidates this room's restored snapshot.
+      pages.push([kept])
+      await client.chatMessages(room, { after: 1, before: 3 })
+      requests.length = 0
       engine.prepareSearchMembers()
       await verifying
       client.token = 'changed-session'

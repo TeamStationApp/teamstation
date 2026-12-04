@@ -768,6 +768,80 @@ describe('web chat member visibility across updates', () => {
     f.engine.stop()
   })
 
+  it('keeps failure and retry available for a DM cache read, and skips unchanged rooms on typing and expiry', async () => {
+    const f = fixture(true)
+    const [room] = await f.client.chatConversations()
+    const first = { ...room, kind: 'dm' as const }
+    const other = { ...first, id: 'cnv_other' }
+    f.memory.setList([first, other])
+    const reads: string[] = []
+    const waiting = deferred<boolean>()
+    let version = 0
+    let failed = true
+    Object.assign(f.client, {
+      cachedChatPageRevision: (_user: string, id: string) =>
+        id === first.id ? version : 0,
+      cachedChatMessages: async (_user: string, id: string) => {
+        reads.push(id)
+        if (id === first.id && failed) {
+          await waiting.promise
+          throw new Error('Local store busy')
+        }
+        return []
+      }
+    })
+    installContext(f)
+    const inner = f.engine as unknown as {
+      typed: (id: string, sender: string) => void
+      options: { typingMs: number }
+    }
+    inner.options.typingMs = 1
+    const expired = deferred<boolean>()
+    f.engine.subscribe(event => {
+      if (event.type !== 'conversation') return
+      f.engine.prepareSearchMembers()
+      if (
+        event.conversationId === first.id &&
+        (f.memory.state(first.id)?.typing.get(peer) ?? Infinity) <=
+          Date.now() &&
+        !failed
+      )
+        expired.resolve(true)
+    })
+    try {
+      f.engine.prepareSearchMembers()
+      expect(f.engine.chatSearchSource()).includes({
+        loading: true,
+        failed: false
+      })
+      waiting.resolve(true)
+      await f.engine.idle()
+      expect(f.engine.chatSearchSource()).includes({
+        loading: false,
+        failed: true
+      })
+      expect(reads).deep.equals([first.id, other.id])
+      failed = false
+      inner.typed(first.id, peer)
+      await expired.promise
+      await f.engine.idle()
+      expect(reads).deep.equals([first.id, other.id])
+      f.engine.prepareSearchMembers(true)
+      await f.engine.idle()
+      expect(f.engine.chatSearchSource()).includes({
+        loading: false,
+        failed: false
+      })
+      expect(reads).deep.equals([first.id, other.id, first.id])
+      version++
+      f.engine.prepareSearchMembers()
+      await f.engine.idle()
+      expect(reads).deep.equals([first.id, other.id, first.id, first.id])
+    } finally {
+      f.engine.stop()
+    }
+  })
+
   it('reconciles a newer sparse room before an unrelated roster finishes, without fetching an uncached gap on either relist', async () => {
     const f = fixture(true)
     const [room] = await f.client.chatConversations()

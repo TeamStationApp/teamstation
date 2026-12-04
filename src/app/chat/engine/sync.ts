@@ -388,60 +388,62 @@ export async function restoreSearchPages(
   state: ConversationState,
   pages: ChatMessage[],
   current: () => boolean
-): Promise<boolean> {
-  const additions: Array<{
-    row: ChatMessage
-    opened: Opened
-    previous?: ChatMessage
-  }> = []
+): Promise<void> {
+  if (!current()) return
+  const toOpen: ChatMessage[] = []
+  // Install deletion metadata and encrypted edits before awaiting a key or an
+  // identity. An edit's target is private until its signature and body open.
   for (const row of pages) {
-    if (!current()) return false
+    if (!visible(ctx, state, row)) continue
+    const held = state.envelopes.get(row.seq)
+    if (held != null && (cleared(held) || held.id !== row.id)) continue
     if (
-      row.conversationId !== state.summary.id ||
-      row.createdAt < (state.summary.hiddenBefore ?? '') ||
-      (ctx.memory.blockedUserIds.has(row.senderUserId) &&
-        row.kind !== 'delete' &&
-        row.kind !== 'moderatorDelete')
-    )
-      continue
+      cleared(row) ||
+      row.kind === 'delete' ||
+      row.kind === 'moderatorDelete'
+    ) {
+      if (held == null && row.kind === 'post')
+        (state.searchOnly ??= new Set()).add(row.seq)
+      state.envelopes.set(row.seq, row)
+      state.opened.set(row.id, { status: 'cleared' })
+    } else {
+      const opened = state.opened.get(row.id)
+      if (opened?.status === 'ok' || opened?.status === 'invalid') continue
+      if (row.kind === 'edit' && held == null) state.envelopes.set(row.seq, row)
+      toOpen.push(row)
+    }
+  }
+  ctx.memory.emit({ type: 'conversation', conversationId: state.summary.id })
+  let failure: Error | undefined
+  for (const row of toOpen) {
+    if (!current()) return
     const previous = state.envelopes.get(row.seq)
-    if (previous != null && (cleared(previous) || !cleared(row))) continue
-    const tombstone =
-      cleared(row) || row.kind === 'delete' || row.kind === 'moderatorDelete'
-    if (
-      !tombstone &&
-      epochKeyOf(ctx.keys.record, row.conversationId, row.epoch) == null
-    )
+    if (previous != null && cleared(previous)) continue
+    if (epochKeyOf(ctx.keys.record, row.conversationId, row.epoch) == null)
       continue
-    if (!tombstone && row.epoch > state.epochsAfter)
-      await syncEpochs(ctx, row.conversationId)
-    const opened = tombstone
-      ? { status: 'cleared' as const }
-      : await openEnvelope(ctx, state, row)
-    if (opened.status === 'ok' || opened.status === 'cleared')
-      additions.push({ row, opened, previous })
+    try {
+      if (row.epoch > state.epochsAfter)
+        await syncEpochs(ctx, row.conversationId)
+      const opened = await openEnvelope(ctx, state, row)
+      if (!current()) return
+      if (previous !== state.envelopes.get(row.seq)) continue
+      if (previous == null && row.kind === 'post')
+        (state.searchOnly ??= new Set()).add(row.seq)
+      state.envelopes.set(row.seq, row)
+      state.opened.set(row.id, opened)
+      if (
+        ctx.trackGroupMentions === true &&
+        state.summary.kind === 'dm' &&
+        state.summary.memberCount > 2
+      )
+        observeMention(ctx, (state.pendingMentions ??= new Map()), row, opened)
+    } catch (error) {
+      failure ??= error instanceof Error ? error : new Error(String(error))
+    }
   }
-  if (!current()) return false
-  // Publish originals, edits and tombstones together. A search subscriber cannot
-  // see an old body halfway through opening the edits already on this device.
-  let changed = false
-  for (const { row, opened, previous } of additions) {
-    if (state.envelopes.get(row.seq) !== previous) continue
-    if (previous == null && row.kind === 'post')
-      (state.searchOnly ??= new Set()).add(row.seq)
-    state.envelopes.set(row.seq, row)
-    state.opened.set(row.id, opened)
-    if (
-      ctx.trackGroupMentions === true &&
-      state.summary.kind === 'dm' &&
-      state.summary.memberCount > 2
-    )
-      observeMention(ctx, (state.pendingMentions ??= new Map()), row, opened)
-    changed = true
-  }
-  if (changed && (state.pendingMentions?.size ?? 0) > 0)
+  if ((state.pendingMentions?.size ?? 0) > 0)
     ctx.detach?.(flushMentions(ctx, state))
-  return changed
+  if (failure != null) throw failure
 }
 
 /**

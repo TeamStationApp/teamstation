@@ -271,6 +271,16 @@ const grantable = (approvals: GrantApproval[]): string =>
 /** What a hint asks to be read again. */
 type Part = 'members' | 'epochs' | 'messages' | 'reads'
 
+interface SearchPageRead {
+  status: 'loading' | 'ready' | 'failed'
+  cacheRevision?: number
+  blockRevision: number
+  memberRevision?: number
+  epochKeys?: Record<string, string>
+  epochsAfter: number
+  token?: string
+}
+
 /** The later of the list's last-message time and the newest envelope read. */
 function newest(
   listed: string | null,
@@ -840,14 +850,33 @@ export class ChatEngine {
     search = false
   ): MessageView[] {
     if (this.blockPolicyPending) return []
+    let envelopes: Iterable<ChatMessage> = state.envelopes.values()
+    if (search) {
+      // Without an edit's decrypted target, an earlier post by that author may
+      // show superseded text. Other authors and subsequent posts remain usable.
+      const unresolved = new Map<string, number>()
+      for (const row of state.envelopes.values()) {
+        if (row.kind !== 'edit') continue
+        const status = state.opened.get(row.id)?.status
+        if (status == null || status === 'locked' || status === 'lost')
+          unresolved.set(
+            row.senderUserId,
+            Math.max(row.seq, unresolved.get(row.senderUserId) ?? 0)
+          )
+      }
+      if (unresolved.size > 0)
+        envelopes = [...envelopes].filter(
+          row =>
+            row.kind !== 'post' ||
+            row.seq > (unresolved.get(row.senderUserId) ?? 0)
+        )
+    } else if (state.searchOnly != null)
+      envelopes = [...envelopes].filter(
+        row => state.searchOnly?.has(row.seq) !== true
+      )
     return foldMessages({
       blockedUserIds: this.memory.blockedUserIds,
-      envelopes:
-        search || state.searchOnly == null
-          ? state.envelopes.values()
-          : [...state.envelopes.values()].filter(
-              row => state.searchOnly?.has(row.seq) !== true
-            ),
+      envelopes,
       opened: state.opened,
       me: this.options.userId,
       names,
@@ -870,6 +899,9 @@ export class ChatEngine {
         const memberStatus = this.searchDirectory.status(state)
         loading ||= memberStatus === 'loading'
         failed ||= memberStatus === 'failed'
+        const pages = this.searchPageReads.get(state)
+        loading ||= pages?.status === 'loading'
+        failed ||= pages?.status === 'failed'
         const members = this.searchDirectory.members(state)
         const participants =
           state.summary.kind === 'dm'
@@ -911,7 +943,7 @@ export class ChatEngine {
     return { conversations, loading, failed }
   }
 
-  /** Reveal the selected cached original without advancing history pagination. */
+  /** Open the contiguous retained window around the selected original. */
   revealCachedSearchMessage(conversationId: string, messageId: string): void {
     const state = this.memory.state(conversationId)
     if (
@@ -925,7 +957,20 @@ export class ChatEngine {
       return
     for (const seq of state.searchOnly) {
       if (state.envelopes.get(seq)?.id === messageId) {
-        state.searchOnly.delete(seq)
+        let first = seq
+        let last = seq
+        while (state.envelopes.has(first - 1)) first--
+        while (state.envelopes.has(last + 1)) last++
+        for (const row of state.envelopes.values()) {
+          if (row.kind !== 'post') continue
+          if (row.seq >= first && row.seq <= last)
+            state.searchOnly.delete(row.seq)
+          else state.searchOnly.add(row.seq)
+        }
+        state.synced = true
+        state.oldestSeq = first
+        state.newestSeq = last
+        state.hasEarlier = first > 1
         this.memory.emit({ type: 'conversation', conversationId })
         return
       }
@@ -943,31 +988,68 @@ export class ChatEngine {
     )
       return
     this.searchPagesDue = true
+    this.retrySearchPages ||= retry
     if (this.readingSearchPages) return
     this.readingSearchPages = true
     this.track(
       this.restoreSearch(this.context).finally(() => {
         this.readingSearchPages = false
+        if (this.searchPagesDue) this.prepareSearchMembers()
       })
     )
   }
 
+  private readonly searchPageReads = new WeakMap<
+    ConversationState,
+    SearchPageRead
+  >()
+
+  private retrySearchPages = false
   private searchPagesDue = false
   private readingSearchPages = false
 
   private async restoreSearch(ctx: EngineContext): Promise<void> {
     while (this.searchPagesDue && this.live && !this.blockPolicyPending) {
       this.searchPagesDue = false
+      const retry = this.retrySearchPages
+      this.retrySearchPages = false
       for (const state of [...this.memory.conversations.values()]) {
         if (state.searchMembershipPending === true) continue
         const revision = this.memory.blockRevision
         const memberRevision = state.memberRevision
         const client = this.options.client
         const token = client.token
+        const id = state.summary.id
+        const cacheRevision = client.cachedChatPageRevision?.(ctx.userId, id)
+        const epochKeys = ctx.keys.record.epochKeys[id]
+        const prior = this.searchPageReads.get(state)
+        if (
+          prior != null &&
+          prior.cacheRevision === cacheRevision &&
+          prior.token === token &&
+          prior.blockRevision === revision &&
+          prior.memberRevision === memberRevision &&
+          prior.epochKeys === epochKeys &&
+          prior.epochsAfter === state.epochsAfter &&
+          !(retry && prior.status === 'failed')
+        )
+          continue
+        const read: SearchPageRead = {
+          cacheRevision,
+          token,
+          blockRevision: revision,
+          memberRevision,
+          epochKeys,
+          epochsAfter: state.epochsAfter,
+          status: 'loading'
+        }
+        this.searchPageReads.set(state, read)
+        this.memory.emit({ type: 'conversation', conversationId: id })
         const current = (): boolean =>
           this.live &&
           !this.blockPolicyPending &&
           this.context === ctx &&
+          client.cachedChatPageRevision?.(ctx.userId, id) === cacheRevision &&
           client.token === token &&
           (client.cacheUser == null || client.cacheUser === ctx.userId) &&
           this.memory.state(state.summary.id) === state &&
@@ -980,16 +1062,17 @@ export class ChatEngine {
             state.summary.id
           )
           if (current()) state.searchCheckedThrough ??= state.summary.lastSeq
-          if (await restoreSearchPages(ctx, state, pages, current))
-            this.memory.emit({
-              type: 'conversation',
-              conversationId: state.summary.id
-            })
+          await restoreSearchPages(ctx, state, pages, current)
+          read.status = 'ready'
         } catch (error) {
           if (!current()) continue
+          read.status = 'failed'
           if (isGone(error))
             this.backgroundReadFailed(state, error, memberRevision)
           else this.memory.emit({ type: 'error', error })
+        } finally {
+          if (this.live && this.memory.state(id) === state)
+            this.memory.emit({ type: 'conversation', conversationId: id })
         }
       }
     }
