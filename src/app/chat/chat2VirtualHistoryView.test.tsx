@@ -1327,6 +1327,37 @@ describe('web chat search in virtualized history', function () {
 })
 
 describe('web chat search jump cancellation and retry', function () {
+  it('returns from a historical search window to the actual newest post with Latest', async function () {
+    const state = fixture(view({ messages: history(5, 100) }))
+    const order = (): string[] => state.shown.messages.map(row => row.id)
+    browserLayout(order)
+    const restored: string[] = []
+    state.engine.restoreLatestWindow = id => {
+      restored.push(id)
+      state.update(view({ messages: history(5, 500) }))
+    }
+    const owner = topZero()
+    owner.search.pick('cnv_1', 'msg_102')
+    await render(state.engine, owner, 'cnv_1', true)
+    scrollExtent(order)
+    const row = (id: string): HTMLElement | null =>
+      host!.querySelector<HTMLElement>(
+        '[data-testid="chat-message-' + id + '"]'
+      )
+    await settle(() => (row('msg_102')?.style.backgroundColor ?? '') !== '')
+    expect(row('msg_504')).equals(null)
+    await act(async () => {
+      host!
+        .querySelector<HTMLElement>('[data-testid="chat-jump-latest"]')!
+        .click()
+      await wait()
+    })
+    await settle(() => row('msg_504') != null)
+    expect(restored).deep.equals(['cnv_1'])
+    expect(row('msg_504')!.textContent).contains('Practice note 504')
+    expect(row('msg_102')).equals(null)
+  })
+
   it('opens the highlighted cached result when the conversation cannot refresh offline', async function () {
     const state = fixture(view({ messages: history(45) }))
     const order = (): string[] => state.shown.messages.map(row => row.id)

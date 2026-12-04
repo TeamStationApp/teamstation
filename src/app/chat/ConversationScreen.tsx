@@ -3643,6 +3643,7 @@ export function ConversationScreen(
             restoreAnchor.current = undefined
             atBottom.current = true
             scrolled.current.followNewest = true
+            engine.restoreLatestWindow?.(conversationId)
             keyboard.scrollToEnd(scroller.current, true)
           }}
           onNext={() => {

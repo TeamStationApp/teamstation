@@ -44,9 +44,10 @@ export function ChatSearchPane(props: {
     changed()
     return unsubscribe
   }, [engine])
+  const conversations = source?.conversations
   const hits = useMemo(
-    () => searchCachedChats(source?.conversations ?? [], props.query),
-    [props.query, source]
+    () => searchCachedChats(conversations ?? [], props.query),
+    [props.query, conversations]
   )
   const field = <ChatSearchInput session={props.session} query={props.query} />
   return (
