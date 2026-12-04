@@ -2,6 +2,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import { useTheme } from '../theme/ThemeContext'
 import { outcomeAvailable } from './battedBall'
+import { aimGrace, aimsAt, type Point } from './menuAim'
 import { OUT_TYPES, PRIMARY_OUTCOMES } from './outcomeChoices'
 import type { OutcomePickerProps } from './outcomePickerProps'
 import type { Outcome } from './scoringContract'
@@ -43,6 +44,12 @@ export function OutcomePicker({
   )
   const suppressClick = useRef(false)
   const previousX = useRef(0)
+  // Where a drag last was on Batter Out, and the grace it has to reach the
+  // submenu across other rows (a diagonal to an out type crosses them).
+  const aimFrom = useRef<Point | null>(null)
+  const lastPointer = useRef<Point | null>(null)
+  const grace = useRef(aimGrace()).current
+  useEffect(() => grace.clear, [grace])
   const main = useRef<HTMLDivElement>(null)
   const outPanel = useRef<HTMLDivElement>(null)
   // Over the deck, as the native menu is: right-aligned with this button, its
@@ -82,6 +89,8 @@ export function OutcomePicker({
     }
   }, [submenu, submenuTop, menuBottom])
   const close = (): void => {
+    grace.clear()
+    aimFrom.current = null
     setMode(undefined)
     setSubmenu(false)
     setHover('')
@@ -133,8 +142,12 @@ export function OutcomePicker({
     previousX.current = event.clientX
     const item = hoverAt(event.clientX, event.clientY)
     const value = item?.dataset.outcome ?? ''
+    const pointer = { x: event.clientX, y: event.clientY }
+    lastPointer.current = pointer
     setHover(value)
     if (value === 'Batter Out' && item != null) {
+      grace.clear()
+      aimFrom.current = pointer
       setSubmenu(true)
       setSubmenuTop(
         Math.max(
@@ -145,11 +158,41 @@ export function OutcomePicker({
           )
         )
       )
-    } else if (
-      (item != null && main.current?.contains(item) === true) ||
-      (movingRight && event.clientX >= mainLeft)
-    )
+    } else if (item != null && main.current?.contains(item) === true) {
+      // Another row, crossed on the way to the open submenu, waits out the
+      // grace; one the pointer rests on, or reaches heading elsewhere, closes it.
+      const panel = outPanel.current?.getBoundingClientRect()
+      if (
+        aimFrom.current != null &&
+        panel != null &&
+        aimsAt(aimFrom.current, pointer, {
+          x: panel.right,
+          top: panel.top,
+          bottom: panel.bottom
+        })
+      )
+        grace.rest(() => {
+          const at = lastPointer.current
+          const resting = at == null ? undefined : hoverAt(at.x, at.y)
+          if (
+            resting != null &&
+            main.current?.contains(resting) === true &&
+            resting.dataset.outcome !== 'Batter Out'
+          ) {
+            aimFrom.current = null
+            setSubmenu(false)
+          }
+        })
+      else {
+        grace.clear()
+        aimFrom.current = null
+        setSubmenu(false)
+      }
+    } else if (movingRight && event.clientX >= mainLeft) {
+      grace.clear()
+      aimFrom.current = null
       setSubmenu(false)
+    } else grace.clear()
   }
   const release = (
     event: React.PointerEvent<HTMLDivElement>,
