@@ -149,6 +149,7 @@ describe('season practice settings', () => {
     expect(text()).includes('Connection lost')
     client.practiceSettings = load
     await press('Retry')
+    await tapText('Add block')
     const save = client.savePracticeSettings.bind(client)
     let release: () => void = () => {}
     const pending = new Promise<void>(resolve => {
@@ -160,11 +161,14 @@ describe('season practice settings', () => {
     }
     await tapLabel('Practice area')
     await tapLabel('Same night each week')
+    await tapLabel('Increase Weekday practices per week')
+    await tapLabel('Increase Weekday practices per week')
     await act(async () => {
       release()
       await pending
     })
     expect(read()).deep.includes({ fieldIds: ['field'], sameSlot: false })
+    expect(read().blocks[0].weekdayPractices).equals(3)
     client.savePracticeSettings = async () => {
       throw new Error('Could not save field')
     }

@@ -124,7 +124,7 @@ function PracticeBlockCard({
   )
 }
 
-/** Each edit is validated and written against this season's last successful save. */
+/** Show edits immediately and save validated snapshots in order for each season. */
 export function SeasonPracticesScreen({
   client,
   leagueId,
@@ -144,7 +144,12 @@ export function SeasonPracticesScreen({
   const [picking, setPicking] = useState(false)
   const [length, setLength] = useState(false)
   const session = useRef<
-    { current: PracticeSettings; writes: Promise<void> } | undefined
+    | {
+        saved: PracticeSettings
+        draft: PracticeSettings
+        writes: Promise<void>
+      }
+    | undefined
   >(undefined)
   useEffect(() => {
     let active = true
@@ -168,7 +173,7 @@ export function SeasonPracticesScreen({
             [...setup.fields, ...selectedFields].map(field => [field.id, field])
           ).values()
         ])
-        session.current = { current: saved, writes: Promise.resolve() }
+        session.current = { saved, draft: saved, writes: Promise.resolve() }
         setSettings(saved)
       })
       .catch((cause: unknown) => {
@@ -189,24 +194,38 @@ export function SeasonPracticesScreen({
   ): void => {
     const target = session.current
     if (target == null) return
+    const showError = (cause: unknown): void => {
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : 'The practice settings could not be saved.'
+      )
+    }
+    let next: PracticeSettings
+    try {
+      next = asPracticeSettings(change(target.draft))
+    } catch (cause) {
+      showError(cause)
+      return
+    }
+    target.draft = next
+    setSettings(next)
     setError('')
-    target.writes = target.writes
-      .then(async () => {
-        const next = asPracticeSettings(change(target.current))
-        target.current = await client.savePracticeSettings(seasonId, next)
-        if (session.current === target) {
-          setSettings(target.current)
-          setError('')
+    target.writes = target.writes.then(async () => {
+      try {
+        target.saved = await client.savePracticeSettings(seasonId, next)
+        if (session.current === target && target.draft === next) {
+          target.draft = target.saved
+          setSettings(target.saved)
         }
-      })
-      .catch((cause: unknown) => {
-        if (session.current === target)
-          setError(
-            cause instanceof Error
-              ? cause.message
-              : 'The practice settings could not be saved.'
-          )
-      })
+      } catch (cause) {
+        if (session.current === target && target.draft === next) {
+          target.draft = target.saved
+          setSettings(target.saved)
+          showError(cause)
+        }
+      }
+    })
   }
   const toggle = (field: Field): void => {
     const id = field.id
