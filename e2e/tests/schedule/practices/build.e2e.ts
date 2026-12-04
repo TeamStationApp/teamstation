@@ -223,8 +223,8 @@ async function sameNightAndRotation(ctx: HarnessContext): Promise<void> {
   )
   await clearPracticeCalendar(world, {
     seasonIds: [season],
-    from: '2027-03-01',
-    until: '2027-04-11',
+    from: calendarDate('2027-03-01'),
+    until: calendarDate('2027-04-11'),
     games: false,
     practices: true
   })
@@ -641,8 +641,8 @@ async function gameOnPracticeWarning(ctx: HarnessContext): Promise<void> {
   await checkWarning(original, second)
   const removed = await clearPracticeCalendar(world, {
     seasonIds: [ids.playoffs],
-    from: '2027-04-17',
-    until: '2027-04-17',
+    from: calendarDate('2027-04-17'),
+    until: calendarDate('2027-04-17'),
     games: false,
     practices: true
   })

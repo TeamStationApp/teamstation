@@ -202,6 +202,12 @@ export function ScheduleClearSheet({
                 />
               )}
             </ListCard>
+            {choice.games && (
+              <Text style={styles.body}>
+                Pending game requests for these seasons and dates will also be
+                withdrawn.
+              </Text>
+            )}
             <Button
               label="Clear"
               accessibilityLabel="Confirm clearing"

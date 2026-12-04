@@ -605,13 +605,14 @@ describe('auto-scheduler-season world', function () {
   })
 
   it('clears scoped and manual practices by local day, preserving another season’s practices for the same team', async () => {
+    const on = practiceCalendar(world.practiceStartsOn!)
     const db = the()
     const actor = {
       userId: world.accounts.practiceAdmin.userId,
       isAdmin: false,
       scopes: []
     }
-    const clock = { now: () => new Date('2027-02-25T12:00:00Z') }
+    const clock = { now: () => new Date(on('2027-02-25T12:00:00Z')) }
     const selected = world.ids.practiceSeason
     const other = world.ids.practicePlayoffs
     const team = world.ids.practiceTeamHawks
@@ -620,8 +621,8 @@ describe('auto-scheduler-season world', function () {
       seasonIds: [selected],
       games: false,
       practices: true,
-      from: '2027-09-03',
-      until: '2027-09-03'
+      from: on('2027-09-03'),
+      until: on('2027-09-03')
     }
     const add = (
       name: string,
@@ -638,13 +639,13 @@ describe('auto-scheduler-season world', function () {
       start_at: new Date(start),
       end_at: new Date(Date.parse(start) + 3600000)
     })
-    const onDay = '2027-09-04T01:00:00Z'
+    const onDay = on('2027-09-04T01:00:00Z')
     const selectedPractice = add('Selected season', team, selected, onDay)
     const manual = add('Manual', team, null, onDay)
     const others = [
       add('Other season', team, other, onDay),
       add('Other team', outside, null, onDay),
-      add('Next local day', team, selected, '2027-09-04T05:00:00Z')
+      add('Next local day', team, selected, on('2027-09-04T05:00:00Z'))
     ]
     const entries = [selectedPractice, manual, ...others]
     await db.insertInto('team_events').values(entries).execute()

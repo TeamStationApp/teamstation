@@ -6,6 +6,7 @@ import { afterEach, describe, it } from 'mocha'
 
 import { asClearSelection } from '../../common/scheduleClearing'
 import { withQueryReplies } from '../../test/queryReplies'
+import * as rights from '../groups/rights'
 import * as setup from '../scheduler/setup'
 import * as sync from '../socket/syncRevision'
 import * as warnings from '../venues/fieldWarnings'
@@ -33,6 +34,12 @@ describe('clearing a league schedule', () => {
     mock.method(previews, 'lockScheduleForWrite', async () => undefined)
     mock.method(setup, 'seasonRows', async () =>
       choice.seasonIds.map(id => ({ id, league_id: 'league' }))
+    )
+    mock.method(
+      rights,
+      'canScheduleFor',
+      async (_db: unknown, _actor: unknown, team: { id: string }) =>
+        team.id === 'away'
     )
     const cancel = mock.method(
       cancellation,
@@ -146,7 +153,13 @@ describe('clearing a league schedule', () => {
               field_id: 'field',
               season_id: 'regular'
             },
-            { id: 'manual', team_id: 'away', field_id: null, season_id: null }
+            { id: 'manual', team_id: 'away', field_id: null, season_id: null },
+            {
+              id: 'visitor-event',
+              team_id: 'visitor',
+              field_id: null,
+              season_id: null
+            }
           ]
         }
         if (

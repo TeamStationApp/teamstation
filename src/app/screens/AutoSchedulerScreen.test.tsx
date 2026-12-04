@@ -505,12 +505,16 @@ describe('the Auto-Scheduler setup', () => {
     }
     expect(requests).deep.equals([[both, true]])
     expect(text()).includes('Games to clear3')
+    expect(text()).includes(
+      'Pending game requests for these seasons and dates will also be withdrawn.'
+    )
     expect(text()).includes('Started or played games kept2')
     expect(text()).includes('Practices to delete7')
     await tapText('Edit selection')
     await tapLabel('Games')
     await tapText('Review clearing')
     expect(text()).not.includes('Games to clear')
+    expect(text()).not.includes('Pending game requests')
     expect(text()).includes('Practices to delete7')
     await tapLabel('Confirm clearing')
     await settle(20)

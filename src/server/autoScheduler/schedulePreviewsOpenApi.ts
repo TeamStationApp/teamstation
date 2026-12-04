@@ -52,6 +52,7 @@ export function schedulePreviewPaths(
     '/leagues/{leagueId}/schedule-clearings': {
       post: {
         summary: 'Count or clear games and practices for selected seasons',
+        security: [{ bearer: [] }],
         parameters: [
           pathId('leagueId'),
           {

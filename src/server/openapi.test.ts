@@ -153,6 +153,12 @@ const UPGRADE_ONLY = new Set([
 ])
 
 describe('the API document', function () {
+  it('requires bearer authentication for counting and clearing a schedule', () => {
+    const paths = openApiDocument('0.0.0').paths as Record<string, any>
+    expect(
+      paths['/leagues/{leagueId}/schedule-clearings'].post.security
+    ).deep.equals([{ bearer: [] }])
+  })
   it('publishes the optional retry interval for Tess confirmations and history', () => {
     const paths = openApiDocument('0.0.0').paths as Record<string, any>
     const schemaOf = (operation: any): any =>

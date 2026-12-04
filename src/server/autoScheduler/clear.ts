@@ -6,7 +6,9 @@ import type { Actor } from '../auth/sessions'
 import { anyOf } from '../db/anyOf'
 import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
+import { withRolesRead } from '../db/readOnce'
 import { type Clock, realClock } from '../groups/requests'
+import { canScheduleFor } from '../groups/rights'
 import { seasonRows } from '../scheduler/setup'
 import { noteScopeChange } from '../socket/syncRevision'
 import { refreshFieldWarnings } from '../venues/fieldWarnings'
@@ -154,7 +156,7 @@ export async function clearSchedule(
       }
     }
     if (choice.practices) {
-      const practices = await trx
+      const inRange = await trx
         .selectFrom('team_events')
         .select(['id', 'team_id', 'field_id', 'season_id'])
         .where('event_type', '=', 'practice')
@@ -181,23 +183,33 @@ export async function clearSchedule(
         .orderBy('id')
         .forNoKeyUpdate()
         .execute()
+      const manualTeams = new Set(
+        inRange.filter(p => p.season_id == null).map(p => p.team_id)
+      )
+      const manageable = await withRolesRead(trx, async () => {
+        const allowed = new Set<string>()
+        for (const id of manualTeams)
+          if (await canScheduleFor(trx, actor, { kind: 'team', id }))
+            allowed.add(id)
+        return allowed
+      })
+      const practices = inRange.filter(
+        p => p.season_id != null || manageable.has(p.team_id)
+      )
       counts.practices.deleted = practices.length
       if (!dryRun && practices.length > 0) {
         await trx
           .deleteFrom('team_events')
           .where('id', '=', anyOf(practices.map(p => p.id)))
           .execute()
-        const manualTeams = new Set<string>()
-        for (const practice of practices) {
-          if (practice.season_id == null) manualTeams.add(practice.team_id)
-          else changedSeasons.add(practice.season_id)
-        }
-        if (manualTeams.size > 0) {
+        for (const practice of practices)
+          if (practice.season_id != null) changedSeasons.add(practice.season_id)
+        if (manageable.size > 0) {
           const memberships = await trx
             .selectFrom('season_teams')
             .select('season_id')
             .distinct()
-            .where('team_id', '=', anyOf([...manualTeams]))
+            .where('team_id', '=', anyOf([...manageable]))
             .where('active', '=', true)
             .where('season_id', 'in', choice.seasonIds)
             .execute()

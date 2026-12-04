@@ -142,6 +142,7 @@ export function seasonRoutes(
           .select(['games.season_id as seasonId', 'games.id as gameId'])
           .select(eb => eb.fn.count<number>('videos.id').as('videoCount'))
           .where('games.season_id', 'in', ids)
+          .where(visibleScheduleGame())
           .groupBy(['games.season_id', 'games.id'])
           .execute()
         for (const row of gameRows) {
