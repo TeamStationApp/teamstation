@@ -166,10 +166,11 @@ export function ChatListScreen(props: ChatListScreenProps): React.ReactElement {
       owner.live = false
     }
   }, [])
+  const order = Platform.OS === 'web' ? 'personalized' : 'direct-first'
   const rows: Row[] =
     chats == null
       ? []
-      : groupChats(chats).flatMap(group => [
+      : groupChats(chats, order).flatMap(group => [
           { type: 'heading' as const, key: group.key, title: group.title! },
           ...group.chats.map(chat => ({
             type: 'chat' as const,

@@ -32,7 +32,14 @@ const time = (chat: ConversationListItem): number => {
   return Number.isFinite(value) ? value : 0
 }
 
-function qualifyingTime(chat: ConversationListItem): number | undefined {
+type ChatOrder = 'personalized' | 'direct-first'
+
+function qualifyingTime(
+  chat: ConversationListItem,
+  order: ChatOrder
+): number | undefined {
+  if (order === 'direct-first')
+    return chat.kind === 'dm' ? time(chat) : undefined
   if (chat.kind === 'dm' && chat.memberCount <= 2) return time(chat)
   const own = Date.parse(chat.lastOwnPostAt ?? '')
   const mention =
@@ -43,13 +50,16 @@ function qualifyingTime(chat: ConversationListItem): number | undefined {
 }
 
 /** Each section interleaves DMs and personally relevant group posts, then remaining groups. */
-export function groupChats(chats: ConversationListItem[]): ChatGroup[] {
+export function groupChats(
+  chats: ConversationListItem[],
+  order: ChatOrder = 'personalized'
+): ChatGroup[] {
   return ([true, false] as const).flatMap(pinned => {
     const sorted = chats
       .filter(chat => (chat.preferences?.pinned === true) === pinned)
       .sort((a, b) => {
-        const aRank = qualifyingTime(a)
-        const bRank = qualifyingTime(b)
+        const aRank = qualifyingTime(a, order)
+        const bRank = qualifyingTime(b, order)
         const priority = Number(bRank != null) - Number(aRank != null)
         const recency = (bRank ?? time(b)) - (aRank ?? time(a))
         if (priority !== 0) return priority

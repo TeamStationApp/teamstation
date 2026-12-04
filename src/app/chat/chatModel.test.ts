@@ -102,6 +102,24 @@ describe('the chat list’s grouping', function () {
     }
   })
 
+  it('keeps every direct chat ahead of groups until native rollout', () => {
+    const at = (day: number): string =>
+      new Date(Date.UTC(2027, 0, day)).toISOString()
+    const chats = [
+      chat({
+        id: 'group',
+        kind: 'teamStaff',
+        lastOwnPostAt: at(9),
+        lastPostAt: at(9)
+      }),
+      chat({ id: 'multi', kind: 'dm', memberCount: 3, lastPostAt: at(8) }),
+      chat({ id: 'direct', kind: 'dm', memberCount: 2, lastPostAt: at(7) })
+    ]
+    expect(
+      groupChats(chats, 'direct-first')[0].chats.map(item => item.id)
+    ).deep.equals(['multi', 'direct', 'group'])
+  })
+
   it('orders pinned DMs, pinned groups, other DMs and other groups by posts without unread priority', function () {
     const preferences = {
       pinned: true,
