@@ -79,9 +79,17 @@ export async function scrollTo(web: WebSession, text: string): Promise<void> {
 export const VOLATILE = 'data-e2e-volatile'
 
 /**
+ * The tile the app draws a picture's initials on (`Emblem`, test id
+ * `emblem`), tinted from its group's or person's id.
+ */
+const INITIALS_TILE = '[data-testid="emblem"]'
+
+/**
  * A golden for the screen as it is now, with what differs between two seeds
  * of the same world masked: every name and every field's value carrying the
  * world's nonce, and every initials tile, whose tint is drawn from its id.
+ * Only a tile's letters mark it: a count, a jersey number or a position code
+ * elsewhere, as short as initials, is compared, and so is the row it is in.
  * They are marked with an attribute, which draws nothing, so one CSS mask
  * finds them all. `also` names more of what varies, as CSS selectors each
  * of whose drawn matches is masked: rows whose order follows their ids.
@@ -101,6 +109,7 @@ export async function stableGolden(
     // in the viewport is marked: a mask must find each mark it is given,
     // and a screen the app keeps mounted under this one draws nothing.
     script: `{ const patterns = ${patterns}.map(([source, flags]) => new RegExp(source, flags))
+    const tiles = ${scriptLiteral(INITIALS_TILE)}
     for (const old of document.querySelectorAll('[${VOLATILE}]'))
       old.removeAttribute('${VOLATILE}')
     const mark = node => {
@@ -121,8 +130,10 @@ export async function stableGolden(
       const text = String(node.textContent)
       if (text.includes(${scriptLiteral(nonce)})) mark(node)
       else if (patterns.some(pattern => pattern.test(text))) mark(node)
-      else if (/^[A-Z0-9]{1,2}$/.test(text) && node.parentElement !== null)
-        mark(node.parentElement)
+      else if (/^[\\p{Lu}\\p{N}]{1,2}$/u.test(text)) {
+        const tile = node.closest(tiles)
+        if (tile !== null) mark(tile)
+      }
     } }`
   })
   return {

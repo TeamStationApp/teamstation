@@ -143,7 +143,12 @@ export async function typeOnSignInScreen(
   for (let attempt = 1; ; attempt++) {
     for (const character of TYPED) await m.inputText({ text: character })
     if (await shows(m, TYPED, 3000)) return
-    if (attempt === 3) await m.assertVisible({ text: TYPED, timeout: 1000 })
+    if (attempt === 3) {
+      // The last look: it throws when the field still lacks the address,
+      // and ends the typing when the field has caught up after all.
+      await m.assertVisible({ text: TYPED, timeout: 1000 })
+      return
+    }
     await m.tapOn({ id: 'Clear E-mail address' })
     await m.tapOn({ text: PLACEHOLDER })
     await keyboardUp(m)

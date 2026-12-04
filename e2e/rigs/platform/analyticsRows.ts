@@ -186,9 +186,15 @@ export function watchedMs(rows: AnalyticsRow[]): number {
     }, 0)
 }
 
-/** How many player sessions (`ps`) the rows come from. */
+/**
+ * How many player sessions (`ps`) the rows come from. A row naming none
+ * counts for no session, so rows without one cannot pass for a playback.
+ */
 export function playerSessions(rows: AnalyticsRow[]): number {
-  return new Set(rows.map(row => row.properties.ps)).size
+  const sessions = rows
+    .map(row => row.properties.ps)
+    .filter(ps => typeof ps === 'string' && ps !== '')
+  return new Set(sessions).size
 }
 
 /** The rows' users other than `userId`, signed out included as null. */
