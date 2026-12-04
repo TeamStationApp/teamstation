@@ -34,25 +34,25 @@ export function tally(
 }
 
 /**
- * Takes games off the schedules because the Auto-Scheduler is placing their
- * matchups again: cancels them as `'rescheduled'`, which nothing sets back
- * to scheduled, supersedes their pending proposals and changes, tells open
- * game screens, and looks at their fields' warnings again. Only scheduled
- * games are touched; each one removed is counted for both its teams.
+ * Removes scheduled games for a rebuild or an administrator's clearing.
+ * Preserves the cancellation reason, supersedes pending changes, refreshes
+ * field warnings and tells open game screens. Counts each removal for both
+ * teams.
  */
 export async function cancelAsRescheduled(
   trx: Kysely<Database>,
   gameIds: string[],
   clock: Clock,
   actorId: string,
-  tallies: Tallies
+  tallies: Tallies,
+  reason: 'rescheduled' | 'cleared' = 'rescheduled'
 ): Promise<string[]> {
   if (gameIds.length === 0) return []
   const cancelled = await trx
     .updateTable('games')
     .set({
       status: 'cancelled',
-      cancellation_reason: 'rescheduled',
+      cancellation_reason: reason,
       updated_at: clock.now()
     })
     .where('id', 'in', gameIds)
@@ -91,7 +91,8 @@ export async function cancelAsRescheduled(
     trx,
     cancelled.map(game => game.field_id),
     clock,
-    ids
+    ids,
+    reason !== 'cleared'
   )
   return ids
 }

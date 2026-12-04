@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- added: League administrators can clear games and practices by season and date, review the counts before confirming, and keep games already played or started.
+
 - added: League administrators can preview and publish practices for selected seasons. The preview explains weekly shortfalls, and games account for published practices.
 - added: Practice schedules can keep a team’s weekly slot or rotate early and late practices around games and shared coaches.
 - added: League administrators can choose practice fields, length and weekly frequency for each season, with hours and blackouts for each practice block.

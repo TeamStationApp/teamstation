@@ -1,0 +1,247 @@
+import assert from 'node:assert/strict'
+import { mock } from 'node:test'
+
+import { expect } from 'chai'
+import { afterEach, describe, it } from 'mocha'
+
+import { asClearSelection } from '../../common/scheduleClearing'
+import { withQueryReplies } from '../../test/queryReplies'
+import * as setup from '../scheduler/setup'
+import * as sync from '../socket/syncRevision'
+import * as warnings from '../venues/fieldWarnings'
+import * as notices from '../venues/venueNotices'
+import * as cancellation from './cancel'
+import { clearSchedule } from './clear'
+import * as previews from './previews'
+import * as publication from './publish'
+
+const actor = { userId: 'admin', scopes: [], isAdmin: false }
+const clock = { now: () => new Date('2027-03-01T15:00:00Z') }
+const choice = {
+  seasonIds: ['regular', 'playoffs'],
+  from: '2027-03-01',
+  until: '2027-04-30',
+  games: true,
+  practices: true
+}
+const expected = { games: { cleared: 1, kept: 3 }, practices: { deleted: 2 } }
+describe('clearing a league schedule', () => {
+  afterEach(() => {
+    mock.restoreAll()
+  })
+  it('keeps started and played games, releases umpires, resolves proposals and deletes only practices of the selected seasons and teams', async () => {
+    mock.method(previews, 'lockScheduleForWrite', async () => undefined)
+    mock.method(setup, 'seasonRows', async () =>
+      choice.seasonIds.map(id => ({ id, league_id: 'league' }))
+    )
+    const cancel = mock.method(
+      cancellation,
+      'cancelAsRescheduled',
+      async () => ['open']
+    )
+    const resolve = mock.method(
+      publication,
+      'resolveListed',
+      async () => undefined
+    )
+    const refresh = mock.method(
+      warnings,
+      'refreshFieldWarnings',
+      async () => undefined
+    )
+    const note = mock.method(sync, 'noteScopeChange', () => undefined)
+    const notice = mock.method(notices, 'recordNotices', async () => undefined)
+    const queries: string[] = []
+    await withQueryReplies(
+      q => {
+        queries.push(q.sql)
+        if (q.sql.startsWith('select') && q.sql.includes('from "games"')) {
+          expect(q.sql).includes('games.start_at at time zone')
+          expect(q.parameters).includes.members([
+            'regular',
+            'playoffs',
+            choice.from,
+            choice.until
+          ])
+          return [
+            {
+              id: 'open',
+              status: 'scheduled',
+              start_at: new Date('2027-03-01T16:00:00Z')
+            },
+            {
+              id: 'already-started',
+              status: 'scheduled',
+              start_at: clock.now()
+            },
+            {
+              id: 'live',
+              status: 'inProgress',
+              start_at: new Date('2027-03-01T12:00:00Z')
+            },
+            {
+              id: 'played',
+              status: 'final',
+              start_at: new Date('2027-03-01T08:00:00Z')
+            }
+          ]
+        }
+        if (
+          q.sql.startsWith('select') &&
+          q.sql.includes('from "group_requests"')
+        ) {
+          expect(q.sql).includes("terms->'game'->>'seasonId'")
+          expect(q.sql).includes("terms->'game'->>'startAt'")
+          expect(q.parameters).includes.members([
+            'pending',
+            'game',
+            'regular',
+            'playoffs'
+          ])
+          expect(q.sql).not.includes('expires_at')
+          return [
+            { id: 'held', game_id: null },
+            { id: 'sent', game_id: 'open' }
+          ]
+        }
+        if (
+          q.sql.startsWith('select') &&
+          q.sql.includes('from "team_events"')
+        ) {
+          expect(q.sql).includes('"season_id" is null')
+          expect(q.sql).includes('from "season_teams"')
+          expect(q.sql).includes('"active" =')
+          expect(q.sql).includes('start_at at time zone timezone')
+          expect(q.parameters).includes.members([
+            'practice',
+            choice.from,
+            choice.until,
+            'regular',
+            'playoffs'
+          ])
+          return [
+            { id: 'scheduler', team_id: 'home', field_id: 'field' },
+            { id: 'manual', team_id: 'away', field_id: null }
+          ]
+        }
+        if (
+          q.sql.startsWith('select') &&
+          q.sql.includes('from "schedule_preview_games"')
+        ) {
+          expect(q.parameters).deep.includes(['open'])
+          expect(q.parameters).deep.includes(['held', 'sent'])
+          return [
+            { preview_id: 'p', game_key: 'home:open' },
+            { preview_id: 'q', game_key: 'away:held' }
+          ]
+        }
+        if (q.sql.startsWith('delete from "umpire_assignments"'))
+          expect(q.parameters).deep.includes(['open'])
+        else if (q.sql.startsWith('update "group_requests"')) {
+          expect(q.parameters).includes.members([
+            'superseded',
+            'admin',
+            'pending'
+          ])
+          expect(q.parameters).deep.includes(['held', 'sent'])
+        } else if (q.sql.startsWith('delete from "team_events"'))
+          expect(q.parameters).deep.includes(['scheduler', 'manual'])
+        else throw new Error('Unexpected SQL ' + q.sql)
+        return []
+      },
+      async db => {
+        expect(
+          await clearSchedule(db, actor, 'league', choice, true, clock)
+        ).deep.equals(expected)
+        expect(queries.every(q => q.startsWith('select'))).equals(true)
+        for (const method of [cancel, resolve, refresh, note, notice])
+          expect(method.mock.callCount()).equals(0)
+        expect(
+          await clearSchedule(db, actor, 'league', choice, false, clock)
+        ).deep.equals(expected)
+        expect(cancel.mock.calls[0].arguments.slice(1)).deep.equals([
+          ['open'],
+          clock,
+          'admin',
+          new Map(),
+          'cleared'
+        ])
+        expect(resolve.mock.calls[0].arguments.slice(1)).deep.equals([
+          [
+            { previewId: 'p', gameKey: 'home:open' },
+            { previewId: 'q', gameKey: 'away:held' }
+          ],
+          clock
+        ])
+        expect(refresh.mock.calls[0].arguments.slice(1)).deep.equals([
+          ['field', null],
+          clock,
+          [],
+          false
+        ])
+        expect(note.mock.calls.map(c => c.arguments[1])).deep.equals([
+          { teamId: 'home' },
+          { teamId: 'away' }
+        ])
+        expect(notice.mock.callCount()).equals(0)
+      }
+    )
+  })
+  it('validates dates, choices and league membership, and leaves the unchecked kind alone', async () => {
+    expect(
+      asClearSelection({ ...choice, seasonIds: ['regular', 'regular'] })
+    ).deep.equals({ ...choice, seasonIds: ['regular'] })
+    for (const bad of [
+      null,
+      {},
+      { ...choice, from: '2027-03-32' },
+      { ...choice, until: '2027-02-28' },
+      { ...choice, seasonIds: Array(401).fill('a') },
+      { ...choice, games: false, practices: false },
+      { ...choice, practices: 'yes' }
+    ])
+      expect(() => asClearSelection(bad)).throws()
+    mock.method(previews, 'lockScheduleForWrite', async () => undefined)
+    let league = 'other'
+    mock.method(setup, 'seasonRows', async () =>
+      choice.seasonIds.map(id => ({ id, league_id: league }))
+    )
+    const kinds: string[] = []
+    await withQueryReplies(
+      q => {
+        kinds.push(q.sql)
+        return []
+      },
+      async db => {
+        await assert.rejects(
+          clearSchedule(db, actor, 'league', choice, false, clock),
+          { code: 'badRequest' }
+        )
+        expect(kinds).length(0)
+        league = 'league'
+        for (const games of [false, true]) {
+          kinds.length = 0
+          const counts = await clearSchedule(
+            db,
+            actor,
+            'league',
+            { ...choice, games, practices: !games },
+            false,
+            clock
+          )
+          expect(counts).deep.equals({
+            games: { cleared: 0, kept: 0 },
+            practices: { deleted: 0 }
+          })
+          expect(kinds.some(q => q.includes('from "games"'))).equals(games)
+          expect(kinds.some(q => q.includes('from "team_events"'))).equals(
+            !games
+          )
+          expect(
+            kinds.some(q => q.startsWith('update') || q.startsWith('delete'))
+          ).equals(false)
+        }
+      }
+    )
+  })
+})

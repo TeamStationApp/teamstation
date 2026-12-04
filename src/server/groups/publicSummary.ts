@@ -37,6 +37,7 @@ import type { SpaceSettings } from '../media/spacesHls'
 import { inSchedule, listCounts } from '../routes/seasons'
 import { annotatePending, pendingSchedule } from '../schedule/pendingProjection'
 import { inListOrder, pageOfHeld } from '../schedule/scheduleCursor'
+import { visibleScheduleGame } from '../schedule/visibleGames'
 import { followMerges } from '../teams/followMerges'
 import { teamHeadCoach } from '../teams/teamHeadCoach'
 import { assignedUmpireGames } from '../umpires/presence'
@@ -230,12 +231,7 @@ export async function publicGames(
     ])
     .select(hasScoringEventsSql.as('hasScoringEvents'))
     // Games the Auto-Scheduler took away leave the schedules.
-    .where(eb =>
-      eb.or([
-        eb('games.cancellation_reason', 'is', null),
-        eb('games.cancellation_reason', '!=', 'rescheduled')
-      ])
-    )
+    .where(visibleScheduleGame())
   if (ref.kind === 'team')
     query = query.where(eb =>
       eb.or([

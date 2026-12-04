@@ -39,6 +39,7 @@ import {
   type ScheduleCursor
 } from '../schedule/scheduleCursor'
 import { scheduleRights } from '../schedule/scheduleGames'
+import { visibleScheduleGame } from '../schedule/visibleGames'
 import { teamRecords } from '../stats/records'
 import {
   seasonParticipantCounts,
@@ -398,12 +399,7 @@ export async function scheduleOf(
     )
     // A game the Auto-Scheduler took away when it rescheduled leaves the
     // schedules; a rainout or a withdrawal stays on them, canceled.
-    .where(eb =>
-      eb.or([
-        eb('games.cancellation_reason', 'is', null),
-        eb('games.cancellation_reason', '!=', 'rescheduled')
-      ])
-    )
+    .where(visibleScheduleGame())
     .select([
       'games.id as id',
       'games.home_team_id as homeTeamId',

@@ -11,6 +11,7 @@ import { defineHarness, type HarnessContext } from '../../../core/spec'
 import {
   buildAndPublishGames,
   buildPracticeRun,
+  clearPracticeCalendar,
   openPracticeWorld,
   publishPracticeRun,
   selectSeasons
@@ -214,17 +215,13 @@ async function sameNightAndRotation(ctx: HarnessContext): Promise<void> {
     { timeout: 15000 },
     path
   )
-  // M7 uses the existing team-event cancellation API. M8 replaces this setup
-  // step with the administrator's Clear sheet when that entry point lands.
-  const events = await sqlRows(
-    ctx,
-    'select id from team_events where practice_preview_id=$1',
-    [fixed.id]
-  )
-  for (const event of events)
-    await api(web, 'PUT', '/events/' + String(event.id) + '/info', {
-      status: 'cancelled'
-    })
+  await clearPracticeCalendar(world, {
+    seasonIds: [season],
+    from: '2027-03-01',
+    until: '2027-04-11',
+    games: false,
+    practices: true
+  })
   const rotated = await buildPracticeRun(world)
   for (const id of Object.keys(rotated.teamNames)) {
     const starts = rotated.practices
@@ -634,8 +631,14 @@ async function gameOnPracticeWarning(ctx: HarnessContext): Promise<void> {
   expect(move.status).equals('pending')
   const second = await practiceOn('2027-04-17')
   await checkWarning(original, second)
-  // M8 repeats this assertion after clearing through the new bulk sheet.
-  await api(web, 'PUT', '/events/' + second + '/info', { status: 'cancelled' })
+  const removed = await clearPracticeCalendar(world, {
+    seasonIds: [ids.playoffs],
+    from: '2027-04-17',
+    until: '2027-04-17',
+    games: false,
+    practices: true
+  })
+  expect(removed.practices.deleted).equals(1)
   await visit('/games/' + original + '?tab=info')
   const cleared = await api<{ practiceWarnings: unknown[] }>(
     web,

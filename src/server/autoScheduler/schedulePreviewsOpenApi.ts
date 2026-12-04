@@ -48,6 +48,38 @@ export function schedulePreviewPaths(
     }
   }
   return {
+    '/leagues/{leagueId}/schedule-clearings': {
+      post: {
+        summary: 'Count or clear games and practices for selected seasons',
+        parameters: [
+          pathId('leagueId'),
+          {
+            name: 'dryRun',
+            in: 'query',
+            required: false,
+            schema: { type: 'string', enum: ['1'] }
+          }
+        ],
+        requestBody: jsonBody({
+          type: 'object',
+          required: ['seasonIds', 'from', 'until', 'games', 'practices'],
+          properties: {
+            seasonIds: { type: 'array', items: { type: 'string' } },
+            from: { type: 'string', format: 'date' },
+            until: { type: 'string', format: 'date' },
+            games: { type: 'boolean' },
+            practices: { type: 'boolean' }
+          }
+        }),
+        responses: {
+          200: {
+            description:
+              'Counts of cleared and kept games, and deleted practices.'
+          },
+          ...errors
+        }
+      }
+    },
     '/leagues/{leagueId}/schedule-previews': {
       post: {
         summary: 'Retired: build a schedule preview on the server',

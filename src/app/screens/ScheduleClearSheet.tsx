@@ -1,0 +1,239 @@
+import React, { useRef, useState } from 'react'
+import { Text, View } from 'react-native'
+
+import type { TeamStationClient } from '../../common/api'
+import type { ClearCounts, ClearSelection } from '../../common/scheduleClearing'
+import type { ScheduleSetup } from '../../common/seasonScheduling'
+import { formatDateRange } from '../../common/seasonTimeFrames'
+import { Button, ListCard, ListRow, SectionHeader } from '../components'
+import { CheckRow } from '../components/CheckRow'
+import { DateRangePicker } from '../components/DateRangePicker'
+import { PickerDialog } from '../components/PickerDialog'
+import { useLatestRequest } from '../hooks/useLatestRequest'
+import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
+
+function initialChoice(setup: ScheduleSetup): ClearSelection {
+  const chosen = setup.seasons.filter(season =>
+    setup.seasonIds.includes(season.id)
+  )
+  const candidates = chosen.length === 0 ? setup.seasons : chosen
+  const ranges = candidates.map(season => season.seasonDates ?? season.settings)
+  const today = new Date().toISOString().slice(0, 10)
+  return {
+    seasonIds: chosen.map(s => s.id),
+    from: ranges.map(s => s.startsOn).sort()[0] ?? today,
+    until:
+      ranges
+        .map(s => s.endsOn)
+        .sort()
+        .at(-1) ?? today,
+    games: true,
+    practices: true
+  }
+}
+
+export function ScheduleClearSheet({
+  client,
+  leagueId,
+  setup,
+  onClose,
+  onCleared
+}: {
+  client: TeamStationClient
+  leagueId: string
+  setup: ScheduleSetup
+  onClose: () => void
+  onCleared: (result: ClearCounts) => void
+}): React.ReactElement {
+  const theme = useTheme()
+  const styles = getStyles(theme)
+  const [choice, setChoice] = useState(() => initialChoice(setup))
+  const [dates, setDates] = useState(false)
+  const [counts, setCounts] = useState<ClearCounts>()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const pending = useRef(false)
+  const begin = useLatestRequest()
+  const toggle = (id: string): void => {
+    setChoice(value => ({
+      ...value,
+      seasonIds: value.seasonIds.includes(id)
+        ? value.seasonIds.filter(s => s !== id)
+        : [...value.seasonIds, id]
+    }))
+  }
+  async function submit(): Promise<void> {
+    if (pending.current) return
+    pending.current = true
+    const current = begin()
+    setBusy(true)
+    setError('')
+    try {
+      const result = await client.clearSchedule(
+        leagueId,
+        choice,
+        counts === undefined
+      )
+      if (current()) {
+        if (counts === undefined) setCounts(result)
+        else onCleared(result)
+      }
+    } catch (cause) {
+      if (current())
+        setError(
+          cause instanceof Error
+            ? cause.message
+            : 'Could not clear the selected schedule.'
+        )
+    } finally {
+      if (current()) {
+        pending.current = false
+        setBusy(false)
+      }
+    }
+  }
+  if (dates)
+    return (
+      <PickerDialog
+        onClose={() => {
+          setDates(false)
+        }}
+      >
+        <DateRangePicker
+          initial={{ startsOn: choice.from, endsOn: choice.until }}
+          onChoose={({ startsOn, endsOn }) => {
+            setChoice(value => ({ ...value, from: startsOn, until: endsOn }))
+            setDates(false)
+          }}
+          onCancel={() => {
+            setDates(false)
+          }}
+        />
+      </PickerDialog>
+    )
+  return (
+    <PickerDialog
+      onClose={() => {
+        if (!busy) onClose()
+      }}
+    >
+      <View style={styles.layout} testID="schedule-clear-sheet">
+        <SectionHeader title="Clear games and practices" />
+        {counts === undefined ? (
+          <>
+            <SectionHeader title="Seasons" />
+            <ListCard>
+              {setup.seasons.map(season => (
+                <CheckRow
+                  key={season.id}
+                  label={season.name}
+                  checked={choice.seasonIds.includes(season.id)}
+                  disabled={busy}
+                  onToggle={() => {
+                    toggle(season.id)
+                  }}
+                />
+              ))}
+            </ListCard>
+            <ListCard>
+              <ListRow
+                title="Date range"
+                subtitle={formatDateRange(choice.from, choice.until)}
+                accessibilityLabel="Clear date range"
+                disabled={busy}
+                onPress={() => {
+                  setDates(true)
+                }}
+              />
+              {(['games', 'practices'] as const).map(kind => (
+                <CheckRow
+                  key={kind}
+                  label={kind === 'games' ? 'Games' : 'Practices'}
+                  checked={choice[kind]}
+                  disabled={busy}
+                  onToggle={() => {
+                    setChoice(value => ({ ...value, [kind]: !value[kind] }))
+                  }}
+                />
+              ))}
+            </ListCard>
+            <Button
+              label="Review clearing"
+              busy={busy}
+              disabled={
+                busy ||
+                choice.seasonIds.length === 0 ||
+                (!choice.games && !choice.practices)
+              }
+              onPress={() => {
+                submit().catch(() => undefined)
+              }}
+            />
+          </>
+        ) : (
+          <>
+            <Text style={styles.body}>
+              {setup.seasons
+                .filter(s => choice.seasonIds.includes(s.id))
+                .map(s => s.name)
+                .join(', ')}
+            </Text>
+            <Text style={styles.body}>
+              {formatDateRange(choice.from, choice.until)}
+            </Text>
+            <ListCard>
+              {choice.games && (
+                <ListRow
+                  title="Games to clear"
+                  trailing={String(counts.games.cleared)}
+                />
+              )}
+              {choice.games && (
+                <ListRow
+                  title="Started or played games kept"
+                  trailing={String(counts.games.kept)}
+                />
+              )}
+              {choice.practices && (
+                <ListRow
+                  title="Practices to delete"
+                  trailing={String(counts.practices.deleted)}
+                />
+              )}
+            </ListCard>
+            <Button
+              label="Clear"
+              accessibilityLabel="Confirm clearing"
+              color={theme.dangerColor}
+              busy={busy}
+              disabled={busy}
+              onPress={() => {
+                submit().catch(() => undefined)
+              }}
+            />
+            <Button
+              label="Edit selection"
+              kind="text"
+              disabled={busy}
+              onPress={() => {
+                setError('')
+                setCounts(undefined)
+              }}
+            />
+          </>
+        )}
+        {error !== '' && (
+          <Text accessibilityRole="alert" style={styles.error}>
+            {error}
+          </Text>
+        )}
+        <Button label="Cancel" kind="text" disabled={busy} onPress={onClose} />
+      </View>
+    </PickerDialog>
+  )
+}
+const getStyles = cacheStyles((theme: Theme) => ({
+  layout: { gap: theme.rem(0.75) },
+  body: { fontFamily: theme.regularTextFont, color: theme.primaryTextColor },
+  error: { color: theme.dangerColor }
+}))

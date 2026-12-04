@@ -151,6 +151,7 @@ import {
 } from './publicGroups'
 import { asReplayBoxScore } from './replay/replayBoxSchema'
 import { asRole, asRoleFlag, type Role, type RoleFlag } from './roles'
+import type { ClearCounts, ClearSelection } from './scheduleClearing'
 import { asPreparedPreview } from './schedulePreviews'
 import {
   type AddedGame,
@@ -6369,6 +6370,23 @@ export class TeamStationClient {
       'DELETE',
       '/practice-previews/' + encodeURIComponent(id),
       asUnknown
+    )
+  }
+
+  /** Count or apply a clearing over the same selected seasons and date range. */
+  async clearSchedule(
+    leagueId: string,
+    selection: ClearSelection,
+    dryRun: boolean
+  ): Promise<ClearCounts> {
+    return await this.request(
+      'POST',
+      `/leagues/${encodeURIComponent(leagueId)}/schedule-clearings${dryRun ? '?dryRun=1' : ''}`,
+      asObject({
+        games: asObject({ cleared: asNumber, kept: asNumber }),
+        practices: asObject({ deleted: asNumber })
+      }),
+      selection
     )
   }
 

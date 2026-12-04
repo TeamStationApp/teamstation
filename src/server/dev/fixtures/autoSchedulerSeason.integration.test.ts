@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 
 import { expect } from 'chai'
-import type { Kysely } from 'kysely'
+import type { Insertable, Kysely } from 'kysely'
 import { after, before, describe, it } from 'mocha'
 import { Pool } from 'pg'
 
@@ -19,6 +19,7 @@ import {
   passwordMatches,
   readPasswordRecord
 } from '../../auth/passwords'
+import { clearSchedule } from '../../autoScheduler/clear'
 import {
   completePracticePreview,
   preparePracticePreview,
@@ -470,6 +471,104 @@ describe('auto-scheduler-season world', function () {
       'published'
     ])
     expect(await stored.execute()).length(result.practices.length)
+  })
+
+  it('clears scoped and manual practices by local day, preserving another season’s practices for the same team', async () => {
+    const db = the()
+    const actor = {
+      userId: world.accounts.practiceAdmin.userId,
+      isAdmin: false,
+      scopes: []
+    }
+    const clock = { now: () => new Date('2027-02-25T12:00:00Z') }
+    const selected = world.ids.practiceSeason
+    const other = world.ids.practicePlayoffs
+    const team = world.ids.practiceTeamHawks
+    const outside = world.ids.baseTeamOwls
+    const choice = {
+      seasonIds: [selected],
+      games: false,
+      practices: true,
+      from: '2027-09-03',
+      until: '2027-09-03'
+    }
+    const add = (
+      name: string,
+      teamId: string,
+      seasonId: string | null,
+      start: string
+    ): Insertable<Database['team_events']> => ({
+      id: makeId('teamEvent'),
+      title: name,
+      event_type: 'practice' as const,
+      team_id: teamId,
+      season_id: seasonId,
+      timezone: 'America/New_York',
+      start_at: new Date(start),
+      end_at: new Date(Date.parse(start) + 3600000)
+    })
+    const onDay = '2027-09-04T01:00:00Z'
+    const selectedPractice = add('Selected season', team, selected, onDay)
+    const manual = add('Manual', team, null, onDay)
+    const others = [
+      add('Other season', team, other, onDay),
+      add('Other team', outside, null, onDay),
+      add('Next local day', team, selected, '2027-09-04T05:00:00Z')
+    ]
+    const entries = [selectedPractice, manual, ...others]
+    await db.insertInto('team_events').values(entries).execute()
+    const remaining = async (): Promise<string[]> =>
+      (
+        await db
+          .selectFrom('team_events')
+          .select('id')
+          .where(
+            'id',
+            'in',
+            entries.map(r => r.id)
+          )
+          .execute()
+      )
+        .map(r => r.id)
+        .sort()
+    const expected = {
+      games: { cleared: 0, kept: 0 },
+      practices: { deleted: 2 }
+    }
+    expect(
+      await clearSchedule(
+        db,
+        actor,
+        world.ids.practiceLeague,
+        choice,
+        true,
+        clock
+      )
+    ).deep.equals(expected)
+    expect(await remaining()).deep.equals(entries.map(r => r.id).sort())
+    expect(
+      await clearSchedule(
+        db,
+        actor,
+        world.ids.practiceLeague,
+        choice,
+        false,
+        clock
+      )
+    ).deep.equals(expected)
+    expect(await remaining()).deep.equals(others.map(r => r.id).sort())
+    expect(
+      (
+        await clearSchedule(
+          db,
+          actor,
+          world.ids.practiceLeague,
+          choice,
+          false,
+          clock
+        )
+      ).practices.deleted
+    ).equals(0)
   })
 
   it('refuses through the script guard unless testSettings is true', async function () {

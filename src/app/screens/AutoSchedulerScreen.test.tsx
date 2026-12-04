@@ -5,6 +5,7 @@ import { Keyboard, Platform } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
 import { HttpError } from '../../common/errors'
+import type { ClearSelection } from '../../common/scheduleClearing'
 import type {
   BuildSession,
   GameToReschedule,
@@ -359,6 +360,91 @@ describe('the Auto-Scheduler setup', () => {
   after(() => {
     if (zone == null) delete process.env.TZ
     else process.env.TZ = zone
+  })
+
+  it('reviews a multi-season clearing, lets the administrator change its range, and clears only after confirmation', async () => {
+    const fake = fakeClient(setupOf())
+    const requests: Array<[ClearSelection, boolean]> = []
+    const counts = { games: { cleared: 3, kept: 2 }, practices: { deleted: 7 } }
+    let refreshes = 0
+    const setup = fake.client.scheduleSetup.bind(fake.client)
+    fake.client.scheduleSetup = async id => {
+      refreshes++
+      return await setup(id)
+    }
+    fake.client.clearSchedule = async (id, selection, dryRun) => {
+      expect(id).equals('lea_a')
+      requests.push([selection, dryRun])
+      return counts
+    }
+    await show(fake.client, { fieldManager: 0, seasons: [], builds: 0 })
+    await tapText('Clear games and practices…')
+    await tapLabel('Demo Fall')
+    await tapLabel('Clear date range')
+    await tapLabel('2027-03-02')
+    await tapLabel('2027-03-05')
+    await tapText('Use this range')
+    await tapText('Review clearing')
+    const both = {
+      seasonIds: ['sea_a', 'sea_c'],
+      from: '2027-03-02',
+      until: '2027-03-05',
+      games: true,
+      practices: true
+    }
+    expect(requests).deep.equals([[both, true]])
+    expect(text()).includes('Games to clear3')
+    expect(text()).includes('Started or played games kept2')
+    expect(text()).includes('Practices to delete7')
+    await tapText('Edit selection')
+    await tapLabel('Games')
+    await tapText('Review clearing')
+    expect(text()).not.includes('Games to clear')
+    expect(text()).includes('Practices to delete7')
+    await tapLabel('Confirm clearing')
+    await settle(20)
+    const practices = { ...both, games: false }
+    expect(requests.slice(1)).deep.equals([
+      [practices, true],
+      [practices, false]
+    ])
+    expect(hasLabel('Confirm clearing')).equals(false)
+    expect(refreshes).equals(2)
+  })
+
+  it('requires a season and event kind, keeps a failed clear available for retry, and permits cancel', async () => {
+    const fake = fakeClient(setupOf({ seasonIds: [] }))
+    let attempts = 0
+    fake.client.clearSchedule = async () => {
+      attempts++
+      if (attempts === 1) throw new Error('Review unavailable')
+      if (attempts === 3) throw new Error('Clear unavailable')
+      return { games: { cleared: 2, kept: 0 }, practices: { deleted: 0 } }
+    }
+    await show(fake.client, { fieldManager: 0, seasons: [], builds: 0 })
+    await tapText('Clear games and practices…')
+    const reviewDisabled = (): boolean =>
+      [...document.querySelectorAll<HTMLElement>('[role="button"]')].some(
+        b => b.textContent === 'Review clearing' && disabled(b)
+      )
+    expect(reviewDisabled()).equals(true)
+    await tapLabel('Demo Regular')
+    await tapLabel('Games')
+    await tapLabel('Practices')
+    expect(reviewDisabled()).equals(true)
+    await tapLabel('Games')
+    await tapLabel('Clear date range')
+    await tapText('Cancel')
+    expect(reviewDisabled()).equals(false)
+    await tapText('Review clearing')
+    expect(text()).includes('Review unavailable')
+    await tapText('Review clearing')
+    expect(text()).not.includes('Practices to delete')
+    await tapLabel('Confirm clearing')
+    expect(text()).includes('Clear unavailable')
+    await tapText('Cancel')
+    expect(attempts).equals(3)
+    expect(hasLabel('Confirm clearing')).equals(false)
   })
 
   it('builds practices for the chosen seasons and opens their practice preview', async () => {
