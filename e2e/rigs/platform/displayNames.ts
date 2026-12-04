@@ -176,7 +176,11 @@ export async function picturesOf(
 /**
  * What the tile beside a name shows: in the row holding the leaf that reads
  * exactly `name` on screen, its pictures whose address holds `picture`, and
- * any letters drawn in it.
+ * any letters drawn in it. The row is the nearest box round the name that
+ * holds a tile level with it, a picture or letters: the name's own box
+ * often holds the name alone, and its column a line under it too, with the
+ * tile beside them both. A tile in another row, above or below, is never
+ * this row's.
  */
 export async function tileBeside(
   web: WebSession,
@@ -198,25 +202,38 @@ export async function tileBeside(
           box.top < innerHeight
         )
       })
-      const row = leaf === undefined ? null : leaf.parentElement
-      if (row === null) return { pictures: [], letters: [] }
-      const inside = Array.from(row.querySelectorAll<HTMLElement>('*'))
-      return {
-        pictures: inside
-          .flatMap(node => [
-            node instanceof HTMLImageElement ? node.src : '',
-            getComputedStyle(node).backgroundImage
-          ])
-          .filter(source => source.includes(address)),
-        letters: inside
-          .filter(
-            node =>
-              node !== leaf &&
-              node.children.length === 0 &&
-              /^[A-Z]{1,2}$/.test(String(node.textContent))
-          )
-          .map(node => String(node.textContent))
+      if (leaf === undefined) return { pictures: [], letters: [] }
+      const band = leaf.getBoundingClientRect()
+      const level = (node: HTMLElement): boolean => {
+        const box = node.getBoundingClientRect()
+        return box.height > 0 && box.bottom > band.top && box.top < band.bottom
       }
+      const sources = (node: HTMLElement): string[] =>
+        [
+          node instanceof HTMLImageElement ? node.src : '',
+          getComputedStyle(node).backgroundImage
+        ].filter(source => source !== '' && source !== 'none')
+      const lettered = (node: HTMLElement): boolean =>
+        node !== leaf &&
+        node.children.length === 0 &&
+        /^[A-Z]{1,2}$/.test(String(node.textContent))
+      let row = leaf.parentElement
+      while (row !== null && row !== document.body) {
+        const inside = Array.from(
+          row.querySelectorAll<HTMLElement>('*')
+        ).filter(level)
+        if (inside.some(node => sources(node).length > 0 || lettered(node)))
+          return {
+            pictures: inside
+              .flatMap(sources)
+              .filter(source => source.includes(address)),
+            letters: inside
+              .filter(lettered)
+              .map(node => String(node.textContent))
+          }
+        row = row.parentElement
+      }
+      return { pictures: [], letters: [] }
     },
     name,
     picture

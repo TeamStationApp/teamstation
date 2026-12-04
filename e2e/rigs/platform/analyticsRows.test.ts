@@ -119,6 +119,19 @@ describe('analytics rows', function () {
     ).equals(2)
   })
 
+  it('counts no player session for rows that name none', function () {
+    const bare = [
+      row('video_started', 'u1', 's'),
+      row('watch_progress', 'u1', 's', { ms: 20000 }),
+      row('video_left', 'u1', 's', { ps: '' }),
+      row('video_paused', 'u1', 's', { ps: null })
+    ]
+    expect(playerSessions(bare)).equals(0)
+    expect(
+      playerSessions([...bare, row('video_resumed', 'u1', 's', { ps: 'p1' })])
+    ).equals(1)
+  })
+
   it('lists each surface’s events', function () {
     expect(WEB_FUNNEL_EVENTS).includes('invite_accepted')
     expect(PHONE_FUNNEL_EVENTS).not.includes('invite_accepted')
