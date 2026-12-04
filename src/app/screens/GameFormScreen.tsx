@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Pressable, Switch, Text, View } from 'react-native'
 
-import type { TeamStationClient } from '../../common/api'
+import type { GameDivision, TeamStationClient } from '../../common/api'
 import type { EventType } from '../../common/eventInfo'
 import type { PublicGroup } from '../../common/publicGroups'
 import {
@@ -119,6 +119,17 @@ export function GameFormScreen({
   const loadedDraft = useRef<GameDraft | undefined>(undefined)
   /** Reset and Swap is asked for: the game has plays a swap deletes. */
   const [resetAsked, setResetAsked] = useState(false)
+  /** Where the game counts, and where it could; none when it did not load. */
+  const [counts, setCounts] = useState<GameDivision>()
+  /**
+   * A saved swap whose new home team plays in another division: whether
+   * the game moves there too, and what closing the form says either way.
+   */
+  const [movePrompt, setMovePrompt] = useState<{
+    team: string
+    division: GameDivision['options'][number]
+    notice: string
+  }>()
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
   const [error, setError] = useState('')
@@ -172,12 +183,16 @@ export function GameFormScreen({
         return
       }
       const state = await client.gameScheduling(gameId!)
-      const [home, away] = await Promise.all([
+      const [home, away, division] = await Promise.all([
         client.group({ kind: 'team', id: state.game.homeTeamId }),
-        client.group({ kind: 'team', id: state.game.awayTeamId })
+        client.group({ kind: 'team', id: state.game.awayTeamId }),
+        // Without it the form shows no Counts in, and nothing else changes.
+        client.gameDivision(gameId!).catch(() => undefined)
       ])
       if (!current()) return
       setLoaded(state)
+      setCounts(division)
+      setMovePrompt(undefined)
       if (state.game.divisionId != null) {
         const host = await client
           .group({ kind: 'division', id: state.game.divisionId })
@@ -219,6 +234,7 @@ export function GameFormScreen({
           // and its retry, not the stale form.
           setDraft(undefined)
           setLoaded(undefined)
+          setCounts(undefined)
           setPermitted(false)
           setLoadError(
             caught instanceof Error
@@ -308,6 +324,18 @@ export function GameFormScreen({
       fields(draft) !== fields(opened)
     )
   }
+  /** Whether the draft still holds the game as it loaded. */
+  const untouched = (value: GameDraft): boolean => {
+    const opened = loadedDraft.current
+    if (opened == null || loaded == null) return false
+    try {
+      const fields = (side: GameDraft): string =>
+        JSON.stringify(editedGame(side, side.home!, side.away!, loaded))
+      return fields(value) === fields(opened)
+    } catch {
+      return false
+    }
+  }
   /** Swaps the game's sides, resetting its plays once the scorer confirmed. */
   const swapGame = async (): Promise<void> => {
     if (draft == null || loaded == null || gameId == null) return
@@ -326,13 +354,60 @@ export function GameFormScreen({
         ? {}
         : { generation: plays.generation, playsDigest: plays.playsDigest })
     })
-    if (mounted.current)
-      onSaved({
-        id: gameId,
-        status: 'accepted',
-        gameId,
-        notice: `Home and away swapped: ${draft.home!.group.name} vs ${draft.away!.group.name}`
-      })
+    const notice = `Home and away swapped: ${draft.home!.group.name} vs ${draft.away!.group.name}`
+    // The new home team is the one that loaded away: when it plays in
+    // another division, ask whether the game moves there too.
+    const fresh = await client.gameDivision(gameId).catch(() => undefined)
+    const newHome = fresh?.options.find(
+      option => option.teamId === loaded.game.awayTeamId
+    )
+    if (!mounted.current) return
+    if (
+      fresh?.canMove === true &&
+      fresh.movable &&
+      newHome != null &&
+      newHome.divisionId !== fresh.divisionId
+    ) {
+      setMovePrompt({ team: draft.home!.group.name, division: newHome, notice })
+      return
+    }
+    onSaved({ id: gameId, status: 'accepted', gameId, notice })
+  }
+  /**
+   * Moves the game to another of its teams' divisions: from Counts in,
+   * reloading the form, whose version covers the division; from the swap
+   * prompt, closing it with the swap's notice and where the game counts now.
+   */
+  const moveDivision = async (
+    division: GameDivision['options'][number],
+    closing?: string
+  ): Promise<void> => {
+    if (gameId == null || sending.current) return
+    sending.current = true
+    setBusy(true)
+    setError('')
+    try {
+      await client.moveGameDivision(gameId, division.divisionId)
+      if (!mounted.current) return
+      if (closing == null) setRetry(value => value + 1)
+      else
+        onSaved({
+          id: gameId,
+          status: 'accepted',
+          gameId,
+          notice: `${closing}. Counts in ${division.name}.`
+        })
+    } catch (caught) {
+      if (mounted.current)
+        setError(
+          caught instanceof Error
+            ? caught.message
+            : 'The game could not move. Retry.'
+        )
+    } finally {
+      sending.current = false
+      if (mounted.current) setBusy(false)
+    }
   }
   const submitGame = async (): Promise<void> => {
     if (draft == null || sending.current) return
@@ -459,6 +534,22 @@ export function GameFormScreen({
   // Asked for, and the draft still only swaps the sides: Save resets.
   const resetShown = resetAsked && onlySwapped()
   const replaceable = replaceableSides(draft, formMode, loaded)
+  // Counts in: shown when the teams' divisions for the game differ, and
+  // changeable only while the form holds the game as it loaded.
+  const countsShown =
+    counts?.options.length === 2 &&
+    counts.options[0].divisionId !== counts.options[1].divisionId
+  const countsMovable = counts?.canMove === true && counts.movable
+  const countsEditable =
+    countsMovable && !busy && movePrompt == null && untouched(draft)
+  const countsHint =
+    counts?.canMove !== true
+      ? undefined
+      : !counts.movable
+        ? 'Counts in can change only before the first pitch.'
+        : !untouched(draft)
+          ? 'Save or cancel your changes before changing where this game counts.'
+          : undefined
   const anchor =
     choosing == null
       ? undefined
@@ -589,7 +680,84 @@ export function GameFormScreen({
               >
                 <Text style={styles.swapLabel}>Swap home and away</Text>
               </Pressable>
+              {countsShown && (
+                <View style={styles.counts}>
+                  <Text style={styles.countsLabel}>Counts in</Text>
+                  <View style={styles.choices}>
+                    {counts.options.map(option => {
+                      const chosen = option.divisionId === counts.divisionId
+                      return (
+                        <Pressable
+                          key={option.divisionId}
+                          accessibilityRole="radio"
+                          accessibilityLabel={`Counts in ${option.name}`}
+                          accessibilityState={{
+                            selected: chosen,
+                            disabled: !countsEditable
+                          }}
+                          // react-native-web renders no `aria-checked` from
+                          // the state above.
+                          aria-checked={chosen}
+                          disabled={!countsEditable}
+                          onPress={() => {
+                            if (!chosen)
+                              moveDivision(option).catch(() => undefined)
+                          }}
+                          style={({ pressed }) => [
+                            styles.choice,
+                            chosen && styles.chosen,
+                            pressed && styles.pressed,
+                            !countsEditable && styles.inert
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.choiceLabel,
+                              chosen && styles.chosenLabel
+                            ]}
+                          >
+                            {option.name}
+                          </Text>
+                        </Pressable>
+                      )
+                    })}
+                  </View>
+                  {countsHint != null && (
+                    <Text style={styles.hint}>{countsHint}</Text>
+                  )}
+                </View>
+              )}
             </Card>
+            {movePrompt != null && (
+              <Card style={styles.card}>
+                <Text style={styles.hint}>
+                  Move this game to {movePrompt.team}'s division too?
+                </Text>
+                <Button
+                  label={`Move to ${movePrompt.division.name}`}
+                  busy={busy}
+                  onPress={() => {
+                    moveDivision(movePrompt.division, movePrompt.notice).catch(
+                      () => undefined
+                    )
+                  }}
+                />
+                <Button
+                  label="Not now"
+                  kind="secondary"
+                  disabled={busy}
+                  onPress={() => {
+                    if (gameId != null)
+                      onSaved({
+                        id: gameId,
+                        status: 'accepted',
+                        gameId,
+                        notice: movePrompt.notice
+                      })
+                  }}
+                />
+              </Card>
+            )}
             <Card style={styles.card}>
               <Text style={styles.section}>Details</Text>
               <EventScheduleFields
@@ -777,7 +945,9 @@ export function GameFormScreen({
               busy={busy}
               color={resetShown ? theme.dangerColor : theme.successColor}
               disabled={
-                (!permitted && !(swapOnly && onlySwapped())) || problem != null
+                (!permitted && !(swapOnly && onlySwapped())) ||
+                problem != null ||
+                movePrompt != null
               }
               onPress={() => {
                 submitGame().catch(() => undefined)
@@ -924,6 +1094,38 @@ const getStyles = cacheStyles((theme: Theme) => ({
     color: theme.activeColor,
     fontFamily: theme.semiBoldTextFont
   },
+  counts: {
+    gap: theme.rem(0.5),
+    paddingHorizontal: theme.rem(theme.cardContentInsetRem),
+    paddingVertical: theme.rem(0.75),
+    borderTopWidth: 1,
+    borderTopColor: theme.defaultBorderColor
+  },
+  countsLabel: {
+    fontFamily: theme.boldTextFont,
+    fontSize: theme.rem(0.75),
+    letterSpacing: 0.5,
+    color: theme.primaryTextColor
+  },
+  choices: { flexDirection: 'row', flexWrap: 'wrap', gap: theme.rem(0.5) },
+  choice: {
+    minHeight: theme.rem(2.5),
+    paddingHorizontal: theme.rem(1),
+    borderRadius: theme.rem(1.25),
+    borderWidth: 1,
+    borderColor: theme.defaultBorderColor,
+    justifyContent: 'center'
+  },
+  chosen: {
+    borderColor: theme.activeColor,
+    backgroundColor: theme.pillActiveBackground
+  },
+  choiceLabel: {
+    fontSize: theme.rem(1),
+    color: theme.primaryTextColor,
+    fontFamily: theme.regularTextFont
+  },
+  chosenLabel: { fontFamily: theme.semiBoldTextFont },
   pressed: { backgroundColor: theme.highlightRowActiveBackground },
   inert: { opacity: 0.5 },
   switchRow: {
