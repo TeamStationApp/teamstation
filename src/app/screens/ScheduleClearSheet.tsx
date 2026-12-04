@@ -6,6 +6,7 @@ import type { ClearCounts, ClearSelection } from '../../common/scheduleClearing'
 import type { ScheduleSetup } from '../../common/seasonScheduling'
 import { formatDateRange } from '../../common/seasonTimeFrames'
 import { Button, ListCard, ListRow, SectionHeader } from '../components'
+import { CancelAction } from '../components/CancelAction'
 import { CheckRow } from '../components/CheckRow'
 import { DateRangePicker } from '../components/DateRangePicker'
 import { PickerDialog } from '../components/PickerDialog'
@@ -227,7 +228,11 @@ export function ScheduleClearSheet({
             {error}
           </Text>
         )}
-        <Button label="Cancel" kind="text" disabled={busy} onPress={onClose} />
+        <CancelAction
+          destructivePrimary={counts != null}
+          disabled={busy}
+          onPress={onClose}
+        />
       </View>
     </PickerDialog>
   )
