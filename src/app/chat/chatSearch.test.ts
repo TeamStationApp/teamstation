@@ -21,7 +21,13 @@ describe('message search of the viewer’s local chat history', () => {
     const chats = [
       room({ memberNames: ['Hawks', 'Hawks Members', 'Clayton Kershaw'] })
     ]
-    for (const term of [' hawKs ', 'members', 'ersha']) {
+    for (const term of [
+      ' hawKs ',
+      'members',
+      'ersha',
+      'Team Members',
+      'Hawks · Team Members'
+    ]) {
       const hits = searchCachedChats(chats, term)
       expect(hits).to.have.length(1)
       expect(hits[0]).to.include({ kind: 'chat', at: at(3) })
@@ -96,6 +102,19 @@ describe('message search of the viewer’s local chat history', () => {
       expect(hit).to.deep.include({
         excerpt: { before: '🧢 Stra', match: 'ße Cafe\u0301', after: '' }
       })
+      for (const [glyph, part] of [
+        ['👨‍👩‍👧‍👦', '👧'],
+        ['🇵🇷', '🇷'],
+        ['👍🏽', '👍']
+      ]) {
+        const [emoji] = searchCachedChats(
+          [room({ messages: [message({ body: 'Bat ' + glyph + ' day' })] })],
+          part
+        )
+        expect(emoji).to.deep.include({
+          excerpt: { before: 'Bat ', match: glyph, after: ' day' }
+        })
+      }
     } finally {
       Object.defineProperty(Intl, 'Segmenter', segmenter)
     }

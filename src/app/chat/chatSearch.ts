@@ -1,6 +1,6 @@
 import { fold } from '../../common/search/match'
 import { lstrings } from '../locales/strings'
-import { conversationTitle } from './chatModel'
+import { conversationPill, conversationTitle } from './chatModel'
 import type { MessageView } from './engine/apply'
 import type { ConversationListItem } from './engine/engine'
 
@@ -31,6 +31,17 @@ export type ChatSearchHit =
       excerpt: HighlightedExcerpt
     })
 
+export function chatSearchTitle(chat: ConversationListItem): string {
+  return [conversationTitle(chat), conversationPill(chat)]
+    .filter(Boolean)
+    .join(' · ')
+}
+
+// Keep combining sequences, flag pairs and joined emoji together on browsers
+// which predate Intl.Segmenter. Match indexes are offsets into the original text.
+const fallbackGlyph =
+  /\r\n|\p{Regional_Indicator}{2}|.(?:[\p{M}\p{Grapheme_Extend}\p{Emoji_Modifier}]|\u200d.)*/gsu
+
 /**
  * Look up the match in the fully folded string (including context-sensitive
  * case mapping). Map offsets using folded lengths of original graphemes;
@@ -43,7 +54,7 @@ function excerpt(text: string, query: string): HighlightedExcerpt | undefined {
   const graphemes =
     typeof Intl.Segmenter === 'function'
       ? Array.from(new Intl.Segmenter().segment(text))
-      : Array.from(text.matchAll(/\P{M}\p{M}*|\p{M}+/gu), match => ({
+      : Array.from(text.matchAll(fallbackGlyph), match => ({
           index: match.index,
           segment: match[0]
         }))
@@ -81,7 +92,7 @@ export function searchCachedChats(
   const hits: ChatSearchHit[] = []
   for (const { chat, memberNames, messages, rosterKnown } of source) {
     if (
-      [conversationTitle(chat), chat.title, ...memberNames].some(name =>
+      [chatSearchTitle(chat), chat.title, ...memberNames].some(name =>
         fold(name).includes(query)
       )
     ) {

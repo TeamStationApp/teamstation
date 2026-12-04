@@ -5,8 +5,8 @@ import { lstrings } from '../locales/strings'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { ChatAvatar } from './ChatAvatar'
 import { conversationIdentity } from './chatIdentityModel'
-import { conversationPill, conversationTitle, timeLabel } from './chatModel'
-import type { ChatSearchHit } from './chatSearch'
+import { timeLabel } from './chatModel'
+import { type ChatSearchHit, chatSearchTitle } from './chatSearch'
 
 function hitKey(hit: ChatSearchHit): string {
   return hit.kind === 'chat' ? hit.chat.id : hit.chat.id + ':' + hit.messageId
@@ -69,9 +69,7 @@ export function ChatSearchResults(props: {
           <View style={styles.copy}>
             <View style={styles.line}>
               <Text numberOfLines={2} style={styles.title}>
-                {[conversationTitle(item.chat), conversationPill(item.chat)]
-                  .filter(Boolean)
-                  .join(' · ')}
+                {chatSearchTitle(item.chat)}
               </Text>
               <Text style={styles.secondary}>{timeLabel(item.at)}</Text>
             </View>
