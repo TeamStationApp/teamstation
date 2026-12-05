@@ -153,6 +153,7 @@ import { migration131SponsorFeatures } from './131sponsorFeatures'
 import { migration132NotificationInboxIndexes } from './132notificationInboxIndexes'
 import { migration133BadgeNoticesHold } from './133badgeNoticesHold'
 import { migration134LeagueAssessments } from './134leagueAssessments'
+import { migration135LeagueDrafts } from './135leagueDrafts'
 import { migration136TessRegistrationPages } from './136tessRegistrationPages'
 
 /** Every migration, in the order they were written. */
@@ -311,5 +312,6 @@ export const migrations: Migration[] = [
   migration132NotificationInboxIndexes,
   migration133BadgeNoticesHold,
   migration134LeagueAssessments,
+  migration135LeagueDrafts,
   migration136TessRegistrationPages
 ]

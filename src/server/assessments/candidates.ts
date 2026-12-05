@@ -92,7 +92,7 @@ export function selectionQuery(query: Query, teams: boolean): Filter {
 /** Share the league and season eligibility test between discovery and the draft setup write. */
 export function draftTeamEligible(
   leagueId: string,
-  seasonId: string
+  seasonId: string | RawBuilder<string>
 ): RawBuilder<boolean> {
   return sql<boolean>`teams.kind='full' and teams.merged_into is null and exists (
     select 1 from season_teams st join seasons s on s.id = st.season_id

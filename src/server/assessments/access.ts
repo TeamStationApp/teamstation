@@ -63,6 +63,7 @@ export async function eligiblePoolPlayer(
         select m.user_id from memberships m join teams t on t.id = m.team_id
           where t.merged_into is null and m.is_player and t.id in (select id from inside_teams)
         union select unnest(${wards}::text[])
+        union select i.user_id from league_pool_identities i where i.league_id = ${leagueId}
         union select p.user_id from assessment_players p join league_assessments a
           on a.id = p.assessment_id where a.league_id = ${leagueId}
       ), resolved(id) as (

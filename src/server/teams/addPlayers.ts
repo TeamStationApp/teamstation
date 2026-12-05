@@ -424,10 +424,11 @@ async function makePlayer(
 export async function createPlayerIdentity(
   trx: Transaction<Database>,
   player: Pick<NewRosterPlayer, 'firstName' | 'lastName'> &
-    Partial<Pick<NewRosterPlayer, 'bats' | 'throws'>>
+    Partial<Pick<NewRosterPlayer, 'bats' | 'throws'>>,
+  poolLeagueId?: string
 ): Promise<string> {
   const handed = player.bats != null || player.throws != null
-  return await insertRosterUser(trx, {
+  const userId = await insertRosterUser(trx, {
     displayName: displayNameOf(player.firstName, player.lastName, 'Player'),
     firstName: player.firstName,
     lastName: player.lastName,
@@ -436,6 +437,12 @@ export async function createPlayerIdentity(
     ...(player.throws == null ? {} : { throws: player.throws }),
     ...(handed ? { batsSource: 'manual' as const } : {})
   })
+  if (poolLeagueId != null)
+    await trx
+      .insertInto('league_pool_identities')
+      .values({ user_id: userId, league_id: poolLeagueId })
+      .execute()
+  return userId
 }
 
 /**
