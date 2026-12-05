@@ -44089,13 +44089,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "app bug: a dictated roster change naming no rostered player does nothing visible, and the recogniser now hears \"Betts pinch hits\" as \"Bets\"; fixed by a near match and a plain \"No player named\" notice, TeamStation issue #540, pull request #541",
-        "since": "2026-12-04",
-        "scenarios": [
-          "s3-puts-a-pinch-hitter-said-on-the"
-        ]
-      },
       "spec": "scoring/lineup-dictation/dictated-changes",
       "file": "e2e/tests/scoring/lineup-dictation/dictated-changes.e2e.ts"
     },
@@ -44140,13 +44133,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "app bug: a dictated roster change naming no rostered player does nothing visible, and the recogniser now hears \"Betts pinch hits\" as \"Bets\"; fixed by a near match and a plain \"No player named\" notice, TeamStation issue #540, pull request #541",
-        "since": "2026-12-04",
-        "scenarios": [
-          "s3-puts-a-pinch-hitter-said-on-the"
-        ]
-      },
       "spec": "scoring/lineup-dictation/dictated-changes",
       "file": "e2e/tests/scoring/lineup-dictation/dictated-changes.e2e.ts"
     },
@@ -44191,13 +44177,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "app bug: a dictated roster change naming no rostered player does nothing visible, and the recogniser now hears \"Betts pinch hits\" as \"Bets\"; fixed by a near match and a plain \"No player named\" notice, TeamStation issue #540, pull request #541",
-        "since": "2026-12-04",
-        "scenarios": [
-          "s3-puts-a-pinch-hitter-said-on-the"
-        ]
-      },
       "spec": "scoring/lineup-dictation/dictated-changes",
       "file": "e2e/tests/scoring/lineup-dictation/dictated-changes.e2e.ts"
     },
@@ -44242,13 +44221,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "app bug: a dictated roster change naming no rostered player does nothing visible, and the recogniser now hears \"Betts pinch hits\" as \"Bets\"; fixed by a near match and a plain \"No player named\" notice, TeamStation issue #540, pull request #541",
-        "since": "2026-12-04",
-        "scenarios": [
-          "s3-puts-a-pinch-hitter-said-on-the"
-        ]
-      },
       "spec": "scoring/lineup-dictation/dictated-changes",
       "file": "e2e/tests/scoring/lineup-dictation/dictated-changes.e2e.ts"
     },
@@ -44293,13 +44265,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "app bug: a dictated roster change naming no rostered player does nothing visible, and the recogniser now hears \"Betts pinch hits\" as \"Bets\"; fixed by a near match and a plain \"No player named\" notice, TeamStation issue #540, pull request #541",
-        "since": "2026-12-04",
-        "scenarios": [
-          "s3-puts-a-pinch-hitter-said-on-the"
-        ]
-      },
       "spec": "scoring/lineup-dictation/dictated-changes",
       "file": "e2e/tests/scoring/lineup-dictation/dictated-changes.e2e.ts"
     },
@@ -44344,13 +44309,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "app bug: a dictated roster change naming no rostered player does nothing visible, and the recogniser now hears \"Betts pinch hits\" as \"Bets\"; fixed by a near match and a plain \"No player named\" notice, TeamStation issue #540, pull request #541",
-        "since": "2026-12-04",
-        "scenarios": [
-          "s3-puts-a-pinch-hitter-said-on-the"
-        ]
-      },
       "spec": "scoring/lineup-dictation/dictated-changes",
       "file": "e2e/tests/scoring/lineup-dictation/dictated-changes.e2e.ts"
     },
@@ -44395,13 +44353,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "app bug: a dictated roster change naming no rostered player does nothing visible, and the recogniser now hears \"Betts pinch hits\" as \"Bets\"; fixed by a near match and a plain \"No player named\" notice, TeamStation issue #540, pull request #541",
-        "since": "2026-12-04",
-        "scenarios": [
-          "s3-puts-a-pinch-hitter-said-on-the"
-        ]
-      },
       "spec": "scoring/lineup-dictation/dictated-changes",
       "file": "e2e/tests/scoring/lineup-dictation/dictated-changes.e2e.ts"
     },
@@ -44446,13 +44397,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "app bug: a dictated roster change naming no rostered player does nothing visible, and the recogniser now hears \"Betts pinch hits\" as \"Bets\"; fixed by a near match and a plain \"No player named\" notice, TeamStation issue #540, pull request #541",
-        "since": "2026-12-04",
-        "scenarios": [
-          "s3-puts-a-pinch-hitter-said-on-the"
-        ]
-      },
       "spec": "scoring/lineup-dictation/dictated-changes",
       "file": "e2e/tests/scoring/lineup-dictation/dictated-changes.e2e.ts"
     },
@@ -44497,15 +44441,46 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "app bug: a dictated roster change naming no rostered player does nothing visible, and the recogniser now hears \"Betts pinch hits\" as \"Bets\"; fixed by a near match and a plain \"No player named\" notice, TeamStation issue #540, pull request #541",
-        "since": "2026-12-04",
-        "scenarios": [
-          "s3-puts-a-pinch-hitter-said-on-the"
-        ]
-      },
       "spec": "scoring/lineup-dictation/dictated-changes",
       "file": "e2e/tests/scoring/lineup-dictation/dictated-changes.e2e.ts"
+    },
+    {
+      "id": "scoring/lineup-dictation/misheard-name#s3m-takes-a-misheard-pinch-hitter-said-on",
+      "title": "A dictated substitution with a misheard name stages the one player it nearly names",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/dictatedRoster.ts",
+        "src/common/scoring/rosterCommands.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "lineup-game"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [
+        "dictation-model"
+      ],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/lineup-dictation/misheard-name",
+      "file": "e2e/tests/scoring/lineup-dictation/misheard-name.e2e.ts"
     },
     {
       "id": "scoring/lineup-dictation/roster-screen#e1-labels-the-tabs-roster-lineup-and-defense",

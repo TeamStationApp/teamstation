@@ -48,12 +48,6 @@ export default defineHarness({
   faults: [],
   manual: false,
   sendsNoMail: true,
-  quarantine: {
-    reason:
-      'app bug: a dictated roster change naming no rostered player does nothing visible, and the recogniser now hears "Betts pinch hits" as "Bets"; fixed by a near match and a plain "No player named" notice, TeamStation issue #540, pull request #541',
-    since: '2026-12-04',
-    scenarios: ['s3-puts-a-pinch-hitter-said-on-the']
-  },
   scenarios: Object.fromEntries(
     LINEUP_SCENARIOS.dictated.map(title => {
       const name = scenarioOf(title)

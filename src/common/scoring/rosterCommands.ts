@@ -610,15 +610,17 @@ const fold = (text: string): string =>
     .trim()
 
 /** The names a player answers to: last, first, full, short and the model's. */
+/** A player's first or last name, or the word of his full name in its place when it is blank. */
+const nameOr = (name: string | undefined, word: string | undefined): string =>
+  name == null || name.trim() === '' ? (word ?? '') : name
+
 function namesOf(state: GameState, player: GamePlayer): Set<string> {
   const words = player.fullName.trim().split(/\s+/)
   const model = state.meta.modelNames?.[player.id]
-  const or = (name: string | undefined, word: string | undefined): string =>
-    name == null || name.trim() === '' ? (word ?? '') : name
   return new Set(
     [
-      or(player.lastName, words.at(-1)),
-      or(player.firstName, words[0]),
+      nameOr(player.lastName, words.at(-1)),
+      nameOr(player.firstName, words[0]),
       player.fullName,
       shortName(player),
       ...(model == null ? [] : [model, model.split(' ')[0]])
@@ -628,23 +630,115 @@ function namesOf(state: GameState, player: GamePlayer): Set<string> {
   )
 }
 
-/** The players of `side` a player said can be: his number and his name both fit. */
-function matches(
+/**
+ * Whether two words are at most one edit apart: one letter added, dropped,
+ * changed, or two neighbours swapped ("Bets", "Bettz" and "Btets" for Betts).
+ */
+export function oneEditApart(a: string, b: string): boolean {
+  if (a === b) return true
+  if (Math.abs(a.length - b.length) > 1) return false
+  let at = 0
+  while (at < a.length && at < b.length && a[at] === b[at]) at++
+  const rest = (x: string, from: number): string => x.slice(from)
+  if (a.length === b.length)
+    return (
+      rest(a, at + 1) === rest(b, at + 1) ||
+      (a[at] === b[at + 1] &&
+        a[at + 1] === b[at] &&
+        rest(a, at + 2) === rest(b, at + 2))
+    )
+  return a.length > b.length
+    ? rest(a, at + 1) === rest(b, at)
+    : rest(a, at) === rest(b, at + 1)
+}
+
+/**
+ * The players of `roster` a name said nearly fits: each one's last name a
+ * single edit from the name's last word, and any words before it his first
+ * name, as a misheard name ("Bets") nearly fits Betts.
+ */
+function nearlyNamed(
+  state: GameState,
+  roster: number[],
+  name: string
+): number[] {
+  const words = name.split(' ')
+  const last = words.at(-1)!
+  const first = words.slice(0, -1).join(' ')
+  const near = roster.filter(id => {
+    const player = state.gameData.players[id]
+    const full = player.fullName.trim().split(/\s+/)
+    const lastName = fold(nameOr(player.lastName, full.at(-1)))
+    const firstName = fold(nameOr(player.firstName, full[0]))
+    return (
+      lastName.length > 2 &&
+      oneEditApart(last, lastName) &&
+      (first === '' || first === firstName)
+    )
+  })
+  return near
+}
+
+/**
+ * The players of `side` a player said can be: those his number and his name
+ * both fit, and apart from them those his name only nearly fits.
+ */
+function fitsOn(
   state: GameState,
   side: Side,
   said: PlayerSaid | number
-): number[] {
+): { exact: number[]; near: number[] } {
   const roster = state.liveData.boxscore.teams[side].players.filter(
     id => state.gameData.players[id] != null
   )
-  if (typeof said === 'number') return roster.filter(id => id === said)
+  if (typeof said === 'number')
+    return { exact: roster.filter(id => id === said), near: [] }
   const name = said.name == null ? undefined : fold(said.name)
-  return roster.filter(id => {
-    const player = state.gameData.players[id]
-    return (
-      (said.jersey == null || player.jersey.trim() === said.jersey) &&
-      (name == null || namesOf(state, player).has(name))
-    )
+  const numbered = roster.filter(
+    id =>
+      said.jersey == null ||
+      state.gameData.players[id].jersey.trim() === said.jersey
+  )
+  if (name == null) return { exact: numbered, near: [] }
+  const exact = numbered.filter(id =>
+    namesOf(state, state.gameData.players[id]).has(name)
+  )
+  return {
+    exact,
+    near: exact.length > 0 ? [] : nearlyNamed(state, numbered, name)
+  }
+}
+
+/**
+ * The players of `sides` a player said is, settled across them all: those he
+ * fits on any of them, or, when he fits nobody, the one player he nearly names
+ * on any of them. Two equally near, on one team or across both, are nobody.
+ */
+function matches(
+  state: GameState,
+  sides: readonly Side[],
+  said: PlayerSaid | number
+): Array<{ side: Side; id: number }> {
+  const fits = sides.map(side => ({ side, ...fitsOn(state, side, said) }))
+  const exact = fits.flatMap(({ side, exact }) =>
+    exact.map(id => ({ side, id }))
+  )
+  if (exact.length > 0) return exact
+  const near = fits.flatMap(({ side, near }) => near.map(id => ({ side, id })))
+  return near.length === 1 ? near : []
+}
+
+/**
+ * The teams a player said with no team can be about: those of the players he
+ * is, settled across both, or, when he is nobody, each team where he fits or
+ * nearly fits anyone, as a refusal names the teams searched.
+ */
+function teamsOf(state: GameState, said: PlayerSaid | number): Side[] {
+  const settled = matches(state, SIDES, said)
+  if (settled.length > 0) return [...new Set(settled.map(fit => fit.side))]
+  return SIDES.filter(side => {
+    const { exact, near } = fitsOn(state, side, said)
+    return exact.length > 0 || near.length > 0
   })
 }
 
@@ -712,7 +806,7 @@ export function resolveRosterCommands(
   const teams = said.map(teamOf)
   const open = said.filter((_, at) => teams[at] == null).flatMap(playersOf)
   const viable = SIDES.filter(side =>
-    open.every(player => matches(state, side, player).length > 0)
+    open.every(player => teamsOf(state, player).includes(side))
   )
   const teamName = (side: Side): string => state.gameData.teams[side].name
   // Every player said, with the players he can be.
@@ -722,15 +816,19 @@ export function resolveRosterCommands(
     return playersOf(command).map(player => ({
       player,
       sides,
-      found: sides.flatMap(side =>
-        matches(state, side, player).map(id => ({ side, id }))
-      )
+      found: matches(state, sides, player)
     }))
   })
   for (const { player, sides, found } of fits.flat())
     if (found.length === 0)
       return {
-        problem: `No ${spoken(state, player)} on the ${sides.map(teamName).join(' or the ')}`
+        problem: `No ${
+          typeof player !== 'number' &&
+          player.name != null &&
+          player.jersey == null
+            ? `player named ${player.name.trim()}`
+            : spoken(state, player)
+        } on the ${sides.map(teamName).join(' or the ')}`
       }
   if (open.length > 0 && viable.length === 0)
     return { problem: ONE_TEAM_AT_A_TIME }
