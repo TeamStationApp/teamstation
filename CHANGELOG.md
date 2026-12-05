@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- added: League administrators can run a fixed-order draft from current assessment results, publish reviewed team placements and send family announcements.
+
 - added: League administrators can review registration lists in the API or with Tess, match returning players and enroll new players in an assessment.
 - added: League player assessments with shared ratings, assessor notes, per-player inclusion and permanent closure.
 - changed: API: POST /auth/password and PUT /me/account/password declare the legacy client hashes and the normalized mark in the OpenAPI document, and an account whose password is already stored in its canonical form no longer accepts legacy client hashes
