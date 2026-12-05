@@ -268,6 +268,66 @@ describe('phoneWebScorer', () => {
     expect(Number.isFinite(targets.safe.x)).equals(true)
   })
 
+  it('sees the session outlive a Safari restart before the scorer starts', async () => {
+    const runDir = mkdtempSync(join(tmpdir(), 'phone-scorer-'))
+    // Safari forgets the first sign-in when it restarts, then keeps the second.
+    let signedIn = true
+    let kept = 0
+    const { m, steps } = fakePhone(TREE, {
+      visible: text =>
+        text === 'Sign in to TeamStation'
+          ? !signedIn
+          : !text.startsWith('^Account, ') || signedIn
+    })
+    m.hierarchy = async () =>
+      withLabel(signedIn ? 'Account, Bob Uecker' : 'Sign in to TeamStation')
+    m.tapOn = async (options: any) => {
+      steps.push(['tapOn', options])
+      if (options.text === '^Sign Out$') signedIn = false
+    }
+    const ctx = fakeCtx(runDir, m, { game1: 'gam_1' })
+    const signIn = ctx.signIn
+    ctx.signIn = async (role: string, on?: any) => {
+      const account = await signIn(role, on)
+      // The first session is lost with the next restart.
+      signedIn = kept++ > 0
+      return account
+    }
+    await openPhoneScorer(ctx, 'browser', NO_WAIT)
+    expect(ctx.calls.filter((call: string) => call === 'signIn scorer')).length(
+      2
+    )
+    const looks = steps
+      .filter(([name]) => name === 'assertVisible')
+      .map(([, options]) => String((options as { text: string }).text))
+      .filter(text => text.startsWith('^Account, '))
+    expect(looks).length(2)
+  })
+  it('stops when Safari never keeps the session', async () => {
+    const runDir = mkdtempSync(join(tmpdir(), 'phone-scorer-'))
+    let signedIn = true
+    const { m, steps } = fakePhone(TREE, {
+      visible: text =>
+        text === 'Sign in to TeamStation'
+          ? !signedIn
+          : !text.startsWith('^Account, ') || signedIn
+    })
+    m.hierarchy = async () =>
+      withLabel(signedIn ? 'Account, Bob Uecker' : 'Sign in to TeamStation')
+    m.tapOn = async (options: any) => {
+      steps.push(['tapOn', options])
+      if (options.text === '^Sign Out$') signedIn = false
+    }
+    const ctx = fakeCtx(runDir, m, { game1: 'gam_1' })
+    const failed = await openPhoneScorer(ctx, 'browser', NO_WAIT).then(
+      () => undefined,
+      (error: unknown) => error
+    )
+    expect(String(failed)).contains('never kept the signed-in session')
+    expect(ctx.calls.filter((call: string) => call === 'signIn scorer')).length(
+      3
+    )
+  })
   it('opens fresh games, signs out an earlier session and keeps its screens', async () => {
     const runDir = mkdtempSync(join(tmpdir(), 'phone-scorer-'))
     // An earlier world's scorer, with the same name as this world's.

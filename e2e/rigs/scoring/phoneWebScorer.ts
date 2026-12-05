@@ -7,6 +7,7 @@ import { BASES, createPlayers } from '../../../src/app/field/fieldModel'
 import { runnerTargets } from '../../../src/app/scoring/runnerDrag'
 import { signedOutUnlessAs } from '../../core/accountSession'
 import type { FixtureManifest } from '../../core/fixtures'
+import { signedInMark } from '../../core/signIn'
 import type { HarnessContext } from '../../core/spec'
 import { clearSignInLimits } from '../coach/coachApp'
 import { browserAppOf, openInSafari, type SafariTiming } from '../mobileWeb'
@@ -290,7 +291,39 @@ export async function openPhoneScorer(
   await signedOut(m, origin, timing)
   await openInSafari(m, `${origin}/sign-in`, timing)
   await ctx.signIn('scorer', m)
+  await sessionKept(m, origin, timing, async () => {
+    await openInSafari(m, `${origin}/sign-in`, timing)
+    await ctx.signIn('scorer', m)
+  })
   return phoneScorer(ctx, m, world, origin, timing)
+}
+
+/**
+ * Waits until the scorer's session outlives a Safari restart. Safari keeps a
+ * new session's cookie only some time after signing in, and every page the
+ * scorer opens starts Safari afresh (openInSafari): one quit straight after
+ * the sign-in came back signed out (lane A finals, 2026-12-04). The account
+ * page, opened through that restart, shows the session kept; while it shows
+ * the sign-in form instead, the scorer signs in again.
+ */
+async function sessionKept(
+  m: any,
+  origin: string,
+  timing: SafariTiming,
+  signIn: () => Promise<void>
+): Promise<void> {
+  for (let look = 1; look <= 3; look++) {
+    await openInSafari(m, `${origin}/account`, timing)
+    const kept: boolean = await m
+      .assertVisible({ text: signedInMark({}), timeout: 15000 })
+      .then(
+        () => true,
+        () => false
+      )
+    if (kept) return
+    if (look < 3) await signIn()
+  }
+  throw new Error('Safari never kept the signed-in session across a restart')
 }
 
 /** The scorer's hands on a browser already signed in. */
