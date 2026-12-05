@@ -3,7 +3,11 @@ import { writeFileSync } from 'node:fs'
 import { expect } from 'chai'
 
 import { PHONE_BOARD_RATIO } from '../../../../src/app/field/cameraModel'
-import { defineE2e, type E2eContext, type WebSession } from '../../../core/spec'
+import {
+  defineHarness,
+  type HarnessContext,
+  type WebSession
+} from '../../../core/spec'
 import { fakeMicrophone } from '../../../rigs/fakeMicrophone'
 import {
   FIELD_SCENE_PROBE,
@@ -12,10 +16,25 @@ import {
   setTrajectory
 } from '../../../rigs/fieldPointer'
 import { measuredBoard } from '../../../rigs/fieldPointerLegacy'
+import { scriptLiteral } from '../../../rigs/pageScript'
 import { catcherFixture, remotePitch } from '../../../rigs/scoringLayout'
 import { toneWav } from '../../../rigs/tessWeb'
 
 const cover = '[data-testid="rotate-to-portrait"]'
+
+/**
+ * Before the page's own scripts: the scene probe the board is measured
+ * through, and a microphone that stands in for the Mac's, so Dictation opens.
+ */
+const BEFORE_LOAD = `${FIELD_SCENE_PROBE}
+  ;(${fakeMicrophone.toString()})(${scriptLiteral(toneWav())})`
+
+/** Tells the page its window changed, as a turned phone's browser does, through maestro-d. */
+async function announceResize(m: any): Promise<void> {
+  await m.evalBrowserScript({
+    script: "window.dispatchEvent(new Event('resize'))"
+  })
+}
 /** The scoreboard's own count of the pitcher's pitches. */
 async function pitches(page: WebSession['page']): Promise<number> {
   const label = await page.$eval('[aria-label^="Visitors "]', el =>
@@ -46,10 +65,14 @@ async function settled(page: WebSession['page']): Promise<number> {
  * blurred cover asks for portrait and takes the tap meant for Ball. Turned
  * upright again, the same screen scores.
  */
-async function sideways(ctx: E2eContext, session: WebSession): Promise<void> {
+async function sideways(
+  ctx: HarnessContext,
+  session: WebSession
+): Promise<void> {
   const { m, page } = session
   // A phone's screen, not this desktop's: a short desktop window is not a
-  // phone and is never covered. Safari reports its screen upright.
+  // phone and is never covered. Safari reports its screen upright. The
+  // browser emulates that screen; nothing on the page is acted on.
   const cdp = await page.createCDPSession()
   for (const [width, height, screenWidth, screenHeight] of [
     [852, 393, 852, 393],
@@ -64,7 +87,7 @@ async function sideways(ctx: E2eContext, session: WebSession): Promise<void> {
       screenWidth,
       screenHeight
     })
-    await page.evaluate(() => window.dispatchEvent(new Event('resize')))
+    await announceResize(m)
     await page.waitForSelector(cover, { visible: true, timeout: 15000 })
     expect(await page.$eval(cover, el => el.textContent)).equals(
       'Rotate to portrait to continue scoring.'
@@ -116,7 +139,7 @@ async function sideways(ctx: E2eContext, session: WebSession): Promise<void> {
         cover
       )
     ).equals(true)
-    await page.mouse.click(ball.x, ball.y)
+    await m.tapOnPoint({ x: Math.round(ball.x), y: Math.round(ball.y) })
     await new Promise(resolve => setTimeout(resolve, 1500))
     expect(await pitches(page)).equals(before)
     writeFileSync(
@@ -132,7 +155,7 @@ async function sideways(ctx: E2eContext, session: WebSession): Promise<void> {
     screenWidth: 393,
     screenHeight: 852
   })
-  await page.evaluate(() => window.dispatchEvent(new Event('resize')))
+  await announceResize(m)
   await page.waitForSelector(cover, { hidden: true, timeout: 15000 })
   await cdp.send('Emulation.clearDeviceMetricsOverride')
   await cdp.detach()
@@ -156,7 +179,15 @@ async function sideways(ctx: E2eContext, session: WebSession): Promise<void> {
   )
 }
 
-export default defineE2e({
+/**
+ * The stacked scoring screen in the Mac's Chrome at five phone sizes, with
+ * Dictation open and a peer scoring: the deck sits 4 under the catcher, the
+ * walk-up row and the board 8 clear of it and of ☰, and the remote log takes
+ * as many 20-point lines as fit. Held sideways the page is covered and takes
+ * no pitch; upright again it scores. The Done pill clears a long, an empty
+ * and an unnumbered catcher's card.
+ */
+export default defineHarness({
   id: 'scoring/layout/stacked',
   title: 'Pitch controls and remote updates beneath the catcher',
   kind: 'e2e',
@@ -169,8 +200,14 @@ export default defineE2e({
   stack: 'isolated',
   fixtures: ['coach-game'],
   exclusive: false,
-  surfaces: { 'web-chromium': { devices: [] } },
-  services: ['web', 'api'],
+  surfaces: {
+    // The scoring screen draws in 3D: the Mac's Chrome, with its GPU.
+    'web-chromium': {
+      devices: [],
+      browser: { role: 'browser', needs: ['gpu'] }
+    }
+  },
+  services: [],
   apps: [],
   secrets: [],
   costUsd: 0,
@@ -184,11 +221,10 @@ export default defineE2e({
       const world = await ctx.fixture('coach-game')
       const session = await ctx.browser(
         { width: 320, height: 568 },
-        { beforeLoad: FIELD_SCENE_PROBE }
+        { beforeLoad: BEFORE_LOAD }
       )
       const { m, page } = session
       try {
-        await page.evaluateOnNewDocument(fakeMicrophone, toneWav())
         await m.openLink({ link: ctx.stack.origin })
         await ctx.signIn('scorekeeper', m)
         await m.openLink({
@@ -308,11 +344,10 @@ export default defineE2e({
         await catcherFixture(ctx, world, kind)
         const session = await ctx.browser(
           { width, height: width === 320 ? 568 : width === 375 ? 667 : 852 },
-          { beforeLoad: FIELD_SCENE_PROBE }
+          { beforeLoad: BEFORE_LOAD }
         )
         const { m, page } = session
         try {
-          await page.evaluateOnNewDocument(fakeMicrophone, toneWav())
           await m.openLink({ link: ctx.stack.origin })
           await ctx.signIn('scorekeeper', m)
           await m.openLink({

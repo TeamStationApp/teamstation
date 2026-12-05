@@ -1,6 +1,15 @@
-import { defineE2e } from '../../../core/spec'
+import { expect } from 'chai'
+
+import { defineHarness } from '../../../core/spec'
 import { wideScoring } from '../../../rigs/scoringWide'
-export default defineE2e({
+
+/**
+ * The scoring screen in the Mac's Chrome at the iPad's sizes while a peer
+ * scores (`scoringWide.ts`): the side column frames both outfield corners
+ * and holds the live log and box score, the menus open inside the field,
+ * and the box score counts this scorer's pitches.
+ */
+export default defineHarness({
   id: 'scoring/layout/side-column',
   title:
     'The side column frames both outfield corners and shows the live box score',
@@ -15,8 +24,14 @@ export default defineE2e({
   stack: 'isolated',
   fixtures: ['coach-game'],
   exclusive: false,
-  surfaces: { 'web-chromium': { devices: [] } },
-  services: ['api', 'web'],
+  surfaces: {
+    // The scoring screen draws in 3D: the Mac's Chrome, with its GPU.
+    'web-chromium': {
+      devices: [],
+      browser: { role: 'browser', needs: ['gpu'] }
+    }
+  },
+  services: [],
   apps: [],
   secrets: [],
   costUsd: 0,
@@ -27,7 +42,12 @@ export default defineE2e({
   sendsNoMail: true,
   scenarios: {
     web: async ctx => {
-      await wideScoring(ctx, false)
+      for (const size of await wideScoring(ctx, false))
+        if (size.column != null)
+          expect(
+            size.log,
+            `the side column at ${size.width}×${size.height} shows the log`
+          ).not.equals(null)
     }
   }
 })

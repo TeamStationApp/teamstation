@@ -13,6 +13,7 @@ import {
   mapTileHost,
   openEventWeb,
   pointInMapFrame,
+  scriptPlace,
   SESSION_COOKIE,
   sql,
   tokenOf,
@@ -401,5 +402,34 @@ describe('eventWeb', function () {
     }
     expect(await dismissNotificationAsk(quiet, 10, noSleep)).to.equal(false)
     expect(at(1.4, 2.6)).to.equal('1,3')
+  })
+})
+
+describe('scriptPlace', function () {
+  it("scripts one query's answer through the stack's control route", async function () {
+    const calls: unknown[][] = []
+    const ctx: any = {
+      stack: {
+        control: {
+          call: async (...args: unknown[]) => {
+            calls.push(args)
+          }
+        }
+      }
+    }
+    await scriptPlace(ctx, 'Unavailable address n1', null)
+    expect(calls).to.deep.equal([
+      ['PUT', 'places', { query: 'Unavailable address n1', answer: null }]
+    ])
+  })
+
+  it('blocks on a stack with no control routes', async function () {
+    let caught: unknown
+    try {
+      await scriptPlace({ stack: {} } as any, 'Demo', null)
+    } catch (error) {
+      caught = error
+    }
+    expect(String(caught)).to.contain('no control routes')
   })
 })

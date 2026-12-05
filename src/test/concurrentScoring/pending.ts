@@ -2,13 +2,12 @@
 import assert from 'node:assert/strict'
 import { writeFile } from 'node:fs/promises'
 
-import type { HTTPRequest } from 'puppeteer'
-
+import type { HTTPRequest } from '../../../e2e/core/web'
 import type { ConcurrentScoringRig } from './concurrentScoring'
 
 /**
  * A remote pitch accepted while this device's saves are still in flight:
- * scorer B's post is held while B records a ball and A records a
+ * scorer B's post is held (B's browser off the network) while B records a ball and A records a
  * called strike. Released, B's post is superseded and B's session rebases
  * on the server's history. Each panel credits only the other scorer, by
  * name, with what the server accepted from them.
@@ -29,28 +28,35 @@ export async function pendingStretch(rig: ConcurrentScoringRig): Promise<void> {
     new URL(request.url()).pathname.endsWith(path)
   const page = rig.clients[1].page
   assert(page != null, 'Holding requests requires Chromium')
+  // B's saves are held by taking B's browser off the network (maestro-d's
+  // setNetworkConditions), so none reaches the server; the page is only
+  // watched for the attempt.
+  const scorerB = rig.clients[1].m
   const held: HTTPRequest[] = []
   let holding = true
+  /** B's saves the server answered once B is back online. */
+  let answered = 0
   const onRequest = (request: HTTPRequest): void => {
-    if (holding && isWrite(request)) {
-      held.push(request)
-      return
-    }
-    request.continue().catch(() => undefined)
+    if (holding && isWrite(request)) held.push(request)
+  }
+  const onFinished = (request: HTTPRequest): void => {
+    if (!holding && isWrite(request) && request.response() != null) answered++
   }
   const wait = async (
     check: () => Promise<boolean>,
-    label: string
+    label: string,
+    ms = 20000
   ): Promise<void> => {
-    const until = Date.now() + 20000
+    const until = Date.now() + ms
     while (!(await check())) {
       if (Date.now() > until) throw new Error(`Timed out: ${label}`)
       await new Promise(resolve => setTimeout(resolve, 100))
     }
   }
   const evidence: unknown[] = []
-  await page.setRequestInterception(true)
   page.on('request', onRequest)
+  page.on('requestfinished', onFinished)
+  await scorerB.setNetworkConditions({ offline: true })
   try {
     // The screen takes no further pitch while its save is unanswered, so B's
     // stretch holds one Ball.
@@ -70,7 +76,11 @@ export async function pendingStretch(rig: ConcurrentScoringRig): Promise<void> {
     const accepted = await rig.api.gameEvents(rig.fixture.ids.game)
     evidence.push({ whileHeld: accepted.scoringAuthorship })
     holding = false
-    for (const request of held.splice(0)) await request.continue()
+    await scorerB.setNetworkConditions({ offline: false })
+    // Back online, B's save goes again only when its retry timer fires (it
+    // backs off to 30 seconds); the three-second allowance starts at the
+    // server's answer.
+    await wait(async () => answered > 0, 'B save answered', 45000)
     await rig.converge(0, 'superseded pending saves rebased')
     await rig.capture('pending-stretch-after')
     const remote = await panelText(1)
@@ -93,7 +103,8 @@ export async function pendingStretch(rig: ConcurrentScoringRig): Promise<void> {
     evidence.push({ final: final.scoringAuthorship })
   } finally {
     page.off('request', onRequest)
-    await page.setRequestInterception(false)
+    page.off('requestfinished', onFinished)
+    await scorerB.setNetworkConditions({ offline: false })
     await writeFile(
       rig.ctx.artifact('pending-stretch.json'),
       JSON.stringify(evidence, null, 2)

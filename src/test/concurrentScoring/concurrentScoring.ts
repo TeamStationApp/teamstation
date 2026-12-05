@@ -38,14 +38,26 @@ export class ConcurrentScoringRig {
   fixture!: FixtureManifest
   api!: TeamStationClient
   savedContext!: SessionContext
+  /** Called with each client's page once it is signed in, before it opens the game. */
+  onClient?: (
+    page: NonNullable<ScoringClient['page']>,
+    index: number
+  ) => Promise<void>
+
   constructor(readonly ctx: E2eContext) {}
 
   protected async openClient(
     role: string,
     index: number
   ): Promise<ScoringClient> {
+    // Every browser signs in at a phone's width: the password form's
+    // signed-in check reads the phone layout's menu. The coach's then widens.
+    // Each page observes its network: the journeys watch the scorers' saves
+    // and the coach's lineup answer through page.on('request') and
+    // waitForResponse, which an unobserved page never delivers.
     const client = await this.ctx.browser(
-      index === 2 ? { width: 1280, height: 900 } : { width: 393, height: 852 }
+      { width: 393, height: 852 },
+      { observeNetwork: true }
     )
     client.page.on('pageerror', error => {
       console.error(`Scoring client ${index} page error:`, error)
@@ -56,6 +68,8 @@ export class ConcurrentScoringRig {
     })
     await client.m.openBrowser({ url: `${this.ctx.stack.origin}/sign-in` })
     await this.ctx.signIn(role, client.m)
+    if (index === 2) await client.resize({ width: 1280, height: 900 })
+    if (this.onClient != null) await this.onClient(client.page, index)
     const path = index === 2 ? `coach/${this.fixture.ids.home}` : 'score'
     await client.m.openBrowser({
       url: `${this.ctx.stack.origin}/games/${this.fixture.ids.game}/${path}`
@@ -269,13 +283,22 @@ export class ConcurrentScoringRig {
       if (!stable) throw new Error('Roster sheet did not finish opening')
     }
     await this.tap(index, '^Home Team$')
+    // A tap that lands while the sheet still settles can leave the Away tab
+    // chosen (sweep 4 saw it on one of two pages opened alike): the tab is
+    // tapped again, at most twice, before the rig gives up on it.
     if (page != null)
-      await page.waitForSelector(
-        '[aria-label="Home Team"][aria-selected="true"]',
-        {
-          timeout: 3000
+      for (let attempt = 0; ; attempt++) {
+        try {
+          await page.waitForSelector(
+            '[aria-label="Home Team"][aria-selected="true"]',
+            { timeout: 3000 }
+          )
+          break
+        } catch (error) {
+          if (attempt >= 2) throw error
+          await this.tap(index, '^Home Team$')
         }
-      )
+      }
     await this.tap(index, '^Lineup$')
   }
 

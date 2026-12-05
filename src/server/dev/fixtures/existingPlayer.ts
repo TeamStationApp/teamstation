@@ -1,4 +1,5 @@
 import { makeId } from '../../../common/ids'
+import { createGuestPlayer } from '../../games/guestPlayers'
 import { ensureGumboId, insertUser } from '../../users/insertUser'
 import {
   createAccount,
@@ -114,10 +115,10 @@ function day(offset: number): string {
  * guardian's Reject is a relationship decision, which waits on it.
  */
 export async function runExistingPlayer(
-  context: WorldContext
+  context: WorldContext,
+  world: string = EXISTING_PLAYER_WORLD
 ): Promise<FixtureManifest> {
   const { db, nonce } = context
-  const world = EXISTING_PLAYER_WORLD
   const named = (name: string): string => `${name} ${nonce}`
 
   await db
@@ -301,4 +302,34 @@ export async function runExistingPlayer(
     .execute()
 
   return { world, nonce, accounts, ids }
+}
+
+/**
+ * `existing-player`, with Mike Trout added to the Falcons' side of their
+ * game as a game-only player (`guest`), as the roster layout opens it.
+ */
+export async function runExistingPlayerGuest(
+  context: WorldContext
+): Promise<FixtureManifest> {
+  const made = await runExistingPlayer(context, 'existing-player-guest')
+  const guest = await createGuestPlayer(
+    context.db,
+    {
+      userId: made.accounts.coach.userId,
+      isAdmin: false,
+      scopes: []
+    },
+    made.ids.game,
+    'home',
+    {
+      firstName: 'Mike',
+      lastName: 'Trout',
+      jersey: '27',
+      positions: [],
+      bats: 'right',
+      throws: 'right'
+    },
+    made.ids.falcons
+  )
+  return { ...made, ids: { ...made.ids, guest: String(guest.userId) } }
 }

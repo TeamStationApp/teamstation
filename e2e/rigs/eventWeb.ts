@@ -9,8 +9,10 @@ import {
 import type { Emulation } from '../core/browserCdp'
 import { retryWhileBusy } from '../core/busyRetry'
 import type { FixtureAccount } from '../core/fixtures'
+import { BlockedError } from '../core/result'
 import type { HarnessContext, WebSession } from '../core/spec'
 import type { Page } from '../core/web'
+import type { ScriptedPlace } from '../faults/standIns'
 import { clearSignInLimits, stackSql } from './coach/coachApp'
 import { scriptLiteral } from './pageScript'
 
@@ -148,6 +150,28 @@ export async function hierarchyReady(ctx: HarnessContext): Promise<void> {
     `insert into system_settings (key, value) values ('creation.hierarchyReady', 'true')
      on conflict (key) do update set value = 'true'`
   )
+}
+
+/**
+ * Scripts the stack's Places stand-in (`PUT /__e2e/places`,
+ * `e2e/faults/standIns.ts`): an autocomplete or a text search for `query`
+ * (a geocode is one) finds `answer`, or no place for null, and a details
+ * lookup of `answer`'s id gets it. Other queries keep the stand-in's fixed
+ * answer from `e2e/fixtures/placesAnswers.json`. A script stays for the
+ * stack's life: clearing is all or nothing, and other scenarios script at
+ * the same time, so each scripts only queries that it alone types.
+ */
+export async function scriptPlace(
+  ctx: HarnessContext,
+  query: string,
+  answer: ScriptedPlace | null
+): Promise<void> {
+  const control = ctx.stack.control
+  if (control == null)
+    throw new BlockedError(
+      'this stack has no control routes to script its Places stand-in'
+    )
+  await control.call('PUT', 'places', { query, answer })
 }
 
 /** Opens this run's browser on the stack, signed in as `account`. */

@@ -7,8 +7,26 @@ import { DUMP_WORLD_MAILBOX, splitMailbox } from './address'
 import { runAutoSchedulerSeason } from './autoSchedulerSeason'
 import { refuseRealAddresses, runBaseline } from './baseline'
 import { runCoachGame } from './coachGame'
+import { runCoachPlan } from './coachPlan'
+import { runConcurrentScoring } from './concurrentScoring'
+import { runDefensiveSetup } from './defensiveSetup'
 import { runDisplayNames } from './displayNames'
-import { runExistingPlayer } from './existingPlayer'
+import {
+  runEventGroups,
+  runEventInfo,
+  runEventInfoPeople,
+  runEventSchedule,
+  runGameForm
+} from './eventGroups'
+import { runExistingPlayer, runExistingPlayerGuest } from './existingPlayer'
+import {
+  runDefenseGaps,
+  runEmptyDefense,
+  runEventTags,
+  runPickoffGame,
+  runPriorRunner,
+  runRosterPlayers
+} from './fieldGames'
 import { runGameHero } from './gameHero'
 import { runGroupHierarchy } from './groupHierarchy'
 import { runGuardians } from './guardians'
@@ -21,6 +39,7 @@ import {
   runGroupReviewCatalog,
   runLeaguePair
 } from './leaguePair'
+import { runLineupGame } from './lineupGame'
 import { runLongLists } from './longLists'
 import { runMapVenue } from './mapVenue'
 import { runMessaging, runMessagingDated } from './messaging'
@@ -31,6 +50,7 @@ import { runPackedLeague, runPackedLeagueLimit } from './packedLeague'
 import { runPendingHistory } from './pendingHistory'
 import { runPeopleAffiliations } from './peopleAffiliations'
 import { runPlayerLayouts } from './playerLayouts'
+import { runPlayerNames } from './playerNames'
 import { runProductionShape } from './productionShape'
 import { runPushTeam } from './pushTeam'
 import { runRefreshNotices } from './refreshNotices'
@@ -59,6 +79,7 @@ import { runUmpireLeague } from './umpireLeague'
 import { runUmpireDigest, runUmpireNotices } from './umpireNotices'
 import { runUserIds } from './userIds'
 import { runUserManagement } from './userManagement'
+import { runWalkUp } from './walkUp'
 
 /**
  * Builds a database from nothing:
@@ -76,6 +97,24 @@ export const WORLDS: Record<
   'team-with-roster': runTeamWithRoster,
   streaming: runStreaming,
   'coach-game': runCoachGame,
+  'concurrent-scoring': runConcurrentScoring,
+  'defensive-setup': runDefensiveSetup,
+  'event-groups': runEventGroups,
+  'event-info': runEventInfo,
+  'event-info-people': runEventInfoPeople,
+  'event-schedule': runEventSchedule,
+  'game-form': runGameForm,
+  'existing-player': runExistingPlayer,
+  'roster-players': runRosterPlayers,
+  'defense-gaps': runDefenseGaps,
+  'empty-defense': runEmptyDefense,
+  'pickoff-game': runPickoffGame,
+  'prior-runner': runPriorRunner,
+  'event-tags': runEventTags,
+  'existing-player-guest': runExistingPlayerGuest,
+  'coach-plan': runCoachPlan,
+  'lineup-game': runLineupGame,
+  'player-names': runPlayerNames,
   'packed-league': runPackedLeague,
   'packed-league-limit': runPackedLeagueLimit,
   'refresh-notices': runRefreshNotices,
@@ -87,6 +126,7 @@ export const WORLDS: Record<
   search: runSearch,
   sponsors: runSponsors,
   tess: runTess,
+  'walk-up': runWalkUp,
   messaging: runMessaging,
   'messaging-dated': runMessagingDated,
   'replay-games': runReplayGames,
@@ -109,7 +149,6 @@ export const WORLDS: Record<
   'umpire-notices': runUmpireNotices,
   'umpire-digest': runUmpireDigest,
   'observability-funnel': runObservabilityFunnel,
-  'existing-player': runExistingPlayer,
   'league-pair': runLeaguePair,
   'group-corners': runGroupCorners,
   'group-review': runGroupReview,
