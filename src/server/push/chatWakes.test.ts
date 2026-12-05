@@ -1,12 +1,14 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import type { ChatWake } from '../../common/push'
+import { asChatWake, type ChatWake } from '../../common/push'
 import { wakeCases } from '../../test/chatWakeCases'
+import { withQueryReplies } from '../../test/queryReplies'
 import type { ApnsMessage } from './apns'
 import { readMessage } from './chatReads'
 import {
   ANDROID_WAKE_TTL_SECONDS,
+  chatWakes,
   expiresAfter,
   IOS_ALERT_WAKE_SECONDS,
   IOS_BACKGROUND_WAKE_SECONDS,
@@ -15,6 +17,7 @@ import {
   wakeMessage,
   WEB_WAKE_TTL_SECONDS
 } from './chatWakes'
+import type { FcmMessage } from './fcm'
 import type { PushAddress } from './send'
 
 const phone: PushAddress = {
@@ -34,6 +37,58 @@ const wake = (dm: boolean): ChatWake => ({
   from: 'Mookie Betts',
   title: dm ? null : 'Hawks Members',
   url: 'teamstation://chat/cnv_one'
+})
+
+describe('chat wake audience', () => {
+  it('classifies a DM from current members before delivery preferences narrow its audience', async () => {
+    const { wake } = wakeCases().find(item => item.name === 'dm')!
+    const post = wake.env!
+    const reader = wake.u
+    const muted = 'usr_muted'
+    const received: ChatWake[] = []
+    let members = [post.senderUserId]
+    await withQueryReplies(
+      ({ sql, parameters }) => {
+        if (sql.includes('from "chat_members"')) {
+          expect(sql).includes('"left_at" is null')
+          return members.map(userId => ({ user_id: userId }))
+        }
+        if (sql.includes('from "chat_conversation_preferences"'))
+          return [{ user_id: muted }]
+        if (sql.includes('from "push_registrations"')) {
+          expect(parameters).to.deep.include([reader])
+          return [{ ...phone, userId: reader }]
+        }
+        if (sql.includes('from "chat_conversations"'))
+          return [{ id: wake.c, kind: 'dm', scopeType: null, scopeId: null }]
+        if (sql.includes('"birth_year"'))
+          return [{ id: reader, is_adult: true }]
+        return []
+      },
+      async db => {
+        const options = {
+          iosFiltering: false,
+          transports: {
+            android: {
+              send: async (_to: PushAddress, message: FcmMessage) => {
+                received.push(asChatWake(JSON.parse(message.data.payload)))
+                return { status: 'sent' as const }
+              }
+            }
+          }
+        }
+        expect((await chatWakes(db, post, options)).sent).equals(0)
+        members = [...members, reader]
+        expect((await chatWakes(db, post, options)).sent).equals(1)
+        members = [...members, muted]
+        expect((await chatWakes(db, post, options)).sent).equals(1)
+        expect(received.map(item => [item.u, item.multiPersonDm])).deep.equals([
+          [reader, undefined],
+          [reader, true]
+        ])
+      }
+    )
+  })
 })
 
 describe('wakeMessage on Android', function () {

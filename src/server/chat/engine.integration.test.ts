@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { expect } from 'chai'
+import { IDBFactory } from 'fake-indexeddb'
 import { after, before, describe, it } from 'mocha'
 
 import { searchCachedChats } from '../../app/chat/chatSearch'
@@ -34,6 +35,8 @@ import {
   recordToJson,
   withEpochKey
 } from '../../app/chat/keyRecord'
+import { webKeyStore } from '../../app/chat/keyStore'
+import { browserDeps, notificationOf } from '../../app/web/sw'
 import {
   type ChatAttachment,
   type ChatEpochMade,
@@ -1483,6 +1486,56 @@ describe('the chat engine (U12)', function () {
           viewer.engine.stop()
         }
       })
+
+    it('recovers a worker-observed mention rank when the first tab opens after deletion', async function () {
+      const room = await freshRoom()
+      const sender = await device('A')
+      const reader = await device('B')
+      const indexedDB = new IDBFactory()
+      const workerStore = webKeyStore({ indexedDB })
+      await workerStore.save(reader.store.record)
+      const mention = (await sender.engine.sendText(room, 'Practice update', {
+        mentions: [id('B')]
+      }))!
+      const push = {
+        t: 'chat' as const,
+        u: id('B'),
+        c: room,
+        dm: true,
+        multiPersonDm: true as const,
+        seq: mention.seq,
+        from: 'Sender',
+        title: null,
+        url: 'teamstation://chat/' + room
+      }
+      const deps = {
+        ...browserDeps(reader.client.baseUrl, workerStore),
+        signedIn: async () => (await reader.client.whoAmI())?.id ?? null,
+        client: reader.client
+      }
+      expect((await notificationOf(push, deps))?.body).equals('Practice update')
+      await sender.engine.deleteMessage(room, mention.id)
+      const cleared = (await reader.client.chatMessages(room)).find(
+        post => post.id === mention.id
+      )
+      expect(cleared?.ciphertext).equals('')
+      const reopened = new ChatEngine({
+        ...reader.setup,
+        client: reader.client,
+        store: webKeyStore({ indexedDB }),
+        trackGroupMentions: true
+      })
+      try {
+        expect(await reopened.start()).equals('ready')
+        await reopened.idle()
+        expect(
+          reopened.conversations().find(chat => chat.id === room)?.lastMentionAt
+        ).equals(mention.sentAt)
+      } finally {
+        reopened.stop()
+        await reopened.idle()
+      }
+    })
 
     it('keeps one alert and the newer preview when a web ranking scan finishes late', async function () {
       const room = await freshRoom()

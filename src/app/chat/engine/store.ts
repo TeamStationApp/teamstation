@@ -57,7 +57,7 @@ export interface ConversationState {
   memberRevision?: number
   searchMembershipPending?: boolean
   searchMessagesPending?: boolean
-  searchMessagesFailed?: boolean
+  searchMessageFailure?: 'relist' | 'history'
   /** Earliest retained page whose intervening changes still need confirmation. */
   searchReconcileFrom?: number
   /** Start of the change interval reconciled through searchCheckedThrough. */
@@ -272,7 +272,7 @@ export class ChatMemory {
         state.searchCheckedThrough ??= Math.max(old.lastSeq, state.newestSeq)
         state.searchMessageRevision = (state.searchMessageRevision ?? 0) + 1
         state.searchMessagesPending = true
-        state.searchMessagesFailed = false
+        state.searchMessageFailure = undefined
       }
       // Relists decode every room again, including rooms with no changes.
       if (old !== summary && JSON.stringify(old) !== JSON.stringify(summary))

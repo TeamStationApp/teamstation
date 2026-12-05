@@ -70,6 +70,26 @@ export interface MentionRank {
   sentAt: string
 }
 
+/** Merge authenticated originals into the current protected record, newest per sender. */
+export function mergeMentionRanks(
+  record: MentionMetadata,
+  scope: string,
+  observations: ReadonlyMap<string, MentionRank>
+): MentionMetadata {
+  const saved = record.mentionRanks?.[scope]
+  const newer = [...observations].filter(
+    ([sender, post]) => (saved?.[sender]?.sentAt ?? '') < post.sentAt
+  )
+  if (newer.length === 0) return record
+  return {
+    ...record,
+    mentionRanks: {
+      ...record.mentionRanks,
+      [scope]: { ...saved, ...Object.fromEntries(newer) }
+    }
+  }
+}
+
 /**
  * What this device has verified of one chat's membership log: the last
  * verified row and its hash, the members the verified rows leave (a `join`

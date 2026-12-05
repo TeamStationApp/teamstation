@@ -126,17 +126,18 @@ async function recipientsOf(
   db: Kysely<Database>,
   conversationId: string,
   senderId: string
-): Promise<string[]> {
-  const members = (
+): Promise<{ memberCount: number; recipients: string[] }> {
+  const current = (
     await db
       .selectFrom('chat_members')
       .select('user_id')
       .where('conversation_id', '=', conversationId)
       .where('left_at', 'is', null)
-      .where('user_id', '!=', senderId)
       .execute()
   ).map(row => row.user_id)
-  if (members.length === 0) return []
+  const members = current.filter(id => id !== senderId)
+  if (members.length === 0)
+    return { memberCount: current.length, recipients: [] }
   const [blocking, blockedBy, muted] = await Promise.all([
     blockingRecipientIds(db, senderId),
     blockedSenderIds(db, senderId),
@@ -150,7 +151,10 @@ async function recipientsOf(
       .then(rows => new Set(rows.map(row => row.user_id)))
   ])
   const blocked = new Set([...blocking, ...blockedBy])
-  return members.filter(id => !blocked.has(id) && !muted.has(id))
+  return {
+    memberCount: current.length,
+    recipients: members.filter(id => !blocked.has(id) && !muted.has(id))
+  }
 }
 
 /**
@@ -260,6 +264,7 @@ async function wakesFor(
   db: Kysely<Database>,
   message: ChatMessageView,
   conversation: Titled,
+  memberCount: number,
   recipients: string[],
   ageless: ReadonlySet<string>
 ): Promise<Map<string, ChatWake>> {
@@ -311,6 +316,9 @@ async function wakesFor(
       c: message.conversationId,
       seq: message.seq,
       dm: conversation.kind === 'dm',
+      ...(conversation.kind === 'dm' && memberCount > 2
+        ? { multiPersonDm: true }
+        : {}),
       from:
         from == null
           ? 'Someone'
@@ -467,7 +475,11 @@ export async function chatWakes(
     }
   // Names here go to other people, whoever made the request.
   return await outsideSpoken(async () => {
-    const members = await recipientsOf(db, conversationId, message.senderUserId)
+    const { memberCount, recipients: members } = await recipientsOf(
+      db,
+      conversationId,
+      message.senderUserId
+    )
     const wanted =
       only == null ? members : members.filter(id => only.includes(id))
     const [registered, conversation] = await Promise.all([
@@ -515,7 +527,14 @@ export async function chatWakes(
     const wakesOf =
       recipients.length === 0
         ? new Map<string, ChatWake>()
-        : await wakesFor(db, message, conversation, recipients, ageless)
+        : await wakesFor(
+            db,
+            message,
+            conversation,
+            memberCount,
+            recipients,
+            ageless
+          )
     // Every device left is a recipient's, so has its wake.
     return await sendToDevices(
       db,

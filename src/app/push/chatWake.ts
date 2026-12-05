@@ -37,6 +37,11 @@ import { lstrings, sprintf } from '../locales/strings'
 export interface WakeDeps {
   /** This device's key record for `wake.u`; undefined when it holds none. */
   record: ChatKeyRecord | undefined
+  /** The browser retains only the identity and timestamp of an authenticated incoming mention. */
+  rememberMention?: (
+    record: ChatKeyRecord,
+    original: ChatMessage
+  ) => Promise<void>
   /** `GET …/messages?after=<seq - 1>&limit=1`'s message, when not inline. */
   fetchMessage: (
     conversationId: string,
@@ -148,6 +153,14 @@ async function openPost(
   }
   const opened = await openEnvelope(ctx, state, envelope)
   if (opened.status !== 'ok' || opened.content.type !== 'text') return undefined
+  if (
+    wake.dm &&
+    wake.multiPersonDm === true &&
+    envelope.senderUserId !== record.userId &&
+    opened.content.mentions.includes(record.userId)
+  ) {
+    await deps.rememberMention?.(record, envelope).catch(() => undefined)
+  }
   return {
     kind: 'post',
     body: contentPreview(opened.content),
@@ -163,7 +176,7 @@ async function openPost(
  * failed check) still says who wrote; a group message that cannot shows
  * nothing. A `generic` wake (its recipient has no age on file, so may read
  * no chat) shows only that there is a new message, and fetches nothing.
- * Never throws, and never writes the record.
+ * Opening a wake leaves the encryption keys unchanged.
  */
 export async function openWake(
   wake: ChatWake,

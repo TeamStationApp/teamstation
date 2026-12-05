@@ -706,6 +706,76 @@ describe('public chat engine list summaries', () => {
     }
   })
 
+  for (const endpoint of ['chatBlocks', 'chatConversations'] as const)
+    it(
+      'retries the failed ' +
+        endpoint +
+        ' relist before exposing an edited cached hit',
+      async () => {
+        const f = previewFixture(false, true)
+        const { api, chat } = f
+        const bodies = (): string[] =>
+          chat
+            .chatSearchSource()
+            .conversations.flatMap(row => row.messages.map(post => post.body))
+        try {
+          expect(await chat.start(true)).equals('ready')
+          await chat.loadPreview(conversationId)
+          expect(bodies()).includes(f.expected)
+          const edit = f.appendEdit('Rescheduled practice')
+          const [listed] = await api.chatConversations()
+          api.chatConversations = async () => [{ ...listed, lastSeq: edit.seq }]
+          const read = api[endpoint]!.bind(api)
+          let available = false
+          let calls = 0
+          Object.assign(api, {
+            [endpoint]: async () => {
+              calls++
+              if (!available) throw new Error('Disconnected')
+              return await read()
+            }
+          })
+          const socket = chat as unknown as {
+            hint: (event: ChatSocketEvent) => void
+          }
+          socket.hint({
+            type: 'chat',
+            kind: 'message',
+            conversationId,
+            seq: edit.seq,
+            at: edit.createdAt
+          })
+          await chat.idle()
+          const failed = (): void => {
+            expect(chat.chatSearchSource()).includes({
+              failed: true,
+              loading: false
+            })
+            expect(bodies()).not.includes(f.expected)
+            expect(bodies()).not.includes('Rescheduled practice')
+          }
+          failed()
+          chat.prepareSearchMembers(true)
+          await chat.idle()
+          failed()
+          available = true
+          chat.prepareSearchMembers(true)
+          expect(bodies()).not.includes(f.expected)
+          await chat.idle()
+          expect(calls).equals(3)
+          expect(chat.chatSearchSource()).includes({
+            failed: false,
+            loading: false
+          })
+          expect(bodies()).includes('Rescheduled practice')
+          expect(bodies()).not.includes(f.expected)
+        } finally {
+          chat.stop()
+          await chat.idle()
+        }
+      }
+    )
+
   it('reconciles a previously previewed scope chat on reconnect and leaves new originals for the next preview', async () => {
     const f = previewFixture(false, true)
     const { chat, api } = f

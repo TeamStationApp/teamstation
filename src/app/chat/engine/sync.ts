@@ -1,6 +1,6 @@
 import type { ChatMessage } from '../../../common/api'
 import { HttpError, isChatAgeRefusal } from '../../../common/errors'
-import { epochKeyOf, type MentionRank } from '../keyRecord'
+import { epochKeyOf, type MentionRank, mergeMentionRanks } from '../keyRecord'
 import { ChatEngineError, type EngineContext, isGone } from './context'
 import {
   type Opened,
@@ -553,21 +553,11 @@ async function flushMentions(
   }
   if (pending.size === 0) return
   const batch = new Map(pending)
-  await ctx.keys.updateMentions(record => {
-    const saved = record.mentionRanks?.[scope]
-    const newer = [...batch].filter(
-      ([sender, post]) => (saved?.[sender]?.sentAt ?? '') < post.sentAt
-    )
-    if (newer.length === 0 || ctx.memory.state(state.summary.id) !== state)
-      return record
-    return {
-      ...record,
-      mentionRanks: {
-        ...record.mentionRanks,
-        [scope]: { ...saved, ...Object.fromEntries(newer) }
-      }
-    }
-  })
+  await ctx.keys.updateMentions(record =>
+    ctx.memory.state(state.summary.id) === state
+      ? mergeMentionRanks(record, scope, batch)
+      : record
+  )
   for (const [sender, post] of batch) {
     if (pending.get(sender) === post) pending.delete(sender)
   }

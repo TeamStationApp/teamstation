@@ -685,7 +685,7 @@ describe('chat key store in the browser', function () {
     }
     await store.save(account)
     const original = await slotValue(factory, recordKey(account.userId))
-    await store.updateMentions!(account, () => checkpoint)
+    await store.updateMentions(account, () => checkpoint)
     for (const bad of ['ciphertext', 'shape', 'json']) {
       if (bad === 'ciphertext') await damage(factory, slot)
       else if (bad === 'shape')
@@ -712,7 +712,7 @@ describe('chat key store in the browser', function () {
         account.deviceId
       )
       expect(
-        (await store.updateMentions!(account, () => checkpoint)).mentionScans
+        (await store.updateMentions(account, () => checkpoint)).mentionScans
       ).deep.equals(checkpoint.mentionScans)
       expect((await store.load(account.userId))?.mentionScans).deep.equals(
         checkpoint.mentionScans
@@ -735,9 +735,9 @@ describe('chat key store in the browser', function () {
       indexedDB: factory,
       subtle: offline as SubtleCrypto
     })
-    const error = await interrupted.updateMentions!(account, () => ({})).catch(
-      (e: unknown) => e
-    )
+    const error = await interrupted
+      .updateMentions(account, () => ({}))
+      .catch((e: unknown) => e)
     expect(String(error)).contains('Crypto unavailable')
     expect(await slotValue(factory, slot)).deep.equals(before)
     expect(await slotValue(factory, recordKey(account.userId))).deep.equals(

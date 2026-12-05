@@ -589,7 +589,7 @@ export class ChatEngine {
         if (oldest != null) {
           state.searchReconcileFrom = oldest
           state.searchMessagesPending = true
-          state.searchMessagesFailed = false
+          state.searchMessageFailure = undefined
           state.searchMessageRevision = (state.searchMessageRevision ?? 0) + 1
         }
       }
@@ -647,16 +647,19 @@ export class ChatEngine {
     try {
       return await this.readListAndActive(history)
     } catch (error) {
-      if (
-        this.options.trackGroupMentions === true &&
-        (this.blockPolicyPending ||
-          this.memory.listAccessDenied ||
-          [...this.memory.conversations.values()].some(
-            state => state.searchMembershipPending === true
-          ))
-      ) {
-        this.searchPolicyFailed = true
-        this.memory.emit({ type: 'conversations' })
+      if (this.options.trackGroupMentions === true) {
+        let pending = this.blockPolicyPending || this.memory.listAccessDenied
+        for (const state of this.memory.conversations.values()) {
+          pending ||= state.searchMembershipPending === true
+          if (state.searchMessagesPending === true) {
+            state.searchMessageFailure = 'relist'
+            pending = true
+          }
+        }
+        if (pending) {
+          this.searchPolicyFailed = true
+          this.memory.emit({ type: 'conversations' })
+        }
       }
       throw error
     }
@@ -860,7 +863,7 @@ export class ChatEngine {
           )
         } catch (error) {
           if (revision === state.searchMessageRevision && !isGone(error)) {
-            state.searchMessagesFailed = true
+            state.searchMessageFailure = 'history'
             this.memory.emit({ type: 'conversation', conversationId: id })
           }
           this.backgroundReadFailed(state, error, memberRevision)
@@ -881,7 +884,7 @@ export class ChatEngine {
           state.searchHintUnbounded = false
           state.searchReconcileFrom = undefined
           state.searchMessagesPending = false
-          state.searchMessagesFailed = false
+          state.searchMessageFailure = undefined
         }
         this.memory.emit({ type: 'conversation', conversationId: id })
       })
@@ -1045,12 +1048,12 @@ export class ChatEngine {
           memberStatus === 'loading' ||
           pages?.status === 'loading' ||
           (state.searchMessagesPending === true &&
-            state.searchMessagesFailed !== true)
+            state.searchMessageFailure == null)
         failed ||=
           memberStatus === 'failed' ||
           pages?.status === 'failed' ||
           (state.searchMessagesPending === true &&
-            state.searchMessagesFailed === true)
+            state.searchMessageFailure != null)
         conversations.push(this.searchRoom(state))
       }
     }
@@ -1204,26 +1207,23 @@ export class ChatEngine {
 
   prepareSearchMembers(retry = false): void {
     if (retry && this.live) {
-      if (
-        this.blockPolicyPending ||
-        this.memory.listAccessDenied ||
-        [...this.memory.conversations.values()].some(
-          state => state.searchMembershipPending === true
-        )
-      ) {
+      let relist = this.blockPolicyPending || this.memory.listAccessDenied
+      for (const state of this.memory.conversations.values()) {
+        relist ||= state.searchMembershipPending === true
+        if (
+          state.searchMessagesPending === true &&
+          state.searchMessageFailure != null
+        ) {
+          if (state.searchMessageFailure === 'relist') relist = true
+          else this.catchUpCachedHistory(state)
+          state.searchMessageFailure = undefined
+        }
+      }
+      if (relist) {
         this.searchPolicyFailed = false
         this.later('relist', async () => {
           await this.reread(false)
         })
-      }
-      for (const state of this.memory.conversations.values()) {
-        if (
-          state.searchMessagesPending === true &&
-          state.searchMessagesFailed === true
-        ) {
-          state.searchMessagesFailed = false
-          this.catchUpCachedHistory(state)
-        }
       }
     }
     this.searchDirectory.prepare(this.memory.conversations.values(), retry)
@@ -2665,7 +2665,7 @@ export class ChatEngine {
             event.seq ?? 0
           )
           cached.searchMessagesPending = cached.envelopes.size > 0
-          cached.searchMessagesFailed = false
+          cached.searchMessageFailure = undefined
           this.memory.emit({ type: 'conversation', conversationId: id })
         }
         if (event.seq != null && event.seq > (this.alertedSeq.get(id) ?? 0)) {
@@ -2810,7 +2810,7 @@ export class ChatEngine {
           state.searchMessagesPending = false
           state.searchCheckedThrough = Math.max(through, state.newestSeq)
           state.searchHintUnbounded = false
-          state.searchMessagesFailed = false
+          state.searchMessageFailure = undefined
         }
       } else if (parts.has('epochs')) {
         await openPending(ctx, await stateOf(ctx, conversationId))
@@ -2822,7 +2822,7 @@ export class ChatEngine {
           original?.searchMessagesPending === true &&
           this.memory.state(conversationId) === original
         ) {
-          original.searchMessagesFailed = true
+          original.searchMessageFailure = 'history'
           this.memory.emit({ type: 'conversation', conversationId })
         }
         throw error

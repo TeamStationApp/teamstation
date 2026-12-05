@@ -130,7 +130,9 @@ function isSealed(value: unknown): value is Sealed {
   )
 }
 
-export function webKeyStore(options: WebKeyStoreOptions = {}): ChatKeyStore {
+export function webKeyStore(
+  options: WebKeyStoreOptions = {}
+): ChatKeyStore & Required<Pick<ChatKeyStore, 'updateMentions'>> {
   const factory = (): IDBFactory => options.indexedDB ?? globalThis.indexedDB
   const subtle = (): SubtleCrypto => options.subtle ?? globalThis.crypto.subtle
   const stepMs = options.stepTimeoutMs ?? STEP_TIMEOUT_MS
