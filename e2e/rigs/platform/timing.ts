@@ -26,8 +26,16 @@ export const STALL_ABSENT_MS = 9000
 export const STALL_SHOWN_MS = 13000
 /** Leaving scoring on a stalled link shows the event screen within this. */
 export const EXIT_MS = 3000
-/** Saving a tag on a stalled link closes its editor within this. */
-export const TAG_CLOSE_MS = 1000
+/**
+ * How long after the Save tag tap returns its editor must be gone, on a
+ * link stalled 30 s each way: a sanity bound, not a speed. A save that
+ * queues closes the editor at once (on a bench iOS 27 phone, develop and
+ * #539's build were both gone by the first read after the tap), and the
+ * tap's own round trip to the phone is not counted. One read of the screen
+ * takes up to about 5 s there, so the bound leaves room for two more; one
+ * that waits on the stalled link stays open until its request gives up.
+ */
+export const TAG_CLOSE_MS = 15000
 /** A stalled connection is replaced: the queue drains within this of the clear. */
 export const DRAIN_MS = 45000
 

@@ -12,6 +12,7 @@ import {
   stallDeadline,
   SWAP_MS,
   swapFrame,
+  TAG_CLOSE_MS,
   withinBudget
 } from './timing'
 
@@ -203,6 +204,17 @@ describe('timing', function () {
 
     it('still fails a swap that waited out the dropped or stalled link', function () {
       expect(withinBudget(STALL_ABSENT_MS, SWAP_MS)).equals(false)
+    })
+  })
+
+  describe('TAG_CLOSE_MS', function () {
+    it('passes an editor gone by a second read of a slow phone', function () {
+      // The bench iOS 27 phone took up to 5,234 ms for one read.
+      expect(withinBudget(2 * 5234, TAG_CLOSE_MS)).equals(true)
+    })
+
+    it('still fails a save that waited out the 30 s stall', function () {
+      expect(withinBudget(30000, TAG_CLOSE_MS)).equals(false)
     })
   })
 })
