@@ -1,0 +1,490 @@
+import { createHash } from 'node:crypto'
+
+import type { Kysely, Transaction } from 'kysely'
+
+import {
+  type DraftMetricMapping,
+  draftRatings
+} from '../../common/draftRatings'
+import { badRequest, conflict, notFound } from '../../common/errors'
+import { isRecord } from '../../common/groupCreation'
+import type { DraftState, ImportPreview } from '../../common/leagueDrafts'
+import { asPlayerSettingsName } from '../../common/playerSettings'
+import { lockPlayerEdits } from '../admin/people'
+import {
+  eligiblePoolPlayer,
+  expectedVersion,
+  lockedAssessment
+} from '../assessments/access'
+import { draftTeamEligible } from '../assessments/candidates'
+import { readDraftSource } from '../assessments/results'
+import type { Actor } from '../auth/sessions'
+import { lockKeys, lockKeysShared } from '../db/advisoryLocks'
+import { atomic } from '../db/atomic'
+import type { Database } from '../db/database'
+import { requireGroupAdmin } from '../groups/rights'
+import { createPlayerIdentity } from '../teams/addPlayers'
+import { survivorsOf } from '../users/survivors'
+import { draftFieldKeys, projectPool } from './board'
+import {
+  advanceDraft,
+  type DraftRow,
+  lockedDraft,
+  poolIds,
+  representativeRows
+} from './turns'
+
+function ids(value: unknown, label: string): string[] {
+  if (
+    !Array.isArray(value) ||
+    value.some(id => typeof id !== 'string' || id.length === 0) ||
+    new Set(value).size !== value.length
+  )
+    throw badRequest('Select distinct ' + label)
+  return value as string[]
+}
+
+export async function createDraft(
+  db: Kysely<Database>,
+  actor: Actor,
+  leagueId: string,
+  data: Record<string, unknown>
+): Promise<{ id: string }> {
+  const { id, seasonId } = data
+  const name = typeof data.name === 'string' ? data.name.trim() : ''
+  if (
+    typeof id !== 'string' ||
+    !/^[a-zA-Z0-9_-]{1,90}$/.test(id) ||
+    typeof seasonId !== 'string' ||
+    name.length === 0 ||
+    name.length > 180
+  )
+    throw badRequest('A draft needs an ID, a name and one league season')
+  return await atomic(db, async trx => {
+    await lockKeysShared(trx, ['creation:parent-graph'])
+    await requireGroupAdmin(trx, actor, { kind: 'league', id: leagueId })
+    const season = await trx
+      .selectFrom('seasons')
+      .select('id')
+      .where('id', '=', seasonId)
+      .where('league_id', '=', leagueId)
+      .forShare()
+      .executeTakeFirst()
+    if (season == null) throw notFound()
+    await lockKeys(trx, ['draft-create:' + id])
+    const existing = await trx
+      .selectFrom('league_drafts')
+      .selectAll()
+      .where('id', '=', id)
+      .executeTakeFirst()
+    if (existing != null) {
+      if (
+        existing.league_id !== leagueId ||
+        existing.season_id !== seasonId ||
+        existing.name !== name
+      )
+        throw conflict('Draft ID is in use')
+      return { id }
+    }
+    await trx
+      .insertInto('league_drafts')
+      .values({ id, name, league_id: leagueId, season_id: seasonId })
+      .execute()
+    return { id }
+  })
+}
+
+async function adminSetup(
+  trx: Transaction<Database>,
+  actor: Actor,
+  leagueId: string,
+  id: string,
+  requireSetup = true
+): Promise<DraftRow> {
+  await lockKeysShared(trx, ['creation:parent-graph'])
+  await requireGroupAdmin(trx, actor, { kind: 'league', id: leagueId })
+  const draft = await lockedDraft(trx, leagueId, id, true)
+  if (requireSetup && draft.state !== 'setup')
+    throw conflict('Draft setup is complete')
+  return draft
+}
+
+async function preview(
+  trx: Transaction<Database>,
+  actor: Actor,
+  draft: DraftRow,
+  assessmentIds: string[]
+): Promise<ImportPreview> {
+  await lockPlayerEdits(trx)
+  const current = await poolIds(trx, draft.id)
+  const rows = new Map<string, ImportPreview['players'][number]>()
+  const sources: ImportPreview['sources'] = []
+  const results = []
+  for (const id of [...assessmentIds].sort()) {
+    const record = await lockedAssessment(trx, draft.league_id, id, false)
+    if (record.state === 'setup')
+      throw conflict('Choose an open, completed or closed assessment')
+    sources.push({
+      id,
+      name: record.name,
+      version: record.version,
+      state: record.state
+    })
+    const selected = await trx
+      .selectFrom('assessment_players')
+      .select('user_id')
+      .where('assessment_id', '=', id)
+      .execute()
+    if (selected.length === 0) continue
+    const result = await readDraftSource(
+      trx,
+      actor,
+      draft.league_id,
+      id,
+      selected.map(p => p.user_id)
+    )
+    results.push(result)
+  }
+  const representatives = representativeRows(
+    await survivorsOf(
+      trx,
+      [
+        ...new Set([
+          ...current,
+          ...results.flatMap(r => r.players.map(p => p.userId))
+        ])
+      ].sort()
+    )
+  )
+  const present = new Set(current.map(userId => representatives.get(userId)))
+  for (const result of results) {
+    for (const p of result.players) {
+      const userId = representatives.get(p.userId)!
+      const row = rows.get(userId) ?? {
+        userId,
+        name: p.name,
+        inPool: present.has(userId),
+        sources: []
+      }
+      row.sources.push({
+        id: result.assessment.id,
+        number: p.number,
+        ...(p.userId !== userId && { sourcePlayerId: p.userId })
+      })
+      rows.set(userId, row)
+    }
+  }
+  const players = [...rows.values()].sort((a, b) => {
+    const byName = a.name.localeCompare(b.name)
+    return byName !== 0 ? byName : a.userId.localeCompare(b.userId)
+  })
+  return {
+    sources,
+    players,
+    metrics: draftRatings(players, results, [], { representatives }).metrics
+  }
+}
+
+export async function previewImport(
+  db: Kysely<Database>,
+  actor: Actor,
+  leagueId: string,
+  id: string,
+  body: Record<string, unknown>
+): Promise<ImportPreview> {
+  return await atomic(
+    db,
+    async trx =>
+      await preview(
+        trx,
+        actor,
+        await adminSetup(trx, actor, leagueId, id),
+        ids(body.assessmentIds, 'assessments')
+      )
+  )
+}
+
+async function importPlayers(
+  trx: Transaction<Database>,
+  actor: Actor,
+  draft: DraftRow,
+  data: Record<string, unknown>
+): Promise<void> {
+  const review = await preview(
+    trx,
+    actor,
+    draft,
+    ids(data.assessmentIds, 'assessments')
+  )
+  const versions = data.sourceVersions
+  if (
+    !isRecord(versions) ||
+    review.sources.some(s => versions[s.id] !== s.version)
+  )
+    throw conflict('The assessment pool changed. Review the import again.')
+  const selected = ids(data.playerIds, 'players')
+  if (selected.length === 0) throw badRequest('Choose players to import')
+  const byId = new Map(review.players.map(p => [p.userId, p]))
+  for (const userId of selected) {
+    const player = byId.get(userId)
+    if (player == null)
+      throw conflict('A selected player is no longer in these assessments')
+    const links = player.sources.map(source => ({
+      draft_id: draft.id,
+      user_id: source.sourcePlayerId ?? userId,
+      assessment_id: source.id
+    }))
+    await trx
+      .insertInto('draft_players')
+      .values(
+        [...new Set(links.map(row => row.user_id))].map(id => ({
+          draft_id: draft.id,
+          user_id: id
+        }))
+      )
+      .onConflict(oc => oc.doNothing())
+      .execute()
+    await trx
+      .insertInto('draft_player_sources')
+      .values(links)
+      .onConflict(oc => oc.doNothing())
+      .execute()
+  }
+}
+
+async function saveTeams(
+  trx: Transaction<Database>,
+  draft: DraftRow,
+  data: Record<string, unknown>
+): Promise<void> {
+  const teams = ids(data.teamIds, 'teams')
+  const proxies = new Set(ids(data.proxyTeamIds ?? [], 'proxy teams'))
+  if ([...proxies].some(t => !teams.includes(t)))
+    throw badRequest('Choose a participating team for proxy')
+  if (teams.length > 0) {
+    const eligible = await trx
+      .selectFrom('teams')
+      .select('id')
+      .where(draftTeamEligible(draft.league_id, draft.season_id))
+      .where('id', 'in', teams)
+      .execute()
+    if (eligible.length !== teams.length)
+      throw badRequest('Choose active teams from this league and season')
+  }
+  await trx.deleteFrom('draft_teams').where('draft_id', '=', draft.id).execute()
+  if (teams.length > 0)
+    await trx
+      .insertInto('draft_teams')
+      .values(
+        teams.map((teamId, position) => ({
+          draft_id: draft.id,
+          team_id: teamId,
+          position,
+          allow_proxy: proxies.has(teamId)
+        }))
+      )
+      .execute()
+}
+
+async function mapMetrics(
+  trx: Transaction<Database>,
+  actor: Actor,
+  draft: DraftRow,
+  value: unknown
+): Promise<void> {
+  if (!Array.isArray(value))
+    throw badRequest('Select equivalent assessment fields')
+  const base = await projectPool(trx, actor, draft, [])
+  const definitions = draftFieldKeys(base)
+  const mapped = new Set<string>()
+  const targets = new Set<string>()
+  const mappings: DraftMetricMapping[] = []
+  for (const raw of value as unknown[]) {
+    if (!isRecord(raw)) throw badRequest('Invalid mapping')
+    const { assessmentId, ratingId, targetAssessmentId, targetRatingId } = raw
+    if (
+      typeof assessmentId !== 'string' ||
+      typeof ratingId !== 'string' ||
+      typeof targetAssessmentId !== 'string' ||
+      typeof targetRatingId !== 'string' ||
+      assessmentId === targetAssessmentId
+    )
+      throw badRequest('Map fields across two different assessments')
+    const key = JSON.stringify([assessmentId, ratingId])
+    const target = JSON.stringify([targetAssessmentId, targetRatingId])
+    if (
+      !definitions.has(key) ||
+      !definitions.has(target) ||
+      mapped.has(key) ||
+      mapped.has(target) ||
+      targets.has(key)
+    )
+      throw badRequest('Map each source field to one original imported field')
+    mapped.add(key)
+    targets.add(target)
+    mappings.push({
+      assessmentId,
+      ratingId,
+      targetAssessmentId,
+      targetRatingId
+    })
+  }
+  try {
+    await projectPool(trx, actor, draft, mappings)
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('same assessment'))
+      throw badRequest(error.message)
+    throw error
+  }
+  await trx
+    .updateTable('league_drafts')
+    .set({ mappings: JSON.stringify(mappings) })
+    .where('id', '=', draft.id)
+    .execute()
+}
+
+function playerName(value: unknown): ReturnType<typeof asPlayerSettingsName> {
+  try {
+    return asPlayerSettingsName(value)
+  } catch {
+    throw badRequest('Enter a player name')
+  }
+}
+
+async function removePlayer(
+  trx: Transaction<Database>,
+  draft: DraftRow,
+  userId: unknown
+): Promise<void> {
+  if (typeof userId !== 'string') throw badRequest('Choose a player')
+  await lockPlayerEdits(trx)
+  const rows = representativeRows(
+    await survivorsOf(trx, await poolIds(trx, draft.id))
+  )
+  const removing = [...rows]
+    .filter(([, row]) => row === userId)
+    .map(([id]) => id)
+  if (removing.length === 0) return
+  await trx
+    .deleteFrom('draft_players')
+    .where('draft_id', '=', draft.id)
+    .where('user_id', 'in', removing)
+    .execute()
+  if (draft.mappings.length === 0) return
+  const links = await trx
+    .selectFrom('draft_player_sources')
+    .select('assessment_id')
+    .distinct()
+    .where('draft_id', '=', draft.id)
+    .execute()
+  const sources = new Set(links.map(link => link.assessment_id))
+  const mappings = draft.mappings.filter(
+    m => sources.has(m.assessmentId) && sources.has(m.targetAssessmentId)
+  )
+  if (mappings.length !== draft.mappings.length)
+    await trx
+      .updateTable('league_drafts')
+      .set({ mappings: JSON.stringify(mappings) })
+      .where('id', '=', draft.id)
+      .execute()
+}
+
+export async function editDraftSetup(
+  db: Kysely<Database>,
+  actor: Actor,
+  leagueId: string,
+  id: string,
+  data: Record<string, unknown>
+): Promise<{ version: number; state: DraftState; userId?: string }> {
+  return await atomic(db, async trx => {
+    const draft = await adminSetup(trx, actor, leagueId, id, false)
+    let receipt: { key: string; hash: string } | undefined
+    let created: string | undefined
+    if (data.operationId != null) {
+      if (
+        data.action !== 'addPlayer' ||
+        data.userId != null ||
+        typeof data.operationId !== 'string' ||
+        !/^[a-zA-Z0-9_-]{1,100}$/.test(data.operationId)
+      )
+        throw badRequest('Supply a creation key for this new player.')
+      const key = JSON.stringify(['draft-player', id, data.operationId])
+      const hash = createHash('sha256')
+        .update(JSON.stringify(playerName(data.name)))
+        .digest('hex')
+      const held = await trx
+        .selectFrom('creation_idempotency')
+        .select(['body_hash', 'response'])
+        .where('user_id', '=', actor.userId)
+        .where('key', '=', key)
+        .executeTakeFirst()
+      if (held != null) {
+        if (held.body_hash !== hash)
+          throw conflict('This creation key belongs to another player name.')
+        return {
+          version: draft.version,
+          state: draft.state,
+          userId: (held.response as { userId: string }).userId
+        }
+      }
+      receipt = { key, hash }
+    }
+    if (draft.state !== 'setup') throw conflict('Draft setup is complete')
+    expectedVersion(data.version, draft.version)
+    switch (data.action) {
+      case 'teams':
+        await saveTeams(trx, draft, data)
+        break
+      case 'import':
+        await importPlayers(trx, actor, draft, data)
+        break
+      case 'mappings':
+        await mapMetrics(trx, actor, draft, data.mappings)
+        break
+      case 'addPlayer': {
+        let userId = data.userId
+        if (userId != null) {
+          if (typeof userId !== 'string' || data.name != null)
+            throw badRequest('Choose a single player')
+          const player = await trx
+            .selectFrom('users')
+            .select('id')
+            .where('id', '=', userId)
+            .where(await eligiblePoolPlayer(trx, actor, leagueId))
+            .forShare()
+            .executeTakeFirst()
+          if (player == null) throw notFound()
+        } else {
+          const name = playerName(data.name)
+          created = await createPlayerIdentity(trx, name, leagueId)
+          userId = created
+        }
+        await trx
+          .insertInto('draft_players')
+          .values({ draft_id: id, user_id: userId as string })
+          .onConflict(oc => oc.doNothing())
+          .execute()
+        break
+      }
+      case 'removePlayer':
+        await removePlayer(trx, draft, data.userId)
+        break
+      default:
+        throw badRequest('Unknown setup action')
+    }
+    if (receipt != null)
+      await trx
+        .insertInto('creation_idempotency')
+        .values({
+          user_id: actor.userId,
+          key: receipt.key,
+          body_hash: receipt.hash,
+          response: JSON.stringify({ userId: created })
+        })
+        .execute()
+    return {
+      ...(await advanceDraft(trx, draft, 'setup')),
+      ...(created != null && { userId: created })
+    }
+  })
+}
