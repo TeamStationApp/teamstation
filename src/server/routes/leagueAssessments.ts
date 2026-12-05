@@ -6,6 +6,7 @@ import type {
   CoverageFilter,
   ResultQuery
 } from '../../common/leagueAssessments'
+import { commitEnrollment, previewEnrollment } from '../assessments/enrollment'
 import { assessmentCsv } from '../assessments/export'
 import {
   listAssessments,
@@ -59,6 +60,32 @@ export function registerLeagueAssessmentRoutes(
 ): void {
   const collection = '/leagues/:leagueId/assessments'
   const record = collection + '/:assessmentId'
+  router.post(
+    record + '/enrollment/preview',
+    requireActor,
+    withAsync(async (req, res) => {
+      const { actor, leagueId, id } = ctx(req)
+      res.json(
+        await previewEnrollment(
+          db,
+          actor,
+          leagueId,
+          id,
+          requestBody(req.body).rows
+        )
+      )
+    })
+  )
+  router.post(
+    record + '/enrollment/commit',
+    requireActor,
+    withAsync(async (req, res) => {
+      const { actor, leagueId, id } = ctx(req)
+      res.json(
+        await commitEnrollment(db, actor, leagueId, id, requestBody(req.body))
+      )
+    })
+  )
   router.get(
     collection,
     requireActor,

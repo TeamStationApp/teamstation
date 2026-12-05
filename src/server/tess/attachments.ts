@@ -17,7 +17,7 @@ import { holdLiveUser } from './liveUser'
 import type { ImageBlock, TextBlock } from './messagesApi'
 
 /**
- * Files given to Tess: pictures, and CSV, plain text, Markdown and JSON.
+ * Files given to Tess: pictures, and CSV, TSV, JSON, plain text and Markdown.
  * Each is uploaded on its own and then named by id in a message, at most
  * five to a message. A picture's bytes must be the picture it says it is,
  * and text must be UTF-8, because the model refuses a request carrying
@@ -45,7 +45,14 @@ export type AttachmentRow = Selectable<TessAttachmentsTable>
 /** An attachment as a request to the model reads it. */
 export interface AttachmentContent extends Pick<
   AttachmentRow,
-  'id' | 'name' | 'media_type' | 'kind' | 'description' | 'plays'
+  | 'id'
+  | 'name'
+  | 'media_type'
+  | 'kind'
+  | 'description'
+  | 'plays'
+  | 'registration_next_offset'
+  | 'registration_read_at'
 > {
   /** Its bytes: of a plays file, only the first `PLAYS_HEAD_BYTES`. */
   data: Buffer | null
@@ -76,6 +83,30 @@ export function isUuid(id: string): boolean {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
     id
   )
+}
+
+/** The table reader needs the whole file; ordinary text reads fetch only their byte range. */
+export async function ownedTextBytes(
+  db: Kysely<Database>,
+  userId: string,
+  id: string,
+  page?: { offset: number; bytes: number }
+): Promise<Buffer> {
+  if (!isUuid(id)) throw Error('Unknown text attachment')
+  const data =
+    page === undefined
+      ? sql<Buffer>`data`
+      : sql<Buffer>`substring(data from ${page.offset + 1}::integer for ${page.bytes}::integer)`
+  const file = await db
+    .selectFrom('tess_attachments')
+    .select(data.as('data'))
+    .where('id', '=', id)
+    .where('user_id', '=', userId)
+    .where('kind', '!=', 'image')
+    .where('data', 'is not', null)
+    .executeTakeFirst()
+  if (file === undefined) throw Error('Unknown or expired text attachment')
+  return file.data
 }
 
 /** The image type the bytes themselves are, whatever the upload said. */
@@ -117,7 +148,7 @@ export async function storeAttachment(
   const classified = tessUploadType(name, body.mediaType)
   if (classified == null)
     throw unsupportedMedia(
-      'Tess takes PNG, JPEG, GIF and WebP pictures, and CSV, plain text, Markdown and JSON files'
+      'Tess takes PNG, JPEG, GIF and WebP pictures, and CSV, TSV, JSON, plain text and Markdown files'
     )
   const limit =
     classified.kind === 'image' ? TESS_MAX_IMAGE_BYTES : TESS_MAX_TEXT_BYTES
@@ -208,9 +239,35 @@ export async function pruneAttachments(
     .deleteFrom('tess_attachments as a')
     .where('a.user_id', '=', userId)
     .where('a.created_at', '<', sql<Date>`now() - interval '1 day'`)
+    .where(
+      sql<boolean>`(a.registration_next_offset is null or a.registration_read_at < now() - interval '1 day')`
+    )
     .where(unsent)
   if (keep.length > 0) query = query.where('a.id', 'not in', [...keep])
   await query.execute()
+}
+
+// A compacted turn may have removed the only message that named a file.
+// Keep the cursor outside the model-written summary until the last page.
+export async function pendingRegistrationPages(
+  db: Kysely<Database>,
+  userId: string
+): Promise<string> {
+  const files = await db
+    .selectFrom('tess_attachments')
+    .select(['id', 'registration_next_offset'])
+    .where('user_id', '=', userId)
+    .where('registration_next_offset', 'is not', null)
+    .where('data', 'is not', null)
+    .where('registration_read_at', '>', sql<Date>`now() - interval '1 day'`)
+    .orderBy('registration_read_at', 'desc')
+    .execute()
+  return files
+    .map(
+      file =>
+        `Registration file ${file.id}: continue read_registration_rows at offset ${file.registration_next_offset}.`
+    )
+    .join('\n')
 }
 
 /**
@@ -246,7 +303,11 @@ export async function ownedAttachments(
  * the description written in their place.
  */
 export function attachmentBlock(
-  row: Omit<AttachmentContent, 'id'>
+  row: Omit<
+    AttachmentContent,
+    'id' | 'registration_next_offset' | 'registration_read_at'
+  > & { id?: string },
+  pageTables = false
 ): ImageBlock | TextBlock {
   if (row.data == null)
     return {
@@ -266,6 +327,16 @@ export function attachmentBlock(
     return {
       type: 'text',
       text: `Attachment ${row.name}, ${playsFileText(row)}. Its first ${PLAYS_HEAD} characters follow; to post it to a game, give its name as confirmChange's bodyAttachment:\n${headOf(row.data)}`
+    }
+  if (
+    pageTables &&
+    row.id != null &&
+    row.data.length > 16000 &&
+    /\.(?:csv|tsv|json)$/i.test(row.name)
+  )
+    return {
+      type: 'text',
+      text: `Attachment ${row.name} (${row.media_type}, ${row.data.length} bytes). Use read_text_attachment for its original text or read_registration_rows for a registration table, with attachmentId ${row.id}.`
     }
   return {
     type: 'text',

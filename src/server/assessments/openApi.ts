@@ -231,5 +231,51 @@ export function assessmentPaths(
     ],
     true
   )
+  const fields = {
+    rowKey: { ...string, description: 'Stable source line or record key' },
+    firstName: string,
+    lastName: string,
+    number: { type: ['integer', 'null'], minimum: 0 },
+    candidateId: {
+      ...string,
+      description: 'Optional identity selected from eligible player search'
+    }
+  }
+  operation(
+    one + '/enrollment/preview',
+    'post',
+    'Review registration rows without writing. A single name field matches the visible name part. Provide both names or select a candidate when its initial is too broad. Returns each rowKey, privacy-formatted matches with userId and current enrollment, numberInUse, duplicateNumber, duplicateName, and a review token.',
+    body({
+      rows: {
+        type: 'array',
+        minItems: 1,
+        maxItems: 50,
+        items: { type: 'object', required: ['rowKey'], properties: fields }
+      }
+    })
+  )
+  operation(
+    one + '/enrollment/commit',
+    'post',
+    'Enroll explicitly reviewed rows without changing team membership. Use a unique retry key for the batch. Repeat unchanged for its original response. A changed search or occupied number requires another preview.',
+    body({
+      key: string,
+      rows: {
+        type: 'array',
+        minItems: 1,
+        maxItems: 50,
+        items: {
+          type: 'object',
+          required: ['rowKey', 'review', 'action'],
+          properties: {
+            ...fields,
+            review: string,
+            action: { type: 'string', enum: ['match', 'create', 'skip'] },
+            userId: { ...string, description: 'Reviewed identity for match' }
+          }
+        }
+      }
+    })
+  )
   return paths
 }

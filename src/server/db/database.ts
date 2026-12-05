@@ -1466,6 +1466,8 @@ export interface TessMessagesTable {
 
 /** A file given to Tess. Compaction sets `description` and clears `data`. */
 export interface TessAttachmentsTable {
+  registration_next_offset: number | null
+  registration_read_at: Date | null
   id: string
   user_id: string
   name: string

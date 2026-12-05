@@ -3433,6 +3433,7 @@ const TESS_TYPES: Readonly<Record<string, TessAttachmentKind>> = {
   'image/gif': 'image',
   'image/webp': 'image',
   'text/csv': 'csv',
+  'text/tab-separated-values': 'text',
   'text/plain': 'text',
   'text/markdown': 'markdown'
 }
@@ -3455,6 +3456,7 @@ const TESS_EXTENSIONS: Readonly<Record<string, string>> = {
   gif: 'image/gif',
   webp: 'image/webp',
   csv: 'text/csv',
+  tsv: 'text/tab-separated-values',
   txt: 'text/plain',
   json: 'text/plain',
   md: 'text/markdown',

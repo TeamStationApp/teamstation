@@ -327,10 +327,10 @@ export function tessPaths(errorResponse: unknown): Record<string, unknown> {
         summary: 'Upload a file for a message to Tess',
         description:
           'PNG, JPEG, GIF or WebP pictures up to 3.75 MB (5 MB of base64, ' +
-          'the most the model takes), and CSV, plain text ' +
+          'the most the model takes), and CSV, TSV, plain text ' +
           'or Markdown up to 1 MB of UTF-8, in base64. JSON is read as ' +
           'plain text, and an object with a `plays` list is a whole game Tess ' +
-          'can post. With no media type the kind is read from a .csv, .txt, ' +
+          'can post. With no media type the kind is read from a .csv, .tsv, .txt, ' +
           '.json or .md name. A picture must be ' +
           'the image it says it is. The body may be up to 8 MB. Uploads ' +
           'no message names are held for one: up to 25 MB a person, past ' +

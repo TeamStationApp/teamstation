@@ -345,6 +345,8 @@ export async function attachmentsById(
       'kind',
       'description',
       'plays',
+      'registration_next_offset',
+      'registration_read_at',
       contentBytes.as('data'),
       sql<number | null>`octet_length(data)`.as('bytes')
     ])
@@ -437,7 +439,7 @@ export function requestMessages(
           return [
             row == null
               ? { type: 'text', text: 'An attachment that was removed.' }
-              : attachmentBlock(row)
+              : attachmentBlock(row, true)
           ]
         }
         if (block.type === 'text' && block.text.trim() === '') return []

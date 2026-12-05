@@ -370,6 +370,11 @@ describe('api client for Tess', () => {
     expect(tessUploadType('notes.md', 'application/octet-stream')?.kind).equals(
       'markdown'
     )
+    const tsv = { kind: 'text', mediaType: 'text/tab-separated-values' }
+    expect(tessUploadType('roster', tsv.mediaType)).deep.equals(tsv)
+    expect(
+      tessUploadType('roster.TSV', 'application/octet-stream')
+    ).deep.equals(tsv)
     expect(tessUploadType('notes.TXT', undefined)?.kind).equals('text')
     // A game's plays are JSON, which she reads as text.
     for (const [name, type] of [
@@ -388,11 +393,13 @@ describe('api client for Tess', () => {
     expect(TESS_ACCEPT.split(',')).deep.equals([
       'image/*',
       '.csv',
+      '.tsv',
       '.txt',
       '.json',
       '.md',
       '.markdown',
       'text/csv',
+      'text/tab-separated-values',
       'text/plain',
       'text/markdown',
       'application/json'

@@ -16,6 +16,9 @@ export const PREPARING_CHANGE = 'Preparing a change for you to confirm'
 export const LISTING_CHATS = 'Reading your list of chats'
 export const READING_CHAT = 'Reading a chat'
 export const QUERYING = 'Querying TeamStation'
+export const READING_FILE = 'Reading the attached file'
+export const READING_REGISTRATIONS = 'Reading registrations'
+export const PREVIEWING_REGISTRATIONS = 'Checking registrations with the league'
 export const NO_SUCH_TOOL = 'Not allowed: there is no such tool.'
 
 interface Route {
@@ -96,6 +99,10 @@ export function stepLabel(call: { name: string; input: unknown }): string {
       : readingLabel(checked.path)
   }
   if (call.name === 'graphql_query') return QUERYING
+  if (call.name === 'read_text_attachment') return READING_FILE
+  if (call.name === 'read_registration_rows') return READING_REGISTRATIONS
+  if (call.name === 'preview_assessment_enrollment')
+    return PREVIEWING_REGISTRATIONS
   if (call.name === 'chat_list') return LISTING_CHATS
   if (call.name === 'chat_read') return READING_CHAT
   if (call.name === 'chat_change') return PREPARING_CHANGE
