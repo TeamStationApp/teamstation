@@ -400,7 +400,7 @@ export function requestMessages(
           return [
             row == null
               ? { type: 'text', text: 'An attachment that was removed.' }
-              : attachmentBlock(row)
+              : attachmentBlock(row, true)
           ]
         }
         if (block.type === 'text' && block.text.trim() === '') return []

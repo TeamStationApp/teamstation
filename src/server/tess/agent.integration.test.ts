@@ -115,6 +115,8 @@ describe("Tess's agent loop", function () {
       'source_search',
       'source_outline',
       'source_find_definition',
+      'read_registration_rows',
+      'preview_assessment_enrollment',
       'api_get',
       'graphql_query',
       'confirmChange'
