@@ -1,3 +1,5 @@
+import { mock } from 'node:test'
+
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
@@ -68,6 +70,10 @@ function setup() {
     list: async () => ({ canAdmin: detail.canAdmin, assessments: [detail] }),
     detail: async () => detail,
     results: async () => example,
+    csv: async (league: string, id: string, query: URLSearchParams) => {
+      calls.push(['csv', [league, id, query]])
+      return { csv: 'First name,Throwing\nTed,4\n' }
+    },
     create: async (...args: unknown[]) => {
       calls.push(['create', args])
       return { id: 'new' }
@@ -143,6 +149,37 @@ function setup() {
   return { example, calls, api, client, opens, mount }
 }
 describe('league assessment management', () => {
+  it('downloads the administrator’s filtered results using the selected columns and sort order', async () => {
+    const f = setup()
+    await f.mount('results')
+    await click('Throwing')
+    await click('Throwing ascending')
+    await click('My ratings')
+    const download = mock.method(
+      window.HTMLAnchorElement.prototype,
+      'click',
+      () => {}
+    )
+    try {
+      await click('Export CSV')
+      const [league, assessment, query] = f.calls.find(
+        ([name]) => name === 'csv'
+      )![1]
+      expect([league, assessment]).deep.eq(['league', 'sat'])
+      expect(query).instanceOf(URLSearchParams)
+      const params = query as URLSearchParams
+      expect(params.get('format')).eq('csv-json')
+      expect(params.get('mine')).eq('1')
+      expect(params.get('sort')).eq('rating/arm')
+      expect(params.get('descending')).eq('1')
+      expect(params.getAll('column')[0]).eq('number')
+      expect(params.getAll('column')).includes('rating/arm')
+      expect(download.mock.callCount()).eq(1)
+    } finally {
+      download.mock.restore()
+    }
+  })
+
   it('updates a visible player sheet when another assessor saves a reading', async () => {
     const f = setup()
     let current = f.example

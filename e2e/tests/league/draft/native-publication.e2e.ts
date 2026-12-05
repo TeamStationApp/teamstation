@@ -92,6 +92,11 @@ async function managerToFamily(ctx: HarnessContext): Promise<void> {
   await signIn('ada')
   await openInApp(m, appId, appLink(ageRoom.path))
   await tapRow(m, '^League age cutoff.*')
+  await ctx.checkpoint(
+    'draft-age-settings',
+    { expect: [{ id: 'league-age-cutoff-suggest', timeout: 20000 }] },
+    m
+  )
   await m.tapOn({ id: 'league-age-cutoff-suggest' })
   await m.tapOn({ id: 'league-age-cutoff-date' })
   await tap('^Choose ' + ageRoom.year + '-08-15$')
@@ -224,7 +229,7 @@ export default defineHarness({
   costUsd: 0,
   minutes: 11,
   guards: [],
-  faults: [],
+  faults: ['app-crash'],
   manual: false,
   scenarios: { 'manager-to-family': managerToFamily }
 })

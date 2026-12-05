@@ -100,6 +100,53 @@ describe('league field entry and review', () => {
       })
     }
   }
+  it('restores the last rated player once as rows receive their layout', async () => {
+    const data = fieldExample()
+    data.assessment.lastPlayerId = 'ted'
+    close = await mountAssessment(
+      <AssessmentEntry
+        data={data}
+        userId="cal"
+        onWrite={async () => ({ version: 1 })}
+        onBack={() => {}}
+      />
+    )
+    type Row = HTMLElement & {
+      __reactLayoutHandler?: (event: unknown) => void
+      getScrollResponder?: () => unknown
+    }
+    const nodes = (label: string): Row[] => {
+      const ancestors: Row[] = []
+      for (
+        let node: Row | null = button(label);
+        node != null;
+        node = node.parentElement
+      )
+        ancestors.push(node)
+      return ancestors
+    }
+    const row = (name: string): Row =>
+      nodes('Edit Observation for ' + name).find(
+        node => node.__reactLayoutHandler != null
+      )!
+    const scroller = nodes('Edit Observation for Ted Williams').find(
+      node => node.getScrollResponder != null
+    )!
+    const layout = async (name: string, y: number): Promise<void> => {
+      await act(async () => {
+        row(name).__reactLayoutHandler!({
+          nativeEvent: { layout: { x: 0, y, width: 300, height: 55 } }
+        })
+      })
+    }
+    await layout('Frank Thomas', 80)
+    expect(scroller.scrollTop).eq(0)
+    await layout('Ted Williams', 155)
+    expect(scroller.scrollTop).eq(155)
+    scroller.scrollTop = 65
+    await layout('Ted Williams', 170)
+    expect(scroller.scrollTop).eq(65)
+  })
   it('keeps the authored two-line note keyed to its original player across sorting and navigation', async () => {
     const data = fieldExample()
     const writes: EntryCell[] = []
@@ -283,6 +330,67 @@ describe('league field entry and review', () => {
       entryDefinition(revised)
     ])
   })
+  it('lets an assessor scroll both axes from the keyboard and dismiss the sheet without changing inclusion', async () => {
+    const data = fieldExample()
+    let dismissed = 0
+    let writes = 0
+    close = await mountAssessment(
+      <AssessorSheet
+        assessment={data.assessment}
+        player={data.players[0]}
+        onClose={() => {
+          dismissed++
+        }}
+        onInclude={async () => {
+          writes++
+        }}
+      />
+    )
+    const rows = document.querySelector<HTMLElement>(
+      '[data-testid="assessment-assessor-rows"]'
+    )!
+    Object.defineProperty(rows, 'scrollHeight', {
+      configurable: true,
+      value: 1200
+    })
+    const key = async (key: string): Promise<boolean> => {
+      const event = new window.KeyboardEvent('keydown', {
+        bubbles: true,
+        cancelable: true,
+        key
+      })
+      await act(async () => {
+        rows.dispatchEvent(event)
+      })
+      return event.defaultPrevented
+    }
+    expect(await key('ArrowDown')).eq(true)
+    expect(rows.scrollTop).eq(46)
+    expect(await key('End')).eq(true)
+    expect(rows.scrollTop).eq(1200)
+    expect(await key('Home')).eq(true)
+    expect(rows.scrollTop).eq(0)
+    let horizontal: HTMLElement | null = rows.parentElement
+    while (horizontal !== null && !('scrollToEnd' in horizontal))
+      horizontal = horizontal.parentElement
+    expect(horizontal).not.eq(null)
+    const scrolled: Array<{ x: number; animated: boolean }> = []
+    Object.defineProperty(horizontal!, 'scrollTo', {
+      configurable: true,
+      value: (options: { x: number; animated: boolean }) =>
+        scrolled.push(options)
+    })
+    expect(await key('ArrowRight')).eq(true)
+    expect(await key('ArrowLeft')).eq(true)
+    expect(scrolled).deep.eq([
+      { x: 90, animated: false },
+      { x: 0, animated: false }
+    ])
+    expect(await key('Tab')).eq(false)
+    expect(await key('Escape')).eq(true)
+    expect([dismissed, writes]).deep.eq([1, 0])
+  })
+
   it('shows per-author observations and exports only the selected columns in displayed sort order', async () => {
     const data = fieldExample()
     let output: unknown
