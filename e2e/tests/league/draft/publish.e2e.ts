@@ -129,10 +129,11 @@ async function liveSource(ctx: HarnessContext): Promise<void> {
   await assessor.m.inputText({ text: '4' })
   await assessor.m.tapOn({ text: '^Done$' })
   await assessor.m.assertVisible({ text: 'Saved' })
-  await manager.m.assertVisible({
-    text: 'Throwing · 4 · 1 contributors?',
-    timeout: 20000
-  })
+  await ctx.checkpoint(
+    'current-source-reading',
+    { expect: [{ text: 'Throwing · 4 · 1 contributors?', timeout: 20000 }] },
+    manager.m
+  )
   await manager.m.assertVisible({ text: '^Throwing · 4$' })
   await manager.m.tapOn({ text: '^Done$' })
   await tap('Review Fresh readings')
@@ -174,7 +175,7 @@ export default defineHarness({
   costUsd: 0,
   minutes: 4,
   guards: [],
-  faults: [],
+  faults: ['socket-drop'],
   manual: false,
   scenarios: {
     'manager-to-family': publish,
