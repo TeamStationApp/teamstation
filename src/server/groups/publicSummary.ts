@@ -26,6 +26,8 @@ import {
   seesPeopleOf,
   visibleScopes
 } from '../access'
+import { onePerson } from '../admin/people'
+import { leagueAssessmentAccess } from '../assessments/access'
 import type { Actor } from '../auth/sessions'
 import type { Database } from '../db/database'
 import { isRealVideo } from '../db/realVideos'
@@ -669,8 +671,29 @@ export async function groupDetail(
     actor == null || actor.apiTokenId != null
       ? false
       : await canAdminister(db, actor, ref)
+  let programs:
+    { canOpenAssessments: boolean; canOpenDrafts: boolean } | undefined
+  if (ref.kind === 'league' && actor != null && actor.apiTokenId == null) {
+    const canOpenAssessments =
+      canManage || (await leagueAssessmentAccess(db, actor, ref.id)).view
+    const canOpenDrafts =
+      canManage ||
+      (await db
+        .selectFrom('draft_teams as dt')
+        .innerJoin('league_drafts as d', 'd.id', 'dt.draft_id')
+        .innerJoin('scope_roles as r', 'r.scope_id', 'dt.team_id')
+        .select('d.id')
+        .where('d.league_id', '=', ref.id)
+        .where('r.scope_type', '=', 'team')
+        .where('r.is_head_coach', '=', true)
+        .where('r.user_id', 'in', (await onePerson(db, actor.userId)).userIds)
+        .executeTakeFirst()) != null
+    programs = { canOpenAssessments, canOpenDrafts }
+  }
   return {
     group,
+    canOpenAssessments: programs?.canOpenAssessments ?? false,
+    canOpenDrafts: programs?.canOpenDrafts ?? false,
     canViewPrivate,
     nonMemberView,
     parents: await load(parentRefs),

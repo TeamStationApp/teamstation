@@ -163,6 +163,18 @@ async function detail(
       .where('id', '=', actor.userId)
       .where(eligibleAssessor(a.league_id))
       .executeTakeFirst()) != null
+  // Only the assessor's overview needs this count. A draft source is restricted
+  // to imported players and never exposes assessment-wide progress.
+  const progress =
+    assigned && playerIds == null
+      ? await trx
+          .selectFrom('assessment_entries')
+          .select(eb => eb.fn.count<number>('player_id').distinct().as('rated'))
+          .where('assessment_id', '=', a.id)
+          .where('assessor_id', '=', actor.userId)
+          .where('reading', 'is not', null)
+          .executeTakeFirstOrThrow()
+      : undefined
   const closer =
     a.closed_by == null
       ? null
@@ -184,6 +196,7 @@ async function detail(
     rubricLocked: a.first_entry_at != null || a.state === 'closed',
     canAdmin: admin,
     assigned,
+    ...(progress == null ? {} : { myRatedPlayerCount: Number(progress.rated) }),
     started: assigned && mine.started,
     lastPlayerId:
       assigned &&

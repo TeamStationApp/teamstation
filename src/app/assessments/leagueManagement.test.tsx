@@ -1,0 +1,420 @@
+import { expect } from 'chai'
+import { afterEach, describe, it } from 'mocha'
+import React, { act } from 'react'
+import { Platform } from 'react-native'
+
+import type { TeamStationClient } from '../../common/api'
+import type { AssessmentDetail } from '../../common/leagueAssessments'
+import { fieldExample } from '../../test/assessmentExamples'
+import {
+  changeField,
+  click,
+  mountAssessment,
+  nativeProp
+} from '../../test/assessmentUiHarness'
+import { fill } from '../../test/gameFormDom'
+import {
+  type AssessmentPage,
+  LeagueAssessmentsScreen
+} from './LeagueAssessmentsScreen'
+import { PoolSearch } from './PoolSearch'
+
+let close: (() => Promise<void>) | undefined
+afterEach(async () => {
+  await close?.()
+  close = undefined
+})
+const text = (): string => document.body.textContent ?? ''
+const pause = async (): Promise<void> => {
+  await act(async () => {
+    await new Promise(resolve => setTimeout(resolve, 175))
+  })
+}
+// The fixture exposes its typed API doubles for individual failure and retry scenarios.
+// eslint-disable-next-line @typescript-eslint/explicit-function-return-type
+function setup() {
+  const example = fieldExample()
+  const detail = example.assessment
+  const calls: Array<[string, unknown[]]> = []
+  const api = {
+    preview: async (
+      _league: string,
+      _id: string,
+      rows: Array<{ rowKey: string; candidateId?: string }>
+    ) => {
+      calls.push(['preview', rows])
+      return { rows }
+    },
+    enroll: async (
+      _league: string,
+      _id: string,
+      _key: string,
+      rows: unknown[]
+    ) => {
+      calls.push(['enroll', rows])
+      return { version: 4 }
+    },
+    list: async () => ({ canAdmin: detail.canAdmin, assessments: [detail] }),
+    detail: async () => detail,
+    results: async () => example,
+    create: async (...args: unknown[]) => {
+      calls.push(['create', args])
+      return { id: 'new' }
+    },
+    update: async (
+      _league: string,
+      _id: string,
+      body: Partial<AssessmentDetail>
+    ) => {
+      Object.assign(detail, body)
+      detail.version++
+      calls.push(['update', [body]])
+    },
+    participant: async (...args: unknown[]) => {
+      calls.push(['participant', args])
+    },
+    entry: async (...args: unknown[]) => {
+      calls.push(['entry', args])
+      return { version: 2 }
+    },
+    include: async (...args: unknown[]) => {
+      calls.push(['include', args])
+      return { version: 2 }
+    },
+    number: async (...args: unknown[]) => {
+      calls.push(['number', args])
+    },
+    rubric: async (...args: unknown[]) => {
+      calls.push(['rubric', args])
+    },
+    search: async (_league: string, _role: string, q: URLSearchParams) => ({
+      items: [
+        {
+          id: q.has('after') ? 'p2' : 'p1',
+          name: q.has('after') ? 'Ted Williams' : 'Frank Thomas',
+          sources: ['Autumn Academy']
+        }
+      ],
+      nextCursor: q.has('after') ? null : '2'
+    }),
+    teams: async () => ({
+      items: [{ id: 'comets', name: 'Comets', sources: ['Saturday'] }],
+      nextCursor: null
+    })
+  }
+  const client = {
+    assessments: api,
+    group: async () => ({
+      children: [
+        { id: 'return', name: 'Autumn Academy', kind: 'team' },
+        { id: '2025', name: 'Fall', kind: 'season' }
+      ]
+    })
+  } as unknown as TeamStationClient
+  const opens: Array<[string, AssessmentPage]> = []
+  const mount = async (
+    page: AssessmentPage,
+    id: string | undefined = 'sat'
+  ): Promise<void> => {
+    close = await mountAssessment(
+      <LeagueAssessmentsScreen
+        client={client}
+        userId="cal"
+        leagueId="league"
+        recordId={id === 'list' ? undefined : id}
+        page={page}
+        onOpen={(r, p) => opens.push([r, p])}
+        onBack={() => {}}
+      />
+    )
+  }
+  return { example, calls, api, client, opens, mount }
+}
+describe('league assessment management', () => {
+  it('creates and duplicates setup through the administrator forms', async () => {
+    const f = setup()
+    await f.mount('overview', 'list')
+    await click('Create assessment')
+    await changeField('Assessment name', 'Sunday skills')
+    await click('Create')
+    expect(f.calls[0][0]).eq('create')
+    expect(f.calls[0][1][1]).deep.include({ name: 'Sunday skills' })
+    expect(f.opens).deep.eq([['new', 'overview']])
+    await close!()
+    await f.mount('overview')
+    await click('Duplicate setup')
+    await click('Create')
+    expect(f.calls.at(-1)?.[1][1]).deep.include({
+      name: 'Saturday tryouts copy',
+      copyFrom: 'sat'
+    })
+  })
+  it('edits a bib, removes an assessor, renames the assessment and closes it only after a separate confirmation', async () => {
+    const f = setup()
+    await f.mount('overview')
+    await click('Frank Thomas')
+    await changeField('Tryout number', '42')
+    await click('Save number')
+    expect(f.calls.at(-1)?.[1]).deep.eq([
+      'league',
+      'sat',
+      'players',
+      'frank',
+      false,
+      { version: 3, number: 42 }
+    ])
+    await click('Ozzie Smith')
+    await click('Remove')
+    expect(f.calls.at(-1)?.[1]).deep.eq([
+      'league',
+      'sat',
+      'assessors',
+      'ozzie',
+      true,
+      { version: 3 }
+    ])
+    await click('Automatic numbering')
+    await click('Rename assessment')
+    await changeField('Assessment name', 'Field day')
+    await click('Save name')
+    await click('Mark completed')
+    expect(text()).contains('Correct my readings')
+    await click('Close assessment')
+    await click('Cancel')
+    expect(f.example.assessment.state).eq('completed')
+    await click('Close assessment')
+    await click('Permanently close assessment')
+    expect(text()).not.contains('Correct my readings')
+    expect(text()).not.contains('Close assessment')
+  })
+  it('exposes results to a coach and provides entry exclusively for the assigned assessor', async () => {
+    const f = setup()
+    f.example.assessment.canAdmin = false
+    f.example.assessment.assigned = false
+    await f.mount('overview')
+    expect(text()).not.contains('Add players')
+    expect(text()).not.contains('player assessments')
+    await click('View assessment results')
+    expect(f.opens).deep.eq([['sat', 'results']])
+    await close!()
+    f.example.assessment.assigned = true
+    f.example.assessment.started = false
+    f.example.assessment.myRatedPlayerCount = 0
+    await f.mount('overview')
+    expect(text()).contains('0 of 2 players rated by you')
+    await click('Start player assessments')
+    expect(f.opens.at(-1)).deep.eq(['sat', 'entry'])
+  })
+  it('keeps the active candidate query in the shared phone keyboard dock while adding a player', async () => {
+    const platform = Platform.OS
+    try {
+      Platform.OS = 'android'
+      const f = setup()
+      await f.mount('players')
+      await changeField('Search players', 'Frank')
+      await pause()
+      expect(
+        document.querySelector('[data-testid="search-field-clearance"]')
+      ).not.eq(null)
+      await click('Frank Thomas, Autumn Academy')
+      expect(
+        document.querySelector<HTMLInputElement>(
+          '[aria-label="Search players"]'
+        )?.value
+      ).eq('Frank')
+      expect(f.calls.at(-1)?.[0]).eq('participant')
+    } finally {
+      Platform.OS = platform
+    }
+  })
+  it('searches and adds without leaving the pool and explicitly reviews filtered results across pages', async () => {
+    const f = setup()
+    const added: string[] = []
+    const bulk: string[][] = []
+    close = await mountAssessment(
+      <PoolSearch
+        client={f.client}
+        leagueId="league"
+        role="player"
+        selectedIds={[]}
+        onBack={() => {}}
+        onAdd={async p => {
+          added.push(p.id)
+        }}
+        onBulk={async players => {
+          bulk.push(players.map(p => p.id))
+        }}
+        onCreate={async () => {}}
+      />
+    )
+    await pause()
+    await click('Frank Thomas, Autumn Academy')
+    expect(added).deep.eq(['p1'])
+    await changeField('Search players', 'T')
+    await pause()
+    await click('Review all matching players')
+    expect(text()).contains('Ted Williams')
+    await click('Add selected players')
+    expect(bulk).deep.eq([['p1', 'p2']])
+  })
+})
+
+describe('reviewed enrollment in the league player pool', () => {
+  it('reviews prior team, season and division matches and preserves their identities on commit', async () => {
+    const f = setup()
+    const queries: URLSearchParams[] = []
+    const search = f.api.search
+    f.api.search = async (league, role, q) => {
+      queries.push(q)
+      return await search(league, role, q)
+    }
+    await f.mount('players')
+    await click('Prior team')
+    await click('Autumn Academy')
+    await click('Prior season')
+    await click('Fall')
+    await click('Division')
+    await changeField('Division', '10U')
+    await click('Done')
+    await pause()
+    expect(Object.fromEntries(queries.at(-1)!)).deep.include({
+      sourceTeam: 'return',
+      sourceSeason: '2025',
+      sourceDivision: '10U'
+    })
+    await click('Show more')
+    await click('Review all matching players')
+    await click('Add selected players')
+    expect(f.calls.find(([name]) => name === 'enroll')?.[1]).deep.eq([
+      {
+        candidateId: 'p1',
+        rowKey: '1',
+        firstName: '',
+        lastName: '',
+        number: null,
+        action: 'match',
+        userId: 'p1'
+      },
+      {
+        candidateId: 'p2',
+        rowKey: '2',
+        firstName: '',
+        lastName: '',
+        number: null,
+        action: 'match',
+        userId: 'p2'
+      }
+    ])
+    await click('Autumn Academy')
+    await click('All')
+    await click('Fall')
+    await click('All')
+    await pause()
+    expect(queries.at(-1)?.has('sourceTeam')).eq(false)
+  })
+  it('creates a player from the shared form and can retry a failed candidate addition', async () => {
+    const f = setup()
+    await f.mount('players')
+    const keys: string[] = []
+    const enroll = f.api.enroll
+    f.api.enroll = async (league, id, key, rows) => {
+      keys.push(key)
+      if (keys.length === 1) throw Error('Response lost')
+      return await enroll(league, id, key, rows)
+    }
+    await click('Create player')
+    await fill('First name', 'Roberto')
+    await fill('Last name', 'Clemente')
+    await click('Add to pool')
+    expect(text()).contains('Response lost')
+    await click('Add to pool')
+    expect(keys).length(2)
+    expect(keys[0]).eq(keys[1])
+    expect(f.calls.filter(([name]) => name === 'preview')).length(1)
+    expect(f.calls.find(([name]) => name === 'enroll')?.[1][0]).deep.include({
+      firstName: 'Roberto',
+      lastName: 'Clemente',
+      action: 'create'
+    })
+    let fail = true
+    const participant = f.api.participant
+    f.api.participant = async (...args) => {
+      if (fail) {
+        fail = false
+        throw Error('Could not add player')
+      }
+      await participant(...args)
+    }
+    await pause()
+    await click('Frank Thomas, Autumn Academy')
+    expect(text()).contains('Could not add player')
+    await click('Frank Thomas, Autumn Academy')
+    expect(f.calls.at(-1)?.[1]).deep.eq([
+      'league',
+      'sat',
+      'players',
+      'p1',
+      false,
+      { version: 3, number: null }
+    ])
+  })
+})
+describe('league assessment actions and recovery', () => {
+  it('refreshes a failed league-day request and opens the day after validating and saving its definitions', async () => {
+    const f = setup()
+    const original = f.api.detail
+    f.example.assessment.state = 'setup'
+    let down = true
+    f.api.detail = async () => {
+      if (down) {
+        down = false
+        throw Error('Temporarily offline')
+      }
+      return await original()
+    }
+    await f.mount('overview')
+    expect(text()).contains('Temporarily offline')
+    await click('Refresh')
+    await click('Open assessment')
+    expect(f.example.assessment.state).eq('open')
+    await close!()
+    await f.mount('rubric')
+    await click('Review ratings')
+    await click('Save ratings')
+    expect(f.calls.at(-1)?.[0]).eq('rubric')
+  })
+  it('routes assessor writes and admin inclusion changes through the selected league and assessment', async () => {
+    const f = setup()
+    await f.mount('entry')
+    const wheel = document.querySelector(
+      '[aria-label="Throwing for Ted Williams"]'
+    )!
+    await act(async () => {
+      wheel.dispatchEvent(
+        new window.KeyboardEvent('keydown', {
+          key: 'ArrowRight',
+          bubbles: true
+        })
+      )
+    })
+    await pause()
+    expect(f.calls.at(-1)?.[1]).deep.eq(['league', 'sat', 'ted', 'arm', 3, 1])
+    await close!()
+    await f.mount('results')
+    await click('Assessor ratings for Ted Williams')
+    const toggle = document.querySelector(
+      '[aria-label="Included rating for Cal Ripken"]'
+    )!
+    await act(async () => {
+      nativeProp<(v: boolean) => void>(toggle, 'onValueChange')(false)
+    })
+    expect(f.calls.at(-1)?.[1]).deep.eq([
+      'league',
+      'sat',
+      'ted',
+      'cal',
+      false,
+      0
+    ])
+  })
+})
