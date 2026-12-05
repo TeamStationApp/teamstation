@@ -299,6 +299,29 @@ export class ChatMemory {
     return this.conversations.get(conversationId)
   }
 
+  /** Keep cached ciphertext and visibility boundaries when the device changes.
+   * Work still opening messages for the retired record holds the old room. */
+  resetDeviceHistory(): void {
+    for (const [id, state] of this.conversations) {
+      this.conversations.set(id, {
+        ...state,
+        envelopes: new MessageMap(state.envelopes),
+        opened: new MessageMap(),
+        epochs: new Map(state.epochs),
+        searchOnly:
+          state.searchOnly == null ? undefined : new Set(state.searchOnly),
+        pendingMentions: undefined,
+        boxesCursor: '0',
+        historyKeys: undefined,
+        historyDue: true,
+        historyError: false,
+        currentKeysMissing: false,
+        latestHasServerBox: false,
+        epochsSynced: false
+      })
+    }
+  }
+
   subscribe(listener: ChatEngineListener): () => void {
     this.listeners.add(listener)
     return () => {

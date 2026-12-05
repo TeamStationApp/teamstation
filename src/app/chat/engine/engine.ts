@@ -38,6 +38,7 @@ import {
   type EngineContext,
   isGone,
   KeyHolder,
+  sameKeyOwner,
   uncertainDelivery,
   UnconfirmedChatPost
 } from './context'
@@ -496,7 +497,17 @@ export class ChatEngine {
           this.options.store,
           enrolment.record,
           () => this.live,
-          () => {
+          (record, previous) => {
+            if (!sameKeyOwner(record, previous)) {
+              this.memory.resetDeviceHistory()
+              this.previewVersions.clear()
+              this.thumbnails.clear()
+              this.memory.blockRevision++
+              this.searchRows = []
+              this.memory.emit({ type: 'conversations' })
+              for (const conversationId of this.active.keys())
+                this.memory.emit({ type: 'conversation', conversationId })
+            }
             this.approvalsMayChange()
           }
         ),

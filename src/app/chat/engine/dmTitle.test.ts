@@ -10,6 +10,7 @@ import {
 } from '../../../common/api'
 import type { ChatContent } from '../../../common/chatContent'
 import { signEpoch, signPuk } from '../../../common/chatCrypto/chain'
+import { epochAad, hpkeSeal } from '../../../common/chatCrypto/hpke'
 import {
   newDeviceKeys,
   newIdentityKey,
@@ -24,7 +25,14 @@ import { HttpError } from '../../../common/errors'
 import type { ChatSocketEvent } from '../../../common/gameSocket'
 import { userIdOfGumbo, userIdOfValue } from '../../../common/userId'
 import { lstrings } from '../../locales/strings'
-import { b64, type ChatKeyStore, newRecord, withEpochKey } from '../keyRecord'
+import { searchCachedChats } from '../chatSearch'
+import {
+  b64,
+  type ChatKeyStore,
+  epochKeyOf,
+  newRecord,
+  withEpochKey
+} from '../keyRecord'
 import type { EngineContext } from './context'
 import { ChatEngine, dmTitle } from './engine'
 
@@ -854,6 +862,91 @@ describe('public chat engine list summaries', () => {
       await f.chat.idle()
     }
   })
+
+  for (const change of ['identity', 'device']) {
+    it(`withdraws search hits after replacing the ${change} until a history grant opens them again`, async () => {
+      const { chat, api, store, expected, latest } = previewFixture(false, true)
+      api.chatReads = async () => []
+      api.chatPins = async () => []
+      const matches = (): string[] =>
+        searchCachedChats(
+          chat.chatSearchSource().conversations,
+          expected
+        ).flatMap(hit => (hit.kind === 'message' ? [hit.messageId] : []))
+      try {
+        await chat.start(true)
+        await chat.open(conversationId)
+        await chat.idle()
+        expect(matches()).deep.equals([latest.id])
+
+        const original = (await store.load(me))!
+        const epochKey = epochKeyOf(original, conversationId, 1)!
+        const next = {
+          ...original,
+          identity:
+            change === 'identity'
+              ? { id: newIdentityId(), keys: newIdentityKey() }
+              : original.identity!,
+          deviceId: change === 'device' ? 'cdv_new' : original.deviceId,
+          device: change === 'device' ? newDeviceKeys() : original.device,
+          epochKeys: {}
+        }
+        await store.save(next)
+        const mine = await api.myChatKeys()
+        api.myChatKeys = async () => ({
+          ...mine,
+          deviceId: next.deviceId,
+          identity: {
+            ...mine.identity!,
+            id: next.identity.id,
+            publicKey: b64(next.identity.keys.publicKey)
+          }
+        })
+        const list = api.chatConversations
+        api.chatConversations = async (...args) => {
+          expect(matches()).deep.equals([])
+          return await list(...args)
+        }
+        await chat.start(true)
+        expect(matches()).deep.equals([])
+        expect(chat.view(conversationId)!.conversation.previewReadable).equals(
+          false
+        )
+        api.chatConversations = list
+
+        const epochs = api.chatEpochs
+        const grant = hpkeSeal(
+          'grant',
+          next.puks[0].keys.publicKey,
+          epochAad({
+            conversationId,
+            epoch: 1,
+            recipientUserId: me,
+            identityId: next.identity.id,
+            generation: 1
+          }),
+          epochKey
+        )
+        api.chatEpochs = async (...args) => ({
+          ...(await epochs(...args)),
+          boxes: [
+            {
+              epoch: 1,
+              pukGeneration: 1,
+              identityId: next.identity.id,
+              grantedByUserId: userIdOfGumbo(2),
+              box: b64(grant)
+            }
+          ]
+        })
+        await chat.refresh()
+        expect(matches()).deep.equals([latest.id])
+      } finally {
+        chat.stop()
+        await chat.idle()
+      }
+    })
+  }
 
   for (const reason of ['deviceRevoked', 'unknownDevice']) {
     it(`does not replace a ${reason} device while starting previews`, async () => {

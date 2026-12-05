@@ -142,7 +142,7 @@ export class KeyHolder {
             mentionScans: current.mentionScans
           }
         : next
-    this.changed?.(this.current)
+    this.changed?.(this.current, current)
     return this.current
   }
 
@@ -151,7 +151,10 @@ export class KeyHolder {
     private current: ChatKeyRecord,
     private readonly live: () => boolean = () => true,
     /** Told of each record saved or taken, once it is the current one. */
-    private readonly changed?: (record: ChatKeyRecord) => void
+    private readonly changed?: (
+      record: ChatKeyRecord,
+      previous: ChatKeyRecord
+    ) => void
   ) {}
 
   get record(): ChatKeyRecord {
@@ -162,8 +165,11 @@ export class KeyHolder {
   async update(
     change: (record: ChatKeyRecord) => ChatKeyRecord
   ): Promise<ChatKeyRecord> {
+    const owner = this.current
     const run = this.queue.then(async () => {
       const before = this.current
+      // A queued write may contain keys opened by the previous device.
+      if (!sameKeyOwner(owner, before)) throw new StaleChatSetupError()
       const next = change(before)
       if (next === this.current) return next
       if (!this.live()) throw new StaleChatSetupError()
@@ -197,8 +203,9 @@ export class KeyHolder {
         sameDevice() ? change(latest) : latest
       )
       if (sameDevice()) {
+        const previous = this.current
         this.current = { ...this.current, ...next }
-        this.changed?.(this.current)
+        this.changed?.(this.current, previous)
       }
     })
     this.mentionQueue = run.catch(() => undefined)
@@ -214,6 +221,14 @@ export class KeyHolder {
     this.queue = run.catch(() => undefined)
     return await run
   }
+}
+
+export function sameKeyOwner(a: ChatKeyRecord, b: ChatKeyRecord): boolean {
+  return (
+    a.userId === b.userId &&
+    a.deviceId === b.deviceId &&
+    a.identity?.id === b.identity?.id
+  )
 }
 
 export interface EngineContext {
