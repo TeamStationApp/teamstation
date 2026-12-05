@@ -1,6 +1,10 @@
 import type { TessChange, TessScreen } from '../../common/api'
 import { badRequest, HttpError, tooLarge } from '../../common/errors'
-import { ownedAttachments, pruneAttachments } from './attachments'
+import {
+  ownedAttachments,
+  pendingRegistrationPages,
+  pruneAttachments
+} from './attachments'
 import {
   expirePendingChanges,
   restoreExpiredChanges,
@@ -353,10 +357,13 @@ async function buildRequest(
     extra == null
       ? conversation.messages
       : [...conversation.messages, { role: 'user' as const, content: extra }]
+  const summary = conversation.summary
+  const resume =
+    summary == null ? '' : await pendingRegistrationPages(deps.db, userId)
   return {
     system,
     messages: requestMessages(
-      conversation.summary,
+      resume === '' ? summary : summary + '\n' + resume,
       messages,
       await attachmentsById(deps.db, userId, attachmentIdsOf(messages))
     ),
