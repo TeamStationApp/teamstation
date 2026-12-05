@@ -8,6 +8,7 @@ import type {
   ChatMessage,
   ChatRead
 } from '../../../common/api'
+import { isChatAgeRefusal } from '../../../common/errors'
 import type { MentionRank } from '../keyRecord'
 import type { Opened } from './decrypt'
 
@@ -174,7 +175,8 @@ export function newConversationState(
 export class ChatMemory {
   constructor(
     private readonly refreshRoster?: (state: ConversationState) => void,
-    private readonly tracksSearch?: () => boolean
+    private readonly tracksSearch?: () => boolean,
+    private readonly onAccessRefused?: () => void
   ) {}
 
   blocks: ChatBlock[] = []
@@ -184,6 +186,10 @@ export class ChatMemory {
   readonly refused = new Map<string, number>()
   acceptedList = 0
   listAccessDenied = false
+  /** A refusal or a subsequent fresh list supersedes outstanding access checks. */
+  accessBarrier = 0
+  /** A subscribed document client orders refusals against its own network list reads. */
+  observingAccessRefusals?: () => boolean
 
   /** In the server's order. */
   readonly conversations = new Map<string, ConversationState>()
@@ -200,6 +206,29 @@ export class ChatMemory {
   tick(): number {
     this.ticks += 1
     return this.ticks
+  }
+
+  /** A refusal from any room retires the whole decrypted list immediately. */
+  refuseAccess(started = this.tick()): void {
+    if (started < this.accessBarrier) return
+    this.acceptedList = this.tick()
+    this.accessBarrier = this.acceptedList
+    this.listAccessDenied = true
+    this.setList([])
+    this.onAccessRefused?.()
+    this.emit({ type: 'conversations' })
+  }
+
+  /** Roster and history endpoints can be the first to report an account age change. */
+  async authorizedRead<T>(read: Promise<T>): Promise<T> {
+    const started = this.tick()
+    try {
+      return await read
+    } catch (error) {
+      if (isChatAgeRefusal(error) && this.observingAccessRefusals?.() !== true)
+        this.refuseAccess(started)
+      throw error
+    }
   }
 
   private readonly listeners = new Set<ChatEngineListener>()

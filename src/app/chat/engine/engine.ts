@@ -320,7 +320,15 @@ export class ChatEngine {
       this.discardRoster(state)
       this.want(state.summary.id, ['members'])
     },
-    () => this.options.trackGroupMentions === true
+    () => this.options.trackGroupMentions === true,
+    () => {
+      this.searchPolicyFailed = true
+      this.searchRows = []
+      this.previewVersions.clear()
+      this.personalPins.clear()
+      this.pendingAlerts.clear()
+      this.alertedSeq.clear()
+    }
   )
 
   private readonly options: ChatEngineOptions
@@ -357,6 +365,7 @@ export class ChatEngine {
   private stopped = false
   private existingOnly = false
   private blockPolicyPending = false
+  private blockPolicyGeneration = 0
   private searchPolicyFailed = false
   private readonly searchDirectory = new SearchMembers(
     state =>
@@ -364,7 +373,8 @@ export class ChatEngine {
       !this.blockPolicyPending &&
       state.searchMembershipPending !== true &&
       this.memory.state(state.summary.id) === state,
-    async id => await this.options.client.chatMembers(id),
+    async id =>
+      await this.memory.authorizedRead(this.options.client.chatMembers(id)),
     state => {
       this.forgetConversation(state.summary.id)
     },
@@ -429,10 +439,26 @@ export class ChatEngine {
    */
   listen(): () => void {
     const socket = this.options.socket
-    if (socket == null || this.unlisten != null) return () => {}
-    const stop = socket.onChat(event => {
+    if (this.unlisten != null) return () => {}
+    const stopAccess = this.options.client.onChatAccessRefused?.(
+      this.options.userId,
+      () => {
+        if (this.live) this.memory.refuseAccess()
+      }
+    )
+    if (stopAccess != null)
+      this.memory.observingAccessRefusals = () =>
+        this.options.client.cacheUser === this.options.userId
+    // Keep the access listener disposable even if the platform has no live socket.
+    this.unlisten = stopAccess
+    const stopSocket = socket?.onChat(event => {
       this.hint(event)
     })
+    const stop = (): void => {
+      this.memory.observingAccessRefusals = undefined
+      stopAccess?.()
+      stopSocket?.()
+    }
     this.unlisten = stop
     return () => {
       if (this.unlisten !== stop) return
@@ -534,9 +560,13 @@ export class ChatEngine {
     return this.memory.blockedUserIds.has(userId)
   }
 
-  private applyBlocks(blocks: ChatBlock[]): void {
-    if (!this.live) return
-    this.blockPolicyPending = false
+  private applyBlocks(
+    blocks: ChatBlock[],
+    generation = this.blockPolicyGeneration,
+    confirmsPolicy = true
+  ): void {
+    if (!this.live || generation !== this.blockPolicyGeneration) return
+    if (confirmsPolicy) this.blockPolicyPending = false
     const ids = new Set(blocks.flatMap(block => block.userIds))
     const changed =
       ids.size !== this.memory.blockedUserIds.size ||
@@ -595,7 +625,11 @@ export class ChatEngine {
     await this.serial('blocks', async () => {
       const write = this.options.client.setChatBlock
       if (write == null) throw new Error('Blocking is unavailable')
-      this.applyBlocks(await write.call(this.options.client, userId, blocked))
+      const generation = this.blockPolicyGeneration
+      this.applyBlocks(
+        await write.call(this.options.client, userId, blocked),
+        generation
+      )
     })
     await this.refresh()
   }
@@ -631,20 +665,34 @@ export class ChatEngine {
   private async readListAndActive(
     history: boolean
   ): Promise<ConversationListItem[]> {
-    await this.serial('blocks', async () => {
-      const blocks = await this.options.client.chatBlocks?.()
-      if (blocks != null) this.applyBlocks(blocks)
+    const currentPolicy = await this.serial('blocks', async () => {
+      const generation = this.blockPolicyGeneration
+      let blocks: ChatBlock[] | undefined
+      try {
+        blocks = await this.options.client.chatBlocks?.()
+      } catch (error) {
+        if (generation !== this.blockPolicyGeneration) return false
+        throw error
+      }
+      if (generation !== this.blockPolicyGeneration) return false
+      if (blocks != null) this.applyBlocks(blocks, generation)
       else this.blockPolicyPending = false
+      return true
     })
+    if (!currentPolicy)
+      return this.memory.listed
+        ? this.conversations()
+        : await this.readListAndActive(history)
     await this.serial('list', async () => {
       await syncList(
         { client: this.options.client, memory: this.memory },
         history
       )
       if (this.options.trackGroupMentions === true) {
-        this.searchPolicyFailed = [...this.memory.conversations.values()].some(
-          state => state.searchMembershipPending === true
-        )
+        if (!this.blockPolicyPending && !this.memory.listAccessDenied)
+          this.searchPolicyFailed = [
+            ...this.memory.conversations.values()
+          ].some(state => state.searchMembershipPending === true)
         for (const state of this.memory.conversations.values()) {
           if (state.searchMessagesPending !== true) continue
           if (
@@ -669,8 +717,8 @@ export class ChatEngine {
         ) {
           const revision = state.memberRevision
           try {
-            const current = await this.options.client.chatMembers(
-              state.summary.id
+            const current = await this.memory.authorizedRead(
+              this.options.client.chatMembers(state.summary.id)
             )
             if (
               revision === state.memberRevision &&
@@ -705,11 +753,13 @@ export class ChatEngine {
           const through = Math.max(...pending)
           const limit = this.options.pageSize ?? 100
           while (after < through) {
-            const page = await this.options.client.chatMessages(id, {
-              after,
-              before: through + 1,
-              limit
-            })
+            const page = await this.memory.authorizedRead(
+              this.options.client.chatMessages(id, {
+                after,
+                before: through + 1,
+                limit
+              })
+            )
             if (this.stopped || this.memory.state(id) !== state) return
             this.announcePost(id, page)
             const next = page.at(-1)?.seq
@@ -2073,6 +2123,7 @@ export class ChatEngine {
       })
     )
     return await this.serial('blocks', async () => {
+      const generation = this.blockPolicyGeneration
       const result = await ctx.client.reportChatMessage({
         messageId,
         plaintext: originalReportContent(plaintext),
@@ -2083,16 +2134,20 @@ export class ChatEngine {
         if (result.blockedUserIds == null) {
           this.awaitBlockPolicy()
         } else {
-          this.applyBlocks([
-            ...this.memory.blocks,
-            {
-              userId: envelope.senderUserId,
-              userIds: result.blockedUserIds,
-              shortName: shown.senderName ?? '',
-              avatarUrl: null,
-              createdAt: new Date(this.now).toISOString()
-            }
-          ])
+          this.applyBlocks(
+            [
+              ...this.memory.blocks,
+              {
+                userId: envelope.senderUserId,
+                userIds: result.blockedUserIds,
+                shortName: shown.senderName ?? '',
+                avatarUrl: null,
+                createdAt: new Date(this.now).toISOString()
+              }
+            ],
+            generation,
+            false
+          )
         }
         this.relist()
       }
@@ -2659,6 +2714,7 @@ export class ChatEngine {
 
   private awaitBlockPolicy(): void {
     if (this.options.client.chatBlocks == null) return
+    this.blockPolicyGeneration += 1
     this.blockPolicyPending = true
     this.searchPolicyFailed = false
     for (const conversationId of this.memory.conversations.keys())

@@ -14,6 +14,7 @@ import type { ChatMemory } from './store'
 /** Every API call the engine makes. */
 export type ChatEngineClient = ChatKeysClient & {
   readonly cacheUser?: string
+  onChatAccessRefused?: (userId: string, listener: () => void) => () => void
   cachedChatPageRevision?: (
     userId: string,
     conversationId: string

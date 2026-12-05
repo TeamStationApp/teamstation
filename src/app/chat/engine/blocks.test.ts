@@ -197,6 +197,84 @@ describe('client personal blocking', () => {
     await pending
     expect(f.engine.isBlocked(peer)).equals(true)
   })
+  for (const staleOutcome of ['resolved', 'rejected'])
+    it(
+      'keeps search closed after a block hint overtakes a ' +
+        staleOutcome +
+        ' block read and the new read fails',
+      async () => {
+        const f = fixture(true)
+        await f.engine.refresh()
+        const state = f.memory.state('cnv_1')!
+        const message = envelope(1, peer)
+        state.envelopes.set(1, message)
+        state.opened.set(message.id, {
+          status: 'ok',
+          replacedIdentity: false,
+          content: {
+            type: 'text',
+            body: 'Practice',
+            mentions: [],
+            attachments: []
+          }
+        })
+        const matches = (): number =>
+          searchCachedChats(
+            f.engine.chatSearchSource().conversations,
+            'Practice'
+          ).length
+        const oldStarted = deferred<boolean>()
+        const old = deferred<ChatBlock[]>()
+        const currentStarted = deferred<boolean>()
+        const current = deferred<boolean>()
+        f.client.chatBlocks = async () => {
+          oldStarted.resolve(true)
+          const rows = await old.promise
+          if (staleOutcome === 'rejected')
+            throw new Error('Old policy unavailable')
+          return rows
+        }
+        try {
+          expect(matches()).equals(1)
+          const pending = f.engine.refresh()
+          await oldStarted.promise
+          f.client.chatBlocks = async () => {
+            currentStarted.resolve(true)
+            await current.promise
+            throw new HttpError('offline', 'Disconnected')
+          }
+          const internal = f.engine as unknown as {
+            hint: (event: { type: 'chatUser'; kind: 'blocks' }) => void
+          }
+          internal.hint({ type: 'chatUser', kind: 'blocks' })
+          expect(matches()).equals(0)
+          old.resolve([])
+          await currentStarted.promise
+          await pending
+          expect(f.engine.chatSearchSource()).deep.equals({
+            conversations: [],
+            loading: true,
+            failed: false
+          })
+          current.resolve(true)
+          await f.engine.idle()
+          expect(f.engine.chatSearchSource()).deep.equals({
+            conversations: [],
+            loading: false,
+            failed: true
+          })
+          f.client.chatBlocks = async () => [block]
+          await f.engine.refresh()
+          expect(f.engine.isBlocked(peer)).equals(true)
+          expect(matches()).equals(0)
+        } finally {
+          old.resolve([])
+          current.resolve(true)
+          f.engine.stop()
+        }
+      }
+    )
+
   it('purges cached plaintext, pins and typing while retaining moderator deletion metadata', async () => {
     const f = fixture()
     await f.engine.refresh()
@@ -721,6 +799,139 @@ describe('web chat cached search source', () => {
       expect(f.engine.chatSearchSource().conversations).length(1)
       expect(f.memory.state(room.id)).not.equals(state)
       expect(matches()).equals(0)
+    } finally {
+      f.engine.stop()
+    }
+  })
+
+  for (const endpoint of ['history', 'search roster'] as const)
+    it(
+      'retires all decrypted rooms immediately on an age refusal from ' +
+        endpoint,
+      async () => {
+        const f = fixture(true)
+        const [room] = await f.client.chatConversations()
+        const rooms = [room, { ...room, id: 'cnv_other' }]
+        installContext(f)
+        f.memory.setList(rooms)
+        for (const [id, state] of f.memory.conversations) {
+          state.synced = true
+          state.hasEarlier = true
+          state.oldestSeq = 8
+          const row = { ...envelope(8, peer), conversationId: id }
+          state.envelopes.set(row.seq, row)
+          state.opened.set(row.id, {
+            status: 'ok',
+            replacedIdentity: false,
+            content: {
+              type: 'text',
+              body: 'Team notes',
+              mentions: [],
+              attachments: []
+            }
+          })
+        }
+        const matches = (): number =>
+          searchCachedChats(
+            f.engine.chatSearchSource().conversations,
+            'Team notes'
+          ).length
+        const oldList = deferred<ChatConversation[]>()
+        f.client.chatConversations = async () => await oldList.promise
+        const list = syncList({ client: f.client, memory: f.memory })
+        const late = deferred<boolean>()
+        const lateStarted = deferred<boolean>()
+        const error = new HttpError('forbidden', 'Chat age restriction', {
+          reason: endpoint === 'history' ? 'underAge' : 'ageRequired'
+        })
+        f.client.chatMessages = async id => {
+          if (id === 'cnv_other') {
+            lateStarted.resolve(true)
+            await late.promise
+          }
+          throw error
+        }
+        const delayed = f.engine
+          .loadEarlier('cnv_other')
+          .catch((e: unknown) => e)
+        await lateStarted.promise
+        const refused = deferred<boolean>()
+        const unsubscribe = f.engine.subscribe(event => {
+          if (
+            event.type === 'conversations' &&
+            f.engine.conversations().length === 0
+          )
+            refused.resolve(true)
+        })
+        try {
+          expect(matches()).equals(2)
+          if (endpoint === 'history') {
+            expect(
+              await f.engine.loadEarlier(room.id).catch((e: unknown) => e)
+            ).equals(error)
+          } else {
+            f.client.chatMembers = async () => {
+              throw error
+            }
+            f.engine.prepareSearchMembers()
+          }
+          await refused.promise
+          oldList.resolve(rooms)
+          await list
+          expect(matches()).equals(0)
+          expect(f.engine.view(room.id)).equals(undefined)
+          expect(f.engine.view('cnv_other')).equals(undefined)
+          expect(f.engine.chatSearchSource()).deep.equals({
+            conversations: [],
+            loading: false,
+            failed: true
+          })
+          f.client.chatConversations = async fresh => {
+            expect(fresh).equals(true)
+            return rooms
+          }
+          await f.engine.refresh()
+          late.resolve(true)
+          expect(await delayed).equals(error)
+          expect(f.engine.chatSearchSource().conversations).length(2)
+          expect(matches()).equals(0)
+        } finally {
+          oldList.resolve(rooms)
+          late.resolve(true)
+          unsubscribe()
+          f.engine.stop()
+        }
+      }
+    )
+
+  it('observes a refusal from a chat request outside the engine until it stops listening', async () => {
+    const f = fixture(true)
+    const [room] = await f.client.chatConversations()
+    const client = testCachingClient({
+      userId: me,
+      fetch: async () =>
+        new Response(
+          JSON.stringify({
+            code: 'forbidden',
+            message: 'Chat age restriction',
+            details: { reason: 'ageRequired' }
+          }),
+          { status: 403, headers: { 'content-type': 'application/json' } }
+        )
+    })
+    const options = (
+      f.engine as unknown as { options: { client: TeamStationClient } }
+    ).options
+    options.client = client
+    const stop = f.engine.listen()
+    try {
+      f.memory.setList([room])
+      await client.chatReads(room.id).catch(() => undefined)
+      expect(f.engine.view(room.id)).equals(undefined)
+      stop()
+      f.memory.setList([room])
+      await client.chatReads(room.id).catch(() => undefined)
+      expect(f.engine.view(room.id)).not.equals(undefined)
     } finally {
       f.engine.stop()
     }

@@ -1,5 +1,5 @@
 import type { ChatMessage } from '../../../common/api'
-import { HttpError } from '../../../common/errors'
+import { HttpError, isChatAgeRefusal } from '../../../common/errors'
 import { epochKeyOf, type MentionRank } from '../keyRecord'
 import { ChatEngineError, type EngineContext, isGone } from './context'
 import {
@@ -17,6 +17,14 @@ import type { ConversationState } from './store'
  * members and its read cursors. What arrives is checked and opened by
  * `decrypt.ts`, and kept in memory (`store.ts`).
  */
+
+/** The same age restriction applies to every history page, including sparse changes. */
+async function readMessagePage(
+  ctx: EngineContext,
+  ...args: Parameters<EngineContext['client']['chatMessages']>
+): Promise<ChatMessage[]> {
+  return await ctx.memory.authorizedRead(ctx.client.chatMessages(...args))
+}
 
 /** Reads the chat list again. */
 export async function syncList(
@@ -51,13 +59,12 @@ export async function syncList(
       if (
         request >= ctx.memory.acceptedList &&
         error instanceof HttpError &&
-        (error.code === 'forbidden' || error.code === 'unauthorized')
+        (error.code === 'unauthorized' ||
+          (error.code === 'forbidden' &&
+            ctx.memory.observingAccessRefusals?.() !== true))
       ) {
         // A list already in flight when the refusal arrived cannot readmit the viewer.
-        ctx.memory.acceptedList = ctx.memory.tick()
-        ctx.memory.listAccessDenied = true
-        ctx.memory.setList([])
-        ctx.memory.emit({ type: 'conversations' })
+        ctx.memory.refuseAccess(request)
       }
       throw error
     })
@@ -71,6 +78,8 @@ export async function syncList(
       state.searchMembershipPending = false
   }
   ctx.memory.acceptedList = request
+  if (confirmed || ctx.client.cacheUser == null)
+    ctx.memory.accessBarrier = request
   ctx.memory.listAccessDenied = false
   ctx.memory.setList(
     list.filter(chat => {
@@ -612,7 +621,8 @@ export async function syncMentionRanks(
   const through = state.summary.lastSeq
   if (after >= through) return false
   while (after < through && current()) {
-    const page = await ctx.client.chatMessages(
+    const page = await readMessagePage(
+      ctx,
       id,
       {
         after,
@@ -693,12 +703,14 @@ export async function syncSparseChanges(
     }
     const page =
       ctx.client.readChatHistoryChanges != null
-        ? await ctx.client.readChatHistoryChanges(
-            id,
-            query,
-            chatHistoryVisibility(ctx, state)
+        ? await ctx.memory.authorizedRead(
+            ctx.client.readChatHistoryChanges(
+              id,
+              query,
+              chatHistoryVisibility(ctx, state)
+            )
           )
-        : await ctx.client.chatMessages(id, query, true)
+        : await readMessagePage(ctx, id, query, true)
     // A confirmation may supply authoritative edits and removals without
     // adding new originals outside the pages already saved for this viewer.
     await restoreSearchPages(
@@ -738,7 +750,8 @@ export async function syncMessages(
   let arrived = 0
   const revision = ctx.memory.blockRevision
   if (!state.synced) {
-    const page = await ctx.client.chatMessages(
+    const page = await readMessagePage(
+      ctx,
       conversationId,
       {
         before:
@@ -760,7 +773,8 @@ export async function syncMessages(
       state.oldestSeq > state.blockHistoryFloor &&
       state.hasEarlier
     ) {
-      const older = await ctx.client.chatMessages(
+      const older = await readMessagePage(
+        ctx,
         conversationId,
         {
           before: state.oldestSeq,
@@ -778,7 +792,8 @@ export async function syncMessages(
     state.synced = true
   }
   for (;;) {
-    const page = await ctx.client.chatMessages(
+    const page = await readMessagePage(
+      ctx,
       conversationId,
       {
         after: state.newestSeq,
@@ -817,7 +832,7 @@ export async function loadEarlier(
   const before = window?.first ?? state.oldestSeq
   if (!(window?.hasEarlier ?? state.hasEarlier) || before == null) return 0
   const revision = ctx.memory.blockRevision
-  const page = await ctx.client.chatMessages(conversationId, {
+  const page = await readMessagePage(ctx, conversationId, {
     before,
     limit: ctx.pageSize
   })
@@ -850,7 +865,9 @@ export async function syncMembers(
       revision === state.memberRevision &&
       ctx.memory.state(conversationId) === state
     try {
-      const members = await ctx.client.chatMembers(conversationId)
+      const members = await ctx.memory.authorizedRead(
+        ctx.client.chatMembers(conversationId)
+      )
       if (current()) {
         for (const member of members) {
           if (member.identityKey != null)
@@ -862,7 +879,7 @@ export async function syncMembers(
         }
       }
     } catch (error) {
-      if (current()) throw error
+      if (current() || isChatAgeRefusal(error)) throw error
     }
     // Never report success with a retired or missing roster to epoch rotation.
     const next = ctx.memory.state(conversationId)

@@ -21,7 +21,7 @@ import {
   type SwapSidesAnswer,
   TeamStationClient
 } from '../../common/api'
-import { HttpError } from '../../common/errors'
+import { HttpError, isChatAgeRefusal } from '../../common/errors'
 import type { GameSocket } from '../../common/gameSocket'
 import type { StoredGame } from '../../common/scoring/session'
 import type { SwapDocumentsEffect } from '../../common/scoring/swapDocuments'
@@ -89,6 +89,11 @@ import {
   windowName
 } from './scheduleReads'
 import { whenBack } from './whenBack'
+
+interface CachedRequestOptions extends RequestOptions {
+  chatChanges?: ChatMessagePage
+  chatVisibility?: string
+}
 
 /** One person's file, open or opening. */
 interface Opened {
@@ -377,6 +382,10 @@ export class CachingClient extends TeamStationClient {
   private readonly deleteCache: (userId: string) => Promise<void>
   private readonly cacheCleanups = new Map<string, Promise<void>>()
   private opened: Opened | undefined
+  private readonly chatRefusals = new Set<{
+    userId: string
+    listener: () => void
+  }>()
 
   /**
    * The stored answers whose read behind them did not reach the server,
@@ -533,6 +542,15 @@ export class CachingClient extends TeamStationClient {
       },
       ...options.outbox
     })
+  }
+
+  /** Notify a viewer's open chat engines before an account-wide denial clears the disk cache. */
+  onChatAccessRefused(userId: string, listener: () => void): () => void {
+    const entry = { userId, listener }
+    this.chatRefusals.add(entry)
+    return () => {
+      this.chatRefusals.delete(entry)
+    }
   }
 
   /** The queue as it stands: how many writes, and which games are held. */
@@ -1217,7 +1235,7 @@ export class CachingClient extends TeamStationClient {
    * queued write still holds, and returned.
    */
   async serverRead(path: string): Promise<unknown> {
-    if (path === '/chat/conversations' || chatPageRoom(path) != null)
+    if (path.startsWith('/chat/'))
       return await this.request('GET', path, asRaw, undefined, {
         fromServer: true
       })
@@ -1246,10 +1264,50 @@ export class CachingClient extends TeamStationClient {
     path: string,
     cleaner: Cleaner<T>,
     body?: unknown,
-    options?: RequestOptions & {
-      chatChanges?: ChatMessagePage
-      chatVisibility?: string
+    options?: CachedRequestOptions
+  ): Promise<T> {
+    const opened = this.owned
+    if (opened == null || !path.startsWith('/chat/'))
+      return await this.requestFromCache(method, path, cleaner, body, options)
+    const ownerToken = this.token
+    const start = opened.chats.start()
+    try {
+      return await this.requestFromCache(method, path, cleaner, body, options)
+    } catch (error) {
+      const listRefusal =
+        path === '/chat/conversations' &&
+        error instanceof HttpError &&
+        error.code === 'forbidden'
+      if (
+        (listRefusal || isChatAgeRefusal(error)) &&
+        this.owned === opened &&
+        this.token === ownerToken &&
+        opened.chats.refuseAll(start)
+      ) {
+        for (const entry of this.chatRefusals) {
+          if (entry.userId !== opened.userId) continue
+          try {
+            entry.listener()
+          } catch {
+            // A retired screen cannot prevent other screens or the cache from clearing.
+          }
+        }
+        try {
+          await (await opened.store)?.forgetChats?.()
+        } catch {
+          // The refusal still takes effect in this session if storage fails.
+        }
+      }
+      throw error
     }
+  }
+
+  private async requestFromCache<T>(
+    method: string,
+    path: string,
+    cleaner: Cleaner<T>,
+    body?: unknown,
+    options?: CachedRequestOptions
   ): Promise<T> {
     const opened = this.owned
     // A roster player, a lineup, a live play and a game-only player's
@@ -1479,18 +1537,13 @@ export class CachingClient extends TeamStationClient {
       requirePageAccess()
       // The server says the record is gone, or no longer this person's: so
       // is the phone's copy, unless a queued write still holds it.
+      if (
+        (room != null && isChatAgeRefusal(error)) ||
+        (list && error instanceof HttpError && error.code === 'forbidden')
+      )
+        throw error
       if (isGone(error)) {
-        if (list && error instanceof HttpError && error.code === 'forbidden') {
-          if (opened.chats.refuseAll(start)) {
-            try {
-              await (await opened.store)?.forgetChats?.()
-            } catch {
-              // The refusal still takes effect in this session if storage fails.
-            }
-          }
-          throw error
-        } else if (room != null)
-          await this.noteChatAccessRefused(opened.userId, room)
+        if (room != null) await this.noteChatAccessRefused(opened.userId, room)
         else await this.forgetIn(opened.store, key)
       }
       if (options?.fromServer === true) throw error

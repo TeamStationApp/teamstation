@@ -679,6 +679,76 @@ describe('CachingClient', function () {
     expect(await client.chatMessages(room)).deep.equals([post(3)])
   })
 
+  for (const [collection, reason] of [
+    ['messages', 'underAge'],
+    ['members', 'ageRequired']
+  ]) {
+    it(
+      'purges other conversations when ' +
+        collection +
+        ' receives a chat-wide ' +
+        reason +
+        ' refusal',
+      async () => {
+        const room = 'cnv_practice'
+        const list = '/chat/conversations'
+        const path = list + '/' + room + '/messages'
+        const denied = list + '/cnv_other/' + collection
+        const owner = 'usr_viewer'
+        const routes: Record<string, Answer> = {
+          [list]: { body: [{ id: room }, { id: 'cnv_other' }] },
+          [path]: { body: [post(1)] },
+          [denied]: {
+            status: 403,
+            body: {
+              code: 'forbidden',
+              message: 'Chat unavailable',
+              details: { reason }
+            }
+          }
+        }
+        const net = server(routes)
+        const client = clientOf(net.fetch)
+        client.openFor(owner)
+        await rawRead(client, list)
+        await client.chatMessages(room)
+        const notified: string[] = []
+        client.onChatAccessRefused('usr_neighbor', () =>
+          notified.push('neighbor')
+        )
+        const retire = client.onChatAccessRefused(owner, () =>
+          notified.push('retired')
+        )
+        retire()
+        client.onChatAccessRefused(owner, () => {
+          throw Error('Retired screen')
+        })
+        client.onChatAccessRefused(owner, () => notified.push('viewer'))
+        const refusal =
+          collection === 'messages'
+            ? client.chatMessages('cnv_other')
+            : client.chatMembers('cnv_other')
+        await refusal.then(
+          () => expect.fail('Expected age refusal'),
+          (error: unknown) => expect(error).property('code', 'forbidden')
+        )
+        expect(await client.cachedChatMessages(owner, room)).deep.equals([])
+        expect(notified).deep.equals(['viewer'])
+        net.offline = true
+        const reopened = clientOf(net.fetch)
+        reopened.openFor(owner)
+        expect(await reopened.cachedChatMessages(owner, room)).deep.equals([])
+        await rawRead(reopened, list).then(
+          () => expect.fail('Unexpected offline list'),
+          (error: unknown) => expect(error).property('code', 'offline')
+        )
+        net.offline = false
+        await client.serverRead(list)
+        expect(await client.chatMessages(room)).deep.equals([post(1)])
+      }
+    )
+  }
+
   it('removes an unreadable stored membership list when a room is refused', async () => {
     const owner = 'usr_1'
     const path = '/chat/conversations'
