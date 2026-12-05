@@ -56,10 +56,15 @@ async function field(ctx: HarnessContext, narrow: boolean): Promise<void> {
     await ctx.signIn('uma', m)
     await openInApp(m, appId, appLink(path))
   }
-  await m.assertVisible({
-    text: 'Your progress · 0 of 1 player rated by you',
-    timeout: 15000
-  })
+  await ctx.checkpoint(
+    'assigned-player',
+    {
+      expect: [
+        { text: 'Your progress · 0 of 1 player rated by you', timeout: 15000 }
+      ]
+    },
+    m
+  )
   await m.tapOn({ text: 'Start player assessments', timeout: 15000 })
   await m.assertVisible({ text: 'Rating station, Throwing' })
   if (web != null) {
@@ -84,26 +89,37 @@ async function field(ctx: HarnessContext, narrow: boolean): Promise<void> {
       const sheet = document.querySelector(
         '[data-testid="assessment-assessor-rows"]'
       )
-      return sheet?.textContent?.includes('Quick throw') === true
+      return (
+        sheet instanceof HTMLElement && sheet.innerText.includes('Quick throw')
+      )
     })
   }
   const sql = stackSql(ctx)
-  const until = Date.now() + 8000
-  let values: Array<Record<string, unknown>> = []
-  do {
-    values = (
-      await sql(
-        'select reading,note from assessment_entries where assessment_id=$1 order by rating_id',
-        [id]
-      )
-    ).rows
-    if (values.length === 2) break
-    await new Promise(resolve => setTimeout(resolve, 75))
-  } while (Date.now() < until)
-  expect(values).deep.equal([
-    { reading: 4, note: null },
-    { reading: null, note: 'Clean pickup\nQuick throw' }
-  ])
+  await ctx.checkpoint(
+    'recorded-rating-and-note',
+    {
+      expect: [{ text: 'Saved' }],
+      readBack: async () => {
+        const until = Date.now() + 8000
+        let values: Array<Record<string, unknown>> = []
+        do {
+          values = (
+            await sql(
+              'select reading,note from assessment_entries where assessment_id=$1 order by rating_id',
+              [id]
+            )
+          ).rows
+          if (values.length === 2) break
+          await new Promise(resolve => setTimeout(resolve, 75))
+        } while (Date.now() < until)
+        expect(values).deep.equal([
+          { reading: 4, note: null },
+          { reading: null, note: 'Clean pickup\nQuick throw' }
+        ])
+      }
+    },
+    m
+  )
   // Reopen the overview through its own navigation and inspect the authored sheet.
   if (web != null) await m.openLink({ link: ctx.stack.origin + path })
   else await openInApp(m, appId!, appLink(path))
@@ -150,7 +166,7 @@ export default defineHarness({
   costUsd: 0,
   minutes: 4,
   guards: [],
-  faults: [],
+  faults: ['api-500', 'api-hang', 'api-garbage', 'wrong-data', 'not-saved'],
   manual: false,
   scenarios: {
     'rate-and-reopen': async ctx => {
