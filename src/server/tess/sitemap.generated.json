@@ -728,6 +728,20 @@
       "settings": []
     },
     {
+      "name": "leagueAssessments",
+      "path": "/groups/league/:leagueId/assessments",
+      "title": "League assessments",
+      "tabs": [],
+      "settings": []
+    },
+    {
+      "name": "leagueDrafts",
+      "path": "/groups/league/:leagueId/drafts",
+      "title": "League drafts",
+      "tabs": [],
+      "settings": []
+    },
+    {
       "name": "leagueUmpires",
       "path": "/groups/league/:id/umpires",
       "title": "League umpires",

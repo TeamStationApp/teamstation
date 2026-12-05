@@ -3,7 +3,7 @@ import { Pressable, Text, View } from 'react-native'
 
 import { elevationFor } from '../theme/elevation'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
-import { Button } from './Button'
+import { ActionButton } from './ActionButton'
 
 export function AddEventCard({
   onPress,
@@ -19,11 +19,10 @@ export function AddEventCard({
   if (variant === 'game')
     return (
       <View style={styles.gameRow}>
-        <Button
+        <ActionButton
           label="Add Game"
           accessibilityLabel="Add Game"
           testID="add-game-button"
-          color={theme.scoreActionColor}
           onPress={onPress}
         />
       </View>
