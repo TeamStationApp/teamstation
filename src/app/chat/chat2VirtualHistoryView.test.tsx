@@ -1358,7 +1358,7 @@ describe('web chat search jump cancellation and retry', function () {
     expect(row('msg_102')).equals(null)
   })
 
-  it('opens the highlighted cached result when the conversation cannot refresh offline', async function () {
+  it('opens the highlighted cached result offline and clears it immediately if membership is lost', async function () {
     const state = fixture(view({ messages: history(45) }))
     const order = (): string[] => state.shown.messages.map(row => row.id)
     browserLayout(order)
@@ -1385,6 +1385,73 @@ describe('web chat search jump cancellation and retry', function () {
         ?.style.backgroundColor ?? '') !== ''
     await settle(highlighted)
     expect(highlighted()).equals(true)
+    // Start a reconnect, then lose membership before the outstanding open replies.
+    let release!: (result: ConversationView) => void
+    state.engine.open = async () =>
+      await new Promise(resolve => {
+        release = resolve
+      })
+    await act(async () => {
+      state.update(state.shown)
+      await wait()
+    })
+    expect(release).a('function')
+    state.engine.view = () => undefined
+    await act(async () => {
+      state.update(state.shown)
+      await wait()
+    })
+    expect(host!.textContent).contains('Chat could not be opened.')
+    expect(host!.textContent).not.contains('Practice note 121')
+    await act(async () => {
+      release(state.shown)
+      await wait()
+    })
+    expect(host!.textContent).not.contains('Practice note 121')
+    expect(owner.search.snapshot().jump).equals(undefined)
+  })
+
+  it('cancels a measuring message jump when the same chat title is selected', async function () {
+    const state = fixture(view({ messages: history(75) }))
+    const order = (): string[] => state.shown.messages.map(row => row.id)
+    browserLayout(order)
+    const owner = topZero()
+    await render(state.engine, owner, 'cnv_1', true)
+    const moves = scrollExtent(order)
+    const composer = host!.querySelector<HTMLElement>(
+      '[data-testid="chat-composer-band"]'
+    )!
+    let measurements = 0
+    composer.getBoundingClientRect = () => {
+      measurements++
+      return rect(0, 0)
+    }
+    await act(async () => {
+      owner.search.pick('cnv_1', 'msg_135')
+      await wait()
+    })
+    await settle(() => measurements > 0)
+    expect(measurements).greaterThan(0)
+    await act(async () => {
+      owner.search.pick('cnv_1')
+      await wait()
+    })
+    expect(
+      host!.querySelector('[data-testid="chat-history-jump-cancel"]')
+    ).equals(null)
+    const position = moves.length
+    composer.getBoundingClientRect = () => rect(VIEWPORT - 72, 72)
+    await act(async () => {
+      await wait(150)
+    })
+    expect(moves.slice(position)).deep.equals([])
+    expect(
+      host!.querySelector('[data-testid="chat-history-jump-retry"]')
+    ).equals(null)
+    expect(
+      host!.querySelector<HTMLElement>('[data-testid="chat-message-msg_135"]')
+        ?.style.backgroundColor ?? ''
+    ).equals('')
   })
   it('leaves browser search geometry unavailable to native views', function () {
     expect(nativeSearchOffset({}, {}, {})).equals(undefined)

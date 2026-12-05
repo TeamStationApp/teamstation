@@ -90,7 +90,7 @@ import {
   type MessageAction,
   typingNames
 } from './chatModel'
-import { ChatSearchSession } from './chatSearchSession'
+import { ChatSearchSession, type SearchJump } from './chatSearchSession'
 import { getChatStyles } from './chatStyles'
 import { ChatViewport, useChatViewport } from './ChatViewport'
 import {
@@ -524,6 +524,9 @@ export function ConversationScreen(
   const [searchClearance, setSearchClearance] = useState(0)
   const [highlight, setHighlight] = useState<string | undefined>(undefined)
   const jumpGeneration = useRef(0)
+  const searchOwner = useRef<
+    { request: SearchJump; generation: number } | undefined
+  >(undefined)
   const highlightTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
     undefined
   )
@@ -1731,6 +1734,11 @@ export function ConversationScreen(
     restoringAnchor.current = false
     restoreAnchorDirty.current = false
     const generation = ++jumpGeneration.current
+    const request = atWindowBottom ? searchSession.snapshot().jump : undefined
+    searchOwner.current = request == null ? undefined : { request, generation }
+    const superseded = (): boolean =>
+      generation !== jumpGeneration.current ||
+      (request != null && searchSession.snapshot().jump !== request)
     measuringJump.current = generation
     setPinsOpen(false)
     setError(undefined)
@@ -1742,19 +1750,16 @@ export function ConversationScreen(
         view: engine.view.bind(engine),
         loadEarlier: async () =>
           await loadOlder(
-            () =>
-              generation !== jumpGeneration.current ||
-              !mounted.current ||
-              !paneActive.current,
+            () => superseded() || !mounted.current || !paneActive.current,
             true
           )
       },
       conversationId,
       id,
-      () => generation !== jumpGeneration.current || props.active === false
+      () => superseded() || props.active === false
     )
       .then(async original => {
-        if (generation !== jumpGeneration.current) return
+        if (superseded()) return
         if (original?.status !== 'ok') {
           measuringJump.current = undefined
           setResolvingJump(false)
@@ -1769,6 +1774,7 @@ export function ConversationScreen(
           const revision = committed.current
           publishView(engine.view(conversationId))
           await waitForCommit(revision)
+          if (superseded()) return
         }
         // Measure the mounted row relative to scroll content. Paging resolves
         // before native/DOM layout, so wait for actual geometry, not a guessed delay.
@@ -1776,7 +1782,7 @@ export function ConversationScreen(
         prepend.current = undefined
         if (mounted.current) setMountedTarget(id)
         const cancelled = (): boolean =>
-          generation !== jumpGeneration.current ||
+          superseded() ||
           !mounted.current ||
           !paneActive.current ||
           engine.view(conversationId) == null
@@ -1843,7 +1849,7 @@ export function ConversationScreen(
         }, 1500)
       })
       .catch(() => {
-        if (generation === jumpGeneration.current) {
+        if (!superseded()) {
           measuringJump.current = undefined
           setMountedTarget(undefined)
           setResolvingJump(false)
@@ -1854,10 +1860,28 @@ export function ConversationScreen(
       })
   }
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (props.active === false || searchJump?.conversationId !== conversationId)
       return
     return () => {
+      if (
+        searchOwner.current?.request === searchJump &&
+        searchOwner.current.generation === jumpGeneration.current
+      ) {
+        searchOwner.current = undefined
+        jumpGeneration.current += 1
+        measuringJump.current = undefined
+        endJumpLanding(jumpLanding)
+        clearTimeout(highlightTimer.current)
+        setResolvingJump(false)
+        setMountedTarget(undefined)
+        setHighlight(undefined)
+        setJumpRetry(undefined)
+        setError(previous =>
+          previous === lstrings.chat_message_unavailable ? undefined : previous
+        )
+        setSearchClearance(0)
+      }
       searchSession.cancel(searchJump)
     }
   }, [conversationId, props.active, searchJump, searchSession])
@@ -2046,6 +2070,8 @@ export function ConversationScreen(
     let live = true
     let opened = false
     let opening = false
+    let hadView = false
+    let openGeneration = 0
     if (props.search != null) setSearchReady(undefined)
     let tries = 0
     setView(undefined)
@@ -2058,6 +2084,7 @@ export function ConversationScreen(
     const listed = (): void => {
       const known = engine.view(conversationId)
       if (known != null && live) {
+        hadView = true
         readRevision.current ??=
           known.conversation.preferences?.manualUnreadRevision ?? 0
         publishView(known)
@@ -2067,10 +2094,13 @@ export function ConversationScreen(
       if (opened || opening || !live) return
       listed()
       opening = true
+      const request = ++openGeneration
       tries += 1
       engine
         .open(conversationId, visit)
         .then(next => {
+          if (request !== openGeneration) return
+          hadView = true
           opened = true
           if (live) {
             if (props.search != null) setSearchReady(conversationId)
@@ -2086,7 +2116,7 @@ export function ConversationScreen(
           }
         })
         .catch((error: unknown) => {
-          if (!live) return
+          if (!live || request !== openGeneration) return
           const jump = props.search?.snapshot().jump
           if (
             jump?.conversationId === conversationId &&
@@ -2108,7 +2138,7 @@ export function ConversationScreen(
           } else if (tries >= OPEN_TRIES) setFailed(true)
         })
         .finally(() => {
-          opening = false
+          if (request === openGeneration) opening = false
         })
     }
     const unsubscribe = engine.subscribe(event => {
@@ -2119,12 +2149,24 @@ export function ConversationScreen(
           event.conversationId === conversationId) ||
         event.type === 'conversations'
       ) {
-        if (!opened) {
-          tryOpen()
-          return
-        }
         const next = engine.view(conversationId)
-        if (next != null) {
+        if (next == null && hadView) {
+          // A cached visit can lose authorization before open() ever succeeds.
+          openGeneration += 1
+          opening = false
+          opened = false
+          hadView = false
+          draftOwner.forgetAttention(conversationId)
+          attentionSession.current = undefined
+          setView(undefined)
+          setFailed(true)
+          setMenu(undefined)
+          setSearchReady(undefined)
+          const jump = props.search?.snapshot().jump
+          if (jump?.conversationId === conversationId)
+            props.search?.cancel(jump)
+        } else if (!opened) tryOpen()
+        else if (next != null) {
           const session = attentionSession.current
           if (
             foregroundHistory.current?.conversationId === conversationId &&
@@ -2136,12 +2178,6 @@ export function ConversationScreen(
             revealAttentionEarlier(session, next)
           }
           publishView(next)
-        } else {
-          draftOwner.forgetAttention(conversationId)
-          attentionSession.current = undefined
-          setView(undefined)
-          setFailed(true)
-          setMenu(undefined)
         }
       }
     })
