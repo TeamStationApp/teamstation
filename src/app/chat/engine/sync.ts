@@ -1,7 +1,13 @@
 import type { ChatMessage } from '../../../common/api'
-import { epochKeyOf } from '../keyRecord'
+import { epochKeyOf, type MentionRank, mergeMentionRanks } from '../keyRecord'
 import { ChatEngineError, type EngineContext, isGone } from './context'
-import { openEnvelope, openEpochKeys, pinCurrent, takeEpochs } from './decrypt'
+import {
+  type Opened,
+  openEnvelope,
+  openEpochKeys,
+  pinCurrent,
+  takeEpochs
+} from './decrypt'
 import type { ConversationState } from './store'
 
 /**
@@ -339,19 +345,186 @@ export async function openPending(
   }
   if (newest > state.epochsAfter) await syncEpochs(ctx, state.summary.id)
   let changed = 0
-  for (const envelope of state.envelopes.values()) {
-    const opened = state.opened.get(envelope.id)
-    if (
-      opened != null &&
-      opened.status !== 'locked' &&
-      opened.status !== 'lost'
-    )
-      continue
-    const next = await openEnvelope(ctx, state, envelope)
-    if (opened?.status !== next.status) changed += 1
-    if (state.envelopes.has(envelope.seq)) state.opened.set(envelope.id, next)
+  const mentions =
+    ctx.trackGroupMentions === true &&
+    state.summary.kind === 'dm' &&
+    state.summary.memberCount > 2
+      ? (state.pendingMentions ??= new Map())
+      : undefined
+  let complete = false
+  try {
+    for (const envelope of state.envelopes.values()) {
+      let next = state.opened.get(envelope.id)
+      if (next == null || next.status === 'locked' || next.status === 'lost') {
+        const was = next?.status
+        next = await openEnvelope(ctx, state, envelope)
+        if (was !== next.status) changed += 1
+        if (state.envelopes.get(envelope.seq) !== envelope) continue
+        state.opened.set(envelope.id, next)
+      }
+      if (mentions != null) observeMention(ctx, mentions, envelope, next)
+    }
+    complete = true
+  } finally {
+    if (mentions != null && mentions.size > 0) {
+      const work = flushMentions(ctx, state).catch((error: unknown) => {
+        ctx.memory.emit({ type: 'error', error })
+      })
+      // If another envelope failed, finish saving earlier verified mentions
+      // before the reader reports the error and its caller can leave the chat.
+      if (complete && ctx.detach != null) ctx.detach(work)
+      else await work
+    }
   }
   return changed
+}
+
+function observeMention(
+  ctx: EngineContext,
+  mentions: Map<string, MentionRank>,
+  envelope: ChatMessage,
+  next: Opened
+): void {
+  if (
+    next.status === 'ok' &&
+    next.content.type === 'text' &&
+    envelope.senderUserId !== ctx.userId &&
+    next.content.mentions.includes(ctx.userId) &&
+    (mentions.get(envelope.senderUserId)?.sentAt ?? '') < envelope.createdAt
+  ) {
+    mentions.set(envelope.senderUserId, {
+      id: envelope.id,
+      sentAt: envelope.createdAt
+    })
+  }
+}
+
+async function flushMentions(
+  ctx: EngineContext,
+  state: ConversationState,
+  current = () => ctx.memory.state(state.summary.id) === state
+): Promise<void> {
+  const pending = state.pendingMentions
+  if (pending == null || pending.size === 0) return
+  if (ctx.client.baseUrl == null) return
+  const scope = JSON.stringify([ctx.client.baseUrl, state.summary.id])
+  const discardSaved = (): void => {
+    const saved = ctx.keys.record.mentionRanks?.[scope]
+    for (const [sender, post] of pending) {
+      if ((saved?.[sender]?.sentAt ?? '') >= post.sentAt) pending.delete(sender)
+    }
+  }
+  discardSaved()
+  if (pending.size === 0) return
+  const batch = new Map(pending)
+  await ctx.keys.updateMentions(record =>
+    current() ? mergeMentionRanks(record, scope, batch) : record
+  )
+  // A membership check can skip the write. Keep verified ranks for the next scan.
+  discardSaved()
+}
+
+/** Scan the unseen interval, in pages. Only rank metadata survives each page.
+ * A change in membership visibility or blocks invalidates the scanned range.
+ * When a key arrives, restart at the earliest unreadable post it can open.
+ */
+export async function syncMentionRanks(
+  ctx: EngineContext,
+  state: ConversationState,
+  history: boolean
+): Promise<boolean> {
+  const id = state.summary.id
+  if (ctx.client.baseUrl == null || state.summary.lastSeq === 0) return false
+  const revision = ctx.memory.blockRevision
+  const current = (): boolean =>
+    ctx.live?.() !== false &&
+    ctx.memory.state(id) === state &&
+    ctx.memory.blockRevision === revision
+  if (!current()) return false
+  await flushMentions(ctx, state, current)
+  const scope = JSON.stringify([ctx.client.baseUrl, id])
+  const visibility = JSON.stringify([
+    state.summary.hiddenBefore,
+    [...ctx.memory.blockedUserIds].sort()
+  ])
+  const saved = ctx.keys.record.mentionScans?.[scope]
+  const previous = saved?.visibility === visibility ? saved : undefined
+  const pending = previous?.locked ?? {}
+  const locked: Record<string, number> = {}
+  if ((history || state.historyDue) && Object.keys(pending).length > 0) {
+    state.historyDue = true
+    await syncEpochs(ctx, id)
+  }
+  let after = previous?.through ?? 0
+  for (const [epoch, seq] of Object.entries(pending)) {
+    if (epochKeyOf(ctx.keys.record, id, Number(epoch)) != null) {
+      after = Math.min(after, seq - 1)
+    } else locked[epoch] = seq
+  }
+  const through = state.summary.lastSeq
+  if (after >= through) return false
+  while (after < through && current()) {
+    const page = await ctx.client.chatMessages(
+      id,
+      {
+        after,
+        before: through + 1,
+        limit: ctx.pageSize
+      },
+      true
+    )
+    if (!current()) return false
+    if (page.some(post => post.epoch > state.epochsAfter))
+      await syncEpochs(ctx, id)
+    const mentions = (state.pendingMentions ??= new Map())
+    try {
+      for (const post of page) {
+        if (!current()) return false
+        if (
+          post.kind !== 'post' ||
+          post.senderUserId === ctx.userId ||
+          ctx.memory.blockedUserIds.has(post.senderUserId)
+        )
+          continue
+        const opened = await openEnvelope(ctx, state, post)
+        if (!current()) return false
+        if (opened.status === 'locked' || opened.status === 'lost') {
+          locked[post.epoch] = Math.min(
+            post.seq,
+            locked[post.epoch] ?? post.seq
+          )
+        } else observeMention(ctx, mentions, post, opened)
+      }
+    } finally {
+      // A later identity read can fail after another sender's mention opened.
+      // Save earned ranks even then; only a complete scan advances its cursor.
+      if (current() && mentions.size > 0) {
+        ctx.memory.emit({ type: 'conversations' })
+        await flushMentions(ctx, state, current)
+      }
+    }
+    if (page.length < ctx.pageSize) break
+    const last = page[page.length - 1].seq
+    if (last <= after) throw new Error('Non-advancing mention history page')
+    after = last
+  }
+  if (!current()) return false
+  await ctx.keys.updateMentions(record =>
+    current()
+      ? {
+          ...record,
+          mentionScans: {
+            ...record.mentionScans,
+            [scope]: { through, locked, visibility }
+          }
+        }
+      : record
+  )
+  if (current() && Object.keys(locked).some(epoch => pending[epoch] == null)) {
+    state.historyDue = true
+    await syncEpochs(ctx, id)
+  }
+  return true
 }
 
 /**

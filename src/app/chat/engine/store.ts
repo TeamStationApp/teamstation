@@ -8,6 +8,7 @@ import type {
   ChatMessage,
   ChatRead
 } from '../../../common/api'
+import type { MentionRank } from '../keyRecord'
 import type { Opened } from './decrypt'
 
 /**
@@ -29,6 +30,8 @@ export interface ConversationState {
   summary: ChatConversation
   /** Current members, once read. */
   members: ChatMember[] | undefined
+  /** Readable observations still awaiting a successful device write. */
+  pendingMentions?: Map<string, MentionRank>
   /** Envelopes by `seq`. */
   envelopes: Map<number, ChatMessage>
   /** What each envelope opened to, by message id. */
@@ -160,7 +163,13 @@ export class ChatMemory {
     const kept = new Map(this.conversations)
     this.conversations.clear()
     for (const summary of list) {
-      const state = kept.get(summary.id) ?? newConversationState(summary)
+      const previous = kept.get(summary.id)
+      // A changed history cutoff invalidates every held page and in-flight read.
+      const retained =
+        previous?.summary.hiddenBefore === summary.hiddenBefore
+          ? previous
+          : undefined
+      const state = retained ?? newConversationState(summary)
       state.summary = summary
       state.summaryTick = this.tick()
       this.conversations.set(summary.id, state)

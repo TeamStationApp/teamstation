@@ -45,6 +45,81 @@ const member = (userId: string, shortName: string): MemberView => ({
 })
 
 describe('the chat list’s grouping', function () {
+  it('interleaves earned group times with direct posts in each section', () => {
+    const at = (day: number): string =>
+      new Date(Date.UTC(2027, 0, day)).toISOString()
+    for (const pinned of [true, false]) {
+      const preferences = {
+        pinned,
+        muted: false,
+        manualUnread: false,
+        manualUnreadRevision: 0
+      }
+      const items = [
+        chat({
+          id: 'never',
+          kind: 'teamStaff',
+          lastMentionAt: at(8),
+          lastPostAt: at(9)
+        }),
+        chat({
+          id: 'multi-none',
+          kind: 'dm',
+          memberCount: 3,
+          lastPostAt: at(10)
+        }),
+        chat({ id: 'empty', kind: 'dm', memberCount: 1, lastPostAt: null }),
+        chat({ id: 'group', lastOwnPostAt: at(4), lastPostAt: at(9) }),
+        chat({ id: 'direct', kind: 'dm', memberCount: 2, lastPostAt: at(5) }),
+        chat({
+          id: 'multi-own',
+          kind: 'dm',
+          memberCount: 3,
+          lastOwnPostAt: at(7),
+          lastMentionAt: at(1),
+          lastPostAt: at(9)
+        }),
+        chat({
+          id: 'multi-mention',
+          kind: 'dm',
+          memberCount: 3,
+          lastOwnPostAt: at(2),
+          lastMentionAt: at(6),
+          lastPostAt: at(9)
+        }),
+        chat({ id: 'a-group', lastOwnPostAt: at(5), lastPostAt: at(10) })
+      ].map(item => ({ ...item, preferences }))
+      expect(groupChats(items)[0].chats.map(item => item.id)).deep.equals([
+        'multi-own',
+        'multi-mention',
+        'a-group',
+        'direct',
+        'group',
+        'empty',
+        'multi-none',
+        'never'
+      ])
+    }
+  })
+
+  it('keeps every direct chat ahead of groups until native rollout', () => {
+    const at = (day: number): string =>
+      new Date(Date.UTC(2027, 0, day)).toISOString()
+    const chats = [
+      chat({
+        id: 'group',
+        kind: 'teamStaff',
+        lastOwnPostAt: at(9),
+        lastPostAt: at(9)
+      }),
+      chat({ id: 'multi', kind: 'dm', memberCount: 3, lastPostAt: at(8) }),
+      chat({ id: 'direct', kind: 'dm', memberCount: 2, lastPostAt: at(7) })
+    ]
+    expect(
+      groupChats(chats, 'direct-first')[0].chats.map(item => item.id)
+    ).deep.equals(['multi', 'direct', 'group'])
+  })
+
   it('orders pinned DMs, pinned groups, other DMs and other groups by posts without unread priority', function () {
     const preferences = {
       pinned: true,

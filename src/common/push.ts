@@ -37,6 +37,8 @@ const cleanChatWake = asObject({
   c: asString,
   seq: asNumber,
   dm: asBoolean,
+  /** A DM with more than two current members when this wake was prepared. */
+  multiPersonDm: asOptional(asLiteral(true)),
   /** The sender's name as this recipient reads it. */
   from: asString,
   /** The chat's title (`titlesOf`); null for a DM. */
@@ -53,16 +55,18 @@ const cleanChatWake = asObject({
 })
 export type ChatWake = Omit<
   ReturnType<typeof cleanChatWake>,
-  'env' | 'generic'
+  'env' | 'generic' | 'multiPersonDm'
 > & {
   env?: ChatMessage
   generic?: true
+  multiPersonDm?: true
 }
 /** A wake, with an absent envelope or flag left out rather than undefined. */
 export const asChatWake: Cleaner<ChatWake> = raw => {
-  const { env, generic, ...wake } = cleanChatWake(raw)
+  const { env, generic, multiPersonDm, ...wake } = cleanChatWake(raw)
   return {
     ...wake,
+    ...(multiPersonDm == null ? {} : { multiPersonDm }),
     ...(env == null ? {} : { env }),
     ...(generic == null ? {} : { generic })
   }

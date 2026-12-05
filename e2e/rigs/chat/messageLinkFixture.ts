@@ -56,17 +56,18 @@ export interface ChatLinkFixture {
   /** A two-file post by the observer, moved back a week by `messaging-dated`. */
   datedCaptionId?: string
   origin: string
-  /** The world's two people, by actor. */
+  /** The world's people, by actor. */
   people: Record<string, SeedTablePerson>
   /** This run's own directory for the chat devices' key records. */
   keysDir: string
   observer: Account
   sender: Account
+  teammate: Account
   conversationId: string
 }
 
 /**
- * The `messaging` world: two adults on one team and their direct
+ * The `messaging` world: three adults on one team and the observer–sender direct
  * conversation, seeded on this scenario's stack. Each chat device is this
  * run's own, its keys made the first time a provider starts and kept under
  * the run directory. New test devices link by their displayed code.
@@ -78,7 +79,7 @@ export async function fixtureFor(
   const keysDir = join(ctx.runDir, 'chat-keys')
   mkdirSync(keysDir, { recursive: true, mode: 0o700 })
   const people: Record<string, SeedTablePerson> = {}
-  for (const actor of ['observer', 'sender']) {
+  for (const actor of ['observer', 'sender', 'teammate']) {
     const account = world.accounts[actor]
     assert(account != null, `the messaging world has no ${actor}`)
     people[actor] = {
@@ -96,6 +97,7 @@ export async function fixtureFor(
     keysDir,
     observer: { actor: 'observer', keyFile: join(keysDir, 'observer.json') },
     sender: { actor: 'sender', keyFile: join(keysDir, 'sender.json') },
+    teammate: { actor: 'teammate', keyFile: join(keysDir, 'teammate.json') },
     conversationId
   }
 }
