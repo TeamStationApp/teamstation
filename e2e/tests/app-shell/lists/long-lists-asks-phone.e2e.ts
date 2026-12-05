@@ -148,7 +148,7 @@ async function rsvpAsk(ctx: HarnessContext): Promise<void> {
   // An Android fling goes further than the rows looked at, so that it can
   // pass the row between one look and the next: there it is dragged back.
   for (let step = 0; step < 40 && back == null; step++) {
-    if (android) await drag(m, DRAG_POINTS, 1600)
+    if (android) await drag(phone, DRAG_POINTS, 1600)
     else await fling(phone, FLING_POINTS / 2, FLING_MS)
     const now = await settled(m)
     const top = screenOf(now).y

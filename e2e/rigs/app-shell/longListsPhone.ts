@@ -7,6 +7,7 @@ import {
   centre,
   columnStep,
   columnValue,
+  dragStep,
   flatten,
   percentOf,
   scaleOf,
@@ -164,9 +165,15 @@ async function stroke(
  * A drag of `dy` legacy points, slow enough that it leaves no fling worth
  * measuring.
  */
-export async function drag(m: any, dy: number, ms: number): Promise<void> {
+export async function drag(
+  phone: Pick<Phone, 'm' | 'android'>,
+  dy: number,
+  ms: number
+): Promise<void> {
+  const { m } = phone
   const { from, to } = await stroke(m, dy)
-  await m.swipe({ start: from, end: to, duration: ms })
+  const step = dragStep(phone.android, from, to, ms)
+  await m[step.command](step.options)
 }
 
 /**

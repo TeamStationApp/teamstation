@@ -409,13 +409,14 @@ describe('PagedList in a browser', function () {
         </Scroller>
       )
       await wheel()
-      await scroll(3000)
+      await scroll(4000)
       await wait(REST_MS + 40)
+      expect(starts).equals(0)
       await act(async () => {
         prepend(10)
       })
       await wait()
-      expect(page.scrollTop).equals(4000)
+      expect(page.scrollTop).equals(5000)
       await wheel()
       await scroll(200)
       expect(starts).equals(1)

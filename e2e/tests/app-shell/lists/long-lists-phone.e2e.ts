@@ -1,3 +1,5 @@
+import { appendFileSync } from 'node:fs'
+
 import { expect } from 'chai'
 
 import type { FixtureManifest } from '../../../core/fixtures'
@@ -10,6 +12,7 @@ import {
   columnsSide,
   contentOf,
   datesOnScreen,
+  gameAt,
   gripOf,
   grips,
   heroCounts,
@@ -141,6 +144,12 @@ async function teamSchedule({ ctx, phone, world }: Run): Promise<void> {
   const { m, android } = phone
   const { ids } = world
   const prefix = ids.gamePrefix
+  // Eight games at one start, which have no seeded place: an Android move
+  // across them passes them too.
+  const tie = {
+    place: Number(ids.tiedPlace),
+    games: ids.tiedGames.split(',').length
+  }
   const scale = scaleOf(await all(m))
   const openTeam = async (): Promise<void> => {
     await openPath(phone, `teams/${ids.team}?tab=schedule`)
@@ -207,7 +216,7 @@ async function teamSchedule({ ctx, phone, world }: Run): Promise<void> {
       found => found.y >= pillsBottom(start) && keyOf(found) !== ''
     )
     expect(row, 'a row under the pills').not.equals(undefined)
-    await drag(m, dragPoints, 1600)
+    await drag(phone, dragPoints, 1600)
     const end = await settled(m)
     const after = rowsOf(end, android).find(
       found => keyOf(found) === keyOf(row!)
@@ -237,7 +246,7 @@ async function teamSchedule({ ctx, phone, world }: Run): Promise<void> {
   const before = await settled(m)
   await fling(phone, -FLING_POINTS, FLING_MS)
   const flung = await settled(m)
-  const plain = travel(before, flung, android, prefix)
+  const plain = travel(before, flung, android, prefix, tie)
   const plainPoints = travelPoints(before, flung, android, prefix, scale)
   expect(
     plainPoints,
@@ -253,17 +262,21 @@ async function teamSchedule({ ctx, phone, world }: Run): Promise<void> {
     // then came back reads otherwise than one that never went.
     const moving = android ? await all(m) : undefined
     const to = await settled(m)
-    const went = travel(to, from, android, prefix)
+    const went = travel(to, from, android, prefix, tie)
     if (Number.isNaN(went)) continue
     measured++
     const bar = MOMENTUM_KEPT * Math.min(plain, room)
+    appendFileSync(
+      ctx.artifact('flings.txt'),
+      `fling ${step}: ${went} of ${plain} (bar ${bar.toFixed(1)}), from game ${gameAt(from, prefix, true)} to ${gameAt(to, prefix, true)}\n`
+    )
     let seen = ''
     if (went < bar && moving != null) {
       // What the page does under a finger going the same way, slowly: the
       // finger's own travel alone passes two or three games.
-      await drag(m, FLING_POINTS, 1600)
-      const dragged = travel(await settled(m), to, android, prefix)
-      seen = `; ${travel(moving, from, android, prefix)} while it ran, and a ${FLING_POINTS} pt drag after it went ${dragged}`
+      await drag(phone, FLING_POINTS, 1600)
+      const dragged = travel(await settled(m), to, android, prefix, tie)
+      seen = `; ${travel(moving, from, android, prefix, tie)} while it ran, and a ${FLING_POINTS} pt drag after it went ${dragged}`
     }
     expect(
       went,
@@ -1240,9 +1253,9 @@ export default defineHarness({
   sendsNoMail: true,
   quarantine: {
     reason:
-      "team-schedule: app candidate (Paul's schedule-fling item): the schedule list keeps moving ~155 pt past a slow 342 pt drag on iOS 26.5.2 and 27.2, and keeps 5 of 12 rows' momentum (< 8.4) after a fling on Android (Galaxy S23, Pixel 8); passed at 9aa4134. game-highlights on Android never passed: the app locks Android phones to portrait (android/app/src/main/AndroidManifest.xml, since c5329608a), so the landscape 'beside' step cannot run; iOS passes",
+      "game-highlights on Android never passed: the app locks Android phones to portrait (android/app/src/main/AndroidManifest.xml, since c5329608a), so the landscape 'beside' step cannot run; iOS passes",
     since: '2026-12-04',
-    scenarios: ['team-schedule', 'game-highlights']
+    scenarios: ['game-highlights']
   },
   scenarios: {
     'team-schedule': scenario(teamSchedule),

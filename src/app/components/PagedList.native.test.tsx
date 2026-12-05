@@ -660,10 +660,27 @@ describe('PagedList on a phone', function () {
           <Keeper />
         </Scroller>
       )
-      await drag(2000)
+      await drag(4000)
       await wait()
       expect(starts).equals(0)
-      await drag(600)
+      await drag(3000)
+      expect(starts).equals(1)
+    })
+
+    it('reads older rows a fling ahead of its top, so a fling never meets it', async function () {
+      // A fling carries a phone's page about three screens, and the page it
+      // reads lands only at rest: read when the top is closer than that, a
+      // fling from rest runs into the top before the page is there.
+      await render(
+        <Scroller>
+          <Keeper />
+        </Scroller>
+      )
+      await drag(3500)
+      await rest()
+      expect(starts).equals(0)
+      await drag(3000)
+      await rest()
       expect(starts).equals(1)
     })
 
@@ -784,6 +801,67 @@ describe('PagedList on a phone', function () {
       await wait()
       expect(moves).deep.equals([1600])
       expect(answers).deep.equals([])
+    })
+
+    it('reads each older page once on a slow scroll to the top, as reading later would', async function () {
+      // Reading further ahead reads the same pages sooner, not more of them:
+      // a reader who goes to the top reads every page above once, whatever
+      // the distance it is read from. Only one who stops nearer the top
+      // than START_SCREENS but further than EDGE_SCREENS has read a page it
+      // will not reach, and one page at most.
+      const PAGE = 50
+      let reads = 0
+      function History(): React.ReactElement {
+        const list = usePagedList<string>({
+          listKey: 'history',
+          keyOf: key => key,
+          read: async cursor => {
+            const end = cursor == null ? 200 : Number(cursor)
+            const from = end - PAGE
+            if (cursor != null) reads++
+            return {
+              items: range(from, PAGE).map(index => `row${index}`),
+              nextCursor: null,
+              prevCursor: from === 0 ? null : String(from),
+              anchorId: null,
+              counts: null
+            }
+          }
+        })
+        return (
+          <native.PagedList
+            data={list.rows}
+            keyOf={key => key}
+            estimatedItemSize={ROW}
+            renderItem={key => row(key)}
+            onStartReached={atRest => {
+              list.loadOlder(atRest).catch(() => undefined)
+            }}
+          />
+        )
+      }
+      await render(
+        <Scroller>
+          <History />
+        </Scroller>
+      )
+      // A screen's half at a time, at rest after each, from five screens
+      // down; where the keeper moves the page, the scroller is there next.
+      let at = 4000
+      await drag(at)
+      await rest()
+      for (let step = 0; step < 200 && at > 0; step++) {
+        const moved = moves.length
+        at = Math.max(0, at - VIEWPORT / 2)
+        await drag(at)
+        await rest()
+        if (moves.length > moved) {
+          at = moves.at(-1)!
+          await scroll(at)
+        }
+      }
+      expect(shown('row0')).equals(true)
+      expect(reads).equals(3)
     })
 
     it('stands down while the list is kept', async function () {

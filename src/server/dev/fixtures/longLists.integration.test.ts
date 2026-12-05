@@ -98,6 +98,13 @@ describe('the long-lists world', function () {
         games.filter(game => game.season_id === ids.playoffs).length
       ).greaterThan(0)
       expect(ids.tiedGames.split(',')).length(8)
+      // The tied games stand between the seeded games either side of tiedPlace.
+      const startOf = (id: string): number =>
+        new Date(games.find(game => game.id === id)!.start_at).getTime()
+      const tiedAt = startOf(ids.tiedGames.split(',')[0])
+      const tiedPlace = Number(ids.tiedPlace)
+      expect(startOf(longListsGameId(nonce, tiedPlace))).greaterThan(tiedAt)
+      expect(startOf(longListsGameId(nonce, tiedPlace - 1))).lessThan(tiedAt)
       const signup = games.find(game => game.id === ids.umpireSignupGame)
       expect(signup?.status).equals('scheduled')
       const practices = await the()
