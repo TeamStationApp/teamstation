@@ -315,6 +315,27 @@ describe('event tag UI', function () {
     )
   })
 
+  it("reads a row's tag in its accessible name, as the pill shows it", async () => {
+    // The row's label stands for its children, so a tag left out of it is
+    // drawn but never read by VoiceOver.
+    await mount(
+      <HistoryPopup
+        viewport={{ width: 402, height: 874 }}
+        bounds={{ x: 20, y: 300, width: 220, height: 60 }}
+        rows={[targets[0], { ...targets[1], tag: 'stalled' }]}
+        onSelect={() => undefined}
+        onClose={() => undefined}
+      />
+    )
+    const labels = [
+      ...document.querySelectorAll('[data-testid^="tag-history-"]')
+    ].map(node => node.getAttribute('aria-label'))
+    expect(labels).deep.equals([
+      'Tag event: Event 0',
+      'Tag event: Event 1, tagged stalled'
+    ])
+  })
+
   it('clears the activated gesture selection after release and preserves editable input selection', async () => {
     let hold!: ReturnType<typeof useHoldSelection>
     function Harness(): React.ReactElement {

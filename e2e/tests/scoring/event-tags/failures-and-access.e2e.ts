@@ -113,12 +113,21 @@ async function edges(ctx: HarnessContext): Promise<void> {
     await m.assertNotVisible({ text, timeout: 10000 })
   }
   const tap = async (text: string): Promise<void> => {
+    // A history row names its tag after its event once it has one, and a
+    // row's tag changes from step to step here: match the event alone.
+    const row = text.startsWith('Tag event: ') ? `${text}, tagged ` : undefined
     const choices = (await nodes()).filter(
-      node => node.text === text && node.bounds != null
+      node =>
+        (node.text === text ||
+          (row != null && (node.text ?? '').startsWith(row))) &&
+        node.bounds != null
     )
     const found = choices.find(node => node.type === 'Button') ?? choices[0]
     if (found?.bounds == null) {
-      await m.tapOn({ text: `^${text}$`, timeout: 10000 })
+      await m.tapOn({
+        text: row == null ? `^${text}$` : `^${text}(, tagged .*)?$`,
+        timeout: 10000
+      })
       return
     }
     const at = centre(found.bounds)

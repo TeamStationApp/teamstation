@@ -357,7 +357,8 @@ async function tagHistory(ctx: HarnessContext): Promise<void> {
     for (let at = 0; at < labels.length; at++)
       await client.saveEventTag(gameIds[0], others[at].id, labels[at])
     await hold()
-    await touch(`Tag event: ${completed.title}`)
+    // A tagged row names its tag too, as its pill shows it.
+    await touch(`Tag event: ${completed.title}, tagged great catch`)
     await m.assertVisible({ text: 'Recent tags', timeout: 10000 })
     await m.assertVisible({ text: 'Popular tags', timeout: 10000 })
     await shot('editor')
@@ -389,7 +390,7 @@ async function tagHistory(ctx: HarnessContext): Promise<void> {
       'New pitch did not save'
     )
     await hold()
-    await touch(`Tag event: ${completed.title}`)
+    await touch(`Tag event: ${completed.title}, tagged great catch`)
     // The editor writes the play's stored description (result.description),
     // which for a strikeout scored on the field is its event, `Strikeout`
     // (common/scoring/apply.ts), not the log's `Visitor 01 strikes out

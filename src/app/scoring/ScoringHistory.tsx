@@ -263,7 +263,9 @@ export function ScoringHistory({
             <Pressable
               key={target.id}
               accessibilityRole="button"
-              accessibilityLabel={`Tag event: ${target.title}`}
+              // The label stands for the row's children: name the tag the
+              // pill shows, or VoiceOver never reads it.
+              accessibilityLabel={`Tag event: ${target.title}${target.tag == null ? '' : `, tagged ${target.tag}`}`}
               testID={`tag-history-${target.id}`}
               onPress={() => {
                 onSelect(target)
