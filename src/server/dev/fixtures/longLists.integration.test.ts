@@ -64,7 +64,8 @@ describe('the long-lists world', function () {
       expect(Object.keys(manifest.accounts)).deep.equals([
         'person',
         'opponent',
-        'umpire'
+        'umpire',
+        'viewer'
       ])
       for (const account of Object.values(manifest.accounts)) {
         expect(isTestAddress(MAILBOX, account.email)).equals(true)
