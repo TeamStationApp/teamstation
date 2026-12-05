@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { Text, View } from 'react-native'
 
-import { Button } from '../components'
+import { ActionButton } from '../components'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { type ObjectUrls, pickedFileOf } from './pickedFiles'
 import type { PickedFile } from './sponsorTypes'
@@ -124,8 +124,7 @@ export function SponsorFileDrop({
         <Text style={styles.label}>{label}</Text>
         <Text style={styles.prompt}>{prompt}</Text>
         {/* The Schedule's Add Game button: same component, size and colour. */}
-        <Button
-          color={theme.scoreActionColor}
+        <ActionButton
           label="Choose file"
           accessibilityLabel={`Choose file: ${label}`}
           onPress={() => {

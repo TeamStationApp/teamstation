@@ -4,14 +4,14 @@ import {
   Platform,
   Pressable,
   Text,
-  TextInput
+  type TextInput
 } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
 import type { UmpireLevel } from '../../common/umpires'
 import type { UmpireGameRow } from '../../common/umpireSchedule'
 import { useStableCallback } from '../hooks/useStableCallback'
-import { useUmpireStyles } from './shared'
+import { SheetCellInput, useUmpireStyles } from './shared'
 import { useUnsavedWarning } from './UmpireSelector'
 
 export interface NoteCell {
@@ -233,21 +233,11 @@ export function useUmpireNoteEditor({
       const label = `${type.name}, ${game.home} vs ${game.away}, ${game.date}`
       if (edit?.game === game.id && edit.type === type.id && editable)
         return (
-          <TextInput
+          <SheetCellInput
             key={`${game.id}:${type.id}`}
             ref={input}
             accessibilityLabel={`Edit ${label}`}
             testID={`umpire-note-input-${game.id}-${type.id}`}
-            style={[
-              s.tableText,
-              {
-                minHeight: 48,
-                padding: 8,
-                borderWidth: 1,
-                borderColor: '#1565C0',
-                width: '100%'
-              }
-            ]}
             value={edit.value}
             autoFocus
             // On the web the whole note is selected as it takes focus, in
