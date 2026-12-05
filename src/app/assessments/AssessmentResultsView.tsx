@@ -16,6 +16,7 @@ import { useTheme } from '../theme/ThemeContext'
 import { UmpireCell, UmpireHeading, useUmpireStyles } from '../umpires/shared'
 import { AssessmentTable } from './AssessmentTable'
 import { AssessorSheet, type AssessorSheetProps } from './AssessorSheet'
+import { useLeagueSearchField } from './useLeagueSearchField'
 
 const filters: CoverageFilter[] = ['all', 'complete', 'partial', 'unrated']
 interface Column {
@@ -44,6 +45,16 @@ export function AssessmentResultsView({
   const { assessment } = data
   const authors = new Map(assessment.assessors.map(a => [a.userId, a.name]))
   const [query, setQuery] = useState<ResultQuery>({ sort: 'number' })
+  const search = useLeagueSearchField(
+    <SearchField
+      testID="assessment-results-search"
+      placeholder="Find by number or name"
+      value={query.search ?? ''}
+      onChangeText={search => {
+        setQuery(q => ({ ...q, search }))
+      }}
+    />
+  )
   const [menu, setMenu] = useState<'coverage' | 'columns' | null>(null)
   const [hidden, setHidden] = useState<string[]>([])
   const [selected, setSelected] = useState<string | null>(null)
@@ -217,14 +228,7 @@ export function AssessmentResultsView({
         · {counts.complete} complete · {counts.partial} partial ·{' '}
         {counts.unrated} unrated
       </Text>
-      <SearchField
-        testID="assessment-results-search"
-        placeholder="Find by number or name"
-        value={query.search ?? ''}
-        onChangeText={search => {
-          setQuery(q => ({ ...q, search }))
-        }}
-      />
+      {search.inline}
       <View style={s.row}>
         <Button
           compact
@@ -263,6 +267,7 @@ export function AssessmentResultsView({
         <Text style={s.hint}>No ratings yet</Text>
       )}
       <AssessmentTable
+        onScrollBeginDrag={search.handleScrollBeginDrag}
         fixedHeading={
           <View style={[s.tableRow, { height }]}>
             {header('number', 'Player #', 70, true)}
@@ -313,7 +318,9 @@ export function AssessmentResultsView({
         ))}
       >
         {rows.length === 0 && <Text style={s.hint}>No matching players.</Text>}
+        {search.clearance}
       </AssessmentTable>
+      {search.dock}
       {menu === 'coverage' && (
         <ChoiceSheet
           title="Coverage"
