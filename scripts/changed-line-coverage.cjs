@@ -24,8 +24,9 @@ function changedLines(diff) {
 function istanbulCounts(entry) {
   const lines = {}
   for (const [id, statement] of Object.entries(entry.statementMap)) {
+    if (!Number.isFinite(entry.s[id]) || entry.s[id] < 0) continue
     for (let n = statement.start.line; n <= statement.end.line; n++)
-      lines[n] = Math.max(lines[n] ?? 0, entry.s[id] ?? 0)
+      lines[n] = Math.max(lines[n] ?? 0, entry.s[id])
   }
   return lines
 }
@@ -389,7 +390,13 @@ function lineReportFromCounts(
   changes,
   counts,
   executable,
-  { newFiles = [], newFileMin = 90, min = 90, perFileMin } = {}
+  {
+    newFiles = [],
+    newFileMin = 90,
+    min = 90,
+    perFileMin,
+    requireAllLines = false
+  } = {}
 ) {
   const added = new Set(newFiles)
   const files = {}
@@ -407,7 +414,10 @@ function lineReportFromCounts(
     }
     files[path] = { covered: [], uncovered: [] }
     for (const line of changed) {
-      if (!(line in lines)) continue
+      if (!(line in lines)) {
+        if (requireAllLines) missing.push(path + ':' + line)
+        continue
+      }
       total++
       if (lines[line] > 0) {
         covered++
