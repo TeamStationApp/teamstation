@@ -1,0 +1,210 @@
+import type { Request, Router } from 'express'
+import type { Kysely } from 'kysely'
+
+import { badRequest, forbidden, unauthorized } from '../../common/errors'
+import type {
+  CoverageFilter,
+  ResultQuery
+} from '../../common/leagueAssessments'
+import { assessmentCsv } from '../assessments/export'
+import {
+  listAssessments,
+  readAssessment,
+  readAssessmentResults
+} from '../assessments/results'
+import {
+  autoNumber,
+  changeParticipant,
+  createAssessment,
+  requestBody,
+  saveEntry,
+  saveInclusion,
+  saveRubric,
+  updateAssessment
+} from '../assessments/service'
+import type { Actor } from '../auth/sessions'
+import type { Database } from '../db/database'
+import { requireActor } from '../middleware/withAuth'
+import { withAsync } from '../middleware/withErrors'
+
+const ctx = (req: Request): { actor: Actor; leagueId: string; id: string } => {
+  if (req.actor == null) throw unauthorized()
+  return {
+    actor: req.actor,
+    leagueId: String(req.params.leagueId),
+    id: String(req.params.assessmentId)
+  }
+}
+
+function exportOptions(req: Request): ResultQuery {
+  const { coverage, search, sort, mine, descending } = req.query
+  if (
+    coverage != null &&
+    (typeof coverage !== 'string' ||
+      !['all', 'unrated', 'partial', 'complete'].includes(coverage))
+  )
+    throw badRequest('Unknown coverage filter')
+  return {
+    coverage: coverage as CoverageFilter | undefined,
+    search: typeof search === 'string' ? search : undefined,
+    sort: typeof sort === 'string' ? sort : undefined,
+    mine: mine === '1' ? req.actor?.userId : undefined,
+    descending: descending === '1'
+  }
+}
+
+export function registerLeagueAssessmentRoutes(
+  router: Router,
+  db: Kysely<Database>
+): void {
+  const collection = '/leagues/:leagueId/assessments'
+  const record = collection + '/:assessmentId'
+  router.get(
+    collection,
+    requireActor,
+    withAsync(async (req, res) => {
+      const { actor, leagueId } = ctx(req)
+      res.json(await listAssessments(db, actor, leagueId))
+    })
+  )
+  router.post(
+    collection,
+    requireActor,
+    withAsync(async (req, res) => {
+      const { actor, leagueId } = ctx(req)
+      res
+        .status(201)
+        .json(
+          await createAssessment(db, actor, leagueId, requestBody(req.body))
+        )
+    })
+  )
+  router.get(
+    record,
+    requireActor,
+    withAsync(async (req, res) => {
+      const { actor, leagueId, id } = ctx(req)
+      res.json(await readAssessment(db, actor, leagueId, id))
+    })
+  )
+  router.patch(
+    record,
+    requireActor,
+    withAsync(async (req, res) => {
+      const { actor, leagueId, id } = ctx(req)
+      res.json(
+        await updateAssessment(db, actor, leagueId, id, requestBody(req.body))
+      )
+    })
+  )
+  router.put(
+    record + '/rubric',
+    requireActor,
+    withAsync(async (req, res) => {
+      const { actor, leagueId, id } = ctx(req)
+      res.json(await saveRubric(db, actor, leagueId, id, requestBody(req.body)))
+    })
+  )
+  router.post(
+    record + '/numbering',
+    requireActor,
+    withAsync(async (req, res) => {
+      const { actor, leagueId, id } = ctx(req)
+      res.json(
+        await autoNumber(db, actor, leagueId, id, requestBody(req.body).version)
+      )
+    })
+  )
+  for (const kind of ['players', 'assessors'] as const) {
+    for (const method of ['put', 'delete'] as const) {
+      router[method](
+        `${record}/${kind}/:userId`,
+        requireActor,
+        withAsync(async (req, res) => {
+          const { actor, leagueId, id } = ctx(req)
+          res.json(
+            await changeParticipant(
+              db,
+              actor,
+              leagueId,
+              id,
+              kind,
+              String(req.params.userId),
+              method === 'delete',
+              requestBody(req.body)
+            )
+          )
+        })
+      )
+    }
+  }
+  router.put(
+    record + '/entries/:playerId/:ratingId',
+    requireActor,
+    withAsync(async (req, res) => {
+      const { actor, leagueId, id } = ctx(req)
+      res.json(
+        await saveEntry(
+          db,
+          actor,
+          leagueId,
+          id,
+          String(req.params.playerId),
+          String(req.params.ratingId),
+          requestBody(req.body)
+        )
+      )
+    })
+  )
+  router.put(
+    record + '/inclusions/:playerId/:assessorId',
+    requireActor,
+    withAsync(async (req, res) => {
+      const { actor, leagueId, id } = ctx(req)
+      res.json(
+        await saveInclusion(
+          db,
+          actor,
+          leagueId,
+          id,
+          String(req.params.playerId),
+          String(req.params.assessorId),
+          requestBody(req.body)
+        )
+      )
+    })
+  )
+  router.get(
+    record + '/results',
+    requireActor,
+    withAsync(async (req, res) => {
+      const { actor, leagueId, id } = ctx(req)
+      const results = await readAssessmentResults(db, actor, leagueId, id)
+      if (req.query.format === 'csv') {
+        if (!results.assessment.canAdmin)
+          throw forbidden(
+            'Only the league administrator can export these results'
+          )
+        const column = req.query.column
+        const columns =
+          column == null ? undefined : Array.isArray(column) ? column : [column]
+        if (columns?.some(value => typeof value !== 'string') === true)
+          throw badRequest('Invalid result column')
+        res
+          .attachment('assessment-results.csv')
+          .type('text/csv')
+          .send(
+            assessmentCsv(
+              results,
+              exportOptions(req),
+              columns as string[] | undefined
+            )
+          )
+      } else {
+        if (req.query.format != null && req.query.format !== 'json')
+          throw badRequest('Choose JSON or CSV')
+        res.json(results)
+      }
+    })
+  )
+}

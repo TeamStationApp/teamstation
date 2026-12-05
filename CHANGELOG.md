@@ -62,6 +62,7 @@
 - changed: Test infrastructure: the e2e runner's builder and restarter answer every failure as JSON with an error's message or "unexpected failure", never a thrown value's text
 - changed: Test infrastructure: the integration tier runs the wall-clock reads, the packed league's publish and the phone bundle's Babel transform alone, after the other groups
 - changed: Test infrastructure: the real-model evals (dictation's interpreter cases and Tess's) are `*.models.ts` files that `npm run test.models` runs, no longer parked legacy suite files; each reports its pass rate and the tokens and dollars it spent
+- added: League player assessments with shared ratings, assessor notes, per-player inclusion and permanent closure.
 - changed: Test infrastructure: the end-to-end rows that type, paste, tap a point or read the Android keyboard run on Mason 2.0's device driver; a row Mason cannot yet drive finishes blocked naming the missing driver feature
 - changed: Test infrastructure: end-to-end typing on a phone or tablet waits for the keyboard before the first key, drags the form clear of an iPad's keyboard and its shortcut bar before tapping a field under them, types an accented letter as one key, and reads a password field or a web page's field back truthfully; the password form's preparing line is checked by a spec of its own, so the form's other rows run on cloud phones again
 - changed: Test infrastructure: the last legacy end-to-end rigs are gone, so `e2e validate --strict` passes with no problems; the stacked-layout spec measures the board through Mason, and the sponsor reel is encoded with the FFmpeg the runner hands over
@@ -199,8 +200,6 @@
 - fixed: A dictated roster change with a slightly misheard name finds the closest player, and one-word names match
 - fixed: Returning a runner to the previous base keeps other advances linked to the pitch or error the scorekeeper selected.
 - fixed: Older apps prompt for an update when a replay uses scoring actions they cannot read.
-
-## Unreleased
 
 ## 1.5.1 (2026-11-30)
 

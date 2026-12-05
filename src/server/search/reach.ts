@@ -1,4 +1,4 @@
-import { type Kysely, sql } from 'kysely'
+import { type Kysely, type RawBuilder, sql } from 'kysely'
 
 import type { Actor } from '../auth/sessions'
 import type { Database } from '../db/database'
@@ -125,4 +125,29 @@ export async function searchReach(
         : reach.leagueIds
     ).add(row.id)
   return reach
+}
+
+/** Common-table expressions for the teams a player finder can draw from. */
+export function reachTeamsSql(reach: SearchReach): RawBuilder<unknown> {
+  const teams = [...reach.teamIds]
+  const seasons = [...reach.seasonIds]
+  const leagues = [...reach.leagueIds]
+  return sql`reach_teams as (select unnest(${teams}::text[]) as id),
+    reach_seasons as (select unnest(${seasons}::text[]) as id),
+    reach_leagues as (select unnest(${leagues}::text[]) as id),
+    inside_teams as (
+      select id from reach_teams
+      union
+      select team_id from season_team_parents
+        where season_id in (select id from reach_seasons)
+      union
+      select team_id from season_teams
+        where active and season_id in (select id from reach_seasons)
+      union
+      select id from teams where league_id in (select id from reach_leagues)
+      union
+      select st.team_id from season_team_parents st
+        join seasons s on s.id = st.season_id
+        where s.league_id in (select id from reach_leagues)
+    )`
 }
