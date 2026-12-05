@@ -100,3 +100,11 @@ export function setComposerSelection(
   } | null
   input?.setSelection?.(selection.start, selection.end)
 }
+
+export function searchLandingGeometry(
+  _view: unknown,
+  _row: unknown,
+  _composer: unknown
+): { offset: number; clearance: number } | undefined {
+  return undefined
+}

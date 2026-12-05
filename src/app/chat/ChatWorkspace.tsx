@@ -177,6 +177,8 @@ function WorkspaceContent(
           }}
         >
           <ChatListScreen
+            search={Platform.OS === 'web' ? draftOwner.search : undefined}
+            searchVisible={listVisible && shown}
             narrow={!wide}
             engine={props.engine}
             embedded
@@ -239,6 +241,7 @@ function WorkspaceContent(
               // not on show: it marks nothing read until Back shows it.
               active={messagesVisible && shown}
               readingSession={readingSession}
+              search={Platform.OS === 'web' ? draftOwner.search : undefined}
               draft={draft}
               draftOwner={draftOwner}
               onDraftChange={next => {

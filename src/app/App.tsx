@@ -55,6 +55,7 @@ import { ChatOverlayHost } from './chat/ChatOverlayHost'
 import { ChatWorkspace } from './chat/ChatWorkspace'
 import {
   CHAT_WIDE_WIDTH,
+  chatDraftOwner,
   ChatListNavigationCapture,
   newChatWorkspaceState
 } from './chat/chatWorkspaceModel'
@@ -2419,13 +2420,25 @@ function Shell(props: AppProps): React.ReactElement {
    * What every chat screen stands behind: chat's crypto core on this
    * platform, then this device set up for chat.
    */
-  const gated = (screen: React.ReactNode): React.ReactNode =>
+  const gated = (
+    screen: React.ReactNode,
+    workspace = false
+  ): React.ReactNode =>
     chatEngine == null
       ? null
       : locked(signedIn => (
           <ChatCoreGate onUnavailable={reportChatCore}>
             <ChatGate
               engine={chatEngine}
+              search={
+                workspace && Platform.OS === 'web'
+                  ? chatDraftOwner(
+                      chatWorkspaceState,
+                      chatEngine,
+                      signedIn.user.id
+                    ).search
+                  : undefined
+              }
               client={client}
               userId={signedIn.user.id}
               onFailure={reportChatStart}
@@ -2861,7 +2874,8 @@ function Shell(props: AppProps): React.ReactElement {
               }
             })
           }}
-        />
+        />,
+        true
       )
     ) : top == null ? (
       tab === 'home' ? (
