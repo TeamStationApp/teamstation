@@ -8645,6 +8645,8 @@ export function openApiDocument(version: string): OpenApiDocument {
             'only the caller: `{pinned, muted, manualUnread, manualUnreadRevision}`. ' +
             '`lastPostId`, `lastPostSeq`, `lastPostAt` describe the latest post, ' +
             'including a deleted post; edits, reactions and preferences do not change post recency. ' +
+            '`lastOwnPostAt` is the caller’s latest original post in visible history, including a removed post. ' +
+            '`hiddenBefore` is the caller’s inclusive history cutoff. Each timestamp can be null. ' +
             'Additive `avatarName` and `avatarUrl` describe the scope’s own identity ' +
             'and signed image URL, or null for a DM. Additive `leagueId` and ' +
             '`leaguePictureUrl` are a season chat\u2019s league and its signed ' +

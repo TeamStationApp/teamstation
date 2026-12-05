@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- changed: Within Pinned and Chats on web, direct conversations rise with new posts, groups rise when you post, and multi-person direct chats also rise when someone mentions you. Deleting the post preserves its place. A new device can recover a mention’s place only if it can still read the original.
+
 ## 1.5.1 (2026-11-30)
 
 - fixed: Sent and History notification tabs stay responsive on accounts with large histories and retain complete pagination

@@ -47,6 +47,47 @@ export interface ChatKeyRecord {
   previousPins: Record<string, string>
   /** How far each chat's membership log is verified, by conversation id. */
   logs: Record<string, ChatLogHead>
+  /** [API base, conversation] → sender → latest authenticated original that mentioned this viewer. */
+  mentionRanks?: Record<string, Record<string, MentionRank>>
+  /** Paged group-DM mention catch-up for each API base and conversation. */
+  mentionScans?: Record<string, MentionScan>
+}
+
+export type MentionMetadata = Pick<
+  ChatKeyRecord,
+  'mentionRanks' | 'mentionScans'
+>
+
+export interface MentionScan {
+  visibility: string
+  through: number
+  /** First still-unreadable post per epoch, to revisit when its key arrives. */
+  locked: Record<string, number>
+}
+
+export interface MentionRank {
+  id: string
+  sentAt: string
+}
+
+/** Merge authenticated originals into the current protected record, newest per sender. */
+export function mergeMentionRanks(
+  record: MentionMetadata,
+  scope: string,
+  observations: ReadonlyMap<string, MentionRank>
+): MentionMetadata {
+  const saved = record.mentionRanks?.[scope]
+  const newer = [...observations].filter(
+    ([sender, post]) => (saved?.[sender]?.sentAt ?? '') < post.sentAt
+  )
+  if (newer.length === 0) return record
+  return {
+    ...record,
+    mentionRanks: {
+      ...record.mentionRanks,
+      [scope]: { ...saved, ...Object.fromEntries(newer) }
+    }
+  }
 }
 
 /**
@@ -77,6 +118,11 @@ export interface ChatKeyStore {
   load: (userId: string) => Promise<ChatKeyRecord | undefined>
   /** Writes `record` into `record.userId`'s slot. */
   save: (record: ChatKeyRecord) => Promise<void>
+  /** Merge rank metadata across browser tabs without replacing their encryption keys. */
+  updateMentions?: (
+    record: ChatKeyRecord,
+    change: (latest: MentionMetadata) => MentionMetadata
+  ) => Promise<MentionMetadata>
   /** Forgets this account's slot. */
   wipe: (userId: string) => Promise<void>
   /**
@@ -129,6 +175,27 @@ type StoredRecord = Omit<ChatKeyRecord, 'device' | 'identity' | 'puks'> & {
   puks: Array<{ generation: number; keys: StoredKeyPair }>
 }
 
+const mentionFields = {
+  mentionScans: asOptional(
+    asObject(
+      asObject({
+        visibility: asString,
+        through: asNumber,
+        locked: asObject(asNumber)
+      })
+    )
+  ),
+  mentionRanks: asOptional(
+    asObject(asObject(asObject({ id: asString, sentAt: asString })))
+  )
+}
+
+export const asMentionRecord = asObject({
+  userId: asUserId,
+  deviceId: asString,
+  ...mentionFields
+})
+
 const asStoredRecord = (asId: Cleaner<UserId>): Cleaner<StoredRecord> =>
   asObject({
     userId: asId,
@@ -153,6 +220,7 @@ const asStoredRecord = (asId: Cleaner<UserId>): Cleaner<StoredRecord> =>
       (raw: unknown) => asObject(asKey32)(raw) as Record<string, string>,
       {}
     ),
+    ...mentionFields,
     logs: asOptional(
       (raw: unknown) =>
         asObject(asLogHead(asId))(raw) as Record<string, ChatLogHead>,
@@ -191,6 +259,8 @@ export function recordToJson(record: ChatKeyRecord): string {
     pins: record.pins,
     epochKeys: record.epochKeys,
     previousPins: record.previousPins,
+    mentionRanks: record.mentionRanks,
+    mentionScans: record.mentionScans,
     logs: record.logs
   })
 }
@@ -231,6 +301,8 @@ export function recordFromJson(text: string): ChatKeyRecord {
     pins: pins(raw.pins),
     epochKeys: raw.epochKeys,
     previousPins: pins(raw.previousPins),
+    ...(raw.mentionScans == null ? {} : { mentionScans: raw.mentionScans }),
+    ...(raw.mentionRanks == null ? {} : { mentionRanks: raw.mentionRanks }),
     logs: raw.logs
   }
 }

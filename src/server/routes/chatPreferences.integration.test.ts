@@ -569,4 +569,30 @@ describe('personal chat preferences and pins', function () {
     }
     expect(code).equals('target')
   })
+  it('returns the viewer’s most recent visible own post after its deletion and respects the membership cutoff', async () => {
+    const summary = async (
+      who: 'Hc' | 'N'
+    ): Promise<{ lastOwnPostAt: string | null; hiddenBefore: string | null }> =>
+      (await fixture.call(who, 'GET', '/chat/conversations')).body.find(
+        (item: { id: string }) => item.id === conversationId
+      )
+    const peerBefore = (await summary('N')).lastOwnPostAt
+    const sent = await engine.sendText(conversationId, 'Meet at the field.')
+    expect(sent).not.equals(undefined)
+    expect((await summary('Hc')).lastOwnPostAt).equals(sent!.sentAt)
+    await engine.deleteMessage(conversationId, sent!.id)
+    expect((await summary('Hc')).lastOwnPostAt).equals(sent!.sentAt)
+    expect((await summary('N')).lastOwnPostAt).equals(peerBefore)
+    const cutoff = new Date(Date.parse(sent!.sentAt) + 1)
+    await fixture.db
+      .updateTable('chat_members')
+      .set({ hidden_before: cutoff })
+      .where('user_id', '=', fixture.id('Hc'))
+      .where('conversation_id', '=', conversationId)
+      .execute()
+    expect(await summary('Hc')).includes({
+      hiddenBefore: cutoff.toISOString(),
+      lastOwnPostAt: null
+    })
+  })
 })

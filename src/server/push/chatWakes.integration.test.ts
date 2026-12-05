@@ -476,6 +476,7 @@ describe('chat wakes (M3)', function () {
         c: dm,
         seq: made.seq,
         dm: true,
+        multiPersonDm: true,
         from: await memberName(reader, dm, 'B'),
         title: null,
         url: `teamstation://chat/${dm}`,

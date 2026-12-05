@@ -1777,6 +1777,8 @@ describe('starting a direct message', function () {
         lastSeq: 0,
         lastMessageAt: null,
         lastPostAt: null,
+        lastOwnPostAt: null,
+        hiddenBefore: null,
         lastPostId: null,
         lastPostSeq: 0,
         preferences: {

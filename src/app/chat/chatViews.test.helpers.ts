@@ -87,7 +87,7 @@ export function chat(
     locked: false,
     noHolder: false,
     closed: false,
-    memberCount: 5,
+    memberCount: over.kind === 'dm' ? 2 : 5,
     unverified: false,
     ...over
   }

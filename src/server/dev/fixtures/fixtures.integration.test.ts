@@ -1029,7 +1029,7 @@ describe('fixture worlds', function () {
       .where('chat_members.left_at', 'is', null)
       .execute()
     expect(teamChat.map(row => row.user_id).sort()).deep.equals(
-      [observer.userId, sender.userId].sort()
+      [observer.userId, sender.userId, world.accounts.teammate.userId].sort()
     )
     const conversation = await the()
       .selectFrom('chat_conversations')

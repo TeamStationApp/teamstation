@@ -1,6 +1,6 @@
 import type { TeamStationClient } from '../../../common/api'
 import { HttpError } from '../../../common/errors'
-import type { ChatKeyRecord, ChatKeyStore } from '../keyRecord'
+import type { ChatKeyRecord, ChatKeyStore, MentionMetadata } from '../keyRecord'
 import type { IdentityCache } from './decrypt'
 import { type ChatKeysClient, StaleChatSetupError } from './links'
 import type { ChatMemory } from './store'
@@ -13,7 +13,7 @@ import type { ChatMemory } from './store'
 
 /** Every API call the engine makes. */
 export type ChatEngineClient = ChatKeysClient &
-  Partial<Pick<TeamStationClient, 'chatBlocks' | 'setChatBlock'>> &
+  Partial<Pick<TeamStationClient, 'baseUrl' | 'chatBlocks' | 'setChatBlock'>> &
   Pick<
     TeamStationClient,
     | 'chatConversations'
@@ -105,6 +105,24 @@ export const isGone = (error: unknown): boolean =>
  */
 export class KeyHolder {
   private queue: Promise<unknown> = Promise.resolve()
+  private mentionQueue: Promise<unknown> = Promise.resolve()
+
+  /** A rank update can finish while a cryptographic key write is saving. */
+  private install(next: ChatKeyRecord, before: ChatKeyRecord): ChatKeyRecord {
+    const current = this.current
+    this.current =
+      current !== before &&
+      next.userId === current.userId &&
+      next.deviceId === current.deviceId
+        ? {
+            ...next,
+            mentionRanks: current.mentionRanks,
+            mentionScans: current.mentionScans
+          }
+        : next
+    this.changed?.(this.current)
+    return this.current
+  }
 
   constructor(
     private readonly store: ChatKeyStore,
@@ -123,24 +141,53 @@ export class KeyHolder {
     change: (record: ChatKeyRecord) => ChatKeyRecord
   ): Promise<ChatKeyRecord> {
     const run = this.queue.then(async () => {
-      const next = change(this.current)
+      const before = this.current
+      const next = change(before)
       if (next === this.current) return next
       if (!this.live()) throw new StaleChatSetupError()
       await this.store.save(next)
-      this.current = next
-      this.changed?.(next)
-      return next
+      return this.install(next, before)
     })
     this.queue = run.catch(() => undefined)
     return await run
   }
 
+  /** A browser writes these observations independently of its key snapshot. */
+  async updateMentions(
+    change: (record: MentionMetadata) => MentionMetadata
+  ): Promise<void> {
+    const save = this.store.updateMentions
+    if (save == null) {
+      await this.update(record => {
+        const next = change(record)
+        return next === record ? record : { ...record, ...next }
+      })
+      return
+    }
+    const run = this.mentionQueue.then(async () => {
+      if (!this.live()) throw new StaleChatSetupError()
+      const owner = this.current
+      const sameDevice = (): boolean =>
+        this.live() &&
+        owner.userId === this.current.userId &&
+        owner.deviceId === this.current.deviceId
+      const next = await save(owner, latest =>
+        sameDevice() ? change(latest) : latest
+      )
+      if (sameDevice()) {
+        this.current = { ...this.current, ...next }
+        this.changed?.(this.current)
+      }
+    })
+    this.mentionQueue = run.catch(() => undefined)
+    await run
+  }
+
   /** Takes a record somebody else saved (enrolment, a PUK sync). */
   async replace(load: () => Promise<ChatKeyRecord>): Promise<ChatKeyRecord> {
     const run = this.queue.then(async () => {
-      this.current = await load()
-      this.changed?.(this.current)
-      return this.current
+      const before = this.current
+      return this.install(await load(), before)
     })
     this.queue = run.catch(() => undefined)
     return await run
@@ -162,6 +209,9 @@ export interface EngineContext {
   detach?: (work: Promise<unknown>) => void
   /** False once the engine stopped: detached work ends at its next step. */
   live?: () => boolean
+  trackGroupMentions?: boolean
+  /** Recheck waiting mention pages after an epoch key becomes available. */
+  epochKeysOpened?: (conversationId: string) => void
   /** Newly read epochs may change which approvals this device can grant. */
   approvalsMayChange?: () => void
 }
