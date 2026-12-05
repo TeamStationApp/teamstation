@@ -8,6 +8,7 @@ import { userIdOfGumbo } from '../../common/userId'
 import { withQueryReplies } from '../../test/queryReplies'
 import * as access from '../access'
 import * as identity from '../admin/people'
+import * as assessments from '../assessments/access'
 import { readEventInfo } from '../events/eventInfo'
 import * as privacy from '../groups/playerNamePrivacy'
 import { groupDetail } from '../groups/publicSummary'
@@ -116,6 +117,48 @@ describe('team-scoped manager projections', () => {
         detail.staff.filter(p => p.isHeadCoach === true).map(p => p.name)
       ).deep.equals(['Chipper J.'])
     })
+  })
+  it('exposes draft navigation only when the designation belongs to a currently affiliated team', async () => {
+    mock.method(access, 'visibleScopes', async () => ({
+      isAdmin: false,
+      leagueIds: new Set(),
+      seasonIds: new Set(),
+      teamIds: new Set()
+    }))
+    mock.method(access, 'seesPeopleOf', async () => false)
+    mock.method(rights, 'canManagePeople', async () => false)
+    mock.method(rights, 'canAdminister', async () => false)
+    mock.method(assessments, 'leagueAssessmentAccess', async () => ({
+      view: false
+    }))
+    let affiliated = true
+    await withQueryReplies(
+      q => {
+        if (q.sql.includes('from "draft_teams"')) {
+          expect(q.sql).includes('join "teams"')
+          expect(q.sql).includes('st.active')
+          expect(q.sql).includes('"d"."season_id"')
+          return affiliated ? [{ id: 'draft' }] : []
+        }
+        if (q.sql.includes('from "leagues"'))
+          return [{ id: 'league', name: 'Spring', logo_path: null }]
+        return []
+      },
+      async db => {
+        const detail = async (): Promise<boolean | undefined> =>
+          (
+            await groupDetail(
+              db,
+              { kind: 'league', id: 'league' },
+              space,
+              actor
+            )
+          ).canOpenDrafts
+        expect(await detail()).eq(true)
+        affiliated = false
+        expect(await detail()).eq(false)
+      }
+    )
   })
   it('exposes the incumbent in a manager’s profile section and hides it from an unrelated self-profile', async () => {
     mock.method(rights, 'currentActor', async () => actor)
