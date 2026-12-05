@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- added: League administrators can run a fixed-order draft from current assessment results, publish reviewed team placements and send family announcements.
+
 - added: League administrators can review registration lists in the API or with Tess, match returning players and enroll new players in an assessment.
 - added: League player assessments with shared ratings, assessor notes, per-player inclusion and permanent closure.
 - fixed: Chat on phones: a jump to a quoted or pinned message no longer counts the mentions it scrolls past as read, even when the list waits to start the scroll or you drag while it does; mentions count where you land or scroll to
