@@ -1894,6 +1894,8 @@ describe('api client', function () {
         leaguePictureUrl: null,
         people: [],
         lastPostAt: null,
+        lastOwnPostAt: null,
+        hiddenBefore: null,
         lastPostId: null,
         lastPostSeq: 0,
         preferences: {
@@ -1914,6 +1916,8 @@ describe('api client', function () {
           avatarUrl: null
         })),
         lastPostAt: null,
+        lastOwnPostAt: null,
+        hiddenBefore: null,
         lastPostId: null,
         lastPostSeq: 0,
         preferences: {

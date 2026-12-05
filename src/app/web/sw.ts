@@ -6,10 +6,14 @@ import {
   type PushPayload,
   showsEveryPush
 } from '../../common/push'
-import type { ChatKeyRecord } from '../chat/keyRecord'
+import { type ChatKeyRecord, mergeMentionRanks } from '../chat/keyRecord'
 import { webKeyStore } from '../chat/keyStore'
 import { lstrings } from '../locales/strings'
-import { openWake, type WakeNotification } from '../push/chatWake'
+import {
+  openWake,
+  type WakeDeps,
+  type WakeNotification
+} from '../push/chatWake'
 
 /**
  * The web app's service worker (`sw.js`, built by
@@ -30,6 +34,7 @@ declare const TS_API_BASE_URL: string | undefined
 export interface WorkerDeps {
   /** This browser's key record for `userId`, when it holds one. */
   loadRecord: (userId: string) => Promise<ChatKeyRecord | undefined>
+  rememberMention: NonNullable<WakeDeps['rememberMention']>
   /** The API, with this browser's session cookie. */
   client: Pick<
     TeamStationClient,
@@ -159,6 +164,7 @@ export async function notificationOf(
   if (record != null) await deps.loadCore().catch(() => undefined)
   return await openWake(payload, {
     record,
+    rememberMention: deps.rememberMention,
     fetchMessage: async (conversationId, seq) =>
       (
         await deps.client.chatMessages(conversationId, {
@@ -334,12 +340,21 @@ export function installWorker(scope: WorkerScope, deps: WorkerDeps): void {
 export function browserDeps(
   apiBaseUrl: string = typeof TS_API_BASE_URL === 'string'
     ? TS_API_BASE_URL
-    : '/api/v1'
+    : '/api/v1',
+  store = webKeyStore()
 ): WorkerDeps {
-  const store = webKeyStore()
   const client = new TeamStationClient({ baseUrl: apiBaseUrl })
   return {
     loadRecord: async userId => await store.load(userId),
+    rememberMention: async (record, original) => {
+      const scope = JSON.stringify([client.baseUrl, original.conversationId])
+      const observed = new Map([
+        [original.senderUserId, { id: original.id, sentAt: original.createdAt }]
+      ])
+      await store.updateMentions(record, latest =>
+        mergeMentionRanks(latest, scope, observed)
+      )
+    },
     client,
     loadCore: loadChatCore,
     signedIn: async () => (await client.whoAmI())?.id ?? null

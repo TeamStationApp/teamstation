@@ -675,6 +675,76 @@ describe('chat key store in the browser', function () {
     expect(await raw(factory)).deep.equals(before)
   })
 
+  it('repairs damaged optional ranks without replacing account keys or discarding transient failures', async () => {
+    const factory = new IDBFactory()
+    const store = webKeyStore({ indexedDB: factory })
+    const account = sample()
+    const slot = 'mentions:' + account.userId
+    const checkpoint = {
+      mentionScans: { room: { through: 9, locked: {}, visibility: '' } }
+    }
+    await store.save(account)
+    const original = await slotValue(factory, recordKey(account.userId))
+    await store.updateMentions(account, () => checkpoint)
+    for (const bad of ['ciphertext', 'shape', 'json']) {
+      if (bad === 'ciphertext') await damage(factory, slot)
+      else if (bad === 'shape')
+        await withStore(factory, keys => {
+          keys.put({ invalid: true }, slot)
+        })
+      else {
+        const wrap = await slotValue(factory, 'wrap')
+        const iv = crypto.getRandomValues(new Uint8Array(12))
+        const ciphertext = await crypto.subtle.encrypt(
+          {
+            name: 'AES-GCM',
+            iv,
+            additionalData: utf8('ts-chat/v1/mention-ranks')
+          },
+          wrap,
+          utf8('{')
+        )
+        await withStore(factory, keys => {
+          keys.put({ iv, ciphertext }, slot)
+        })
+      }
+      expect((await store.load(account.userId))?.deviceId).equals(
+        account.deviceId
+      )
+      expect(
+        (await store.updateMentions(account, () => checkpoint)).mentionScans
+      ).deep.equals(checkpoint.mentionScans)
+      expect((await store.load(account.userId))?.mentionScans).deep.equals(
+        checkpoint.mentionScans
+      )
+    }
+    const before = await slotValue(factory, slot)
+    const subtle = globalThis.crypto.subtle
+    const offline = {
+      decrypt: async (...args: Parameters<SubtleCrypto['decrypt']>) => {
+        if (
+          new TextDecoder()
+            .decode((args[0] as AesGcmParams).additionalData)
+            .endsWith('/mention-ranks')
+        )
+          throw new Error('Crypto unavailable')
+        return await subtle.decrypt(...args)
+      }
+    }
+    const interrupted = webKeyStore({
+      indexedDB: factory,
+      subtle: offline as SubtleCrypto
+    })
+    const error = await interrupted
+      .updateMentions(account, () => ({}))
+      .catch((e: unknown) => e)
+    expect(String(error)).contains('Crypto unavailable')
+    expect(await slotValue(factory, slot)).deep.equals(before)
+    expect(await slotValue(factory, recordKey(account.userId))).deep.equals(
+      original
+    )
+  })
+
   it('an unreadable per-account slot does not read the legacy slot', async function () {
     const factory = new IDBFactory()
     const store = webKeyStore({ indexedDB: factory })

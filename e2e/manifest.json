@@ -8820,6 +8820,76 @@
       "file": "e2e/tests/messaging/chat/link-previews.e2e.ts"
     },
     {
+      "id": "messaging/chat/list-order#mentioned-viewer",
+      "title": "Conversation order follows personal posts and mentions",
+      "kind": "e2e",
+      "covers": [
+        "src/app/chat/chatModel.ts",
+        "src/app/chat/engine/sync.ts",
+        "src/server/chat/listing.ts"
+      ],
+      "stack": "isolated",
+      "exclusive": false,
+      "fixtures": [
+        "messaging"
+      ],
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 5,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "messaging/chat/list-order",
+      "file": "e2e/tests/messaging/chat/list-order.e2e.ts"
+    },
+    {
+      "id": "messaging/chat/list-order#own-group-post",
+      "title": "Conversation order follows personal posts and mentions",
+      "kind": "e2e",
+      "covers": [
+        "src/app/chat/chatModel.ts",
+        "src/app/chat/engine/sync.ts",
+        "src/server/chat/listing.ts"
+      ],
+      "stack": "isolated",
+      "exclusive": false,
+      "fixtures": [
+        "messaging"
+      ],
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 5,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "messaging/chat/list-order",
+      "file": "e2e/tests/messaging/chat/list-order.e2e.ts"
+    },
+    {
       "id": "messaging/chat/message-links#open",
       "title": "Chat links in text and file captions open their displayed destination",
       "kind": "e2e",

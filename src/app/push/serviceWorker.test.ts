@@ -1,9 +1,12 @@
 import { expect } from 'chai'
+import { IDBFactory } from 'fake-indexeddb'
 import { afterEach, describe, it } from 'mocha'
 
 import type { ChatMessage } from '../../common/api'
 import type { EventReminder } from '../../common/push'
 import { type WakeCase, wakeCases } from '../../test/chatWakeCases'
+import type { MentionMetadata } from '../chat/keyRecord'
+import { webKeyStore } from '../chat/keyStore'
 import {
   browserDeps,
   installWorker,
@@ -47,6 +50,7 @@ function depsOf(
   return {
     calls,
     signedIn,
+    rememberMention: async () => {},
     loadRecord: async userId => {
       calls.push(`record ${userId}`)
       return item.record
@@ -209,6 +213,76 @@ const pushed = (payload: unknown): { data: { text: () => string } } => ({
 })
 
 describe('the web app’s service worker', function () {
+  it('retains only authenticated, personally addressed multi-person DM mentions in the receiving account', async () => {
+    const item = named('mention')
+    const { wake, record } = item
+    const original = wake.env!
+    const indexedDB = new IDBFactory()
+    const store = webKeyStore({ indexedDB })
+    await store.save(record!)
+    const multi = { ...wake, dm: true, multiPersonDm: true }
+    const deps = {
+      ...depsOf(item),
+      ...browserDeps('/api/v1', store),
+      client: depsOf(item).client,
+      signedIn: async (): Promise<string | null> => wake.u
+    }
+    const scope = scopeOf()
+    installWorker(scope, deps)
+    const ranks = async (): Promise<MentionMetadata['mentionRanks']> =>
+      (await webKeyStore({ indexedDB }).load(wake.u))?.mentionRanks
+    for (const ignored of [
+      wake,
+      { ...wake, dm: true },
+      {
+        ...multi,
+        env: named('groupBadSignature').wake.env,
+        seq: named('groupBadSignature').wake.seq
+      },
+      {
+        ...multi,
+        env: named('groupPlain').wake.env,
+        seq: named('groupPlain').wake.seq
+      },
+      { ...multi, generic: true },
+      { ...multi, u: 'another-account' }
+    ]) {
+      await fire(scope, 'push', pushed(ignored))
+      expect(await ranks()).equals(undefined)
+    }
+    deps.signedIn = async () => 'another-account'
+    await fire(scope, 'push', pushed(multi))
+    expect(await ranks()).equals(undefined)
+    deps.signedIn = async () => {
+      throw new Error('Session lookup unavailable')
+    }
+    await fire(scope, 'push', pushed(multi))
+    await fire(scope, 'push', pushed(multi))
+    expect(await ranks()).deep.equals({
+      [JSON.stringify(['/api/v1', wake.c])]: {
+        [original.senderUserId]: { id: original.id, sentAt: original.createdAt }
+      }
+    })
+    expect((scope.shown.at(-1)?.options as { body: string }).body).equals(
+      item.expected!.body
+    )
+  })
+
+  it('falls back to the DM notification if both protected mention writes fail', async () => {
+    const item = named('mention')
+    const wake = { ...item.wake, dm: true, multiPersonDm: true }
+    const deps = depsOf(item)
+    let attempts = 0
+    deps.rememberMention = async () => {
+      attempts++
+      throw new Error('Storage unavailable')
+    }
+    expect((await notificationOf(JSON.stringify(wake), deps))?.body).equals(
+      'New message from ' + wake.from
+    )
+    expect(attempts).equals(2)
+  })
+
   it('shows a DM and a mention opened with this browser’s keys, and nothing for another message', async function () {
     const dm = named('dm')
     expect(
@@ -370,9 +444,11 @@ describe('the web app’s service worker', function () {
         window({ url: path, focused: true, visibilityState: 'visible' })
       ])
     )
-    installWorker(reading, depsOf(dm))
+    const deps = depsOf(dm)
+    installWorker(reading, deps)
     await fire(reading, 'push', pushed(dm.wake))
     expect(reading.shown).deep.equals([])
+    expect(deps.calls).deep.equals([])
     // A reminder is shown whatever is on screen.
     await fire(reading, 'push', pushed(REMINDER))
     expect(reading.shown).lengthOf(1)

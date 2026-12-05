@@ -520,6 +520,10 @@ export const asChatConversation = asObject({
   /** When the newest message was posted, ISO; null before the first. */
   lastMessageAt: asNullable(asString),
   lastPostAt: asOptional(asNullable(asString), null),
+  /** The caller's latest original post, including one subsequently removed. */
+  lastOwnPostAt: asOptional(asNullable(asString), null),
+  /** The caller may see original posts at or after this instant. */
+  hiddenBefore: asOptional(asNullable(asString), null),
   lastPostId: asOptional(asNullable(asString), null),
   lastPostSeq: asOptional(asNumber, 0),
   preferences: asOptional(asChatPreferences, {
@@ -8162,7 +8166,8 @@ export class TeamStationClient {
    */
   async chatMessages(
     conversationId: string,
-    page: { after?: number; before?: number; limit?: number } = {}
+    page: { after?: number; before?: number; limit?: number } = {},
+    fromServer = false
   ): Promise<ChatMessage[]> {
     const query = (['after', 'before', 'limit'] as const)
       .flatMap(name =>
@@ -8174,7 +8179,9 @@ export class TeamStationClient {
     return await this.request(
       'GET',
       `${chatPath(conversationId)}/messages${query === '' ? '' : `?${query}`}`,
-      asArray(asChatMessage)
+      asArray(asChatMessage),
+      undefined,
+      { fromServer }
     )
   }
 

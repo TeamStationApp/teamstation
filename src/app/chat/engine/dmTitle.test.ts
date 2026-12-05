@@ -154,6 +154,8 @@ describe('public chat engine list summaries', () => {
       lastSeq: 0,
       lastMessageAt: null,
       lastPostAt: null,
+      lastOwnPostAt: null,
+      hiddenBefore: null,
       lastPostId: null,
       lastPostSeq: 0,
       preferences: {
