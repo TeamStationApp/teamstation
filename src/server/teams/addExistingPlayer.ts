@@ -119,6 +119,50 @@ export type ExistingAdd =
   | { kind: 'unchanged'; userId: string }
   | { kind: 'pending'; userId: string; requestId: string }
 
+/** The read-only decision used by roster requests and draft placement review. */
+export async function reviewPlayerAdd(
+  trx: Trx,
+  actor: Actor,
+  terms: PlayerAddTerms,
+  clock: Clock,
+  leagueCreatedIdentity = false
+): Promise<
+  | { kind: 'add' | 'blocked' }
+  | { kind: 'approval'; requestId: string | null; known: boolean }
+> {
+  const { userIds } = await personOf(trx, terms.userId)
+  if (terms.mode === 'roster') await refuseOtherSide(trx, userIds, terms)
+  const known =
+    leagueCreatedIdentity ||
+    (await hasTie(trx, actor, terms.teamId, terms.gameId, userIds))
+  if (
+    !known ||
+    (await playerAddPolicy(trx, terms.userId, terms.teamId)) === 'approval'
+  ) {
+    const waiting = await trx
+      .selectFrom('group_requests')
+      .select('id')
+      .where('kind', '=', 'playerAdd')
+      .where('status', '=', 'pending')
+      // Nothing marks an unanswered one expired: its date does.
+      .where('expires_at', '>', clock.now())
+      .where('initiating_team_id', '=', terms.teamId)
+      .where(sql<string>`terms->>'userId'`, 'in', userIds)
+      .where(sql<boolean>`terms->>'mode' = ${terms.mode}`)
+      .where(
+        sql<boolean>`coalesce(terms->>'gameId', '') = ${terms.gameId ?? ''}`
+      )
+      .executeTakeFirst()
+    if (waiting != null)
+      return { kind: 'approval', requestId: waiting.id, known }
+    const approvers = await playerAddApprovers(trx, terms.userId, terms.teamId)
+    if (approvers.userIds.some(id => id !== actor.userId))
+      return { kind: 'approval', requestId: null, known }
+    if (!known) return { kind: 'blocked' }
+  }
+  return { kind: 'add' }
+}
+
 /**
  * Makes or asks for the add, by the notice policy: at once with a notice
  * the first time this team adds this player, and as a request the player's
@@ -131,50 +175,22 @@ export async function addByPolicy(
   terms: PlayerAddTerms,
   clock: Clock
 ): Promise<Exclude<ExistingAdd, { kind: 'unchanged' }>> {
-  // Refused before it is asked, as well as when an accepted one applies.
-  if (terms.mode === 'roster')
-    await refuseOtherSide(
-      trx,
-      (await personOf(trx, terms.userId)).userIds,
-      terms
-    )
-  const known = await hasTie(
-    trx,
-    actor,
-    terms.teamId,
-    terms.gameId,
-    (await personOf(trx, terms.userId)).userIds
-  )
-  const policy = known
-    ? await playerAddPolicy(trx, terms.userId, terms.teamId)
-    : 'approval'
-  if (policy === 'approval') {
-    // Asked again while the first ask waits: the same request, not another.
-    const waiting = await trx
-      .selectFrom('group_requests')
-      .select('id')
-      .where('kind', '=', 'playerAdd')
-      .where('status', '=', 'pending')
-      // Nothing marks an unanswered one expired: its date does.
-      .where('expires_at', '>', clock.now())
-      .where('initiating_team_id', '=', terms.teamId)
-      .where(
-        sql<string>`terms->>'userId'`,
-        'in',
-        (await personOf(trx, terms.userId)).userIds
-      )
-      .where(sql<boolean>`terms->>'mode' = ${terms.mode}`)
-      .where(
-        sql<boolean>`coalesce(terms->>'gameId', '') = ${terms.gameId ?? ''}`
-      )
-      .executeTakeFirst()
-    if (waiting != null)
-      return { kind: 'pending', userId: terms.userId, requestId: waiting.id }
+  const decision = await reviewPlayerAdd(trx, actor, terms, clock)
+  if (decision.kind === 'blocked')
+    throw forbidden('Nobody can approve adding this player')
+  if (decision.kind === 'approval') {
+    if (decision.requestId != null)
+      return {
+        kind: 'pending',
+        userId: terms.userId,
+        requestId: decision.requestId
+      }
     const requestId = await recordPlayerAdd(trx, actor, terms, 'pending', clock)
     if (requestId != null)
       return { kind: 'pending', userId: terms.userId, requestId }
     // A stranger is never added on nobody's say.
-    if (!known) throw forbidden('Nobody can approve adding this player')
+    if (!decision.known)
+      throw forbidden('Nobody can approve adding this player')
   }
   const applied = await applyPlayerAdd(trx, terms, terms.mode === 'roster')
   // An ask of the same add still waiting is answered by this one: neither

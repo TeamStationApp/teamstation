@@ -95,6 +95,7 @@ import { followMerges } from '../teams/followMerges'
 import { outsideSpoken } from '../users/readerNames'
 import { inviteUrl } from './invites'
 import { registerLeagueAssessmentRoutes } from './leagueAssessments'
+import { registerLeagueDraftRoutes } from './leagueDrafts'
 import { publicGamesRoute } from './publicGames'
 
 function clean<T>(fn: (raw: unknown) => T, raw: unknown): T {
@@ -354,6 +355,7 @@ export function groupRoutes(
 ): Router {
   const router = Router()
   registerLeagueAssessmentRoutes(router, db)
+  registerLeagueDraftRoutes(router, db)
   const deliverPerson = async (
     request: Awaited<ReturnType<typeof createRelationshipRequest>>
   ): Promise<void> => {

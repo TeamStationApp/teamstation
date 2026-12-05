@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- added: League administrators can run a fixed-order draft from current assessment results, publish reviewed team placements and send family announcements.
+
 - added: League administrators can review registration lists in the API or with Tess, match returning players and enroll new players in an assessment.
 - added: League player assessments with shared ratings, assessor notes, per-player inclusion and permanent closure.
 - fixed: Scoring screen: an open outcome or More menu on a phone browser in landscape is no longer covered by the scoring prompt, the switch-hitter hint's OK stays above the prompt, dragging back from the Batter Out submenu to another outcome closes it at once, a slow audio start plays one sound instead of a late burst, VoiceOver reads a history row's title and description as shown, and the tag editor shows its whole error at every text size and says when signing in or waiting would help
