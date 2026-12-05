@@ -1,4 +1,4 @@
-// Run the changed feature suites on one source revision. Browser scenarios may
+// Run the changed feature suites on one source revision. Browser scenarios must
 // contribute their original-source Istanbul maps in a directory keyed by the
 // same coverageSource value. A map from an older checkout never contributes.
 import { execFileSync } from 'node:child_process'
@@ -19,7 +19,6 @@ import { coverageSource } from './coverage-source.mjs'
 import { isIntegration, tierOptions } from './testTiers.mjs'
 
 const mode = process.argv[2]
-const base = process.env.TS_COVERAGE_BASE ?? 'origin/develop'
 const sourcePaths = [
   'src',
   'scripts',
@@ -41,7 +40,6 @@ const combined = mode === 'combined'
 const minimum = combined ? 95 : 90
 const report = join(root, mode)
 mkdirSync(report, { recursive: true })
-const temp = mkdtempSync(join(report, 'v8-'))
 const require = createRequire(import.meta.url)
 const { createCoverageMap } = require('istanbul-lib-coverage')
 
@@ -54,6 +52,11 @@ function git(...args) {
 function run(command, args, env = process.env) {
   execFileSync(command, args, { stdio: 'inherit', env })
 }
+const base = git(
+  'merge-base',
+  process.env.TS_COVERAGE_BASE ?? 'origin/develop',
+  'HEAD'
+).trim()
 const untracked = git(
   'ls-files',
   '-z',
@@ -92,11 +95,38 @@ for (const path of paths) {
   const test = path.replace(/(\.tsx?)$/, '.test$1')
   if (existsSync(test)) specs.add(test)
 }
+const suiteMaps = new Map()
+if (combined) {
+  const browser = createCoverageMap({})
+  if (existsSync(browserDirectory)) {
+    for (const file of readdirSync(browserDirectory).filter(name =>
+      name.endsWith('.json')
+    )) {
+      browser.merge(
+        JSON.parse(readFileSync(join(browserDirectory, file), 'utf8'))
+      )
+    }
+  }
+  const measured = browser
+    .files()
+    .some(path =>
+      Object.values(browser.fileCoverageFor(path).s).some(count => count > 0)
+    )
+  if (!measured)
+    throw new Error(
+      'Missing measured browser coverage for this source revision.'
+    )
+  suiteMaps.set('browser', browser)
+}
 for (const tier of combined ? ['unit', 'integration'] : ['unit']) {
+  const tierReport = join(report, tier)
+  mkdirSync(tierReport, { recursive: true })
+  const temp = mkdtempSync(join(tierReport, 'v8-'))
   const selected = [...specs].filter(
     path => isIntegration(path) === (tier === 'integration')
   )
-  if (selected.length === 0) continue
+  if (selected.length === 0)
+    throw new Error(`Missing tests for the ${tier} coverage suite.`)
   const options = tierOptions(['--tier', tier])
   const args = [
     '--timeout',
@@ -123,47 +153,42 @@ for (const tier of combined ? ['unit', 'integration'] : ['unit']) {
     ...options.env,
     NODE_V8_COVERAGE: temp
   })
-}
-// c8 uses local original paths when resolving the inline maps of the app bundles.
-for (const filename of readdirSync(temp)) {
-  const path = join(temp, filename)
-  const data = JSON.parse(readFileSync(path, 'utf8'))
-  for (const map of Object.values(data['source-map-cache'] ?? {})) {
-    if (map.data?.sources)
-      map.data.sources = map.data.sources.map(value =>
-        value.startsWith('file://') ? fileURLToPath(value) : value
-      )
+  // c8 uses local original paths when resolving the inline maps of the app bundles.
+  for (const filename of readdirSync(temp)) {
+    const path = join(temp, filename)
+    const data = JSON.parse(readFileSync(path, 'utf8'))
+    for (const map of Object.values(data['source-map-cache'] ?? {})) {
+      if (map.data?.sources)
+        map.data.sources = map.data.sources.map(value =>
+          value.startsWith('file://') ? fileURLToPath(value) : value
+        )
+    }
+    writeFileSync(path, JSON.stringify(data))
   }
-  writeFileSync(path, JSON.stringify(data))
-}
-run('node_modules/.bin/c8', [
-  'report',
-  '--temp-directory',
-  temp,
-  '--reports-dir',
-  report,
-  '--reporter=json',
-  '--exclude-after-remap',
-  ...paths.flatMap(path => ['--include', path])
-])
-const map = createCoverageMap(
-  JSON.parse(readFileSync(join(report, 'coverage-final.json'), 'utf8'))
-)
-if (combined && existsSync(browserDirectory)) {
-  for (const file of readdirSync(browserDirectory).filter(name =>
-    name.endsWith('.json')
-  ))
-    map.merge(JSON.parse(readFileSync(join(browserDirectory, file), 'utf8')))
+  run('node_modules/.bin/c8', [
+    'report',
+    '--temp-directory',
+    temp,
+    '--reports-dir',
+    tierReport,
+    '--reporter=json',
+    '--exclude-after-remap',
+    ...paths.flatMap(path => ['--include', path])
+  ])
+  const suite = createCoverageMap(
+    JSON.parse(readFileSync(join(tierReport, 'coverage-final.json'), 'utf8'))
+  )
+  if (suite.files().length === 0)
+    throw new Error(`Missing measurements for the ${tier} coverage suite.`)
+  suiteMaps.set(tier, suite)
 }
 if (fingerprint !== coverageSource(sourcePaths))
   throw new Error(
     'The sources changed during coverage collection. Rerun on one revision.'
   )
-const counted = map.toJSON()
 const changes = lines.changedLines(
   git('diff', '--unified=0', base, '--', ...paths)
 )
-const counts = {}
 for (const path of paths) {
   const source = readFileSync(path, 'utf8')
   const executable = lines.executableLines(path, source)
@@ -176,21 +201,43 @@ for (const path of paths) {
     changes[path] = new Set(
       [...changes[path]].filter(line => executable.has(line))
     )
-  const record = counted[resolve(path)] ?? counted[path]
-  if (record == null) continue
-  const hits = lines.istanbulCounts(record)
-  counts[path] = Object.fromEntries(
-    [...executable].map(line => [line, hits[line] ?? 0])
-  )
 }
-const result = lines.lineReportFromCounts(changes, counts, () => true, {
+function measuredLines(coverage, options = {}) {
+  const counts = {}
+  for (const path of Object.keys(changes)) {
+    const record = coverage.data[resolve(path)] ?? coverage.data[path]
+    if (record != null) counts[path] = lines.istanbulCounts(record)
+  }
+  return lines.lineReportFromCounts(changes, counts, () => true, options)
+}
+const suites = Object.fromEntries(
+  [...suiteMaps].map(([name, suite]) => {
+    const { covered, total } = measuredLines(suite)
+    if (covered === 0)
+      throw new Error(`No changed lines ran in the ${name} coverage suite.`)
+    console.log(
+      `${name} suite: ${covered} changed executable lines covered out of ${total} instrumented`
+    )
+    return [name, { covered, instrumented: total }]
+  })
+)
+const map = createCoverageMap({})
+for (const suite of suiteMaps.values()) map.merge(suite.toJSON())
+writeFileSync(join(report, 'coverage-final.json'), JSON.stringify(map.toJSON()))
+const result = measuredLines(map, {
+  requireAllLines: true,
   min: minimum,
   perFileMin: combined ? minimum : undefined
 })
 writeFileSync(
   join(report, 'changed-lines.json'),
   JSON.stringify(
-    { revision: git('rev-parse', 'HEAD').trim(), fingerprint, ...result },
+    {
+      revision: git('rev-parse', 'HEAD').trim(),
+      fingerprint,
+      suites,
+      ...result
+    },
     null,
     2
   )

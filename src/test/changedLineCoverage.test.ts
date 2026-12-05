@@ -32,21 +32,28 @@ describe('changed executable line coverage gate', function () {
     const required = executableLines('source.ts', source)
     expect([...required]).deep.equals([4, 5])
     const partial = istanbulCounts({
-      statementMap: { a: { start: { line: 5 }, end: { line: 5 } } },
+      statementMap: {
+        a: { start: { line: 5 }, end: { line: 5 } },
+        b: { start: { line: 4 }, end: { line: 4 } }
+      },
       s: { a: 1 }
     })
-    const report = lineReportFromCounts(
-      { 'source.ts': required },
-      {
-        'source.ts': Object.fromEntries(
-          [...required].map(line => [line, partial[line] ?? 0])
-        )
-      },
-      () => true,
-      { min: 95, perFileMin: 95 }
-    )
-    expect(report).includes({ covered: 1, total: 2, percent: 50, pass: false })
-    expect(report.files['source.ts'].uncovered).deep.equals([4])
+    const report = (
+      counts: Record<number, number>
+    ): ReturnType<typeof lineReportFromCounts> =>
+      lineReportFromCounts(
+        { 'source.ts': required },
+        { 'source.ts': counts },
+        () => true,
+        { min: 50, perFileMin: 50, requireAllLines: true }
+      )
+    const absent = report(partial)
+    expect(absent).includes({ covered: 1, total: 1, percent: 100, pass: false })
+    expect(absent.missing).deep.equals(['source.ts:4'])
+    const measured = report({ ...partial, 4: 0 })
+    expect(measured).includes({ covered: 1, total: 2, percent: 50, pass: true })
+    expect(measured.missing).deep.equals([])
+    expect(measured.files['source.ts'].uncovered).deep.equals([4])
   })
 
   it('selects hunk lines and excludes deleted-only hunks', function () {
