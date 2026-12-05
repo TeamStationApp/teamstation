@@ -12,7 +12,7 @@ import {
   TEST_SETTINGS
 } from '../../test/tessFakes'
 import { runTurn } from './agent'
-import { storeAttachment } from './attachments'
+import { pruneAttachments, storeAttachment } from './attachments'
 import {
   compact,
   contextLimits,
@@ -184,6 +184,62 @@ describe("Tess's compaction", function () {
       true,
       true
     ])
+  })
+
+  it('continues a paged registration after the attachment turn is summarized', async () => {
+    const id = await attach(
+      'registration.tsv',
+      'text/tab-separated-values',
+      Buffer.from('Given\tBib\nBabe\t1\nHank\t2').toString('base64')
+    )
+    const readPage = (offset: number): Reply =>
+      callTools([
+        {
+          name: 'read_registration_rows',
+          input: { attachmentId: id, offset, limit: 1 }
+        }
+      ])
+    w.model.reply(readPage(0), say('Review the first registration.'))
+    await runTurn(w.deps(), w.user(101), {
+      text: 'Read the first registration.',
+      attachmentIds: [id]
+    })
+    await turn('second')
+    await turn('third')
+    await turn('fourth')
+    w.model.reply(say('One registration was reviewed.'))
+    await compact(w.deps(), userId(), async () => 1000)
+    await w.h.db
+      .updateTable('tess_attachments')
+      .set({ created_at: new Date(0) })
+      .where('id', '=', id)
+      .execute()
+    await pruneAttachments(w.h.db, userId())
+    w.model.reply(
+      body => {
+        expect(body.messages[0].content[0].text).includes(
+          id + ': continue read_registration_rows at offset 1'
+        )
+        return readPage(1)
+      },
+      body => {
+        const last = body.messages
+          .at(-1)
+          .content.find((b: Block) => b.type === 'tool_result')
+        expect(JSON.parse(last.content)).includes({ nextOffset: null })
+        expect(JSON.parse(last.content).rows[0].cells).deep.eq(['Hank', '2'])
+        return say('Review the second registration.')
+      }
+    )
+    await runTurn(w.deps(), w.user(101), { text: 'Continue the registration.' })
+    await pruneAttachments(w.h.db, userId())
+    expect(
+      await w.h.db
+        .selectFrom('tess_attachments')
+        .select('id')
+        .where('id', '=', id)
+        .executeTakeFirst()
+    ).eq(undefined)
   })
 
   it('cuts on a turn boundary, never between a tool call and its result', async () => {
