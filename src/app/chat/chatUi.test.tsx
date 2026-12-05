@@ -2558,6 +2558,67 @@ describe('web chat search controls', function () {
       Object.defineProperty(Platform, 'OS', platform)
     }
   })
+  it('keeps both member-name results available through successive wide selections', async function () {
+    const session = new ChatSearchSession()
+    const rooms = [
+      chat({ id: 'cnv_first', kind: 'teamMembers', title: 'First group' }),
+      chat({ id: 'cnv_second', kind: 'teamStaff', title: 'Second group' })
+    ]
+    const engine = Object.assign(new FakeEngine(), {
+      chatSearchSource: () => ({
+        conversations: rooms.map(room => ({
+          chat: room,
+          memberNames: ['Fixture pitcher'],
+          messages: []
+        })),
+        loading: false,
+        failed: false
+      })
+    })
+    engine.list = rooms
+    const opened: string[] = []
+    function List(): React.ReactElement {
+      const [selected, setSelected] = React.useState<string>()
+      return (
+        <ChatListScreen
+          engine={engine}
+          search={session}
+          narrow={false}
+          selectedId={selected}
+          selectedVisible={selected != null}
+          onNewMessage={() => {}}
+          onOpen={room => {
+            opened.push(room.id)
+            setSelected(room.id)
+          }}
+        />
+      )
+    }
+    await render(<List />)
+    await act(async () => {
+      session.open()
+      session.query('pitcher')
+    })
+    // A full refresh invalidates all scope rosters until those reads finish.
+    let reloaded = false
+    engine.refresh = async () => {
+      reloaded = true
+      return await new Promise(() => {})
+    }
+    for (const room of rooms) {
+      const hit = document.querySelector<HTMLElement>(
+        '[data-testid="chat-search-conversation-' + room.id + '"]'
+      )
+      expect(hit).not.equals(null)
+      await act(async () => {
+        hit!.click()
+        await delay(10)
+      })
+      expect(reloaded).equals(false)
+    }
+    expect(opened).deep.equals(rooms.map(room => room.id))
+  })
+
   for (const narrow of [false, true]) {
     it(
       'keeps a query and chooses precise posts on ' +

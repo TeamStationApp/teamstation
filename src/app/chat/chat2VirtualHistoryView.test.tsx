@@ -1411,6 +1411,58 @@ describe('web chat search jump cancellation and retry', function () {
     expect(owner.search.snapshot().jump).equals(undefined)
   })
 
+  it('lands on a retained post during a server outage and hides it as soon as the engine withholds it', async function () {
+    const initial = view({ messages: history(45) })
+    const state = fixture(initial)
+    const order = (): string[] => state.shown.messages.map(row => row.id)
+    browserLayout(order)
+    state.engine.open = async () => {
+      throw new HttpError('unavailable', 'Try again later')
+    }
+    state.engine.chatSearchSource = () => ({
+      conversations: [
+        {
+          chat: state.shown.conversation,
+          memberNames: [],
+          messages: state.shown.messages
+        }
+      ],
+      loading: false,
+      failed: false
+    })
+    const owner = topZero()
+    owner.search.pick('cnv_1', 'msg_121')
+    await render(state.engine, owner, 'cnv_1', true)
+    scrollExtent(order)
+    const row = (): HTMLElement | null =>
+      host!.querySelector<HTMLElement>('[data-testid="chat-message-msg_121"]')
+    const highlighted = (): boolean =>
+      (row()?.style.backgroundColor ?? '') !== ''
+    await settle(highlighted)
+    expect(highlighted()).equals(true)
+
+    let finish!: (value: ConversationView) => void
+    state.engine.open = async () =>
+      await new Promise(resolve => {
+        finish = resolve
+      })
+    await act(async () => {
+      state.update(initial)
+      await wait()
+    })
+    expect(finish).a('function')
+    await act(async () => {
+      state.update(view({ messages: [] }))
+      await wait()
+    })
+    expect(host!.textContent).not.contains('Practice note 121')
+    await act(async () => {
+      finish(initial)
+      await wait()
+    })
+    expect(host!.textContent).not.contains('Practice note 121')
+  })
+
   it('cancels a measuring message jump when the same chat title is selected', async function () {
     const state = fixture(view({ messages: history(75) }))
     const order = (): string[] => state.shown.messages.map(row => row.id)

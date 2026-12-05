@@ -2081,8 +2081,7 @@ export function ConversationScreen(
     setApprovals(waiting())
     // Until it is open, the chat as the list last described it: its title,
     // and whether this device holds its key (History is locked) or not.
-    const listed = (): void => {
-      const known = engine.view(conversationId)
+    const listed = (known = engine.view(conversationId)): void => {
       if (known != null && live) {
         hadView = true
         readRevision.current ??=
@@ -2109,7 +2108,7 @@ export function ConversationScreen(
               next
             )
             setAttentionRevision(value => value + 1)
-            publishView(next)
+            publishView(engine.view(conversationId) ?? next)
             readRevision.current ??=
               next.conversation.preferences?.manualUnreadRevision ?? 0
             setFailed(false)
@@ -2121,7 +2120,10 @@ export function ConversationScreen(
           if (
             jump?.conversationId === conversationId &&
             error instanceof HttpError &&
-            error.code === 'offline' &&
+            (error.code === 'offline' ||
+              error.code === 'unavailable' ||
+              error.code === 'internal' ||
+              error.code === 'rateLimited') &&
             engine
               .chatSearchSource?.()
               .conversations.some(
@@ -2165,8 +2167,11 @@ export function ConversationScreen(
           const jump = props.search?.snapshot().jump
           if (jump?.conversationId === conversationId)
             props.search?.cancel(jump)
-        } else if (!opened) tryOpen()
-        else if (next != null) {
+        } else if (!opened) {
+          // The engine may withhold previously visible rows during this open.
+          if (opening) listed(next)
+          else tryOpen()
+        } else if (next != null) {
           const session = attentionSession.current
           if (
             foregroundHistory.current?.conversationId === conversationId &&

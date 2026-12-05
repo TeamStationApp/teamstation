@@ -910,6 +910,10 @@ export function ChatListScreen(props: ChatListScreenProps): React.ReactElement {
     [previews]
   )
 
+  // Selecting a hit only changes the web reader. A full refresh would
+  // invalidate the verified member names still displayed beside it.
+  const refreshSelection = enabled ? undefined : props.selectedId
+  const refreshVisibility = enabled ? undefined : props.selectedVisible
   useEffect(() => {
     let live = true
     const unsubscribe = engine.subscribe(event => {
@@ -931,7 +935,7 @@ export function ChatListScreen(props: ChatListScreenProps): React.ReactElement {
       live = false
       unsubscribe()
     }
-  }, [engine, props.selectedId, props.selectedVisible])
+  }, [engine, refreshSelection, refreshVisibility])
   useEffect(() => {
     previews(visible.current)
   }, [chats, previews])
