@@ -184,8 +184,14 @@ async function offlineSchedule(ctx: HarnessContext): Promise<void> {
   let failedGone: number | undefined
   while (!read && Date.now() - back < RETRY_READ_MS) {
     if (await shown(m, 'Retry', 500)) {
-      await m.tapOn({ text: 'Retry', optional: true, timeout: 1000 })
-      tapped++
+      // The app can read on its own between seeing Retry and the tap, and
+      // take Retry away: only then is a failed tap no failure.
+      try {
+        await m.tapOn({ text: 'Retry', timeout: 1000 })
+        tapped++
+      } catch (error) {
+        if (await shown(m, 'Retry', 500)) throw error
+      }
     }
     const nodes = await all(m)
     if (

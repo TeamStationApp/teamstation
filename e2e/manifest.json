@@ -5943,6 +5943,250 @@
       "file": "e2e/tests/app-shell/lists/home-window.e2e.ts"
     },
     {
+      "id": "app-shell/lists/list-end-phone#home",
+      "title": "A page ends with its last card one card margin above the floating tab bar",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/Screen.tsx",
+        "src/app/components/navClearance.ts",
+        "src/app/components/listGap.tsx",
+        "src/app/components/StickySectionLayout.native.tsx",
+        "src/app/screens/HomeScreen.tsx",
+        "src/app/screens/NotificationsScreen.tsx",
+        "src/app/screens/SeasonPresentation.tsx",
+        "src/app/screens/TeamScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "long-lists"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 6,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "api-hang"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/lists/list-end-phone",
+      "file": "e2e/tests/app-shell/lists/list-end-phone.e2e.ts"
+    },
+    {
+      "id": "app-shell/lists/list-end-phone#notifications",
+      "title": "A page ends with its last card one card margin above the floating tab bar",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/Screen.tsx",
+        "src/app/components/navClearance.ts",
+        "src/app/components/listGap.tsx",
+        "src/app/components/StickySectionLayout.native.tsx",
+        "src/app/screens/HomeScreen.tsx",
+        "src/app/screens/NotificationsScreen.tsx",
+        "src/app/screens/SeasonPresentation.tsx",
+        "src/app/screens/TeamScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "long-lists"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 6,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "api-hang"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/lists/list-end-phone",
+      "file": "e2e/tests/app-shell/lists/list-end-phone.e2e.ts"
+    },
+    {
+      "id": "app-shell/lists/list-end-phone#season",
+      "title": "A page ends with its last card one card margin above the floating tab bar",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/Screen.tsx",
+        "src/app/components/navClearance.ts",
+        "src/app/components/listGap.tsx",
+        "src/app/components/StickySectionLayout.native.tsx",
+        "src/app/screens/HomeScreen.tsx",
+        "src/app/screens/NotificationsScreen.tsx",
+        "src/app/screens/SeasonPresentation.tsx",
+        "src/app/screens/TeamScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "long-lists"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 6,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "api-hang"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/lists/list-end-phone",
+      "file": "e2e/tests/app-shell/lists/list-end-phone.e2e.ts"
+    },
+    {
+      "id": "app-shell/lists/list-end-phone#team-schedule-mid",
+      "title": "A page ends with its last card one card margin above the floating tab bar",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/Screen.tsx",
+        "src/app/components/navClearance.ts",
+        "src/app/components/listGap.tsx",
+        "src/app/components/StickySectionLayout.native.tsx",
+        "src/app/screens/HomeScreen.tsx",
+        "src/app/screens/NotificationsScreen.tsx",
+        "src/app/screens/SeasonPresentation.tsx",
+        "src/app/screens/TeamScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "long-lists"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 6,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "api-hang"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/lists/list-end-phone",
+      "file": "e2e/tests/app-shell/lists/list-end-phone.e2e.ts"
+    },
+    {
       "id": "app-shell/lists/list-screens#box-score-desktop",
       "title": "List screens lay out their thumbnails, rows, filters and stream address",
       "kind": "e2e",
@@ -19405,13 +19649,6 @@
       ],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "drag-from-anchor never passed on iOS: E13 'over' reads room under a finished season's last row (spacer > 1 against the floating tab bar); Android passes. L51, TeamStation issue 532: settle app vs spec from the page's bottom inset on iOS 26 and 27",
-        "since": "2026-12-04",
-        "scenarios": [
-          "drag-from-anchor"
-        ]
-      },
       "spec": "people/team-screen/pinned-head-device",
       "file": "e2e/tests/people/team-screen/pinned-head-device.e2e.ts"
     },
@@ -19475,13 +19712,6 @@
       ],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "drag-from-anchor never passed on iOS: E13 'over' reads room under a finished season's last row (spacer > 1 against the floating tab bar); Android passes. L51, TeamStation issue 532: settle app vs spec from the page's bottom inset on iOS 26 and 27",
-        "since": "2026-12-04",
-        "scenarios": [
-          "drag-from-anchor"
-        ]
-      },
       "spec": "people/team-screen/pinned-head-device",
       "file": "e2e/tests/people/team-screen/pinned-head-device.e2e.ts"
     },
@@ -19545,13 +19775,6 @@
       ],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "drag-from-anchor never passed on iOS: E13 'over' reads room under a finished season's last row (spacer > 1 against the floating tab bar); Android passes. L51, TeamStation issue 532: settle app vs spec from the page's bottom inset on iOS 26 and 27",
-        "since": "2026-12-04",
-        "scenarios": [
-          "drag-from-anchor"
-        ]
-      },
       "spec": "people/team-screen/pinned-head-device",
       "file": "e2e/tests/people/team-screen/pinned-head-device.e2e.ts"
     },
@@ -19615,13 +19838,6 @@
       ],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "drag-from-anchor never passed on iOS: E13 'over' reads room under a finished season's last row (spacer > 1 against the floating tab bar); Android passes. L51, TeamStation issue 532: settle app vs spec from the page's bottom inset on iOS 26 and 27",
-        "since": "2026-12-04",
-        "scenarios": [
-          "drag-from-anchor"
-        ]
-      },
       "spec": "people/team-screen/pinned-head-device",
       "file": "e2e/tests/people/team-screen/pinned-head-device.e2e.ts"
     },
@@ -19685,13 +19901,6 @@
       ],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "drag-from-anchor never passed on iOS: E13 'over' reads room under a finished season's last row (spacer > 1 against the floating tab bar); Android passes. L51, TeamStation issue 532: settle app vs spec from the page's bottom inset on iOS 26 and 27",
-        "since": "2026-12-04",
-        "scenarios": [
-          "drag-from-anchor"
-        ]
-      },
       "spec": "people/team-screen/pinned-head-device",
       "file": "e2e/tests/people/team-screen/pinned-head-device.e2e.ts"
     },
@@ -19755,13 +19964,6 @@
       ],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "drag-from-anchor never passed on iOS: E13 'over' reads room under a finished season's last row (spacer > 1 against the floating tab bar); Android passes. L51, TeamStation issue 532: settle app vs spec from the page's bottom inset on iOS 26 and 27",
-        "since": "2026-12-04",
-        "scenarios": [
-          "drag-from-anchor"
-        ]
-      },
       "spec": "people/team-screen/pinned-head-device",
       "file": "e2e/tests/people/team-screen/pinned-head-device.e2e.ts"
     },

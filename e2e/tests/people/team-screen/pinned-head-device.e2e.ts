@@ -1,12 +1,19 @@
+import { writeFileSync } from 'node:fs'
+
 import { expect } from 'chai'
 
 import type { FixtureManifest } from '../../../core/fixtures'
 import { defineHarness } from '../../../core/spec'
+import { expectedGap } from '../../../rigs/app-shell/listEndLogic'
 import {
   anchoredUnder,
+  barScale,
+  cardOf,
+  cardsOf,
   type DeviceLayout,
   dragLine,
   FIRST_ROW,
+  gapAbove,
   highlightMarks,
   label,
   LAST_ROW,
@@ -181,12 +188,6 @@ export default defineHarness({
   faults: ['api-500', 'api-hang', 'wrong-data', 'app-crash'],
   manual: false,
   sendsNoMail: true,
-  quarantine: {
-    reason:
-      "drag-from-anchor never passed on iOS: E13 'over' reads room under a finished season's last row (spacer > 1 against the floating tab bar); Android passes. L51, TeamStation issue 532: settle app vs spec from the page's bottom inset on iOS 26 and 27",
-    since: '2026-12-04',
-    scenarios: ['drag-from-anchor']
-  },
   scenarios: {
     // E1–E6: the schedule opens at the next game, and the pills pin.
     'anchor-and-pin': async ctx => {
@@ -403,15 +404,29 @@ export default defineHarness({
             }
             before = now
           }
-          const nav = navTop(await nodesOf(phone), phone.height)
+          const nodes = await nodesOf(phone)
+          const nav = navTop(nodes, phone.height)
+          // Units per point as the phone draws them: its capsule's height,
+          // which a phone with display zoom draws larger than its width says.
+          const units = barScale(nodes) ?? scale
           // With too little schedule after its row to pin them, the page
           // opens at its own end and stops there, with no room added under
           // the last row (62800d56b, after the legacy device check was
           // written; the browser twin reads the same): the drag moves
           // nothing, and the card still shows.
+          // An iPhone lists a game by words inside its card: the room under
+          // the page is under the cards. iOS's compact bar stands lower.
           const opened =
             pinned != null && after != null
-              ? phonePageEnd(pinned, after, nav, scale, tolerance)
+              ? phonePageEnd(
+                  pinned,
+                  after,
+                  nav,
+                  units,
+                  tolerance,
+                  cardsOf(nodes),
+                  expectedGap(nodes, phone.width)
+                )
               : undefined
           const ended = opened != null && opened.atEnd && opened.spacer <= 1
           check(
@@ -422,14 +437,20 @@ export default defineHarness({
           )
           const anchor = season === 'over' ? LAST_ROW : NEXT_ROW
           const row = pinned?.rows[anchor]?.y
+          const atStart =
+            row != null &&
+            pinned != null &&
+            (ended
+              ? row >= start(pinned) - tolerance
+              : row <= start(pinned) + tolerance &&
+                row >= start(pinned) - 100 * scale - tolerance)
+          // A finished season's last game cannot reach the content start:
+          // where the pills pin before the page ends (an iPhone's slower
+          // drags), the page goes on to its end, and the checks below judge
+          // it there, under the pinned pills or one card margin over the bar.
           check(
             phone,
-            row != null &&
-              pinned != null &&
-              (ended
-                ? row >= start(pinned) - tolerance
-                : row <= start(pinned) + tolerance &&
-                  row >= start(pinned) - 100 * scale - tolerance),
+            atStart || (season === 'over' && pinned != null && !ended),
             `E13 ${season}: ${anchor} is at the content start under the pinned pills, or showing below them at the page's end`
           )
           // The name is in the header, unless the page ended with the card
@@ -440,19 +461,47 @@ export default defineHarness({
           // last games can be reached.
           const end = await dragToEnd(phone, -200)
           if (season === 'over') {
+            // The bar as it stands at the end: iOS's compact bar is lower.
+            const endNodes = await nodesOf(phone)
+            const endNav = navTop(endNodes, phone.height)
+            const expected = expectedGap(endNodes, phone.width)
             check(
               phone,
               anchoredUnder(
                 // dragToEnd returns once a drag moved nothing.
                 {
                   atEnd: true,
-                  spacer: phonePageEnd(end, end, nav, scale).spacer
+                  spacer: phonePageEnd(
+                    end,
+                    end,
+                    endNav,
+                    units,
+                    undefined,
+                    cardsOf(endNodes),
+                    expected
+                  ).spacer
                 },
                 end.rows[anchor]?.y,
                 start(end),
                 tolerance
               ),
               `E13 over: the page stops with ${anchor} under the pinned pills, or at its own end with no room under it`
+            )
+            // Its last game's card sits one card margin above the bar
+            // (#532): the screen and what it measures are kept before the
+            // check.
+            const last = cardOf(endNodes, end.rows[anchor]) ?? end.rows[anchor]
+            const gap = gapAbove(endNav, last, units)
+            await phone.m.takeScreenshot(phone.ctx.artifact('gap.png'))
+            writeFileSync(
+              phone.ctx.artifact('gap.txt'),
+              `${phone.ctx.surface}: ${anchor}'s card bottom ${last == null ? 'none' : last.y + last.height}, ` +
+                `tab bar top ${endNav}, ${units} units a point, gap ${gap?.toFixed(1)} pt (expected ${expected})\n`
+            )
+            check(
+              phone,
+              gap != null && Math.abs(gap - expected) <= 2,
+              `E13 over: ${anchor} ends ${expected} ± 2 pt above the tab bar (read ${gap?.toFixed(1)} pt)`
             )
           } else {
             const last = end.rows[LAST_ROW]
