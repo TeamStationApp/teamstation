@@ -30,6 +30,7 @@ import type { Clock } from '../groups/requests'
 import { requireGroupAdmin } from '../groups/rights'
 import { chosenSeasonIds, seasonRows, settingsOf } from '../scheduler/setup'
 import { occupancy, teamEventHolds } from '../venues/occupancy'
+import { datesOf } from '../venues/venues'
 import { blackoutBookings } from './blackoutBookings'
 import type { Tallies } from './cancel'
 import {
@@ -612,6 +613,7 @@ export async function currentHoldings(
       'season_id',
       'max_games_on_weekdays',
       'max_games_on_weekend',
+      'blackouts',
       'timed_blackouts'
     ])
     .where(
@@ -624,6 +626,7 @@ export async function currentHoldings(
     const current = settings.find(row => row.season_id === season.id)
     season.settings = {
       ...season.settings,
+      blackouts: datesOf(current?.blackouts),
       timedBlackouts: asTimedBlackouts(current?.timed_blackouts ?? []),
       maxGamesOnWeekdays: current?.max_games_on_weekdays ?? 1,
       maxGamesOnWeekend: current?.max_games_on_weekend ?? 1

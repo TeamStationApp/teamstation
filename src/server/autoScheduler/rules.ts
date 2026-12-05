@@ -38,6 +38,7 @@ export interface RuleContext {
     string,
     {
       fieldIds?: string[]
+      blackouts?: ReadonlySet<string>
       bufferMinutes: number
       doubleheaders: Doubleheaders
       maxGamesOnWeekdays?: number
@@ -137,6 +138,8 @@ export function ruleProblem(
   }
   const partOf = (holding: Holding): ReturnType<typeof gameWeekPart> =>
     gameWeekPart(Math.round(Date.parse(`${day(holding)}T00:00:00Z`) / 86400000))
+  if (season?.blackouts?.has(day(game)) === true)
+    return 'The season is closed on this date.'
   const portion = partOf(game)
   const counts = new Map<string, number>()
   for (const other of context.others) {

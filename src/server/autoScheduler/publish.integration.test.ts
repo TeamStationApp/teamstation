@@ -5,6 +5,7 @@ import { Kysely, PostgresDialect, sql } from 'kysely'
 import { after, afterEach, before, beforeEach, describe, it } from 'mocha'
 import { Pool } from 'pg'
 
+import { gameCalendarDay } from '../../common/gameTime'
 import { makeId } from '../../common/ids'
 import {
   asPreparedPreview,
@@ -24,6 +25,7 @@ import {
 import {
   G1,
   SEASON_A_SETTINGS,
+  SEASON_TIMEZONE,
   seedHarborField
 } from '../../test/autoSchedulerFixture'
 import { demoLocality } from '../../test/groupFixtures'
@@ -136,6 +138,40 @@ describe('publishing a schedule preview', function () {
     expect(recalculated.status).equals(201)
     for (const option of recalculated.body.options)
       expect(option.games.some(game => game.fieldId === harbor)).equals(false)
+  })
+
+  it('rechecks whole-day season closures when editing and publishing an open preview', async () => {
+    const built = await build({ mode: 'full', existing: 'workAround' })
+    expect(built.status).equals(201)
+    const game = built.body.options[0].games[0]
+    const date = gameCalendarDay(game.startAt, SEASON_TIMEZONE)
+    const db = w.fx.f.h.db
+    await db
+      .updateTable('season_schedule_settings')
+      .set({ blackouts: [date] })
+      .where('season_id', '=', game.seasonId)
+      .execute()
+    const path = '/schedule-previews/' + built.body.id
+    const edit = await w.call(101, 'PUT', path, {
+      option: 0,
+      rejectedGameKeys: [game.key],
+      addedGames: [game]
+    })
+    expect(edit.status).equals(400)
+    expect(JSON.stringify(edit.body)).includes(
+      'The season is closed on this date.'
+    )
+    const stale = await publish(built.body.id)
+    expect(stale.status).equals(409)
+    expect(JSON.stringify(stale.body)).includes(
+      'The season is closed on this date.'
+    )
+    await db
+      .updateTable('season_schedule_settings')
+      .set({ blackouts: [] })
+      .where('season_id', '=', game.seasonId)
+      .execute()
+    expect((await publish(built.body.id)).status).equals(200)
   })
 
   it('holds the season, venue and field closures until game publication commits', async () => {

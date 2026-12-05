@@ -76,6 +76,25 @@ const tooClose = (
 }
 
 describe('the scheduler’s hard rules', () => {
+  it('applies a season blackout to the game’s field-local date and only its own season', () => {
+    const ctx = context([])
+    const availability = ctx.fields.get('fld_one')!.availability
+    availability.timezone = 'America/Los_Angeles'
+    availability.hours = [{ weekday: 5, start: '00:00', end: '24:00' }]
+    const candidate = game('candidate', 'sea_a', '02:00', '03:00', [
+      'home',
+      'away'
+    ])
+    const season = ctx.seasons.get('sea_a')!
+    season.blackouts = new Set(['2027-03-06'])
+    expect(ruleProblem(candidate, ctx)).equals(null)
+    season.blackouts = new Set(['2027-03-05'])
+    expect(ruleProblem(candidate, ctx)).equals(
+      'The season is closed on this date.'
+    )
+    expect(ruleProblem({ ...candidate, seasonId: 'sea_b' }, ctx)).equals(null)
+  })
+
   it('uses the selected season field zone for unlocated fixed games and weekly caps', () => {
     const checked = game('candidate', 'sea_a', '18:00', '19:00', [
       'home',
