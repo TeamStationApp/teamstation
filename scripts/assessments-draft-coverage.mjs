@@ -19,7 +19,6 @@ import { coverageSource } from './coverage-source.mjs'
 import { isIntegration, tierOptions } from './testTiers.mjs'
 
 const mode = process.argv[2]
-const base = process.env.TS_COVERAGE_BASE ?? 'origin/develop'
 const sourcePaths = [
   'src',
   'scripts',
@@ -54,6 +53,11 @@ function git(...args) {
 function run(command, args, env = process.env) {
   execFileSync(command, args, { stdio: 'inherit', env })
 }
+const base = git(
+  'merge-base',
+  process.env.TS_COVERAGE_BASE ?? 'origin/develop',
+  'HEAD'
+).trim()
 const untracked = git(
   'ls-files',
   '-z',
