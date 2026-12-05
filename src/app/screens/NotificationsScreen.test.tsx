@@ -8,6 +8,7 @@ import { HttpError } from '../../common/errors'
 import type { Notification } from '../../common/notifications'
 import { userIdOfGumbo } from '../../common/userId'
 import { confirmedChatAgeHooks } from '../../test/chatAgeTesting'
+import { expectSpacedRows } from '../../test/listGaps'
 import { listProps, reachEnd } from '../../test/PagedListStandIn'
 import { NoticesProvider, ScreenNotices } from '../../test/screenNotices'
 import { App } from '../App'
@@ -993,6 +994,21 @@ describe('notifications a page at a time', function () {
         '50'
       ])
     })
+
+  it('spaces its cards a gap apart, with nothing after the last', async function () {
+    const { client } = server({
+      pending: inbox('pending', 5),
+      sent: [],
+      history: []
+    })
+    await mount(
+      <NotificationsScreen client={client} onOpen={() => undefined} />
+    )
+    expectSpacedRows(
+      [...document.querySelectorAll('[data-testid^="notification-row-"]')],
+      1
+    )
+  })
 
   it('keeps the rows shown in place when a later page brings a reminder', async function () {
     const reminderAt = (index: number): Notification => ({

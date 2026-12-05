@@ -2,6 +2,7 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
+import { Text } from 'react-native'
 
 import {
   asSeasonGame,
@@ -21,8 +22,10 @@ import {
   pressChatAge,
   TestChatAge
 } from '../../test/chatAgeTesting'
+import { expectSpacedRows } from '../../test/listGaps'
 import { pageOfGames } from '../../test/pageOf'
 import { ThemeProvider } from '../theme/ThemeContext'
+import { tsBallpark } from '../theme/tsBallpark'
 import { SeasonPresentation } from './SeasonPresentation'
 
 /** A season's page links to the season's chats its viewer is in. */
@@ -224,7 +227,8 @@ describe('U34 a season’s sponsored rows', function () {
   /** The season's Schedule on `when`, its reads recorded. */
   async function schedule(
     when: 'upcoming' | 'all',
-    publicDetail?: GroupDetail
+    publicDetail?: GroupDetail,
+    scheduleActions?: React.ReactNode
   ): Promise<unknown[]> {
     const asked: unknown[] = []
     const reads = {
@@ -269,6 +273,7 @@ describe('U34 a season’s sponsored rows', function () {
             initialWhen={when}
             onOpenGame={() => undefined}
             onOpenTeam={() => undefined}
+            scheduleActions={scheduleActions}
           />
         </ThemeProvider>
       )
@@ -287,6 +292,38 @@ describe('U34 a season’s sponsored rows', function () {
     const places = order('Field Two', 'Harbor Bakery', 'Field One', 'Old Diner')
     expect(places[0]).greaterThan(-1)
     expect([...places].sort((a, b) => a - b)).deep.equals(places)
+  })
+
+  it('spaces its cards a gap apart, with nothing after the last', async function () {
+    await schedule('all')
+    expectSpacedRows(
+      [
+        ...document.querySelectorAll(
+          '[data-testid="season-game-cell"], [data-testid="sponsored-row-cell"]'
+        )
+      ],
+      tsBallpark.spaceLgRem
+    )
+  })
+
+  it('ends a member’s schedule at its last card, and keeps a manager’s actions a gap below it', async function () {
+    const gapped = (): HTMLElement[] =>
+      [...document.querySelectorAll<HTMLElement>('div')].filter(
+        node =>
+          getComputedStyle(node).marginTop ===
+          `${tsBallpark.rem(tsBallpark.spaceLgRem)}px`
+      )
+    // GroupScreen hands a member or visitor `false` for the actions.
+    await schedule('all', undefined, false)
+    expect(gapped()).deep.equals([])
+    await act(async () => {
+      root?.unmount()
+    })
+    document.body.innerHTML = ''
+    await schedule('all', undefined, <Text>Create Game</Text>)
+    const kept = gapped()
+    expect(kept).has.length(1)
+    expect(kept[0].textContent).equals('Create Game')
   })
 
   it('keeps Upcoming to rows still ahead, soonest first', async function () {

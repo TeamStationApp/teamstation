@@ -676,8 +676,7 @@ const getStyles = cacheStyles((theme: Theme) =>
       // and a reading-width cap made for a line of text held both tables to
       // half of one column.
       width: '100%',
-      gap: theme.rem(theme.spaceMdRem),
-      paddingBottom: theme.rem(1)
+      gap: theme.rem(theme.spaceMdRem)
     },
     table: { paddingBottom: theme.rem(0.5) },
     // A person's name, which opens their page: the whole cell is the target.

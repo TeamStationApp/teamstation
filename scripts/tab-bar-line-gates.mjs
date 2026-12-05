@@ -111,6 +111,8 @@ export function runGates(kind, source, unit, supplements, base, directory) {
         '.tsx',
         '--exclude',
         'src/app/theme/types.ts', // Theme interfaces have no runtime instructions.
+        '--exclude',
+        'src/app/components/pagedListProps.ts', // Props types only, no runtime instructions.
         ...jsRoots
       ]
   for (const [minimum, counts] of coverageGates(

@@ -17,9 +17,11 @@ import {
   text,
   unmount
 } from '../../test/gameFormDom'
+import { expectSpacedRows } from '../../test/listGaps'
 import { listProps, reachEnd } from '../../test/PagedListStandIn'
 import { PaneFrameProvider } from '../components/useBreakpoint'
 import type { UserManagementTab } from '../navigation/routes'
+import { tsBallpark } from '../theme/tsBallpark'
 import { UserManagementScreen } from './UserManagementScreen'
 
 const ruth = userIdOfGumbo(101)
@@ -238,6 +240,14 @@ describe('user management', function () {
       reachEnd()
     })
     expect(f.logins).deep.equals([null, '50', '100'])
+  })
+
+  it('spaces its rows a gap apart, with nothing after the last', async function () {
+    await open(fixture())
+    expectSpacedRows(
+      [...document.querySelectorAll('[data-testid="user-activity-row"]')],
+      tsBallpark.spaceSmRem
+    )
   })
 
   it('keeps its rows when a page fails, and reads it again on Retry', async function () {

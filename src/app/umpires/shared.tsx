@@ -109,6 +109,8 @@ export const useUmpireStyles = (): ReturnType<typeof getStyles> =>
   getStyles(useTheme())
 const getStyles = cacheStyles((t: Theme) => ({
   page: { gap: t.rem(1), paddingVertical: t.rem(1) },
+  // A page that ends in a list or cards: the page's end is its last card.
+  listPage: { gap: t.rem(1), paddingTop: t.rem(1) },
   title: {
     fontFamily: t.boldTextFont,
     fontSize: t.rem(1.5),
