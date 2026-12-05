@@ -451,8 +451,8 @@ export async function saveEntry(
     const row = a.rubric.find(r => r.id === ratingId)
     if (row == null || row.type === 'formula')
       throw badRequest('Choose an editable rating')
-    const value = data.value
     const note = row.type === 'text'
+    const value = note && data.value === '' ? null : data.value
     const key = {
       assessment_id: id,
       player_id: playerId,
@@ -501,6 +501,7 @@ export async function saveEntry(
       version: actual,
       value: (note ? existing?.note : existing?.reading) ?? null
     })
+    if (existing == null && value === null) return { version: actual }
     const changed = {
       reading: note ? null : (value as number | null),
       note: note ? (value as string | null) : null,

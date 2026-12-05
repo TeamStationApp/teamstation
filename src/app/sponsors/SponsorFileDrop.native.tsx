@@ -2,7 +2,7 @@ import React from 'react'
 import { Text, View } from 'react-native'
 import { launchImageLibrary } from 'react-native-image-picker'
 
-import { Button } from '../components'
+import { ActionButton } from '../components'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { type LaunchLibrary, pickFromLibrary } from './pickedFiles.native'
 import type { PickedFile } from './sponsorTypes'
@@ -47,8 +47,7 @@ export function SponsorFileDrop({
     <View style={styles.wrap}>
       <View testID={testID} accessibilityLabel={label} style={styles.zone}>
         <Text style={styles.label}>{label}</Text>
-        <Button
-          color={theme.scoreActionColor}
+        <ActionButton
           label="Choose from Photos"
           accessibilityLabel={`Choose from Photos: ${label}`}
           onPress={() => {

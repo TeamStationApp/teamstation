@@ -129,6 +129,22 @@ export type CreationRoute =
     }
   | { name: 'notifications' }
   | { name: 'notification'; id: string }
+  | {
+      name: 'leagueAssessments'
+      leagueId: string
+      recordId?: string
+      page?:
+        | 'overview'
+        | 'entry'
+        | 'results'
+        | 'rubric'
+        | 'players'
+        | 'assessors'
+        /** The Add players and Add assessors screens: `players/add`. */
+        | 'playersAdd'
+        | 'assessorsAdd'
+    }
+  | { name: 'leagueDrafts'; leagueId: string; recordId?: string }
   /** A league's Auto-Scheduler, and its Field Manager. */
   | { name: 'autoScheduler'; leagueId: string }
   | { name: 'fieldManager'; leagueId: string }
@@ -177,6 +193,8 @@ export function isCreationRoute(route: {
     'promoteExternal',
     'createGame',
     'gameSettings',
+    'leagueAssessments',
+    'leagueDrafts',
     'autoScheduler',
     'fieldManager',
     'scheduleSeason',
@@ -534,6 +552,36 @@ export function parseRoute(path: string, search = ''): Route {
         if (parts[4] === 'playing-time' && id !== 'league')
           return { name: 'playingTimeRules', kind: id, id: groupId }
         return { name: 'groupSettings', kind: id, id: groupId, ...context }
+      }
+      if (
+        id === 'league' &&
+        (parts[3] === 'assessments' || parts[3] === 'drafts')
+      ) {
+        const recordId =
+          parts[4] == null || parts[4] === ''
+            ? undefined
+            : decodeURIComponent(parts[4])
+        if (parts[3] === 'drafts')
+          return {
+            name: 'leagueDrafts',
+            leagueId: groupId,
+            ...(recordId == null ? {} : { recordId })
+          }
+        const page = parts[5]
+        return {
+          name: 'leagueAssessments',
+          leagueId: groupId,
+          ...(recordId == null ? {} : { recordId }),
+          ...((page === 'players' || page === 'assessors') && parts[6] === 'add'
+            ? { page: page === 'players' ? 'playersAdd' : 'assessorsAdd' }
+            : page === 'entry' ||
+                page === 'results' ||
+                page === 'rubric' ||
+                page === 'players' ||
+                page === 'assessors'
+              ? { page }
+              : {})
+        }
       }
       if (parts[3] === 'scheduler' && id === 'league')
         return parts[4] === 'fields'
@@ -935,6 +983,29 @@ export function routePath(route: Route): string {
       return settingsChildPath(route, 'time-frame')
     case 'playingTimeRules':
       return settingsChildPath(route, 'playing-time')
+    case 'leagueAssessments':
+      return (
+        '/groups/league/' +
+        encodeURIComponent(route.leagueId) +
+        '/assessments' +
+        (route.recordId == null
+          ? ''
+          : '/' + encodeURIComponent(route.recordId)) +
+        (route.page == null || route.page === 'overview'
+          ? ''
+          : route.page === 'playersAdd'
+            ? '/players/add'
+            : route.page === 'assessorsAdd'
+              ? '/assessors/add'
+              : '/' + route.page)
+      )
+    case 'leagueDrafts':
+      return (
+        '/groups/league/' +
+        encodeURIComponent(route.leagueId) +
+        '/drafts' +
+        (route.recordId == null ? '' : '/' + encodeURIComponent(route.recordId))
+      )
     case 'autoScheduler':
       return `/groups/league/${encodeURIComponent(route.leagueId)}/scheduler`
     case 'fieldManager':
