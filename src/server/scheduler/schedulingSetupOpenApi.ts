@@ -1,4 +1,70 @@
 import { FIELD_SIZES } from '../../common/venues'
+import { timedBlackoutsSchema } from '../venues/venuesOpenApi'
+
+export const weeklyHours = {
+  type: 'array',
+  description:
+    'At most one range per weekday (0 is Sunday); times are HH:MM on 5-minute steps, in local time.',
+  items: {
+    type: 'object',
+    required: ['weekday', 'start', 'end'],
+    properties: {
+      weekday: { type: 'integer', minimum: 0, maximum: 6 },
+      start: { type: 'string', pattern: '^\\d{2}:\\d{2}$' },
+      end: { type: 'string', pattern: '^\\d{2}:\\d{2}$' }
+    }
+  }
+}
+
+const practiceSettings = {
+  type: 'object',
+  properties: {
+    fieldIds: { type: 'array', items: { type: 'string' }, default: [] },
+    practiceMinutes: {
+      type: 'integer',
+      minimum: 30,
+      maximum: 240,
+      multipleOf: 30,
+      default: 90
+    },
+    sameSlot: { type: 'boolean', default: true },
+    blocks: {
+      type: 'array',
+      maxItems: 20,
+      items: {
+        type: 'object',
+        required: [
+          'from',
+          'until',
+          'hours',
+          'weekdayPractices',
+          'weekendPractices'
+        ],
+        properties: {
+          from: { type: 'string', format: 'date' },
+          until: { type: 'string', format: 'date' },
+          hours: {
+            ...weeklyHours,
+            description: 'Practice hours use 30-minute steps in local time.'
+          },
+          weekdayPractices: { type: 'integer', minimum: 0, maximum: 7 },
+          weekendPractices: { type: 'integer', minimum: 0, maximum: 2 },
+          blackouts: {
+            type: 'array',
+            items: { type: 'string', format: 'date' },
+            maxItems: 366
+          },
+          timedBlackouts: timedBlackoutsSchema
+        }
+      }
+    }
+  }
+}
+
+export const savedPractices = {
+  ...practiceSettings,
+  required: ['fieldIds', 'practiceMinutes', 'sameSlot', 'blocks']
+}
 
 /** The Auto-Scheduler setup's paths, merged into `openApiDocument`. */
 export function schedulingSetupPaths(
@@ -21,20 +87,6 @@ export function schedulingSetupPaths(
     required: true,
     content: { 'application/json': { schema } }
   })
-  const weeklyHours = {
-    type: 'array',
-    description:
-      'At most one range per weekday (0 is Sunday); times are HH:MM on 5-minute steps, in the season’s time zone.',
-    items: {
-      type: 'object',
-      required: ['weekday', 'start', 'end'],
-      properties: {
-        weekday: { type: 'integer', minimum: 0, maximum: 6 },
-        start: { type: 'string', pattern: '^\\d{2}:\\d{2}$' },
-        end: { type: 'string', pattern: '^\\d{2}:\\d{2}$' }
-      }
-    }
-  }
   const settings = {
     type: 'object',
     required: [
@@ -99,6 +151,7 @@ export function schedulingSetupPaths(
       },
       startsOn: { type: 'string', format: 'date' },
       endsOn: { type: 'string', format: 'date' },
+      timedBlackouts: timedBlackoutsSchema,
       blackouts: {
         type: 'array',
         items: { type: 'string', format: 'date' },
@@ -126,10 +179,86 @@ export function schedulingSetupPaths(
       }
     }
   }
+  const fieldIdString = { type: 'string' }
+  const savedField = {
+    type: 'object',
+    required: [
+      'id',
+      'name',
+      'venueId',
+      'venueName',
+      'sizes',
+      'startsOn',
+      'endsOn',
+      'deleted',
+      'ours',
+      'ownerNames'
+    ],
+    properties: {
+      id: fieldIdString,
+      name: fieldIdString,
+      venueId: fieldIdString,
+      venueName: fieldIdString,
+      sizes: {
+        type: 'array',
+        items: { type: 'string', enum: [...FIELD_SIZES] }
+      },
+      startsOn: { type: ['string', 'null'], format: 'date' },
+      endsOn: { type: ['string', 'null'], format: 'date' },
+      deleted: { type: 'boolean' },
+      ours: { type: 'boolean' },
+      ownerNames: { type: 'array', items: fieldIdString }
+    }
+  }
+  const practiceResponse = (schema: unknown): unknown => ({
+    200: {
+      description: 'The season’s saved practice settings.',
+      content: { 'application/json': { schema } }
+    },
+    ...errors
+  })
+  const practiceReadResponse = practiceResponse({
+    ...savedPractices,
+    required: [...savedPractices.required, 'selectedFields'],
+    properties: {
+      ...practiceSettings.properties,
+      selectedFields: {
+        type: 'array',
+        items: savedField,
+        description:
+          'Registry details for saved fields, including those outside the league’s game setup.'
+      }
+    }
+  })
+  const leagueHourProperties = {
+    windows: {
+      ...settings.properties.windows,
+      type: ['array', 'null'],
+      description:
+        'Weekly hours in the field’s time zone, limited to each period’s dates. Null keeps the shared field hours. An empty list closes the field for this league.'
+    },
+    blackouts: settings.properties.blackouts,
+    timedBlackouts: timedBlackoutsSchema
+  }
+  const leagueHoursResponse = {
+    200: {
+      description: 'The league’s saved hours and closures on this field.',
+      content: {
+        'application/json': {
+          schema: {
+            type: 'object',
+            required: ['fieldId', 'windows', 'blackouts', 'timedBlackouts'],
+            properties: { fieldId: { type: 'string' }, ...leagueHourProperties }
+          }
+        }
+      }
+    },
+    ...errors
+  }
   const setup = {
     200: {
       description:
-        '{ leagueId, seasonIds, fieldIds, addedFieldIds, avoidHeadCoachConflicts (default true), seasons, fields }: the chosen seasons and fields, the fields added from other venues, none deleted, every season of the league with its settings and team counts, and the fields of the league’s venues, every added field and any other chosen field; each field has ours, true when the league owns its venue, and ownerNames, the leagues whose claims on the venue count, by name'
+        '{ leagueId, seasonIds, fieldIds, addedFieldIds, avoidHeadCoachConflicts (default true), seasons, fields }: the chosen seasons and fields, the fields added from other venues, none deleted, every season of the league with its settings, team counts, and nullable changedAt and sentAt timestamps, and the fields of the league’s venues, every added field and any other chosen field; each field has ours, true when the league owns its venue, and ownerNames, the leagues whose claims on the venue count, by name'
     },
     ...errors
   }
@@ -141,6 +270,21 @@ export function schedulingSetupPaths(
     ...errors
   }
   return {
+    '/seasons/{seasonId}/practice-settings': {
+      get: {
+        summary: 'Read a season’s practice settings',
+        security: [{ bearer: [] }],
+        parameters: [pathId('seasonId')],
+        responses: practiceReadResponse
+      },
+      put: {
+        summary: 'Replace a season’s practice settings',
+        security: [{ bearer: [] }],
+        parameters: [pathId('seasonId')],
+        requestBody: jsonBody(practiceSettings),
+        responses: practiceResponse(savedPractices)
+      }
+    },
     '/seasons/{seasonId}/schedule-settings': {
       get: {
         summary: 'Read a season’s scheduling settings',
@@ -157,6 +301,26 @@ export function schedulingSetupPaths(
         parameters: [pathId('seasonId')],
         requestBody: jsonBody(settings),
         responses: seasonSettings
+      }
+    },
+    '/leagues/{leagueId}/fields/{fieldId}/league-hours': {
+      get: {
+        summary: 'Read a league’s hours and closures on a field',
+        security: [{ bearer: [] }],
+        parameters: [pathId('leagueId'), pathId('fieldId')],
+        responses: leagueHoursResponse
+      },
+      put: {
+        summary: 'Set a league’s hours and closures on a field',
+        description:
+          'A league administrator can narrow availability for that league’s games and practices.',
+        security: [{ bearer: [] }],
+        parameters: [pathId('leagueId'), pathId('fieldId')],
+        requestBody: jsonBody({
+          type: 'object',
+          properties: leagueHourProperties
+        }),
+        responses: leagueHoursResponse
       }
     },
     '/leagues/{leagueId}/schedule-setup': {

@@ -61,12 +61,14 @@ export function WeeklyHoursEditor({
   onChange,
   disabled = false,
   label = 'Hours',
+  minuteStep = 5,
   openDefault = WINDOW_OPEN_DEFAULT
 }: {
   value: WeekdayHours[]
   onChange: (hours: WeekdayHours[]) => void
   disabled?: boolean
   label?: string
+  minuteStep?: 5 | 30
   openDefault?: OpenDefault
 }): React.ReactElement {
   const [day, setDay] = useState<number>()
@@ -85,6 +87,7 @@ export function WeeklyHoursEditor({
           weekday={day}
           entry={value.find(item => item.weekday === day)}
           openDefault={openDefault}
+          minuteStep={minuteStep}
           onChoose={entry => {
             onChange(
               [
@@ -146,12 +149,14 @@ function WeekRows({
 function DayHoursSheet({
   weekday,
   entry,
+  minuteStep,
   openDefault,
   onChoose,
   onCancel
 }: {
   weekday: number
   entry: WeekdayHours | undefined
+  minuteStep: 5 | 30
   openDefault: OpenDefault
   onChoose: (entry: WeekdayHours | undefined) => void
   onCancel: () => void
@@ -166,10 +171,19 @@ function DayHoursSheet({
     return (
       <PickerDialog onClose={onCancel}>
         <TimePicker
-          value={picking === 'start' ? start : end === '24:00' ? '23:55' : end}
+          minuteStep={minuteStep}
+          value={
+            picking === 'start'
+              ? start
+              : end === '24:00'
+                ? minuteStep === 30
+                  ? '00:00'
+                  : '23:55'
+                : end
+          }
           onChoose={time => {
             if (picking === 'start') setStart(time)
-            else setEnd(time)
+            else setEnd(minuteStep === 30 && time === '00:00' ? '24:00' : time)
             setPicking(undefined)
           }}
           onCancel={() => {

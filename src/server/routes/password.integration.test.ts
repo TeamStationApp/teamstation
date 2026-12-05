@@ -186,6 +186,11 @@ describe('password hashing and email-reset HTTP protocol', function () {
     expect(
       (await client.signInWithPassword('alex@example.com', oldSecret)).user.id
     ).equals(userIdOfGumbo(101))
+    const afterSignIn = await stored()
+    expect(readPasswordRecord(afterSignIn)!.client).deep.equals({
+      ...old,
+      normalized: true
+    })
     for (const patch of [
       { memoryKiB: 19456 },
       { iterations: 5 },
@@ -198,7 +203,7 @@ describe('password hashing and email-reset HTTP protocol', function () {
         clientParameters: { ...testPasswordParameters, ...patch }
       })
       expect(response.status).equals(400)
-      expect(await stored()).equals(storedOld)
+      expect(await stored()).equals(afterSignIn)
     }
     await client.setAccountPassword(
       'new lowercase passphrase',

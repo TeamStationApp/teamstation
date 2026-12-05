@@ -350,6 +350,36 @@ describe('event Info location and family controls', () => {
       document.querySelector('[data-testid="event-field-warnings"]')
     ).equals(null)
   })
+  it('shows a practice warning on its own below a game address', async () => {
+    const message = 'A practice is booked on Diamond from 5:30 PM to 7:00 PM'
+    await render(
+      clientFor({
+        ...initial(),
+        venue: 'Example Park',
+        address: '1 Example Way',
+        practiceWarnings: [{ eventId: 'practice', message }]
+      })
+    )
+    expect(
+      document.querySelector('[data-testid="event-field-warnings"]')
+        ?.textContent
+    ).equals(message)
+  })
+  it('shows the assigned practice diamond beside the park name', async () => {
+    await render(
+      clientFor({
+        ...initial(),
+        eventKind: 'event',
+        eventType: 'practice',
+        venue: 'Example Park',
+        address: '1 Example Way',
+        practiceFieldName: 'North diamond'
+      })
+    )
+    expect(
+      document.querySelector('[data-testid="event-place"]')?.textContent
+    ).equals('Example Park · North diamond')
+  })
   it('titles a field-linked game with its venue and field, and routes to the field’s point', async () => {
     const client = clientFor({
       ...initial(),

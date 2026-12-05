@@ -1013,6 +1013,7 @@ export interface CreationIdempotencyTable {
 }
 
 export interface GroupRequestsTable {
+  held: Generated<boolean>
   id: string
   kind:
     | 'parent'
@@ -1095,6 +1096,9 @@ export interface NotificationReceiptsTable {
 }
 
 export interface TeamEventsTable {
+  field_id: Generated<string | null>
+  season_id: Generated<string | null>
+  practice_preview_id: Generated<string | null>
   notes: Generated<string | null>
   arrival_time_delta: Generated<number | null>
   event_type: Generated<'practice' | 'other'>
@@ -1225,6 +1229,7 @@ export interface VenuesTable {
   default_windows: ColumnType<unknown, string | undefined, string>
   default_hours: ColumnType<unknown, string | undefined, string>
   default_blackouts: CalendarDates
+  default_timed_blackouts: ColumnType<unknown, string | undefined, string>
   photo_path: string | null
   photo_sha256: string | null
   photo_updated_at: Timestamp | null
@@ -1246,6 +1251,7 @@ export interface VenueFieldsTable {
   windows: ColumnType<unknown, string | null | undefined, string | null>
   hours: ColumnType<unknown, string | null | undefined, string | null>
   blackouts: CalendarDates
+  timed_blackouts: ColumnType<unknown, string | undefined, string>
   photo_path: string | null
   photo_sha256: string | null
   photo_updated_at: Timestamp | null
@@ -1255,6 +1261,18 @@ export interface VenueFieldsTable {
 }
 
 /** One build of a league's schedule, and the edits made to one option. */
+export interface PracticePreviewsTable {
+  id: string
+  league_id: string
+  created_by: string
+  created_at: Generated<Date>
+  season_ids: string[]
+  input: ColumnType<unknown, string, string>
+  result: ColumnType<unknown, string | undefined, string>
+  status: Generated<'building' | 'open' | 'published' | 'discarded'>
+  published_at: Generated<Date | null>
+}
+
 export interface SchedulePreviewsTable {
   id: string
   league_id: string
@@ -1303,6 +1321,15 @@ export interface SeasonTeamFlagsTable {
   exhibition: Generated<boolean>
 }
 
+export interface SeasonPracticeSettingsTable {
+  season_id: string
+  field_ids: Generated<string[]>
+  practice_minutes: Generated<number>
+  same_slot: Generated<boolean>
+  blocks: ColumnType<unknown, string | undefined, string>
+  updated_at: Generated<Date>
+}
+
 /** A season's scheduling settings for the Auto-Scheduler. */
 export interface SeasonScheduleSettingsTable {
   field_ids: Generated<string[]>
@@ -1319,8 +1346,19 @@ export interface SeasonScheduleSettingsTable {
   starts_on: ColumnType<unknown, string, string>
   ends_on: ColumnType<unknown, string, string>
   blackouts: CalendarDates
+  timed_blackouts: ColumnType<unknown, string | undefined, string>
   /** A list of window periods (`src/common/seasonScheduling.ts`). */
   windows: ColumnType<unknown, string | undefined, string>
+  updated_at: Generated<Date>
+}
+
+/** The hours and closures a single league applies to a shared field. */
+export interface LeagueFieldWindowsTable {
+  league_id: string
+  field_id: string
+  windows: ColumnType<unknown, string | null | undefined, string | null>
+  blackouts: CalendarDates
+  timed_blackouts: ColumnType<unknown, string | undefined, string>
   updated_at: Generated<Date>
 }
 
@@ -1343,7 +1381,12 @@ export interface LeagueScheduleSetupsTable {
 /** A warning about a game's field, once it has been announced. */
 export interface GameFieldWarningsTable {
   game_id: string
-  kind: 'conflict' | 'outsideAvailability' | 'fieldDeleted' | 'sizeRemoved'
+  kind:
+    | 'conflict'
+    | 'outsideAvailability'
+    | 'fieldDeleted'
+    | 'sizeRemoved'
+    | 'practiceConflict'
   other_ref: Generated<string>
   notified_at: Generated<Date>
 }
@@ -1932,10 +1975,19 @@ export interface Database {
   game_sponsor_logos: GameSponsorLogosTable
   game_field_warnings: GameFieldWarningsTable
   game_plans: GamePlansTable
+  league_field_windows: LeagueFieldWindowsTable
   league_schedule_setups: LeagueScheduleSetupsTable
+  pending_schedule_summary_teams: { season_id: string; team_id: string }
+  season_schedule_sends: {
+    season_id: string
+    changed_at: Generated<Date | null>
+    sent_at: Generated<Date | null>
+  }
   season_schedule_settings: SeasonScheduleSettingsTable
+  season_practice_settings: SeasonPracticeSettingsTable
   season_team_flags: SeasonTeamFlagsTable
   schedule_preview_games: SchedulePreviewGamesTable
+  practice_previews: PracticePreviewsTable
   schedule_previews: SchedulePreviewsTable
   game_player_stats: GamePlayerStatsTable
   game_stats_state: GameStatsStateTable

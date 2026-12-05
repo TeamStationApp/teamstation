@@ -1,0 +1,105 @@
+import assert from 'node:assert/strict'
+
+import { expect } from 'chai'
+import { it } from 'mocha'
+import type { Pool } from 'pg'
+
+import { migrations } from './migrations'
+import { migrateDown, migrateUp } from './runner'
+
+it('applies and rolls back the practice scheduling migrations from an existing database', async () => {
+  const expected = [
+    '134timedBlackouts',
+    '135leagueFieldWindows',
+    '136practiceOnlyFields',
+    '137practiceSettings',
+    '138practiceRuns',
+    '139scheduleSends',
+    '140scheduleSummaryTeams'
+  ]
+  const start = migrations.findIndex(step => step.name === expected[0])
+  expect(start).greaterThan(0)
+  const catalog = migrations.slice(0, start + expected.length)
+  const deployed = migrations.slice(0, start).map(step => step.name)
+  const history = [...deployed]
+  const ddl: string[] = []
+  const pool = {
+    query: async (sql: string) => {
+      if (sql === 'show server_version_num')
+        return { rows: [{ server_version_num: '180000' }] }
+      if (sql.includes('to_regclass'))
+        return { rows: [{ name: 'schema_migrations' }] }
+      const names = sql.includes('order by name desc')
+        ? history.slice(-expected.length).reverse()
+        : history
+      return { rows: names.map(name => ({ name })) }
+    },
+    connect: async () => ({
+      release: () => undefined,
+      query: async (sql: string, values: string[]) => {
+        if (sql.startsWith('insert into schema_migrations'))
+          history.push(values[0])
+        if (sql.startsWith('delete from schema_migrations'))
+          expect(history.pop()).equals(values[0])
+        ddl.push(sql)
+      }
+    })
+  } as unknown as Pool
+  expect((await migrateUp(pool, catalog)).applied).deep.equals(expected)
+  expect((await migrateUp(pool, catalog)).applied).deep.equals([])
+  expect(await migrateDown(pool, catalog, expected.length)).deep.equals(
+    [...expected].reverse()
+  )
+  expect(history).deep.equals(deployed)
+  const appliedSql = ddl.join('\n')
+  expect(appliedSql).includes('add column held boolean not null default false')
+  expect(appliedSql).includes('drop table season_schedule_sends')
+  expect(appliedSql).includes('create table practice_previews')
+  expect(appliedSql).includes(
+    "delete from game_field_warnings where kind='practiceConflict'"
+  )
+  expect(appliedSql).includes('drop table practice_previews')
+  expect(appliedSql).includes('create table season_practice_settings')
+  expect(appliedSql).includes('drop table season_practice_settings')
+  expect(appliedSql).includes('primary key (league_id, field_id)')
+  expect(appliedSql).includes('drop table league_field_windows')
+  expect(appliedSql).includes('check (sizes <@ array[')
+  expect(appliedSql).includes('check (cardinality(sizes) > 0 and sizes <@')
+  expect(appliedSql).includes('Practice-only fields exist')
+  for (const table of ['venues', 'venue_fields', 'season_schedule_settings']) {
+    const column =
+      table === 'venues' ? 'default_timed_blackouts' : 'timed_blackouts'
+    expect(appliedSql).includes(
+      `alter table ${table} add column ${column} jsonb not null default '[]'`
+    )
+    expect(appliedSql).includes(`alter table ${table} drop column ${column}`)
+  }
+})
+
+it('keeps migration 136 applied when a practice-only field prevents restoring the size constraint', async () => {
+  const statements: string[] = []
+  const name = '136practiceOnlyFields'
+  const migration = migrations.find(step => step.name === name)!
+  const pool = {
+    query: async () => ({ rows: [{ name }] }),
+    connect: async () => ({
+      release: () => undefined,
+      query: async (sql: string) => {
+        statements.push(sql)
+        if (sql === migration.down) {
+          expect(sql).includes(
+            'exists (select 1 from venue_fields where cardinality(sizes) = 0)'
+          )
+          throw new Error(
+            'Practice-only fields exist. Give them a game size before rolling back.'
+          )
+        }
+      }
+    })
+  } as unknown as Pool
+  await assert.rejects(
+    migrateDown(pool, [migration]),
+    /Practice-only fields exist/
+  )
+  expect(statements).deep.equals(['begin', migration.down, 'rollback'])
+})

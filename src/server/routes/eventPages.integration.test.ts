@@ -785,3 +785,61 @@ describe('schedule pages', function () {
     })
   })
 })
+
+describe('schedule season attribution', () => {
+  it('shows attributed practices only in their season and keeps manual practices in each active season', async () => {
+    const f = await groupFixture()
+    const teamId = f.teamA
+    const read = async <T>(path: string): Promise<T> => {
+      const response = await f.h.request('GET', path, undefined, 101)
+      expect(response.status, path).equals(200)
+      return await response.json()
+    }
+    const events = [f.seasonA, f.playoffs, null].map(seasonId => ({
+      id: makeId('teamEvent'),
+      team_id: teamId,
+      title: 'Practice',
+      event_type: 'practice' as const,
+      start_at: new Date(),
+      timezone: 'UTC',
+      season_id: seasonId
+    }))
+    const [regular, playoffs, manual] = events
+    const keys = events.map(event => event.id)
+    try {
+      await f.h.db
+        .insertInto('season_teams')
+        .values(
+          [f.seasonA, f.playoffs].map(seasonId => ({
+            season_id: seasonId,
+            team_id: teamId,
+            active: true
+          }))
+        )
+        .onConflict(oc =>
+          oc.columns(['season_id', 'team_id']).doUpdateSet({ active: true })
+        )
+        .execute()
+      await f.h.db.insertInto('team_events').values(events).execute()
+      for (const [path, expected] of [
+        [`/events?season=${f.seasonA}`, [regular, manual]],
+        [`/events?season=${f.playoffs}`, [playoffs, manual]],
+        [`/teams/${teamId}/games`, events]
+      ] as const) {
+        const rows: Row[] = await read(path)
+        const observed = rows
+          .filter(row => keys.includes(row.id))
+          .map(row => ({ id: row.id, seasonId: row.seasonId }))
+        expect(observed, path).deep.members(
+          expected.map(row => ({ id: row.id, seasonId: row.season_id }))
+        )
+      }
+      for (const event of events) {
+        const detail = await read<Pick<Row, 'seasonId'>>(`/games/${event.id}`)
+        expect(detail.seasonId).equals(event.season_id)
+      }
+    } finally {
+      await f.h.close()
+    }
+  })
+})

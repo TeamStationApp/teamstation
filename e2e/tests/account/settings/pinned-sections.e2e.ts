@@ -3,6 +3,7 @@ import { expect } from 'chai'
 
 import type { WebSession } from '../../../core/spec'
 import { defineHarness } from '../../../core/spec'
+import { wheel } from '../../../rigs/schedule/schedulerSteps'
 import {
   contains,
   DESKTOP,
@@ -28,7 +29,8 @@ import {
 /** Scrolls the page down once and waits for the scroll itself to hold still. */
 async function scrollDown(web: WebSession, selector: string): Promise<void> {
   await web.page.waitForSelector(selector)
-  await web.m.scroll({ direction: 'DOWN' })
+  // A map or video can consume the wheel at the center of the viewport.
+  await wheel(web.m, 600)
   // A playing video keeps the DOM changing, so it waits for the scroll to
   // settle rather than for the whole page to.
   await web.page.waitForFunction(

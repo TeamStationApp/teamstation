@@ -122,6 +122,7 @@ import {
   type Route,
   routePath,
   safeNext,
+  venueLeagueContext,
   type When
 } from './navigation/routes'
 import {
@@ -227,10 +228,12 @@ import { OnboardingScreen } from './screens/OnboardingScreen'
 import { PersonProfileScreen } from './screens/PersonProfileScreen'
 import { PlayerScreen } from './screens/PlayerScreen'
 import { PlayingTimeRulesScreen } from './screens/PlayingTimeRulesScreen'
+import { PracticePreviewScreen } from './screens/PracticePreviewScreen'
 import { PromoteExternalScreen } from './screens/PromoteExternalScreen'
 import { SchedulePreviewScreen } from './screens/SchedulePreviewScreen'
 import { ScheduleSeasonScreen } from './screens/ScheduleSeasonScreen'
 import { SearchScreen, type SearchSocketFactory } from './screens/SearchScreen'
+import { SeasonPracticesScreen } from './screens/SeasonPracticesScreen'
 import { SeasonScreen } from './screens/SeasonScreen'
 import { SeasonTimeFrameScreen } from './screens/SeasonTimeFrameScreen'
 import { SignInLinkScreen } from './screens/SignInLinkScreen'
@@ -2981,6 +2984,9 @@ function Shell(props: AppProps): React.ReactElement {
         onFieldManager={() => {
           push({ name: 'fieldManager', leagueId: top.leagueId })
         }}
+        onOpenPractices={seasonId => {
+          push({ name: 'seasonPractices', leagueId: top.leagueId, seasonId })
+        }}
         onOpenSeason={seasonId => {
           push({ name: 'scheduleSeason', leagueId: top.leagueId, seasonId })
         }}
@@ -2994,9 +3000,19 @@ function Shell(props: AppProps): React.ReactElement {
             })
             .catch(() => undefined)
         }}
+        onOpenPracticePreview={previewId => {
+          push({ name: 'practicePreview', leagueId: top.leagueId, previewId })
+        }}
         onOpenPreview={previewId => {
           push({ name: 'schedulePreview', leagueId: top.leagueId, previewId })
         }}
+      />
+    ) : top.name === 'practicePreview' ? (
+      <PracticePreviewScreen
+        key={top.previewId}
+        client={client}
+        previewId={top.previewId}
+        onDiscarded={pop}
       />
     ) : top.name === 'schedulePreview' ? (
       <SchedulePreviewScreen
@@ -3012,8 +3028,22 @@ function Shell(props: AppProps): React.ReactElement {
           })
         }}
       />
+    ) : top.name === 'seasonPractices' ? (
+      <SeasonPracticesScreen
+        key={top.seasonId}
+        client={client}
+        leagueId={top.leagueId}
+        seasonId={top.seasonId}
+      />
     ) : top.name === 'scheduleSeason' ? (
       <ScheduleSeasonScreen
+        onOpenPractices={() => {
+          push({
+            name: 'seasonPractices',
+            leagueId: top.leagueId,
+            seasonId: top.seasonId
+          })
+        }}
         key={top.seasonId}
         client={client}
         leagueId={top.leagueId}
@@ -3024,10 +3054,10 @@ function Shell(props: AppProps): React.ReactElement {
         key={top.leagueId}
         client={client}
         onOpenVenue={venueId => {
-          push({ name: 'venue', venueId })
+          push({ name: 'venue', venueId, leagueId: top.leagueId })
         }}
         onOpenPlace={placeId => {
-          push({ name: 'venuePlace', placeId })
+          push({ name: 'venuePlace', placeId, leagueId: top.leagueId })
         }}
       />
     ) : top.name === 'venue' || top.name === 'venuePlace' ? (
@@ -3037,10 +3067,19 @@ function Shell(props: AppProps): React.ReactElement {
         venueId={top.name === 'venue' ? top.venueId : undefined}
         placeId={top.name === 'venuePlace' ? top.placeId : undefined}
         onOpenField={(venueId, fieldId) => {
-          push({ name: 'venueField', venueId, fieldId })
+          push({
+            name: 'venueField',
+            venueId,
+            fieldId,
+            ...venueLeagueContext(top.leagueId)
+          })
         }}
         onClaimed={venueId => {
-          replace({ name: 'venue', venueId })
+          replace({
+            name: 'venue',
+            venueId,
+            ...venueLeagueContext(top.leagueId)
+          })
         }}
       />
     ) : top.name === 'venueField' ? (
@@ -3049,6 +3088,7 @@ function Shell(props: AppProps): React.ReactElement {
         client={client}
         venueId={top.venueId}
         fieldId={top.fieldId}
+        leagueId={top.leagueId}
         onGone={pop}
       />
     ) : top.name === 'seasonTimeFrame' ? (
@@ -4712,7 +4752,9 @@ function stackFor(route: Route): Partial<Record<NavTabId, Pushed[]>> {
   if (
     route.name === 'autoScheduler' ||
     route.name === 'fieldManager' ||
+    route.name === 'seasonPractices' ||
     route.name === 'scheduleSeason' ||
+    route.name === 'practicePreview' ||
     route.name === 'schedulePreview'
   ) {
     const league = {

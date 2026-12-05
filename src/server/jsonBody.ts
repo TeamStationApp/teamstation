@@ -68,7 +68,7 @@ const LARGE_BODIES: ReadonlyArray<{
 }> = [
   {
     method: 'PUT',
-    path: /^\/api\/v1\/schedule-previews\/[^/]+\/result$/,
+    path: /^\/api\/v1\/(?:schedule|practice)-previews\/[^/]+\/result$/,
     parser: parsedByRoute
   },
   // A sponsor upload's raw bytes, read by the route once it knows the

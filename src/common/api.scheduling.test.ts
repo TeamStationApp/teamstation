@@ -33,6 +33,7 @@ const SETTINGS: ScheduleSettings = {
   startsOn: '2027-03-01',
   endsOn: '2027-07-31',
   blackouts: [],
+  timedBlackouts: [],
   windows: [
     {
       from: '2027-03-01',
@@ -107,6 +108,98 @@ function client(answers: unknown[]): {
 }
 
 describe('api client scheduling setup', () => {
+  it('keeps an untouched season’s null send marks and reads recorded change and send times', async () => {
+    const marks = [
+      { changedAt: null, sentAt: null },
+      { changedAt: '2027-03-01T10:00:00Z', sentAt: '2027-03-02T14:00:00Z' }
+    ]
+    const seasons = marks.map((stamps, i) => ({
+      ...SETUP.seasons[0],
+      id: `sea_${i}`,
+      ...stamps
+    }))
+    const { api } = client([{ ...SETUP, seasons }])
+    expect((await api.scheduleSetup('lea/a')).seasons).deep.equals(seasons)
+  })
+
+  it('sends the selected seasons and reads the team and released approval counts', async () => {
+    const counts = { teams: 4, released: 2 }
+    const { api, calls } = client([counts])
+    const ids = ['spring', 'playoffs']
+    expect(await api.sendSchedules('league/a', ids)).deep.equals(counts)
+    expect(calls).deep.equals([
+      ['POST', '/api/v1/leagues/league%2Fa/schedule-sends', { seasonIds: ids }]
+    ])
+  })
+
+  it('previews a clearing and applies the same chosen seasons, dates and event kinds', async () => {
+    const counts = {
+      games: { cleared: 2, kept: 1 },
+      practices: { deleted: 4 },
+      pendingRequests: 1,
+      reviewToken: 'review'
+    }
+    const selection = {
+      seasonIds: ['regular', 'playoffs'],
+      from: '2027-03-01',
+      until: '2027-04-30',
+      games: true,
+      practices: true
+    }
+    const { api, calls } = client([counts, counts])
+    expect(await api.clearSchedule('league/a', selection)).deep.equals(counts)
+    expect(
+      await api.clearSchedule('league/a', selection, counts.reviewToken)
+    ).deep.equals(counts)
+    const path = '/api/v1/leagues/league%2Fa/schedule-clearings'
+    expect(calls).deep.equals([
+      ['POST', path + '?dryRun=1', selection],
+      ['POST', path, { ...selection, reviewToken: counts.reviewToken }]
+    ])
+  })
+
+  it('loads the selected practice fields and saves season-specific settings', async () => {
+    const saved = {
+      fieldIds: [],
+      practiceMinutes: 90,
+      sameSlot: true,
+      blocks: []
+    }
+    const reply = { ...saved, selectedFields: [] }
+    const { api, calls } = client([reply, saved])
+    expect(await api.practiceSettings('season/id')).deep.equals(reply)
+    expect(await api.savePracticeSettings('season/id', saved)).deep.equals(
+      saved
+    )
+    const path = '/api/v1/seasons/season%2Fid/practice-settings'
+    expect(calls).deep.equals([
+      ['GET', path, undefined],
+      ['PUT', path, saved]
+    ])
+  })
+
+  it('reads and saves a single league’s hours and closures on a shared field', async () => {
+    const changes = {
+      windows: SETTINGS.windows,
+      blackouts: ['2027-04-01'],
+      timedBlackouts: [{ date: '2027-04-02', start: '08:00', end: '10:00' }]
+    }
+    const fieldId = 'field/a'
+    const response = { fieldId, ...changes }
+    const { api, calls } = client([response, response])
+    expect(await api.leagueFieldHours('league/a', fieldId)).deep.equals(
+      response
+    )
+    expect(
+      await api.saveLeagueFieldHours('league/a', fieldId, changes)
+    ).deep.equals(response)
+    const path = '/api/v1/leagues/league%2Fa/fields/field%2Fa/league-hours'
+    expect(calls).deep.equals([
+      ['GET', path, undefined],
+      ['PUT', path, changes]
+    ])
+  })
+
   it('reads and chooses the setup, saves settings and flags exhibition teams', async () => {
     const { api, calls } = client([
       SETUP,
@@ -280,9 +373,13 @@ describe('api client scheduling setup', () => {
       [
         'PUT',
         '/api/v1/schedule-previews/spv%2F1',
-        { option: 0, addedGames: [added] }
+        { option: 0, addedGames: [added], supportsScheduleSend: true }
       ],
-      ['POST', '/api/v1/schedule-previews/spv%2F1/publications', { option: 0 }],
+      [
+        'POST',
+        '/api/v1/schedule-previews/spv%2F1/publications',
+        { option: 0, supportsScheduleSend: true }
+      ],
       ['GET', '/api/v1/leagues/lea%2Fa/games-to-reschedule', undefined]
     ])
   })

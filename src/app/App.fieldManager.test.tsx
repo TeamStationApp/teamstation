@@ -11,7 +11,7 @@ import { userIdOfGumbo } from '../common/userId'
 import type { VenueSummary } from '../common/venues'
 import { confirmedChatAgeHooks } from '../test/chatAgeTesting'
 import { press, settle } from '../test/gameFormDom'
-import { venueDetail, venueField } from '../test/venueDom'
+import { tapLabel, venueDetail, venueField } from '../test/venueDom'
 import { App } from './App'
 import { parseRoute, routePath } from './navigation/routes'
 
@@ -63,7 +63,20 @@ function signedIn(canManage = true): void {
       games: [],
       canManage
     })
+  proto.practiceSettings = async () => ({
+    fieldIds: [],
+    practiceMinutes: 90,
+    sameSlot: true,
+    blocks: [],
+    selectedFields: []
+  })
   proto.venue = async () => venueDetail({ fields: [venueField()] })
+  proto.leagueFieldHours = async (_leagueId, fieldId) => ({
+    fieldId,
+    windows: null,
+    blackouts: [],
+    timedBlackouts: []
+  })
   proto.gamesToReschedule = async () => []
   proto.scheduleSetup = async leagueId => ({
     leagueId,
@@ -97,7 +110,17 @@ function signedIn(canManage = true): void {
     fields: []
   })
   proto.venueForPlace = async placeId =>
-    venueDetail({ id: null, placeId, name: 'Harbor Field' })
+    venueDetail({
+      id: null,
+      placeId,
+      name: 'Harbor Field',
+      rights: {
+        ...venueDetail().rights,
+        canClaim: true,
+        claimLeagues: [{ id: 'lea_a', name: 'Demo League A' }]
+      }
+    })
+  proto.claimPlace = async () => venueDetail({ id: 'ven_new' })
 }
 
 async function open(path: string): Promise<void> {
@@ -129,8 +152,10 @@ describe('the Auto-Scheduler and Field Manager in the app', () => {
     for (const path of [
       '/groups/league/lea_a/scheduler',
       '/groups/league/lea_a/scheduler/fields',
+      '/groups/league/lea_a/scheduler/seasons/sea_a/practices',
       '/groups/league/lea_a/scheduler/seasons/sea_a',
       '/groups/league/lea_a/scheduler/previews/spv_a',
+      '/groups/league/lea_a/scheduler/practice-previews/ppv_a',
       '/venues/ven_a',
       '/venues/place/harbor-field',
       '/venues/ven_a/fields/fld_one'
@@ -142,6 +167,23 @@ describe('the Auto-Scheduler and Field Manager in the app', () => {
     expect(
       parseRoute('/groups/league/lea_a/scheduler/seasons/', '')
     ).deep.equals({ name: 'autoScheduler', leagueId: 'lea_a' })
+    for (const path of [
+      '/venues/ven_a',
+      '/venues/place/harbor-field',
+      '/venues/ven_a/fields/fld_one'
+    ]) {
+      const search = '?leagueId=league%2Fdemo'
+      expect(routePath(parseRoute(path, search))).equals(path + search)
+    }
+    expect(parseRoute('/venues/ven_a/fields/fld_one', '')).deep.equals({
+      name: 'venueField',
+      venueId: 'ven_a',
+      fieldId: 'fld_one'
+    })
+    expect(parseRoute('/venues/place/harbor-field', '')).deep.equals({
+      name: 'venuePlace',
+      placeId: 'harbor-field'
+    })
     expect(parseRoute('/venues', '')).deep.equals({ name: 'home' })
     expect(parseRoute('/venues/place', '')).deep.equals({ name: 'home' })
   })
@@ -200,9 +242,24 @@ describe('the Auto-Scheduler and Field Manager in the app', () => {
     expect(document.body.textContent).includes(
       'No time windows. No games can be scheduled.'
     )
+    await press('Practices')
+    await settle(250)
+    expect(window.location.pathname).equals(
+      '/groups/league/lea_a/scheduler/seasons/sea_a/practices'
+    )
+    expect(document.body.textContent).includes('Prefer same night each week')
+    window.history.back()
+    await settle(300)
     window.history.back()
     await settle(300)
     expect(window.location.pathname).equals('/groups/league/lea_a/scheduler')
+    await tapLabel('Demo Regular: Practices')
+    await settle(300)
+    expect(window.location.pathname).equals(
+      '/groups/league/lea_a/scheduler/seasons/sea_a/practices'
+    )
+    window.history.back()
+    await settle(300)
     await press(
       'Field Manager, Find, claim and set up the venues and fields your league plays on'
     )
@@ -222,6 +279,8 @@ describe('the Auto-Scheduler and Field Manager in the app', () => {
     await press('Open Field 1')
     await settle(200)
     expect(window.location.pathname).equals('/venues/ven_demo/fields/fld_one')
+    expect(window.location.search).equals('?leagueId=lea_a')
+    expect(document.body.textContent).includes('DEMO LEAGUE A HOURS')
     expect(searches[0]).deep.equals({ query: '', near: undefined })
   })
 
@@ -274,6 +333,10 @@ describe('the Auto-Scheduler and Field Manager in the app', () => {
     await settle(200)
     expect(window.location.pathname).equals('/venues/place/harbor-field')
     expect(document.body.textContent).includes('Harbor Field')
+    await press('Claim')
+    await settle(200)
+    expect(window.location.pathname).equals('/venues/ven_new')
+    expect(window.location.search).equals('?leagueId=lea_a')
   })
 
   it('offers no Auto-Scheduler to someone who does not run the league', async () => {
@@ -282,6 +345,37 @@ describe('the Auto-Scheduler and Field Manager in the app', () => {
     expect(document.body.textContent).not.includes('Auto-Scheduler')
   })
 
+  it('builds and discards a practice preview from the league scheduler', async () => {
+    signedIn()
+    const preview = {
+      id: 'ppv_b',
+      leagueId: 'lea_a',
+      status: 'open' as const,
+      practices: [],
+      shortfalls: [],
+      teamNames: {},
+      seasonNames: {},
+      fieldNames: {},
+      timezones: {}
+    }
+    const discarded: string[] = []
+    proto.practicePreview = async () => preview
+    proto.buildPracticePreview = async () => preview
+    proto.discardPracticePreview = async id => {
+      discarded.push(id)
+    }
+    await open('/groups/league/lea_a/scheduler')
+    await press('Build practices')
+    await settle(200)
+    expect(window.location.pathname).equals(
+      '/groups/league/lea_a/scheduler/practice-previews/ppv_b'
+    )
+    expect(document.body.textContent).includes('0 practices')
+    await press('Discard preview')
+    await settle(200)
+    expect(discarded).deep.equals(['ppv_b'])
+    expect(window.location.pathname).equals('/groups/league/lea_a/scheduler')
+  })
   it('opens a preview, and a recalculated one takes its place', async () => {
     signedIn()
     const preview = (id: string): SchedulePreview => ({

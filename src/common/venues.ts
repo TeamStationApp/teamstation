@@ -11,6 +11,11 @@ import {
 } from 'cleaners'
 
 import { asLiteral } from './asLiteral'
+import {
+  asTimedBlackouts,
+  MAX_BLACKOUT_DAYS,
+  type TimedBlackout
+} from './blackouts'
 import { addDays } from './calendarDates'
 import { asCalendarDate, isRecord } from './groupCreation'
 import { asWeeklyHours, type WeekdayHours } from './weeklyHours'
@@ -51,14 +56,16 @@ export function fieldSizeLabel(size: FieldSize): string {
 
 /** A field's sizes, as one line. */
 export function sizesLabel(sizes: readonly FieldSize[]): string {
-  return sizes.map(fieldSizeLabel).join(' · ')
+  return sizes.length === 0
+    ? 'Practice only'
+    : sizes.map(fieldSizeLabel).join(' · ')
 }
 
 /** The longest a size switch may take, in minutes. */
 export const MAX_SIZE_SWITCH_MINUTES = 240
 
 /** The most days the blackouts of a season, venue or field can cover. */
-export const MAX_BLACKOUT_DAYS = 366
+export { MAX_BLACKOUT_DAYS }
 
 /** The blackout days: distinct calendar dates, earliest first. */
 export function asBlackouts(raw: unknown): string[] {
@@ -135,6 +142,7 @@ export interface VenueChanges {
   sizeSwitchMinutes?: number
   defaultHours?: WeekdayHours[]
   defaultWindows?: WindowPeriod[]
+  defaultTimedBlackouts?: TimedBlackout[]
   defaultBlackouts?: string[]
   photo?: PhotoUpload
 }
@@ -161,6 +169,8 @@ export function asVenueChanges(raw: unknown): VenueChanges {
     changes.defaultWindows = asWindowPeriods(raw.defaultWindows)
   if (raw.defaultHours !== undefined)
     changes.defaultHours = asWeeklyHours(raw.defaultHours)
+  if (raw.defaultTimedBlackouts !== undefined)
+    changes.defaultTimedBlackouts = asTimedBlackouts(raw.defaultTimedBlackouts)
   if (raw.defaultBlackouts !== undefined)
     changes.defaultBlackouts = asBlackouts(raw.defaultBlackouts)
   if (raw.photo !== undefined) changes.photo = asPhotoUpload(raw.photo)
@@ -189,6 +199,7 @@ export interface FieldChanges {
   dates?: { startsOn: string; endsOn: string } | null
   hours?: WeekdayHours[] | null
   windows?: WindowPeriod[] | null
+  timedBlackouts?: TimedBlackout[]
   blackouts?: string[]
   photo?: PhotoUpload
 }
@@ -198,8 +209,8 @@ export function asFieldChanges(raw: unknown, creating: boolean): FieldChanges {
   if (raw.name !== undefined || creating)
     changes.name = asName('field name', 100)(raw.name)
   if (raw.sizes !== undefined || creating) {
-    if (!Array.isArray(raw.sizes) || raw.sizes.length === 0)
-      throw new TypeError('Choose at least one field size')
+    if (!Array.isArray(raw.sizes))
+      throw new TypeError('Provide the list of game sizes for this field')
     const sizes = new Set(raw.sizes.map(asFieldSizeChoice))
     changes.sizes = FIELD_SIZES.filter(size => sizes.has(size))
   }
@@ -221,6 +232,8 @@ export function asFieldChanges(raw: unknown, creating: boolean): FieldChanges {
     changes.windows = raw.windows === null ? null : asWindowPeriods(raw.windows)
   if (raw.hours !== undefined)
     changes.hours = raw.hours === null ? null : asWeeklyHours(raw.hours)
+  if (raw.timedBlackouts !== undefined)
+    changes.timedBlackouts = asTimedBlackouts(raw.timedBlackouts)
   if (raw.blackouts !== undefined)
     changes.blackouts = asBlackouts(raw.blackouts)
   if (raw.photo !== undefined) changes.photo = asPhotoUpload(raw.photo)
@@ -264,6 +277,7 @@ export const asVenueField = asObject({
   hours: asNullable(asArray(asWeekdayHours)),
   windows: asEither(asNull, asOptional(asWindowPeriods)),
   blackouts: asArray(asString),
+  timedBlackouts: asOptional(asTimedBlackouts, []),
   photoUrl: asNullable(asString),
   photoLargeUrl: asNullable(asString)
 })
@@ -319,6 +333,7 @@ export const asVenueDetail = asObject({
   defaultHours: asArray(asWeekdayHours),
   defaultWindows: asOptional(asWindowPeriods),
   defaultBlackouts: asArray(asString),
+  defaultTimedBlackouts: asOptional(asTimedBlackouts, []),
   photoUrl: asNullable(asString),
   photoLargeUrl: asNullable(asString),
   owners: asArray(asVenueOwner),

@@ -1,5 +1,6 @@
 import type { Kysely, Selectable } from 'kysely'
 
+import { asTimedBlackouts } from '../../common/blackouts'
 import {
   DEFAULT_EVENT_DURATION_MS,
   eventLocalRange
@@ -9,18 +10,24 @@ import {
   effectiveAvailability
 } from '../../common/fieldAvailability'
 import { calendarDateText } from '../../common/groupCreation'
+import { narrowAvailability } from '../../common/leagueFieldWindows'
 import { asFieldSize, asWeeklyHours, fieldSizeLabel } from '../../common/venues'
 import { asWindowPeriods } from '../../common/windowPeriods'
 import type { Database, GamesTable } from '../db/database'
 import { readOnce } from '../db/readOnce'
 import { type Clock, realClock } from '../groups/requests'
 import { schedulingRecipients } from '../groups/rights'
-import { collides, occupancy } from './occupancy'
+import { gameFieldWindowsOf } from './leagueFieldWindows'
+import { collides, occupancy, teamEventHolds } from './occupancy'
 import { recordNotice } from './venueNotices'
 import { venueDefaults } from './venues'
 
 export type FieldWarningKind =
-  'conflict' | 'outsideAvailability' | 'fieldDeleted' | 'sizeRemoved'
+  | 'conflict'
+  | 'outsideAvailability'
+  | 'fieldDeleted'
+  | 'sizeRemoved'
+  | 'practiceConflict'
 
 /** Something wrong with a game's field, said plainly. */
 export interface FieldWarning {
@@ -86,6 +93,7 @@ async function readFieldFacts(
       'venue_fields.hours',
       'venue_fields.windows',
       'venue_fields.blackouts',
+      'venue_fields.timed_blackouts',
       'venue_fields.deleted_at'
     ])
     .where('venue_fields.id', 'in', fieldIds)
@@ -105,6 +113,7 @@ async function readFieldFacts(
           endsOn: calendarDateText(row.ends_on),
           windows: row.windows == null ? null : asWindowPeriods(row.windows),
           hours: row.hours == null ? null : asWeeklyHours(row.hours),
+          timedBlackouts: asTimedBlackouts(row.timed_blackouts ?? []),
           blackouts: Array.isArray(row.blackouts)
             ? row.blackouts.map(value => calendarDateText(value)!)
             : []
@@ -138,13 +147,18 @@ export async function warningsOf(
   const live = games.filter(game => upcoming(game, now))
   const fieldIds = [...new Set(live.map(game => game.field_id!))]
   const facts = await fieldFacts(db, fieldIds)
+  const overrides = await gameFieldWindowsOf(
+    db,
+    live.map(game => game.id)
+  )
   const bookings = await occupancy(db, { fieldIds, from: now }, clock)
+  const { fieldHolds } = await teamEventHolds(db, { fieldIds, from: now })
   const result = new Map<string, FieldWarning[]>(
     games.map(game => [game.id, []])
   )
   for (const game of live) {
     const field = facts.get(game.field_id!)
-    if (field == null) continue
+    if (field == null || field.sizes.length === 0) continue
     const where = `${field.name} at ${field.venueName}`
     const warnings = result.get(game.id)!
     if (field.deleted) {
@@ -165,7 +179,7 @@ export async function warningsOf(
     const end = game.end_at?.getTime() ?? start + DEFAULT_EVENT_DURATION_MS
     if (
       !coversGame(
-        field.availability,
+        narrowAvailability(field.availability, overrides.get(game.id) ?? null),
         new Date(start).toISOString(),
         new Date(end).toISOString()
       )
@@ -175,6 +189,24 @@ export async function warningsOf(
         otherRef: '',
         message: `${where} is not open for all of this game.`
       })
+    for (const practice of fieldHolds) {
+      if (
+        practice.fieldId !== game.field_id ||
+        start >= practice.end ||
+        practice.start >= end
+      )
+        continue
+      const time = new Intl.DateTimeFormat('en-US', {
+        timeZone: field.availability.timezone,
+        hour: 'numeric',
+        minute: '2-digit'
+      })
+      warnings.push({
+        kind: 'practiceConflict',
+        otherRef: practice.key,
+        message: `A practice is booked on ${field.name} from ${time.format(practice.start)} to ${time.format(practice.end)}`
+      })
+    }
     for (const other of bookings) {
       if (other.key === game.id || other.fieldId !== game.field_id) continue
       const mine = { start, end, size: game.field_size }
@@ -230,7 +262,8 @@ export async function refreshFieldWarnings(
   db: Kysely<Database>,
   fieldIds: Array<string | null | undefined>,
   clock: Clock = realClock,
-  gameIds: string[] = []
+  gameIds: string[] = [],
+  newWarnings: 'notify' | 'record' | 'ignore' = 'notify'
 ): Promise<void> {
   const fields = [...new Set(fieldIds.filter((id): id is string => id != null))]
   if (fields.length === 0 && gameIds.length === 0) return
@@ -300,10 +333,13 @@ export async function refreshFieldWarnings(
           .where('kind', '=', row.kind)
           .where('other_ref', '=', row.other_ref)
           .execute()
+    // A bulk clearing is silent. Leave unrelated new warnings eligible for
+    // the next ordinary notification while forgetting warnings that cleared.
+    if (newWarnings === 'ignore') continue
     const known = new Set(had.map(row => key(row.kind, row.other_ref)))
     for (const warning of warnings) {
       if (known.has(key(warning.kind, warning.otherRef))) continue
-      await db
+      const inserted = await db
         .insertInto('game_field_warnings')
         .values({
           game_id: game.id,
@@ -313,7 +349,9 @@ export async function refreshFieldWarnings(
         .onConflict(oc =>
           oc.columns(['game_id', 'kind', 'other_ref']).doNothing()
         )
-        .execute()
+        .returning('game_id')
+        .executeTakeFirst()
+      if (inserted == null || newWarnings === 'record') continue
       await recordNotice(db, {
         type: 'fieldWarning',
         actorId: null,

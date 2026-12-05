@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, it } from 'mocha'
 
 import type { PlannedGame } from '../../common/autoScheduler/types'
 import { eventLocalFields } from '../../common/eventTime'
+import { makeId } from '../../common/ids'
 import {
   asPreparedPreview,
   editedGames,
@@ -10,6 +11,7 @@ import {
   type SchedulePreview
 } from '../../common/schedulePreviews'
 import { buildSchedule, engineResult } from '../../common/scheduler/engine'
+import { userIdOfGumbo } from '../../common/userId'
 import { fieldSizeLabel } from '../../common/venues'
 import {
   forceSeasonZone,
@@ -54,6 +56,132 @@ describe('schedule preview routes', function () {
     await w?.close()
   })
 
+  it('keeps the original preview open and identifies a retained game whose practice field or calendar closed', async () => {
+    const { f } = w.fx
+    const built = await build({ mode: 'full', existing: 'workAround' })
+    expect(built.status).equals(201)
+    const game = built.body.options[0].games[0]
+    const path = `/leagues/${f.leagueA}/schedule-previews/preparations`
+    const recalculate = async (): Promise<void> => {
+      const reply = await w.call<{
+        details: { stale: Array<{ gameKey: string }> }
+      }>(101, 'POST', path, {
+        mode: 'partial',
+        fromPreviewId: built.body.id,
+        option: 0
+      })
+      expect(reply.status).equals(409)
+      expect(reply.body.details.stale.map(item => item.gameKey)).includes(
+        game.key
+      )
+      expect(
+        (
+          await w.call<SchedulePreview>(
+            101,
+            'GET',
+            `/schedule-previews/${built.body.id}`
+          )
+        ).body.status
+      ).equals('open')
+    }
+    const id = makeId('teamEvent')
+    await f.h.db
+      .insertInto('team_events')
+      .values({
+        id,
+        team_id: f.teamB,
+        title: 'Practice',
+        event_type: 'practice',
+        field_id: game.fieldId,
+        start_at: new Date(game.startAt),
+        end_at: new Date(game.endAt),
+        timezone: 'America/New_York'
+      })
+      .execute()
+    await recalculate()
+    await f.h.db.deleteFrom('team_events').where('id', '=', id).execute()
+    const local = eventLocalFields(game.startAt, 'America/New_York')
+    await f.h.db
+      .updateTable('season_schedule_settings')
+      .set({
+        timed_blackouts: JSON.stringify([
+          { date: local.date, start: '00:00', end: '23:30' }
+        ])
+      })
+      .where('season_id', '=', game.seasonId)
+      .execute()
+    await recalculate()
+  })
+
+  it('clears season-owned practices but preserves an independent visitor’s manual practice and RSVP', async () => {
+    const { f, teams } = w.fx
+    const managed = makeId('teamEvent')
+    const published = makeId('teamEvent')
+    const visitor = makeId('teamEvent')
+    const practice = {
+      title: 'Practice',
+      event_type: 'practice' as const,
+      start_at: new Date('2027-03-01T16:00:00Z'),
+      timezone: 'UTC'
+    }
+    await f.h.db
+      .insertInto('team_events')
+      .values([
+        { ...practice, id: managed, team_id: teams.Owls },
+        {
+          ...practice,
+          id: published,
+          team_id: teams.Visitors,
+          season_id: f.seasonA
+        },
+        { ...practice, id: visitor, team_id: teams.Visitors }
+      ])
+      .execute()
+    await f.h.db
+      .insertInto('team_event_rsvps')
+      .values({
+        event_id: visitor,
+        user_id: userIdOfGumbo(w.fx.outsideAdmin),
+        response: 'yes',
+        updated_by: userIdOfGumbo(w.fx.outsideAdmin)
+      })
+      .execute()
+    let reviewToken: string | undefined
+    for (const query of ['?dryRun=1', '']) {
+      const result = await w.call<{ reviewToken: string }>(
+        101,
+        'POST',
+        `/leagues/${f.leagueA}/schedule-clearings${query}`,
+        {
+          seasonIds: [f.seasonA],
+          reviewToken,
+          from: '2027-03-01',
+          until: '2027-03-01',
+          games: false,
+          practices: true
+        }
+      )
+      expect(result.status).equals(200)
+      expect(result.body).deep.includes({ practices: { deleted: 2 } })
+      reviewToken = result.body.reviewToken
+      const remaining = await f.h.db
+        .selectFrom('team_events')
+        .select('id')
+        .where('id', 'in', [managed, published, visitor])
+        .execute()
+      expect(remaining.map(row => row.id)).to.have.members(
+        query === '' ? [visitor] : [managed, published, visitor]
+      )
+      expect(
+        await f.h.db
+          .selectFrom('team_event_rsvps')
+          .select('response')
+          .where('event_id', '=', visitor)
+          .execute()
+      ).deep.equals([{ response: 'yes' }])
+    }
+  })
+
   it('is for the league’s admins only, and checks what it is sent', async () => {
     expect((await build({ mode: 'full' }, 102)).status).equals(403)
     expect(
@@ -82,10 +210,23 @@ describe('schedule preview routes', function () {
       (await w.call(102, 'GET', `/schedule-previews/${id}`)).status
     ).equals(403)
     expect((await edit(id, { option: 0 }, 102)).status).equals(403)
+    const legacy = await w.call<{ message: string }>(
+      101,
+      'POST',
+      `/schedule-previews/${id}/publications`,
+      { option: 0 }
+    )
+    expect(legacy.status).equals(410)
+    expect(JSON.stringify(legacy.body)).includes('Send notifications')
+    expect(
+      (await w.call<SchedulePreview>(101, 'GET', `/schedule-previews/${id}`))
+        .body.status
+    ).equals('open')
     expect(
       (
         await w.call(102, 'POST', `/schedule-previews/${id}/publications`, {
-          option: 0
+          option: 0,
+          supportsScheduleSend: true
         })
       ).status
     ).equals(403)
@@ -96,7 +237,8 @@ describe('schedule preview routes', function () {
     expect(
       (
         await w.call(101, 'POST', `/schedule-previews/${id}/publications`, {
-          option: 2.5
+          option: 2.5,
+          supportsScheduleSend: true
         })
       ).status
     ).equals(400)
@@ -259,7 +401,7 @@ describe('schedule preview routes', function () {
       101,
       'POST',
       `/schedule-previews/${again.body.id}/publications`,
-      { option: 0 }
+      { option: 0, supportsScheduleSend: true }
     )
     expect(published.body.scheduled).equals(next.games.length)
     const old = await w.call<SchedulePreview>(
@@ -285,7 +427,8 @@ describe('schedule preview routes', function () {
           'POST',
           `/schedule-previews/${built.body.id}/publications`,
           {
-            option: 0
+            option: 0,
+            supportsScheduleSend: true
           }
         )
       ).status
@@ -346,11 +489,17 @@ describe('schedule preview routes', function () {
       101,
       'POST',
       `/schedule-previews/${built.body.id}/publications`,
-      { option: 0 }
+      { option: 0, supportsScheduleSend: true }
     )
     expect(published.body.scheduled).equals(option.games.length - 1)
+    const legacyEdit = await edit(built.body.id, {
+      option: 0,
+      addedGames: [adding(first)]
+    })
+    expect(legacyEdit.status).equals(410)
     const added = await edit(built.body.id, {
       option: 0,
+      supportsScheduleSend: true,
       addedGames: [adding(first)]
     })
     expect(added.status).equals(200)
@@ -373,13 +522,24 @@ describe('schedule preview routes', function () {
     })
     // The same game again now clashes with the one just added.
     expect(
-      (await edit(built.body.id, { option: 0, addedGames: [adding(first)] }))
-        .status
+      (
+        await edit(built.body.id, {
+          option: 0,
+          supportsScheduleSend: true,
+          addedGames: [adding(first)]
+        })
+      ).status
     ).equals(400)
-    // And it can be rejected there, which takes it off the schedules.
+    const rejection = { option: 0, rejectedGameKeys: [listed[0].key] }
+    const legacyRejection = await edit(built.body.id, rejection)
+    expect(legacyRejection.status).equals(410)
+    expect(legacyRejection.body).deep.equals(legacyEdit.body)
+    const unchanged = await edit(built.body.id, { option: 0 })
+    expect(unchanged.status).equals(200)
+    expect(unchanged.body.published).deep.equals(added.body.published)
     const rejected = await edit(built.body.id, {
-      option: 0,
-      rejectedGameKeys: [listed[0].key]
+      ...rejection,
+      supportsScheduleSend: true
     })
     expect(rejected.status).equals(200)
     expect(
@@ -519,7 +679,7 @@ describe('schedule preview routes', function () {
       101,
       'POST',
       `/schedule-previews/${first.body.id}/publications`,
-      { option: 0 }
+      { option: 0, supportsScheduleSend: true }
     )
     const published = await latest()
     expect(published.body).include({ id: first.body.id, status: 'published' })
@@ -554,7 +714,8 @@ describe('schedule preview routes', function () {
           'POST',
           `/schedule-previews/${built.body.id}/publications`,
           {
-            option: 0
+            option: 0,
+            supportsScheduleSend: true
           }
         )
       ).status
@@ -598,7 +759,7 @@ describe('schedule preview routes', function () {
       101,
       'POST',
       `/schedule-previews/${built.body.id}/publications`,
-      { option: 0 }
+      { option: 0, supportsScheduleSend: true }
     )
     expect(published.status).equals(200)
     expect(published.body.preview.status).equals('published')
@@ -686,7 +847,7 @@ describe('schedule preview routes', function () {
       101,
       'POST',
       `/schedule-previews/${built.body.id}/publications`,
-      { option: 0 }
+      { option: 0, supportsScheduleSend: true }
     )
     expect(published.status).equals(200)
     const zones = await w.fx.f.h.db

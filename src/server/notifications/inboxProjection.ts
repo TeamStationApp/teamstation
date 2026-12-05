@@ -372,6 +372,7 @@ export class InboxProjection {
   async requests(
     requests: StoredRequest[]
   ): Promise<Map<string, RequestState | null>> {
+    requests = requests.filter(request => !request.held)
     const answer = new Map<string, RequestState | null>()
     // Sent and independent Pending existence can encounter the same rejected
     // candidate. Retain only its negative permission result for this read,

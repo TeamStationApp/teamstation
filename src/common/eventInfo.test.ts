@@ -345,11 +345,42 @@ describe('the event info cleaner’s field', () => {
     longitude: -75.2191
   }
   it('keeps a game’s field with its id, name, size and point', () => {
+    expect(
+      asEventInfo({ ...answer, practiceFieldName: 'North diamond' })
+        .practiceFieldName
+    ).equals('North diamond')
     expect(asEventInfo({ ...answer, field: FIELD }).field).deep.equals(FIELD)
     expect(
       asEventInfo({ ...answer, field: { ...FIELD, size: 'T-ball' } }).field
         ?.size
     ).equals('T-ball')
+  })
+  it('keeps practice warnings optional and outside the installed field-warning enum', () => {
+    const practiceWarnings = [
+      {
+        eventId: 'event',
+        message: 'A practice is booked on Diamond from 5:30 PM to 7:00 PM'
+      }
+    ]
+    const fieldWarnings = [
+      { kind: 'sizeRemoved', message: 'The field size has changed' }
+    ]
+    expect(
+      asEventInfo({ ...answer, fieldWarnings, practiceWarnings })
+    ).deep.includes({ fieldWarnings, practiceWarnings })
+    expect(asEventInfo(answer)).not.property('practiceWarnings')
+    expect(() =>
+      asEventInfo({
+        ...answer,
+        practiceWarnings: [{ message: 'Missing event' }]
+      })
+    ).throws()
+    expect(() =>
+      asEventInfo({
+        ...answer,
+        fieldWarnings: [{ kind: 'practiceConflict', message: 'Wrong array' }]
+      })
+    ).throws()
   })
   it('leaves the field absent when the answer has none', () => {
     const info = asEventInfo(answer)

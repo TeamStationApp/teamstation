@@ -21,6 +21,15 @@ const coachEnd =
   migrations.findIndex(item => item.name === '104ManagerScheduling') + 1
 const throughCoach = migrations.slice(0, coachEnd)
 const afterCoach = migrations.slice(coachEnd)
+const practiceMigrations = [
+  '134timedBlackouts',
+  '135leagueFieldWindows',
+  '136practiceOnlyFields',
+  '137practiceSettings',
+  '138practiceRuns',
+  '139scheduleSends',
+  '140scheduleSummaryTeams'
+]
 
 /**
  * Runs the real migrations against a scratch database, so the SQL itself is
@@ -121,6 +130,9 @@ describe('migrations', function () {
 
   it('rolls back the badge notices hold, the notification inbox indexes, the sponsor features, the scoreboard late rows index, the umpire notifications, the refresh notices, the umpire sort, the dropped chat age columns, the umpire availability, the hidden chat history, the league umpire chat, the age bands, the group coordinates, the solver limit, the push notifications, the covered administrators, the imported records, scheduling and device sessions, then scoring authorship and the statistics rebuild before scoring mutation and game plans', async () => {
     await migrateUp(pool, migrations)
+    expect(
+      await migrateDown(pool, migrations, practiceMigrations.length)
+    ).deep.equals([...practiceMigrations].reverse())
     expect(await migrateDown(pool, migrations)).deep.equals([
       '133badgeNoticesHold'
     ])
@@ -741,7 +753,8 @@ for (const history of ['oauth', 'chat', 'deployed'] as const) {
           '131scoreboardLateRows',
           '131sponsorFeatures',
           '132notificationInboxIndexes',
-          '133badgeNoticesHold'
+          '133badgeNoticesHold',
+          ...practiceMigrations
         ])
       expect(result.alreadyApplied).deep.equals(priorNames)
       const { rows } = await pool.query(

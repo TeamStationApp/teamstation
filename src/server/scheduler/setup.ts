@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from 'node:util'
 
 import { type Kysely, sql } from 'kysely'
 
+import { asTimedBlackouts } from '../../common/blackouts'
 import { badRequest, conflict, notFound } from '../../common/errors'
 import type { WindowPeriod } from '../../common/fieldAvailability'
 import { calendarDateText } from '../../common/groupCreation'
@@ -198,7 +199,8 @@ export async function settingsOf(
                 calendarDateText(row.starts_on)!,
                 calendarDateText(row.ends_on)!
               ),
-              blackouts: datesOf(row.blackouts)
+              blackouts: datesOf(row.blackouts),
+              timedBlackouts: asTimedBlackouts(row.timed_blackouts ?? [])
             }
           }
         ]
@@ -256,13 +258,19 @@ async function writeSeasonScheduleSettings(
       ? []
       : await db
           .selectFrom('venue_fields')
-          .select(['id', 'venue_id', 'sizes', 'deleted_at'])
+          .select(['id', 'name', 'venue_id', 'sizes', 'deleted_at'])
           .where('id', 'in', chosen)
           .execute()
   // A stored field deleted or changed since is dropped quietly, so other
   // edits still save; only a field added in this request must be usable.
   const stored = new Set(previous.settings.fieldIds ?? [])
   const live = fields.filter(field => field.deleted_at == null)
+  const practiceOnly = live.find(
+    field =>
+      field.sizes.length === 0 && settings.fieldIds?.includes(field.id) === true
+  )
+  if (practiceOnly != null)
+    throw badRequest(`${practiceOnly.name} is for practices only`)
   if (
     chosen.some(id => !stored.has(id) && !live.some(field => field.id === id))
   )
@@ -352,6 +360,9 @@ async function writeSeasonScheduleSettings(
     starts_on: dates.startsOn,
     ends_on: dates.endsOn,
     blackouts: settings.blackouts,
+    ...(settings.timedBlackouts === undefined
+      ? {}
+      : { timed_blackouts: JSON.stringify(settings.timedBlackouts) }),
     windows: JSON.stringify(windows),
     updated_at: new Date()
   }
@@ -480,7 +491,7 @@ async function venueOwners(
   return owners
 }
 
-async function setupFields(
+export async function setupFields(
   db: Db,
   leagueId: string,
   where: { venueIds: string[]; fieldIds: string[]; addedFieldIds: string[] },
@@ -616,17 +627,37 @@ export async function scheduleSetup(
     },
     clock
   )
+  // A venue can become practice-only after a league saved its game choices.
+  // Keep it in the registry for practices, and drop the stale game selections.
+  const sendRows =
+    seasons.length === 0
+      ? []
+      : await db
+          .selectFrom('season_schedule_sends')
+          .selectAll()
+          .where(
+            'season_id',
+            'in',
+            seasons.map(s => s.id)
+          )
+          .execute()
+  const sends = new Map(sendRows.map(row => [row.season_id, row]))
+  const practiceOnlyIds = new Set(
+    fields.filter(field => field.sizes.length === 0).map(field => field.id)
+  )
   return {
     leagueId,
     avoidHeadCoachConflicts: chosen?.avoid_head_coach_conflicts ?? true,
     seasonIds,
-    fieldIds: (chosen?.field_ids ?? []).filter(id =>
-      fields.some(field => field.id === id)
+    fieldIds: (chosen?.field_ids ?? []).filter(
+      id => !practiceOnlyIds.has(id) && fields.some(field => field.id === id)
     ),
     // A deleted field is no longer one to add back, so it is not listed as
     // added, and a save that resends the list needs no change to it.
-    addedFieldIds: (chosen?.added_field_ids ?? []).filter(id =>
-      fields.some(field => field.id === id && !field.deleted)
+    addedFieldIds: (chosen?.added_field_ids ?? []).filter(
+      id =>
+        !practiceOnlyIds.has(id) &&
+        fields.some(field => field.id === id && !field.deleted)
     ),
     seasons: await Promise.all(
       seasons.map(async season => {
@@ -635,13 +666,20 @@ export async function scheduleSetup(
         return {
           id: season.id,
           name: season.name,
+          changedAt: sends.get(season.id)?.changed_at?.toISOString() ?? null,
+          sentAt: sends.get(season.id)?.sent_at?.toISOString() ?? null,
           year: season.year,
           timezone: season.timezone,
           participants: teams.filter(team => !team.exhibition).length,
           exhibitionTeams: teams.filter(team => team.exhibition).length,
           teams,
           saved: found.saved,
-          settings: found.settings,
+          settings: {
+            ...found.settings,
+            fieldIds: found.settings.fieldIds?.filter(
+              id => !practiceOnlyIds.has(id)
+            )
+          },
           seasonDates: {
             startsOn:
               calendarDateText(season.starts_on) ?? `${season.year}-01-01`,
@@ -714,17 +752,26 @@ async function writeScheduleSetup(
   // choice: their owners can delete them while the setup is open, and every
   // save resends the list, so a deleted or unknown one is dropped instead.
   const listed = [...new Set([...(choice.fieldIds ?? []), ...(added ?? [])])]
-  const live = new Set(
+  const fields =
     listed.length === 0
       ? []
-      : (
-          await db
-            .selectFrom('venue_fields')
-            .select('id')
-            .where('id', 'in', listed)
-            .where('deleted_at', 'is', null)
-            .execute()
-        ).map(field => field.id)
+      : await db
+          .selectFrom('venue_fields')
+          .select(['id', 'name', 'sizes'])
+          .where('id', 'in', listed)
+          .where('deleted_at', 'is', null)
+          .execute()
+  const submitted = new Set([
+    ...(choice.fieldIds ?? []),
+    ...(choice.addedFieldIds ?? [])
+  ])
+  const practiceOnly = fields.find(
+    field => field.sizes.length === 0 && submitted.has(field.id)
+  )
+  if (practiceOnly != null)
+    throw badRequest(`${practiceOnly.name} is for practices only`)
+  const live = new Set(
+    fields.filter(field => field.sizes.length > 0).map(field => field.id)
   )
   if (choice.fieldIds?.some(id => !live.has(id)) === true)
     throw badRequest('Choose fields that exist')

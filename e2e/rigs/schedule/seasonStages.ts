@@ -22,7 +22,7 @@ export const WORLD = 'auto-scheduler-season'
  * Field 1) and `setup` (+ exhibition teams, the Regular season's settings and
  * the league's setup). The legacy full pass called them E0, E2, E3, E5, E7.
  */
-export type Stage = 'base' | 'park' | 'fields' | 'games' | 'setup'
+export type Stage = 'base' | 'park' | 'fields' | 'games' | 'setup' | 'practice'
 
 /** The phone-sized window the legacy web scenarios ran in. */
 export const PHONE = { width: 402, height: 874 }

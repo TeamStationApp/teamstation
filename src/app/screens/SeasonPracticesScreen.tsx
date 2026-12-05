@@ -1,0 +1,460 @@
+import React, { useEffect, useRef, useState } from 'react'
+import { ActivityIndicator, Text, View } from 'react-native'
+
+import type { TeamStationClient } from '../../common/api'
+import { addDays } from '../../common/calendarDates'
+import {
+  asPracticeSettings,
+  PRACTICE_MINUTES,
+  type PracticeBlock,
+  type PracticeSettings
+} from '../../common/practiceSettings'
+import type { SetupField } from '../../common/seasonScheduling'
+import { formatDateRange } from '../../common/seasonTimeFrames'
+import { Button, ListCard, ListRow, Screen, SectionHeader } from '../components'
+import { BlackoutDatesEditor } from '../components/BlackoutDatesEditor'
+import { CheckRow } from '../components/CheckRow'
+import { ChoiceSheet } from '../components/ChoiceSheet'
+import { DangerText } from '../components/DangerText'
+import { DateRangePicker } from '../components/DateRangePicker'
+import { PickerDialog } from '../components/PickerDialog'
+import { SettingStepperRow } from '../components/settings/SettingStepperRow'
+import { SettingToggleRow } from '../components/settings/SettingToggleRow'
+import { useTitleHandoff } from '../components/useTitleHandoff'
+import { WeeklyHoursEditor } from '../components/WeeklyHoursEditor'
+import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
+import { FieldPickerScene } from './FieldPickerScene'
+import {
+  savePracticeDraft,
+  waitForPracticeSettings
+} from './practiceSettingsWrites'
+
+type Field = Pick<SetupField, 'id' | 'name' | 'venueName' | 'deleted'>
+
+const lengths = Array.from(
+  { length: (PRACTICE_MINUTES.max - PRACTICE_MINUTES.min) / 30 + 1 },
+  (_, i) => PRACTICE_MINUTES.min + i * 30
+)
+
+function PracticeBlockCard({
+  block,
+  index,
+  update,
+  remove
+}: {
+  block: PracticeBlock
+  index: number
+  update: (patch: Partial<PracticeBlock>) => void
+  remove: () => void
+}): React.ReactElement {
+  const [dates, setDates] = useState(false)
+  const styles = getStyles(useTheme())
+  return (
+    <View testID={`practice-block-${index + 1}`} style={styles.block}>
+      <SectionHeader title={`Date window ${index + 1}`} />
+      <ListCard>
+        <ListRow
+          title="Date range"
+          accessibilityLabel="Date range"
+          end={
+            <Text style={styles.value}>
+              {formatDateRange(block.from, block.until)}
+            </Text>
+          }
+          onPress={() => {
+            setDates(true)
+          }}
+        />
+        <SettingStepperRow
+          label="Weekday practices per week"
+          steps={[0, 1, 2, 3, 4, 5, 6, 7]}
+          value={block.weekdayPractices}
+          onChange={weekdayPractices => {
+            update({ weekdayPractices })
+          }}
+        />
+        <SettingStepperRow
+          label="Weekend practices per week"
+          steps={[0, 1, 2]}
+          value={block.weekendPractices}
+          onChange={weekendPractices => {
+            update({ weekendPractices })
+          }}
+        />
+      </ListCard>
+      <WeeklyHoursEditor
+        label="Practice hours"
+        minuteStep={30}
+        value={block.hours}
+        onChange={hours => {
+          update({ hours })
+        }}
+      />
+      <BlackoutDatesEditor
+        today={block.from}
+        value={block.blackouts}
+        timedValue={block.timedBlackouts}
+        onChange={blackouts => {
+          update({ blackouts })
+        }}
+        onTimedChange={timedBlackouts => {
+          update({ timedBlackouts })
+        }}
+      />
+      <DangerText
+        label="Remove date window"
+        accessibilityLabel={`Remove date window ${index + 1}`}
+        onPress={remove}
+      />
+      {dates && (
+        <PickerDialog
+          onClose={() => {
+            setDates(false)
+          }}
+        >
+          <DateRangePicker
+            initial={{ startsOn: block.from, endsOn: block.until }}
+            onChoose={({ startsOn, endsOn }) => {
+              setDates(false)
+              update({ from: startsOn, until: endsOn })
+            }}
+            onCancel={() => {
+              setDates(false)
+            }}
+          />
+        </PickerDialog>
+      )}
+    </View>
+  )
+}
+
+/** Show edits immediately and save validated snapshots in order for each season. */
+export function SeasonPracticesScreen({
+  client,
+  leagueId,
+  seasonId
+}: {
+  client: TeamStationClient
+  leagueId: string
+  seasonId: string
+}): React.ReactElement {
+  const styles = getStyles(useTheme())
+  const handoff = useTitleHandoff('Practices')
+  const [settings, setSettings] = useState<PracticeSettings>()
+  const [fields, setFields] = useState<Field[]>([])
+  const [season, setSeason] = useState<{ name: string; start: string }>()
+  const [error, setError] = useState('')
+  const [retry, setRetry] = useState(0)
+  const [picking, setPicking] = useState(false)
+  const [length, setLength] = useState(false)
+  const session = useRef<
+    | {
+        saved: PracticeSettings
+        draft: PracticeSettings
+      }
+    | undefined
+  >(undefined)
+  useEffect(() => {
+    let active = true
+    setSettings(undefined)
+    setError('')
+    Promise.all([
+      client.scheduleSetup(leagueId),
+      waitForPracticeSettings(client, [seasonId]).then(
+        async () => await client.practiceSettings(seasonId)
+      )
+    ])
+      .then(([setup, { selectedFields, ...saved }]) => {
+        if (!active) return
+        const season = setup.seasons.find(item => item.id === seasonId)
+        if (season == null)
+          throw new Error('This season is no longer part of the league.')
+        setSeason({
+          name: season.name,
+          start: season.seasonDates?.startsOn ?? season.settings.startsOn
+        })
+        setFields([
+          ...new Map(
+            [...setup.fields, ...selectedFields].map(field => [field.id, field])
+          ).values()
+        ])
+        session.current = { saved, draft: saved }
+        setSettings(saved)
+      })
+      .catch((cause: unknown) => {
+        if (active)
+          setError(
+            cause instanceof Error
+              ? cause.message
+              : 'The practice settings could not load.'
+          )
+      })
+    return () => {
+      active = false
+      session.current = undefined
+    }
+  }, [client, leagueId, seasonId, retry])
+  const persist = (
+    change: (before: PracticeSettings) => PracticeSettings
+  ): void => {
+    const target = session.current
+    if (target == null) return
+    const showError = (cause: unknown): void => {
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : 'The practice settings could not be saved.'
+      )
+    }
+    let next: PracticeSettings
+    try {
+      next = asPracticeSettings(change(target.draft))
+    } catch (cause) {
+      showError(cause)
+      return
+    }
+    target.draft = next
+    setSettings(next)
+    setError('')
+    savePracticeDraft(client, seasonId, next).then(
+      saved => {
+        target.saved = saved
+        if (session.current === target && target.draft === next) {
+          target.draft = target.saved
+          setSettings(target.saved)
+        }
+      },
+      (cause: unknown) => {
+        if (session.current === target && target.draft === next) {
+          target.draft = target.saved
+          setSettings(target.saved)
+          showError(cause)
+        }
+      }
+    )
+  }
+  const toggle = (field: Field): void => {
+    const id = field.id
+    persist(before => ({
+      ...before,
+      fieldIds: before.fieldIds.includes(id)
+        ? before.fieldIds.filter(
+            selected =>
+              selected !== id &&
+              (!field.deleted ||
+                fields.some(other => other.id === selected && !other.deleted))
+          )
+        : [...before.fieldIds, id]
+    }))
+  }
+  return (
+    <Screen onScroll={handoff.handleScroll}>
+      <View style={styles.page}>
+        <View ref={handoff.ref}>
+          <Text accessibilityRole="header" style={styles.title}>
+            Practices
+          </Text>
+          {season != null && <Text style={styles.meta}>{season.name}</Text>}
+        </View>
+        {error !== '' && (
+          <Text style={styles.error} accessibilityRole="alert">
+            {error}
+          </Text>
+        )}
+        {settings == null || season == null ? (
+          error === '' ? (
+            <ActivityIndicator accessibilityLabel="Loading practice settings" />
+          ) : (
+            <Button
+              label="Retry"
+              onPress={() => {
+                setRetry(n => n + 1)
+              }}
+            />
+          )
+        ) : (
+          <>
+            <SectionHeader
+              title="Practice fields"
+              actions={[
+                {
+                  label: 'Add field',
+                  accessibilityLabel: 'Add a practice field from the registry',
+                  onPress: () => {
+                    setPicking(true)
+                  }
+                }
+              ]}
+            />
+            <ListCard>
+              {fields
+                .filter(
+                  field =>
+                    !field.deleted || settings.fieldIds.includes(field.id)
+                )
+                .map(field => (
+                  <CheckRow
+                    key={field.id}
+                    label={field.name}
+                    detail={
+                      field.deleted
+                        ? `${field.venueName} · Unavailable`
+                        : field.venueName
+                    }
+                    checked={settings.fieldIds.includes(field.id)}
+                    onToggle={() => {
+                      toggle(field)
+                    }}
+                  />
+                ))}
+            </ListCard>
+            <ListCard>
+              <ListRow
+                title="Practice length"
+                accessibilityLabel="Practice length"
+                end={
+                  <Text style={styles.value}>
+                    {settings.practiceMinutes} minutes
+                  </Text>
+                }
+                onPress={() => {
+                  setLength(true)
+                }}
+              />
+              <SettingToggleRow
+                label="Prefer same night each week"
+                value={settings.sameSlot}
+                onChange={sameSlot => {
+                  persist(before => ({ ...before, sameSlot }))
+                }}
+              />
+            </ListCard>
+            <SectionHeader
+              title="Practice date windows"
+              note={String(settings.blocks.length)}
+            />
+            {settings.blocks.map((block, index) => (
+              <PracticeBlockCard
+                key={block.from}
+                block={block}
+                index={index}
+                update={patch => {
+                  persist(before => ({
+                    ...before,
+                    blocks: before.blocks.map(item =>
+                      item.from === block.from ? { ...item, ...patch } : item
+                    )
+                  }))
+                }}
+                remove={() => {
+                  persist(before => ({
+                    ...before,
+                    blocks: before.blocks.filter(
+                      item => item.from !== block.from
+                    )
+                  }))
+                }}
+              />
+            ))}
+            <Button
+              label="Add date window"
+              kind="secondary"
+              disabled={settings.blocks.length >= 20}
+              onPress={() => {
+                persist(before => {
+                  const last = before.blocks.at(-1)
+                  const from =
+                    last == null ? season.start : addDays(last.until, 1)
+                  return {
+                    ...before,
+                    blocks: [
+                      ...before.blocks,
+                      {
+                        from,
+                        until: from,
+                        hours: [],
+                        weekdayPractices: 1,
+                        weekendPractices: 0,
+                        blackouts: [],
+                        timedBlackouts: []
+                      }
+                    ]
+                  }
+                })
+              }}
+            />
+          </>
+        )}
+      </View>
+      {picking && (
+        <FieldPickerScene
+          client={client}
+          onClose={() => {
+            setPicking(false)
+          }}
+          onChooseField={(field, venue) => {
+            setPicking(false)
+            setFields(previous =>
+              previous.some(item => item.id === field.id)
+                ? previous
+                : [
+                    ...previous,
+                    {
+                      id: field.id,
+                      name: field.name,
+                      venueName: venue.name,
+                      deleted: false
+                    }
+                  ]
+            )
+            persist(before => ({
+              ...before,
+              fieldIds: [...new Set([...before.fieldIds, field.id])]
+            }))
+          }}
+        />
+      )}
+      {length && (
+        <ChoiceSheet
+          title="Practice length"
+          scrollable
+          choices={lengths.map(minutes => ({
+            label: `${minutes} minutes`,
+            selected: settings?.practiceMinutes === minutes,
+            onPress: () => {
+              persist(before => ({ ...before, practiceMinutes: minutes }))
+            }
+          }))}
+          onClose={() => {
+            setLength(false)
+          }}
+        />
+      )}
+    </Screen>
+  )
+}
+
+const getStyles = cacheStyles((theme: Theme) => ({
+  value: {
+    maxWidth: '60%' as const,
+    textAlign: 'right' as const,
+    color: theme.linkTextColor,
+    fontFamily: theme.regularTextFont,
+    fontSize: theme.rem(1)
+  },
+  page: { gap: theme.rem(1), paddingBottom: theme.rem(6) },
+  block: {
+    gap: theme.rem(0.75),
+    borderWidth: 1,
+    borderColor: theme.defaultBorderColor,
+    borderRadius: theme.rem(0.75),
+    padding: theme.rem(0.75)
+  },
+  title: {
+    fontFamily: theme.primaryTextFont,
+    fontSize: theme.rem(1.75),
+    color: theme.primaryTextColor
+  },
+  meta: { fontFamily: theme.regularTextFont, color: theme.secondaryTextColor },
+  error: { color: theme.dangerColor }
+}))

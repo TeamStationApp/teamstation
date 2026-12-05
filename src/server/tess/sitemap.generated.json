@@ -432,6 +432,7 @@
         "A venue in the registry",
         "No venues in the registry match. A league claims a venue in its Auto-Scheduler’s Field Manager.",
         "This venue has no fields yet.",
+        "This venue has no game fields.",
         "Create Placeholder Team",
         "Kept by",
         "Team name",
@@ -1042,6 +1043,13 @@
       ]
     },
     {
+      "name": "practicePreview",
+      "path": "/groups/league/:leagueId/scheduler/practice-previews/:previewId",
+      "title": "Practice preview",
+      "tabs": [],
+      "settings": []
+    },
+    {
       "name": "promoteExternal",
       "path": "/groups/team/:id/invite-administrator",
       "title": "Promote external",
@@ -1175,6 +1183,13 @@
           "path": "/seasons/:seasonId?tab=chats"
         }
       ],
+      "settings": []
+    },
+    {
+      "name": "seasonPractices",
+      "path": "/groups/league/:leagueId/scheduler/seasons/:seasonId/practices",
+      "title": "Season practices",
+      "tabs": [],
       "settings": []
     },
     {

@@ -53,6 +53,7 @@ import { refreshFieldWarnings } from '../venues/fieldWarnings'
 type ResolvedEvent = Omit<EventInfo, 'attendees' | 'replyUserIds'> & {
   teamIds: string[]
   seasonId: string | null
+  registryFieldId: string | null
 }
 const iso = (date: Date | null): string | null => date?.toISOString() ?? null
 
@@ -81,8 +82,21 @@ export async function resolveEvent(
       .select('name')
       .where('id', '=', event.team_id)
       .executeTakeFirstOrThrow()
+    const practiceField =
+      options.withField === true &&
+      event.event_type === 'practice' &&
+      event.field_id != null
+        ? await db
+            .selectFrom('venue_fields')
+            .select('name')
+            .where('id', '=', event.field_id)
+            .executeTakeFirst()
+        : undefined
     return {
       id,
+      ...(practiceField == null
+        ? {}
+        : { practiceFieldName: practiceField.name }),
       eventKind: 'event',
       eventType: event.event_type,
       notes: event.notes,
@@ -90,7 +104,8 @@ export async function resolveEvent(
       title: event.title,
       teamId: event.team_id,
       teamIds: [event.team_id],
-      seasonId: null,
+      seasonId: event.season_id,
+      registryFieldId: event.field_id,
       teamName: team.name,
       startAt: event.start_at.toISOString(),
       endAt: iso(event.end_at),
@@ -138,6 +153,7 @@ export async function resolveEvent(
     teamId: game.home_team_id,
     teamIds: [game.home_team_id, game.away_team_id],
     seasonId: game.season_id,
+    registryFieldId: game.field_id,
     teamName: team.name,
     startAt: game.start_at.toISOString(),
     endAt: iso(game.end_at),
@@ -490,7 +506,7 @@ export async function readEventInfo(
   const requested = teamId == null ? undefined : await survivingTeam(db, teamId)
   if (requested != null && !choices.some(team => team.id === requested))
     throw notFound()
-  const { teamIds, seasonId, ...info } = event
+  const { teamIds, seasonId, registryFieldId, ...info } = event
   if (!event.canViewAttendance)
     return { ...info, replyUserIds: [], attendees: [], attendanceTeams: [] }
   let selected =
@@ -737,17 +753,9 @@ export async function updateEventInfo(
       )
     const fields = asEventLocationFields(raw, startAt)
     // A game on a registry field takes its address from the field.
-    const onField =
-      event.eventKind === 'game'
-        ? ((
-            await trx
-              .selectFrom('games')
-              .select('field_id')
-              .where('id', '=', id)
-              .executeTakeFirst()
-          )?.field_id ?? null)
-        : null
+    const onField = event.registryFieldId
     if (
+      event.eventKind === 'game' &&
       onField != null &&
       (fields.address !== undefined ||
         fields.latitude !== undefined ||
@@ -823,6 +831,17 @@ export async function updateEventInfo(
         raw.status !== 'cancelled'
       )
         throw new TypeError('Choose scheduled or cancelled')
+      const venue =
+        raw.venue === undefined
+          ? event.venue
+          : eventText(raw.venue, 'Venue', 200)
+      const status = raw.status ?? (event.status as 'scheduled' | 'cancelled')
+      const leaveField =
+        eventType !== 'practice' ||
+        venue !== event.venue ||
+        changedAddress ||
+        coordinates.latitude !== event.latitude ||
+        coordinates.longitude !== event.longitude
       await trx
         .updateTable('team_events')
         .set({
@@ -834,14 +853,21 @@ export async function updateEventInfo(
             raw.timezone === undefined
               ? event.timezone
               : asGameTimezone(raw.timezone),
-          venue:
-            raw.venue === undefined
-              ? event.venue
-              : eventText(raw.venue, 'Venue', 200),
-          status: raw.status ?? (event.status as 'scheduled' | 'cancelled')
+          venue,
+          status,
+          ...(onField != null && leaveField && { field_id: null })
         })
         .where('id', '=', id)
         .execute()
+      if (
+        onField != null &&
+        (leaveField ||
+          event.status !== status ||
+          event.startAt !== startAt ||
+          event.endAt !== end ||
+          event.eventType !== eventType)
+      )
+        await refreshFieldWarnings(trx, [onField], clock)
       noteScopeChange(trx, { teamId: event.teamId })
     }
   })
@@ -869,7 +895,6 @@ export async function teamEventDetail(
     homeTeamName: event.teamName,
     awayTeamId: '',
     awayTeamName: '',
-    seasonId: null,
     homeScore: null,
     awayScore: null,
     ingestStatus: 'none',
@@ -883,7 +908,8 @@ export async function teamEventDetail(
 export function teamEventSchedule(
   row: Selectable<TeamEventsTable>,
   teamName: string,
-  logoPath: string | null
+  logoPath: string | null,
+  fieldName: string | null
 ): ScheduleRow {
   return {
     id: row.id,
@@ -900,10 +926,13 @@ export function teamEventSchedule(
     awayTeamExternal: false,
     homeLogoPath: logoPath,
     awayLogoPath: null,
-    seasonId: null,
+    seasonId: row.season_id,
     startAt: row.start_at.toISOString(),
     endAt: iso(row.end_at),
-    venue: row.venue,
+    venue:
+      row.event_type === 'practice' && fieldName != null
+        ? [row.venue, fieldName].filter(Boolean).join(' · ')
+        : row.venue,
     address: row.address,
     latitude: row.latitude,
     longitude: row.longitude,

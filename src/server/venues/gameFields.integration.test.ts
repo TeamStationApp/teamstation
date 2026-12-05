@@ -1,7 +1,9 @@
 import { expect } from 'chai'
+import { sql } from 'kysely'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 
 import type { GameIntent } from '../../common/gameApprovals'
+import type { ClearReview } from '../../common/scheduleClearing'
 import { userIdOfGumbo } from '../../common/userId'
 import {
   demoLocality,
@@ -358,6 +360,14 @@ describe('games on registry fields', function () {
     expect(notices.map(n => (n.metadata as any).kind)).deep.equals([
       'sizeRemoved'
     ])
+    await request(
+      'PUT',
+      `/venues/${VENUE}/fields/${FIELD}`,
+      { sizes: [] },
+      101,
+      409
+    )
+    expect(await warningKinds(id)).deep.equals(['sizeRemoved'])
     // Set up in that size again, the warning clears.
     await request('PUT', `/venues/${VENUE}/fields/${FIELD}`, {
       sizes: ['46/60', '50/70']
@@ -458,6 +468,185 @@ describe('games on registry fields', function () {
     expect(await keys(AT(9))).deep.equals([id])
     expect(await keys(AT(12))).deep.equals([id])
     expect(await keys(AT(14))).deep.equals([])
+  })
+
+  it('reserves the current and proposed fields for unrelated practices until a move is decided', async () => {
+    const original = await propose({
+      fieldId: FIELD,
+      fieldSize: '50/70',
+      awayTeamId: f.teamB
+    })
+    const accepted = await request(
+      'POST',
+      `/game-requests/${original.id}/accept`,
+      {},
+      102
+    )
+    const move = await change(accepted.gameId, {
+      fieldId: SINGLE,
+      fieldSize: '60/90'
+    })
+    expect(move.status).equals('pending')
+    const reservations = async (
+      fieldIds: string[]
+    ): Promise<Array<string | null>> =>
+      (
+        await occupancy(
+          f.h.db,
+          { fieldIds, includePendingMoves: true },
+          f.clock
+        )
+      ).map(game => game.fieldId)
+    expect(await reservations([FIELD])).deep.equals([FIELD])
+    expect(await reservations([FIELD, SINGLE])).to.have.members([FIELD, SINGLE])
+    await request('POST', `/game-requests/${move.id}/decline`, {}, 102)
+    expect(await reservations([FIELD, SINGLE])).deep.equals([FIELD])
+  })
+
+  for (const state of ['accepted', 'pending'] as const)
+    it(`sends a visitor one empty summary after its only ${state} game is cleared`, async () => {
+      const proposed = await propose({ awayTeamId: f.teamB })
+      if (state === 'accepted') {
+        const accepted = await request(
+          'POST',
+          `/game-requests/${proposed.id}/accept`,
+          {},
+          102
+        )
+        expect(accepted.status).equals('accepted')
+      } else expect(proposed.status).equals('pending')
+      const send = async (seasonId: string): Promise<void> => {
+        await request('POST', `/leagues/${f.leagueA}/schedule-sends`, {
+          seasonIds: [seasonId]
+        })
+      }
+      const notices = async (): Promise<
+        Array<{ metadata: unknown; recorded_recipients: string[] }>
+      > =>
+        await f.h.db
+          .selectFrom('notification_events')
+          .select(['metadata', 'recorded_recipients'])
+          .where('source_type', '=', 'schedulePublished')
+          .where(sql<boolean>`metadata->>'teamId' = ${f.teamB}`)
+          .orderBy('created_at')
+          .execute()
+      await send(f.seasonA)
+      const first = await notices()
+      expect(first).length(1)
+      if (state === 'pending')
+        expect(first[0].metadata).deep.includes({
+          description:
+            'Demo Regular: 1 game (1 awaiting another league’s approval), 0 practices, Jul 7'
+        })
+      const path = `/leagues/${f.leagueA}/schedule-clearings`
+      const selection = {
+        seasonIds: [f.seasonA],
+        games: true,
+        practices: false,
+        from: '2029-07-07',
+        until: '2029-07-07'
+      }
+      const review = await request<ClearReview>(
+        'POST',
+        path + '?dryRun=1',
+        selection
+      )
+      expect(review.games).deep.equals({
+        cleared: state === 'accepted' ? 1 : 0,
+        kept: 0
+      })
+      expect(review.pendingRequests).equals(state === 'pending' ? 1 : 0)
+      await request('POST', path, {
+        ...selection,
+        reviewToken: review.reviewToken
+      })
+      await send(f.playoffs)
+      expect(await notices()).length(1)
+      await send(f.seasonA)
+      const sent = await notices()
+      expect(sent).length(2)
+      expect(sent[1].metadata).deep.includes({
+        description: 'Demo Regular: 0 games, 0 practices'
+      })
+      expect(sent[1].recorded_recipients).includes(userIdOfGumbo(102))
+      await send(f.seasonA)
+      expect(await notices()).deep.equals(sent)
+    })
+
+  it('silently forgets a cleared move’s warning and notifies again when the same game is proposed there', async () => {
+    // The comparison starts the previous day and the original game starts
+    // the following day. Only the move is inside this clearing's calendar day.
+    const comparison = await propose({
+      fieldId: FIELD,
+      fieldSize: '50/70',
+      timezone: 'UTC',
+      startAt: '2029-07-06T23:00:00Z',
+      endAt: '2029-07-07T01:00:00Z'
+    })
+    const original = await propose({
+      fieldId: SINGLE,
+      fieldSize: '60/90',
+      awayTeamId: f.teamB,
+      timezone: 'UTC',
+      startAt: '2029-07-08T15:00:00Z',
+      endAt: '2029-07-08T17:00:00Z'
+    })
+    const accepted = await request(
+      'POST',
+      `/game-requests/${original.id}/accept`,
+      {},
+      102
+    )
+    const destination = {
+      fieldId: FIELD,
+      fieldSize: '50/70' as const,
+      startAt: '2029-07-07T00:15:00Z',
+      endAt: '2029-07-07T02:00:00Z'
+    }
+    const move = await change(accepted.gameId, destination)
+    expect(move.status).equals('pending')
+    const recorded = async (): Promise<Array<{ other_ref: string }>> =>
+      await f.h.db
+        .selectFrom('game_field_warnings')
+        .select('other_ref')
+        .where('game_id', '=', comparison.gameId)
+        .where('kind', '=', 'conflict')
+        .execute()
+    const notices = async (): Promise<Array<{ id: string }>> =>
+      await f.h.db
+        .selectFrom('notification_events')
+        .select('id')
+        .where('source_type', '=', 'fieldWarning')
+        .execute()
+    expect(await recorded()).deep.equals([{ other_ref: accepted.gameId }])
+    const first = await notices()
+    const path = `/leagues/${f.leagueA}/schedule-clearings`
+    const selection = {
+      seasonIds: [f.seasonA],
+      games: true,
+      practices: false,
+      from: '2029-07-07',
+      until: '2029-07-07'
+    }
+    const review = await request<ClearReview>(
+      'POST',
+      path + '?dryRun=1',
+      selection
+    )
+    expect(review.games).deep.equals({ cleared: 0, kept: 0 })
+    expect(review.pendingRequests).equals(1)
+    await request('POST', path, {
+      ...selection,
+      reviewToken: review.reviewToken
+    })
+    expect(await recorded()).deep.equals([])
+    expect(await notices()).deep.equals(first)
+    expect((await gameRow(accepted.gameId)).status).equals('scheduled')
+    expect((await change(accepted.gameId, destination)).status).equals(
+      'pending'
+    )
+    expect(await recorded()).deep.equals([{ other_ref: accepted.gameId }])
+    expect(await notices()).length(first.length + 1)
   })
 
   it('counts a pending proposal on the field, and forgets warnings that clear so they are told again', async () => {
