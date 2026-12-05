@@ -3,6 +3,7 @@
 ## Unreleased
 
 - changed: Builds: every npm package installs from the public npm registry, so an install no longer depends on a second registry being up
+- added: League player assessments with shared ratings, assessor notes, per-player inclusion and permanent closure.
 
 ## 1.6.0 (2026-12-11)
 
@@ -68,8 +69,6 @@
 - fixed: A dictated roster change with a slightly misheard name finds the closest player, and one-word names match
 - fixed: Returning a runner to the previous base keeps other advances linked to the pitch or error the scorekeeper selected.
 - fixed: Older apps prompt for an update when a replay uses scoring actions they cannot read.
-
-## Unreleased
 
 ## 1.5.1 (2026-11-30)
 
