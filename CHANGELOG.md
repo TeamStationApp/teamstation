@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- added: League administrators can run a fixed-order draft from current assessment results, publish reviewed team placements and send family announcements.
+
 - added: League administrators can review registration lists in the API or with Tess, match returning players and enroll new players in an assessment.
 - added: League player assessments with shared ratings, assessor notes, per-player inclusion and permanent closure.
 - changed: Test infrastructure: the messaging end-to-end tests run as specs on the test stacks and phones, on Galaxy phones with three-button navigation as well as Pixels and iPhones, and name each scenario they can't run yet by the capability it lacks

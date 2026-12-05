@@ -48,7 +48,18 @@ export const API_KEY_FAMILIES: Record<ApiKeyArea, readonly string[]> = {
     'PUT /leagues/{leagueId}/assessments/{assessmentId}/inclusions/{playerId}/{assessorId}',
     'POST /leagues/{leagueId}/assessments/{assessmentId}/enrollment/preview',
     'POST /leagues/{leagueId}/assessments/{assessmentId}/enrollment/commit',
-    'GET /leagues/{leagueId}/assessments/{assessmentId}/results'
+    'GET /leagues/{leagueId}/assessments/{assessmentId}/results',
+    'GET /leagues/{leagueId}/drafts',
+    'POST /leagues/{leagueId}/drafts',
+    'GET /leagues/{leagueId}/drafts/{draftId}',
+    'PATCH /leagues/{leagueId}/drafts/{draftId}',
+    'POST /leagues/{leagueId}/drafts/{draftId}/announcements/preview',
+    'POST /leagues/{leagueId}/drafts/{draftId}/announcements/send',
+    'POST /leagues/{leagueId}/drafts/{draftId}/import-preview',
+    'POST /leagues/{leagueId}/drafts/{draftId}/picks',
+    'POST /leagues/{leagueId}/drafts/{draftId}/publication/commit',
+    'POST /leagues/{leagueId}/drafts/{draftId}/publication/preview',
+    'POST /leagues/{leagueId}/drafts/{draftId}/state'
   ],
   season: [
     'GET /seasons',
