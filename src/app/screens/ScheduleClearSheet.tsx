@@ -199,7 +199,7 @@ export function ScheduleClearSheet({
               )}
               {choice.games && (
                 <ListRow
-                  title="Started or played games kept"
+                  title="Games kept"
                   trailing={String(counts.games.kept)}
                 />
               )}

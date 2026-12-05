@@ -13,6 +13,7 @@ import { withRolesRead } from '../db/readOnce'
 import { type Clock, realClock } from '../groups/requests'
 import { canScheduleFor } from '../groups/rights'
 import { noteProposalScheduleScopes } from '../schedule/gameApprovals'
+import { seasonGameConsent } from '../schedule/seasonGameConsent'
 import { seasonRows } from '../scheduler/setup'
 import { noteScopeChange } from '../socket/syncRevision'
 import { refreshFieldWarnings } from '../venues/fieldWarnings'
@@ -26,6 +27,7 @@ type Db = Kysely<Database>
 async function selectedGames(
   trx: Db,
   choice: ClearSelection,
+  actor: Actor,
   now: Date
 ): Promise<{
   games: Array<{ id: string; season_id: string | null }>
@@ -40,7 +42,14 @@ async function selectedGames(
   const games = await trx
     .selectFrom('games')
     .innerJoin('seasons', 'seasons.id', 'games.season_id')
-    .select(['games.id', 'games.season_id', 'games.start_at', 'games.status'])
+    .select([
+      'games.id',
+      'games.season_id',
+      'games.start_at',
+      'games.status',
+      'games.home_team_id',
+      'games.away_team_id'
+    ])
     .where('games.season_id', 'in', choice.seasonIds)
     .where('games.status', '!=', 'cancelled')
     .where(
@@ -49,9 +58,30 @@ async function selectedGames(
     .orderBy('games.id')
     .forNoKeyUpdate('games')
     .execute()
-  const upcoming = games
-    .filter(g => g.status === 'scheduled' && g.start_at > now)
-    .map(g => g.id)
+  const upcoming = await withRolesRead(trx, async () => {
+    const ids: string[] = []
+    for (const game of games) {
+      if (game.status !== 'scheduled' || game.start_at <= now) continue
+      const sides = {
+        seasonId: game.season_id,
+        homeTeamId: game.home_team_id,
+        awayTeamId: game.away_team_id
+      }
+      if (
+        (await seasonGameConsent(trx, actor, sides)) ||
+        (await canScheduleFor(trx, actor, {
+          kind: 'team',
+          id: sides.homeTeamId
+        })) ||
+        (await canScheduleFor(trx, actor, {
+          kind: 'team',
+          id: sides.awayTeamId
+        }))
+      )
+        ids.push(game.id)
+    }
+    return ids
+  })
   const requests = await trx
     .selectFrom('group_requests')
     .select([
@@ -156,7 +186,7 @@ export async function clearSchedule(
 
     const now = clock.now()
     const { games, upcoming, requests } = choice.games
-      ? await selectedGames(trx, choice, now)
+      ? await selectedGames(trx, choice, actor, now)
       : { games: [], upcoming: [], requests: [] }
     const { practices, manageable } = choice.practices
       ? await selectedPractices(trx, choice, actor)

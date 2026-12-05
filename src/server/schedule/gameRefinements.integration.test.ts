@@ -9,6 +9,7 @@ import {
   asGameTimezone,
   type GameIntent
 } from '../../common/gameApprovals'
+import type { ClearReview } from '../../common/scheduleClearing'
 import { asScheduleGameRow } from '../../common/scheduleGames'
 import { userIdOfGumbo } from '../../common/userId'
 import { migration052SeasonGameRefinements } from '../../migrate/migrations/052seasonGameRefinements'
@@ -17,6 +18,7 @@ import {
   type GroupFixture,
   groupFixture
 } from '../../test/groupFixtures'
+import { clearSchedule } from '../autoScheduler/clear'
 import { setScopeRoles } from '../invites/people'
 import { titleAndDescription } from '../notifications/requestInformation'
 import {
@@ -601,6 +603,36 @@ describe('two-team scheduling and replacement history', function () {
         )
       ).status
     ).equals(403)
+
+    const choice = {
+      seasonIds: [f.seasonA],
+      games: true,
+      practices: false,
+      from: '2027-04-10',
+      until: '2027-04-10'
+    }
+    const clear = async (token?: string): Promise<ClearReview> =>
+      await clearSchedule(f.h.db, actor(101), f.leagueA, choice, token, {
+        now: () => new Date('2027-04-01')
+      })
+    await f.h.db
+      .insertInto('season_teams')
+      .values({ season_id: f.seasonA, team_id: f.teamB, active: true })
+      .execute()
+    const protectedGame = await clear()
+    expect(protectedGame.games).deep.equals({ cleared: 0, kept: 1 })
+    expect(await clear(protectedGame.reviewToken)).deep.equals(protectedGame)
+    expect((await row(accepted.gameId)).status).equals('scheduled')
+
+    // The host can schedule a game between two active participants.
+    await f.h.db
+      .insertInto('season_teams')
+      .values({ season_id: f.seasonA, team_id: f.standaloneTeam, active: true })
+      .execute()
+    const members = await clear()
+    expect(members.games).deep.equals({ cleared: 1, kept: 0 })
+    expect(await clear(members.reviewToken)).deep.equals(members)
+    expect((await row(accepted.gameId)).cancellation_reason).equals('cleared')
   })
   it('accepts legacy hosted requests authorized by their current original sender even without a captured host receipt', async () => {
     const proposal = await send(intent(), 'legacy-sender-host-authority')

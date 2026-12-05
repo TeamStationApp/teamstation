@@ -7,6 +7,7 @@ import { afterEach, describe, it } from 'mocha'
 import { asClearSelection } from '../../common/scheduleClearing'
 import { withQueryReplies } from '../../test/queryReplies'
 import * as rights from '../groups/rights'
+import * as consent from '../schedule/seasonGameConsent'
 import * as setup from '../scheduler/setup'
 import * as sync from '../socket/syncRevision'
 import * as warnings from '../venues/fieldWarnings'
@@ -25,7 +26,7 @@ const choice = {
   games: true,
   practices: true
 }
-const expected = { games: { cleared: 1, kept: 3 }, practices: { deleted: 2 } }
+const expected = { games: { cleared: 1, kept: 4 }, practices: { deleted: 2 } }
 describe('clearing a league schedule', () => {
   afterEach(() => {
     mock.restoreAll()
@@ -41,6 +42,7 @@ describe('clearing a league schedule', () => {
       async (_db: unknown, _actor: unknown, team: { id: string }) =>
         team.id === 'away'
     )
+    mock.method(consent, 'seasonGameConsent', async () => false)
     const cancel = mock.method(
       cancellation,
       'cancelAsRescheduled',
@@ -91,8 +93,18 @@ describe('clearing a league schedule', () => {
           ])
           return [
             {
+              id: 'independent',
+              season_id: 'regular',
+              home_team_id: 'visitor-one',
+              away_team_id: 'visitor-two',
+              status: 'scheduled',
+              start_at: new Date('2027-03-01T16:00:00Z')
+            },
+            {
               id: 'open',
               season_id: 'regular',
+              home_team_id: 'visitor',
+              away_team_id: 'away',
               status: 'scheduled',
               start_at: new Date('2027-03-01T16:00:00Z')
             },
