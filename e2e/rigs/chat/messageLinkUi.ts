@@ -226,7 +226,8 @@ export async function chatLinkUi(
   observer: Awaited<ReturnType<typeof providerFor>>,
   platform: 'ios' | 'android' | 'web',
   emulation?: Emulation,
-  role = 'phone'
+  role = 'phone',
+  windowSize = { width: 880, height: 780 }
 ): Promise<{
   m: ChatDevice
   web?: WebSession
@@ -234,9 +235,7 @@ export async function chatLinkUi(
   enter: () => Promise<void>
 }> {
   const web =
-    platform === 'web'
-      ? await ctx.browser({ width: 880, height: 780 }, emulation)
-      : undefined
+    platform === 'web' ? await ctx.browser(windowSize, emulation) : undefined
   const m: ChatDevice = web?.m ?? ctx.attached(role)
   const room = '/chat/' + encodeURIComponent(f.conversationId)
   if (web != null) {

@@ -85,6 +85,7 @@ import {
   syncHistoryBoxes,
   syncList,
   syncMembers,
+  syncMentionRanks,
   syncMessages,
   syncReads
 } from './sync'
@@ -140,6 +141,8 @@ export interface ConversationListItem {
   lastSeq: number
   /** When the newest message was posted, as last read; null before any. */
   lastMessageAt: string | null
+  lastOwnPostAt?: string | null
+  lastMentionAt?: string | null
   lastPostAt?: string | null
   lastPostId?: string | null
   lastPostSeq?: number
@@ -239,6 +242,8 @@ export interface ChatEngineOptions {
   socket?: Pick<GameSocket, 'onChat' | 'sendTyping'>
   /** How an attachment's blob is fetched from its presigned URL. */
   fetchBytes?: FetchBytes
+  /** The web chat list tracks incoming mentions outside the open pane. */
+  trackGroupMentions?: boolean
   /** Messages per request (100). */
   pageSize?: number
   /** How long a typing hint shows, in milliseconds (6 s). */
@@ -444,13 +449,21 @@ export class ChatEngine {
   /** Work the engine's parts start by themselves stays the engine's own. */
   private contextHooks(): Pick<
     EngineContext,
-    'detach' | 'live' | 'approvalsMayChange'
+    | 'detach'
+    | 'live'
+    | 'approvalsMayChange'
+    | 'epochKeysOpened'
+    | 'trackGroupMentions'
   > {
     return {
+      trackGroupMentions: this.options.trackGroupMentions,
       detach: work => {
         this.track(work)
       },
       live: () => this.live,
+      epochKeysOpened: id => {
+        this.catchUpMentions(id)
+      },
       approvalsMayChange: () => {
         this.approvalsMayChange()
       }
@@ -643,12 +656,44 @@ export class ChatEngine {
         })
       }
     }
+    for (const state of this.memory.conversations.values())
+      this.catchUpMentions(state.summary.id, history)
+    const ctx = this.context
+    if (
+      history &&
+      this.options.trackGroupMentions === true &&
+      ctx != null &&
+      this.options.store.updateMentions != null
+    ) {
+      this.later('read-device-mention-ranks', async () => {
+        await ctx.keys.updateMentions(latest => latest)
+        if (this.live && this.context === ctx)
+          this.memory.emit({ type: 'conversations' })
+      })
+    }
     if (history) this.grants()
     this.memory.emit({ type: 'conversations' })
     for (const id of this.active.keys()) {
       if (this.memory.state(id)?.synced === false) this.want(id, ['messages'])
     }
     return this.conversations()
+  }
+
+  /** Catch up independently of opening a pane, preparing previews or reading search results. */
+  private catchUpMentions(id: string, history = false): void {
+    const state = this.memory.state(id)
+    if (
+      this.options.trackGroupMentions !== true ||
+      this.status !== 'ready' ||
+      state?.summary.kind !== 'dm' ||
+      state.summary.memberCount <= 2
+    )
+      return
+    this.later(`mentions:${id}`, async () => {
+      if (this.stopped || this.memory.state(id) !== state) return
+      if (await syncMentionRanks(this.ctx, state, history))
+        this.memory.emit({ type: 'conversations' })
+    })
   }
 
   /** Every chat, in the server's order, as last read. */
@@ -660,12 +705,24 @@ export class ChatEngine {
 
   private item(state: ConversationState): ConversationListItem {
     const summary = state.summary
+    let lastOwnPostAt = summary.lastOwnPostAt ?? null
     let lastPost = {
       id: summary.lastPostId,
       seq: summary.lastPostSeq ?? 0,
       at: summary.lastPostAt
     }
     for (const envelope of state.envelopes.values()) {
+      if (
+        summary.hiddenBefore != null &&
+        envelope.createdAt < summary.hiddenBefore
+      )
+        continue
+      if (
+        envelope.kind === 'post' &&
+        envelope.senderUserId === this.options.userId &&
+        (lastOwnPostAt == null || envelope.createdAt > lastOwnPostAt)
+      )
+        lastOwnPostAt = envelope.createdAt
       if (
         envelope.kind === 'post' &&
         !this.isBlocked(envelope.senderUserId) &&
@@ -676,6 +733,26 @@ export class ChatEngine {
           seq: envelope.seq,
           at: envelope.createdAt
         }
+      }
+    }
+    let lastMentionAt: string | null = null
+    if (
+      summary.kind === 'dm' &&
+      summary.memberCount > 2 &&
+      !this.blockPolicyPending
+    ) {
+      const scope = JSON.stringify([this.options.client.baseUrl, summary.id])
+      const ranks = this.context?.keys.record.mentionRanks?.[scope]
+      for (const [sender, post] of [
+        ...Object.entries(ranks ?? {}),
+        ...(state.pendingMentions ?? [])
+      ]) {
+        if (
+          !this.isBlocked(sender) &&
+          post.sentAt >= (summary.hiddenBefore ?? '') &&
+          post.sentAt > (lastMentionAt ?? '')
+        )
+          lastMentionAt = post.sentAt
       }
     }
     const latestMessage =
@@ -711,6 +788,8 @@ export class ChatEngine {
       scopeName: summary.scopeName,
       lastSeq: Math.max(summary.lastSeq, state.newestSeq),
       lastMessageAt: newest(summary.lastMessageAt, state),
+      lastOwnPostAt,
+      lastMentionAt,
       lastPostAt: lastPost.at,
       lastPostId: lastPost.id,
       lastPostSeq: lastPost.seq,

@@ -1191,6 +1191,7 @@ function Shell(props: AppProps): React.ReactElement {
             store: keyStore,
             userId: signedInAs,
             device: thisDevice(),
+            trackGroupMentions: Platform.OS === 'web',
             socket: gameSocket
           }),
     [client, gameSocket, signedInAs]
