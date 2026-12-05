@@ -2489,6 +2489,124 @@ describe('attention public browser scroll ordering', function () {
       'A programmatic move that actually exposes the body still counts'
     ).equals(true)
   })
+  it('keeps a reader who wheels up from the live edge in place when the content resizes before the scroll lands', async function () {
+    const earlier = message({
+      id: 'msg_wheel_earlier',
+      seq: 290,
+      senderUserId: userIdOfGumbo(1)
+    })
+    const tail = message({
+      id: 'msg_wheel_tail',
+      seq: 300,
+      senderUserId: userIdOfGumbo(1)
+    })
+    const mention = message({
+      id: 'msg_wheel_mention',
+      seq: 310,
+      mentions: [userIdOfGumbo(1)]
+    })
+    const initial = view({
+      conversation: { ...view().conversation, lastSeq: 300 },
+      ownReadSeq: 300,
+      messages: [earlier, tail]
+    })
+    const state = fixture(initial)
+    const owner = new ChatDraftOwner(newChatWorkspaceState())
+    const node = await render(screen(state.engine, owner))
+    const history = node.querySelector<HTMLElement>(
+      '[data-testid="chat-message-history"]'
+    )!
+    const frame = node.querySelector<HTMLElement>(
+      '[data-testid="chat-viewport"]'
+    )!
+    let extent = 3000
+    Object.defineProperties(history, {
+      clientHeight: { configurable: true, value: 844 },
+      scrollHeight: { configurable: true, get: () => extent }
+    })
+    frame.getBoundingClientRect = () => rect(0, 844)
+    history.getBoundingClientRect = () => rect(0, 844)
+    history.scroll = options => {
+      history.scrollTop = Math.min(
+        (options as ScrollToOptions).top ?? 0,
+        extent - 844
+      )
+      readingCallbacks(history).onScroll(nativeEvent(history.scrollTop))
+    }
+    const place = async (id: string, y: number): Promise<void> => {
+      const row = node.querySelector<HTMLElement>(
+        `[data-testid="chat-message-row-${id}"]`
+      )!
+      row.getBoundingClientRect = () => rect(y - history.scrollTop, 100)
+      Object.defineProperty(row, 'measureLayout', {
+        configurable: true,
+        get:
+          () =>
+          (
+            _parent: unknown,
+            done: (x: number, y: number, width: number, height: number) => void
+          ) => {
+            done(0, y, 360, 100)
+          },
+        set: () => {}
+      })
+      const body = node.querySelector<HTMLElement>(
+        `[data-testid="chat-message-body-${id}"]`
+      )!
+      body.getBoundingClientRect = () => rect(y - history.scrollTop, 100)
+      await layout(row, y, 100)
+    }
+    await place(earlier.id, 2000)
+    await place(tail.id, 2800)
+    await layout(history, 0, 844)
+    await act(async () => {
+      readingCallbacks(history).onContentSizeChange(360, extent)
+      await wait()
+    })
+    expect(history.scrollTop, 'The reader opens at the live edge').equals(2156)
+    await act(async () => {
+      // The wheel is read before it moves the history, still at the edge.
+      history.dispatchEvent(
+        new window.WheelEvent('wheel', { deltaY: -320, bubbles: true })
+      )
+      // A card grows before the browser delivers the wheel's scroll.
+      extent = 3020
+      history.scrollTop = 1856
+      history.dispatchEvent(new window.Event('scroll', { bubbles: true }))
+      await wait(160)
+    })
+    expect(
+      extent - 844 - history.scrollTop,
+      'The wheel lands well above the live edge'
+    ).to.be.at.least(260)
+    expect(owner.draft('cnv_1').followNewest).equals(false)
+    extent = 3120
+    await act(async () => {
+      state.update(
+        view({
+          conversation: { ...view().conversation, lastSeq: 310 },
+          ownReadSeq: 300,
+          messages: [earlier, tail, mention]
+        })
+      )
+      await wait()
+    })
+    await place(mention.id, 2950)
+    await act(async () => {
+      readingCallbacks(history).onContentSizeChange(360, extent)
+      await wait(160)
+    })
+    expect(
+      history.scrollTop,
+      'The new message does not pull the reader back to the live edge'
+    ).equals(1856)
+    expect(owner.attention('cnv_1')!.seen.has(mention.id)).equals(false)
+    await until(
+      () =>
+        node.querySelector('[data-testid="chat-attention-count"]')
+          ?.textContent === '1'
+    )
+  })
 })
 
 describe('attention composer overlay visibility', function () {
