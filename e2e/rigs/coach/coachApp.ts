@@ -51,6 +51,23 @@ export function flatten(node: Node): Node[] {
   return [node, ...(node.children ?? []).flatMap(flatten)]
 }
 
+/**
+ * The screen's window: the hierarchy root's bounds, or, where the root has
+ * none (a Device Farm iPhone through Appium), the largest bounded node.
+ */
+export function windowOf(root: Node): Rect | undefined {
+  if (root.bounds != null) return root.bounds
+  let window: Rect | undefined
+  for (const node of flatten(root)) {
+    const b = node.bounds
+    if (b == null) continue
+    if (window == null || b.width * b.height > window.width * window.height) {
+      window = b
+    }
+  }
+  return window
+}
+
 export function labelOf(node: Node): string {
   return node.accessibilityText ?? node.text ?? ''
 }
@@ -354,9 +371,9 @@ export async function openCoachApp(
         .map(labelOf)
     },
     window: async () => {
-      const root = (await m.hierarchy()) as Node
-      if (root.bounds == null) throw new Error('The screen has no bounds')
-      return root.bounds
+      const window = windowOf((await m.hierarchy()) as Node)
+      if (window == null) throw new Error('The screen has no bounds')
+      return window
     },
     openGame: async gameId => {
       await link(`/games/${gameId}`)
