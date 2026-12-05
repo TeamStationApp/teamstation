@@ -23,7 +23,7 @@ import {
   shownMatches
 } from '../users/rosterCandidates'
 import { cityCoordinates, countrySpellings, regionSpellings } from './locations'
-import { type SearchReach, searchReach } from './reach'
+import { reachTeamsSql, type SearchReach, searchReach } from './reach'
 import type { ReaderReads } from './readerCache'
 
 /**
@@ -516,24 +516,7 @@ async function peopleRows(
   const players = target == null ? sql`` : sql`and m.is_player`
   const { rows } = await sql<PersonRow>`
     with recursive
-    reach_teams as (select unnest(${teams}::text[]) as id),
-    reach_seasons as (select unnest(${seasons}::text[]) as id),
-    reach_leagues as (select unnest(${leagues}::text[]) as id),
-    inside_teams as (
-      select id from reach_teams
-      union
-      select team_id from season_team_parents
-        where season_id in (select id from reach_seasons)
-      union
-      select team_id from season_teams
-        where active and season_id in (select id from reach_seasons)
-      union
-      select id from teams where league_id in (select id from reach_leagues)
-      union
-      select st.team_id from season_team_parents st
-        join seasons s on s.id = st.season_id
-        where s.league_id in (select id from reach_leagues)
-    ),
+    ${reachTeamsSql(reach)},
     found as (
       select m.user_id from memberships m
         join teams t on t.id = m.team_id and t.merged_into is null

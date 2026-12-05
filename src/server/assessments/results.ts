@@ -1,0 +1,330 @@
+import type { Kysely, Selectable, Transaction } from 'kysely'
+
+import { makePlayerRater, numericRating } from '../../common/assessmentRubric'
+import { notFound } from '../../common/errors'
+import type {
+  AssessmentDetail,
+  AssessmentPlayer,
+  AssessmentResult,
+  AssessmentResults,
+  AssessmentSummary,
+  AssessorObservation,
+  CombinedReading
+} from '../../common/leagueAssessments'
+import type { Actor } from '../auth/sessions'
+import { atomic } from '../db/atomic'
+import type { Database } from '../db/database'
+import { shortNamesOf } from '../users/nameBook'
+import { isSpoken, readerOf } from '../users/readerNames'
+import {
+  eligibleAssessor,
+  leagueAssessmentAccess,
+  lockedAssessment
+} from './access'
+
+type AssessmentRow = Selectable<Database['league_assessments']>
+type EntryRow = Selectable<Database['assessment_entries']>
+type InclusionRow = Selectable<Database['assessment_inclusions']>
+
+function summary(
+  a: AssessmentRow,
+  playerCount: number,
+  assessorCount: number,
+  closedBy: string | null
+): AssessmentSummary {
+  return {
+    id: a.id,
+    leagueId: a.league_id,
+    name: a.name,
+    state: a.state,
+    version: a.version,
+    createdAt: a.created_at.toISOString(),
+    closedAt: a.closed_at?.toISOString() ?? null,
+    closedBy,
+    playerCount,
+    assessorCount
+  }
+}
+
+export async function listAssessments(
+  db: Kysely<Database>,
+  actor: Actor,
+  leagueId: string
+): Promise<{ canAdmin: boolean; assessments: AssessmentSummary[] }> {
+  const access = await leagueAssessmentAccess(db, actor, leagueId)
+  if (!access.view) throw notFound()
+  const records = await db
+    .selectFrom('league_assessments as a')
+    .leftJoin('users as closer', 'closer.id', 'a.closed_by')
+    .selectAll('a')
+    .select(eb => [
+      eb
+        .selectFrom('assessment_players as p')
+        .select(b => b.fn.countAll<number>().as('n'))
+        .whereRef('p.assessment_id', '=', 'a.id')
+        .as('playerCount'),
+      eb
+        .selectFrom('assessment_assessors as s')
+        .select(b => b.fn.countAll<number>().as('n'))
+        .whereRef('s.assessment_id', '=', 'a.id')
+        .as('assessorCount'),
+      'closer.display_name as closedBy'
+    ])
+    .where('a.league_id', '=', leagueId)
+    .orderBy('a.created_at', 'desc')
+    .orderBy('a.id')
+    .execute()
+  const safeNames = isSpoken()
+    ? await shortNamesOf(
+        db,
+        records.flatMap(a => (a.closed_by == null ? [] : [a.closed_by]))
+      )
+    : undefined
+  return {
+    canAdmin: access.admin,
+    assessments: records.map(a =>
+      summary(
+        a,
+        Number(a.playerCount),
+        Number(a.assessorCount),
+        a.closed_by == null ? null : (safeNames?.get(a.closed_by) ?? a.closedBy)
+      )
+    )
+  }
+}
+
+async function detail(
+  trx: Transaction<Database>,
+  actor: Actor,
+  a: AssessmentRow,
+  admin: boolean,
+  playerIds?: readonly string[]
+): Promise<AssessmentDetail> {
+  const players = await trx
+    .selectFrom('assessment_players as p')
+    .innerJoin('users', 'users.id', 'p.user_id')
+    .select([
+      'p.user_id as userId',
+      'p.number',
+      'users.first_name as first',
+      'users.last_name as last'
+    ])
+    .where('assessment_id', '=', a.id)
+    .$if(playerIds != null, query =>
+      query.where('p.user_id', 'in', playerIds ?? [])
+    )
+    .orderBy('number')
+    .orderBy('p.user_id')
+    .execute()
+  const names = await shortNamesOf(
+    trx,
+    players.map(p => p.userId),
+    { reader: readerOf(actor) }
+  )
+  const playersShown: AssessmentPlayer[] = players.map(p => {
+    const name = names.get(p.userId) ?? ''
+    // Use the stored boundaries only when the already-authorized display matches exactly.
+    const halvesMatch = [p.first, p.last].filter(Boolean).join(' ') === name
+    const [first, ...last] = name.split(/\s+/)
+    return {
+      userId: p.userId,
+      number: p.number,
+      name,
+      firstName: halvesMatch ? (p.first ?? '') : first,
+      lastName: halvesMatch ? (p.last ?? '') : last.join(' ')
+    }
+  })
+  const assessors = await trx
+    .selectFrom('assessment_assessors as s')
+    .innerJoin('users', 'users.id', 's.user_id')
+    .select([
+      's.user_id as userId',
+      'users.display_name as name',
+      's.last_player_id',
+      's.last_rating_id',
+      's.started'
+    ])
+    .where('s.assessment_id', '=', a.id)
+    .orderBy('users.display_name')
+    .orderBy('s.user_id')
+    .execute()
+  const protectedNames = isSpoken()
+    ? await shortNamesOf(
+        trx,
+        assessors.map(s => s.userId)
+      )
+    : undefined
+  const mine = assessors.find(s => s.userId === actor.userId)
+  const assigned =
+    mine != null &&
+    (await trx
+      .selectFrom('users')
+      .select('id')
+      .where('id', '=', actor.userId)
+      .where(eligibleAssessor(a.league_id))
+      .executeTakeFirst()) != null
+  const closer =
+    a.closed_by == null
+      ? null
+      : await trx
+          .selectFrom('users')
+          .select('display_name')
+          .where('id', '=', a.closed_by)
+          .executeTakeFirst()
+  return {
+    ...summary(
+      a,
+      players.length,
+      assessors.length,
+      isSpoken() && a.closed_by != null
+        ? ((await shortNamesOf(trx, [a.closed_by])).get(a.closed_by) ?? null)
+        : (closer?.display_name ?? null)
+    ),
+    rubric: a.rubric,
+    rubricLocked: a.first_entry_at != null || a.state === 'closed',
+    canAdmin: admin,
+    assigned,
+    started: assigned && mine.started,
+    lastPlayerId:
+      assigned &&
+      (playerIds == null || players.some(p => p.userId === mine.last_player_id))
+        ? mine.last_player_id
+        : null,
+    lastRatingId: assigned ? mine.last_rating_id : null,
+    players: playersShown,
+    assessors: assessors.map(({ userId, name }) => ({
+      userId,
+      name: protectedNames?.get(userId) ?? name
+    }))
+  }
+}
+
+/** The source observations and their means. Drafts consume only explicitly imported player rows. */
+export function assessmentResultRows(
+  info: AssessmentDetail,
+  entries: readonly EntryRow[],
+  inclusions: readonly InclusionRow[]
+): AssessmentResult[] {
+  const rate = makePlayerRater(info.rubric)
+  const numeric = info.rubric.filter(numericRating)
+  const text = info.rubric.find(r => r.type === 'text')
+  const key = (p: string, s: string): string => JSON.stringify([p, s])
+  const byAssessor = new Map<string, EntryRow[]>()
+  for (const entry of entries) {
+    const id = key(entry.player_id, entry.assessor_id)
+    const rows = byAssessor.get(id) ?? []
+    rows.push(entry)
+    byAssessor.set(id, rows)
+  }
+  const switches = new Map(
+    inclusions.map(row => [key(row.player_id, row.assessor_id), row])
+  )
+  return info.players.map(player => {
+    const seen = new Set<string>()
+    const combined: Record<string, CombinedReading> = Object.create(null)
+    for (const rating of info.rubric)
+      if (rating.type !== 'text')
+        combined[rating.id] = { value: null, contributors: 0 }
+    const observations: AssessorObservation[] = info.assessors.map(assessor => {
+      const id = key(player.userId, assessor.userId)
+      const inclusion = switches.get(id)
+      const readings: Record<string, number | null> = Object.create(null)
+      const versions: Record<string, number> = Object.create(null)
+      let note: string | null = null
+      for (const entry of byAssessor.get(id) ?? []) {
+        if (entry.rating_id === text?.id) note = entry.note
+        else readings[entry.rating_id] = entry.reading
+        versions[entry.rating_id] = entry.version
+      }
+      for (const r of numeric) if (readings[r.id] != null) seen.add(r.id)
+      const scores = rate(readings)
+      const included = inclusion?.included ?? true
+      if (included)
+        for (const [ratingId, cell] of Object.entries(scores)) {
+          if (cell.value == null) continue
+          const metric = combined[ratingId]
+          metric.contributors++
+          metric.value = (metric.value ?? 0) + cell.value
+        }
+      return {
+        assessorId: assessor.userId,
+        included,
+        inclusionVersion: inclusion?.version ?? 0,
+        scores,
+        note,
+        versions
+      }
+    })
+    for (const metric of Object.values(combined))
+      if (metric.value != null) metric.value /= metric.contributors
+    return { ...player, observed: seen.size, combined, observations }
+  })
+}
+
+export async function readAssessment(
+  db: Kysely<Database>,
+  actor: Actor,
+  leagueId: string,
+  id: string
+): Promise<AssessmentDetail> {
+  return await atomic(db, async trx => {
+    const a = await lockedAssessment(trx, leagueId, id, false)
+    const access = await leagueAssessmentAccess(trx, actor, leagueId)
+    if (!access.view) throw notFound()
+    return await detail(trx, actor, a, access.admin)
+  })
+}
+
+export async function readAssessmentResults(
+  db: Kysely<Database>,
+  actor: Actor,
+  leagueId: string,
+  id: string
+): Promise<AssessmentResults> {
+  return await atomic(db, async trx => {
+    const assessment = await readAssessment(trx, actor, leagueId, id)
+    const entries = await trx
+      .selectFrom('assessment_entries')
+      .selectAll()
+      .where('assessment_id', '=', id)
+      .execute()
+    const switches = await trx
+      .selectFrom('assessment_inclusions')
+      .selectAll()
+      .where('assessment_id', '=', id)
+      .execute()
+    return {
+      assessment,
+      players: assessmentResultRows(assessment, entries, switches)
+    }
+  })
+}
+
+/** Project only players that the caller has authorized through this draft’s saved source links. */
+export async function readDraftSource(
+  trx: Transaction<Database>,
+  actor: Actor,
+  leagueId: string,
+  id: string,
+  importedPlayerIds: readonly string[]
+): Promise<AssessmentResults> {
+  if (importedPlayerIds.length === 0) throw notFound()
+  const a = await lockedAssessment(trx, leagueId, id, false)
+  const assessment = await detail(trx, actor, a, false, importedPlayerIds)
+  const entries = await trx
+    .selectFrom('assessment_entries')
+    .selectAll()
+    .where('assessment_id', '=', id)
+    .where('player_id', 'in', importedPlayerIds)
+    .execute()
+  const switches = await trx
+    .selectFrom('assessment_inclusions')
+    .selectAll()
+    .where('assessment_id', '=', id)
+    .where('player_id', 'in', importedPlayerIds)
+    .execute()
+  return {
+    assessment,
+    players: assessmentResultRows(assessment, entries, switches)
+  }
+}
