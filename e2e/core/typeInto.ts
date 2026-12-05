@@ -159,20 +159,29 @@ function holds(actual: string, expected: string): boolean {
 
 /**
  * How long typing a field again one key at a time may take, all its keys
- * together. A field that never takes text (seen on Device Farm iPhones: the
- * placeholder stays and no keyboard comes up) otherwise costs a driver round
- * trip and more per key, minutes for an address and a password.
+ * together, at the least; and how long typing its first key alone, then
+ * the rest, may take before it. A field that never takes text (seen on
+ * Device Farm iPhones: the placeholder stays and no keyboard comes up)
+ * otherwise costs a driver round trip and more per key, minutes for an
+ * address and a password.
  */
 export const SLOW_TYPING_MS = 30_000
 
-/** When typing one key at a time gives up: at `until`, a budget of `ms`. */
-interface SlowTyping {
-  until: number
-  ms: number
-}
+/**
+ * Each key's share of `typeIntoField`'s one-key typing, its pause after it
+ * included. WebDriverAgent took about 1.5 s a key on an iPhone 15 on iOS
+ * 26.5, so a 24-key password ran past SLOW_TYPING_MS with 10 keys in.
+ */
+export const SLOW_KEY_MS = 2500
 
-function slowTyping(ms: number): SlowTyping {
-  return { until: Date.now() + ms, ms }
+/** How typing one key at a time goes: for how long, and how it sees the first key land. */
+interface SlowTyping {
+  /** For all the keys, from the first. */
+  ms: number
+  /** What the field holds, to see the first key in it; nothing where it cannot be read. */
+  readBack?: () => Promise<string | undefined>
+  /** For the first key to show. */
+  readBackMs?: number
 }
 
 /** The failure of a field that would not take what was typed into it. Never names the text. */
@@ -206,13 +215,20 @@ async function within<T>(
   }
 }
 
-/** Types `text` one key at a time, and gives the field up once `slow` runs out. */
+/**
+ * Types `text` one key at a time, and gives the field up once `slow` runs
+ * out. Where the field can be read, the first key is read back before the
+ * next is typed: a field that does not show it holds no focus, and every
+ * key after it would go nowhere until the budget ran out (an iPhone 15 on
+ * iOS 26.5.2 ran 30 s with 0 of 24 keys in), so it fails at once.
+ */
 async function typeSlowly(
   device: any,
   name: string,
   text: string,
   slow: SlowTyping
 ): Promise<void> {
+  const until = Date.now() + slow.ms
   let typed = 0
   const late = (): Error =>
     neverTookText(
@@ -220,13 +236,25 @@ async function typeSlowly(
       `typing it one key at a time ran past ${slow.ms / 1000} s, ${typed} of ${text.length} keys in`
     )
   for (const character of text) {
-    if (Date.now() >= slow.until) throw late()
+    if (Date.now() >= until) throw late()
     await within(
       Promise.resolve(device.inputText({ text: character })),
-      slow.until - Date.now(),
+      until - Date.now(),
       late
     )
     typed++
+    if (typed === 1 && slow.readBack != null) {
+      const shown = await within(
+        readBackWithin(slow.readBack, character, slow.readBackMs ?? 0),
+        until - Date.now(),
+        late
+      )
+      if (shown != null && !holds(shown, character))
+        throw neverTookText(
+          name,
+          `typing it one key at a time, the first key never landed (it reads back ${shown.length} characters)`
+        )
+    }
     await wait(150)
   }
 }
@@ -242,7 +270,7 @@ export async function typeKeys(
   text: string,
   ms: number = SLOW_TYPING_MS
 ): Promise<void> {
-  await typeSlowly(device, name, text, slowTyping(ms))
+  await typeSlowly(device, name, text, { ms })
 }
 
 async function write(
@@ -275,7 +303,7 @@ export async function typeInto(
   await write(device, name, text, undefined)
   const actual = await readField(device, name)
   if (actual == null || holds(actual, text)) return
-  await write(device, name, text, slowTyping(SLOW_TYPING_MS))
+  await write(device, name, text, { ms: SLOW_TYPING_MS })
 }
 
 /** A form field as a test finds it: by the id the app gives it, and by its label. */
@@ -296,8 +324,13 @@ export interface FocusTiming {
 
 /** `typeIntoField`'s timing: the focus's, and the slow typing's. */
 export interface TypingTiming extends FocusTiming {
-  /** For typing the field again one key at a time; SLOW_TYPING_MS by default. */
+  /**
+   * For typing the first key alone, then the rest; and the least typing the
+   * field again one key at a time has. SLOW_TYPING_MS by default.
+   */
   slowTypingMs?: number
+  /** Each key's share of typing the field one key at a time; SLOW_KEY_MS by default. */
+  keyMs?: number
   /** On a cloud phone, for the field to read back what was typed; CLOUD_READ_BACK_MS by default. */
   readBackMs?: number
   /** For the focused field and the keyboard to stop moving; STILL_MS by default. */
@@ -502,7 +535,11 @@ const NO_KEYBOARD = /no keyboard appeared/i
  * up, though the field is in plain view: maestro-d then refuses to type
  * (seen in Safari on a hub iPhone, where the tree reports no focus to wait
  * for). The field is tapped, erased and typed once more; a second refusal
- * fails as the first did.
+ * fails as the first did. Before typing one key at a time the field is
+ * focused twice: the keyboard rising under the first tap can scroll the
+ * form (Safari's sign-in form, its title at y -30), leaving the field
+ * elsewhere and unfocused, so it is tapped again where it rests once it
+ * holds still, and its focus confirmed where the tree reports focus.
  */
 async function writeField(
   device: any,
@@ -514,6 +551,7 @@ async function writeField(
 ): Promise<void> {
   const once = async (): Promise<void> => {
     await focusField(device, field, timing)
+    if (slow != null) await focusField(device, field, timing)
     if (typeof device.eraseText === 'function') {
       await device.eraseText({ characters: Math.max(text.length + 8, 80) })
     }
@@ -680,16 +718,47 @@ async function typeFirstKeyThenRest(
   return held == null || holds(held, text)
 }
 
+/** `device`, each of whose calls throws once `stopped()`. */
+function stoppable(device: any, stopped: () => boolean): any {
+  return new Proxy(device, {
+    get(target, key) {
+      const value = target[key]
+      if (typeof value !== 'function') return value
+      return (...args: unknown[]) => {
+        if (stopped()) throw new Error('given up on for time')
+        return value.apply(target, args)
+      }
+    }
+  })
+}
+
+/**
+ * How long `typeIntoField` gives typing `text` one key at a time, apart from
+ * the tries before it: each key's share and one key's more, and the first
+ * key's read-back, never less than `slowTypingMs`. A slow phone finishes a
+ * 24-key password in it (about 40 s at 1.5 s a key).
+ */
+function oneKeyMs(
+  text: string,
+  timing: Pick<Required<TypingTiming>, 'slowTypingMs' | 'keyMs' | 'readBackMs'>
+): number {
+  return Math.max(
+    timing.slowTypingMs,
+    (text.length + 1) * timing.keyMs + timing.readBackMs
+  )
+}
+
 /**
  * `typeInto` for a field the app gives an id: tapped by that id (by its
  * label on a build or surface without it), focus confirmed where the tree
  * reports focus, then typed and, where the driver reports values, read
  * back by id or label; on a miss the first key is typed alone and the rest
- * whole (`typeFirstKeyThenRest`), and only then slowly. The slow typing has
- * `slowTypingMs` in all, and a field still short after it fails, naming
- * the field and how much of the text it shows, never the text. On a cloud
- * phone a miss gets the first key and the rest once, then the whole string
- * again, never one key at a time (`typeWholeOnCloud`).
+ * whole (`typeFirstKeyThenRest`, for up to `slowTypingMs`), and only then,
+ * the field tapped again, slowly (`oneKeyMs`). A first key that does not
+ * show fails at once, and a field still short after the slow typing fails,
+ * each naming the field and how much of the text it shows, never the text.
+ * On a cloud phone a miss gets the first key and the rest once, then the
+ * whole string again, never one key at a time (`typeWholeOnCloud`).
  */
 export async function typeIntoField(
   device: any,
@@ -701,6 +770,7 @@ export async function typeIntoField(
     focusMs: 2000,
     anyFocusMs: 500,
     slowTypingMs: SLOW_TYPING_MS,
+    keyMs: SLOW_KEY_MS,
     readBackMs: CLOUD_READ_BACK_MS,
     stillMs: STILL_MS,
     ...focus
@@ -714,15 +784,31 @@ export async function typeIntoField(
   await writeField(device, field, text, undefined, timing)
   const actual = await readBack()
   if (actual == null || holds(actual, text)) return
-  // The retry and the slow typing share one budget: slowTypingMs in all.
-  const slow = slowTyping(timing.slowTypingMs)
+  // Given up on for time, the retry may still answer later: its device
+  // calls then throw, so it cannot tap, erase or type over the slow typing.
+  let abandoned = false
   const retried = await within(
-    typeFirstKeyThenRest(device, field, text, timing, readBack),
-    slow.until - Date.now(),
-    () => new Error('first key, then the rest: out of time')
+    typeFirstKeyThenRest(
+      stoppable(device, () => abandoned),
+      field,
+      text,
+      timing,
+      readBack
+    ),
+    timing.slowTypingMs,
+    () => {
+      abandoned = true
+      return new Error('first key, then the rest: out of time')
+    }
   ).catch(() => false)
   if (retried) return
-  await writeField(device, field, text, slow, timing)
+  await writeField(
+    device,
+    field,
+    text,
+    { ms: oneKeyMs(text, timing), readBack, readBackMs: timing.readBackMs },
+    timing
+  )
   const after = await readBack()
   if (after == null || holds(after, text)) return
   throw neverTookText(
