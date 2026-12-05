@@ -11,7 +11,7 @@ import {
   type ChatMessage,
   TeamStationClient
 } from '../../../common/api'
-import type { ChatContent } from '../../../common/chatContent'
+import type { ChatContent, ChatQuote } from '../../../common/chatContent'
 import {
   sealPreviousEpochKey,
   signEpoch,
@@ -198,13 +198,18 @@ function signedPage(
   senderUserId = ctx.userId,
   epoch = 1,
   room = 'cnv_test'
-): (seq: number, body: string, targetId?: string) => ChatMessage {
-  return (seq: number, body: string, targetId?: string): ChatMessage => {
+): (
+  seq: number,
+  body: string,
+  targetId?: string,
+  quote?: ChatQuote
+) => ChatMessage {
+  return (seq, body, targetId, quote): ChatMessage => {
     const id = newMessageId()
     const kind = targetId == null ? 'post' : 'edit'
     const content: ChatContent =
       targetId == null
-        ? { type: 'text', body, mentions: [], attachments: [] }
+        ? { type: 'text', body, mentions: [], attachments: [], quote }
         : { type: 'edit', body, mentions: [], targetId }
     const sealed = sealMessage({
       conversationId: room,
@@ -576,6 +581,99 @@ describe('personal conversation rank on this device', () => {
 })
 
 describe('restoring readable chat pages from the local document store', () => {
+  for (const source of ['retained', 'ordinary']) {
+    it(`withholds an unresolved author's earlier wording and quoted excerpt when a search hit opens from ${source} pages`, async () => {
+      const { ctx, state, room, engine, post } = await savedSearchChat()
+      const first = post(2, 'Earlier wording')
+      const tail = post(10, 'Latest announcement')
+      const peer = userIdOfGumbo(2)
+      const peerKeys = newIdentityKey()
+      const peerPost = signedPage(
+        ctx,
+        peerKeys,
+        new Uint8Array(32).fill(7),
+        peer
+      )
+      const reply = {
+        ...peerPost(3, 'Readable reply', undefined, {
+          id: first.id,
+          authorId: ctx.userId,
+          snippet: 'Earlier wording'
+        }),
+        senderIdentityId: 'cid_peer'
+      }
+      const self = ctx.keys.record.identity!
+      ctx.identities = new IdentityCache({
+        chatIdentity: async id => ({
+          id,
+          userId: id === self.id ? ctx.userId : peer,
+          publicKey: b64(
+            id === self.id ? self.keys.publicKey : peerKeys.publicKey
+          ),
+          createdAt: first.createdAt,
+          replacedAt: null
+        })
+      })
+      const laterKey = new Uint8Array(32).fill(8)
+      const edit = signedPage(
+        ctx,
+        self.keys,
+        laterKey,
+        ctx.userId,
+        2
+      )(11, 'Revised wording', first.id)
+      state.envelopes.set(tail.seq, tail)
+      if (source === 'ordinary') {
+        state.envelopes.set(first.seq, first)
+        state.envelopes.set(reply.seq, reply)
+      }
+      state.synced = true
+      state.newestSeq = tail.seq
+      state.oldestSeq = source === 'ordinary' ? first.seq : tail.seq
+      state.summary = { ...state.summary, lastSeq: edit.seq }
+      ctx.client.cachedChatMessages = async (_owner, _id, observed) => {
+        observed?.(edit.seq)
+        return [first, reply, edit]
+      }
+      try {
+        await openPending(ctx, state)
+        engine.prepareSearchMembers()
+        await engine.idle()
+        const hits = searchCachedChats(
+          engine.chatSearchSource().conversations,
+          'Readable reply'
+        )
+        expect(hits).length(1)
+        expect(hits[0]).includes({ kind: 'message', messageId: reply.id })
+        engine.revealCachedSearchMessage(room, reply.id)
+        const view = engine.view(room)!
+        expect(view.messages.map(row => row.id)).deep.equals([reply.id])
+        expect(view.messages[0].quote).includes({ status: 'unavailable' })
+        expect(view.messages[0].quote?.snippet).not.equals('Earlier wording')
+        expect(view.conversation.previewReadable).equals(false)
+
+        state.epochsAfter = 2
+        const epoch = state.epochs.get(1)!
+        state.epochs.set(2, { ...epoch, record: { ...epoch.record, epoch: 2 } })
+        await ctx.keys.update(record => withEpochKey(record, room, 2, laterKey))
+        await openPending(ctx, state)
+        const resolved = engine.view(room)!
+        expect(resolved.messages.find(row => row.id === first.id)?.body).equals(
+          'Revised wording'
+        )
+        expect(
+          resolved.messages.find(row => row.id === reply.id)?.quote?.snippet
+        ).equals('Revised wording')
+        expect(resolved.conversation.preview).equals('Latest announcement')
+        expect(resolved.messages.some(row => row.id === tail.id)).equals(
+          source === 'ordinary'
+        )
+      } finally {
+        engine.stop()
+      }
+    })
+  }
+
   it('shares a failed signing identity across saved rooms until Retry and rechecks forgotten identities', async () => {
     const { ctx, state, room, engine, post } = await savedSearchChat()
     const nextRoom = 'cnv_other'

@@ -972,7 +972,7 @@ export class ChatEngine {
   ): MessageView[] {
     if (this.blockPolicyPending) return []
     let envelopes: Iterable<ChatMessage> = state.envelopes.values()
-    if (mode === 'search') {
+    if (mode === 'search' || this.options.trackGroupMentions === true) {
       // Without an edit's decrypted target, an earlier post by that author may
       // show superseded text. Other authors and subsequent posts remain usable.
       const unresolved = new Map<string, number>()
@@ -1004,7 +1004,11 @@ export class ChatEngine {
               verified.get(JSON.stringify([row.senderUserId, row.id])) ?? 0
             ) > (unresolved.get(row.senderUserId) ?? 0)
         )
-    } else if (state.searchWindow != null || state.searchOnly != null) {
+    }
+    if (
+      mode !== 'search' &&
+      (state.searchWindow != null || state.searchOnly != null)
+    ) {
       const window = mode === 'view' ? state.searchWindow : undefined
       envelopes = [...envelopes].filter(
         row =>
