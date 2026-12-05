@@ -170,6 +170,52 @@ describe('league player assessment HTTP lifecycle', function () {
     })
   })
 
+  it('keeps an empty sheet editable and preserves the first-entry lock after a real note is cleared', async () => {
+    await write('PUT', '/rubric', { ratings })
+    await write('PUT', `/players/${player}`, { number: 8 })
+    await write('PUT', `/assessors/${first}`, {})
+    await write('PATCH', '', { state: 'open' })
+    for (const [field, value] of [
+      ['note', null],
+      ['note', ''],
+      ['infield', null]
+    ] as const) {
+      expect(JSON.parse(await entry(103, field, value))).deep.eq({ version: 0 })
+    }
+    await entry(103, 'note', null, 1, 409)
+    const untouched = await read(103)
+    expect(untouched.assessment).includes({
+      started: false,
+      rubricLocked: false,
+      lastPlayerId: null
+    })
+    expect(
+      await f.h.db
+        .selectFrom('assessment_entries')
+        .select('rating_id')
+        .where('assessment_id', '=', 'day-one')
+        .execute()
+    ).deep.eq([])
+    await write('PUT', '/rubric', { ratings })
+    expect(JSON.parse(await entry(103, 'note', 'Clean throw'))).deep.eq({
+      version: 1
+    })
+    expect(JSON.parse(await entry(103, 'note', '', 1))).deep.eq({ version: 2 })
+    expect(JSON.parse(await entry(103, 'note', null, 1))).deep.eq({
+      version: 2
+    })
+    const cleared = await read(103)
+    expect(cleared.assessment).includes({
+      started: true,
+      rubricLocked: true,
+      lastPlayerId: player
+    })
+    expect(
+      cleared.players[0].observations.find(o => o.assessorId === first)
+    ).deep.include({ note: null })
+    await write('PUT', '/rubric', { ratings }, 409)
+  })
+
   it('rejects a queued value entered under the previous numeric scale even when it fits the new one', async () => {
     await write('PUT', '/rubric', { ratings })
     await write('PUT', `/players/${player}`, { number: 8 })
@@ -269,8 +315,11 @@ describe('league player assessment HTTP lifecycle', function () {
       rubricLocked: true,
       assigned: true,
       lastRatingId: 'throwing',
-      lastPlayerId: player
+      lastPlayerId: player,
+      myRatedPlayerCount: 1
     })
+    expect((await read(104)).assessment.myRatedPlayerCount).eq(2)
+    expect((await read(101)).assessment.myRatedPlayerCount).eq(undefined)
     const row = (result: AssessmentResults): AssessmentResult =>
       result.players.find(p => p.userId === player)!
     expect(row(results).combined.composite).deep.eq({
@@ -310,6 +359,13 @@ describe('league player assessment HTTP lifecycle', function () {
     expect(
       await send('GET', '/results?format=csv&search=108', undefined, 101)
     ).contains('Second line')
+    const exported = JSON.parse(
+      await send('GET', '/results?format=csv-json&search=108', undefined, 101)
+    ) as { csv: string }
+    expect(exported.csv).equals(
+      await send('GET', '/results?format=csv&search=108', undefined, 101)
+    )
+    await send('GET', '/results?format=csv-json', undefined, 103, 403)
     await send('GET', '/results?format=csv', undefined, 103, 403)
     await write('PATCH', '', { state: 'closed' })
     const closed = (await read()).assessment

@@ -133,6 +133,8 @@ export const asGroupDetail = asObject({
    * for members, for nobody signed in, and on every season and league.
    */
   nonMemberView: asBoolean,
+  canOpenAssessments: asOptional(asBoolean),
+  canOpenDrafts: asOptional(asBoolean),
   canManage: asBoolean,
   /**
    * An administrator, coach or assistant of this group: they open anybody on
@@ -186,4 +188,9 @@ export const asGroupDetail = asObject({
     null
   )
 })
-export type GroupDetail = ReturnType<typeof asGroupDetail>
+type CleanGroupDetail = ReturnType<typeof asGroupDetail>
+export type GroupDetail = Omit<
+  CleanGroupDetail,
+  'canOpenAssessments' | 'canOpenDrafts'
+> &
+  Partial<Pick<CleanGroupDetail, 'canOpenAssessments' | 'canOpenDrafts'>>
