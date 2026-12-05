@@ -49,6 +49,8 @@ export function offlineSpec(
   fields: Pick<HarnessSpec, 'id' | 'title' | 'fixtures' | 'scenarios'> & {
     surfaces?: HarnessSpec['surfaces']
     apps?: string[]
+    /** What the spec proves, when narrower than every offline path. */
+    covers?: string[]
     minutes: number
   }
 ): HarnessSpec {
