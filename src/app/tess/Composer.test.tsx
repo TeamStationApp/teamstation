@@ -663,7 +663,7 @@ describe('Composer', function () {
     await type('Chart these')
     await attachCsv('scores.pdf', 'application/pdf')
     expect(errors).deep.equals([
-      'Tess reads images, CSV, plain text and Markdown files.'
+      'Tess reads images, CSV, TSV, JSON, plain text and Markdown files.'
     ])
     expect(document.body.textContent).not.includes('Attaching…')
     await key({ key: 'Enter' })
