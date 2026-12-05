@@ -446,6 +446,9 @@ export async function restoreSearchPages(
   }
   ctx.memory.emit({ type: 'conversation', conversationId: state.summary.id })
   let failure: Error | undefined
+  // The current epoch read covers the whole room. Share its result, including
+  // a rejection, until the next pass so other cached rows can still open.
+  let epochs: Promise<ConversationState> | undefined
   for (const row of toOpen) {
     if (!current()) return
     const previous = state.envelopes.get(row.seq)
@@ -453,8 +456,10 @@ export async function restoreSearchPages(
     if (epochKeyOf(ctx.keys.record, row.conversationId, row.epoch) == null)
       continue
     try {
-      if (row.epoch > state.epochsAfter)
-        await syncEpochs(ctx, row.conversationId)
+      if (row.epoch > state.epochsAfter) {
+        epochs ??= syncEpochs(ctx, row.conversationId)
+        await epochs
+      }
       const opened = await openEnvelope(ctx, state, row)
       if (!current()) return
       if (previous !== state.envelopes.get(row.seq)) continue

@@ -195,7 +195,8 @@ function signedPage(
   ctx: EngineContext,
   identityKeys: ReturnType<typeof newIdentityKey>,
   epochKey: Uint8Array,
-  senderUserId = ctx.userId
+  senderUserId = ctx.userId,
+  epoch = 1
 ): (seq: number, body: string, targetId?: string) => ChatMessage {
   const room = 'cnv_test'
   return (seq: number, body: string, targetId?: string): ChatMessage => {
@@ -207,7 +208,7 @@ function signedPage(
         : { type: 'edit', body, mentions: [], targetId }
     const sealed = sealMessage({
       conversationId: room,
-      epoch: 1,
+      epoch,
       messageId: id,
       senderUserId,
       kind,
@@ -219,7 +220,7 @@ function signedPage(
       id,
       conversationId: room,
       seq,
-      epoch: 1,
+      epoch,
       senderUserId,
       senderIdentityId: 'cid_test',
       kind,
@@ -575,6 +576,71 @@ describe('personal conversation rank on this device', () => {
 })
 
 describe('restoring readable chat pages from the local document store', () => {
+  it('reads missing epochs once per room, opens independent posts and retries the failed read on demand', async () => {
+    const { ctx, state, room, engine, post } = await savedSearchChat()
+    const identity = ctx.keys.record.identity!
+    const key = new Uint8Array(32).fill(8)
+    await ctx.keys.update(record => withEpochKey(record, room, 2, key))
+    const newer = signedPage(ctx, identity.keys, key, ctx.userId, 2)
+    const rows = [newer(1, 'First'), newer(2, 'Second'), post(3, 'Third')]
+    const other = newConversationState({ ...state.summary, id: 'cnv_other' })
+    ctx.memory.conversations.set(other.summary.id, other)
+    const rooms: string[] = []
+    ctx.client.cachedChatMessages = async (_owner, id) => {
+      rooms.push(id)
+      return id === room ? rows : []
+    }
+    let reads = 0
+    let offline = true
+    ctx.client.chatEpochs = async (id, after) => {
+      expect([id, after]).deep.equals([room, 1])
+      reads++
+      if (offline) throw new HttpError('offline', 'Disconnected')
+      return {
+        epochs: [
+          {
+            ...state.epochs.get(1)!.record,
+            epoch: 2,
+            chainBreak: true,
+            signature: b64(
+              signEpoch(
+                { conversationId: room, epoch: 2, previousKeyBox: null },
+                identity.keys.secretKey
+              )
+            )
+          }
+        ],
+        boxes: [],
+        latest: 2,
+        needsRotation: false,
+        noHolder: false
+      }
+    }
+    const bodies = (): string[] =>
+      engine
+        .chatSearchSource()
+        .conversations.flatMap(chat => chat.messages.map(row => row.body))
+    try {
+      engine.prepareSearchMembers()
+      await engine.idle()
+      expect(reads).equals(1)
+      expect(rooms).deep.equals([room, other.summary.id])
+      expect(bodies()).deep.equals(['Third'])
+      expect(engine.chatSearchSource().failed).equals(true)
+      offline = false
+      engine.prepareSearchMembers()
+      await engine.idle()
+      expect(reads).equals(1)
+      engine.prepareSearchMembers(true)
+      await engine.idle()
+      expect(reads).equals(2)
+      expect(engine.chatSearchSource().failed).equals(false)
+      expect(bodies()).to.have.members(['First', 'Second', 'Third'])
+    } finally {
+      engine.stop()
+    }
+  })
+
   it('waits for an explicit history boundary before importing older-format saved pages', async () => {
     const { ctx, state, room, engine, post } = await savedSearchChat()
     const old = post(1, 'Before membership')
