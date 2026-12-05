@@ -845,6 +845,69 @@ describe('restoring readable chat pages from the local document store', () => {
     }
   })
 
+  it('reconciles a hint whose relist finishes while the first saved original is decrypting', async () => {
+    const { ctx, state, room, engine, post } = await savedSearchChat()
+    const original = post(1, 'Original topic')
+    const edit = post(3, 'Revised topic', original.id)
+    state.summary = { ...state.summary, kind: 'teamMembers' }
+    ctx.memory.setList([state.summary])
+    state.members = []
+    ctx.client.chatBlocks = async () => []
+    ctx.client.chatConversations = async () => [state.summary]
+    ctx.client.cachedChatMessages = async () => [original]
+    const reads: number[] = []
+    ctx.client.readChatHistoryChanges = async (_room, page) => {
+      reads.push(page.after!)
+      expect(page.before).equals(undefined)
+      return [edit]
+    }
+    let entered!: () => void
+    const decrypting = new Promise<void>(resolve => {
+      entered = resolve
+    })
+    let release!: () => void
+    const held = new Promise<void>(resolve => {
+      release = resolve
+    })
+    const identity = ctx.identities.get.bind(ctx.identities)
+    ctx.identities.get = async id => {
+      entered()
+      await held
+      return await identity(id)
+    }
+    const bodies = (): string[] =>
+      engine
+        .chatSearchSource()
+        .conversations.flatMap(row => row.messages.map(message => message.body))
+    const published: string[] = []
+    engine.subscribe(() => published.push(...bodies()))
+    const socket = engine as unknown as {
+      hint: ChatSocketListener
+      serial: (key: string, run: () => Promise<void>) => Promise<void>
+    }
+    try {
+      engine.prepareSearchMembers()
+      await decrypting
+      expect(state.envelopes.size).equals(0)
+      socket.hint({
+        type: 'chat',
+        kind: 'message',
+        conversationId: room,
+        at: edit.createdAt
+      })
+      await socket.serial('relist', async () => {})
+      expect(ctx.memory.acceptedList).greaterThan(0)
+      release()
+      await engine.idle()
+      expect(reads).deep.equals([original.seq])
+      expect(bodies()).deep.equals(['Revised topic'])
+      expect(published).not.includes('Original topic')
+    } finally {
+      release()
+      engine.stop()
+    }
+  })
+
   it('keeps the saved window available offline and opens the current tail when Latest can reach the server again', async () => {
     const { ctx, state, room, engine, post } = await savedSearchChat()
     const first = post(1, 'Earlier practice')

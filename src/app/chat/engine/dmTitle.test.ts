@@ -25,6 +25,7 @@ import type { ChatSocketEvent } from '../../../common/gameSocket'
 import { userIdOfGumbo, userIdOfValue } from '../../../common/userId'
 import { lstrings } from '../../locales/strings'
 import { b64, type ChatKeyStore, newRecord, withEpochKey } from '../keyRecord'
+import type { EngineContext } from './context'
 import { ChatEngine, dmTitle } from './engine'
 
 /** U12: a DM's name, from the people in it with you. */
@@ -421,7 +422,8 @@ describe('public chat engine list summaries', () => {
     web = false
   ): {
     appendEdit: (text: string) => ChatMessage
-    api: TeamStationClient
+    appendPost: (text: string) => ChatMessage
+    api: EngineContext['client']
     store: ChatKeyStore
     chat: ChatEngine
     latest: ChatMessage
@@ -605,7 +607,7 @@ describe('public chat engine list summaries', () => {
       store,
       chat: engine(api, store, web),
       appendEdit: body => {
-        const edited = seal(5, 'edit', {
+        const edited = seal(messages.length + 1, 'edit', {
           type: 'edit',
           targetId: latest.id,
           body,
@@ -613,6 +615,16 @@ describe('public chat engine list summaries', () => {
         })
         messages.push(edited)
         return edited
+      },
+      appendPost: body => {
+        const posted = seal(messages.length + 1, 'post', {
+          type: 'text',
+          body,
+          mentions: [],
+          attachments: []
+        })
+        messages.push(posted)
+        return posted
       },
       latest,
       expected,
@@ -688,6 +700,62 @@ describe('public chat engine list summaries', () => {
       await chat.idle()
       expect(messages()).includes(renamed)
       expect(f.readCalls()).equals(0)
+    } finally {
+      chat.stop()
+      await chat.idle()
+    }
+  })
+
+  it('reconciles a previously previewed scope chat on reconnect and leaves new originals for the next preview', async () => {
+    const f = previewFixture(false, true)
+    const { chat, api } = f
+    const bodies = (): string[] =>
+      chat
+        .chatSearchSource()
+        .conversations.flatMap(row => row.messages.map(message => message.body))
+    try {
+      await chat.start(true)
+      await chat.loadPreview(conversationId)
+      expect(bodies()).includes(f.expected)
+      const [listed] = await api.chatConversations()
+      const posted = f.appendPost('Uncached schedule')
+      const edit = f.appendEdit('Updated practice')
+      api.chatConversations = async () => [
+        {
+          ...listed,
+          lastSeq: edit.seq,
+          lastPostSeq: posted.seq,
+          lastPostId: posted.id,
+          lastPostAt: posted.createdAt
+        }
+      ]
+      const ordinary: Array<number | undefined> = []
+      const history = api.chatMessages.bind(api)
+      api.chatMessages = async (id, query = {}, fresh) => {
+        ordinary.push(query.after)
+        return await history(id, query, fresh)
+      }
+      const changes: Array<{ after?: number; before?: number }> = []
+      api.readChatHistoryChanges = async (_id, query) => {
+        changes.push(query)
+        return [edit]
+      }
+      const socket = chat as unknown as {
+        hint: (event: ChatSocketEvent) => void
+      }
+      socket.hint({ type: 'resync' })
+      await chat.idle()
+      expect(changes).length(1)
+      expect(changes[0]).includes({
+        after: listed.lastSeq,
+        before: edit.seq + 1
+      })
+      expect(ordinary).deep.equals([])
+      expect(bodies()).includes('Updated practice')
+      expect(bodies()).not.includes('Uncached schedule')
+      await chat.loadPreview(conversationId)
+      expect(ordinary).deep.equals([listed.lastSeq])
+      expect(bodies()).includes('Uncached schedule')
     } finally {
       chat.stop()
       await chat.idle()

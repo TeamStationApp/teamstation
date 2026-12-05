@@ -848,26 +848,16 @@ export class ChatEngine {
           state.searchHintUnbounded !== true && through > after
             ? through
             : undefined
-        let checkedThrough = through
-        let checkedFrom = state.synced ? state.newestSeq : undefined
+        let checkedThrough: number
         const authorized = (): boolean =>
           this.live &&
           !this.blockPolicyPending &&
           state.searchMembershipPending !== true
         try {
-          if (
-            state.searchReconcileFrom != null ||
-            (!state.synced && state.searchCheckedThrough != null)
-          ) {
-            checkedFrom = after
-            checkedThrough = Math.max(
-              through,
-              await syncSparseChanges(this.ctx, state, after, until, authorized)
-            )
-          } else {
-            await syncMessages(this.ctx, id, until, true)
-            checkedThrough = Math.max(through, state.newestSeq)
-          }
+          checkedThrough = Math.max(
+            through,
+            await syncSparseChanges(this.ctx, state, after, until, authorized)
+          )
         } catch (error) {
           if (revision === state.searchMessageRevision && !isGone(error)) {
             state.searchMessagesFailed = true
@@ -883,15 +873,10 @@ export class ChatEngine {
           authorized() &&
           this.memory.state(id) === state
         ) {
-          if (checkedFrom != null) {
-            state.searchReconciledFrom =
-              (state.searchCheckedThrough ?? -1) >= checkedFrom
-                ? Math.min(
-                    state.searchReconciledFrom ?? checkedFrom,
-                    checkedFrom
-                  )
-                : checkedFrom
-          }
+          state.searchReconciledFrom =
+            (state.searchCheckedThrough ?? -1) >= after
+              ? Math.min(state.searchReconciledFrom ?? after, after)
+              : after
           state.searchCheckedThrough = checkedThrough
           state.searchHintUnbounded = false
           state.searchReconcileFrom = undefined
@@ -1359,8 +1344,23 @@ export class ChatEngine {
               state.searchMessagesPending = true
             } else state.searchCheckedThrough ??= through
           }
-          await restoreSearchPages(ctx, state, pages, current)
-          if (current()) read.status = 'ready'
+          // The first original may still be decrypting when a hint or a newer
+          // list arrives. Recheck its page against that head before publishing.
+          const messageRevision = state.searchMessageRevision
+          const lastSeq = state.summary.lastSeq
+          const sameHead = (): boolean =>
+            state.searchMessageRevision === messageRevision &&
+            state.summary.lastSeq === lastSeq
+          await restoreSearchPages(
+            ctx,
+            state,
+            pages,
+            () => current() && sameHead()
+          )
+          if (current()) {
+            if (sameHead()) read.status = 'ready'
+            else this.searchPagesDue = true
+          }
         } catch (error) {
           if (!current()) continue
           read.status = 'failed'
