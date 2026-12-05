@@ -40,6 +40,10 @@ import {
   visibleScopes
 } from '../access'
 import { onePerson } from '../admin/people'
+import {
+  draftTeamCandidates,
+  priorTeamChoices
+} from '../assessments/candidates'
 import { isMachine } from '../auth/sessions'
 import type { ValkeyCache } from '../cache/valkeyCache'
 import type { Database } from '../db/database'
@@ -161,6 +165,14 @@ export function teamRoutes(
     withAsync(async (req, res) => {
       const actor = req.actor
       if (actor == null) throw unauthorized()
+      if (req.query.poolLeague !== undefined) {
+        res.json(await priorTeamChoices(db, actor, req.query))
+        return
+      }
+      if (req.query.draftLeague !== undefined) {
+        res.json(await draftTeamCandidates(db, actor, req.query))
+        return
+      }
       if (hasVideoFilter(req.query)) {
         const filter = videoCollectionFilter(req.query)
         const games = await accessibleVideoGames(db, actor, filter)

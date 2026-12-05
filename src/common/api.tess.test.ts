@@ -319,6 +319,16 @@ describe('api client for Tess', () => {
     expect(tessUploadType('notes.md', 'application/octet-stream')?.kind).equals(
       'markdown'
     )
+    for (const [filename, mediaType] of [
+      ['roster.TSV', 'text/tab-separated-values'],
+      ['roster.JSON', 'application/json']
+    ]) {
+      const accepted = { kind: 'text', mediaType }
+      expect(tessUploadType('roster', mediaType)).deep.equals(accepted)
+      expect(tessUploadType(filename, 'application/octet-stream')).deep.equals(
+        accepted
+      )
+    }
     expect(tessUploadType('notes.TXT', undefined)?.kind).equals('text')
     expect(tessUploadType('scores.pdf', 'application/pdf')).equals(null)
     expect(tessUploadType('README', null)).equals(null)
@@ -327,10 +337,14 @@ describe('api client for Tess', () => {
     expect(TESS_ACCEPT.split(',')).deep.equals([
       'image/*',
       '.csv',
+      '.tsv',
+      '.json',
       '.txt',
       '.md',
       '.markdown',
       'text/csv',
+      'text/tab-separated-values',
+      'application/json',
       'text/plain',
       'text/markdown'
     ])
