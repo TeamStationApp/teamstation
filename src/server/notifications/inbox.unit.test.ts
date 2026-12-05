@@ -164,6 +164,51 @@ describe('inbox orchestration keeps wording behind selection', () => {
       }
     )
   })
+  it('renders placement details for the current reader, including removed accounts and legacy announcements', async () => {
+    let deleted = false
+    let metadata: Record<string, string> = {
+      title: 'Team placement',
+      playerId: 'player',
+      teamName: 'Owls',
+      description: 'Old full name'
+    }
+    mock.method(access, 'mayViewFullNames', async () => new Set())
+    mock.method(
+      names,
+      'shortNamesOf',
+      async () => new Map([['player', 'Ted W.']])
+    )
+    await withQueryReplies(
+      ({ sql: statement }) => {
+        if (statement.includes('from "notification_events"'))
+          return [
+            {
+              id: 'placement',
+              source_id: 'placement',
+              source_type: 'draftPlacement',
+              actor_id: null,
+              recorded_recipients: ['reader'],
+              created_at: now,
+              metadata
+            }
+          ]
+        if (statement.includes('from "users"'))
+          return statement.includes('deleted_at') && deleted
+            ? []
+            : [{ id: 'player', merged_into: null }]
+        return []
+      },
+      async db => {
+        const read = async (): Promise<string> =>
+          (await notificationDetail(db, actor, 'placement', clock)).description
+        expect(await read()).eq('Ted W. joins Owls.')
+        deleted = true
+        expect(await read()).eq('A player joins Owls.')
+        metadata = { description: 'Old full name' }
+        expect(await read()).eq('A team placement was announced.')
+      }
+    )
+  })
   it('uses batched information facts for a chat source ID and never words an inaccessible link', async () => {
     const event = {
       id: 'event',

@@ -1,0 +1,545 @@
+import { expect } from 'chai'
+import { afterEach, beforeEach, describe, it } from 'mocha'
+
+import { userIdOfGumbo } from '../../common/userId'
+import {
+  actor,
+  type GroupFixture,
+  groupFixture
+} from '../../test/groupFixtures'
+import { previewEnrollment } from '../assessments/enrollment'
+import { listDrafts, readDraftBoard } from './board'
+import { createDraft, editDraftSetup, previewImport } from './setup'
+import { changeDraftState, confirmPick } from './turns'
+
+describe('current assessment results in a separate draft pool', function () {
+  this.timeout(90000)
+  let f: GroupFixture
+  const id = 'spring-draft'
+  const admin = actor(101)
+  const manager = actor(103)
+  const p = userIdOfGumbo(106)
+  const assessor = userIdOfGumbo(103)
+  let version: number
+  beforeEach(async () => {
+    f = await groupFixture()
+    version = 0
+    await createDraft(f.h.db, admin, f.leagueA, {
+      id,
+      name: 'Spring draft',
+      seasonId: f.seasonA
+    })
+    await f.h.db
+      .insertInto('season_teams')
+      .values({ team_id: f.teamA, season_id: f.seasonA })
+      .onConflict(oc => oc.doNothing())
+      .execute()
+    await f.h.db
+      .insertInto('season_team_parents')
+      .values({ team_id: f.teamA, season_id: f.seasonA })
+      .onConflict(oc => oc.doNothing())
+      .execute()
+    await f.h.db
+      .insertInto('scope_roles')
+      .values({
+        id: 'draft-coach',
+        scope_type: 'team',
+        scope_id: f.teamA,
+        user_id: manager.userId,
+        role: 'coach',
+        is_head_coach: true
+      })
+      .execute()
+    for (const source of ['saturday', 'sunday']) {
+      await f.h.db
+        .insertInto('league_assessments')
+        .values({
+          id: source,
+          league_id: f.leagueA,
+          name: source,
+          state: 'open',
+          rubric: JSON.stringify([
+            {
+              id: 'arm',
+              letter: 'A',
+              name: 'Arm',
+              type: 'integer',
+              description: '',
+              minimum: 0,
+              maximum: 5
+            }
+          ])
+        })
+        .execute()
+      await f.h.db
+        .insertInto('assessment_players')
+        .values({ assessment_id: source, user_id: p, number: 12 })
+        .execute()
+      await f.h.db
+        .insertInto('assessment_assessors')
+        .values({ assessment_id: source, user_id: assessor })
+        .execute()
+      await f.h.db
+        .insertInto('assessment_entries')
+        .values({
+          assessment_id: source,
+          assessor_id: assessor,
+          player_id: p,
+          rating_id: 'arm',
+          version: 1,
+          reading: source === 'saturday' ? 4 : 0
+        })
+        .execute()
+    }
+  })
+  afterEach(async () => {
+    await f?.h.close()
+  })
+  const edit = async (data: Record<string, unknown>): Promise<void> => {
+    version = (
+      await editDraftSetup(f.h.db, admin, f.leagueA, id, { version, ...data })
+    ).version
+  }
+  const board = async (user = manager): ReturnType<typeof readDraftBoard> =>
+    await readDraftBoard(f.h.db, user, f.leagueA, id)
+  it('finds a manually created pool player for later registrations only in the owning league', async () => {
+    await edit({
+      action: 'addPlayer',
+      name: { firstName: 'Rod', lastName: 'Carew' }
+    })
+    const [manual] = (await board(admin)).players
+    const query = '/users?poolRole=player&q=Rod&poolLeague='
+    const search = await f.h.request('GET', query + f.leagueA, undefined, 101)
+    expect(search.status).eq(200)
+    expect(
+      (await search.json()).items.map((user: { id: string }) => user.id)
+    ).deep.eq([manual.userId])
+    const elsewhere = await f.h.request(
+      'GET',
+      query + f.leagueB,
+      undefined,
+      102
+    )
+    expect(elsewhere.status).eq(200)
+    expect((await elsewhere.json()).items).deep.eq([])
+    const review = await previewEnrollment(
+      f.h.db,
+      admin,
+      f.leagueA,
+      'saturday',
+      [{ rowKey: '1', firstName: 'Rod', lastName: 'Carew' }]
+    )
+    expect(review.rows[0].matches.map(match => match.userId)).deep.eq([
+      manual.userId
+    ])
+  })
+  it('replays a lost manual-create response after the board refresh and refuses a reused key with different details', async () => {
+    const body = {
+      action: 'addPlayer',
+      operationId: 'one-form',
+      name: { firstName: 'Rod', lastName: 'Carew' }
+    }
+    const send = async (
+      extra: Record<string, unknown> = {}
+    ): ReturnType<typeof editDraftSetup> =>
+      await editDraftSetup(f.h.db, admin, f.leagueA, id, {
+        ...body,
+        version,
+        ...extra
+      })
+    const [first, raced] = await Promise.all([send(), send()])
+    expect(first.userId).a('string')
+    expect(raced).deep.eq(first)
+    version = (await board(admin)).version
+    expect(await send()).deep.eq(first)
+    expect((await board(admin)).players).length(1)
+    expect(
+      await send({ name: { firstName: 'Ted', lastName: 'Williams' } }).catch(
+        (e: unknown) => e
+      )
+    ).property('code', 'conflict')
+    expect(await send({ operationId: ' ' }).catch((e: unknown) => e)).property(
+      'code',
+      'badRequest'
+    )
+  })
+  it('collects both imported identities under their shared survivor while keeping the original two source links', async () => {
+    const other = userIdOfGumbo(104)
+    await f.h.db
+      .insertInto('assessment_players')
+      .values({ assessment_id: 'sunday', user_id: other, number: 13 })
+      .execute()
+    await f.h.db
+      .updateTable('assessment_entries')
+      .set({ player_id: other })
+      .where('assessment_id', '=', 'sunday')
+      .where('player_id', '=', p)
+      .execute()
+    await f.h.db
+      .deleteFrom('assessment_players')
+      .where('assessment_id', '=', 'sunday')
+      .where('user_id', '=', p)
+      .execute()
+    const days = ['saturday', 'sunday']
+    const before = await previewImport(f.h.db, admin, f.leagueA, id, {
+      assessmentIds: days
+    })
+    expect(before.players).length(2)
+    await f.h.db
+      .updateTable('users')
+      .set({ merged_into: p })
+      .where('id', '=', other)
+      .execute()
+    const together = await previewImport(f.h.db, admin, f.leagueA, id, {
+      assessmentIds: days
+    })
+    expect(together.players.map(row => row.userId)).deep.eq([p])
+    await edit({
+      action: 'import',
+      assessmentIds: days,
+      sourceVersions: Object.fromEntries(
+        together.sources.map(row => [row.id, row.version])
+      ),
+      playerIds: [p]
+    })
+    const merged = await board(admin)
+    expect(merged.players).length(1)
+    expect(merged.players[0].userId).eq(p)
+    expect(merged.players[0].sources.map(s => s.sourcePlayerId)).deep.eq([
+      p,
+      other
+    ])
+    expect(merged.players[0].combined[merged.metrics[0].id]).deep.eq({
+      value: 2,
+      contributors: 2
+    })
+    await edit({ action: 'removePlayer', userId: p })
+    expect((await board(admin)).players).deep.eq([])
+  })
+  it('keeps a board readable when an editable source changes, repairs the mapping and prunes links on removal', async () => {
+    const arm = {
+      id: 'arm',
+      letter: 'A',
+      name: 'Arm',
+      type: 'integer',
+      description: '',
+      minimum: 0,
+      maximum: 5
+    }
+    const throwRating = { ...arm, id: 'throw', letter: 'B', name: 'Throw' }
+    const source = async (maximum: number): Promise<void> => {
+      await f.h.db
+        .updateTable('league_assessments')
+        .set({ rubric: JSON.stringify([{ ...arm, maximum }, throwRating]) })
+        .where('id', '=', 'sunday')
+        .execute()
+    }
+    await source(10)
+    const days = ['saturday', 'sunday']
+    const preview = await previewImport(f.h.db, admin, f.leagueA, id, {
+      assessmentIds: days
+    })
+    await edit({
+      action: 'import',
+      assessmentIds: days,
+      sourceVersions: Object.fromEntries(
+        preview.sources.map(day => [day.id, day.version])
+      ),
+      playerIds: [p]
+    })
+    const mappings = [
+      {
+        assessmentId: 'sunday',
+        ratingId: 'throw',
+        targetAssessmentId: 'saturday',
+        targetRatingId: 'arm'
+      }
+    ]
+    await edit({ action: 'mappings', mappings })
+    const review = (await board(admin)).mappings
+    expect(review[0].sourceDefinition).a('string')
+    expect(review[0].targetDefinition).a('string')
+    // Changing only the manually mapped source must separate it even when there is no name or column collision.
+    const changedThrow = { ...throwRating, maximum: 12 }
+    await f.h.db
+      .updateTable('league_assessments')
+      .set({ rubric: JSON.stringify([{ ...arm, maximum: 10 }, changedThrow]) })
+      .where('id', '=', 'sunday')
+      .execute()
+    const changedSource = await board(admin)
+    expect(changedSource.mappingWarnings).deep.eq([
+      'sunday: review the mapping for Throw'
+    ])
+    expect(
+      changedSource.metrics.find(m =>
+        m.sources.some(s => s.rating.id === 'throw')
+      )?.sources
+    ).length(1)
+    expect(
+      await edit({ action: 'mappings', mappings: review }).catch(
+        (e: unknown) => e
+      )
+    ).property('code', 'conflict')
+    const fields = changedSource.metrics.flatMap(metric => metric.sources)
+    const renewed = {
+      ...review[0],
+      sourceDefinition: fields.find(
+        s => s.assessmentId === 'sunday' && s.rating.id === 'throw'
+      )!.definitionKey
+    }
+    await edit({ action: 'mappings', mappings: [renewed] })
+    expect((await board(admin)).mappingWarnings).deep.eq([])
+    // Unversioned persisted mappings from an older build require a fresh review.
+    await f.h.db
+      .updateTable('league_drafts')
+      .set({ mappings: JSON.stringify(mappings) })
+      .where('id', '=', id)
+      .execute()
+    expect((await board(admin)).mappingWarnings).deep.eq([
+      'sunday: review the mapping for Throw'
+    ])
+    await source(10)
+    await edit({ action: 'mappings', mappings })
+    await source(5)
+    const reread = await board(admin)
+    expect(reread.mappingWarnings).deep.eq(['sunday: Arm and Throw'])
+    expect(reread.players[0].sources).length(2)
+    expect(
+      await edit({ action: 'mappings', mappings }).catch((e: unknown) => e)
+    ).property('code', 'badRequest')
+    await edit({ action: 'mappings', mappings: [] })
+    expect((await board(admin)).mappingWarnings).deep.eq([])
+    await source(10)
+    await edit({ action: 'mappings', mappings })
+    await edit({ action: 'removePlayer', userId: p })
+    expect((await board(admin)).mappings).deep.eq([])
+    const persisted = await f.h.db
+      .selectFrom('league_drafts')
+      .select('mappings')
+      .where('id', '=', id)
+      .executeTakeFirstOrThrow()
+    expect(persisted.mappings).deep.eq([])
+    // A mapping left by an older client can still be removed in the editor.
+    await f.h.db
+      .updateTable('league_drafts')
+      .set({ mappings: JSON.stringify(mappings) })
+      .where('id', '=', id)
+      .execute()
+    expect((await board(admin)).mappings).deep.eq([])
+    await edit({ action: 'mappings', mappings: [] })
+  })
+  it('lists only the current manager’s participating drafts, across historical drafts and merged designations', async () => {
+    await edit({ action: 'teams', teamIds: [f.teamA] })
+    const others = Array.from({ length: 16 }, (_, i) => ({
+      id: 'older-draft-' + i,
+      league_id: f.leagueA,
+      season_id: f.seasonA,
+      name: 'Autumn draft',
+      state: 'published' as const
+    }))
+    await f.h.db.insertInto('league_drafts').values(others).execute()
+    const path = '/leagues/' + f.leagueA + '/drafts'
+    const list = async (by: number): Promise<Response> =>
+      await f.h.request('GET', path, undefined, by)
+    expect(
+      (await (await list(103)).json()).drafts.map((d: { id: string }) => d.id)
+    ).deep.eq([id])
+    expect((await (await list(101)).json()).drafts).length(17)
+    const predecessor = userIdOfGumbo(104)
+    await f.h.db
+      .updateTable('users')
+      .set({ merged_into: manager.userId })
+      .where('id', '=', predecessor)
+      .execute()
+    await f.h.db
+      .updateTable('scope_roles')
+      .set({ user_id: predecessor })
+      .where('id', '=', 'draft-coach')
+      .execute()
+    expect(
+      (await (await list(103)).json()).drafts.map((d: { id: string }) => d.id)
+    ).deep.eq([id])
+    expect((await board(manager)).teams[0].managerId).eq(manager.userId)
+    await f.h.db
+      .updateTable('scope_roles')
+      .set({ is_head_coach: false })
+      .where('id', '=', 'draft-coach')
+      .execute()
+    expect((await list(103)).status).eq(404)
+  })
+
+  it('rechecks the current season and team before granting board and pick access', async () => {
+    await edit({ action: 'teams', teamIds: [f.teamA] })
+    await edit({
+      action: 'addPlayer',
+      name: { firstName: 'Rod', lastName: 'Carew' }
+    })
+    const [player] = (await board(manager)).players
+    version = (
+      await changeDraftState(f.h.db, admin, f.leagueA, id, {
+        action: 'start',
+        version
+      })
+    ).version
+    await f.h.db
+      .updateTable('season_teams')
+      .set({ active: false })
+      .where('team_id', '=', f.teamA)
+      .where('season_id', '=', f.seasonA)
+      .execute()
+    expect(await board(manager).catch((e: unknown) => e)).property(
+      'code',
+      'notFound'
+    )
+    expect(
+      await listDrafts(f.h.db, manager, f.leagueA).catch((e: unknown) => e)
+    ).property('code', 'notFound')
+    const detached = await board(admin)
+    expect(detached.teams[0].managerId).eq(null)
+    expect(detached.nextTeamId).eq(null)
+    expect(
+      await confirmPick(f.h.db, manager, f.leagueA, id, {
+        teamId: f.teamA,
+        playerId: player.userId,
+        version,
+        pickId: 'revoked'
+      }).catch((e: unknown) => e)
+    ).property('code', 'forbidden')
+    await f.h.db
+      .deleteFrom('season_team_parents')
+      .where('season_id', '=', f.seasonA)
+      .execute()
+    await f.h.db
+      .updateTable('seasons')
+      .set({ league_id: f.leagueB })
+      .where('id', '=', f.seasonA)
+      .execute()
+    expect(await board(admin).catch((e: unknown) => e)).property(
+      'code',
+      'notFound'
+    )
+    expect((await listDrafts(f.h.db, admin, f.leagueA)).drafts).deep.eq([])
+  })
+  it('retains imported identities, reads the latest sources for every entrant and leaves accepted picks untouched', async () => {
+    expect((await board(admin)).editableSources).deep.eq([])
+    await edit({ action: 'teams', teamIds: [f.teamA] })
+    const scoped = await listDrafts(f.h.db, manager, f.leagueA)
+    expect(scoped.drafts.map(d => d.id)).deep.eq([id])
+    const assessmentIds = ['saturday', 'sunday']
+    const preview = await previewImport(f.h.db, admin, f.leagueA, id, {
+      assessmentIds
+    })
+    expect(preview.players.map(u => u.userId)).deep.eq([p])
+    const sourceVersions = Object.fromEntries(
+      preview.sources.map(s => [s.id, s.version])
+    )
+    await edit({
+      action: 'import',
+      assessmentIds,
+      sourceVersions,
+      playerIds: [p]
+    })
+    await edit({
+      action: 'addPlayer',
+      name: { firstName: 'Rod', lastName: 'Carew' }
+    })
+    const b = await board()
+    const metric = b.metrics[0].id
+    expect(b.editableSources.map(s => s.id)).deep.eq(assessmentIds)
+    expect(b.players.find(r => r.userId === p)?.combined[metric]).deep.eq({
+      value: 2,
+      contributors: 2
+    })
+    const manual = b.players.find(r => r.userId !== p)!
+    expect(manual.combined[metric].value).eq(null)
+    version = (
+      await changeDraftState(f.h.db, admin, f.leagueA, id, {
+        version,
+        action: 'start'
+      })
+    ).version
+    await confirmPick(f.h.db, manager, f.leagueA, id, {
+      version,
+      pickId: 'first',
+      teamId: f.teamA,
+      playerId: p
+    })
+    await f.h.db
+      .updateTable('assessment_entries')
+      .set({ reading: 2 })
+      .where('assessment_id', '=', 'sunday')
+      .execute()
+    expect(
+      (await board()).players.find(r => r.userId === p)?.combined[metric].value
+    ).eq(3)
+    await f.h.db
+      .insertInto('assessment_inclusions')
+      .values({
+        assessment_id: 'saturday',
+        player_id: p,
+        assessor_id: assessor,
+        version: 1,
+        included: false
+      })
+      .execute()
+    expect(
+      (await board()).players.find(r => r.userId === p)?.combined[metric]
+    ).deep.eq({ value: 2, contributors: 1 })
+    await f.h.db
+      .updateTable('league_assessments')
+      .set({ state: 'closed', closed_by: admin.userId, closed_at: new Date() })
+      .where('id', 'in', assessmentIds)
+      .execute()
+    const final = await board()
+    expect(final.editableSources).deep.eq([])
+    expect(final.picks.map(s => s.playerId)).deep.eq([p])
+    expect(final.state).eq('live')
+    expect(
+      await f.h.db
+        .selectFrom('memberships')
+        .select('id')
+        .where('user_id', '=', manual.userId)
+        .execute()
+    ).deep.eq([])
+  })
+  it('keeps nonparticipants out and rechecks the source and season before saving', async () => {
+    const denied = async (
+      promise: Promise<unknown>,
+      code: string
+    ): Promise<void> => {
+      expect(
+        await promise.then(
+          () => null,
+          (err: unknown) => err
+        )
+      ).to.have.property('code', code)
+    }
+    await denied(board(), 'notFound')
+    await denied(listDrafts(f.h.db, manager, f.leagueA), 'notFound')
+    await denied(
+      createDraft(f.h.db, admin, f.leagueA, {
+        id: 'other',
+        name: 'Other',
+        seasonId: f.seasonB
+      }),
+      'notFound'
+    )
+    await denied(edit({ action: 'teams', teamIds: [f.teamB] }), 'badRequest')
+    await denied(
+      previewImport(f.h.db, admin, f.leagueA, id, {
+        assessmentIds: ['absent']
+      }),
+      'notFound'
+    )
+    await denied(
+      edit({
+        action: 'import',
+        assessmentIds: ['sunday'],
+        sourceVersions: { sunday: 123 },
+        playerIds: [p]
+      }),
+      'conflict'
+    )
+    expect((await board(admin)).players).deep.eq([])
+  })
+})

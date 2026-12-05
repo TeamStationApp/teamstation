@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- added: League administrators can run a fixed-order draft from current assessment results, publish reviewed team placements and send family announcements.
+
 - added: League administrators can review registration lists in the API or with Tess, match returning players and enroll new players in an assessment.
 - added: League player assessments with shared ratings, assessor notes, per-player inclusion and permanent closure.
 - fixed: Lists and pages: on wide screens the cards of a grid of videos or games no longer reload as more load below them, a team's Add Game and a season's actions keep a card's gap below an empty schedule, and the box score in Coach Game keeps a card margin under its last line

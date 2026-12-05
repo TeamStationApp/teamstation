@@ -124,6 +124,7 @@ describe('migrations', function () {
     expect(await migrateDown(pool, migrations)).deep.equals([
       '136tessRegistrationPages'
     ])
+    expect(await migrateDown(pool, migrations)).deep.equals(['135leagueDrafts'])
     expect(await migrateDown(pool, migrations)).deep.equals([
       '134leagueAssessments'
     ])
@@ -749,6 +750,7 @@ for (const history of ['oauth', 'chat', 'deployed'] as const) {
           '132notificationInboxIndexes',
           '133badgeNoticesHold',
           '134leagueAssessments',
+          '135leagueDrafts',
           '136tessRegistrationPages'
         ])
       expect(result.alreadyApplied).deep.equals(priorNames)
