@@ -13859,7 +13859,13 @@
       "costUsd": 0,
       "minutes": 4,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "api-500",
+        "api-hang",
+        "api-garbage",
+        "wrong-data",
+        "not-saved"
+      ],
       "manual": false,
       "spec": "league/assessments/field-entry",
       "file": "e2e/tests/league/assessments/field-entry.e2e.ts"
@@ -13919,7 +13925,13 @@
       "costUsd": 0,
       "minutes": 4,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "api-500",
+        "api-hang",
+        "api-garbage",
+        "wrong-data",
+        "not-saved"
+      ],
       "manual": false,
       "spec": "league/assessments/field-entry",
       "file": "e2e/tests/league/assessments/field-entry.e2e.ts"
@@ -13957,7 +13969,12 @@
       "costUsd": 0,
       "minutes": 4,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "layout-shift",
+        "hidden-element",
+        "missing-font",
+        "blank-screen"
+      ],
       "manual": false,
       "spec": "league/draft/league-age",
       "file": "e2e/tests/league/draft/league-age.e2e.ts"
@@ -14001,7 +14018,9 @@
       "costUsd": 0,
       "minutes": 11,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "app-crash"
+      ],
       "manual": false,
       "spec": "league/draft/native-publication",
       "file": "e2e/tests/league/draft/native-publication.e2e.ts"
@@ -14037,7 +14056,9 @@
       "costUsd": 0,
       "minutes": 4,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "socket-drop"
+      ],
       "manual": false,
       "spec": "league/draft/publish",
       "file": "e2e/tests/league/draft/publish.e2e.ts"
@@ -14073,7 +14094,9 @@
       "costUsd": 0,
       "minutes": 4,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "socket-drop"
+      ],
       "manual": false,
       "spec": "league/draft/publish",
       "file": "e2e/tests/league/draft/publish.e2e.ts"

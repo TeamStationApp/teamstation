@@ -2,13 +2,23 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 
-export function coverageSource(pathspec = []) {
+export function coverageSource(pathspec = [], root = process.cwd()) {
   const hash = createHash('sha256')
-  const git = args => execFileSync('git', args, { maxBuffer: 64 * 1024 * 1024 })
+  const git = args =>
+    execFileSync('git', args, { cwd: root, maxBuffer: 64 * 1024 * 1024 })
   hash.update(git(['rev-parse', 'HEAD']))
   hash.update(
-    git(['diff', '--binary', '--no-ext-diff', 'HEAD', '--', ...pathspec])
+    git([
+      'diff',
+      '--full-index',
+      '--binary',
+      '--no-ext-diff',
+      'HEAD',
+      '--',
+      ...pathspec
+    ])
   )
   const files = git([
     'ls-files',
@@ -23,7 +33,11 @@ export function coverageSource(pathspec = []) {
     .filter(Boolean)
   for (const file of files) {
     hash.update(file + '\0')
-    hash.update(createHash('sha256').update(readFileSync(file)).digest())
+    hash.update(
+      createHash('sha256')
+        .update(readFileSync(resolve(root, file)))
+        .digest()
+    )
   }
   return hash.digest('hex')
 }
