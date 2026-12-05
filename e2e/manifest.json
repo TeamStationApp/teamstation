@@ -8960,6 +8960,7 @@
       "title": "Search locally readable chats and open an exact message",
       "kind": "e2e",
       "covers": [
+        "src/app/chat/ChatGate.tsx",
         "src/app/chat/ChatSearchPane.tsx",
         "src/app/chat/ChatSearchResults.tsx",
         "src/app/chat/chatSearch.ts",
@@ -8999,6 +9000,7 @@
       "title": "Search locally readable chats and open an exact message",
       "kind": "e2e",
       "covers": [
+        "src/app/chat/ChatGate.tsx",
         "src/app/chat/ChatSearchPane.tsx",
         "src/app/chat/ChatSearchResults.tsx",
         "src/app/chat/chatSearch.ts",

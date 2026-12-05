@@ -125,6 +125,18 @@ export class StaleChatSetupError extends Error {
   }
 }
 
+/** The first remote check of an intact, previously linked web device could not run. */
+export class DeviceCheckUnavailable extends HttpError {
+  constructor(
+    error: HttpError,
+    readonly userId: string,
+    readonly deviceId: string,
+    readonly identityId: string
+  ) {
+    super(error.code, error.message, error.details)
+  }
+}
+
 /** `details.reason` of a refusal, if it carries one. */
 export function reasonOf(error: unknown): string | undefined {
   if (!(error instanceof HttpError)) return undefined
@@ -243,13 +255,28 @@ async function enrolOnce(setup: ChatSetup): Promise<Enrolment> {
  * the device back.
  */
 async function bindDevice(
-  setup: Pick<ChatSetup, 'client' | 'store' | 'existingOnly'> & {
+  setup: Pick<ChatSetup, 'client' | 'store' | 'existingOnly' | 'device'> & {
     userId?: string
   },
   record: ChatKeyRecord
 ): Promise<ChatMyKeys | undefined> {
   const { client, store } = setup
-  const mine = await client.myChatKeys()
+  const mine = await client.myChatKeys().catch((error: unknown) => {
+    if (
+      setup.device.platform === 'web' &&
+      record.identity != null &&
+      record.puks.length > 0 &&
+      error instanceof HttpError &&
+      ['offline', 'unavailable', 'internal', 'rateLimited'].includes(error.code)
+    )
+      throw new DeviceCheckUnavailable(
+        error,
+        record.userId,
+        record.deviceId,
+        record.identity.id
+      )
+    throw error
+  })
   if (mine.deviceId === record.deviceId) return mine
   // Proving the device binds it to the session, whoever that is now.
   stillOwner(setup)

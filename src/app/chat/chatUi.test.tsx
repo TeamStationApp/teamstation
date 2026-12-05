@@ -10,6 +10,11 @@ import type {
   IncludedAdult
 } from '../../common/api'
 import type { AttachmentRef } from '../../common/chatContent'
+import {
+  newDeviceKeys,
+  newIdentityKey,
+  newPukKey
+} from '../../common/chatCrypto/keys'
 import { HttpError } from '../../common/errors'
 import { userIdOfGumbo } from '../../common/userId'
 import { lstrings } from '../locales/strings'
@@ -44,6 +49,7 @@ import {
 import { EMOJI, EMOJI_GROUPS, EmojiPicker, searchEmoji } from './EmojiPicker'
 import type { MessageView } from './engine/apply'
 import {
+  ChatEngine,
   type ConversationListItem,
   type ConversationView,
   dmTitle,
@@ -51,7 +57,11 @@ import {
 } from './engine/engine'
 import type { ChatKeysClient } from './engine/links'
 import type { ChatEngineEvent, ChatEngineListener } from './engine/store'
-import { type ChatKeyStore, UnreadableKeyRecordError } from './keyRecord'
+import {
+  type ChatKeyStore,
+  newRecord,
+  UnreadableKeyRecordError
+} from './keyRecord'
 import { NewDmScreen } from './NewDmScreen'
 import { SafetyNumberScreen } from './SafetyNumberScreen'
 import type { ChatScreenEngine } from './screenEngine'
@@ -600,6 +610,107 @@ describe('the chat list', function () {
 })
 
 describe('the chat gate', function () {
+  for (const outcome of [
+    'offline',
+    'unauthorized',
+    'revoked',
+    'unreadable',
+    'different identity',
+    'cold'
+  ]) {
+    it(`rechecks the saved device before displaying a cached web search after a ${outcome} restart`, async function () {
+      const userId = userIdOfGumbo(1)
+      const record = newRecord(userId, 'cdv_search', newDeviceKeys())
+      record.identity = { id: 'cid_search', keys: newIdentityKey() }
+      record.puks = [{ generation: 1, keys: newPukKey() }]
+      const offline = new HttpError('offline', 'Connection unavailable')
+      let denied = outcome === 'unauthorized'
+      let wiped = false
+      const client = {
+        myChatKeys: async () => {
+          if (denied) throw new HttpError('unauthorized', 'Session ended')
+          if (outcome === 'revoked') return { deviceId: null }
+          throw offline
+        },
+        chatResumeChallenge: async () => {
+          throw new HttpError('forbidden', 'Device revoked', {
+            reason: 'deviceRevoked'
+          })
+        },
+        registerChatDevice: async () => {
+          throw offline
+        }
+      }
+      const store: ChatKeyStore = {
+        load: async () => {
+          if (outcome === 'unreadable')
+            throw new UnreadableKeyRecordError('undecryptable')
+          return outcome === 'different identity'
+            ? {
+                ...record,
+                identity: { ...record.identity!, id: 'cid_replaced' }
+              }
+            : record
+        },
+        save: async () => {},
+        wipe: async () => {
+          wiped = true
+        },
+        exists: async () => true
+      }
+      const engine = new ChatEngine({
+        client: client as never,
+        store,
+        userId,
+        device: { platform: 'web', name: 'Browser' }
+      })
+      if (outcome !== 'cold') {
+        Object.assign(engine, {
+          status: 'ready',
+          context: { keys: { record } }
+        })
+      }
+      const session = new ChatSearchSession()
+      session.open()
+      session.query('practice')
+      session.pick('cnv_search', 'msg_cached')
+      let failures = 0
+      try {
+        await render(
+          <ChatGate
+            engine={engine}
+            client={client as never}
+            store={store}
+            userId={userId}
+            search={session}
+            onFailure={() => {
+              failures++
+            }}
+          >
+            <span>Cached practice result</span>
+          </ChatGate>
+        )
+        await until('the device recheck', () => failures === 1)
+        expect(wiped).equals(outcome === 'revoked')
+        expect(text().includes('Cached practice result')).equals(
+          outcome === 'offline'
+        )
+        expect(text().includes('Chat could not be opened.')).equals(
+          outcome !== 'offline'
+        )
+        if (denied) {
+          denied = false
+          await press('Try again')
+          await until('the offline retry', () => failures === 2)
+          expect(text()).contains('Chat could not be opened.')
+          expect(text()).not.contains('Cached practice result')
+        }
+      } finally {
+        engine.stop()
+      }
+    })
+  }
+
   it('shows the screen once the device is ready', async function () {
     const engine = new FakeEngine()
     await render(

@@ -55,6 +55,7 @@ import {
 } from './historyRecovery'
 import {
   type ChatSetup,
+  DeviceCheckUnavailable,
   type Enrolment,
   ensureEnrolled,
   holdsStore,
@@ -472,7 +473,17 @@ export class ChatEngine {
    * ready, reads the chats and fills the grant requests it may.
    */
   async start(existingOnly = false): Promise<Enrolment['state']> {
-    const enrolment = await ensureEnrolled({ ...this.setup, existingOnly })
+    const enrolment = await ensureEnrolled({
+      ...this.setup,
+      existingOnly
+    }).catch((error: unknown) => {
+      if (
+        this.options.device.platform === 'web' &&
+        !this.canReadCachedChat(error)
+      )
+        this.status = 'idle'
+      throw error
+    })
     this.existingOnly = existingOnly
     // Stopped while it ran: whoever signs in next gets an engine of their own.
     if (!this.live) throw new StaleChatSetupError()
@@ -509,6 +520,19 @@ export class ChatEngine {
       })
     }
     return this.status
+  }
+
+  /** A failed device check can leave this exact signed-in web session readable. */
+  canReadCachedChat(error: unknown): boolean {
+    const record = this.context?.keys.record
+    return (
+      error instanceof DeviceCheckUnavailable &&
+      this.status === 'ready' &&
+      this.live &&
+      record?.userId === error.userId &&
+      record.deviceId === error.deviceId &&
+      record.identity?.id === error.identityId
+    )
   }
 
   /** Work the engine's parts start by themselves stays the engine's own. */

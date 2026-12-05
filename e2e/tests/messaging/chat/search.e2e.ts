@@ -83,6 +83,35 @@ async function landing(
   )
 }
 
+async function openHighlightedResult(
+  web: WebSession,
+  id: string
+): Promise<void> {
+  // Start observing before the tap. The row highlight lasts only 1.5 s.
+  await Promise.all([
+    web.page.waitForFunction(
+      (id: string) => {
+        const row = document.querySelector<HTMLElement>(
+          '[data-testid="chat-message-' + id + '"]'
+        )
+        if (row == null) return false
+        const bounds = row.getBoundingClientRect()
+        const color = getComputedStyle(row).backgroundColor
+        return (
+          bounds.height > 0 &&
+          bounds.top >= 0 &&
+          bounds.bottom <= window.innerHeight &&
+          color !== 'transparent' &&
+          color !== 'rgba(0, 0, 0, 0)'
+        )
+      },
+      { timeout: 15000 },
+      id
+    ),
+    web.m.tapOn({ id: resultId(id), timeout: 15000 })
+  ])
+}
+
 async function wide(ctx: HarnessContext): Promise<void> {
   const f = await fixtureFor(ctx)
   const { client } = await authenticatedActor(f, f.observer, 'provider')
@@ -212,29 +241,7 @@ async function wide(ctx: HarnessContext): Promise<void> {
     await web.m.assertVisible({ id: resultId(cacheOnly.id) })
     await web.page.setOfflineMode(true)
     try {
-      // Start observing before the tap. The row highlight lasts only 1.5 s.
-      await Promise.all([
-        web.page.waitForFunction(
-          (id: string) => {
-            const row = document.querySelector<HTMLElement>(
-              '[data-testid="chat-message-' + id + '"]'
-            )
-            if (row == null) return false
-            const bounds = row.getBoundingClientRect()
-            const color = getComputedStyle(row).backgroundColor
-            return (
-              bounds.height > 0 &&
-              bounds.top >= 0 &&
-              bounds.bottom <= window.innerHeight &&
-              color !== 'transparent' &&
-              color !== 'rgba(0, 0, 0, 0)'
-            )
-          },
-          { timeout: 15000 },
-          cacheOnly.id
-        ),
-        web.m.tapOn({ id: resultId(cacheOnly.id), timeout: 15000 })
-      ])
+      await openHighlightedResult(web, cacheOnly.id)
     } finally {
       await web.page.setOfflineMode(false)
     }
@@ -323,24 +330,29 @@ async function narrow(ctx: HarnessContext): Promise<void> {
       )
     )
     await web.m.inputText({ text: 'cafe' })
-    await web.m.tapOn({ id: resultId(match.id) })
-    await web.m.assertVisible({ id: 'chat-message-' + match.id })
-    await dismissMessagingPrompt(web)
-    await backToChatList(web)
     await web.m.assertVisible({ id: resultId(match.id) })
-    await ctx.checkpoint(
-      'restored-query-and-result',
-      {
-        readBack: async () => {
-          const value = await web.page.$eval(
-            '[data-testid="search-field-input"]',
-            n => (n as HTMLInputElement).value
-          )
-          assert.equal(value, 'cafe')
-        }
-      },
-      web.m
-    )
+    await web.page.setOfflineMode(true)
+    try {
+      await openHighlightedResult(web, match.id)
+      await dismissMessagingPrompt(web)
+      await backToChatList(web)
+      await web.m.assertVisible({ id: resultId(match.id) })
+      await ctx.checkpoint(
+        'restored-query-and-result',
+        {
+          readBack: async () => {
+            const value = await web.page.$eval(
+              '[data-testid="search-field-input"]',
+              n => (n as HTMLInputElement).value
+            )
+            assert.equal(value, 'cafe')
+          }
+        },
+        web.m
+      )
+    } finally {
+      await web.page.setOfflineMode(false)
+    }
     await web.m.takeScreenshot({ path: ctx.artifact('narrow-after.png') })
     await web.m.tapOn({ id: 'chat-search-close' })
     await web.m.tapOn({ text: '^New message$' })
@@ -355,6 +367,7 @@ export default defineHarness({
   title: 'Search locally readable chats and open an exact message',
   kind: 'e2e',
   covers: [
+    'src/app/chat/ChatGate.tsx',
     'src/app/chat/ChatSearchPane.tsx',
     'src/app/chat/ChatSearchResults.tsx',
     'src/app/chat/chatSearch.ts',

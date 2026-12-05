@@ -6,6 +6,7 @@ import { Button, Screen } from '../components'
 import { useShowsModal } from '../components/modalPresence'
 import { lstrings } from '../locales/strings'
 import { useTheme } from '../theme/ThemeContext'
+import type { ChatSearchSession } from './chatSearchSession'
 import { getChatStyles } from './chatStyles'
 import type { ChatEngine } from './engine/engine'
 import { type ChatKeysClient, resetUnreadableChat } from './engine/links'
@@ -16,7 +17,10 @@ import type { ChatScreenEngine } from './screenEngine'
 
 export interface ChatGateProps {
   /** `status`, when given, lets a gate over a started engine show at once. */
-  engine: Pick<ChatScreenEngine, 'start'> & Partial<Pick<ChatEngine, 'status'>>
+  engine: Pick<ChatScreenEngine, 'start'> &
+    Partial<Pick<ChatEngine, 'status' | 'canReadCachedChat'>>
+  /** The web workspace's search, shared across the list and reader scenes. */
+  search?: ChatSearchSession
   client: ChatKeysClient
   userId: string
   /** The key store the engine uses; the platform's own by default. */
@@ -50,7 +54,7 @@ export interface ChatGateProps {
  * moment of "Loading" as the chat slides in.
  */
 export function ChatGate(props: ChatGateProps): React.ReactElement {
-  const { engine, client, userId, children } = props
+  const { engine, client, userId, children, search } = props
   const styles = getChatStyles(useTheme())
   const [state, setState] = useState<'starting' | 'ready' | 'link' | 'failed'>(
     () => (engine.status === 'ready' ? 'ready' : 'starting')
@@ -84,13 +88,20 @@ export function ChatGate(props: ChatGateProps): React.ReactElement {
       .catch((error: unknown) => {
         onFailure.current?.(error)
         if (!live) return
+        if (
+          search?.snapshot().open === true &&
+          engine.canReadCachedChat?.(error) === true
+        ) {
+          setState('ready')
+          return
+        }
         setFailure(error)
         setState('failed')
       })
     return () => {
       live = false
     }
-  }, [engine, round])
+  }, [engine, round, search])
 
   if (state === 'ready') return <>{children}</>
   if (state === 'link') {
