@@ -509,7 +509,10 @@ export async function runScenario(options: RunOptions): Promise<RunOutcome> {
     }
     let coverageIndex = 0
     const recordCoverage = async (): Promise<void> => {
-      const webDir = process.env.TS_TAB_COVERAGE_WEB_DIR ?? handle.webDir
+      const webDir =
+        process.env.TS_ASSESSMENT_COVERAGE_WEB_DIR ??
+        process.env.TS_TAB_COVERAGE_WEB_DIR ??
+        handle.webDir
       if (options.browserCoverage == null || webDir == null) return
       for (const session of sessions) {
         await writeCoverage(
