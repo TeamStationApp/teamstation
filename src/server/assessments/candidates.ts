@@ -1,0 +1,202 @@
+import { type Kysely, type RawBuilder, sql } from 'kysely'
+
+import type {
+  PoolCandidate,
+  PoolCandidatePage
+} from '../../common/assessmentEnrollment'
+import { badRequest, notFound } from '../../common/errors'
+import type { Actor } from '../auth/sessions'
+import type { Database } from '../db/database'
+import { requireGroupAdmin } from '../groups/rights'
+import { shortNamesOf } from '../users/nameBook'
+import { readerOf } from '../users/readerNames'
+import { eligibleAssessor, eligiblePoolPlayer } from './access'
+
+type Query = Record<string, unknown>
+function parameter(query: Query, name: string): string | undefined {
+  const value = query[name]
+  if (value === undefined) return undefined
+  if (
+    typeof value !== 'string' ||
+    value.length > 180 ||
+    (name !== 'q' && value.trim() === '')
+  )
+    throw badRequest('Invalid ' + name)
+  return value.trim()
+}
+
+interface Filter {
+  leagueId: string
+  season?: string
+  role?: string
+  sourceTeam?: string
+  sourceSeason?: string
+  sourceDivision?: string
+  after?: string
+  q: string
+  limit: number
+}
+export function selectionQuery(query: Query, teams: boolean): Filter {
+  const allowed = teams
+    ? ['draftLeague', 'season', 'q', 'after', 'limit']
+    : [
+        'poolLeague',
+        'poolRole',
+        'q',
+        'after',
+        'limit',
+        'sourceTeam',
+        'sourceSeason',
+        'sourceDivision'
+      ]
+  if (Object.keys(query).some(key => !allowed.includes(key)))
+    throw badRequest(
+      'Pool search cannot be combined with other collection filters'
+    )
+  const leagueId = parameter(query, teams ? 'draftLeague' : 'poolLeague')
+  const season = parameter(query, 'season')
+  const role = parameter(query, 'poolRole')
+  if (
+    leagueId == null ||
+    (teams ? season == null : role !== 'player' && role !== 'assessor')
+  )
+    throw badRequest(
+      teams
+        ? 'draftLeague requires one season'
+        : 'poolLeague requires poolRole=player or assessor'
+    )
+  const sourceTeam = parameter(query, 'sourceTeam')
+  const sourceSeason = parameter(query, 'sourceSeason')
+  const sourceDivision = parameter(query, 'sourceDivision')
+  if (
+    role === 'assessor' &&
+    (sourceTeam != null || sourceSeason != null || sourceDivision != null)
+  )
+    throw badRequest('Historical filters apply only to players')
+  const limit = Number(parameter(query, 'limit') ?? '50')
+  if (!Number.isInteger(limit) || limit < 1 || limit > 100)
+    throw badRequest('limit must be 1 to 100')
+  return {
+    leagueId,
+    season,
+    role,
+    sourceTeam,
+    sourceSeason,
+    sourceDivision,
+    limit,
+    q: (parameter(query, 'q') ?? '').toLocaleLowerCase(),
+    after: parameter(query, 'after')
+  }
+}
+
+/** Share the league and season eligibility test between discovery and the draft setup write. */
+export function draftTeamEligible(
+  leagueId: string,
+  seasonId: string
+): RawBuilder<boolean> {
+  return sql<boolean>`teams.kind='full' and teams.merged_into is null and exists (
+    select 1 from season_teams st join seasons s on s.id = st.season_id
+    where st.team_id = teams.id and st.active and s.id = ${seasonId} and s.league_id = ${leagueId}
+      and (teams.league_id = ${leagueId} or exists (
+        select 1 from season_team_parents p where p.team_id=teams.id and p.season_id=s.id)))`
+}
+
+function page(items: PoolCandidate[], limit: number): PoolCandidatePage {
+  return {
+    items: items.slice(0, limit),
+    nextCursor: items.length > limit ? items[limit - 1].id : null
+  }
+}
+
+export async function draftTeamCandidates(
+  db: Kysely<Database>,
+  actor: Actor,
+  query: Query
+): Promise<PoolCandidatePage> {
+  const { leagueId, season, q, after, limit } = selectionQuery(query, true)
+  await requireGroupAdmin(db, actor, { kind: 'league', id: leagueId })
+  const record = await db
+    .selectFrom('seasons')
+    .select('id')
+    .where('id', '=', season!)
+    .where('league_id', '=', leagueId)
+    .executeTakeFirst()
+  if (record == null) throw notFound()
+  const rows = await db
+    .selectFrom('teams')
+    .select(['id', 'name'])
+    .where(draftTeamEligible(leagueId, season!))
+    .$if(after != null, b => b.where('id', '>', after!))
+    .where(sql<boolean>`strpos(lower(teams.name), ${q}) > 0`)
+    .orderBy('id')
+    .limit(limit + 1)
+    .execute()
+  return page(
+    rows.map(t => ({ ...t, sources: [] })),
+    limit
+  )
+}
+
+function history(filter: Filter): RawBuilder<unknown> {
+  const { leagueId, sourceTeam, sourceSeason, sourceDivision } = filter
+  // A player's affiliation in another league is never revealed by a match here.
+  return sql`from memberships m join teams t on t.id=m.team_id
+    left join season_teams st on st.team_id=t.id
+    left join seasons s on s.id=st.season_id and s.league_id=${leagueId}
+    where m.user_id=users.id and m.is_player and t.kind='full' and t.merged_into is null
+    and (t.league_id=${leagueId} or exists (select 1 from season_team_parents p join seasons ps on ps.id=p.season_id where p.team_id=t.id and ps.league_id=${leagueId}))
+    ${sourceTeam == null ? sql`` : sql`and t.id=${sourceTeam}`}
+    ${sourceSeason == null ? sql`` : sql`and s.id=${sourceSeason}`}
+    ${sourceDivision == null ? sql`` : sql`and lower(s.age_group)=lower(${sourceDivision})`}`
+}
+
+export async function assessmentCandidates(
+  db: Kysely<Database>,
+  actor: Actor,
+  query: Query
+): Promise<PoolCandidatePage> {
+  const f = selectionQuery(query, false)
+  await requireGroupAdmin(db, actor, { kind: 'league', id: f.leagueId })
+  const people =
+    f.role === 'assessor'
+      ? eligibleAssessor(f.leagueId)
+      : await eligiblePoolPlayer(db, actor, f.leagueId)
+  const sources = history(f)
+  const filtering =
+    f.sourceTeam != null || f.sourceSeason != null || f.sourceDivision != null
+  const base = db
+    .selectFrom('users')
+    .select('users.id')
+    .select(
+      (f.role === 'assessor'
+        ? sql<string[]>`array[]::text[]`
+        : sql<
+            string[]
+          >`array(select distinct concat_ws(' · ', t.name, s.name, s.age_group) ${sources} order by 1)`
+      ).as('sources')
+    )
+    .where(people)
+    .$if(filtering, b => b.where(sql<boolean>`exists(select 1 ${sources})`))
+  const items: PoolCandidate[] = []
+  let after = f.after
+  // Match only the label this caller can actually see, including in Tess's spoken-name context.
+  while (items.length <= f.limit) {
+    const rows = await base
+      .$if(after != null, b => b.where('users.id', '>', after!))
+      .orderBy('users.id')
+      .limit(100)
+      .execute()
+    const names = await shortNamesOf(
+      db,
+      rows.map(r => r.id),
+      { reader: readerOf(actor) }
+    )
+    for (const row of rows) {
+      const name = names.get(row.id) ?? ''
+      if (name.toLocaleLowerCase().includes(f.q)) items.push({ ...row, name })
+    }
+    if (rows.length < 100) break
+    after = rows[rows.length - 1].id
+  }
+  return page(items, f.limit)
+}

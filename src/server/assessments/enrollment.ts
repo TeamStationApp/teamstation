@@ -1,0 +1,242 @@
+import { createHash } from 'node:crypto'
+
+import { type Kysely, sql, type Transaction } from 'kysely'
+
+import {
+  enrollmentDecisions,
+  type EnrollmentReview,
+  type RegistrationRow,
+  registrationRows
+} from '../../common/assessmentEnrollment'
+import { badRequest, conflict } from '../../common/errors'
+import type { Actor } from '../auth/sessions'
+import { lockKeys, lockKeysShared } from '../db/advisoryLocks'
+import { atomic } from '../db/atomic'
+import type { Database } from '../db/database'
+import { answerOnce, type IdempotentCall } from '../db/syncIdempotency'
+import { requireGroupAdmin } from '../groups/rights'
+import { createPlayerIdentity } from '../teams/addPlayers'
+import { shortNamesOf } from '../users/nameBook'
+import { readerOf } from '../users/readerNames'
+import { eligiblePoolPlayer, lockedAssessment } from './access'
+import { savePoolPlayer } from './service'
+
+const digest = (value: unknown): string =>
+  createHash('sha256').update(JSON.stringify(value)).digest('hex')
+
+/** The key covers matches and number ownership, so an unrelated enrollment can proceed between preview and commit. */
+async function reviewRows(
+  trx: Transaction<Database>,
+  actor: Actor,
+  leagueId: string,
+  id: string,
+  rows: RegistrationRow[]
+): Promise<EnrollmentReview[]> {
+  const eligible = await eligiblePoolPlayer(trx, actor, leagueId)
+  const assigned = await trx
+    .selectFrom('assessment_players')
+    .select(['user_id', 'number'])
+    .where('assessment_id', '=', id)
+    .execute()
+  const enrolled = new Map(assigned.map(p => [p.user_id, p.number]))
+  const owners = new Map(
+    assigned.filter(p => p.number != null).map(p => [p.number, p.user_id])
+  )
+  const numbers = new Map<number, number>()
+  for (const row of rows)
+    if (row.number != null)
+      numbers.set(row.number, (numbers.get(row.number) ?? 0) + 1)
+  const result: EnrollmentReview[] = []
+  for (const row of rows) {
+    let query = trx.selectFrom('users').select('users.id').where(eligible)
+    if (row.candidateId != null)
+      query = query.where('users.id', '=', row.candidateId)
+    else {
+      if (row.firstName !== '')
+        query = query.where(
+          sql<boolean>`lower(trim(users.first_name)) = lower(${row.firstName})`
+        )
+      if (row.lastName !== '')
+        query = query.where(
+          sql<boolean>`lower(trim(users.last_name)) = lower(${row.lastName})`
+        )
+    }
+    const ids = (await query.orderBy('users.id').limit(51).execute()).map(
+      p => p.id
+    )
+    if (ids.length > 50)
+      throw badRequest(
+        'Too many matches on row ' +
+          row.rowKey +
+          '. Select a specific identity in player search.'
+      )
+    if (row.candidateId != null && ids.length === 0)
+      throw badRequest('Choose an eligible candidate on row ' + row.rowKey)
+    const names = await shortNamesOf(trx, ids, { reader: readerOf(actor) })
+    const matches = ids.map(userId => ({
+      userId,
+      name: names.get(userId) ?? '',
+      enrolled: enrolled.has(userId),
+      number: enrolled.get(userId) ?? null
+    }))
+    const owner = row.number == null ? null : (owners.get(row.number) ?? null)
+    // Do not include names in tokens. The UI and a Tess read display names using their own privacy policy.
+    const review = digest([
+      actor.userId,
+      leagueId,
+      id,
+      row.rowKey,
+      row.firstName,
+      row.lastName,
+      row.number,
+      row.candidateId ?? null,
+      matches.map(m => [m.userId, m.enrolled, m.number]),
+      owner
+    ])
+    const duplicateName = rows.some(
+      other =>
+        other.rowKey !== row.rowKey &&
+        other.firstName.toLowerCase() === row.firstName.toLowerCase() &&
+        other.lastName.toLowerCase() === row.lastName.toLowerCase()
+    )
+    result.push({
+      ...row,
+      review,
+      matches,
+      duplicateName,
+      numberInUse: owner != null && !ids.includes(owner),
+      duplicateNumber: row.number != null && (numbers.get(row.number) ?? 0) > 1
+    })
+  }
+  return result
+}
+
+export async function previewEnrollment(
+  db: Kysely<Database>,
+  actor: Actor,
+  leagueId: string,
+  id: string,
+  raw: unknown
+): Promise<{ rows: EnrollmentReview[] }> {
+  return await atomic(db, async trx => {
+    await requireGroupAdmin(trx, actor, { kind: 'league', id: leagueId })
+    await lockedAssessment(trx, leagueId, id, false)
+    return {
+      rows: await reviewRows(trx, actor, leagueId, id, registrationRows(raw))
+    }
+  })
+}
+
+export async function commitEnrollment(
+  db: Kysely<Database>,
+  actor: Actor,
+  leagueId: string,
+  id: string,
+  body: Record<string, unknown>
+): Promise<unknown> {
+  if (typeof body.key !== 'string' || !/^[a-zA-Z0-9_-]{1,100}$/.test(body.key))
+    throw badRequest('Give this enrollment a unique retry key')
+  const decisions = enrollmentDecisions(body.rows)
+  if (actor.viaTess === true && decisions.length !== 1)
+    throw badRequest('Each Tess enrollment proposal must review one player')
+  const path = `/leagues/${leagueId}/assessments/${id}/enrollment/commit`
+  const call: IdempotentCall = {
+    userId: actor.userId,
+    key: 'assessment-enrollment:' + body.key,
+    method: 'POST',
+    path,
+    hash: digest([path, decisions])
+  }
+  return await atomic(db, async trx => {
+    await lockKeysShared(trx, ['creation:parent-graph'])
+    await requireGroupAdmin(trx, actor, { kind: 'league', id: leagueId })
+    // Serialize newly created identities across assessments of this league and re-check their eligibility.
+    await lockKeys(trx, ['assessment-enrollment:' + leagueId])
+    const assessment = await lockedAssessment(trx, leagueId, id)
+    const answer = await answerOnce(trx, call, {
+      rebuild: async () => {
+        throw conflict('Review this enrollment again')
+      },
+      write: async claim => {
+        const reviewed = await reviewRows(trx, actor, leagueId, id, decisions)
+        const used = new Set<string>()
+        const createdNames = new Set<string>()
+        const output: Array<{
+          rowKey: string
+          userId: string | null
+          outcome: 'skipped' | 'already' | 'added' | 'created'
+        }> = []
+        for (const [i, decision] of decisions.entries()) {
+          const row = reviewed[i]
+          if (decision.action === 'skip') {
+            output.push({
+              rowKey: row.rowKey,
+              userId: null,
+              outcome: 'skipped'
+            })
+            continue
+          }
+          if (row.review !== decision.review)
+            throw conflict(
+              'Matches changed for row ' + row.rowKey + '. Review it again.'
+            )
+          if (row.numberInUse)
+            throw conflict('Tryout number in use on row ' + row.rowKey)
+          const match = row.matches.find(m => m.userId === decision.userId)
+          if (decision.action === 'match' && match == null)
+            throw badRequest('Select a reviewed identity on row ' + row.rowKey)
+          if (decision.action === 'create' && decision.candidateId != null)
+            throw badRequest('Create by name or choose the existing candidate')
+          if (
+            match?.enrolled === true &&
+            row.number != null &&
+            row.number !== match.number
+          )
+            throw conflict('This player already has a different tryout number')
+          if (decision.action === 'create') {
+            const identity = JSON.stringify([
+              row.firstName.toLowerCase(),
+              row.lastName.toLowerCase()
+            ])
+            if (createdNames.has(identity))
+              throw conflict(
+                'Resolve repeated registrations before creating another player'
+              )
+            createdNames.add(identity)
+          }
+          const userId =
+            match?.userId ?? (await createPlayerIdentity(trx, decision))
+          if (used.has(userId))
+            throw conflict('The same player was selected twice')
+          used.add(userId)
+          if (match?.enrolled !== true)
+            await savePoolPlayer(trx, id, userId, row.number)
+          output.push({
+            rowKey: row.rowKey,
+            userId,
+            outcome:
+              match?.enrolled === true
+                ? 'already'
+                : match == null
+                  ? 'created'
+                  : 'added'
+          })
+        }
+        const changed = output.some(
+          row => row.outcome === 'added' || row.outcome === 'created'
+        )
+        const version = assessment.version + Number(changed)
+        if (changed)
+          await trx
+            .updateTable('league_assessments')
+            .set({ version })
+            .where('id', '=', id)
+            .execute()
+        const reply = { status: 200, body: { version, rows: output } }
+        await claim?.(trx, { answer: reply })
+        return reply
+      }
+    })
+    return answer.body
+  })
+}

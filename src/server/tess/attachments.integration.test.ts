@@ -23,6 +23,8 @@ import {
   storeAttachment,
   UNSENT_FULL
 } from './attachments'
+import type { ToolResultBlock } from './messagesApi'
+import { runTool, type ToolContext } from './tools'
 
 const PNG = Buffer.concat([
   Buffer.from('89504e470d0a1a0a', 'hex'),
@@ -77,6 +79,14 @@ describe("Tess's attachments", function () {
       ['field.gif', 'image/gif', GIF, 'image', 'image/gif'],
       // Said to be a PNG, and a WebP all the same.
       ['field.webp', 'image/png', WEBP, 'image', 'image/webp'],
+      [
+        'register.json',
+        'application/json',
+        '[{"number":7}]',
+        'text',
+        'application/json'
+      ],
+      ['register.tsv', '', 'name\tnumber', 'text', 'text/tab-separated-values'],
       ['runs.csv', 'text/csv', 'game,runs\n1,4\n', 'csv', 'text/csv'],
       [
         'notes.txt',
@@ -101,6 +111,73 @@ describe("Tess's attachments", function () {
       expect(row.media_type, name).equals(stored)
       expect(Buffer.compare(row.data!, Buffer.from(bytes))).equals(0)
     }
+  })
+
+  it('pages a registration attachment for its owner and refuses unavailable inputs without writes', async () => {
+    const text = 'Name,Number\n' + 'Ichiro,5\n'.repeat(2400)
+    const attachment = await store({
+      name: 'registration.csv',
+      mediaType: 'text/csv',
+      data: base64(text)
+    })
+    const record = await h.db
+      .selectFrom('tess_attachments')
+      .selectAll()
+      .where('id', '=', attachment.id)
+      .executeTakeFirstOrThrow()
+    expect(attachmentBlock(record, true))
+      .to.have.property('text')
+      .that.includes(attachment.id)
+    expect(attachmentBlock(record)).to.have.property('text').that.includes(text)
+    const call = async (
+      input: Record<string, unknown>,
+      userId = babe
+    ): Promise<ToolResultBlock> => {
+      const context: ToolContext = {
+        db: h.db,
+        userId,
+        credentials: {},
+        origin: '',
+        now: new Date(),
+        proposals: { count: 0 }
+      }
+      return (
+        await runTool(context, {
+          id: 'registration',
+          type: 'tool_use',
+          name: 'read_registration_rows',
+          input
+        })
+      ).result
+    }
+    const owned = await call({
+      attachmentId: attachment.id,
+      offset: 80,
+      limit: 2
+    })
+    expect(JSON.parse(owned.content as string)).to.include({
+      total: 2400,
+      nextOffset: 82
+    })
+    const pasted = await call({ text: '[{"number":0}]' })
+    expect(JSON.parse(pasted.content as string).rows).deep.eq([
+      { position: 1, cells: ['0'] }
+    ])
+    for (const bad of [
+      {},
+      { text: 'list', attachmentId: attachment.id },
+      { attachmentId: 'bad' },
+      { text: 'invalid', limit: -1 }
+    ]) {
+      expect((await call(bad)).is_error).eq(true)
+    }
+    expect((await call({ attachmentId: attachment.id }, lou)).is_error).eq(true)
+    await h.db
+      .updateTable('tess_attachments')
+      .set({ data: null, description: 'Old registration' })
+      .where('id', '=', attachment.id)
+      .execute()
+    expect((await call({ attachmentId: attachment.id })).is_error).eq(true)
   })
 
   it('reads the type from the extension when the browser sent none, and takes a data URL', async () => {

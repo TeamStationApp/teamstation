@@ -4689,6 +4689,20 @@ export function openApiDocument(version: string): OpenApiDocument {
           security: [{}, { bearer: [] }],
           parameters: [
             {
+              name: 'draftLeague',
+              in: 'query',
+              schema: { type: 'string' },
+              description:
+                'League whose administrator is selecting draft teams. Requires one season in the same league. Returns {items:[{id,name,sources}],nextCursor}.'
+            },
+            {
+              name: 'after',
+              in: 'query',
+              schema: { type: 'string' },
+              description: 'Exclusive last team ID for draftLeague paging.'
+            },
+
+            {
               name: 'q',
               in: 'query',
               schema: { type: 'string', default: '' },
@@ -8131,6 +8145,41 @@ export function openApiDocument(version: string): OpenApiDocument {
             'see but may not add to is 403.',
           security: [{ bearer: [] }],
           parameters: [
+            {
+              name: 'poolLeague',
+              in: 'query',
+              schema: { type: 'string' },
+              description:
+                'League whose administrator is selecting assessment or draft participants. Requires poolRole. Returns {items:[{id,name,sources}],nextCursor}.'
+            },
+            {
+              name: 'poolRole',
+              in: 'query',
+              schema: { type: 'string' },
+              description:
+                'player or assessor. Players are eligible pool identities. Assessors must have a sign-in account in this league.'
+            },
+            {
+              name: 'sourceTeam',
+              in: 'query',
+              schema: { type: 'string' },
+              description: 'Optional historical team ID; poolRole=player only.'
+            },
+            {
+              name: 'sourceSeason',
+              in: 'query',
+              schema: { type: 'string' },
+              description:
+                'Optional historical season ID; poolRole=player only.'
+            },
+            {
+              name: 'sourceDivision',
+              in: 'query',
+              schema: { type: 'string' },
+              description:
+                'Optional historical season age group; poolRole=player only.'
+            },
+
             {
               name: 'forGroupKind',
               in: 'query',
