@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- added: League administrators can review registration lists in the API or with Tess, match returning players and enroll new players in an assessment.
 - added: League player assessments with shared ratings, assessor notes, per-player inclusion and permanent closure.
 - changed: API: POST /auth/password and PUT /me/account/password declare the legacy client hashes and the normalized mark in the OpenAPI document, and an account whose password is already stored in its canonical form no longer accepts legacy client hashes
 - fixed: The first password sign-in from an updated app no longer cancels a password reset code mailed just before it, or tells a second device signing in at the same moment "Your password changed"

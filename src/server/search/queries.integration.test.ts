@@ -2,9 +2,20 @@ import { expect } from 'chai'
 import type { Kysely, KyselyPlugin } from 'kysely'
 import { after, before, describe, it } from 'mocha'
 
-import type { SearchAsk, SearchGroupResult } from '../../common/search/types'
+import type {
+  SearchAsk,
+  SearchGroupResult,
+  SearchPersonResult
+} from '../../common/search/types'
+import { userIdOfGumbo } from '../../common/userId'
 import { type FakeJev, fakeJev } from '../../test/fakeJev'
-import { type GroupFixture, groupFixture } from '../../test/groupFixtures'
+import {
+  actor,
+  demoLocality,
+  type GroupFixture,
+  groupFixture
+} from '../../test/groupFixtures'
+import { insertFixtureUsers } from '../../test/insertFixtureUsers'
 import type { Actor } from '../auth/sessions'
 import type { Database } from '../db/database'
 import { makeNonce } from '../dev/fixtures/accounts'
@@ -315,5 +326,335 @@ describe('search engine queries', function () {
       .where('user_id', '=', reader.userId as never)
       .execute()
     expect((await desert())?.follow).equals('follow')
+  })
+})
+
+/**
+ * A league search (`forLeague`) on Demo League A, administered by 101, who
+ * also administers Demo League B and guards a player of neither. Everybody
+ * is a Gwynn, so one typed word finds each of them wherever the reader may.
+ */
+describe('league people search', function () {
+  this.timeout(120000)
+
+  let f: GroupFixture
+  let deps: SearchDeps
+  const admin = actor(101)
+  const person = (id: number): string => userIdOfGumbo(id)
+  const leagueMember = 7001
+  const pastSeasonMember = 7002
+  const seasonCoach = 7003
+  const pastTeamCoach = 7004
+  const teamMember = 7005
+  const poolIdentity = 7006
+  const visitingPlayer = 7007
+  const otherLeaguePlayer = 7008
+  const ward = 7009
+  const noEmailPlayer = 7010
+  const signInOff = 7011
+  const minorAccount = 7012
+  const mookie = 9300
+
+  before(async function () {
+    f = await groupFixture()
+    deps = { space: f.h.space, log: () => undefined, jevBaseUrl: '' }
+    const { db } = f.h
+    type FixtureUser = Exclude<
+      Parameters<typeof insertFixtureUsers>[1],
+      readonly unknown[]
+    >
+    const gwynn = (
+      id: number,
+      first: string,
+      more: Partial<FixtureUser> = {}
+    ): FixtureUser => ({
+      id,
+      first_name: first,
+      last_name: 'Gwynn',
+      display_name: `${first} Gwynn`,
+      ...more
+    })
+    await insertFixtureUsers(db, [
+      gwynn(leagueMember, 'Tony', {
+        login_enabled: true,
+        email: 'tony.gwynn@example.test',
+        avatar_path: 'avatars/tony.jpg'
+      }),
+      gwynn(pastSeasonMember, 'Chris'),
+      gwynn(seasonCoach, 'Anthony'),
+      gwynn(pastTeamCoach, 'Keith'),
+      gwynn(teamMember, 'Ray'),
+      gwynn(poolIdentity, 'Sam'),
+      gwynn(visitingPlayer, 'Jim'),
+      gwynn(otherLeaguePlayer, 'Bob'),
+      gwynn(ward, 'Dave'),
+      // Signs in with a password, but has no email on file.
+      gwynn(noEmailPlayer, 'Ken', {
+        login_enabled: true,
+        password_hash: 'fixture-password-hash'
+      }),
+      gwynn(signInOff, 'Lou', {
+        login_enabled: true,
+        email: 'lou.gwynn@example.test'
+      }),
+      gwynn(minorAccount, 'Ted', {
+        login_enabled: true,
+        email: 'ted.gwynn@example.test',
+        birth_year: new Date().getFullYear() - 12,
+        birth_month: 5
+      })
+    ])
+    await db
+      .updateTable('users')
+      .set({ login_enabled: false })
+      .where('id', '=', person(signInOff))
+      .execute()
+    // Demo Playoffs is over; a team it parented still belongs to the league.
+    await db
+      .updateTable('seasons')
+      .set({ starts_on: '2025-03-01', ends_on: '2025-05-31' })
+      .where('id', '=', f.playoffs)
+      .execute()
+    const created = await f.h.request(
+      'POST',
+      '/teams',
+      {
+        name: 'Demo Comets',
+        idempotencyKey: 'league-search-past-team',
+        locality: demoLocality,
+        parent: { kind: 'season', id: f.playoffs }
+      },
+      101
+    )
+    expect(created.status).equals(201)
+    const pastTeam = ((await created.json()) as { id: string }).id
+    // Demo Visitors only plays in Demo Regular: it is not the league's.
+    await db
+      .insertInto('season_teams')
+      .values({ season_id: f.seasonA, team_id: f.standaloneTeam })
+      .onConflict(oc => oc.doNothing())
+      .execute()
+    await db
+      .insertInto('league_members')
+      .values([
+        {
+          id: 'lps-league',
+          league_id: f.leagueA,
+          user_id: person(leagueMember)
+        },
+        {
+          id: 'lps-no-email',
+          league_id: f.leagueA,
+          user_id: person(noEmailPlayer)
+        },
+        { id: 'lps-off', league_id: f.leagueA, user_id: person(signInOff) }
+      ])
+      .execute()
+    await db
+      .insertInto('season_members')
+      .values({
+        id: 'lps-season',
+        season_id: f.playoffs,
+        user_id: person(pastSeasonMember)
+      })
+      .execute()
+    await db
+      .insertInto('scope_roles')
+      .values([
+        {
+          id: 'lps-season-coach',
+          user_id: person(seasonCoach),
+          scope_type: 'season',
+          scope_id: f.seasonA,
+          role: 'coach'
+        },
+        {
+          id: 'lps-team-coach',
+          user_id: person(pastTeamCoach),
+          scope_type: 'team',
+          scope_id: pastTeam,
+          role: 'coach'
+        },
+        {
+          id: 'lps-other-league',
+          user_id: admin.userId,
+          scope_type: 'league',
+          scope_id: f.leagueB,
+          role: 'admin'
+        }
+      ])
+      .execute()
+    await db
+      .insertInto('memberships')
+      .values([
+        {
+          id: 'lps-member',
+          team_id: f.teamA,
+          user_id: person(teamMember),
+          is_player: false,
+          role: 'member',
+          joined_at: new Date('2027-03-01T12:00:00Z')
+        },
+        {
+          id: 'lps-minor',
+          team_id: f.teamA,
+          user_id: person(minorAccount),
+          is_player: true,
+          joined_at: new Date('2027-03-01T12:00:00Z')
+        },
+        {
+          id: 'lps-visitor',
+          team_id: f.standaloneTeam,
+          user_id: person(visitingPlayer),
+          is_player: true,
+          joined_at: new Date('2027-03-01T12:00:00Z')
+        },
+        {
+          id: 'lps-other',
+          team_id: f.teamB,
+          user_id: person(otherLeaguePlayer),
+          is_player: true,
+          joined_at: new Date('2027-03-01T12:00:00Z')
+        }
+      ])
+      .execute()
+    await db
+      .insertInto('league_pool_identities')
+      .values({ league_id: f.leagueA, user_id: person(poolIdentity) })
+      .execute()
+    await db
+      .insertInto('user_links')
+      .values({
+        id: 'lps-ward',
+        user_id: admin.userId,
+        related_user_id: person(ward),
+        kind: 'guardian',
+        created_at: new Date()
+      })
+      .execute()
+  })
+
+  after(async function () {
+    await f.h.close()
+  })
+
+  const ask = (text: string, more: Partial<SearchAsk> = {}): SearchAsk => ({
+    text,
+    location: null,
+    mode: 'people',
+    ...more
+  })
+
+  const found = async (
+    question: SearchAsk,
+    reader = admin
+  ): Promise<SearchPersonResult[]> =>
+    (await searchOnce(f.h.db, reader, question, deps)).results.flatMap(
+      result => (result.kind === 'person' ? [result] : [])
+    )
+
+  const ids = async (question: SearchAsk, reader = admin): Promise<string[]> =>
+    (await found(question, reader)).map(result => result.userId)
+
+  const associated = [
+    leagueMember,
+    pastSeasonMember,
+    seasonCoach,
+    pastTeamCoach,
+    teamMember,
+    poolIdentity,
+    noEmailPlayer,
+    signInOff,
+    minorAccount
+  ]
+
+  it("finds only the league's people: members of it and its seasons, role holders, members of its teams and its pool", async function () {
+    const league = { forLeague: f.leagueA, leagueRole: 'player' } as const
+    // The reader sees the pool identity, on no team, as "Sam G": a hidden
+    // surname alone finds nobody, so the whole name is typed for them.
+    const players = [
+      ...(await ids(ask('gwynn', league))),
+      ...(await ids(ask('sam gwynn', league)))
+    ]
+    expect(new Set(players)).deep.equals(new Set(associated.map(person)))
+    // A player of a visiting team, of a second league the reader also
+    // administers, and the reader's own ward are not the league's.
+    for (const outside of [visitingPlayer, otherLeaguePlayer, ward])
+      expect(players).not.includes(person(outside))
+    // Players is the default role.
+    expect(await ids(ask('gwynn', { forLeague: f.leagueA }))).deep.equals(
+      await ids(ask('gwynn', league))
+    )
+  })
+
+  it('finds only those of them who can sign in for an assessor search, whatever their age', async function () {
+    expect(
+      await ids(ask('gwynn', { forLeague: f.leagueA, leagueRole: 'assessor' }))
+    ).to.have.members([person(leagueMember), person(minorAccount)])
+  })
+
+  it('answers nobody to a reader who may not administer the league', async function () {
+    const other = actor(102)
+    expect(
+      await ids(ask('gwynn', { forLeague: f.leagueA }), other)
+    ).deep.equals([])
+    expect(
+      await ids(
+        ask('gwynn', { forLeague: f.leagueA, leagueRole: 'assessor' }),
+        other
+      )
+    ).deep.equals([])
+  })
+
+  it('finds a match far down the id order in the first answer', async function () {
+    const fillers = Array.from({ length: 300 }, (_, n) => 9000 + n)
+    await insertFixtureUsers(
+      f.h.db,
+      fillers.map(id => ({
+        id,
+        first_name: 'Tim',
+        last_name: 'Raines',
+        display_name: 'Tim Raines'
+      }))
+    )
+    await insertFixtureUsers(f.h.db, {
+      id: mookie,
+      first_name: 'Mookie',
+      last_name: 'Betts',
+      display_name: 'Mookie Betts'
+    })
+    await f.h.db
+      .insertInto('league_members')
+      .values(
+        [...fillers, mookie].map(id => ({
+          id: `lps-filler-${id}`,
+          league_id: f.leagueA,
+          user_id: person(id)
+        }))
+      )
+      .execute()
+    const last = fillers.map(person).sort().at(-1)!
+    expect(person(mookie) > last).equals(true)
+    expect(
+      await ids(ask('mookie', { forLeague: f.leagueA, leagueRole: 'player' }))
+    ).deep.equals([person(mookie)])
+  })
+
+  it('draws each person as the Search screen does, with their picture and associations', async function () {
+    const rows = await found(ask('gwynn', { forLeague: f.leagueA }))
+    const tony = rows.find(row => row.userId === person(leagueMember))
+    expect(tony?.avatarUrl).to.be.a('string')
+    const ray = rows.find(row => row.userId === person(teamMember))
+    expect(ray?.associations).includes('Demo Hawks')
+    expect(ray?.roster).equals(undefined)
+  })
+
+  it("leaves a Search-screen ask without forLeague as it was: the whole reach and the reader's wards", async function () {
+    const everyone = await ids(ask('gwynn'))
+    for (const reached of [otherLeaguePlayer, ward, leagueMember, teamMember])
+      expect(everyone).includes(person(reached))
+    const all = await ids(ask('gwynn', { mode: 'all' }))
+    expect(all).includes(person(ward))
+    expect(all).includes(person(otherLeaguePlayer))
   })
 })
