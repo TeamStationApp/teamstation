@@ -12,16 +12,11 @@ import { Button, ListCard, ListRow } from '../components'
 import { ChoiceSheet } from '../components/ChoiceSheet'
 import { PickerDialog } from '../components/PickerDialog'
 import { PlayerForm } from '../components/PlayerForm'
-import { SEARCH_FIELD_HEIGHT, SearchField } from '../components/SearchField'
+import { SearchField } from '../components/SearchField'
 import { TextField } from '../components/TextField'
-import { useInsets } from '../platform/safeArea'
-import {
-  SearchFieldClearance,
-  SearchFieldDock,
-  searchFieldOnTop
-} from '../screens/SearchFieldDock'
 import { useTheme } from '../theme/ThemeContext'
 import { UmpireHeading, useUmpireStyles } from '../umpires/shared'
+import { useLeagueSearchField } from './useLeagueSearchField'
 
 type Role = 'player' | 'assessor' | 'team'
 interface Name {
@@ -52,8 +47,6 @@ export function PoolSearch({
 }: Props): React.ReactElement {
   const s = useUmpireStyles()
   const theme = useTheme()
-  const insets = useInsets()
-  const top = searchFieldOnTop()
   const [query, setQuery] = useState('')
   const [team, setTeam] = useState<PublicGroup | null>(null)
   const [season, setSeason] = useState<PublicGroup | null>(null)
@@ -66,7 +59,6 @@ export function PoolSearch({
   const [next, setNext] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [height, setHeight] = useState(SEARCH_FIELD_HEIGHT)
   const [creating, setCreating] = useState(false)
   const [form, setForm] = useState(emptyPlayerForm)
   const [review, setReview] = useState<PoolCandidate[] | null>(null)
@@ -156,7 +148,7 @@ export function PoolSearch({
     }
     setReview(found.filter(r => !selected.has(r.id)))
   }
-  const field = (
+  const search = useLeagueSearchField(
     <SearchField
       testID="pool-search"
       placeholder={
@@ -189,7 +181,7 @@ export function PoolSearch({
         <Button compact kind="text" label="Done" onPress={onBack} />
         <UmpireHeading>{title}</UmpireHeading>
       </View>
-      {top && field}
+      {search.inline}
       {role === 'player' && (
         <View style={s.row}>
           <Button
@@ -225,6 +217,7 @@ export function PoolSearch({
       )}
       <ScrollView
         keyboardDismissMode="on-drag"
+        onScrollBeginDrag={search.handleScrollBeginDrag}
         keyboardShouldPersistTaps="handled"
         style={{ flex: 1 }}
       >
@@ -274,19 +267,9 @@ export function PoolSearch({
             }}
           />
         )}
-        {!top && (
-          <SearchFieldClearance dockHeight={height} under={insets.bottom} />
-        )}
+        {search.clearance}
       </ScrollView>
-      {!top && (
-        <SearchFieldDock
-          active
-          bottom={insets.bottom + 12}
-          side={{ left: 12, right: 12 }}
-          onHeight={setHeight}
-          field={field}
-        />
-      )}
+      {search.dock}
       {(select === 'team' || select === 'season') && (
         <ChoiceSheet
           title={select === 'team' ? 'Prior team' : 'Prior season'}

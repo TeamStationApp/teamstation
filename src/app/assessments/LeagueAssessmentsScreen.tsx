@@ -18,6 +18,7 @@ import { Button, ListCard, ListRow, Screen } from '../components'
 import { PickerDialog } from '../components/PickerDialog'
 import { useSceneShown } from '../components/sceneShown'
 import { TextField } from '../components/TextField'
+import { searchFieldOnTop } from '../screens/SearchFieldDock'
 import { randomUuid } from '../stream/randomUuid'
 import { useTheme } from '../theme/ThemeContext'
 import { UmpireHeading, useUmpireStyles } from '../umpires/shared'
@@ -223,6 +224,7 @@ export function LeagueAssessmentsScreen({
       onPress={press}
     />
   )
+  let searchPane = false
   let content: React.ReactNode
   if (recordId == null) {
     content = (
@@ -269,6 +271,7 @@ export function LeagueAssessmentsScreen({
     info.assigned &&
     (info.state === 'open' || info.state === 'completed')
   ) {
+    searchPane = !searchFieldOnTop()
     content = (
       <AssessmentEntry
         data={data}
@@ -287,6 +290,7 @@ export function LeagueAssessmentsScreen({
       />
     )
   } else if (page === 'results' && data != null) {
+    searchPane = !searchFieldOnTop()
     content = (
       <AssessmentResultsView
         data={data}
@@ -318,6 +322,7 @@ export function LeagueAssessmentsScreen({
     info.state !== 'closed'
   ) {
     const isPlayer = page === 'players'
+    searchPane = !searchFieldOnTop()
     content = (
       <PoolSearch
         client={client}
@@ -539,7 +544,14 @@ export function LeagueAssessmentsScreen({
     )
   }
   return (
-    <Screen scroll={false} contentStyle={{ flex: 1, gap: theme.rem(0.6) }}>
+    <Screen
+      scroll={false}
+      contentStyle={{
+        flex: 1,
+        gap: theme.rem(0.6),
+        ...(searchPane && { paddingBottom: 0 })
+      }}
+    >
       {error !== '' && (
         <View>
           <Text accessibilityRole="alert" style={s.error}>

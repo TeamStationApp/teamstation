@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
+import { Platform } from 'react-native'
 
 import { fieldExample } from '../../test/assessmentExamples'
 import {
@@ -29,6 +30,74 @@ const wait = async (n: number): Promise<void> => {
 }
 
 describe('league field entry and review', () => {
+  for (const platform of ['android', 'web'] as const) {
+    for (const page of ['entry', 'results'] as const) {
+      it(`keeps the ${page} search focused while filtering on ${platform}`, async () => {
+        const previous = Platform.OS
+        try {
+          Platform.OS = platform
+          const data = fieldExample()
+          close = await mountAssessment(
+            page === 'entry' ? (
+              <AssessmentEntry
+                data={data}
+                userId="cal"
+                onWrite={async () => ({ version: 1 })}
+                onBack={() => {}}
+              />
+            ) : (
+              <AssessmentResultsView
+                data={data}
+                userId="cal"
+                onBack={() => {}}
+                onInclude={async () => {}}
+                onExport={async () => {}}
+              />
+            )
+          )
+          const input = document.querySelector<HTMLInputElement>(
+            'input[aria-label="Find by number or name"]'
+          )!
+          const dock = input.closest('[data-testid="search-dock"]')
+          const clearance = document.querySelector<HTMLElement>(
+            '[data-testid="search-field-clearance"]'
+          )
+          if (platform === 'android') {
+            expect(dock).not.eq(null)
+            expect(clearance).not.eq(null)
+            const initial = clearance!.style.height
+            const measure = nativeProp<(height: number) => void>(
+              dock!,
+              'onHeight'
+            )
+            await act(async () => {
+              measure(120)
+            })
+            expect(clearance!.style.height).not.eq(initial)
+            expect(dock!.contains(clearance)).eq(false)
+          } else {
+            expect(dock).eq(null)
+            expect(clearance).eq(null)
+          }
+          input.focus()
+          await changeField('Find by number or name', 'Frank')
+          expect(document.activeElement).eq(input)
+          const label =
+            page === 'entry' ? 'Throwing for Ted Williams' : 'View Ted Williams'
+          expect(document.querySelector('[aria-label="' + label + '"]')).eq(
+            null
+          )
+          await click('Clear search')
+          expect(document.querySelector('[aria-label="' + label + '"]')).not.eq(
+            null
+          )
+          expect(input.value).eq('')
+        } finally {
+          Platform.OS = previous
+        }
+      })
+    }
+  }
   it('keeps the authored two-line note keyed to its original player across sorting and navigation', async () => {
     const data = fieldExample()
     const writes: EntryCell[] = []

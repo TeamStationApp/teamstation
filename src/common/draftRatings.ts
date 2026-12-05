@@ -2,6 +2,8 @@ import type { RatingDefinition } from './assessmentRubric'
 import type {
   AssessmentPerson,
   AssessmentResults,
+  AssessmentScores,
+  AssessmentState,
   CombinedReading
 } from './leagueAssessments'
 
@@ -30,6 +32,13 @@ export interface DraftPlayerRatings extends AssessmentPerson {
     assessmentId: string
     assessmentName: string
     number: number | null
+    state?: AssessmentState
+    observations: Array<{
+      assessorId: string
+      author: string
+      included: boolean
+      scores: AssessmentScores
+    }>
   }>
   notes: Array<{
     assessmentId: string
@@ -120,7 +129,7 @@ export function draftRatings(
   }
   const metrics = new Map<string, DraftMetric>()
   const editableSources = []
-  for (const { assessment, players: rows } of sources) {
+  for (const { assessment, players: rows, importedPlayerIds } of sources) {
     const used = new Set<string>()
     if (assessment.state === 'open' || assessment.state === 'completed')
       editableSources.push({ id: assessment.id, name: assessment.name })
@@ -143,14 +152,24 @@ export function draftRatings(
     const authors = new Map(
       assessment.assessors.map(person => [person.userId, person.name])
     )
-    for (const row of rows) {
-      const player = players.get(row.userId)
+    const byPlayer = new Map(rows.map(row => [row.userId, row]))
+    for (const id of new Set(importedPlayerIds ?? byPlayer.keys())) {
+      const player = players.get(id)
+      const row = byPlayer.get(id)
       if (player == null) continue
       player.sources.push({
         assessmentId: assessment.id,
         assessmentName: assessment.name,
-        number: row.number
+        number: row?.number ?? null,
+        state: assessment.state,
+        observations: (row?.observations ?? []).map(o => ({
+          assessorId: o.assessorId,
+          author: authors.get(o.assessorId) ?? '',
+          included: o.included,
+          scores: o.scores
+        }))
       })
+      if (row == null) continue
       for (const observation of row.observations) {
         if (observation.note != null && observation.note !== '')
           player.notes.push({
