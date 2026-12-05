@@ -1152,6 +1152,131 @@ describe('restoring readable chat pages from the local document store', () => {
     }
   })
 
+  for (const reader of ['open', 'active refresh'] as const)
+    it(`checks changes between saved originals and the first tail on ${reader}, including after failure`, async () => {
+      const { ctx, state, room, engine, post } = await savedSearchChat()
+      ctx.memory = new ChatMemory(undefined, () => true)
+      ctx.memory.conversations.set(room, state)
+      Object.assign(engine, { memory: ctx.memory })
+      const edited = post(1, 'Original schedule')
+      const removed = post(2, 'Canceled practice')
+      const change = post(6, 'Updated schedule', edited.id)
+      const deletion: ChatMessage = {
+        ...post(7, ''),
+        kind: 'delete',
+        targetIds: [removed.id]
+      }
+      const tail = [post(11, 'Tail one'), post(12, 'Tail two')]
+      ctx.pageSize = 2
+      state.summary = { ...state.summary, lastSeq: 5 }
+      ctx.client.cachedChatMessages = async (_user, _id, observed) => {
+        observed?.(5)
+        return [edited, removed]
+      }
+      ctx.client.chatMembers = async () => []
+      ctx.client.chatLog = async () => []
+      ctx.client.chatEpochs = async () => ({
+        epochs: [],
+        boxes: [],
+        latest: 1,
+        needsRotation: false,
+        noHolder: false
+      })
+      ctx.client.chatReads = async () => []
+      ctx.client.chatPins = async () => []
+      const ordinary: Array<number | undefined> = []
+      ctx.client.chatMessages = async (_id, page = {}, fresh) => {
+        expect(fresh).equals(true)
+        ordinary.push(page.after)
+        return page.after == null ? tail : []
+      }
+      const scans: number[] = []
+      let started!: () => void
+      const scanning = new Promise<void>(resolve => {
+        started = resolve
+      })
+      let release!: () => void
+      const waiting = new Promise<void>(resolve => {
+        release = resolve
+      })
+      let offline = true
+      ctx.client.readChatHistoryChanges = async (_id, page) => {
+        scans.push(page.after!)
+        expect(page.before).equals(13)
+        if (page.after === 5) {
+          started()
+          await waiting
+          return [change, deletion]
+        }
+        if (offline) throw new HttpError('offline', 'Disconnected')
+        return []
+      }
+      const bodies = (): string[] =>
+        engine.chatSearchSource().conversations[0].messages.map(row => row.body)
+      const published: string[] = []
+      try {
+        engine.prepareSearchMembers()
+        await engine.idle()
+        expect(bodies()).to.have.members([
+          'Original schedule',
+          'Canceled practice'
+        ])
+        expect(state.searchCheckedThrough).equals(5)
+        expect(state.synced).equals(false)
+        engine.revealCachedSearchMessage(room, edited.id)
+        expect(
+          engine.view(room)!.messages.map(row => row.body)
+        ).to.have.members(['Original schedule', 'Canceled practice'])
+        ctx.memory.setList([{ ...state.summary, lastSeq: 12 }])
+        expect(bodies()).deep.equals([])
+        engine.subscribe(() => published.push(...bodies()))
+        const sync = engine as unknown as {
+          syncParts: (id: string, parts: Set<'messages'>) => Promise<void>
+        }
+        const read = async (): Promise<void> => {
+          if (reader === 'open') await engine.open(room)
+          else await sync.syncParts(room, new Set(['messages']))
+        }
+        const firstRead = read().catch((error: unknown) => error)
+        await scanning
+        const expectWithheld = (): void => {
+          expect(engine.view(room)!.messages).deep.equals([])
+          expect(engine.conversations()[0].preview).equals(undefined)
+          expect(bodies()).deep.equals([])
+        }
+        expectWithheld()
+        release()
+        const error = await firstRead
+        expect(error).instanceOf(HttpError)
+        expect(ordinary).deep.equals([undefined, 12])
+        expect(state.searchCheckedThrough).equals(5)
+        expect(state.searchMessagesPending).equals(true)
+        expect(engine.chatSearchSource().failed).equals(true)
+        expectWithheld()
+        offline = false
+        await read()
+        expect(scans).deep.equals([5, 7, 5, 7])
+        expect(state.searchReconciledFrom).equals(5)
+        expect(state.searchCheckedThrough).equals(12)
+        expect(state.oldestSeq).equals(11)
+        expect(bodies()).to.have.members([
+          'Updated schedule',
+          '',
+          'Tail one',
+          'Tail two'
+        ])
+        expect(engine.conversations()[0].preview).equals('Tail two')
+        expect(published).not.includes('Original schedule')
+        expect(published).not.includes('Canceled practice')
+        expect(engine.view(room)!.messages.map(row => row.body)).to.include(
+          'Updated schedule'
+        )
+      } finally {
+        release()
+        engine.stop()
+      }
+    })
+
   it('keeps the saved window available offline and opens the current tail when Latest can reach the server again', async () => {
     const { ctx, state, room, engine, post } = await savedSearchChat()
     const first = post(1, 'Earlier practice')

@@ -830,65 +830,83 @@ export class ChatEngine {
     const id = state.summary.id
     this.later('cached-history:' + id, async () => {
       await this.serial(id, async () => {
-        if (
-          !this.live ||
-          this.memory.state(id) !== state ||
-          state.searchMessagesPending !== true
-        )
-          return
-        const revision = state.searchMessageRevision
-        const memberRevision = state.memberRevision
-        const blockRevision = this.memory.blockRevision
-        const through = Math.max(
-          state.summary.lastSeq,
-          state.searchHintThrough ?? 0
-        )
-        const after =
-          state.searchReconcileFrom ??
-          state.searchCheckedThrough ??
-          state.newestSeq
+        const membership = state.memberRevision
+        try {
+          await this.syncSearchHistory(state)
+        } catch (error) {
+          this.backgroundReadFailed(state, error, membership)
+        }
+      })
+    })
+  }
+
+  /** A first ordinary read starts at the tail. Only a forward read from a
+   * verified cursor can also confirm the changes affecting retained originals. */
+  private async syncSearchHistory(
+    state: ConversationState,
+    active = false
+  ): Promise<void> {
+    const id = state.summary.id
+    if (!this.live || this.memory.state(id) !== state) return
+    if (state.searchMessagesPending !== true) {
+      if (active) await syncMessages(this.ctx, id)
+      return
+    }
+    const revision = state.searchMessageRevision
+    const membership = state.memberRevision
+    const policy = this.memory.blockRevision
+    const after =
+      state.searchReconcileFrom ?? state.searchCheckedThrough ?? state.newestSeq
+    const forward =
+      active &&
+      state.synced &&
+      state.searchReconcileFrom == null &&
+      state.newestSeq <= after
+    const current = (): boolean =>
+      this.live &&
+      !this.blockPolicyPending &&
+      this.memory.state(id) === state &&
+      state.memberRevision === membership &&
+      this.memory.blockRevision === policy &&
+      state.searchMessageRevision === revision &&
+      state.searchMembershipPending !== true
+    try {
+      // Keep the floor across a failed or superseded tail bootstrap.
+      if (!forward) state.searchReconcileFrom = after
+      if (active) await syncMessages(this.ctx, id, undefined, true)
+      if (!current()) return
+      const through = Math.max(
+        state.summary.lastSeq,
+        state.searchHintThrough ?? 0,
+        state.newestSeq
+      )
+      let checked = Math.max(after, state.newestSeq)
+      if (!forward) {
         const until =
           state.searchHintUnbounded !== true && through > after
             ? through
             : undefined
-        let checkedThrough: number
-        const authorized = (): boolean =>
-          this.live &&
-          !this.blockPolicyPending &&
-          state.searchMembershipPending !== true
-        try {
-          checkedThrough = Math.max(
-            through,
-            await syncSparseChanges(this.ctx, state, after, until, authorized)
-          )
-        } catch (error) {
-          if (revision === state.searchMessageRevision && !isGone(error)) {
-            state.searchMessageFailure = 'history'
-            this.memory.emit({ type: 'conversation', conversationId: id })
-          }
-          this.backgroundReadFailed(state, error, memberRevision)
-          return
-        }
-        if (
-          revision === state.searchMessageRevision &&
-          memberRevision === state.memberRevision &&
-          blockRevision === this.memory.blockRevision &&
-          authorized() &&
-          this.memory.state(id) === state
-        ) {
-          state.searchReconciledFrom =
-            (state.searchCheckedThrough ?? -1) >= after
-              ? Math.min(state.searchReconciledFrom ?? after, after)
-              : after
-          state.searchCheckedThrough = checkedThrough
-          state.searchHintUnbounded = false
-          state.searchReconcileFrom = undefined
-          state.searchMessagesPending = false
-          state.searchMessageFailure = undefined
-        }
-        this.memory.emit({ type: 'conversation', conversationId: id })
-      })
-    })
+        checked = Math.max(
+          until ?? after,
+          await syncSparseChanges(this.ctx, state, after, until, current)
+        )
+      }
+      if (!current()) return
+      state.searchReconciledFrom =
+        (state.searchCheckedThrough ?? -1) >= after
+          ? Math.min(state.searchReconciledFrom ?? after, after)
+          : after
+      state.searchCheckedThrough = checked
+      state.searchHintUnbounded = false
+      state.searchReconcileFrom = undefined
+      state.searchMessagesPending = false
+      state.searchMessageFailure = undefined
+    } catch (error) {
+      if (current() && !isGone(error)) state.searchMessageFailure = 'history'
+      throw error
+    } finally {
+      this.memory.emit({ type: 'conversation', conversationId: id })
+    }
   }
 
   private forgetConversation(id: string): void {
@@ -1473,7 +1491,9 @@ export class ChatEngine {
       }
     }
     const withholdPreview =
-      this.blockPolicyPending || state.searchMembershipPending === true
+      this.blockPolicyPending ||
+      state.searchMembershipPending === true ||
+      state.searchMessagesPending === true
     const latestMessage =
       !withholdPreview && lastPost.seq > 0 && state.synced
         ? messages == null
@@ -1684,8 +1704,8 @@ export class ChatEngine {
       opened = await this.serial(conversationId, async () => {
         await syncMembers(ctx, conversationId)
         await syncLog(ctx, conversationId)
-        await syncEpochs(ctx, conversationId)
-        await syncMessages(ctx, conversationId)
+        const state = await syncEpochs(ctx, conversationId)
+        await this.syncSearchHistory(state, true)
         await syncReads(ctx, conversationId)
         await this.readPins(conversationId)
         this.readLockedHistory(conversationId)
@@ -1771,7 +1791,10 @@ export class ChatEngine {
     const names = new Map(
       members.map(member => [member.userId, member.shortName])
     )
-    const messages = this.cachedMessages(state, names)
+    const messages =
+      state.searchWindow != null && state.searchMessagesPending === true
+        ? []
+        : this.cachedMessages(state, names)
     const conversation = this.item(
       state,
       state.searchWindow == null ? messages : undefined
@@ -2801,32 +2824,7 @@ export class ChatEngine {
       }
       if (parts.has('epochs')) await syncEpochs(ctx, conversationId)
       if (parts.has('messages')) {
-        const state = this.memory.state(conversationId)
-        const revision = state?.searchMessageRevision
-        const through = Math.max(
-          state?.summary.lastSeq ?? 0,
-          state?.searchHintThrough ?? 0
-        )
-        await syncMessages(
-          ctx,
-          conversationId,
-          undefined,
-          state?.searchMessagesPending === true
-        )
-        if (
-          state != null &&
-          state.searchMessageRevision === revision &&
-          state.searchReconcileFrom == null &&
-          !this.blockPolicyPending &&
-          original === state &&
-          state.memberRevision === memberRevision &&
-          state.searchMembershipPending !== true
-        ) {
-          state.searchMessagesPending = false
-          state.searchCheckedThrough = Math.max(through, state.newestSeq)
-          state.searchHintUnbounded = false
-          state.searchMessageFailure = undefined
-        }
+        await this.syncSearchHistory(await stateOf(ctx, conversationId), true)
       } else if (parts.has('epochs')) {
         await openPending(ctx, await stateOf(ctx, conversationId))
       }
