@@ -1,71 +1,755 @@
-import React, { useEffect, useState } from 'react'
-import { Text, View } from 'react-native'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
+import { AppState, ScrollView, Text, View } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
-import type { DraftSummary } from '../../common/leagueDrafts'
+import { editableRatingsMessage } from '../../common/draftRatings'
+import { HttpError } from '../../common/errors'
+import type {
+  DraftBoard,
+  DraftSummary,
+  DraftTeam
+} from '../../common/leagueDrafts'
+import type { PublicGroup } from '../../common/publicGroups'
+import { PoolSearch } from '../assessments/PoolSearch'
 import { Button, ListCard, ListRow, Screen } from '../components'
+import { ChoiceSheet } from '../components/ChoiceSheet'
+import { PickerDialog } from '../components/PickerDialog'
 import { useSceneShown } from '../components/sceneShown'
+import { TextField } from '../components/TextField'
+import { randomUuid } from '../stream/randomUuid'
 import { useTheme } from '../theme/ThemeContext'
 import { UmpireHeading, useUmpireStyles } from '../umpires/shared'
+import { DraftImports } from './DraftImports'
+import { DraftMetrics } from './DraftMetrics'
+import { DraftPool } from './DraftPool'
+import { DraftPublication } from './DraftPublication'
 
 export interface LeagueDraftProps {
   client: TeamStationClient
   leagueId: string
   recordId?: string
+  userId: string
   onOpen: (id: string) => void
+  onAssessment: (id: string) => void
   onBack: () => void
 }
 export function LeagueDraftScreen({
   client,
   leagueId,
   recordId,
+  userId,
   onOpen,
+  onAssessment,
   onBack
 }: LeagueDraftProps): React.ReactElement {
+  const api = client.drafts
   const s = useUmpireStyles()
   const theme = useTheme()
   const shown = useSceneShown()
-  const [items, setItems] = useState<DraftSummary[]>([])
+  const [list, setList] = useState<{
+    canAdmin: boolean
+    drafts: DraftSummary[]
+  } | null>(null)
+  const [board, setBoard] = useState<DraftBoard | null>(null)
+  const [seasons, setSeasons] = useState<PublicGroup[]>([])
+  const [season, setSeason] = useState<PublicGroup | null>(null)
+  const [create, setCreate] = useState<{ id: string; name: string } | null>(
+    null
+  )
+  const [chooseSeason, setChooseSeason] = useState(false)
+  const [section, setSection] = useState<
+    'teams' | 'players' | 'import' | 'metrics' | 'publish' | 'announce' | null
+  >(null)
+  const [pick, setPick] = useState<{
+    pickId: string
+    teamId: string
+    playerId: string
+    name: string
+    version: number
+    proxy: boolean
+  } | null>(null)
+  const [control, setControl] = useState<{
+    label: string
+    action: string
+    version: number
+    pickId?: string
+  } | null>(null)
+  const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  useEffect(() => {
-    let live = true
-    if (shown)
-      client.assessments
-        .drafts(leagueId)
-        .then(page => {
-          if (live) setItems(page.drafts)
-        })
-        .catch((e: unknown) => {
-          if (live)
-            setError(e instanceof Error ? e.message : 'Unable to load drafts.')
-        })
-    return () => {
-      live = false
+  const active = useRef(true)
+  const seq = useRef(0)
+  const saving = useRef(false)
+  const fail = (e: unknown): void => {
+    if (active.current)
+      setError(e instanceof Error ? e.message : 'Could not refresh the draft.')
+  }
+  const load = useCallback(async () => {
+    const revision = ++seq.current
+    try {
+      if (recordId == null) {
+        const r = await api.list(leagueId)
+        if (active.current && revision === seq.current) setList(r)
+      } else {
+        const r = await api.board(leagueId, recordId)
+        if (active.current && revision === seq.current) setBoard(r)
+      }
+    } catch (e) {
+      if (!active.current || revision !== seq.current) return
+      if (e instanceof HttpError && [401, 403, 404].includes(e.status)) {
+        setBoard(null)
+        setList(null)
+        setCreate(null)
+        setPick(null)
+        setControl(null)
+        setSection(null)
+        setChooseSeason(false)
+      }
+      throw e
     }
-  }, [client, leagueId, shown])
-  return (
-    <Screen contentStyle={{ gap: theme.rem(0.7) }}>
-      <View style={s.row}>
-        <Button compact kind="text" label="Back" onPress={onBack} />
-        <UmpireHeading>
-          {items.find(d => d.id === recordId)?.name ?? 'Draft'}
-        </UmpireHeading>
-      </View>
-      {error !== '' && <Text style={s.error}>{error}</Text>}
-      <ListCard>
-        {items.map(d => (
-          <ListRow
-            key={d.id}
-            title={d.name}
-            badgeLabel={d.state}
+  }, [api, leagueId, recordId])
+  useEffect(() => {
+    active.current = true
+    let refreshing = false
+    const refresh = (): void => {
+      if (
+        !shown ||
+        saving.current ||
+        refreshing ||
+        AppState.currentState === 'background'
+      )
+        return
+      refreshing = true
+      load()
+        .catch(fail)
+        .finally(() => {
+          refreshing = false
+        })
+    }
+    refresh()
+    const timer =
+      recordId != null && shown ? setInterval(refresh, 4000) : undefined
+    const sub = AppState.addEventListener('change', state => {
+      if (state === 'active') refresh()
+    })
+    return () => {
+      active.current = false
+      seq.current++
+      clearInterval(timer)
+      sub.remove()
+    }
+  }, [load, shown, recordId])
+  const run = (work: () => Promise<void>): void => {
+    if (saving.current) return
+    saving.current = true
+    setBusy(true)
+    setError('')
+    work()
+      .catch(async (e: unknown) => {
+        fail(e)
+        await load().catch(fail)
+      })
+      .finally(() => {
+        saving.current = false
+        if (active.current) setBusy(false)
+      })
+  }
+  const done = async (): Promise<void> => {
+    await load()
+    setSection(null)
+  }
+  const setup = async (
+    action: string,
+    data: Record<string, unknown>
+  ): Promise<void> => {
+    if (board == null) return
+    await api.setup(leagueId, board.id, board.version, action, data)
+    await load()
+  }
+  const saveTeams = async (teams: DraftTeam[]): Promise<void> => {
+    await setup('teams', {
+      teamIds: teams.map(t => t.teamId),
+      proxyTeamIds: teams.filter(t => t.allowProxy).map(t => t.teamId)
+    })
+  }
+  const reorder = (index: number, diff: number): void => {
+    if (board == null) return
+    const teams = [...board.teams]
+    const [moving] = teams.splice(index, 1)
+    teams.splice(index + diff, 0, moving)
+    run(async () => {
+      await saveTeams(teams)
+    })
+  }
+  const currentTeam = board?.teams.find(t => t.teamId === board.nextTeamId)
+  const canPick =
+    board?.state === 'live' &&
+    currentTeam != null &&
+    (currentTeam.managerId === userId || board.canAdmin)
+  const accepted = board?.picks.filter(p => p.undoneAt == null) ?? []
+  const advisory =
+    board == null
+      ? null
+      : editableRatingsMessage(
+          board.editableSources,
+          accepted.length > 0 || board.state !== 'setup'
+        )
+  const command = (label: string, action: string): React.ReactElement => (
+    <Button
+      compact
+      label={label}
+      kind={action === 'start' ? 'primary' : 'secondary'}
+      disabled={busy}
+      onPress={() => {
+        if (board != null)
+          setControl({
+            label,
+            action,
+            version: board.version,
+            ...(action === 'undo' ? { pickId: accepted.at(-1)?.id } : {})
+          })
+      }}
+    />
+  )
+  let content: React.ReactNode
+  if (recordId == null) {
+    content = (
+      <ScrollView contentContainerStyle={{ gap: 12 }}>
+        <UmpireHeading>Draft</UmpireHeading>
+        {list?.canAdmin === true && (
+          <Button
+            label="Create draft"
             onPress={() => {
-              onOpen(d.id)
+              run(async () => {
+                const g = await client.group({ kind: 'league', id: leagueId })
+                const choices = g.children.filter(c => c.kind === 'season')
+                setSeasons(choices)
+                setSeason(choices.length === 1 ? choices[0] : null)
+                setCreate({ id: randomUuid(), name: '' })
+              })
             }}
           />
-        ))}
-      </ListCard>
-      {items.length === 0 && error === '' && (
-        <Text style={s.hint}>No drafts yet.</Text>
+        )}
+        <ListCard>
+          {list?.drafts.map(d => (
+            <ListRow
+              key={d.id}
+              title={d.name}
+              badgeLabel={d.state}
+              onPress={() => {
+                onOpen(d.id)
+              }}
+            />
+          ))}
+        </ListCard>
+        {list?.drafts.length === 0 && (
+          <Text style={s.hint}>No drafts yet.</Text>
+        )}
+      </ScrollView>
+    )
+  } else if (board == null) {
+    content = <Text style={s.hint}>{error === '' ? 'Loading draft…' : ''}</Text>
+  } else if (
+    (section === 'teams' || section === 'players') &&
+    board.canAdmin &&
+    board.state === 'setup'
+  ) {
+    const team = section === 'teams'
+    content = (
+      <PoolSearch
+        client={client}
+        leagueId={leagueId}
+        seasonId={board.seasonId}
+        role={team ? 'team' : 'player'}
+        selectedIds={
+          team
+            ? board.teams.map(t => t.teamId)
+            : board.players.map(p => p.userId)
+        }
+        onBack={() => {
+          setSection(null)
+        }}
+        onAdd={async p => {
+          if (team)
+            await saveTeams([
+              ...board.teams,
+              {
+                name: p.name,
+                teamId: p.id,
+                managerId: null,
+                managerName: null,
+                allowProxy: false
+              }
+            ])
+          else await setup('addPlayer', { userId: p.id })
+        }}
+        onCreate={
+          team
+            ? undefined
+            : async name => {
+                await setup('addPlayer', { name })
+              }
+        }
+      />
+    )
+  } else if (
+    section === 'import' &&
+    board.canAdmin &&
+    board.state === 'setup'
+  ) {
+    content = (
+      <DraftImports
+        client={client}
+        board={board}
+        onDone={done}
+        onCancel={() => {
+          setSection(null)
+        }}
+      />
+    )
+  } else if (
+    section === 'metrics' &&
+    board.canAdmin &&
+    board.state === 'setup'
+  ) {
+    content = (
+      <DraftMetrics
+        board={board}
+        onSave={async mappings => {
+          await setup('mappings', { mappings })
+          setSection(null)
+        }}
+        onCancel={() => {
+          setSection(null)
+        }}
+      />
+    )
+  } else if (
+    (section === 'publish' || section === 'announce') &&
+    board.canAdmin
+  ) {
+    content = (
+      <DraftPublication
+        client={client}
+        board={board}
+        mode={section}
+        onDone={done}
+        onCancel={() => {
+          setSection(null)
+        }}
+      />
+    )
+  } else {
+    content = (
+      <ScrollView
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={{ gap: theme.rem(0.7) }}
+      >
+        <UmpireHeading>{board.name}</UmpireHeading>
+        <Text style={s.hint}>
+          {board.seasonName} · {board.state}
+        </Text>
+        {advisory != null && (
+          <View
+            style={{
+              backgroundColor: theme.cardBackgroundColor,
+              padding: theme.rem(0.65),
+              borderColor: theme.defaultBorderColor,
+              borderWidth: 1,
+              borderRadius: theme.rem(theme.radiusRem)
+            }}
+          >
+            <Text style={s.text}>{advisory}</Text>
+            {board.canAdmin &&
+              board.editableSources.map(a => (
+                <Button
+                  compact
+                  kind="text"
+                  key={a.id}
+                  label={'Review ' + a.name}
+                  onPress={() => {
+                    onAssessment(a.id)
+                  }}
+                />
+              ))}
+          </View>
+        )}
+        {board.state === 'setup' ? (
+          <>
+            <Text style={[s.text, s.tableHeading]}>Team order</Text>
+            <ListCard>
+              {board.teams.map((t, i) => (
+                <View key={t.teamId}>
+                  <ListRow
+                    title={i + 1 + '. ' + t.name}
+                    subtitle={
+                      t.managerName ??
+                      (t.allowProxy
+                        ? 'League admin proxy'
+                        : 'Missing Manager/Head Coach')
+                    }
+                  />
+                  {board.canAdmin && (
+                    <View style={s.row}>
+                      <Button
+                        kind="text"
+                        compact
+                        label="Move up"
+                        accessibilityLabel={'Move ' + t.name + ' up'}
+                        disabled={busy || i === 0}
+                        onPress={() => {
+                          reorder(i, -1)
+                        }}
+                      />
+                      <Button
+                        kind="text"
+                        compact
+                        label="Move down"
+                        accessibilityLabel={'Move ' + t.name + ' down'}
+                        disabled={busy || i === board.teams.length - 1}
+                        onPress={() => {
+                          reorder(i, 1)
+                        }}
+                      />
+                      <Button
+                        kind="text"
+                        compact
+                        label="Remove"
+                        accessibilityLabel={'Remove ' + t.name}
+                        onPress={() => {
+                          run(async () => {
+                            await saveTeams(
+                              board.teams.filter(v => v.teamId !== t.teamId)
+                            )
+                          })
+                        }}
+                      />
+                      {t.managerId == null && (
+                        <Button
+                          compact
+                          label={
+                            t.allowProxy ? 'Remove proxy' : 'Allow admin proxy'
+                          }
+                          onPress={() => {
+                            run(async () => {
+                              await saveTeams(
+                                board.teams.map(v =>
+                                  v.teamId === t.teamId
+                                    ? { ...v, allowProxy: !v.allowProxy }
+                                    : v
+                                )
+                              )
+                            })
+                          }}
+                        />
+                      )}
+                    </View>
+                  )}
+                </View>
+              ))}
+            </ListCard>
+            {board.teams.length > 0 && (
+              <Text style={s.hint}>
+                Pick order ·{' '}
+                {Array.from(
+                  {
+                    length: Math.min(
+                      board.players.length,
+                      board.teams.length * 2
+                    )
+                  },
+                  (_, i) => board.teams[i % board.teams.length].name
+                ).join(' → ')}
+              </Text>
+            )}
+            {board.canAdmin && (
+              <View style={s.row}>
+                <Button
+                  kind="secondary"
+                  label="Add teams"
+                  onPress={() => {
+                    setSection('teams')
+                  }}
+                />
+                <Button
+                  kind="secondary"
+                  label="Add from assessments"
+                  onPress={() => {
+                    setSection('import')
+                  }}
+                />
+                <Button
+                  kind="secondary"
+                  label="Add player manually"
+                  onPress={() => {
+                    setSection('players')
+                  }}
+                />
+                {board.metrics.length > 0 && (
+                  <Button
+                    kind="text"
+                    label="Map rating columns"
+                    onPress={() => {
+                      setSection('metrics')
+                    }}
+                  />
+                )}
+                {command('Start draft', 'start')}
+              </View>
+            )}
+          </>
+        ) : (
+          <>
+            {currentTeam != null && (
+              <UmpireHeading>
+                {currentTeam.name} · Pick {accepted.length + 1}
+              </UmpireHeading>
+            )}
+            {board.canAdmin && (
+              <View style={s.row}>
+                {board.state === 'live' && command('Pause draft', 'pause')}
+                {board.state === 'paused' && command('Resume draft', 'resume')}
+                {(board.state === 'live' || board.state === 'paused') &&
+                  command('Finish draft', 'finish')}
+                {accepted.length > 0 &&
+                  board.state !== 'published' &&
+                  command('Undo latest pick', 'undo')}
+                {board.state === 'finished' && (
+                  <Button
+                    testID="draft-review-publication"
+                    label="Review publication"
+                    onPress={() => {
+                      setSection('publish')
+                    }}
+                  />
+                )}
+                {board.state === 'published' && (
+                  <Button
+                    testID="draft-family-announcements"
+                    label="Family announcements"
+                    onPress={() => {
+                      setSection('announce')
+                    }}
+                  />
+                )}
+              </View>
+            )}
+          </>
+        )}
+        <Text style={[s.text, s.tableHeading]}>
+          Draft pool · {board.players.length}
+        </Text>
+        <DraftPool
+          board={board}
+          onRemove={
+            board.canAdmin && board.state === 'setup'
+              ? p => {
+                  run(async () => {
+                    await setup('removePlayer', { userId: p.userId })
+                  })
+                }
+              : undefined
+          }
+          onSelect={
+            canPick && currentTeam != null
+              ? p => {
+                  setPick({
+                    pickId: randomUuid(),
+                    version: board.version,
+                    teamId: currentTeam.teamId,
+                    playerId: p.userId,
+                    name: p.name,
+                    proxy: currentTeam.managerId !== userId
+                  })
+                }
+              : undefined
+          }
+        />
+        {board.picks.length > 0 && (
+          <>
+            <Text style={[s.text, s.tableHeading]}>Pick history</Text>
+            <ListCard>
+              {[...board.picks].reverse().map(p => (
+                <ListRow
+                  key={p.id}
+                  title={
+                    p.turn +
+                    '. ' +
+                    (board.players.find(r => r.userId === p.playerId)?.name ??
+                      'Player')
+                  }
+                  subtitle={board.teams.find(t => t.teamId === p.teamId)?.name}
+                  detail={
+                    p.undoneAt != null
+                      ? 'Undone'
+                      : p.proxy
+                        ? 'Confirmed by admin proxy'
+                        : 'Confirmed by Manager/Head Coach'
+                  }
+                />
+              ))}
+            </ListCard>
+          </>
+        )}
+      </ScrollView>
+    )
+  }
+  return (
+    <Screen scroll={false} contentStyle={{ flex: 1, gap: theme.rem(0.6) }}>
+      {error !== '' && (
+        <View>
+          <Text style={s.error}>{error}</Text>
+          <Button
+            compact
+            label="Refresh"
+            kind="text"
+            onPress={() => {
+              run(load)
+            }}
+          />
+        </View>
+      )}
+      {content}
+      {create != null && !chooseSeason && (
+        <PickerDialog
+          onClose={() => {
+            setCreate(null)
+          }}
+        >
+          <UmpireHeading>Create draft</UmpireHeading>
+          <TextField
+            label="Draft name"
+            value={create.name}
+            onChangeText={name => {
+              setCreate({ ...create, name })
+            }}
+          />
+          <Button
+            label={season?.name ?? 'Choose season'}
+            kind="secondary"
+            onPress={() => {
+              setChooseSeason(true)
+            }}
+          />
+          {seasons.length === 0 && (
+            <Text style={s.hint}>Add a season to this league first.</Text>
+          )}
+          {error !== '' && <Text style={s.error}>{error}</Text>}
+          <Button
+            label="Create"
+            disabled={season == null || create.name.trim() === ''}
+            busy={busy}
+            onPress={() => {
+              run(async () => {
+                const r = await api.create(
+                  leagueId,
+                  create.id,
+                  create.name,
+                  season!.id
+                )
+                setCreate(null)
+                onOpen(r.id)
+              })
+            }}
+          />
+          <Button
+            label="Cancel"
+            kind="text"
+            onPress={() => {
+              setCreate(null)
+            }}
+          />
+        </PickerDialog>
+      )}
+      {chooseSeason && (
+        <ChoiceSheet
+          title="Choose season"
+          choices={seasons.map(g => ({
+            label: g.name,
+            onPress: () => {
+              setSeason(g)
+            }
+          }))}
+          onClose={() => {
+            setChooseSeason(false)
+          }}
+        />
+      )}
+      {pick != null && board != null && (
+        <PickerDialog
+          onClose={() => {
+            setPick(null)
+          }}
+        >
+          <UmpireHeading>Confirm pick</UmpireHeading>
+          <Text style={s.text}>
+            {board.teams.find(t => t.teamId === pick.teamId)?.name} selects{' '}
+            {pick.name}.
+          </Text>
+          {pick.proxy && (
+            <Text style={s.hint}>
+              Confirm as the league administrator on this team’s behalf.
+            </Text>
+          )}
+          {error !== '' && <Text style={s.error}>{error}</Text>}
+          <Button
+            testID="draft-confirm-pick"
+            label={pick.proxy ? 'Confirm proxy pick' : 'Confirm pick'}
+            busy={busy}
+            onPress={() => {
+              run(async () => {
+                await api.pick(leagueId, board.id, pick)
+                setPick(null)
+                await load()
+              })
+            }}
+          />
+          <Button
+            label="Cancel"
+            kind="text"
+            onPress={() => {
+              setPick(null)
+            }}
+          />
+        </PickerDialog>
+      )}
+      {control != null && board != null && (
+        <PickerDialog
+          onClose={() => {
+            setControl(null)
+          }}
+        >
+          <UmpireHeading>{control.label}?</UmpireHeading>
+          {control.action === 'finish' && (
+            <Text style={s.text}>
+              {board.players.length - accepted.length} players remain available.
+            </Text>
+          )}
+          {error !== '' && <Text style={s.error}>{error}</Text>}
+          <Button
+            label={'Confirm ' + control.action}
+            busy={busy}
+            onPress={() => {
+              run(async () => {
+                await api.state(
+                  leagueId,
+                  board.id,
+                  control.version,
+                  control.action,
+                  control.pickId
+                )
+                setControl(null)
+                await load()
+              })
+            }}
+          />
+          <Button
+            label="Cancel"
+            kind="text"
+            onPress={() => {
+              setControl(null)
+            }}
+          />
+        </PickerDialog>
       )}
     </Screen>
   )
