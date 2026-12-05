@@ -9,6 +9,7 @@ import * as ReactNative from 'react-native'
 import { userIdOfGumbo } from '../../common/userId'
 import { HeaderSlotProvider } from '../components/headerSlot'
 import { NAV_BOTTOM_GAP } from '../components/navGeometry'
+import { SceneShownProvider } from '../components/sceneShown'
 import { ThemeProvider } from '../theme/ThemeContext'
 import type { PickedFile } from './chatFileTypes'
 import { ChatListScreen } from './ChatListScreen'
@@ -860,6 +861,83 @@ describe('chat review list return restoration', function () {
     await layout(pending.node, 320, 400)
     expect(pending.moves).deep.equals([240])
     expect(pending.node.scrollTop).equals(240)
+  })
+
+  it('restores a list remounted beneath another scene once Back reveals it, though its covered restore never landed', async function () {
+    const engine = new ReviewEngine()
+    const rows = Array.from({ length: 16 }, (_, index) =>
+      chat({
+        id: `cnv_covered_${index}`,
+        title: `Solstice ${index} Members`,
+        scopeName: `Solstice ${index}`
+      })
+    )
+    engine.refreshWork = Promise.resolve(rows)
+    const offsets: number[] = []
+    let capture: ChatListPositionCapture | undefined
+    // The chat list beneath a conversation, remounted there on the way back
+    // from that conversation's info, then shown by the next Back.
+    const scene = (shown: boolean): React.ReactElement => (
+      <SceneShownProvider value={shown}>
+        <HeaderSlotProvider headerHeight={48} onHandoff={() => {}}>
+          <ChatListScreen
+            engine={engine}
+            embedded
+            narrow
+            selectedVisible={false}
+            registerPositionCapture={read => {
+              capture = read
+              return () => {
+                if (capture === read) capture = undefined
+              }
+            }}
+            initialOffset={240}
+            onOffset={offset => offsets.push(offset)}
+            onOpen={() => {}}
+            onNewMessage={() => {}}
+          />
+        </HeaderSlotProvider>
+      </SceneShownProvider>
+    )
+    await render(scene(false))
+    const node = [...document.querySelectorAll<HTMLElement>('div')].find(
+      element => getComputedStyle(element).overflowY === 'auto'
+    )!
+    expect(node, 'Covered list scroll view').not.equals(undefined)
+    // Covered, the scroll command reaches the native scroller before the rows
+    // it was measured from: it stays at the top and reports no movement.
+    let landed = false
+    const moves: number[] = []
+    Object.defineProperties(node, {
+      scrollHeight: { configurable: true, value: 1800 },
+      clientHeight: { configurable: true, value: 400 }
+    })
+    node.scroll = options => {
+      const top = (options as ScrollToOptions).top ?? 0
+      moves.push(top)
+      if (landed) node.scrollTop = top
+    }
+    await layout(node, 320, 400)
+    await layout(node.firstElementChild as HTMLElement, 320, 1800)
+    expect(moves, 'Covered list asks for its place').deep.equals([240])
+    expect(node.scrollTop, 'The covered request did not land').equals(0)
+    // Back asks the covered list for its place before revealing it.
+    await act(async () => {
+      await capture?.()
+    })
+    expect(
+      offsets,
+      'An unrestored list must not save the top it is stuck at'
+    ).deep.equals([])
+    landed = true
+    await render(scene(true))
+    expect(moves, 'Revealed, the list asks again').deep.equals([240, 240])
+    expect(node.scrollTop).equals(240)
+    await act(async () => {
+      node.dispatchEvent(new window.Event('scroll', { bubbles: true }))
+      await wait(150)
+    })
+    expect(offsets.at(-1)).equals(240)
   })
 })
 
