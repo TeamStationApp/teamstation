@@ -1263,6 +1263,8 @@ export class ChatEngine {
       this.searchPagesDue = false
       const retry = this.retrySearchPages
       this.retrySearchPages = false
+      // Share lookup failures across rooms until the next import or Retry.
+      const identityFailures = new Map<string, unknown>()
       for (const state of [...this.memory.conversations.values()]) {
         if (
           state.searchMembershipPending === true ||
@@ -1355,7 +1357,8 @@ export class ChatEngine {
             ctx,
             state,
             pages,
-            () => current() && sameHead()
+            () => current() && sameHead(),
+            identityFailures
           )
           if (current()) {
             if (sameHead()) read.status = 'ready'

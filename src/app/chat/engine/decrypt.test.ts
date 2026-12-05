@@ -196,9 +196,9 @@ function signedPage(
   identityKeys: ReturnType<typeof newIdentityKey>,
   epochKey: Uint8Array,
   senderUserId = ctx.userId,
-  epoch = 1
+  epoch = 1,
+  room = 'cnv_test'
 ): (seq: number, body: string, targetId?: string) => ChatMessage {
-  const room = 'cnv_test'
   return (seq: number, body: string, targetId?: string): ChatMessage => {
     const id = newMessageId()
     const kind = targetId == null ? 'post' : 'edit'
@@ -576,6 +576,86 @@ describe('personal conversation rank on this device', () => {
 })
 
 describe('restoring readable chat pages from the local document store', () => {
+  it('shares a failed signing identity across saved rooms until Retry and rechecks forgotten identities', async () => {
+    const { ctx, state, room, engine, post } = await savedSearchChat()
+    const nextRoom = 'cnv_other'
+    const next = newConversationState({ ...state.summary, id: nextRoom })
+    next.epochsAfter = state.epochsAfter
+    next.epochs = state.epochs
+    ctx.memory.conversations.set(nextRoom, next)
+    const key = new Uint8Array(32).fill(7)
+    await ctx.keys.update(record => withEpochKey(record, nextRoom, 1, key))
+    const self = ctx.keys.record.identity!
+    const peer = userIdOfGumbo(2)
+    const peerKeys = newIdentityKey()
+    const peerPost = (id: string): ChatMessage => ({
+      ...signedPage(ctx, peerKeys, key, peer, 1, id)(3, 'Peer practice'),
+      senderIdentityId: 'cid_peer'
+    })
+    const first = [
+      post(1, 'Practice one'),
+      post(2, 'Practice two'),
+      peerPost(room)
+    ]
+    const later = [
+      signedPage(
+        ctx,
+        self.keys,
+        key,
+        ctx.userId,
+        1,
+        nextRoom
+      )(1, 'Later practice'),
+      peerPost(nextRoom)
+    ]
+    ctx.client.cachedChatMessages = async (_owner, id) => {
+      if (id === room) return first
+      // A safety-number change invalidates successful reads, even mid-import.
+      ctx.identities.forgetUser(peer)
+      return later
+    }
+    let offline = true
+    const reads: string[] = []
+    ctx.identities = new IdentityCache({
+      chatIdentity: async id => {
+        reads.push(id)
+        if (id === self.id && offline)
+          throw new HttpError('offline', 'Disconnected')
+        return {
+          id,
+          userId: id === self.id ? ctx.userId : peer,
+          publicKey: b64(
+            id === self.id ? self.keys.publicKey : peerKeys.publicKey
+          ),
+          createdAt: first[0].createdAt,
+          replacedAt: null
+        }
+      }
+    })
+    const hits = (): string[] =>
+      searchCachedChats(engine.chatSearchSource().conversations, 'practice')
+        .filter(hit => hit.kind === 'message')
+        .map(hit => hit.messageId)
+    try {
+      engine.prepareSearchMembers()
+      await engine.idle()
+      expect(reads).deep.equals([self.id, 'cid_peer', 'cid_peer'])
+      expect(hits()).to.have.members([first[2].id, later[1].id])
+      expect(engine.chatSearchSource().failed).equals(true)
+      offline = false
+      engine.prepareSearchMembers()
+      await engine.idle()
+      expect(reads).length(3)
+      engine.prepareSearchMembers(true)
+      await engine.idle()
+      expect(reads).deep.equals([self.id, 'cid_peer', 'cid_peer', self.id])
+      expect(hits()).to.have.members([...first, ...later].map(row => row.id))
+      expect(engine.chatSearchSource().failed).equals(false)
+    } finally {
+      engine.stop()
+    }
+  })
+
   it('reads missing epochs once per room, opens independent posts and retries the failed read on demand', async () => {
     const { ctx, state, room, engine, post } = await savedSearchChat()
     const identity = ctx.keys.record.identity!

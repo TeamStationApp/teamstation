@@ -418,7 +418,8 @@ export async function restoreSearchPages(
   ctx: EngineContext,
   state: ConversationState,
   pages: ChatMessage[],
-  current: () => boolean
+  current: () => boolean,
+  identityFailures = new Map<string, unknown>()
 ): Promise<void> {
   if (!current() || state.summary.hiddenBefore === undefined) return
   const toOpen: ChatMessage[] = []
@@ -460,7 +461,7 @@ export async function restoreSearchPages(
         epochs ??= syncEpochs(ctx, row.conversationId)
         await epochs
       }
-      const opened = await openEnvelope(ctx, state, row)
+      const opened = await openEnvelope(ctx, state, row, identityFailures)
       if (!current()) return
       if (previous !== state.envelopes.get(row.seq)) continue
       if (previous == null && row.kind === 'post')
