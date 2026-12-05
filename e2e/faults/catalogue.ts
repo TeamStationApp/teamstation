@@ -51,6 +51,12 @@ export const EXCUSED: Record<string, Record<string, string>> = {
     'no-audio':
       'No app-shell screen plays sound of its own: the game hero pauses and shows video, whose sound belongs to the playback category.'
   },
+  league: {
+    'frozen-video':
+      'Assessment entry, draft picks and roster placement have no video player or live picture.',
+    'no-audio':
+      'League assessors enter ratings and notes and coaches confirm picks without an audio track.'
+  },
   // People, roles, privacy and the stats tables.
   people: {
     'frozen-video':

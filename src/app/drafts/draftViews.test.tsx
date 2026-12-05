@@ -957,6 +957,55 @@ describe('league draft screens', () => {
     expect(text()).not.contains('Ratings can still change')
     expect(text()).not.contains('Confirm pick')
   })
+  it('blocks publication after a failed preview and loads a fresh review on retry', async () => {
+    const b = board()
+    let previews = 0
+    const commits: unknown[][] = []
+    const client = {
+      drafts: {
+        review: async () => {
+          previews++
+          if (previews === 1) throw Error('The roster preview is unavailable')
+          return {
+            version: 3,
+            token: 'refreshed',
+            unpicked: 1,
+            rows: [
+              {
+                pickId: 'one',
+                playerName: 'Ted Williams',
+                teamName: 'Comets',
+                status: 'add',
+                recipients: []
+              }
+            ]
+          }
+        },
+        confirmReview: async (...args: unknown[]) => {
+          commits.push(args)
+        }
+      }
+    } as unknown as TeamStationClient
+    close = await mountAssessment(
+      <DraftPublication
+        client={client}
+        mode="publish"
+        board={b}
+        onDone={async () => {}}
+        onCancel={() => {}}
+      />
+    )
+    expect(text()).contains('The roster preview is unavailable')
+    expect(text()).not.contains('Publish placements')
+    await click('Refresh review')
+    expect(text()).not.contains('The roster preview is unavailable')
+    expect(text()).contains('Ted Williams')
+    await click('Publish placements')
+    expect(commits).length(0)
+    await click('Confirm publication')
+    expect(commits).deep.eq([['league', 'draft', 'publish', 3, 'refreshed']])
+    expect(previews).eq(2)
+  })
   it('sends only the reviewed token after explicit confirmation and disables a fully delivered family batch', async () => {
     const b = board()
     const calls: unknown[][] = []

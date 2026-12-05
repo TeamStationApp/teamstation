@@ -1,11 +1,31 @@
 import { expect } from 'chai'
 
-import { defineHarness, type HarnessContext } from '../../../core/spec'
+import {
+  defineHarness,
+  type HarnessContext,
+  type WebSession
+} from '../../../core/spec'
 import { assessmentDay } from '../../../rigs/league/assessmentDay'
 import { seedRoom } from '../../../rigs/league/draftRoom'
+import { atRest, wheelNow } from '../../../rigs/league/entryMotion'
 import { insert, stackSql } from '../../../rigs/umpires/seed'
 import { NARROW, signedIn, WIDE } from '../../../rigs/umpires/session'
 import { until } from '../../../rigs/umpires/web'
+
+/** Switches on an assessment in Add from assessments, and waits for it. */
+async function switchOnSource(web: WebSession, name: string): Promise<void> {
+  const css = 'input[role="switch"][aria-label="Use ' + name + '"]'
+  await web.m.tapOn({ css, timeout: 15000 })
+  await until(
+    web,
+    (selector: string) => {
+      const node = document.querySelector<HTMLInputElement>(selector)
+      if (node === null) return false
+      return node.checked
+    },
+    css
+  )
+}
 
 /** The manager sees the same warning as the administrator on an independently
  * signed-in phone-width client. The existing roster remains effective throughout. */
@@ -37,8 +57,8 @@ async function publish(ctx: HarnessContext): Promise<void> {
   const tap = async (text: string): Promise<void> =>
     await admin.m.tapOn({ text, timeout: 12000 })
   await tap('Add from assessments')
-  await tap('Saturday tryouts')
-  await tap('Sunday tryouts')
+  await switchOnSource(admin, 'Saturday tryouts')
+  await switchOnSource(admin, 'Sunday tryouts')
   await tap('Preview players')
   await admin.m.assertVisible({ text: '1 unique players.*|1 unique player.*' })
   await tap('Import 1 players?')
@@ -106,7 +126,7 @@ async function liveSource(ctx: HarnessContext): Promise<void> {
   const tap = async (text: string): Promise<void> =>
     await admin.m.tapOn({ text, timeout: 15000 })
   await tap('Add from assessments')
-  await tap('Fresh readings')
+  await switchOnSource(admin, 'Fresh readings')
   await tap('Preview players')
   await tap('Import 1 player')
   await tap('Start draft')
@@ -128,11 +148,15 @@ async function liveSource(ctx: HarnessContext): Promise<void> {
   await assessor.m.tapOn({ css: 'input[aria-label="Enter rating"]' })
   await assessor.m.inputText({ text: '4' })
   await assessor.m.tapOn({ text: '^Done$' })
-  await assessor.m.assertVisible({ text: 'Saved' })
-  await manager.m.assertVisible({
-    text: 'Throwing · 4 · 1 contributors?',
-    timeout: 20000
-  })
+  // "Saved" fades after two seconds; the wheel keeps the reading, and the
+  // manager's board below shows it saved.
+  await atRest(assessor, 'Throwing', 'Billy Lee')
+  expect((await wheelNow(assessor, 'Throwing', 'Billy Lee')).text).eq('4')
+  await ctx.checkpoint(
+    'current-source-reading',
+    { expect: [{ text: 'Throwing · 4 · 1 contributors?', timeout: 20000 }] },
+    manager.m
+  )
   await manager.m.assertVisible({ text: '^Throwing · 4$' })
   await manager.m.tapOn({ text: '^Done$' })
   await tap('Review Fresh readings')
@@ -174,7 +198,7 @@ export default defineHarness({
   costUsd: 0,
   minutes: 4,
   guards: [],
-  faults: [],
+  faults: ['socket-drop'],
   manual: false,
   scenarios: {
     'manager-to-family': publish,

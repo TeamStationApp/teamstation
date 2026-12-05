@@ -231,6 +231,10 @@ A failure answers 503 with the code `internal`, as a real server failure does. A
 - **`held(gateId)`, not clocks.** Audit rows carry the stack's clock as `stackAt`, for the record only. To prove an action happened while a request was still held, read `held(gateId)` right after the action, or, when the request may be claimed after it, check the audit has no settlement for the gate yet. Never compare a row's time with `Date.now()`.
 - **Clear in `finally`.** A scenario clears in its `finally` too; a second `clear` sends nothing, and the audit still answers the cleared gates' rows.
 
+## Assessment and draft coverage
+
+`npm run coverage.assessmentsDraft -- unit` measures the unit tests of the lines this branch changes since it left `develop`, and fails under 90%. `-- combined` adds the integration tier and holds each changed production file and the total to 95%.
+
 ## Phone tab bar
 
 `npm run coverage.tabBar` measures JavaScript unit tests and the hosted tab-bar XCTest suite. Set `TS_TAB_IOS` to your task simulator, or pass `-- --js-only` for the JavaScript gate. Each changed production file and the total must reach 90% in unit tests and 95% after combining measured counters. A unit run reaching both thresholds needs no additional fixture.
