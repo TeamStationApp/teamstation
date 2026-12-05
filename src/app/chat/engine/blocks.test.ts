@@ -1115,6 +1115,7 @@ describe('web chat member visibility across updates', () => {
   it('keeps a membership-hinted conversation hidden when SQLite has its old list and the connection fails after reading blocks', async () => {
     const f = fixture(true)
     const [room] = await f.client.chatConversations()
+    const resumeList = deferred<boolean>()
     let offlineList = false
     const requests: string[] = []
     const client = testCachingClient({
@@ -1128,7 +1129,10 @@ describe('web chat member visibility across updates', () => {
               : url.url
         requests.push(path)
         if (path.endsWith('/blocks')) return new Response('[]')
-        if (offlineList) throw new TypeError('Offline')
+        if (offlineList) {
+          await resumeList.promise
+          throw new TypeError('Offline')
+        }
         return new Response(JSON.stringify([room]))
       }
     })
@@ -1144,10 +1148,30 @@ describe('web chat member visibility across updates', () => {
     try {
       await f.engine.refresh()
       expect(f.engine.chatSearchSource().conversations).length(1)
+      const state = f.memory.state(room.id)!
+      const post = { ...envelope(1, peer), ciphertext: 'cached' }
+      state.searchOnly = new Set([post.seq])
+      state.envelopes.set(post.seq, post)
+      state.opened.set(post.id, {
+        status: 'ok',
+        replacedIdentity: false,
+        content: {
+          type: 'text',
+          body: 'Earlier practice',
+          mentions: [],
+          attachments: []
+        }
+      })
+      f.engine.revealCachedSearchMessage(room.id, post.id)
+      const bodies = (): string[] | undefined =>
+        f.engine.view(room.id)?.messages.map(row => row.body)
+      expect(bodies()).deep.equals(['Earlier practice'])
       offlineList = true
       requests.length = 0
       holder.hint({ type: 'chat', conversationId: room.id, kind: 'members' })
       expect(f.engine.chatSearchSource().conversations).deep.equals([])
+      expect(bodies()).equals(undefined)
+      resumeList.resolve(true)
       await f.engine.idle()
       expect(requests.map(path => path.split('/').at(-1))).deep.equals([
         'blocks',
@@ -1157,10 +1181,13 @@ describe('web chat member visibility across updates', () => {
         (await client.chatConversations()).map(chat => chat.id)
       ).deep.equals([room.id])
       expect(f.engine.chatSearchSource().conversations).deep.equals([])
+      expect(bodies()).equals(undefined)
       offlineList = false
       await f.engine.refresh()
       expect(f.engine.chatSearchSource().conversations).length(1)
+      expect(bodies()).deep.equals(['Earlier practice'])
     } finally {
+      resumeList.resolve(true)
       f.engine.stop()
     }
   })

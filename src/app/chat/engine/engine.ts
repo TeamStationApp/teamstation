@@ -1747,10 +1747,14 @@ export class ChatEngine {
     return view
   }
 
-  /** A chat as last read, or undefined when it is not in the list. */
+  /** The readable view. A historical search window needs confirmed membership. */
   view(conversationId: string): ConversationView | undefined {
     const state = this.memory.state(conversationId)
-    if (state == null) return undefined
+    if (
+      state == null ||
+      (state.searchWindow != null && state.searchMembershipPending === true)
+    )
+      return undefined
     const record = this.context?.keys.record
     const members = state.members ?? []
     const names = new Map(
