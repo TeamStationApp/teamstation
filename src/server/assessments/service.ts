@@ -1,9 +1,12 @@
+import { randomUUID } from 'node:crypto'
+
 import { type Kysely, sql, type Transaction } from 'kysely'
 
 import {
   entryDefinition,
   numericRating,
   type RatingDefinition,
+  ratingOrigin,
   validateRubric,
   validReading
 } from '../../common/assessmentRubric'
@@ -38,7 +41,11 @@ export function requestBody(value: unknown): Record<string, unknown> {
   return value
 }
 
-function ratingsOf(value: unknown): RatingDefinition[] {
+function ratingsOf(
+  value: unknown,
+  assessmentId: string,
+  previous: RatingDefinition[]
+): RatingDefinition[] {
   if (!Array.isArray(value) || value.length > 26)
     throw badRequest('Use up to 26 ratings, A–Z')
   return value.map((raw: unknown) => {
@@ -54,9 +61,11 @@ function ratingsOf(value: unknown): RatingDefinition[] {
       !['integer', 'decimal', 'text', 'formula'].includes(String(raw.type))
     )
       throw badRequest('Invalid rating definition')
+    const prior = previous.find(row => row.id === raw.id)
     const type = raw.type as RatingDefinition['type']
     const row: RatingDefinition = {
       id: raw.id,
+      origin: prior == null ? randomUUID() : ratingOrigin(assessmentId, prior),
       letter: raw.letter,
       name: raw.name.trim(),
       description: raw.description,
@@ -120,7 +129,11 @@ export async function createAssessment(
         id,
         league_id: leagueId,
         name,
-        rubric: JSON.stringify(ratingsOf(source?.rubric ?? []))
+        rubric: JSON.stringify(
+          source == null
+            ? []
+            : ratingsOf(source.rubric, source.id, source.rubric)
+        )
       })
       .execute()
     if (source != null) {
@@ -229,7 +242,7 @@ export async function saveRubric(
         throw conflict(
           'The first entry locked this rubric. Duplicate the setup to revise it.'
         )
-      const rows = ratingsOf(data.ratings)
+      const rows = ratingsOf(data.ratings, a.id, a.rubric)
       checkRubric(rows, a.rubric, a.state !== 'setup')
       if (a.state !== 'setup') {
         const previous = new Map(a.rubric.map(row => [row.id, row]))

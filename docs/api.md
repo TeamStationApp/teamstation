@@ -433,3 +433,11 @@ After fresh segments exist, retain the upgraded server when rolling back a
 feature flag. Older clients retaining keys continue verifying and reading
 messages; cross-segment recovery requires upgraded granting and receiving
 clients. Recoverability depends on an authorized device retaining old keys.
+
+### Reviewing assessment definitions
+
+A rating ID belongs to one assessment. Creating a rating assigns a server-owned
+origin. Copy a setup with `copyFrom` to retain its ratings’ origins. An edit keeps
+the origin of each retained rating ID. A removed rating added again gets a new
+origin. Independently created fields, including older fields with no recorded
+common origin, stay separate in a draft until an administrator maps them.
