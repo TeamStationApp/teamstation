@@ -504,23 +504,30 @@ export async function openPending(
     state.summary.memberCount > 2
       ? (state.pendingMentions ??= new Map())
       : undefined
-  for (const envelope of state.envelopes.values()) {
-    let next = state.opened.get(envelope.id)
-    if (next == null || next.status === 'locked' || next.status === 'lost') {
-      const was = next?.status
-      next = await openEnvelope(ctx, state, envelope)
-      if (was !== next.status) changed += 1
-      if (state.envelopes.get(envelope.seq) !== envelope) continue
-      state.opened.set(envelope.id, next)
+  let complete = false
+  try {
+    for (const envelope of state.envelopes.values()) {
+      let next = state.opened.get(envelope.id)
+      if (next == null || next.status === 'locked' || next.status === 'lost') {
+        const was = next?.status
+        next = await openEnvelope(ctx, state, envelope)
+        if (was !== next.status) changed += 1
+        if (state.envelopes.get(envelope.seq) !== envelope) continue
+        state.opened.set(envelope.id, next)
+      }
+      if (mentions != null) observeMention(ctx, mentions, envelope, next)
     }
-    if (mentions != null) observeMention(ctx, mentions, envelope, next)
-  }
-  if (mentions != null && mentions.size > 0) {
-    const work = flushMentions(ctx, state).catch((error: unknown) => {
-      ctx.memory.emit({ type: 'error', error })
-    })
-    if (ctx.detach != null) ctx.detach(work)
-    else await work
+    complete = true
+  } finally {
+    if (mentions != null && mentions.size > 0) {
+      const work = flushMentions(ctx, state).catch((error: unknown) => {
+        ctx.memory.emit({ type: 'error', error })
+      })
+      // If another envelope failed, finish saving earlier verified mentions
+      // before the reader reports the error and its caller can leave the chat.
+      if (complete && ctx.detach != null) ctx.detach(work)
+      else await work
+    }
   }
   return changed
 }
