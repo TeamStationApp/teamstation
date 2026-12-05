@@ -3,7 +3,15 @@ import type {
   OnViewableItemsChangedInfo,
   ViewabilityConfig
 } from '@legendapp/list/react-native'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import {
+  createElement,
+  Fragment,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState
+} from 'react'
 import { useWindowDimensions } from 'react-native'
 
 import type { PagedListProps } from './pagedListProps'
@@ -144,6 +152,7 @@ export interface PagedFollow<T> {
     ListHeaderComponent: PagedListProps<T>['header']
     ListFooterComponent: PagedListProps<T>['footer']
     ListEmptyComponent: PagedListProps<T>['empty']
+    ItemSeparatorComponent: PagedListProps<T>['separator']
     maintainVisibleContentPosition: typeof NO_POSITION_KEEPING
     recycleItems: false
     onEndReached: (() => void) | undefined
@@ -308,6 +317,26 @@ export function usePagedFollow<T>(
 
   // Stable, or Legend List would work out its pinned rows on every render.
   const keyExtractor = useCallback((item: T) => latest.current.keyOf(item), [])
+  // A grid (a wide window's) lays a line out as tall as its tallest cell, and
+  // Legend List leaves the separator off its last `numColumns` items rather
+  // than its last line, so a short last line would take the gap from cells
+  // above it: there each cell above the last line keeps its gap below it,
+  // and the last line ends the list. A phone's list is one column, and its
+  // gap is between rows alone.
+  const gridGap = (numColumns ?? 1) > 1 ? props.separator : undefined
+  const columns = numColumns ?? 1
+  const lastLine =
+    data.length -
+    (data.length % columns === 0 ? columns : data.length % columns)
+  // A mounted row is drawn again only for a new item or `extraData`: a list
+  // that turns into a grid, or back, or a grid whose last line moves as rows
+  // land, draws its rows again with their gaps. A list of one column keeps
+  // its rows as they are when rows land.
+  const gridLastLine = gridGap == null ? undefined : lastLine
+  const drawWith = useMemo(
+    () => ({ extraData, grid: gridGap != null, lastLine: gridLastLine }),
+    [extraData, gridGap, gridLastLine]
+  )
   const window = useWindowDimensions()
   const screenOfRows =
     Math.ceil(window.height / estimatedItemSize) * (numColumns ?? 1)
@@ -316,16 +345,27 @@ export function usePagedFollow<T>(
     legend: {
       ref: list,
       data,
-      extraData,
+      extraData: drawWith,
       numColumns,
       estimatedItemSize,
       keyExtractor,
-      renderItem: ({ item, index }) => renderItem(item, index),
+      renderItem: ({ item, index }) => {
+        const row = renderItem(item, index)
+        return gridGap == null || row == null || index >= lastLine
+          ? row
+          : createElement(
+              Fragment,
+              null,
+              row,
+              createElement(gridGap, { leadingItem: item })
+            )
+      },
       alwaysRender: { top: screenOfRows, keys: alwaysRenderKeys },
       dataVersion: pinned.current.version,
       ListHeaderComponent: props.header,
       ListFooterComponent: props.footer,
       ListEmptyComponent: props.empty,
+      ItemSeparatorComponent: gridGap == null ? props.separator : undefined,
       maintainVisibleContentPosition: NO_POSITION_KEEPING,
       recycleItems: false,
       // An edge heard with nothing to act on it would latch Legend List's

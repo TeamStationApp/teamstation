@@ -30,6 +30,7 @@ import {
   useHeaderSlot,
   usePaneWidth
 } from '../components'
+import { listGap } from '../components/listGap'
 import { PagedList } from '../components/PagedList'
 import { PagedListEmpty, PagedListEnd } from '../components/PagedListEnd'
 import {
@@ -94,6 +95,8 @@ const WHEN_TABS = [
 
 /** A row's height before it has been measured, as each list draws them. */
 const ROW_HEIGHT = { schedule: 140, videos: 130 }
+/** A list's space between its cards; the page ends at its last card. */
+const ROW_GAP = listGap(theme => theme.spaceSmRem)
 
 const gameId = (game: SeasonGame): string => game.id
 const itemKey = keyWithSponsored(gameId)
@@ -333,7 +336,6 @@ export function GamesFeedScreen(
             offline={offline}
             onOpenGame={open}
           />
-          <View />
         </PinnedContent>
       </TabPages>
       {mode === 'schedule' && <PinnedSpacer part={pinned.spacer} />}
@@ -406,6 +408,7 @@ function GameCards(props: {
         extraData={extraData}
         numColumns={columns}
         estimatedItemSize={ROW_HEIGHT[mode]}
+        separator={ROW_GAP}
         onViewableKeys={rowViews}
         // A list that could not be read says so above, and does not spin.
         empty={
@@ -453,7 +456,7 @@ const GameCardRow = memo(function GameCardRow(props: {
   const options =
     listed == null || !unplayable ? listed : { ...listed, autoPlay: false }
   return (
-    <View style={styles.cell}>
+    <View style={styles.cell} testID="games-feed-cell">
       <Card>
         {mode === 'schedule' ? (
           <ScheduleRow
@@ -538,8 +541,7 @@ const getStyles = cacheStyles((theme: Theme) => ({
     marginHorizontal: theme.rem(-theme.spaceXsRem)
   },
   cell: {
-    paddingHorizontal: theme.rem(theme.spaceXsRem),
-    paddingBottom: theme.rem(theme.spaceSmRem)
+    paddingHorizontal: theme.rem(theme.spaceXsRem)
   },
   headerTitle: {
     color: theme.headerTextColor,

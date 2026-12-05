@@ -63,6 +63,7 @@ import {
 import { AddEventCard } from '../components/AddEventCard'
 import { ChoiceSheet } from '../components/ChoiceSheet'
 import { FollowButton } from '../components/FollowButton'
+import { listGap } from '../components/listGap'
 import { PagedList } from '../components/PagedList'
 import {
   PagedListEmpty,
@@ -123,6 +124,8 @@ const VIDEOS_OPEN: GamesPageQuery = { hasVideo: true }
 
 /** A row's height before it has been measured, as each list draws them. */
 const ROW_HEIGHT = { schedule: 150, videos: 130 }
+/** A list's space between its cards; the page ends at its last card. */
+const ROW_GAP = listGap(theme => theme.spaceMdRem)
 
 const gameId = (game: GameSummary): string => game.id
 const scheduleKey = keyWithSponsored(gameId)
@@ -958,14 +961,13 @@ export function ScheduleRows(props: {
   const renderRow = useCallback(
     (game: WithSponsored<GameSummary>) =>
       isSponsored(game) ? (
-        <View style={styles.row} testID="sponsored-row-cell">
+        <View testID="sponsored-row-cell">
           <SponsoredScheduleRow {...game.row} tracked={game.row} />
         </View>
       ) : (
         <ActiveView
           testID="scheduleGame"
           ref={game.id === anchorId ? nextRowRef : undefined}
-          style={styles.row}
         >
           {nonMemberView ? (
             // Visitors can open every published game without receiving
@@ -988,16 +990,7 @@ export function ScheduleRows(props: {
           )}
         </ActiveView>
       ),
-    [
-      anchorId,
-      answered,
-      client,
-      nextRowRef,
-      nonMemberView,
-      onOpen,
-      styles.row,
-      teamId
-    ]
+    [anchorId, answered, client, nextRowRef, nonMemberView, onOpen, teamId]
   )
   const extraData = useMemo(
     () => ({ anchorId, nonMemberView }),
@@ -1014,6 +1007,7 @@ export function ScheduleRows(props: {
       renderItem={renderRow}
       extraData={extraData}
       estimatedItemSize={ROW_HEIGHT.schedule}
+      separator={ROW_GAP}
       alwaysRenderKeys={alwaysRenderKeys}
       anchorKey={anchorId}
       onAnchorPosition={anchorMoved}
@@ -1033,7 +1027,9 @@ export function ScheduleRows(props: {
         <>
           <PagedListEnd list={list} />
           {onCreateGame != null && (
-            <AddEventCard variant="game" onPress={onCreateGame} />
+            <View style={items.length > 0 ? styles.afterRows : undefined}>
+              <AddEventCard variant="game" onPress={onCreateGame} />
+            </View>
           )}
         </>
       }
@@ -1058,10 +1054,9 @@ function VideoRows(props: {
 }): React.ReactElement {
   const { list, teamId, nonMemberView, onOpen, onRetry } = props
   const { rows, loadMore } = list
-  const styles = getStyles(useTheme())
   const renderRow = useCallback(
     (game: GameSummary) => (
-      <View style={styles.row}>
+      <View>
         <GameCard
           game={game}
           mode="videos"
@@ -1071,7 +1066,7 @@ function VideoRows(props: {
         />
       </View>
     ),
-    [nonMemberView, onOpen, styles.row, teamId]
+    [nonMemberView, onOpen, teamId]
   )
   return (
     <PagedList
@@ -1080,6 +1075,7 @@ function VideoRows(props: {
       renderItem={renderRow}
       extraData={nonMemberView}
       estimatedItemSize={ROW_HEIGHT.videos}
+      separator={ROW_GAP}
       empty={
         <PagedListEmpty
           list={list}
@@ -1337,9 +1333,9 @@ const getStyles = cacheStyles((theme: Theme) => ({
   section: {
     gap: theme.rem(theme.spaceMdRem)
   },
-  // A list's rows are placed one by one, so its gap is on each of them.
-  row: {
-    paddingBottom: theme.rem(theme.spaceMdRem)
+  // What follows a list keeps the list's gap from its last card.
+  afterRows: {
+    marginTop: theme.rem(theme.spaceMdRem)
   },
   identity: {
     gap: theme.rem(theme.spaceMdRem)
