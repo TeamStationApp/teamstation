@@ -4,6 +4,7 @@ import { navTab } from '../../../src/test/navTab.e2e'
 import { launchAppFresh } from '../../core/cloudPhone'
 import type { FixtureAccount } from '../../core/fixtures'
 import type { HarnessContext } from '../../core/spec'
+import { STILL_MS } from '../../core/typeInto'
 import { appLink, pointAtStack } from '../app/pointAtStack'
 import type { Scorer } from '../scoring/scorerSheets'
 
@@ -48,6 +49,32 @@ export function label(node: Node): string {
 }
 
 const isButton = (n: Node): boolean => (n.type ?? '').includes('Button')
+
+/**
+ * Whether one read of the screen shows the keyboard wholly on a screen
+ * `screenHeight` tall and `node` wholly above it. A read soon after the
+ * keyboard opens can still give a sheet's frames from before the keyboard
+ * lifted it, with the keyboard still sliding in below, and a press there
+ * lands on a key (#539).
+ */
+export function clearOfKeyboard(
+  nodes: Node[],
+  node: Node,
+  screenHeight: number
+): boolean {
+  const keyboard = nodes.find(n => n.type === 'Keyboard')?.bounds
+  const b = node.bounds
+  return (
+    keyboard != null &&
+    b != null &&
+    keyboard.y + keyboard.height <= screenHeight &&
+    b.y + b.height <= keyboard.y
+  )
+}
+
+/** Where a read places `node` and the keyboard, to compare reads by. */
+const keyboardFrames = (nodes: Node[], node: Node): string =>
+  JSON.stringify([node.bounds, nodes.find(n => n.type === 'Keyboard')?.bounds])
 
 const pause = async (ms: number): Promise<void> => {
   await new Promise(resolve => setTimeout(resolve, ms))
@@ -131,6 +158,39 @@ export class OfflinePhone {
     do {
       const found = await this.find(re, where).catch(() => undefined)
       if (found != null) return found
+      await pause(400)
+    } while (Date.now() < end)
+    return undefined
+  }
+
+  /**
+   * A match that has settled above the keyboard: a read shows the keyboard
+   * wholly on screen and the match wholly above it (clearOfKeyboard), with
+   * both frames as a read at least `stillMs` before gave them. A sheet the
+   * keyboard lifts can lag it, so one read of each is not enough (#539).
+   * Undefined if none settles in time.
+   */
+  async waitAboveKeyboard(
+    re: RegExp,
+    timeout = 30000,
+    stillMs = STILL_MS
+  ): Promise<Node | undefined> {
+    const end = Date.now() + timeout
+    // The first read that gave the frames the latest read gives.
+    let since: { frames: string; at: number } | undefined
+    do {
+      const at = Date.now()
+      const nodes = await this.nodes().catch(() => [] as Node[])
+      const found = nodes.find(
+        n =>
+          (re.test(label(n)) || re.test(n.id ?? '')) &&
+          this.onScreen(n) &&
+          clearOfKeyboard(nodes, n, this.screen.height)
+      )
+      const frames = found == null ? undefined : keyboardFrames(nodes, found)
+      if (frames == null) since = undefined
+      else if (since?.frames !== frames) since = { frames, at }
+      else if (found != null && at - since.at >= stillMs) return found
       await pause(400)
     } while (Date.now() < end)
     return undefined
