@@ -201,6 +201,44 @@ describe('assessment API decisions with independent database replies', () => {
     )
   })
 
+  it('preserves the original participant when a league admin re-adds a merged identity or edits its tryout number', async () => {
+    const steps = (id: string): QueryStep[] => [
+      lock,
+      row,
+      [
+        'with recursive up',
+        ['runner', 'before'].map(alias => ({
+          start: id,
+          survivor: 'runner',
+          id: alias
+        }))
+      ],
+      ['own_teams', []],
+      selected,
+      ['from "assessment_players"', [{ user_id: 'before', number: 9 }]]
+    ]
+    await write('PUT', '/players/runner', { version: 5, number: 9 }, [
+      ...steps('runner'),
+      changed
+    ])
+    await withQueryReplies(steps('runner'), async db => {
+      await assert.rejects(
+        request(db, 'PUT', url + '/players/runner', { version: 5, number: 7 }),
+        /different tryout number/
+      )
+    })
+    await write('PUT', '/players/before', { version: 5, number: 7 }, [
+      ...steps('before'),
+      ['from "assessment_players"', []],
+      [
+        'insert into "assessment_players"',
+        [],
+        q => expect(q.parameters).includes('before')
+      ],
+      changed
+    ])
+  })
+
   it('verifies candidates, preserves occupied numbers and removes unused registrations', async () => {
     await write('PUT', '/assessors/new', { version: 5 }, [
       lock,
@@ -212,6 +250,10 @@ describe('assessment API decisions with independent database replies', () => {
     await write('PUT', '/players/runner', { version: 5, number: 1 }, [
       lock,
       row,
+      [
+        'with recursive up',
+        [{ start: 'runner', survivor: 'runner', id: 'runner' }]
+      ],
       ['own_teams', []],
       [
         'from "users"',

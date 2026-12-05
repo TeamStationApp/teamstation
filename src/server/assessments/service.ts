@@ -8,8 +8,10 @@ import {
 } from '../../common/assessmentRubric'
 import { badRequest, conflict, forbidden, notFound } from '../../common/errors'
 import { isRecord } from '../../common/groupCreation'
+import { onePerson } from '../admin/people'
 import type { Actor } from '../auth/sessions'
 import { lockKeys, lockKeysShared } from '../db/advisoryLocks'
+import { anyOf } from '../db/anyOf'
 import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
 import { currentActor, requireGroupAdmin } from '../groups/rights'
@@ -312,10 +314,11 @@ export async function changeParticipant(
         .execute()
       return
     }
+    const player = kind === 'players' ? await onePerson(trx, userId) : undefined
     const user = await trx
       .selectFrom('users')
       .select('id')
-      .where('id', '=', userId)
+      .where('id', '=', player?.userId ?? userId)
       .where(
         kind === 'players'
           ? await eligiblePoolPlayer(trx, actor, leagueId)
@@ -323,8 +326,26 @@ export async function changeParticipant(
       )
       .executeTakeFirst()
     if (user == null) throw badRequest('Choose an eligible participant')
-    if (kind === 'players') {
-      await savePoolPlayer(trx, id, userId, tryoutNumber(data.number))
+    if (player != null) {
+      const number = tryoutNumber(data.number)
+      let participantId = player.userId
+      if (player.userIds.length > 1) {
+        const existing = await trx
+          .selectFrom('assessment_players')
+          .select(['user_id', 'number'])
+          .where('assessment_id', '=', id)
+          .where('user_id', '=', anyOf(player.userIds))
+          .execute()
+        if (existing.some(p => p.user_id === userId)) {
+          // An explicit edit of the original participant keeps its readings.
+          participantId = userId
+        } else if (existing.length > 0) {
+          if (number != null && !existing.some(p => p.number === number))
+            throw conflict('This player already has a different tryout number')
+          return
+        }
+      }
+      await savePoolPlayer(trx, id, participantId, number)
     } else {
       await trx
         .insertInto('assessment_assessors')
