@@ -84,7 +84,7 @@ export function UmpireLeaderboardView({
       <Text style={s.text}>{symbol}</Text>
     )
   return (
-    <View style={s.page}>
+    <View style={s.listPage}>
       {(['completed', 'scheduled'] as const).map(kind => (
         <View key={kind}>
           <SectionHeader

@@ -461,13 +461,18 @@ export function HomeScreen(props: HomeScreenProps): React.ReactElement {
       'Create a season or tournament with a game schedule for selected teams. A season is a time-scoped duration of games such as Spring 2027, Fall 2026, or 2026 Labor Day Classic. Seasons can be standalone or managed by a league.',
     team: 'A team is a collection of coaches, staff, and players that can stand alone, be added to a season, and be managed by staff of the team, its parent seasons, or its parent league.'
   }
-  const creationCards = (kinds: readonly GroupKind[]): React.ReactElement => (
+  // At the top of an empty Home they keep their room from what follows; at
+  // the page's end nothing follows them.
+  const creationCards = (
+    kinds: readonly GroupKind[],
+    atTop: boolean
+  ): React.ReactElement => (
     <View
       style={{
         flexDirection: 'row',
         flexWrap: 'wrap',
         gap: 16,
-        marginBottom: 20
+        marginBottom: atTop ? 20 : 0
       }}
     >
       {kinds.map(kind => (
@@ -485,7 +490,7 @@ export function HomeScreen(props: HomeScreenProps): React.ReactElement {
     <Screen>
       {error != null && <Text style={styles.error}>{error}</Text>}
       {recentError != null && <Text style={styles.error}>{recentError}</Text>}
-      {showEmptyHero && creationCards(missingKinds)}
+      {showEmptyHero && creationCards(missingKinds, true)}
       {live.length > 0 && !offline && (
         <View style={styles.section}>
           <SectionHeader title="Live now" />
@@ -792,7 +797,7 @@ export function HomeScreen(props: HomeScreenProps): React.ReactElement {
       {canCreate &&
         !showEmptyHero &&
         missingKinds.length > 0 &&
-        creationCards(missingKinds)}
+        creationCards(missingKinds, false)}
     </Screen>
   )
 }

@@ -337,7 +337,7 @@ export function SponsorLogosScreen({
 }
 
 const getStyles = cacheStyles((theme: Theme) => ({
-  page: { gap: theme.rem(1), paddingVertical: theme.rem(1) },
+  page: { gap: theme.rem(1), paddingTop: theme.rem(1) },
   title: {
     color: theme.primaryTextColor,
     fontFamily: theme.boldTextFont,

@@ -593,6 +593,28 @@ describe('the home screen', function () {
     expect(text()).not.includes('RECENT GAME')
   })
 
+  it('keeps an empty Home’s creation cards their room at the top, and ends a page with them', async function () {
+    const cardsRow = (): HTMLElement | undefined =>
+      [...document.querySelectorAll<HTMLElement>('div')].find(
+        node =>
+          getComputedStyle(node).flexWrap === 'wrap' &&
+          (node.textContent ?? '').includes('Create League')
+      )
+    // All three kinds missing: the hero at the top, its room below it kept.
+    await mount()
+    expect(getComputedStyle(cardsRow()!).marginBottom).equals('20px')
+    await act(async () => {
+      root?.unmount()
+    })
+    document.body.innerHTML = ''
+    // Two missing: the cards close the page, with nothing after them.
+    await mount({
+      groups: async () => [],
+      teams: async () => [team('tem_rookies', 'Demo Rookies')]
+    })
+    expect(getComputedStyle(cardsRow()!).marginBottom).equals('0px')
+  })
+
   it('keeps Home Add and Create available through recent-game refresh failure and recovery', async function () {
     clock = liveClock()
     let failed = false
