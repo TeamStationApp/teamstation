@@ -119,6 +119,7 @@ describe('sending schedule changes', () => {
           return []
         }
         if (q.sql.includes('calendar as')) {
+          expect(q.sql).includes('from pending_schedule_summary_teams')
           expect(q.sql).includes("status <> 'cancelled'")
           expect(q.sql).includes("e.event_type = 'practice'")
           expect(q.sql).includes('from group_requests')
@@ -168,6 +169,10 @@ describe('sending schedule changes', () => {
               last_day: null
             }
           ]
+        }
+        if (q.sql.startsWith('delete from "pending_schedule_summary_teams"')) {
+          expect(q.parameters).deep.equals(['playoffs', 'regular'])
+          return []
         }
         if (q.sql.startsWith('insert into "season_schedule_sends"')) {
           expect(q.sql).includes('do update set "sent_at"')

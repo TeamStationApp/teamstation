@@ -1977,6 +1977,7 @@ export interface Database {
   game_plans: GamePlansTable
   league_field_windows: LeagueFieldWindowsTable
   league_schedule_setups: LeagueScheduleSetupsTable
+  pending_schedule_summary_teams: { season_id: string; team_id: string }
   season_schedule_sends: {
     season_id: string
     changed_at: Generated<Date | null>

@@ -14,7 +14,8 @@ it('applies and rolls back the practice scheduling migrations from an existing d
     '136practiceOnlyFields',
     '137practiceSettings',
     '138practiceRuns',
-    '139scheduleSends'
+    '139scheduleSends',
+    '140scheduleSummaryTeams'
   ]
   const start = migrations.findIndex(step => step.name === expected[0])
   expect(start).greaterThan(0)

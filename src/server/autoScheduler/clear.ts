@@ -10,6 +10,7 @@ import { anyOf } from '../db/anyOf'
 import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
 import { withRolesRead } from '../db/readOnce'
+import { runsOf } from '../db/runs'
 import { type Clock, realClock } from '../groups/requests'
 import { canScheduleFor } from '../groups/rights'
 import { noteProposalScheduleScopes } from '../schedule/gameApprovals'
@@ -17,7 +18,7 @@ import { seasonGameConsent } from '../schedule/seasonGameConsent'
 import { seasonRows } from '../scheduler/setup'
 import { noteScopeChange } from '../socket/syncRevision'
 import { refreshFieldWarnings } from '../venues/fieldWarnings'
-import { cancelAsRescheduled } from './cancel'
+import { cancelAsRescheduled, type Tallies } from './cancel'
 import { lockScheduleForWrite } from './previews'
 import { resolveListed } from './publish'
 import { markSchedulesChanged } from './scheduleChanges'
@@ -227,14 +228,28 @@ export async function clearSchedule(
     const affectedFields = new Set<string>()
     const affectedGames = new Set<string>()
     if (choice.games) {
+      const tallies: Tallies = new Map()
       const removed = await cancelAsRescheduled(
         trx,
         upcoming,
         clock,
         actor.userId,
-        new Map(),
+        tallies,
         'cleared'
       )
+      // A visitor whose last game was cleared still needs its next summary.
+      const recipients = [...tallies].flatMap(([teamId, tally]) =>
+        [...tally.seasonIds].map(seasonId => ({
+          season_id: seasonId,
+          team_id: teamId
+        }))
+      )
+      for (const run of runsOf(recipients))
+        await trx
+          .insertInto('pending_schedule_summary_teams')
+          .values(run)
+          .onConflict(oc => oc.columns(['season_id', 'team_id']).doNothing())
+          .execute()
       const removedIds = new Set(removed)
       for (const game of games)
         if (game.season_id != null && removedIds.has(game.id))

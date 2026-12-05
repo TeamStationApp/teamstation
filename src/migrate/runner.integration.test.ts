@@ -27,7 +27,8 @@ const practiceMigrations = [
   '136practiceOnlyFields',
   '137practiceSettings',
   '138practiceRuns',
-  '139scheduleSends'
+  '139scheduleSends',
+  '140scheduleSummaryTeams'
 ]
 
 /**

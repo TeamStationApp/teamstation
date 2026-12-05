@@ -1,4 +1,5 @@
 import { expect } from 'chai'
+import { sql } from 'kysely'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 
 import type { GameIntent } from '../../common/gameApprovals'
@@ -500,6 +501,63 @@ describe('games on registry fields', function () {
     expect(await reservations([FIELD, SINGLE])).to.have.members([FIELD, SINGLE])
     await request('POST', `/game-requests/${move.id}/decline`, {}, 102)
     expect(await reservations([FIELD, SINGLE])).deep.equals([FIELD])
+  })
+
+  it('sends a visitor one empty summary after its only accepted game is cleared', async () => {
+    const proposed = await propose({ awayTeamId: f.teamB })
+    const accepted = await request(
+      'POST',
+      `/game-requests/${proposed.id}/accept`,
+      {},
+      102
+    )
+    expect(accepted.status).equals('accepted')
+    const send = async (seasonId: string): Promise<void> => {
+      await request('POST', `/leagues/${f.leagueA}/schedule-sends`, {
+        seasonIds: [seasonId]
+      })
+    }
+    const notices = async (): Promise<
+      Array<{ metadata: unknown; recorded_recipients: string[] }>
+    > =>
+      await f.h.db
+        .selectFrom('notification_events')
+        .select(['metadata', 'recorded_recipients'])
+        .where('source_type', '=', 'schedulePublished')
+        .where(sql<boolean>`metadata->>'teamId' = ${f.teamB}`)
+        .orderBy('created_at')
+        .execute()
+    await send(f.seasonA)
+    expect(await notices()).length(1)
+    const path = `/leagues/${f.leagueA}/schedule-clearings`
+    const selection = {
+      seasonIds: [f.seasonA],
+      games: true,
+      practices: false,
+      from: '2029-07-07',
+      until: '2029-07-07'
+    }
+    const review = await request<ClearReview>(
+      'POST',
+      path + '?dryRun=1',
+      selection
+    )
+    expect(review.games).deep.equals({ cleared: 1, kept: 0 })
+    await request('POST', path, {
+      ...selection,
+      reviewToken: review.reviewToken
+    })
+    await send(f.playoffs)
+    expect(await notices()).length(1)
+    await send(f.seasonA)
+    const sent = await notices()
+    expect(sent).length(2)
+    expect(sent[1].metadata).deep.includes({
+      description: 'Demo Regular: 0 games, 0 practices'
+    })
+    expect(sent[1].recorded_recipients).includes(userIdOfGumbo(102))
+    await send(f.seasonA)
+    expect(await notices()).deep.equals(sent)
   })
 
   it('silently forgets a cleared move’s warning and notifies again when the same game is proposed there', async () => {

@@ -46,7 +46,17 @@ describe('clearing a league schedule', () => {
     const cancel = mock.method(
       cancellation,
       'cancelAsRescheduled',
-      async () => ['open']
+      async (
+        _db: unknown,
+        _ids: string[],
+        _clock: unknown,
+        _actor: string,
+        tallies: cancellation.Tallies
+      ) => {
+        for (const id of ['visitor', 'away'])
+          cancellation.tally(tallies, id, 'regular').removed++
+        return ['open']
+      }
     )
     const resolve = mock.method(
       publication,
@@ -209,7 +219,17 @@ describe('clearing a league schedule', () => {
             { preview_id: 'q', game_key: 'away:held' }
           ]
         }
-        if (q.sql.startsWith('delete from "umpire_assignments"'))
+        if (q.sql.startsWith('insert into "pending_schedule_summary_teams"')) {
+          expect(q.parameters).deep.equals([
+            'regular',
+            'visitor',
+            'regular',
+            'away'
+          ])
+          expect(q.sql).includes(
+            'on conflict ("season_id", "team_id") do nothing'
+          )
+        } else if (q.sql.startsWith('delete from "umpire_assignments"'))
           expect(q.parameters).deep.includes(['open'])
         else if (q.sql.startsWith('update "group_requests"')) {
           expect(q.parameters).includes.members([
@@ -252,13 +272,12 @@ describe('clearing a league schedule', () => {
             clock
           )
         ).deep.equals(review)
-        expect(cancel.mock.calls[0].arguments.slice(1)).deep.equals([
+        expect(cancel.mock.calls[0].arguments.slice(1, 4)).deep.equals([
           ['open'],
           clock,
-          'admin',
-          new Map(),
-          'cleared'
+          'admin'
         ])
+        expect(cancel.mock.calls[0].arguments.at(-1)).equals('cleared')
         expect(resolve.mock.calls[0].arguments.slice(1)).deep.equals([
           [
             { previewId: 'p', gameKey: 'home:open' },

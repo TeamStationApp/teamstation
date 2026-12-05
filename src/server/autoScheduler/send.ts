@@ -88,6 +88,9 @@ async function summaries(
       join teams t on t.id = p.team_id and t.merged_into is null
       where p.season_id = any(${ids}::text[])
       union
+      select season_id, team_id from pending_schedule_summary_teams
+      where season_id = any(${ids}::text[])
+      union
       select season_id, team_id from calendar
     )
     select m.team_id, t.name as team_name, m.season_id, s.name as season_name,
@@ -222,6 +225,10 @@ export async function sendSchedules(
     const now = clock.now()
     const released = await release(trx, ids, now)
     const teams = await noticeTeams(trx, actor, ids, now)
+    await trx
+      .deleteFrom('pending_schedule_summary_teams')
+      .where('season_id', 'in', ids)
+      .execute()
     for (const run of runsOf(ids))
       await trx
         .insertInto('season_schedule_sends')
