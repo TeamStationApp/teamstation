@@ -2,6 +2,7 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
+import { KeyboardAvoidingView, Platform } from 'react-native'
 
 import { ROSTER_CANDIDATE_MAX, type RosterCandidate } from '../../common/api'
 import { HttpError } from '../../common/errors'
@@ -33,9 +34,25 @@ async function render(element: React.ReactElement): Promise<void> {
   })
 }
 interface Fiber {
+  type?: unknown
   child: Fiber | null
   sibling: Fiber | null
+  return?: Fiber | null
   memoizedProps?: Record<string, unknown>
+}
+/** The props the sheet gives its KeyboardAvoidingView, read off React's tree. */
+function avoidingProps(): Record<string, unknown> | undefined {
+  const host = document.querySelector('[data-testid="Candidate list"]')!
+  const key = Object.keys(host).find(one => one.startsWith('__reactFiber'))!
+  for (
+    let fiber: Fiber | null | undefined = (
+      host as unknown as Record<string, Fiber>
+    )[key];
+    fiber != null;
+    fiber = fiber.return
+  )
+    if (fiber.type === KeyboardAvoidingView) return fiber.memoizedProps
+  return undefined
 }
 /** The props the sheet hands LegendList, read off React's tree. */
 function listProps(): {
@@ -345,5 +362,44 @@ describe('ScoringCandidateCard', function () {
     ).equals(null)
     expect(trout.textContent).includes('MT')
     expect(trout.getAttribute('aria-disabled')).equals('true')
+  })
+
+  it('on Android shrinks for the keyboard from where it starts in the window, below its title, so the field rides above it', async () => {
+    const platform = Platform as { OS: string }
+    const previous = platform.OS
+    platform.OS = 'android'
+    try {
+      await mount()
+      expect(avoidingProps()?.behavior).equals('height')
+      // The view holding the list and field: the avoiding view's parent.
+      const list = document.querySelector('[data-testid="Candidate list"]')!
+      const holder = list.parentElement!.parentElement! as HTMLElement & {
+        __reactLayoutHandler: (event: object) => void
+      }
+      // Laid out 240 points down the window, under the sheet's title.
+      holder.getBoundingClientRect = (): DOMRect => ({
+        x: 0,
+        y: 240,
+        top: 240,
+        left: 0,
+        width: 390,
+        height: 560,
+        right: 390,
+        bottom: 800,
+        toJSON: () => ({})
+      })
+      await act(async () => {
+        holder.__reactLayoutHandler({
+          nativeEvent: { layout: { x: 0, y: 0, width: 390, height: 560 } }
+        })
+        await new Promise(resolve => setTimeout(resolve, 10))
+      })
+      // Its frame is relative to that view, so the keyboard's top is taken
+      // that far down: the whole overlap is avoided, not the overlap less
+      // the title.
+      expect(avoidingProps()?.keyboardVerticalOffset).equals(240)
+    } finally {
+      platform.OS = previous
+    }
   })
 })

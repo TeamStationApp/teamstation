@@ -1,5 +1,5 @@
 import { LegendList } from '@legendapp/list/react-native'
-import React, { useState } from 'react'
+import React, { useRef, useState } from 'react'
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -58,6 +58,10 @@ export function ExistingPlayerSheet({
   const surface = theme.scoringSurface
   const [query, setQuery] = useState('')
   const [fieldHeight, setFieldHeight] = useState(FIELD_HEIGHT)
+  // Where the list and field start in the window, under the sheet's title:
+  // Android's keyboard avoidance needs it (below).
+  const avoiding = useRef<React.ComponentRef<typeof View>>(null)
+  const [windowTop, setWindowTop] = useState(0)
   // The people the phone keeps are listed at once, and offline; the
   // server's join them as they come.
   const list = useRosterCandidates({
@@ -159,54 +163,74 @@ export function ExistingPlayerSheet({
     >
       {/* The sheet pads itself for the keyboard on iOS. Android does not
           shrink the window for it, so the list and field shrink here
-          (`height`), as `TessChat` does. */}
-      <KeyboardAvoidingView
-        behavior={Platform.OS === 'android' ? 'height' : undefined}
+          (`height`), as `TessChat` does. KeyboardAvoidingView compares its
+          frame, which is relative to its parent, with the keyboard's top in
+          the window: this one starts below the sheet's title, not at the
+          window's top, so its distance from there is its offset, or it
+          shrinks that much too little and the field stays under the
+          keyboard. */}
+      <View
+        ref={avoiding}
         style={{ flex: 1 }}
+        onLayout={
+          Platform.OS === 'android'
+            ? () => {
+                avoiding.current?.measureInWindow((_x, y) => {
+                  setWindowTop(y)
+                })
+              }
+            : undefined
+        }
       >
-        <View testID="Candidate list" style={{ flex: 1 }}>
-          <LegendList
-            data={list.offline ? [] : list.rows}
-            keyExtractor={candidate => candidate.userId}
-            renderItem={({ item }) => (
-              <ScoringCandidateCard
-                candidate={item}
-                onPress={() => {
-                  onChoose(item)
-                }}
-              />
-            )}
-            recycleItems
-            estimatedItemSize={72}
-            // On the web this is a DOM list, which has no keyboard to keep.
-            {...(Platform.OS === 'web'
-              ? {}
-              : { keyboardShouldPersistTaps: 'handled' as const })}
-            // Rows draw before the list has measured itself.
-            estimatedListSize={{ height: window.height, width: window.width }}
-            ListEmptyComponent={empty}
-            ListFooterComponent={footer}
-            contentContainerStyle={{ paddingBottom: fieldHeight + FIELD_GAP }}
-            style={{ flex: 1 }}
-          />
-        </View>
-        {/* The sheet over this one is translucent: the field would show
-            through it. */}
-        {!covered && (
-          <View
-            onLayout={event => {
-              setFieldHeight(event.nativeEvent.layout.height)
-            }}
-            style={{ position: 'absolute', left: 0, right: 0, bottom: 0 }}
-          >
-            <ScoringPlayerSearchField
-              value={query}
-              onChangeText={setQuery}
-              disabled={list.offline}
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'android' ? 'height' : undefined}
+          keyboardVerticalOffset={windowTop}
+          style={{ flex: 1 }}
+        >
+          <View testID="Candidate list" style={{ flex: 1 }}>
+            <LegendList
+              data={list.offline ? [] : list.rows}
+              keyExtractor={candidate => candidate.userId}
+              renderItem={({ item }) => (
+                <ScoringCandidateCard
+                  candidate={item}
+                  onPress={() => {
+                    onChoose(item)
+                  }}
+                />
+              )}
+              recycleItems
+              estimatedItemSize={72}
+              // On the web this is a DOM list, which has no keyboard to keep.
+              {...(Platform.OS === 'web'
+                ? {}
+                : { keyboardShouldPersistTaps: 'handled' as const })}
+              // Rows draw before the list has measured itself.
+              estimatedListSize={{ height: window.height, width: window.width }}
+              ListEmptyComponent={empty}
+              ListFooterComponent={footer}
+              contentContainerStyle={{ paddingBottom: fieldHeight + FIELD_GAP }}
+              style={{ flex: 1 }}
             />
           </View>
-        )}
-      </KeyboardAvoidingView>
+          {/* The sheet over this one is translucent: the field would show
+            through it. */}
+          {!covered && (
+            <View
+              onLayout={event => {
+                setFieldHeight(event.nativeEvent.layout.height)
+              }}
+              style={{ position: 'absolute', left: 0, right: 0, bottom: 0 }}
+            >
+              <ScoringPlayerSearchField
+                value={query}
+                onChangeText={setQuery}
+                disabled={list.offline}
+              />
+            </View>
+          )}
+        </KeyboardAvoidingView>
+      </View>
       {children}
     </ScoringSheet>
   )
