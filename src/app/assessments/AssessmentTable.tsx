@@ -6,6 +6,7 @@ interface Props {
   headings: React.ReactNode
   fixedRows: React.ReactNode
   rows: React.ReactNode
+  onScrollBeginDrag?: () => void
   children?: React.ReactNode
 }
 
@@ -16,6 +17,7 @@ export function AssessmentTable({
   headings,
   fixedRows,
   rows,
+  onScrollBeginDrag,
   children
 }: Props): React.ReactElement {
   const heading = useRef<React.ComponentRef<typeof ScrollView>>(null)
@@ -33,7 +35,11 @@ export function AssessmentTable({
           {headings}
         </ScrollView>
       </View>
-      <ScrollView keyboardShouldPersistTaps="handled" style={{ flex: 1 }}>
+      <ScrollView
+        keyboardShouldPersistTaps="handled"
+        onScrollBeginDrag={onScrollBeginDrag}
+        style={{ flex: 1 }}
+      >
         <View style={{ flexDirection: 'row' }}>
           <View>{fixedRows}</View>
           <ScrollView
