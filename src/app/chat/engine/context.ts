@@ -1,4 +1,4 @@
-import type { TeamStationClient } from '../../../common/api'
+import type { ChatMessage, TeamStationClient } from '../../../common/api'
 import { HttpError } from '../../../common/errors'
 import type { ChatKeyRecord, ChatKeyStore, MentionMetadata } from '../keyRecord'
 import type { IdentityCache } from './decrypt'
@@ -12,8 +12,28 @@ import type { ChatMemory } from './store'
  */
 
 /** Every API call the engine makes. */
-export type ChatEngineClient = ChatKeysClient &
-  Partial<Pick<TeamStationClient, 'baseUrl' | 'chatBlocks' | 'setChatBlock'>> &
+export type ChatEngineClient = ChatKeysClient & {
+  readonly cacheUser?: string
+  onChatAccessRefused?: (userId: string, listener: () => void) => () => void
+  cachedChatPageRevision?: (
+    userId: string,
+    conversationId: string
+  ) => number | undefined
+  noteChatAccessRefused?: (userId: string, conversationId: string) => void
+  readChatHistoryChanges?: (
+    conversationId: string,
+    page: { after?: number; before?: number; limit?: number },
+    visibility?: string
+  ) => Promise<ChatMessage[]>
+  cachedChatMessages?: (
+    userId: string,
+    conversationId: string,
+    observed?: (through: number) => void,
+    visibility?: string
+  ) => Promise<ChatMessage[]>
+} & Partial<
+    Pick<TeamStationClient, 'baseUrl' | 'token' | 'chatBlocks' | 'setChatBlock'>
+  > &
   Pick<
     TeamStationClient,
     | 'chatConversations'
@@ -77,6 +97,8 @@ export type ChatEngineErrorCode =
   | 'target'
   /** The person is not in this chat (any more). */
   | 'notMember'
+  /** The list must confirm this chat's membership before the reader can show it. */
+  | 'membershipPending'
   /** The attachment could not be fetched or opened. */
   | 'attachment'
 
@@ -120,7 +142,7 @@ export class KeyHolder {
             mentionScans: current.mentionScans
           }
         : next
-    this.changed?.(this.current)
+    this.changed?.(this.current, current)
     return this.current
   }
 
@@ -129,7 +151,10 @@ export class KeyHolder {
     private current: ChatKeyRecord,
     private readonly live: () => boolean = () => true,
     /** Told of each record saved or taken, once it is the current one. */
-    private readonly changed?: (record: ChatKeyRecord) => void
+    private readonly changed?: (
+      record: ChatKeyRecord,
+      previous: ChatKeyRecord
+    ) => void
   ) {}
 
   get record(): ChatKeyRecord {
@@ -140,8 +165,11 @@ export class KeyHolder {
   async update(
     change: (record: ChatKeyRecord) => ChatKeyRecord
   ): Promise<ChatKeyRecord> {
+    const owner = this.current
     const run = this.queue.then(async () => {
       const before = this.current
+      // A queued write may contain keys opened by the previous device.
+      if (!sameKeyOwner(owner, before)) throw new StaleChatSetupError()
       const next = change(before)
       if (next === this.current) return next
       if (!this.live()) throw new StaleChatSetupError()
@@ -175,8 +203,9 @@ export class KeyHolder {
         sameDevice() ? change(latest) : latest
       )
       if (sameDevice()) {
+        const previous = this.current
         this.current = { ...this.current, ...next }
-        this.changed?.(this.current)
+        this.changed?.(this.current, previous)
       }
     })
     this.mentionQueue = run.catch(() => undefined)
@@ -192,6 +221,14 @@ export class KeyHolder {
     this.queue = run.catch(() => undefined)
     return await run
   }
+}
+
+export function sameKeyOwner(a: ChatKeyRecord, b: ChatKeyRecord): boolean {
+  return (
+    a.userId === b.userId &&
+    a.deviceId === b.deviceId &&
+    a.identity?.id === b.identity?.id
+  )
 }
 
 export interface EngineContext {

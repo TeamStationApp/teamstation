@@ -10,6 +10,7 @@ import {
 } from '../../../common/api'
 import type { ChatContent } from '../../../common/chatContent'
 import { signEpoch, signPuk } from '../../../common/chatCrypto/chain'
+import { epochAad, hpkeSeal } from '../../../common/chatCrypto/hpke'
 import {
   newDeviceKeys,
   newIdentityKey,
@@ -21,9 +22,18 @@ import {
 } from '../../../common/chatCrypto/messageIds'
 import { sealMessage } from '../../../common/chatCrypto/seal'
 import { HttpError } from '../../../common/errors'
+import type { ChatSocketEvent } from '../../../common/gameSocket'
 import { userIdOfGumbo, userIdOfValue } from '../../../common/userId'
 import { lstrings } from '../../locales/strings'
-import { b64, type ChatKeyStore, newRecord, withEpochKey } from '../keyRecord'
+import { searchCachedChats } from '../chatSearch'
+import {
+  b64,
+  type ChatKeyStore,
+  epochKeyOf,
+  newRecord,
+  withEpochKey
+} from '../keyRecord'
+import type { EngineContext } from './context'
 import { ChatEngine, dmTitle } from './engine'
 
 /** U12: a DM's name, from the people in it with you. */
@@ -208,10 +218,12 @@ describe('public chat engine list summaries', () => {
       wipe: async () => {
         throw new Error('List refresh must not reset keys')
       }
-    }
+    },
+    trackGroupMentions = false
   ): ChatEngine {
     return new ChatEngine({
       client: api,
+      trackGroupMentions,
       store,
       userId: me,
       device: { name: 'Unit browser', platform: 'web' }
@@ -413,8 +425,13 @@ describe('public chat engine list summaries', () => {
     }
   })
 
-  function previewFixture(invalid = false): {
-    api: TeamStationClient
+  function previewFixture(
+    invalid = false,
+    web = false
+  ): {
+    appendEdit: (text: string) => ChatMessage
+    appendPost: (text: string) => ChatMessage
+    api: EngineContext['client']
     store: ChatKeyStore
     chat: ChatEngine
     latest: ChatMessage
@@ -596,7 +613,27 @@ describe('public chat engine list summaries', () => {
     return {
       api,
       store,
-      chat: engine(api, store),
+      chat: engine(api, store, web),
+      appendEdit: body => {
+        const edited = seal(messages.length + 1, 'edit', {
+          type: 'edit',
+          targetId: latest.id,
+          body,
+          mentions: []
+        })
+        messages.push(edited)
+        return edited
+      },
+      appendPost: body => {
+        const posted = seal(messages.length + 1, 'post', {
+          type: 'text',
+          body,
+          mentions: [],
+          attachments: []
+        })
+        messages.push(posted)
+        return posted
+      },
       latest,
       expected,
       readCalls: () => reads
@@ -622,6 +659,187 @@ describe('public chat engine list summaries', () => {
     }
   })
 
+  it('reconciles inactive cached text on message hints and hides a group while membership is pending', async () => {
+    const f = previewFixture(false, true)
+    const { chat, api } = f
+    const socket = chat as unknown as { hint: (event: ChatSocketEvent) => void }
+    const messages = (): string[] =>
+      chat
+        .chatSearchSource()
+        .conversations.flatMap(room => room.messages.map(post => post.body))
+    try {
+      expect(await chat.start(true)).equals('ready')
+      await chat.loadPreview(conversationId, false)
+      expect(messages()).includes(f.expected)
+      const renamed = 'Revised practice time'
+      const incoming = f.appendEdit(renamed)
+      const listed = await api.chatConversations()
+      api.chatConversations = async () =>
+        listed.map(row => ({ ...row, lastSeq: incoming.seq }))
+      socket.hint({
+        type: 'chat',
+        kind: 'message',
+        conversationId,
+        seq: incoming.seq,
+        at: incoming.createdAt
+      })
+      expect(messages()).not.includes(f.expected)
+      await chat.idle()
+      expect(messages()).includes(renamed)
+      expect(messages()).not.includes(f.expected)
+      expect(f.readCalls()).equals(0)
+      const check = api.chatConversations.bind(api)
+      let grant!: () => void
+      const revalidated = new Promise<void>(resolve => {
+        grant = resolve
+      })
+      api.chatConversations = async () => {
+        await revalidated
+        return await check()
+      }
+      socket.hint({
+        type: 'chat',
+        kind: 'members',
+        conversationId,
+        at: incoming.createdAt
+      })
+      expect(chat.chatSearchSource().conversations).deep.equals([])
+      grant()
+      await chat.idle()
+      expect(messages()).includes(renamed)
+      expect(f.readCalls()).equals(0)
+    } finally {
+      chat.stop()
+      await chat.idle()
+    }
+  })
+
+  for (const endpoint of ['chatBlocks', 'chatConversations'] as const)
+    it(
+      'retries the failed ' +
+        endpoint +
+        ' relist before exposing an edited cached hit',
+      async () => {
+        const f = previewFixture(false, true)
+        const { api, chat } = f
+        const bodies = (): string[] =>
+          chat
+            .chatSearchSource()
+            .conversations.flatMap(row => row.messages.map(post => post.body))
+        try {
+          expect(await chat.start(true)).equals('ready')
+          await chat.loadPreview(conversationId)
+          expect(bodies()).includes(f.expected)
+          const edit = f.appendEdit('Rescheduled practice')
+          const [listed] = await api.chatConversations()
+          api.chatConversations = async () => [{ ...listed, lastSeq: edit.seq }]
+          const read = api[endpoint]!.bind(api)
+          let available = false
+          let calls = 0
+          Object.assign(api, {
+            [endpoint]: async () => {
+              calls++
+              if (!available) throw new Error('Disconnected')
+              return await read()
+            }
+          })
+          const socket = chat as unknown as {
+            hint: (event: ChatSocketEvent) => void
+          }
+          socket.hint({
+            type: 'chat',
+            kind: 'message',
+            conversationId,
+            seq: edit.seq,
+            at: edit.createdAt
+          })
+          await chat.idle()
+          const failed = (): void => {
+            expect(chat.chatSearchSource()).includes({
+              failed: true,
+              loading: false
+            })
+            expect(bodies()).not.includes(f.expected)
+            expect(bodies()).not.includes('Rescheduled practice')
+          }
+          failed()
+          chat.prepareSearchMembers(true)
+          await chat.idle()
+          failed()
+          available = true
+          chat.prepareSearchMembers(true)
+          expect(bodies()).not.includes(f.expected)
+          await chat.idle()
+          expect(calls).equals(3)
+          expect(chat.chatSearchSource()).includes({
+            failed: false,
+            loading: false
+          })
+          expect(bodies()).includes('Rescheduled practice')
+          expect(bodies()).not.includes(f.expected)
+        } finally {
+          chat.stop()
+          await chat.idle()
+        }
+      }
+    )
+
+  it('reconciles a previously previewed scope chat on reconnect and leaves new originals for the next preview', async () => {
+    const f = previewFixture(false, true)
+    const { chat, api } = f
+    const bodies = (): string[] =>
+      chat
+        .chatSearchSource()
+        .conversations.flatMap(row => row.messages.map(message => message.body))
+    try {
+      await chat.start(true)
+      await chat.loadPreview(conversationId)
+      expect(bodies()).includes(f.expected)
+      const [listed] = await api.chatConversations()
+      const posted = f.appendPost('Uncached schedule')
+      const edit = f.appendEdit('Updated practice')
+      api.chatConversations = async () => [
+        {
+          ...listed,
+          lastSeq: edit.seq,
+          lastPostSeq: posted.seq,
+          lastPostId: posted.id,
+          lastPostAt: posted.createdAt
+        }
+      ]
+      const ordinary: Array<number | undefined> = []
+      const history = api.chatMessages.bind(api)
+      api.chatMessages = async (id, query = {}, fresh) => {
+        ordinary.push(query.after)
+        return await history(id, query, fresh)
+      }
+      const changes: Array<{ after?: number; before?: number }> = []
+      api.readChatHistoryChanges = async (_id, query) => {
+        changes.push(query)
+        return [edit]
+      }
+      const socket = chat as unknown as {
+        hint: (event: ChatSocketEvent) => void
+      }
+      socket.hint({ type: 'resync' })
+      await chat.idle()
+      expect(changes).length(1)
+      expect(changes[0]).includes({
+        after: listed.lastSeq,
+        before: edit.seq + 1
+      })
+      expect(ordinary).deep.equals([])
+      expect(bodies()).includes('Updated practice')
+      expect(bodies()).not.includes('Uncached schedule')
+      await chat.loadPreview(conversationId)
+      expect(ordinary).deep.equals([listed.lastSeq])
+      expect(bodies()).includes('Uncached schedule')
+    } finally {
+      chat.stop()
+      await chat.idle()
+    }
+  })
+
   it('restores linked preview keys without enrolling and refuses missing local keys', async () => {
     const f = previewFixture()
     try {
@@ -644,6 +862,91 @@ describe('public chat engine list summaries', () => {
       await f.chat.idle()
     }
   })
+
+  for (const change of ['identity', 'device']) {
+    it(`withdraws search hits after replacing the ${change} until a history grant opens them again`, async () => {
+      const { chat, api, store, expected, latest } = previewFixture(false, true)
+      api.chatReads = async () => []
+      api.chatPins = async () => []
+      const matches = (): string[] =>
+        searchCachedChats(
+          chat.chatSearchSource().conversations,
+          expected
+        ).flatMap(hit => (hit.kind === 'message' ? [hit.messageId] : []))
+      try {
+        await chat.start(true)
+        await chat.open(conversationId)
+        await chat.idle()
+        expect(matches()).deep.equals([latest.id])
+
+        const original = (await store.load(me))!
+        const epochKey = epochKeyOf(original, conversationId, 1)!
+        const next = {
+          ...original,
+          identity:
+            change === 'identity'
+              ? { id: newIdentityId(), keys: newIdentityKey() }
+              : original.identity!,
+          deviceId: change === 'device' ? 'cdv_new' : original.deviceId,
+          device: change === 'device' ? newDeviceKeys() : original.device,
+          epochKeys: {}
+        }
+        await store.save(next)
+        const mine = await api.myChatKeys()
+        api.myChatKeys = async () => ({
+          ...mine,
+          deviceId: next.deviceId,
+          identity: {
+            ...mine.identity!,
+            id: next.identity.id,
+            publicKey: b64(next.identity.keys.publicKey)
+          }
+        })
+        const list = api.chatConversations
+        api.chatConversations = async (...args) => {
+          expect(matches()).deep.equals([])
+          return await list(...args)
+        }
+        await chat.start(true)
+        expect(matches()).deep.equals([])
+        expect(chat.view(conversationId)!.conversation.previewReadable).equals(
+          false
+        )
+        api.chatConversations = list
+
+        const epochs = api.chatEpochs
+        const grant = hpkeSeal(
+          'grant',
+          next.puks[0].keys.publicKey,
+          epochAad({
+            conversationId,
+            epoch: 1,
+            recipientUserId: me,
+            identityId: next.identity.id,
+            generation: 1
+          }),
+          epochKey
+        )
+        api.chatEpochs = async (...args) => ({
+          ...(await epochs(...args)),
+          boxes: [
+            {
+              epoch: 1,
+              pukGeneration: 1,
+              identityId: next.identity.id,
+              grantedByUserId: userIdOfGumbo(2),
+              box: b64(grant)
+            }
+          ]
+        })
+        await chat.refresh()
+        expect(matches()).deep.equals([latest.id])
+      } finally {
+        chat.stop()
+        await chat.idle()
+      }
+    })
+  }
 
   for (const reason of ['deviceRevoked', 'unknownDevice']) {
     it(`does not replace a ${reason} device while starting previews`, async () => {

@@ -1876,6 +1876,7 @@ describe('api client', function () {
     const dm = {
       ...chat,
       id: 'cnv_2',
+      hiddenBefore: null,
       kind: 'dm',
       title: null,
       scope: null,
@@ -1895,7 +1896,7 @@ describe('api client', function () {
         people: [],
         lastPostAt: null,
         lastOwnPostAt: null,
-        hiddenBefore: null,
+        hiddenBefore: undefined,
         lastPostId: null,
         lastPostSeq: 0,
         preferences: {

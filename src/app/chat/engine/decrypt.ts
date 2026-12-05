@@ -74,11 +74,15 @@ export class IdentityCache {
     private readonly client: Pick<ChatEngineClient, 'chatIdentity'>
   ) {}
 
-  async get(identityId: string): Promise<ChatIdentity> {
+  async get(
+    identityId: string,
+    failures?: Map<string, unknown>
+  ): Promise<ChatIdentity> {
     const known = this.known.get(identityId)
     if (known != null) return known
     let pending = this.pending.get(identityId)
     if (pending == null) {
+      if (failures?.has(identityId) === true) throw failures.get(identityId)
       pending = this.client.chatIdentity(identityId).then(
         identity => {
           this.known.set(identityId, identity)
@@ -92,7 +96,12 @@ export class IdentityCache {
       )
       this.pending.set(identityId, pending)
     }
-    return await pending
+    try {
+      return await pending
+    } catch (error) {
+      failures?.set(identityId, error)
+      throw error
+    }
   }
 
   /** Forgets a person's identities, so whether each is current is read again. */
@@ -109,10 +118,11 @@ const isNotFound = (error: unknown): boolean =>
 /** An identity, or undefined when the server says there is none to see. */
 async function identityOf(
   ctx: EngineContext,
-  identityId: string
+  identityId: string,
+  failures?: Map<string, unknown>
 ): Promise<ChatIdentity | undefined> {
   try {
-    return await ctx.identities.get(identityId)
+    return await ctx.identities.get(identityId, failures)
   } catch (error) {
     if (isNotFound(error)) return undefined
     throw error
@@ -321,7 +331,8 @@ export function fieldsOf(envelope: ChatMessage): MessageFields {
 export async function openEnvelope(
   ctx: EngineContext,
   state: ConversationState,
-  envelope: ChatMessage
+  envelope: ChatMessage,
+  identityFailures?: Map<string, unknown>
 ): Promise<Opened> {
   if (envelope.clearedAt != null || envelope.ciphertext === '') {
     return { status: 'cleared' }
@@ -335,7 +346,11 @@ export async function openEnvelope(
   if (state.epochs.get(envelope.epoch)?.valid !== true) {
     return { status: 'invalid', reason: 'epoch' }
   }
-  const identity = await identityOf(ctx, envelope.senderIdentityId)
+  const identity = await identityOf(
+    ctx,
+    envelope.senderIdentityId,
+    identityFailures
+  )
   if (identity?.userId !== envelope.senderUserId) {
     return { status: 'invalid', reason: 'identity' }
   }
