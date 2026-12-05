@@ -9,7 +9,7 @@ import {
   pinCurrent,
   takeEpochs
 } from './decrypt'
-import type { ConversationState } from './store'
+import type { ConversationState, HistoricalWindow } from './store'
 
 /**
  * Reading a chat from the server: its epochs (by `after`), its messages
@@ -820,7 +820,7 @@ export async function syncMessages(
 export async function loadEarlier(
   ctx: EngineContext,
   conversationId: string,
-  window?: ConversationState['searchWindow']
+  window?: HistoricalWindow
 ): Promise<number> {
   const state = await stateOf(ctx, conversationId)
   if (window == null && !state.synced)
@@ -835,7 +835,7 @@ export async function loadEarlier(
   if (revision !== ctx.memory.blockRevision)
     return await syncMessages(ctx, conversationId)
   // A navigation that completed while the request was in flight owns its window.
-  if (window != null && state.searchWindow !== window) return 0
+  if (window != null && state.searchLanding?.window !== window) return 0
   keep(ctx, state, page, window != null)
   const hasEarlier = page.length === ctx.pageSize && page[0].seq > 1
   if (window == null) {

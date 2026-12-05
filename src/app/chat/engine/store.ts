@@ -48,6 +48,13 @@ class MessageMap<K, V> extends Map<K, V> {
   }
 }
 
+/** A retained interval with cursors independent of the ordinary reader. */
+export interface HistoricalWindow {
+  first: number
+  last: number
+  hasEarlier: boolean
+}
+
 export interface ConversationState {
   summary: ChatConversation
   /** Current members, once read. */
@@ -62,8 +69,8 @@ export interface ConversationState {
   searchReconcileFrom?: number
   /** Start of the change interval reconciled through searchCheckedThrough. */
   searchReconciledFrom?: number
-  /** Historical display interval, independent of the current tail's cursors. */
-  searchWindow?: { first: number; last: number; hasEarlier: boolean }
+  /** A selected result uses ordinary pagination unless it needs a retained interval. */
+  searchLanding?: { window?: HistoricalWindow }
   searchMessageRevision?: number
   searchCheckedThrough?: number
   searchHintThrough?: number

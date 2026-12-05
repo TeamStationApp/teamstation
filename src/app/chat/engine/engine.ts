@@ -1023,11 +1023,8 @@ export class ChatEngine {
             ) > (unresolved.get(row.senderUserId) ?? 0)
         )
     }
-    if (
-      mode !== 'search' &&
-      (state.searchWindow != null || state.searchOnly != null)
-    ) {
-      const window = mode === 'view' ? state.searchWindow : undefined
+    const window = mode === 'view' ? state.searchLanding?.window : undefined
+    if (mode !== 'search' && (window != null || state.searchOnly != null)) {
       envelopes = [...envelopes].filter(
         row =>
           row.kind !== 'post' ||
@@ -1171,29 +1168,21 @@ export class ChatEngine {
     return row
   }
 
-  /** Open the contiguous retained window around the selected original. */
+  /** A selected original stays subject to change checks in either reading window. */
   revealCachedSearchMessage(conversationId: string, messageId: string): void {
     const state = this.memory.state(conversationId)
-    if (
-      !this.live ||
-      this.blockPolicyPending ||
-      state == null ||
-      state.searchMembershipPending === true ||
-      state.searchMessagesPending === true ||
-      state.searchOnly == null
-    )
-      return
+    if (!this.live || state == null) return
     for (const row of state.envelopes.values()) {
-      if (row.id !== messageId) continue
-      if (!state.searchOnly.has(row.seq)) {
-        this.restoreLatestWindow(conversationId)
-        return
+      if (row.id !== messageId || row.kind !== 'post') continue
+      if (state.searchOnly?.has(row.seq) === true) {
+        let first = row.seq
+        let last = row.seq
+        while (state.envelopes.has(first - 1)) first--
+        while (state.envelopes.has(last + 1)) last++
+        state.searchLanding = { window: { first, last, hasEarlier: first > 1 } }
+      } else {
+        state.searchLanding = {}
       }
-      let first = row.seq
-      let last = row.seq
-      while (state.envelopes.has(first - 1)) first--
-      while (state.envelopes.has(last + 1)) last++
-      state.searchWindow = { first, last, hasEarlier: first > 1 }
       this.memory.emit({ type: 'conversation', conversationId })
       return
     }
@@ -1201,9 +1190,13 @@ export class ChatEngine {
 
   restoreLatestWindow(conversationId: string): void {
     const state = this.memory.state(conversationId)
-    if (state?.searchWindow == null) return
-    if (!state.synced && this.active.has(conversationId)) {
-      const window = state.searchWindow
+    if (state?.searchLanding == null) return
+    const landing = state.searchLanding
+    if (
+      landing.window != null &&
+      !state.synced &&
+      this.active.has(conversationId)
+    ) {
       const membership = state.memberRevision
       this.later('latest-window:' + conversationId, async () => {
         try {
@@ -1217,13 +1210,13 @@ export class ChatEngine {
         if (
           this.live &&
           this.memory.state(conversationId) === state &&
-          state.searchWindow === window
+          state.searchLanding === landing
         )
           this.restoreLatestWindow(conversationId)
       })
       return
     }
-    state.searchWindow = undefined
+    state.searchLanding = undefined
     this.memory.emit({ type: 'conversation', conversationId })
   }
 
@@ -1753,7 +1746,7 @@ export class ChatEngine {
     const revision = original?.memberRevision
     try {
       await this.serial(conversationId, async () => {
-        await loadEarlier(ctx, conversationId, original?.searchWindow)
+        await loadEarlier(ctx, conversationId, original?.searchLanding?.window)
       })
     } catch (error) {
       if (
@@ -1792,12 +1785,12 @@ export class ChatEngine {
       members.map(member => [member.userId, member.shortName])
     )
     const messages =
-      state.searchWindow != null && state.searchMessagesPending === true
+      state.searchLanding != null && state.searchMessagesPending === true
         ? []
         : this.cachedMessages(state, names)
     const conversation = this.item(
       state,
-      state.searchWindow == null ? messages : undefined
+      state.searchLanding?.window == null ? messages : undefined
     )
     let earlierLost = [...state.opened.values()].some(
       opened => opened.status === 'lost'
@@ -1909,8 +1902,8 @@ export class ChatEngine {
           : sendReadiness !== 'ready' && sendReadiness !== 'canStartFresh'
             ? 'locked'
             : 'enabled',
-      hasEarlier: state.searchWindow?.hasEarlier ?? state.hasEarlier,
-      historyBefore: state.searchWindow?.first ?? state.oldestSeq,
+      hasEarlier: state.searchLanding?.window?.hasEarlier ?? state.hasEarlier,
+      historyBefore: state.searchLanding?.window?.first ?? state.oldestSeq,
       readsReady: state.readsReady,
       ownReadSeq: state.readsReady
         ? (state.reads.find(read => read.userId === this.options.userId)?.seq ??
@@ -2205,7 +2198,7 @@ export class ChatEngine {
     const moved = await this.serial(conversationId, async () => {
       const state = await stateOf(ctx, conversationId)
       if (!state.readsReady) await syncReads(ctx, conversationId)
-      const seq = state.searchWindow?.last ?? state.newestSeq
+      const seq = state.searchLanding?.window?.last ?? state.newestSeq
       const mine = state.reads.find(read => read.userId === ctx.userId)
       const preferences = state.summary.preferences
       const clearing =
