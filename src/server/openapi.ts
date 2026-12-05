@@ -9618,10 +9618,19 @@ export function openApiDocument(version: string): OpenApiDocument {
               in: 'query',
               required: false,
               schema: { type: 'integer', minimum: 0 }
-            }))
+            })),
+            {
+              name: 'changesOnly',
+              in: 'query',
+              required: false,
+              description:
+                'Return only edits, deletions and cleared envelopes in the requested range.',
+              schema: { type: 'integer', enum: [0, 1], default: 0 }
+            }
           ],
           responses: {
             200: { description: 'The messages' },
+            400: errorResponse,
             401: errorResponse,
             403: errorResponse,
             404: errorResponse

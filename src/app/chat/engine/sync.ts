@@ -1,4 +1,5 @@
 import type { ChatMessage } from '../../../common/api'
+import { HttpError, isChatAgeRefusal } from '../../../common/errors'
 import { epochKeyOf, type MentionRank, mergeMentionRanks } from '../keyRecord'
 import { ChatEngineError, type EngineContext, isGone } from './context'
 import {
@@ -8,7 +9,7 @@ import {
   pinCurrent,
   takeEpochs
 } from './decrypt'
-import type { ConversationState } from './store'
+import type { ConversationState, HistoricalWindow } from './store'
 
 /**
  * Reading a chat from the server: its epochs (by `after`), its messages
@@ -17,17 +18,79 @@ import type { ConversationState } from './store'
  * `decrypt.ts`, and kept in memory (`store.ts`).
  */
 
+/** The same age restriction applies to every history page, including sparse changes. */
+async function readMessagePage(
+  ctx: EngineContext,
+  ...args: Parameters<EngineContext['client']['chatMessages']>
+): Promise<ChatMessage[]> {
+  return await ctx.memory.authorizedRead(ctx.client.chatMessages(...args))
+}
+
 /** Reads the chat list again. */
 export async function syncList(
-  ctx: Pick<EngineContext, 'client' | 'memory'>
+  ctx: Pick<EngineContext, 'client' | 'memory'>,
+  refreshGroups = false
 ): Promise<void> {
   const revision = ctx.memory.blockRevision
-  const list = await ctx.client.chatConversations()
+  const pending = [...ctx.memory.conversations.values()]
+    .filter(state => state.searchMembershipPending === true)
+    .map(state => [state, state.memberRevision] as const)
+  const request = ctx.memory.tick()
+  const fresh =
+    ctx.memory.listAccessDenied ||
+    pending.length > 0 ||
+    ctx.memory.refused.size > 0
+  let confirmed = fresh
+  const list = await ctx.client
+    .chatConversations(fresh)
+    .catch(async (error: unknown) => {
+      if (
+        ctx.memory.listAccessDenied ||
+        ctx.memory.refused.size === 0 ||
+        !(error instanceof HttpError) ||
+        error.code !== 'offline'
+      )
+        throw error
+      // Retain other authorized rooms offline. This fallback can never readmit a room.
+      confirmed = false
+      return await ctx.client.chatConversations()
+    })
+    .catch((error: unknown) => {
+      if (
+        request >= ctx.memory.acceptedList &&
+        error instanceof HttpError &&
+        (error.code === 'unauthorized' ||
+          (error.code === 'forbidden' &&
+            ctx.memory.observingAccessRefusals?.() !== true))
+      ) {
+        // A list already in flight when the refusal arrived cannot readmit the viewer.
+        ctx.memory.refuseAccess(request)
+      }
+      throw error
+    })
+  if (request < ctx.memory.acceptedList) return
   if (revision !== ctx.memory.blockRevision) {
-    await syncList(ctx)
+    await syncList(ctx, refreshGroups)
     return
   }
-  ctx.memory.setList(list)
+  for (const [state, memberRevision] of pending) {
+    if (confirmed && state.memberRevision === memberRevision)
+      state.searchMembershipPending = false
+  }
+  ctx.memory.acceptedList = request
+  if (confirmed || ctx.client.cacheUser == null)
+    ctx.memory.accessBarrier = request
+  ctx.memory.listAccessDenied = false
+  ctx.memory.setList(
+    list.filter(chat => {
+      const refusal = ctx.memory.refused.get(chat.id)
+      if (refusal == null) return true
+      if (!confirmed || refusal > request) return false
+      ctx.memory.refused.delete(chat.id)
+      return true
+    }),
+    refreshGroups
+  )
 }
 
 /**
@@ -310,25 +373,115 @@ export function holdsLatest(
   )
 }
 
+function cleared(row: ChatMessage): boolean {
+  return row.clearedAt != null || row.ciphertext === ''
+}
+
+function visible(
+  ctx: EngineContext,
+  state: ConversationState,
+  row: ChatMessage
+): boolean {
+  return (
+    row.conversationId === state.summary.id &&
+    row.createdAt >= (state.summary.hiddenBefore ?? '') &&
+    (!ctx.memory.blockedUserIds.has(row.senderUserId) ||
+      row.kind === 'delete' ||
+      row.kind === 'moderatorDelete')
+  )
+}
+
 function keep(
   ctx: EngineContext,
   state: ConversationState,
-  envelopes: ChatMessage[]
+  envelopes: ChatMessage[],
+  historical = false
 ): void {
   for (const envelope of envelopes) {
-    if (
-      ctx.memory.blockedUserIds.has(envelope.senderUserId) &&
-      envelope.kind !== 'delete' &&
-      envelope.kind !== 'moderatorDelete'
-    )
-      continue
+    if (!visible(ctx, state, envelope)) continue
+    const old = state.envelopes.get(envelope.seq)
+    if (!historical) state.searchOnly?.delete(envelope.seq)
+    else if (old == null && envelope.kind === 'post')
+      (state.searchOnly ??= new Set()).add(envelope.seq)
+    if (old != null && cleared(old) && !cleared(envelope)) continue
     state.envelopes.set(envelope.seq, envelope)
     // A message read again (cleared since) is opened again.
     const opened = state.opened.get(envelope.id)
-    if (envelope.clearedAt != null && opened?.status !== 'cleared') {
+    if (cleared(envelope) && opened?.status !== 'cleared') {
       state.opened.delete(envelope.id)
     }
   }
+}
+
+/** Add held pages without moving the contiguous network pagination window. */
+export async function restoreSearchPages(
+  ctx: EngineContext,
+  state: ConversationState,
+  pages: ChatMessage[],
+  current: () => boolean,
+  identityFailures = new Map<string, unknown>()
+): Promise<void> {
+  if (!current() || state.summary.hiddenBefore === undefined) return
+  const toOpen: ChatMessage[] = []
+  // Install deletion metadata and encrypted edits before awaiting a key or an
+  // identity. An edit's target is private until its signature and body open.
+  for (const row of pages) {
+    if (!visible(ctx, state, row)) continue
+    const held = state.envelopes.get(row.seq)
+    if (held != null && (cleared(held) || held.id !== row.id)) continue
+    if (
+      cleared(row) ||
+      row.kind === 'delete' ||
+      row.kind === 'moderatorDelete'
+    ) {
+      if (held == null && row.kind === 'post')
+        (state.searchOnly ??= new Set()).add(row.seq)
+      state.envelopes.set(row.seq, row)
+      state.opened.set(row.id, { status: 'cleared' })
+    } else {
+      const opened = state.opened.get(row.id)
+      if (opened?.status === 'ok' || opened?.status === 'invalid') continue
+      if (row.kind === 'edit' && held == null) state.envelopes.set(row.seq, row)
+      toOpen.push(row)
+    }
+  }
+  ctx.memory.emit({ type: 'conversation', conversationId: state.summary.id })
+  let failure: Error | undefined
+  // The current epoch read covers the whole room. Share its result, including
+  // a rejection, until the next pass so other cached rows can still open.
+  let epochs: Promise<ConversationState> | undefined
+  for (const row of toOpen) {
+    if (!current()) return
+    const previous = state.envelopes.get(row.seq)
+    if (previous != null && cleared(previous)) continue
+    if (epochKeyOf(ctx.keys.record, row.conversationId, row.epoch) == null)
+      continue
+    try {
+      if (row.epoch > state.epochsAfter) {
+        epochs ??= syncEpochs(ctx, row.conversationId)
+        await epochs
+      }
+      const opened = await openEnvelope(ctx, state, row, identityFailures)
+      if (!current()) return
+      if (previous !== state.envelopes.get(row.seq)) continue
+      if (previous == null && row.kind === 'post')
+        (state.searchOnly ??= new Set()).add(row.seq)
+      state.envelopes.set(row.seq, row)
+      state.opened.set(row.id, opened)
+      if (
+        ctx.trackGroupMentions === true &&
+        state.summary.kind === 'dm' &&
+        state.summary.memberCount > 2
+      )
+        observeMention(ctx, (state.pendingMentions ??= new Map()), row, opened)
+    } catch (error) {
+      if (isGone(error)) throw error
+      failure ??= error instanceof Error ? error : new Error(String(error))
+    }
+  }
+  if ((state.pendingMentions?.size ?? 0) > 0)
+    ctx.detach?.(flushMentions(ctx, state))
+  if (failure != null) throw failure
 }
 
 /**
@@ -424,6 +577,18 @@ async function flushMentions(
   discardSaved()
 }
 
+export function chatHistoryVisibility(
+  ctx: EngineContext,
+  state: ConversationState
+): string {
+  return JSON.stringify([
+    state.summary.hiddenBefore === undefined
+      ? 'unknown'
+      : state.summary.hiddenBefore,
+    [...ctx.memory.blockedUserIds].sort()
+  ])
+}
+
 /** Scan the unseen interval, in pages. Only rank metadata survives each page.
  * A change in membership visibility or blocks invalidates the scanned range.
  * When a key arrives, restart at the earliest unreadable post it can open.
@@ -436,17 +601,17 @@ export async function syncMentionRanks(
   const id = state.summary.id
   if (ctx.client.baseUrl == null || state.summary.lastSeq === 0) return false
   const revision = ctx.memory.blockRevision
+  const membership = state.memberRevision
   const current = (): boolean =>
     ctx.live?.() !== false &&
     ctx.memory.state(id) === state &&
-    ctx.memory.blockRevision === revision
+    ctx.memory.blockRevision === revision &&
+    state.memberRevision === membership &&
+    state.searchMembershipPending !== true
   if (!current()) return false
   await flushMentions(ctx, state, current)
   const scope = JSON.stringify([ctx.client.baseUrl, id])
-  const visibility = JSON.stringify([
-    state.summary.hiddenBefore,
-    [...ctx.memory.blockedUserIds].sort()
-  ])
+  const visibility = chatHistoryVisibility(ctx, state)
   const saved = ctx.keys.record.mentionScans?.[scope]
   const previous = saved?.visibility === visibility ? saved : undefined
   const pending = previous?.locked ?? {}
@@ -464,7 +629,8 @@ export async function syncMentionRanks(
   const through = state.summary.lastSeq
   if (after >= through) return false
   while (after < through && current()) {
-    const page = await ctx.client.chatMessages(
+    const page = await readMessagePage(
+      ctx,
       id,
       {
         after,
@@ -527,6 +693,65 @@ export async function syncMentionRanks(
   return true
 }
 
+/** Reconcile a change to an unopened chat without fetching the uncached gap
+ * between a retained page and the last observed conversation summary. */
+export async function syncSparseChanges(
+  ctx: EngineContext,
+  state: ConversationState,
+  after: number,
+  through?: number,
+  authorized: () => boolean = () => true
+): Promise<number> {
+  const id = state.summary.id
+  const policy = ctx.memory.blockRevision
+  const membership = state.memberRevision
+  const current = (): boolean =>
+    authorized() &&
+    ctx.live?.() !== false &&
+    ctx.memory.state(id) === state &&
+    ctx.memory.blockRevision === policy &&
+    state.memberRevision === membership &&
+    state.searchMembershipPending !== true
+  const end = through ?? Infinity
+  while (after < end && current()) {
+    const query = {
+      after,
+      before: through == null ? undefined : through + 1,
+      limit: ctx.pageSize
+    }
+    const page =
+      ctx.client.readChatHistoryChanges != null
+        ? await ctx.memory.authorizedRead(
+            ctx.client.readChatHistoryChanges(
+              id,
+              query,
+              chatHistoryVisibility(ctx, state)
+            )
+          )
+        : await readMessagePage(ctx, id, query, true)
+    // A confirmation may supply authoritative edits and removals without
+    // adding new originals outside the pages already saved for this viewer.
+    await restoreSearchPages(
+      ctx,
+      state,
+      page.filter(
+        row =>
+          row.kind === 'edit' ||
+          row.kind === 'delete' ||
+          row.kind === 'moderatorDelete' ||
+          (row.kind === 'post' && cleared(row)) ||
+          state.envelopes.has(row.seq)
+      ),
+      current
+    )
+    const next = page.at(-1)?.seq ?? after
+    if (page.length < ctx.pageSize) return Math.max(after, next)
+    if (next <= after) throw new Error('Non-advancing chat history page')
+    after = next
+  }
+  return after
+}
+
 /**
  * Reads the chat's messages: the latest page on the first look, then
  * every message after the newest read, a page at a time. Answers how many
@@ -535,18 +760,26 @@ export async function syncMentionRanks(
 export async function syncMessages(
   ctx: EngineContext,
   conversationId: string,
-  through?: number
+  through?: number,
+  fresh = false
 ): Promise<number> {
   const state = await stateOf(ctx, conversationId)
+  const fromServer = fresh || state.searchMessagesPending === true
   let arrived = 0
   const revision = ctx.memory.blockRevision
   if (!state.synced) {
-    const page = await ctx.client.chatMessages(conversationId, {
-      before: (through ?? Math.max(state.summary.lastSeq, state.newestSeq)) + 1,
-      limit: ctx.pageSize
-    })
+    const page = await readMessagePage(
+      ctx,
+      conversationId,
+      {
+        before:
+          (through ?? Math.max(state.summary.lastSeq, state.newestSeq)) + 1,
+        limit: ctx.pageSize
+      },
+      fromServer
+    )
     if (revision !== ctx.memory.blockRevision)
-      return await syncMessages(ctx, conversationId, through)
+      return await syncMessages(ctx, conversationId, through, fromServer)
     keep(ctx, state, page)
     arrived += page.length
     state.hasEarlier = page.length === ctx.pageSize && page[0].seq > 1
@@ -558,12 +791,17 @@ export async function syncMessages(
       state.oldestSeq > state.blockHistoryFloor &&
       state.hasEarlier
     ) {
-      const older = await ctx.client.chatMessages(conversationId, {
-        before: state.oldestSeq,
-        limit: ctx.pageSize
-      })
+      const older = await readMessagePage(
+        ctx,
+        conversationId,
+        {
+          before: state.oldestSeq,
+          limit: ctx.pageSize
+        },
+        fromServer
+      )
       if (revision !== ctx.memory.blockRevision)
-        return await syncMessages(ctx, conversationId, through)
+        return await syncMessages(ctx, conversationId, through, fromServer)
       keep(ctx, state, older)
       arrived += older.length
       if (older.length > 0) state.oldestSeq = older[0].seq
@@ -572,13 +810,18 @@ export async function syncMessages(
     state.synced = true
   }
   for (;;) {
-    const page = await ctx.client.chatMessages(conversationId, {
-      after: state.newestSeq,
-      before: through == null ? undefined : through + 1,
-      limit: ctx.pageSize
-    })
+    const page = await readMessagePage(
+      ctx,
+      conversationId,
+      {
+        after: state.newestSeq,
+        before: through == null ? undefined : through + 1,
+        limit: ctx.pageSize
+      },
+      fromServer
+    )
     if (revision !== ctx.memory.blockRevision)
-      return await syncMessages(ctx, conversationId, through)
+      return await syncMessages(ctx, conversationId, through, fromServer)
     keep(ctx, state, page)
     arrived += page.length
     if (page.length > 0) {
@@ -598,21 +841,32 @@ export async function syncMessages(
 /** Reads one page of older messages. Answers how many arrived. */
 export async function loadEarlier(
   ctx: EngineContext,
-  conversationId: string
+  conversationId: string,
+  window?: HistoricalWindow
 ): Promise<number> {
   const state = await stateOf(ctx, conversationId)
-  if (!state.synced) return await syncMessages(ctx, conversationId)
-  if (!state.hasEarlier || state.oldestSeq == null) return 0
+  if (window == null && !state.synced)
+    return await syncMessages(ctx, conversationId)
+  const before = window?.first ?? state.oldestSeq
+  if (!(window?.hasEarlier ?? state.hasEarlier) || before == null) return 0
   const revision = ctx.memory.blockRevision
-  const page = await ctx.client.chatMessages(conversationId, {
-    before: state.oldestSeq,
+  const page = await readMessagePage(ctx, conversationId, {
+    before,
     limit: ctx.pageSize
   })
   if (revision !== ctx.memory.blockRevision)
     return await syncMessages(ctx, conversationId)
-  keep(ctx, state, page)
-  if (page.length > 0) state.oldestSeq = page[0].seq
-  state.hasEarlier = page.length === ctx.pageSize && page[0].seq > 1
+  // A navigation that completed while the request was in flight owns its window.
+  if (window != null && state.searchLanding?.window !== window) return 0
+  keep(ctx, state, page, window != null)
+  const hasEarlier = page.length === ctx.pageSize && page[0].seq > 1
+  if (window == null) {
+    if (page.length > 0) state.oldestSeq = page[0].seq
+    state.hasEarlier = hasEarlier
+  } else {
+    window.first = page[0]?.seq ?? window.first
+    window.hasEarlier = hasEarlier
+  }
   await openPending(ctx, state)
   return page.length
 }
@@ -622,15 +876,35 @@ export async function syncMembers(
   ctx: EngineContext,
   conversationId: string
 ): Promise<ConversationState> {
-  const state = await stateOf(ctx, conversationId)
-  const members = await ctx.client.chatMembers(conversationId)
-  state.members = members
-  for (const member of members) {
-    if (member.identityKey != null) {
-      await pinCurrent(ctx, member.userId, member.identityKey)
+  let state = await stateOf(ctx, conversationId)
+  for (;;) {
+    const revision = state.memberRevision
+    const current = (): boolean =>
+      revision === state.memberRevision &&
+      ctx.memory.state(conversationId) === state
+    try {
+      const members = await ctx.memory.authorizedRead(
+        ctx.client.chatMembers(conversationId)
+      )
+      if (current()) {
+        for (const member of members) {
+          if (member.identityKey != null)
+            await pinCurrent(ctx, member.userId, member.identityKey)
+        }
+        if (current()) {
+          state.members = members
+          return state
+        }
+      }
+    } catch (error) {
+      if (current() || isChatAgeRefusal(error)) throw error
     }
+    // Never report success with a retired or missing roster to epoch rotation.
+    const next = ctx.memory.state(conversationId)
+    if (next == null)
+      throw new ChatEngineError('notMember', `Not in chat ${conversationId}`)
+    state = next
   }
-  return state
 }
 
 /** Reads every member's read cursor. */

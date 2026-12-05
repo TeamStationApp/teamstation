@@ -1,5 +1,6 @@
 import { sha256Hex, utf8 } from '../walkup/localFileId'
 import { CacheUrl } from './cacheUrl'
+import { chatListIds } from './chatDocumentReads'
 import {
   GAMES_ALL,
   GAMES_ALL_PAGE,
@@ -271,11 +272,23 @@ export interface CacheTransaction {
 /** The cache as the client uses it. */
 export interface DocumentStore {
   read: (key: string) => Promise<StoredDocument | undefined>
+  /** Cached server answers for this collection and its query pages, newest first. */
+  readServerPages?: (
+    path: string
+  ) => Promise<Array<{ body: string; revision: string; changes: boolean }>>
+  /** Retire every retained chat document on a collection-level refusal. */
+  forgetChats?: () => Promise<void>
+  /** Remove a revoked membership and its retained history in the same transaction. */
+  forgetChat?: (conversationId: string) => Promise<void>
   /**
    * Stores a server answer for `key`, unless a queued write holds it, and
    * answers what the key holds afterwards.
    */
-  store: (key: string, document: ServerDocument) => Promise<StoredDocument>
+  store: (
+    key: string,
+    document: ServerDocument,
+    changed?: () => void
+  ) => Promise<StoredDocument>
   /**
    * Records a server answer for `key` as the server's (`serverDigest`,
    * `serverBody`) even while a queued write holds it; the body too when
@@ -863,6 +876,26 @@ async function readIn(
   return row == null ? undefined : documentOf(row)
 }
 
+async function deleteChatPages(
+  tx: SqlTransaction,
+  conversationId: string
+): Promise<void> {
+  const path =
+    '/chat/conversations/' + encodeURIComponent(conversationId) + '/messages'
+  await tx.execute(
+    'DELETE FROM documents WHERE key = ? OR (key >= ? AND key < ?) OR (key >= ? AND key < ?)',
+    [path, path + '?', path + '@', path + '/changes?', path + '/changes@']
+  )
+}
+
+function storedChatIds(body: string): Set<string> {
+  try {
+    return chatListIds(JSON.parse(body))
+  } catch {
+    return new Set()
+  }
+}
+
 export interface OpenCacheStoreOptions {
   /** Milliseconds since the epoch, for the outbox's leases. */
   now?: () => number
@@ -914,10 +947,69 @@ export async function openCacheStore(
 
   return {
     read: async key => await serially(async tx => await readIn(tx, key)),
-    store: async (key, document) =>
+    readServerPages: async path =>
+      await serially(async tx => {
+        // '@' immediately follows '?' in SQLite's binary key ordering. These
+        // bounds include every cursor while using the documents key index.
+        const rows = await tx.execute(
+          `SELECT key, COALESCE(server_body, body) AS body, revision FROM documents
+           WHERE (key = ? OR (key >= ? AND key < ?) OR (key >= ? AND key < ?))
+             AND (pending = 0 OR server_body IS NOT NULL)
+           ORDER BY COALESCE(stored_at, 0) DESC, key`,
+          [path, path + '?', path + '@', path + '/changes?', path + '/changes@']
+        )
+        return rows.map(row => ({
+          body: String(row.body),
+          revision: String(row.revision),
+          changes: String(row.key).startsWith(path + '/changes?')
+        }))
+      }),
+    forgetChats: async () => {
+      await serially(async tx => {
+        await tx.execute(
+          "DELETE FROM documents WHERE pending = 0 AND (key = '/chat/conversations' OR key GLOB '/chat/conversations/*/messages*')"
+        )
+      })
+    },
+    forgetChat: async conversationId => {
+      await serially(async tx => {
+        await deleteChatPages(tx, conversationId)
+        const key = '/chat/conversations'
+        const list = await readIn(tx, key)
+        if (list == null) return
+        let rows: unknown
+        try {
+          rows = JSON.parse(list.body)
+        } catch {
+          // A malformed membership list cannot authorize offline access.
+        }
+        if (!Array.isArray(rows)) {
+          await tx.execute('DELETE FROM documents WHERE key = ?', [key])
+          return
+        }
+        const body = JSON.stringify(
+          rows.filter(row => row?.id !== conversationId)
+        )
+        await tx.execute(
+          'UPDATE documents SET body = ?, server_body = ? WHERE key = ?',
+          [body, body, key]
+        )
+      })
+    },
+    store: async (key, document, changed) =>
       await serially(async tx => {
         const held = await readIn(tx, key)
         if (held?.pending === true) return held
+        if (
+          key === '/chat/conversations' &&
+          held != null &&
+          held.body !== document.body
+        ) {
+          const current = storedChatIds(document.body)
+          for (const id of storedChatIds(held.body).keys()) {
+            if (!current.has(id)) await deleteChatPages(tx, id)
+          }
+        }
         await tx.execute(
           `INSERT INTO documents
              (key, body, revision, server_digest, pending, server_body,
@@ -939,6 +1031,11 @@ export async function openCacheStore(
           ]
         )
         await evictQueried(tx, key)
+        if (
+          held?.body !== document.body ||
+          held?.revision !== document.revision
+        )
+          changed?.()
         return { ...document, pending: false, serverBody: document.body }
       }),
     storeServer: async (key, document) =>

@@ -34,6 +34,7 @@ import type { ChatSocketListener } from '../../../common/gameSocket'
 import { userIdOfGumbo } from '../../../common/userId'
 import { testCachingClient } from '../../../test/testCachingClient'
 import { groupChats } from '../chatModel'
+import { searchCachedChats } from '../chatSearch'
 import {
   b64,
   newRecord,
@@ -69,6 +70,7 @@ import {
 } from './store'
 import {
   openPending,
+  restoreSearchPages,
   syncEpochs,
   syncHistoryBoxes,
   syncList,
@@ -240,59 +242,108 @@ function signedPage(
   }
 }
 
-describe('personal conversation rank on this device', () => {
-  it('retains a verified mention when a block-policy refresh skips its queued write and the post is deleted', async () => {
-    const { ctx, state, identityKeys } = fixture()
-    const room = state.summary.id
-    const sender = userIdOfGumbo(2)
-    const epochKey = new Uint8Array(32).fill(9)
-    const store = webKeyStore({ indexedDB: new IDBFactory() })
-    const account = withEpochKey(ctx.keys.record, room, 1, epochKey)
-    await store.save(account)
-    ctx.keys = new KeyHolder(store, account)
-    state.summary.memberCount = 3
-    ctx.memory.conversations.set(room, state)
-    const mention = signedPage(ctx, identityKeys, epochKey, sender)(
-      1,
-      'Catching practice',
-      undefined,
-      undefined,
-      [ctx.userId]
-    )
-    let post = mention
-    ctx.client.chatMessages = async () => [post]
-    ctx.identities = new IdentityCache({
-      chatIdentity: async id => ({
-        id,
-        userId: sender,
-        publicKey: b64(identityKeys.publicKey),
-        createdAt: mention.createdAt,
-        replacedAt: null
-      })
-    })
-    const scope = JSON.stringify([ctx.client.baseUrl, room])
-    const save = store.updateMentions
-    store.updateMentions = async (owner, update) => {
-      ctx.memory.blockRevision++
-      return await save(owner, update)
+function searchEngine(ctx: EngineContext): ChatEngine {
+  const client = ctx.client
+  const engine = new ChatEngine({
+    userId: ctx.userId,
+    client,
+    trackGroupMentions: true,
+    device: { platform: 'web', name: 'Fixture' },
+    store: {
+      load: async () => ctx.keys.record,
+      exists: async () => true,
+      save: async () => {},
+      wipe: async () => {}
     }
-    expect(await syncMentionRanks(ctx, state, false)).equals(false)
-    expect((await store.load(ctx.userId))?.mentionRanks?.[scope]).equals(
-      undefined
-    )
-    const rank = { id: mention.id, sentAt: mention.createdAt }
-    expect(state.pendingMentions?.get(sender)).deep.equals(rank)
-
-    post = { ...mention, clearedAt: mention.createdAt, ciphertext: '' }
-    store.updateMentions = save
-    ctx.client.chatConversations = async () => [state.summary]
-    await syncList(ctx)
-    await syncMentionRanks(ctx, state, false)
-    const reloaded = await store.load(ctx.userId)
-    expect(reloaded?.mentionRanks?.[scope]).deep.equals({ [sender]: rank })
-    expect(reloaded?.mentionScans?.[scope].through).equals(1)
-    expect(state.pendingMentions?.size).equals(0)
   })
+  Object.assign(engine, {
+    status: 'ready',
+    context: ctx,
+    memory: ctx.memory,
+    blockPolicyPending: false
+  })
+  return engine
+}
+
+async function savedSearchChat(): Promise<{
+  ctx: EngineContext
+  state: ConversationState
+  room: string
+  engine: ChatEngine
+  post: ReturnType<typeof signedPage>
+}> {
+  const { ctx, state, identityKeys } = fixture()
+  const room = state.summary.id
+  const key = new Uint8Array(32).fill(7)
+  await ctx.keys.update(record => withEpochKey(record, room, 1, key))
+  ctx.memory.conversations.set(room, state)
+  return {
+    ctx,
+    state,
+    room,
+    engine: searchEngine(ctx),
+    post: signedPage(ctx, identityKeys, key)
+  }
+}
+
+describe('personal conversation rank on this device', () => {
+  for (const change of ['membership', 'block policy']) {
+    it(`retains a verified mention when a ${change} refresh skips its queued write and the post is deleted`, async () => {
+      const { ctx, state, identityKeys } = fixture()
+      const room = state.summary.id
+      const sender = userIdOfGumbo(2)
+      const epochKey = new Uint8Array(32).fill(9)
+      const store = webKeyStore({ indexedDB: new IDBFactory() })
+      const account = withEpochKey(ctx.keys.record, room, 1, epochKey)
+      await store.save(account)
+      ctx.keys = new KeyHolder(store, account)
+      state.summary.memberCount = 3
+      ctx.memory.conversations.set(room, state)
+      const mention = signedPage(ctx, identityKeys, epochKey, sender)(
+        1,
+        'Catching practice',
+        undefined,
+        undefined,
+        [ctx.userId]
+      )
+      let post = mention
+      ctx.client.chatMessages = async () => [post]
+      ctx.identities = new IdentityCache({
+        chatIdentity: async id => ({
+          id,
+          userId: sender,
+          publicKey: b64(identityKeys.publicKey),
+          createdAt: mention.createdAt,
+          replacedAt: null
+        })
+      })
+      const scope = JSON.stringify([ctx.client.baseUrl, room])
+      const save = store.updateMentions
+      store.updateMentions = async (owner, update) => {
+        if (change === 'membership') {
+          state.memberRevision = (state.memberRevision ?? 0) + 1
+          state.searchMembershipPending = true
+        } else ctx.memory.blockRevision++
+        return await save(owner, update)
+      }
+      expect(await syncMentionRanks(ctx, state, false)).equals(false)
+      expect((await store.load(ctx.userId))?.mentionRanks?.[scope]).equals(
+        undefined
+      )
+      const rank = { id: mention.id, sentAt: mention.createdAt }
+      expect(state.pendingMentions?.get(sender)).deep.equals(rank)
+
+      post = { ...mention, clearedAt: mention.createdAt, ciphertext: '' }
+      store.updateMentions = save
+      ctx.client.chatConversations = async () => [state.summary]
+      await syncList(ctx)
+      await syncMentionRanks(ctx, state, false)
+      const reloaded = await store.load(ctx.userId)
+      expect(reloaded?.mentionRanks?.[scope]).deep.equals({ [sender]: rank })
+      expect(reloaded?.mentionScans?.[scope].through).equals(1)
+      expect(state.pendingMentions?.size).equals(0)
+    })
+  }
 
   for (const reader of ['background scan', 'active history'])
     it(`keeps a verified mention from the ${reader} across a later failed identity read, deletion and reload`, async () => {
@@ -383,7 +434,7 @@ describe('personal conversation rank on this device', () => {
       })
     })
 
-  for (const change of ['block', 'account'])
+  for (const change of ['block', 'membership', 'account'])
     it(`discards an in-flight mention when its ${change} changes during verification`, async () => {
       const { ctx, state, identityKeys } = fixture()
       const room = state.summary.id
@@ -406,7 +457,8 @@ describe('personal conversation rank on this device', () => {
           if (change === 'block') {
             ctx.memory.blockedUserIds.add(sender)
             ctx.memory.blockRevision++
-          } else ctx.live = () => false
+          } else if (change === 'membership') state.memberRevision = 1
+          else ctx.live = () => false
           return {
             id,
             userId: sender,
@@ -714,6 +766,1117 @@ describe('personal conversation rank on this device', () => {
     })
     expect(item().lastMentionAt).equals(null)
     engine.stop()
+  })
+})
+
+describe('restoring readable chat pages from the local document store', () => {
+  for (const source of ['retained', 'ordinary']) {
+    it(`withholds an unresolved author's earlier wording and quoted excerpt when a search hit opens from ${source} pages`, async () => {
+      const { ctx, state, room, engine, post } = await savedSearchChat()
+      const first = post(2, 'Earlier wording')
+      const tail = post(10, 'Latest announcement')
+      const peer = userIdOfGumbo(2)
+      const peerKeys = newIdentityKey()
+      const peerPost = signedPage(
+        ctx,
+        peerKeys,
+        new Uint8Array(32).fill(7),
+        peer
+      )
+      const reply = {
+        ...peerPost(3, 'Readable reply', undefined, {
+          id: first.id,
+          authorId: ctx.userId,
+          snippet: 'Earlier wording'
+        }),
+        senderIdentityId: 'cid_peer'
+      }
+      const self = ctx.keys.record.identity!
+      ctx.identities = new IdentityCache({
+        chatIdentity: async id => ({
+          id,
+          userId: id === self.id ? ctx.userId : peer,
+          publicKey: b64(
+            id === self.id ? self.keys.publicKey : peerKeys.publicKey
+          ),
+          createdAt: first.createdAt,
+          replacedAt: null
+        })
+      })
+      const laterKey = new Uint8Array(32).fill(8)
+      const edit = signedPage(
+        ctx,
+        self.keys,
+        laterKey,
+        ctx.userId,
+        2
+      )(11, 'Revised wording', first.id)
+      state.envelopes.set(tail.seq, tail)
+      if (source === 'ordinary') {
+        state.envelopes.set(first.seq, first)
+        state.envelopes.set(reply.seq, reply)
+      }
+      state.synced = true
+      state.newestSeq = tail.seq
+      state.oldestSeq = source === 'ordinary' ? first.seq : tail.seq
+      state.summary = { ...state.summary, lastSeq: edit.seq }
+      ctx.client.cachedChatMessages = async (_owner, _id, observed) => {
+        observed?.(edit.seq)
+        return [first, reply, edit]
+      }
+      try {
+        await openPending(ctx, state)
+        engine.prepareSearchMembers()
+        await engine.idle()
+        const hits = searchCachedChats(
+          engine.chatSearchSource().conversations,
+          'Readable reply'
+        )
+        expect(hits).length(1)
+        expect(hits[0]).includes({ kind: 'message', messageId: reply.id })
+        engine.revealCachedSearchMessage(room, reply.id)
+        const view = engine.view(room)!
+        expect(view.messages.map(row => row.id)).deep.equals([reply.id])
+        expect(view.messages[0].quote).includes({ status: 'unavailable' })
+        expect(view.messages[0].quote?.snippet).not.equals('Earlier wording')
+        expect(view.conversation.previewReadable).equals(false)
+
+        state.epochsAfter = 2
+        const epoch = state.epochs.get(1)!
+        state.epochs.set(2, { ...epoch, record: { ...epoch.record, epoch: 2 } })
+        await ctx.keys.update(record => withEpochKey(record, room, 2, laterKey))
+        await openPending(ctx, state)
+        const resolved = engine.view(room)!
+        expect(resolved.messages.find(row => row.id === first.id)?.body).equals(
+          'Revised wording'
+        )
+        expect(
+          resolved.messages.find(row => row.id === reply.id)?.quote?.snippet
+        ).equals('Revised wording')
+        expect(resolved.conversation.preview).equals('Latest announcement')
+        expect(resolved.messages.some(row => row.id === tail.id)).equals(
+          source === 'ordinary'
+        )
+      } finally {
+        engine.stop()
+      }
+    })
+  }
+
+  it('shares a failed signing identity across saved rooms until Retry and rechecks forgotten identities', async () => {
+    const { ctx, state, room, engine, post } = await savedSearchChat()
+    const nextRoom = 'cnv_other'
+    const next = newConversationState({ ...state.summary, id: nextRoom })
+    next.epochsAfter = state.epochsAfter
+    next.epochs = state.epochs
+    ctx.memory.conversations.set(nextRoom, next)
+    const key = new Uint8Array(32).fill(7)
+    await ctx.keys.update(record => withEpochKey(record, nextRoom, 1, key))
+    const self = ctx.keys.record.identity!
+    const peer = userIdOfGumbo(2)
+    const peerKeys = newIdentityKey()
+    const peerPost = (id: string): ChatMessage => ({
+      ...signedPage(ctx, peerKeys, key, peer, 1, id)(3, 'Peer practice'),
+      senderIdentityId: 'cid_peer'
+    })
+    const first = [
+      post(1, 'Practice one'),
+      post(2, 'Practice two'),
+      peerPost(room)
+    ]
+    const later = [
+      signedPage(
+        ctx,
+        self.keys,
+        key,
+        ctx.userId,
+        1,
+        nextRoom
+      )(1, 'Later practice'),
+      peerPost(nextRoom)
+    ]
+    ctx.client.cachedChatMessages = async (_owner, id) => {
+      if (id === room) return first
+      // A safety-number change invalidates successful reads, even mid-import.
+      ctx.identities.forgetUser(peer)
+      return later
+    }
+    let offline = true
+    const reads: string[] = []
+    ctx.identities = new IdentityCache({
+      chatIdentity: async id => {
+        reads.push(id)
+        if (id === self.id && offline)
+          throw new HttpError('offline', 'Disconnected')
+        return {
+          id,
+          userId: id === self.id ? ctx.userId : peer,
+          publicKey: b64(
+            id === self.id ? self.keys.publicKey : peerKeys.publicKey
+          ),
+          createdAt: first[0].createdAt,
+          replacedAt: null
+        }
+      }
+    })
+    const hits = (): string[] =>
+      searchCachedChats(engine.chatSearchSource().conversations, 'practice')
+        .filter(hit => hit.kind === 'message')
+        .map(hit => hit.messageId)
+    try {
+      engine.prepareSearchMembers()
+      await engine.idle()
+      expect(reads).deep.equals([self.id, 'cid_peer', 'cid_peer'])
+      expect(hits()).to.have.members([first[2].id, later[1].id])
+      expect(engine.chatSearchSource().failed).equals(true)
+      offline = false
+      engine.prepareSearchMembers()
+      await engine.idle()
+      expect(reads).length(3)
+      engine.prepareSearchMembers(true)
+      await engine.idle()
+      expect(reads).deep.equals([self.id, 'cid_peer', 'cid_peer', self.id])
+      expect(hits()).to.have.members([...first, ...later].map(row => row.id))
+      expect(engine.chatSearchSource().failed).equals(false)
+    } finally {
+      engine.stop()
+    }
+  })
+
+  it('reads missing epochs once per room, opens independent posts and retries the failed read on demand', async () => {
+    const { ctx, state, room, engine, post } = await savedSearchChat()
+    const identity = ctx.keys.record.identity!
+    const key = new Uint8Array(32).fill(8)
+    await ctx.keys.update(record => withEpochKey(record, room, 2, key))
+    const newer = signedPage(ctx, identity.keys, key, ctx.userId, 2)
+    const rows = [newer(1, 'First'), newer(2, 'Second'), post(3, 'Third')]
+    const other = newConversationState({ ...state.summary, id: 'cnv_other' })
+    ctx.memory.conversations.set(other.summary.id, other)
+    const rooms: string[] = []
+    ctx.client.cachedChatMessages = async (_owner, id) => {
+      rooms.push(id)
+      return id === room ? rows : []
+    }
+    let reads = 0
+    let offline = true
+    ctx.client.chatEpochs = async (id, after) => {
+      expect([id, after]).deep.equals([room, 1])
+      reads++
+      if (offline) throw new HttpError('offline', 'Disconnected')
+      return {
+        epochs: [
+          {
+            ...state.epochs.get(1)!.record,
+            epoch: 2,
+            chainBreak: true,
+            signature: b64(
+              signEpoch(
+                { conversationId: room, epoch: 2, previousKeyBox: null },
+                identity.keys.secretKey
+              )
+            )
+          }
+        ],
+        boxes: [],
+        latest: 2,
+        needsRotation: false,
+        noHolder: false
+      }
+    }
+    const bodies = (): string[] =>
+      engine
+        .chatSearchSource()
+        .conversations.flatMap(chat => chat.messages.map(row => row.body))
+    try {
+      engine.prepareSearchMembers()
+      await engine.idle()
+      expect(reads).equals(1)
+      expect(rooms).deep.equals([room, other.summary.id])
+      expect(bodies()).deep.equals(['Third'])
+      expect(engine.chatSearchSource().failed).equals(true)
+      offline = false
+      engine.prepareSearchMembers()
+      await engine.idle()
+      expect(reads).equals(1)
+      engine.prepareSearchMembers(true)
+      await engine.idle()
+      expect(reads).equals(2)
+      expect(engine.chatSearchSource().failed).equals(false)
+      expect(bodies()).to.have.members(['First', 'Second', 'Third'])
+    } finally {
+      engine.stop()
+    }
+  })
+
+  it('waits for an explicit history boundary before importing older-format saved pages', async () => {
+    const { ctx, state, room, engine, post } = await savedSearchChat()
+    const old = post(1, 'Before membership')
+    const allowed = post(2, 'After membership')
+    const summary = { ...state.summary, lastSeq: 2 }
+    let pageReads = 0
+    ctx.client.cachedChatMessages = async (_user, _id, observed) => {
+      pageReads++
+      observed?.(2)
+      return [old, allowed]
+    }
+    try {
+      ctx.memory.setList([{ ...summary, hiddenBefore: undefined }])
+      engine.prepareSearchMembers()
+      await engine.idle()
+      expect(pageReads).equals(0)
+      expect(engine.chatSearchSource().conversations[0].messages).deep.equals(
+        []
+      )
+      ctx.memory.setList([{ ...summary, hiddenBefore: allowed.createdAt }])
+      const current = ctx.memory.state(room)!
+      current.epochsAfter = state.epochsAfter
+      current.epochs = state.epochs
+      engine.prepareSearchMembers()
+      await engine.idle()
+      expect(pageReads).equals(1)
+      expect(
+        engine.chatSearchSource().conversations[0].messages.map(row => row.body)
+      ).deep.equals(['After membership'])
+    } finally {
+      engine.stop()
+    }
+  })
+
+  it('checks document-only history against a newer summary before delivering its original, and retries failed change reads', async () => {
+    const { ctx, state, room, engine, post } = await savedSearchChat()
+    const first = post(2, 'Original wording')
+    const change = post(51, 'Updated wording', first.id)
+    const unrelated = post(50, 'Server only')
+    state.summary = { ...state.summary, lastSeq: 51 }
+    ctx.client.cachedChatMessages = async (
+      _owner,
+      _id,
+      observed,
+      visibility
+    ) => {
+      expect(visibility).equals(JSON.stringify([null, []]))
+      observed?.(49)
+      return [first]
+    }
+    let entered!: () => void
+    const requested = new Promise<void>(resolve => {
+      entered = resolve
+    })
+    let release!: () => void
+    const waiting = new Promise<void>(resolve => {
+      release = resolve
+    })
+    let fail = true
+    const reads: number[] = []
+    ctx.client.readChatHistoryChanges = async (id, page, visibility) => {
+      expect(visibility).equals(JSON.stringify([null, []]))
+      expect(id).equals(room)
+      expect(page.before).equals(52)
+      reads.push(page.after!)
+      entered()
+      await waiting
+      if (fail) throw new HttpError('offline', 'Disconnected')
+      return [unrelated, change]
+    }
+    const matches = (text: string): ReturnType<typeof searchCachedChats> =>
+      searchCachedChats(engine.chatSearchSource().conversations, text)
+    try {
+      engine.prepareSearchMembers()
+      await requested
+      expect(engine.chatSearchSource()).includes({
+        loading: true,
+        failed: false
+      })
+      expect(matches('Original wording')).deep.equals([])
+      release()
+      await engine.idle()
+      expect(engine.chatSearchSource()).includes({
+        loading: false,
+        failed: true
+      })
+      expect(matches('Original wording')).deep.equals([])
+      fail = false
+      engine.prepareSearchMembers(true)
+      await engine.idle()
+      expect(engine.chatSearchSource()).includes({
+        loading: false,
+        failed: false
+      })
+      expect(matches('Updated wording')).length(1)
+      expect(matches('Original wording')).deep.equals([])
+      expect(matches('Server only')).deep.equals([])
+      expect(reads).deep.equals([49, 49])
+    } finally {
+      engine.stop()
+    }
+  })
+
+  it('restarts an interrupted retained decrypt after an unchanged block confirmation', async () => {
+    const { ctx, room, engine, post } = await savedSearchChat()
+    const first = post(1, 'Practice notes')
+    let reads = 0
+    ctx.client.cachedChatMessages = async () => {
+      reads++
+      return [first]
+    }
+    const identity = ctx.identities.get.bind(ctx.identities)
+    let entered!: () => void
+    const requested = new Promise<void>(resolve => {
+      entered = resolve
+    })
+    let release!: () => void
+    const waiting = new Promise<void>(resolve => {
+      release = resolve
+    })
+    ctx.identities.get = async id => {
+      entered()
+      await waiting
+      return await identity(id)
+    }
+    const policy = engine as unknown as {
+      awaitBlockPolicy: () => void
+      applyBlocks: (blocks: []) => void
+    }
+    try {
+      engine.prepareSearchMembers()
+      await requested
+      policy.awaitBlockPolicy()
+      release()
+      await engine.idle()
+      expect(engine.chatSearchSource()).includes({
+        loading: true,
+        failed: false
+      })
+      policy.applyBlocks([])
+      engine.prepareSearchMembers()
+      await engine.idle()
+      expect(reads).equals(2)
+      expect(
+        engine
+          .chatSearchSource()
+          .conversations.find(row => row.chat.id === room)
+          ?.messages.map(row => row.body)
+      ).deep.equals(['Practice notes'])
+    } finally {
+      engine.stop()
+    }
+  })
+
+  it('rechecks a held change interval under the new block policy before showing its wording', async () => {
+    const { ctx, state, engine } = await savedSearchChat()
+    const blocked = userIdOfGumbo(3)
+    const signer = newIdentityKey()
+    const post = signedPage(ctx, signer, new Uint8Array(32).fill(7), blocked)
+    const original = post(1, 'Earlier topic')
+    const removal: ChatMessage = {
+      ...post(4, ''),
+      kind: 'moderatorDelete',
+      targetIds: ['msg_removed']
+    }
+    const edit = post(8, 'Current topic', original.id)
+    ctx.identities = new IdentityCache({
+      chatIdentity: async id => ({
+        id,
+        userId: blocked,
+        publicKey: b64(signer.publicKey),
+        createdAt: original.createdAt,
+        replacedAt: null
+      })
+    })
+    ctx.memory.blockedUserIds.add(blocked)
+    state.summary = { ...state.summary, kind: 'teamMembers', lastSeq: 10 }
+    state.members = []
+    const reads: string[] = []
+    ctx.client.cachedChatMessages = async (_viewer, _room, observed) => {
+      observed?.(original.seq)
+      return [original, removal]
+    }
+    ctx.client.readChatHistoryChanges = async (_room, _page, visibility) => {
+      reads.push(visibility!)
+      return ctx.memory.blockedUserIds.has(blocked) ? [] : [edit]
+    }
+    const matches = (term: string): number =>
+      searchCachedChats(engine.chatSearchSource().conversations, term).length
+    try {
+      engine.prepareSearchMembers()
+      await engine.idle()
+      expect(matches('Earlier topic')).equals(0)
+      expect(state.envelopes.has(removal.seq)).equals(true)
+      const policy = engine as unknown as { applyBlocks: (blocks: []) => void }
+      policy.applyBlocks([])
+      expect(matches('Earlier topic')).equals(0)
+      engine.prepareSearchMembers()
+      await engine.idle()
+      expect(reads).deep.equals([
+        JSON.stringify([null, [blocked]]),
+        JSON.stringify([null, []])
+      ])
+      expect(matches('Current topic')).equals(1)
+      expect(matches('Earlier topic')).equals(0)
+    } finally {
+      engine.stop()
+    }
+  })
+
+  it('retires all results after a denied epoch even if an earlier retained original failed transiently', async () => {
+    const { ctx, state, room, engine, post } = await savedSearchChat()
+    const first = post(1, 'Practice')
+    const second = { ...post(2, 'Second'), epoch: 2 }
+    state.summary = { ...state.summary, lastSeq: 2 }
+    await ctx.keys.update(record =>
+      withEpochKey(record, room, 2, new Uint8Array(32).fill(8))
+    )
+    ctx.client.cachedChatMessages = async (_owner, _id, observed) => {
+      observed?.(2)
+      return [first, second]
+    }
+    ctx.identities.get = async () => {
+      throw new HttpError('offline', 'Disconnected')
+    }
+    ctx.client.chatEpochs = async () => {
+      throw new HttpError('notFound', 'Membership ended')
+    }
+    try {
+      engine.prepareSearchMembers()
+      await engine.idle()
+      expect(ctx.memory.conversations.has(room)).equals(false)
+      expect(engine.chatSearchSource().conversations).deep.equals([])
+    } finally {
+      engine.stop()
+    }
+  })
+
+  it('checks an unsequenced hint received while the only saved original is still in the document store', async () => {
+    const { ctx, room, engine, post } = await savedSearchChat()
+    const first = post(1, 'Original topic')
+    ctx.client.cachedChatMessages = async () => [first]
+    const change = post(3, 'Revised topic', first.id)
+    let reads = 0
+    ctx.client.readChatHistoryChanges = async (id, page) => {
+      expect(id).equals(room)
+      expect(page).includes({ after: 1, before: undefined })
+      reads++
+      return [change]
+    }
+    try {
+      const hints = engine as unknown as {
+        hint: (event: {
+          type: 'chat'
+          kind: 'message'
+          conversationId: string
+        }) => void
+      }
+      hints.hint({ type: 'chat', kind: 'message', conversationId: room })
+      engine.prepareSearchMembers()
+      await engine.idle()
+      expect(reads).equals(1)
+      expect(
+        engine.chatSearchSource().conversations[0].messages.map(row => row.body)
+      ).deep.equals(['Revised topic'])
+    } finally {
+      engine.stop()
+    }
+  })
+
+  it('reconciles a hint whose relist finishes while the first saved original is decrypting', async () => {
+    const { ctx, state, room, engine, post } = await savedSearchChat()
+    const original = post(1, 'Original topic')
+    const edit = post(3, 'Revised topic', original.id)
+    state.summary = { ...state.summary, kind: 'teamMembers' }
+    ctx.memory.setList([state.summary])
+    state.members = []
+    ctx.client.chatBlocks = async () => []
+    ctx.client.chatConversations = async () => [state.summary]
+    ctx.client.cachedChatMessages = async () => [original]
+    const reads: number[] = []
+    ctx.client.readChatHistoryChanges = async (_room, page) => {
+      reads.push(page.after!)
+      expect(page.before).equals(undefined)
+      return [edit]
+    }
+    let entered!: () => void
+    const decrypting = new Promise<void>(resolve => {
+      entered = resolve
+    })
+    let release!: () => void
+    const held = new Promise<void>(resolve => {
+      release = resolve
+    })
+    const identity = ctx.identities.get.bind(ctx.identities)
+    ctx.identities.get = async id => {
+      entered()
+      await held
+      return await identity(id)
+    }
+    const bodies = (): string[] =>
+      engine
+        .chatSearchSource()
+        .conversations.flatMap(row => row.messages.map(message => message.body))
+    const published: string[] = []
+    engine.subscribe(() => published.push(...bodies()))
+    const socket = engine as unknown as {
+      hint: ChatSocketListener
+      serial: (key: string, run: () => Promise<void>) => Promise<void>
+    }
+    try {
+      engine.prepareSearchMembers()
+      await decrypting
+      expect(state.envelopes.size).equals(0)
+      socket.hint({
+        type: 'chat',
+        kind: 'message',
+        conversationId: room,
+        at: edit.createdAt
+      })
+      await socket.serial('relist', async () => {})
+      expect(ctx.memory.acceptedList).greaterThan(0)
+      release()
+      await engine.idle()
+      expect(reads).deep.equals([original.seq])
+      expect(bodies()).deep.equals(['Revised topic'])
+      expect(published).not.includes('Original topic')
+    } finally {
+      release()
+      engine.stop()
+    }
+  })
+
+  for (const reader of ['open', 'active refresh'] as const)
+    it(`checks changes between saved originals and the first tail on ${reader}, including after failure`, async () => {
+      const { ctx, state, room, engine, post } = await savedSearchChat()
+      ctx.memory = new ChatMemory(undefined, () => true)
+      ctx.memory.conversations.set(room, state)
+      Object.assign(engine, { memory: ctx.memory })
+      const edited = post(1, 'Original schedule')
+      const removed = post(2, 'Canceled practice')
+      const change = post(6, 'Updated schedule', edited.id)
+      const deletion: ChatMessage = {
+        ...post(7, ''),
+        kind: 'delete',
+        targetIds: [removed.id]
+      }
+      const tail = [post(11, 'Tail one'), post(12, 'Tail two')]
+      ctx.pageSize = 2
+      state.summary = { ...state.summary, lastSeq: 5 }
+      ctx.client.cachedChatMessages = async (_user, _id, observed) => {
+        observed?.(5)
+        return [edited, removed]
+      }
+      ctx.client.chatMembers = async () => []
+      ctx.client.chatLog = async () => []
+      ctx.client.chatEpochs = async () => ({
+        epochs: [],
+        boxes: [],
+        latest: 1,
+        needsRotation: false,
+        noHolder: false
+      })
+      ctx.client.chatReads = async () => []
+      ctx.client.chatPins = async () => []
+      const ordinary: Array<number | undefined> = []
+      ctx.client.chatMessages = async (_id, page = {}, fresh) => {
+        expect(fresh).equals(true)
+        ordinary.push(page.after)
+        return page.after == null ? tail : []
+      }
+      const scans: number[] = []
+      let started!: () => void
+      const scanning = new Promise<void>(resolve => {
+        started = resolve
+      })
+      let release!: () => void
+      const waiting = new Promise<void>(resolve => {
+        release = resolve
+      })
+      let offline = true
+      ctx.client.readChatHistoryChanges = async (_id, page) => {
+        scans.push(page.after!)
+        expect(page.before).equals(13)
+        if (page.after === 5) {
+          started()
+          await waiting
+          return [change, deletion]
+        }
+        if (offline) throw new HttpError('offline', 'Disconnected')
+        return []
+      }
+      const bodies = (): string[] =>
+        engine.chatSearchSource().conversations[0].messages.map(row => row.body)
+      const published: string[] = []
+      try {
+        engine.prepareSearchMembers()
+        await engine.idle()
+        expect(bodies()).to.have.members([
+          'Original schedule',
+          'Canceled practice'
+        ])
+        expect(state.searchCheckedThrough).equals(5)
+        expect(state.synced).equals(false)
+        engine.revealCachedSearchMessage(room, edited.id)
+        expect(
+          engine.view(room)!.messages.map(row => row.body)
+        ).to.have.members(['Original schedule', 'Canceled practice'])
+        ctx.memory.setList([{ ...state.summary, lastSeq: 12 }])
+        expect(bodies()).deep.equals([])
+        engine.subscribe(() => published.push(...bodies()))
+        const sync = engine as unknown as {
+          syncParts: (id: string, parts: Set<'messages'>) => Promise<void>
+        }
+        const read = async (): Promise<void> => {
+          if (reader === 'open') await engine.open(room)
+          else await sync.syncParts(room, new Set(['messages']))
+        }
+        const firstRead = read().catch((error: unknown) => error)
+        await scanning
+        const expectWithheld = (): void => {
+          expect(engine.view(room)!.messages).deep.equals([])
+          expect(engine.conversations()[0].preview).equals(undefined)
+          expect(bodies()).deep.equals([])
+        }
+        expectWithheld()
+        release()
+        const error = await firstRead
+        expect(error).instanceOf(HttpError)
+        expect(ordinary).deep.equals([undefined, 12])
+        expect(state.searchCheckedThrough).equals(5)
+        expect(state.searchMessagesPending).equals(true)
+        expect(engine.chatSearchSource().failed).equals(true)
+        expectWithheld()
+        offline = false
+        await read()
+        expect(scans).deep.equals([5, 7, 5, 7])
+        expect(state.searchReconciledFrom).equals(5)
+        expect(state.searchCheckedThrough).equals(12)
+        expect(state.oldestSeq).equals(11)
+        expect(bodies()).to.have.members([
+          'Updated schedule',
+          '',
+          'Tail one',
+          'Tail two'
+        ])
+        expect(engine.conversations()[0].preview).equals('Tail two')
+        expect(published).not.includes('Original schedule')
+        expect(published).not.includes('Canceled practice')
+        expect(engine.view(room)!.messages.map(row => row.body)).to.include(
+          'Updated schedule'
+        )
+      } finally {
+        release()
+        engine.stop()
+      }
+    })
+
+  for (const hintFirst of [false, true]) {
+    it(`withholds an ordinary search landing through a failed change read when the hint arrives ${hintFirst ? 'before' : 'after'} selection`, async () => {
+      const { ctx, state, room, engine, post } = await savedSearchChat()
+      const earlier = [
+        post(3, 'Original schedule'),
+        post(4, 'Canceled practice')
+      ]
+      const tail = [post(5, 'Tail one'), post(6, 'Tail two')]
+      const changes: ChatMessage[] = [
+        post(7, 'Updated schedule', earlier[0].id),
+        { ...post(8, ''), kind: 'delete', targetIds: [earlier[1].id] }
+      ]
+      state.summary = { ...state.summary, lastSeq: 6 }
+      ctx.pageSize = 2
+      ctx.client.chatBlocks = async () => []
+      ctx.client.chatConversations = async () => [state.summary]
+      ctx.client.chatMembers = async () => []
+      ctx.client.chatLog = async () => []
+      ctx.client.chatEpochs = async () => ({
+        epochs: [],
+        boxes: [],
+        latest: 1,
+        needsRotation: false,
+        noHolder: false
+      })
+      ctx.client.chatReads = async () => []
+      ctx.client.chatPins = async () => []
+      let phase: 'initial' | 'offline' | 'online' = 'initial'
+      let release!: () => void
+      const held = new Promise<void>(resolve => {
+        release = resolve
+      })
+      let failedReads = 0
+      ctx.client.chatMessages = async (_id, page = {}) => {
+        if (page.before === 7) return tail
+        if (page.before === 5) return earlier
+        if (page.after === 6 && phase === 'offline') {
+          await held
+          failedReads++
+          throw new HttpError('offline', 'Disconnected')
+        }
+        return page.after === 6 && phase === 'online' ? changes : []
+      }
+      const bodies = (): string[] =>
+        engine.view(room)!.messages.map(row => row.body)
+      const published: string[] = []
+      const socket = engine as unknown as { hint: ChatSocketListener }
+      const hint = (): void => {
+        socket.hint({
+          type: 'chat',
+          kind: 'message',
+          conversationId: room,
+          at: changes[0].createdAt
+        })
+      }
+      try {
+        await engine.open(room)
+        await engine.loadEarlier(room)
+        if (hintFirst) {
+          const distant = post(1, 'First practice')
+          await restoreSearchPages(ctx, state, [distant], () => true)
+          engine.revealCachedSearchMessage(room, distant.id)
+          expect(bodies()).deep.equals(['First practice'])
+        } else {
+          expect(state.searchOnly).equals(undefined)
+        }
+        const target = earlier[hintFirst ? 1 : 0]
+        expect(
+          searchCachedChats(
+            engine.chatSearchSource().conversations,
+            hintFirst ? 'Canceled practice' : 'Original schedule'
+          )
+        ).length(1)
+        phase = 'offline'
+        if (hintFirst) hint()
+        engine.revealCachedSearchMessage(room, target.id)
+        if (!hintFirst) {
+          expect(bodies()).deep.equals([
+            'Original schedule',
+            'Canceled practice',
+            'Tail one',
+            'Tail two'
+          ])
+          hint()
+        }
+        expect(bodies()).deep.equals([])
+        expect(engine.view(room)).includes({
+          historyBefore: 3,
+          hasEarlier: true
+        })
+        engine.subscribe(() => published.push(...bodies()))
+        release()
+        await engine.idle()
+        expect(failedReads).greaterThan(0)
+        expect(engine.chatSearchSource().failed).equals(true)
+        expect(bodies()).deep.equals([])
+        phase = 'online'
+        await engine.open(room)
+        expect(bodies()).deep.equals([
+          'Updated schedule',
+          '',
+          'Tail one',
+          'Tail two'
+        ])
+        expect(engine.view(room)!.messages[1].status).equals('removed')
+        expect(published).not.to.include('Original schedule')
+        expect(published).not.to.include('Canceled practice')
+        engine.close(room)
+        hint()
+        expect(bodies()).deep.equals([
+          'Updated schedule',
+          '',
+          'Tail one',
+          'Tail two'
+        ])
+      } finally {
+        release()
+        engine.stop()
+      }
+    })
+  }
+
+  it('keeps the saved window available offline and opens the current tail when Latest can reach the server again', async () => {
+    const { ctx, state, room, engine, post } = await savedSearchChat()
+    const first = post(1, 'Earlier practice')
+    const newest = post(100, 'Current day')
+    state.summary = { ...state.summary, lastSeq: 100 }
+    ctx.client.cachedChatMessages = async (_owner, _id, observed) => {
+      observed?.(100)
+      return [first]
+    }
+    ctx.client.chatMembers = async () => {
+      throw new HttpError('offline', 'Disconnected')
+    }
+    ctx.client.chatMessages = async () => {
+      throw new HttpError('offline', 'Disconnected')
+    }
+    try {
+      engine.prepareSearchMembers()
+      await engine.idle()
+      engine.revealCachedSearchMessage(room, first.id)
+      await engine.open(room).catch(() => undefined)
+      engine.restoreLatestWindow(room)
+      await engine.idle()
+      expect(engine.view(room)!.messages.map(row => row.id)).deep.equals([
+        first.id
+      ])
+      ctx.client.chatMessages = async (_id, page = {}) =>
+        page.before === 101 ? [newest] : []
+      engine.restoreLatestWindow(room)
+      await engine.idle()
+      expect(engine.view(room)!.messages.map(row => row.id)).deep.equals([
+        newest.id
+      ])
+      engine.revealCachedSearchMessage(room, first.id)
+      engine.close(room)
+      expect(engine.view(room)!.messages.map(row => row.id)).deep.equals([
+        newest.id
+      ])
+    } finally {
+      engine.stop()
+    }
+  })
+
+  it('opens a distant saved original online with two tail requests, then restores Latest and uses ordinary paging again', async () => {
+    const { ctx, state, room, engine, post } = await savedSearchChat()
+    const old = post(2, 'Earlier lineup')
+    const earlier = post(1, 'First lineup')
+    const latestNeighbor = post(9999, 'Previous lineup')
+    const newest = post(10000, 'Current lineup')
+    ctx.pageSize = 1
+    const acknowledged: number[] = []
+    ctx.client.markChatRead = async (_id, seq) => {
+      acknowledged.push(seq)
+      return { seq }
+    }
+    state.summary = { ...state.summary, lastSeq: 10000, unread: 2 }
+    ctx.client.cachedChatMessages = async (_viewer, _id, observed) => {
+      observed?.(10000)
+      return [old]
+    }
+    ctx.client.chatMembers = async () => []
+    ctx.client.chatLog = async () => []
+    ctx.client.chatEpochs = async () => ({
+      epochs: [],
+      boxes: [],
+      latest: 1,
+      needsRotation: false,
+      noHolder: false
+    })
+    ctx.client.chatReads = async () => []
+    ctx.client.chatPins = async () => []
+    const requests: Array<{ after?: number; before?: number }> = []
+    ctx.client.chatMessages = async (_id, page = {}) => {
+      requests.push(page)
+      if (page.before === 10000) return [latestNeighbor]
+      if (page.before === 2) return [earlier]
+      if (page.before === 10001) return [newest]
+      if (page.after === 10000) return []
+      throw new Error('Unexpected history request')
+    }
+    try {
+      engine.prepareSearchMembers()
+      await engine.idle()
+      engine.revealCachedSearchMessage(room, old.id)
+      const historical = await engine.open(room)
+      expect(historical.messages.map(row => row.id)).deep.equals([old.id])
+      expect(requests).deep.equals([
+        { before: 10001, limit: 1 },
+        { after: 10000, before: undefined, limit: 1 }
+      ])
+      await engine.markRead(room)
+      expect(acknowledged).deep.equals([2])
+      expect(state.summary.unread).equals(2)
+      expect(state.newestSeq).equals(10000)
+      const expanded = await engine.loadEarlier(room)
+      expect(expanded.messages.map(row => row.id)).deep.equals([
+        earlier.id,
+        old.id
+      ])
+      expect(expanded.hasEarlier).equals(false)
+      expect(state.oldestSeq).equals(10000)
+      engine.restoreLatestWindow(room)
+      expect(engine.view(room)!.messages.map(row => row.id)).deep.equals([
+        newest.id
+      ])
+      expect(engine.view(room)!.hasEarlier).equals(true)
+      const tail = await engine.loadEarlier(room)
+      expect(tail.messages.map(row => row.id)).deep.equals([
+        latestNeighbor.id,
+        newest.id
+      ])
+      expect(tail.historyBefore).equals(9999)
+      await engine.markRead(room)
+      expect(state.summary.unread).equals(0)
+    } finally {
+      engine.stop()
+    }
+  })
+  it('opens overlapping retained pages, folds edits and deletions, and opens the contiguous retained window around a result without a history GET', async () => {
+    const { ctx, state, identityKeys } = fixture()
+    const room = state.summary.id
+    const epochKey = new Uint8Array(32).fill(7)
+    await ctx.keys.update(record => withEpochKey(record, room, 1, epochKey))
+    const original = signedPage(ctx, identityKeys, epochKey)
+    const hidden = original(1, 'Practice before cutoff')
+    const kept = original(2, 'Practice original')
+    const deleted = original(3, 'Practice removed')
+    const cleared = original(4, 'Practice cleared')
+    const blocked = {
+      ...original(6, 'Practice blocked'),
+      senderUserId: userIdOfGumbo(3)
+    }
+    const neighbor = original(5, 'Bring the mitt')
+    const edited = original(7, 'Practice rescheduled', kept.id)
+    const deletion: ChatMessage = {
+      ...original(8, ''),
+      kind: 'moderatorDelete',
+      senderUserId: blocked.senderUserId,
+      targetIds: [deleted.id]
+    }
+    const inMemory = original(12, 'Practice newest')
+    const pages = [
+      [hidden, kept, deleted, cleared, neighbor, blocked],
+      [
+        deleted,
+        { ...cleared, clearedAt: cleared.createdAt, ciphertext: '' },
+        edited,
+        deletion
+      ]
+    ]
+    const requests: string[] = []
+    const client = testCachingClient({
+      userId: ctx.userId,
+      fetch: async url => {
+        requests.push(
+          typeof url === 'string'
+            ? url
+            : url instanceof URL
+              ? url.href
+              : url.url
+        )
+        const body = pages.shift()
+        if (body == null) throw new Error('Unexpected network request')
+        return new Response(JSON.stringify(body))
+      }
+    })
+    ctx.client = client
+    ctx.memory.conversations.set(room, state)
+    ctx.memory.blockedUserIds.add(blocked.senderUserId)
+    state.summary.hiddenBefore = kept.createdAt
+    state.envelopes.set(inMemory.seq, inMemory)
+    await openPending(ctx, state)
+    state.newestSeq = state.oldestSeq = inMemory.seq
+    state.synced = state.hasEarlier = true
+    const engine = searchEngine(ctx)
+    try {
+      await client.chatMessages(room, { before: 7 })
+      await client.chatMessages(room, { after: 2, before: 9 })
+      requests.length = 0
+      const results = (): string[] =>
+        searchCachedChats(
+          engine.chatSearchSource().conversations,
+          'Practice'
+        ).flatMap(hit => (hit.kind === 'message' ? [hit.messageId] : []))
+      expect(results()).deep.equals([inMemory.id])
+      engine.prepareSearchMembers()
+      engine.prepareSearchMembers()
+      await engine.idle()
+      expect(results()).to.have.members([kept.id, inMemory.id])
+      expect(
+        searchCachedChats(engine.chatSearchSource().conversations, 'original')
+      ).deep.equals([])
+      expect(engine.view(room)!.messages.map(row => row.id)).deep.equals([
+        inMemory.id
+      ])
+      engine.revealCachedSearchMessage(room, kept.id)
+      expect(
+        engine.view(room)!.messages.find(row => row.id === kept.id)?.body
+      ).equals('Practice rescheduled')
+      expect(engine.view(room)!.messages.map(row => row.id)).to.have.members([
+        kept.id,
+        deleted.id,
+        cleared.id,
+        neighbor.id
+      ])
+      expect([state.newestSeq, state.oldestSeq]).deep.equals([
+        inMemory.seq,
+        inMemory.seq
+      ])
+      expect(engine.view(room)!.historyBefore).equals(2)
+      expect(requests).deep.equals([])
+      pages.push([])
+      await engine.loadEarlier(room)
+      expect(requests).length(1)
+      expect(
+        new URL(requests[0], 'https://example.test').searchParams.get('before')
+      ).equals('2')
+      engine.restoreLatestWindow(room)
+      expect(engine.view(room)!.messages.map(row => row.id)).deep.equals([
+        inMemory.id
+      ])
+      expect(engine.view(room)!.historyBefore).equals(inMemory.seq)
+      // A temporary verification failure in a later row cannot resurrect a
+      // known removal or leave a prior body visible underneath an encrypted edit.
+      const pendingEdit = original(16, 'Now in the afternoon', inMemory.id)
+      const independent = original(17, 'Practice Tuesday')
+      const clearedKept = { ...kept, ciphertext: '', clearedAt: kept.createdAt }
+      const lookup = ctx.identities.get.bind(ctx.identities)
+      ctx.identities.get = async () => {
+        throw new HttpError('offline', 'Disconnected')
+      }
+      let failure: unknown
+      try {
+        await restoreSearchPages(
+          ctx,
+          state,
+          [clearedKept, pendingEdit, independent],
+          () => true
+        )
+      } catch (error) {
+        failure = error
+      }
+      expect(failure).instanceOf(HttpError)
+      expect(results()).deep.equals([])
+      ctx.identities.get = lookup
+      await restoreSearchPages(
+        ctx,
+        state,
+        [pendingEdit, independent],
+        () => true
+      )
+      expect(results()).deep.equals([independent.id])
+      expect(
+        searchCachedChats(engine.chatSearchSource().conversations, 'afternoon')
+      ).length(1)
+      state.searchMembershipPending = true
+      expect(results()).deep.equals([])
+      state.searchMembershipPending = false
+      state.envelopes.delete(kept.seq)
+      state.opened.delete(kept.id)
+      // The SQLite read has completed. Switching sessions while a signature is
+      // waiting on identity verification must still discard the old user's row.
+      const get = ctx.identities.get.bind(ctx.identities)
+      let entered!: () => void
+      let release!: () => void
+      const verifying = new Promise<void>(resolve => {
+        entered = resolve
+      })
+      const resume = new Promise<void>(resolve => {
+        release = resolve
+      })
+      ctx.identities.get = async id => {
+        entered()
+        await resume
+        return await get(id)
+      }
+      // A new page in the current tab invalidates this room's restored snapshot.
+      pages.push([kept])
+      await client.chatMessages(room, { after: 1, before: 3 })
+      requests.length = 0
+      engine.prepareSearchMembers()
+      await verifying
+      client.token = 'changed-session'
+      release()
+      await engine.idle()
+      expect(state.envelopes.has(kept.seq)).equals(false)
+      expect(requests).deep.equals([])
+    } finally {
+      engine.stop()
+    }
   })
 })
 

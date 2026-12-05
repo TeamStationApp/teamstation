@@ -525,8 +525,8 @@ export const asChatConversation = asObject({
   lastPostAt: asOptional(asNullable(asString), null),
   /** The caller's latest original post, including one subsequently removed. */
   lastOwnPostAt: asOptional(asNullable(asString), null),
-  /** The caller may see original posts at or after this instant. */
-  hiddenBefore: asOptional(asNullable(asString), null),
+  /** An explicit null allows all history. Older summaries omit the boundary. */
+  hiddenBefore: asEither(asString, asValue(null, undefined)),
   lastPostId: asOptional(asNullable(asString), null),
   lastPostSeq: asOptional(asNumber, 0),
   preferences: asOptional(asChatPreferences, {
@@ -7799,11 +7799,13 @@ export class TeamStationClient {
     )
   }
 
-  async chatConversations(): Promise<ChatConversation[]> {
+  async chatConversations(fromServer = false): Promise<ChatConversation[]> {
     return await this.request(
       'GET',
       '/chat/conversations',
-      ofKnownKinds(asChatConversation, row => row.kind)
+      ofKnownKinds(asChatConversation, row => row.kind),
+      undefined,
+      { fromServer }
     )
   }
 
@@ -8198,19 +8200,12 @@ export class TeamStationClient {
    */
   async chatMessages(
     conversationId: string,
-    page: { after?: number; before?: number; limit?: number } = {},
+    page: ChatMessagePage = {},
     fromServer = false
   ): Promise<ChatMessage[]> {
-    const query = (['after', 'before', 'limit'] as const)
-      .flatMap(name =>
-        page[name] == null
-          ? []
-          : [`${name}=${encodeURIComponent(page[name] ?? 0)}`]
-      )
-      .join('&')
     return await this.request(
       'GET',
-      `${chatPath(conversationId)}/messages${query === '' ? '' : `?${query}`}`,
+      chatMessagePagePath(conversationId, page),
       asArray(asChatMessage),
       undefined,
       { fromServer }
@@ -9513,6 +9508,25 @@ function attachmentPath(attachmentId: string): string {
 /** For the endpoints whose body carries nothing a caller needs. */
 function chatPath(conversationId: string): string {
   return `/chat/conversations/${encodeURIComponent(conversationId)}`
+}
+
+export interface ChatMessagePage {
+  after?: number
+  before?: number
+  limit?: number
+}
+
+export function chatMessagePagePath(
+  conversationId: string,
+  page: ChatMessagePage,
+  changesOnly = false
+): string {
+  const parts = (['after', 'before', 'limit'] as const).flatMap(name =>
+    page[name] == null ? [] : [`${name}=${encodeURIComponent(page[name] ?? 0)}`]
+  )
+  if (changesOnly) parts.push('changesOnly=1')
+  const query = parts.join('&')
+  return `${chatPath(conversationId)}/messages${query === '' ? '' : `?${query}`}`
 }
 
 const asUnknownOk: Cleaner<null> = () => null

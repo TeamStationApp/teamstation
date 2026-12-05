@@ -746,6 +746,46 @@ describe('chat messages, deletes, read cursors and reports (U8)', function () {
       expect(await page(`after=${seqs.length}`)).deep.equals([])
     })
 
+    it('returns only corrections and clearings from a member’s bounded history', async function () {
+      const path = '/chat/conversations/' + members + '/messages'
+      interface Row {
+        seq: number
+        kind: string
+        clearedAt: string | null
+      }
+      const all = ok(await call('B', 'GET', path)) as Row[]
+      const changes = all.filter(
+        row =>
+          row.clearedAt != null ||
+          ['edit', 'delete', 'moderatorDelete'].includes(row.kind)
+      )
+      expect(changes.length).greaterThan(2).and.lessThan(all.length)
+      const after = changes[0].seq
+      const before = changes[changes.length - 1].seq
+      expect(
+        ok(
+          await call(
+            'B',
+            'GET',
+            path +
+              '?changesOnly=1&after=' +
+              after +
+              '&before=' +
+              before +
+              '&limit=2'
+          )
+        )
+      ).deep.equals(
+        changes.filter(row => row.seq > after && row.seq < before).slice(0, 2)
+      )
+      expect(ok(await call('B', 'GET', path + '?changesOnly=1'))).deep.equals(
+        changes
+      )
+      expect((await call('F', 'GET', path + '?changesOnly=1')).status).equals(
+        404
+      )
+    })
+
     it('moves read cursors forward only, and lists every member’s', async function () {
       const read = async (who: string, seq: unknown): ReturnType<typeof call> =>
         await call(who, 'PUT', `/chat/conversations/${members}/read`, { seq })

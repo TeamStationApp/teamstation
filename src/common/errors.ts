@@ -156,6 +156,15 @@ export function isAgeRequired(error: unknown): boolean {
   )
 }
 
+/** Both age gates apply to every conversation the viewer could otherwise read. */
+export function isChatAgeRefusal(error: unknown): boolean {
+  if (!(error instanceof HttpError) || error.code !== 'forbidden') return false
+  const details = error.details
+  if (details == null || typeof details !== 'object' || !('reason' in details))
+    return false
+  return details.reason === 'ageRequired' || details.reason === 'underAge'
+}
+
 /** A first answer refused because the account already has an age (`ageSet`). */
 export function isAgeSet(error: unknown): boolean {
   if (!(error instanceof HttpError) || error.code !== 'conflict') return false

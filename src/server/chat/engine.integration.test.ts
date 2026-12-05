@@ -9,6 +9,7 @@ import { expect } from 'chai'
 import { IDBFactory } from 'fake-indexeddb'
 import { after, before, describe, it } from 'mocha'
 
+import { searchCachedChats } from '../../app/chat/chatSearch'
 import {
   ChatEngineError,
   UnconfirmedChatPost
@@ -1246,6 +1247,62 @@ describe('the chat engine (U12)', function () {
       viewer.engine.subscribe(event => events.push(event))
       return { viewer, client, events }
     }
+
+    it('searches older cached pages in an inactive chat and learns its edits and deletions without opening it', async function () {
+      const author = await device('A')
+      await device('B')
+      const room = await dm('A', ['B'])
+      const tag = 'Blaze practice'
+      const remoteOnly = (await author.engine.sendText(
+        room,
+        tag + ' only on server'
+      ))!
+      for (let n = 0; n < 6; n++)
+        await author.engine.sendText(room, 'Glove ' + n)
+      const older = (await author.engine.sendText(room, tag + ' early'))!
+      for (let n = 0; n < 12; n++)
+        await author.engine.sendText(room, 'Lineup ' + n)
+      const latest = (await author.engine.sendText(room, tag + ' late'))!
+      const { viewer, client } = await observer(true)
+      try {
+        let snapshot = await viewer.engine.open(room)
+        while (
+          !snapshot.messages.some(post => post.id === older.id) &&
+          snapshot.hasEarlier
+        )
+          snapshot = await viewer.engine.loadEarlier(room)
+        expect(snapshot.messages.some(post => post.id === older.id)).to.equal(
+          true
+        )
+        expect(
+          snapshot.messages.some(post => post.id === remoteOnly.id)
+        ).to.equal(false)
+        viewer.engine.close(room)
+        const ids = (query: string): string[] =>
+          searchCachedChats(
+            viewer.engine.chatSearchSource().conversations,
+            query
+          ).flatMap(hit => (hit.kind === 'message' ? [hit.messageId] : []))
+        const reads = client.queries.length
+        const cursor = client.marked.length
+        expect(ids(tag)).to.have.members([older.id, latest.id])
+        expect(ids('only on server')).to.deep.equal([])
+        expect(client.queries.length).to.equal(reads)
+        await author.engine.edit(room, older.id, 'Rescheduled warmup')
+        await hint(viewer, chat(room, 'message'))
+        expect(ids(tag)).to.deep.equal([latest.id])
+        expect(ids('rescheduled')).to.deep.equal([older.id])
+        await author.engine.deleteMessage(room, older.id)
+        viewer.socket.emit(chat(room, 'message'))
+        expect(ids('rescheduled')).to.deep.equal([])
+        await viewer.engine.idle()
+        expect(ids('rescheduled')).to.deep.equal([])
+        expect(ids(tag)).to.deep.equal([latest.id])
+        expect(client.marked.length).to.equal(cursor)
+      } finally {
+        viewer.engine.stop()
+      }
+    })
 
     it('captures a fresh synchronized attention boundary before a queued read acknowledgement and keeps manual-unread revisions independent', async function () {
       const room = await freshRoom()
