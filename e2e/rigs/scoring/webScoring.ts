@@ -412,6 +412,8 @@ export function gestureCommand(
 export class Scoring {
   readonly ctx: HarnessContext
   private readonly sessions: WebSession[] = []
+  /** Sessions whose page the test closed: their browsers go at the next open. */
+  private readonly done = new Set<WebSession>()
   private faultOn = { offline: false, stall: false, hold: false }
   private refusing = false
   private refusingRequests = false
@@ -579,6 +581,9 @@ export class Scoring {
       this.refusing = false
       await this.setRefuseSaves(true)
     }
+    // Pages the test closed give up their browsers first: one Chromium on
+    // the Mac at a time.
+    for (const done of [...this.done]) await this.end(done)
     const session = await ctx.browser(
       { width: 1200, height: 900 },
       { observeNetwork: true }
@@ -625,14 +630,31 @@ export class Scoring {
     return (await control.sql(text, values)).rows
   }
 
+  /**
+   * Marks a session's page closed. Its browser stays up until the next open,
+   * so a scenario that fails and closes its page in `finally` still leaves
+   * the harness its screen for the failure's evidence.
+   */
+  closed(session: WebSession): void {
+    if (this.sessions.includes(session)) this.done.add(session)
+  }
+
+  /** Closes one session's browser, once. */
+  private async end(session: WebSession): Promise<void> {
+    const at = this.sessions.indexOf(session)
+    if (at < 0) return
+    this.sessions.splice(at, 1)
+    this.done.delete(session)
+    await session.close().catch(() => undefined)
+  }
+
   async close(): Promise<void> {
     if (this.refusingRequests) await this.refuse(null).catch(() => undefined)
     if (Object.values(this.faultOn).some(Boolean)) {
       this.faultOn = { offline: false, stall: false, hold: false }
       await this.applyFault().catch(() => undefined)
     }
-    for (const session of this.sessions.splice(0))
-      await session.close().catch(() => undefined)
+    for (const session of [...this.sessions]) await this.end(session)
   }
 }
 
@@ -947,7 +969,7 @@ export function scoringPage(
       await found!.evaluate((node: Element) => {
         ;(node as HTMLInputElement).select()
       })
-      if (value === '') await m.pressKey({ key: 'Backspace' })
+      if (value === '') await m.pressKey({ key: keyName('Backspace') })
       else await m.inputText({ text: value })
     }
   })
@@ -1158,9 +1180,11 @@ export function scoringPage(
     bringToFront: async () => undefined,
     emulateCPUThrottling: async () => undefined,
     // A press a failed step left down is let go, so the next one is not
-    // refused.
+    // refused, and the page is done: the next open closes its browser, so a
+    // scenario that opens again keeps one browser on the Mac.
     close: async () => {
       if (held) await release().catch(() => undefined)
+      scoring.closed(session)
     }
   }
   const proxy: Page = new Proxy(page, {
@@ -1368,11 +1392,18 @@ export async function click(page: Page, label: string): Promise<void> {
   const opening =
     label === 'Create Player' &&
     (await page.$('[aria-label="First Name"]')) == null
+  // Visible as the press below reads it (puppeteer's isVisible): rendered,
+  // not visibility: hidden, and with a box of some size.
   await page.waitForFunction(
     (selector: string) =>
-      Array.from(document.querySelectorAll(selector)).some(node =>
-        node.checkVisibility()
-      ),
+      Array.from(document.querySelectorAll(selector)).some(node => {
+        const box = node.getBoundingClientRect()
+        return (
+          node.checkVisibility({ visibilityProperty: true }) &&
+          box.width > 0 &&
+          box.height > 0
+        )
+      }),
     {},
     selector
   )
@@ -1382,8 +1413,9 @@ export async function click(page: Page, label: string): Promise<void> {
       await match.asLocator().click()
       // Let the sheet transition finish before targeting its next control.
       await sleep(350)
-      break
+      return
     }
+    throw new Error(`nothing visible to press for ${label}`)
   })
   if (opening) await page.waitForSelector('[aria-label="First Name"]')
 }
