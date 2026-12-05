@@ -122,6 +122,9 @@ describe('migrations', function () {
   it('rolls back the badge notices hold, the notification inbox indexes, the sponsor features, the scoreboard late rows index, the umpire notifications, the refresh notices, the umpire sort, the dropped chat age columns, the umpire availability, the hidden chat history, the league umpire chat, the age bands, the group coordinates, the solver limit, the push notifications, the covered administrators, the imported records, scheduling and device sessions, then scoring authorship and the statistics rebuild before scoring mutation and game plans', async () => {
     await migrateUp(pool, migrations)
     expect(await migrateDown(pool, migrations)).deep.equals([
+      '136tessRegistrationPages'
+    ])
+    expect(await migrateDown(pool, migrations)).deep.equals([
       '134leagueAssessments'
     ])
     expect(await migrateDown(pool, migrations)).deep.equals([
@@ -745,7 +748,8 @@ for (const history of ['oauth', 'chat', 'deployed'] as const) {
           '131sponsorFeatures',
           '132notificationInboxIndexes',
           '133badgeNoticesHold',
-          '134leagueAssessments'
+          '134leagueAssessments',
+          '136tessRegistrationPages'
         ])
       expect(result.alreadyApplied).deep.equals(priorNames)
       const { rows } = await pool.query(

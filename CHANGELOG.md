@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- added: League administrators can review registration lists in the API or with Tess, match returning players and enroll new players in an assessment.
 - added: League player assessments with shared ratings, assessor notes, per-player inclusion and permanent closure.
 - changed: Test infrastructure: the messaging end-to-end tests run as specs on the test stacks and phones, on Galaxy phones with three-button navigation as well as Pixels and iPhones, and name each scenario they can't run yet by the capability it lacks
 - changed: A page now ends at its last card. On phones it sits one card margin above the floating tab bar instead of far above it, and on every screen size pages no longer add extra space after their content (a game's Info and Box score tabs, the schedule preview, the field manager, sponsor and umpire lists, and grids of videos and games); the space between cards and the controls that float over a page stay where they were
