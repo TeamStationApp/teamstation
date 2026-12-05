@@ -5,8 +5,8 @@ import { PerspectiveCamera, Vector3 } from 'three'
 import { applyFieldCamera } from '../../../src/app/field/cameraModel'
 import { BASES, createPlayers } from '../../../src/app/field/fieldModel'
 import { runnerTargets } from '../../../src/app/scoring/runnerDrag'
-import { signedOutUnlessAs } from '../../core/accountSession'
-import type { FixtureManifest } from '../../core/fixtures'
+import { signedInName, signedOutUnlessAs } from '../../core/accountSession'
+import type { FixtureAccount, FixtureManifest } from '../../core/fixtures'
 import type { HarnessContext } from '../../core/spec'
 import { clearSignInLimits } from '../coach/coachApp'
 import { browserAppOf, openInSafari, type SafariTiming } from '../mobileWeb'
@@ -288,9 +288,46 @@ export async function openPhoneScorer(
   await clearSignInLimits(ctx)
   const m = await ctx.mobileBrowser(role, `${origin}/account`)
   await signedOut(m, origin, timing)
-  await openInSafari(m, `${origin}/sign-in`, timing)
-  await ctx.signIn('scorer', m)
+  const signIn = async (): Promise<FixtureAccount> => {
+    await openInSafari(m, `${origin}/sign-in`, timing)
+    return await ctx.signIn('scorer', m)
+  }
+  const account = await signIn()
+  await sessionKept(m, origin, timing, account, async () => {
+    // Each sign-in is fresh against the stack's sign-in limits.
+    await clearSignInLimits(ctx)
+    await signIn()
+  })
   return phoneScorer(ctx, m, world, origin, timing)
+}
+
+/**
+ * Waits until the scorer's session outlives a Safari restart. Safari keeps a
+ * new session's cookie only some time after signing in, and every page the
+ * scorer opens starts Safari afresh (openInSafari), so a page opened straight
+ * after the sign-in can come back signed out. The account page, opened
+ * through that restart, shows the session kept when its account button names
+ * `account`; otherwise (the sign-in form, or a page that never drew either)
+ * the scorer signs in again, up to three sign-ins in all.
+ */
+async function sessionKept(
+  m: any,
+  origin: string,
+  timing: SafariTiming,
+  account: FixtureAccount,
+  signIn: () => Promise<void>
+): Promise<void> {
+  for (let signIns = 1; ; signIns++) {
+    await openInSafari(m, `${origin}/account`, timing)
+    const name = await signedInName(m, 15000)
+    // '' is an account button whose name the browser left unread.
+    if (name === '' || (name != null && name === account.displayName)) return
+    if (signIns === 3)
+      throw new Error(
+        `Safari never kept the signed-in session across a restart (${signIns} sign-ins; the account page last showed ${name ?? 'no account'})`
+      )
+    await signIn()
+  }
 }
 
 /** The scorer's hands on a browser already signed in. */
