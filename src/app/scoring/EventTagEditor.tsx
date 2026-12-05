@@ -1,11 +1,20 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { Pressable, Text, View } from 'react-native'
+import {
+  Animated,
+  Easing,
+  Platform,
+  Pressable,
+  Text,
+  useWindowDimensions,
+  View
+} from 'react-native'
 
 import {
   normalizeTag,
   type TagChoices,
   type TagTarget
 } from '../../common/eventTags'
+import { useMotionPreference } from '../components/useMotionPreference'
 import { useTheme } from '../theme/ThemeContext'
 import { ScoringButton, ScoringSheet } from './ScoringSheet'
 import { useScoringSheetTheme } from './scoringSheetTheme'
@@ -56,6 +65,21 @@ export function TagPill({
   )
 }
 
+/** The lines the editor keeps for a message, and how tall each is. */
+const MESSAGE_LINES = 2
+const MESSAGE_LINE_HEIGHT = 18
+/** How long the message takes to fade in or out. */
+const MESSAGE_FADE_MS = 180
+
+/**
+ * The height kept for the message at the system's text size `fontScale`:
+ * its lines scale with the text, so the slot scales with them, or a message
+ * in large text would draw over Save tag (#539).
+ */
+export function messageSlotHeight(fontScale: number): number {
+  return Math.ceil(MESSAGE_LINES * MESSAGE_LINE_HEIGHT * Math.max(1, fontScale))
+}
+
 /**
  * Puts a tag on a play or one of its events, or takes it off. Saving closes
  * the editor at once: the tag is written behind it (on a phone, queued on
@@ -86,6 +110,37 @@ export function EventTagEditor({
     popular: []
   })
   const [error, setError] = useState<string | null>(null)
+  // The message's line is kept whether or not it shows, so Save tag never
+  // moves under a finger reaching for it: the message fades in and out in
+  // place, and its text stays until it has faded.
+  const reducedMotion = useMotionPreference()
+  const { fontScale } = useWindowDimensions()
+  const [message, setMessage] = useState<string | null>(null)
+  const fade = useRef(new Animated.Value(0)).current
+  useEffect(() => {
+    if (error != null) setMessage(error)
+    const toValue = error == null ? 0 : 1
+    if (reducedMotion) {
+      fade.setValue(toValue)
+      if (error == null) setMessage(null)
+      return
+    }
+    const step = Animated.timing(fade, {
+      toValue,
+      duration: MESSAGE_FADE_MS,
+      easing:
+        error == null
+          ? Easing.in(value => Easing.quad(value))
+          : Easing.out(value => Easing.quad(value)),
+      useNativeDriver: Platform.OS !== 'web'
+    })
+    step.start(({ finished }) => {
+      if (finished && error == null) setMessage(null)
+    })
+    return () => {
+      step.stop()
+    }
+  }, [error, fade, reducedMotion])
   const active = useRef(true)
   const saved = useRef(false)
   useEffect(() => {
@@ -180,14 +235,22 @@ export function EventTagEditor({
             save(input).catch(() => undefined)
           }}
         />
-        {error != null && (
-          <Text
-            accessibilityRole="alert"
-            style={{ color: theme.dangerColor, fontSize: 14 }}
-          >
-            {error}
-          </Text>
-        )}
+        <View style={{ height: messageSlotHeight(fontScale) }}>
+          {message != null && (
+            <Animated.Text
+              accessibilityRole="alert"
+              numberOfLines={MESSAGE_LINES}
+              style={{
+                color: theme.dangerColor,
+                fontSize: 14,
+                lineHeight: MESSAGE_LINE_HEIGHT,
+                opacity: fade
+              }}
+            >
+              {message}
+            </Animated.Text>
+          )}
+        </View>
         <ScoringButton
           label="Save tag"
           onPress={() => {

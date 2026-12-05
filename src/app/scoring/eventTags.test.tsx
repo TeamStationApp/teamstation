@@ -20,7 +20,7 @@ import {
 import { cacheFileName, openCacheStore } from '../sync/cacheStore'
 import { CachingClient } from '../sync/cachingClient'
 import { ThemeProvider } from '../theme/ThemeContext'
-import { EventTagEditor } from './EventTagEditor'
+import { EventTagEditor, messageSlotHeight } from './EventTagEditor'
 import { gameFixture } from './isUnscoredGame.test'
 import { HistoryPopup } from './ScoringHistory'
 import { scoringPreferences } from './scoringPreferences'
@@ -761,6 +761,55 @@ describe('event tag UI', function () {
       for (const executor of executors) await executor.close()
       rmSync(dir, { recursive: true, force: true })
     }
+  })
+
+  it('keeps room for two message lines at any text size (#539)', () => {
+    // Two 18 pt lines at the default size, scaled as the text is.
+    expect(messageSlotHeight(1)).equals(36)
+    expect(messageSlotHeight(1.5)).equals(54)
+    expect(messageSlotHeight(3.12)).at.least(2 * 18 * 3.12)
+    // A smaller system size never shrinks the slot below the design's.
+    expect(messageSlotHeight(0.8)).equals(36)
+  })
+
+  it('keeps Save tag where it is when the tags fail to load (#539)', async () => {
+    let fail: (reason: Error) => void = () => undefined
+    await mount(
+      <EventTagEditor
+        target={targets[0]}
+        loadChoices={async () =>
+          await new Promise<never>((_resolve, reject) => {
+            fail = reject
+          })
+        }
+        saveTag={async () => undefined}
+        onClose={() => undefined}
+      />
+    )
+    /** What stands right before Save tag in the editor's column, and its height. */
+    const beforeSave = (): { node: Element | null; height: string } => {
+      const field = document.querySelector('[aria-label="New tag"]')!
+      let save: Element = document.querySelector('[aria-label="Save tag"]')!
+      while (save.parentElement != null && !save.parentElement.contains(field))
+        save = save.parentElement
+      const node = save.previousElementSibling
+      return {
+        node,
+        height: node == null ? '' : getComputedStyle(node).height
+      }
+    }
+    const before = beforeSave()
+    await act(async () => {
+      fail(new Error('Cannot reach TeamStation.'))
+      await new Promise(resolve => setTimeout(resolve, 10))
+    })
+    const after = beforeSave()
+    expect(document.body.textContent).includes('Cannot reach TeamStation.')
+    // The message takes a line kept for it: nothing it shows moves Save tag.
+    expect(after.node, 'the same slot before Save tag').equals(before.node)
+    expect(after.height).not.equals('')
+    expect(after.height).equals(before.height)
+    expect(after.node?.textContent).includes('Cannot reach TeamStation.')
   })
 
   it('renders a full-size intact inline pill immediately after descriptive words', async () => {
