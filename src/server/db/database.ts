@@ -10,6 +10,7 @@ import { Pool, type PoolConfig } from 'pg'
 import type { RatingDefinition } from '../../common/assessmentRubric'
 import type { AssessmentState } from '../../common/leagueAssessments'
 import type { Role } from '../../common/roles'
+import type { DraftTables } from '../drafts/tables'
 import type * as Config from '../serverConfig'
 import { attachInt8Parser } from './int8'
 
@@ -1836,7 +1837,7 @@ export interface SponsorRowsTable {
   deleted_at: Timestamp | null
 }
 
-export interface Database {
+export interface Database extends DraftTables {
   umpire_note_types: UmpireLevelsTable
   game_umpire_notes: { game_id: string; note_type_id: string; value: string }
   league_umpires: LeagueUmpiresTable

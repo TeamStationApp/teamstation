@@ -1,0 +1,469 @@
+import assert from 'node:assert/strict'
+import { mock } from 'node:test'
+
+import { expect } from 'chai'
+import { type Request, type Response, Router } from 'express'
+import { type Kysely, sql } from 'kysely'
+import { afterEach, beforeEach, describe, it } from 'mocha'
+
+import { withQueryReplies } from '../../test/queryReplies'
+import * as access from '../access'
+import * as assess from '../assessments/access'
+import * as results from '../assessments/results'
+import type { Actor } from '../auth/sessions'
+import type { Database } from '../db/database'
+import * as policy from '../groups/noticePolicy'
+import * as rights from '../groups/rights'
+import { registerLeagueDraftRoutes } from '../routes/leagueDrafts'
+import * as rosters from '../teams/addExistingPlayer'
+import * as identities from '../teams/addPlayers'
+import * as coaches from '../teams/teamHeadCoach'
+import * as names from '../users/nameBook'
+import * as candidates from '../users/rosterCandidates'
+import { draftPaths } from './openApi'
+import type { PlacementReview } from './publication'
+
+const admin: Actor = { userId: 'manager', isAdmin: false, scopes: [] }
+const collection = '/leagues/league/drafts'
+const one = collection + '/spring'
+const draft = {
+  id: 'spring',
+  name: 'Spring',
+  season_id: 'season',
+  league_id: 'league',
+  state: 'setup',
+  version: 1,
+  mappings: []
+}
+const team = { teamId: 'team', name: 'Comets', allowProxy: false }
+const pick = {
+  id: 'selection',
+  player_id: 'player',
+  team_id: 'team',
+  turn: 1,
+  actor_id: 'manager',
+  proxy: false,
+  created_at: new Date('2026-01-01'),
+  undone_at: null,
+  undone_by: null
+}
+async function request(
+  db: Kysely<Database>,
+  method: string,
+  url: string,
+  body?: unknown
+): Promise<unknown> {
+  return await new Promise((resolve, reject) => {
+    const router = Router()
+    registerLeagueDraftRoutes(router, db)
+    const res = { json: resolve, status: () => res }
+    router(
+      { method, url, actor: admin, body, query: {} } as unknown as Request,
+      res as unknown as Response,
+      reject
+    )
+  })
+}
+describe('league draft API decisions at the database boundary', () => {
+  let state: string
+  let existing: boolean,
+    eligibility: boolean,
+    designated: boolean,
+    picked: boolean,
+    playing: boolean,
+    registered: boolean,
+    delivered: boolean,
+    receipt: boolean,
+    approved: boolean
+  const writes: Array<{ statement: string; parameters: readonly unknown[] }> =
+    []
+  beforeEach(() => {
+    state = 'setup'
+    existing = true
+    eligibility = true
+    designated = true
+    picked = false
+    playing = false
+    registered = false
+    delivered = false
+    receipt = false
+    approved = false
+    writes.length = 0
+    mock.method(rights, 'currentActor', async () => admin)
+    mock.method(rights, 'requireGroupAdmin', async () => undefined)
+    mock.method(rights, 'canAdminister', async () => true)
+    mock.method(coaches, 'teamHeadCoach', async () =>
+      designated ? { userId: 'manager', name: 'Manager' } : undefined
+    )
+    mock.method(assess, 'eligiblePoolPlayer', async () => sql`true`)
+    mock.method(
+      assess,
+      'lockedAssessment',
+      async (_db: unknown, _league: string, id: string) => ({
+        id,
+        name: id,
+        version: 1,
+        state: 'open'
+      })
+    )
+    mock.method(
+      results,
+      'readDraftSource',
+      async (_db: unknown, _a: unknown, _league: string, id: string) => ({
+        assessment: {
+          id,
+          name: id,
+          state: 'open',
+          rubric: [
+            {
+              id: 'arm',
+              name: 'Arm',
+              letter: 'A',
+              description: '',
+              type: 'integer',
+              minimum: 0,
+              maximum: id === 'Saturday' ? 5 : 8
+            }
+          ],
+          assessors: []
+        },
+        players: [
+          {
+            userId: 'player',
+            name: 'Ichiro',
+            number: 10,
+            combined: { arm: { value: 3, contributors: 1 } },
+            observations: []
+          }
+        ]
+      })
+    )
+    mock.method(
+      names,
+      'shortNamesOf',
+      async () =>
+        new Map([
+          ['player', 'Ichiro'],
+          ['parent', 'Babe Ruth']
+        ])
+    )
+    mock.method(identities, 'createPlayerIdentity', async () => 'new-player')
+    mock.method(policy, 'personOf', async (_db: unknown, id: string) => ({
+      userId: id,
+      userIds: [id]
+    }))
+    mock.method(policy, 'playerAddApprovers', async () => ({
+      userIds: registered ? [] : ['parent']
+    }))
+    mock.method(policy, 'playerAddPolicy', async () => 'notice')
+    mock.method(candidates, 'hasTie', async () => false)
+    mock.method(access, 'guardiansWhoCanAct', async () => ['parent'])
+    mock.method(rosters, 'addByPolicy', async () => ({
+      kind: approved ? 'added' : 'pending',
+      requestId: 'approval'
+    }))
+    mock.method(policy, 'applyPlayerAdd', async () => ({}))
+  })
+  afterEach(() => {
+    mock.restoreAll()
+  })
+  async function fixture(
+    run: (db: Kysely<Database>) => Promise<void>
+  ): Promise<void> {
+    await withQueryReplies(({ sql: statement, parameters }) => {
+      if (/^(insert|delete|update)/.test(statement)) {
+        writes.push({ statement, parameters })
+        return []
+      }
+      if (
+        statement.includes('pg_advisory_xact_lock') ||
+        statement.includes('from "scope_roles"')
+      )
+        return []
+      if (statement.includes('from "league_drafts"'))
+        return existing ? [{ ...draft, state }] : []
+      if (statement.includes('from "draft_teams"')) return [team]
+      if (statement.includes('from "draft_players"')) {
+        if (statement.includes('count(')) return [{ n: 2, count: 2 }]
+        return [{ user_id: 'player' }]
+      }
+      if (statement.includes('from "draft_player_sources"'))
+        return ['Saturday', 'Sunday'].map(assessmentId => ({
+          assessment_id: assessmentId,
+          user_id: 'player'
+        }))
+      if (statement.includes('from "draft_picks"')) return picked ? [pick] : []
+      if (statement.includes('from "seasons"'))
+        return eligibility ? [{ id: 'season', name: 'Spring 2026' }] : []
+      if (statement.includes('from "teams"'))
+        return eligibility ? [{ id: 'team' }] : []
+      if (statement.includes('from "assessment_players"'))
+        return [{ user_id: 'player' }]
+      if (statement.includes('select "id", "merged_into" from "users"'))
+        return [{ id: 'player', merged_into: null }]
+      if (statement.includes('from "users"'))
+        return eligibility
+          ? [
+              {
+                id: 'player',
+                login_enabled: !registered,
+                disabled_at: null,
+                deleted_at: null
+              }
+            ]
+          : []
+      if (statement.includes('from "memberships"'))
+        return playing ? [{ team_id: 'team' }] : []
+      if (statement.includes('from "league_pool_identities"'))
+        return registered ? [{ user_id: 'player' }] : []
+      if (statement.includes('from "draft_confirmations"'))
+        return receipt ? [{ version: 1 }] : []
+      if (statement.includes('from "draft_announcements"'))
+        return delivered ? [{ recipient_id: 'parent' }] : []
+      throw Error('Unexpected read ' + statement)
+    }, run)
+  }
+  const error =
+    (code: string) =>
+    (e: unknown): boolean => {
+      expect(e).to.have.property('code', code)
+      return true
+    }
+  it('creates and retries an independent season draft, validates teams, roster identities and source versions, and maps imported metrics', async () => {
+    await fixture(async db => {
+      const create = async (
+        params: Record<string, unknown>
+      ): Promise<unknown> => await request(db, 'POST', collection, params)
+      const edit = async (
+        action: string,
+        params: Record<string, unknown> = {}
+      ): Promise<unknown> =>
+        await request(db, 'PATCH', one, { version: 1, action, ...params })
+      const data = { id: 'spring', name: 'Spring', seasonId: 'season' }
+      await assert.rejects(create({ ...data, name: '' }), error('badRequest'))
+      existing = false
+      expect(await create(data)).deep.eq({ id: 'spring' })
+      existing = true
+      expect(await create(data)).deep.eq({ id: 'spring' })
+      await assert.rejects(
+        create({ ...data, name: 'Other' }),
+        error('conflict')
+      )
+      eligibility = false
+      await assert.rejects(create(data), error('notFound'))
+      eligibility = true
+      expect(await request(db, 'GET', collection)).to.have.property(
+        'canAdmin',
+        true
+      )
+      expect(
+        await edit('teams', { teamIds: ['team'], proxyTeamIds: ['team'] })
+      ).deep.eq({ version: 2, state: 'setup' })
+      await assert.rejects(
+        edit('teams', { teamIds: ['team', 'team'] }),
+        error('badRequest')
+      )
+      await assert.rejects(
+        edit('teams', { teamIds: [], proxyTeamIds: ['outside'] }),
+        error('badRequest')
+      )
+      const days = ['Saturday', 'Sunday']
+      const preview = (await request(db, 'POST', one + '/import-preview', {
+        assessmentIds: days
+      })) as { players: Array<{ sources: unknown[] }> }
+      expect(preview.players[0].sources).length(2)
+      const inputs = {
+        assessmentIds: days,
+        sourceVersions: { Saturday: 1, Sunday: 1 }
+      }
+      await assert.rejects(
+        edit('import', { ...inputs, playerIds: [] }),
+        error('badRequest')
+      )
+      await assert.rejects(
+        edit('import', { ...inputs, playerIds: ['other'] }),
+        error('conflict')
+      )
+      await edit('import', { ...inputs, playerIds: ['player'] })
+      expect(
+        writes.some(
+          w =>
+            w.statement.includes('insert into "draft_player_sources"') &&
+            w.parameters.includes('Sunday')
+        )
+      ).eq(true)
+      const mapping = {
+        assessmentId: 'Saturday',
+        ratingId: 'arm',
+        targetAssessmentId: 'Sunday',
+        targetRatingId: 'arm'
+      }
+      await edit('mappings', { mappings: [mapping] })
+      expect(
+        writes.some(w => w.parameters.includes(JSON.stringify([mapping])))
+      ).eq(true)
+      for (const mappings of [
+        'invalid',
+        [null],
+        [{ ...mapping, targetAssessmentId: 'Saturday' }],
+        [{ ...mapping, ratingId: 'absent' }],
+        [mapping, mapping]
+      ])
+        await assert.rejects(
+          edit('mappings', { mappings }),
+          error('badRequest')
+        )
+      await edit('addPlayer', { userId: 'player' })
+      await edit('addPlayer', {
+        name: { firstName: 'Ted', lastName: 'Williams' }
+      })
+      await assert.rejects(edit('addPlayer', { name: {} }), error('badRequest'))
+      await assert.rejects(
+        edit('addPlayer', { userId: 'player', name: {} }),
+        error('badRequest')
+      )
+      await edit('removePlayer', { userId: 'player' })
+      await assert.rejects(edit('removePlayer', {}), error('badRequest'))
+      await assert.rejects(edit('other'), error('badRequest'))
+      eligibility = false
+      await assert.rejects(
+        edit('addPlayer', { userId: 'outside' }),
+        error('notFound')
+      )
+      state = 'live'
+      await assert.rejects(edit('teams', { teamIds: [] }), error('conflict'))
+    })
+  })
+  it('validates current designation and state on confirmations, including undo, replay and pause', async () => {
+    await fixture(async db => {
+      const act = async (
+        action: string,
+        other: Record<string, unknown> = {}
+      ): Promise<unknown> =>
+        await request(db, 'POST', one + '/state', {
+          action,
+          version: 1,
+          ...other
+        })
+      const choose = async (
+        other: Record<string, unknown> = {}
+      ): Promise<unknown> =>
+        await request(db, 'POST', one + '/picks', {
+          pickId: 'selection',
+          playerId: 'player',
+          teamId: 'team',
+          version: 1,
+          ...other
+        })
+      expect(await act('start')).deep.eq({ version: 2, state: 'live' })
+      eligibility = false
+      await assert.rejects(act('start'), error('conflict'))
+      eligibility = true
+      designated = false
+      await assert.rejects(act('start'), error('conflict'))
+      await assert.rejects(choose(), error('forbidden'))
+      designated = true
+      await assert.rejects(choose({ pickId: '' }), error('badRequest'))
+      await assert.rejects(choose({ pickId: 'selection' }), error('conflict'))
+      state = 'live'
+      await assert.rejects(act('start'), error('conflict'))
+      await choose()
+      expect(writes.at(-2)?.parameters).includes('manager')
+      await choose({ proxy: true })
+      expect(await act('pause')).deep.eq({ version: 2, state: 'paused' })
+      state = 'paused'
+      await assert.rejects(act('pause'), error('conflict'))
+      await act('resume')
+      await act('finish')
+      state = 'live'
+      await assert.rejects(act('resume'), error('conflict'))
+      picked = true
+      expect(await choose()).deep.eq({ state: 'live', version: 1 })
+      await assert.rejects(choose({ proxy: true }), error('conflict'))
+      const b = (await request(db, 'GET', one)) as {
+        picks: unknown[]
+        nextTeamId: string
+      }
+      expect(b.picks).length(1)
+      expect(b.nextTeamId).eq('team')
+      state = 'finished'
+      await act('undo', { pickId: 'selection' })
+      await assert.rejects(act('finish'), error('conflict'))
+      await assert.rejects(act('undo', { pickId: 'stale' }), error('conflict'))
+      state = 'published'
+      await assert.rejects(act('undo'), error('conflict'))
+      await assert.rejects(act('rename'), error('badRequest'))
+      existing = false
+      await assert.rejects(request(db, 'GET', one), error('notFound'))
+    })
+  })
+  it('binds publication and delivery to a reviewed projection and preserves confirmation receipts', async () => {
+    await fixture(async db => {
+      const post = async (
+        suffix: string,
+        body: unknown = {}
+      ): Promise<unknown> => await request(db, 'POST', one + suffix, body)
+      state = 'finished'
+      picked = true
+      const review = async (mode: string): Promise<PlacementReview> =>
+        (await post('/' + mode + '/preview')) as PlacementReview
+      await assert.rejects(post('/publication/commit'), error('badRequest'))
+      const inspected = await review('publication')
+      expect(inspected.rows[0].status).eq('approval')
+      await assert.rejects(
+        post('/publication/commit', { ...inspected, token: 'old' }),
+        error('conflict')
+      )
+      approved = true
+      await assert.rejects(
+        post('/publication/commit', inspected),
+        error('conflict')
+      )
+      approved = false
+      expect(await post('/publication/commit', inspected)).deep.eq({
+        version: 2
+      })
+      expect(
+        writes.some(
+          w =>
+            w.parameters.includes('approval') &&
+            w.parameters.includes('pending')
+        )
+      ).eq(true)
+      registered = true
+      const newPlayer = await review('publication')
+      expect(newPlayer.rows[0].newIdentity).eq(true)
+      await post('/publication/commit', newPlayer)
+      registered = false
+      state = 'published'
+      playing = true
+      const family = await review('announcements')
+      expect(family.rows[0].recipients.map(r => r.id)).deep.eq([
+        'parent',
+        'player'
+      ])
+      await post('/announcements/send', family)
+      expect(
+        writes.filter(w =>
+          w.statement.includes('insert into "notification_events"')
+        )
+      ).length(2)
+      delivered = true
+      expect((await review('announcements')).rows[0].recipients[0].sent).eq(
+        true
+      )
+      receipt = true
+      expect(await post('/announcements/send', family)).deep.eq({ version: 1 })
+      await assert.rejects(review('publication'), error('conflict'))
+      playing = false
+      expect((await review('announcements')).rows).length(0)
+    })
+  })
+  it('documents both explicit review/confirmation workflows', () => {
+    const contract = draftPaths({})
+    expect(Object.keys(contract)).length(9)
+    expect(contract).to.have.property(
+      '/leagues/{leagueId}/drafts/{draftId}/announcements/send'
+    )
+  })
+})
