@@ -22,7 +22,8 @@ import { App } from './App'
 import { ensureEnrolled, holdsStore } from './chat/engine/links'
 import { recordFromJson } from './chat/keyRecord'
 import { keyStore } from './chat/keyStore'
-import { FLOATING_BOTTOM_REM, NAV_CLEARANCE_REM } from './components/AppNav'
+import { FLOATING_BOTTOM_REM, FLOATING_HEIGHT_REM } from './components/AppNav'
+import { edgeMarginRem } from './layout/margins'
 import { showRoute } from './navigation/useAddressBar'
 import type { StoredUser } from './platform/storedUser'
 import {
@@ -128,6 +129,9 @@ const refusal = (): string | undefined =>
   document.querySelector('[data-testid="offlineCreateMessage"]')?.textContent ??
   undefined
 
+/** A phone page's end: the bar's top, and one card margin over it. */
+const PAGE_END_REM =
+  FLOATING_HEIGHT_REM + FLOATING_BOTTOM_REM + edgeMarginRem(tsBallpark, 'phone')
 describe('the phone shell offline', () => {
   before(testSqliteReady)
   /**
@@ -356,8 +360,8 @@ describe('the phone shell offline', () => {
       Number(getComputedStyle(strip).zIndex),
       'the banner receives taps above the bar'
     ).to.be.greaterThan(Number(getComputedStyle(nav).zIndex))
-    // The screen's last row clears the capsule and the banner.
-    const clearance = tsBallpark.rem(NAV_CLEARANCE_REM) + 40
+    // The screen's last card sits a card margin over the capsule and the banner.
+    const clearance = tsBallpark.rem(PAGE_END_REM) + 40
     expect(anyPaddedBottom(clearance), `a ${clearance}px clearance`).equals(
       true
     )
@@ -390,7 +394,7 @@ describe('the phone shell offline', () => {
     expect(bottomOf(capsule()!)).equals(
       `${tsBallpark.rem(FLOATING_BOTTOM_REM)}px`
     )
-    expect(anyPaddedBottom(tsBallpark.rem(NAV_CLEARANCE_REM))).equals(true)
+    expect(anyPaddedBottom(tsBallpark.rem(PAGE_END_REM))).equals(true)
   })
 
   it('keeps the banner on the bottom inset of a wide window, which has no capsule', async () => {

@@ -13,7 +13,7 @@ import type {
   SearchSocketResults,
   SearchSocketStatus
 } from '../../common/searchSocket'
-import { Screen, useScreenBottom } from '../components'
+import { Screen, useDockBottom } from '../components'
 import { LocationPill } from '../components/LocationPill'
 import { useSceneReveals, useSceneShown } from '../components/sceneShown'
 import { useColumnSide } from '../components/Screen'
@@ -123,7 +123,8 @@ export function SearchScreen({
   const theme = useTheme()
   const styles = getStyles(theme)
   const handoff = useTitleHandoff('Discover')
-  const bottom = useScreenBottom()
+  // The field floats over the results, where it has always stood.
+  const bottom = useDockBottom()
   const side = useColumnSide()
   const reveals = useSceneReveals()
   const shown = useSceneShown()
