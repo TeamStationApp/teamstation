@@ -33,7 +33,20 @@ export const API_KEY_FAMILIES: Record<ApiKeyArea, readonly string[]> = {
     'GET /leagues',
     'POST /leagues',
     'GET /leagues/{id}',
-    'PUT /groups/league/{id}'
+    'PUT /groups/league/{id}',
+    'GET /leagues/{leagueId}/assessments',
+    'POST /leagues/{leagueId}/assessments',
+    'GET /leagues/{leagueId}/assessments/{assessmentId}',
+    'PATCH /leagues/{leagueId}/assessments/{assessmentId}',
+    'PUT /leagues/{leagueId}/assessments/{assessmentId}/rubric',
+    'POST /leagues/{leagueId}/assessments/{assessmentId}/numbering',
+    'PUT /leagues/{leagueId}/assessments/{assessmentId}/players/{userId}',
+    'DELETE /leagues/{leagueId}/assessments/{assessmentId}/players/{userId}',
+    'PUT /leagues/{leagueId}/assessments/{assessmentId}/assessors/{userId}',
+    'DELETE /leagues/{leagueId}/assessments/{assessmentId}/assessors/{userId}',
+    'PUT /leagues/{leagueId}/assessments/{assessmentId}/entries/{playerId}/{ratingId}',
+    'PUT /leagues/{leagueId}/assessments/{assessmentId}/inclusions/{playerId}/{assessorId}',
+    'GET /leagues/{leagueId}/assessments/{assessmentId}/results'
   ],
   season: [
     'GET /seasons',

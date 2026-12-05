@@ -22,6 +22,7 @@
 - added: A field's screen lists every league's time windows for it, the venue's owners first, to anyone signed in; each league's times open on their own screen, which the league's admins change and everyone else reads, and a league with no times there yet adds them from the list.
 - added: Test infrastructure: a scenario switched off for a known app bug can be switched off on some surfaces only, and each run there finishes blocked naming the bug; phone playback's one-angle rows are switched off in Safari on iPhone until its seek bug is fixed
 - added: Builds: `npm run -s motion-check -- <job.ts>` samples a web page on every animation frame around each state change a job file makes, with motion on and with Reduce Motion, and flags a snap, a jump, a squashed or stretched text, a first frame that moves the wrong way, a text that changes at full opacity in one frame, and anything that appears or leaves at full opacity in one frame, with a report and a frame strip for each, and says when the page never went still around a change or nothing changed after it; a spec wraps a change in `checkMotion` for the same check
+- added: League player assessments with shared ratings, assessor notes, per-player inclusion and permanent closure.
 - changed: Test infrastructure: the end-to-end rows that type, paste, tap a point or read the Android keyboard run on Mason 2.0's device driver; a row Mason cannot yet drive finishes blocked naming the missing driver feature
 - changed: Search with an API key answers as signed out: leagues, seasons and teams, no people
 - changed: Test infrastructure: the last legacy end-to-end rigs are gone, so `e2e validate --strict` passes with no problems; the stacked-layout spec measures the board through Mason, and the sponsor reel is encoded with the FFmpeg the runner hands over
@@ -115,8 +116,6 @@
 - fixed: A dictated roster change with a slightly misheard name finds the closest player, and one-word names match
 - fixed: Returning a runner to the previous base keeps other advances linked to the pitch or error the scorekeeper selected.
 - fixed: Older apps prompt for an update when a replay uses scoring actions they cannot read.
-
-## Unreleased
 
 ## 1.5.1 (2026-11-30)
 
