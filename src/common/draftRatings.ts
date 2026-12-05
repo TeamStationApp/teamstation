@@ -1,7 +1,9 @@
-import type { RatingDefinition } from './assessmentRubric'
+import { type RatingDefinition, ratingOrigin } from './assessmentRubric'
 import type {
   AssessmentPerson,
   AssessmentResults,
+  AssessmentScores,
+  AssessmentState,
   CombinedReading
 } from './leagueAssessments'
 
@@ -34,6 +36,13 @@ export interface DraftPlayerRatings extends AssessmentPerson {
     assessmentName: string
     sourcePlayerId?: string
     number: number | null
+    state?: AssessmentState
+    observations: Array<{
+      assessorId: string
+      author: string
+      included: boolean
+      scores: AssessmentScores
+    }>
   }>
   notes: Array<{
     sourcePlayerId?: string
@@ -54,16 +63,19 @@ export interface DraftRatings {
 }
 
 /** Copies with changed bounds or changed formulas need a deliberate mapping, even if their IDs match. */
-function definitionKey(
+function definitionKeys(
+  assessmentId: string,
   rating: RatingDefinition,
   rubric: RatingDefinition[]
-): string {
+): { column: string; snapshot: string } {
   // Include each reachable definition once, in formula reference order. A
   // repeated reference affects the expression without duplicating its subtree.
   const pending = [rating]
   const seen = new Set([rating.id])
   const key: Array<string | number | null> = []
+  const origins: string[] = []
   for (const row of pending) {
+    origins.push(ratingOrigin(assessmentId, row))
     const expression =
       row.type === 'formula'
         ? row.formula
@@ -86,7 +98,13 @@ function definitionKey(
       expression ?? null
     )
   }
-  return JSON.stringify(key)
+  const column = JSON.stringify([origins, ...key])
+  // Older reviewed mappings already name each assessment and local field.
+  // Preserve their original snapshot only while every dependency is historical.
+  const snapshot = origins.every(origin => origin.startsWith('legacy:'))
+    ? JSON.stringify(key)
+    : column
+  return { column, snapshot }
 }
 
 const sourceKey = (assessmentId: string, ratingId: string): string =>
@@ -123,17 +141,19 @@ export function draftRatings(
       id => players.has(options.representatives?.get(id) ?? id)
     )
   )
-  const definitions = new Map<string, string>()
+  const definitions = new Map<string, { column: string; snapshot: string }>()
   for (const { assessment } of sources) {
     for (const rating of assessment.rubric) {
       if (rating.type !== 'text')
         definitions.set(
           sourceKey(assessment.id, rating.id),
-          definitionKey(rating, assessment.rubric)
+          definitionKeys(assessment.id, rating, assessment.rubric)
         )
     }
   }
-  const mapped = new Map(definitions)
+  const mapped = new Map(
+    [...definitions].map(([key, field]) => [key, field.column])
+  )
   const mappingWarnings: string[] = []
   for (const mapping of mappings) {
     const key = sourceKey(mapping.assessmentId, mapping.ratingId)
@@ -145,8 +165,8 @@ export function draftRatings(
     if (
       options.reviewConflicts === true &&
       (target == null ||
-        mapping.sourceDefinition !== original ||
-        mapping.targetDefinition !== target)
+        mapping.sourceDefinition !== original.snapshot ||
+        mapping.targetDefinition !== target.snapshot)
     ) {
       const source = unique.get(mapping.assessmentId)!.assessment
       const field = source.rubric.find(row => row.id === mapping.ratingId)!
@@ -156,7 +176,7 @@ export function draftRatings(
       )
       continue
     }
-    if (target != null) mapped.set(key, target)
+    if (target != null) mapped.set(key, target.column)
   }
   for (const { assessment } of sources) {
     const used = new Map<string, string>()
@@ -182,7 +202,7 @@ export function draftRatings(
         const key = sourceKey(assessment.id, rating.id)
         const original = definitions.get(key)
         if (original != null && mapped.get(key) !== key)
-          mapped.set(key, original)
+          mapped.set(key, original.column)
       }
     }
   }
@@ -198,7 +218,8 @@ export function draftRatings(
       metric.sources.push({
         assessmentId: assessment.id,
         assessmentName: assessment.name,
-        definitionKey: definitions.get(sourceKey(assessment.id, rating.id)),
+        definitionKey: definitions.get(sourceKey(assessment.id, rating.id))
+          ?.snapshot,
         rating
       })
       metrics.set(id, metric)
@@ -215,7 +236,14 @@ export function draftRatings(
         assessmentId: assessment.id,
         assessmentName: assessment.name,
         sourcePlayerId: id,
-        number: row?.number ?? null
+        number: row?.number ?? null,
+        state: assessment.state,
+        observations: (row?.observations ?? []).map(o => ({
+          assessorId: o.assessorId,
+          author: authors.get(o.assessorId) ?? '',
+          included: o.included,
+          scores: o.scores
+        }))
       })
       if (row == null) continue
       for (const observation of row.observations) {

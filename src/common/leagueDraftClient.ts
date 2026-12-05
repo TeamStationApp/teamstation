@@ -1,0 +1,304 @@
+import {
+  asArray,
+  asBoolean,
+  asEither,
+  asNull,
+  asNumber,
+  asObject,
+  asOptional,
+  asString,
+  type Cleaner
+} from 'cleaners'
+
+import { asLiteral } from './asLiteral'
+import type { DraftBoard, DraftSummary, ImportPreview } from './leagueDrafts'
+
+type Request = <T>(
+  method: string,
+  path: string,
+  cleaner: Cleaner<T>,
+  body?: unknown
+) => Promise<T>
+const state = asLiteral('setup', 'live', 'paused', 'finished', 'published')
+const summary = {
+  id: asString,
+  name: asString,
+  leagueId: asString,
+  seasonId: asString,
+  state,
+  version: asNumber
+}
+const nullableNumber = asEither(asNull, asNumber)
+const nullableText = asEither(asNull, asString)
+const metric = asObject({
+  id: asString,
+  name: asString,
+  sources: asArray(
+    asObject({
+      assessmentId: asString,
+      assessmentName: asString,
+      definitionKey: asOptional(asString),
+      rating: asObject({
+        id: asString,
+        letter: asString,
+        name: asString,
+        description: asString,
+        type: asLiteral('integer', 'decimal', 'text', 'formula'),
+        formula: asOptional(nullableText),
+        minimum: asOptional(nullableNumber),
+        maximum: asOptional(nullableNumber)
+      })
+    })
+  )
+})
+const board: Cleaner<DraftBoard> = asObject({
+  ...summary,
+  canAdmin: asBoolean,
+  unavailablePlayerIds: asOptional(asArray(asString), () => []),
+  mappingWarnings: asOptional(asArray(asString), () => []),
+  seasonName: asString,
+  nextTeamId: nullableText,
+  teams: asArray(
+    asObject({
+      teamId: asString,
+      name: asString,
+      managerId: nullableText,
+      managerName: nullableText,
+      affiliated: asOptional(asBoolean),
+      allowProxy: asBoolean
+    })
+  ),
+  picks: asArray(
+    asObject({
+      id: asString,
+      teamId: asString,
+      playerId: asString,
+      originalPlayerId: asOptional(asString),
+      turn: asNumber,
+      at: asString,
+      actorId: asString,
+      proxy: asBoolean,
+      undoneAt: nullableText,
+      undoneBy: nullableText
+    })
+  ),
+  mappings: asArray(
+    asObject({
+      assessmentId: asString,
+      ratingId: asString,
+      targetAssessmentId: asString,
+      targetRatingId: asString,
+      sourceDefinition: asOptional(asString),
+      targetDefinition: asOptional(asString)
+    })
+  ),
+  metrics: asArray(metric),
+  players: asArray(
+    asObject({
+      userId: asString,
+      name: asString,
+      sources: asArray(
+        asObject({
+          assessmentId: asString,
+          assessmentName: asString,
+          sourcePlayerId: asOptional(asString),
+          number: nullableNumber,
+          state: asOptional(asLiteral('setup', 'open', 'completed', 'closed')),
+          observations: asOptional(
+            asArray(
+              asObject({
+                assessorId: asString,
+                author: asString,
+                included: asBoolean,
+                scores: asObject(
+                  asObject({
+                    value: nullableNumber,
+                    reason: asOptional(asLiteral('missing', 'zero'))
+                  })
+                )
+              })
+            ),
+            () => []
+          )
+        })
+      ),
+      notes: asArray(
+        asObject({
+          assessmentId: asString,
+          assessorId: asString,
+          author: asString,
+          sourcePlayerId: asOptional(asString),
+          text: asString,
+          included: asBoolean
+        })
+      ),
+      combined: asObject(
+        asObject({ value: nullableNumber, contributors: asNumber })
+      )
+    })
+  ),
+  editableSources: asArray(asObject({ id: asString, name: asString }))
+})
+const imported: Cleaner<ImportPreview> = asObject({
+  sources: asArray(
+    asObject({
+      id: asString,
+      name: asString,
+      version: asNumber,
+      state: asString
+    })
+  ),
+  players: asArray(
+    asObject({
+      userId: asString,
+      name: asString,
+      inPool: asBoolean,
+      sources: asArray(
+        asObject({
+          id: asString,
+          number: nullableNumber,
+          sourcePlayerId: asOptional(asString)
+        })
+      )
+    })
+  ),
+  metrics: asArray(metric)
+})
+const placementReview = asObject({
+  version: asNumber,
+  token: asString,
+  unpicked: asNumber,
+  rows: asArray(
+    asObject({
+      pickId: asString,
+      playerName: asString,
+      teamName: asString,
+      status: asLiteral('existing', 'add', 'approval'),
+      recipients: asArray(asObject({ name: asString, sent: asBoolean }))
+    })
+  )
+})
+export type DraftPlacementPreview = ReturnType<typeof placementReview>
+const featurePath = (mode: 'publish' | 'announce'): string =>
+  mode === 'publish' ? '/publication' : '/announcements'
+const changed = asObject({
+  version: asNumber,
+  state,
+  userId: asOptional(asString)
+})
+const root = (leagueId: string): string =>
+  '/leagues/' + encodeURIComponent(leagueId) + '/drafts'
+const one = (leagueId: string, id: string): string =>
+  root(leagueId) + '/' + encodeURIComponent(id)
+interface DraftPickInput {
+  pickId: string
+  version: number
+  teamId: string
+  playerId: string
+  proxy: boolean
+}
+interface VersionedDraft {
+  userId?: string
+  state: DraftSummary['state']
+  version: number
+}
+interface LeagueDraftClient {
+  list: (
+    leagueId: string
+  ) => Promise<{ canAdmin: boolean; drafts: DraftSummary[] }>
+  create: (
+    leagueId: string,
+    id: string,
+    name: string,
+    seasonId: string
+  ) => Promise<{ id: string }>
+  board: (leagueId: string, id: string) => Promise<DraftBoard>
+  setup: (
+    leagueId: string,
+    id: string,
+    version: number,
+    action: string,
+    data: Record<string, unknown>
+  ) => Promise<VersionedDraft>
+  importPreview: (
+    leagueId: string,
+    id: string,
+    assessmentIds: string[]
+  ) => Promise<ImportPreview>
+  state: (
+    leagueId: string,
+    id: string,
+    version: number,
+    action: string,
+    pickId?: string
+  ) => Promise<VersionedDraft>
+  review: (
+    leagueId: string,
+    id: string,
+    mode: 'publish' | 'announce'
+  ) => Promise<DraftPlacementPreview>
+  confirmReview: (
+    leagueId: string,
+    id: string,
+    mode: 'publish' | 'announce',
+    version: number,
+    token: string
+  ) => Promise<{ version: number }>
+  pick: (
+    leagueId: string,
+    id: string,
+    data: DraftPickInput
+  ) => Promise<VersionedDraft>
+}
+export function leagueDraftClient(request: Request): LeagueDraftClient {
+  return {
+    list: async leagueId =>
+      await request(
+        'GET',
+        root(leagueId),
+        asObject({ canAdmin: asBoolean, drafts: asArray(asObject(summary)) })
+      ),
+    create: async (leagueId, id, name, seasonId) =>
+      await request('POST', root(leagueId), asObject({ id: asString }), {
+        id,
+        name,
+        seasonId
+      }),
+    board: async (leagueId, id) =>
+      await request('GET', one(leagueId, id), board),
+    setup: async (leagueId, id, version, action, data) =>
+      await request('PATCH', one(leagueId, id), changed, {
+        action,
+        version,
+        ...data
+      }),
+    importPreview: async (leagueId, id, assessmentIds) =>
+      await request('POST', one(leagueId, id) + '/import-preview', imported, {
+        assessmentIds
+      }),
+    state: async (leagueId, id, version, action, pickId) =>
+      await request('POST', one(leagueId, id) + '/state', changed, {
+        version,
+        action,
+        pickId
+      }),
+    review: async (leagueId, id, mode) =>
+      await request(
+        'POST',
+        one(leagueId, id) + featurePath(mode) + '/preview',
+        placementReview,
+        {}
+      ),
+    confirmReview: async (leagueId, id, mode, version, token) =>
+      await request(
+        'POST',
+        one(leagueId, id) +
+          featurePath(mode) +
+          (mode === 'publish' ? '/commit' : '/send'),
+        asObject({ version: asNumber }),
+        { version, token }
+      ),
+    pick: async (leagueId, id, data) =>
+      await request('POST', one(leagueId, id) + '/picks', changed, data)
+  }
+}

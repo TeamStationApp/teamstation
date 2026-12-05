@@ -60,8 +60,6 @@ describe('league assessment client', () => {
     ).eq('Clean throw')
     response = { canAdmin: false, assessments: [fixture.assessment] }
     expect((await api.list(league)).assessments).length(1)
-    response = { canAdmin: true, drafts: [] }
-    expect((await api.drafts(league)).canAdmin).eq(true)
     response = { id: 'new' }
     expect(await api.create(league, { id: 'new', name: 'Sunday' })).deep.eq(
       response
