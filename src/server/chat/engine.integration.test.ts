@@ -1487,7 +1487,7 @@ describe('the chat engine (U12)', function () {
         }
       })
 
-    it('recovers a worker-observed mention rank when the first tab opens after deletion', async function () {
+    it('recovers a worker-observed mention rank after a transient storage failure and deletion', async function () {
       const room = await freshRoom()
       const sender = await device('A')
       const reader = await device('B')
@@ -1508,12 +1508,21 @@ describe('the chat engine (U12)', function () {
         title: null,
         url: 'teamstation://chat/' + room
       }
+      const storage = browserDeps(reader.client.baseUrl, workerStore)
+      let attempts = 0
       const deps = {
-        ...browserDeps(reader.client.baseUrl, workerStore),
+        ...storage,
+        rememberMention: async (
+          ...args: Parameters<typeof storage.rememberMention>
+        ) => {
+          if (++attempts === 1) throw new Error('Temporary storage failure')
+          await storage.rememberMention(...args)
+        },
         signedIn: async () => (await reader.client.whoAmI())?.id ?? null,
         client: reader.client
       }
       expect((await notificationOf(push, deps))?.body).equals('Practice update')
+      expect(attempts).equals(2)
       await sender.engine.deleteMessage(room, mention.id)
       const cleared = (await reader.client.chatMessages(room)).find(
         post => post.id === mention.id

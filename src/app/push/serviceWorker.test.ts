@@ -268,6 +268,21 @@ describe('the web app’s service worker', function () {
     )
   })
 
+  it('falls back to the DM notification if both protected mention writes fail', async () => {
+    const item = named('mention')
+    const wake = { ...item.wake, dm: true, multiPersonDm: true }
+    const deps = depsOf(item)
+    let attempts = 0
+    deps.rememberMention = async () => {
+      attempts++
+      throw new Error('Storage unavailable')
+    }
+    expect((await notificationOf(JSON.stringify(wake), deps))?.body).equals(
+      'New message from ' + wake.from
+    )
+    expect(attempts).equals(2)
+  })
+
   it('shows a DM and a mention opened with this browser’s keys, and nothing for another message', async function () {
     const dm = named('dm')
     expect(

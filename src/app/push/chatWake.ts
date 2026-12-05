@@ -157,9 +157,16 @@ async function openPost(
     wake.dm &&
     wake.multiPersonDm === true &&
     envelope.senderUserId !== record.userId &&
-    opened.content.mentions.includes(record.userId)
+    opened.content.mentions.includes(record.userId) &&
+    deps.rememberMention != null
   ) {
-    await deps.rememberMention?.(record, envelope).catch(() => undefined)
+    // The worker may be the last reader of this original before deletion.
+    // Retry a transient write within the push event, using the same verified post.
+    try {
+      await deps.rememberMention(record, envelope)
+    } catch {
+      await deps.rememberMention(record, envelope)
+    }
   }
   return {
     kind: 'post',
