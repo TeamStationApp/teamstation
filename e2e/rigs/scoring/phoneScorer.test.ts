@@ -293,6 +293,51 @@ describe('phoneScorer', () => {
     }
     expect(taps).to.equal(3)
     expect(String(error)).to.include('the sheet never opened (after 3 taps)')
+    expect((error as Error).cause).to.be.an('error')
+  })
+
+  it('stops tapping when the check itself breaks, and keeps the last read', async () => {
+    const broken = new Error('wrong shape')
+    let taps = 0
+    let error: unknown
+    try {
+      await tapUntil(
+        async () => {
+          taps++
+        },
+        async () => {
+          throw broken
+        },
+        'the sheet never opened',
+        3,
+        5,
+        1
+      )
+    } catch (caught) {
+      error = caught
+    }
+    expect([taps, error]).to.deep.equal([1, broken])
+    const offline = Object.assign(new Error('Cannot reach TeamStation.'), {
+      code: 'offline'
+    })
+    error = undefined
+    try {
+      await tapUntil(
+        async () => undefined,
+        async () => {
+          throw offline
+        },
+        'the sheet never opened',
+        2,
+        5,
+        1
+      )
+    } catch (caught) {
+      error = caught
+    }
+    expect(String(error)).to.include(
+      'the sheet never opened (the last read: Cannot reach TeamStation.) (after 2 taps)'
+    )
   })
 
   it('reads an offline API read as not yet, and throws any other error', async () => {

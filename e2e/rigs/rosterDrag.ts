@@ -25,7 +25,8 @@ export type PointerPhase = 'down' | 'move' | 'up'
 
 /**
  * The page script for one step of a press at `at`: a pointer event and its
- * mouse event, and on release a click when it ends where it began.
+ * mouse event, and on release a click when it ends where it began. A move
+ * holds the button only while a press is held.
  */
 export function pointerScript(phase: PointerPhase, at: Point): string {
   const x = Math.round(at.x)
@@ -40,7 +41,7 @@ export function pointerScript(phase: PointerPhase, at: Point): string {
     bubbles: true, cancelable: true, composed: true, view: window,
     clientX: ${x}, clientY: ${y}, screenX: ${x}, screenY: ${y},
     pointerId: 1, pointerType: 'mouse', isPrimary: true,
-    button: ${phase === 'move' ? -1 : 0}, buttons: ${phase === 'up' ? 0 : 1}
+    button: ${phase === 'move' ? -1 : 0}, buttons: ${phase === 'move' ? 'pressed == null ? 0 : 1' : phase === 'up' ? 0 : 1}
   }
   target.dispatchEvent(new PointerEvent('pointer${phase}', init))
   target.dispatchEvent(new MouseEvent('mouse${phase}', Object.assign({}, init, { button: 0 })))

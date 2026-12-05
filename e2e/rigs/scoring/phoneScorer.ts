@@ -254,6 +254,9 @@ export async function keyboardShown(m: any): Promise<boolean> {
   return (answer.data?.visible ?? answer.visible) === true
 }
 
+/** `until`'s failure when `check` never answered true in time. */
+class UntilTimeout extends Error {}
+
 /**
  * Polls `check` until it answers true, or fails with `message`. A read the
  * app's API client found offline (one request from the Mac lost on its way
@@ -276,7 +279,7 @@ export async function until(
       offline = error
     }
     if (Date.now() >= end)
-      throw new Error(
+      throw new UntilTimeout(
         offline == null
           ? message
           : `${message} (the last read: ${(offline as Error).message})`
@@ -288,7 +291,8 @@ export async function until(
 /**
  * Taps, then waits up to `wait` ms for `opened`; a tap that landed where
  * nothing answered (a 3D player still settling) is tried again, each time
- * at a point `tap` reads afresh, up to `attempts` taps in all.
+ * at a point `tap` reads afresh, up to `attempts` taps in all. A check
+ * that breaks, rather than answering false, stops the taps at once.
  */
 export async function tapUntil(
   tap: () => Promise<void>,
@@ -304,8 +308,11 @@ export async function tapUntil(
       await until(opened, message, wait, every)
       return attempt
     } catch (error) {
+      if (!(error instanceof UntilTimeout)) throw error
       if (attempt >= attempts)
-        throw new Error(`${message} (after ${attempts} taps)`)
+        throw new Error(`${error.message} (after ${attempts} taps)`, {
+          cause: error
+        })
     }
   }
 }
