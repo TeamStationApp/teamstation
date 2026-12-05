@@ -272,7 +272,7 @@ export function UmpireRequirementsScreen({
   )
   return (
     <Screen>
-      <View style={s.page}>
+      <View style={s.listPage}>
         <UmpireHeading>
           {editing
             ? 'Set umpire requirements for the seasons below.'

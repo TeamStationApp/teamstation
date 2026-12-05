@@ -80,7 +80,7 @@ export const ActivityRowView = memo(function ActivityRowView(props: {
       app: row.appType
     }
     return (
-      <View style={styles.cell}>
+      <View testID="user-activity-row">
         <Card>
           <View style={styles.wide} accessibilityLabel={label}>
             {COLUMNS.map(column => (
@@ -101,7 +101,7 @@ export const ActivityRowView = memo(function ActivityRowView(props: {
     )
   }
   return (
-    <View style={styles.cell}>
+    <View testID="user-activity-row">
       <Card>
         <View style={styles.stack} accessibilityLabel={label}>
           <View style={styles.line}>
@@ -125,7 +125,6 @@ export const ActivityRowView = memo(function ActivityRowView(props: {
 })
 
 const getStyles = cacheStyles((theme: Theme) => ({
-  cell: { paddingBottom: theme.rem(theme.spaceSmRem) },
   wide: {
     flexDirection: 'row' as const,
     alignItems: 'center' as const,

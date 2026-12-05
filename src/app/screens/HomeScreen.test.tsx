@@ -593,6 +593,37 @@ describe('the home screen', function () {
     expect(text()).not.includes('RECENT GAME')
   })
 
+  it('keeps the creation hero its room above what follows, and ends a page with the cards', async function () {
+    const cardsRow = (): HTMLElement | undefined =>
+      [...document.querySelectorAll<HTMLElement>('div')].find(
+        node =>
+          getComputedStyle(node).flexWrap === 'wrap' &&
+          (node.textContent ?? '').includes('Create League')
+      )
+    // All three kinds missing and nothing else: the hero is the page.
+    await mount()
+    expect(text()).not.includes('RECENT GAME')
+    expect(getComputedStyle(cardsRow()!).marginBottom).equals('0px')
+    await act(async () => {
+      root?.unmount()
+    })
+    document.body.innerHTML = ''
+    // The hero above a recent game keeps its room from it.
+    await mount({ recent: async () => recentGame() })
+    expect(text()).includes('RECENT GAME')
+    expect(getComputedStyle(cardsRow()!).marginBottom).equals('20px')
+    await act(async () => {
+      root?.unmount()
+    })
+    document.body.innerHTML = ''
+    // Two missing: the cards close the page, with nothing after them.
+    await mount({
+      groups: async () => [],
+      teams: async () => [team('tem_rookies', 'Demo Rookies')]
+    })
+    expect(getComputedStyle(cardsRow()!).marginBottom).equals('0px')
+  })
+
   it('keeps Home Add and Create available through recent-game refresh failure and recovery', async function () {
     clock = liveClock()
     let failed = false

@@ -85,6 +85,7 @@ const Row = memo(DrawnRow, sameRow) as unknown as <T>(
  */
 export function PagedList<T>(props: PagedListProps<T>): React.ReactElement {
   const { data, keyOf, renderItem, extraData, header, footer, empty } = props
+  const Separator = props.separator
   usePageScroll()
   const active = usePageActive()
   const entry = useRef<StandingList>({
@@ -106,13 +107,20 @@ export function PagedList<T>(props: PagedListProps<T>): React.ReactElement {
       {data.length === 0
         ? part(empty)
         : data.map((item, index) => (
-            <Row
-              key={keyOf(item)}
-              item={item}
-              index={index}
-              extraData={extraData}
-              render={renderItem}
-            />
+            <React.Fragment key={keyOf(item)}>
+              <Row
+                item={item}
+                index={index}
+                extraData={extraData}
+                render={renderItem}
+              />
+              {/* As PagedList: between a list's rows, never after the last;
+                  in a grid, under every cell. */}
+              {Separator != null &&
+                ((props.numColumns ?? 1) > 1 || index < data.length - 1) && (
+                  <Separator leadingItem={item} />
+                )}
+            </React.Fragment>
           ))}
       {part(footer)}
     </View>

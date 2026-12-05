@@ -210,7 +210,7 @@ export function VenueCard({
 }
 
 export const getStyles = cacheStyles((theme: Theme) => ({
-  page: { gap: theme.rem(1), paddingBottom: theme.rem(6) },
+  page: { gap: theme.rem(1) },
   title: {
     fontFamily: theme.primaryTextFont,
     fontSize: theme.rem(1.75),

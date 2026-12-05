@@ -38,6 +38,7 @@ import { type PagedRows, usePagedList } from '../hooks/usePagedList'
 import { cacheFileName, openCacheStore } from '../sync/cacheStore'
 import { CachingClient } from '../sync/cachingClient'
 import { ThemeProvider } from '../theme/ThemeContext'
+import { tsBallpark } from '../theme/tsBallpark'
 import { TeamPage } from './TeamPage'
 import { rowsKeptDrawn, ScheduleRows, TeamScreen } from './TeamScreen'
 
@@ -218,6 +219,34 @@ describe('a team’s schedule', function () {
       'vs Lynx',
       '@ Marlins'
     ])
+  })
+
+  it('spaces its cards a gap apart, with nothing after the last', async function () {
+    await mount('normal', 'schedule', fixtureClient('normal'), () => {})
+    const games = rows()
+    const gaps = [
+      ...document.querySelectorAll<HTMLElement>('[data-testid="list-gap"]')
+    ]
+    expect(games.length).to.be.greaterThan(1)
+    expect(gaps.length).equals(games.length - 1)
+    for (const gap of gaps)
+      expect(getComputedStyle(gap).height).equals(
+        `${tsBallpark.rem(tsBallpark.spaceMdRem)}px`
+      )
+    for (const row of games)
+      expect(getComputedStyle(row).paddingBottom).equals('0px')
+    // Add Game keeps its distance from the last card.
+    const add = document.querySelector<HTMLElement>(
+      '[data-testid="add-game-button"]'
+    )!
+    const margins: string[] = []
+    for (
+      let node = add.parentElement;
+      node != null && margins.length < 4;
+      node = node.parentElement
+    )
+      margins.push(getComputedStyle(node).marginTop)
+    expect(margins).to.include(`${tsBallpark.rem(tsBallpark.spaceMdRem)}px`)
   })
 
   it('names a practice Practice and another event by its title, in place of the teams', async function () {

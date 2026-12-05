@@ -31,17 +31,14 @@ describe('group identity composition boundaries', () => {
       'screens/GameFormScreen.tsx',
       "kind: 'team',\n          id: choice.group.id,"
     ],
+    ['screens/HomeScreen.tsx', "kind: 'team',\n                  id: team.id,"],
     [
       'screens/HomeScreen.tsx',
-      "kind: 'team',\n                    id: team.id,"
+      "kind: 'season',\n                  id: season.id,"
     ],
     [
       'screens/HomeScreen.tsx',
-      "kind: 'season',\n                    id: season.id,"
-    ],
-    [
-      'screens/HomeScreen.tsx',
-      "kind: 'league',\n                    id: row.id,"
+      "kind: 'league',\n                  id: row.id,"
     ],
     ['screens/HomeScreen.tsx', 'id: game.homeTeamId,'],
     ['screens/HomeScreen.tsx', 'leagueUri: group.leaguePictureUrl'],
