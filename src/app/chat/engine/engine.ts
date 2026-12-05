@@ -1468,8 +1468,10 @@ export class ChatEngine {
           lastMentionAt = post.sentAt
       }
     }
+    const withholdPreview =
+      this.blockPolicyPending || state.searchMembershipPending === true
     const latestMessage =
-      lastPost.seq > 0 && state.synced
+      !withholdPreview && lastPost.seq > 0 && state.synced
         ? messages == null
           ? this.tailPreview(state, lastPost.id, lastPost.seq)
           : messages.find(message => message.id === lastPost.id)
@@ -1524,7 +1526,7 @@ export class ChatEngine {
                   )
                   .map(person => ({ ...person, left: true, avatarUrl: null }))
               ],
-      preview: this.blockPolicyPending
+      preview: withholdPreview
         ? undefined
         : lastPost.seq === 0
           ? ''
@@ -1745,18 +1747,20 @@ export class ChatEngine {
   private mustView(conversationId: string): ConversationView {
     const view = this.view(conversationId)
     if (view == null) {
+      if (this.memory.state(conversationId)?.searchMembershipPending === true)
+        throw new ChatEngineError(
+          'membershipPending',
+          'Checking chat membership'
+        )
       throw new ChatEngineError('notMember', `Not in chat ${conversationId}`)
     }
     return view
   }
 
-  /** The readable view. A historical search window needs confirmed membership. */
+  /** A membership hint withholds every reading window until the list confirms access. */
   view(conversationId: string): ConversationView | undefined {
     const state = this.memory.state(conversationId)
-    if (
-      state == null ||
-      (state.searchWindow != null && state.searchMembershipPending === true)
-    )
+    if (state == null || state.searchMembershipPending === true)
       return undefined
     const record = this.context?.keys.record
     const members = state.members ?? []

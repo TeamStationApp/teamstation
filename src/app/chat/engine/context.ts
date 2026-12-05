@@ -97,6 +97,8 @@ export type ChatEngineErrorCode =
   | 'target'
   /** The person is not in this chat (any more). */
   | 'notMember'
+  /** The list must confirm this chat's membership before the reader can show it. */
+  | 'membershipPending'
   /** The attachment could not be fetched or opened. */
   | 'attachment'
 

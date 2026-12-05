@@ -1192,6 +1192,102 @@ describe('web chat member visibility across updates', () => {
     }
   })
 
+  for (const historical of [false, true]) {
+    it(`preserves the cached ${historical ? 'historical' : 'ordinary'} hit when open finishes before membership is confirmed`, async () => {
+      const f = fixture(true)
+      const [room] = await f.client.chatConversations()
+      const post = { ...envelope(1, peer), epoch: 1, ciphertext: 'sealed' }
+      const checking = deferred<boolean>()
+      const resume = deferred<boolean>()
+      let holdList = false
+      const client = testCachingClient({
+        userId: me,
+        fetch: async input => {
+          const path = new URL(
+            typeof input === 'string' || input instanceof URL
+              ? input
+              : input.url,
+            'https://example.test'
+          )
+          if (path.pathname.endsWith('/conversations')) {
+            if (holdList) {
+              checking.resolve(true)
+              await resume.promise
+            }
+            return Response.json([room])
+          }
+          if (path.pathname.endsWith('/epochs'))
+            return Response.json({
+              epochs: [],
+              boxes: [],
+              latest: 0,
+              needsRotation: false,
+              noHolder: false
+            })
+          if (
+            path.pathname.endsWith('/messages') &&
+            path.searchParams.get('before') === '2'
+          )
+            return Response.json([post])
+          return Response.json([])
+        }
+      })
+      const holder = f.engine as unknown as {
+        options: { client: TeamStationClient }
+        hint: (event: {
+          type: 'chat'
+          conversationId: string
+          kind: 'members'
+        }) => void
+      }
+      holder.options.client = client
+      try {
+        await client.chatMessages(room.id, { before: 2 })
+        await f.engine.refresh()
+        installContext(f, client)
+        const state = f.memory.state(room.id)!
+        state.synced = true
+        state.newestSeq = post.seq
+        state.searchOnly = new Set(historical ? [post.seq] : [])
+        state.envelopes.set(post.seq, post)
+        state.opened.set(post.id, {
+          status: 'ok',
+          replacedIdentity: false,
+          content: {
+            type: 'text',
+            body: 'Earlier practice',
+            mentions: [],
+            attachments: []
+          }
+        })
+        f.engine.revealCachedSearchMessage(room.id, post.id)
+        expect(f.engine.view(room.id)?.messages.map(row => row.id)).deep.equals(
+          [post.id]
+        )
+        holdList = true
+        holder.hint({ type: 'chat', kind: 'members', conversationId: room.id })
+        await checking.promise
+        expect(f.engine.view(room.id)).equals(undefined)
+        expect(f.engine.conversations()[0].preview).equals(undefined)
+        const error: unknown = await f.engine.open(room.id).then(
+          () => null,
+          (reason: unknown) => reason
+        )
+        expect(error).to.have.property('code', 'membershipPending')
+        expect(await client.cachedChatMessages(me, room.id)).deep.equals([post])
+        expect(f.engine.view(room.id)).equals(undefined)
+        resume.resolve(true)
+        await f.engine.idle()
+        expect(
+          f.engine.view(room.id)?.messages.map(row => row.body)
+        ).deep.equals(['Earlier practice'])
+      } finally {
+        resume.resolve(true)
+        f.engine.stop()
+      }
+    })
+  }
+
   it('keeps a refused room out of an older in-flight list and a later offline fallback until readmission', async () => {
     const f = fixture(true)
     const [room] = await f.client.chatConversations()
