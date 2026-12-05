@@ -1,11 +1,14 @@
+import { mock } from 'node:test'
+
 import { expect } from 'chai'
-import { describe, it } from 'mocha'
+import { afterEach, beforeEach, describe, it } from 'mocha'
 
 import {
   openInSafari,
   openMobileBrowser,
   privateTabInFront,
-  SAFARI
+  SAFARI,
+  signInOnPhone
 } from './mobileWeb'
 
 const QUICK = { stepMs: 0, settleMs: 0, firstRunMs: 0 }
@@ -291,6 +294,217 @@ describe('Safari on a hub iPhone', function () {
       'portrait',
       'launch {"appId":"com.android.chrome","clearState":true}',
       `openLink ${URL}`
+    ])
+  })
+})
+
+describe('signing in on a phone browser', function () {
+  const ORIGIN = 'https://e2e-07.example.test'
+  const ACCOUNT = { email: 'coach@example.test', password: 'pw-0123456789' }
+
+  beforeEach(() => {
+    mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  })
+  afterEach(() => {
+    mock.timers.reset()
+  })
+
+  /** Runs `work` on the mocked clock to its end, and how it failed. */
+  async function onMockedClock(work: Promise<void>): Promise<string> {
+    const started = Date.now()
+    let done = false
+    let failure = 'no failure'
+    work.then(
+      () => {
+        done = true
+      },
+      (error: unknown) => {
+        failure = (error as Error).message
+        done = true
+      }
+    )
+    for (;;) {
+      await new Promise(resolve => setImmediate(resolve))
+      if (done) break
+      if (Date.now() - started > 1_200_000) throw new Error('never settled')
+      mock.timers.tick(100)
+    }
+    return failure
+  }
+
+  /**
+   * The sign-in form in a phone's browser, signed out: Safari's fields by
+   * their labels, Chrome's where they are drawn. Each typing goes to the
+   * field the last tap focused, and the form sends from the keyboard or
+   * its button. `keepsFirstKey`: the empty password field keeps only the
+   * first key of a whole string typed into it, as an iPhone on iOS 27 did.
+   */
+  function signInForm(
+    platform: 'ios' | 'android',
+    keepsFirstKey = false
+  ): { m: any; steps: string[]; signedIn: () => boolean } {
+    const steps: string[] = []
+    const held = { email: '', password: '' }
+    let focus: 'address' | 'email' | 'password' | undefined
+    let signedIn = false
+    const send = (): void => {
+      signedIn =
+        held.email === ACCOUNT.email && held.password === ACCOUNT.password
+    }
+    const field = (selector: Record<string, unknown>): typeof focus => {
+      if (selector.id === 'TabBarItemTitle') return 'address'
+      if ([selector.id, selector.text].includes('E-mail address'))
+        return 'email'
+      if (
+        ['^Password$', 'Next'].includes(String(selector.id)) ||
+        selector.text === 'Password'
+      )
+        return 'password'
+      if (typeof selector.point === 'string')
+        return selector.point.endsWith(',320') ? 'email' : 'password'
+      return undefined
+    }
+    const m: any = {
+      platformInfo: async () => ({ platform }),
+      run: async () => undefined,
+      launchApp: async () => undefined,
+      state: async () => ({ foregroundApp: SAFARI }),
+      openLink: async ({ link }: { link: string }) => {
+        steps.push(`openLink ${link}`)
+      },
+      hierarchy: async () =>
+        platform === 'ios'
+          ? { children: [{ id: 'E-mail address' }, { id: 'Password' }] }
+          : {
+              children: [300, 400].map(y => ({
+                type: 'android.widget.EditText',
+                bounds: { x: 0, y, width: 300, height: 40 }
+              }))
+            },
+      ...(platform === 'ios'
+        ? {
+            hierarchyRaw: async () =>
+              `<XCUIElementTypeTextField name="E-mail address" value="${held.email}"/>` +
+              `<XCUIElementTypeSecureTextField name="Password" value="${'•'.repeat(held.password.length)}"/>`
+          }
+        : {}),
+      tapOn: async (selector: Record<string, unknown>) => {
+        if (selector.text === 'Sign in') {
+          send()
+          return
+        }
+        const tapped = field(selector)
+        if (tapped == null) return
+        if (tapped !== 'address') steps.push(`tap ${JSON.stringify(selector)}`)
+        focus = tapped
+      },
+      eraseText: async () => {
+        if (focus === 'email' || focus === 'password') {
+          steps.push(`erase ${focus}`)
+          held[focus] = ''
+        }
+      },
+      inputText: async ({ text }: { text: string }) => {
+        if (focus !== 'email' && focus !== 'password') return
+        steps.push(`type ${focus} ${text}`)
+        held[focus] +=
+          keepsFirstKey && focus === 'password' && held.password === ''
+            ? text.slice(0, 1)
+            : text
+      },
+      pressKey: async () => {
+        // Enter in Safari's address bar opens the address.
+        if (focus === 'address') focus = undefined
+        else send()
+      },
+      hideKeyboard: async () => undefined,
+      scrollUntilVisible: async () => undefined,
+      assertVisible: async ({ text }: { text?: string }) => {
+        if (text === 'Sign in to TeamStation' && !signedIn) return
+        throw new Error('not shown')
+      },
+      assertNotVisible: async () => {
+        if (!signedIn) throw new Error('Sign in to TeamStation is shown')
+      }
+    }
+    return { m, steps, signedIn: () => signedIn }
+  }
+
+  it("types into Safari's form through typeIntoField, so a password field that kept only its first key is typed again", async function () {
+    const { m, steps, signedIn } = signInForm('ios', true)
+    const failure = await onMockedClock(signInOnPhone(m, ACCOUNT, ORIGIN, true))
+    expect(failure).equals('no failure')
+    expect(signedIn()).equals(true)
+    // The whole password reads back one key long: its first key alone,
+    // then the rest, and nothing typed again after the form is sent.
+    expect(steps.filter(step => step.startsWith('type password'))).deep.equals([
+      `type password ${ACCOUNT.password}`,
+      `type password ${ACCOUNT.password.slice(0, 1)}`,
+      `type password ${ACCOUNT.password.slice(1)}`
+    ])
+    expect(steps.filter(step => step.startsWith('type email'))).deep.equals([
+      `type email ${ACCOUNT.email}`
+    ])
+  })
+
+  /** `m`'s password field takes no key typed into it until it has been sent `refusals` times. */
+  function refusesPassword(m: any, refusals: number): void {
+    const type = m.inputText
+    const press = m.pressKey
+    const tap = m.tapOn
+    let typedEmail = false
+    let sends = 0
+    m.inputText = async (value: { text: string }) => {
+      if (value.text === ACCOUNT.email) typedEmail = true
+      else if (typedEmail && sends < refusals) return
+      await type(value)
+    }
+    m.pressKey = async (value: unknown) => {
+      if (typedEmail) sends++
+      await press(value)
+    }
+    m.tapOn = async (selector: Record<string, unknown>) => {
+      if (selector.text === 'Sign in') sends++
+      await tap(selector)
+    }
+  }
+
+  it("leaves a password Safari's field would not take to the form's next try, which signs in", async function () {
+    const { m, steps, signedIn } = signInForm('ios')
+    refusesPassword(m, 1)
+    const failure = await onMockedClock(signInOnPhone(m, ACCOUNT, ORIGIN, true))
+    expect(failure).equals('no failure')
+    expect(signedIn()).equals(true)
+    // Typed again after the form was sent once, and taken whole.
+    expect(
+      steps.filter(step => step.startsWith('type password')).at(-1)
+    ).equals(`type password ${ACCOUNT.password}`)
+  })
+
+  it("fails with the password field's own miss when the form's tries all go by", async function () {
+    const { m, signedIn } = signInForm('ios')
+    refusesPassword(m, 3)
+    const failure = await onMockedClock(signInOnPhone(m, ACCOUNT, ORIGIN, true))
+    expect(failure).matches(/^Password never took the text typed into it: /)
+    expect(failure).not.contains(ACCOUNT.password)
+    expect(signedIn()).equals(false)
+  })
+
+  it("keeps Chrome's sign-in as it was: each field tapped where it is drawn and typed whole", async function () {
+    const { m, steps, signedIn } = signInForm('android')
+    const failure = await onMockedClock(
+      signInOnPhone(m, ACCOUNT, ORIGIN, false)
+    )
+    expect(failure).equals('no failure')
+    expect(signedIn()).equals(true)
+    expect(steps).deep.equals([
+      `openLink ${ORIGIN}/account`,
+      `openLink ${ORIGIN}/`,
+      'tap {"point":"150,320"}',
+      'erase email',
+      `type email ${ACCOUNT.email}`,
+      'tap {"point":"150,420"}',
+      `type password ${ACCOUNT.password}`
     ])
   })
 })

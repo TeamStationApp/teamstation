@@ -1,9 +1,15 @@
+import { mock } from 'node:test'
+
 import { expect } from 'chai'
+import { afterEach, beforeEach } from 'mocha'
 
 import { markCloudPhone } from './cloudPhone'
 import {
+  CLOUD_READ_BACK_MS,
   readTextField,
   readTextFields,
+  SLOW_KEY_MS,
+  SLOW_TYPING_MS,
   textFieldState,
   textFieldValue,
   typeInto,
@@ -371,23 +377,36 @@ describe('typeIntoField on a field that never takes text', function () {
   const PASSWORD = { id: 'login-password', name: 'Password' }
   const SECRET = 'pw-123456789'
 
-  /** An iOS field that keeps showing nothing whatever is typed, each key a slow round trip. */
-  function deaf(keyMs: number): {
+  /**
+   * An iOS secure field, each key a slow round trip, that takes `takes` of
+   * what is typed: `none`, nothing at all; `first`, a key typed alone into
+   * it while it is empty, and nothing more; `keys`, every key typed alone,
+   * never a whole string.
+   */
+  function deaf(
+    keyMs: number,
+    takes: 'none' | 'first' | 'keys' = 'none'
+  ): {
     device: Record<string, any>
     keys: string[]
   } {
     const keys: string[] = []
+    let held = 0
     return {
       keys,
       device: {
         hierarchy: async () => ({ children: [{ id: 'login-password' }] }),
         hierarchyRaw: async () =>
-          '<XCUIElementTypeSecureTextField name="login-password" value=""/>',
+          `<XCUIElementTypeSecureTextField name="login-password" value="${'•'.repeat(held)}"/>`,
         tapOn: async () => undefined,
-        eraseText: async () => undefined,
+        eraseText: async () => {
+          held = 0
+        },
         inputText: async (value: { text: string }) => {
           keys.push(value.text)
           await new Promise(resolve => setTimeout(resolve, keyMs))
+          if (value.text.length !== 1) return
+          if (takes === 'keys' || (takes === 'first' && held === 0)) held++
         }
       }
     }
@@ -402,13 +421,36 @@ describe('typeIntoField on a field that never takes text', function () {
     return undefined
   }
 
-  it('gives up on typing one key at a time once its budget is spent', async function () {
+  it('fails fast, naming the first key, when the first key typed alone never lands', async function () {
     const { device, keys } = deaf(40)
     const started = Date.now()
     const failure = await failureOf(
       typeIntoField(device, PASSWORD, SECRET, {
         focusMs: 20,
         anyFocusMs: 10,
+        readBackMs: 50,
+        slowTypingMs: 30000
+      })
+    )
+    expect(failure?.message).equals(
+      'Password never took the text typed into it: typing it one key at a time, the first key never landed (it reads back 0 characters)'
+    )
+    expect(failure?.message).not.contains(SECRET)
+    // The whole string, the first key alone, then the first key of the
+    // one-key typing, and no more.
+    expect(keys).deep.equals([SECRET, 'p', 'p'])
+    expect(Date.now() - started).lessThan(2000)
+  })
+
+  it('gives up on typing one key at a time once its budget is spent, SLOW_TYPING_MS its floor', async function () {
+    const { device, keys } = deaf(100, 'keys')
+    const started = Date.now()
+    const failure = await failureOf(
+      typeIntoField(device, PASSWORD, SECRET, {
+        focusMs: 20,
+        anyFocusMs: 10,
+        readBackMs: 50,
+        keyMs: 10,
         slowTypingMs: 300
       })
     )
@@ -416,9 +458,10 @@ describe('typeIntoField on a field that never takes text', function () {
       /^Password never took the text typed into it: typing it one key at a time ran past 0[.]3 s, [0-9]+ of 12 keys in$/
     )
     expect(failure?.message).not.contains(SECRET)
-    // The whole string once, then fewer than all its keys one at a time.
+    // The whole string and the first key alone, then fewer than all its
+    // keys one at a time.
     expect(keys[0]).equals(SECRET)
-    expect(keys.length - 1).lessThan(SECRET.length)
+    expect(keys.length - 2).lessThan(SECRET.length)
     expect(Date.now() - started).lessThan(2000)
   })
 
@@ -434,6 +477,8 @@ describe('typeIntoField on a field that never takes text', function () {
       typeIntoField(device, PASSWORD, SECRET, {
         focusMs: 20,
         anyFocusMs: 10,
+        readBackMs: 50,
+        keyMs: 10,
         slowTypingMs: 200
       })
     )
@@ -441,21 +486,251 @@ describe('typeIntoField on a field that never takes text', function () {
     expect(Date.now() - started).lessThan(2000)
   })
 
-  it('fails, naming the field and not the text, when it still reads short after the slow typing', async function () {
-    const { device, keys } = deaf(0)
+  it("reads Safari's empty password field, listed without a value, as empty, so a password that went nowhere is typed again", async function () {
+    // Safari's form, as bern's iPhone 15 on iOS 27.2.1 lists it: no ids,
+    // the label above as static text, and an empty secure field valueless.
+    let held = 0
+    const keys: string[] = []
+    const device: Record<string, any> = {
+      hierarchy: async () => ({ children: [{ id: 'Password' }] }),
+      hierarchyRaw: async () =>
+        '<XCUIElementTypeStaticText name="PASSWORD" value="PASSWORD"/>' +
+        (held === 0
+          ? '<XCUIElementTypeSecureTextField name="Password"/>'
+          : `<XCUIElementTypeSecureTextField name="Password" value="${'•'.repeat(held)}"/>`),
+      tapOn: async () => undefined,
+      eraseText: async () => {
+        held = 0
+      },
+      inputText: async (value: { text: string }) => {
+        keys.push(value.text)
+        // The whole string goes nowhere; a key alone lands.
+        if (value.text.length === 1) held++
+      }
+    }
     const failure = await failureOf(
       typeIntoField(device, PASSWORD, SECRET, {
         focusMs: 20,
         anyFocusMs: 10,
+        readBackMs: 50,
+        keyMs: 300,
+        slowTypingMs: 200
+      })
+    )
+    expect(failure?.message).equals(undefined)
+    expect(held).equals(SECRET.length)
+    expect(keys[0]).equals(SECRET)
+  })
+
+  it('goes on past a first key that lands beside text the erase left, and fails on the count', async function () {
+    // Safari's secure field keeps two characters through every erase.
+    let held = 2
+    const keys: string[] = []
+    const device: Record<string, any> = {
+      hierarchy: async () => ({ children: [{ id: 'login-password' }] }),
+      hierarchyRaw: async () =>
+        `<XCUIElementTypeSecureTextField name="login-password" value="${'•'.repeat(held)}"/>`,
+      tapOn: async () => undefined,
+      eraseText: async () => undefined,
+      inputText: async (value: { text: string }) => {
+        keys.push(value.text)
+        if (value.text.length === 1) held++
+      }
+    }
+    const failure = await failureOf(
+      typeIntoField(device, PASSWORD, SECRET, {
+        focusMs: 20,
+        anyFocusMs: 10,
+        readBackMs: 50,
+        keyMs: 300,
+        slowTypingMs: 200
+      })
+    )
+    // Every key went in one at a time; the leftovers make it read long.
+    expect(keys.slice(2)).deep.equals(SECRET.split(''))
+    expect(failure?.message).equals(
+      `Password never took the text typed into it: after typing it one key at a time it reads back ${SECRET.length + 3} characters, not the ${SECRET.length} typed`
+    )
+  })
+
+  it('lets a first-key retry given up on for time do nothing more on the device once it answers', async function () {
+    const { device, keys } = deaf(0, 'keys')
+    const type = device.inputText
+    let release: () => void = () => undefined
+    const released = new Promise<void>(resolve => {
+      release = resolve
+    })
+    device.inputText = async (value: { text: string }) => {
+      await type(value)
+      // Three keys into the one-key typing, the retry's tap answers.
+      if (keys.length === 4) release()
+    }
+    let taps = 0
+    device.tapOn = async () => {
+      // The whole string's tap, then the retry's, which answers late.
+      if (++taps === 2) await released
+    }
+    const failure = await failureOf(
+      typeIntoField(device, PASSWORD, SECRET, {
+        focusMs: 20,
+        anyFocusMs: 10,
+        readBackMs: 50,
+        keyMs: 300,
+        slowTypingMs: 200
+      })
+    )
+    expect(failure?.message).equals(undefined)
+    // The whole string, then each key; the retry erased and typed nothing.
+    expect(keys).deep.equals([SECRET, ...SECRET.split('')])
+  })
+
+  it('fails, naming the field and not the text, when it still reads short after the slow typing', async function () {
+    const { device, keys } = deaf(0, 'first')
+    const failure = await failureOf(
+      typeIntoField(device, PASSWORD, SECRET, {
+        focusMs: 20,
+        anyFocusMs: 10,
+        readBackMs: 50,
         slowTypingMs: 10000
       })
     )
-    // The whole string, the first key alone (never shown, so not the rest),
-    // then every key.
-    expect(keys).length(2 + SECRET.length)
+    // The whole string, the first key alone (shown, but the rest whole is
+    // not), then every key.
+    expect(keys).length(2 + 1 + SECRET.length)
     expect(failure?.message).equals(
-      'Password never took the text typed into it: after typing it one key at a time it reads back 0 characters, not the 12 typed'
+      'Password never took the text typed into it: after typing it one key at a time it reads back 1 characters, not the 12 typed'
     )
+  })
+})
+
+describe('typeIntoField typing one key at a time', function () {
+  const PASSWORD = { id: 'login-password', name: 'Password' }
+  /** A 24-key password, as the fixtures' are. */
+  const SECRET = 'pw-0123456789-abcdefghij'
+
+  /**
+   * An iOS secure field that keeps the first key of a whole string typed
+   * into it and drops the rest, so a miss goes on to one key at a time,
+   * and takes every key typed alone. Each typing takes `keyMs`; a key
+   * typed while the field does not hold focus goes nowhere.
+   */
+  function dropsWholeStrings(keyMs: number): {
+    device: Record<string, any>
+    keys: string[]
+    held: () => number
+    focus: (focused: boolean) => void
+  } {
+    const keys: string[] = []
+    let held = 0
+    let focused = true
+    return {
+      keys,
+      held: () => held,
+      focus: next => {
+        focused = next
+      },
+      device: {
+        // iOS: the tree reports no focus to wait for.
+        hierarchy: async () => ({ children: [{ id: 'login-password' }] }),
+        hierarchyRaw: async () =>
+          `<XCUIElementTypeSecureTextField name="login-password" value="${'•'.repeat(held)}"/>`,
+        tapOn: async () => {
+          focused = true
+        },
+        eraseText: async () => {
+          if (focused) held = 0
+        },
+        inputText: async (value: { text: string }) => {
+          keys.push(value.text)
+          await new Promise(resolve => setTimeout(resolve, keyMs))
+          if (focused) held++
+        }
+      }
+    }
+  }
+
+  describe('on a mocked clock', function () {
+    beforeEach(() => {
+      mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+    })
+    afterEach(() => {
+      mock.timers.reset()
+    })
+
+    /** Runs `work` on the mocked clock to its end; how it failed, and how long it took there. */
+    async function onMockedClock(
+      work: Promise<void>
+    ): Promise<{ failure?: Error; ms: number }> {
+      const started = Date.now()
+      let done = false
+      let failure: Error | undefined
+      work.then(
+        () => {
+          done = true
+        },
+        (error: unknown) => {
+          failure = error as Error
+          done = true
+        }
+      )
+      for (;;) {
+        await new Promise(resolve => setImmediate(resolve))
+        if (done) break
+        if (Date.now() - started > 600_000) throw new Error('never settled')
+        mock.timers.tick(50)
+      }
+      return { failure, ms: Date.now() - started }
+    }
+
+    it('taps the field again before typing one key at a time, so keys go in after a scrolled form lost its focus', async function () {
+      const { device, keys, held, focus } = dropsWholeStrings(0)
+      // milk's iPhone 15 on iOS 26.5.2: the tap before the one-key typing
+      // comes as Safari scrolls the sign-in form up under the keyboard
+      // ("Sign in" at y -30), lands where the field was, and focus leaves it.
+      let taps = 0
+      device.tapOn = async () => {
+        taps++
+        focus(taps !== 3)
+      }
+      const { failure } = await onMockedClock(
+        typeIntoField(device, PASSWORD, SECRET)
+      )
+      expect(failure?.message).equals(undefined)
+      expect(held()).equals(SECRET.length)
+      expect(taps).equals(4)
+      // The whole string, the first key alone and the rest whole, then each key.
+      expect(keys.slice(3)).deep.equals(SECRET.split(''))
+    })
+
+    it("finishes a slow phone's 24-key password, a key every 1.5 s, past SLOW_TYPING_MS", async function () {
+      // bern's iPhone 15 on iOS 26.5: WebDriverAgent takes about 1.5 s a key.
+      const { device, keys, held } = dropsWholeStrings(1500)
+      const { failure, ms } = await onMockedClock(
+        typeIntoField(device, PASSWORD, SECRET)
+      )
+      expect(failure?.message).equals(undefined)
+      expect(held()).equals(SECRET.length)
+      expect(keys.slice(3)).deep.equals(SECRET.split(''))
+      expect(ms).greaterThan(SLOW_TYPING_MS)
+    })
+
+    it('still gives up within a budget scaled to the keys when the driver never answers a key', async function () {
+      const { device } = dropsWholeStrings(0)
+      device.inputText = async (value: { text: string }) => {
+        // The whole string returns, showing nothing; a key alone never does.
+        if (value.text.length === 1) await new Promise(() => undefined)
+      }
+      const { failure, ms } = await onMockedClock(
+        typeIntoField(device, PASSWORD, SECRET)
+      )
+      // Each key's allowance and one more, and the first key's read-back.
+      const budget = (SECRET.length + 1) * SLOW_KEY_MS + CLOUD_READ_BACK_MS
+      expect(failure?.message).equals(
+        `Password never took the text typed into it: typing it one key at a time ran past ${budget / 1000} s, 0 of 24 keys in`
+      )
+      // The first key, then the rest, has SLOW_TYPING_MS of its own.
+      expect(ms).lessThan(SLOW_TYPING_MS + budget + 5000)
+    })
   })
 })
 
@@ -827,8 +1102,10 @@ describe('typeIntoField on a cloud phone', function () {
     await typeIntoField(
       {
         hierarchy: async () => ({ children: [{ id: EMAIL.id }] }),
+        // The whole string reads back short, and the first key alone shows
+        // the whole string still; the keys one at a time land as typed.
         hierarchyRaw: async () =>
-          `<XCUIElementTypeTextField value="${reads++ === 0 ? 'ab' : 'abc'}" name="login-email"/>`,
+          `<XCUIElementTypeTextField value="${keys.length > 2 ? keys.slice(2).join('') : reads++ === 0 ? 'ab' : 'abc'}" name="login-email"/>`,
         tapOn: async () => undefined,
         eraseText: async () => undefined,
         inputText: async ({ text }: { text: string }) => {
