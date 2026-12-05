@@ -117,8 +117,6 @@ async function shot(
   web: WebPage,
   name: string,
   word: string,
-  /** maestro-d's pattern for `word`, where `word` holds a regex character. */
-  pattern = word,
   /**
    * Which way to scroll: `UP` for a message at the top of a page the
    * person has scrolled to its foot (maestro-d's web driver scrolls down
@@ -131,7 +129,7 @@ async function shot(
   for (let attempt = 1; ; attempt++) {
     try {
       await web.m.scrollUntilVisible({
-        element: { text: pattern },
+        element: { text: word },
         direction,
         centerElement: true,
         timeout: 15000
@@ -142,7 +140,7 @@ async function shot(
     }
   }
   await settled(web.page)
-  await ctx.checkpoint(name, { expect: [{ text: pattern }] }, web.m)
+  await ctx.checkpoint(name, { expect: [{ text: word }] }, web.m)
 }
 
 function profile(s: Season, user: string): string {
@@ -160,15 +158,7 @@ async function assignReplace(ctx: HarnessContext): Promise<void> {
   await shot(ctx, web, 'profile-after', LABEL)
   await web.visit(profile(s, s.second))
   await press(web, TOGGLE)
-  await shot(
-    ctx,
-    web,
-    'replacement',
-    'Replace Manager/Head Coach?',
-    // maestro-d reads a pattern as a regex only where a metacharacter is
-    // escaped: an unescaped `.` is matched as a plain full stop.
-    'Replace Manager/Head Coach\\?'
-  )
+  await shot(ctx, web, 'replacement', 'Replace Manager/Head Coach?')
   await press(web, '[aria-label="Cancel confirmation"]')
   await page.waitForSelector(TOGGLE + '[aria-checked="false"]')
   await press(web, TOGGLE)
@@ -403,7 +393,7 @@ async function avoidOutsideGames(ctx: HarnessContext): Promise<void> {
   expect(await refusal.text()).includes(LABEL)
   // The refusal is the page's alert, at the top of the preview; the
   // Publish button that drew it is at its foot.
-  await shot(ctx, web, 'scheduler-stale-publication', STALE, STALE, 'UP')
+  await shot(ctx, web, 'scheduler-stale-publication', STALE, 'UP')
   await ctx.checkpoint('nothing-published', {
     expect: [{ text: STALE }],
     readBack: async () => {
