@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- added: League player assessments with shared ratings, assessor notes, per-player inclusion and permanent closure.
+
 ## 1.5.1 (2026-11-30)
 
 - fixed: Sent and History notification tabs stay responsive on accounts with large histories and retain complete pagination
