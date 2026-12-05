@@ -193,6 +193,8 @@ export class ChatMemory {
   readonly refused = new Map<string, number>()
   acceptedList = 0
   listAccessDenied = false
+  /** Every mounted scene shares the outcome of a failed or incomplete web device check. */
+  webDeviceGate?: { state: 'failed'; error: unknown } | { state: 'link' }
   /** A refusal or a subsequent fresh list supersedes outstanding access checks. */
   accessBarrier = 0
   /** A subscribed document client orders refusals against its own network list reads. */
@@ -242,6 +244,12 @@ export class ChatMemory {
 
   /** Takes a fresh chat list; chats no longer in it are forgotten. */
   setList(list: ChatConversation[], refreshGroups = false): void {
+    // A background read can still return a list for the signed-in user
+    // while this browser is waiting for replacement keys.
+    if (this.webDeviceGate != null) {
+      this.listAccessDenied = true
+      list = []
+    }
     const kept = new Map(this.conversations)
     this.conversations.clear()
     for (const summary of list) {

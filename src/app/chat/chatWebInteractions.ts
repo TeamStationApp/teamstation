@@ -138,6 +138,37 @@ function scrollElement(view: unknown): HTMLElement | undefined {
   return element instanceof HTMLElement ? element : undefined
 }
 
+/** The scroll offset that puts a mounted row's lower edge above the composer. */
+export function searchLandingGeometry(
+  view: unknown,
+  row: unknown,
+  composer: unknown
+): { offset: number; clearance: number } | undefined {
+  const list = scrollElement(view)
+  if (
+    list == null ||
+    !(row instanceof HTMLElement) ||
+    !(composer instanceof HTMLElement) ||
+    !list.contains(row)
+  )
+    return undefined
+  const bounds = row.getBoundingClientRect()
+  const viewport = list.getBoundingClientRect()
+  const band = composer.getBoundingClientRect()
+  if (bounds.height <= 0 || viewport.height <= 0 || band.height <= 0)
+    return undefined
+  const readableBottom = Math.min(viewport.bottom, band.top)
+  return {
+    offset: list.scrollTop + bounds.bottom - readableBottom,
+    // Keep the latest and attention controls above the selected row. Leave
+    // room for the controls inside the viewport even for a very tall post.
+    clearance: Math.min(
+      bounds.height,
+      Math.max(0, readableBottom - viewport.top - 76)
+    )
+  }
+}
+
 /** Read the mounted viewport before RNW's throttled scroll callback arrives. */
 export function readMessageScrollPosition(
   view: unknown,

@@ -780,6 +780,13 @@ export const enUs = {
   chat_manual_unread_label: 'Marked unread',
   chat_new_message_announcement: 'New message in %s',
   chat_new_message: 'New message',
+  chat_search_action: 'Search',
+  chat_search_placeholder: 'Search chats',
+  chat_search_close: 'Close chat search',
+  chat_search_no_results:
+    'No matches in chat names, members or messages saved on this device.',
+  chat_search_loading: 'Searching chats…',
+  chat_search_partial: 'Some saved messages or member names could not be read.',
   chat_search_sender_unavailable: 'Name unavailable',
   chat_push_mention_title: '%1$s in %2$s',
   chat_push_new_message_from: 'New message from %s',

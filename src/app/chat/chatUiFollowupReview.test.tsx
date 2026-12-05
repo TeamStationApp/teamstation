@@ -13,6 +13,7 @@ import { ThemeProvider } from '../theme/ThemeContext'
 import type { PickedFile } from './chatFileTypes'
 import { ChatListScreen } from './ChatListScreen'
 import { ChatOverlayHost } from './ChatOverlayHost'
+import { ChatSearchSession } from './chatSearchSession'
 import {
   chat,
   measureChatTestViewport,
@@ -26,6 +27,7 @@ import * as NativeScroll from './chatWebInteractions.native'
 import { ChatWorkspace } from './ChatWorkspace'
 import {
   type ChatDraft,
+  chatDraftOwner,
   ChatListNavigationCapture,
   type ChatListPositionCapture,
   type ChatWorkspaceState,
@@ -568,7 +570,29 @@ describe('chat review persistent submission ownership', function () {
       const next = boundary === 'engine' ? new ReviewEngine() : first
       const userId = userIdOfGumbo(boundary === 'user' ? 2 : 1)
       state.listAnchor = { id: 'cnv_aurora', relativeY: 12 }
-      await workspace(next, state, 'cnv_aurora', userId)
+      const search = chatDraftOwner(state, first, userIdOfGumbo(1)).search
+      if (boundary === 'user') {
+        await act(async () => {
+          search.open()
+          search.query('Old search')
+          search.pick('cnv_aurora', 'msg_original')
+        })
+      }
+      const retiredListener = mock.fn()
+      search.subscribe(retiredListener)
+      const errors = mock.method(console, 'error')
+      try {
+        await workspace(next, state, 'cnv_aurora', userId)
+        expect(
+          errors.mock.calls.some(call =>
+            String(call.arguments[0]).includes('Cannot update a component')
+          )
+        ).equals(false)
+      } finally {
+        errors.mock.restore()
+      }
+      expect(retiredListener.mock.callCount()).equals(0)
+      expect(search.snapshot()).deep.equals({ open: false, query: '' })
       expect(
         state.listAnchor,
         'Old session list geometry is not reused'
@@ -2625,6 +2649,68 @@ function renderedListCallbacks(node: HTMLElement): ListLayoutCallbacks {
   if (appProps != null) return appProps
   throw Error('Rendered app list callbacks unavailable')
 }
+
+describe('web chat search list previews', function () {
+  it('keeps an offscreen preview from fetching new posts on reconnect until the list returns', async function () {
+    const session = new ChatSearchSession()
+    const reads: string[] = []
+    const engine = Object.assign(new ReviewEngine(), {
+      loadPreview: async (id: string) => {
+        reads.push(id)
+      },
+      chatSearchSource: () => ({
+        conversations: [],
+        loading: false,
+        failed: false
+      })
+    })
+    await render(
+      <ChatListScreen
+        engine={engine}
+        search={session}
+        onOpen={() => {}}
+        onNewMessage={() => {}}
+      />
+    )
+    const list = document.querySelector<HTMLElement>(
+      '[data-testid="chat-conversation-list"]'
+    )!
+    const callbacks = renderedListCallbacks(list) as ListLayoutCallbacks & {
+      onViewableItemsChanged: (ev: {
+        viewableItems: Array<{
+          item: { type: 'chat'; chat: ConversationListItem }
+        }>
+      }) => void
+    }
+    const room = engine.conversations()[0]
+    const visible = (): void => {
+      callbacks.onViewableItemsChanged({
+        viewableItems: [{ item: { type: 'chat', chat: room } }]
+      })
+    }
+    await act(async () => {
+      visible()
+      await wait()
+    })
+    expect(reads).includes(room.id)
+    await act(async () => {
+      session.open()
+      await wait()
+    })
+    const before = reads.length
+    await act(async () => {
+      engine.emit({ type: 'conversations' })
+      visible()
+      await wait()
+    })
+    expect(reads).length(before)
+    await act(async () => {
+      session.close()
+      await wait()
+    })
+    expect(reads.slice(before)).includes(room.id)
+  })
+})
 
 describe('review4 incremental restoration lifecycle', function () {
   it('rejects delayed content/layout work after hide/unmount, including tail layout, and restores only fresh visible geometry', async function () {

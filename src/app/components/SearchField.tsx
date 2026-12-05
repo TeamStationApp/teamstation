@@ -22,6 +22,8 @@ export function SearchField({
   onChangeText,
   place,
   disabled = false,
+  autoFocus = false,
+  refocusOnClear = false,
   autoCapitalize = 'none'
 }: {
   testID: string
@@ -32,10 +34,13 @@ export function SearchField({
   /** A chosen place, drawn as a pill before the input, and how to take it out. */
   place?: { label: string; onRemove: () => void } | null
   disabled?: boolean
+  autoFocus?: boolean
+  refocusOnClear?: boolean
   autoCapitalize?: 'none' | 'words'
 }): React.ReactElement {
   const theme = useTheme()
   const styles = getStyles(theme)
+  const input = React.useRef<React.ComponentRef<typeof TextInput>>(null)
   const handleRemove = place?.onRemove
   return (
     <View testID={testID} style={[styles.field, disabled && styles.disabled]}>
@@ -44,6 +49,8 @@ export function SearchField({
         <LocationPill label={place.label} onRemove={handleRemove} />
       )}
       <TextInput
+        ref={input}
+        autoFocus={autoFocus}
         testID="search-field-input"
         accessibilityLabel={placeholder}
         placeholder={place == null ? placeholder : undefined}
@@ -69,6 +76,7 @@ export function SearchField({
           accessibilityLabel="Clear search"
           onPress={() => {
             onChangeText('')
+            if (refocusOnClear) input.current?.focus()
           }}
           style={styles.clear}
         >
