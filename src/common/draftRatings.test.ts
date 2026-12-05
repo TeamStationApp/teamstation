@@ -222,6 +222,40 @@ describe('draft ratings across imported player identities and assessment days', 
       { value: 6, contributors: 1 }
     ])
   })
+  it('projects original readings only for linked identities and retains a source if a player leaves its sheet', () => {
+    const day = source('Saturday', 'open', arm, [
+      ['p', 0, 1],
+      ['q', 4, 1]
+    ])
+    day.players[0].observations[0].scores = {
+      arm: { value: 0 },
+      scaled: { value: null, reason: 'missing' }
+    }
+    const result = draftRatings(pool, [
+      { ...day, importedPlayerIds: ['p', 'p', 'r'] }
+    ])
+    const [p, q, r] = result.players
+    expect(p.sources).to.have.length(1)
+    expect(p.sources[0]).to.deep.include({
+      state: 'open',
+      observations: [
+        {
+          assessorId: 'coach',
+          author: 'Babe Ruth',
+          included: false,
+          scores: day.players[0].observations[0].scores
+        }
+      ]
+    })
+    expect(q.sources).to.deep.equal([])
+    expect(q.notes).to.deep.equal([])
+    expect(r.sources[0]).to.deep.include({
+      assessmentId: 'Saturday',
+      number: null,
+      observations: []
+    })
+    expect(r.combined[result.metrics[0].id].value).to.equal(null)
+  })
   it('combines raw observations on the same day under one pool representative and keeps their source identities', () => {
     const day = source('Saturday', 'open', arm, [
       ['p', 2, 1],
