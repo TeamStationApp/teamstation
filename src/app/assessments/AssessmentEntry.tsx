@@ -21,6 +21,7 @@ import { useTheme } from '../theme/ThemeContext'
 import { useUmpireStyles } from '../umpires/shared'
 import { AssessmentWheel } from './AssessmentWheel'
 import { type EntryCell, entryQueue } from './entryQueue'
+import { useLeagueSearchField } from './useLeagueSearchField'
 
 export function AssessmentEntry({
   data,
@@ -43,6 +44,14 @@ export function AssessmentEntry({
   )
   const station = stations.find(r => r.id === stationId) ?? stations[0]
   const [query, setQuery] = useState('')
+  const search = useLeagueSearchField(
+    <SearchField
+      testID="assessment-field-search"
+      placeholder="Find by number or name"
+      value={query}
+      onChangeText={setQuery}
+    />
+  )
   const [order, setOrder] = useState({ column: 'number', descending: false })
   const [menu, setMenu] = useState(false)
   const [hover, setHover] = useState(-1)
@@ -281,12 +290,7 @@ export function AssessmentEntry({
               ))}
             </View>
           )}
-          <SearchField
-            testID="assessment-field-search"
-            placeholder="Find by number or name"
-            value={query}
-            onChangeText={setQuery}
-          />
+          {search.inline}
           <View style={[s.tableRow, { paddingVertical: 8 }]}>
             {heading('number', 'Player #', 0.65)}
             {heading('name', 'Player name', 1.7)}
@@ -304,6 +308,7 @@ export function AssessmentEntry({
             ref={scroll}
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode="on-drag"
+            onScrollBeginDrag={search.handleScrollBeginDrag}
             style={{ flex: 1 }}
           >
             {shown.map(player => {
@@ -400,7 +405,9 @@ export function AssessmentEntry({
             {shown.length === 0 && (
               <Text style={s.hint}>No matching players.</Text>
             )}
+            {search.clearance}
           </ScrollView>
+          {search.dock}
         </>
       )}
       {noteDraft != null && note != null && (
