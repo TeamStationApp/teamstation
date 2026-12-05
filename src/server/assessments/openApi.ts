@@ -1,0 +1,230 @@
+const string = { type: 'string' }
+const version = {
+  type: 'integer',
+  minimum: 0,
+  description: 'Version last read by the caller. A stale change returns 409.'
+}
+const numberOrNull = { type: ['number', 'null'] }
+const rubric = {
+  type: 'array',
+  maxItems: 26,
+  items: {
+    type: 'object',
+    required: ['id', 'letter', 'name', 'description', 'type'],
+    properties: {
+      id: string,
+      letter: { type: 'string', pattern: '^[A-Z]$' },
+      name: string,
+      description: string,
+      type: { type: 'string', enum: ['integer', 'decimal', 'text', 'formula'] },
+      minimum: numberOrNull,
+      maximum: numberOrNull,
+      formula: { type: ['string', 'null'] }
+    }
+  }
+}
+
+function body(
+  properties: Record<string, unknown>,
+  required = Object.keys(properties)
+): unknown {
+  return {
+    required: true,
+    content: {
+      'application/json': { schema: { type: 'object', properties, required } }
+    }
+  }
+}
+function query(name: string, schema: unknown, description: string): unknown {
+  return { name, in: 'query', required: false, schema, description }
+}
+
+export function assessmentPaths(
+  errorResponse: unknown
+): Record<string, unknown> {
+  const paths: Record<string, Record<string, unknown>> = {}
+  const root = '/leagues/{leagueId}/assessments'
+  const one = root + '/{assessmentId}'
+  function operation(
+    path: string,
+    method: string,
+    summary: string,
+    requestBody?: unknown,
+    filters: unknown[] = [],
+    csv = false
+  ): void {
+    const parameters: unknown[] = Array.from(
+      path.matchAll(/\{(\w+)\}/g),
+      match => ({ name: match[1], in: 'path', required: true, schema: string })
+    )
+    paths[path] ??= {}
+    paths[path][method] = {
+      summary,
+      security: [{ bearer: [] }],
+      parameters: [...parameters, ...filters],
+      ...(requestBody == null ? {} : { requestBody }),
+      responses: {
+        [path === root && method === 'post' ? 201 : 200]: {
+          description: 'Current assessment state or saved result',
+          ...(csv
+            ? {
+                content: {
+                  'application/json': { schema: { type: 'object' } },
+                  'text/csv': { schema: string }
+                }
+              }
+            : {})
+        },
+        400: errorResponse,
+        401: errorResponse,
+        403: errorResponse,
+        404: errorResponse,
+        409: errorResponse
+      }
+    }
+  }
+  operation(
+    root,
+    'get',
+    'List the league assessments visible to the signed-in person'
+  )
+  operation(
+    root,
+    'post',
+    'Create a named league assessment, optionally copying a rubric with empty readings',
+    body(
+      {
+        id: { type: 'string', pattern: '^[a-zA-Z0-9_-]{1,90}$' },
+        name: string,
+        copyFrom: string
+      },
+      ['id', 'name']
+    )
+  )
+  operation(
+    one,
+    'get',
+    'Read assessment setup, status, participants, rubric, capabilities and resume position'
+  )
+  operation(
+    one,
+    'patch',
+    'Rename an assessment or change its state. Closing permanently freezes all edits',
+    body(
+      {
+        version,
+        name: string,
+        state: { type: 'string', enum: ['open', 'completed', 'closed'] }
+      },
+      ['version']
+    )
+  )
+  operation(
+    one + '/rubric',
+    'put',
+    'Save rating definitions with stable A–Z letters before the first saved entry',
+    body({ version, ratings: rubric })
+  )
+  operation(
+    one + '/players/{userId}',
+    'put',
+    'Enroll a player or update their assessment-local tryout number',
+    body({ version, number: { type: ['integer', 'null'], minimum: 0 } })
+  )
+  operation(
+    one + '/players/{userId}',
+    'delete',
+    'Remove a player from this assessment',
+    body({ version })
+  )
+  operation(
+    one + '/assessors/{userId}',
+    'put',
+    'Assign an in-league sign-in account to this assessment',
+    body({ version })
+  )
+  operation(
+    one + '/assessors/{userId}',
+    'delete',
+    'Remove an assessor assignment',
+    body({ version })
+  )
+  operation(
+    one + '/numbering',
+    'post',
+    'Assign available tryout numbers to unnumbered assessment players',
+    body({ version })
+  )
+  operation(
+    one + '/entries/{playerId}/{ratingId}',
+    'put',
+    'Save or clear the signed-in assessor’s own reading or note using its entry version',
+    body(
+      {
+        version,
+        value: { type: ['number', 'string', 'null'] },
+        expectedAssessorId: {
+          type: 'string',
+          description:
+            'Original assessor for queued edits. Must match the signed-in caller.'
+        }
+      },
+      ['version', 'value']
+    )
+  )
+  operation(
+    one + '/inclusions/{playerId}/{assessorId}',
+    'put',
+    'Include or exclude one assessor for this player using the inclusion version',
+    body({ version, included: { type: 'boolean' } })
+  )
+  operation(
+    one + '/results',
+    'get',
+    'View shared assessment readings and authored notes, or export filtered results as a league admin',
+    undefined,
+    [
+      query(
+        'format',
+        { type: 'string', enum: ['json', 'csv'], default: 'json' },
+        'Output format. Only a league admin can export CSV.'
+      ),
+      query(
+        'search',
+        { type: 'string', default: '' },
+        'Filter export by either name or tryout number.'
+      ),
+      query(
+        'coverage',
+        {
+          type: 'string',
+          enum: ['all', 'complete', 'partial', 'unrated'],
+          default: 'all'
+        },
+        'Filter exported players by numeric skills observed.'
+      ),
+      query(
+        'sort',
+        { type: 'string', default: 'number' },
+        'Sort by number, firstName, lastName, observed, a rating ID or count/<ratingId>.'
+      ),
+      query(
+        'descending',
+        { type: 'string', enum: ['1'] },
+        'Reverse the sort. Missing values stay last.'
+      ),
+      query(
+        'mine',
+        { type: 'string', enum: ['1'] },
+        'Export the assigned caller’s individual readings.'
+      ),
+      query(
+        'column',
+        { type: 'array', items: string },
+        'Repeat to choose exported columns. Default is all.'
+      )
+    ],
+    true
+  )
+  return paths
+}
