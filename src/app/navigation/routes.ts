@@ -127,6 +127,14 @@ export type CreationRoute =
     }
   | { name: 'notifications' }
   | { name: 'notification'; id: string }
+  | {
+      name: 'leagueAssessments'
+      leagueId: string
+      recordId?: string
+      page?:
+        'overview' | 'entry' | 'results' | 'rubric' | 'players' | 'assessors'
+    }
+  | { name: 'leagueDrafts'; leagueId: string; recordId?: string }
   /** A league's Auto-Scheduler, and its Field Manager. */
   | { name: 'autoScheduler'; leagueId: string }
   | { name: 'fieldManager'; leagueId: string }
@@ -183,6 +191,8 @@ export function isCreationRoute(route: {
     'promoteExternal',
     'createGame',
     'gameSettings',
+    'leagueAssessments',
+    'leagueDrafts',
     'autoScheduler',
     'fieldManager',
     'seasonPractices',
@@ -550,6 +560,34 @@ export function parseRoute(path: string, search = ''): Route {
         // An address with no page of its own opens the settings: a season's
         // `time-frame`, still linked by older apps, is a row there.
         return { name: 'groupSettings', kind: id, id: groupId, ...context }
+      }
+      if (
+        id === 'league' &&
+        (parts[3] === 'assessments' || parts[3] === 'drafts')
+      ) {
+        const recordId =
+          parts[4] == null || parts[4] === ''
+            ? undefined
+            : decodeURIComponent(parts[4])
+        if (parts[3] === 'drafts')
+          return {
+            name: 'leagueDrafts',
+            leagueId: groupId,
+            ...(recordId == null ? {} : { recordId })
+          }
+        const page = parts[5]
+        return {
+          name: 'leagueAssessments',
+          leagueId: groupId,
+          ...(recordId == null ? {} : { recordId }),
+          ...(page === 'entry' ||
+          page === 'results' ||
+          page === 'rubric' ||
+          page === 'players' ||
+          page === 'assessors'
+            ? { page }
+            : {})
+        }
       }
       if (parts[3] === 'scheduler' && id === 'league')
         return parts[4] === 'fields'
@@ -980,6 +1018,25 @@ export function routePath(route: Route): string {
       return settingsChildPath(route, 'location')
     case 'playingTimeRules':
       return settingsChildPath(route, 'playing-time')
+    case 'leagueAssessments':
+      return (
+        '/groups/league/' +
+        encodeURIComponent(route.leagueId) +
+        '/assessments' +
+        (route.recordId == null
+          ? ''
+          : '/' + encodeURIComponent(route.recordId)) +
+        (route.page == null || route.page === 'overview'
+          ? ''
+          : '/' + route.page)
+      )
+    case 'leagueDrafts':
+      return (
+        '/groups/league/' +
+        encodeURIComponent(route.leagueId) +
+        '/drafts' +
+        (route.recordId == null ? '' : '/' + encodeURIComponent(route.recordId))
+      )
     case 'autoScheduler':
       return `/groups/league/${encodeURIComponent(route.leagueId)}/scheduler`
     case 'fieldManager':

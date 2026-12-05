@@ -745,6 +745,20 @@
       "settings": []
     },
     {
+      "name": "leagueAssessments",
+      "path": "/groups/league/:leagueId/assessments",
+      "title": "League assessments",
+      "tabs": [],
+      "settings": []
+    },
+    {
+      "name": "leagueDrafts",
+      "path": "/groups/league/:leagueId/drafts",
+      "title": "League drafts",
+      "tabs": [],
+      "settings": []
+    },
+    {
       "name": "leagueFieldTimes",
       "path": "/venues/:venueId/fields/:fieldId/leagues/:leagueId",
       "title": "League field times",

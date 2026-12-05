@@ -61,6 +61,8 @@ export interface GroupScreenProps {
   onPromote?: (group: GroupRef) => void
   onCreateExternal?: (custodian: GroupRef) => void
   /** A league's Auto-Scheduler, for its admins. */
+  onAssessments?: (league: GroupRef) => void
+  onDrafts?: (league: GroupRef) => void
   onAutoScheduler?: (league: GroupRef) => void
   onOpenRequest?: (id: string) => void
   onOpenGame?: (
@@ -155,6 +157,8 @@ function GroupContent({
   onCreateGame,
   onPromote,
   onCreateExternal,
+  onAssessments,
+  onDrafts,
   onAutoScheduler,
   onOpenRequest,
   onOpenGame,
@@ -358,6 +362,8 @@ function GroupContent({
       onSettings={onSettings}
       onLink={onLink}
       onCreateExternal={onCreateExternal}
+      onAssessments={onAssessments}
+      onDrafts={onDrafts}
       onAutoScheduler={onAutoScheduler}
       onOpenPlayer={
         onOpenPlayer == null
