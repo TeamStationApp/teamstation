@@ -1,3 +1,5 @@
+import { mock } from 'node:test'
+
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
@@ -8,6 +10,8 @@ import type { EnrollmentMatch } from '../../common/assessmentEnrollment'
 import { entryDefinition } from '../../common/assessmentRubric'
 import { conflict, forbidden } from '../../common/errors'
 import type { AssessmentDetail } from '../../common/leagueAssessments'
+import type { SearchPersonResult } from '../../common/search/types'
+import { userIdOfGumbo } from '../../common/userId'
 import { fieldExample } from '../../test/assessmentExamples'
 import {
   button,
@@ -16,13 +20,17 @@ import {
   mountAssessment,
   nativeProp
 } from '../../test/assessmentUiHarness'
+import { FakeSearchServer } from '../../test/fakeSearchSocket'
 import { fill } from '../../test/gameFormDom'
 import { SceneShownProvider } from '../components/sceneShown'
+import { SearchSocketFactoryContext } from '../hooks/searchSocketFactory'
+import { getTheme } from '../theme/ThemeContext'
 import {
   type AssessmentPage,
-  LeagueAssessmentsScreen
+  LeagueAssessmentsScreen,
+  numberedMessage
 } from './LeagueAssessmentsScreen'
-import { PoolSearch } from './PoolSearch'
+import { type PoolChanges, PoolSearch } from './PoolSearch'
 
 let close: (() => Promise<void>) | undefined
 afterEach(async () => {
@@ -41,6 +49,10 @@ function setup() {
   const example = fieldExample()
   const detail = example.assessment
   const calls: Array<[string, unknown[]]> = []
+  // Each participant write answers the assessment's next version.
+  let written = detail.version
+  const numbering = { numbered: 3 }
+  const registration = { birthDate: null as string | null, version: 1 }
   const api = {
     preview: async (
       _league: string,
@@ -68,6 +80,10 @@ function setup() {
     list: async () => ({ canAdmin: detail.canAdmin, assessments: [detail] }),
     detail: async () => detail,
     results: async () => example,
+    csv: async (league: string, id: string, query: URLSearchParams) => {
+      calls.push(['csv', [league, id, query]])
+      return { csv: 'First name,Throwing\nTed,4\n' }
+    },
     create: async (...args: unknown[]) => {
       calls.push(['create', args])
       return { id: 'new' }
@@ -83,6 +99,7 @@ function setup() {
     },
     participant: async (...args: unknown[]) => {
       calls.push(['participant', args])
+      return { version: ++written }
     },
     entry: async (...args: unknown[]) => {
       calls.push(['entry', args])
@@ -94,6 +111,7 @@ function setup() {
     },
     number: async (...args: unknown[]) => {
       calls.push(['number', args])
+      return { version: 4, numbered: numbering.numbered }
     },
     rubric: async (...args: unknown[]) => {
       calls.push(['rubric', args])
@@ -117,18 +135,39 @@ function setup() {
       nextCursor: null
     })
   }
+  const refusals: string[] = []
   const client = {
+    baseUrl: 'https://example.test/api/v1',
     assessments: api,
+    // Draft setup's Add teams reads the draft team search.
+    drafts: { teams: async () => await api.teams() },
     group: async () => ({
       children: [{ id: '2025', name: 'Fall', kind: 'season' }]
-    })
+    }),
+    leaguePlayerRegistration: async (league: string, userId: string) => {
+      calls.push(['registration', [league, userId]])
+      return { ...registration }
+    },
+    updateLeaguePlayerRegistration: async (
+      league: string,
+      userId: string,
+      body: { birthDate: string | null; version: number }
+    ) => {
+      calls.push(['register', [league, userId, body]])
+      return { ...body, version: body.version + 1 }
+    },
+    onSessionRefused: () => {
+      refusals.push('refused')
+    }
   } as unknown as TeamStationClient
   const opens: Array<[string, AssessmentPage]> = []
+  const backs: string[] = []
   const mount = async (
     page: AssessmentPage,
-    id: string | undefined = 'sat'
+    id: string | undefined = 'sat',
+    server?: FakeSearchServer
   ): Promise<void> => {
-    close = await mountAssessment(
+    const screen = (
       <LeagueAssessmentsScreen
         client={client}
         userId="cal"
@@ -136,13 +175,119 @@ function setup() {
         recordId={id === 'list' ? undefined : id}
         page={page}
         onOpen={(r, p) => opens.push([r, p])}
-        onBack={() => {}}
+        onBack={() => backs.push(page)}
       />
     )
+    close = await mountAssessment(
+      server == null ? (
+        screen
+      ) : (
+        <SearchSocketFactoryContext.Provider value={server.factory}>
+          {screen}
+        </SearchSocketFactoryContext.Provider>
+      )
+    )
+    // A search socket opens on the next tick.
+    await pause(0)
   }
-  return { example, calls, api, client, opens, mount }
+  const writes = (op = 'participant'): unknown[][] =>
+    calls.filter(([name]) => name === op).map(([, args]) => args)
+  return {
+    example,
+    calls,
+    api,
+    client,
+    opens,
+    backs,
+    mount,
+    writes,
+    numbering,
+    registration,
+    refusals
+  }
 }
+// The search socket reads only canonical account ids.
+const HANK = userIdOfGumbo(44)
+const WILLIE = userIdOfGumbo(24)
+const TONY = userIdOfGumbo(19)
+const TED = userIdOfGumbo(9)
+const person = (
+  userId: string,
+  name: string,
+  associations = ''
+): SearchPersonResult => ({
+  kind: 'person',
+  userId,
+  name,
+  avatarUrl: null,
+  associations
+})
+const reply = async (
+  server: FakeSearchServer,
+  results: SearchPersonResult[]
+): Promise<void> => {
+  await act(async () => {
+    server.reply({ results })
+  })
+}
+const switchOf = (name: string): HTMLInputElement => {
+  const node = document.querySelector('[aria-label="Add ' + name + '"]')
+  if (node == null) throw Error('Missing switch for ' + name)
+  return node.matches('input')
+    ? (node as HTMLInputElement)
+    : node.querySelector('input')!
+}
+const isOn = (name: string): boolean => switchOf(name).matches(':checked')
+const flip = async (name: string, on: boolean): Promise<void> => {
+  await act(async () => {
+    nativeProp<(value: boolean) => void>(switchOf(name), 'onValueChange')(on)
+  })
+}
+const rowNames = (): string[] =>
+  [...document.querySelectorAll('[data-testid="search-result-row"]')].map(
+    row =>
+      row.querySelector('[data-testid="search-result-name"]')?.textContent ?? ''
+  )
+/** The column holding both, whose gap separates a field from its button. */
+function stackGap(field: string, action: string): string {
+  const input = document.querySelector('[aria-label="' + field + '"]')!
+  let stack = button(action).parentElement
+  while (stack != null && !stack.contains(input)) stack = stack.parentElement
+  return getComputedStyle(stack!).gap
+}
+
 describe('league assessment management', () => {
+  it('downloads the administrator’s filtered results using the selected columns and sort order', async () => {
+    const f = setup()
+    await f.mount('results')
+    await click('Throwing')
+    await click('Throwing ascending')
+    await click('My ratings')
+    const download = mock.method(
+      window.HTMLAnchorElement.prototype,
+      'click',
+      () => {}
+    )
+    try {
+      await click('Export CSV')
+      const [league, assessment, query] = f.calls.find(
+        ([name]) => name === 'csv'
+      )![1]
+      expect([league, assessment]).deep.eq(['league', 'sat'])
+      expect(query).instanceOf(URLSearchParams)
+      const params = query as URLSearchParams
+      expect(params.get('format')).eq('csv-json')
+      expect(params.get('mine')).eq('1')
+      expect(params.get('sort')).eq('rating/arm')
+      expect(params.get('descending')).eq('1')
+      expect(params.getAll('column')[0]).eq('number')
+      expect(params.getAll('column')).includes('rating/arm')
+      expect(download.mock.callCount()).eq(1)
+    } finally {
+      download.mock.restore()
+    }
+  })
+
   it('updates a visible player sheet when another assessor saves a reading', async () => {
     const f = setup()
     let current = f.example
@@ -157,10 +302,11 @@ describe('league assessment management', () => {
     expect(text()).includes('Combined ratings')
   })
 
-  it('creates and duplicates setup through the administrator forms', async () => {
+  it('creates and duplicates setup through the administrator forms, a gap between the field and its button', async () => {
     const f = setup()
     await f.mount('overview', 'list')
     await click('Create assessment')
+    expect(stackGap('Assessment name', 'Create')).eq('16px')
     await changeField('Assessment name', 'Sunday skills')
     await click('Create')
     expect(f.calls[0][0]).eq('create')
@@ -175,33 +321,249 @@ describe('league assessment management', () => {
       copyFrom: 'sat'
     })
   })
-  it('edits a bib, removes an assessor, renames the assessment and closes it only after a separate confirmation', async () => {
+
+  it('shows Players and Assessors rows on the overview in place of the lists and the numbering action', async () => {
     const f = setup()
     await f.mount('overview')
+    expect(text()).contains('Players · 2')
+    expect(text()).contains('Assessors · 2')
+    for (const gone of [
+      'Frank Thomas',
+      'Ozzie Smith',
+      'Automatic numbering',
+      'Number unnumbered players',
+      'Add players',
+      'Add assessors'
+    ])
+      expect(text()).not.contains(gone)
+    await click('Players · 2')
+    await click('Assessors · 2')
+    expect(f.opens).deep.eq([
+      ['sat', 'players'],
+      ['sat', 'assessors']
+    ])
+  })
+
+  it('numbers unnumbered players from the Players screen’s top row and says how many it numbered', async () => {
+    const f = setup()
+    await f.mount('players')
+    const page = text()
+    expect(page.indexOf('Number unnumbered players')).lessThan(
+      page.indexOf('Ted Williams')
+    )
+    expect(page).contains('#10')
+    expect(page).contains('#2')
+    let label = 'Number unnumbered players'
+    for (const [count, message] of [
+      [3, 'Numbered 3 players'],
+      [1, 'Numbered 1 player'],
+      [0, 'All players already have numbers.']
+    ] as const) {
+      f.numbering.numbered = count
+      await click(label)
+      expect(text()).contains(message)
+      label = 'Number unnumbered players, ' + message
+    }
+    expect(f.writes('number')).deep.eq(Array(3).fill(['league', 'sat', 3]))
+    expect(numberedMessage(2)).eq('Numbered 2 players')
+    await click('Add players')
+    expect(f.opens).deep.eq([['sat', 'playersAdd']])
+  })
+
+  it('opens a player for the tryout number and birth date, saves each, and removes him only after a red confirmation', async () => {
+    const f = setup()
+    await f.mount('players')
     await click('Frank Thomas')
-    const ordinaryCancel = nativeProp<string>(button('Cancel'), 'textColor')
+    expect(text()).contains('Birth date (optional)')
+    const number = document.querySelector<HTMLInputElement>(
+      '[aria-label="Tryout number"]'
+    )!
+    expect(number.value).eq('2')
+    expect(stackGap('Tryout number', 'Save')).eq('16px')
+    expect(nativeProp<boolean>(button('Save'), 'disabled')).eq(true)
+    expect(nativeProp<string>(button('Remove player'), 'textColor')).eq(
+      getTheme().dangerColor
+    )
+    await changeField('Tryout number', '4x')
+    expect(nativeProp<boolean>(button('Save'), 'disabled')).eq(true)
     await changeField('Tryout number', '42')
-    await click('Save number')
-    expect(f.calls.at(-1)?.[1]).deep.eq([
+    await click('Save')
+    expect(f.writes()).deep.eq([
+      ['league', 'sat', 'players', 'frank', false, { version: 3, number: 42 }]
+    ])
+    expect(f.writes('register')).deep.eq([])
+    expect(text()).not.contains('Birth date (optional)')
+    // A birth date, then clearing it, each saved to the league registration.
+    const month = new Date().toISOString().slice(5, 7)
+    const exact = '2015-' + month + '-15'
+    await click('Frank Thomas')
+    await act(async () => {
+      document
+        .querySelector<HTMLElement>('[data-testid="registration-birth-date"]')!
+        .click()
+    })
+    await changeField('Year', '2015')
+    await click('Choose ' + exact)
+    await click('Use date')
+    await click('Save')
+    f.registration.birthDate = exact
+    f.registration.version = 2
+    await click('Frank Thomas')
+    expect(text()).contains(exact)
+    await changeField('Tryout number', '')
+    await click('Clear birth date')
+    await click('Save')
+    expect(f.writes('register')).deep.eq([
+      ['league', 'frank', { birthDate: exact, version: 1 }],
+      ['league', 'frank', { birthDate: null, version: 2 }]
+    ])
+    expect(f.writes().at(-1)).deep.eq([
       'league',
       'sat',
       'players',
       'frank',
       false,
-      { version: 3, number: 42 }
+      { version: 3, number: null }
     ])
-    await click('Ozzie Smith')
+    // A rated player: his ratings and notes go with him, once confirmed.
+    await click('Frank Thomas')
+    await click('Remove player')
+    expect(text()).contains('Remove Frank Thomas?')
+    expect(text()).contains(
+      'Their ratings and notes on this assessment will be deleted.'
+    )
+    expect(nativeProp<string>(button('Remove'), 'color')).eq(
+      getTheme().dangerColor
+    )
     await click('Remove')
-    expect(f.calls.at(-1)?.[1]).deep.eq([
+    expect(f.writes().at(-1)).deep.eq([
       'league',
       'sat',
-      'assessors',
-      'ozzie',
+      'players',
+      'frank',
+      true,
+      { version: 3, discardEntries: true }
+    ])
+    // One with nothing recorded is removed with the plain confirmation.
+    for (const o of f.example.players[0].observations) o.versions = {}
+    await click('Ted Williams')
+    await click('Remove player')
+    expect(text()).contains('Remove Ted Williams from this assessment?')
+    expect(text()).not.contains('will be deleted')
+    await click('Remove')
+    expect(f.writes().at(-1)).deep.eq([
+      'league',
+      'sat',
+      'players',
+      'ted',
       true,
       { version: 3 }
     ])
-    await click('Automatic numbering')
+  })
+
+  it('reports a registration it cannot read or save, and offers the chosen date again over another administrator’s change', async () => {
+    const f = setup()
+    let version = 1
+    let unreadable = true
+    const attempts: number[] = []
+    f.client.leaguePlayerRegistration = async () => {
+      if (unreadable) throw Error('Registration unavailable')
+      return { birthDate: version === 1 ? '2015-08-15' : '2015-08-16', version }
+    }
+    f.client.updateLeaguePlayerRegistration = async (
+      _league,
+      _player,
+      body
+    ) => {
+      attempts.push(body.version)
+      if (attempts.length === 1) throw Error('Registration has changed')
+      if (body.version === 1) {
+        version = 2
+        throw conflict('Registration changed')
+      }
+      expect(body.birthDate).eq(null)
+      return { birthDate: null, version: ++version }
+    }
+    await f.mount('players')
+    await click('Frank Thomas')
+    expect(text()).includes('Registration unavailable')
+    expect(text()).not.includes('Birth date (optional)')
+    unreadable = false
+    await click('Frank Thomas')
+    await click('Clear birth date')
+    await changeField('Tryout number', '7')
+    await click('Save')
+    expect(text()).includes('Registration has changed')
+    expect(f.writes()).length(1)
+    await click('Save')
+    expect(text()).includes('2015-08-16')
+    expect(text()).includes('Clear birth date')
+    expect(attempts).deep.eq([1, 1])
+    await click('Apply my change')
+    expect(attempts).deep.eq([1, 1, 2])
+    // The number was saved once, before the date's first attempt.
+    expect(f.writes()).deep.eq([
+      ['league', 'sat', 'players', 'frank', false, { version: 3, number: 7 }]
+    ])
+    expect(text()).not.includes('Apply my change')
+  })
+
+  it('removes an assessor from the Assessors screen only after the red confirmation', async () => {
+    const f = setup()
+    await f.mount('assessors')
+    expect(text()).contains('Cal Ripken')
+    await click('Ozzie Smith')
+    expect(text()).contains('Remove Ozzie Smith from this assessment?')
+    expect(nativeProp<string>(button('Remove'), 'color')).eq(
+      getTheme().dangerColor
+    )
+    await click('Cancel')
+    expect(f.writes()).deep.eq([])
+    await click('Ozzie Smith')
+    await click('Remove')
+    expect(f.writes()).deep.eq([
+      ['league', 'sat', 'assessors', 'ozzie', true, { version: 3 }]
+    ])
+    await click('Add assessors')
+    expect(f.opens).deep.eq([['sat', 'assessorsAdd']])
+  })
+
+  it('shows read-only viewers, and a closed assessment, the lists with no numbering, Add buttons or tap actions', async () => {
+    const f = setup()
+    f.example.assessment.canAdmin = false
+    for (const page of ['players', 'assessors', 'playersAdd'] as const) {
+      await f.mount(page)
+      expect(text()).contains(page === 'assessors' ? 'Ozzie Smith' : 'Frank')
+      for (const gone of [
+        'Number unnumbered players',
+        'Add players',
+        'Add assessors',
+        'Done'
+      ])
+        expect(text()).not.contains(gone)
+      expect(() => button('Frank Thomas')).to.throw()
+      expect(() => button('Ozzie Smith')).to.throw()
+      await close!()
+      close = undefined
+    }
+    f.example.assessment.canAdmin = true
+    f.example.assessment.state = 'closed'
+    f.example.assessment.assessors = []
+    await f.mount('assessorsAdd')
+    expect(text()).contains('No assessors yet.')
+    expect(text()).not.contains('Add assessors')
+    f.example.assessment.players = []
+    await close!()
+    await f.mount('players')
+    expect(text()).contains('No players yet.')
+    expect(text()).not.contains('Number unnumbered players')
+  })
+
+  it('renames the assessment and closes it only after a separate confirmation', async () => {
+    const f = setup()
+    await f.mount('overview')
     await click('Rename assessment')
+    const ordinaryCancel = nativeProp<string>(button('Cancel'), 'textColor')
     await changeField('Assessment name', 'Field day')
     await click('Save name')
     await click('Mark completed')
@@ -274,48 +636,263 @@ describe('league assessment management', () => {
     await click('Start player assessments')
     expect(f.opens.at(-1)).deep.eq(['sat', 'entry'])
   })
-  it('keeps the active candidate query in the shared phone keyboard dock while adding a player', async () => {
+})
+
+describe('adding league players and assessors', () => {
+  it('asks the Search engine for league people and lists those already added, switched on, while the field is empty', async () => {
+    const f = setup()
+    f.example.assessment.players[0].userId = TED
+    const server = new FakeSearchServer()
+    await f.mount('playersAdd', 'sat', server)
+    expect(server.frames).length(0)
+    expect(rowNames()).deep.eq(['Ted Williams', 'Frank Thomas'])
+    expect(isOn('Ted Williams')).eq(true)
+    expect(isOn('Frank Thomas')).eq(true)
+    await changeField('Search players', 'Hank')
+    expect(server.last).deep.include({
+      type: 'search',
+      text: 'Hank',
+      location: null,
+      mode: 'people',
+      forLeague: 'league',
+      leagueRole: 'player'
+    })
+    await reply(server, [
+      person(HANK, 'Hank Aaron', 'Braves'),
+      person(TED, 'Ted Williams', 'Red Sox')
+    ])
+    expect(rowNames()).deep.eq(['Hank Aaron', 'Ted Williams'])
+    expect(
+      document.querySelector('[data-testid="search-result-row"]')?.textContent
+    ).contains('Braves')
+    expect(isOn('Hank Aaron')).eq(false)
+    expect(isOn('Ted Williams')).eq(true)
+    // Cancel, then the blue Done pill, at the header's upper right.
+    const done = button('Done')
+    const cancel = button('Cancel')
+    expect(nativeProp<string>(done, 'color')).eq(getTheme().scoreActionColor)
+    expect(nativeProp<string>(cancel, 'textColor')).eq(getTheme().dangerColor)
+    expect(done.parentElement).eq(cancel.parentElement)
+    expect(
+      cancel.compareDocumentPosition(done) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).not.eq(0)
+    expect(done.parentElement?.textContent).contains('Add players')
+    for (const gone of [
+      'Prior team',
+      'Prior season',
+      'Division',
+      'Review all matching players',
+      'Edit player registration'
+    ])
+      expect(text()).not.contains(gone)
+    // A just-created player is asked for again.
+    await click('Create player')
+    await fill('First name', 'Hank')
+    await fill('Last name', 'Aaron')
+    await click('Add to pool')
+    expect(server.frames.map(frame => frame.text)).deep.eq(['Hank', 'Hank'])
+  })
+
+  it('stages each switch across searches and applies them only on Done, one version after another', async () => {
+    const f = setup()
+    for (const o of f.example.players[1].observations) o.versions = {}
+    const server = new FakeSearchServer()
+    await f.mount('playersAdd', 'sat', server)
+    await changeField('Search players', 'Hank')
+    await reply(server, [person(HANK, 'Hank Aaron', 'Braves')])
+    await click('Hank Aaron, Braves')
+    expect(isOn('Hank Aaron')).eq(true)
+    await changeField('Search players', 'Willie')
+    await reply(server, [person(WILLIE, 'Willie Mays', 'Giants')])
+    await flip('Willie Mays', true)
+    await changeField('Search players', 'Hank')
+    await reply(server, [person(HANK, 'Hank Aaron', 'Braves')])
+    expect(isOn('Hank Aaron')).eq(true)
+    await changeField('Search players', '')
+    expect(rowNames()).deep.eq([
+      'Ted Williams',
+      'Frank Thomas',
+      'Hank Aaron',
+      'Willie Mays'
+    ])
+    await click('Frank Thomas')
+    expect(isOn('Frank Thomas')).eq(false)
+    await flip('Willie Mays', false)
+    await flip('Willie Mays', true)
+    expect(f.writes()).deep.eq([])
+    await click('Done')
+    expect(f.writes()).deep.eq([
+      ['league', 'sat', 'players', HANK, false, { version: 3, number: null }],
+      ['league', 'sat', 'players', WILLIE, false, { version: 4, number: null }],
+      ['league', 'sat', 'players', 'frank', true, { version: 5 }]
+    ])
+    expect(f.backs).deep.eq(['playersAdd'])
+  })
+
+  it('writes nothing on Cancel, and leaves on Done when nothing was switched', async () => {
+    const f = setup()
+    const server = new FakeSearchServer()
+    await f.mount('playersAdd', 'sat', server)
+    await click('Ted Williams')
+    await click('Cancel')
+    expect(f.backs).deep.eq(['playersAdd'])
+    await click('Ted Williams')
+    await click('Done')
+    expect(f.backs).deep.eq(['playersAdd', 'playersAdd'])
+    expect(f.calls.filter(([op]) => op !== 'registration')).deep.eq([])
+  })
+
+  it('confirms, in red, before removing players with recorded ratings, and writes nothing when that is cancelled', async () => {
+    const f = setup()
+    const server = new FakeSearchServer()
+    await f.mount('playersAdd', 'sat', server)
+    await click('Ted Williams')
+    await click('Done')
+    expect(text()).contains('Remove Ted Williams?')
+    expect(text()).contains(
+      'Their ratings and notes on this assessment will be deleted.'
+    )
+    expect(nativeProp<string>(button('Remove'), 'color')).eq(
+      getTheme().dangerColor
+    )
+    await click('Cancel')
+    expect(text()).not.contains('Remove Ted Williams?')
+    expect(f.writes()).deep.eq([])
+    expect(f.backs).deep.eq([])
+    await click('Frank Thomas')
+    await click('Done')
+    expect(text()).contains('Remove 2 rated players?')
+    expect(text()).contains(
+      'The ratings and notes of Ted Williams and Frank Thomas on this assessment will be deleted.'
+    )
+    await click('Cancel')
+    // Only those it named have their ratings and notes deleted.
+    for (const o of f.example.players[1].observations) o.versions = {}
+    await click('Done')
+    expect(text()).contains('Remove Ted Williams?')
+    await click('Remove')
+    expect(f.writes()).deep.eq([
+      [
+        'league',
+        'sat',
+        'players',
+        'ted',
+        true,
+        { version: 3, discardEntries: true }
+      ],
+      ['league', 'sat', 'players', 'frank', true, { version: 4 }]
+    ])
+    expect(f.backs).deep.eq(['playersAdd'])
+  })
+
+  it('removes and adds assessors among sign-in-capable league people with no confirmation', async () => {
+    const f = setup()
+    const server = new FakeSearchServer()
+    await f.mount('assessorsAdd', 'sat', server)
+    expect(rowNames()).deep.eq(['Cal Ripken', 'Ozzie Smith'])
+    expect(text()).contains('Add assessors')
+    expect(text()).not.contains('Create player')
+    await changeField('Search assessors', 'Tony')
+    expect(server.last).deep.include({
+      forLeague: 'league',
+      leagueRole: 'assessor'
+    })
+    await reply(server, [person(TONY, 'Tony Gwynn')])
+    await click('Tony Gwynn')
+    await changeField('Search assessors', '')
+    await click('Ozzie Smith')
+    await click('Done')
+    expect(f.calls.some(([op]) => op === 'results')).eq(false)
+    expect(f.writes()).deep.eq([
+      ['league', 'sat', 'assessors', TONY, false, { version: 3 }],
+      ['league', 'sat', 'assessors', 'ozzie', true, { version: 4 }]
+    ])
+  })
+
+  it('keeps the switches through a failed Done, refreshes, and applies them on retry', async () => {
+    const f = setup()
+    const server = new FakeSearchServer()
+    const participant = f.api.participant
+    let fail = true
+    f.api.participant = async (...args) => {
+      if (fail) {
+        fail = false
+        throw Error('Could not add player')
+      }
+      return await participant(...args)
+    }
+    let loads = 0
+    const detail = f.api.detail
+    f.api.detail = async () => {
+      loads++
+      return await detail()
+    }
+    await f.mount('playersAdd', 'sat', server)
+    await changeField('Search players', 'Hank')
+    await reply(server, [person(HANK, 'Hank Aaron')])
+    await click('Hank Aaron')
+    await click('Done')
+    expect(text()).contains('Could not add player')
+    expect(loads).eq(2)
+    expect(f.backs).deep.eq([])
+    expect(isOn('Hank Aaron')).eq(true)
+    await click('Done')
+    expect(f.writes()).deep.eq([
+      ['league', 'sat', 'players', HANK, false, { version: 3, number: null }]
+    ])
+    expect(f.backs).deep.eq(['playersAdd'])
+  })
+
+  it('says when nothing matches, when the search is refused, when it needs a connection, and when the session ends', async () => {
+    const f = setup()
+    const server = new FakeSearchServer()
+    await f.mount('playersAdd', 'sat', server)
+    await changeField('Search players', 'Zzz')
+    await reply(server, [])
+    expect(text()).contains('Nothing matches.')
+    await act(async () => {
+      server.refuse('internal', 'Search is unavailable')
+    })
+    expect(text()).contains('Search is unavailable')
+    expect(text()).not.contains('Nothing matches.')
+    await act(async () => {
+      server.disconnect()
+    })
+    expect(text()).contains('Search needs a connection.')
+    server.online = true
+    await pause(1100)
+    await act(async () => {
+      server.signOut()
+    })
+    expect(f.refusals).deep.eq(['refused'])
+  })
+
+  it('keeps the active candidate query in the shared phone keyboard dock while switching a player', async () => {
     const platform = Platform.OS
     try {
       Platform.OS = 'android'
       const f = setup()
-      await f.mount('players')
-      await changeField('Search players', 'Frank')
-      await pause(540)
+      const server = new FakeSearchServer()
+      await f.mount('playersAdd', 'sat', server)
+      await changeField('Search players', 'Hank')
+      await reply(server, [person(HANK, 'Hank Aaron', 'Braves')])
       expect(
         document.querySelector('[data-testid="search-field-clearance"]')
       ).not.eq(null)
-      await click('Frank Thomas, Autumn Academy')
+      await click('Hank Aaron, Braves')
       expect(
         document.querySelector<HTMLInputElement>(
           '[aria-label="Search players"]'
         )?.value
-      ).eq('Frank')
-      expect(f.calls.at(-1)?.[0]).eq('participant')
+      ).eq('Hank')
+      expect(isOn('Hank Aaron')).eq(true)
+      expect(f.writes()).deep.eq([])
     } finally {
       Platform.OS = platform
     }
   })
-  it('returns from a failed historical picker and can reopen it to choose a season-managed team', async () => {
-    const f = setup()
-    const load = f.api.priorTeams
-    let failed = false
-    f.api.priorTeams = async () => {
-      if (!failed) {
-        failed = true
-        throw Error('Team list unavailable')
-      }
-      return await load()
-    }
-    await f.mount('players')
-    await click('Prior team')
-    expect(text()).contains('Team list unavailable')
-    expect(document.querySelector('[data-testid="choice-scene-rows"]')).eq(null)
-    await click('Prior team')
-    await click('Autumn Academy')
-    expect(button('Autumn Academy')).not.eq(null)
-  })
-  it('waits for settled candidate text across normal typing pauses', async () => {
+
+  it('asks the pool route, once typing settles, where the app has no search socket', async () => {
     const f = setup()
     const queries: string[] = []
     const search = f.api.search
@@ -323,8 +900,9 @@ describe('league assessment management', () => {
       queries.push(params.get('q')!)
       return await search(league, role, params)
     }
-    await f.mount('players')
+    await f.mount('playersAdd')
     await pause()
+    expect(rowNames()).deep.eq(['Ted Williams', 'Frank Thomas', 'Frank Thomas'])
     await changeField('Search players', 'T')
     await pause(160)
     await changeField('Search players', 'Te')
@@ -333,10 +911,67 @@ describe('league assessment management', () => {
     await changeField('Search players', 'Ted')
     await pause(540)
     expect(queries).deep.eq(['', 'Ted'])
+    expect(rowNames()).deep.eq(['Frank Thomas'])
+    await click('Show more')
+    expect(rowNames()).deep.eq(['Frank Thomas', 'Ted Williams'])
+    await click('Frank Thomas, Autumn Academy')
+    await click('Done')
+    expect(f.writes()).deep.eq([
+      ['league', 'sat', 'players', 'p1', false, { version: 3, number: null }]
+    ])
   })
+
+  it('draws each draft team with the Search row and a switch, across pages, keeping one already added on when it may not be removed', async () => {
+    const f = setup()
+    const done: PoolChanges[] = []
+    let backs = 0
+    let page = 0
+    f.api.teams = async () =>
+      ++page === 1
+        ? {
+            items: [{ id: 'comets', name: 'Comets', sources: [] }],
+            nextCursor: 'comets'
+          }
+        : {
+            items: [{ id: 'foxes', name: 'Foxes', sources: ['Spring'] }],
+            nextCursor: null
+          }
+    close = await mountAssessment(
+      <PoolSearch
+        client={f.client}
+        leagueId="league"
+        seasonId="season"
+        role="team"
+        selected={[{ id: 'comets', name: 'Comets' }]}
+        removable={false}
+        onBack={() => {
+          backs++
+        }}
+        onDone={async changes => {
+          done.push(changes)
+        }}
+      />
+    )
+    await pause()
+    expect(text()).contains('Add teams')
+    await click('Show more')
+    expect(rowNames()).deep.eq(['Comets', 'Foxes'])
+    expect(text()).not.contains('Added')
+    expect(isOn('Comets')).eq(true)
+    expect(switchOf('Comets').matches(':disabled')).eq(true)
+    await click('Comets')
+    expect(isOn('Comets')).eq(true)
+    await click('Foxes, Spring')
+    await click('Done')
+    expect(done).deep.eq([
+      { added: [{ id: 'foxes', name: 'Foxes' }], removed: [], confirmed: [] }
+    ])
+    expect(backs).eq(1)
+  })
+
   it('creates a player with an explicitly chosen birth date and omits a cleared date', async () => {
     const f = setup()
-    await f.mount('players')
+    await f.mount('playersAdd')
     const idClick = async (id: string): Promise<void> => {
       const row = document.querySelector<HTMLElement>(
         '[data-testid="' + id + '"]'
@@ -373,126 +1008,6 @@ describe('league assessment management', () => {
       else expect(payload.birthDate).eq(exact)
     }
   })
-  it('edits only the chosen league registration and clears it after explicit Save', async () => {
-    const f = setup()
-    const reads: unknown[] = []
-    const writes: unknown[] = []
-    let rejectRead = true
-    let rejectWrite = true
-    f.client.leaguePlayerRegistration = async (leagueId, userId) => {
-      reads.push([leagueId, userId])
-      if (rejectRead) throw Error('Registration unavailable')
-      return { birthDate: '2015-08-15', version: 4 }
-    }
-    f.client.updateLeaguePlayerRegistration = async (
-      leagueId,
-      userId,
-      body
-    ) => {
-      writes.push([leagueId, userId, body])
-      if (rejectWrite) throw Error('Registration has changed')
-      return { ...body, version: 5 }
-    }
-    await f.mount('players')
-    await pause()
-    await click('Edit player registration')
-    await click('Frank Thomas, Autumn Academy')
-    expect(text()).includes('Registration unavailable')
-    rejectRead = false
-    await click('Frank Thomas, Autumn Academy')
-    expect(text()).includes('2015-08-15')
-    await click('Clear birth date')
-    await click('Cancel')
-    expect(writes).deep.eq([])
-    await click('Frank Thomas, Autumn Academy')
-    await click('Clear birth date')
-    await click('Save')
-    expect(text()).includes('Registration has changed')
-    await click('Cancel')
-    await click('Frank Thomas, Autumn Academy')
-    await click('Clear birth date')
-    rejectWrite = false
-    await click('Save')
-    await click('Done')
-    expect(text()).includes('Create player')
-    expect(reads).deep.eq(Array(4).fill(['league', 'p1']))
-    expect(writes).deep.eq(
-      Array(2).fill(['league', 'p1', { birthDate: null, version: 4 }])
-    )
-    expect(
-      f.calls.filter(([op]) => op === 'participant' || op === 'enroll')
-    ).deep.eq([])
-  })
-  it('refreshes a conflicting registration and reapplies a clear only when the admin chooses it', async () => {
-    const f = setup()
-    let version = 1
-    const attempts: number[] = []
-    f.client.leaguePlayerRegistration = async () => ({
-      birthDate: version === 1 ? '2015-08-15' : '2015-08-16',
-      version
-    })
-    f.client.updateLeaguePlayerRegistration = async (
-      _league,
-      _player,
-      body
-    ) => {
-      attempts.push(body.version)
-      if (body.version === 1) {
-        version = 2
-        throw conflict('Registration changed')
-      }
-      expect(body.birthDate).eq(null)
-      return { birthDate: null, version: ++version }
-    }
-    await f.mount('players')
-    await pause()
-    await click('Edit player registration')
-    await click('Frank Thomas, Autumn Academy')
-    await click('Clear birth date')
-    await click('Save')
-    expect(text()).includes('2015-08-16')
-    expect(text()).includes('Clear birth date')
-    expect(attempts).deep.eq([1])
-    await click('Apply my change')
-    expect(attempts).deep.eq([1, 2])
-  })
-
-  it('finds a just-created player for private correction without leaving Add players', async () => {
-    const f = setup()
-    let exists = false
-    f.api.search = async () => ({
-      items: exists
-        ? [{ id: 'new-person', name: 'Ozzie Smith', sources: [] }]
-        : [],
-      nextCursor: null
-    })
-    f.client.leaguePlayerRegistration = async () => ({
-      birthDate: null,
-      version: 0
-    })
-    close = await mountAssessment(
-      <PoolSearch
-        client={f.client}
-        leagueId="league"
-        role="player"
-        selectedIds={[]}
-        onBack={() => {}}
-        onAdd={async () => {}}
-        onCreate={async () => {
-          exists = true
-        }}
-      />
-    )
-    await pause()
-    await click('Create player')
-    await fill('First name', 'Ozzie')
-    await fill('Last name', 'Smith')
-    await click('Add to pool')
-    await pause()
-    await click('Edit player registration')
-    await click('Ozzie Smith')
-    expect(text()).includes('Birth date (optional)')
-  })
   it('retains the manual creation identity through a retry and starts a new one when reopened', async () => {
     const f = setup()
     const ids: string[] = []
@@ -501,9 +1016,9 @@ describe('league assessment management', () => {
         client={f.client}
         leagueId="league"
         role="player"
-        selectedIds={[]}
+        selected={[]}
         onBack={() => {}}
-        onAdd={async () => {}}
+        onDone={async () => {}}
         onCreate={async (name, id) => {
           expect(name).deep.eq({ firstName: 'Ted', lastName: 'Williams' })
           ids.push(id)
@@ -533,172 +1048,9 @@ describe('league assessment management', () => {
     expect(document.querySelector('[aria-label="First name"]')).eq(null)
     expect(ids).length(3)
   })
-  it('draws a separate group card for every team across result pages, retaining its added state', async () => {
-    const f = setup()
-    const added: string[] = []
-    let page = 0
-    f.api.teams = async () =>
-      ++page === 1
-        ? {
-            items: [{ id: 'comets', name: 'Comets', sources: [] }],
-            nextCursor: 'comets'
-          }
-        : {
-            items: [{ id: 'foxes', name: 'Foxes', sources: [] }],
-            nextCursor: null
-          }
-    close = await mountAssessment(
-      <PoolSearch
-        client={f.client}
-        leagueId="league"
-        seasonId="season"
-        role="team"
-        selectedIds={['comets']}
-        onBack={() => {}}
-        onAdd={async p => {
-          added.push(p.id)
-        }}
-      />
-    )
-    await pause()
-    await click('Show more')
-    expect(
-      document.querySelectorAll('[data-testid="group-search-card"]')
-    ).length(2)
-    expect(
-      button('Comets').closest('[data-testid="group-search-card"]')?.textContent
-    ).contains('Added')
-    await click('Comets')
-    await click('Foxes')
-    expect(added).deep.eq(['foxes'])
-  })
-  it('searches and adds without leaving the pool and explicitly reviews filtered results across pages', async () => {
-    const f = setup()
-    const added: string[] = []
-    const bulk: string[][] = []
-    close = await mountAssessment(
-      <PoolSearch
-        client={f.client}
-        leagueId="league"
-        role="player"
-        selectedIds={[]}
-        onBack={() => {}}
-        onAdd={async p => {
-          added.push(p.id)
-        }}
-        onBulk={async players => {
-          bulk.push(players.map(p => p.id))
-        }}
-        onCreate={async () => {}}
-      />
-    )
-    await pause()
-    await click('Frank Thomas, Autumn Academy')
-    expect(added).deep.eq(['p1'])
-    await changeField('Search players', 'T')
-    await pause(540)
-    await click('Review all matching players')
-    expect(text()).contains('Ted Williams')
-    await click('Add selected players')
-    expect(bulk).deep.eq([['p1', 'p2']])
-  })
 })
 
 describe('reviewed enrollment in the league player pool', () => {
-  it('keeps a confirmed 51-player review visible while its first batch is saving', async () => {
-    const f = setup()
-    const all = Array.from({ length: 51 }, (_, i) => ({
-      id: 'player-' + i,
-      name: 'Registration ' + i,
-      sources: [] as string[]
-    }))
-    f.api.search = async (_league, _role, params) => ({
-      items: params.has('after') ? all.slice(50) : all.slice(0, 50),
-      nextCursor: params.has('after') ? null : 'next'
-    })
-    let release!: () => void
-    const held = new Promise<void>(resolve => {
-      release = resolve
-    })
-    const batches: number[] = []
-    f.api.enroll = async (_league, _id, _key, rows) => {
-      batches.push(rows.length)
-      if (batches.length === 1) await held
-      return { version: 7 }
-    }
-    await f.mount('players')
-    await changeField('Search players', 'Registration')
-    await pause(540)
-    await click('Review all matching players')
-    await click('Add selected players')
-    expect(batches).deep.eq([50])
-    expect(nativeProp<boolean>(button('Cancel'), 'disabled')).eq(true)
-    await act(async () => {
-      nativeProp<() => void>(button('Cancel'), 'onRequestClose')()
-    })
-    expect(text()).includes('Review 51 players')
-    await act(async () => {
-      release()
-      await held
-    })
-    expect(batches).deep.eq([50, 1])
-    expect(text()).not.includes('Review 51 players')
-  })
-
-  it('reviews prior team, season and division matches and preserves their identities on commit', async () => {
-    const f = setup()
-    const queries: URLSearchParams[] = []
-    const search = f.api.search
-    f.api.search = async (league, role, q) => {
-      queries.push(q)
-      return await search(league, role, q)
-    }
-    await f.mount('players')
-    await click('Prior team')
-    await click('Autumn Academy')
-    await click('Prior season')
-    await click('Fall')
-    await click('Division')
-    await changeField('Division', '10U')
-    await click('Done')
-    await pause()
-    expect(Object.fromEntries(queries.at(-1)!)).deep.include({
-      sourceTeam: 'return',
-      sourceSeason: '2025',
-      sourceDivision: '10U'
-    })
-    await click('Show more')
-    await click('Review all matching players')
-    await click('Add selected players')
-    expect(f.calls.find(([name]) => name === 'enroll')?.[1]).deep.eq([
-      {
-        candidateId: 'p1',
-        rowKey: '1',
-        review: '1',
-        firstName: '',
-        lastName: '',
-        number: null,
-        action: 'match',
-        userId: 'p1'
-      },
-      {
-        candidateId: 'p2',
-        rowKey: '2',
-        review: '2',
-        firstName: '',
-        lastName: '',
-        number: null,
-        action: 'match',
-        userId: 'p2'
-      }
-    ])
-    await click('Autumn Academy')
-    await click('All')
-    await click('Fall')
-    await click('All')
-    await pause()
-    expect(queries.at(-1)?.has('sourceTeam')).eq(false)
-  })
   for (const createDistinct of [false, true]) {
     it(
       'reviews an eligible same-name identity before ' +
@@ -739,7 +1091,7 @@ describe('reviewed enrollment in the league player pool', () => {
             ]
           }))
         })
-        await f.mount('players')
+        await f.mount('playersAdd')
         await click('Create player')
         await fill('First name', 'Ted')
         await fill('Last name', 'Williams')
@@ -787,7 +1139,7 @@ describe('reviewed enrollment in the league player pool', () => {
       await fill('Last name', 'Williams')
       await click('Add to pool')
     }
-    await f.mount('players')
+    await f.mount('playersAdd')
     await open()
     await click('Ted W, Existing player')
     expect(text()).contains('Response lost')
@@ -833,9 +1185,9 @@ describe('reviewed enrollment in the league player pool', () => {
     expect(text()).not.contains('Ted Williams')
     expect(text()).not.contains('Clean throw')
   })
-  it('creates a player from the shared form and can retry a failed candidate addition', async () => {
+  it('creates a player from the shared form and retries a lost enrollment with the same key', async () => {
     const f = setup()
-    await f.mount('players')
+    await f.mount('playersAdd')
     const keys: string[] = []
     const enroll = f.api.enroll
     f.api.enroll = async (league, id, key, rows) => {
@@ -857,29 +1209,9 @@ describe('reviewed enrollment in the league player pool', () => {
       lastName: 'Clemente',
       action: 'create'
     })
-    let fail = true
-    const participant = f.api.participant
-    f.api.participant = async (...args) => {
-      if (fail) {
-        fail = false
-        throw Error('Could not add player')
-      }
-      await participant(...args)
-    }
-    await pause()
-    await click('Frank Thomas, Autumn Academy')
-    expect(text()).contains('Could not add player')
-    await click('Frank Thomas, Autumn Academy')
-    expect(f.calls.at(-1)?.[1]).deep.eq([
-      'league',
-      'sat',
-      'players',
-      'p1',
-      false,
-      { version: 3, number: null }
-    ])
   })
 })
+
 describe('league assessment actions and recovery', () => {
   it('refreshes a failed league-day request and opens the day after validating and saving its definitions', async () => {
     const f = setup()
