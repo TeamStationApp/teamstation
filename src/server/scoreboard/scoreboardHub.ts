@@ -114,6 +114,19 @@ interface Room {
 /** The upgrade header that names a socket's worker on an e2e stack (TS_E2E_WORKER_HEADER=1). */
 export const WORKER_HEADER = 'x-teamstation-worker'
 
+/** Sets and clears the pitch-speed hold's timer (`ScoreboardHubOptions.holdTimer`). */
+export interface HoldTimer {
+  set: (fire: () => void, ms: number) => unknown
+  clear: (handle: unknown) => void
+}
+
+const REAL_HOLD_TIMER: HoldTimer = {
+  set: (fire, ms) => setTimeout(fire, ms),
+  clear: handle => {
+    clearTimeout(handle as ReturnType<typeof setTimeout>)
+  }
+}
+
 export interface ScoreboardHubOptions {
   db: Kysely<Database>
   store: ScoreboardStore
@@ -136,6 +149,12 @@ export interface ScoreboardHubOptions {
    * setting, read again every `SETTINGS_MS`.
    */
   speedHoldMs?: number
+  /**
+   * What sets and clears the pitch-speed hold's timer: `setTimeout` and
+   * `clearTimeout`, unless a test holds the timer itself to fire it when it
+   * chooses. Production always takes the default.
+   */
+  holdTimer?: HoldTimer
   /**
    * Called when a socket has been admitted and joined its game's room, from
    * which point it is sent what the room is sent. A timeline socket is sent
@@ -176,6 +195,7 @@ export function makeScoreboardHub(
   // hold is armed in the middle of a message, with nothing to await.
   let speedHoldMs =
     options.speedHoldMs ?? defaultScoreboardSettings.speedHoldSec * 1000
+  const holdTimer = options.holdTimer ?? REAL_HOLD_TIMER
   const starvedCheckMs = options.starvedCheckMs ?? STARVED_CHECK_MS
   const starvedCloseMs = options.starvedCloseMs ?? STARVED_CLOSE_MS
   const readHold = (): void => {
@@ -202,13 +222,13 @@ export function makeScoreboardHub(
   const rooms = new Map<string, Room>()
   const everyone = new Set<Member>()
   /** One hold per game, armed only by a publisher's own pitch speed. */
-  const speedHolds = new Map<string, ReturnType<typeof setTimeout>>()
+  const speedHolds = new Map<string, unknown>()
   let closing = false
 
   function clearSpeedHold(gameId: string): void {
     const timer = speedHolds.get(gameId)
     if (timer == null) return
-    clearTimeout(timer)
+    holdTimer.clear(timer)
     speedHolds.delete(gameId)
   }
 
@@ -222,7 +242,7 @@ export function makeScoreboardHub(
    */
   function armSpeedHold(gameId: string, startAt: number): void {
     clearSpeedHold(gameId)
-    const timer = setTimeout(() => {
+    const timer = holdTimer.set(() => {
       speedHolds.delete(gameId)
       store
         .mergeWatcher(gameId, { pitchSpeed: 0 }, startAt)
@@ -960,7 +980,7 @@ export function makeScoreboardHub(
       clearInterval(pinger)
       clearInterval(holdReader)
       for (const room of rooms.values()) clearTimeout(room.recheck)
-      for (const timer of speedHolds.values()) clearTimeout(timer)
+      for (const timer of speedHolds.values()) holdTimer.clear(timer)
       speedHolds.clear()
       for (const member of everyone) {
         shut(member.socket, GOING_AWAY, 'The server is going away')
