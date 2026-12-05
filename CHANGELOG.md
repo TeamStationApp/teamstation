@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- added: League assessors can enter field ratings and notes, and league administrators can review results and individual assessor contributions.
+
 - added: League administrators can run a fixed-order draft from current assessment results, publish reviewed team placements and send family announcements.
 
 - added: League administrators can review registration lists in the API or with Tess, match returning players and enroll new players in an assessment.
