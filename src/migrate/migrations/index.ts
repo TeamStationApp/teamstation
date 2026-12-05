@@ -165,6 +165,7 @@ import { migration145AccountMerges } from './145accountMerges'
 import { migration146TessClearing } from './146tessClearing'
 import { migration147TessChat } from './147tessChat'
 import { migration148LeagueAssessments } from './148leagueAssessments'
+import { migration149LeagueDrafts } from './149leagueDrafts'
 import { migration150TessRegistrationPages } from './150tessRegistrationPages'
 
 /** Every migration, in the order they were written. */
@@ -335,5 +336,6 @@ export const migrations: Migration[] = [
   migration146TessClearing,
   migration147TessChat,
   migration148LeagueAssessments,
+  migration149LeagueDrafts,
   migration150TessRegistrationPages
 ]

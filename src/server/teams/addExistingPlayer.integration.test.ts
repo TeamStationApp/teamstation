@@ -26,6 +26,7 @@ import { errorHandler } from '../middleware/withErrors'
 import { lineupRoutes } from '../routes/lineups'
 import { playerRoutes } from '../routes/players'
 import { ensureGumboId, insertUser } from '../users/insertUser'
+import { addExistingRosterPlayer } from './addExistingPlayer'
 
 /**
  * `POST /teams/:teamId/roster-players` and `POST /games/:gameId/guest-players`
@@ -457,6 +458,64 @@ describe('adding a player who already exists', function () {
     expect(asked.status).equals(403)
     expect(JSON.stringify(asked.body)).includes('Nobody can approve')
     expect(await membership('Faraway Child', TEAM.falcons)).equals(undefined)
+  })
+
+  it('refuses an unrelated player when their only approver loses the role before the request is recorded', async function () {
+    const otherTeam = 'tem_existingNightjars'
+    await db!
+      .insertInto('teams')
+      .values({ id: otherTeam, name: 'Nightjars' })
+      .execute()
+    const player = await person('Ozzie Smith', otherTeam)
+    await db!
+      .updateTable('users')
+      .set({ login_enabled: false })
+      .where('id', '=', player)
+      .execute()
+    const coach = await person('Ryne Sandberg')
+    const role = makeId('scopeRole')
+    await db!
+      .insertInto('scope_roles')
+      .values({
+        id: role,
+        user_id: coach,
+        scope_type: 'team',
+        scope_id: otherTeam,
+        role: 'coach'
+      })
+      .execute()
+
+    // Revoke the role on another connection after the first lookup found it.
+    let revoked = false
+    const watched = db!.withPlugin({
+      transformQuery: ({ node }) => node,
+      transformResult: async ({ result }) => {
+        if (!revoked && result.rows.some(row => row.userId === coach)) {
+          await db!.deleteFrom('scope_roles').where('id', '=', role).execute()
+          revoked = true
+        }
+        return result
+      }
+    })
+    const outcome = await addExistingRosterPlayer(
+      watched,
+      { userId: ids['Dave Roberts'], isAdmin: false, scopes: [] },
+      TEAM.falcons,
+      { userId: player, jersey: null, positions: [] }
+    ).catch((error: unknown) => error)
+    expect(revoked).to.equal(true)
+    expect(outcome).to.include({
+      code: 'forbidden',
+      message: 'Nobody can approve adding this player'
+    })
+    expect(await membership('Ozzie Smith', TEAM.falcons)).to.equal(undefined)
+    const requests = await db!
+      .selectFrom('group_requests')
+      .select('id')
+      .where('kind', '=', 'playerAdd')
+      .where(sql<string>`terms->>'userId'`, '=', player)
+      .execute()
+    expect(requests).to.deep.equal([])
   })
 
   it('adds a coach with no player row of their own to the roster and to a game', async function () {

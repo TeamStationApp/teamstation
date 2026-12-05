@@ -1,0 +1,156 @@
+const text = { type: 'string' }
+const strings = { type: 'array', items: text, uniqueItems: true }
+const version = { type: 'integer', minimum: 0 }
+
+export function draftPaths(errorResponse: unknown): Record<string, unknown> {
+  const paths: Record<string, Record<string, unknown>> = {}
+  const root = '/leagues/{leagueId}/drafts'
+  const one = root + '/{draftId}'
+  function route(
+    path: string,
+    method: string,
+    summary: string,
+    properties?: Record<string, unknown>,
+    required = Object.keys(properties ?? {})
+  ): void {
+    paths[path] ??= {}
+    paths[path][method] = {
+      summary,
+      security: [{ bearer: [] }],
+      parameters: Array.from(path.matchAll(/\{(\w+)\}/g), m => ({
+        name: m[1],
+        in: 'path',
+        required: true,
+        schema: text
+      })),
+      ...(properties == null
+        ? {}
+        : {
+            requestBody: {
+              required: true,
+              content: {
+                'application/json': {
+                  schema: { type: 'object', properties, required }
+                }
+              }
+            }
+          }),
+      responses: {
+        [method === 'post' && path === root ? 201 : 200]: {
+          description: summary
+        },
+        400: errorResponse,
+        401: errorResponse,
+        403: errorResponse,
+        404: errorResponse,
+        409: errorResponse
+      }
+    }
+  }
+  route(
+    root,
+    'get',
+    'List drafts visible to this league administrator or participating Manager/Head Coach'
+  )
+  route(root, 'post', 'Create an independent draft for one league season', {
+    id: text,
+    name: text,
+    seasonId: text
+  })
+  route(
+    one,
+    'get',
+    'Read turn, order, pick history, participants, current source observations and editable-source warnings'
+  )
+  route(
+    one,
+    'patch',
+    'Change draft setup after reviewing the current version',
+    {
+      version,
+      action: {
+        enum: ['teams', 'import', 'mappings', 'addPlayer', 'removePlayer']
+      },
+      teamIds: strings,
+      proxyTeamIds: strings,
+      assessmentIds: strings,
+      sourceVersions: { type: 'object', additionalProperties: version },
+      playerIds: strings,
+      mappings: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            assessmentId: text,
+            ratingId: text,
+            targetAssessmentId: text,
+            targetRatingId: text,
+            sourceDefinition: text,
+            targetDefinition: text
+          }
+        }
+      },
+      userId: text,
+      operationId: {
+        type: 'string',
+        description:
+          'Reuse this key when retrying creation of the same new player.'
+      },
+      name: { type: 'object', properties: { firstName: text, lastName: text } }
+    },
+    ['version', 'action']
+  )
+  route(
+    one + '/import-preview',
+    'post',
+    'Review unique source players and rating definitions before importing',
+    { assessmentIds: strings }
+  )
+  route(
+    one + '/state',
+    'post',
+    'Start, pause, resume or finish a draft, or undo the latest pick',
+    {
+      version,
+      action: { enum: ['start', 'pause', 'resume', 'finish', 'undo'] },
+      pickId: text
+    },
+    ['version', 'action']
+  )
+  route(
+    one + '/picks',
+    'post',
+    'Confirm the current team’s reserved pick, or make an explicit administrator proxy pick',
+    {
+      version,
+      pickId: text,
+      playerId: text,
+      teamId: text,
+      proxy: { type: 'boolean' }
+    },
+    ['version', 'pickId', 'playerId', 'teamId']
+  )
+  route(
+    one + '/publication/preview',
+    'post',
+    'Review existing placements, additions and approval requests before publishing'
+  )
+  route(
+    one + '/publication/commit',
+    'post',
+    'Confirm the reviewed roster changes and retain outstanding approval requests',
+    { version, token: text }
+  )
+  route(
+    one + '/announcements/preview',
+    'post',
+    'Review family recipients for effective team placements'
+  )
+  route(
+    one + '/announcements/send',
+    'post',
+    'Send the confirmed family announcements once per placement and recipient',
+    { version, token: text }
+  )
+  return paths
+}
