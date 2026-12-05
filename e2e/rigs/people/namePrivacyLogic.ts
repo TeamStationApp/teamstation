@@ -72,10 +72,18 @@ export function buttonPoint(root: UiNode, label: string): string | undefined {
 /** Where the scoring screen's mic button is used when the tree has no Dictation node. */
 export const MIC_FALLBACK = { x: 89, y: 79 }
 
-/** The centre of the mic button (`Dictation`), in percent of the screen. */
+/**
+ * The centre of the mic button (`Dictation`), in percent of the screen. An
+ * iPhone's tree names it by its accessibility text, an Android one by the
+ * button's text.
+ */
 export function micPoint(root: UiNode): { x: number; y: number } {
   const all = flatten(root)
-  const mic = all.find(node => node.accessibilityText === 'Dictation')
+  const mic = all.find(
+    node =>
+      node.accessibilityText === 'Dictation' ||
+      (node.type === 'Button' && node.text === 'Dictation')
+  )
   const size = screenBox(all)
   if (mic?.bounds == null || size == null || size.width <= 0)
     return MIC_FALLBACK

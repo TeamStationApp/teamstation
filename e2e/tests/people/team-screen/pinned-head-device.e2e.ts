@@ -183,7 +183,7 @@ export default defineHarness({
   sendsNoMail: true,
   quarantine: {
     reason:
-      "drag-from-anchor never passed on iOS: E13 'over' reads room under a finished season's last row (spacer > 1 against the floating tab bar); Android passes. L51: settle app vs spec from the page's bottom inset on iOS 26 and 27",
+      "drag-from-anchor never passed on iOS: E13 'over' reads room under a finished season's last row (spacer > 1 against the floating tab bar); Android passes. L51, TeamStation issue 532: settle app vs spec from the page's bottom inset on iOS 26 and 27",
     since: '2026-12-04',
     scenarios: ['drag-from-anchor']
   },

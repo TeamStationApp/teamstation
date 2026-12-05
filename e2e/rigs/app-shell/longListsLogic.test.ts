@@ -12,14 +12,18 @@ import {
   datesOnScreen,
   dragStep,
   flatten,
+  footerHeight,
   gameAt,
   gripOf,
   grips,
   heroCounts,
   highest,
   idsWith,
+  lastDay,
   leastPlace,
+  movedPast,
   openingRow,
+  pastStored,
   percentOf,
   pillsBottom,
   pillsTop,
@@ -27,12 +31,14 @@ import {
   readsCertification,
   rowBelow,
   rowDistance,
+  rowShift,
   rowsOf,
   scaleOf,
   screenOf,
   seasonOrder,
   sectionPill,
   statsPill,
+  tallestRow,
   travel,
   travelPoints,
   type ViewNode,
@@ -235,6 +241,137 @@ describe('longListsLogic', function () {
     expect(travel(at(140), at(150), true, PREFIX, tie)).equals(10)
     expect(travel(at(133), at(117), true, PREFIX, tie)).equals(16)
     expect(travel(at(144), at(135), true, PREFIX)).equals(9)
+  })
+
+  it('reads the latest date the schedule rows draw, next year’s past this month', function () {
+    // A row's date box: weekday, month and day, beside its RSVP badge.
+    const dated = (y: number, month: string, day: string): ViewNode[] => [
+      { id: 'schedule-date', bounds: box(16, y, 80, 160) },
+      { text: 'Tue', bounds: box(30, y + 10, 50, 20) },
+      { text: month, bounds: box(30, y + 50, 50, 20) },
+      { text: day, bounds: box(30, y + 90, 50, 40) },
+      { text: '7', bounds: box(340, y + 100, 30, 30) }
+    ]
+    const december = 11
+    const screen = [
+      SCREEN,
+      ...dated(100, 'Dec', '28'),
+      ...dated(300, 'Jan', '05')
+    ]
+    expect(lastDay(screen, december)).equals((0 + 12) * 32 + 5)
+    expect(lastDay([SCREEN, ...dated(100, 'Dec', '28')], december)).equals(
+      11 * 32 + 28
+    )
+    expect(lastDay([SCREEN], december)).equals(-Infinity)
+  })
+
+  it('takes only a row dated past the stored page as a page read', function () {
+    const dated = (y: number, month: string, day: string): ViewNode[] => [
+      { id: 'schedule-date', bounds: box(16, y, 80, 160) },
+      { text: month, bounds: box(30, y + 50, 50, 20) },
+      { text: day, bounds: box(30, y + 90, 50, 40) }
+    ]
+    const december = 11
+    const stored = lastDay([SCREEN, ...dated(500, 'Jan', '05')], december)
+    // The footer collapsing uncovers the stored page's own rows above.
+    const uncovered = [
+      SCREEN,
+      ...dated(100, 'Dec', '30'),
+      ...dated(300, 'Jan', '02'),
+      ...dated(500, 'Jan', '05')
+    ]
+    expect(pastStored(uncovered, december, stored)).equals(false)
+    expect(
+      pastStored([SCREEN, ...dated(100, 'Jan', '06')], december, stored)
+    ).equals(true)
+    expect(pastStored([SCREEN], december, stored)).equals(false)
+  })
+
+  // An iPhone's schedule rows as Legend List pools them: a fixed set of
+  // containers, those parked far above the screen among them, each labelled
+  // with its game but not its date.
+  const pooled = (onScreen: Array<[number, string]>): ViewNode[] => [
+    SCREEN,
+    ...[-8453, -8312, -8170].map((y, n) => ({
+      id: 'schedule-display-row',
+      text: `Parked ${n}, Sat · 9:00 AM`,
+      bounds: box(16, y, 361, 100)
+    })),
+    ...onScreen.map(([y, text]) => ({
+      id: 'schedule-display-row',
+      text,
+      bounds: box(16, y, 361, 100)
+    }))
+  ]
+  const game = (n: number): string => `Demo Hawks @ Game ${n}, Sat · 10:00 AM`
+  const shown = (
+    first: number,
+    top: number,
+    count: number
+  ): Array<[number, string]> =>
+    Array.from({ length: count }, (_, n) => [top + n * 141, game(first + n)])
+  // The stored page's end: games 10 to 15, nothing past them to scroll to.
+  const storedEnd = pooled(shown(10, 44, 6))
+
+  it('lists as many rows on an iPhone however far a read goes', function () {
+    // Why rows are not counted: games 20 to 25 after a page was read list
+    // as many rows as the stored page's end did.
+    const later = pooled(shown(20, 44, 6))
+    expect(
+      later.filter(node => node.id === 'schedule-display-row').length
+    ).equals(
+      storedEnd.filter(node => node.id === 'schedule-display-row').length
+    )
+  })
+
+  it('measures how far a scroll moved the rows on the screen, parked ones aside', function () {
+    // Two rows up: game 12, at 326 on the stored end's screen, now at 44.
+    expect(rowShift(storedEnd, pooled(shown(12, 44, 6)))).equals(-282)
+    expect(rowShift(storedEnd, pooled(shown(10, 104, 6)))).equals(60)
+    expect(rowShift(storedEnd, storedEnd)).equals(0)
+    // Nothing on the screen in common: no measure.
+    expect(rowShift(storedEnd, pooled(shown(40, 44, 6)))).equals(undefined)
+    // A label shown twice on a screen is no measure of it.
+    const twice = pooled([
+      [44, game(10)],
+      [185, game(10)]
+    ])
+    expect(rowShift(twice, twice)).equals(undefined)
+  })
+
+  it('measures the footer under the last row and the tallest row', function () {
+    // The failed end's own box, which an iPhone lists without its texts.
+    const end = [
+      ...storedEnd,
+      { id: 'paged-list-end-failed', bounds: box(16, 863, 361, 120) }
+    ]
+    // Game 15 ends at 849; the footer at 983.
+    expect(footerHeight(end)).equals(134)
+    expect(footerHeight(storedEnd)).equals(undefined)
+    expect(tallestRow(end)).equals(100)
+  })
+
+  it('takes a scroll past the stored end as rows read past it, and a taller footer as none', function () {
+    // A page read: game 13 rises from 467 to 26, games 16 to 18 beneath it.
+    expect(movedPast(storedEnd, storedEnd, pooled(shown(13, 26, 6)))).equals(
+      true
+    )
+    // The footer grows by as much as a row, and the same rows rise by it.
+    expect(
+      movedPast(storedEnd, storedEnd, pooled(shown(10, 44 - 100, 6)))
+    ).equals(false)
+    // Rising further, with the stored page's own last row still last.
+    expect(
+      movedPast(storedEnd, storedEnd, pooled(shown(10, 44 - 141, 6)))
+    ).equals(false)
+    expect(
+      movedPast(storedEnd, storedEnd, pooled(shown(10, 44 - 160, 6)))
+    ).equals(false)
+    // At the stored end nothing moves, and the footer going lowers the rows.
+    expect(movedPast(storedEnd, storedEnd, storedEnd)).equals(false)
+    expect(movedPast(storedEnd, storedEnd, pooled(shown(10, 104, 6)))).equals(
+      false
+    )
   })
 
   it('finds where the list opens under the pills', function () {

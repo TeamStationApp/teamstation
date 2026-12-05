@@ -12,6 +12,7 @@ import {
 import { centreButtonScript } from '../../../rigs/people/guardianPagesLogic'
 import {
   signInCodeOf,
+  signInFromNobody,
   signInPath
 } from '../../../rigs/people/membershipGateLogic'
 
@@ -206,7 +207,14 @@ async function member(ctx: HarnessContext, role: string): Promise<Phone> {
   await clearSignInLimits(ctx)
   if (safari(ctx)) {
     const m = await safariPhone(ctx)
-    await ctx.signIn(role, m)
+    // From nobody: the harness keeps a session whose name matches, and a
+    // sweep's earlier row can leave another world's namesake signed in. A
+    // spec-local guard until L72 fixes signedInAlready in core.
+    await signInFromNobody(
+      m,
+      async () => await ctx.signIn(role, m),
+      signedOutUnlessAs
+    )
     return phoneOf(ctx, m)
   }
   const web = await ctx.browser(PHONE)
@@ -427,12 +435,6 @@ export default defineHarness({
     'blank-screen'
   ],
   manual: false,
-  quarantine: {
-    reason:
-      "request-from-stats never passed on Safari (web-safari-ios): 'Membership request sent' shows, but no request is stored for this world's follower (stale-session hypothesis: an earlier row's Safari sign-in); web-chromium passes. L52",
-    since: '2026-12-04',
-    scenarios: ['request-from-stats']
-  },
   scenarios: {
     'guest-inline-login': guestInlineLogin,
     'login-returns': loginReturns,

@@ -1,11 +1,20 @@
+import { writeFileSync } from 'node:fs'
+
 import { expect } from 'chai'
 
 import { navTab } from '../../../../src/test/navTab.e2e'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import {
+  footerHeight,
+  lastDay,
+  movedPast,
+  pastStored,
   pillsTop,
   PINNED_SLACK,
-  scaleOf
+  rowShift,
+  scaleOf,
+  tallestRow,
+  type ViewNode
 } from '../../../rigs/app-shell/longListsLogic'
 import {
   all,
@@ -38,6 +47,12 @@ const ROW_TEXT = 'Demo Hawks'
 /** Swipes that pass the end of a first page of 50 rows. */
 const SWIPES_PAST_A_PAGE = 24
 
+/** How long Retry has to read the next page once the network is back. */
+const RETRY_READ_MS = 30000
+
+/** Swipes on an iPhone from Retry to the stored page's very end. */
+const END_SWIPES = 4
+
 /**
  * Runs `step` with the phone's traffic dropped through maestro-d's shaper,
  * cleared before and after (iOS has no airplane mode in maestro-d, and a
@@ -54,6 +69,8 @@ async function offline(phone: Phone, step: () => Promise<void>): Promise<void> {
 
 async function offlineSchedule(ctx: HarnessContext): Promise<void> {
   await ctx.fixture('long-lists')
+  // An upcoming list runs on into next year's months.
+  const fromMonth = new Date().getMonth()
   const phone = await openPhone(ctx)
   const { m, appId } = phone
   await signInPerson(ctx, phone)
@@ -111,6 +128,14 @@ async function offlineSchedule(ctx: HarnessContext): Promise<void> {
   ).lessThanOrEqual(slack)
 
   // Relaunched with no network: the stored first page, and Retry past it.
+  // Where it ends, so a row read after it can be told from its own: on
+  // Android, whose tree holds the screen alone, by its last row's date; on
+  // an iPhone, whose tree dates no row and lists Legend List's whole pool of
+  // them, by the rows shown at its very end, where a scroll moves nothing.
+  const android = phone.android
+  let storedLast = -Infinity
+  let storedEnd: ViewNode[] = []
+  let atEnd = false
   await offline(phone, async () => {
     await m.stopApp({ appId })
     await m.launchApp({ appId, stopApp: true })
@@ -128,13 +153,64 @@ async function offlineSchedule(ctx: HarnessContext): Promise<void> {
     await ctx.checkpoint('offline-retry', {
       expect: [{ text: 'Could not load more' }, { text: 'Retry' }]
     })
+    if (android) {
+      storedLast = lastDay(await all(m), fromMonth)
+      return
+    }
+    storedEnd = await all(m)
+    for (let swipe = 0; swipe < END_SWIPES && !atEnd; swipe++) {
+      await scrollDown(m, 1)
+      const next = await all(m)
+      atEnd = rowShift(storedEnd, next) === 0
+      storedEnd = next
+    }
   })
-  await tap(m, 'Retry')
-  await pause(2000)
+  // Back on the network, the next page is read: on Retry, or by the app on
+  // its own once it hears the network is back, which a phone can take some
+  // seconds to notice. Read means a row past the stored page's end: Retry
+  // is tapped while it shows, the page is moved on towards its end, and the
+  // wait is bounded and timed.
+  if (android)
+    expect(storedLast, 'a dated row on the stored page').greaterThan(-Infinity)
+  else
+    expect(
+      atEnd,
+      `the stored page ends within ${END_SWIPES} swipes of Retry`
+    ).equals(true)
+  const back = Date.now()
+  let read = false
+  let tapped = 0
+  let before = storedEnd
+  let failedGone: number | undefined
+  while (!read && Date.now() - back < RETRY_READ_MS) {
+    if (await shown(m, 'Retry', 500)) {
+      await m.tapOn({ text: 'Retry', optional: true, timeout: 1000 })
+      tapped++
+    }
+    const nodes = await all(m)
+    if (
+      failedGone == null &&
+      !nodes.some(node => node.id === 'paged-list-end-failed')
+    )
+      failedGone = Date.now() - back
+    read = android
+      ? pastStored(nodes, fromMonth, storedLast)
+      : movedPast(storedEnd, before, nodes)
+    before = nodes
+    if (!read) await scrollDown(m, 1)
+  }
+  const took = Date.now() - back
+  const end = android
+    ? `last dated ${storedLast}`
+    : `footer ${footerHeight(storedEnd) ?? 'none'}, a row ${tallestRow(storedEnd)} (device units)`
+  writeFileSync(
+    ctx.artifact('retry-read.txt'),
+    `${ctx.surface}: a row past the stored page's end (${end}) ${read ? `in ${took} ms` : `not within ${took} ms`}, Retry tapped ${tapped} times, its failed end gone ${failedGone == null ? 'never' : `in ${failedGone} ms`}\n`
+  )
   expect(
-    await shown(m, 'Could not load more', 1000),
-    'Retry reads the next page'
-  ).equals(false)
+    read,
+    `a row past the stored page's end within ${RETRY_READ_MS / 1000} s of the network coming back`
+  ).equals(true)
 }
 
 export default defineHarness({
@@ -163,12 +239,6 @@ export default defineHarness({
   faults: ['api-500', 'api-hang'],
   manual: false,
   sendsNoMail: true,
-  quarantine: {
-    reason:
-      "offline-schedule never passed on iOS: after the shape clears, Retry's page read outlasts a fixed 2 s pause; the follow-up waits on the condition (≤30 s) and records how long iOS takes. Android passes",
-    since: '2026-12-04',
-    scenarios: ['offline-schedule']
-  },
   scenarios: {
     'offline-schedule': offlineSchedule
   }

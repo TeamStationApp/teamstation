@@ -6514,13 +6514,6 @@
       ],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "umpire-notifications on Android: device permission state: POST_NOTIFICATIONS is already decided on both bench phones (Galaxy S23, Pixel 8), so the app never shows its ask; a follow-up resets the permission before launch",
-        "since": "2026-12-04",
-        "scenarios": [
-          "umpire-notifications"
-        ]
-      },
       "spec": "app-shell/lists/long-lists-asks-phone",
       "file": "e2e/tests/app-shell/lists/long-lists-asks-phone.e2e.ts"
     },
@@ -6578,13 +6571,6 @@
       ],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "umpire-notifications on Android: device permission state: POST_NOTIFICATIONS is already decided on both bench phones (Galaxy S23, Pixel 8), so the app never shows its ask; a follow-up resets the permission before launch",
-        "since": "2026-12-04",
-        "scenarios": [
-          "umpire-notifications"
-        ]
-      },
       "spec": "app-shell/lists/long-lists-asks-phone",
       "file": "e2e/tests/app-shell/lists/long-lists-asks-phone.e2e.ts"
     },
@@ -6641,13 +6627,6 @@
       ],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "offline-schedule never passed on iOS: after the shape clears, Retry's page read outlasts a fixed 2 s pause; the follow-up waits on the condition (≤30 s) and records how long iOS takes. Android passes",
-        "since": "2026-12-04",
-        "scenarios": [
-          "offline-schedule"
-        ]
-      },
       "spec": "app-shell/lists/long-lists-offline-phone",
       "file": "e2e/tests/app-shell/lists/long-lists-offline-phone.e2e.ts"
     },
@@ -6705,13 +6684,6 @@
       ],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "game-highlights on Android never passed: the app locks Android phones to portrait (android/app/src/main/AndroidManifest.xml, since c5329608a), so the landscape 'beside' step cannot run; iOS passes",
-        "since": "2026-12-04",
-        "scenarios": [
-          "game-highlights"
-        ]
-      },
       "spec": "app-shell/lists/long-lists-phone",
       "file": "e2e/tests/app-shell/lists/long-lists-phone.e2e.ts"
     },
@@ -6769,13 +6741,6 @@
       ],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "game-highlights on Android never passed: the app locks Android phones to portrait (android/app/src/main/AndroidManifest.xml, since c5329608a), so the landscape 'beside' step cannot run; iOS passes",
-        "since": "2026-12-04",
-        "scenarios": [
-          "game-highlights"
-        ]
-      },
       "spec": "app-shell/lists/long-lists-phone",
       "file": "e2e/tests/app-shell/lists/long-lists-phone.e2e.ts"
     },
@@ -6833,13 +6798,6 @@
       ],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "game-highlights on Android never passed: the app locks Android phones to portrait (android/app/src/main/AndroidManifest.xml, since c5329608a), so the landscape 'beside' step cannot run; iOS passes",
-        "since": "2026-12-04",
-        "scenarios": [
-          "game-highlights"
-        ]
-      },
       "spec": "app-shell/lists/long-lists-phone",
       "file": "e2e/tests/app-shell/lists/long-lists-phone.e2e.ts"
     },
@@ -6897,13 +6855,6 @@
       ],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "game-highlights on Android never passed: the app locks Android phones to portrait (android/app/src/main/AndroidManifest.xml, since c5329608a), so the landscape 'beside' step cannot run; iOS passes",
-        "since": "2026-12-04",
-        "scenarios": [
-          "game-highlights"
-        ]
-      },
       "spec": "app-shell/lists/long-lists-phone",
       "file": "e2e/tests/app-shell/lists/long-lists-phone.e2e.ts"
     },
@@ -6961,13 +6912,6 @@
       ],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "game-highlights on Android never passed: the app locks Android phones to portrait (android/app/src/main/AndroidManifest.xml, since c5329608a), so the landscape 'beside' step cannot run; iOS passes",
-        "since": "2026-12-04",
-        "scenarios": [
-          "game-highlights"
-        ]
-      },
       "spec": "app-shell/lists/long-lists-phone",
       "file": "e2e/tests/app-shell/lists/long-lists-phone.e2e.ts"
     },
@@ -7025,13 +6969,6 @@
       ],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "game-highlights on Android never passed: the app locks Android phones to portrait (android/app/src/main/AndroidManifest.xml, since c5329608a), so the landscape 'beside' step cannot run; iOS passes",
-        "since": "2026-12-04",
-        "scenarios": [
-          "game-highlights"
-        ]
-      },
       "spec": "app-shell/lists/long-lists-phone",
       "file": "e2e/tests/app-shell/lists/long-lists-phone.e2e.ts"
     },
@@ -7089,13 +7026,6 @@
       ],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "game-highlights on Android never passed: the app locks Android phones to portrait (android/app/src/main/AndroidManifest.xml, since c5329608a), so the landscape 'beside' step cannot run; iOS passes",
-        "since": "2026-12-04",
-        "scenarios": [
-          "game-highlights"
-        ]
-      },
       "spec": "app-shell/lists/long-lists-phone",
       "file": "e2e/tests/app-shell/lists/long-lists-phone.e2e.ts"
     },
@@ -7153,13 +7083,6 @@
       ],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "game-highlights on Android never passed: the app locks Android phones to portrait (android/app/src/main/AndroidManifest.xml, since c5329608a), so the landscape 'beside' step cannot run; iOS passes",
-        "since": "2026-12-04",
-        "scenarios": [
-          "game-highlights"
-        ]
-      },
       "spec": "app-shell/lists/long-lists-phone",
       "file": "e2e/tests/app-shell/lists/long-lists-phone.e2e.ts"
     },
@@ -15595,13 +15518,6 @@
         "blank-screen"
       ],
       "manual": false,
-      "quarantine": {
-        "reason": "request-from-stats never passed on Safari (web-safari-ios): 'Membership request sent' shows, but no request is stored for this world's follower (stale-session hypothesis: an earlier row's Safari sign-in); web-chromium passes. L52",
-        "since": "2026-12-04",
-        "scenarios": [
-          "request-from-stats"
-        ]
-      },
       "spec": "people/membership/stats-gate",
       "file": "e2e/tests/people/membership/stats-gate.e2e.ts"
     },
@@ -15660,13 +15576,6 @@
         "blank-screen"
       ],
       "manual": false,
-      "quarantine": {
-        "reason": "request-from-stats never passed on Safari (web-safari-ios): 'Membership request sent' shows, but no request is stored for this world's follower (stale-session hypothesis: an earlier row's Safari sign-in); web-chromium passes. L52",
-        "since": "2026-12-04",
-        "scenarios": [
-          "request-from-stats"
-        ]
-      },
       "spec": "people/membership/stats-gate",
       "file": "e2e/tests/people/membership/stats-gate.e2e.ts"
     },
@@ -15725,13 +15634,6 @@
         "blank-screen"
       ],
       "manual": false,
-      "quarantine": {
-        "reason": "request-from-stats never passed on Safari (web-safari-ios): 'Membership request sent' shows, but no request is stored for this world's follower (stale-session hypothesis: an earlier row's Safari sign-in); web-chromium passes. L52",
-        "since": "2026-12-04",
-        "scenarios": [
-          "request-from-stats"
-        ]
-      },
       "spec": "people/membership/stats-gate",
       "file": "e2e/tests/people/membership/stats-gate.e2e.ts"
     },
@@ -16226,7 +16128,7 @@
       "manual": false,
       "sendsNoMail": true,
       "quarantine": {
-        "reason": "never passed: no dictation prompt reaches the API after the held press on 'Push to talk' (iOS 26.5.2, Galaxy S23, Pixel 8)",
+        "reason": "Android passes (Pixel 8). iOS waits on an app accessibility issue: the dictation status Text's accessibilityLabel ('Dictation status', src/app/scoring/dictationControls.tsx) replaces its content on iOS, so neither VoiceOver nor the test can read 'Push to talk' before the held press",
         "since": "2026-12-04",
         "scenarios": [
           "dictation"
@@ -18775,13 +18677,6 @@
       ],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "settings-swap on iOS: rig race: the withdrawn checkpoint re-reads a transient notice after it animates out (iOS 26.5.2); passes on iOS 27.2 and Android. L50: the checkpoint will expect a persistent element",
-        "since": "2026-12-04",
-        "scenarios": [
-          "settings-swap"
-        ]
-      },
       "spec": "people/team-page/restored-device",
       "file": "e2e/tests/people/team-page/restored-device.e2e.ts"
     },
@@ -18846,13 +18741,6 @@
       ],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "settings-swap on iOS: rig race: the withdrawn checkpoint re-reads a transient notice after it animates out (iOS 26.5.2); passes on iOS 27.2 and Android. L50: the checkpoint will expect a persistent element",
-        "since": "2026-12-04",
-        "scenarios": [
-          "settings-swap"
-        ]
-      },
       "spec": "people/team-page/restored-device",
       "file": "e2e/tests/people/team-page/restored-device.e2e.ts"
     },
@@ -18917,13 +18805,6 @@
       ],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "settings-swap on iOS: rig race: the withdrawn checkpoint re-reads a transient notice after it animates out (iOS 26.5.2); passes on iOS 27.2 and Android. L50: the checkpoint will expect a persistent element",
-        "since": "2026-12-04",
-        "scenarios": [
-          "settings-swap"
-        ]
-      },
       "spec": "people/team-page/restored-device",
       "file": "e2e/tests/people/team-page/restored-device.e2e.ts"
     },
@@ -18988,13 +18869,6 @@
       ],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "settings-swap on iOS: rig race: the withdrawn checkpoint re-reads a transient notice after it animates out (iOS 26.5.2); passes on iOS 27.2 and Android. L50: the checkpoint will expect a persistent element",
-        "since": "2026-12-04",
-        "scenarios": [
-          "settings-swap"
-        ]
-      },
       "spec": "people/team-page/restored-device",
       "file": "e2e/tests/people/team-page/restored-device.e2e.ts"
     },
@@ -19532,7 +19406,7 @@
       "manual": false,
       "sendsNoMail": true,
       "quarantine": {
-        "reason": "drag-from-anchor never passed on iOS: E13 'over' reads room under a finished season's last row (spacer > 1 against the floating tab bar); Android passes. L51: settle app vs spec from the page's bottom inset on iOS 26 and 27",
+        "reason": "drag-from-anchor never passed on iOS: E13 'over' reads room under a finished season's last row (spacer > 1 against the floating tab bar); Android passes. L51, TeamStation issue 532: settle app vs spec from the page's bottom inset on iOS 26 and 27",
         "since": "2026-12-04",
         "scenarios": [
           "drag-from-anchor"
@@ -19602,7 +19476,7 @@
       "manual": false,
       "sendsNoMail": true,
       "quarantine": {
-        "reason": "drag-from-anchor never passed on iOS: E13 'over' reads room under a finished season's last row (spacer > 1 against the floating tab bar); Android passes. L51: settle app vs spec from the page's bottom inset on iOS 26 and 27",
+        "reason": "drag-from-anchor never passed on iOS: E13 'over' reads room under a finished season's last row (spacer > 1 against the floating tab bar); Android passes. L51, TeamStation issue 532: settle app vs spec from the page's bottom inset on iOS 26 and 27",
         "since": "2026-12-04",
         "scenarios": [
           "drag-from-anchor"
@@ -19672,7 +19546,7 @@
       "manual": false,
       "sendsNoMail": true,
       "quarantine": {
-        "reason": "drag-from-anchor never passed on iOS: E13 'over' reads room under a finished season's last row (spacer > 1 against the floating tab bar); Android passes. L51: settle app vs spec from the page's bottom inset on iOS 26 and 27",
+        "reason": "drag-from-anchor never passed on iOS: E13 'over' reads room under a finished season's last row (spacer > 1 against the floating tab bar); Android passes. L51, TeamStation issue 532: settle app vs spec from the page's bottom inset on iOS 26 and 27",
         "since": "2026-12-04",
         "scenarios": [
           "drag-from-anchor"
@@ -19742,7 +19616,7 @@
       "manual": false,
       "sendsNoMail": true,
       "quarantine": {
-        "reason": "drag-from-anchor never passed on iOS: E13 'over' reads room under a finished season's last row (spacer > 1 against the floating tab bar); Android passes. L51: settle app vs spec from the page's bottom inset on iOS 26 and 27",
+        "reason": "drag-from-anchor never passed on iOS: E13 'over' reads room under a finished season's last row (spacer > 1 against the floating tab bar); Android passes. L51, TeamStation issue 532: settle app vs spec from the page's bottom inset on iOS 26 and 27",
         "since": "2026-12-04",
         "scenarios": [
           "drag-from-anchor"
@@ -19812,7 +19686,7 @@
       "manual": false,
       "sendsNoMail": true,
       "quarantine": {
-        "reason": "drag-from-anchor never passed on iOS: E13 'over' reads room under a finished season's last row (spacer > 1 against the floating tab bar); Android passes. L51: settle app vs spec from the page's bottom inset on iOS 26 and 27",
+        "reason": "drag-from-anchor never passed on iOS: E13 'over' reads room under a finished season's last row (spacer > 1 against the floating tab bar); Android passes. L51, TeamStation issue 532: settle app vs spec from the page's bottom inset on iOS 26 and 27",
         "since": "2026-12-04",
         "scenarios": [
           "drag-from-anchor"
@@ -19882,7 +19756,7 @@
       "manual": false,
       "sendsNoMail": true,
       "quarantine": {
-        "reason": "drag-from-anchor never passed on iOS: E13 'over' reads room under a finished season's last row (spacer > 1 against the floating tab bar); Android passes. L51: settle app vs spec from the page's bottom inset on iOS 26 and 27",
+        "reason": "drag-from-anchor never passed on iOS: E13 'over' reads room under a finished season's last row (spacer > 1 against the floating tab bar); Android passes. L51, TeamStation issue 532: settle app vs spec from the page's bottom inset on iOS 26 and 27",
         "since": "2026-12-04",
         "scenarios": [
           "drag-from-anchor"

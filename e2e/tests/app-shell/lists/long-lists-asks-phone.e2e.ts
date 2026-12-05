@@ -175,6 +175,14 @@ async function umpireNotifications(ctx: HarnessContext): Promise<void> {
   const world = await ctx.fixture('long-lists')
   const phone = await openPhone(ctx)
   const { m, platform } = phone
+  // The app asks only while notifications are undecided, and an Android
+  // phone keeps an earlier run's answer: the permission is taken back first.
+  if (phone.android)
+    await m.launchApp({
+      appId: phone.appId,
+      stopApp: true,
+      permissions: { notifications: 'unset' }
+    })
   await signInPerson(ctx, phone)
   const league = world.ids.league
   const api = await personApi(ctx.stack.origin, world.accounts.person)
@@ -336,12 +344,6 @@ export default defineHarness({
   faults: ['api-500', 'wrong-data', 'not-saved'],
   manual: false,
   sendsNoMail: true,
-  quarantine: {
-    reason:
-      'umpire-notifications on Android: device permission state: POST_NOTIFICATIONS is already decided on both bench phones (Galaxy S23, Pixel 8), so the app never shows its ask; a follow-up resets the permission before launch',
-    since: '2026-12-04',
-    scenarios: ['umpire-notifications']
-  },
   scenarios: {
     'rsvp-ask': rsvpAsk,
     'umpire-notifications': umpireNotifications

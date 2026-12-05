@@ -238,6 +238,147 @@ export function pillsTop(nodes: ViewNode[]): number {
   return past.bounds.y
 }
 
+const MONTHS = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec'
+]
+
+/** Whether `inner` lies wholly in `outer`, a point either way. */
+const inBox = (outer: Bounds, inner: Bounds): boolean =>
+  inner.x >= outer.x - 1 &&
+  inner.y >= outer.y - 1 &&
+  inner.x + inner.width <= outer.x + outer.width + 1 &&
+  inner.y + inner.height <= outer.y + outer.height + 1
+
+/**
+ * The latest date the screen's schedule rows draw (each row's
+ * `schedule-date`: its month and its day), as a day count in which a month
+ * before `fromMonth` (0 to 11, this month) is next year's, as an upcoming
+ * list's is; -Infinity with none drawn.
+ */
+export function lastDay(nodes: ViewNode[], fromMonth: number): number {
+  let latest = -Infinity
+  for (const box of nodes) {
+    if (box.id !== 'schedule-date' || box.bounds == null) continue
+    const texts = nodes
+      .filter(node => node.bounds != null && inBox(box.bounds!, node.bounds))
+      .map(node => (node.text ?? '').trim())
+    const month = texts
+      .map(text => MONTHS.indexOf(text))
+      .find(index => index >= 0)
+    const day = texts.find(text => /^\d{1,2}$/.test(text))
+    if (month == null || day == null) continue
+    const ahead = month < fromMonth ? month + 12 : month
+    latest = Math.max(latest, ahead * 32 + Number(day))
+  }
+  return latest
+}
+
+/** The schedule rows on the screen, by label, where the screen shows a label once. */
+function rowsOnScreen(nodes: ViewNode[]): Map<string, Bounds> {
+  const screen = screenOf(nodes)
+  const seen = new Map<string, Bounds | undefined>()
+  for (const node of nodes) {
+    const b = node.bounds
+    if (node.id !== 'schedule-display-row' || b == null || node.text == null)
+      continue
+    // Legend List parks the containers it isn't using off the screen.
+    if (b.y + b.height <= screen.y || b.y >= screen.y + screen.height) continue
+    seen.set(node.text, seen.has(node.text) ? undefined : b)
+  }
+  const once = new Map<string, Bounds>()
+  for (const [text, b] of seen) if (b != null) once.set(text, b)
+  return once
+}
+
+/** The tallest schedule row on the screen; 0 with none. */
+export function tallestRow(nodes: ViewNode[]): number {
+  return Math.max(0, ...[...rowsOnScreen(nodes).values()].map(b => b.height))
+}
+
+/**
+ * How far the list's failed end ("Could not load more" and its Retry, in a
+ * box an iPhone lists without their texts) reaches below the last schedule
+ * row on the screen; nothing without one.
+ */
+export function footerHeight(nodes: ViewNode[]): number | undefined {
+  const end = nodes.find(
+    node => node.id === 'paged-list-end-failed' && node.bounds != null
+  )?.bounds
+  const rows = [...rowsOnScreen(nodes).values()]
+  if (end == null || rows.length === 0) return undefined
+  return end.y + end.height - Math.max(...rows.map(b => b.y + b.height))
+}
+
+/**
+ * How far the schedule rows on the screen moved from `before` to `after`,
+ * down positive: the middle of the moves of the rows shown once on both.
+ * Nothing when no row is.
+ */
+export function rowShift(
+  before: ViewNode[],
+  after: ViewNode[]
+): number | undefined {
+  const then = rowsOnScreen(before)
+  const moves: number[] = []
+  for (const [text, b] of rowsOnScreen(after)) {
+    const was = then.get(text)
+    if (was != null) moves.push(b.y - was.y)
+  }
+  if (moves.length === 0) return undefined
+  moves.sort((a, b) => a - b)
+  return moves[Math.floor(moves.length / 2)]
+}
+
+/**
+ * Whether a scroll from `before` to `after` went past the stored page's
+ * end, `storedEnd`, where an iPhone's tree dates no row and lists Legend
+ * List's whole pool of them: the rows rose by more than a row, and the row
+ * last on the screen is one the stored end did not show. A footer that grows
+ * when the network is back raises the same rows, with the stored page's last
+ * still last.
+ */
+export function movedPast(
+  storedEnd: ViewNode[],
+  before: ViewNode[],
+  after: ViewNode[]
+): boolean {
+  const shown = rowsOnScreen(after)
+  const shift = rowShift(before, after)
+  if (shift == null || shift >= -tallestRow(after)) return false
+  let last: string | undefined
+  let lowest = -Infinity
+  for (const [text, b] of shown)
+    if (b.y > lowest) {
+      lowest = b.y
+      last = text
+    }
+  return last != null && !rowsOnScreen(storedEnd).has(last)
+}
+
+/**
+ * Whether the screen draws a row dated after `storedLast` (a `lastDay`), the
+ * last a stored page held: one a read after it brought. First-page rows that
+ * a collapsing footer uncovers are not.
+ */
+export function pastStored(
+  nodes: ViewNode[],
+  fromMonth: number,
+  storedLast: number
+): boolean {
+  return lastDay(nodes, fromMonth) > storedLast
+}
+
 /** Games with no seeded place of their own, standing just before `place`. */
 export interface Tie {
   place: number

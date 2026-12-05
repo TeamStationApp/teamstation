@@ -517,10 +517,12 @@ async function settingsSwap(ctx: HarnessContext): Promise<void> {
   await p.tap(`Withdraw ${hawks}`)
   await p.tap('Confirm withdrawal', false)
   await p.show('Game changes saved')
+  // The notice animates out on its own, so what the checkpoint reads is the
+  // game's page that Game Settings goes back to, which stays.
   await ctx.checkpoint(
     'withdrawn',
     {
-      expect: [{ text: 'Game changes saved' }],
+      expect: [{ id: 'event-hero' }],
       readBack: async () => {
         expect(
           (await inspect(ctx, ids)).games.find(
@@ -574,12 +576,6 @@ export default defineHarness({
   faults: ['api-500', 'api-hang', 'wrong-data', 'not-saved', 'app-crash'],
   manual: false,
   sendsNoMail: true,
-  quarantine: {
-    reason:
-      'settings-swap on iOS: rig race: the withdrawn checkpoint re-reads a transient notice after it animates out (iOS 26.5.2); passes on iOS 27.2 and Android. L50: the checkpoint will expect a persistent element',
-    since: '2026-12-04',
-    scenarios: ['settings-swap']
-  },
   scenarios: {
     'home-shell': homeShell,
     'gear-management': gearManagement,
