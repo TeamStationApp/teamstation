@@ -207,7 +207,7 @@ export function registerLeagueAssessmentRoutes(
     withAsync(async (req, res) => {
       const { actor, leagueId, id } = ctx(req)
       const results = await readAssessmentResults(db, actor, leagueId, id)
-      if (req.query.format === 'csv') {
+      if (req.query.format === 'csv' || req.query.format === 'csv-json') {
         if (!results.assessment.canAdmin)
           throw forbidden(
             'Only the league administrator can export these results'
@@ -217,16 +217,13 @@ export function registerLeagueAssessmentRoutes(
           column == null ? undefined : Array.isArray(column) ? column : [column]
         if (columns?.some(value => typeof value !== 'string') === true)
           throw badRequest('Invalid result column')
-        res
-          .attachment('assessment-results.csv')
-          .type('text/csv')
-          .send(
-            assessmentCsv(
-              results,
-              exportOptions(req),
-              columns as string[] | undefined
-            )
-          )
+        const csv = assessmentCsv(
+          results,
+          exportOptions(req),
+          columns as string[] | undefined
+        )
+        if (req.query.format === 'csv-json') res.json({ csv })
+        else res.attachment('assessment-results.csv').type('text/csv').send(csv)
       } else {
         if (req.query.format != null && req.query.format !== 'json')
           throw badRequest('Choose JSON or CSV')

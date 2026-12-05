@@ -80,6 +80,7 @@ import {
 } from './groupLinks'
 import { asGuests } from './guests'
 import { asCount, asCurrentPlay, asGumboPlay, asIsoTime } from './gumboPlay'
+import { leagueAssessmentClient } from './leagueAssessmentClient'
 import {
   asLeagueFieldWindows,
   type LeagueFieldWindows
@@ -4476,6 +4477,7 @@ function leagueHoursPath(leagueId: string, fieldId: string): string {
 }
 
 export class TeamStationClient {
+  readonly assessments = leagueAssessmentClient(this.request.bind(this))
   private readonly statisticsRequests = new Map<
     string,
     Promise<GameStatistics>
