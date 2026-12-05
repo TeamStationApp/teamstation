@@ -13768,6 +13768,276 @@
       "file": "e2e/tests/assistant/chat/weekly-usage.e2e.ts"
     },
     {
+      "id": "league/assessments/enrollment#review-two-batches",
+      "title": "Tess maps an attached registration, reviews two batches and enrolls players without changing rosters",
+      "kind": "integration",
+      "covers": [
+        "src/server/assessments/enrollment.ts",
+        "src/server/tess/**",
+        "src/common/assessmentEnrollment.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "umpire-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [
+        "real-model"
+      ],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0.15,
+      "minutes": 4,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "league/assessments/enrollment",
+      "file": "e2e/tests/league/assessments/enrollment.integration.ts"
+    },
+    {
+      "id": "league/assessments/field-entry#phone-width-field",
+      "title": "An assigned assessor records a rating and multiline note and reads the authored result",
+      "kind": "e2e",
+      "covers": [
+        "src/app/assessments/AssessmentEntry.tsx",
+        "src/app/assessments/AssessmentWheel.tsx",
+        "src/app/assessments/AssessorSheet.tsx",
+        "src/server/assessments/service.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "umpire-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "assessor",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "assessor",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-android",
+        "teamstation-ios"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "league/assessments/field-entry",
+      "file": "e2e/tests/league/assessments/field-entry.e2e.ts"
+    },
+    {
+      "id": "league/assessments/field-entry#rate-and-reopen",
+      "title": "An assigned assessor records a rating and multiline note and reads the authored result",
+      "kind": "e2e",
+      "covers": [
+        "src/app/assessments/AssessmentEntry.tsx",
+        "src/app/assessments/AssessmentWheel.tsx",
+        "src/app/assessments/AssessorSheet.tsx",
+        "src/server/assessments/service.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "umpire-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "assessor",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "assessor",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-android",
+        "teamstation-ios"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "league/assessments/field-entry",
+      "file": "e2e/tests/league/assessments/field-entry.e2e.ts"
+    },
+    {
+      "id": "league/draft/native-publication#manager-to-family",
+      "title": "On a phone the league admin imports two sources, the designated head coach confirms the pick, and the guardian receives the separately published placement",
+      "kind": "e2e",
+      "covers": [
+        "src/app/drafts/LeagueDraftScreen.tsx",
+        "src/app/drafts/DraftImports.tsx",
+        "src/app/drafts/DraftPublication.tsx",
+        "src/server/drafts/publication.ts",
+        "src/server/drafts/turns.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "umpire-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 7,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "league/draft/native-publication",
+      "file": "e2e/tests/league/draft/native-publication.e2e.ts"
+    },
+    {
+      "id": "league/draft/publish#live-source-and-close",
+      "title": "A league imports overlapping tryout days and a team manager confirms the pick before separate roster publication and family notification",
+      "kind": "e2e",
+      "covers": [
+        "src/app/drafts/LeagueDraftScreen.tsx",
+        "src/app/drafts/DraftImports.tsx",
+        "src/app/drafts/DraftPublication.tsx",
+        "src/server/drafts/publication.ts",
+        "src/server/drafts/turns.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "umpire-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "league/draft/publish",
+      "file": "e2e/tests/league/draft/publish.e2e.ts"
+    },
+    {
+      "id": "league/draft/publish#manager-to-family",
+      "title": "A league imports overlapping tryout days and a team manager confirms the pick before separate roster publication and family notification",
+      "kind": "e2e",
+      "covers": [
+        "src/app/drafts/LeagueDraftScreen.tsx",
+        "src/app/drafts/DraftImports.tsx",
+        "src/app/drafts/DraftPublication.tsx",
+        "src/server/drafts/publication.ts",
+        "src/server/drafts/turns.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "umpire-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "league/draft/publish",
+      "file": "e2e/tests/league/draft/publish.e2e.ts"
+    },
+    {
       "id": "messaging/age-gate/apple-answers#adult-no-modal",
       "title": "On an iPhone, Apple’s age answer shows the under-13 notice, narrows the modal to 13 to 15, or opens chat for an adult",
       "kind": "e2e",

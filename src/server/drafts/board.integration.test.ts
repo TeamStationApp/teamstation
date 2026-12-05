@@ -1,6 +1,8 @@
 import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 
+import { TeamStationClient } from '../../common/api'
+import type { RatingDefinition } from '../../common/assessmentRubric'
 import { userIdOfGumbo } from '../../common/userId'
 import {
   actor,
@@ -61,6 +63,7 @@ describe('current assessment results in a separate draft pool', function () {
           rubric: JSON.stringify([
             {
               id: 'arm',
+              origin: 'shared-arm',
               letter: 'A',
               name: 'Arm',
               type: 'integer',
@@ -216,9 +219,134 @@ describe('current assessment results in a separate draft pool', function () {
     await edit({ action: 'removePlayer', userId: p })
     expect((await board(admin)).players).deep.eq([])
   })
+  it('groups only real setup copies when independent clients reuse a rating ID', async () => {
+    const client = new TeamStationClient({
+      baseUrl: f.h.origin + '/api/v1',
+      token: f.h.tokens.get(101)
+    })
+    const league = f.leagueA
+    const first = 'original'
+    const copy = 'copy'
+    const independent = 'independent'
+    const field: RatingDefinition = {
+      id: 'skill',
+      letter: 'A',
+      name: 'Speed',
+      description: '',
+      type: 'integer',
+      minimum: 0,
+      maximum: 5
+    }
+    await client.assessments.create(league, { id: first, name: 'First' })
+    await client.assessments.rubric(league, first, {
+      version: 0,
+      ratings: [field]
+    })
+    const storedField = async (day: string): Promise<RatingDefinition> =>
+      (
+        await f.h.db
+          .selectFrom('league_assessments')
+          .select('rubric')
+          .where('id', '=', day)
+          .executeTakeFirstOrThrow()
+      ).rubric[0]
+    const original = await storedField(first)
+    expect(original.origin).a('string')
+    await client.assessments.create(league, {
+      id: independent,
+      name: 'Independent'
+    })
+    await client.assessments.rubric(league, independent, {
+      version: 0,
+      ratings: [original]
+    })
+    const separate = await storedField(independent)
+    expect(separate.origin).a('string').and.not.eq(original.origin)
+    await client.assessments.create(league, {
+      id: copy,
+      name: 'Copy',
+      copyFrom: first
+    })
+    await client.assessments.rubric(league, copy, {
+      version: 0,
+      ratings: [{ ...separate, name: 'Sprint' }]
+    })
+    expect((await storedField(copy)).origin).eq(original.origin)
+    // Reusing a removed field ID starts a new origin, even with the former row as input.
+    await client.assessments.rubric(league, independent, {
+      version: 1,
+      ratings: []
+    })
+    await client.assessments.rubric(league, independent, {
+      version: 2,
+      ratings: [separate]
+    })
+    expect((await storedField(independent)).origin).not.oneOf([
+      original.origin,
+      separate.origin
+    ])
+    const assessmentIds = [copy, first, independent]
+    for (const day of assessmentIds) {
+      const current = await client.assessments.detail(league, day)
+      const added = await client.assessments.participant(
+        league,
+        day,
+        'players',
+        p,
+        false,
+        { version: current.version, number: 12 }
+      )
+      await client.assessments.update(league, day, {
+        version: added.version,
+        state: 'open'
+      })
+    }
+    const preview = await client.drafts.importPreview(league, id, assessmentIds)
+    const metricGroups = (metrics: typeof preview.metrics): string[][] =>
+      metrics
+        .map(metric => metric.sources.map(source => source.assessmentId).sort())
+        .sort((left, right) => left[0].localeCompare(right[0]))
+    expect(metricGroups(preview.metrics)).deep.eq([
+      [copy, first],
+      [independent]
+    ])
+    const fields = preview.metrics.flatMap(metric => metric.sources)
+    const reviewed = (day: string): string | undefined =>
+      fields.find(s => s.assessmentId === day)?.definitionKey
+    expect(reviewed(copy)).a('string').and.eq(reviewed(first))
+    expect(reviewed(independent)).a('string').and.not.eq(reviewed(first))
+    const imported = await client.drafts.setup(league, id, version, 'import', {
+      assessmentIds,
+      playerIds: [p],
+      sourceVersions: Object.fromEntries(
+        preview.sources.map(day => [day.id, day.version])
+      )
+    })
+    expect(
+      metricGroups((await client.drafts.board(league, id)).metrics)
+    ).deep.eq(metricGroups(preview.metrics))
+    await client.drafts.setup(league, id, imported.version, 'mappings', {
+      mappings: [
+        {
+          assessmentId: independent,
+          ratingId: field.id,
+          targetAssessmentId: first,
+          targetRatingId: field.id,
+          sourceDefinition: reviewed(independent),
+          targetDefinition: reviewed(first)
+        }
+      ]
+    })
+    const mapped = await client.drafts.board(league, id)
+    expect(metricGroups(mapped.metrics)).deep.eq([
+      [copy, independent, first].sort()
+    ])
+    expect(mapped.mappingWarnings).deep.eq([])
+  })
   it('keeps a board readable when an editable source changes, repairs the mapping and prunes links on removal', async () => {
     const arm = {
       id: 'arm',
+      origin: 'shared-arm',
       letter: 'A',
       name: 'Arm',
       type: 'integer',
@@ -226,7 +354,13 @@ describe('current assessment results in a separate draft pool', function () {
       minimum: 0,
       maximum: 5
     }
-    const throwRating = { ...arm, id: 'throw', letter: 'B', name: 'Throw' }
+    const throwRating = {
+      ...arm,
+      origin: 'independent-throw',
+      id: 'throw',
+      letter: 'B',
+      name: 'Throw'
+    }
     const source = async (maximum: number): Promise<void> => {
       await f.h.db
         .updateTable('league_assessments')
@@ -256,7 +390,11 @@ describe('current assessment results in a separate draft pool', function () {
       }
     ]
     await edit({ action: 'mappings', mappings })
-    const review = (await board(admin)).mappings
+    const client = new TeamStationClient({
+      baseUrl: f.h.origin + '/api/v1',
+      token: f.h.tokens.get(101)
+    })
+    const review = (await client.drafts.board(f.leagueA, id)).mappings
     expect(review[0].sourceDefinition).a('string')
     expect(review[0].targetDefinition).a('string')
     // Changing only the manually mapped source must separate it even when there is no name or column collision.
@@ -266,7 +404,7 @@ describe('current assessment results in a separate draft pool', function () {
       .set({ rubric: JSON.stringify([{ ...arm, maximum: 10 }, changedThrow]) })
       .where('id', '=', 'sunday')
       .execute()
-    const changedSource = await board(admin)
+    const changedSource = await client.drafts.board(f.leagueA, id)
     expect(changedSource.mappingWarnings).deep.eq([
       'sunday: review the mapping for Throw'
     ])
@@ -450,6 +588,21 @@ describe('current assessment results in a separate draft pool', function () {
       value: 2,
       contributors: 2
     })
+    const linked = b.players.find(r => r.userId === p)!
+    const adminLink = (await board(admin)).players.find(r => r.userId === p)!
+    expect(
+      adminLink.sources.map(s => s.observations[0].scores.arm.value)
+    ).deep.eq([4, 0])
+    const unrelated = await board(actor(104)).then(
+      () => null,
+      (error: unknown) => error
+    )
+    expect(unrelated).to.have.property('code', 'notFound')
+    expect(linked.sources.map(s => s.state)).deep.eq(['open', 'open'])
+    expect(linked.sources.map(s => s.observations[0].scores.arm.value)).deep.eq(
+      [4, 0]
+    )
+    expect(linked.sources[0].observations[0].assessorId).eq(assessor)
     const manual = b.players.find(r => r.userId !== p)!
     expect(manual.combined[metric].value).eq(null)
     version = (
@@ -492,6 +645,10 @@ describe('current assessment results in a separate draft pool', function () {
       .execute()
     const final = await board()
     expect(final.editableSources).deep.eq([])
+    const sources = final.players.find(r => r.userId === p)!.sources
+    expect(sources.map(s => s.state)).deep.eq(['closed', 'closed'])
+    expect(sources.map(s => s.observations[0].included)).deep.eq([false, true])
+    expect(sources.map(s => s.observations[0].scores.arm.value)).deep.eq([4, 2])
     expect(final.picks.map(s => s.playerId)).deep.eq([p])
     expect(final.state).eq('live')
     expect(

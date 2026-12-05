@@ -133,8 +133,11 @@ async function followedGroups(
   return new Set(rows.map(row => `${row.group_type}:${row.group_id}`))
 }
 
-/** The groups of these the reader follows, and their associations lines. */
-async function groupFacts(
+/**
+ * The groups of these the reader follows, and their associations lines.
+ * Draft setup's team search reads its rows' lines with it too.
+ */
+export async function groupFacts(
   db: Kysely<Database>,
   actor: Actor | null,
   groups: GroupCandidate[]
@@ -245,7 +248,7 @@ async function associationsOf(
 }
 
 /** A group's city as its pill reads: `City, AB`; null with no city. */
-function cityLineOf(group: GroupCandidate): string | null {
+export function cityLineOf(group: GroupCandidate): string | null {
   const [city, region, country] = group.place
   if (city == null || city === '') return null
   return placeLabel({
