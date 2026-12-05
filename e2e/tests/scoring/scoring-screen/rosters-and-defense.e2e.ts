@@ -1104,7 +1104,7 @@ it('shows one lineup insertion line and numbered themed rows before dropping', a
     }))
     expect(alignment.child).closeTo(alignment.parent, 1)
   } catch (error) {
-    const directory = artifactDir() ?? artifactDir()
+    const directory = artifactDir()
     await mkdir(directory, { recursive: true })
     const stem = join(directory, `roster-insertion-failure-${Date.now()}`)
     const detail = await page.evaluate(() => ({

@@ -698,6 +698,12 @@ describe('webScoring', function () {
       'evalBrowserScript'
     ])
       expect(names).includes(name)
+    // Clearing a field sends maestro-d's own key name, as every key does.
+    const keys = f.calls
+      .filter(([name]) => name === 'pressKey')
+      .map(([, options]) => (options as { key: string }).key)
+    expect(keys).includes('backspace')
+    expect(keys).not.includes('Backspace')
   })
 
   it('holds a press between commands when maestro-d can, so the page is read mid-drag', async function () {
@@ -769,6 +775,30 @@ describe('webScoring', function () {
     expect(unheld(new Error('COMMAND_FAILED: a press is already held'))).equals(
       false
     )
+  })
+  it('fails a click that found nothing visible to press', async function () {
+    let pressed = 0
+    // The DOM's own visibility check passed, but no handle is visible now.
+    const page: any = {
+      $: async () => null,
+      waitForFunction: async () => undefined,
+      $$: async () => [
+        {
+          isVisible: async () => false,
+          asLocator: () => ({
+            click: async () => {
+              pressed++
+            }
+          })
+        }
+      ]
+    }
+    const error = await click(page, 'Ball').then(
+      () => undefined,
+      (e: unknown) => e
+    )
+    expect(String(error)).includes('nothing visible to press for Ball')
+    expect(pressed).equals(0)
   })
   it('drives the scoring screen’s steps', async function () {
     const f = fixture({ value: 'null', answers: { evaluate: true } })

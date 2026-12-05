@@ -947,7 +947,7 @@ export function scoringPage(
       await found!.evaluate((node: Element) => {
         ;(node as HTMLInputElement).select()
       })
-      if (value === '') await m.pressKey({ key: 'Backspace' })
+      if (value === '') await m.pressKey({ key: keyName('Backspace') })
       else await m.inputText({ text: value })
     }
   })
@@ -1382,8 +1382,9 @@ export async function click(page: Page, label: string): Promise<void> {
       await match.asLocator().click()
       // Let the sheet transition finish before targeting its next control.
       await sleep(350)
-      break
+      return
     }
+    throw new Error(`nothing visible to press for ${label}`)
   })
   if (opening) await page.waitForSelector('[aria-label="First Name"]')
 }
