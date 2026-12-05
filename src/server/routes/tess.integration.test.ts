@@ -15,6 +15,7 @@ import {
 import { HttpError } from '../../common/errors'
 import { userIdOfGumbo } from '../../common/userId'
 import { sseOf, streamEvents } from '../../test/anthropicStream'
+import { tessEnrollmentJourney } from '../../test/tessEnrollmentJourney'
 import {
   callTools,
   readTurnStream,
@@ -75,6 +76,139 @@ describe("Tess's routes", function () {
       baseUrl: `${w.h.origin}/api/v1`,
       token: w.h.tokens.get(gumbo)
     })
+
+  it('reviews an attachment through two conversation turns and enrolls only each confirmed registration', async () => {
+    const leagueId = 'enrollment-league'
+    const assessmentId = 'enrollment-day'
+    const user = w.userId(101)
+    await w.h.db
+      .insertInto('leagues')
+      .values({ id: leagueId, name: 'Spring league' })
+      .execute()
+    await w.h.db
+      .insertInto('scope_roles')
+      .values({
+        id: 'registration-admin',
+        user_id: user,
+        role: 'admin',
+        scope_type: 'league',
+        scope_id: leagueId,
+        granted_by: user
+      })
+      .execute()
+    await client().assessments.create(leagueId, {
+      id: assessmentId,
+      name: 'Spring registration'
+    })
+    const path =
+      '/leagues/' +
+      leagueId +
+      '/assessments/' +
+      assessmentId +
+      '/enrollment/commit'
+    let table = ''
+    for (const offset of [0, 1]) {
+      w.model.reply(
+        body => {
+          const messages = body.messages as Array<{
+            content: Array<{ type: string; text?: string }>
+          }>
+          const attachment = messages
+            .flatMap(m => m.content)
+            .find(
+              b =>
+                b.text?.startsWith('Attachment Spring registrations.json') ===
+                true
+            )
+          if (attachment?.text != null)
+            table = attachment.text.slice(attachment.text.indexOf('\n') + 1)
+          expect(table).includes('"Bib"')
+          expect(
+            body.tools.map((tool: { name: string }) => tool.name)
+          ).includes('read_registration_rows')
+          return callTools([
+            {
+              name: 'read_registration_rows',
+              input: { text: table, offset, limit: 1 }
+            }
+          ])
+        },
+        body => {
+          const page = JSON.parse(body.messages.at(-1).content[0].content) as {
+            columns: string[]
+            rows: Array<{ position: number; cells: string[] }>
+          }
+          const [row] = page.rows
+          const get = (key: string): string =>
+            row.cells[page.columns.indexOf(key)]
+          return callTools([
+            {
+              name: 'preview_assessment_enrollment',
+              input: {
+                leagueId,
+                assessmentId,
+                rows: [
+                  {
+                    rowKey: String(row.position),
+                    firstName: get('Given'),
+                    lastName: get('Family'),
+                    number: Number(get('Bib'))
+                  }
+                ]
+              }
+            }
+          ])
+        },
+        body => {
+          const text = String(body.messages.at(-1).content[0].content)
+          expect(text).match(/^HTTP 200\n/)
+          const [row] = JSON.parse(text.slice(text.indexOf('\n') + 1))
+            .rows as Array<{
+            firstName: string
+            lastName: string
+            review: string
+          }>
+          expect(row.review).to.have.length.greaterThan(0)
+          return callTools([
+            {
+              name: 'confirmChange',
+              input: {
+                method: 'POST',
+                path,
+                summary: 'Enroll ' + row.firstName + ' ' + row.lastName,
+                details: { Player: row.firstName + ' ' + row.lastName },
+                body: {
+                  key: 'enroll-batch-' + offset,
+                  rows: [{ ...row, action: 'create' }]
+                }
+              }
+            }
+          ])
+        },
+        say('Review this registration before confirming.'),
+        say('That registration is complete.')
+      )
+    }
+    const ids = await tessEnrollmentJourney(client(), leagueId, assessmentId)
+    expect(
+      await w.h.db
+        .selectFrom('users')
+        .select(['first_name', 'last_name'])
+        .where('id', 'in', ids)
+        .orderBy('first_name')
+        .execute()
+    ).deep.eq([
+      { first_name: 'Satchel', last_name: 'Paige' },
+      { first_name: 'Willie', last_name: 'Stargell' }
+    ])
+    expect(
+      await w.h.db
+        .selectFrom('memberships')
+        .select('id')
+        .where('user_id', 'in', ids)
+        .execute()
+    ).deep.eq([])
+  })
 
   it('needs a session on every route', async () => {
     for (const [method, path] of [

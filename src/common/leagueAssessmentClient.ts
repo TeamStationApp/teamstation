@@ -135,30 +135,6 @@ const record = (league: string, id: string): string =>
 // eslint-disable-next-line @typescript-eslint/explicit-function-return-type
 export function leagueAssessmentClient(request: Request) {
   return {
-    drafts: async (league: string) =>
-      await request(
-        'GET',
-        '/leagues/' + enc(league) + '/drafts',
-        asObject({
-          canAdmin: asBoolean,
-          drafts: asArray(
-            asObject({
-              id: asString,
-              leagueId: asString,
-              name: asString,
-              seasonId: asString,
-              state: asLiteral(
-                'setup',
-                'live',
-                'paused',
-                'finished',
-                'published'
-              ),
-              version: asNumber
-            })
-          )
-        })
-      ),
     list: async (
       league: string
     ): Promise<{ canAdmin: boolean; assessments: AssessmentSummary[] }> =>

@@ -3002,6 +3002,10 @@ function Shell(props: AppProps): React.ReactElement {
           push({ name: 'leagueDrafts', leagueId: top.leagueId, recordId })
         }}
         onBack={pop}
+        userId={signedInAs ?? ''}
+        onAssessment={recordId => {
+          push({ name: 'leagueAssessments', leagueId: top.leagueId, recordId })
+        }}
       />
     ) : top.name === 'autoScheduler' ? (
       <AutoSchedulerScreen
@@ -4765,7 +4769,21 @@ function stackFor(route: Route): Partial<Record<NavTabId, Pushed[]>> {
                 name: 'leagueAssessments' as const,
                 leagueId: route.leagueId,
                 recordId: route.recordId
-              }
+              },
+              // An Add screen opens from its list.
+              ...(route.page === 'playersAdd' || route.page === 'assessorsAdd'
+                ? [
+                    {
+                      name: 'leagueAssessments' as const,
+                      leagueId: route.leagueId,
+                      recordId: route.recordId,
+                      page:
+                        route.page === 'playersAdd'
+                          ? ('players' as const)
+                          : ('assessors' as const)
+                    }
+                  ]
+                : [])
             ]
           : []),
         route

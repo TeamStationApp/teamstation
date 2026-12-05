@@ -9,7 +9,6 @@ import { afterEach, beforeEach, describe, it } from 'mocha'
 import type { RatingDefinition } from '../../common/assessmentRubric'
 import type { AssessmentResults } from '../../common/leagueAssessments'
 import { type QueryStep, withQueryReplies } from '../../test/queryReplies'
-import * as access from '../access'
 import type { Database } from '../db/database'
 import * as rights from '../groups/rights'
 import { registerLeagueAssessmentRoutes } from '../routes/leagueAssessments'
@@ -42,6 +41,10 @@ const ratings: RatingDefinition[] = [
     type: 'text'
   }
 ]
+const migratedRubric = ratings.map(field => ({
+  ...field,
+  origin: 'legacy:' + JSON.stringify(['spring', field.id])
+}))
 const record = {
   id: 'spring',
   league_id: 'league1',
@@ -104,7 +107,6 @@ async function write(
 }
 describe('assessment API decisions with independent database replies', () => {
   beforeEach(() => {
-    mock.method(access, 'guardedRows', async () => [])
     mock.method(rights, 'currentActor', async () => user)
     mock.method(rights, 'requireGroupAdmin', async () => undefined)
     mock.method(rights, 'canAdminister', async () => true)
@@ -128,12 +130,13 @@ describe('assessment API decisions with independent database replies', () => {
         [
           'insert into "league_assessments"',
           [],
-          q => expect(q.parameters).includes(JSON.stringify(ratings))
+          q =>
+            expect(JSON.parse(String(q.parameters[3]))).deep.eq(migratedRubric)
         ],
         [
           'insert into "assessment_assessors"',
           [],
-          q => expect(q.sql).includes('users.disabled_at is null')
+          q => expect(q.sql).includes('"users"."disabled_at" is null')
         ]
       ],
       async db => {
@@ -161,7 +164,7 @@ describe('assessment API decisions with independent database replies', () => {
       [
         'set "rubric"',
         [],
-        q => expect(q.parameters).includes(JSON.stringify(ratings))
+        q => expect(JSON.parse(String(q.parameters[0]))).deep.eq(migratedRubric)
       ],
       changed
     ])
@@ -213,7 +216,6 @@ describe('assessment API decisions with independent database replies', () => {
           id: alias
         }))
       ],
-      ['own_teams', []],
       selected,
       ['from "assessment_players"', [{ user_id: 'before', number: 9 }]]
     ]
@@ -239,6 +241,102 @@ describe('assessment API decisions with independent database replies', () => {
     ])
   })
 
+  it('numbers only unnumbered players, in last-name order, with the lowest free numbers, and counts them', async () => {
+    const numbers: unknown[][] = []
+    const update = (id: string): QueryStep => [
+      'update "assessment_players"',
+      [],
+      q => {
+        expect(q.parameters).includes(id)
+        numbers.push([id, q.parameters[0]])
+      }
+    ]
+    await write(
+      'POST',
+      '/numbering',
+      { version: 5 },
+      [
+        lock,
+        row,
+        [
+          'from "assessment_players" as "p"',
+          [
+            { user_id: 'aaron', number: null },
+            { user_id: 'banks', number: 2 },
+            { user_id: 'clemente', number: null },
+            { user_id: 'dawson', number: null }
+          ],
+          q =>
+            expect(q.sql).includes(
+              'order by "users"."last_name", "users"."first_name", "p"."user_id"'
+            )
+        ],
+        update('aaron'),
+        update('clemente'),
+        update('dawson'),
+        changed
+      ],
+      { version: 6, numbered: 3 }
+    )
+    expect(numbers).deep.eq([
+      ['aaron', 1],
+      ['clemente', 3],
+      ['dawson', 4]
+    ])
+    await write(
+      'POST',
+      '/numbering',
+      { version: 5 },
+      [
+        lock,
+        row,
+        [
+          'from "assessment_players" as "p"',
+          [
+            { user_id: 'aaron', number: 1 },
+            { user_id: 'banks', number: 2 }
+          ]
+        ],
+        changed
+      ],
+      { version: 6, numbered: 0 }
+    )
+  })
+
+  it('deletes a removed player’s entries only when asked, and never an assessor’s', async () => {
+    await write(
+      'DELETE',
+      '/players/runner',
+      { version: 5, discardEntries: true },
+      [
+        lock,
+        row,
+        [
+          'delete from "assessment_entries"',
+          [],
+          q => expect(q.sql).includes('"player_id" =')
+        ],
+        ['delete from "assessment_inclusions"', []],
+        ['delete from "assessment_players"', []],
+        changed
+      ]
+    )
+    for (const [method, table, flag] of [
+      ['DELETE', 'assessors', true],
+      ['PUT', 'players', true],
+      ['DELETE', 'players', 'yes']
+    ] as const)
+      await withQueryReplies([], async db => {
+        await assert.rejects(
+          request(db, method, url + '/' + table + '/runner', {
+            version: 5,
+            discardEntries: flag
+          }),
+          /discard/
+        )
+      })
+  })
+
   it('verifies candidates, preserves occupied numbers and removes unused registrations', async () => {
     await write('PUT', '/assessors/new', { version: 5 }, [
       lock,
@@ -254,34 +352,16 @@ describe('assessment API decisions with independent database replies', () => {
         'with recursive up',
         [{ start: 'runner', survivor: 'runner', id: 'runner' }]
       ],
-      ['own_teams', []],
       [
         'from "users"',
         [{ id: 'runner' }],
-        q => expect(q.sql).includes('m.is_player')
+        q => expect(q.sql).includes('league_pool_identities')
       ],
       ['from "assessment_players"', []],
       [
         'insert into "assessment_players"',
         [],
         q => expect(q.parameters).includes(1)
-      ],
-      changed
-    ])
-    await write('POST', '/numbering', { version: 5 }, [
-      lock,
-      row,
-      [
-        'from "assessment_players"',
-        [
-          { user_id: 'runner', number: null },
-          { user_id: 'other', number: 1 }
-        ]
-      ],
-      [
-        'update "assessment_players"',
-        [],
-        q => expect(q.parameters).includes(2)
       ],
       changed
     ])
