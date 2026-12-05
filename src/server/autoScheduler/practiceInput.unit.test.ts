@@ -362,7 +362,7 @@ describe('practice preparation calendar', () => {
     await withQueryReplies([['from "season_teams"', []]], async db => {
       await assert.rejects(practiceInput(db, actor, 'L', ['s'], clock), {
         code: 'badRequest',
-        message: 'Choose at most 731 days across the practice blocks'
+        message: 'Choose at most 731 days across the practice date windows'
       })
     })
   })
