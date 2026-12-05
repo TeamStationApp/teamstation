@@ -12,7 +12,11 @@ const rubric = {
     type: 'object',
     required: ['id', 'letter', 'name', 'description', 'type'],
     properties: {
-      id: string,
+      id: {
+        type: 'string',
+        description:
+          'Stable within this assessment. A setup copy retains the field origin; an independent rating with the same ID remains distinct.'
+      },
       letter: { type: 'string', pattern: '^[A-Z]$' },
       name: string,
       description: string,
