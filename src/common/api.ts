@@ -80,6 +80,7 @@ import {
 } from './groupLinks'
 import { asGuests } from './guests'
 import { asCount, asCurrentPlay, asGumboPlay, asIsoTime } from './gumboPlay'
+import { leagueAssessmentClient } from './leagueAssessmentClient'
 import { asLocality, type Locality } from './locality'
 import {
   asNodeAccounts,
@@ -4430,6 +4431,7 @@ export interface SponsorRowInput {
 }
 
 export class TeamStationClient {
+  readonly assessments = leagueAssessmentClient(this.request.bind(this))
   private readonly statisticsRequests = new Map<
     string,
     Promise<GameStatistics>

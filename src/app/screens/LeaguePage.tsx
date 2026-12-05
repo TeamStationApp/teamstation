@@ -44,6 +44,8 @@ export interface LeaguePageProps {
   onSettings: (group: GroupRef) => void
   onLink: (choice: GroupLinkChoice) => void
   onCreateExternal?: (custodian: GroupRef) => void
+  onAssessments?: (league: GroupRef) => void
+  onDrafts?: (league: GroupRef) => void
   /** Opens the league's Auto-Scheduler; offered to its admins. */
   onAutoScheduler?: (league: GroupRef) => void
   /** A player on the People tab, opened on their page. */
@@ -264,6 +266,33 @@ export function LeaguePage(props: LeaguePageProps): React.ReactElement {
                           props.onAutoScheduler?.(league)
                         }}
                       />
+                    </ListCard>
+                  </CardThemeScope>
+                </View>
+              )}
+              {((props.onAssessments != null &&
+                (detail.canOpenAssessments ?? detail.canManage)) ||
+                (props.onDrafts != null &&
+                  (detail.canOpenDrafts ?? detail.canManage))) && (
+                <View style={styles.autoScheduler}>
+                  <CardThemeScope>
+                    <ListCard>
+                      {(detail.canOpenAssessments ?? detail.canManage) &&
+                        props.onAssessments != null && (
+                          <ListRow
+                            title="Player Assessments"
+                            emblemIcon="edit"
+                            onPress={() => props.onAssessments?.(league)}
+                          />
+                        )}
+                      {(detail.canOpenDrafts ?? detail.canManage) &&
+                        props.onDrafts != null && (
+                          <ListRow
+                            title="Draft"
+                            emblemIcon="groups"
+                            onPress={() => props.onDrafts?.(league)}
+                          />
+                        )}
                     </ListCard>
                   </CardThemeScope>
                 </View>
