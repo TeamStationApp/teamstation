@@ -17,7 +17,7 @@ import { holdLiveUser } from './liveUser'
 import type { ImageBlock, TextBlock } from './messagesApi'
 
 /**
- * Files given to Tess: pictures, and CSV, plain text and Markdown. Each is
+ * Files given to Tess: pictures, and CSV, TSV, JSON, plain text and Markdown. Each is
  * uploaded on its own and then named by id in a message, at most five to a
  * message. A picture's bytes must be the picture it says it is, and text must
  * be UTF-8, because the model refuses a request carrying anything else and a
@@ -95,7 +95,7 @@ export async function storeAttachment(
   const classified = tessUploadType(name, body.mediaType)
   if (classified == null)
     throw unsupportedMedia(
-      'Tess takes PNG, JPEG, GIF and WebP pictures, and CSV, plain text and Markdown files'
+      'Tess takes PNG, JPEG, GIF and WebP pictures, and CSV, TSV, JSON, plain text and Markdown files'
     )
   const limit =
     classified.kind === 'image' ? TESS_MAX_IMAGE_BYTES : TESS_MAX_TEXT_BYTES
@@ -223,7 +223,8 @@ export function attachmentBlock(
   row: Pick<
     AttachmentRow,
     'name' | 'media_type' | 'kind' | 'data' | 'description'
-  >
+  > & { id?: string },
+  pageTables = false
 ): ImageBlock | TextBlock {
   if (row.data == null)
     return {
@@ -238,6 +239,16 @@ export function attachmentBlock(
         media_type: row.media_type,
         data: row.data.toString('base64')
       }
+    }
+  if (
+    pageTables &&
+    row.id != null &&
+    row.data.length > 16000 &&
+    /\.(?:csv|tsv|json)$/i.test(row.name)
+  )
+    return {
+      type: 'text',
+      text: `Attachment ${row.name} (${row.media_type}, ${row.data.length} bytes). Read it in pages with read_registration_rows, attachmentId ${row.id}.`
     }
   return {
     type: 'text',
