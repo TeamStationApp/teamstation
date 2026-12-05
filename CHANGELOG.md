@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- fixed: End-to-end sign-ins on phone Safari type a password again when it never reached its field, and slow phones get enough time to type a field key by key
+
 ## 1.5.1 (2026-11-30)
 
 - fixed: Sent and History notification tabs stay responsive on accounts with large histories and retain complete pagination
