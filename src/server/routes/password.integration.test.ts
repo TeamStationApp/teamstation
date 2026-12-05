@@ -213,7 +213,11 @@ describe('password hashing and email-reset HTTP protocol', function () {
     // An updated client's sign-in marks the record canonical and keeps its
     // old costs, salts and digest.
     const markedOld = withNormalizedMark(storedOld)
-    expect(await stored()).equals(markedOld)
+    const storedAfterSignIn = await stored()
+    expect(storedAfterSignIn).equals(markedOld)
+    expect(readPasswordRecord(storedAfterSignIn)?.client.normalized).equals(
+      true
+    )
     for (const patch of [
       { memoryKiB: 19456 },
       { iterations: 5 },
@@ -226,7 +230,7 @@ describe('password hashing and email-reset HTTP protocol', function () {
         clientParameters: { ...testPasswordParameters, ...patch }
       })
       expect(response.status).equals(400)
-      expect(await stored()).equals(markedOld)
+      expect(await stored()).equals(storedAfterSignIn)
     }
     await client.setAccountPassword(
       'new lowercase passphrase',
