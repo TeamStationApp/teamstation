@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- added: League player assessments with shared ratings, assessor notes, per-player inclusion and permanent closure.
 - fixed: Scoring screen: an open outcome or More menu on a phone browser in landscape is no longer covered by the scoring prompt, the switch-hitter hint's OK stays above the prompt, dragging back from the Batter Out submenu to another outcome closes it at once, a slow audio start plays one sound instead of a late burst, VoiceOver reads a history row's title and description as shown, and the tag editor shows its whole error at every text size and says when signing in or waiting would help
 - changed: Test infrastructure: the messaging end-to-end tests run as specs on the test stacks and phones, on Galaxy phones with three-button navigation as well as Pixels and iPhones, and name each scenario they can't run yet by the capability it lacks
 - changed: A page now ends at its last card. On phones it sits one card margin above the floating tab bar instead of far above it, and on every screen size pages no longer add extra space after their content (a game's Info and Box score tabs, the schedule preview, the field manager, sponsor and umpire lists, and grids of videos and games); the space between cards and the controls that float over a page stay where they were
