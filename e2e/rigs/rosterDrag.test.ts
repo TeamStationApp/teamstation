@@ -95,9 +95,29 @@ describe('rosterDrag', () => {
       'a:pointerup:0,20:0',
       'a:mouseup:0,20:0'
     ])
-    // A press ended, the next move goes where the pointer is.
+    // A press ended, the next move goes where the pointer is, with no button held.
     await pointer(m, 'move', { x: 1, y: 1 })
-    expect(events.at(-1)).equals('c:mousemove:1,1:1')
+    expect(events.at(-1)).equals('c:mousemove:1,1:0')
+  })
+
+  it('holds the button only while a press is, not on a move before it', async () => {
+    const { window, events } = page()
+    const m = device(window)
+    await pointer(m, 'move', { x: 3, y: 4 })
+    await pointer(m, 'down', { x: 3, y: 4 })
+    await pointer(m, 'move', { x: 5, y: 4 })
+    await pointer(m, 'up', { x: 5, y: 4 })
+    expect(events).deep.equals([
+      'a:pointermove:3,4:0',
+      'a:mousemove:3,4:0',
+      'a:pointerdown:3,4:1',
+      'a:mousedown:3,4:1',
+      'a:pointermove:5,4:1',
+      'a:mousemove:5,4:1',
+      'a:pointerup:5,4:0',
+      'a:mouseup:5,4:0',
+      'a:click:5,4:0'
+    ])
   })
 
   it('moves in twelve steps by default, and fails a press on nothing', async () => {
