@@ -6,6 +6,7 @@ import {
 } from './chatAttentionModel'
 import type { PickedFile } from './chatFileTypes'
 import { type MentionToken, sameMentionTokens } from './chatMentionsModel'
+import { ChatSearchSession } from './chatSearchSession'
 import type { MessageView } from './engine/apply'
 import { UnconfirmedChatPost } from './engine/context'
 import type { ConversationView } from './engine/engine'
@@ -66,6 +67,7 @@ type SubmissionPhase = 'sending' | 'findingEdit' | 'savingEdit'
 /** Owns requests across keyed screen/route lifetimes, only within one session. */
 export class ChatDraftOwner {
   readonly key = nextDraftOwner++
+  readonly search = new ChatSearchSession()
   private live = true
   private readonly attentionSessions = new Map<string, ChatAttentionSession>()
 
@@ -369,6 +371,7 @@ export class ChatDraftOwner {
 
   invalidate(): void {
     this.live = false
+    this.search.retire()
     this.attentionSessions.clear()
     this.ordinary.clear()
     this.pending.clear()

@@ -4,6 +4,7 @@ import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
 
+import { HttpError } from '../../common/errors'
 import { userIdOfGumbo } from '../../common/userId'
 import { HeaderSlotProvider } from '../components/headerSlot'
 import { ThemeProvider } from '../theme/ThemeContext'
@@ -13,6 +14,7 @@ import {
   message,
   view
 } from './chatViews.test.helpers'
+import { searchLandingGeometry as nativeSearchOffset } from './chatWebInteractions.native'
 import { ChatDraftOwner, newChatWorkspaceState } from './chatWorkspaceModel'
 import { ConversationScreen } from './ConversationScreen'
 import type { MessageView } from './engine/apply'
@@ -94,6 +96,7 @@ function browserLayout(order: () => string[]): {
       return rect(rowTop(contained[1]) - scrollTop(), STEP)
     const id = node.dataset?.testid
     if (id == null) return undefined
+    if (id === 'chat-composer-band') return rect(VIEWPORT - 72, 72)
     if (id === 'chat-viewport' || id === 'chat-message-history')
       return rect(0, VIEWPORT)
     const row = /^chat-(?:message-row|message-body|bubble)-(.+)$/.exec(id)
@@ -178,6 +181,13 @@ function fixture(initial: ConversationView): {
     open: async () => shown,
     close: () => {},
     view: () => shown,
+    chatSearchSource: () => ({
+      conversations: [
+        { chat: shown.conversation, memberNames: [], messages: shown.messages }
+      ],
+      loading: false,
+      failed: false
+    }),
     loadEarlier: async () => {
       shown = await load()
       for (const listener of listeners)
@@ -239,7 +249,8 @@ function history(count: number, first = 100): MessageView[] {
 async function render(
   engine: ChatScreenEngine,
   owner: ChatDraftOwner,
-  conversationId: string | null = 'cnv_1'
+  conversationId: string | null = 'cnv_1',
+  search = false
 ): Promise<HTMLElement> {
   if (root == null) {
     stops.push(measureChatTestViewport({ width: 390, height: VIEWPORT }))
@@ -261,6 +272,7 @@ async function render(
                   userId={userIdOfGumbo(1)}
                   conversationId={conversationId}
                   onMembers={() => {}}
+                  search={search ? owner.search : undefined}
                   draftOwner={owner}
                   onDraftChange={next => {
                     owner.write(conversationId, next)
@@ -1248,5 +1260,329 @@ describe('virtualized jump past unread targets', function () {
 
   it('counts the jump landed when the scroll stops reporting before its last frame', async function () {
     await jumpPastTargets(false)
+  })
+})
+
+describe('web chat search in virtualized history', function () {
+  it('loads the selected older page, then lands each requested original above the composer', async function () {
+    const state = fixture(
+      view({ messages: history(60, 180), hasEarlier: true })
+    )
+    const order = (): string[] =>
+      state.shown.messages.map(message => message.id)
+    const layout = browserLayout(order)
+    const owner = topZero()
+    let pages = 0
+    state.setLoad(async () => {
+      pages++
+      return {
+        ...state.shown,
+        messages: [...history(80, 100), ...state.shown.messages],
+        hasEarlier: false
+      }
+    })
+    await render(state.engine, owner, 'cnv_1', true)
+    scrollExtent(order)
+    const reportLayout = async (): Promise<void> => {
+      const node = scroller()
+      const content = node.firstElementChild as HTMLElement & {
+        __reactLayoutHandler: (event: unknown) => void
+      }
+      await act(async () => {
+        content.__reactLayoutHandler({
+          nativeEvent: {
+            layout: { x: 0, y: 0, width: 360, height: node.scrollHeight }
+          }
+        })
+        await wait(30)
+      })
+    }
+    await reportLayout()
+    const controlBottom = (): number =>
+      parseFloat(
+        host!.querySelector<HTMLElement>(
+          '[data-testid="chat-attention-controls"]'
+        )!.style.bottom
+      )
+    const restingBottom = controlBottom()
+    const select = async (id: string): Promise<void> => {
+      const before = pages
+      const highlighted = (): boolean =>
+        (host!.querySelector<HTMLElement>(
+          '[data-testid="chat-message-' + id + '"]'
+        )?.style.backgroundColor ?? '') !== ''
+      await act(async () => {
+        owner.search.pick('cnv_1', id)
+        await wait()
+      })
+      if (pages > before) await reportLayout()
+      const desired = Math.max(0, layout.rowTop(id) + ROW - (VIEWPORT - 72))
+      await settle(
+        () => highlighted() && Math.abs(layout.scrollTop() - desired) < 2
+      )
+      expect(layout.scrollTop(), id).closeTo(desired, 2)
+      expect(controlBottom()).equals(restingBottom + ROW)
+      expect(highlighted(), id + ' highlighted').equals(true)
+    }
+    await select('msg_130')
+    expect(pages).equals(1)
+    await select('msg_201')
+    await select('msg_130')
+    await select('msg_100')
+    expect(pages).equals(1)
+  })
+})
+
+describe('web chat search jump cancellation and retry', function () {
+  it('returns from a historical search window to the actual newest post with Latest', async function () {
+    const state = fixture(view({ messages: history(5, 100) }))
+    const order = (): string[] => state.shown.messages.map(row => row.id)
+    browserLayout(order)
+    const restored: string[] = []
+    state.engine.restoreLatestWindow = id => {
+      restored.push(id)
+      state.update(view({ messages: history(5, 500) }))
+    }
+    const owner = topZero()
+    owner.search.pick('cnv_1', 'msg_102')
+    await render(state.engine, owner, 'cnv_1', true)
+    scrollExtent(order)
+    const row = (id: string): HTMLElement | null =>
+      host!.querySelector<HTMLElement>(
+        '[data-testid="chat-message-' + id + '"]'
+      )
+    await settle(() => (row('msg_102')?.style.backgroundColor ?? '') !== '')
+    expect(row('msg_504')).equals(null)
+    await act(async () => {
+      host!
+        .querySelector<HTMLElement>('[data-testid="chat-jump-latest"]')!
+        .click()
+      await wait()
+    })
+    await settle(() => row('msg_504') != null)
+    expect(restored).deep.equals(['cnv_1'])
+    expect(row('msg_504')!.textContent).contains('Practice note 504')
+    expect(row('msg_102')).equals(null)
+  })
+
+  it('opens the highlighted cached result offline and clears it immediately if membership is lost', async function () {
+    const state = fixture(view({ messages: history(45) }))
+    const order = (): string[] => state.shown.messages.map(row => row.id)
+    browserLayout(order)
+    state.engine.open = async () => {
+      throw new HttpError('offline', 'Offline')
+    }
+    const owner = topZero()
+    owner.search.pick('cnv_1', 'msg_121')
+    await render(state.engine, owner, 'cnv_1', true)
+    scrollExtent(order)
+    const highlighted = (): boolean =>
+      (host!.querySelector<HTMLElement>('[data-testid="chat-message-msg_121"]')
+        ?.style.backgroundColor ?? '') !== ''
+    await settle(highlighted)
+    expect(highlighted()).equals(true)
+    // Start a reconnect, then lose membership before the outstanding open replies.
+    let release!: (result: ConversationView) => void
+    state.engine.open = async () =>
+      await new Promise(resolve => {
+        release = resolve
+      })
+    await act(async () => {
+      state.update(state.shown)
+      await wait()
+    })
+    expect(release).a('function')
+    state.engine.view = () => undefined
+    await act(async () => {
+      state.update(state.shown)
+      await wait()
+    })
+    expect(host!.textContent).contains('Chat could not be opened.')
+    expect(host!.textContent).not.contains('Practice note 121')
+    await act(async () => {
+      release(state.shown)
+      await wait()
+    })
+    expect(host!.textContent).not.contains('Practice note 121')
+    expect(owner.search.snapshot().jump).equals(undefined)
+  })
+
+  it('lands on a retained post during a server outage and hides it as soon as the engine withholds it', async function () {
+    const initial = view({ messages: history(45) })
+    const state = fixture(initial)
+    const order = (): string[] => state.shown.messages.map(row => row.id)
+    browserLayout(order)
+    state.engine.open = async () => {
+      throw new HttpError('unavailable', 'Try again later')
+    }
+    const owner = topZero()
+    owner.search.pick('cnv_1', 'msg_121')
+    await render(state.engine, owner, 'cnv_1', true)
+    scrollExtent(order)
+    const row = (): HTMLElement | null =>
+      host!.querySelector<HTMLElement>('[data-testid="chat-message-msg_121"]')
+    const highlighted = (): boolean =>
+      (row()?.style.backgroundColor ?? '') !== ''
+    await settle(highlighted)
+    expect(highlighted()).equals(true)
+
+    let finish!: (value: ConversationView) => void
+    state.engine.open = async () =>
+      await new Promise(resolve => {
+        finish = resolve
+      })
+    await act(async () => {
+      state.update(initial)
+      await wait()
+    })
+    expect(finish).a('function')
+    await act(async () => {
+      state.update(view({ messages: [] }))
+      await wait()
+    })
+    expect(host!.textContent).not.contains('Practice note 121')
+    await act(async () => {
+      finish(initial)
+      await wait()
+    })
+    expect(host!.textContent).not.contains('Practice note 121')
+  })
+
+  it('cancels a measuring message jump when the same chat title is selected', async function () {
+    const state = fixture(view({ messages: history(75) }))
+    const order = (): string[] => state.shown.messages.map(row => row.id)
+    browserLayout(order)
+    const owner = topZero()
+    await render(state.engine, owner, 'cnv_1', true)
+    const moves = scrollExtent(order)
+    const composer = host!.querySelector<HTMLElement>(
+      '[data-testid="chat-composer-band"]'
+    )!
+    let measurements = 0
+    composer.getBoundingClientRect = () => {
+      measurements++
+      return rect(0, 0)
+    }
+    await act(async () => {
+      owner.search.pick('cnv_1', 'msg_135')
+      await wait()
+    })
+    await settle(() => measurements > 0)
+    expect(measurements).greaterThan(0)
+    await act(async () => {
+      owner.search.pick('cnv_1')
+      await wait()
+    })
+    expect(
+      host!.querySelector('[data-testid="chat-history-jump-cancel"]')
+    ).equals(null)
+    const position = moves.length
+    composer.getBoundingClientRect = () => rect(VIEWPORT - 72, 72)
+    await act(async () => {
+      await wait(150)
+    })
+    expect(moves.slice(position)).deep.equals([])
+    expect(
+      host!.querySelector('[data-testid="chat-history-jump-retry"]')
+    ).equals(null)
+    expect(
+      host!.querySelector<HTMLElement>('[data-testid="chat-message-msg_135"]')
+        ?.style.backgroundColor ?? ''
+    ).equals('')
+  })
+  it('rechecks search access when a held row measurement finishes', async function () {
+    const state = fixture(view({ messages: history(75) }))
+    const order = (): string[] => state.shown.messages.map(row => row.id)
+    browserLayout(order)
+    const owner = topZero()
+    await render(state.engine, owner, 'cnv_1', true)
+    const moves = scrollExtent(order)
+    const composer = host!.querySelector<HTMLElement>(
+      '[data-testid="chat-composer-band"]'
+    )!
+    let measuring = false
+    composer.getBoundingClientRect = () => {
+      measuring = true
+      return rect(0, 0)
+    }
+    await act(async () => {
+      owner.search.pick('cnv_1', 'msg_135')
+      await wait()
+    })
+    await settle(() => measuring)
+    expect(measuring).equals(true)
+    const before = moves.length
+    state.engine.chatSearchSource = () => ({
+      conversations: [],
+      loading: true,
+      failed: false
+    })
+    await act(async () => {
+      state.update(state.shown)
+      composer.getBoundingClientRect = () => rect(VIEWPORT - 72, 72)
+      await wait()
+    })
+    const retry = (): HTMLElement | null =>
+      host!.querySelector('[data-testid="chat-history-jump-retry"]')
+    await settle(() => retry() != null)
+    expect(retry()).not.equals(null)
+    expect(moves.slice(before)).deep.equals([])
+    expect(
+      host!.querySelector<HTMLElement>('[data-testid="chat-message-msg_135"]')
+        ?.style.backgroundColor ?? ''
+    ).equals('')
+  })
+  it('leaves browser search geometry unavailable to native views', function () {
+    expect(nativeSearchOffset({}, {}, {})).equals(undefined)
+  })
+  it('waits for a real composer measurement and retries the current post', async function () {
+    const state = fixture(view({ messages: history(75) }))
+    const order = (): string[] => state.shown.messages.map(row => row.id)
+    const layout = browserLayout(order)
+    const owner = topZero()
+    await render(state.engine, owner, 'cnv_1', true)
+    scrollExtent(order)
+    const composer = host!.querySelector<HTMLElement>(
+      '[data-testid="chat-composer-band"]'
+    )!
+    composer.getBoundingClientRect = () => rect(0, 0)
+    await act(async () => {
+      owner.search.pick('cnv_1', 'msg_135')
+      await wait()
+    })
+    const retry = (): HTMLElement | null =>
+      host!.querySelector('[data-testid="chat-history-jump-retry"]')
+    await settle(() => retry() != null)
+    expect(retry()).not.equals(null)
+    composer.getBoundingClientRect = () => rect(VIEWPORT - 72, 72)
+    await act(async () => {
+      retry()!.click()
+      await wait()
+    })
+    const desired = layout.rowTop('msg_135') + ROW - (VIEWPORT - 72)
+    await settle(() => Math.abs(layout.scrollTop() - desired) < 2)
+    expect(layout.scrollTop()).closeTo(desired, 2)
+  })
+
+  it('retires a pending target on Back before the conversation opens', async function () {
+    const state = fixture(view({ messages: history(45) }))
+    const owner = topZero()
+    let opened!: (view: ConversationView) => void
+    state.engine.open = async () =>
+      await new Promise<ConversationView>(resolve => {
+        opened = resolve
+      })
+    owner.search.open()
+    owner.search.query('practice')
+    owner.search.pick('cnv_1', 'msg_125')
+    await render(state.engine, owner, 'cnv_1', true)
+    expect(owner.search.snapshot().jump?.messageId).equals('msg_125')
+    await render(state.engine, owner, null, true)
+    expect(owner.search.snapshot().jump).equals(undefined)
+    await act(async () => {
+      opened(state.shown)
+      await wait()
+    })
+    expect(owner.search.snapshot().query).equals('practice')
   })
 })
