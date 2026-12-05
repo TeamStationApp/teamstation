@@ -232,7 +232,7 @@ export default offlineSpec({
               )
               expect(
                 withinBudget(read?.timing.ms, SWAP_MS),
-                `the swap is drawn within ${SWAP_MS} ms of the tap: ${read?.timing.detail}`
+                `the swap is drawn without waiting on the link (within ${SWAP_MS} ms of the tap): ${read?.timing.detail}`
               ).equals(true)
               expect(
                 read?.painted,

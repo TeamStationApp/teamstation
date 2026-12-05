@@ -8,10 +8,18 @@
  * time from the tap to a frame is never short.
  */
 
-/** How long after the tap the sheet must be gone and the sides exchanged. */
-export const SWAP_MS = 1000
 /** When after the tap the scorer is taken as settled, to compare frames with. */
 export const SETTLED_MS = 2500
+/**
+ * How long after the tap the sheet must be gone and the sides exchanged: a
+ * sanity bound, not a speed. A swap drawn from the phone's own copy takes
+ * about a second, more on a slower phone (develop's own median on a bench
+ * iOS 27 phone is 1,017 ms); one that waits on the dropped or stalled link
+ * waits until its request gives up, past STALL_ABSENT_MS. The bound is the
+ * settled frame, the furthest the swap's recording looks. How fast the swap
+ * is, is a comparison with develop on the same phone, not a fixed limit.
+ */
+export const SWAP_MS = SETTLED_MS
 /** Before this long after the stall, scoring's offline line is absent. */
 export const STALL_ABSENT_MS = 9000
 /** By this long after the stalled pitch, scoring's offline line shows. */

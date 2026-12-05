@@ -6,8 +6,11 @@ import {
   frameTimesMs,
   lastBefore,
   meanDifference,
+  SETTLED_MS,
   settledIndex,
+  STALL_ABSENT_MS,
   stallDeadline,
+  SWAP_MS,
   swapFrame,
   withinBudget
 } from './timing'
@@ -185,6 +188,21 @@ describe('timing', function () {
       expect(withinBudget(undefined, 1000)).equals(false)
       expect(withinBudget(-1, 1000)).equals(false)
       expect(withinBudget(1000, 1000)).equals(true)
+    })
+  })
+
+  describe('SWAP_MS', function () {
+    it("lets a swap drawn from the phone's own copy pass on a slower phone", function () {
+      // develop's own median on a bench iOS 27 phone: a speed, not a wait.
+      expect(withinBudget(1017, SWAP_MS)).equals(true)
+    })
+
+    it('is a bound the recording can see: no later than the settled frame', function () {
+      expect(SWAP_MS).at.most(SETTLED_MS)
+    })
+
+    it('still fails a swap that waited out the dropped or stalled link', function () {
+      expect(withinBudget(STALL_ABSENT_MS, SWAP_MS)).equals(false)
     })
   })
 })
