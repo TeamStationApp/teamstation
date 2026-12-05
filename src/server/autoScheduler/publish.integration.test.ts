@@ -1637,20 +1637,67 @@ describe('publishing a schedule preview', function () {
     expect(
       (request.terms as { schedulePreviewId?: string }).schedulePreviewId
     ).equals(built.body.id)
-    expect(
-      (
-        await w.call(
-          103,
+    const db = w.fx.f.h.db
+    const id = waiting[0].request_id!
+    const sideApprovals = db
+      .selectFrom('group_request_sides')
+      .select(['scope_id', 'approved_by', 'approved_at'])
+      .where('request_id', '=', id)
+      .orderBy('scope_id')
+    const originalApprovals = await sideApprovals.execute()
+    const refused = async (
+      collection: string,
+      requestId: string
+    ): Promise<void> => {
+      for (const action of ['accept', 'decline', 'withdraw', 'resend']) {
+        const sender = action === 'withdraw' || action === 'resend'
+        const response = await w.call(
+          sender ? 101 : 103,
           'POST',
-          `/game-requests/${waiting[0].request_id}/accept`
+          `/${collection}/${requestId}/${action}`,
+          { idempotencyKey: 'held-game-retry' }
         )
-      ).status
-    ).equals(404)
+        expect(response.status, `${collection}/${action}`).equals(404)
+      }
+    }
+    await refused('relationship-requests', id)
+    await refused('game-requests', id)
+    expect(
+      await db
+        .selectFrom('group_requests')
+        .select(['status', 'held'])
+        .where('id', '=', id)
+        .executeTakeFirstOrThrow()
+    ).deep.equals({
+      status: 'pending',
+      held: true
+    })
+    expect(await sideApprovals.execute()).deep.equals(originalApprovals)
     await sendWaiting()
+    expect(
+      await db
+        .selectFrom('group_requests')
+        .select(['status', 'held'])
+        .where('id', '=', id)
+        .executeTakeFirstOrThrow()
+    ).deep.equals({
+      status: 'pending',
+      held: false
+    })
+    await refused('relationship-requests', id)
+    // Older game-change records also belong outside the relationship workflow.
+    const legacyId = waiting[1].request_id!
+    await db
+      .updateTable('group_requests')
+      .set({ kind: 'gameChange' })
+      .where('id', '=', legacyId)
+      .execute()
+    await refused('relationship-requests', legacyId)
+    expect(await sideApprovals.execute()).deep.equals(originalApprovals)
     const accepted = await w.call<{ gameId: string }>(
       103,
       'POST',
-      `/game-requests/${waiting[0].request_id}/accept`
+      `/game-requests/${id}/accept`
     )
     expect(accepted.status).equals(200)
     const game = await w.fx.f.h.db

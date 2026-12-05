@@ -311,7 +311,9 @@ export async function rejectPublished(
         .where('id', '=', row.request_id)
         .executeTakeFirst()
       if (request?.status === 'pending')
-        await withdrawGameRequest(trx, actor, row.request_id, clock)
+        await withdrawGameRequest(trx, actor, row.request_id, clock, {
+          rejectingPreviewGame: true
+        })
     }
   await markSchedulesChanged(
     trx,

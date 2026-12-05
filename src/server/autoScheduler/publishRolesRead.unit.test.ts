@@ -7,6 +7,7 @@ import { input } from '../../common/autoScheduler/fixtures.test'
 import type { SchedulePreview } from '../../common/schedulePreviews'
 import { withQueryReplies } from '../../test/queryReplies'
 import { accountReadOnce, readOnce, withRolesRead } from '../db/readOnce'
+import * as approvals from '../schedule/gameApprovals'
 import * as notices from '../venues/venueNotices'
 import * as cancel from './cancel'
 import type { PreviewRow } from './previews'
@@ -142,6 +143,23 @@ describe('a publication’s rights', () => {
       resolved_at: null,
       rejected_at: null
     }
+    const waitingRow = {
+      ...gameRow,
+      game_key: 'waiting-key',
+      game_id: null,
+      request_id: 'waiting'
+    }
+    const waiting = {
+      id: 'waiting',
+      status: 'pending',
+      held: true,
+      expires_at: new Date('9999-12-31')
+    }
+    const withdraw = mock.method(
+      approvals,
+      'withdrawGameRequest',
+      async () => waiting
+    )
     const cancelled = mock.method(cancel, 'cancelAsRescheduled', async () => [
       'g'
     ])
@@ -152,12 +170,14 @@ describe('a publication’s rights', () => {
     )
     await withQueryReplies(
       [
-        ['from "schedule_preview_games"', [gameRow]],
+        ['from "schedule_preview_games"', [gameRow, waitingRow]],
+        ['from "group_requests"', [waiting]],
         [
           'from "games"',
           [{ id: 'g', status: 'scheduled', cancellation_reason: null }]
         ],
-        ['update "schedule_preview_games"', [gameRow]],
+        ['update "schedule_preview_games"', [gameRow, waitingRow]],
+        ['from "group_requests"', [waiting]],
         [
           'insert into "season_schedule_sends"',
           [],
@@ -176,11 +196,17 @@ describe('a publication’s rights', () => {
           db,
           actor,
           { id: 'preview', league_id: 'league' },
-          ['game-key'],
+          ['game-key', 'waiting-key'],
           clock
         )
       }
     )
+    expect(withdraw.mock.calls[0]?.arguments.slice(1)).deep.equals([
+      actor,
+      'waiting',
+      clock,
+      { rejectingPreviewGame: true }
+    ])
     expect(cancelled.mock.calls[0]?.arguments[1]).deep.equals(['g'])
     expect(notified.mock.callCount()).equals(0)
   })

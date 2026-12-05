@@ -1924,12 +1924,13 @@ export async function withdrawGameRequest(
   id: string,
   clock: Clock = realClock,
   /** Set by `resendGameRequest`: the game stays proposed, as a new request. */
-  options: { resending?: boolean } = {}
+  options: { resending?: boolean; rejectingPreviewGame?: boolean } = {}
 ): Promise<StoredRequest> {
   return await atomic(db, async trx => {
     await lockKeys(trx, ['creation:parent-graph', `request:${id}`])
     const fresh = await currentActor(trx, actor)
     const request = await requestById(trx, id)
+    if (request.held && options.rejectingPreviewGame !== true) throw notFound()
     if (!(await canWithdrawGameRequest(trx, fresh, request))) throw forbidden()
     if (request.status === 'accepted')
       throw conflict(
@@ -1984,6 +1985,7 @@ export async function resendGameRequest(
     ])
     const fresh = await currentActor(trx, actor)
     const original = await requestById(trx, id)
+    if (original.held) throw notFound()
     await requireScheduler(trx, fresh, {
       kind: original.sender_scope_type!,
       id: original.sender_scope_id!
