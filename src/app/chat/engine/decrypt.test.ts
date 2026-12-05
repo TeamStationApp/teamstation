@@ -73,6 +73,7 @@ import {
   restoreSearchPages,
   syncEpochs,
   syncHistoryBoxes,
+  syncList,
   syncMentionRanks
 } from './sync'
 
@@ -286,6 +287,64 @@ async function savedSearchChat(): Promise<{
 }
 
 describe('personal conversation rank on this device', () => {
+  for (const change of ['membership', 'block policy']) {
+    it(`retains a verified mention when a ${change} refresh skips its queued write and the post is deleted`, async () => {
+      const { ctx, state, identityKeys } = fixture()
+      const room = state.summary.id
+      const sender = userIdOfGumbo(2)
+      const epochKey = new Uint8Array(32).fill(9)
+      const store = webKeyStore({ indexedDB: new IDBFactory() })
+      const account = withEpochKey(ctx.keys.record, room, 1, epochKey)
+      await store.save(account)
+      ctx.keys = new KeyHolder(store, account)
+      state.summary.memberCount = 3
+      ctx.memory.conversations.set(room, state)
+      const mention = signedPage(ctx, identityKeys, epochKey, sender)(
+        1,
+        'Catching practice',
+        undefined,
+        undefined,
+        [ctx.userId]
+      )
+      let post = mention
+      ctx.client.chatMessages = async () => [post]
+      ctx.identities = new IdentityCache({
+        chatIdentity: async id => ({
+          id,
+          userId: sender,
+          publicKey: b64(identityKeys.publicKey),
+          createdAt: mention.createdAt,
+          replacedAt: null
+        })
+      })
+      const scope = JSON.stringify([ctx.client.baseUrl, room])
+      const save = store.updateMentions
+      store.updateMentions = async (owner, update) => {
+        if (change === 'membership') {
+          state.memberRevision = (state.memberRevision ?? 0) + 1
+          state.searchMembershipPending = true
+        } else ctx.memory.blockRevision++
+        return await save(owner, update)
+      }
+      expect(await syncMentionRanks(ctx, state, false)).equals(false)
+      expect((await store.load(ctx.userId))?.mentionRanks?.[scope]).equals(
+        undefined
+      )
+      const rank = { id: mention.id, sentAt: mention.createdAt }
+      expect(state.pendingMentions?.get(sender)).deep.equals(rank)
+
+      post = { ...mention, clearedAt: mention.createdAt, ciphertext: '' }
+      store.updateMentions = save
+      ctx.client.chatConversations = async () => [state.summary]
+      await syncList(ctx)
+      await syncMentionRanks(ctx, state, false)
+      const reloaded = await store.load(ctx.userId)
+      expect(reloaded?.mentionRanks?.[scope]).deep.equals({ [sender]: rank })
+      expect(reloaded?.mentionScans?.[scope].through).equals(1)
+      expect(state.pendingMentions?.size).equals(0)
+    })
+  }
+
   for (const reader of ['background scan', 'active history'])
     it(`keeps a verified mention from the ${reader} across a later failed identity read, deletion and reload`, async () => {
       const { ctx, state, identityKeys } = fixture()

@@ -561,18 +561,20 @@ async function flushMentions(
   if (pending == null || pending.size === 0) return
   if (ctx.client.baseUrl == null) return
   const scope = JSON.stringify([ctx.client.baseUrl, state.summary.id])
-  const known = ctx.keys.record.mentionRanks?.[scope]
-  for (const [sender, post] of pending) {
-    if ((known?.[sender]?.sentAt ?? '') >= post.sentAt) pending.delete(sender)
+  const discardSaved = (): void => {
+    const saved = ctx.keys.record.mentionRanks?.[scope]
+    for (const [sender, post] of pending) {
+      if ((saved?.[sender]?.sentAt ?? '') >= post.sentAt) pending.delete(sender)
+    }
   }
+  discardSaved()
   if (pending.size === 0) return
   const batch = new Map(pending)
   await ctx.keys.updateMentions(record =>
     current() ? mergeMentionRanks(record, scope, batch) : record
   )
-  for (const [sender, post] of batch) {
-    if (pending.get(sender) === post) pending.delete(sender)
-  }
+  // A membership check can skip the write. Keep verified ranks for the next scan.
+  discardSaved()
 }
 
 export function chatHistoryVisibility(
