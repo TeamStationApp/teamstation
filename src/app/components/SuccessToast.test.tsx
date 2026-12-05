@@ -5,7 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 
 import { ThemeProvider } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
-import { NAV_CLEARANCE_REM } from './AppNav'
+import { FLOATING_BOTTOM_REM, FLOATING_HEIGHT_REM } from './AppNav'
 import { SuccessToast } from './SuccessToast'
 
 let root: Root | undefined
@@ -94,7 +94,7 @@ describe('success confirmation toast', () => {
     }
     const phone = await show(390)
     expect(getComputedStyle(phone).bottom).equals(
-      `${tsBallpark.rem(NAV_CLEARANCE_REM - 1)}px`
+      `${tsBallpark.rem(FLOATING_HEIGHT_REM + FLOATING_BOTTOM_REM + 1)}px`
     )
     const desktop = await show(1440)
     expect(getComputedStyle(desktop).bottom).equals(`${tsBallpark.rem(2)}px`)
