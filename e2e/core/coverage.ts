@@ -29,9 +29,10 @@ export async function writeCoverage(
   pages: BrowserPage[],
   webDir: string,
   origin: string,
-  output: string
+  output: string,
+  assessmentRoot?: string
 ): Promise<void> {
-  await recordBrowserCoverage(pages, origin, output, webDir)
+  await recordBrowserCoverage(pages, origin, output, webDir, assessmentRoot)
 }
 
 /** Joins every map in a directory, so scenarios run apart add up. */
