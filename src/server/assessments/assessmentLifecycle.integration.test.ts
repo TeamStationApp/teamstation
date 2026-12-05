@@ -226,8 +226,11 @@ describe('league player assessment HTTP lifecycle', function () {
       rubricLocked: true,
       assigned: true,
       lastRatingId: 'throwing',
-      lastPlayerId: player
+      lastPlayerId: player,
+      myRatedPlayerCount: 1
     })
+    expect((await read(104)).assessment.myRatedPlayerCount).eq(2)
+    expect((await read(101)).assessment.myRatedPlayerCount).eq(undefined)
     const row = (result: AssessmentResults): AssessmentResult =>
       result.players.find(p => p.userId === player)!
     expect(row(results).combined.composite).deep.eq({
@@ -267,6 +270,13 @@ describe('league player assessment HTTP lifecycle', function () {
     expect(
       await send('GET', '/results?format=csv&search=108', undefined, 101)
     ).contains('Second line')
+    const exported = JSON.parse(
+      await send('GET', '/results?format=csv-json&search=108', undefined, 101)
+    ) as { csv: string }
+    expect(exported.csv).equals(
+      await send('GET', '/results?format=csv&search=108', undefined, 101)
+    )
+    await send('GET', '/results?format=csv-json', undefined, 103, 403)
     await send('GET', '/results?format=csv', undefined, 103, 403)
     await write('PATCH', '', { state: 'closed' })
     const closed = (await read()).assessment

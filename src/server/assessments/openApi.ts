@@ -186,7 +186,7 @@ export function assessmentPaths(
     [
       query(
         'format',
-        { type: 'string', enum: ['json', 'csv'], default: 'json' },
+        { type: 'string', enum: ['json', 'csv', 'csv-json'], default: 'json' },
         'Output format. Only a league admin can export CSV.'
       ),
       query(

@@ -31,6 +31,7 @@ export interface AssessmentDetail extends AssessmentSummary {
   rubricLocked: boolean
   canAdmin: boolean
   assigned: boolean
+  myRatedPlayerCount?: number
   started: boolean
   lastPlayerId: string | null
   lastRatingId: string | null
@@ -88,11 +89,13 @@ export interface ResultQuery {
   mine?: string
 }
 
-/** One row for each filtered player. A tie always breaks on stable player identity. */
-export function selectAssessmentResults(
+export function assessmentResultsView(
   result: AssessmentResults,
   query: ResultQuery = {}
-): Array<AssessmentResult & { rank: number | null }> {
+): {
+  rows: Array<AssessmentResult & { rank: number | null }>
+  counts: Record<Exclude<CoverageFilter, 'all'>, number>
+} {
   const { rubric } = result.assessment
   const numeric = rubric.filter(
     row => row.type === 'integer' || row.type === 'decimal'
@@ -101,6 +104,7 @@ export function selectAssessmentResults(
   const sort = resultColumnKey(query.sort ?? 'number')
   const ratingId = sort.startsWith('rating/') ? sort.slice(7) : undefined
   const metric = rubric.some(row => row.id === ratingId && row.type !== 'text')
+  const counts = { complete: 0, partial: 0, unrated: 0 }
   const rows = result.players
     .map(player => {
       if (query.mine == null) return player
@@ -124,6 +128,7 @@ export function selectAssessmentResults(
           : player.observed === numeric.length
             ? 'complete'
             : 'partial'
+      counts[coverage]++
       return (
         (query.coverage == null ||
           query.coverage === 'all' ||
@@ -165,10 +170,19 @@ export function selectAssessmentResults(
   })
   let previous: number | string | null = null
   let rank: number | null = null
-  return rows.map((row, index) => {
+  const ranked = rows.map((row, index) => {
     const current = value(row)
     if (metric && current != null && current !== previous) rank = index + 1
     previous = current
     return { ...row, rank: metric && current != null ? rank : null }
   })
+  return { rows: ranked, counts }
+}
+
+/** Filtered and ranked rows for callers that only need the table or export. */
+export function selectAssessmentResults(
+  result: AssessmentResults,
+  query: ResultQuery = {}
+): Array<AssessmentResult & { rank: number | null }> {
+  return assessmentResultsView(result, query).rows
 }

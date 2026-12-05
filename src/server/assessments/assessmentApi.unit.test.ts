@@ -393,7 +393,15 @@ describe('assessment API decisions with independent database replies', () => {
           }
         ]
       ],
-      selected
+      selected,
+      [
+        'count(distinct "player_id")',
+        [{ rated: '1' }],
+        q => {
+          expect(q.sql).includes('"reading" is not null')
+          expect(q.parameters).deep.equals(['spring', 'assessor'])
+        }
+      ]
     ]
     const scores: QueryStep[] = [
       [
@@ -433,6 +441,7 @@ describe('assessment API decisions with independent database replies', () => {
     await withQueryReplies([...detail], async db => {
       expect(await request(db, 'GET', url)).includes({
         assigned: true,
+        myRatedPlayerCount: 1,
         lastPlayerId: 'runner'
       })
     })
