@@ -4,6 +4,8 @@ export type RatingType = 'integer' | 'decimal' | 'text' | 'formula'
 
 export interface RatingDefinition {
   id: string
+  /** Assigned by the server and inherited only by a copied setup. */
+  origin?: string
   letter: string
   name: string
   description: string
@@ -13,6 +15,15 @@ export interface RatingDefinition {
   formula?: string | null
   /** Set by the server when an open station changes before its first saved entry. */
   requiresReviewedDefinition?: true
+}
+
+// A legacy rubric has no copy history. Scope its fields to this assessment
+// until a real setup copy carries this origin forward.
+export function ratingOrigin(
+  assessmentId: string,
+  row: RatingDefinition
+): string {
+  return row.origin ?? 'legacy:' + JSON.stringify([assessmentId, row.id])
 }
 
 /** Identity of the station the assessor saw when entering a reading. */

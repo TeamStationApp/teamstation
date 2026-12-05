@@ -3002,6 +3002,10 @@ function Shell(props: AppProps): React.ReactElement {
           push({ name: 'leagueDrafts', leagueId: top.leagueId, recordId })
         }}
         onBack={pop}
+        userId={signedInAs ?? ''}
+        onAssessment={recordId => {
+          push({ name: 'leagueAssessments', leagueId: top.leagueId, recordId })
+        }}
       />
     ) : top.name === 'autoScheduler' ? (
       <AutoSchedulerScreen

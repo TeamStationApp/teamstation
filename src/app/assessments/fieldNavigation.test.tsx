@@ -22,8 +22,8 @@ describe('league field navigation', () => {
   })
   it('opens a listed draft by identity', async () => {
     const client = {
-      assessments: {
-        drafts: async () => ({
+      drafts: {
+        list: async () => ({
           drafts: [{ id: 'winter', name: 'Winter draft', state: 'setup' }]
         })
       }
@@ -33,6 +33,8 @@ describe('league field navigation', () => {
       <LeagueDraftScreen
         client={client}
         leagueId="league"
+        userId="manager"
+        onAssessment={() => {}}
         onOpen={value => {
           id = value
         }}
