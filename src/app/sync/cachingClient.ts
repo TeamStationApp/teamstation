@@ -1,11 +1,15 @@
 import { asArray, asObject, asString, type Cleaner } from 'cleaners'
 
 import {
+  asChatMessage,
   asGameDetail,
   asPage,
   asRosterEntry,
   asSeasonGame,
   asStoredGameAnswer,
+  type ChatMessage,
+  type ChatMessagePage,
+  chatMessagePagePath,
   type ClientOptions,
   type GameDetail,
   IDEMPOTENCY_HEADER,
@@ -17,7 +21,7 @@ import {
   type SwapSidesAnswer,
   TeamStationClient
 } from '../../common/api'
-import { HttpError } from '../../common/errors'
+import { HttpError, isChatAgeRefusal } from '../../common/errors'
 import type { GameSocket } from '../../common/gameSocket'
 import type { StoredGame } from '../../common/scoring/session'
 import type { SwapDocumentsEffect } from '../../common/scoring/swapDocuments'
@@ -36,6 +40,12 @@ import {
   type ServerDocument,
   type StoredDocument
 } from './cacheStore'
+import {
+  chatChangeDocument,
+  ChatDocumentReads,
+  chatPageRoom,
+  retainedChatRows
+} from './chatDocumentReads'
 import {
   CANDIDATES_KEPT,
   candidatesKey,
@@ -80,10 +90,16 @@ import {
 } from './scheduleReads'
 import { whenBack } from './whenBack'
 
+interface CachedRequestOptions extends RequestOptions {
+  chatChanges?: ChatMessagePage
+  chatVisibility?: string
+}
+
 /** One person's file, open or opening. */
 interface Opened {
   userId: string
   store: Promise<DocumentStore | undefined>
+  chats: ChatDocumentReads
 }
 
 /** Opens one person's cache for the API origin this client sends to. */
@@ -366,6 +382,10 @@ export class CachingClient extends TeamStationClient {
   private readonly deleteCache: (userId: string) => Promise<void>
   private readonly cacheCleanups = new Map<string, Promise<void>>()
   private opened: Opened | undefined
+  private readonly chatRefusals = new Set<{
+    userId: string
+    listener: () => void
+  }>()
 
   /**
    * The stored answers whose read behind them did not reach the server,
@@ -522,6 +542,15 @@ export class CachingClient extends TeamStationClient {
       },
       ...options.outbox
     })
+  }
+
+  /** Notify a viewer's open chat engines before an account-wide denial clears the disk cache. */
+  onChatAccessRefused(userId: string, listener: () => void): () => void {
+    const entry = { userId, listener }
+    this.chatRefusals.add(entry)
+    return () => {
+      this.chatRefusals.delete(entry)
+    }
   }
 
   /** The queue as it stands: how many writes, and which games are held. */
@@ -781,6 +810,71 @@ export class CachingClient extends TeamStationClient {
     return this.opened?.userId
   }
 
+  cachedChatPageRevision(
+    userId: string,
+    conversationId: string
+  ): number | undefined {
+    const opened = this.owned
+    return opened?.userId === userId
+      ? opened.chats.pageRevision(conversationId)
+      : undefined
+  }
+
+  async noteChatAccessRefused(
+    userId: string,
+    conversationId: string
+  ): Promise<void> {
+    const opened = this.owned
+    if (opened?.userId !== userId) return
+    opened.chats.refuse(conversationId)
+    try {
+      await (await opened.store)?.forgetChat?.(conversationId)
+    } catch {
+      // This session still suppresses the refused room if storage is unavailable.
+    }
+  }
+
+  /** An authoritative change scan keeps only edits and clearings in the document store. */
+  async readChatHistoryChanges(
+    conversationId: string,
+    page: ChatMessagePage,
+    visibility?: string
+  ): Promise<ChatMessage[]> {
+    return await this.request(
+      'GET',
+      chatMessagePagePath(conversationId, page, true),
+      asArray(asChatMessage),
+      undefined,
+      { fromServer: true, chatChanges: page, chatVisibility: visibility }
+    )
+  }
+
+  /** This session's retained encrypted pages, without a network read. */
+  async cachedChatMessages(
+    userId: string,
+    conversationId: string,
+    observed?: (through: number) => void,
+    visibility?: string
+  ): Promise<ChatMessage[]> {
+    const opened = this.owned
+    if (opened?.userId !== userId) return []
+    const token = this.token
+    const started = opened.chats.start()
+    if (!opened.chats.allows(conversationId, started)) return []
+    const store = await opened.store
+    if (store?.readServerPages == null || opened !== this.owned) return []
+    const path =
+      '/chat/conversations/' + encodeURIComponent(conversationId) + '/messages'
+    const pages = await store.readServerPages(path)
+    if (
+      opened !== this.owned ||
+      token !== this.token ||
+      !opened.chats.allows(conversationId, started)
+    )
+      return []
+    return retainedChatRows(conversationId, pages, observed, visibility)
+  }
+
   /**
    * The open file, while the client still holds the token it was opened
    * under: that person's session. A token set for anybody else (a sign-in
@@ -817,6 +911,7 @@ export class CachingClient extends TeamStationClient {
     const cleanup = this.cacheCleanups.get(userId)
     this.opened = {
       userId,
+      chats: new ChatDocumentReads(),
       store: (async () => {
         await this.closeQuietly(previous?.store)
         await cleanup?.catch(() => undefined)
@@ -1140,6 +1235,10 @@ export class CachingClient extends TeamStationClient {
    * queued write still holds, and returned.
    */
   async serverRead(path: string): Promise<unknown> {
+    if (path.startsWith('/chat/'))
+      return await this.request('GET', path, asRaw, undefined, {
+        fromServer: true
+      })
     const opened = this.owned
     const key = documentKeyOf(path)
     let raw: unknown
@@ -1165,7 +1264,50 @@ export class CachingClient extends TeamStationClient {
     path: string,
     cleaner: Cleaner<T>,
     body?: unknown,
-    options?: RequestOptions
+    options?: CachedRequestOptions
+  ): Promise<T> {
+    const opened = this.owned
+    if (opened == null || !path.startsWith('/chat/'))
+      return await this.requestFromCache(method, path, cleaner, body, options)
+    const ownerToken = this.token
+    const start = opened.chats.start()
+    try {
+      return await this.requestFromCache(method, path, cleaner, body, options)
+    } catch (error) {
+      const listRefusal =
+        path === '/chat/conversations' &&
+        error instanceof HttpError &&
+        error.code === 'forbidden'
+      if (
+        (listRefusal || isChatAgeRefusal(error)) &&
+        this.owned === opened &&
+        this.token === ownerToken &&
+        opened.chats.refuseAll(start)
+      ) {
+        for (const entry of this.chatRefusals) {
+          if (entry.userId !== opened.userId) continue
+          try {
+            entry.listener()
+          } catch {
+            // A retired screen cannot prevent other screens or the cache from clearing.
+          }
+        }
+        try {
+          await (await opened.store)?.forgetChats?.()
+        } catch {
+          // The refusal still takes effect in this session if storage fails.
+        }
+      }
+      throw error
+    }
+  }
+
+  private async requestFromCache<T>(
+    method: string,
+    path: string,
+    cleaner: Cleaner<T>,
+    body?: unknown,
+    options?: CachedRequestOptions
   ): Promise<T> {
     const opened = this.owned
     // A roster player, a lineup, a live play and a game-only player's
@@ -1366,22 +1508,44 @@ export class CachingClient extends TeamStationClient {
 
     let answered: { raw: unknown } | undefined
     let value: T
+    const list = key === '/chat/conversations'
+    const room = chatPageRoom(key)
+    const start = list || room != null ? opened.chats.start() : 0
+    const ownerToken = this.token
+    const requirePageAccess = (): void => {
+      if (
+        (start !== 0 && (opened !== this.owned || ownerToken !== this.token)) ||
+        (room != null && !opened.chats.allows(room, start))
+      )
+        throw new HttpError('notFound', 'Conversation unavailable')
+    }
+    requirePageAccess()
     try {
       value = await super.request(
         method,
         path,
         raw => {
           const cleaned = cleaner(raw)
-          answered = { raw }
-          return cleaned
+          const current = list ? opened.chats.confirmed(raw, start) : raw
+          answered = { raw: current }
+          return raw === current ? cleaned : cleaner(current)
         },
         body,
         options
       )
     } catch (error: unknown) {
+      requirePageAccess()
       // The server says the record is gone, or no longer this person's: so
       // is the phone's copy, unless a queued write still holds it.
-      if (isGone(error)) await this.forgetIn(opened.store, key)
+      if (
+        (room != null && isChatAgeRefusal(error)) ||
+        (list && error instanceof HttpError && error.code === 'forbidden')
+      )
+        throw error
+      if (isGone(error)) {
+        if (room != null) await this.noteChatAccessRefused(opened.userId, room)
+        else await this.forgetIn(opened.store, key)
+      }
       if (options?.fromServer === true) throw error
       const held = await this.readFrom(opened.store, key)
       const stored =
@@ -1394,7 +1558,8 @@ export class CachingClient extends TeamStationClient {
       if (stored == null) throw error
       let answer: T
       try {
-        answer = cleaner(JSON.parse(stored.body))
+        const raw: unknown = JSON.parse(stored.body)
+        answer = cleaner(list ? opened.chats.visible(raw, start) : raw)
       } catch {
         // A document this version cannot read is no document.
         throw error
@@ -1415,6 +1580,7 @@ export class CachingClient extends TeamStationClient {
           refused: 0
         })
       }
+      requirePageAccess()
       return answer
     }
     this.outbox.wake(true)
@@ -1426,12 +1592,33 @@ export class CachingClient extends TeamStationClient {
         withFoundWords(value, candidatesQueryOf(path))
       )
     if (answered?.raw === undefined) return value
-    const kept = await this.storeTo(opened.store, key, {
-      body: JSON.stringify(answered.raw),
-      // Answers carry no revision; the column stays for phones' files.
-      revision: '0',
-      serverDigest: digestOf(answered.raw)
-    })
+    requirePageAccess()
+    const changes =
+      room != null && options?.chatChanges != null
+        ? chatChangeDocument(
+            room,
+            options.chatChanges,
+            asArray(asChatMessage)(answered.raw),
+            options.chatVisibility
+          )
+        : undefined
+    const retained = changes?.rows ?? answered.raw
+    const kept = await this.storeTo(
+      opened.store,
+      changes?.key ?? key,
+      {
+        body: JSON.stringify(retained),
+        revision: changes?.revision ?? '0',
+        serverDigest: digestOf(retained)
+      },
+      room == null
+        ? undefined
+        : () => {
+            opened.chats.pageChanged(room)
+          }
+    )
+    requirePageAccess()
+    if (list) return cleaner(opened.chats.visible(answered.raw, start))
     if (kept?.pending !== true) return value
     try {
       return cleaner(JSON.parse(kept.body))
@@ -1779,10 +1966,11 @@ export class CachingClient extends TeamStationClient {
   private async storeTo(
     store: Promise<DocumentStore | undefined>,
     key: string,
-    document: Omit<StoredDocument, 'pending'>
+    document: Omit<StoredDocument, 'pending'>,
+    changed?: () => void
   ): Promise<StoredDocument | undefined> {
     try {
-      return await (await store)?.store(key, document)
+      return await (await store)?.store(key, document, changed)
     } catch {
       return undefined
     }
