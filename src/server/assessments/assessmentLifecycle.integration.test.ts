@@ -1,0 +1,472 @@
+import { once } from 'node:events'
+import type { AddressInfo } from 'node:net'
+
+import { expect } from 'chai'
+import express from 'express'
+import { sql } from 'kysely'
+import { afterEach, beforeEach, describe, it } from 'mocha'
+
+import { entryDefinition } from '../../common/assessmentRubric'
+import type {
+  AssessmentDetail,
+  AssessmentResult,
+  AssessmentResults
+} from '../../common/leagueAssessments'
+import { userIdOfGumbo } from '../../common/userId'
+import { testDatabaseUrl } from '../../migrate/testDatabase'
+import { type GroupFixture, groupFixture } from '../../test/groupFixtures'
+import { makeDatabase } from '../db/database'
+import { withActor } from '../middleware/withAuth'
+import { errorHandler } from '../middleware/withErrors'
+import { registerLeagueAssessmentRoutes } from '../routes/leagueAssessments'
+
+const ratings = [
+  {
+    id: 'infield',
+    letter: 'A',
+    name: 'Infield',
+    description: '',
+    type: 'integer',
+    minimum: 0,
+    maximum: 5
+  },
+  {
+    id: 'throwing',
+    letter: 'B',
+    name: 'Throwing',
+    description: '',
+    type: 'decimal',
+    minimum: 0,
+    maximum: 5
+  },
+  {
+    id: 'composite',
+    letter: 'C',
+    name: 'Composite',
+    description: '',
+    type: 'formula',
+    formula: '=(a+B)/2'
+  },
+  { id: 'note', letter: 'D', name: 'Field note', description: '', type: 'text' }
+]
+const first = userIdOfGumbo(103)
+const second = userIdOfGumbo(104)
+const player = userIdOfGumbo(106)
+
+describe('league player assessment HTTP lifecycle', function () {
+  this.timeout(120000)
+  let f: GroupFixture
+  let base: string
+  let version: number
+  const send = async (
+    method: string,
+    suffix: string,
+    body?: unknown,
+    user = 101,
+    status = 200
+  ): Promise<string> => {
+    const response = await f.h.request(method, base + suffix, body, user)
+    const text = await response.text()
+    expect(response.status, text).eq(status)
+    return text
+  }
+  const write = async (
+    method: string,
+    suffix: string,
+    details: Record<string, unknown>,
+    status = 200
+  ): Promise<void> => {
+    const answer = await send(
+      method,
+      suffix,
+      { version, ...details },
+      101,
+      status
+    )
+    if (status === 200)
+      version = (JSON.parse(answer) as { version: number }).version
+  }
+  const read = async (user = 101): Promise<AssessmentResults> =>
+    JSON.parse(
+      await send('GET', '/results', undefined, user)
+    ) as AssessmentResults
+  const entry = async (
+    user: number,
+    skill: string,
+    value: unknown,
+    expected = 0,
+    status = 200,
+    p = player
+  ): Promise<string> =>
+    await send(
+      'PUT',
+      `/entries/${p}/${skill}`,
+      { value, version: expected },
+      user,
+      status
+    )
+  const include = async (
+    assessor: string,
+    included: boolean,
+    expected: number,
+    admin = 101,
+    status = 200
+  ): Promise<string> =>
+    await send(
+      'PUT',
+      `/inclusions/${player}/${assessor}`,
+      { included, version: expected },
+      admin,
+      status
+    )
+  beforeEach(async () => {
+    f = await groupFixture()
+    for (const [i, userId] of [first, second].entries()) {
+      await f.h.db
+        .insertInto('league_members')
+        .values({ id: `alm_${i}`, league_id: f.leagueA, user_id: userId })
+        .execute()
+    }
+    for (const [index, userId] of [player, second].entries()) {
+      await f.h.db
+        .insertInto('memberships')
+        .values({
+          id: 'assessment-player-' + index,
+          team_id: f.teamA,
+          user_id: userId,
+          is_player: true
+        })
+        .execute()
+    }
+    const path = `/leagues/${f.leagueA}/assessments`
+    base = path
+    await send('POST', '', { id: 'day-one', name: 'Saturday' }, 101, 201)
+    base += '/day-one'
+    version = 0
+  })
+  afterEach(async () => {
+    await f?.h.close()
+  })
+
+  it('keeps a multiword given name together under the assessor’s name permissions', async () => {
+    await f.h.db
+      .updateTable('users')
+      .set({
+        first_name: 'Byung Ho',
+        last_name: 'Park',
+        display_name: 'Byung Ho Park'
+      })
+      .where('id', '=', player)
+      .execute()
+    await write('PUT', '/rubric', { ratings })
+    await write('PUT', `/players/${player}`, { number: 7 })
+    await write('PUT', `/assessors/${first}`, {})
+    await write('PATCH', '', { state: 'open' })
+    const row = (await read(103)).players[0]
+    expect(row).includes({
+      firstName: 'Byung Ho',
+      lastName: 'P',
+      name: 'Byung Ho P'
+    })
+  })
+
+  it('rejects a queued value entered under the previous numeric scale even when it fits the new one', async () => {
+    await write('PUT', '/rubric', { ratings })
+    await write('PUT', `/players/${player}`, { number: 8 })
+    await write('PUT', `/assessors/${first}`, {})
+    await write('PATCH', '', { state: 'open' })
+    const original = (await read(103)).assessment.rubric[0]
+    const changed = {
+      ...original,
+      maximum: 7,
+      description: 'Current station instructions'
+    }
+    await write('PUT', '/rubric', { ratings: [changed, ...ratings.slice(1)] })
+    const target = `/entries/${player}/${original.id}`
+    const queued = {
+      value: 3,
+      version: 0,
+      expectedAssessorId: first,
+      reviewedDefinition: entryDefinition(original)
+    }
+    const unbound = JSON.parse(
+      await send('PUT', target, { version: 0, value: 3 }, 103, 409)
+    )
+    expect(unbound.details.reason).eq('entryDefinition')
+    const refused = JSON.parse(await send('PUT', target, queued, 103, 409))
+    expect(refused.details).deep.includes({
+      reason: 'entryDefinition',
+      version: 0,
+      value: null
+    })
+    expect(refused.details.rating).includes({
+      maximum: 7,
+      description: changed.description
+    })
+    expect((await read(103)).assessment.rubricLocked).eq(false)
+    await send(
+      'PUT',
+      target,
+      { ...queued, reviewedDefinition: entryDefinition(changed) },
+      103
+    )
+    expect((await read(103)).assessment.rubricLocked).eq(true)
+  })
+  it('retains individual observations and notes, pools included calculated values, and permanently closes after corrections', async () => {
+    await write('PATCH', '', { state: 'open' }, 400)
+    await write('PUT', '/rubric', { ratings })
+    await write(
+      'PUT',
+      '/rubric',
+      { ratings: [...ratings, { ...ratings[3], letter: 'E', id: 'other' }] },
+      400
+    )
+    await write(
+      'PUT',
+      '/rubric',
+      {
+        ratings: ratings.map(r =>
+          r.id === 'throwing' ? { ...r, type: 'text' } : r
+        )
+      },
+      400
+    )
+    await write('PUT', `/players/${player}`, { number: 108 })
+    await write('PUT', `/players/${second}`, { number: 108 }, 409)
+    await write('PUT', `/players/${second}`, { number: null })
+    await write('POST', '/numbering', {})
+    await write('PUT', `/assessors/${first}`, {})
+    await write('PUT', `/assessors/${second}`, {})
+    await write('PUT', `/assessors/${userIdOfGumbo(102)}`, {}, 400)
+    await write('PUT', `/players/${userIdOfGumbo(102)}`, { number: null }, 400)
+    await entry(103, 'infield', 4, 0, 409)
+    await write('PATCH', '', { state: 'open' })
+    await entry(101, 'infield', 3, 0, 403)
+    await entry(103, 'infield', 2.5, 0, 400)
+    await entry(103, 'throwing', 3.11, 0, 400)
+    await entry(103, 'composite', 4, 0, 400)
+    const queued = { value: 5, version: 0, expectedAssessorId: first }
+    await send('PUT', `/entries/${player}/infield`, queued, 104, 403)
+    await send('PUT', `/entries/${player}/infield`, queued, 103)
+    await entry(103, 'infield', 5)
+    const stale = JSON.parse(await entry(103, 'infield', 2, 0, 409))
+    expect(stale.details).deep.eq({
+      reason: 'entryVersion',
+      value: 5,
+      version: 1
+    })
+    await entry(103, 'throwing', 3)
+    await entry(104, 'infield', 3)
+    await entry(104, 'throwing', 3)
+    await entry(104, 'note', 'First line\nSecond line')
+    await entry(104, 'infield', 0, 0, 200, second)
+    await write('PUT', '/rubric', { ratings }, 409)
+    await write('DELETE', `/players/${player}`, {}, 409)
+    const results = await read(103)
+    expect(results.assessment).includes({
+      state: 'open',
+      started: true,
+      rubricLocked: true,
+      assigned: true,
+      lastRatingId: 'throwing',
+      lastPlayerId: player
+    })
+    const row = (result: AssessmentResults): AssessmentResult =>
+      result.players.find(p => p.userId === player)!
+    expect(row(results).combined.composite).deep.eq({
+      value: 3.5,
+      contributors: 2
+    })
+    expect(row(results).observed).eq(2)
+    expect(
+      results.players.find(p => p.userId === second)?.combined.infield.value
+    ).eq(0)
+    await include(second, false, 0, 103, 403)
+    await include(second, false, 0)
+    const changed = row(await read(104))
+    expect(changed.combined.composite).deep.eq({ value: 4, contributors: 1 })
+    expect(changed.observations.find(o => o.assessorId === second)).includes({
+      included: false,
+      note: 'First line\nSecond line'
+    })
+    await include(first, false, 0)
+    expect(row(await read()).combined.infield).deep.eq({
+      value: null,
+      contributors: 0
+    })
+    expect(row(await read()).observed).eq(2)
+    await include(first, true, 1)
+    await include(second, true, 1)
+    expect(row(await read()).combined.composite.value).eq(3.5)
+    await write('PATCH', '', { state: 'completed' })
+    await entry(103, 'throwing', 4.1, 1)
+    await entry(103, 'throwing', 2, 1, 409)
+    await entry(103, 'infield', null, 1)
+    await include(second, false, 2)
+    expect(row(await read()).combined.composite).deep.eq({
+      value: null,
+      contributors: 0
+    })
+    expect(
+      await send('GET', '/results?format=csv&search=108', undefined, 101)
+    ).contains('Second line')
+    await send('GET', '/results?format=csv', undefined, 103, 403)
+    await write('PATCH', '', { state: 'closed' })
+    const closed = (await read()).assessment
+    expect(closed.closedAt).is.a('string')
+    expect(closed.closedBy).is.a('string')
+    await entry(104, 'note', 'Late edit', 1, 409)
+    await include(second, true, 3, 101, 409)
+    await write('PATCH', '', { state: 'open' }, 409)
+    await write('PUT', `/players/${player}`, { number: 2 }, 409)
+  })
+
+  it('limits access by league, duplicates setup with stable rating IDs and empty scores, and keeps days independent', async () => {
+    await send('GET', '', undefined, 102, 404)
+    await send('PATCH', '', { version: 0, name: 'Other' }, 102, 403)
+    await send('GET', '', undefined, 106, 404)
+    await f.h.db
+      .insertInto('scope_roles')
+      .values({
+        id: 'coach-assessment',
+        user_id: player,
+        role: 'coach',
+        scope_type: 'team',
+        scope_id: f.teamA
+      })
+      .execute()
+    await read(106)
+    await entry(106, 'infield', 1, 0, 403)
+    await write('PUT', '/rubric', { ratings })
+    await write('PUT', `/assessors/${first}`, {})
+    await write('PUT', `/players/${player}`, { number: 108 })
+    await write('PUT', `/players/${player}`, { number: 108 })
+    await write('PATCH', '', { state: 'open' })
+    await entry(103, 'infield', 2)
+    const original = base
+    base = base.slice(0, base.lastIndexOf('/'))
+    await send(
+      'POST',
+      '',
+      { id: 'day-two', name: 'Sunday', copyFrom: 'day-one' },
+      101,
+      201
+    )
+    await send(
+      'POST',
+      '',
+      { id: 'day-two', name: 'Sunday', copyFrom: 'day-one' },
+      101,
+      201
+    )
+    const list = JSON.parse(await send('GET', '', undefined, 103)) as {
+      assessments: AssessmentDetail[]
+    }
+    expect(list.assessments.map(a => a.id)).deep.eq(['day-two', 'day-one'])
+    base += '/day-two'
+    version = 0
+    const copy = (await read()).assessment
+    expect(copy.rubric.map(r => r.id)).deep.eq(ratings.map(r => r.id))
+    expect(copy.assessors.map(s => s.userId)).deep.eq([first])
+    expect(copy.players).deep.eq([])
+    await write('PUT', `/players/${second}`, { number: 108 })
+    await write('PATCH', '', { state: 'open' })
+    await entry(103, 'infield', 4, 0, 200, second)
+    expect((await read()).players[0].combined.infield.value).eq(4)
+    base = original
+    expect((await read()).players[0].combined.infield.value).eq(2)
+  })
+
+  it('restores the closed sheet and rejects stale writes after restarting the API and its database pool', async () => {
+    await write('PUT', '/rubric', { ratings })
+    await write('PUT', `/assessors/${first}`, {})
+    await write('PUT', `/players/${player}`, { number: 108 })
+    await write('PATCH', '', { state: 'open' })
+    const cluster = new URL(testDatabaseUrl)
+    const dbName = await sql<{
+      name: string
+    }>`select current_database() as name`.execute(f.h.db)
+    cluster.pathname = '/' + dbName.rows[0].name
+
+    const run = async (
+      exercise: (origin: string) => Promise<void>
+    ): Promise<void> => {
+      const db = makeDatabase(cluster.href)
+      const app = express()
+      app.use(express.json(), withActor(db))
+      const router = express.Router()
+      registerLeagueAssessmentRoutes(router, db)
+      app.use('/api/v1', router, errorHandler)
+      const api = app.listen(0, '127.0.0.1')
+      try {
+        await once(api, 'listening')
+        await exercise(
+          `http://127.0.0.1:${(api.address() as AddressInfo).port}/api/v1${base}`
+        )
+      } finally {
+        await new Promise<void>((resolve, reject) =>
+          api.close(err => {
+            err == null ? resolve() : reject(err)
+          })
+        )
+        await db.destroy()
+      }
+    }
+    const headers = (id: number): Record<string, string> => ({
+      authorization: 'Bearer ' + f.h.tokens.get(id)!,
+      'content-type': 'application/json'
+    })
+    await run(async origin => {
+      const saved = await fetch(origin + `/entries/${player}/infield`, {
+        method: 'PUT',
+        headers: headers(103),
+        body: JSON.stringify({ version: 0, value: 0 })
+      })
+      expect(saved.status).eq(200)
+      const closed = await fetch(origin, {
+        method: 'PATCH',
+        headers: headers(101),
+        body: JSON.stringify({ version, state: 'closed' })
+      })
+      expect(closed.status).eq(200)
+    })
+    await run(async origin => {
+      const res = await fetch(origin + '/results', { headers: headers(103) })
+      expect(res.status).eq(200)
+      const restored = (await res.json()) as AssessmentResults
+      expect(restored.assessment.state).eq('closed')
+      expect(restored.players[0].combined.infield).deep.eq({
+        value: 0,
+        contributors: 1
+      })
+      const stale = await fetch(origin + `/entries/${player}/infield`, {
+        method: 'PUT',
+        headers: headers(103),
+        body: JSON.stringify({ version: 1, value: 5 })
+      })
+      expect(stale.status).eq(409)
+    })
+  })
+
+  it('serializes a queued save with closure and refuses a stale sheet after the close commits', async () => {
+    await write('PUT', '/rubric', { ratings })
+    await write('PUT', `/assessors/${first}`, {})
+    await write('PUT', `/players/${player}`, { number: 2 })
+    await write('PATCH', '', { state: 'open' })
+    const [closed, writer] = await Promise.all([
+      f.h.request('PATCH', base, { version, state: 'closed' }, 101),
+      f.h.request(
+        'PUT',
+        base + `/entries/${player}/infield`,
+        { version: 0, value: 2 },
+        103
+      )
+    ])
+    expect(closed.status).eq(200)
+    expect([200, 409]).includes(writer.status)
+    expect((await read()).players[0].combined.infield.value).eq(
+      writer.status === 200 ? 2 : null
+    )
+    await entry(103, 'infield', 3, writer.status === 200 ? 1 : 0, 409)
+  })
+})
