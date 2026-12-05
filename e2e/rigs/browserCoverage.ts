@@ -1,16 +1,32 @@
 import { createHash } from 'node:crypto'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
-import { basename, dirname, resolve } from 'node:path'
+import { basename, dirname, relative, resolve } from 'node:path'
 
+import { type EncodedSourceMap, TraceMap } from '@jridgewell/trace-mapping'
+import istanbul from 'istanbul-lib-coverage'
 import type { Page } from 'puppeteer'
+
+import {
+  assessmentSource,
+  browserEvidence,
+  mappedSourceHashes,
+  readBrowserBuild,
+  verifyBrowserScript
+} from '../../scripts/assessment-browser-evidence.mjs'
+import { mappedExecutedLines } from '../../scripts/mapped-execution.mjs'
 
 /** Convert the actual browser's executed bundle ranges to original application files. */
 export async function recordBrowserCoverage(
   pages: Page[],
   origin: string,
   output: string,
-  sourceMapRoot = resolve('dist')
+  sourceMapRoot = resolve('dist'),
+  assessmentRoot = resolve(output).startsWith(
+    resolve('coverage/assessments-draft/browser') + '/'
+  )
+    ? process.cwd()
+    : undefined
 ): Promise<void> {
   const require = createRequire(resolve('package.json'))
   const convert = require('v8-to-istanbul') as (
@@ -22,12 +38,13 @@ export async function recordBrowserCoverage(
     applyCoverage: (functions: unknown) => void
     toIstanbul: () => Record<string, unknown>
   }
-  const createCoverageMap = require('istanbul-lib-coverage')
-    .createCoverageMap as (value: unknown) => {
-    merge: (value: unknown) => void
-    toJSON: () => unknown
-  }
-  const coverage = createCoverageMap({})
+  const coverage = istanbul.createCoverageMap({})
+  const source =
+    assessmentRoot == null ? undefined : assessmentSource(assessmentRoot)
+  const build =
+    source == null ? undefined : readBrowserBuild(sourceMapRoot, source)
+  const assets: Record<string, { script: string; map: string }> = {}
+  const originals: Record<string, string> = {}
   for (const page of pages) {
     for (const script of await page.coverage.stopJSCoverage()) {
       if (
@@ -56,19 +73,49 @@ export async function recordBrowserCoverage(
             'Browser code or source map differs from the local coverage build'
           )
       }
+      const parsed = JSON.parse(map)
+      if (build != null && assessmentRoot != null) {
+        const name = basename(generated)
+        assets[name] = verifyBrowserScript(build, name, script.text, map)
+        const hashes = mappedSourceHashes(generated, parsed, assessmentRoot)
+        Object.assign(originals, hashes)
+        const paths = parsed.sources.map((entry: string) => {
+          const path = relative(
+            assessmentRoot,
+            resolve(dirname(generated), parsed.sourceRoot ?? '', entry)
+          )
+          return Object.hasOwn(hashes, path) ? path : undefined
+        })
+        const mapped = mappedExecutedLines(
+          script,
+          new TraceMap(parsed as EncodedSourceMap),
+          paths
+        )
+        for (const file of mapped) {
+          if (file != null) coverage.addFileCoverage(file)
+        }
+        continue
+      }
       const converter = convert(generated, 0, {
         source: script.text,
         sourceMap: {
-          sourcemap: JSON.parse(map)
+          sourcemap: parsed
         }
       })
       await converter.load()
       converter.applyCoverage(script.rawScriptCoverage.functions)
-      coverage.merge(converter.toIstanbul())
+      coverage.merge(
+        converter.toIstanbul() as Parameters<typeof coverage.merge>[0]
+      )
     }
   }
   await mkdir(dirname(output), { recursive: true })
-  await writeFile(output, JSON.stringify(coverage.toJSON()))
+  const data = coverage.toJSON()
+  const report =
+    source == null
+      ? data
+      : browserEvidence(source, assets, originals, data, assessmentRoot)
+  await writeFile(output, JSON.stringify(report))
 }
 
 /**
@@ -88,7 +135,8 @@ export function browserCoverageCollector(origin: string): {
     if (!counting.delete(page)) return
     for (const entry of await page.coverage.stopJSCoverage()) {
       if (!entry.url.startsWith(origin + '/app-')) continue
-      const text = texts.get(entry.url) ?? entry.text
+      const previous = texts.get(entry.url)
+      const text = previous === entry.text ? previous : entry.text
       texts.set(entry.url, text)
       entries.push({ ...entry, text })
     }

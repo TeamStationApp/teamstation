@@ -51,6 +51,29 @@ async function cutoffAndSort(ctx: HarnessContext): Promise<void> {
   }
   await checkCutoff(admin, 'Not set')
   await tapId(admin, 'league-age-cutoff-row')
+  await ctx.checkpoint(
+    'cutoff-dialog',
+    { expect: [{ id: 'league-age-cutoff-suggest' }] },
+    admin.m
+  )
+  const dialog = await admin.page.evaluate(async () => {
+    await document.fonts.ready
+    const heading = [
+      ...document.querySelectorAll('h1, h2, h3, [role="heading"]')
+    ].find(el => el.textContent === 'League age cutoff')
+    const root = document.getElementById('root')!.getBoundingClientRect()
+    return {
+      top: root.top,
+      bottom: root.bottom,
+      height: innerHeight,
+      font: heading == null ? null : getComputedStyle(heading).fontFamily
+    }
+  })
+  expect(dialog.top, 'app starts at the viewport top').to.equal(0)
+  expect(dialog.bottom, 'app fills the viewport').to.equal(dialog.height)
+  expect(dialog.font, 'cutoff heading uses the app typeface').to.match(
+    /Space Grotesk|Quicksand/
+  )
   await tapId(admin, 'league-age-cutoff-suggest')
   const selected = await admin.page.evaluate(
     () =>
@@ -227,7 +250,7 @@ export default defineHarness({
   costUsd: 0,
   minutes: 4,
   guards: [],
-  faults: [],
+  faults: ['layout-shift', 'hidden-element', 'missing-font', 'blank-screen'],
   manual: false,
   scenarios: { 'cutoff-and-sort': cutoffAndSort }
 })

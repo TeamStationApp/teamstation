@@ -239,6 +239,14 @@ A failure answers 503 with the code `internal`, as a real server failure does. A
 
 ## Coverage
 
+For the assessment and draft gate, build the test stack’s web assets with
+`npm run coverage.assessmentsDraft -- browser-build`. Set
+`TS_ASSESSMENT_COVERAGE_WEB_DIR` to that build directory when attaching to the
+stack, and pass the output of `node scripts/assessments-draft-coverage.mjs browser-directory`
+to the E2E run’s `--browser-coverage` option. Each scenario writes its measurements
+and the identity of the executed script, its source map and its original files.
+Run `npm run coverage.assessmentsDraft -- combined` from the same source revision.
+
 ```sh
 npm run e2e -- coverage-merge coverage/browser --out coverage/browser.json
 ```
