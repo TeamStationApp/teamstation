@@ -625,6 +625,14 @@ export class Scoring {
     return (await control.sql(text, values)).rows
   }
 
+  /** Closes one session's browser now, so a later open runs alone. */
+  async detach(session: WebSession): Promise<void> {
+    const at = this.sessions.indexOf(session)
+    if (at < 0) return
+    this.sessions.splice(at, 1)
+    await session.close().catch(() => undefined)
+  }
+
   async close(): Promise<void> {
     if (this.refusingRequests) await this.refuse(null).catch(() => undefined)
     if (Object.values(this.faultOn).some(Boolean)) {
@@ -947,7 +955,7 @@ export function scoringPage(
       await found!.evaluate((node: Element) => {
         ;(node as HTMLInputElement).select()
       })
-      if (value === '') await m.pressKey({ key: 'Backspace' })
+      if (value === '') await m.pressKey({ key: keyName('Backspace') })
       else await m.inputText({ text: value })
     }
   })
@@ -1158,9 +1166,11 @@ export function scoringPage(
     bringToFront: async () => undefined,
     emulateCPUThrottling: async () => undefined,
     // A press a failed step left down is let go, so the next one is not
-    // refused.
+    // refused, and the page's browser closes, as puppeteer's page.close():
+    // a scenario that opens again keeps one browser on the Mac.
     close: async () => {
       if (held) await release().catch(() => undefined)
+      await scoring.detach(session)
     }
   }
   const proxy: Page = new Proxy(page, {
@@ -1382,8 +1392,9 @@ export async function click(page: Page, label: string): Promise<void> {
       await match.asLocator().click()
       // Let the sheet transition finish before targeting its next control.
       await sleep(350)
-      break
+      return
     }
+    throw new Error(`nothing visible to press for ${label}`)
   })
   if (opening) await page.waitForSelector('[aria-label="First Name"]')
 }
