@@ -5,12 +5,25 @@ import { basename, dirname, resolve } from 'node:path'
 
 import type { Page } from 'puppeteer'
 
+import {
+  assessmentSource,
+  browserEvidence,
+  mappedSourceHashes,
+  readBrowserBuild,
+  verifyBrowserScript
+} from '../../scripts/assessment-browser-evidence.mjs'
+
 /** Convert the actual browser's executed bundle ranges to original application files. */
 export async function recordBrowserCoverage(
   pages: Page[],
   origin: string,
   output: string,
-  sourceMapRoot = resolve('dist')
+  sourceMapRoot = resolve('dist'),
+  assessmentRoot = resolve(output).startsWith(
+    resolve('coverage/assessments-draft/browser') + '/'
+  )
+    ? process.cwd()
+    : undefined
 ): Promise<void> {
   const require = createRequire(resolve('package.json'))
   const convert = require('v8-to-istanbul') as (
@@ -28,6 +41,12 @@ export async function recordBrowserCoverage(
     toJSON: () => unknown
   }
   const coverage = createCoverageMap({})
+  const source =
+    assessmentRoot == null ? undefined : assessmentSource(assessmentRoot)
+  const build =
+    source == null ? undefined : readBrowserBuild(sourceMapRoot, source)
+  const assets: Record<string, { script: string; map: string }> = {}
+  const originals: Record<string, string> = {}
   for (const page of pages) {
     for (const script of await page.coverage.stopJSCoverage()) {
       if (
@@ -56,10 +75,19 @@ export async function recordBrowserCoverage(
             'Browser code or source map differs from the local coverage build'
           )
       }
+      const parsed = JSON.parse(map)
+      if (build != null) {
+        const name = basename(generated)
+        assets[name] = verifyBrowserScript(build, name, script.text, map)
+        Object.assign(
+          originals,
+          mappedSourceHashes(generated, parsed, assessmentRoot)
+        )
+      }
       const converter = convert(generated, 0, {
         source: script.text,
         sourceMap: {
-          sourcemap: JSON.parse(map)
+          sourcemap: parsed
         }
       })
       await converter.load()
@@ -68,7 +96,12 @@ export async function recordBrowserCoverage(
     }
   }
   await mkdir(dirname(output), { recursive: true })
-  await writeFile(output, JSON.stringify(coverage.toJSON()))
+  const data = coverage.toJSON()
+  const report =
+    source == null
+      ? data
+      : browserEvidence(source, assets, originals, data, assessmentRoot)
+  await writeFile(output, JSON.stringify(report))
 }
 
 /**
@@ -88,7 +121,8 @@ export function browserCoverageCollector(origin: string): {
     if (!counting.delete(page)) return
     for (const entry of await page.coverage.stopJSCoverage()) {
       if (!entry.url.startsWith(origin + '/app-')) continue
-      const text = texts.get(entry.url) ?? entry.text
+      const previous = texts.get(entry.url)
+      const text = previous === entry.text ? previous : entry.text
       texts.set(entry.url, text)
       entries.push({ ...entry, text })
     }
