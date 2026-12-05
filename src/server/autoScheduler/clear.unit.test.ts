@@ -155,7 +155,14 @@ describe('clearing a league schedule', () => {
               sender_id: actor.userId,
               kind: 'game',
               held: true,
-              terms: { game: {} },
+              terms: {
+                game: {
+                  seasonId: 'regular',
+                  homeTeamId: 'hidden-home',
+                  awayTeamId: 'hidden-away',
+                  status: 'scheduled'
+                }
+              },
               proposal_season_id: 'regular'
             },
             {
@@ -168,6 +175,7 @@ describe('clearing a league schedule', () => {
               terms: {
                 game: {
                   seasonId: 'regular',
+                  status: 'scheduled',
                   homeTeamId: 'a',
                   awayTeamId: 'b',
                   fieldId: 'proposed'
@@ -245,7 +253,11 @@ describe('clearing a league schedule', () => {
             'regular',
             'visitor',
             'regular',
-            'away'
+            'away',
+            'regular',
+            'a',
+            'regular',
+            'b'
           ])
           expect(q.sql).includes(
             'on conflict ("season_id", "team_id") do nothing'

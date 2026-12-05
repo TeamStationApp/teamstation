@@ -271,7 +271,11 @@ describe('rescheduling published games', function () {
       101,
       'PUT',
       `/schedule-previews/${preview.id}`,
-      { option: 0, rejectedGameKeys: [scheduled.game_key] }
+      {
+        option: 0,
+        rejectedGameKeys: [scheduled.game_key],
+        supportsScheduleSend: true
+      }
     )
     expect(refused.status).equals(409)
     const read = await w.call<SchedulePreview>(
@@ -298,7 +302,11 @@ describe('rescheduling published games', function () {
       101,
       'PUT',
       `/schedule-previews/${preview.id}`,
-      { option: 0, rejectedGameKeys: [scheduled.game_key, waiting.game_key] }
+      {
+        option: 0,
+        rejectedGameKeys: [scheduled.game_key, waiting.game_key],
+        supportsScheduleSend: true
+      }
     )
     expect(edited.status).equals(200)
     // Open screens of its teams and season are told it left them.

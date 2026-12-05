@@ -298,7 +298,7 @@ export function schedulePreviewPaths(
         summary: 'Reject and add games of one option',
         security: [{ bearer: [] }],
         description:
-          'On an open preview, records the edits against the option: rejected games are left out, and added games, checked against the hard rules, join it. On a published preview both act at once: rejected games come off the schedules or have their proposals withdrawn, and added games are proposed. Adding games to a published preview requires supportsScheduleSend.',
+          'On an open preview, records the edits against the option: rejected games are left out, and added games, checked against the hard rules, join it. On a published preview both act at once: rejected games come off the schedules or have their proposals withdrawn, and added games are proposed. Adding or rejecting games on a published preview requires supportsScheduleSend.',
         parameters: [pathId('previewId')],
         requestBody: jsonBody({
           type: 'object',

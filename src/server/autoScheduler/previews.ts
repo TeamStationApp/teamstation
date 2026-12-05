@@ -814,7 +814,7 @@ export async function editPreview(
         .where('id', '=', row.id)
         .execute()
     } else {
-      if (body.addedGames.length > 0)
+      if (body.addedGames.length > 0 || body.rejectedGameKeys.length > 0)
         requireScheduleSendSupport(supportsScheduleSend)
       // Proposing at once, it waits for the league's other publications.
       await lockScheduleForWrite(trx, actor, row.league_id)

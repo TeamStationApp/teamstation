@@ -482,7 +482,11 @@ describe('publishing a schedule preview', function () {
       await f.h.db.transaction().execute(async trx => {
         await lockKeys(trx, ['creation:parent-graph'])
         write = editPublished
-          ? w.call(101, 'PUT', path, { option: 0, rejectedGameKeys: [keys[0]] })
+          ? w.call(101, 'PUT', path, {
+              option: 0,
+              rejectedGameKeys: [keys[0]],
+              supportsScheduleSend: true
+            })
           : publish(preview.id)
         const deadline = Date.now() + 5000
         while (true) {

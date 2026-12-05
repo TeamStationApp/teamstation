@@ -530,10 +530,16 @@ describe('schedule preview routes', function () {
         })
       ).status
     ).equals(400)
-    // And it can be rejected there, which takes it off the schedules.
+    const rejection = { option: 0, rejectedGameKeys: [listed[0].key] }
+    const legacyRejection = await edit(built.body.id, rejection)
+    expect(legacyRejection.status).equals(410)
+    expect(legacyRejection.body).deep.equals(legacyEdit.body)
+    const unchanged = await edit(built.body.id, { option: 0 })
+    expect(unchanged.status).equals(200)
+    expect(unchanged.body.published).deep.equals(added.body.published)
     const rejected = await edit(built.body.id, {
-      option: 0,
-      rejectedGameKeys: [listed[0].key]
+      ...rejection,
+      supportsScheduleSend: true
     })
     expect(rejected.status).equals(200)
     expect(

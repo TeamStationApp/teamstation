@@ -21,7 +21,7 @@ import { seasonGameConsent } from '../schedule/seasonGameConsent'
 import { seasonRows } from '../scheduler/setup'
 import { noteScopeChange } from '../socket/syncRevision'
 import { refreshFieldWarnings } from '../venues/fieldWarnings'
-import { cancelAsRescheduled, type Tallies } from './cancel'
+import { cancelAsRescheduled, type Tallies, tally } from './cancel'
 import { lockScheduleForWrite } from './previews'
 import { resolveListed } from './publish'
 import { markSchedulesChanged } from './scheduleChanges'
@@ -255,7 +255,34 @@ export async function clearSchedule(
         tallies,
         'cleared'
       )
-      // A visitor whose last game was cleared still needs its next summary.
+      const removedIds = new Set(removed)
+      for (const game of games)
+        if (game.season_id != null && removedIds.has(game.id))
+          changedSeasons.add(game.season_id)
+      for (const request of requests) {
+        if (request.kind === 'game') {
+          const terms = request.terms as GameRequestTerms
+          if (!request.held) {
+            noteProposalScheduleScopes(trx, terms)
+            if (
+              terms.game.status !== 'cancelled' &&
+              terms.game.seasonId != null
+            )
+              for (const id of [terms.game.homeTeamId, terms.game.awayTeamId])
+                tally(tallies, id, terms.game.seasonId)
+          }
+          if (terms.game.fieldId != null) affectedFields.add(terms.game.fieldId)
+          if (terms.previous?.fieldId != null)
+            affectedFields.add(terms.previous.fieldId)
+          if (terms.gameId != null) affectedGames.add(terms.gameId)
+        }
+        if (
+          request.proposal_season_id != null &&
+          choice.seasonIds.includes(request.proposal_season_id)
+        )
+          changedSeasons.add(request.proposal_season_id)
+      }
+      // A visitor whose last game or proposal was cleared still needs its next summary.
       const recipients = [...tallies].flatMap(([teamId, tally]) =>
         [...tally.seasonIds].map(seasonId => ({
           season_id: seasonId,
@@ -268,25 +295,6 @@ export async function clearSchedule(
           .values(run)
           .onConflict(oc => oc.columns(['season_id', 'team_id']).doNothing())
           .execute()
-      const removedIds = new Set(removed)
-      for (const game of games)
-        if (game.season_id != null && removedIds.has(game.id))
-          changedSeasons.add(game.season_id)
-      for (const request of requests) {
-        if (request.kind === 'game') {
-          const terms = request.terms as GameRequestTerms
-          if (!request.held) noteProposalScheduleScopes(trx, terms)
-          if (terms.game.fieldId != null) affectedFields.add(terms.game.fieldId)
-          if (terms.previous?.fieldId != null)
-            affectedFields.add(terms.previous.fieldId)
-          if (terms.gameId != null) affectedGames.add(terms.gameId)
-        }
-        if (
-          request.proposal_season_id != null &&
-          choice.seasonIds.includes(request.proposal_season_id)
-        )
-          changedSeasons.add(request.proposal_season_id)
-      }
       counts.games.cleared = removed.length
       if (removed.length > 0)
         await trx
