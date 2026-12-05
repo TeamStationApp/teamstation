@@ -46,7 +46,7 @@ export function UmpireLevelsScreen({
   }, [refresh, run])
   return (
     <Screen>
-      <View style={s.page}>
+      <View style={s.listPage}>
         <UmpireHeading>
           {notes
             ? 'Create Per-Game Umpire Notes'

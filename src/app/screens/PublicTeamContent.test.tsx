@@ -10,6 +10,7 @@ import {
   asPublicGroup,
   type PublicGame
 } from '../../common/publicGroups'
+import { expectSpacedRows } from '../../test/listGaps'
 import { listProps, reachEnd } from '../../test/PagedListStandIn'
 import { countsOf, pageOf } from '../../test/pageOf'
 import { Screen } from '../components'
@@ -166,6 +167,16 @@ describe('minimal public team information', () => {
     await show('stats')
     expect(document.body.textContent).includes('membership is required')
   })
+  it('spaces its cards a gap apart, with nothing after the last', async () => {
+    await show('schedule', {
+      games: [game({ id: 'g1' }), game({ id: 'g2' }), game({ id: 'g3' })]
+    })
+    expectSpacedRows(
+      [...document.querySelectorAll('[data-testid^="public-game-"]')],
+      0.75
+    )
+  })
+
   it('uses the member role badge and subtitle without making staff navigable', async () => {
     await show('team', {
       staff: [

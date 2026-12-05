@@ -28,6 +28,7 @@ import type { Role } from '../../common/roles'
 import { userIdOfGumbo } from '../../common/userId'
 import { confirmedChatAgeHooks, TestChatAge } from '../../test/chatAgeTesting'
 import { CoverableScene, coverAndReveal } from '../../test/coverableScene'
+import { expectSpacedRows } from '../../test/listGaps'
 import { reachEnd } from '../../test/PagedListStandIn'
 import { App } from '../App'
 import { chat } from '../chat/chatViews.test.helpers'
@@ -645,6 +646,11 @@ describe('a player’s filters', function () {
     ])
     expect(text()).includes('Single e1')
     expect(text()).includes('Single e2')
+    // Its highlights are a gap apart, with nothing after the last.
+    expectSpacedRows(
+      [...document.querySelectorAll('[data-testid^="player-highlight-"]')],
+      tsBallpark.spaceMdRem
+    )
     // The Stats tab keeps its own filter.
     expect(asked.stats).deep.equals([{ teamId: 't1' }])
   })
