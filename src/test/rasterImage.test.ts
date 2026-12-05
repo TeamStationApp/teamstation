@@ -5,8 +5,10 @@ import { describe, it } from 'mocha'
 import {
   decodeRaster,
   encodePng,
+  GLASS_SHIMMER_LEVELS,
   pngFromJpeg,
-  roundHalfEven
+  roundHalfEven,
+  stillApartFromGlass
 } from './rasterImage'
 
 const pixels = Buffer.from([255, 0, 0, 255, 0, 255, 0, 128])
@@ -63,5 +65,31 @@ describe('rasterImage', function () {
   it('rounds a half to the even neighbour', function () {
     expect([0.5, 1.5, 2.5, 3.5].map(roundHalfEven)).deep.equals([0, 2, 2, 4])
     expect([1.4, 1.6, 3].map(roundHalfEven)).deep.equals([1, 2, 3])
+  })
+
+  it('counts glass shimmer as still, and movement or alpha as change', function () {
+    const still = decodeRaster(encodePng(2, 1, pixels))
+    const shimmer = Buffer.from(pixels)
+    shimmer[1] += GLASS_SHIMMER_LEVELS
+    shimmer[4] += 11
+    expect(
+      stillApartFromGlass(still, decodeRaster(encodePng(2, 1, shimmer)))
+    ).equals(true)
+    const moved = Buffer.from(pixels)
+    moved[1] += GLASS_SHIMMER_LEVELS + 1
+    expect(
+      stillApartFromGlass(still, decodeRaster(encodePng(2, 1, moved)))
+    ).equals(false)
+    const faded = Buffer.from(pixels)
+    faded[7] = 127
+    expect(
+      stillApartFromGlass(still, decodeRaster(encodePng(2, 1, faded)))
+    ).equals(false)
+    expect(
+      stillApartFromGlass(
+        still,
+        decodeRaster(encodePng(1, 1, pixels.subarray(0, 4)))
+      )
+    ).equals(false)
   })
 })

@@ -27,7 +27,6 @@
     "src/test/fakeScoreboardSocket.ts",
     "src/test/scoringHelpers.ts",
     "e2e/rigs/scoringBrowser.ts",
-    "src/test/chatBrowserLegacyActions.e2e.ts",
     "src/test/nativeLocationFailure.ts",
     "src/test/responderDrag.ts",
     "src/common/chatCrypto/core.web.ts",
