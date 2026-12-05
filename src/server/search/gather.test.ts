@@ -1,3 +1,5 @@
+import { mock } from 'node:test'
+
 import { expect } from 'chai'
 import { type RawBuilder, sql } from 'kysely'
 import { describe, it } from 'mocha'
@@ -11,8 +13,10 @@ import {
   wordsOf
 } from '../../common/search/match'
 import { withQueryReplies } from '../../test/queryReplies'
+import * as access from '../access'
 import { shownMatchWords } from '../users/rosterCandidates'
 import {
+  gather,
   keepsPerson,
   nameWords,
   personScore,
@@ -318,5 +322,37 @@ describe('personScore', function () {
     ).deep.equals(
       matchScore(typed, { name: wordsOf('Manny Machado Manny Machado') })
     )
+  })
+})
+
+describe('people search reach', () => {
+  it('uses managing and active participant teams to resolve people within the caller’s reachable league', async () => {
+    const wards = mock.method(access, 'guardedRows', async () => [])
+    try {
+      await withQueryReplies(
+        [
+          ['own_teams', [{ kind: 'league', id: 'own-league' }]],
+          [
+            'inside_teams',
+            [],
+            query => {
+              expect(query.parameters).to.deep.include(['own-league'])
+              expect(query.sql).includes('from season_team_parents')
+              expect(query.sql).includes('where active and season_id')
+            }
+          ]
+        ],
+        async db => {
+          const result = await gather(
+            db,
+            { userId: 'organizer', scopes: [], isAdmin: false },
+            { mode: 'people', text: 'Runner', location: null }
+          )
+          expect(result.candidates).deep.equals([])
+        }
+      )
+    } finally {
+      wards.mock.restore()
+    }
   })
 })
