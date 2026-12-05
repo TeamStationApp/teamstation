@@ -95,6 +95,7 @@ function fakeCtx(
     },
     signIn: async (role: string) => {
       calls.push(`signIn ${role}`)
+      return { email: 'scorer@example.test', displayName: 'Bob Uecker' }
     }
   }
 }
@@ -268,6 +269,63 @@ describe('phoneWebScorer', () => {
     expect(Number.isFinite(targets.safe.x)).equals(true)
   })
 
+  /**
+   * A phone whose Safari loses a session it has not saved yet each time it
+   * restarts; `saves` says which sign-ins (counted from 1) are saved.
+   */
+  const forgetfulSafari = (
+    saves: (signIns: number) => boolean
+  ): { m: any; steps: Array<[string, unknown]>; ctx: any } => {
+    const runDir = mkdtempSync(join(tmpdir(), 'phone-scorer-'))
+    let signedIn = true
+    let saved = false
+    let signIns = 0
+    const { m, steps } = fakePhone(TREE, {
+      visible: text =>
+        text === 'Sign in to TeamStation'
+          ? !signedIn
+          : !text.startsWith('^Account, ') || signedIn
+    })
+    m.hierarchy = async () =>
+      withLabel(signedIn ? 'Account, Bob Uecker' : 'Sign in to TeamStation')
+    m.tapOn = async (options: any) => {
+      steps.push(['tapOn', options])
+      if (options.text === '^Sign Out$') signedIn = false
+    }
+    m.launchApp = async (options: any) => {
+      steps.push(['launchApp', options])
+      if (options?.stopApp === true && !saved) signedIn = false
+    }
+    const ctx = fakeCtx(runDir, m, { game1: 'gam_1' })
+    const signIn = ctx.signIn
+    ctx.signIn = async (role: string, on?: any) => {
+      const account = await signIn(role, on)
+      signIns++
+      signedIn = true
+      saved = saves(signIns)
+      return account
+    }
+    return { m, steps, ctx }
+  }
+  it('sees the session outlive a Safari restart before the scorer starts', async () => {
+    // Safari loses the first sign-in on its next restart and keeps the second.
+    const { ctx } = forgetfulSafari(signIns => signIns >= 2)
+    await openPhoneScorer(ctx, 'browser', NO_WAIT)
+    const calls: string[] = ctx.calls
+    expect(calls.filter(call => call === 'signIn scorer')).length(2)
+    // The sign-in limits are cleared for the second sign-in too.
+    expect(calls.filter(call => call === 'rateLimits')).length(2)
+  })
+  it('stops when Safari never keeps the session', async () => {
+    const { ctx } = forgetfulSafari(() => false)
+    const failed = await openPhoneScorer(ctx, 'browser', NO_WAIT).then(
+      () => undefined,
+      (error: unknown) => error
+    )
+    expect(String(failed)).contains('never kept the signed-in session')
+    const calls: string[] = ctx.calls
+    expect(calls.filter(call => call === 'signIn scorer')).length(3)
+  })
   it('opens fresh games, signs out an earlier session and keeps its screens', async () => {
     const runDir = mkdtempSync(join(tmpdir(), 'phone-scorer-'))
     // An earlier world's scorer, with the same name as this world's.
@@ -282,6 +340,11 @@ describe('phoneWebScorer', () => {
       if (options.text === '^Sign Out$') signedIn = false
     }
     const ctx = fakeCtx(runDir, m, { game1: 'gam_1', game2: 'gam_2' })
+    const signIn = ctx.signIn
+    ctx.signIn = async (role: string, on?: any) => {
+      signedIn = true
+      return await signIn(role, on)
+    }
     const scorer = await openPhoneScorer(ctx, 'browser', NO_WAIT)
     expect(ctx.calls).deep.equals([
       'fixture scoring-preview',
@@ -348,7 +411,19 @@ describe('phoneWebScorer', () => {
     const runDir = mkdtempSync(join(tmpdir(), 'phone-scorer-'))
     const { m } = fakePhone(TREE)
     const signedOutPhone = fakePhone(withLabel('Sign in to TeamStation'))
+    let signedIn = false
+    signedOutPhone.m.hierarchy = async () =>
+      withLabel(signedIn ? 'Account, Bob Uecker' : 'Sign in to TeamStation')
+    signedOutPhone.m.tapOn = async (options: any) => {
+      signedOutPhone.steps.push(['tapOn', options])
+      if (options.text === '^Sign Out$') signedIn = false
+    }
     const ctx = fakeCtx(runDir, signedOutPhone.m)
+    const signIn = ctx.signIn
+    ctx.signIn = async (role: string, on?: any) => {
+      signedIn = true
+      return await signIn(role, on)
+    }
     let failed: unknown
     await withPhoneScorer(
       ctx,
