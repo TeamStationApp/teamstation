@@ -186,6 +186,13 @@ export const asLocation: Cleaner<Location> = raw => {
  */
 export type SearchMode = 'all' | 'people'
 
+/**
+ * Whom a league search (`forLeague`) looks for: the league's players,
+ * anybody associated with it, or its assessors, those of them whose account
+ * can sign in.
+ */
+export type SearchLeagueRole = 'player' | 'assessor'
+
 /** One search, as the engine answers it. */
 export interface SearchAsk {
   text: string
@@ -195,6 +202,14 @@ export interface SearchAsk {
   forTeam?: string
   /** In mode `people`, with `forTeam`: the game they would be added to. */
   forGame?: string
+  /**
+   * In mode `people`, never with `forTeam`: the league whose players or
+   * assessors are chosen. Only people associated with it are found, and
+   * nobody when the reader may not administer it.
+   */
+  forLeague?: string
+  /** With `forLeague`: whom it looks for; `player` when absent. */
+  leagueRole?: SearchLeagueRole
 }
 
 /** What kind of organization a group result is. */
@@ -359,12 +374,15 @@ const asSearchFrameShape = asObject({
   location: asNullable(asLocation),
   mode: asLiteral('all', 'people'),
   forTeam: asOptional(asWord(ID_MAX)),
-  forGame: asOptional(asWord(ID_MAX))
+  forGame: asOptional(asWord(ID_MAX)),
+  forLeague: asOptional(asWord(ID_MAX)),
+  leagueRole: asOptional(asLiteral('player', 'assessor'))
 })
 
 /**
- * A `search` frame, checked: `forTeam` only in mode `people`, and
- * `forGame` only with `forTeam`.
+ * A `search` frame, checked: `forTeam` and `forLeague` only in mode
+ * `people` and never together, `forGame` only with `forTeam`, and
+ * `leagueRole` only with `forLeague`.
  */
 export const asSearchFrame: Cleaner<SearchFrame> = raw => {
   const shape = asSearchFrameShape(raw)
@@ -372,6 +390,12 @@ export const asSearchFrame: Cleaner<SearchFrame> = raw => {
     throw new TypeError('Expected forTeam only in mode people')
   if (shape.forGame != null && shape.forTeam == null)
     throw new TypeError('Expected forGame only with forTeam')
+  if (shape.forLeague != null && shape.mode !== 'people')
+    throw new TypeError('Expected forLeague only in mode people')
+  if (shape.forLeague != null && shape.forTeam != null)
+    throw new TypeError('Expected forLeague or forTeam, not both')
+  if (shape.leagueRole != null && shape.forLeague == null)
+    throw new TypeError('Expected leagueRole only with forLeague')
   const frame: SearchFrame = {
     type: 'search',
     seq: shape.seq,
@@ -381,6 +405,8 @@ export const asSearchFrame: Cleaner<SearchFrame> = raw => {
   }
   if (shape.forTeam != null) frame.forTeam = shape.forTeam
   if (shape.forGame != null) frame.forGame = shape.forGame
+  if (shape.forLeague != null) frame.forLeague = shape.forLeague
+  if (shape.leagueRole != null) frame.leagueRole = shape.leagueRole
   return frame
 }
 
@@ -393,6 +419,8 @@ export function askOfFrame(frame: SearchFrame): SearchAsk {
   }
   if (frame.forTeam != null) ask.forTeam = frame.forTeam
   if (frame.forGame != null) ask.forGame = frame.forGame
+  if (frame.forLeague != null) ask.forLeague = frame.forLeague
+  if (frame.leagueRole != null) ask.leagueRole = frame.leagueRole
   return ask
 }
 

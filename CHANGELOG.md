@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- added: League administrators can review registration lists in the API or with Tess, match returning players and enroll new players in an assessment.
 - added: League player assessments with shared ratings, assessor notes, per-player inclusion and permanent closure.
 
 ## 1.6.0 (2026-12-11)
