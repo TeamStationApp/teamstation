@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- changed: A page now ends at its last card. On phones it sits one card margin above the floating tab bar instead of far above it, and on every screen size pages no longer add extra space after their content (a game's Info and Box score tabs, the schedule preview, the field manager, sponsor and umpire lists, and grids of videos and games); the space between cards and the controls that float over a page stay where they were
+
 ## 1.5.1 (2026-11-30)
 
 - fixed: Sent and History notification tabs stay responsive on accounts with large histories and retain complete pagination

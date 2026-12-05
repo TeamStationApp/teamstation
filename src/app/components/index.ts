@@ -16,13 +16,7 @@ export {
   type AnglesUnavailableModalProps
 } from './AnglesUnavailableModal'
 export { AppHeader, type AppHeaderProps } from './AppHeader'
-export {
-  AppNav,
-  FLOATING_BOTTOM_REM,
-  NAV_CLEARANCE_REM,
-  NAV_TABS,
-  type NavTabId
-} from './AppNav'
+export { AppNav, FLOATING_BOTTOM_REM, NAV_TABS, type NavTabId } from './AppNav'
 export { Badge, type BadgeTone } from './Badge'
 export { Button, type ButtonKind } from './Button'
 export { ButtonIcon, type ButtonIconProps } from './ButtonIcon'
@@ -60,7 +54,7 @@ export {
 } from './RolesModal'
 export { PillTabs, type PillTab } from './PillTabs'
 export { Scoreboard } from './Scoreboard'
-export { Screen, useScreenBottom } from './Screen'
+export { Screen, useDockBottom, useScreenBottom } from './Screen'
 export { SectionHeader } from './SectionHeader'
 export { type StatFilter, StatFilterModal } from './StatFilterModal'
 export { type Stat, StatGrid } from './StatGrid'

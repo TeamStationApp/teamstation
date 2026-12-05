@@ -12,7 +12,7 @@ import type { GameSocketEvent } from '../../common/gameSocket'
 import type { WalkUpSong } from '../../common/walkUpSong'
 import { Button, Screen } from '../components'
 import { useNavListScroll } from '../components/navCompact'
-import { useScreenBottom } from '../components/Screen'
+import { useDockBottom, useScreenBottom } from '../components/Screen'
 import { lstrings, sprintf } from '../locales/strings'
 import { RosterSelector } from '../scoring/RosterSelector'
 import { shortDate } from '../screens/format'
@@ -124,6 +124,8 @@ export function DjGameScreen(props: DjGameScreenProps): React.ReactElement {
   // The list runs under the floating tabs and the offline banner, and ends
   // clear of them.
   const clearance = useScreenBottom()
+  // The toast floats over the list, where it has always stood.
+  const toastBottom = useDockBottom()
   const nav = useNavListScroll()
 
   const [shown, setShown] = useState<DjGame | undefined>(undefined)
@@ -481,7 +483,7 @@ export function DjGameScreen(props: DjGameScreenProps): React.ReactElement {
       </View>
       {toast != null && (
         <View
-          style={[styles.toast, { bottom: clearance + 8 }]}
+          style={[styles.toast, { bottom: toastBottom + 8 }]}
           pointerEvents="none"
           testID="DJ toast"
         >
