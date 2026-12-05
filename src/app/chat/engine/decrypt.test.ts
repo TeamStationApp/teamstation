@@ -202,14 +202,15 @@ function signedPage(
   seq: number,
   body: string,
   targetId?: string,
-  quote?: ChatQuote
+  quote?: ChatQuote,
+  mentions?: string[]
 ) => ChatMessage {
-  return (seq, body, targetId, quote): ChatMessage => {
+  return (seq, body, targetId, quote, mentions = []): ChatMessage => {
     const id = newMessageId()
     const kind = targetId == null ? 'post' : 'edit'
     const content: ChatContent =
       targetId == null
-        ? { type: 'text', body, mentions: [], attachments: [], quote }
+        ? { type: 'text', body, mentions, attachments: [], quote }
         : { type: 'edit', body, mentions: [], targetId }
     const sealed = sealMessage({
       conversationId: room,
@@ -285,6 +286,121 @@ async function savedSearchChat(): Promise<{
 }
 
 describe('personal conversation rank on this device', () => {
+  it('keeps a verified mention across a failed second identity read, deletion and reload without moving the scan cursor', async () => {
+    const { ctx, state, identityKeys } = fixture()
+    const room = state.summary.id
+    const sender = userIdOfGumbo(2)
+    const other = userIdOfGumbo(3)
+    const key = new Uint8Array(32).fill(9)
+    const store = webKeyStore({ indexedDB: new IDBFactory() })
+    const account = withEpochKey(ctx.keys.record, room, 1, key)
+    await store.save(account)
+    ctx.keys = new KeyHolder(store, account)
+    state.summary.memberCount = 3
+    ctx.memory.conversations.set(room, state)
+    const cursors: Array<number | undefined> = []
+    const posts: ChatMessage[] = []
+    ctx.client.chatMessages = async (_room, query) => {
+      cursors.push(query?.after)
+      return posts
+    }
+    await syncMentionRanks(ctx, state, false)
+    const scope = JSON.stringify([ctx.client.baseUrl, room])
+    const cursor = ctx.keys.record.mentionScans?.[scope]
+    expect(cursor?.through).equals(1)
+    const mention = signedPage(ctx, identityKeys, key, sender)(
+      2,
+      'Practice',
+      undefined,
+      undefined,
+      [ctx.userId]
+    )
+    const otherKeys = newIdentityKey()
+    const later = signedPage(ctx, otherKeys, key, other)(3, 'Lineup')
+    later.senderIdentityId = 'cid_other'
+    posts.push(mention, later)
+    state.summary.lastSeq = 3
+    let offline = true
+    const failure = new HttpError('offline', 'Peer identity unavailable')
+    ctx.identities = new IdentityCache({
+      chatIdentity: async id => {
+        const second = id === later.senderIdentityId
+        if (second && offline) throw failure
+        return {
+          id,
+          userId: second ? other : sender,
+          publicKey: b64((second ? otherKeys : identityKeys).publicKey),
+          createdAt: mention.createdAt,
+          replacedAt: null
+        }
+      }
+    })
+    let failed: unknown
+    try {
+      await syncMentionRanks(ctx, state, false)
+    } catch (error) {
+      failed = error
+    }
+    expect(failed).equals(failure)
+    const loaded = await store.load(ctx.userId)
+    expect(loaded?.mentionScans?.[scope]).deep.equals(cursor)
+    const earned = { id: mention.id, sentAt: mention.createdAt }
+    expect(loaded?.mentionRanks?.[scope]).deep.equals({ [sender]: earned })
+    posts[0] = { ...mention, clearedAt: later.createdAt, ciphertext: '' }
+    offline = false
+    const reload = newConversationState(state.summary)
+    reload.epochs = state.epochs
+    reload.epochsAfter = state.epochsAfter
+    ctx.memory.conversations.set(room, reload)
+    ctx.keys = new KeyHolder(store, loaded!)
+    await syncMentionRanks(ctx, reload, false)
+    expect(cursors).deep.equals([0, 1, 1])
+    expect(ctx.keys.record.mentionScans?.[scope].through).equals(3)
+    expect(ctx.keys.record.mentionRanks?.[scope]).deep.equals({
+      [sender]: earned
+    })
+  })
+
+  for (const change of ['block', 'membership', 'account'])
+    it(`discards an in-flight mention when its ${change} changes during verification`, async () => {
+      const { ctx, state, identityKeys } = fixture()
+      const room = state.summary.id
+      const sender = userIdOfGumbo(2)
+      const key = new Uint8Array(32).fill(9)
+      await ctx.keys.update(record => withEpochKey(record, room, 1, key))
+      state.summary.memberCount = 3
+      ctx.memory.conversations.set(room, state)
+      ctx.client.chatMessages = async () => [
+        signedPage(ctx, identityKeys, key, sender)(
+          1,
+          'Practice',
+          undefined,
+          undefined,
+          [ctx.userId]
+        )
+      ]
+      ctx.identities = new IdentityCache({
+        chatIdentity: async id => {
+          if (change === 'block') {
+            ctx.memory.blockedUserIds.add(sender)
+            ctx.memory.blockRevision++
+          } else if (change === 'membership') state.memberRevision = 1
+          else ctx.live = () => false
+          return {
+            id,
+            userId: sender,
+            publicKey: b64(identityKeys.publicKey),
+            createdAt: '2027-01-01T00:00:00Z',
+            replacedAt: null
+          }
+        }
+      })
+      expect(await syncMentionRanks(ctx, state, false)).equals(false)
+      expect(state.pendingMentions?.size).equals(0)
+      expect(ctx.keys.record.mentionRanks).equals(undefined)
+      expect(ctx.keys.record.mentionScans).equals(undefined)
+    })
+
   it('rechecks the authoritative mention interval after an unblock instead of certifying its older empty cached page', async () => {
     const { ctx, state, identityKeys } = fixture()
     const room = state.summary.id

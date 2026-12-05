@@ -547,7 +547,8 @@ function observeMention(
 
 async function flushMentions(
   ctx: EngineContext,
-  state: ConversationState
+  state: ConversationState,
+  current = () => ctx.memory.state(state.summary.id) === state
 ): Promise<void> {
   const pending = state.pendingMentions
   if (pending == null || pending.size === 0) return
@@ -560,9 +561,7 @@ async function flushMentions(
   if (pending.size === 0) return
   const batch = new Map(pending)
   await ctx.keys.updateMentions(record =>
-    ctx.memory.state(state.summary.id) === state
-      ? mergeMentionRanks(record, scope, batch)
-      : record
+    current() ? mergeMentionRanks(record, scope, batch) : record
   )
   for (const [sender, post] of batch) {
     if (pending.get(sender) === post) pending.delete(sender)
@@ -592,18 +591,22 @@ export async function syncMentionRanks(
 ): Promise<boolean> {
   const id = state.summary.id
   if (ctx.client.baseUrl == null || state.summary.lastSeq === 0) return false
-  await flushMentions(ctx, state)
+  const revision = ctx.memory.blockRevision
+  const membership = state.memberRevision
+  const current = (): boolean =>
+    ctx.live?.() !== false &&
+    ctx.memory.state(id) === state &&
+    ctx.memory.blockRevision === revision &&
+    state.memberRevision === membership &&
+    state.searchMembershipPending !== true
+  if (!current()) return false
+  await flushMentions(ctx, state, current)
   const scope = JSON.stringify([ctx.client.baseUrl, id])
   const visibility = chatHistoryVisibility(ctx, state)
   const saved = ctx.keys.record.mentionScans?.[scope]
   const previous = saved?.visibility === visibility ? saved : undefined
   const pending = previous?.locked ?? {}
   const locked: Record<string, number> = {}
-  const revision = ctx.memory.blockRevision
-  const current = (): boolean =>
-    ctx.live?.() !== false &&
-    ctx.memory.state(id) === state &&
-    ctx.memory.blockRevision === revision
   if ((history || state.historyDue) && Object.keys(pending).length > 0) {
     state.historyDue = true
     await syncEpochs(ctx, id)
@@ -631,22 +634,32 @@ export async function syncMentionRanks(
     if (page.some(post => post.epoch > state.epochsAfter))
       await syncEpochs(ctx, id)
     const mentions = (state.pendingMentions ??= new Map())
-    for (const post of page) {
-      if (!current()) return false
-      if (
-        post.kind !== 'post' ||
-        post.senderUserId === ctx.userId ||
-        ctx.memory.blockedUserIds.has(post.senderUserId)
-      )
-        continue
-      const opened = await openEnvelope(ctx, state, post)
-      if (opened.status === 'locked' || opened.status === 'lost') {
-        locked[post.epoch] = Math.min(post.seq, locked[post.epoch] ?? post.seq)
-      } else observeMention(ctx, mentions, post, opened)
+    try {
+      for (const post of page) {
+        if (!current()) return false
+        if (
+          post.kind !== 'post' ||
+          post.senderUserId === ctx.userId ||
+          ctx.memory.blockedUserIds.has(post.senderUserId)
+        )
+          continue
+        const opened = await openEnvelope(ctx, state, post)
+        if (!current()) return false
+        if (opened.status === 'locked' || opened.status === 'lost') {
+          locked[post.epoch] = Math.min(
+            post.seq,
+            locked[post.epoch] ?? post.seq
+          )
+        } else observeMention(ctx, mentions, post, opened)
+      }
+    } finally {
+      // A later identity read can fail after another sender's mention opened.
+      // Save earned ranks even then; only a complete scan advances its cursor.
+      if (current() && mentions.size > 0) {
+        ctx.memory.emit({ type: 'conversations' })
+        await flushMentions(ctx, state, current)
+      }
     }
-    if (!current()) return false
-    if (mentions.size > 0) ctx.memory.emit({ type: 'conversations' })
-    await flushMentions(ctx, state)
     if (page.length < ctx.pageSize) break
     const last = page[page.length - 1].seq
     if (last <= after) throw new Error('Non-advancing mention history page')
