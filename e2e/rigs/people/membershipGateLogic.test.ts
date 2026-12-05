@@ -1,7 +1,11 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import { signInCodeOf, signInPath } from './membershipGateLogic'
+import {
+  signInCodeOf,
+  signInFromNobody,
+  signInPath
+} from './membershipGateLogic'
 
 describe('the membership gate’s logic', function () {
   it('reads the sign-in link’s path out of a plain-text body', function () {
@@ -42,5 +46,22 @@ describe('the membership gate’s logic', function () {
     expect(signInCodeOf('Be Cody D’s guardian on TeamStation')).equals(
       undefined
     )
+  })
+
+  it('signs whoever the browser keeps out before signing in', async function () {
+    const calls: string[] = []
+    const phone = { name: 'phone' }
+    const account = await signInFromNobody(
+      phone,
+      async () => {
+        calls.push('sign in')
+        return 'follower'
+      },
+      async (m, name) => {
+        calls.push(`sign out ${String(name)} on ${(m as typeof phone).name}`)
+      }
+    )
+    expect(calls).deep.equals(['sign out undefined on phone', 'sign in'])
+    expect(account).equals('follower')
   })
 })

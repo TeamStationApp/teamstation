@@ -36,12 +36,13 @@ async function tapIfShown(
   phone: any,
   target: Record<string, string>,
   timeout: number
-): Promise<void> {
+): Promise<boolean> {
   const shown: boolean = await phone
     .assertVisible({ ...target, timeout })
     .then(() => true)
     .catch(() => false)
   if (shown) await phone.tapOn(target)
+  return shown
 }
 
 async function dictation(ctx: HarnessContext): Promise<void> {
@@ -74,14 +75,18 @@ async function dictation(ctx: HarnessContext): Promise<void> {
 
     // The mic turns on, which connects the socket; the system asks once
     // whether the app may hear.
+    // The mic is tapped once: an iPhone's tree carries it by its id and its
+    // text alike, and a second tap would turn dictation off again.
+    if (!(await tapIfShown(phone, { id: 'Dictation' }, 5000)))
+      await tapIfShown(phone, { text: 'Dictation' }, 5000)
     for (const [target, timeout] of [
-      [{ id: 'Dictation' }, 5000],
-      [{ text: 'Dictation' }, 5000],
       [{ text: 'While using the app' }, 3000],
       [{ text: 'Allow' }, 2000]
     ] as const)
       await tapIfShown(phone, target, timeout)
-    await new Promise(resolve => setTimeout(resolve, 4000))
+    // The mic takes a press once its socket is up, when its status reads
+    // Push to talk: before then it reads Connecting.
+    await phone.assertVisible({ text: 'Push to talk', timeout: 30000 })
     // A held press on the mic: a swipe that starts and ends on it.
     const button = micPoint((await phone.hierarchy()) as UiNode)
     await phone.swipe({
@@ -149,7 +154,7 @@ export default defineHarness({
   sendsNoMail: true,
   quarantine: {
     reason:
-      "never passed: no dictation prompt reaches the API after the held press on 'Push to talk' (iOS 26.5.2, Galaxy S23, Pixel 8)",
+      "Android passes (Pixel 8). iOS waits on an app accessibility issue: the dictation status Text's accessibilityLabel ('Dictation status', src/app/scoring/dictationControls.tsx) replaces its content on iOS, so neither VoiceOver nor the test can read 'Push to talk' before the held press",
     since: '2026-12-04',
     scenarios: ['dictation']
   },

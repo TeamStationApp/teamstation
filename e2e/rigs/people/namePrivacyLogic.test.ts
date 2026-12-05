@@ -119,6 +119,26 @@ describe('name privacy logic', function () {
         ]
       })
     ).deep.equals({ x: 90, y: 78 })
+    // An Android tree names the button by its text: a Pixel 8's scoring
+    // screen, the mic above the pitch buttons.
+    expect(
+      micPoint({
+        type: 'FrameLayout',
+        bounds: { x: 0, y: 0, width: 1080, height: 2400 },
+        children: [
+          {
+            type: 'TextView',
+            text: 'Push to talk',
+            bounds: { x: 861, y: 1348, width: 201, height: 50 }
+          },
+          {
+            type: 'Button',
+            text: 'Dictation',
+            bounds: { x: 864, y: 1408, width: 195, height: 147 }
+          }
+        ]
+      })
+    ).deep.equals({ x: 89, y: 62 })
   })
 
   it('matches a person’s row by their whole name, alone or leading an iPhone’s row label', function () {

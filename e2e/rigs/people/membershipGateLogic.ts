@@ -21,3 +21,19 @@ export function signInPath(body: string): string | undefined {
 export function signInCodeOf(subject: string): string | undefined {
   return /^(\d{6}) is your TeamStation sign-in code$/.exec(subject)?.[1]
 }
+
+/**
+ * Signs in from nobody: whoever the phone's browser still has is signed out
+ * first (`signOut` with no name), then `signIn` runs. The harness keeps a
+ * Safari session whose display name matches, and worlds seeded apart reuse
+ * their people's names, so a sweep's earlier row can leave another world's
+ * namesake signed in (L52). A guard here until L72 fixes that in core.
+ */
+export async function signInFromNobody<T>(
+  m: unknown,
+  signIn: () => Promise<T>,
+  signOut: (m: unknown, name: undefined) => Promise<unknown>
+): Promise<T> {
+  await signOut(m, undefined)
+  return await signIn()
+}

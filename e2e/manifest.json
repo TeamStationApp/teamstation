@@ -16149,7 +16149,7 @@
       "manual": false,
       "sendsNoMail": true,
       "quarantine": {
-        "reason": "never passed: no dictation prompt reaches the API after the held press on 'Push to talk' (iOS 26.5.2, Galaxy S23, Pixel 8)",
+        "reason": "Android passes (Pixel 8). iOS waits on an app accessibility issue: the dictation status Text's accessibilityLabel ('Dictation status', src/app/scoring/dictationControls.tsx) replaces its content on iOS, so neither VoiceOver nor the test can read 'Push to talk' before the held press",
         "since": "2026-12-04",
         "scenarios": [
           "dictation"
