@@ -7,6 +7,7 @@ import {
   errorStatus,
   forbidden,
   HttpError,
+  isChatAgeRefusal,
   membersOnly,
   notFound,
   toApiError
@@ -78,6 +79,21 @@ describe('errors', function () {
       code: 'internal',
       message: 'Something went wrong'
     })
+  })
+
+  it('identifies account-wide chat age denials independently of room-level permissions', function () {
+    for (const reason of ['underAge', 'ageRequired'])
+      expect(
+        isChatAgeRefusal(forbidden('Chat unavailable', { reason }))
+      ).equals(true)
+    for (const error of [
+      forbidden('Not a moderator', { reason: 'notModerator' }),
+      forbidden('Refused'),
+      forbidden('Refused', {}),
+      new HttpError('notFound', 'No membership', { reason: 'underAge' }),
+      new TypeError('Network unavailable')
+    ])
+      expect(isChatAgeRefusal(error)).equals(false)
   })
 
   it('passes an HttpError through unchanged', function () {

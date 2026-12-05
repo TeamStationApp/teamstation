@@ -15,7 +15,7 @@ import { MAX_ATTACHMENTS } from '../../common/chatContent'
 import { isIdentityId, isMessageId } from '../../common/chatCrypto/messageIds'
 import { ENVELOPE_KINDS } from '../../common/chatCrypto/seal'
 import { CHAT_KINDS_HEADER, unreadChatKinds } from '../../common/chatKinds'
-import { notFound } from '../../common/errors'
+import { badRequest, notFound } from '../../common/errors'
 import { chatAgeRequired, chatCaller } from '../chat/keys'
 import {
   type ChatMessageView,
@@ -262,10 +262,14 @@ export function chatMessageRoutes(
       const caller = chatCaller(req.actor)
       const id = pathParam(req.params.conversationId)
       await mustBeMember(id, caller.userId)
+      const changes = req.query.changesOnly
+      if (changes != null && changes !== '0' && changes !== '1')
+        throw badRequest('changesOnly must be 0 or 1')
       const limit = queryNumber(req.query.limit) ?? DEFAULT_PAGE
       res.json(
         await messagesOf(db, id, {
           userId: caller.userId,
+          changesOnly: changes === '1',
           after: queryNumber(req.query.after),
           before: queryNumber(req.query.before),
           limit: Math.min(Math.max(limit, 1), MAX_PAGE)

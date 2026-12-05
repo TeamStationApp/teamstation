@@ -13,8 +13,32 @@ import {
 } from '../keyRecord'
 import { webKeyStore } from '../keyStore'
 import { KeyHolder } from './context'
+import { StaleChatSetupError } from './links'
 
 describe('KeyHolder', () => {
+  it('drops an old device’s queued epoch-key write after its replacement is installed', async () => {
+    const original = newRecord(userIdOfGumbo(1), 'cdv_old', newDeviceKeys())
+    const replacement = newRecord(original.userId, 'cdv_new', newDeviceKeys())
+    const store = {
+      load: async () => replacement,
+      save: async () =>
+        expect.fail('The new record must keep its empty keyring'),
+      wipe: async () => {},
+      exists: async () => true
+    }
+    const holder = new KeyHolder(store, original)
+    const swap = holder.replace(store.load)
+    const late = holder
+      .update(record => ({
+        ...record,
+        epochKeys: { cnv_practice: { 1: b64(new Uint8Array(32)) } }
+      }))
+      .catch((error: unknown) => error)
+    await swap
+    expect(await late).instanceOf(StaleChatSetupError)
+    expect(holder.record).equals(replacement)
+  })
+
   it('saves on the update after a rejected save', async () => {
     const record = newRecord(userIdOfGumbo(1), 'cdv_1', newDeviceKeys())
     const saved: ChatKeyRecord[] = []
