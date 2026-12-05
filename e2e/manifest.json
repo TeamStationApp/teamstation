@@ -41109,13 +41109,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "#361: \"Jose Ramirez\" no longer shows \"No players match\"",
-        "since": "2026-11-26",
-        "scenarios": [
-          "search-socket"
-        ]
-      },
       "spec": "scoring/existing-player/add-from-rosters",
       "file": "e2e/tests/scoring/existing-player/add-from-rosters.e2e.ts"
     },
@@ -41153,13 +41146,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "#361: \"Jose Ramirez\" no longer shows \"No players match\"",
-        "since": "2026-11-26",
-        "scenarios": [
-          "search-socket"
-        ]
-      },
       "spec": "scoring/existing-player/add-from-rosters",
       "file": "e2e/tests/scoring/existing-player/add-from-rosters.e2e.ts"
     },
@@ -41197,13 +41183,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "#361: \"Jose Ramirez\" no longer shows \"No players match\"",
-        "since": "2026-11-26",
-        "scenarios": [
-          "search-socket"
-        ]
-      },
       "spec": "scoring/existing-player/add-from-rosters",
       "file": "e2e/tests/scoring/existing-player/add-from-rosters.e2e.ts"
     },
@@ -41241,13 +41220,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "#361: \"Jose Ramirez\" no longer shows \"No players match\"",
-        "since": "2026-11-26",
-        "scenarios": [
-          "search-socket"
-        ]
-      },
       "spec": "scoring/existing-player/add-from-rosters",
       "file": "e2e/tests/scoring/existing-player/add-from-rosters.e2e.ts"
     },
@@ -41285,13 +41257,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "#361: \"Jose Ramirez\" no longer shows \"No players match\"",
-        "since": "2026-11-26",
-        "scenarios": [
-          "search-socket"
-        ]
-      },
       "spec": "scoring/existing-player/add-from-rosters",
       "file": "e2e/tests/scoring/existing-player/add-from-rosters.e2e.ts"
     },
@@ -41329,13 +41294,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "#361: \"Jose Ramirez\" no longer shows \"No players match\"",
-        "since": "2026-11-26",
-        "scenarios": [
-          "search-socket"
-        ]
-      },
       "spec": "scoring/existing-player/add-from-rosters",
       "file": "e2e/tests/scoring/existing-player/add-from-rosters.e2e.ts"
     },
@@ -41373,13 +41331,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "quarantine": {
-        "reason": "#361: \"Jose Ramirez\" no longer shows \"No players match\"",
-        "since": "2026-11-26",
-        "scenarios": [
-          "search-socket"
-        ]
-      },
       "spec": "scoring/existing-player/add-from-rosters",
       "file": "e2e/tests/scoring/existing-player/add-from-rosters.e2e.ts"
     },

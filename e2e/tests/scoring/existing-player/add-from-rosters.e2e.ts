@@ -530,11 +530,6 @@ export default defineHarness({
   faults: [],
   manual: false,
   sendsNoMail: true,
-  quarantine: {
-    reason: '#361: "Jose Ramirez" no longer shows "No players match"',
-    since: '2026-11-26',
-    scenarios: ['search-socket']
-  },
   scenarios: {
     'roster-rows': async ctx => {
       await adding(ctx, [], ['W1'])
