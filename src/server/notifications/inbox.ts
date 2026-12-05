@@ -89,6 +89,7 @@ interface PageNames {
    * a sign-up or withdrawal names, by user id.
    */
   players: ReadonlyMap<string, string>
+  placementPlayers: ReadonlyMap<string, string>
   /**
    * Whom of the players the page's notices and requests name, and their
    * survivors, the reader may read in full (`fullNamesFor`), found once.
@@ -132,6 +133,8 @@ async function informationFor(
     leagueId?: string
     seasonId?: string
     teamId?: string
+    playerId?: string
+    teamName?: string
   }
   let title = metadata.title ?? 'Organization update'
   let description = metadata.description ?? ''
@@ -171,6 +174,14 @@ async function informationFor(
     title = said.title
     description = said.description
   }
+  if (event.source_type === 'draftPlacement')
+    description =
+      metadata.playerId == null || metadata.teamName == null
+        ? 'A team placement was announced.'
+        : (names.placementPlayers.get(metadata.playerId) ?? 'A player') +
+          ' joins ' +
+          metadata.teamName +
+          '.'
   // An umpire who signed up or withdrew is named as they are now, as this
   // reader may read them.
   if (isSlotNotice(event.source_type)) {
@@ -310,6 +321,23 @@ async function pageNames(
         ? [(event.metadata as SlotNoticeMetadata).umpireId]
         : []
   )
+  let availablePlacements: string[] = []
+  const placements = events.flatMap(event => {
+    const id = (event.metadata as { playerId?: string } | null)?.playerId
+    return event.source_type === 'draftPlacement' && id != null ? [id] : []
+  })
+  if (placements.length > 0) {
+    const resolved = await survivorsOf(db, placements)
+    const active = await db
+      .selectFrom('users')
+      .select('id')
+      .where('id', 'in', [...new Set(resolved.values())])
+      .where('deleted_at', 'is', null)
+      .execute()
+    const ids = new Set(active.map(row => row.id))
+    availablePlacements = placements.filter(id => ids.has(resolved.get(id)!))
+    removed.push(...availablePlacements)
+  }
   // A notice and a player add name a merged player as his survivor (as
   // `shortNamesOf` does): ask of both. A guardian request names him as he is.
   const merged = [
@@ -336,7 +364,18 @@ async function pageNames(
             : (await survivorsOf(db, merged)).values())
         ])
   const players = await shortNamesOf(db, removed, { reader, readsFull })
-  return { people, groups: await groupNames(db, scopes), players, readsFull }
+  return {
+    people,
+    groups: await groupNames(db, scopes),
+    players,
+    readsFull,
+    placementPlayers: new Map(
+      availablePlacements.flatMap(id => {
+        const name = players.get(id)
+        return name == null || name === '' ? [] : [[id, name] as const]
+      })
+    )
+  }
 }
 
 /**
