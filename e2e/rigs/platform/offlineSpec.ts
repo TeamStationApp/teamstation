@@ -1,3 +1,4 @@
+import { retryWhileBusy } from '../../core/busyRetry'
 import type { FixtureManifest } from '../../core/fixtures'
 import { readJson } from '../../core/readback'
 import { BlockedError } from '../../core/result'
@@ -206,15 +207,58 @@ export async function candidateOnOpened(
   return String(rows[0]?.on_team)
 }
 
+interface Account {
+  email: string
+  password: string
+}
+
+/** Each account's session on each stack, as its one sign-in answers it. */
+const sessions = new Map<string, Promise<string>>()
+
+async function passwordSignIn(
+  apiBase: string,
+  account: Account
+): Promise<string> {
+  const { signInTestAccount } =
+    await import('../../../src/test/passwordFixtures')
+  return await signInTestAccount(apiBase, account)
+}
+
+/**
+ * `account`'s session token on the stack at `origin`, signed in once: the
+ * stack verifies one password per account at a time and answers "busy" to
+ * a second, so reads made side by side share the one sign-in. A sign-in
+ * that finds verification busy (other scenarios' sign-ins) tries again.
+ */
+export async function sessionOf(
+  origin: string,
+  account: Account,
+  signIn: (
+    apiBase: string,
+    account: Account
+  ) => Promise<string> = passwordSignIn
+): Promise<string> {
+  const key = `${origin} ${account.email}`
+  let session = sessions.get(key)
+  if (session == null) {
+    session = retryWhileBusy(
+      `signing ${account.email} in on ${origin}`,
+      async () => await signIn(`${origin}/api/v1`, account)
+    )
+    sessions.set(key, session)
+    // A failed sign-in is not kept: the next read signs in afresh.
+    session.catch(() => sessions.delete(key))
+  }
+  return await session
+}
+
 /** Reads `path` of the stack's API as a world account. */
 export async function apiAs(
   ctx: HarnessContext,
-  account: { email: string; password: string },
+  account: Account,
   path: string
 ): Promise<unknown> {
-  const { signInTestAccount } =
-    await import('../../../src/test/passwordFixtures')
-  const token = await signInTestAccount(`${ctx.stack.origin}/api/v1`, account)
+  const token = await sessionOf(ctx.stack.origin, account)
   return await readJson(ctx.stack.origin, `/api/v1${path}`, {
     headers: { authorization: `Bearer ${token}` }
   })
