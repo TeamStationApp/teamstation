@@ -131,6 +131,7 @@ export const SERVER_CODE_FILES = new Set([
   'server/dev/fixtures/replayGames.js',
   'server/dev/fixtures/replayLeague.js',
   'server/dev/fixtures/scoreboardGames.js',
+  'server/dev/fixtures/scoringField.js',
   'server/dev/fixtures/scoringGame.js',
   'server/dev/fixtures/scoringPreview.js',
   'server/dev/fixtures/scoringSheets.js',
