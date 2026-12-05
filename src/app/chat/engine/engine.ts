@@ -60,6 +60,7 @@ import {
   type Enrolment,
   ensureEnrolled,
   holdsStore,
+  isChatReadUnavailable,
   StaleChatSetupError
 } from './links'
 import { headOf, syncLog } from './log'
@@ -418,6 +419,9 @@ export class ChatEngine {
       userId,
       device,
       existingOnly: this.existingOnly,
+      deviceRevoked: error => {
+        this.deviceCheckFailed(error)
+      },
       current: () => (this.context == null ? !this.stopped : this.live)
     }
   }
@@ -428,6 +432,10 @@ export class ChatEngine {
       throw new ChatEngineError('notReady', 'Chat is not set up on this device')
     }
     return this.context
+  }
+
+  get webDeviceGate(): ChatMemory['webDeviceGate'] {
+    return this.memory.webDeviceGate
   }
 
   /** Hears when what the screens show has changed. */
@@ -478,11 +486,10 @@ export class ChatEngine {
       ...this.setup,
       existingOnly
     }).catch((error: unknown) => {
-      if (
-        this.options.device.platform === 'web' &&
-        !this.canReadCachedChat(error)
-      )
-        this.status = 'idle'
+      // A cold enrolment has no decrypted device state. Its signed-in
+      // account can still have an independently confirmed unread summary.
+      if (this.context != null || this.webDeviceGate != null)
+        this.deviceCheckFailed(error)
       throw error
     })
     this.existingOnly = existingOnly
@@ -496,7 +503,7 @@ export class ChatEngine {
         keys: new KeyHolder(
           this.options.store,
           enrolment.record,
-          () => this.live,
+          () => this.live && this.webDeviceGate == null,
           (record, previous) => {
             if (!sameKeyOwner(record, previous)) {
               this.memory.resetDeviceHistory()
@@ -525,12 +532,28 @@ export class ChatEngine {
     }
     this.status = enrolment.state
     if (this.status === 'ready') {
+      if (this.webDeviceGate != null) {
+        this.memory.webDeviceGate = undefined
+        this.memory.emit({ type: 'conversations' })
+      }
       await this.refresh()
       this.later('grants', async () => {
         await fillGrants(this.ctx)
       })
+    } else if (this.options.device.platform === 'web') {
+      this.memory.webDeviceGate = { state: 'link' }
+      this.memory.refuseAccess()
     }
     return this.status
+  }
+
+  private deviceCheckFailed(error: unknown): void {
+    if (this.options.device.platform !== 'web' || this.canReadCachedChat(error))
+      return
+    this.status = 'idle'
+    this.memory.webDeviceGate = { state: 'failed', error }
+    this.thumbnails.clear()
+    this.memory.refuseAccess()
   }
 
   /** A failed device check can leave this exact signed-in web session readable. */
@@ -722,6 +745,11 @@ export class ChatEngine {
         ? this.conversations()
         : await this.readListAndActive(history)
     await this.serial('list', async () => {
+      if (this.webDeviceGate != null)
+        throw new ChatEngineError(
+          'notReady',
+          'Chat is not set up on this device'
+        )
       await syncList(
         { client: this.options.client, memory: this.memory },
         history
@@ -764,6 +792,15 @@ export class ChatEngine {
             )
               state.members = current
           } catch (error) {
+            // The list already authorized these rooms and supplied their DM names.
+            // A temporarily unavailable roster can be filled on the next refresh.
+            if (
+              this.options.trackGroupMentions === true &&
+              isChatReadUnavailable(error)
+            ) {
+              this.memory.emit({ type: 'error', error })
+              continue
+            }
             if (!isGone(error)) throw error
             this.backgroundReadFailed(state, error, revision)
           }

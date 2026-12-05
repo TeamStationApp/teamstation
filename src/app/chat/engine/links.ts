@@ -104,6 +104,8 @@ export interface ChatSetup {
    * Once it is not, `ensureEnrolled` starts nothing for it.
    */
   current?: () => boolean
+  /** Retire the old device before waiting for a replacement to register. */
+  deviceRevoked?: (error: unknown) => void
   /** Restore linked keys only; never replace a device or create an identity. */
   existingOnly?: boolean
 }
@@ -135,6 +137,14 @@ export class DeviceCheckUnavailable extends HttpError {
   ) {
     super(error.code, error.message, error.details)
   }
+}
+
+/** A temporary service or transport failure carries no new access decision. */
+export function isChatReadUnavailable(error: unknown): error is HttpError {
+  return (
+    error instanceof HttpError &&
+    ['offline', 'unavailable', 'internal', 'rateLimited'].includes(error.code)
+  )
 }
 
 /** `details.reason` of a refusal, if it carries one. */
@@ -255,7 +265,10 @@ async function enrolOnce(setup: ChatSetup): Promise<Enrolment> {
  * the device back.
  */
 async function bindDevice(
-  setup: Pick<ChatSetup, 'client' | 'store' | 'existingOnly' | 'device'> & {
+  setup: Pick<
+    ChatSetup,
+    'client' | 'store' | 'existingOnly' | 'device' | 'deviceRevoked'
+  > & {
     userId?: string
   },
   record: ChatKeyRecord
@@ -266,8 +279,7 @@ async function bindDevice(
       setup.device.platform === 'web' &&
       record.identity != null &&
       record.puks.length > 0 &&
-      error instanceof HttpError &&
-      ['offline', 'unavailable', 'internal', 'rateLimited'].includes(error.code)
+      isChatReadUnavailable(error)
     )
       throw new DeviceCheckUnavailable(
         error,
@@ -297,6 +309,7 @@ async function bindDevice(
   } catch (error) {
     const reason = reasonOf(error)
     if (reason === 'deviceRevoked' || reason === 'unknownDevice') {
+      setup.deviceRevoked?.(error)
       if (setup.existingOnly === true) throw error
       stillOwner(setup)
       await store.wipe(record.userId)

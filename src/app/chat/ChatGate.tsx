@@ -1,4 +1,10 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore
+} from 'react'
 import { Text } from 'react-native'
 
 import type { GameSocket } from '../../common/gameSocket'
@@ -18,7 +24,12 @@ import type { ChatScreenEngine } from './screenEngine'
 export interface ChatGateProps {
   /** `status`, when given, lets a gate over a started engine show at once. */
   engine: Pick<ChatScreenEngine, 'start'> &
-    Partial<Pick<ChatEngine, 'status' | 'canReadCachedChat'>>
+    Partial<
+      Pick<
+        ChatEngine,
+        'status' | 'canReadCachedChat' | 'webDeviceGate' | 'subscribe'
+      >
+    >
   /** The web workspace's search, shared across the list and reader scenes. */
   search?: ChatSearchSession
   client: ChatKeysClient
@@ -56,10 +67,20 @@ export interface ChatGateProps {
 export function ChatGate(props: ChatGateProps): React.ReactElement {
   const { engine, client, userId, children, search } = props
   const styles = getChatStyles(useTheme())
-  const [state, setState] = useState<'starting' | 'ready' | 'link' | 'failed'>(
-    () => (engine.status === 'ready' ? 'ready' : 'starting')
+  const [startState, setState] = useState<
+    'starting' | 'ready' | 'link' | 'failed'
+  >(() => (engine.status === 'ready' ? 'ready' : 'starting'))
+  const deviceGate = useSyncExternalStore(
+    useCallback(
+      (changed: () => void) => engine.subscribe?.(changed) ?? (() => {}),
+      [engine]
+    ),
+    () => engine.webDeviceGate
   )
-  const [failure, setFailure] = useState<unknown>(undefined)
+  const state = deviceGate?.state ?? startState
+  const [startFailure, setFailure] = useState<unknown>(undefined)
+  const failure =
+    deviceGate?.state === 'failed' ? deviceGate.error : startFailure
   const [resetting, setResetting] = useState(false)
   const [round, setRound] = useState(0)
   const onFailure = useRef(props.onFailure)
@@ -83,14 +104,20 @@ export function ChatGate(props: ChatGateProps): React.ReactElement {
     engine
       .start()
       .then(status => {
-        if (live) setState(status === 'ready' ? 'ready' : 'link')
+        if (live)
+          setState(
+            status === 'ready' || engine.webDeviceGate != null
+              ? 'ready'
+              : 'link'
+          )
       })
       .catch((error: unknown) => {
         onFailure.current?.(error)
         if (!live) return
         if (
-          search?.snapshot().open === true &&
-          engine.canReadCachedChat?.(error) === true
+          engine.webDeviceGate != null ||
+          (search?.snapshot().open === true &&
+            engine.canReadCachedChat?.(error) === true)
         ) {
           setState('ready')
           return
