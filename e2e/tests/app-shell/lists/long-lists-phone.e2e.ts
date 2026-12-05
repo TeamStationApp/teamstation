@@ -610,15 +610,13 @@ async function gameHighlights({ ctx, phone, world }: Run): Promise<void> {
   await readDown('page', '50%, 75%', '50%, 45%')
   await playRow('page')
   // An iPhone stands upright on every screen but the camera and the
-  // full-screen sheet, so side by side is an iPad's or an Android phone's.
+  // full-screen sheet, and the app holds every Android device upright (its
+  // activity is portrait in AndroidManifest.xml), so side by side is an
+  // iPad's.
   const upright = await all(m)
-  if (platform === 'ios' && screenOf(upright).width < 700 * scaleOf(upright))
+  if (platform !== 'ios' || screenOf(upright).width < 700 * scaleOf(upright))
     return
-  // Android's driver turns a phone to LANDSCAPE, which is landscape-left;
-  // Device Farm's appium refuses LANDSCAPE_LEFT by name.
-  await m.setOrientation({
-    orientation: phone.android ? 'LANDSCAPE' : 'LANDSCAPE_LEFT'
-  })
+  await m.setOrientation({ orientation: 'LANDSCAPE_LEFT' })
   try {
     await pause(1500)
     await readDown('beside', '85%, 75%', '85%, 25%')
@@ -1251,12 +1249,6 @@ export default defineHarness({
   faults: ['api-500', 'wrong-data', 'not-saved'],
   manual: false,
   sendsNoMail: true,
-  quarantine: {
-    reason:
-      "game-highlights on Android never passed: the app locks Android phones to portrait (android/app/src/main/AndroidManifest.xml, since c5329608a), so the landscape 'beside' step cannot run; iOS passes",
-    since: '2026-12-04',
-    scenarios: ['game-highlights']
-  },
   scenarios: {
     'team-schedule': scenario(teamSchedule),
     'season-pills': scenario(seasonPills),
