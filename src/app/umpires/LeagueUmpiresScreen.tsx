@@ -179,7 +179,7 @@ export function LeagueUmpiresScreen({
 
   return (
     <Screen wide>
-      <View style={s.page}>
+      <View style={s.listPage}>
         <UmpireHeading>Manage Umpires</UmpireHeading>
         <TextField
           label="Search affiliated people"

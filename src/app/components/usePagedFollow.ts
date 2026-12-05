@@ -144,6 +144,7 @@ export interface PagedFollow<T> {
     ListHeaderComponent: PagedListProps<T>['header']
     ListFooterComponent: PagedListProps<T>['footer']
     ListEmptyComponent: PagedListProps<T>['empty']
+    ItemSeparatorComponent: PagedListProps<T>['separator']
     maintainVisibleContentPosition: typeof NO_POSITION_KEEPING
     recycleItems: false
     onEndReached: (() => void) | undefined
@@ -326,6 +327,7 @@ export function usePagedFollow<T>(
       ListHeaderComponent: props.header,
       ListFooterComponent: props.footer,
       ListEmptyComponent: props.empty,
+      ItemSeparatorComponent: props.separator,
       maintainVisibleContentPosition: NO_POSITION_KEEPING,
       recycleItems: false,
       // An edge heard with nothing to act on it would latch Legend List's

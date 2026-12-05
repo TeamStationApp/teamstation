@@ -42,6 +42,7 @@ import {
   usePinnedHandoff,
   usePinnedTabs
 } from '../components'
+import { listGap } from '../components/listGap'
 import { PagedList } from '../components/PagedList'
 import { PagedListEnd } from '../components/PagedListEnd'
 import { useSceneReveals } from '../components/sceneShown'
@@ -154,6 +155,8 @@ export type PlayerTab = 'videos' | 'stats' | 'teams' | 'settings' | 'walkup'
 
 /** A highlight's height before it has been measured. */
 const HIGHLIGHT_ROW_HEIGHT = 131
+/** A list's space between its cards; the page ends at its last card. */
+const ROW_GAP = listGap(theme => theme.spaceMdRem)
 
 const highlightKey = (highlight: PlayerHighlight): string =>
   `${highlight.eventId} ${highlight.videoId}`
@@ -724,6 +727,7 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
                 keyOf={highlightKey}
                 renderItem={renderHighlight}
                 estimatedItemSize={HIGHLIGHT_ROW_HEIGHT}
+                separator={ROW_GAP}
                 empty={
                   highlights.loading ? (
                     <Card>
@@ -1092,12 +1096,8 @@ const HighlightRow = memo(function HighlightRow(props: {
   onOpen: (highlight: PlayerHighlight) => void
 }): React.ReactElement {
   const { highlight, onOpen } = props
-  const styles = getStyles(useTheme())
   return (
-    <View
-      style={styles.highlightRow}
-      testID={`player-highlight-${highlight.eventId}`}
-    >
+    <View testID={`player-highlight-${highlight.eventId}`}>
       <Card>
         <GameRow
           first={highlight.teamName ?? ''}
@@ -1151,9 +1151,6 @@ const getStyles = cacheStyles((theme: Theme) => ({
   },
   section: {
     gap: theme.rem(theme.spaceMdRem)
-  },
-  highlightRow: {
-    paddingBottom: theme.rem(theme.spaceMdRem)
   },
   identity: {
     gap: theme.rem(theme.spaceMdRem)

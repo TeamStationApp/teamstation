@@ -13,6 +13,7 @@ import {
   ScheduleRow,
   SectionHeader
 } from '../components'
+import { listGap } from '../components/listGap'
 import { PagedList } from '../components/PagedList'
 import { PagedListEmpty, PagedListEnd } from '../components/PagedListEnd'
 import { PersonRow } from '../components/PeopleList'
@@ -42,6 +43,8 @@ type OpenGame = (
 
 /** A row's height before it has been measured, as each list draws them. */
 const ROW_HEIGHT = { schedule: 150, videos: 110 }
+/** A list's space between its cards; the page ends at its last card. */
+const ROW_GAP = listGap(() => 0.75)
 
 /** The order `publicGames` lists a team's games in. */
 const SCHEDULE_QUERY: GamesPageQuery = { order: 'asc' }
@@ -223,11 +226,11 @@ function PublicVideos(props: {
   const styles = getStyles(useTheme())
   const renderRow = useCallback(
     (game: PublicGame) => (
-      <View style={styles.row} testID={`public-game-${game.id}`}>
+      <View testID={`public-game-${game.id}`}>
         <PublicVideoRow game={game} onOpenGame={onOpenGame} />
       </View>
     ),
-    [onOpenGame, styles.row]
+    [onOpenGame]
   )
   return (
     <View style={styles.section}>
@@ -240,6 +243,7 @@ function PublicVideos(props: {
         keyOf={gameId}
         renderItem={renderRow}
         estimatedItemSize={ROW_HEIGHT.videos}
+        separator={ROW_GAP}
         empty={<NoRows list={list} none="No game has a video attached yet." />}
         footer={<PagedListEnd list={list} />}
         onEndReached={() => {
@@ -283,15 +287,15 @@ function PublicSchedule(props: {
   const renderRow = useCallback(
     (game: WithSponsored<PublicGame>) =>
       isSponsored(game) ? (
-        <View style={styles.row} testID="sponsored-row-cell">
+        <View testID="sponsored-row-cell">
           <SponsoredScheduleRow {...game.row} tracked={game.row} />
         </View>
       ) : (
-        <View style={styles.row} testID={`public-game-${game.id}`}>
+        <View testID={`public-game-${game.id}`}>
           <PublicScheduleRow game={game} onOpenGame={onOpenGame} />
         </View>
       ),
-    [onOpenGame, styles.row]
+    [onOpenGame]
   )
   return (
     <View style={styles.section}>
@@ -301,6 +305,7 @@ function PublicSchedule(props: {
         keyOf={scheduleKey}
         renderItem={renderRow}
         estimatedItemSize={ROW_HEIGHT.schedule}
+        separator={ROW_GAP}
         onViewableKeys={rowViews}
         empty={<NoRows list={list} none="No games scheduled." />}
         footer={<PagedListEnd list={list} />}
@@ -377,7 +382,6 @@ const getStyles = cacheStyles((theme: Theme) => ({
   section: { gap: theme.rem(0.75) },
   card: { gap: theme.rem(0.5) },
   // A list's rows are placed one by one, so its gap is on each of them.
-  row: { paddingBottom: theme.rem(0.75) },
   error: {
     color: theme.dangerColor,
     fontFamily: theme.regularTextFont,

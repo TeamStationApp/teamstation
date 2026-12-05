@@ -21,8 +21,10 @@ import {
   pressChatAge,
   TestChatAge
 } from '../../test/chatAgeTesting'
+import { expectSpacedRows } from '../../test/listGaps'
 import { pageOfGames } from '../../test/pageOf'
 import { ThemeProvider } from '../theme/ThemeContext'
+import { tsBallpark } from '../theme/tsBallpark'
 import { SeasonPresentation } from './SeasonPresentation'
 
 /** A season's page links to the season's chats its viewer is in. */
@@ -287,6 +289,18 @@ describe('U34 a season’s sponsored rows', function () {
     const places = order('Field Two', 'Harbor Bakery', 'Field One', 'Old Diner')
     expect(places[0]).greaterThan(-1)
     expect([...places].sort((a, b) => a - b)).deep.equals(places)
+  })
+
+  it('spaces its cards a gap apart, with nothing after the last', async function () {
+    await schedule('all')
+    expectSpacedRows(
+      [
+        ...document.querySelectorAll(
+          '[data-testid="season-game-cell"], [data-testid="sponsored-row-cell"]'
+        )
+      ],
+      tsBallpark.spaceLgRem
+    )
   })
 
   it('keeps Upcoming to rows still ahead, soonest first', async function () {

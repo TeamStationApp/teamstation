@@ -466,8 +466,7 @@ export function HomeScreen(props: HomeScreenProps): React.ReactElement {
       style={{
         flexDirection: 'row',
         flexWrap: 'wrap',
-        gap: 16,
-        marginBottom: 20
+        gap: 16
       }}
     >
       {kinds.map(kind => (

@@ -593,6 +593,17 @@ describe('the home screen', function () {
     expect(text()).not.includes('RECENT GAME')
   })
 
+  it('ends its creation cards with nothing after them', async function () {
+    await mount()
+    const row = [...document.querySelectorAll<HTMLElement>('div')].find(
+      node =>
+        getComputedStyle(node).flexWrap === 'wrap' &&
+        (node.textContent ?? '').includes('Create League')
+    )
+    expect(row).not.equals(undefined)
+    expect(getComputedStyle(row!).marginBottom).equals('0px')
+  })
+
   it('keeps Home Add and Create available through recent-game refresh failure and recovery', async function () {
     clock = liveClock()
     let failed = false

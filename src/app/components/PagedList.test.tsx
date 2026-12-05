@@ -144,6 +144,56 @@ describe('PagedList in a browser', function () {
     expect(shown('row120')).equals(false)
   })
 
+  it('spaces its rows with the separator, and leaves nothing after the last', async function () {
+    // An id, not a test id: the stand-in sizes a row's container by its one
+    // test id.
+    const Gap = (): React.ReactElement => (
+      <View nativeID="gap" style={{ height: 8 }} />
+    )
+    const gaps = (): number => document.querySelectorAll('[id="gap"]').length
+    const list = (data: number[], numColumns?: number): React.ReactElement => (
+      <Scroller>
+        <PagedList
+          data={data}
+          keyOf={index => `row${index}`}
+          estimatedItemSize={ROW}
+          numColumns={numColumns}
+          separator={Gap}
+          renderItem={index => row(`row${index}`)}
+        />
+      </Scroller>
+    )
+    await render(list([1, 2, 3]))
+    expect(gaps()).equals(2)
+    // Older rows landing above: still one between each pair, none after.
+    await act(async () => {
+      root!.render(list([0, 1, 2, 3]))
+    })
+    await wait()
+    expect(gaps()).equals(3)
+    // Two to a line: none after the last line's two.
+    await act(async () => {
+      root!.render(list([0, 1, 2, 3], 2))
+    })
+    await wait()
+    expect(gaps()).equals(2)
+  })
+
+  it('draws nothing between rows without a separator', async function () {
+    await render(
+      <Scroller>
+        <PagedList
+          data={[1, 2, 3]}
+          keyOf={index => `row${index}`}
+          estimatedItemSize={ROW}
+          renderItem={index => row(`row${index}`)}
+        />
+      </Scroller>
+    )
+    expect(document.querySelectorAll('[id="gap"]').length).equals(0)
+    expect(shown('row3')).equals(true)
+  })
+
   it('reports the keys of the rows on screen, and none while kept', async function () {
     const reports: string[][] = []
     let setChosen!: (page: string) => void

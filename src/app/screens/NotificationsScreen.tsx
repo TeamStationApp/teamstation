@@ -19,6 +19,7 @@ import {
   useDeviceApprovals
 } from '../chat/DeviceApprovalPrompt'
 import { Button, Card, Screen } from '../components'
+import { listGap } from '../components/listGap'
 import { PagedList } from '../components/PagedList'
 import { PagedListEnd } from '../components/PagedListEnd'
 import { useLatestRequest } from '../hooks/useLatestRequest'
@@ -77,6 +78,8 @@ type Mode = 'pending' | 'sent' | 'history'
 
 /** A row's height before it has been measured. */
 const ROW_HEIGHT = 340
+/** A list's space between its cards; the page ends at its last card. */
+const ROW_GAP = listGap(() => 1)
 
 const requestIdOf = (item: Notification): string => item.requestId
 
@@ -273,7 +276,7 @@ export function NotificationsScreen({
   }, [mode, opened, rows])
   const renderRow = useCallback(
     (item: Notification) => (
-      <View style={styles.row} testID={`notification-row-${item.requestId}`}>
+      <View testID={`notification-row-${item.requestId}`}>
         <NotificationRow
           item={item}
           mode={mode}
@@ -297,7 +300,6 @@ export function NotificationsScreen({
       mode,
       open,
       openApproval,
-      styles.row,
       upload
     ]
   )
@@ -352,6 +354,7 @@ export function NotificationsScreen({
           renderItem={renderRow}
           extraData={extraData}
           estimatedItemSize={ROW_HEIGHT}
+          separator={ROW_GAP}
           empty={
             list.empty && shownError === '' ? (
               <Text style={styles.hint}>
