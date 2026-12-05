@@ -13,6 +13,7 @@ import type {
 
 const arm: RatingDefinition = {
   id: 'arm',
+  origin: 'original-arm',
   letter: 'A',
   name: 'Arm',
   description: '',
@@ -22,6 +23,7 @@ const arm: RatingDefinition = {
 }
 const formula: RatingDefinition = {
   id: 'scaled',
+  origin: 'original-scaled',
   letter: 'B',
   name: 'Scaled',
   description: '',
@@ -163,7 +165,13 @@ describe('draft ratings across imported player identities and assessment days', 
   })
   it('compares the referenced definition chain before combining copied formulas', () => {
     const scaled = { ...formula, formula: '=A' }
-    const total = { ...formula, id: 'total', letter: 'C', formula: '=B+B' }
+    const total = {
+      ...formula,
+      id: 'total',
+      origin: 'original-total',
+      letter: 'C',
+      formula: '=B+B'
+    }
     function day(
       name: string,
       rubric: RatingDefinition[],
@@ -195,7 +203,18 @@ describe('draft ratings across imported player identities and assessment days', 
       [{ ...arm, maximum: 10 }, scaled, total],
       6
     )
-    const days = [original, equivalent, differentFormula, differentScale]
+    const independentInput = day(
+      'Replaced input',
+      [{ ...arm, origin: 'independent-arm' }, scaled, total],
+      8
+    )
+    const days = [
+      original,
+      equivalent,
+      differentFormula,
+      differentScale,
+      independentInput
+    ]
     const mapping = {
       assessmentId: 'Changed formula',
       ratingId: scaled.id,
@@ -211,7 +230,8 @@ describe('draft ratings across imported player identities and assessment days', 
     const separate = [
       { value: 3, contributors: 2 },
       { value: 200, contributors: 1 },
-      { value: 6, contributors: 1 }
+      { value: 6, contributors: 1 },
+      { value: 8, contributors: 1 }
     ]
     expect(totals()).to.deep.equal(separate)
     expect(totals([mapping])).to.deep.equal(separate)
@@ -219,8 +239,74 @@ describe('draft ratings across imported player identities and assessment days', 
       totals([{ ...mapping, ratingId: total.id, targetRatingId: total.id }])
     ).to.deep.equal([
       { value: 206 / 3, contributors: 3 },
-      { value: 6, contributors: 1 }
+      { value: 6, contributors: 1 },
+      { value: 8, contributors: 1 }
     ])
+  })
+  it('separates historical days with the same local ID and honors their recorded mapping until a field is replaced', () => {
+    const legacyArm = { ...arm, origin: undefined }
+    const days = ['First', 'Second'].map((day, index) =>
+      source(day, 'closed', legacyArm, [['p', index + 2, 1]])
+    )
+    const raw = draftRatings(pool, days).metrics.filter(m => m.name === 'Arm')
+    expect(raw).length(2)
+    expect(raw[0].id).not.eq(raw[1].id)
+    const historicalKey = JSON.stringify(['arm', 'integer', 0, 5, null])
+    const mapping = {
+      assessmentId: 'Second',
+      ratingId: 'arm',
+      targetAssessmentId: 'First',
+      targetRatingId: 'arm',
+      sourceDefinition: historicalKey,
+      targetDefinition: historicalKey
+    }
+    const reviewed = (): ReturnType<typeof draftRatings> =>
+      draftRatings(pool, days, [mapping], { reviewConflicts: true })
+    const grouped = reviewed()
+    expect(grouped.mappingWarnings).deep.eq([])
+    expect(grouped.players[0].combined[raw[0].id]).deep.eq({
+      value: 2.5,
+      contributors: 2
+    })
+    days[1].assessment.rubric[0] = arm
+    expect(reviewed().metrics.filter(m => m.name === 'Arm')).length(2)
+    expect(reviewed().mappingWarnings).deep.eq([
+      'Second: review the mapping for Arm'
+    ])
+  })
+  it('projects original readings only for linked identities and retains a source if a player leaves its sheet', () => {
+    const day = source('Saturday', 'open', arm, [
+      ['p', 0, 1],
+      ['q', 4, 1]
+    ])
+    day.players[0].observations[0].scores = {
+      arm: { value: 0 },
+      scaled: { value: null, reason: 'missing' }
+    }
+    const result = draftRatings(pool, [
+      { ...day, importedPlayerIds: ['p', 'p', 'r'] }
+    ])
+    const [p, q, r] = result.players
+    expect(p.sources).to.have.length(1)
+    expect(p.sources[0]).to.deep.include({
+      state: 'open',
+      observations: [
+        {
+          assessorId: 'coach',
+          author: 'Babe Ruth',
+          included: false,
+          scores: day.players[0].observations[0].scores
+        }
+      ]
+    })
+    expect(q.sources).to.deep.equal([])
+    expect(q.notes).to.deep.equal([])
+    expect(r.sources[0]).to.deep.include({
+      assessmentId: 'Saturday',
+      number: null,
+      observations: []
+    })
+    expect(r.combined[result.metrics[0].id].value).to.equal(null)
   })
   it('combines raw observations on the same day under one pool representative and keeps their source identities', () => {
     const day = source('Saturday', 'open', arm, [

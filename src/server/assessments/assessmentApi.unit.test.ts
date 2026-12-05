@@ -42,6 +42,10 @@ const ratings: RatingDefinition[] = [
     type: 'text'
   }
 ]
+const migratedRubric = ratings.map(field => ({
+  ...field,
+  origin: 'legacy:' + JSON.stringify(['spring', field.id])
+}))
 const record = {
   id: 'spring',
   league_id: 'league1',
@@ -128,7 +132,8 @@ describe('assessment API decisions with independent database replies', () => {
         [
           'insert into "league_assessments"',
           [],
-          q => expect(q.parameters).includes(JSON.stringify(ratings))
+          q =>
+            expect(JSON.parse(String(q.parameters[3]))).deep.eq(migratedRubric)
         ],
         [
           'insert into "assessment_assessors"',
@@ -161,7 +166,7 @@ describe('assessment API decisions with independent database replies', () => {
       [
         'set "rubric"',
         [],
-        q => expect(q.parameters).includes(JSON.stringify(ratings))
+        q => expect(JSON.parse(String(q.parameters[0]))).deep.eq(migratedRubric)
       ],
       changed
     ])
