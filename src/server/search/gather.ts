@@ -44,7 +44,8 @@ import type { ReaderReads } from './readerCache'
  * through the reader's own guardian links, and only with no pill, by the
  * name the reader is shown (`readerNaming`), or by their stored first and
  * last names typed whole (`shownMatches`). Mode `people` with `forTeam`
- * (Add Existing Player) lists them with nothing typed too, nearest first by
+ * (Add Existing Player) finds only somebody every typed word finds
+ * (`keepsPerson`), and lists them with nothing typed too, nearest first by
  * `tier`.
  */
 export const PER_KIND = 20
@@ -109,7 +110,8 @@ export interface PersonCandidate extends Matchable {
   tier: PersonTier | null
   /**
    * The typed words (folded) that found this person: each matched one of
-   * the names the reader may find them by. None with nothing typed.
+   * the names the reader may find them by. None with nothing typed; every
+   * typed word in mode `people` with `forTeam`.
    */
   matched: string[]
 }
@@ -599,6 +601,23 @@ async function peopleRows(
   return rows
 }
 
+/**
+ * Whether a person the typed words found (`matched`, the typed words that
+ * found them) stays in the answer. Add Existing Player (`forTeam`, a
+ * target) keeps only somebody every typed word found, so a stranger's whole
+ * name never lists somebody in reach who shares his first name; the search
+ * elsewhere keeps anybody one found, best first by how many. With nothing
+ * typed, everybody stays.
+ */
+export function keepsPerson(
+  typed: readonly string[],
+  matched: readonly string[],
+  forTeam: boolean
+): boolean {
+  if (typed.length === 0) return true
+  return forTeam ? matched.length === typed.length : matched.length > 0
+}
+
 /** Every name of `page` added to `into`. */
 function addNaming(into: ReaderNaming, page: ReaderNaming): void {
   for (const [key, value] of page.names) into.names.set(key, value)
@@ -694,7 +713,7 @@ async function gatherPeople(
         !full && found.length < typed.length && shownMatches(typed, shown, row)
           ? typed
           : found
-      if (typed.length > 0 && matched.length === 0) continue
+      if (!keepsPerson(typed, matched, target != null)) continue
       people.push({
         candidate: {
           kind: 'person',

@@ -77,9 +77,9 @@ export interface RosterCandidate {
   tier: CandidateTier
   /**
    * The typed words, folded, that found this player by a name the asker
-   * may find them by: what the phone keeps to find them again offline. A
-   * search keeps anybody any one typed word finds, so it may be fewer than
-   * were typed. Absent when nothing typed found them.
+   * may find them by: what the phone keeps to find them again offline. The
+   * search keeps only somebody every typed word finds, so it is every word
+   * typed. Absent when nothing was typed.
    */
   matched?: string[]
   /**

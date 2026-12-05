@@ -820,7 +820,7 @@ describe('search engine', function () {
       )
     })
 
-    it('carries on each Add Existing Player card only the typed words that found that person', async () => {
+    it('carries on each Add Existing Player card the typed words that found that person, every one', async () => {
       const matched = async (text: string): Promise<Record<string, unknown>> =>
         Object.fromEntries(
           (
@@ -836,10 +836,15 @@ describe('search engine', function () {
               : []
           )
         )
-      expect(await matched('freddie enrique')).deep.equals({
-        'Freddie F': ['freddie'],
+      // Each word alone finds one of them; together they find nobody, as
+      // every word typed must find the person.
+      expect(await matched('freddie')).deep.equals({
+        'Freddie F': ['freddie']
+      })
+      expect(await matched('enrique')).deep.equals({
         'Enrique H': ['enrique']
       })
+      expect(await matched('freddie enrique')).deep.equals({})
       // Typed whole, the hidden surname found him too.
       expect(await matched('freddie freeman')).deep.equals({
         'Freddie F': ['freddie', 'freeman']
