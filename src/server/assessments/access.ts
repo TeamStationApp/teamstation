@@ -15,7 +15,7 @@ import { reachTeamsSql, searchReach } from '../search/reach'
 import { fullAccount } from '../users/rosterCandidates'
 
 /** Actual league affiliations. Merely playing a visiting team in this league grants no rights. */
-function leagueTeams(leagueId: string): RawBuilder<unknown> {
+export function leagueTeams(leagueId: string): RawBuilder<unknown> {
   return sql`select t.id from teams t where t.merged_into is null and t.kind = 'full' and (
     t.league_id = ${leagueId} or exists (
       select 1 from season_team_parents p join seasons s on s.id = p.season_id
