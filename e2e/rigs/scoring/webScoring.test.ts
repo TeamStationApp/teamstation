@@ -698,6 +698,12 @@ describe('webScoring', function () {
       'evalBrowserScript'
     ])
       expect(names).includes(name)
+    // Clearing a field sends maestro-d's own key name, as every key does.
+    const keys = f.calls
+      .filter(([name]) => name === 'pressKey')
+      .map(([, options]) => (options as { key: string }).key)
+    expect(keys).includes('backspace')
+    expect(keys).not.includes('Backspace')
   })
 
   it('holds a press between commands when maestro-d can, so the page is read mid-drag', async function () {
@@ -769,6 +775,85 @@ describe('webScoring', function () {
     expect(unheld(new Error('COMMAND_FAILED: a press is already held'))).equals(
       false
     )
+  })
+  it('leaves a failed scenario’s browsers to the harness, for its failure screens', async function () {
+    const f = fixture({ value: '"gam_real"' })
+    api({ '/auth/me': {} })
+    const closes = (): number =>
+      f.calls.filter(([name]) => name === 'close').length
+    const failed = await within(f, async () => {
+      const { page } = await open('/games/g1/score')
+      try {
+        throw new Error('a step failed')
+      } finally {
+        await page.close()
+      }
+    }).then(
+      () => undefined,
+      (error: unknown) => error
+    )
+    expect(String(failed)).contains('a step failed')
+    // The harness screenshots every browser, then closes them itself.
+    expect(closes()).equals(0)
+  })
+  it('keeps a closed page’s browser for evidence until the next open closes it', async function () {
+    const f = fixture({ value: '"gam_real"' })
+    api({ '/auth/me': {} })
+    const closes = (): number =>
+      f.calls.filter(([name]) => name === 'close').length
+    const seen: number[] = []
+    await within(f, async () => {
+      const first = await open('/games/g1/score')
+      await first.page.close()
+      // A failure here still finds the first browser up for its screenshot.
+      seen.push(closes())
+      const second = await open('/games/g1/score')
+      // The second open ran alone: the first browser went before it.
+      seen.push(closes())
+      await second.page.close()
+      await second.page.close()
+      seen.push(closes())
+    })
+    expect(seen).deep.equals([0, 1, 1])
+    // Each browser closes once: the scenario's end closes the second.
+    expect(closes()).equals(2)
+  })
+  it('looks again when a click finds nothing visible, and fails only once it never does', async function () {
+    let pressed = 0
+    let looks = 0
+    let visibleFrom = Infinity
+    // The DOM's own visibility check passed, but no handle is visible yet.
+    const page: any = {
+      $: async () => null,
+      waitForFunction: async () => undefined,
+      $$: async () => {
+        looks++
+        const visible = looks >= visibleFrom
+        return [
+          {
+            isVisible: async () => visible,
+            asLocator: () => ({
+              click: async () => {
+                pressed++
+              }
+            })
+          }
+        ]
+      }
+    }
+    const error = await click(page, 'Ball').then(
+      () => undefined,
+      (e: unknown) => e
+    )
+    expect(String(error)).includes('nothing visible to press for Ball')
+    expect(pressed).equals(0)
+    // Three looks, as for an element that left the screen.
+    expect(looks).equals(3)
+    // A control that shows on the second look is pressed.
+    looks = 0
+    visibleFrom = 2
+    await click(page, 'Ball')
+    expect(pressed).equals(1)
   })
   it('drives the scoring screen’s steps', async function () {
     const f = fixture({ value: 'null', answers: { evaluate: true } })
