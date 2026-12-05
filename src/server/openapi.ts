@@ -26,6 +26,7 @@ import {
 } from '../common/walkUpSong'
 import { assessmentPaths } from './assessments/openApi'
 import { schedulePreviewPaths } from './autoScheduler/schedulePreviewsOpenApi'
+import { draftPaths } from './drafts/openApi'
 import { createEventOperation, eventInfoPaths } from './events/eventInfoOpenApi'
 import { gamePlanPaths } from './games/gamePlansOpenApi'
 import { MAX_READS } from './graphql/restReader'
@@ -3717,6 +3718,7 @@ export function openApiDocument(version: string): OpenApiDocument {
     paths: {
       ...creationPaths(errorResponse),
       ...assessmentPaths(errorResponse),
+      ...draftPaths(errorResponse),
       ...gameApprovalPaths(errorResponse),
       ...umpirePaths(errorResponse),
       ...tessPaths(errorResponse),

@@ -205,7 +205,8 @@ export async function commitEnrollment(
             createdNames.add(identity)
           }
           const userId =
-            match?.userId ?? (await createPlayerIdentity(trx, decision))
+            match?.userId ??
+            (await createPlayerIdentity(trx, decision, leagueId))
           if (used.has(userId))
             throw conflict('The same player was selected twice')
           used.add(userId)
