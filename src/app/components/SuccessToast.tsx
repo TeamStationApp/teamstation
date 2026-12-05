@@ -5,7 +5,7 @@ import { useInsets } from '../platform/safeArea'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { FLOATING_BOTTOM_REM, FLOATING_HEIGHT_REM } from './AppNav'
 import { GlassView } from './GlassView'
-import { navContentBottom } from './navClearance'
+import { navBarTop } from './navClearance'
 import { useBreakpoint } from './useBreakpoint'
 
 export interface SuccessNotice {
@@ -60,14 +60,13 @@ export function SuccessToast({
         {
           opacity,
           bottom: phone
-            ? (navigationHeight ?? theme.rem(FLOATING_HEIGHT_REM)) +
-              navContentBottom(
+            ? navBarTop(
                 Platform.OS,
+                navigationHeight ?? theme.rem(FLOATING_HEIGHT_REM),
                 theme.rem(FLOATING_BOTTOM_REM),
                 insets.bottom,
                 bannerHeight
-              ) +
-              theme.rem(1)
+              ) + theme.rem(1)
             : insets.bottom + bannerHeight + theme.rem(2)
         }
       ]}

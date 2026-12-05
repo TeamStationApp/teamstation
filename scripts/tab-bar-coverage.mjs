@@ -52,6 +52,7 @@ const specs = [
   'src/app/components/navCompact.test.tsx',
   'src/app/components/tabBarModel.test.ts',
   'src/app/components/navClearance.test.ts',
+  'src/app/components/screenBottom.test.tsx',
   'src/app/components/SuccessToast.test.tsx',
   'src/app/components/StickySectionLayout.native.test.tsx'
 ]

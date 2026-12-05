@@ -13,7 +13,7 @@ import type {
   SearchSocketResults,
   SearchSocketStatus
 } from '../../common/searchSocket'
-import { Screen, useScreenBottom } from '../components'
+import { Screen, useDockBottom, useScreenBottom } from '../components'
 import { LocationPill } from '../components/LocationPill'
 import { useSceneReveals, useSceneShown } from '../components/sceneShown'
 import { useColumnSide } from '../components/Screen'
@@ -123,7 +123,10 @@ export function SearchScreen({
   const theme = useTheme()
   const styles = getStyles(theme)
   const handoff = useTitleHandoff('Discover')
-  const bottom = useScreenBottom()
+  // The field floats over the results, where it has always stood, above
+  // where the page's end is.
+  const bottom = useDockBottom()
+  const pageBottom = useScreenBottom()
   const side = useColumnSide()
   const reveals = useSceneReveals()
   const shown = useSceneShown()
@@ -363,7 +366,12 @@ export function SearchScreen({
               )
             })}
           {/* The last row clears the floating dock, and the keyboard. */}
-          {!top && <SearchFieldClearance dockHeight={dockHeight} />}
+          {!top && (
+            <SearchFieldClearance
+              dockHeight={dockHeight}
+              under={bottom - pageBottom}
+            />
+          )}
         </View>
       </Screen>
       {!top && (

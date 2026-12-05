@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- changed: On phones, a page's last card now ends one card margin above the floating tab bar instead of far above it, on every list page; the space between cards and the controls that float over a page stay where they were
+
 ## 1.5.1 (2026-11-30)
 
 - fixed: Sent and History notification tabs stay responsive on accounts with large histories and retain complete pagination

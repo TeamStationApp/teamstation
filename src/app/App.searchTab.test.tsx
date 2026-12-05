@@ -495,6 +495,14 @@ describe('the Search tab', () => {
       // Not remounted: the keyboard stays up as the pills arrive.
       expect(field(), 'the same input').equals(input)
       expect(document.activeElement).equals(input)
+      // The last result clears the field (its 48 points before it is
+      // measured) by its 12-point gap, as before the page's end came down to
+      // one card margin over the bar: the field floats a rem above that end.
+      expect(
+        getComputedStyle(
+          document.querySelector('[data-testid="search-field-clearance"]')!
+        ).height
+      ).equals('76px')
     } finally {
       ;(Platform as { OS: string }).OS = os
     }
