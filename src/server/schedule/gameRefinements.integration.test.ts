@@ -619,10 +619,36 @@ describe('two-team scheduling and replacement history', function () {
       .insertInto('season_teams')
       .values({ season_id: f.seasonA, team_id: f.teamB, active: true })
       .execute()
+    const move = await f.h.request(
+      'POST',
+      '/game-requests',
+      {
+        sender: { kind: 'team', id: f.teamB },
+        gameId: accepted.gameId,
+        expected: gameVersion(original),
+        game: { ...original, venue: 'Demo Visiting Field' },
+        idempotencyKey: 'visiting-team-move'
+      },
+      102
+    )
+    expect(move.status, await move.clone().text()).equals(201)
+    const request = await move.json()
+    expect(request.status).equals('pending')
+    const moveStatus = async (): Promise<string> =>
+      (
+        await f.h.db
+          .selectFrom('group_requests')
+          .select('status')
+          .where('id', '=', request.id)
+          .executeTakeFirstOrThrow()
+      ).status
     const protectedGame = await clear()
+    expect(protectedGame.pendingRequests).equals(0)
     expect(protectedGame.games).deep.equals({ cleared: 0, kept: 1 })
     expect(await clear(protectedGame.reviewToken)).deep.equals(protectedGame)
     expect((await row(accepted.gameId)).status).equals('scheduled')
+
+    expect(await moveStatus()).equals('pending')
 
     // The host can schedule a game between two active participants.
     await f.h.db
@@ -630,8 +656,10 @@ describe('two-team scheduling and replacement history', function () {
       .values({ season_id: f.seasonA, team_id: f.standaloneTeam, active: true })
       .execute()
     const members = await clear()
+    expect(members.pendingRequests).equals(1)
     expect(members.games).deep.equals({ cleared: 1, kept: 0 })
     expect(await clear(members.reviewToken)).deep.equals(members)
+    expect(await moveStatus()).equals('superseded')
     expect((await row(accepted.gameId)).cancellation_reason).equals('cleared')
   })
   it('accepts legacy hosted requests authorized by their current original sender even without a captured host receipt', async () => {

@@ -4,7 +4,6 @@ import { expect } from 'chai'
 
 import type { ClearCounts } from '../../../../src/common/scheduleClearing'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
-import { capturedPushes } from '../../../rigs/push/pushRun'
 import {
   buildAndPublishGames,
   buildPracticeRun,
@@ -180,7 +179,8 @@ async function gamesAndPractices(ctx: HarnessContext): Promise<void> {
     'select count(*) as count from notification_events'
   )
   expect(afterNotices).deep.equals(before)
-  expect(await capturedPushes(ctx, time)).deep.equals([])
+  const pushReply = await ctx.stack.control?.push(time)
+  expect(pushReply).to.have.property('pushes').that.deep.equals([])
   const endpoint = '/api/v1/leagues/' + ids.league + '/schedule-clearings'
   writeFileSync(
     ctx.artifact('clear-api.log'),

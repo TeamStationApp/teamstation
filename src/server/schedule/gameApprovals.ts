@@ -1885,6 +1885,39 @@ export async function hideDeclinedGame(
   })
 }
 
+/** A sender or a scheduler for a consenting team may withdraw the request. */
+export async function canWithdrawGameRequest(
+  db: Kysely<Database>,
+  actor: Actor,
+  request: Pick<
+    StoredRequest,
+    'id' | 'kind' | 'sender_id' | 'sender_scope_type' | 'sender_scope_id'
+  >
+): Promise<boolean> {
+  if (
+    request.sender_id === actor.userId ||
+    (request.sender_scope_type != null &&
+      request.sender_scope_id != null &&
+      (await canScheduleFor(db, actor, {
+        kind: request.sender_scope_type,
+        id: request.sender_scope_id
+      })))
+  )
+    return true
+  if (request.kind !== 'game' && request.kind !== 'gameChange') return false
+  const approved = await db
+    .selectFrom('group_request_sides')
+    .select('scope_id')
+    .where('request_id', '=', request.id)
+    .where('scope_type', '=', 'team')
+    .where('approved_by', 'is not', null)
+    .execute()
+  for (const side of approved)
+    if (await canScheduleFor(db, actor, { kind: 'team', id: side.scope_id }))
+      return true
+  return false
+}
+
 export async function withdrawGameRequest(
   db: Kysely<Database>,
   actor: Actor,
@@ -1897,36 +1930,7 @@ export async function withdrawGameRequest(
     await lockKeys(trx, ['creation:parent-graph', `request:${id}`])
     const fresh = await currentActor(trx, actor)
     const request = await requestById(trx, id)
-    const sides = await trx
-      .selectFrom('group_request_sides')
-      .selectAll()
-      .where('request_id', '=', id)
-      .where('scope_type', '=', 'team')
-      .execute()
-    const representedConsent =
-      (request.kind === 'game' || request.kind === 'gameChange') &&
-      (
-        await Promise.all(
-          sides
-            .filter(side => side.approved_by != null)
-            .map(
-              async side =>
-                await canScheduleFor(trx, fresh, {
-                  kind: 'team',
-                  id: side.scope_id
-                })
-            )
-        )
-      ).some(Boolean)
-    if (
-      request.sender_id !== fresh.userId &&
-      !representedConsent &&
-      !(await canScheduleFor(trx, fresh, {
-        kind: request.sender_scope_type!,
-        id: request.sender_scope_id!
-      }))
-    )
-      throw forbidden()
+    if (!(await canWithdrawGameRequest(trx, fresh, request))) throw forbidden()
     if (request.status === 'accepted')
       throw conflict(
         'This game is already published. A team administrator can withdraw from the game.'

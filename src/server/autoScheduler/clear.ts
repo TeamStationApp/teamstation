@@ -13,7 +13,10 @@ import { withRolesRead } from '../db/readOnce'
 import { runsOf } from '../db/runs'
 import { type Clock, realClock } from '../groups/requests'
 import { canScheduleFor } from '../groups/rights'
-import { noteProposalScheduleScopes } from '../schedule/gameApprovals'
+import {
+  canWithdrawGameRequest,
+  noteProposalScheduleScopes
+} from '../schedule/gameApprovals'
 import { seasonGameConsent } from '../schedule/seasonGameConsent'
 import { seasonRows } from '../scheduler/setup'
 import { noteScopeChange } from '../socket/syncRevision'
@@ -83,10 +86,14 @@ async function selectedGames(
     }
     return ids
   })
-  const requests = await trx
+  const candidates = await trx
     .selectFrom('group_requests')
     .select([
       'id',
+      'game_id',
+      'sender_id',
+      'sender_scope_type',
+      'sender_scope_id',
       'held',
       'kind',
       'terms',
@@ -108,6 +115,17 @@ async function selectedGames(
     .forNoKeyUpdate()
     .execute()
 
+  const clearing = new Set(upcoming)
+  const requests = await withRolesRead(trx, async () => {
+    const allowed = []
+    for (const request of candidates)
+      if (
+        (request.game_id != null && clearing.has(request.game_id)) ||
+        (await canWithdrawGameRequest(trx, actor, request))
+      )
+        allowed.push(request)
+    return allowed
+  })
   return { games, upcoming, requests }
 }
 

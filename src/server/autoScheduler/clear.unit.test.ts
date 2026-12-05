@@ -152,6 +152,7 @@ describe('clearing a league schedule', () => {
           return [
             {
               id: 'held',
+              sender_id: actor.userId,
               kind: 'game',
               held: true,
               terms: { game: {} },
@@ -159,6 +160,8 @@ describe('clearing a league schedule', () => {
             },
             {
               id: proposedMove,
+              sender_scope_type: 'team',
+              sender_scope_id: 'visitor-one',
               kind: 'game',
               held: false,
               proposal_season_id: 'regular',
@@ -174,6 +177,24 @@ describe('clearing a league schedule', () => {
                 affectedTeamIds: ['a', 'b', 'original'],
                 hostSeasonIds: ['regular', 'previous']
               }
+            },
+            {
+              id: 'protected',
+              game_id: 'independent',
+              kind: 'game',
+              sender_scope_type: 'team',
+              sender_scope_id: 'visitor-one'
+            }
+          ]
+        }
+        if (q.sql.includes('from "group_request_sides"')) {
+          expect(q.sql).includes('"approved_by" is not null')
+          expect(q.parameters).includes('team')
+          return [
+            {
+              scope_id: q.parameters.includes('protected')
+                ? 'visitor-one'
+                : 'away'
             }
           ]
         }
