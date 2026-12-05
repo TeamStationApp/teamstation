@@ -705,6 +705,10 @@ export async function runLongLists(
       highlightsGame: highlightsGameId,
       highlightsVideo: highlightsVideoId,
       tiedGames: tiedGameIds.join(','),
+      /** The place of the first Hawks game after the tied ones, which have none. */
+      tiedPlace: String(
+        games.find(game => game.at.getTime() > tiedAt.getTime())!.index
+      ),
       /** A game in the umpire table past its first page, open to the person. */
       umpireSignupGame: ahead[60].id,
       uniformNoteType: uniform,

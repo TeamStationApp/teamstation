@@ -83,6 +83,32 @@ export function percentOf(x: number, y: number, screen: Bounds): string {
   return `${share(x - screen.x, screen.width)}%, ${share(y - screen.y, screen.height)}%`
 }
 
+/** A maestro-d step: its command and what it takes. */
+export interface Step {
+  command: 'swipe' | 'dragPath'
+  options: Record<string, unknown>
+}
+
+/**
+ * The stroke of a slow drag from `from` to `to` over `ms`, the finger moving
+ * at that pace to the end. An iOS swipe is WebDriverAgent's press-then-drag:
+ * its duration is a press before the finger moves, and XCUITest then moves it
+ * at its own pace and lets go moving, which flings the page (a 342 pt swipe
+ * went 499). An iOS path moves at the pace given. An Android swipe moves over
+ * its duration, and not every Android driver has a path (Device Farm's
+ * answers dragPath UNSUPPORTED).
+ */
+export function dragStep(
+  android: boolean,
+  from: string,
+  to: string,
+  ms: number
+): Step {
+  if (android)
+    return { command: 'swipe', options: { start: from, end: to, duration: ms } }
+  return { command: 'dragPath', options: { points: [from, to], duration: ms } }
+}
+
 /** The middle of a box, as maestro-d's `tapOnPoint` takes it. */
 export function centre(bounds: Bounds): string {
   return `${Math.round(bounds.x + bounds.width / 2)},${Math.round(bounds.y + bounds.height / 2)}`
@@ -212,20 +238,34 @@ export function pillsTop(nodes: ViewNode[]): number {
   return past.bounds.y
 }
 
+/** Games with no seeded place of their own, standing just before `place`. */
+export interface Tie {
+  place: number
+  games: number
+}
+
 /**
  * How far down the list the second reading stands from the first. Measured
  * at the list's foot, which rows landing above it leave where the reader's
  * rows are. An Android tree stops at the screen, so there it is in games
- * passed.
+ * passed: their seeded places, and the `tie`'s games when the move crossed
+ * them, as they have none.
  */
 export function travel(
   from: ViewNode[],
   to: ViewNode[],
   android: boolean,
-  prefix: string
+  prefix: string,
+  tie?: Tie
 ): number {
-  if (android)
-    return Math.abs(gameAt(from, prefix, true) - gameAt(to, prefix, true))
+  if (android) {
+    const a = gameAt(from, prefix, true)
+    const b = gameAt(to, prefix, true)
+    const low = Math.min(a, b)
+    const high = Math.max(a, b)
+    const crossed = tie != null && low < tie.place && tie.place <= high
+    return high - low + (crossed ? tie.games : 0)
+  }
   const a = contentOf(from)
   const b = contentOf(to)
   return Math.abs(a.y + a.height - (b.y + b.height))

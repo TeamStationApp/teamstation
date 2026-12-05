@@ -10,6 +10,7 @@ import {
   columnValue,
   contentOf,
   datesOnScreen,
+  dragStep,
   flatten,
   gameAt,
   gripOf,
@@ -110,6 +111,19 @@ describe('longListsLogic', function () {
     expect(centre(box(10, 20, 30, 40)!)).equals('25,40')
   })
 
+  it('drags an iOS page along a path at its pace, an Android one by a swipe', function () {
+    // WebDriverAgent's swipe holds its duration before it moves, then moves
+    // at XCUITest's pace and lets go moving: a fling, not a drag.
+    expect(dragStep(false, '50%, 75%', '50%, 40%', 1600)).deep.equals({
+      command: 'dragPath',
+      options: { points: ['50%, 75%', '50%, 40%'], duration: 1600 }
+    })
+    expect(dragStep(true, '50%, 75%', '50%, 40%', 1600)).deep.equals({
+      command: 'swipe',
+      options: { start: '50%, 75%', end: '50%, 40%', duration: 1600 }
+    })
+  })
+
   it('finds nodes by id, the highest by text, and ids by prefix', function () {
     const nodes: ViewNode[] = [
       { id: 'one', bounds: box(0, 10, 1, 1) },
@@ -203,6 +217,24 @@ describe('longListsLogic', function () {
     expect(() =>
       travelPoints([SCREEN, ...row(100, ['a'], 50)], to, true, PREFIX, 1)
     ).throws('Two games')
+  })
+
+  it('counts on Android the tied games a move passes, which have no place', function () {
+    // Eight games at one start stand between seeded games 139 and 140.
+    const tie = { place: 140, games: 8 }
+    const at = (place: number): ViewNode[] => [
+      SCREEN,
+      ...row(100, ['a'], place),
+      ...row(300, ['b'], place + 1)
+    ]
+    expect(travel(at(144), at(135), true, PREFIX, tie)).equals(17)
+    expect(travel(at(135), at(144), true, PREFIX, tie)).equals(17)
+    expect(travel(at(140), at(139), true, PREFIX, tie)).equals(9)
+    // Short of the tie, or past it, a move counts its places alone.
+    expect(travel(at(159), at(144), true, PREFIX, tie)).equals(15)
+    expect(travel(at(140), at(150), true, PREFIX, tie)).equals(10)
+    expect(travel(at(133), at(117), true, PREFIX, tie)).equals(16)
+    expect(travel(at(144), at(135), true, PREFIX)).equals(9)
   })
 
   it('finds where the list opens under the pills', function () {

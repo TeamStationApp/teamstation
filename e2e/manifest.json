@@ -6706,10 +6706,9 @@
       "manual": false,
       "sendsNoMail": true,
       "quarantine": {
-        "reason": "team-schedule: app candidate (Paul's schedule-fling item): the schedule list keeps moving ~155 pt past a slow 342 pt drag on iOS 26.5.2 and 27.2, and keeps 5 of 12 rows' momentum (< 8.4) after a fling on Android (Galaxy S23, Pixel 8); passed at 9aa4134. game-highlights on Android never passed: the app locks Android phones to portrait (android/app/src/main/AndroidManifest.xml, since c5329608a), so the landscape 'beside' step cannot run; iOS passes",
+        "reason": "game-highlights on Android never passed: the app locks Android phones to portrait (android/app/src/main/AndroidManifest.xml, since c5329608a), so the landscape 'beside' step cannot run; iOS passes",
         "since": "2026-12-04",
         "scenarios": [
-          "team-schedule",
           "game-highlights"
         ]
       },
@@ -6771,10 +6770,9 @@
       "manual": false,
       "sendsNoMail": true,
       "quarantine": {
-        "reason": "team-schedule: app candidate (Paul's schedule-fling item): the schedule list keeps moving ~155 pt past a slow 342 pt drag on iOS 26.5.2 and 27.2, and keeps 5 of 12 rows' momentum (< 8.4) after a fling on Android (Galaxy S23, Pixel 8); passed at 9aa4134. game-highlights on Android never passed: the app locks Android phones to portrait (android/app/src/main/AndroidManifest.xml, since c5329608a), so the landscape 'beside' step cannot run; iOS passes",
+        "reason": "game-highlights on Android never passed: the app locks Android phones to portrait (android/app/src/main/AndroidManifest.xml, since c5329608a), so the landscape 'beside' step cannot run; iOS passes",
         "since": "2026-12-04",
         "scenarios": [
-          "team-schedule",
           "game-highlights"
         ]
       },
@@ -6836,10 +6834,9 @@
       "manual": false,
       "sendsNoMail": true,
       "quarantine": {
-        "reason": "team-schedule: app candidate (Paul's schedule-fling item): the schedule list keeps moving ~155 pt past a slow 342 pt drag on iOS 26.5.2 and 27.2, and keeps 5 of 12 rows' momentum (< 8.4) after a fling on Android (Galaxy S23, Pixel 8); passed at 9aa4134. game-highlights on Android never passed: the app locks Android phones to portrait (android/app/src/main/AndroidManifest.xml, since c5329608a), so the landscape 'beside' step cannot run; iOS passes",
+        "reason": "game-highlights on Android never passed: the app locks Android phones to portrait (android/app/src/main/AndroidManifest.xml, since c5329608a), so the landscape 'beside' step cannot run; iOS passes",
         "since": "2026-12-04",
         "scenarios": [
-          "team-schedule",
           "game-highlights"
         ]
       },
@@ -6901,10 +6898,9 @@
       "manual": false,
       "sendsNoMail": true,
       "quarantine": {
-        "reason": "team-schedule: app candidate (Paul's schedule-fling item): the schedule list keeps moving ~155 pt past a slow 342 pt drag on iOS 26.5.2 and 27.2, and keeps 5 of 12 rows' momentum (< 8.4) after a fling on Android (Galaxy S23, Pixel 8); passed at 9aa4134. game-highlights on Android never passed: the app locks Android phones to portrait (android/app/src/main/AndroidManifest.xml, since c5329608a), so the landscape 'beside' step cannot run; iOS passes",
+        "reason": "game-highlights on Android never passed: the app locks Android phones to portrait (android/app/src/main/AndroidManifest.xml, since c5329608a), so the landscape 'beside' step cannot run; iOS passes",
         "since": "2026-12-04",
         "scenarios": [
-          "team-schedule",
           "game-highlights"
         ]
       },
@@ -6966,10 +6962,9 @@
       "manual": false,
       "sendsNoMail": true,
       "quarantine": {
-        "reason": "team-schedule: app candidate (Paul's schedule-fling item): the schedule list keeps moving ~155 pt past a slow 342 pt drag on iOS 26.5.2 and 27.2, and keeps 5 of 12 rows' momentum (< 8.4) after a fling on Android (Galaxy S23, Pixel 8); passed at 9aa4134. game-highlights on Android never passed: the app locks Android phones to portrait (android/app/src/main/AndroidManifest.xml, since c5329608a), so the landscape 'beside' step cannot run; iOS passes",
+        "reason": "game-highlights on Android never passed: the app locks Android phones to portrait (android/app/src/main/AndroidManifest.xml, since c5329608a), so the landscape 'beside' step cannot run; iOS passes",
         "since": "2026-12-04",
         "scenarios": [
-          "team-schedule",
           "game-highlights"
         ]
       },
@@ -7031,10 +7026,9 @@
       "manual": false,
       "sendsNoMail": true,
       "quarantine": {
-        "reason": "team-schedule: app candidate (Paul's schedule-fling item): the schedule list keeps moving ~155 pt past a slow 342 pt drag on iOS 26.5.2 and 27.2, and keeps 5 of 12 rows' momentum (< 8.4) after a fling on Android (Galaxy S23, Pixel 8); passed at 9aa4134. game-highlights on Android never passed: the app locks Android phones to portrait (android/app/src/main/AndroidManifest.xml, since c5329608a), so the landscape 'beside' step cannot run; iOS passes",
+        "reason": "game-highlights on Android never passed: the app locks Android phones to portrait (android/app/src/main/AndroidManifest.xml, since c5329608a), so the landscape 'beside' step cannot run; iOS passes",
         "since": "2026-12-04",
         "scenarios": [
-          "team-schedule",
           "game-highlights"
         ]
       },
@@ -7096,10 +7090,9 @@
       "manual": false,
       "sendsNoMail": true,
       "quarantine": {
-        "reason": "team-schedule: app candidate (Paul's schedule-fling item): the schedule list keeps moving ~155 pt past a slow 342 pt drag on iOS 26.5.2 and 27.2, and keeps 5 of 12 rows' momentum (< 8.4) after a fling on Android (Galaxy S23, Pixel 8); passed at 9aa4134. game-highlights on Android never passed: the app locks Android phones to portrait (android/app/src/main/AndroidManifest.xml, since c5329608a), so the landscape 'beside' step cannot run; iOS passes",
+        "reason": "game-highlights on Android never passed: the app locks Android phones to portrait (android/app/src/main/AndroidManifest.xml, since c5329608a), so the landscape 'beside' step cannot run; iOS passes",
         "since": "2026-12-04",
         "scenarios": [
-          "team-schedule",
           "game-highlights"
         ]
       },
@@ -7161,10 +7154,9 @@
       "manual": false,
       "sendsNoMail": true,
       "quarantine": {
-        "reason": "team-schedule: app candidate (Paul's schedule-fling item): the schedule list keeps moving ~155 pt past a slow 342 pt drag on iOS 26.5.2 and 27.2, and keeps 5 of 12 rows' momentum (< 8.4) after a fling on Android (Galaxy S23, Pixel 8); passed at 9aa4134. game-highlights on Android never passed: the app locks Android phones to portrait (android/app/src/main/AndroidManifest.xml, since c5329608a), so the landscape 'beside' step cannot run; iOS passes",
+        "reason": "game-highlights on Android never passed: the app locks Android phones to portrait (android/app/src/main/AndroidManifest.xml, since c5329608a), so the landscape 'beside' step cannot run; iOS passes",
         "since": "2026-12-04",
         "scenarios": [
-          "team-schedule",
           "game-highlights"
         ]
       },

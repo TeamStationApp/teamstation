@@ -13,6 +13,15 @@ import { usePageActive } from './TabPages'
 /** Screens of rows from an end at which the next page is read. */
 export const EDGE_SCREENS = 1.5
 
+/**
+ * Screens of rows from the top at which an older page is read: further than a
+ * fling carries the page (15 to 17 rows on a Pixel 8, about three screens). A
+ * page above the reader lands only at rest, so one read any later can still
+ * be on its way when a fling from rest runs into the top, and the fling stops
+ * there.
+ */
+export const START_SCREENS = 4
+
 /** Moves smaller than this are rounding, not a row that shifted. */
 const SHIFT_PX = 0.5
 
@@ -324,7 +333,7 @@ export function usePagedFollow<T>(
       onEndReached: active ? onEndReached : undefined,
       onStartReached: keeping ? reachedStart : undefined,
       onEndReachedThreshold: EDGE_SCREENS,
-      onStartReachedThreshold: EDGE_SCREENS,
+      onStartReachedThreshold: START_SCREENS,
       viewabilityConfig: watchesViews ? VIEWABILITY : undefined,
       onViewableItemsChanged: watchesViews ? viewableChanged : undefined
     }
