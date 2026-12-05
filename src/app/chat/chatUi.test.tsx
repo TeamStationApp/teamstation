@@ -2,13 +2,20 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
+import { Platform } from 'react-native'
 
-import type {
-  ChatConversation,
-  ChatPerson,
-  IncludedAdult
+import {
+  asChatConversation,
+  type ChatConversation,
+  type ChatPerson,
+  type IncludedAdult
 } from '../../common/api'
 import type { AttachmentRef } from '../../common/chatContent'
+import {
+  newDeviceKeys,
+  newIdentityKey,
+  newPukKey
+} from '../../common/chatCrypto/keys'
 import { HttpError } from '../../common/errors'
 import { userIdOfGumbo } from '../../common/userId'
 import { lstrings } from '../locales/strings'
@@ -26,6 +33,8 @@ import { ChatGate } from './ChatGate'
 import { ChatInfoScreen } from './ChatInfoScreen'
 import { ChatLinks } from './ChatLinks'
 import { ChatListScreen } from './ChatListScreen'
+import { ChatSearchPane } from './ChatSearchPane'
+import { ChatSearchSession } from './chatSearchSession'
 import {
   chat,
   measureChatTestViewport,
@@ -42,14 +51,24 @@ import {
 import { EMOJI, EMOJI_GROUPS, EmojiPicker, searchEmoji } from './EmojiPicker'
 import type { MessageView } from './engine/apply'
 import {
+  ChatEngine,
   type ConversationListItem,
   type ConversationView,
   dmTitle,
   type GrantApproval
 } from './engine/engine'
 import type { ChatKeysClient } from './engine/links'
-import type { ChatEngineEvent, ChatEngineListener } from './engine/store'
-import { type ChatKeyStore, UnreadableKeyRecordError } from './keyRecord'
+import type {
+  ChatEngineEvent,
+  ChatEngineListener,
+  ChatMemory
+} from './engine/store'
+import { syncList } from './engine/sync'
+import {
+  type ChatKeyStore,
+  newRecord,
+  UnreadableKeyRecordError
+} from './keyRecord'
 import { NewDmScreen } from './NewDmScreen'
 import { SafetyNumberScreen } from './SafetyNumberScreen'
 import type { ChatScreenEngine } from './screenEngine'
@@ -598,6 +617,396 @@ describe('the chat list', function () {
 })
 
 describe('the chat gate', function () {
+  for (const outcome of [
+    'offline',
+    'unauthorized',
+    'revoked',
+    'unreadable',
+    'different identity',
+    'cold'
+  ]) {
+    it(`rechecks the saved device before displaying a cached web search after a ${outcome} restart`, async function () {
+      const userId = userIdOfGumbo(1)
+      const record = newRecord(userId, 'cdv_search', newDeviceKeys())
+      record.identity = { id: 'cid_search', keys: newIdentityKey() }
+      record.puks = [{ generation: 1, keys: newPukKey() }]
+      const offline = new HttpError('offline', 'Connection unavailable')
+      let denied = outcome === 'unauthorized'
+      let wiped = false
+      const client = {
+        myChatKeys: async () => {
+          if (denied) throw new HttpError('unauthorized', 'Session ended')
+          if (outcome === 'revoked') return { deviceId: null }
+          throw offline
+        },
+        chatResumeChallenge: async () => {
+          throw new HttpError('forbidden', 'Device revoked', {
+            reason: 'deviceRevoked'
+          })
+        },
+        registerChatDevice: async () => {
+          throw offline
+        }
+      }
+      const store: ChatKeyStore = {
+        load: async () => {
+          if (outcome === 'unreadable')
+            throw new UnreadableKeyRecordError('undecryptable')
+          return outcome === 'different identity'
+            ? {
+                ...record,
+                identity: { ...record.identity!, id: 'cid_replaced' }
+              }
+            : record
+        },
+        save: async () => {},
+        wipe: async () => {
+          wiped = true
+        },
+        exists: async () => true
+      }
+      const engine = new ChatEngine({
+        client: client as never,
+        store,
+        userId,
+        device: { platform: 'web', name: 'Browser' }
+      })
+      if (outcome !== 'cold') {
+        Object.assign(engine, {
+          status: 'ready',
+          context: { keys: { record } }
+        })
+      }
+      const session = new ChatSearchSession()
+      session.open()
+      session.query('practice')
+      session.pick('cnv_search', 'msg_cached')
+      let failures = 0
+      try {
+        await render(
+          <ChatGate
+            engine={engine}
+            client={client as never}
+            store={store}
+            userId={userId}
+            search={session}
+            onFailure={() => {
+              failures++
+            }}
+          >
+            <span>Cached practice result</span>
+          </ChatGate>
+        )
+        await until('the device recheck', () => failures === 1)
+        expect(wiped).equals(outcome === 'revoked')
+        expect(text().includes('Cached practice result')).equals(
+          outcome === 'offline'
+        )
+        expect(text().includes('Chat could not be opened.')).equals(
+          outcome !== 'offline'
+        )
+        if (denied) {
+          denied = false
+          await press('Try again')
+          await until('the offline retry', () => failures === 2)
+          expect(text()).contains('Chat could not be opened.')
+          expect(text()).not.contains('Cached practice result')
+        }
+      } finally {
+        engine.stop()
+      }
+    })
+  }
+
+  for (const revoked of [true, false]) {
+    it(
+      revoked
+        ? 'retires the mounted search list when the narrow reader loses its device and returns Back'
+        : 'keeps the selected cached message when another DM roster is temporarily unavailable',
+      async function () {
+        const userId = userIdOfGumbo(1)
+        const room = asChatConversation({
+          ...chat({ lastSeq: 1 }),
+          hiddenBefore: null
+        })
+        const other = asChatConversation({
+          ...chat({ id: 'cnv_other', kind: 'dm' }),
+          hiddenBefore: null
+        })
+        const record = newRecord(userId, 'cdv_search', newDeviceKeys())
+        record.identity = { id: 'cid_search', keys: newIdentityKey() }
+        record.puks = [{ generation: 1, keys: newPukKey() }]
+        let stored: typeof record | undefined = record
+        let picked = false
+        let replacementOnline = false
+        let finishRegistration!: () => void
+        let gateErrors = 0
+        let rosterDenied = false
+        const requests: string[] = []
+        const client = {
+          myChatKeys: async () => {
+            requests.push('device')
+            return {
+              deviceId:
+                picked && revoked && stored?.deviceId === record.deviceId
+                  ? null
+                  : stored?.deviceId,
+              linked: stored?.identity != null,
+              identity: record.identity,
+              generations: []
+            }
+          },
+          chatResumeChallenge: async () => {
+            throw new HttpError('forbidden', 'Device revoked', {
+              reason: 'deviceRevoked'
+            })
+          },
+          registerChatDevice: async () => {
+            if (replacementOnline) return { id: 'cdv_relinked' }
+            await new Promise<void>(resolve => {
+              finishRegistration = resolve
+            })
+            throw new HttpError('unavailable', 'Registration unavailable')
+          },
+          chatDevices: async () => [],
+          chatConversations: async () => {
+            requests.push('list')
+            return picked ? [room, other] : [room]
+          },
+          chatMembers: async (id: string) => {
+            if (id === other.id) {
+              requests.push('other roster')
+              if (rosterDenied)
+                throw new HttpError('forbidden', 'Age required', {
+                  reason: 'ageRequired'
+                })
+              throw new HttpError('unavailable', 'Roster unavailable')
+            }
+            return []
+          },
+          chatGrants: async () => []
+        }
+        const store: ChatKeyStore = {
+          load: async () => stored,
+          save: async next => {
+            stored = next
+          },
+          exists: async () => stored != null,
+          wipe: async () => {
+            stored = undefined
+          }
+        }
+        const engine = new ChatEngine({
+          client: client as never,
+          store,
+          userId,
+          trackGroupMentions: true,
+          device: { name: 'Browser', platform: 'web' }
+        })
+        const session = new ChatSearchSession()
+        session.open()
+        session.query('practice')
+        const gate = {
+          engine,
+          client: client as never,
+          store,
+          userId,
+          search: session,
+          onFailure: () => {
+            gateErrors++
+          }
+        }
+        const postId = 'msg_cached'
+        const selector = '[data-testid="chat-search-message-' + postId + '"]'
+        const cached = 'Cached practice result'
+        function Stack(): React.ReactElement {
+          const [reader, setReader] = React.useState(false)
+          return (
+            <>
+              <section data-testid="list" hidden={reader}>
+                <ChatGate {...gate}>
+                  <ChatSearchPane
+                    engine={engine}
+                    session={session}
+                    query={session.snapshot().query}
+                    narrow
+                    canStart={false}
+                    top={0}
+                    bottom={0}
+                    left={0}
+                    right={0}
+                    onNew={() => {}}
+                    onSelect={hit => {
+                      if (hit.kind !== 'message') return
+                      picked = true
+                      requests.length = 0
+                      session.pick(hit.chat.id, hit.messageId)
+                      setReader(true)
+                    }}
+                  />
+                </ChatGate>
+              </section>
+              {reader && (
+                <section data-testid="reader">
+                  <button
+                    onClick={() => {
+                      setReader(false)
+                    }}
+                  >
+                    Back
+                  </button>
+                  <ChatGate {...gate}>
+                    <span>
+                      {
+                        engine
+                          .view(room.id)
+                          ?.messages.find(
+                            row => row.id === session.snapshot().jump?.messageId
+                          )?.body
+                      }
+                    </span>
+                  </ChatGate>
+                </section>
+              )}
+            </>
+          )
+        }
+        const snapshots: number[] = []
+        const unsubscribe = engine.subscribe(event => {
+          if (event.type === 'conversations')
+            snapshots.push(engine.chatSearchSource().conversations.length)
+        })
+        try {
+          await render(<Stack />)
+          await until(
+            'the list gate',
+            () =>
+              document.querySelector('[data-testid="chat-search-pane"]') != null
+          )
+          const memory = (engine as unknown as { memory: ChatMemory }).memory
+          const state = memory.state(room.id)!
+          await act(async () => {
+            state.envelopes.set(1, {
+              id: postId,
+              seq: 1,
+              epoch: 1,
+              conversationId: room.id,
+              kind: 'post',
+              senderUserId: userId,
+              senderIdentityId: record.identity!.id,
+              createdAt: '2027-01-01T00:00:00Z',
+              clearedAt: null,
+              targetIds: null,
+              nonce: '',
+              ciphertext: '',
+              signature: '',
+              attachmentIds: []
+            })
+            state.opened.set(postId, {
+              status: 'ok',
+              replacedIdentity: false,
+              content: {
+                type: 'text',
+                body: cached,
+                attachments: [],
+                mentions: []
+              }
+            })
+            memory.emit({ type: 'conversation', conversationId: room.id })
+          })
+          const hit = document.querySelector<HTMLElement>(selector)
+          expect(hit?.textContent).contains(cached)
+          await act(async () => {
+            hit!.click()
+          })
+          const reader = document.querySelector<HTMLElement>(
+            '[data-testid="reader"]'
+          )!
+          await until('the reader device and list checks', () =>
+            revoked ? stored == null : requests.includes('other roster')
+          )
+          expect(reader.textContent).contains(
+            revoked ? lstrings.chat_cannot_load : cached
+          )
+          expect(requests).deep.equals(
+            revoked ? ['device'] : ['device', 'list', 'other roster']
+          )
+          if (revoked) {
+            expect(snapshots.at(-1)).equals(0)
+            // A background read still has an authorized list for this account.
+            await syncList({ client: client as never, memory })
+            expect(engine.view(room.id)).equals(undefined)
+            expect(engine.chatSearchSource().conversations).deep.equals([])
+            await engine.refresh().then(
+              () => expect.fail('device must be checked first'),
+              () => {}
+            )
+          }
+          await act(async () => {
+            reader.querySelector('button')!.click()
+          })
+          const list = document.querySelector<HTMLElement>(
+            '[data-testid="list"]'
+          )!
+          expect(list.hidden).equals(false)
+          expect(list.textContent).contains(
+            revoked ? lstrings.chat_cannot_load : cached
+          )
+          expect(list.querySelector(selector) == null).equals(revoked)
+          if (revoked) {
+            await act(async () => {
+              finishRegistration()
+            })
+            expect(gateErrors).equals(1)
+            expect(list.querySelector(selector)).equals(null)
+            replacementOnline = true
+            await press(lstrings.common_retry)
+            await until(
+              'the replacement needs linking',
+              () =>
+                list.textContent?.includes(lstrings.chat_reset_title) === true
+            )
+            expect(engine.status).equals('reset')
+            expect(stored?.deviceId).equals('cdv_relinked')
+            // A second scene sees that the replacement has since been linked.
+            stored = {
+              ...stored,
+              identity: record.identity,
+              puks: record.puks
+            }
+            await act(async () => {
+              await engine.start()
+            })
+            expect(engine.status).equals('ready')
+            expect(
+              list.querySelector('[data-testid="chat-search-pane"]')
+            ).not.equals(null)
+            expect(list.querySelector(selector)).equals(null)
+          } else {
+            // A roster refusal concerning all chat must still retire the selected room.
+            rosterDenied = true
+            await act(async () => {
+              await engine.refresh().then(
+                () => expect.fail('the access refusal must propagate'),
+                (error: unknown) => expect(error).instanceOf(HttpError)
+              )
+            })
+            expect(list.querySelector(selector)).equals(null)
+          }
+          unsubscribe()
+          const observed = snapshots.length
+          await act(async () => {
+            memory.emit({ type: 'conversations' })
+          })
+          expect(snapshots).has.length(observed)
+        } finally {
+          unsubscribe()
+          engine.stop()
+        }
+      }
+    )
+  }
+
   it('shows the screen once the device is ready', async function () {
     const engine = new FakeEngine()
     await render(
@@ -2524,4 +2933,217 @@ describe('an attachment on its own', function () {
     // Opened after the view went: its URL is let go at once.
     expect(log).deep.equals(['uri photo.jpg', 'release blob:photo.jpg'])
   })
+})
+
+describe('web chat search controls', function () {
+  it('keeps the native chat list on its existing actions', async function () {
+    const platform = Object.getOwnPropertyDescriptor(Platform, 'OS')!
+    Object.defineProperty(Platform, 'OS', { configurable: true, value: 'ios' })
+    try {
+      const engine = Object.assign(new FakeEngine(), {
+        chatSearchSource: () => ({
+          conversations: [],
+          loading: false,
+          failed: false
+        })
+      })
+      engine.list = [chat()]
+      await render(
+        <ChatListScreen
+          engine={engine}
+          search={new ChatSearchSession()}
+          narrow
+          onOpen={() => {}}
+          onNewMessage={() => {}}
+        />
+      )
+      expect(document.querySelector('[data-testid="chat-search-open"]')).equals(
+        null
+      )
+      expect(button(lstrings.chat_new_message)).not.equals(undefined)
+    } finally {
+      Object.defineProperty(Platform, 'OS', platform)
+    }
+  })
+  it('keeps both member-name results available through successive wide selections', async function () {
+    const session = new ChatSearchSession()
+    const rooms = [
+      chat({ id: 'cnv_first', kind: 'teamMembers', title: 'First group' }),
+      chat({ id: 'cnv_second', kind: 'teamStaff', title: 'Second group' })
+    ]
+    const engine = Object.assign(new FakeEngine(), {
+      chatSearchSource: () => ({
+        conversations: rooms.map(room => ({
+          chat: room,
+          memberNames: ['Fixture pitcher'],
+          messages: []
+        })),
+        loading: false,
+        failed: false
+      })
+    })
+    engine.list = rooms
+    const opened: string[] = []
+    function List(): React.ReactElement {
+      const [selected, setSelected] = React.useState<string>()
+      return (
+        <ChatListScreen
+          engine={engine}
+          search={session}
+          narrow={false}
+          selectedId={selected}
+          selectedVisible={selected != null}
+          onNewMessage={() => {}}
+          onOpen={room => {
+            opened.push(room.id)
+            setSelected(room.id)
+          }}
+        />
+      )
+    }
+    await render(<List />)
+    await act(async () => {
+      session.open()
+      session.query('pitcher')
+    })
+    // A full refresh invalidates all scope rosters until those reads finish.
+    let reloaded = false
+    engine.refresh = async () => {
+      reloaded = true
+      return await new Promise(() => {})
+    }
+    for (const room of rooms) {
+      const hit = document.querySelector<HTMLElement>(
+        '[data-testid="chat-search-conversation-' + room.id + '"]'
+      )
+      expect(hit).not.equals(null)
+      await act(async () => {
+        hit!.click()
+        await delay(10)
+      })
+      expect(reloaded).equals(false)
+    }
+    expect(opened).deep.equals(rooms.map(room => room.id))
+  })
+
+  for (const narrow of [false, true]) {
+    it(
+      'keeps a query and chooses precise posts on ' +
+        (narrow ? 'narrow' : 'wide') +
+        ' web',
+      async function () {
+        const session = new ChatSearchSession()
+        const current = chat({ title: 'Batting group' })
+        let pending = true
+        let failed = false
+        const retries: boolean[] = []
+        const engine = Object.assign(new FakeEngine(), {
+          chatSearchSource: () => ({
+            conversations: [
+              {
+                chat: current,
+                memberNames: ['Fixture pitcher'],
+                messages: [
+                  message({
+                    id: 'msg_first',
+                    body: 'Café practice',
+                    senderName: 'Cal'
+                  }),
+                  message({
+                    id: 'msg_second',
+                    body: 'Café lineup',
+                    senderName: undefined
+                  })
+                ]
+              },
+              {
+                chat: chat({
+                  id: 'cnv_staff',
+                  kind: 'teamStaff',
+                  title: 'Hawks Staff'
+                }),
+                memberNames: [],
+                messages: []
+              }
+            ],
+            loading: pending,
+            failed
+          }),
+          prepareSearchMembers: (retry = false) => {
+            retries.push(retry)
+          }
+        })
+        engine.list = [current]
+        const opened: string[] = []
+        let created = 0
+        await render(
+          <ChatListScreen
+            engine={engine}
+            search={session}
+            narrow={narrow}
+            onOpen={item => opened.push(item.id)}
+            onNewMessage={() => {
+              created++
+            }}
+          />
+        )
+        const clickId = async (id: string): Promise<void> => {
+          const el = document.querySelector<HTMLElement>(
+            '[data-testid="' + id + '"]'
+          )
+          expect(el, id).not.equals(null)
+          await act(async () => {
+            el!.click()
+            await delay(20)
+          })
+        }
+        await clickId('chat-search-open')
+        expect(text()).contains(lstrings.chat_search_loading)
+        await typeInto(lstrings.chat_search_placeholder, 'hawks')
+        expect(text()).contains('Hawks · Team Members')
+        expect(text()).contains('Hawks · Team Staff')
+        pending = false
+        failed = true
+        await act(async () => {
+          engine.emit({ type: 'conversations' })
+          await delay(10)
+        })
+        expect(text()).contains(lstrings.chat_search_partial)
+        await press(lstrings.common_retry)
+        expect(retries).includes(true)
+        await typeInto(lstrings.chat_search_placeholder, 'no match')
+        expect(text()).not.contains(lstrings.chat_search_no_results)
+        failed = false
+        await act(async () => {
+          engine.emit({ type: 'conversations' })
+          await delay(10)
+        })
+        expect(text()).contains(lstrings.chat_search_no_results)
+        await press('Clear search')
+        expect(document.activeElement).equals(
+          labelled(lstrings.chat_search_placeholder)
+        )
+        await typeInto(lstrings.chat_search_placeholder, 'cafe')
+        expect(text()).contains(lstrings.chat_search_sender_unavailable)
+        expect(opened).deep.equals([])
+        await clickId('chat-search-message-msg_second')
+        const first = session.snapshot().jump!
+        expect(first.messageId).equals('msg_second')
+        expect(session.take(first)).equals(true)
+        expect(session.take(first)).equals(false)
+        await clickId('chat-search-message-msg_first')
+        expect(session.snapshot().jump!.messageId).equals('msg_first')
+        expect(session.take(first)).equals(false)
+        expect(session.snapshot().query).equals('cafe')
+        await typeInto(lstrings.chat_search_placeholder, 'pitcher')
+        await clickId('chat-search-conversation-' + current.id)
+        expect(session.snapshot().jump).equals(undefined)
+        await clickId('chat-search-close')
+        expect(session.snapshot()).deep.equals({ open: false, query: '' })
+        await press(lstrings.chat_new_message)
+        expect(created).equals(1)
+        expect(opened).deep.equals([current.id, current.id, current.id])
+      }
+    )
+  }
 })

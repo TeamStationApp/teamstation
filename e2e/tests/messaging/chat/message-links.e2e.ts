@@ -489,6 +489,13 @@ async function open(ctx: HarnessContext): Promise<void> {
           observer,
           platform
         )
+        // Maestro-D emulates focus for clipboard access. Request it only in
+        // this scenario, where copying and pasting are under test.
+        if (web != null)
+          await m.grantPermissions({
+            origin: f.origin,
+            permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite']
+          })
         await enter()
         const id = randomUUID().slice(0, 8)
         const first = destination + '/score/' + id + '?side=away#first'

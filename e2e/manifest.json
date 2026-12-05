@@ -14098,6 +14098,86 @@
       "file": "e2e/tests/messaging/chat/message-links.e2e.ts"
     },
     {
+      "id": "messaging/chat/search#narrow-return-to-results",
+      "title": "Search locally readable chats and open an exact message",
+      "kind": "e2e",
+      "covers": [
+        "src/app/chat/ChatGate.tsx",
+        "src/app/chat/ChatSearchPane.tsx",
+        "src/app/chat/ChatSearchResults.tsx",
+        "src/app/chat/chatSearch.ts",
+        "src/app/sync/cachingClient.ts",
+        "src/app/sync/cacheStore.ts",
+        "src/app/chat/ChatWorkspace.tsx",
+        "src/app/chat/ConversationScreen.tsx"
+      ],
+      "stack": "isolated",
+      "exclusive": false,
+      "fixtures": [
+        "messaging"
+      ],
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 6,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "messaging/chat/search",
+      "file": "e2e/tests/messaging/chat/search.e2e.ts"
+    },
+    {
+      "id": "messaging/chat/search#wide-message-results",
+      "title": "Search locally readable chats and open an exact message",
+      "kind": "e2e",
+      "covers": [
+        "src/app/chat/ChatGate.tsx",
+        "src/app/chat/ChatSearchPane.tsx",
+        "src/app/chat/ChatSearchResults.tsx",
+        "src/app/chat/chatSearch.ts",
+        "src/app/sync/cachingClient.ts",
+        "src/app/sync/cacheStore.ts",
+        "src/app/chat/ChatWorkspace.tsx",
+        "src/app/chat/ConversationScreen.tsx"
+      ],
+      "stack": "isolated",
+      "exclusive": false,
+      "fixtures": [
+        "messaging"
+      ],
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 6,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "messaging/chat/search",
+      "file": "e2e/tests/messaging/chat/search.e2e.ts"
+    },
+    {
       "id": "people/add-existing/add-player-device#keyboard",
       "title": "Add Player’s field rides the keyboard on a phone while its header stays put, and Add to Roster stays above it",
       "kind": "e2e",

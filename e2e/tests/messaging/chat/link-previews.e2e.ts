@@ -342,6 +342,10 @@ async function send(ctx: HarnessContext): Promise<void> {
           )
           assert(incoming != null)
           assert.equal(incoming.attachments.length, 1)
+          // Give the web reader a row beneath the preview. Its message menu
+          // must remain reachable above the floating latest-message button.
+          if (web != null)
+            await peer.engine.sendText(f.conversationId, 'See you at practice.')
           await enter()
           await m.assertVisible({
             id: 'chat-message-' + incoming.id,

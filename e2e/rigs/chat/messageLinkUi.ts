@@ -248,10 +248,6 @@ export async function chatLinkUi(
       secure: true,
       sameSite: 'Lax'
     })
-    await m.grantPermissions({
-      origin: f.origin,
-      permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite']
-    })
   } else {
     assert(platform === 'ios' || platform === 'android')
     await pointAtStack(m, f.origin, ctx.app(chatAppKind(platform)))

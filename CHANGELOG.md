@@ -8,6 +8,8 @@
 
 - added: League administrators can review registration lists in the API or with Tess, match returning players and enroll new players in an assessment.
 - added: League player assessments with shared ratings, assessor notes, per-player inclusion and permanent closure.
+- added: Search chats on the web by chat name, visible member name, or message text saved in this browser for your account, including earlier pages and inactive chats. Select a message to open and highlight the original.
+
 - changed: Within Pinned and Chats on web, direct conversations rise with new posts, groups rise when you post, and multi-person direct chats also rise when someone mentions you. Deleting the post preserves its place. A new device can recover a mention’s place only if it can still read the original.
 
 ## 1.5.1 (2026-11-30)

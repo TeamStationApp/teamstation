@@ -56,9 +56,7 @@ async function edit(ctx: HarnessContext): Promise<void> {
           : ctx.surface === 'ios-app'
             ? 'ios'
             : 'android'
-      const { m, web, enter } = await chatLinkUi(ctx, f, author, platform, {
-        observeNetwork: true
-      })
+      const { m, web, enter } = await chatLinkUi(ctx, f, author, platform)
       const room = f.conversationId
       const tag = randomUUID().slice(0, 8)
       // A two-file caption of the author's, moved a week back by its world.
@@ -204,21 +202,10 @@ async function edit(ctx: HarnessContext): Promise<void> {
           '[data-testid="chat-message-history"]'
         )
         assert(history != null)
-        const earlier = web.page.waitForResponse(
-          response => {
-            const url = new URL(response.url())
-            return (
-              url.pathname.endsWith('/messages') &&
-              url.searchParams.has('before') &&
-              response.ok()
-            )
-          },
-          { timeout: 20000 }
-        )
         await history.hover()
         await web.page.mouse.wheel({ deltaY: -100000 })
         // Activate the public history control as assistive technology can, while the
-        // composer keeps keyboard focus. Verify the request and the restored field.
+        // composer keeps keyboard focus. An earlier page can already be cached.
         await history.evaluate(element => {
           const control = Array.from(
             element.querySelectorAll<HTMLElement>('button,[role="button"]')
@@ -227,7 +214,21 @@ async function edit(ctx: HarnessContext): Promise<void> {
             throw Error('The history fixture needs an earlier page')
           control.click()
         })
-        await earlier
+        await web.page.waitForFunction(() => {
+          const history = document.querySelector(
+            '[data-testid="chat-message-history"]'
+          )
+          return (
+            history != null &&
+            !Array.from(
+              history.querySelectorAll<HTMLElement>('button,[role="button"]')
+            ).some(
+              button => button.innerText.trim() === 'Load earlier messages'
+            )
+          )
+        })
+        await web.page.mouse.wheel({ deltaY: -100000 })
+        await m.assertVisible({ text: '^Practice note 0$' })
         const parked = await web.page.$eval(
           '[data-testid="chat-composer"]',
           node => ({
