@@ -13,11 +13,13 @@ import {
   dropScratchDatabase,
   testDatabaseUrl
 } from '../../../migrate/testDatabase'
+import { canSeeGame, visibleScopes } from '../../access'
 import { readPasswordRecord } from '../../auth/passwords'
 import { preparePreview } from '../../autoScheduler/previews'
 import { type Database, makeDatabase } from '../../db/database'
 import { accountMailEnabled } from '../../email/accountMail'
 import { hasPendingNotifications, inbox } from '../../notifications/inbox'
+import { hasRecordedPlays } from '../../replay/replayable'
 import { serverConfig } from '../../serverConfig'
 import {
   USER_NOTICES_CHANNEL,
@@ -39,6 +41,7 @@ import { NODE_SETTINGS, UNSET_SETTINGS } from './nodeSettings'
 import { runPackedLeague, runPackedLeagueLimit } from './packedLeague'
 import { runPendingHistory } from './pendingHistory'
 import { runRefreshNotices } from './refreshNotices'
+import { runReplayLeague } from './replayLeague'
 import {
   hasGroupCoordinates,
   runSearch,
@@ -731,6 +734,84 @@ describe('fixture worlds', function () {
     ).deep.equals(['1', '2', '3', '4', '5', '6', '7', '8', '9'])
     // The world runs on a database the baseline accepts: no other address.
     expect(await refuseRealAddresses(the(), MAILBOX)).not.equals(undefined)
+  })
+
+  it('replay-league starts its game being played last, and holds a game that has not started', async function () {
+    const world = await runReplayLeague({
+      db: the(),
+      mailbox: MAILBOX,
+      nonce: makeNonce()
+    })
+    const ids = world.ids
+    const rows = await the()
+      .selectFrom('games')
+      .select([
+        'id',
+        'status',
+        'start_at',
+        'home_team_id',
+        'away_team_id',
+        'season_id'
+      ])
+      .where('season_id', '=', ids.season)
+      .execute()
+    expect(rows).length(6)
+    const startOf = (id: string): number =>
+      new Date(rows.find(row => row.id === id)!.start_at).getTime()
+    const live = startOf(ids.inProgressGame)
+    for (const id of [
+      ids.finalGame,
+      ids.importedThenScoredGame,
+      ids.importedGame,
+      ids.rallyGame
+    ])
+      expect(startOf(id), id).equals(live - 60_000)
+    // A day after the game being played: still not started however long
+    // after the seeding the world is used.
+    expect(startOf(ids.notStartedGame)).equals(live + 24 * 60 * 60_000)
+
+    const notStarted = rows.find(row => row.id === ids.notStartedGame)!
+    expect(notStarted.status).equals('scheduled')
+    const events = await the()
+      .selectFrom('events')
+      .select('id')
+      .where('gameId', '=', ids.notStartedGame)
+      .execute()
+    expect(events).length(0)
+    expect(await hasRecordedPlays(the(), ids.notStartedGame, null)).equals(
+      false
+    )
+    const scope = {
+      homeTeamId: notStarted.home_team_id,
+      awayTeamId: notStarted.away_team_id,
+      seasonId: notStarted.season_id
+    }
+    for (const role of ['team', 'scorer', 'season', 'league'])
+      expect(
+        canSeeGame(
+          await visibleScopes(the(), world.accounts[role].userId, false),
+          scope
+        ),
+        role
+      ).equals(true)
+    expect(
+      canSeeGame(
+        await visibleScopes(the(), world.accounts.outsider.userId, false),
+        scope
+      )
+    ).equals(false)
+
+    // The order the home screen's recent game reads: the game being played
+    // is the league's newest played game.
+    const newest = await the()
+      .selectFrom('games')
+      .select('id')
+      .where('season_id', '=', ids.season)
+      .where('home_score', 'is not', null)
+      .orderBy('start_at', 'desc')
+      .orderBy('id', 'desc')
+      .executeTakeFirstOrThrow()
+    expect(newest.id).equals(ids.inProgressGame)
   })
 
   it('search gives each scenario its own named organizations, people in and out of reach, and a Jev key', async function () {

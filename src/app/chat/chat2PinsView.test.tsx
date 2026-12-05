@@ -5,13 +5,10 @@ import { createRoot, type Root } from 'react-dom/client'
 
 import type { ChatPin } from '../../common/api'
 import { userIdOfGumbo } from '../../common/userId'
+import { fakeWindowSize } from '../../test/windowSize'
 import { HeaderSlotProvider } from '../components/headerSlot'
 import { ThemeProvider } from '../theme/ThemeContext'
-import {
-  measureChatTestViewport,
-  message,
-  view
-} from './chatViews.test.helpers'
+import { message, view } from './chatViews.test.helpers'
 import { ConversationScreen } from './ConversationScreen'
 import type { ConversationView } from './engine/engine'
 import type { ChatEngineListener } from './engine/store'
@@ -36,7 +33,7 @@ const wait = async (): Promise<void> => {
   await new Promise(resolve => setTimeout(resolve, 30))
 }
 async function render(element: React.ReactElement): Promise<HTMLElement> {
-  restoreViewport ??= measureChatTestViewport({ width: 390, height: 844 })
+  restoreViewport ??= fakeWindowSize({ width: 390, height: 844 })
   if (root == null) {
     host = document.createElement('div')
     document.body.append(host)
