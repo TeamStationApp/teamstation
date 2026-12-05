@@ -1,0 +1,134 @@
+import { expect } from 'chai'
+
+import { launchAppFresh } from '../../../core/cloudPhone'
+import { defineHarness, type HarnessContext } from '../../../core/spec'
+import {
+  appLink,
+  openInApp,
+  pointAtStack
+} from '../../../rigs/app/pointAtStack'
+import { assessmentDay } from '../../../rigs/league/assessmentDay'
+import { stackSql } from '../../../rigs/umpires/seed'
+import { NARROW, signedIn, WIDE } from '../../../rigs/umpires/session'
+
+async function field(ctx: HarnessContext, narrow: boolean): Promise<void> {
+  const world = await ctx.fixture('umpire-league')
+  const id = await assessmentDay(ctx, world, 'Saturday tryouts')
+  const path = '/groups/league/' + world.ids.league + '/assessments/' + id
+  const web =
+    ctx.surface === 'web-chromium'
+      ? await signedIn(ctx, world, 'uma', narrow ? NARROW : WIDE, {
+          clock: false,
+          path
+        })
+      : undefined
+  const appId =
+    web == null
+      ? ctx.app(
+          ctx.surface === 'android-app'
+            ? 'teamstation-android'
+            : 'teamstation-ios'
+        )
+      : undefined
+  let m = web?.m
+  if (m == null) {
+    const android = ctx.surface === 'android-app'
+    if (appId == null) throw Error('Missing assessor device application')
+    m = await ctx.attach('assessor', {
+      platform: android ? 'android' : 'ios',
+      appId
+    })
+    await launchAppFresh(m, { appId })
+    await pointAtStack(m, ctx.stack.origin, appId)
+    await ctx.signIn('uma', m)
+    await openInApp(m, appId, appLink(path))
+  }
+  await m.tapOn({ text: 'Start player assessments', timeout: 15000 })
+  await m.assertVisible({ text: 'Rating station, Throwing' })
+  if (web != null) {
+    await m.tapOn({ css: '[aria-label^="Throwing for "]' })
+    await m.pressKey({ key: 'Enter' })
+    await m.tapOn({ css: 'input[aria-label="Enter rating"]' })
+  } else {
+    await m.longPressOn({ text: '^N/A$' })
+    await m.tapOn({ text: '^N/A$' })
+  }
+  await m.inputText({ text: '4' })
+  await m.tapOn({ text: '^Done$' })
+  await m.tapOn({ text: 'Edit Field note for .*' })
+  await m.tapOn({ id: 'assessment-note' })
+  await m.inputText({ text: 'Clean pickup' })
+  await m.pressKey({ key: 'Enter' })
+  await m.inputText({ text: 'Quick throw' })
+  await m.tapOn({ text: '^Done$' })
+  await m.assertVisible({ text: 'Saved', timeout: 15000 })
+  const sql = stackSql(ctx)
+  const until = Date.now() + 8000
+  let values: Array<Record<string, unknown>> = []
+  do {
+    values = (
+      await sql(
+        'select reading,note from assessment_entries where assessment_id=$1 order by rating_id',
+        [id]
+      )
+    ).rows
+    if (values.length === 2) break
+    await new Promise(resolve => setTimeout(resolve, 75))
+  } while (Date.now() < until)
+  expect(values).deep.equal([
+    { reading: 4, note: null },
+    { reading: null, note: 'Clean pickup\nQuick throw' }
+  ])
+  // Reopen the overview through its own navigation and inspect the authored sheet.
+  if (web != null) await m.openLink({ link: ctx.stack.origin + path })
+  else await openInApp(m, appId!, appLink(path))
+  await m.assertVisible({ text: 'Continue player assessments' })
+  await m.tapOn({ text: 'View assessment results' })
+  await m.tapOn({ text: 'Assessor ratings for .*' })
+  await m.assertVisible({ text: 'Assessor ratings for player .*' })
+  await m.assertVisible({ text: 'Uma Lee' })
+  await m.tapOn({ text: '^Done$' })
+}
+
+export default defineHarness({
+  id: 'league/assessments/field-entry',
+  title:
+    'An assigned assessor records a rating and multiline note and reads the authored result',
+  kind: 'e2e',
+  covers: [
+    'src/app/assessments/AssessmentEntry.tsx',
+    'src/app/assessments/AssessmentWheel.tsx',
+    'src/app/assessments/AssessorSheet.tsx',
+    'src/server/assessments/service.ts'
+  ],
+  stack: 'isolated',
+  fixtures: ['umpire-league'],
+  exclusive: false,
+  surfaces: {
+    'web-chromium': { devices: [], browser: { role: 'browser', needs: [] } },
+    'android-app': {
+      devices: [
+        { role: 'assessor', needs: ['android-phone'], simulator: 'never' }
+      ]
+    },
+    'ios-app': {
+      devices: [{ role: 'assessor', needs: ['ios-phone'], simulator: 'never' }]
+    }
+  },
+  services: [],
+  apps: ['teamstation-android', 'teamstation-ios'],
+  secrets: [],
+  costUsd: 0,
+  minutes: 4,
+  guards: [],
+  faults: [],
+  manual: false,
+  scenarios: {
+    'rate-and-reopen': async ctx => {
+      await field(ctx, false)
+    },
+    'phone-width-field': async ctx => {
+      await field(ctx, true)
+    }
+  }
+})

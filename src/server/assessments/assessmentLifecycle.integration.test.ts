@@ -237,6 +237,13 @@ describe('league player assessment HTTP lifecycle', function () {
     expect(
       await send('GET', '/results?format=csv&search=108', undefined, 101)
     ).contains('Second line')
+    const exported = JSON.parse(
+      await send('GET', '/results?format=csv-json&search=108', undefined, 101)
+    ) as { csv: string }
+    expect(exported.csv).equals(
+      await send('GET', '/results?format=csv&search=108', undefined, 101)
+    )
+    await send('GET', '/results?format=csv-json', undefined, 103, 403)
     await send('GET', '/results?format=csv', undefined, 103, 403)
     await write('PATCH', '', { state: 'closed' })
     const closed = (await read()).assessment
