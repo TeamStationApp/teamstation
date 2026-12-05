@@ -23740,6 +23740,46 @@
       "file": "e2e/tests/platform/offline/stalled-tag.e2e.ts"
     },
     {
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/EventTagEditor.tsx",
+        "src/app/scoring/ScoringSheet.tsx"
+      ],
+      "stack": "isolated",
+      "exclusive": true,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "id": "platform/offline/tag-error-layout#error-keeps-save",
+      "title": "The tag editor's tags-load error on a stalled link moves none of its controls",
+      "fixtures": [
+        "offline-cache"
+      ],
+      "minutes": 8,
+      "spec": "platform/offline/tag-error-layout",
+      "file": "e2e/tests/platform/offline/tag-error-layout.e2e.ts"
+    },
+    {
       "id": "platform/people-affiliations/add-by-address#empty-staff-add-by-address",
       "title": "A season's empty Staff offers its add, and Add People adds a person by address",
       "kind": "e2e",
