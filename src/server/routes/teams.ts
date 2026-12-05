@@ -40,15 +40,13 @@ import {
   visibleScopes
 } from '../access'
 import { onePerson } from '../admin/people'
-import {
-  draftTeamCandidates,
-  priorTeamChoices
-} from '../assessments/candidates'
+import { priorTeamChoices } from '../assessments/candidates'
 import { isMachine } from '../auth/sessions'
 import type { ValkeyCache } from '../cache/valkeyCache'
 import type { Database } from '../db/database'
 import { isRealVideo } from '../db/realVideos'
 import { teamNames, teamStandings } from '../db/teamLookups'
+import { draftTeamSearch } from '../drafts/board'
 import { creditsForHighlight } from '../events/credits'
 import { teamEventDetail } from '../events/eventInfo'
 import {
@@ -170,7 +168,7 @@ export function teamRoutes(
         return
       }
       if (req.query.draftLeague !== undefined) {
-        res.json(await draftTeamCandidates(db, actor, req.query))
+        res.json(await draftTeamSearch(db, actor, media.space, req.query))
         return
       }
       if (hasVideoFilter(req.query)) {

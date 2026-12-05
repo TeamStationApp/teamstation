@@ -1,16 +1,24 @@
 import React, { useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import {
+  ActivityIndicator,
   InputAccessoryView,
   Keyboard,
-  type LayoutRectangle,
   type NativeSyntheticEvent,
   Platform,
   Pressable,
   ScrollView,
   Text,
   TextInput,
+  useWindowDimensions,
   View
 } from 'react-native'
+import Animated, {
+  Easing,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming
+} from 'react-native-reanimated'
+import { scheduleOnRN } from 'react-native-worklets'
 
 import {
   entryDefinition,
@@ -20,12 +28,16 @@ import {
 import type { AssessmentResults } from '../../common/leagueAssessments'
 import { Button } from '../components/Button'
 import { ButtonIcon } from '../components/ButtonIcon'
+import { DragSheet } from '../components/DragSheet'
+import { useHorizontalWheelWidth } from '../components/HorizontalWheel'
 import { PickerDialog } from '../components/PickerDialog'
+import { RadioMark } from '../components/RadioMark'
 import { SearchField } from '../components/SearchField'
 import { useTheme } from '../theme/ThemeContext'
 import { useUmpireStyles } from '../umpires/shared'
 import { AssessmentWheel } from './AssessmentWheel'
 import { type EntryCell, entryQueue } from './entryQueue'
+import { useLeagueSearchField } from './useLeagueSearchField'
 
 export function AssessmentEntry({
   data,
@@ -52,54 +64,22 @@ export function AssessmentEntry({
   )
   const station = stations.find(r => r.id === stationId) ?? stations[0]
   const [query, setQuery] = useState('')
+  const search = useLeagueSearchField(
+    <SearchField
+      testID="assessment-field-search"
+      placeholder="Find by number or name"
+      value={query}
+      onChangeText={setQuery}
+    />
+  )
   const [order, setOrder] = useState({ column: 'number', descending: false })
-  const [menu, setMenu] = useState(false)
-  const [hover, setHover] = useState(-1)
-  const drag = useRef<{ startY: number; moved: boolean } | null>(null)
-  const viewport = useRef<React.ComponentRef<typeof View>>(null)
-  const bounds = useRef<LayoutRectangle | null>(null)
-  const stationRows = useRef(new Map<string, LayoutRectangle>())
-  const stationScroll = useRef(0)
-  const measureMenu = (): void => {
-    const node = viewport.current
-    node?.measure((_left, _top, width, height, x, y) => {
-      if (viewport.current !== node) return
-      const page =
-        Platform.OS === 'web'
-          ? (globalThis as { window?: { scrollX: number; scrollY: number } })
-              .window
-          : undefined
-      bounds.current = {
-        x: x + (page?.scrollX ?? 0),
-        y: y + (page?.scrollY ?? 0),
-        width,
-        height
-      }
-    })
-  }
-  useEffect(() => {
-    if (!menu) {
-      bounds.current = null
-      stationRows.current.clear()
-      stationScroll.current = 0
-    }
-  }, [menu])
-  const stationAt = (pageX: number, pageY: number): number => {
-    const frame = bounds.current
-    if (
-      frame == null ||
-      pageX < frame.x ||
-      pageX >= frame.x + frame.width ||
-      pageY < frame.y ||
-      pageY >= frame.y + frame.height
-    )
-      return -1
-    const y = pageY - frame.y + stationScroll.current
-    return stations.findIndex(r => {
-      const row = stationRows.current.get(r.id)
-      return row != null && y >= row.y && y < row.y + row.height
-    })
-  }
+  const [choosing, setChoosing] = useState(false)
+  /** The rating tapped in the sheet, switched to once the sheet has left. */
+  const chosen = useRef<string | null>(null)
+  const wheelWidth = useHorizontalWheelWidth()
+  const screen = useWindowDimensions()
+  /** Room for the player beside the wheel; otherwise the wheel goes beneath. */
+  const inline = screen.width >= wheelWidth + theme.rem(20)
   const [noteDraft, setNote] = useState<{
     playerId: string
     initialValue: string
@@ -166,10 +146,10 @@ export function AssessmentEntry({
   const heading = (
     column: string,
     label: string,
-    flex: number
+    style: object
   ): React.ReactElement => (
     <Pressable
-      style={{ flex }}
+      style={style}
       accessibilityRole="button"
       onPress={() => {
         sort(column)
@@ -188,11 +168,6 @@ export function AssessmentEntry({
       </Text>
     </Pressable>
   )
-  const choose = (id: string): void => {
-    setStation(id)
-    setMenu(false)
-    setHover(-1)
-  }
   const doneNote = (): void => {
     if (noteDraft == null || note == null) return
     if (noteDraft.value !== noteDraft.initialValue)
@@ -207,8 +182,8 @@ export function AssessmentEntry({
     setNote(null)
   }
   const activePlayer = players.find(p => p.userId === noteDraft?.playerId)
-  const status = (cell: EntryCell | undefined): React.ReactNode =>
-    cell == null ? null : cell.phase === 'error' ? (
+  const failure = (cell: EntryCell | undefined): React.ReactNode =>
+    cell?.phase === 'error' && (
       <View>
         <Text style={s.error}>{cell.error}</Text>
         {cell.changedRating != null && (
@@ -256,10 +231,6 @@ export function AssessmentEntry({
           />
         )}
       </View>
-    ) : (
-      <Text accessibilityLiveRegion="polite" style={s.tableHint}>
-        {cell.phase === 'saving' ? 'Saving…' : 'Saved'}
-      </Text>
     )
   return (
     <View style={{ flex: 1, gap: theme.rem(0.4) }}>
@@ -271,51 +242,13 @@ export function AssessmentEntry({
         <Text style={s.hint}>No numeric ratings are defined.</Text>
       ) : (
         <>
-          <View
+          <Pressable
             accessibilityRole="button"
-            accessible
-            focusable
             accessibilityLabel={'Rating station, ' + station.name}
-            accessibilityState={{ expanded: menu }}
-            onAccessibilityTap={() => {
-              setMenu(v => !v)
-            }}
-            onStartShouldSetResponder={() => true}
-            onResponderGrant={e => {
-              drag.current = { startY: e.nativeEvent.pageY, moved: false }
-              if (menu) measureMenu()
-              setHover(-1)
-            }}
-            onResponderMove={e => {
-              const active = drag.current
-              if (active == null) return
-              const { pageX, pageY } = e.nativeEvent
-              if (pageY - active.startY > 10) active.moved = true
-              if (active.moved) {
-                setMenu(true)
-                setHover(stationAt(pageX, pageY))
-              }
-            }}
-            onResponderRelease={e => {
-              const active = drag.current
-              drag.current = null
-              if (active == null) return
-              const { pageX, pageY } = e.nativeEvent
-              if (!active.moved && Math.abs(pageY - active.startY) <= 10) {
-                setMenu(v => !v)
-                return
-              }
-              const index = stationAt(pageX, pageY)
-              if (index >= 0) choose(stations[index].id)
-              else {
-                setMenu(false)
-                setHover(-1)
-              }
-            }}
-            onResponderTerminate={() => {
-              drag.current = null
-              setMenu(false)
-              setHover(-1)
+            accessibilityState={{ expanded: choosing }}
+            aria-expanded={choosing}
+            onPress={() => {
+              setChoosing(true)
             }}
             {...(Platform.OS === 'web'
               ? {
@@ -324,24 +257,20 @@ export function AssessmentEntry({
                       key: string
                       preventDefault: () => void
                     }
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault()
-                      setMenu(v => !v)
-                    } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-                      e.preventDefault()
-                      choose(
-                        stations[
-                          Math.min(
-                            stations.length - 1,
-                            Math.max(
-                              0,
-                              stations.indexOf(station) +
-                                (e.key === 'ArrowDown' ? 1 : -1)
-                            )
+                    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
+                    e.preventDefault()
+                    setStation(
+                      stations[
+                        Math.min(
+                          stations.length - 1,
+                          Math.max(
+                            0,
+                            stations.indexOf(station) +
+                              (e.key === 'ArrowDown' ? 1 : -1)
                           )
-                        ].id
-                      )
-                    } else if (e.key === 'Escape') setMenu(false)
+                        )
+                      ].id
+                    )
                   }
                 }
               : {})}
@@ -353,71 +282,74 @@ export function AssessmentEntry({
           >
             <Text style={[s.text, s.tableHeading]}>{station.name} ▾</Text>
             <Text style={s.hint}>{station.description}</Text>
-          </View>
-          {menu && (
-            <View
-              ref={viewport}
-              collapsable={false}
-              testID="assessment-station-viewport"
-              style={{ maxHeight: '40%', flexShrink: 1 }}
-              onLayout={measureMenu}
+          </Pressable>
+          {choosing && (
+            <DragSheet
+              title="Ratings"
+              closeLabel="Close ratings"
+              testID="assessment-station-sheet"
+              onDismissed={() => {
+                const next = chosen.current
+                chosen.current = null
+                setChoosing(false)
+                if (next != null) setStation(next)
+              }}
             >
-              <ScrollView
-                testID="assessment-station-options"
-                style={{ flexGrow: 0 }}
-                keyboardShouldPersistTaps="handled"
-                scrollEventThrottle={16}
-                onScroll={e => {
-                  stationScroll.current = e.nativeEvent.contentOffset.y
-                }}
-              >
-                {stations.map((r, i) => (
+              {dismiss =>
+                stations.map(r => (
                   <Pressable
                     key={r.id}
                     accessibilityRole="button"
+                    accessibilityLabel={r.name}
                     accessibilityState={{ selected: r.id === station.id }}
-                    onLayout={e => {
-                      stationRows.current.set(r.id, e.nativeEvent.layout)
-                    }}
+                    aria-selected={r.id === station.id}
                     onPress={() => {
-                      choose(r.id)
+                      chosen.current = r.id
+                      dismiss()
                     }}
                     style={{
-                      minHeight: 44,
-                      justifyContent: 'center',
-                      backgroundColor:
-                        hover === i ? theme.cardBackgroundColor : undefined
+                      minHeight: 48,
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: theme.rem(0.75),
+                      paddingVertical: theme.rem(0.5),
+                      borderTopWidth: 1,
+                      borderColor: theme.glassBorderColor
                     }}
                   >
-                    <Text style={s.text}>{r.name}</Text>
+                    <View style={{ flex: 1 }}>
+                      <Text style={s.text}>{r.name}</Text>
+                      {r.description !== '' && (
+                        <Text style={s.hint}>{r.description}</Text>
+                      )}
+                    </View>
+                    <RadioMark on={r.id === station.id} />
                   </Pressable>
-                ))}
-              </ScrollView>
-            </View>
+                ))
+              }
+            </DragSheet>
           )}
-          <SearchField
-            testID="assessment-field-search"
-            placeholder="Find by number or name"
-            value={query}
-            onChangeText={setQuery}
-          />
+          {search.inline}
           <View style={[s.tableRow, { paddingVertical: 8 }]}>
-            {heading('number', 'Player #', 0.65)}
-            {heading('name', 'Player name', 1.7)}
-            <Text
-              style={[
-                s.tableText,
-                s.tableHeading,
-                { flex: 1.9, textAlign: 'center' }
-              ]}
-            >
-              Rating
-            </Text>
+            {heading('number', 'Player #', { width: theme.rem(3.5) })}
+            {heading('name', 'Player name', { flex: 1 })}
+            {inline && (
+              <Text
+                style={[
+                  s.tableText,
+                  s.tableHeading,
+                  { width: wheelWidth, textAlign: 'center' }
+                ]}
+              >
+                Rating
+              </Text>
+            )}
           </View>
           <ScrollView
             ref={scroll}
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode="on-drag"
+            onScrollBeginDrag={search.handleScrollBeginDrag}
             style={{ flex: 1 }}
           >
             {shown.map(player => {
@@ -429,6 +361,12 @@ export function AssessmentEntry({
               const value = cell != null ? cell.value : observed
               const noteCell =
                 note == null ? undefined : queue.get(player.userId, note.id)
+              const phases = [cell?.phase, noteCell?.phase]
+              const saveState = phases.includes('saving')
+                ? 'saving'
+                : phases.includes('saved')
+                  ? 'saved'
+                  : undefined
               return (
                 <View
                   key={player.userId}
@@ -449,19 +387,25 @@ export function AssessmentEntry({
                   <View
                     style={[
                       s.tableRow,
-                      { minHeight: 55, borderBottomWidth: 0 }
+                      {
+                        minHeight: 55,
+                        borderBottomWidth: 0,
+                        flexDirection: inline ? 'row' : 'column',
+                        alignItems: inline ? 'center' : 'stretch'
+                      }
                     ]}
                   >
-                    <Text style={[s.text, { flex: 0.65 }]}>
-                      {player.number ?? '—'}
-                    </Text>
                     <View
                       style={{
-                        flex: 1.7,
+                        flex: inline ? 1 : undefined,
+                        minHeight: 44,
                         flexDirection: 'row',
                         alignItems: 'center'
                       }}
                     >
+                      <Text style={[s.text, { width: theme.rem(3.5) }]}>
+                        {player.number ?? '—'}
+                      </Text>
                       <Text style={[s.text, { flex: 1 }]}>{player.name}</Text>
                       {note != null && (
                         <Pressable
@@ -492,8 +436,9 @@ export function AssessmentEntry({
                           />
                         </Pressable>
                       )}
+                      <SaveStatus key={saveState ?? 'idle'} phase={saveState} />
                     </View>
-                    <View style={{ flex: 1.9 }}>
+                    <View style={{ alignItems: 'center' }}>
                       <AssessmentWheel
                         key={station.id}
                         rating={station}
@@ -511,15 +456,17 @@ export function AssessmentEntry({
                       />
                     </View>
                   </View>
-                  {status(cell)}
-                  {status(noteCell)}
+                  {failure(cell)}
+                  {failure(noteCell)}
                 </View>
               )
             })}
             {shown.length === 0 && (
               <Text style={s.hint}>No matching players.</Text>
             )}
+            {search.clearance}
           </ScrollView>
+          {search.dock}
         </>
       )}
       {noteDraft != null && note != null && (
@@ -585,5 +532,69 @@ export function AssessmentEntry({
         </PickerDialog>
       )}
     </View>
+  )
+}
+
+/** How long "Saved" shows before it fades. */
+const SAVED_MS = 2000
+const FADE = { duration: 300, easing: Easing.out(Easing.cubic) }
+
+/**
+ * A row's save status in a slot of its own fixed size, so the row never
+ * changes height: a spinner while saving, then a check and "Saved" that
+ * fades after two seconds. Keyed by the phase, so each save starts afresh.
+ */
+function SaveStatus({
+  phase
+}: {
+  phase: 'saving' | 'saved' | undefined
+}): React.ReactElement {
+  const theme = useTheme()
+  const s = useUmpireStyles()
+  const [faded, setFaded] = useState(false)
+  const opacity = useSharedValue(1)
+  useEffect(() => {
+    if (phase !== 'saved') return
+    const timer = setTimeout(() => {
+      opacity.value = withTiming(0, FADE, finished => {
+        'worklet'
+        if (finished === true) scheduleOnRN(setFaded, true)
+      })
+    }, SAVED_MS)
+    return () => {
+      clearTimeout(timer)
+    }
+  }, [phase, opacity])
+  const fading = useAnimatedStyle(() => ({ opacity: opacity.value }))
+  return (
+    <Animated.View
+      accessibilityLiveRegion="polite"
+      testID="assessment-save-status"
+      style={[
+        {
+          width: theme.rem(3.75),
+          height: theme.rem(1.5),
+          flexDirection: 'row',
+          alignItems: 'center',
+          justifyContent: 'flex-end',
+          gap: theme.rem(0.25)
+        },
+        fading
+      ]}
+    >
+      {phase === 'saving' && (
+        <ActivityIndicator
+          size="small"
+          accessibilityLabel="Saving"
+          color={theme.secondaryTextColor}
+        />
+      )}
+      {phase === 'saved' && !faded && (
+        <>
+          <ButtonIcon name="check" size={0.8} color={theme.successColor} />
+          <Text style={s.tableHint}>Saved</Text>
+        </>
+      )}
+    </Animated.View>
   )
 }
