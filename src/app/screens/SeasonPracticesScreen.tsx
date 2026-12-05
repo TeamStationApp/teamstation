@@ -51,11 +51,11 @@ function PracticeBlockCard({
   const styles = getStyles(useTheme())
   return (
     <View testID={`practice-block-${index + 1}`} style={styles.block}>
-      <SectionHeader title={`Block ${index + 1}`} />
+      <SectionHeader title={`Date window ${index + 1}`} />
       <ListCard>
         <ListRow
-          title="Block dates"
-          accessibilityLabel="Block dates"
+          title="Date range"
+          accessibilityLabel="Date range"
           end={
             <Text style={styles.value}>
               {formatDateRange(block.from, block.until)}
@@ -102,8 +102,8 @@ function PracticeBlockCard({
         }}
       />
       <DangerText
-        label="Remove block"
-        accessibilityLabel={`Remove block ${index + 1}`}
+        label="Remove date window"
+        accessibilityLabel={`Remove date window ${index + 1}`}
         onPress={remove}
       />
       {dates && (
@@ -322,7 +322,7 @@ export function SeasonPracticesScreen({
                 }}
               />
               <SettingToggleRow
-                label="Same night each week"
+                label="Prefer same night each week"
                 value={settings.sameSlot}
                 onChange={sameSlot => {
                   persist(before => ({ ...before, sameSlot }))
@@ -330,7 +330,7 @@ export function SeasonPracticesScreen({
               />
             </ListCard>
             <SectionHeader
-              title="Practice blocks"
+              title="Practice date windows"
               note={String(settings.blocks.length)}
             />
             {settings.blocks.map((block, index) => (
@@ -357,7 +357,7 @@ export function SeasonPracticesScreen({
               />
             ))}
             <Button
-              label="Add block"
+              label="Add date window"
               kind="secondary"
               disabled={settings.blocks.length >= 20}
               onPress={() => {
