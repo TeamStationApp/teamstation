@@ -2,6 +2,8 @@ import type { RatingDefinition } from './assessmentRubric'
 import type {
   AssessmentPerson,
   AssessmentResults,
+  AssessmentScores,
+  AssessmentState,
   CombinedReading
 } from './leagueAssessments'
 
@@ -34,6 +36,13 @@ export interface DraftPlayerRatings extends AssessmentPerson {
     assessmentName: string
     sourcePlayerId?: string
     number: number | null
+    state?: AssessmentState
+    observations: Array<{
+      assessorId: string
+      author: string
+      included: boolean
+      scores: AssessmentScores
+    }>
   }>
   notes: Array<{
     sourcePlayerId?: string
@@ -215,7 +224,14 @@ export function draftRatings(
         assessmentId: assessment.id,
         assessmentName: assessment.name,
         sourcePlayerId: id,
-        number: row?.number ?? null
+        number: row?.number ?? null,
+        state: assessment.state,
+        observations: (row?.observations ?? []).map(o => ({
+          assessorId: o.assessorId,
+          author: authors.get(o.assessorId) ?? '',
+          included: o.included,
+          scores: o.scores
+        }))
       })
       if (row == null) continue
       for (const observation of row.observations) {

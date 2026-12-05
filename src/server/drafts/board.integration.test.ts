@@ -450,6 +450,21 @@ describe('current assessment results in a separate draft pool', function () {
       value: 2,
       contributors: 2
     })
+    const linked = b.players.find(r => r.userId === p)!
+    const adminLink = (await board(admin)).players.find(r => r.userId === p)!
+    expect(
+      adminLink.sources.map(s => s.observations[0].scores.arm.value)
+    ).deep.eq([4, 0])
+    const unrelated = await board(actor(104)).then(
+      () => null,
+      (error: unknown) => error
+    )
+    expect(unrelated).to.have.property('code', 'notFound')
+    expect(linked.sources.map(s => s.state)).deep.eq(['open', 'open'])
+    expect(linked.sources.map(s => s.observations[0].scores.arm.value)).deep.eq(
+      [4, 0]
+    )
+    expect(linked.sources[0].observations[0].assessorId).eq(assessor)
     const manual = b.players.find(r => r.userId !== p)!
     expect(manual.combined[metric].value).eq(null)
     version = (
@@ -492,6 +507,10 @@ describe('current assessment results in a separate draft pool', function () {
       .execute()
     const final = await board()
     expect(final.editableSources).deep.eq([])
+    const sources = final.players.find(r => r.userId === p)!.sources
+    expect(sources.map(s => s.state)).deep.eq(['closed', 'closed'])
+    expect(sources.map(s => s.observations[0].included)).deep.eq([false, true])
+    expect(sources.map(s => s.observations[0].scores.arm.value)).deep.eq([4, 2])
     expect(final.picks.map(s => s.playerId)).deep.eq([p])
     expect(final.state).eq('live')
     expect(
