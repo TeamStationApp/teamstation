@@ -435,12 +435,6 @@ export default defineHarness({
     'blank-screen'
   ],
   manual: false,
-  quarantine: {
-    reason:
-      "request-from-stats never passed on Safari (web-safari-ios): 'Membership request sent' shows, but no request is stored for this world's follower (stale-session hypothesis: an earlier row's Safari sign-in); web-chromium passes. L52",
-    since: '2026-12-04',
-    scenarios: ['request-from-stats']
-  },
   scenarios: {
     'guest-inline-login': guestInlineLogin,
     'login-returns': loginReturns,
