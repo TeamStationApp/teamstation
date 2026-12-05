@@ -49,6 +49,7 @@
     "coverage.tags": "node scripts/event-tags-coverage.mjs",
     "coverage": "npm run coverage.scripts && npm run coverage.app && npm run coverage.server && npm run coverage.changed.server && npm run coverage.umpires",
     "coverage.tabBar": "node scripts/tab-bar-coverage.mjs",
+    "coverage.assessmentsDraft": "node scripts/assessments-draft-coverage.mjs",
     "coverage.uiTweaks": "node scripts/ui-tweaks-coverage.mjs",
     "coverage.sync": "node scripts/sync-changed-coverage.mjs",
     "coverage.cacheScope": "node scripts/cache-scope-coverage.mjs",
