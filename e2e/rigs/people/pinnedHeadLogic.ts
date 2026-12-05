@@ -64,9 +64,48 @@ export function anchoredUnder(
 
 /**
  * The room, in points, a page's end keeps between its last row and the nav
- * bar: its bottom margin, not room added to let the pills pin.
+ * bar: one card margin, as from the window's sides (#532), not room added to
+ * let the pills pin.
  */
-export const END_MARGIN = 64
+export const END_MARGIN = 16
+
+/** The floating capsule's height, in points (`tabBarDimensions.json`). */
+const CAPSULE_HEIGHT = 62
+
+/**
+ * A phone's real units per point, from the capsule it draws 62 points tall,
+ * where it draws one: a phone with display zoom has more units per point
+ * than its width says. Nothing for iOS's own tab bar, which reads in points.
+ */
+export function barScale(nodes: HierarchyNode[]): number | undefined {
+  const capsule = nodes.find(n => n.id === 'tab-bar-capsule')?.bounds
+  return capsule == null || capsule.height <= 0
+    ? undefined
+    : capsule.height / CAPSULE_HEIGHT
+}
+
+/** The points between `row`'s bottom and the nav bar's top, `nav`. */
+export function gapAbove(
+  nav: number,
+  row: Bounds | undefined,
+  scale: number
+): number | undefined {
+  return row == null ? undefined : (nav - (row.y + row.height)) / scale
+}
+
+/** Whether `row` shows in full between the pills' foot and the nav bar's top. */
+export function shownBetween(
+  row: Bounds | undefined,
+  pills: Bounds,
+  nav: number,
+  tolerance = TOLERANCE
+): boolean {
+  return (
+    row != null &&
+    row.y >= pills.y + pills.height - tolerance &&
+    row.y + row.height <= nav + tolerance
+  )
+}
 
 /**
  * Where the nav bar starts: the top of the app's floating capsule and its

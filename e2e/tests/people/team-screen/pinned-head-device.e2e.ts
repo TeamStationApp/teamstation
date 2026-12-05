@@ -1,12 +1,17 @@
+import { writeFileSync } from 'node:fs'
+
 import { expect } from 'chai'
 
 import type { FixtureManifest } from '../../../core/fixtures'
 import { defineHarness } from '../../../core/spec'
+import { expectedGap } from '../../../rigs/app-shell/listEndLogic'
 import {
   anchoredUnder,
+  barScale,
   type DeviceLayout,
   dragLine,
   FIRST_ROW,
+  gapAbove,
   highlightMarks,
   label,
   LAST_ROW,
@@ -181,12 +186,6 @@ export default defineHarness({
   faults: ['api-500', 'api-hang', 'wrong-data', 'app-crash'],
   manual: false,
   sendsNoMail: true,
-  quarantine: {
-    reason:
-      "drag-from-anchor never passed on iOS: E13 'over' reads room under a finished season's last row (spacer > 1 against the floating tab bar); Android passes. L51, TeamStation issue 532: settle app vs spec from the page's bottom inset on iOS 26 and 27",
-    since: '2026-12-04',
-    scenarios: ['drag-from-anchor']
-  },
   scenarios: {
     // E1–E6: the schedule opens at the next game, and the pills pin.
     'anchor-and-pin': async ctx => {
@@ -403,7 +402,11 @@ export default defineHarness({
             }
             before = now
           }
-          const nav = navTop(await nodesOf(phone), phone.height)
+          const nodes = await nodesOf(phone)
+          const nav = navTop(nodes, phone.height)
+          // Units per point as the phone draws them: its capsule's height,
+          // which a phone with display zoom draws larger than its width says.
+          const units = barScale(nodes) ?? scale
           // With too little schedule after its row to pin them, the page
           // opens at its own end and stops there, with no room added under
           // the last row (62800d56b, after the legacy device check was
@@ -411,7 +414,7 @@ export default defineHarness({
           // nothing, and the card still shows.
           const opened =
             pinned != null && after != null
-              ? phonePageEnd(pinned, after, nav, scale, tolerance)
+              ? phonePageEnd(pinned, after, nav, units, tolerance)
               : undefined
           const ended = opened != null && opened.atEnd && opened.spacer <= 1
           check(
@@ -446,13 +449,31 @@ export default defineHarness({
                 // dragToEnd returns once a drag moved nothing.
                 {
                   atEnd: true,
-                  spacer: phonePageEnd(end, end, nav, scale).spacer
+                  spacer: phonePageEnd(end, end, nav, units).spacer
                 },
                 end.rows[anchor]?.y,
                 start(end),
                 tolerance
               ),
               `E13 over: the page stops with ${anchor} under the pinned pills, or at its own end with no room under it`
+            )
+            // Its last game sits one card margin above the bar (#532): the
+            // screen and what it measures are kept before the check.
+            // The bar as it stands at the end: iOS's compact bar is lower.
+            const endNodes = await nodesOf(phone)
+            const endNav = navTop(endNodes, phone.height)
+            const expected = expectedGap(endNodes, phone.width)
+            const gap = gapAbove(endNav, end.rows[anchor], units)
+            await phone.m.takeScreenshot(phone.ctx.artifact('gap.png'))
+            writeFileSync(
+              phone.ctx.artifact('gap.txt'),
+              `${phone.ctx.surface}: ${anchor} bottom ${end.rows[anchor] == null ? 'none' : end.rows[anchor].y + end.rows[anchor].height}, ` +
+                `tab bar top ${endNav}, ${units} units a point, gap ${gap?.toFixed(1)} pt (expected ${expected})\n`
+            )
+            check(
+              phone,
+              gap != null && Math.abs(gap - expected) <= 2,
+              `E13 over: ${anchor} ends ${expected} ± 2 pt above the tab bar (read ${gap?.toFixed(1)} pt)`
             )
           } else {
             const last = end.rows[LAST_ROW]
