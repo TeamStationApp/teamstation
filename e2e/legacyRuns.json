@@ -2,9 +2,7 @@
   "src/app/chat/chatHistory.e2e.ts": [
     {
       "label": "record",
-      "args": [
-        "record"
-      ],
+      "args": ["record"],
       "needs": "web",
       "env": {
         "TS_CHAT_ARTIFACTS": "{legacy:chat.e2e}"
@@ -12,9 +10,7 @@
     },
     {
       "label": "compare",
-      "args": [
-        "compare"
-      ],
+      "args": ["compare"],
       "needs": "web",
       "env": {
         "TS_CHAT_ARTIFACTS": "{legacy:chat.e2e}"
@@ -24,9 +20,7 @@
   "src/app/chat/chatNoWasm.e2e.ts": [
     {
       "label": "noWasm",
-      "args": [
-        "noWasm"
-      ],
+      "args": ["noWasm"],
       "needs": "web",
       "env": {
         "TS_CHAT_ARTIFACTS": "{legacy:chat.e2e}"
@@ -34,9 +28,7 @@
     },
     {
       "label": "badModule",
-      "args": [
-        "badModule"
-      ],
+      "args": ["badModule"],
       "needs": "web",
       "env": {
         "TS_CHAT_ARTIFACTS": "{legacy:chat.e2e}"
@@ -46,258 +38,250 @@
   "src/app/chat/chatUiFollowup.e2e.ts": [
     {
       "label": "S1",
-      "args": [
-        "S1"
-      ],
+      "args": ["S1"],
       "needs": "web",
-      "fixture": {"runner": "web", "scenario": "S1"}
+      "fixture": {
+        "runner": "web",
+        "scenario": "S1"
+      }
     },
     {
       "label": "S2",
-      "args": [
-        "S2"
-      ],
+      "args": ["S2"],
       "needs": "web",
-      "fixture": {"runner": "web", "scenario": "S2"}
+      "fixture": {
+        "runner": "web",
+        "scenario": "S2"
+      }
     },
     {
       "label": "S4",
-      "args": [
-        "S4"
-      ],
+      "args": ["S4"],
       "needs": "web",
-      "fixture": {"runner": "web", "scenario": "S4"}
+      "fixture": {
+        "runner": "web",
+        "scenario": "S4"
+      }
     },
     {
       "label": "S4full",
-      "args": [
-        "S4full"
-      ],
+      "args": ["S4full"],
       "needs": "web",
-      "fixture": {"runner": "web", "scenario": "S4full"}
+      "fixture": {
+        "runner": "web",
+        "scenario": "S4full"
+      }
     },
     {
       "label": "S5",
-      "args": [
-        "S5"
-      ],
+      "args": ["S5"],
       "needs": "web",
-      "fixture": {"runner": "web", "scenario": "S5"}
+      "fixture": {
+        "runner": "web",
+        "scenario": "S5"
+      }
     },
     {
       "label": "S6",
-      "args": [
-        "S6"
-      ],
+      "args": ["S6"],
       "needs": "web",
-      "fixture": {"runner": "web", "scenario": "S6"}
+      "fixture": {
+        "runner": "web",
+        "scenario": "S6"
+      }
     },
     {
       "label": "S9",
-      "args": [
-        "S9"
-      ],
+      "args": ["S9"],
       "needs": "web",
-      "fixture": {"runner": "web", "scenario": "S9"}
+      "fixture": {
+        "runner": "web",
+        "scenario": "S9"
+      }
     },
     {
       "label": "S10",
-      "args": [
-        "S10"
-      ],
+      "args": ["S10"],
       "needs": "web",
-      "fixture": {"runner": "web", "scenario": "S10"}
+      "fixture": {
+        "runner": "web",
+        "scenario": "S10"
+      }
     },
     {
       "label": "bands",
-      "args": [
-        "bands"
-      ],
+      "args": ["bands"],
       "needs": "web",
-      "fixture": {"runner": "web", "scenario": "reviewNavigation"}
+      "fixture": {
+        "runner": "web",
+        "scenario": "reviewNavigation"
+      }
     },
     {
       "label": "pendingSend",
-      "args": [
-        "pendingSend"
-      ],
+      "args": ["pendingSend"],
       "needs": "web",
       "blocked": "same"
     },
     {
       "label": "reviewNavigation",
-      "args": [
-        "reviewNavigation"
-      ],
+      "args": ["reviewNavigation"],
       "needs": "web",
-      "fixture": {"runner": "web", "scenario": "reviewNavigation"}
+      "fixture": {
+        "runner": "web",
+        "scenario": "reviewNavigation"
+      }
     },
     {
       "label": "review2Browser",
-      "args": [
-        "review2Browser"
-      ],
+      "args": ["review2Browser"],
       "needs": "web",
       "blocked": "same"
     },
     {
       "label": "composeFull",
-      "args": [
-        "composeFull"
-      ],
+      "args": ["composeFull"],
       "needs": "web",
-      "fixture": {"runner": "web", "scenario": "composeFull"}
+      "fixture": {
+        "runner": "web",
+        "scenario": "composeFull"
+      }
     },
     {
       "label": "picker",
-      "args": [
-        "picker"
-      ],
+      "args": ["picker"],
       "needs": "web",
-      "fixture": {"runner": "web", "scenario": "picker"}
+      "fixture": {
+        "runner": "web",
+        "scenario": "picker"
+      }
     },
     {
       "label": "reader",
-      "args": [
-        "reader"
-      ],
+      "args": ["reader"],
       "needs": "web",
-      "fixture": {"runner": "web", "scenario": "reader"}
+      "fixture": {
+        "runner": "web",
+        "scenario": "reader"
+      }
     },
     {
       "label": "boundedMedia",
-      "args": [
-        "boundedMedia"
-      ],
+      "args": ["boundedMedia"],
       "needs": "web",
-      "fixture": {"runner": "web", "scenario": "boundedMedia"}
+      "fixture": {
+        "runner": "web",
+        "scenario": "boundedMedia"
+      }
     },
     {
       "label": "currentHistoryReply",
-      "args": [
-        "currentHistoryReply"
-      ],
+      "args": ["currentHistoryReply"],
       "needs": "web",
-      "fixture": {"runner": "web", "scenario": "currentHistoryReply"},
-      "env": {"CHAT_UI_CURRENT_HISTORY_REPLY_RESULT": "{legacy:chatUiFollowup.e2e}/current-history-reply.json"}
+      "fixture": {
+        "runner": "web",
+        "scenario": "currentHistoryReply"
+      },
+      "env": {
+        "CHAT_UI_CURRENT_HISTORY_REPLY_RESULT": "{legacy:chatUiFollowup.e2e}/current-history-reply.json"
+      }
     },
     {
       "label": "lockedCurrentReply",
-      "args": [
-        "lockedCurrentReply"
-      ],
+      "args": ["lockedCurrentReply"],
       "needs": "web",
       "blocked": "same"
     },
     {
       "label": "lockedPrepare",
-      "args": [
-        "lockedPrepare"
-      ],
+      "args": ["lockedPrepare"],
       "needs": "web",
       "blocked": "same"
     },
     {
       "label": "lockedReset",
-      "args": [
-        "lockedReset"
-      ],
+      "args": ["lockedReset"],
       "needs": "web",
       "blocked": "same"
     },
     {
       "label": "lockedApprove",
-      "args": [
-        "lockedApprove"
-      ],
+      "args": ["lockedApprove"],
       "needs": "web",
       "blocked": "same"
     },
     {
       "label": "maappOn",
-      "args": [
-        "maappOn"
-      ],
+      "args": ["maappOn"],
       "needs": "web",
       "blocked": "same"
     },
     {
       "label": "maappOff",
-      "args": [
-        "maappOff"
-      ],
+      "args": ["maappOff"],
       "needs": "web",
       "blocked": "same"
     },
     {
       "label": "disposablePrepare",
-      "args": [
-        "disposablePrepare"
-      ],
+      "args": ["disposablePrepare"],
       "needs": "web",
       "blocked": "same"
     },
     {
       "label": "disposableDelete",
-      "args": [
-        "disposableDelete"
-      ],
+      "args": ["disposableDelete"],
       "needs": "web",
       "blocked": "same"
     },
     {
       "label": "coarseTouch",
-      "args": [
-        "coarseTouch"
-      ],
+      "args": ["coarseTouch"],
       "needs": "web",
-      "fixture": {"runner": "web", "scenario": "S6"}
+      "fixture": {
+        "runner": "web",
+        "scenario": "S6"
+      }
     },
     {
       "label": "purgePrepare",
-      "args": [
-        "purgePrepare"
-      ],
+      "args": ["purgePrepare"],
       "needs": "web",
       "blocked": "same"
     },
     {
       "label": "purgeDelete",
-      "args": [
-        "purgeDelete"
-      ],
+      "args": ["purgeDelete"],
       "needs": "web",
       "blocked": "same"
     },
     {
       "label": "historyFixture",
-      "args": [
-        "historyFixture"
-      ],
+      "args": ["historyFixture"],
       "needs": "web",
-      "fixture": {"runner": "web", "scenario": "S1"}
+      "fixture": {
+        "runner": "web",
+        "scenario": "S1"
+      }
     },
     {
       "label": "videoFixture",
-      "args": [
-        "videoFixture"
-      ],
+      "args": ["videoFixture"],
       "needs": "web",
-      "fixture": {"runner": "web", "scenario": "boundedMedia"}
+      "fixture": {
+        "runner": "web",
+        "scenario": "boundedMedia"
+      }
     },
     {
       "label": "adultReplyFixture",
-      "args": [
-        "adultReplyFixture"
-      ],
+      "args": ["adultReplyFixture"],
       "needs": "web",
       "blocked": "same"
     },
     {
       "label": "arrivalPeer",
-      "args": [
-        "arrivalPeer"
-      ],
+      "args": ["arrivalPeer"],
       "needs": "web",
       "blocked": "same"
     }
@@ -313,9 +297,7 @@
     },
     {
       "label": "ios-bands",
-      "args": [
-        "bands"
-      ],
+      "args": ["bands"],
       "env": {
         "CHAT_PLATFORM": "ios"
       },
@@ -324,9 +306,7 @@
     },
     {
       "label": "ios-fault-pending-send",
-      "args": [
-        "fault-pending-send"
-      ],
+      "args": ["fault-pending-send"],
       "env": {
         "CHAT_PLATFORM": "ios"
       },
@@ -335,9 +315,7 @@
     },
     {
       "label": "ios-fault-send",
-      "args": [
-        "fault-send"
-      ],
+      "args": ["fault-send"],
       "env": {
         "CHAT_PLATFORM": "ios"
       },
@@ -346,9 +324,7 @@
     },
     {
       "label": "ios-fault-page",
-      "args": [
-        "fault-page"
-      ],
+      "args": ["fault-page"],
       "env": {
         "CHAT_PLATFORM": "ios"
       },
@@ -357,9 +333,7 @@
     },
     {
       "label": "ios-fault-empty",
-      "args": [
-        "fault-empty"
-      ],
+      "args": ["fault-empty"],
       "env": {
         "CHAT_PLATFORM": "ios"
       },
@@ -368,9 +342,7 @@
     },
     {
       "label": "ios-fault-cancel",
-      "args": [
-        "fault-cancel"
-      ],
+      "args": ["fault-cancel"],
       "env": {
         "CHAT_PLATFORM": "ios"
       },
@@ -379,9 +351,7 @@
     },
     {
       "label": "ios-restricted-closed",
-      "args": [
-        "restricted"
-      ],
+      "args": ["restricted"],
       "env": {
         "CHAT_PLATFORM": "ios"
       },
@@ -390,9 +360,7 @@
     },
     {
       "label": "ios-restricted-readOnly",
-      "args": [
-        "restricted"
-      ],
+      "args": ["restricted"],
       "env": {
         "CHAT_PLATFORM": "ios"
       },
@@ -401,9 +369,7 @@
     },
     {
       "label": "ios-deep",
-      "args": [
-        "deep"
-      ],
+      "args": ["deep"],
       "env": {
         "CHAT_PLATFORM": "ios"
       },
@@ -412,9 +378,7 @@
     },
     {
       "label": "ios-attachment-short",
-      "args": [
-        "attachment-short"
-      ],
+      "args": ["attachment-short"],
       "env": {
         "CHAT_PLATFORM": "ios"
       },
@@ -423,9 +387,7 @@
     },
     {
       "label": "ios-attachment-quote",
-      "args": [
-        "attachment-quote"
-      ],
+      "args": ["attachment-quote"],
       "env": {
         "CHAT_PLATFORM": "ios"
       },
@@ -434,9 +396,7 @@
     },
     {
       "label": "ios-attachment-probe",
-      "args": [
-        "attachment-probe"
-      ],
+      "args": ["attachment-probe"],
       "env": {
         "CHAT_PLATFORM": "ios"
       },
@@ -445,9 +405,7 @@
     },
     {
       "label": "ios-quote-hold-probe",
-      "args": [
-        "quote-hold-probe"
-      ],
+      "args": ["quote-hold-probe"],
       "env": {
         "CHAT_PLATFORM": "ios"
       },
@@ -456,9 +414,7 @@
     },
     {
       "label": "ios-hold-probe",
-      "args": [
-        "hold-probe"
-      ],
+      "args": ["hold-probe"],
       "env": {
         "CHAT_PLATFORM": "ios"
       },
@@ -467,9 +423,7 @@
     },
     {
       "label": "ios-retention",
-      "args": [
-        "retention"
-      ],
+      "args": ["retention"],
       "env": {
         "CHAT_PLATFORM": "ios"
       },
@@ -478,9 +432,7 @@
     },
     {
       "label": "ios-top-retention",
-      "args": [
-        "top-retention"
-      ],
+      "args": ["top-retention"],
       "env": {
         "CHAT_PLATFORM": "ios"
       },
@@ -489,9 +441,7 @@
     },
     {
       "label": "ios-list-terminal",
-      "args": [
-        "list-terminal"
-      ],
+      "args": ["list-terminal"],
       "env": {
         "CHAT_PLATFORM": "ios"
       },
@@ -500,9 +450,7 @@
     },
     {
       "label": "ios-owned-delete-live",
-      "args": [
-        "owned-delete-live"
-      ],
+      "args": ["owned-delete-live"],
       "env": {
         "CHAT_PLATFORM": "ios"
       },
@@ -511,9 +459,7 @@
     },
     {
       "label": "ios-read-fixture",
-      "args": [
-        "read-fixture"
-      ],
+      "args": ["read-fixture"],
       "env": {
         "CHAT_PLATFORM": "ios"
       },
@@ -522,9 +468,7 @@
     },
     {
       "label": "ios-return-key",
-      "args": [
-        "return-key"
-      ],
+      "args": ["return-key"],
       "env": {
         "CHAT_PLATFORM": "ios"
       },
@@ -533,9 +477,7 @@
     },
     {
       "label": "ios-reply-send",
-      "args": [
-        "reply-send"
-      ],
+      "args": ["reply-send"],
       "env": {
         "CHAT_PLATFORM": "ios"
       },
@@ -544,9 +486,7 @@
     },
     {
       "label": "ios-reply-probe",
-      "args": [
-        "reply-probe"
-      ],
+      "args": ["reply-probe"],
       "env": {
         "CHAT_PLATFORM": "ios"
       },
@@ -555,9 +495,7 @@
     },
     {
       "label": "ios-reply-capture",
-      "args": [
-        "reply-capture"
-      ],
+      "args": ["reply-capture"],
       "env": {
         "CHAT_PLATFORM": "ios"
       },
@@ -566,9 +504,7 @@
     },
     {
       "label": "ios-messages",
-      "args": [
-        "messages"
-      ],
+      "args": ["messages"],
       "env": {
         "CHAT_PLATFORM": "ios"
       },
@@ -577,9 +513,7 @@
     },
     {
       "label": "ios-picker",
-      "args": [
-        "picker"
-      ],
+      "args": ["picker"],
       "env": {
         "CHAT_PLATFORM": "ios"
       },
@@ -588,9 +522,7 @@
     },
     {
       "label": "ios-picker-large",
-      "args": [
-        "picker-large"
-      ],
+      "args": ["picker-large"],
       "env": {
         "CHAT_PLATFORM": "ios"
       },
@@ -599,9 +531,7 @@
     },
     {
       "label": "ios-picker-document-large",
-      "args": [
-        "picker-document-large"
-      ],
+      "args": ["picker-document-large"],
       "env": {
         "CHAT_PLATFORM": "ios"
       },
@@ -610,9 +540,7 @@
     },
     {
       "label": "ios-picker-inspect",
-      "args": [
-        "picker-inspect"
-      ],
+      "args": ["picker-inspect"],
       "env": {
         "CHAT_PLATFORM": "ios"
       },
@@ -621,9 +549,7 @@
     },
     {
       "label": "ios-media-bounds",
-      "args": [
-        "media-bounds"
-      ],
+      "args": ["media-bounds"],
       "env": {
         "CHAT_PLATFORM": "ios"
       },
@@ -632,9 +558,7 @@
     },
     {
       "label": "ios-captures",
-      "args": [
-        "captures"
-      ],
+      "args": ["captures"],
       "env": {
         "CHAT_PLATFORM": "ios"
       },
@@ -643,9 +567,7 @@
     },
     {
       "label": "ios-inspect",
-      "args": [
-        "inspect"
-      ],
+      "args": ["inspect"],
       "env": {
         "CHAT_PLATFORM": "ios"
       },
@@ -654,9 +576,7 @@
     },
     {
       "label": "ios-inspect-unready",
-      "args": [
-        "inspect-unready"
-      ],
+      "args": ["inspect-unready"],
       "env": {
         "CHAT_PLATFORM": "ios"
       },
@@ -665,9 +585,7 @@
     },
     {
       "label": "ios-jump-record",
-      "args": [
-        "jump-record"
-      ],
+      "args": ["jump-record"],
       "env": {
         "CHAT_PLATFORM": "ios"
       },
@@ -676,9 +594,7 @@
     },
     {
       "label": "ios-nested-record",
-      "args": [
-        "nested-record"
-      ],
+      "args": ["nested-record"],
       "env": {
         "CHAT_PLATFORM": "ios"
       },
@@ -687,9 +603,7 @@
     },
     {
       "label": "ios-video-record",
-      "args": [
-        "video-record"
-      ],
+      "args": ["video-record"],
       "env": {
         "CHAT_PLATFORM": "ios"
       },
@@ -698,9 +612,7 @@
     },
     {
       "label": "ios-intact-record",
-      "args": [
-        "intact-record"
-      ],
+      "args": ["intact-record"],
       "env": {
         "CHAT_PLATFORM": "ios"
       },
@@ -709,9 +621,7 @@
     },
     {
       "label": "ios-intact-compare",
-      "args": [
-        "intact-compare"
-      ],
+      "args": ["intact-compare"],
       "env": {
         "CHAT_PLATFORM": "ios"
       },
@@ -720,9 +630,7 @@
     },
     {
       "label": "ios-locked-setup",
-      "args": [
-        "locked-setup"
-      ],
+      "args": ["locked-setup"],
       "env": {
         "CHAT_PLATFORM": "ios",
         "CHAT_UI_NATIVE_DISPOSABLE": "1"
@@ -732,9 +640,7 @@
     },
     {
       "label": "ios-locked-phase1",
-      "args": [
-        "locked-phase1"
-      ],
+      "args": ["locked-phase1"],
       "env": {
         "CHAT_PLATFORM": "ios",
         "CHAT_UI_NATIVE_DISPOSABLE": "1"
@@ -744,9 +650,7 @@
     },
     {
       "label": "ios-locked-phase2",
-      "args": [
-        "locked-phase2"
-      ],
+      "args": ["locked-phase2"],
       "env": {
         "CHAT_PLATFORM": "ios",
         "CHAT_UI_NATIVE_DISPOSABLE": "1"
@@ -756,9 +660,7 @@
     },
     {
       "label": "ios-locked-unpin",
-      "args": [
-        "locked-unpin"
-      ],
+      "args": ["locked-unpin"],
       "env": {
         "CHAT_PLATFORM": "ios",
         "CHAT_UI_NATIVE_DISPOSABLE": "1"
@@ -768,9 +670,7 @@
     },
     {
       "label": "ios-locked-sync",
-      "args": [
-        "locked-sync"
-      ],
+      "args": ["locked-sync"],
       "env": {
         "CHAT_PLATFORM": "ios",
         "CHAT_UI_NATIVE_DISPOSABLE": "1"
@@ -780,9 +680,7 @@
     },
     {
       "label": "ios-locked-link",
-      "args": [
-        "locked-link"
-      ],
+      "args": ["locked-link"],
       "env": {
         "CHAT_PLATFORM": "ios"
       },
@@ -791,9 +689,7 @@
     },
     {
       "label": "ios-recovery-draft",
-      "args": [
-        "recovery-draft"
-      ],
+      "args": ["recovery-draft"],
       "env": {
         "CHAT_PLATFORM": "ios"
       },
@@ -802,9 +698,7 @@
     },
     {
       "label": "ios-recovery-retry",
-      "args": [
-        "recovery-retry"
-      ],
+      "args": ["recovery-retry"],
       "env": {
         "CHAT_PLATFORM": "ios"
       },
@@ -813,9 +707,7 @@
     },
     {
       "label": "ios-recovery-permissions",
-      "args": [
-        "recovery-permissions"
-      ],
+      "args": ["recovery-permissions"],
       "env": {
         "CHAT_PLATFORM": "ios"
       },
@@ -832,9 +724,7 @@
     },
     {
       "label": "android-bands",
-      "args": [
-        "bands"
-      ],
+      "args": ["bands"],
       "env": {
         "CHAT_PLATFORM": "android"
       },
@@ -843,9 +733,7 @@
     },
     {
       "label": "android-fault-pending-send",
-      "args": [
-        "fault-pending-send"
-      ],
+      "args": ["fault-pending-send"],
       "env": {
         "CHAT_PLATFORM": "android"
       },
@@ -854,9 +742,7 @@
     },
     {
       "label": "android-fault-send",
-      "args": [
-        "fault-send"
-      ],
+      "args": ["fault-send"],
       "env": {
         "CHAT_PLATFORM": "android"
       },
@@ -865,9 +751,7 @@
     },
     {
       "label": "android-fault-page",
-      "args": [
-        "fault-page"
-      ],
+      "args": ["fault-page"],
       "env": {
         "CHAT_PLATFORM": "android"
       },
@@ -876,9 +760,7 @@
     },
     {
       "label": "android-fault-empty",
-      "args": [
-        "fault-empty"
-      ],
+      "args": ["fault-empty"],
       "env": {
         "CHAT_PLATFORM": "android"
       },
@@ -887,9 +769,7 @@
     },
     {
       "label": "android-fault-cancel",
-      "args": [
-        "fault-cancel"
-      ],
+      "args": ["fault-cancel"],
       "env": {
         "CHAT_PLATFORM": "android"
       },
@@ -898,9 +778,7 @@
     },
     {
       "label": "android-restricted-closed",
-      "args": [
-        "restricted"
-      ],
+      "args": ["restricted"],
       "env": {
         "CHAT_PLATFORM": "android"
       },
@@ -909,9 +787,7 @@
     },
     {
       "label": "android-restricted-readOnly",
-      "args": [
-        "restricted"
-      ],
+      "args": ["restricted"],
       "env": {
         "CHAT_PLATFORM": "android"
       },
@@ -920,9 +796,7 @@
     },
     {
       "label": "android-deep",
-      "args": [
-        "deep"
-      ],
+      "args": ["deep"],
       "env": {
         "CHAT_PLATFORM": "android"
       },
@@ -931,9 +805,7 @@
     },
     {
       "label": "android-attachment-short",
-      "args": [
-        "attachment-short"
-      ],
+      "args": ["attachment-short"],
       "env": {
         "CHAT_PLATFORM": "android"
       },
@@ -942,9 +814,7 @@
     },
     {
       "label": "android-attachment-quote",
-      "args": [
-        "attachment-quote"
-      ],
+      "args": ["attachment-quote"],
       "env": {
         "CHAT_PLATFORM": "android"
       },
@@ -953,9 +823,7 @@
     },
     {
       "label": "android-attachment-probe",
-      "args": [
-        "attachment-probe"
-      ],
+      "args": ["attachment-probe"],
       "env": {
         "CHAT_PLATFORM": "android"
       },
@@ -964,9 +832,7 @@
     },
     {
       "label": "android-quote-hold-probe",
-      "args": [
-        "quote-hold-probe"
-      ],
+      "args": ["quote-hold-probe"],
       "env": {
         "CHAT_PLATFORM": "android"
       },
@@ -975,9 +841,7 @@
     },
     {
       "label": "android-hold-probe",
-      "args": [
-        "hold-probe"
-      ],
+      "args": ["hold-probe"],
       "env": {
         "CHAT_PLATFORM": "android"
       },
@@ -986,9 +850,7 @@
     },
     {
       "label": "android-retention",
-      "args": [
-        "retention"
-      ],
+      "args": ["retention"],
       "env": {
         "CHAT_PLATFORM": "android"
       },
@@ -997,9 +859,7 @@
     },
     {
       "label": "android-top-retention",
-      "args": [
-        "top-retention"
-      ],
+      "args": ["top-retention"],
       "env": {
         "CHAT_PLATFORM": "android"
       },
@@ -1008,9 +868,7 @@
     },
     {
       "label": "android-list-terminal",
-      "args": [
-        "list-terminal"
-      ],
+      "args": ["list-terminal"],
       "env": {
         "CHAT_PLATFORM": "android"
       },
@@ -1019,9 +877,7 @@
     },
     {
       "label": "android-owned-delete-live",
-      "args": [
-        "owned-delete-live"
-      ],
+      "args": ["owned-delete-live"],
       "env": {
         "CHAT_PLATFORM": "android"
       },
@@ -1030,9 +886,7 @@
     },
     {
       "label": "android-read-fixture",
-      "args": [
-        "read-fixture"
-      ],
+      "args": ["read-fixture"],
       "env": {
         "CHAT_PLATFORM": "android"
       },
@@ -1041,9 +895,7 @@
     },
     {
       "label": "android-return-key",
-      "args": [
-        "return-key"
-      ],
+      "args": ["return-key"],
       "env": {
         "CHAT_PLATFORM": "android"
       },
@@ -1052,9 +904,7 @@
     },
     {
       "label": "android-reply-send",
-      "args": [
-        "reply-send"
-      ],
+      "args": ["reply-send"],
       "env": {
         "CHAT_PLATFORM": "android"
       },
@@ -1063,9 +913,7 @@
     },
     {
       "label": "android-reply-probe",
-      "args": [
-        "reply-probe"
-      ],
+      "args": ["reply-probe"],
       "env": {
         "CHAT_PLATFORM": "android"
       },
@@ -1074,9 +922,7 @@
     },
     {
       "label": "android-reply-capture",
-      "args": [
-        "reply-capture"
-      ],
+      "args": ["reply-capture"],
       "env": {
         "CHAT_PLATFORM": "android"
       },
@@ -1085,9 +931,7 @@
     },
     {
       "label": "android-messages",
-      "args": [
-        "messages"
-      ],
+      "args": ["messages"],
       "env": {
         "CHAT_PLATFORM": "android"
       },
@@ -1096,9 +940,7 @@
     },
     {
       "label": "android-picker",
-      "args": [
-        "picker"
-      ],
+      "args": ["picker"],
       "env": {
         "CHAT_PLATFORM": "android"
       },
@@ -1107,9 +949,7 @@
     },
     {
       "label": "android-picker-large",
-      "args": [
-        "picker-large"
-      ],
+      "args": ["picker-large"],
       "env": {
         "CHAT_PLATFORM": "android"
       },
@@ -1118,9 +958,7 @@
     },
     {
       "label": "android-picker-document-large",
-      "args": [
-        "picker-document-large"
-      ],
+      "args": ["picker-document-large"],
       "env": {
         "CHAT_PLATFORM": "android"
       },
@@ -1129,9 +967,7 @@
     },
     {
       "label": "android-picker-inspect",
-      "args": [
-        "picker-inspect"
-      ],
+      "args": ["picker-inspect"],
       "env": {
         "CHAT_PLATFORM": "android"
       },
@@ -1140,9 +976,7 @@
     },
     {
       "label": "android-media-bounds",
-      "args": [
-        "media-bounds"
-      ],
+      "args": ["media-bounds"],
       "env": {
         "CHAT_PLATFORM": "android"
       },
@@ -1151,9 +985,7 @@
     },
     {
       "label": "android-captures",
-      "args": [
-        "captures"
-      ],
+      "args": ["captures"],
       "env": {
         "CHAT_PLATFORM": "android"
       },
@@ -1162,9 +994,7 @@
     },
     {
       "label": "android-inspect",
-      "args": [
-        "inspect"
-      ],
+      "args": ["inspect"],
       "env": {
         "CHAT_PLATFORM": "android"
       },
@@ -1173,9 +1003,7 @@
     },
     {
       "label": "android-inspect-unready",
-      "args": [
-        "inspect-unready"
-      ],
+      "args": ["inspect-unready"],
       "env": {
         "CHAT_PLATFORM": "android"
       },
@@ -1184,9 +1012,7 @@
     },
     {
       "label": "android-jump-record",
-      "args": [
-        "jump-record"
-      ],
+      "args": ["jump-record"],
       "env": {
         "CHAT_PLATFORM": "android"
       },
@@ -1195,9 +1021,7 @@
     },
     {
       "label": "android-nested-record",
-      "args": [
-        "nested-record"
-      ],
+      "args": ["nested-record"],
       "env": {
         "CHAT_PLATFORM": "android"
       },
@@ -1206,9 +1030,7 @@
     },
     {
       "label": "android-video-record",
-      "args": [
-        "video-record"
-      ],
+      "args": ["video-record"],
       "env": {
         "CHAT_PLATFORM": "android"
       },
@@ -1217,9 +1039,7 @@
     },
     {
       "label": "android-intact-record",
-      "args": [
-        "intact-record"
-      ],
+      "args": ["intact-record"],
       "env": {
         "CHAT_PLATFORM": "android"
       },
@@ -1228,9 +1048,7 @@
     },
     {
       "label": "android-intact-compare",
-      "args": [
-        "intact-compare"
-      ],
+      "args": ["intact-compare"],
       "env": {
         "CHAT_PLATFORM": "android"
       },
@@ -1239,9 +1057,7 @@
     },
     {
       "label": "android-locked-setup",
-      "args": [
-        "locked-setup"
-      ],
+      "args": ["locked-setup"],
       "env": {
         "CHAT_PLATFORM": "android",
         "CHAT_UI_NATIVE_DISPOSABLE": "1"
@@ -1251,9 +1067,7 @@
     },
     {
       "label": "android-locked-phase1",
-      "args": [
-        "locked-phase1"
-      ],
+      "args": ["locked-phase1"],
       "env": {
         "CHAT_PLATFORM": "android",
         "CHAT_UI_NATIVE_DISPOSABLE": "1"
@@ -1263,9 +1077,7 @@
     },
     {
       "label": "android-locked-phase2",
-      "args": [
-        "locked-phase2"
-      ],
+      "args": ["locked-phase2"],
       "env": {
         "CHAT_PLATFORM": "android",
         "CHAT_UI_NATIVE_DISPOSABLE": "1"
@@ -1275,9 +1087,7 @@
     },
     {
       "label": "android-locked-unpin",
-      "args": [
-        "locked-unpin"
-      ],
+      "args": ["locked-unpin"],
       "env": {
         "CHAT_PLATFORM": "android",
         "CHAT_UI_NATIVE_DISPOSABLE": "1"
@@ -1287,9 +1097,7 @@
     },
     {
       "label": "android-locked-sync",
-      "args": [
-        "locked-sync"
-      ],
+      "args": ["locked-sync"],
       "env": {
         "CHAT_PLATFORM": "android",
         "CHAT_UI_NATIVE_DISPOSABLE": "1"
@@ -1299,9 +1107,7 @@
     },
     {
       "label": "android-locked-link",
-      "args": [
-        "locked-link"
-      ],
+      "args": ["locked-link"],
       "env": {
         "CHAT_PLATFORM": "android"
       },
@@ -1310,9 +1116,7 @@
     },
     {
       "label": "android-recovery-draft",
-      "args": [
-        "recovery-draft"
-      ],
+      "args": ["recovery-draft"],
       "env": {
         "CHAT_PLATFORM": "android"
       },
@@ -1321,9 +1125,7 @@
     },
     {
       "label": "android-recovery-retry",
-      "args": [
-        "recovery-retry"
-      ],
+      "args": ["recovery-retry"],
       "env": {
         "CHAT_PLATFORM": "android"
       },
@@ -1332,9 +1134,7 @@
     },
     {
       "label": "android-recovery-permissions",
-      "args": [
-        "recovery-permissions"
-      ],
+      "args": ["recovery-permissions"],
       "env": {
         "CHAT_PLATFORM": "android"
       },
@@ -1384,9 +1184,7 @@
   "src/app/chat/entityChats.e2e.ts": [
     {
       "label": "after",
-      "args": [
-        "after"
-      ],
+      "args": ["after"],
       "needs": "web",
       "blocked": "TS_CHAT_FIXTURE is entity-fixture.json from the entity producer (runner 'entity', scenario 'after'), which needs the private CHAT_RECOVERY_OWNER_FILE"
     }
@@ -1408,17 +1206,13 @@
   "src/app/chat/chatHistoryRecoveryRetained.e2e.ts": [
     {
       "label": "E1",
-      "args": [
-        "E1"
-      ],
+      "args": ["E1"],
       "needs": "web",
       "blocked": "CHAT_RECOVERY_FIXTURE comes from chat-history-recovery-fixtures.ts, which needs the private CHAT_RECOVERY_OWNER_FILE"
     },
     {
       "label": "E2",
-      "args": [
-        "E2"
-      ],
+      "args": ["E2"],
       "needs": "web",
       "blocked": "same"
     }
@@ -1426,47 +1220,49 @@
   "src/app/chat/chatHistoryRecovery.e2e.ts": [
     {
       "label": "E1",
-      "args": [
-        "E1"
-      ],
+      "args": ["E1"],
       "needs": "web",
-      "fixture": {"runner": "web", "scenario": "E1"}
+      "fixture": {
+        "runner": "web",
+        "scenario": "E1"
+      }
     },
     {
       "label": "E2",
-      "args": [
-        "E2"
-      ],
+      "args": ["E2"],
       "needs": "web",
-      "fixture": {"runner": "web", "scenario": "E2"}
+      "fixture": {
+        "runner": "web",
+        "scenario": "E2"
+      }
     },
     {
       "label": "E3",
-      "args": [
-        "E3"
-      ],
+      "args": ["E3"],
       "env": {
         "CHAT_RECOVERY_SURFACE": "web"
       },
       "needs": "web",
-      "fixture": {"runner": "web", "scenario": "E3"}
+      "fixture": {
+        "runner": "web",
+        "scenario": "E3"
+      }
     },
     {
       "label": "E4",
-      "args": [
-        "E4"
-      ],
+      "args": ["E4"],
       "env": {
         "CHAT_RECOVERY_SURFACE": "web"
       },
       "needs": "web",
-      "fixture": {"runner": "web", "scenario": "E4"}
+      "fixture": {
+        "runner": "web",
+        "scenario": "E4"
+      }
     },
     {
       "label": "E5",
-      "args": [
-        "E5"
-      ],
+      "args": ["E5"],
       "env": {
         "CHAT_RECOVERY_SURFACE": "web"
       },
@@ -1475,20 +1271,19 @@
     },
     {
       "label": "E6",
-      "args": [
-        "E6"
-      ],
+      "args": ["E6"],
       "env": {
         "CHAT_RECOVERY_SURFACE": "web"
       },
       "needs": "web",
-      "fixture": {"runner": "web", "scenario": "E6"}
+      "fixture": {
+        "runner": "web",
+        "scenario": "E6"
+      }
     },
     {
       "label": "E7",
-      "args": [
-        "E7"
-      ],
+      "args": ["E7"],
       "env": {
         "CHAT_RECOVERY_SURFACE": "web"
       },
@@ -1497,9 +1292,7 @@
     },
     {
       "label": "E5-native-ios",
-      "args": [
-        "E5"
-      ],
+      "args": ["E5"],
       "env": {
         "CHAT_RECOVERY_SURFACE": "web",
         "CHAT_RECOVERY_PREPARE_NATIVE": "ios"
@@ -1509,9 +1302,7 @@
     },
     {
       "label": "E9",
-      "args": [
-        "E9"
-      ],
+      "args": ["E9"],
       "env": {
         "CHAT_RECOVERY_SURFACE": "web"
       },
@@ -1520,20 +1311,19 @@
     },
     {
       "label": "E11",
-      "args": [
-        "E11"
-      ],
+      "args": ["E11"],
       "env": {
         "CHAT_RECOVERY_SURFACE": "web"
       },
       "needs": "web",
-      "fixture": {"runner": "web", "scenario": "E11"}
+      "fixture": {
+        "runner": "web",
+        "scenario": "E11"
+      }
     },
     {
       "label": "E12",
-      "args": [
-        "E12"
-      ],
+      "args": ["E12"],
       "env": {
         "CHAT_RECOVERY_SURFACE": "web"
       },
@@ -1542,28 +1332,25 @@
     },
     {
       "label": "E13",
-      "args": [
-        "E13"
-      ],
+      "args": ["E13"],
       "env": {
         "CHAT_RECOVERY_SURFACE": "web"
       },
       "needs": "web",
-      "fixture": {"runner": "web", "scenario": "E13"}
+      "fixture": {
+        "runner": "web",
+        "scenario": "E13"
+      }
     },
     {
       "label": "E8",
-      "args": [
-        "E8"
-      ],
+      "args": ["E8"],
       "needs": "web",
       "blocked": "same, plus CHAT_RECOVERY_BUILDS"
     },
     {
       "label": "E10",
-      "args": [
-        "E10"
-      ],
+      "args": ["E10"],
       "needs": "web",
       "blocked": "same, plus CHAT_RECOVERY_BUILDS"
     }
@@ -1571,9 +1358,7 @@
   "src/app/chat/chatPhones.e2e.ts": [
     {
       "label": "ios-P1",
-      "args": [
-        "P1"
-      ],
+      "args": ["P1"],
       "env": {
         "CHAT_PLATFORM": "ios",
         "CHAT_ARTIFACTS": "{legacy:chat.e2e}"
@@ -1582,9 +1367,7 @@
     },
     {
       "label": "ios-P3",
-      "args": [
-        "P3"
-      ],
+      "args": ["P3"],
       "env": {
         "CHAT_PLATFORM": "ios",
         "CHAT_ARTIFACTS": "{legacy:chat.e2e}"
@@ -1593,9 +1376,7 @@
     },
     {
       "label": "ios-P2",
-      "args": [
-        "P2"
-      ],
+      "args": ["P2"],
       "env": {
         "CHAT_PLATFORM": "ios",
         "CHAT_ARTIFACTS": "{legacy:chat.e2e}"
@@ -1604,9 +1385,7 @@
     },
     {
       "label": "ios-P4",
-      "args": [
-        "P4"
-      ],
+      "args": ["P4"],
       "env": {
         "CHAT_PLATFORM": "ios",
         "CHAT_ARTIFACTS": "{legacy:chat.e2e}"
@@ -1615,9 +1394,7 @@
     },
     {
       "label": "android-P1",
-      "args": [
-        "P1"
-      ],
+      "args": ["P1"],
       "env": {
         "CHAT_PLATFORM": "android",
         "CHAT_ARTIFACTS": "{legacy:chat.e2e}"
@@ -1626,9 +1403,7 @@
     },
     {
       "label": "android-P2",
-      "args": [
-        "P2"
-      ],
+      "args": ["P2"],
       "env": {
         "CHAT_PLATFORM": "android",
         "CHAT_ARTIFACTS": "{legacy:chat.e2e}"
@@ -1655,25 +1430,19 @@
   "src/app/chat/chatBlocks.e2e.ts": [
     {
       "label": "web",
-      "args": [
-        "web"
-      ],
+      "args": ["web"],
       "needs": "web",
       "blocked": "runs inside chatHistoryRecoveryReplyFixture host mode, whose CHAT_RECOVERY_REPLY_SETUP comes from the producer that needs the private CHAT_RECOVERY_OWNER_FILE"
     },
     {
       "label": "ios",
-      "args": [
-        "ios"
-      ],
+      "args": ["ios"],
       "needs": "ios-sim",
       "blocked": "runs inside chatHistoryRecoveryReplyFixture host mode, whose CHAT_RECOVERY_REPLY_SETUP comes from the producer that needs the private CHAT_RECOVERY_OWNER_FILE"
     },
     {
       "label": "android",
-      "args": [
-        "android"
-      ],
+      "args": ["android"],
       "needs": "android-phone",
       "blocked": "runs inside chatHistoryRecoveryReplyFixture host mode, whose CHAT_RECOVERY_REPLY_SETUP comes from the producer that needs the private CHAT_RECOVERY_OWNER_FILE"
     }
@@ -1681,33 +1450,25 @@
   "src/app/chat/chat117.e2e.ts": [
     {
       "label": "people",
-      "args": [
-        "people"
-      ],
+      "args": ["people"],
       "needs": "web",
       "blocked": "approval and layout open origin+'/__fixture/session/L', and nothing else in the repository serves that route. words needs the producer's 'chat117Words' scenario (CHAT_RECOVERY_OWNER_FILE)."
     },
     {
       "label": "approval",
-      "args": [
-        "approval"
-      ],
+      "args": ["approval"],
       "needs": "web",
       "blocked": "same"
     },
     {
       "label": "layout",
-      "args": [
-        "layout"
-      ],
+      "args": ["layout"],
       "needs": "web",
       "blocked": "same"
     },
     {
       "label": "words",
-      "args": [
-        "words"
-      ],
+      "args": ["words"],
       "needs": "web",
       "blocked": "same"
     }
@@ -1723,9 +1484,7 @@
     },
     {
       "label": "ios-safari",
-      "args": [
-        "safari"
-      ],
+      "args": ["safari"],
       "env": {
         "CHAT117_PLATFORM": "ios"
       },
@@ -1744,51 +1503,37 @@
   "src/app/chat/declaredAge.e2e.ts": [
     {
       "label": "web-consent",
-      "args": [
-        "web-consent"
-      ],
+      "args": ["web-consent"],
       "needs": "web"
     },
     {
       "label": "web-apple",
-      "args": [
-        "web-apple"
-      ],
+      "args": ["web-apple"],
       "needs": "web"
     },
     {
       "label": "web-under13",
-      "args": [
-        "web-under13"
-      ],
+      "args": ["web-under13"],
       "needs": "web"
     },
     {
       "label": "web-message",
-      "args": [
-        "web-message"
-      ],
+      "args": ["web-message"],
       "needs": "web"
     },
     {
       "label": "ios",
-      "args": [
-        "ios"
-      ],
+      "args": ["ios"],
       "needs": "ios-sim"
     },
     {
       "label": "ios-consent",
-      "args": [
-        "ios-consent"
-      ],
+      "args": ["ios-consent"],
       "needs": "ios-sim"
     },
     {
       "label": "android",
-      "args": [
-        "android"
-      ],
+      "args": ["android"],
       "needs": "android-phone"
     }
   ],
@@ -1828,264 +1573,6 @@
         "TS_STREAM_SCENARIO": "links"
       },
       "needs": "android-phone"
-    }
-  ],
-  "src/app/scoring/scoringUiPolish.e2e.ts": [
-    {
-      "label": "safari-all",
-      "env": {
-        "SCORING_MODAL_SURFACE": "safari"
-      },
-      "needs": "ios-sim"
-    },
-    {
-      "label": "safari-bases",
-      "env": {
-        "SCORING_MODAL_SURFACE": "safari",
-        "SCORING_UI_SECTION": "bases"
-      },
-      "needs": "ios-sim"
-    },
-    {
-      "label": "native-all",
-      "env": {
-        "SCORING_MODAL_SURFACE": "native"
-      },
-      "needs": "ios-sim"
-    },
-    {
-      "label": "native-bases",
-      "env": {
-        "SCORING_MODAL_SURFACE": "native",
-        "SCORING_UI_SECTION": "bases"
-      },
-      "needs": "ios-sim"
-    }
-  ],
-  "src/app/scoring/scoringModals.e2e.ts": [
-    {
-      "label": "safari-default",
-      "env": {
-        "SCORING_MODAL_SURFACE": "safari"
-      },
-      "needs": "ios-sim"
-    },
-    {
-      "label": "safari-settings",
-      "env": {
-        "SCORING_MODAL_SURFACE": "safari",
-        "SCORING_MODAL_SECTION": "settings"
-      },
-      "needs": "ios-sim"
-    },
-    {
-      "label": "safari-defensive",
-      "env": {
-        "SCORING_MODAL_SURFACE": "safari",
-        "SCORING_MODAL_SECTION": "defensive"
-      },
-      "needs": "ios-sim"
-    },
-    {
-      "label": "safari-behavior",
-      "env": {
-        "SCORING_MODAL_SURFACE": "safari",
-        "SCORING_MODAL_SECTION": "behavior"
-      },
-      "needs": "ios-sim"
-    },
-    {
-      "label": "safari-extended",
-      "env": {
-        "SCORING_MODAL_SURFACE": "safari",
-        "SCORING_MODAL_SECTION": "extended"
-      },
-      "needs": "ios-sim"
-    },
-    {
-      "label": "safari-picker",
-      "env": {
-        "SCORING_MODAL_SURFACE": "safari",
-        "SCORING_MODAL_SECTION": "picker"
-      },
-      "needs": "ios-sim"
-    },
-    {
-      "label": "safari-forms",
-      "env": {
-        "SCORING_MODAL_SURFACE": "safari",
-        "SCORING_MODAL_SECTION": "forms"
-      },
-      "needs": "ios-sim"
-    },
-    {
-      "label": "safari-placeholder",
-      "env": {
-        "SCORING_MODAL_SURFACE": "safari",
-        "SCORING_MODAL_SECTION": "placeholder"
-      },
-      "needs": "ios-sim"
-    },
-    {
-      "label": "safari-basic",
-      "env": {
-        "SCORING_MODAL_SURFACE": "safari",
-        "SCORING_MODAL_SECTION": "basic"
-      },
-      "needs": "ios-sim"
-    },
-    {
-      "label": "safari-player",
-      "env": {
-        "SCORING_MODAL_SURFACE": "safari",
-        "SCORING_MODAL_SECTION": "player"
-      },
-      "needs": "ios-sim"
-    },
-    {
-      "label": "safari-additional",
-      "env": {
-        "SCORING_MODAL_SURFACE": "safari",
-        "SCORING_MODAL_SECTION": "additional"
-      },
-      "needs": "ios-sim"
-    },
-    {
-      "label": "safari-advanced",
-      "env": {
-        "SCORING_MODAL_SURFACE": "safari",
-        "SCORING_MODAL_SECTION": "advanced"
-      },
-      "needs": "ios-sim"
-    },
-    {
-      "label": "safari-error",
-      "env": {
-        "SCORING_MODAL_SURFACE": "safari",
-        "SCORING_MODAL_SECTION": "error"
-      },
-      "needs": "ios-sim"
-    },
-    {
-      "label": "safari-preview",
-      "env": {
-        "SCORING_MODAL_SURFACE": "safari",
-        "SCORING_MODAL_SECTION": "preview"
-      },
-      "needs": "ios-sim",
-      "blocked": "expects 'Controlled scoring modal fixtures', which only e2e/fixtures/scoringModalsPreview.tsx renders, and no build has it as an entry"
-    },
-    {
-      "label": "native-default",
-      "env": {
-        "SCORING_MODAL_SURFACE": "native"
-      },
-      "needs": "ios-sim"
-    },
-    {
-      "label": "native-settings",
-      "env": {
-        "SCORING_MODAL_SURFACE": "native",
-        "SCORING_MODAL_SECTION": "settings"
-      },
-      "needs": "ios-sim"
-    },
-    {
-      "label": "native-defensive",
-      "env": {
-        "SCORING_MODAL_SURFACE": "native",
-        "SCORING_MODAL_SECTION": "defensive"
-      },
-      "needs": "ios-sim"
-    },
-    {
-      "label": "native-behavior",
-      "env": {
-        "SCORING_MODAL_SURFACE": "native",
-        "SCORING_MODAL_SECTION": "behavior"
-      },
-      "needs": "ios-sim"
-    },
-    {
-      "label": "native-extended",
-      "env": {
-        "SCORING_MODAL_SURFACE": "native",
-        "SCORING_MODAL_SECTION": "extended"
-      },
-      "needs": "ios-sim"
-    },
-    {
-      "label": "native-picker",
-      "env": {
-        "SCORING_MODAL_SURFACE": "native",
-        "SCORING_MODAL_SECTION": "picker"
-      },
-      "needs": "ios-sim"
-    },
-    {
-      "label": "native-forms",
-      "env": {
-        "SCORING_MODAL_SURFACE": "native",
-        "SCORING_MODAL_SECTION": "forms"
-      },
-      "needs": "ios-sim"
-    },
-    {
-      "label": "native-placeholder",
-      "env": {
-        "SCORING_MODAL_SURFACE": "native",
-        "SCORING_MODAL_SECTION": "placeholder"
-      },
-      "needs": "ios-sim"
-    },
-    {
-      "label": "native-basic",
-      "env": {
-        "SCORING_MODAL_SURFACE": "native",
-        "SCORING_MODAL_SECTION": "basic"
-      },
-      "needs": "ios-sim"
-    },
-    {
-      "label": "native-player",
-      "env": {
-        "SCORING_MODAL_SURFACE": "native",
-        "SCORING_MODAL_SECTION": "player"
-      },
-      "needs": "ios-sim"
-    },
-    {
-      "label": "native-additional",
-      "env": {
-        "SCORING_MODAL_SURFACE": "native",
-        "SCORING_MODAL_SECTION": "additional"
-      },
-      "needs": "ios-sim"
-    },
-    {
-      "label": "native-advanced",
-      "env": {
-        "SCORING_MODAL_SURFACE": "native",
-        "SCORING_MODAL_SECTION": "advanced"
-      },
-      "needs": "ios-sim"
-    },
-    {
-      "label": "native-error",
-      "env": {
-        "SCORING_MODAL_SURFACE": "native",
-        "SCORING_MODAL_SECTION": "error"
-      },
-      "needs": "ios-sim"
-    },
-    {
-      "label": "native-preview",
-      "env": {
-        "SCORING_MODAL_SURFACE": "native",
-        "SCORING_MODAL_SECTION": "preview"
-      },
-      "needs": "ios-sim",
-      "blocked": "expects 'Controlled scoring modal fixtures', which only e2e/fixtures/scoringModalsPreview.tsx renders, and no build has it as an entry"
     }
   ],
   "src/app/stream/streamingScreen.e2e.ts": [
@@ -2128,18 +1615,6 @@
         "FOCUS_PLATFORM": "android",
         "FOCUS_APP": "app.teamstation.app"
       }
-    }
-  ],
-  "src/app/scoring/scoring.e2e.ts": [
-    {
-      "label": "default",
-      "args": ["--grep", "scrolls roster and lineup rows before the hold|places a fielder on the rendered field|real seven-second correction window|on the live field|pitch animation, hit flight and celebration timing|finishes coordinated hit flight|requires a grab and cancels constrained drags", "--invert"],
-      "needs": "web"
-    },
-    {
-      "label": "frames",
-      "args": ["--grep", "scrolls roster and lineup rows before the hold|places a fielder on the rendered field|real seven-second correction window|on the live field|pitch animation, hit flight and celebration timing|finishes coordinated hit flight|requires a grab and cancels constrained drags"],
-      "needs": "gpu"
     }
   ]
 }

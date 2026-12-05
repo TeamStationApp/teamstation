@@ -124,8 +124,9 @@ describe('moduleOf', function () {
     const scoring = await capture(
       async () => await main(['list', '--category', 'scoring'])
     )
-    expect(scoring.some(line => line.startsWith('legacy '))).equals(true)
     // A converted category lists its specs and no legacy paths.
+    expect(scoring.length).is.greaterThan(0)
+    expect(scoring.some(line => line.startsWith('legacy '))).equals(false)
     const playback = await capture(
       async () => await main(['list', '--category', 'playback'])
     )
