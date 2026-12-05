@@ -181,6 +181,13 @@ function fixture(initial: ConversationView): {
     open: async () => shown,
     close: () => {},
     view: () => shown,
+    chatSearchSource: () => ({
+      conversations: [
+        { chat: shown.conversation, memberNames: [], messages: shown.messages }
+      ],
+      loading: false,
+      failed: false
+    }),
     loadEarlier: async () => {
       shown = await load()
       for (const listener of listeners)
@@ -1365,17 +1372,6 @@ describe('web chat search jump cancellation and retry', function () {
     state.engine.open = async () => {
       throw new HttpError('offline', 'Offline')
     }
-    state.engine.chatSearchSource = () => ({
-      conversations: [
-        {
-          chat: state.shown.conversation,
-          memberNames: [],
-          messages: state.shown.messages
-        }
-      ],
-      loading: false,
-      failed: false
-    })
     const owner = topZero()
     owner.search.pick('cnv_1', 'msg_121')
     await render(state.engine, owner, 'cnv_1', true)
@@ -1419,17 +1415,6 @@ describe('web chat search jump cancellation and retry', function () {
     state.engine.open = async () => {
       throw new HttpError('unavailable', 'Try again later')
     }
-    state.engine.chatSearchSource = () => ({
-      conversations: [
-        {
-          chat: state.shown.conversation,
-          memberNames: [],
-          messages: state.shown.messages
-        }
-      ],
-      loading: false,
-      failed: false
-    })
     const owner = topZero()
     owner.search.pick('cnv_1', 'msg_121')
     await render(state.engine, owner, 'cnv_1', true)
@@ -1500,6 +1485,48 @@ describe('web chat search jump cancellation and retry', function () {
     expect(
       host!.querySelector('[data-testid="chat-history-jump-retry"]')
     ).equals(null)
+    expect(
+      host!.querySelector<HTMLElement>('[data-testid="chat-message-msg_135"]')
+        ?.style.backgroundColor ?? ''
+    ).equals('')
+  })
+  it('rechecks search access when a held row measurement finishes', async function () {
+    const state = fixture(view({ messages: history(75) }))
+    const order = (): string[] => state.shown.messages.map(row => row.id)
+    browserLayout(order)
+    const owner = topZero()
+    await render(state.engine, owner, 'cnv_1', true)
+    const moves = scrollExtent(order)
+    const composer = host!.querySelector<HTMLElement>(
+      '[data-testid="chat-composer-band"]'
+    )!
+    let measuring = false
+    composer.getBoundingClientRect = () => {
+      measuring = true
+      return rect(0, 0)
+    }
+    await act(async () => {
+      owner.search.pick('cnv_1', 'msg_135')
+      await wait()
+    })
+    await settle(() => measuring)
+    expect(measuring).equals(true)
+    const before = moves.length
+    state.engine.chatSearchSource = () => ({
+      conversations: [],
+      loading: true,
+      failed: false
+    })
+    await act(async () => {
+      state.update(state.shown)
+      composer.getBoundingClientRect = () => rect(VIEWPORT - 72, 72)
+      await wait()
+    })
+    const retry = (): HTMLElement | null =>
+      host!.querySelector('[data-testid="chat-history-jump-retry"]')
+    await settle(() => retry() != null)
+    expect(retry()).not.equals(null)
+    expect(moves.slice(before)).deep.equals([])
     expect(
       host!.querySelector<HTMLElement>('[data-testid="chat-message-msg_135"]')
         ?.style.backgroundColor ?? ''

@@ -196,6 +196,24 @@ type Notice =
   | { kind: 'lost'; key: string }
   | { kind: 'safety'; key: string; name: string | undefined }
 
+function readableSearchTarget(
+  engine: ChatScreenEngine,
+  conversationId: string,
+  messageId: string
+): boolean {
+  return (
+    engine
+      .chatSearchSource?.()
+      .conversations.some(
+        row =>
+          row.chat.id === conversationId &&
+          row.messages.some(
+            message => message.id === messageId && message.status === 'ok'
+          )
+      ) === true
+  )
+}
+
 /**
  * One chat. Messages in bubbles with who sent them and, on the person's
  * own, who has read them; a typing line; banners for locked history, a
@@ -1822,6 +1840,8 @@ export function ConversationScreen(
         if (cancelled()) return
         if (
           rowY == null ||
+          (atWindowBottom &&
+            !readableSearchTarget(engine, conversationId, id)) ||
           engine
             .view(conversationId)
             ?.messages.find(message => message.id === id)?.status !== 'ok'
@@ -2124,16 +2144,7 @@ export function ConversationScreen(
               error.code === 'unavailable' ||
               error.code === 'internal' ||
               error.code === 'rateLimited') &&
-            engine
-              .chatSearchSource?.()
-              .conversations.some(
-                row =>
-                  row.chat.id === conversationId &&
-                  row.messages.some(
-                    message =>
-                      message.id === jump.messageId && message.status === 'ok'
-                  )
-              ) === true
+            readableSearchTarget(engine, conversationId, jump.messageId)
           ) {
             // The refresh needs the network; this authorized target is already readable.
             setSearchReady(conversationId)

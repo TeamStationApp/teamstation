@@ -892,8 +892,14 @@ export function ChatListScreen(props: ChatListScreenProps): React.ReactElement {
     []
   )
   const viewability = useRef({ itemVisiblePercentThreshold: 1 }).current
+  const showPreviews =
+    !enabled || (listVisible && !search.open && props.searchVisible !== false)
+  // FlatList can deliver an old viewability callback after it is covered.
+  const previewDemand = useRef(showPreviews)
+  previewDemand.current = showPreviews
   const previews = useCallback(
     (ids: string[], retry = false): void => {
+      if (!previewDemand.current) return
       for (const id of ids)
         engine.loadPreview?.(id, retry).catch(() => undefined)
     },
@@ -938,7 +944,7 @@ export function ChatListScreen(props: ChatListScreenProps): React.ReactElement {
   }, [engine, refreshSelection, refreshVisibility])
   useEffect(() => {
     previews(visible.current)
-  }, [chats, previews])
+  }, [chats, previews, showPreviews])
   const target =
     menu == null ? undefined : chats?.find(chat => chat.id === menu.id)
   const now = props.now?.() ?? new Date()
