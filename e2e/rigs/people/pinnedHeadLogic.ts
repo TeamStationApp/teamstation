@@ -64,9 +64,51 @@ export function anchoredUnder(
 
 /**
  * The room, in points, a page's end keeps between its last row and the nav
- * bar: its bottom margin, not room added to let the pills pin.
+ * bar: one card margin, as from the window's sides (#532), not room added to
+ * let the pills pin.
  */
-export const END_MARGIN = 64
+export const END_MARGIN = 16
+
+/** The floating capsule's height, in points (`tabBarDimensions.json`). */
+const CAPSULE_HEIGHT = 62
+
+/**
+ * A phone's real units per point, from the capsule it draws 62 points tall,
+ * where it draws one: a phone with display zoom has more units per point
+ * than its width says. Nothing for iOS's own tab bar, which reads in points.
+ */
+export function barScale(nodes: HierarchyNode[]): number | undefined {
+  const capsule = nodes.find(n => n.id === 'tab-bar-capsule')?.bounds
+  return capsule == null || capsule.height <= 0
+    ? undefined
+    : capsule.height / CAPSULE_HEIGHT
+}
+
+/** The points between `row`'s bottom and the nav bar's top, `nav`. */
+export function gapAbove(
+  nav: number,
+  row: Bounds | undefined,
+  scale: number
+): number | undefined {
+  return row == null ? undefined : (nav - (row.y + row.height)) / scale
+}
+
+/**
+ * Whether a finished season's last game stands where the page's end puts
+ * it, or still lower on its way there: its card's room over the bar `nav`
+ * is at most the end's `gap` (points) and `slack`. A last game stopped
+ * higher, with room left under it, is a page its anchor never moved.
+ */
+export function atOrPastEnd(
+  card: Bounds | undefined,
+  nav: number,
+  scale: number,
+  gap: number,
+  slack: number
+): boolean {
+  const room = gapAbove(nav, card, scale)
+  return room != null && room <= gap + slack
+}
 
 /**
  * Where the nav bar starts: the top of the app's floating capsule and its
@@ -92,7 +134,14 @@ export function phonePageEnd(
   after: DeviceLayout,
   nav: number,
   scale: number,
-  tolerance = TOLERANCE
+  tolerance = TOLERANCE,
+  /**
+   * The rows' cards, where the tree lists a row by words inside its card
+   * (an iPhone's): the room is under the lowest of them.
+   */
+  cards: Bounds[] = [],
+  /** The margin the page keeps over the bar it reports, in points. */
+  margin = END_MARGIN
 ): PageEnd {
   const names = Object.keys(after.rows)
   const atEnd =
@@ -104,12 +153,36 @@ export function phonePageEnd(
     names.every(name =>
       near(before.rows[name]?.y, after.rows[name].y, tolerance)
     )
-  const bottoms = Object.values(after.rows).map(row => row.y + row.height)
+  const bottoms = (cards.length > 0 ? cards : Object.values(after.rows)).map(
+    row => row.y + row.height
+  )
   const spacer =
     bottoms.length === 0
       ? Infinity
-      : Math.max(0, nav - Math.max(...bottoms) - END_MARGIN * scale)
+      : Math.max(0, nav - Math.max(...bottoms) - margin * scale)
   return { atEnd, spacer }
+}
+
+/**
+ * The card a row's words sit in (`scheduleGame`): an iPhone lists a game by
+ * its pressable, inside the card's padding, so the card's edges are not the
+ * words'. Nothing when no card holds them.
+ */
+export function cardOf(
+  nodes: HierarchyNode[],
+  row: Bounds | undefined
+): Bounds | undefined {
+  if (row == null) return undefined
+  return nodes.find(
+    n => n.id === 'scheduleGame' && n.bounds != null && inside(n.bounds, row)
+  )?.bounds
+}
+
+/** Every game card on the screen (`scheduleGame`). */
+export function cardsOf(nodes: HierarchyNode[]): Bounds[] {
+  return nodes
+    .filter(n => n.id === 'scheduleGame' && n.bounds != null)
+    .map(n => n.bounds!)
 }
 
 /** Whether any row seen in both reads moved up by more than the tolerance. */

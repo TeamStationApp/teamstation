@@ -35,7 +35,8 @@ const HAWKS_GAMES = 276
 const PEOPLE = {
   person: { first: 'Babe', last: 'Ruth' },
   opponent: { first: 'Lou', last: 'Gehrig' },
-  umpire: { first: 'Mike', last: 'Trout' }
+  umpire: { first: 'Mike', last: 'Trout' },
+  viewer: { first: 'Cal', last: 'Ripken' }
 }
 /** The roster the plays name, in the batting order of the 300. */
 const ROSTER = [
@@ -109,6 +110,8 @@ async function makeAdmin(
  * - Demo League A manages umpires: a Field 2 optional in the regular season
  *   and required in the playoffs, two kinds of note, and assignments of the
  *   `umpire`. The person may sign up through a child who plays for the Hawks.
+ * - The `viewer` is a member of Demo Playoffs who manages nothing, so the
+ *   season reads to them as it does to anyone it doesn't answer to.
  *
  * Dates count from the seed's day at 18:00 UTC, so a world seeded on another
  * day has the same rows in the same order. Every id is under the nonce, and
@@ -174,6 +177,14 @@ export async function runLongLists(
   await makeAdmin(db, user, 'season', playoffs)
   await makeAdmin(db, opponentUser, 'league', leagueB)
   await makeAdmin(db, opponentUser, 'season', seasonB)
+  await db
+    .insertInto('season_members')
+    .values({
+      id: ours('smb_viewer'),
+      season_id: playoffs,
+      user_id: accounts.viewer.userId as never
+    })
+    .execute()
 
   // Teams made the way the app makes them, then put in their league's seasons.
   const team = async (
