@@ -15,17 +15,21 @@ import { checkUploadSize, decodedSize } from './tessUploads'
 export type NativeAttachChoice = 'photo' | 'file'
 
 /**
- * The document types the File picker offers: CSV, plain text and Markdown.
+ * The document types the File picker offers: CSV, TSV, JSON, plain text and Markdown.
  * iOS names them by uniform type, Android by MIME type.
  */
 export const DOCUMENT_TYPES = {
   ios: [
     'public.comma-separated-values-text',
+    'public.tab-separated-values-text',
+    'public.json',
     'public.plain-text',
     'net.daringfireball.markdown'
   ],
   android: [
     'text/csv',
+    'text/tab-separated-values',
+    'application/json',
     'text/comma-separated-values',
     'text/plain',
     'text/markdown',

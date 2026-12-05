@@ -1,0 +1,296 @@
+import { expect } from 'chai'
+import { afterEach, beforeEach, describe, it } from 'mocha'
+
+import type { PoolCandidatePage } from '../../common/assessmentEnrollment'
+import { userIdOfGumbo } from '../../common/userId'
+import { type GroupFixture, groupFixture } from '../../test/groupFixtures'
+import { insertFixtureUsers } from '../../test/insertFixtureUsers'
+
+describe('league pool selection in existing collections', function () {
+  this.timeout(60000)
+  let f: GroupFixture
+  const player = userIdOfGumbo(106)
+  const second = userIdOfGumbo(104)
+  const out = userIdOfGumbo(102)
+  beforeEach(async () => {
+    f = await groupFixture()
+    await f.h.db
+      .insertInto('season_teams')
+      .values({ season_id: f.seasonA, team_id: f.teamA })
+      .onConflict(oc => oc.doNothing())
+      .execute()
+    await f.h.db
+      .updateTable('seasons')
+      .set({ age_group: '12U' })
+      .where('id', '=', f.seasonA)
+      .execute()
+    for (const [id, userId, teamId] of [
+      ['first', player, f.teamA],
+      ['second', second, f.teamA],
+      ['other', out, f.teamB]
+    ]) {
+      await f.h.db
+        .insertInto('memberships')
+        .values({
+          id,
+          user_id: userId,
+          team_id: teamId,
+          is_player: true,
+          joined_at: new Date('2027-03-01T12:00:00Z')
+        })
+        .onConflict(oc => oc.doNothing())
+        .execute()
+    }
+    await f.h.db
+      .updateTable('users')
+      .set({ login_enabled: false })
+      .where('id', '=', second)
+      .execute()
+    await f.h.db
+      .insertInto('league_members')
+      .values({
+        id: 'assessor-membership',
+        league_id: f.leagueA,
+        user_id: userIdOfGumbo(103)
+      })
+      .execute()
+  })
+  afterEach(async () => {
+    await f?.h.close()
+  })
+  const get = async (path: string): Promise<PoolCandidatePage> => {
+    const r = await f.h.request('GET', path, undefined, 101)
+    const text = await r.text()
+    expect(r.status, text).eq(200)
+    return JSON.parse(text) as PoolCandidatePage
+  }
+  it('returns matching players with visible history, pages by identity, and filters historical divisions, seasons and teams', async () => {
+    expect(
+      (await f.h.request('GET', '/users?sourceTeam=' + f.teamA, undefined, 101))
+        .status
+    ).eq(400)
+    const path = '/users?poolRole=player&poolLeague=' + f.leagueA
+    const filter =
+      path +
+      '&sourceTeam=' +
+      f.teamA +
+      '&sourceSeason=' +
+      f.seasonA +
+      '&sourceDivision=12U&limit=1'
+    const first = await get(filter)
+    expect(first.items).length(1)
+    expect(first.nextCursor).eq(first.items[0].id)
+    const next = await get(filter + '&after=' + first.nextCursor!)
+    expect(new Set([first.items[0].id, next.items[0].id])).deep.eq(
+      new Set([player, second])
+    )
+    expect(next.nextCursor).eq(null)
+    expect(next.items[0].sources[0]).includes('12U')
+    expect((await get(path + '&sourceSeason=' + f.seasonB)).items).deep.eq([])
+    expect((await get(path + '&sourceDivision=16U')).items).deep.eq([])
+    expect((await get(path + '&sourceTeam=' + f.teamB)).items).deep.eq([])
+    const search = await get(path + '&q=tim')
+    expect(search.items.map(row => row.id)).deep.eq([player])
+    expect(search.items[0].name.toLowerCase()).includes('tim')
+    expect((await f.h.request('GET', path, undefined, 102)).status).eq(403)
+  })
+  it('offers seasonal and direct historical teams and excludes visitors from the prior-team filter', async () => {
+    const path = '/teams?poolLeague=' + f.leagueA
+    const { db } = f.h
+    await db
+      .updateTable('teams')
+      .set({ league_id: f.leagueA })
+      .where('id', '=', f.standaloneTeam)
+      .execute()
+    await db
+      .updateTable('season_teams')
+      .set({ active: false })
+      .where('season_id', '=', f.seasonA)
+      .where('team_id', '=', f.teamA)
+      .execute()
+    await db
+      .insertInto('season_teams')
+      .values({ team_id: f.teamB, season_id: f.seasonA })
+      .execute()
+    const r = await f.h.request('GET', path, undefined, 101)
+    expect(r.status).eq(200)
+    const choices = (await r.json()) as Array<{ id: string; name: string }>
+    expect(choices.map(t => t.id)).to.have.members([f.teamA, f.standaloneTeam])
+    const page = await get(
+      '/users?poolRole=player&poolLeague=' +
+        f.leagueA +
+        '&sourceTeam=' +
+        f.teamA
+    )
+    expect(page.items.map(p => p.id)).includes(player)
+    expect((await f.h.request('GET', path, undefined, 102)).status).eq(403)
+    expect(
+      (await f.h.request('GET', path + '&draftLeague=another', undefined, 101))
+        .status
+    ).eq(400)
+  })
+  it('continues past an empty historical search page to the later visible result', async () => {
+    const people = Array.from({ length: 101 }, (_, n) => ({
+      id: 10000 + n,
+      first_name: n === 100 ? 'Cal' : 'Tim',
+      last_name: n === 100 ? 'Ripken' : 'Raines',
+      display_name: n === 100 ? 'Cal Ripken' : 'Tim Raines'
+    }))
+    await insertFixtureUsers(f.h.db, people)
+    await f.h.db
+      .insertInto('memberships')
+      .values(
+        people.map(p => ({
+          id: 'search-member-' + p.id,
+          team_id: f.teamA,
+          user_id: userIdOfGumbo(p.id),
+          is_player: true,
+          joined_at: new Date('2027-03-01T12:00:00Z')
+        }))
+      )
+      .execute()
+    const path =
+      '/users?poolRole=player&poolLeague=' +
+      f.leagueA +
+      '&sourceTeam=' +
+      f.teamA +
+      '&sourceSeason=' +
+      f.seasonA +
+      '&q=Cal&limit=1&after='
+    expect(await get(path + userIdOfGumbo(9999))).deep.eq({
+      items: [],
+      nextCursor: userIdOfGumbo(10099)
+    })
+    const last = await get(path + userIdOfGumbo(10099))
+    expect(last.items.map(p => p.id)).deep.eq([userIdOfGumbo(10100)])
+    expect(last.nextCursor).eq(null)
+  })
+  it('credits a prior season only to the players already on the team by its closing day', async () => {
+    await f.h.db
+      .updateTable('seasons')
+      .set({
+        age_group: '10U',
+        starts_on: '2026-02-01',
+        ends_on: '2026-05-31',
+        timezone: 'America/Los_Angeles'
+      })
+      .where('id', '=', f.playoffs)
+      .execute()
+    await f.h.db
+      .insertInto('season_teams')
+      .values({ season_id: f.playoffs, team_id: f.teamA })
+      .execute()
+    await f.h.db
+      .updateTable('memberships')
+      .set({ joined_at: new Date('2026-06-01T05:00:00Z') })
+      .where('team_id', '=', f.teamA)
+      .where('user_id', '=', second)
+      .execute()
+    const path = '/users?poolRole=player&poolLeague=' + f.leagueA
+    const old = await get(
+      path + '&sourceSeason=' + f.playoffs + '&sourceDivision=10U'
+    )
+    expect(old.items.map(p => p.id)).deep.eq([second])
+    const all = await get(path + '&sourceTeam=' + f.teamA)
+    expect(all.items.find(p => p.id === player)?.sources).deep.eq([
+      'Demo Hawks · Demo Regular · 12U'
+    ])
+    expect(all.items.find(p => p.id === second)?.sources).deep.eq([
+      'Demo Hawks · Demo Playoffs · 10U',
+      'Demo Hawks · Demo Regular · 12U'
+    ])
+  })
+  it('finds and assigns the signing survivor of a retained league or season membership', async () => {
+    const signer = userIdOfGumbo(103)
+    await f.h.db
+      .updateTable('league_members')
+      .set({ user_id: second })
+      .where('id', '=', 'assessor-membership')
+      .execute()
+    await f.h.db
+      .updateTable('users')
+      .set({ merged_into: player })
+      .where('id', '=', second)
+      .execute()
+    await f.h.db
+      .updateTable('users')
+      .set({ merged_into: signer })
+      .where('id', '=', player)
+      .execute()
+    const path = '/users?poolRole=assessor&poolLeague=' + f.leagueA
+    // No independent role or team in the target league grants this account access.
+    const labels = async (): Promise<string[]> =>
+      (await get(path)).items.map(p => p.id)
+    expect(await labels()).includes(signer)
+    expect(await labels()).not.includes(second)
+    await f.h.db
+      .deleteFrom('league_members')
+      .where('id', '=', 'assessor-membership')
+      .execute()
+    expect(await labels()).not.includes(signer)
+    await f.h.db
+      .insertInto('season_members')
+      .values({
+        id: 'previous-season-member',
+        user_id: second,
+        season_id: f.seasonA
+      })
+      .execute()
+    expect(await labels()).includes(signer)
+    const collection = '/leagues/' + f.leagueA + '/assessments'
+    expect(
+      (
+        await f.h.request(
+          'POST',
+          collection,
+          { id: 'merged-assignment', name: 'Spring' },
+          101
+        )
+      ).status
+    ).eq(201)
+    expect(
+      (
+        await f.h.request(
+          'PUT',
+          collection + '/merged-assignment/assessors/' + signer,
+          { version: 0 },
+          101
+        )
+      ).status
+    ).eq(200)
+    expect(
+      (
+        await f.h.request(
+          'GET',
+          collection + '/merged-assignment',
+          undefined,
+          103
+        )
+      ).status
+    ).eq(200)
+  })
+  it('finds eligible sign-in users without a coach role and limits draft teams to one league season', async () => {
+    const path = '/users?poolRole=assessor&poolLeague=' + f.leagueA
+    const people = (await get(path)).items.map(p => p.id)
+    expect(people).includes(userIdOfGumbo(103))
+    expect(people).not.includes(second)
+    expect(people).not.includes(out)
+    const teams = '/teams?draftLeague=' + f.leagueA + '&season='
+    expect(
+      (await get(teams + f.seasonA + '&q=hawk')).items.map(t => t.id)
+    ).deep.eq([f.teamA])
+    expect(
+      (await f.h.request('GET', teams + f.seasonB, undefined, 101)).status
+    ).eq(404)
+    expect(
+      (await f.h.request('GET', teams + f.seasonA, undefined, 102)).status
+    ).eq(403)
+    await f.h.db
+      .updateTable('season_teams')
+      .set({ active: false })
+      .where('team_id', '=', f.teamA)
+      .where('season_id', '=', f.seasonA)
+      .execute()
+    expect((await get(teams + f.seasonA)).items).deep.eq([])
+  })
+})
