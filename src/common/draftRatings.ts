@@ -1,0 +1,201 @@
+import type { RatingDefinition } from './assessmentRubric'
+import type {
+  AssessmentPerson,
+  AssessmentResults,
+  CombinedReading
+} from './leagueAssessments'
+
+export interface DraftMetricSource {
+  assessmentId: string
+  assessmentName: string
+  rating: RatingDefinition
+}
+
+/** A mapping names the source definition chosen as its equivalent, never a display label. */
+export interface DraftMetricMapping {
+  assessmentId: string
+  ratingId: string
+  targetAssessmentId: string
+  targetRatingId: string
+}
+
+export interface DraftMetric {
+  id: string
+  name: string
+  sources: DraftMetricSource[]
+}
+
+export interface DraftPlayerRatings extends AssessmentPerson {
+  sources: Array<{
+    assessmentId: string
+    assessmentName: string
+    number: number | null
+  }>
+  notes: Array<{
+    assessmentId: string
+    assessorId: string
+    author: string
+    text: string
+    included: boolean
+  }>
+  combined: Record<string, CombinedReading>
+}
+
+export interface DraftRatings {
+  metrics: DraftMetric[]
+  players: DraftPlayerRatings[]
+  editableSources: Array<{ id: string; name: string }>
+}
+
+/** Copies with changed bounds or changed formulas need a deliberate mapping, even if their IDs match. */
+function definitionKey(
+  rating: RatingDefinition,
+  rubric: RatingDefinition[]
+): string {
+  const expression =
+    rating.type === 'formula'
+      ? rating.formula
+          ?.toUpperCase()
+          .replace(/\s+/g, '')
+          .replace(/[A-Z]/g, letter =>
+            JSON.stringify(rubric.find(r => r.letter === letter)?.id ?? letter)
+          )
+      : null
+  return JSON.stringify([
+    rating.id,
+    rating.type,
+    rating.minimum ?? null,
+    rating.maximum ?? null,
+    expression
+  ])
+}
+
+const sourceKey = (assessmentId: string, ratingId: string): string =>
+  JSON.stringify([assessmentId, ratingId])
+
+/** Every source argument is read under the viewer's identity, restricted to the IDs they imported. */
+export function draftRatings(
+  pool: readonly AssessmentPerson[],
+  sourceResults: ReadonlyArray<
+    AssessmentResults & { importedPlayerIds?: readonly string[] }
+  >,
+  mappings: readonly DraftMetricMapping[] = []
+): DraftRatings {
+  const players = new Map<string, DraftPlayerRatings>(
+    pool.map(person => [
+      person.userId,
+      {
+        ...person,
+        sources: [],
+        notes: [],
+        combined: Object.create(null) as Record<string, CombinedReading>
+      }
+    ])
+  )
+  const unique = new Map(
+    sourceResults.map(source => [source.assessment.id, source])
+  )
+  const sources = [...unique.values()].filter(source =>
+    (source.importedPlayerIds ?? source.players.map(row => row.userId)).some(
+      id => players.has(id)
+    )
+  )
+  const definitions = new Map<string, string>()
+  for (const { assessment } of sources) {
+    for (const rating of assessment.rubric) {
+      if (rating.type !== 'text')
+        definitions.set(
+          sourceKey(assessment.id, rating.id),
+          definitionKey(rating, assessment.rubric)
+        )
+    }
+  }
+  const mapped = new Map(definitions)
+  for (const mapping of mappings) {
+    const key = sourceKey(mapping.assessmentId, mapping.ratingId)
+    const target = definitions.get(
+      sourceKey(mapping.targetAssessmentId, mapping.targetRatingId)
+    )
+    if (target != null && mapped.has(key)) mapped.set(key, target)
+  }
+  const metrics = new Map<string, DraftMetric>()
+  const editableSources = []
+  for (const { assessment, players: rows } of sources) {
+    const used = new Set<string>()
+    if (assessment.state === 'open' || assessment.state === 'completed')
+      editableSources.push({ id: assessment.id, name: assessment.name })
+    for (const rating of assessment.rubric) {
+      const id = mapped.get(sourceKey(assessment.id, rating.id))
+      if (id == null) continue
+      if (used.has(id))
+        throw new Error(
+          'Two ratings from the same assessment cannot share a draft column'
+        )
+      used.add(id)
+      const metric = metrics.get(id) ?? { id, name: rating.name, sources: [] }
+      metric.sources.push({
+        assessmentId: assessment.id,
+        assessmentName: assessment.name,
+        rating
+      })
+      metrics.set(id, metric)
+    }
+    const authors = new Map(
+      assessment.assessors.map(person => [person.userId, person.name])
+    )
+    for (const row of rows) {
+      const player = players.get(row.userId)
+      if (player == null) continue
+      player.sources.push({
+        assessmentId: assessment.id,
+        assessmentName: assessment.name,
+        number: row.number
+      })
+      for (const observation of row.observations) {
+        if (observation.note != null && observation.note !== '')
+          player.notes.push({
+            assessmentId: assessment.id,
+            assessorId: observation.assessorId,
+            author: authors.get(observation.assessorId) ?? '',
+            text: observation.note,
+            included: observation.included
+          })
+      }
+      for (const [ratingId, reading] of Object.entries(row.combined)) {
+        const id = mapped.get(sourceKey(assessment.id, ratingId))
+        if (id == null || reading.value == null || reading.contributors === 0)
+          continue
+        const metric = player.combined[id] ?? { value: null, contributors: 0 }
+        // Source results already evaluate formulas separately for each included assessor.
+        // Weight their means by the actual number of nonmissing observations.
+        metric.value =
+          (metric.value ?? 0) + reading.value * reading.contributors
+        metric.contributors += reading.contributors
+        player.combined[id] = metric
+      }
+    }
+  }
+  for (const player of players.values()) {
+    for (const id of metrics.keys()) {
+      const total = player.combined[id]
+      if (total?.value != null) total.value /= total.contributors
+      else player.combined[id] = { value: null, contributors: 0 }
+    }
+  }
+  return {
+    metrics: [...metrics.values()],
+    players: [...players.values()],
+    editableSources
+  }
+}
+
+export function editableRatingsMessage(
+  sources: DraftRatings['editableSources'],
+  started: boolean
+): string | null {
+  if (sources.length === 0) return null
+  const names = sources.map(source => source.name).join(', ')
+  return started
+    ? `Ratings can still change while ${names} ${sources.length === 1 ? 'is' : 'are'} open.`
+    : `Ratings can still change. We recommend closing ${names} before starting the draft.`
+}
