@@ -1,8 +1,10 @@
 import { launchAppFresh } from '../core/cloudPhone'
 import { formToolbarUp } from '../core/keyboard'
 import { BlockedError } from '../core/result'
+import { forgetSignIn } from '../core/signedInHere'
+import { EMAIL_FIELD, PASSWORD_FIELD } from '../core/signIn'
 import type { Surface } from '../core/spec'
-import { readTextField } from '../core/typeInto'
+import { readTextField, typeIntoField } from '../core/typeInto'
 
 const sleep = async (ms: number): Promise<void> => {
   await new Promise(resolve => setTimeout(resolve, ms))
@@ -328,6 +330,7 @@ export async function signInOnPhone(
    */
   ios: boolean
 ): Promise<void> {
+  forgetSignIn(m)
   // The browser keeps the last run's session: out of it first, from the
   // account page, which shows the sign-in form instead when there is none.
   // Safari's addresses are typed into its bar, out of the installed app's reach.
@@ -372,14 +375,28 @@ export async function signInOnPhone(
   })
   await m.tapOn({ text: 'Use a password instead' })
   await sleep(1500)
+  // A password Safari's field would not take is left to the form's own
+  // tries below, which empty the field with its Clear button (backspacing
+  // leaves characters in it); the last such miss is the failure.
+  let missed: Error | undefined
+  const typePassword = async (): Promise<void> => {
+    missed = await typeIntoField(m, PASSWORD_FIELD, account.password).then(
+      () => undefined,
+      (error: unknown) =>
+        error instanceof Error ? error : new Error(String(error))
+    )
+  }
   if (ios) {
     await m.tapOn({ id: 'E-mail address' })
     await sleep(1000)
     // Safari can leave or fill text in either field (a saved login, a
     // run's leftovers), and typing adds to it. The form's own clear
-    // button empties a field that holds anything.
+    // button empties a field that holds anything. `typeIntoField` then
+    // taps the field, waits for it to hold still, types, reads it back and
+    // types again what was lost: typed whole and unread, an iPhone on iOS
+    // 27 left the password empty after all three of this form's tries.
     await emptyField(m, 'E-mail address')
-    await m.inputText({ text: account.email })
+    await typeIntoField(m, EMAIL_FIELD, account.email)
     // On by the keyboard's Next, as on develop: the password field is under
     // the keyboard. The iPad keyboard may omit Next while the labelled
     // password field remains visible; that field is tapped instead.
@@ -390,7 +407,7 @@ export async function signInOnPhone(
     }
     await sleep(500)
     await emptyField(m, 'Password')
-    await m.inputText({ text: account.password })
+    await typePassword()
   } else {
     const fields = await pageFields(m)
     if (fields.length < 2)
@@ -419,22 +436,23 @@ export async function signInOnPhone(
       })
       break
     } catch (caught: unknown) {
-      if (attempt === 2) throw caught
+      if (attempt === 2) throw missed ?? caught
     }
     await m.hideKeyboard().catch(() => undefined)
     if (ios) {
       await m.tapOn({ id: '^Password$' })
       await sleep(500)
       await emptyField(m, 'Password')
+      await typePassword()
     } else {
       const password = (await pageFields(m))[1]
       if (password == null) throw new Error('no password field to type again')
       await m.tapOn({ point: centre(password.bounds) })
+      await sleep(800)
+      await m.eraseText({ characters: 80 }).catch(() => undefined)
+      await sleep(500)
+      await m.inputText({ text: account.password })
     }
-    await sleep(800)
-    await m.eraseText({ characters: 80 }).catch(() => undefined)
-    await sleep(500)
-    await m.inputText({ text: account.password })
     await sleep(500)
     await m.hideKeyboard().catch(() => undefined)
     // Gone already when the keyboard's return signed in: checked above.

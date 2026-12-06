@@ -121,17 +121,15 @@ describe('moduleOf', function () {
     }
     const legacy = streaming.filter(line => line.startsWith('legacy '))
     expect(legacy.length).is.greaterThan(0)
-    const scoring = await capture(
-      async () => await main(['list', '--category', 'scoring'])
-    )
-    // A converted category lists its specs and no legacy paths.
-    expect(scoring.length).is.greaterThan(0)
-    expect(scoring.some(line => line.startsWith('legacy '))).equals(false)
-    const playback = await capture(
-      async () => await main(['list', '--category', 'playback'])
-    )
-    expect(playback.length).is.greaterThan(0)
-    expect(playback.some(line => line.startsWith('legacy '))).equals(false)
+    // A converted category lists its specs and no legacy paths (streaming,
+    // above, still lists its legacy paths after its specs).
+    for (const converted of ['messaging', 'playback', 'scoring']) {
+      const listed = await capture(
+        async () => await main(['list', '--category', converted])
+      )
+      expect(listed.length).is.greaterThan(0)
+      expect(listed.some(line => line.startsWith('legacy '))).equals(false)
+    }
     const json = await capture(async () => await main(['list', '--json']))
     expect(json.some(line => line.includes('legacy '))).equals(false)
     expect(MODULES).includes('scoring')
