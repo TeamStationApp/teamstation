@@ -9,6 +9,7 @@ import type {
 import { BlockedError, HarnessError } from './result'
 import { runSeatCommand } from './seatLog'
 import type { LocalSettings } from './settings'
+import { forgetSignIn } from './signedInHere'
 import { typeInto } from './typeInto'
 
 /**
@@ -286,6 +287,7 @@ export async function signInWithPassword(
   account: Pick<FixtureAccount, 'email' | 'password'>,
   signedInText = PHONE_MARK
 ): Promise<void> {
+  forgetSignIn(device)
   // A browser on a shared phone can still hold an earlier run's session,
   // whoever it was: it is signed out, never taken as this account's.
   if (!(await visible(device, USE_PASSWORD, 5000))) {

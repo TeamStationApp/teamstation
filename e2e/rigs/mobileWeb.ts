@@ -1,6 +1,7 @@
 import { launchAppFresh } from '../core/cloudPhone'
 import { formToolbarUp } from '../core/keyboard'
 import { BlockedError } from '../core/result'
+import { forgetSignIn } from '../core/signedInHere'
 import { EMAIL_FIELD, PASSWORD_FIELD } from '../core/signIn'
 import type { Surface } from '../core/spec'
 import { readTextField, typeIntoField } from '../core/typeInto'
@@ -329,6 +330,7 @@ export async function signInOnPhone(
    */
   ios: boolean
 ): Promise<void> {
+  forgetSignIn(m)
   // The browser keeps the last run's session: out of it first, from the
   // account page, which shows the sign-in form instead when there is none.
   // Safari's addresses are typed into its bar, out of the installed app's reach.

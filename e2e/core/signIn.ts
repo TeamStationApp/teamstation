@@ -11,6 +11,7 @@ import {
   onCloudPhone
 } from './cloudPhone'
 import { formToolbarUp, keyboardShowing } from './keyboard'
+import { forgetSignIn } from './signedInHere'
 import { type FieldRef, typeIntoField, type TypingTiming } from './typeInto'
 
 /**
@@ -308,6 +309,7 @@ export async function signInOnAnySurface(
   },
   options: SignInOptions = {}
 ): Promise<void> {
+  forgetSignIn(device)
   const mark = signedInMark(account)
   // On a cloud phone the app may be sent behind the launcher mid-form; the
   // app in front now is the one each try brings back first.
