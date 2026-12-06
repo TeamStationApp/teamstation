@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- added: League administrators can enter a player’s optional birth date during registration or import it with Tess. Coaches see the player’s calculated league age in the draft.
+
 - added: League administrators can set a shared age cutoff in settings or a draft. Coaches can show league age and sort their draft board by up to three fields.
 
 - added: League assessors can enter field ratings and notes, and league administrators can review results and individual assessor contributions.

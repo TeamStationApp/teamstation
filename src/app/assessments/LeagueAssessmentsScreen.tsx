@@ -27,6 +27,7 @@ import { UmpireHeading, useUmpireStyles } from '../umpires/shared'
 import { AssessmentEntry } from './AssessmentEntry'
 import { AssessmentResultsView } from './AssessmentResultsView'
 import type { EntryCell } from './entryQueue'
+import { RegistrationMatchRows } from './PlayerRegistrationDialog'
 import { PoolSearch } from './PoolSearch'
 import { RubricEditor } from './RubricEditor'
 import { shareAssessmentCsv } from './shareAssessmentCsv'
@@ -415,6 +416,7 @@ export function LeagueAssessmentsScreen({
     searchPane = !searchFieldOnTop()
     content = (
       <PoolSearch
+        key={JSON.stringify([userId, leagueId, recordId, page])}
         client={client}
         leagueId={leagueId}
         role={isPlayer ? 'player' : 'assessor'}
@@ -660,23 +662,19 @@ export function LeagueAssessmentsScreen({
       {matchChoice != null && (
         <PickerDialog onClose={dismissMatch}>
           <UmpireHeading>Choose the player to enroll</UmpireHeading>
-          <ListCard>
-            {matchChoice.review.matches.map(m => (
-              <ListRow
-                key={m.userId}
-                title={m.name}
-                subtitle={m.enrolled ? 'Already enrolled' : 'Existing player'}
-                disabled={
-                  busy ||
-                  (enrollment.current?.chunk != null &&
-                    enrollment.current.chunk.decisions[0].userId !== m.userId)
-                }
-                onPress={() => {
-                  chooseMatch('match', m.userId)
-                }}
-              />
-            ))}
-          </ListCard>
+          <RegistrationMatchRows
+            matches={matchChoice.review.matches}
+            disabled={m =>
+              busy ||
+              (enrollment.current?.chunk != null &&
+                enrollment.current.chunk.decisions[0].userId !== m.userId)
+            }
+            onChoose={m => {
+              chooseMatch('match', m.userId)
+            }}
+            onFind={dismissMatch}
+            findDisabled={busy || enrollment.current?.chunk != null}
+          />
           <Button
             kind="secondary"
             label="Create a different player with this name"
