@@ -66,6 +66,8 @@ export async function eligiblePoolPlayer(
         union select i.user_id from league_pool_identities i where i.league_id = ${leagueId}
         union select p.user_id from assessment_players p join league_assessments a
           on a.id = p.assessment_id where a.league_id = ${leagueId}
+        union select p.user_id from draft_players p join league_drafts d
+          on d.id = p.draft_id where d.league_id = ${leagueId}
       ), resolved(id) as (
         select id from candidates union select u.merged_into from users u join resolved r on r.id = u.id
           where u.merged_into is not null
