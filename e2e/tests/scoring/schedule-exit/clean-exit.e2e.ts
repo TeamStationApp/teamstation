@@ -1,8 +1,8 @@
 import { strict as assert } from 'node:assert'
 
-import { navTab } from '../../../../src/test/navTab.e2e'
 import { BlockedError } from '../../../core/result'
 import { defineHarness } from '../../../core/spec'
+import { navTab } from '../../../rigs/app/navTab'
 import { stackSql } from '../../../rigs/coach/coachApp'
 import { SCORER_ROLE, textOf } from '../../../rigs/scoring/scorerSheets'
 import {

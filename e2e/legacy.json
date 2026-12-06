@@ -22,7 +22,6 @@
   "helpers": [
     "src/app/oauth/oauthWeb.e2e.ts",
     "src/app/stream/webCameraLimit.e2e.ts",
-    "src/test/navTab.e2e.ts",
     "src/test/navigationFixture.e2e.ts"
   ],
   "parked": [

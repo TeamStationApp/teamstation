@@ -2,8 +2,8 @@ import { writeFileSync } from 'node:fs'
 
 import { expect } from 'chai'
 
-import { navTab } from '../../../../src/test/navTab.e2e'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
+import { navTab } from '../../../rigs/app/navTab'
 import {
   footerHeight,
   lastDay,

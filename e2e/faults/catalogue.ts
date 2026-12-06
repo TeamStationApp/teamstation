@@ -57,6 +57,15 @@ export const EXCUSED: Record<string, Record<string, string>> = {
       'people plays no stream: no video element or audio track on its screens; the video category covers both.',
     'no-audio':
       'people plays no stream: no video element or audio track on its screens; the video category covers both.'
+  },
+  // Umpires' pages and schedules, all in the browser.
+  umpires: {
+    'frozen-video':
+      "umpires' scenarios have no stream: the umpire pages play no video.",
+    'no-audio':
+      "umpires' scenarios have no audio: the umpire pages play no sound.",
+    'app-crash':
+      "umpires' scenarios run only in the browser (web-chromium), and app-crash needs a native app."
   }
 }
 
