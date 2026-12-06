@@ -6,6 +6,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import type { ChatPin } from '../../common/api'
 import { userIdOfGumbo } from '../../common/userId'
 import { HeaderSlotProvider } from '../components/headerSlot'
+import { NAV_HEIGHT } from '../components/navGeometry'
 import { ThemeProvider } from '../theme/ThemeContext'
 import {
   measureChatTestViewport,
@@ -455,6 +456,34 @@ describe('floating personal pin summary', function () {
       'Nothing left to say'
     ).equals(null)
     expect(history.scrollTop).equals(137)
+  })
+
+  it('raises the reaction picker clear of the phone tab bar, where the composer band sits', async function () {
+    const state = fixture(
+      view({ messages: [message({ id: 'msg_current', seq: 200 })] })
+    )
+    const node = await render(
+      <ConversationScreen
+        engine={state.engine}
+        conversationId="cnv_1"
+        userId={userIdOfGumbo(1)}
+        onMembers={() => {}}
+        files={{ ...files, PICK_SOURCES: [] }}
+      />
+    )
+    await click(
+      node.querySelector<HTMLElement>('[aria-label="Send an emoji"]')!
+    )
+    const picker = node.querySelector<HTMLElement>(
+      '[data-testid="chat-reaction-picker"]'
+    )
+    expect(picker, 'The picker opens').not.equals(null)
+    const band = node.querySelector<HTMLElement>(
+      '[data-testid="chat-composer-band"]'
+    )!
+    const bottom = Number.parseFloat(picker!.style.bottom)
+    expect(bottom, 'Not under the floating tab bar').greaterThan(NAV_HEIGHT)
+    expect(picker!.style.bottom).equals(band.style.bottom)
   })
 
   it('keeps the reader in place on a failed resolution and ignores a pending target after Cancel', async function () {
