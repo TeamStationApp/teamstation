@@ -31,6 +31,7 @@ export interface DraftMetric {
 }
 
 export interface DraftPlayerRatings extends AssessmentPerson {
+  leagueAge?: number | null
   sources: Array<{
     assessmentId: string
     assessmentName: string
