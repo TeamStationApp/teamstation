@@ -1,6 +1,9 @@
+import { createHash } from 'node:crypto'
+
 import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 
+import { TeamStationClient } from '../../common/api'
 import type {
   EnrollmentReview,
   RegistrationRow
@@ -90,6 +93,45 @@ describe('reviewing and committing league registrations', function () {
     await f?.h.close()
   })
 
+  it('accepts a date-free review and retry receipt issued before exact registrations', async () => {
+    const user = userIdOfGumbo(101)
+    const digest = (value: unknown): string =>
+      createHash('sha256').update(JSON.stringify(value)).digest('hex')
+    const review = digest([
+      user,
+      f.leagueA,
+      'registration',
+      original.rowKey,
+      original.firstName,
+      original.lastName,
+      original.number,
+      null,
+      [[player, false, null]],
+      null
+    ])
+    const decision = { ...original, review, action: 'match', userId: player }
+    const [now] = await preview([original])
+    expect(now.review).eq(review)
+    const applied = await commit('legacy-apply', [decision])
+    expect(applied.status).eq(200)
+    const answer = await applied.json()
+    await f.h.db
+      .insertInto('sync_idempotency')
+      .values({
+        key: 'assessment-enrollment:legacy-replay',
+        user_id: user,
+        method: 'POST',
+        path: endpoint + '/commit',
+        request_hash: digest([endpoint + '/commit', [decision]]),
+        status: 200,
+        body: JSON.stringify(answer)
+      })
+      .execute()
+    const replay = await commit('legacy-replay', [decision])
+    expect(replay.status).eq(200)
+    expect(await replay.json()).deep.eq(answer)
+    expect(await pool()).deep.eq([player])
+  })
   it('keeps a merged registration on its historical participant for both bulk review and single adds', async () => {
     const target = userIdOfGumbo(104)
     const [old] = await preview([original])
@@ -255,6 +297,120 @@ describe('reviewing and committing league registrations', function () {
     expect(await pool()).deep.eq([player])
   })
 
+  it('binds the submitted date and every intervening edit to the review, preserving omission and private retry receipts', async () => {
+    const client = new TeamStationClient({
+      baseUrl: f.h.origin + '/api/v1',
+      token: f.h.tokens.get(101)
+    })
+    const registration = async (): ReturnType<
+      typeof client.leaguePlayerRegistration
+    > => await client.leaguePlayerRegistration(f.leagueA, player)
+    const date = '2014-08-14'
+    const request = { ...original, birthDate: date }
+    const [review] = await preview([request])
+    expect(review.matches[0]).not.to.have.property('birthDate')
+    for (const birthDate of [null, undefined, '2014-08-16']) {
+      expect(
+        (
+          await commit('tamper', [
+            commitRow({ ...review, birthDate }, 'match', player)
+          ])
+        ).status
+      ).eq(409)
+    }
+    const changed = await client.updateLeaguePlayerRegistration(
+      f.leagueA,
+      player,
+      { birthDate: date, version: 0 }
+    )
+    await client.updateLeaguePlayerRegistration(f.leagueA, player, {
+      birthDate: null,
+      version: changed.version
+    })
+    expect(
+      (await commit('stale', [commitRow(review, 'match', player)])).status
+    ).eq(409)
+    expect(await pool()).deep.eq([])
+    const [valid, create, skip] = await preview([
+      request,
+      { ...next, birthDate: '2012-02-29' },
+      { ...next, rowKey: 'omit', birthDate: null }
+    ])
+    const rows = [
+      commitRow(valid, 'match', player),
+      commitRow(create, 'create'),
+      commitRow(skip, 'skip')
+    ]
+    const res = await commit('private', rows)
+    expect(res.status).eq(200)
+    const result = (await res.json()) as { rows: Array<{ userId: string }> }
+    expect(JSON.stringify(result)).not.to.include(date)
+    expect((await registration()).birthDate).eq(date)
+    expect(
+      (await client.leaguePlayerRegistration(f.leagueA, result.rows[1].userId))
+        .birthDate
+    ).eq('2012-02-29')
+    const receipt = await f.h.db
+      .selectFrom('sync_idempotency')
+      .selectAll()
+      .where('key', '=', 'assessment-enrollment:private')
+      .executeTakeFirstOrThrow()
+    expect(JSON.stringify(receipt)).not.to.include(date)
+    expect(JSON.stringify(receipt)).not.to.include('2012-02-29')
+    expect(await (await commit('private', rows)).json()).deep.eq(result)
+    const [omit] = (
+      await client.assessments.preview(f.leagueA, 'registration', [original])
+    ).rows
+    expect(omit.birthDate).eq(undefined)
+    expect(
+      (await commit('omit', [commitRow(omit, 'match', player)])).status
+    ).eq(200)
+    expect((await registration()).birthDate).eq(date)
+    const [clear] = (
+      await client.assessments.preview(f.leagueA, 'registration', [
+        { ...original, birthDate: null }
+      ])
+    ).rows
+    expect(clear.birthDate).eq(null)
+    expect((await commit('skip', [commitRow(clear, 'skip')])).status).eq(200)
+    expect((await registration()).birthDate).eq(date)
+    expect(
+      (await commit('clear', [commitRow(clear, 'match', player)])).status
+    ).eq(200)
+    expect((await registration()).birthDate).eq(null)
+    const privatePath =
+      '/leagues/' + f.leagueA + '/player-registrations/' + result.rows[1].userId
+    const coach = 103
+    await f.h.db
+      .insertInto('scope_roles')
+      .values({
+        id: 'registered-team-coach',
+        user_id: userIdOfGumbo(coach),
+        scope_type: 'team',
+        scope_id: f.teamA,
+        role: 'coach',
+        is_head_coach: true
+      })
+      .execute()
+    const response = await runTool(
+      {
+        db: f.h.db,
+        origin: f.h.origin,
+        userId: userIdOfGumbo(coach),
+        credentials: { authorization: 'Bearer ' + f.h.tokens.get(coach)! },
+        now: new Date(),
+        proposals: { count: 0 }
+      },
+      {
+        id: 'read',
+        name: 'api_get',
+        type: 'tool_use',
+        input: { path: privatePath }
+      }
+    )
+    expect(response.result.content).includes('HTTP 403')
+    expect(response.result.content).not.to.include('2012-02-29')
+  })
   it('keeps the existing team creation destination and handedness when a coach adds a new roster player', async () => {
     const response = await f.h.request(
       'POST',
@@ -539,8 +695,241 @@ describe('reviewing and committing league registrations', function () {
       input: Record<string, unknown>
     ): Promise<Awaited<ReturnType<typeof runTool>>> =>
       await runTool(ctx, { id: 'call', name, input, type: 'tool_use' })
+    const privatePath =
+      '/leagues/' + f.leagueA + '/player-registrations/' + player
+    const drafts = '/leagues/' + f.leagueA + '/drafts'
+    expect(
+      (
+        await f.h.request(
+          'POST',
+          drafts,
+          { id: 'spring', name: 'Draft', seasonId: f.seasonA },
+          101
+        )
+      ).status
+    ).eq(201)
+    const draftPath = drafts + '/spring'
+    const manual = {
+      action: 'addPlayer',
+      operationId: 'manual-pick',
+      version: 0,
+      name: { firstName: 'Hank', lastName: 'Aaron', birthDate: '2014-08-16' }
+    }
+    const returning = {
+      ...manual,
+      name: {
+        firstName: original.firstName,
+        lastName: original.lastName,
+        birthDate: null
+      }
+    }
+    const selected = {
+      ...returning,
+      matchUserId: player,
+      registrationVersion: 0
+    }
+    const second = userIdOfGumbo(104)
+    await f.h.db
+      .insertInto('memberships')
+      .values({
+        id: 'registered-second',
+        user_id: second,
+        team_id: f.teamA,
+        is_player: true
+      })
+      .execute()
+    const [known, unmatched] = await preview([
+      { ...original, birthDate: '2012-02-29' },
+      { ...next, birthDate: null }
+    ])
+    const batch = (row: unknown): Record<string, unknown> => ({
+      key: 'row',
+      rows: [row]
+    })
+    const enroll = endpoint + '/commit'
+    for (const [method, path, body, value, name, action] of [
+      [
+        'PUT',
+        privatePath,
+        { birthDate: null, version: 0 },
+        'Clear saved birth date',
+        'Tim R',
+        'Clear registration birth date'
+      ],
+      [
+        'PUT',
+        '/leagues/' + f.leagueA + '/player-registrations/' + second,
+        { birthDate: '2012-02-29', version: 0 },
+        '2012-02-29',
+        'Ichiro',
+        'Set registration birth date'
+      ],
+      [
+        'PATCH',
+        draftPath,
+        manual,
+        '2014-08-16',
+        'Hank Aaron',
+        'Create player and add to draft pool'
+      ],
+      [
+        'PATCH',
+        draftPath,
+        selected,
+        'Clear saved birth date',
+        'Tim R',
+        'Add existing player to draft pool'
+      ],
+      [
+        'PATCH',
+        draftPath,
+        { ...returning, createDistinct: true },
+        'Clear saved birth date',
+        'Tim Raines',
+        'Create a different player and add to draft pool'
+      ],
+      [
+        'POST',
+        enroll,
+        batch(commitRow(known, 'match', player)),
+        '2012-02-29',
+        'Tim R',
+        'Enroll existing player in assessment'
+      ],
+      [
+        'POST',
+        enroll,
+        batch(commitRow(unmatched, 'create')),
+        'Clear saved birth date',
+        'Cal Ripken',
+        'Create player and enroll in assessment'
+      ],
+      [
+        'POST',
+        enroll,
+        batch(commitRow(unmatched, 'skip')),
+        'Clear saved birth date',
+        'Cal Ripken',
+        'Skip this registration (no changes)'
+      ]
+    ] as const) {
+      const change = await tool('confirmChange', {
+        method,
+        path,
+        body,
+        summary: 'Sensitive original headline',
+        ...(method === 'PATCH'
+          ? { details: { Player: 'Wrong person', Action: 'Wrong action' } }
+          : {})
+      })
+      expect(change.changeId, change.result.content as string).is.a('string')
+      const stored = await f.h.db
+        .selectFrom('tess_changes')
+        .select(['summary', 'details'])
+        .where('id', '=', change.changeId!)
+        .executeTakeFirstOrThrow()
+      expect(stored.summary).eq('Review player registration')
+      expect(stored.details).to.deep.include({ label: 'Player', value: name })
+      expect(stored.details).to.deep.include({ label: 'Action', value: action })
+      expect(stored.details).to.deep.include({
+        label: action.startsWith('Skip')
+          ? 'Submitted birth date'
+          : 'Birth date',
+        value
+      })
+    }
+    const actorProposals = async (
+      actor: number,
+      method: string,
+      path: string,
+      body: unknown
+    ): Promise<boolean | undefined> =>
+      (
+        await runTool(
+          {
+            ...ctx,
+            userId: userIdOfGumbo(actor),
+            credentials: { authorization: 'Bearer ' + f.h.tokens.get(actor)! }
+          },
+          {
+            id: 'check',
+            type: 'tool_use',
+            name: 'confirmChange',
+            input: { method, path, body, summary: 'Review date' }
+          }
+        )
+      ).result.is_error
+    for (const [actor, method, path, body] of [
+      [
+        101,
+        'POST',
+        enroll,
+        {
+          key: 'two-review',
+          rows: [
+            commitRow(known, 'match', player),
+            commitRow(unmatched, 'create')
+          ]
+        }
+      ],
+      [102, 'PUT', privatePath, { birthDate: null, version: 0 }],
+      [101, 'PUT', privatePath, { birthDate: null, version: 100 }],
+      [101, 'PATCH', draftPath, returning],
+      [101, 'PATCH', draftPath, { ...selected, registrationVersion: 3 }],
+      [101, 'PATCH', draftPath, { ...selected, createDistinct: true }],
+      [102, 'PATCH', draftPath, manual],
+      [101, 'PATCH', draftPath, { ...manual, version: 8 }],
+      [102, 'POST', enroll, batch(commitRow(known, 'match', player))],
+      [
+        101,
+        'POST',
+        enroll,
+        batch({ ...commitRow(known, 'match', player), birthDate: null })
+      ],
+      [
+        101,
+        'POST',
+        enroll,
+        batch(commitRow(known, 'match', userIdOfGumbo(102)))
+      ]
+    ] as const)
+      expect(await actorProposals(actor, method, path, body)).eq(true)
+    const pending = await tool('confirmChange', {
+      method: 'PUT',
+      path: privatePath,
+      body: { birthDate: null, version: 0 },
+      summary: 'Clear the date'
+    })
+    const updated = await f.h.request(
+      'PUT',
+      privatePath,
+      { birthDate: '2015-08-14', version: 0 },
+      101
+    )
+    expect(updated.status).eq(200)
+    const stale = await runChange(
+      { db: f.h.db, origin: () => f.h.origin },
+      userId,
+      credentials,
+      pending.changeId!
+    )
+    expect(stale.change.status).eq('failed')
+    expect(stale.note).not.to.include('2015-08-14')
+    expect(
+      await (await f.h.request('GET', privatePath, undefined, 101)).json()
+    ).to.have.property('birthDate', '2015-08-14')
+    const invalid = await tool('confirmChange', {
+      method: 'POST',
+      path: endpoint + '/commit',
+      body: {
+        key: 'unreviewed',
+        rows: [{ ...original, birthDate: '8/9/2015' }]
+      },
+      summary: 'Review registration'
+    })
+    expect(invalid.result.is_error).eq(true)
     const parsed = await tool('read_registration_rows', {
-      text: '[{"given":"Cal","family":"Ripken","bib":12}]'
+      text: 'given\tfamily\tbib\tbirthday\nCal\tRipken\t12\t14 August 2015'
     })
     const fields = JSON.parse(parsed.result.content as string).rows[0]
       .cells as string[]
@@ -549,7 +938,8 @@ describe('reviewing and committing league registrations', function () {
         rowKey: '1',
         firstName: fields[0],
         lastName: fields[1],
-        number: Number(fields[2])
+        number: Number(fields[2]),
+        birthDate: fields[3]
       }
     ]
     const args = { leagueId: f.leagueA, assessmentId: 'registration', rows }

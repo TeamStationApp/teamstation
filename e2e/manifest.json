@@ -13456,10 +13456,11 @@
     },
     {
       "id": "league/assessments/enrollment#review-two-batches",
-      "title": "Tess maps an attached registration, reviews two batches and enrolls players without changing rosters",
+      "title": "Tess clarifies an attached birth date, reviews two batches and saves only confirmed league registrations",
       "kind": "integration",
       "covers": [
         "src/server/assessments/enrollment.ts",
+        "src/server/assessments/playerRegistrations.ts",
         "src/server/tess/**",
         "src/common/assessmentEnrollment.ts"
       ],
@@ -13482,8 +13483,8 @@
       ],
       "apps": [],
       "secrets": [],
-      "costUsd": 0.15,
-      "minutes": 4,
+      "costUsd": 0.25,
+      "minutes": 5,
       "guards": [],
       "faults": [],
       "manual": false,
@@ -13615,6 +13616,8 @@
       "title": "A league chooses its age cutoff and each coach orders the draft pool before confirming the next pick",
       "kind": "e2e",
       "covers": [
+        "src/app/assessments/PoolSearch.tsx",
+        "src/app/assessments/PlayerRegistrationDialog.tsx",
         "src/app/components/LeagueAgeCutoffRow.tsx",
         "src/app/screens/GroupSettingsScreen.tsx",
         "src/app/drafts/DraftSort.tsx",
@@ -13656,7 +13659,8 @@
         "src/app/drafts/DraftImports.tsx",
         "src/app/drafts/DraftPublication.tsx",
         "src/server/drafts/publication.ts",
-        "src/server/drafts/turns.ts"
+        "src/server/drafts/turns.ts",
+        "src/server/drafts/board.ts"
       ],
       "stack": "isolated",
       "fixtures": [

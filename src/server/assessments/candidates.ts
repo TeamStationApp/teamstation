@@ -5,12 +5,17 @@ import type {
   PoolCandidatePage
 } from '../../common/assessmentEnrollment'
 import { badRequest, notFound } from '../../common/errors'
+import { asPlayerSettingsName } from '../../common/playerSettings'
+import { lockPlayerEdits } from '../admin/people'
 import type { Actor } from '../auth/sessions'
+import { lockKeysShared } from '../db/advisoryLocks'
+import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
 import { requireGroupAdmin } from '../groups/rights'
 import { shortNamesOf } from '../users/nameBook'
 import { readerOf } from '../users/readerNames'
 import { eligibleAssessor, eligiblePoolPlayer, leagueTeams } from './access'
+import { readPlayerRegistrations } from './playerRegistrations'
 
 type Query = Record<string, unknown>
 function parameter(query: Query, name: string): string | undefined {
@@ -224,4 +229,89 @@ export async function assessmentCandidates(
     items,
     nextCursor: rows.length > scan ? inspected[scan - 1].id : null
   }
+}
+
+export interface RegistrationMatch {
+  userId: string
+  name: string
+  registrationVersion: number
+}
+
+/** Both supplied parts are a known name. A single part can only match a visible single-part name. */
+export async function registrationMatches(
+  db: Kysely<Database>,
+  actor: Actor,
+  leagueId: string,
+  name: ReturnType<typeof asPlayerSettingsName>
+): Promise<RegistrationMatch[]> {
+  const partial = name.firstName === '' || name.lastName === ''
+  const entered = name.firstName === '' ? name.lastName : name.firstName
+  const column = name.firstName === '' ? 'users.last_name' : 'users.first_name'
+  const other = name.firstName === '' ? 'users.first_name' : 'users.last_name'
+  const budget = partial ? 500 : 50
+  let candidates = db
+    .selectFrom('users')
+    .select('users.id')
+    .where(await eligiblePoolPlayer(db, actor, leagueId))
+  if (partial) {
+    candidates = candidates
+      .where(sql<boolean>`coalesce(trim(${sql.ref(other)}),'')=''`)
+      .where(
+        sql<boolean>`lower(left(trim(${sql.ref(column)}), 1)) = lower(left(${entered}, 1))`
+      )
+  } else {
+    candidates = candidates
+      .where(
+        sql<boolean>`lower(trim(users.first_name)) = lower(${name.firstName})`
+      )
+      .where(
+        sql<boolean>`lower(trim(users.last_name)) = lower(${name.lastName})`
+      )
+  }
+  const rows = await candidates
+    .orderBy('users.id')
+    .limit(budget + 1)
+    .execute()
+  if (rows.length > budget)
+    throw badRequest('Too many matches. Choose a player from the pool search.')
+  const ids = rows.map(row => row.id)
+  const names = await shortNamesOf(db, ids, { reader: readerOf(actor) })
+  const matched = partial
+    ? ids.filter(id => names.get(id)?.toLowerCase() === entered.toLowerCase())
+    : ids
+  const registrations = await readPlayerRegistrations(db, leagueId, matched)
+  return matched.map(userId => ({
+    userId,
+    name: names.get(userId) ?? '',
+    registrationVersion: registrations.get(userId)!.version
+  }))
+}
+
+export async function reviewRegistrationMatches(
+  db: Kysely<Database>,
+  actor: Actor,
+  query: Query
+): Promise<{ matches: RegistrationMatch[] }> {
+  const {
+    registrationFirstName: firstName,
+    registrationLastName: lastName,
+    ...pool
+  } = query
+  const { leagueId, role } = selectionQuery(pool, false)
+  if (role !== 'player' || Object.keys(pool).length !== 2)
+    throw badRequest(
+      'Use only the league and player pool filters for registration matching.'
+    )
+  let name
+  try {
+    name = asPlayerSettingsName({ firstName, lastName })
+  } catch {
+    throw badRequest('Enter a player name')
+  }
+  return await atomic(db, async trx => {
+    await lockKeysShared(trx, ['creation:parent-graph'])
+    await requireGroupAdmin(trx, actor, { kind: 'league', id: leagueId })
+    await lockPlayerEdits(trx)
+    return { matches: await registrationMatches(trx, actor, leagueId, name) }
+  })
 }
