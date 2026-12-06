@@ -6,7 +6,9 @@ import { assessmentReadingText } from '../../common/leagueAssessments'
 import type { DraftBoard } from '../../common/leagueDrafts'
 import { Button, ListCard, ListRow } from '../components'
 import { PickerDialog } from '../components/PickerDialog'
+import { useTheme } from '../theme/ThemeContext'
 import { UmpireCell, UmpireHeading, useUmpireStyles } from '../umpires/shared'
+import { ageField, DraftSort, sortedPlayers, sortField } from './DraftSort'
 
 const contributors = (count = 0): string =>
   count + ' ' + (count === 1 ? 'contributor' : 'contributors')
@@ -78,8 +80,18 @@ export function DraftPool({
   onSelect?: (player: DraftPlayerRatings) => void
 }): React.ReactElement {
   const s = useUmpireStyles()
+  const theme = useTheme()
   const [available, setAvailable] = useState(true)
-  const [sort, setSort] = useState({ id: 'name', descending: false })
+  const [savedSort, setSort] = useState([sortField(ageField)])
+  const [showAge, setShowAge] = useState(true)
+  // Live source edits can remove ratings while this room is open.
+  const currentFields = new Set([
+    ageField,
+    'name',
+    ...board.metrics.map(m => m.id)
+  ])
+  const currentSort = savedSort.filter(field => currentFields.has(field.id))
+  const sort = currentSort.length === 0 ? [sortField(ageField)] : currentSort
   const [detail, setDetail] = useState<string | null>(null)
   const picked = new Map(
     board.picks
@@ -100,33 +112,26 @@ export function DraftPool({
           a => a.number != null && String(a.number).includes(query.trim())
         ))
   )
-  const numeric = sort.id !== 'name'
-  rows.sort((a, b) => {
-    const av = a.combined[sort.id]?.value
-    const bv = b.combined[sort.id]?.value
-    if (numeric && (av == null || bv == null) && av !== bv)
-      return av == null ? 1 : -1
-    const diff = numeric ? (av ?? 0) - (bv ?? 0) : a.name.localeCompare(b.name)
-    return diff === 0
-      ? a.userId.localeCompare(b.userId)
-      : sort.descending
-        ? -diff
-        : diff
-  })
+  sortedPlayers(
+    rows,
+    sort,
+    board.players.every(p => p.leagueAge == null)
+  )
   const head = (id: string, label: string): React.ReactElement => (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={'Sort by ' + label}
       onPress={() => {
-        setSort(old => ({
-          id,
-          descending: old.id === id ? !old.descending : id !== 'name'
-        }))
+        const first =
+          sort[0].id === id
+            ? { ...sort[0], descending: !sort[0].descending }
+            : sortField(id)
+        setSort([first, ...sort.filter(f => f.id !== id)].slice(0, 3))
       }}
     >
       <Text style={[s.tableText, s.tableHeading]}>
         {label}
-        {sort.id === id ? (sort.descending ? ' ↓' : ' ↑') : ''}
+        {sort[0].id === id ? (sort[0].descending ? ' ↓' : ' ↑') : ''}
       </Text>
     </Pressable>
   )
@@ -134,6 +139,15 @@ export function DraftPool({
   const fields = board.metrics.flatMap(metric => metric.sources)
   return (
     <View style={{ gap: 6 }}>
+      <DraftSort
+        metrics={board.metrics}
+        sort={sort}
+        onSort={setSort}
+        showAge={showAge}
+        onToggleAge={() => {
+          setShowAge(v => !v)
+        }}
+      />
       {(picked.size > 0 ||
         (unavailable.size > 0 && board.state !== 'setup')) && (
         <Button
@@ -157,6 +171,11 @@ export function DraftPool({
             <UmpireCell compact gray divided width={175}>
               {head('name', 'Player')}
             </UmpireCell>
+            {showAge && (
+              <UmpireCell compact gray divided width={98}>
+                {head(ageField, 'League age')}
+              </UmpireCell>
+            )}
             {board.metrics.map(m => (
               <UmpireCell key={m.id} compact gray divided width={120}>
                 {head(m.id, m.name)}
@@ -166,8 +185,15 @@ export function DraftPool({
           {rows.map(p => (
             <Pressable
               key={p.userId}
+              testID={'draft-pool-row-' + p.userId}
               accessibilityRole="button"
-              accessibilityLabel={'Player details for ' + p.name}
+              accessibilityLabel={
+                'Player details for ' +
+                p.name +
+                (showAge
+                  ? ', League age ' + (p.leagueAge ?? 'unavailable')
+                  : '')
+              }
               onPress={() => {
                 setDetail(p.userId)
               }}
@@ -191,6 +217,13 @@ export function DraftPool({
                     .join(' · ')}
                 </Text>
               </UmpireCell>
+              {showAge && (
+                <UmpireCell compact divided width={98}>
+                  <Text testID={'draft-age-' + p.userId} style={s.text}>
+                    {p.leagueAge ?? ''}
+                  </Text>
+                </UmpireCell>
+              )}
               {board.metrics.map(m => {
                 const v = p.combined[m.id]
                 return (
@@ -302,6 +335,7 @@ export function DraftPool({
             <Button
               kind="text"
               label="Remove from draft pool"
+              textColor={theme.dangerColor}
               onPress={() => {
                 onRemove(selected)
                 setDetail(null)

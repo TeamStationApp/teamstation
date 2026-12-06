@@ -206,13 +206,23 @@ const months = [
   'December'
 ]
 
+function civilMonthDate(year: number, month: number, day: number): Date {
+  const date = new Date(0)
+  date.setUTCFullYear(year, month, day)
+  return date
+}
+
 export function CalendarPicker({
   value,
   onChoose,
   onCancel,
+  minYear = 1900,
+  keepDayOnYearChange = false,
   other
 }: {
   value: string
+  minYear?: number
+  keepDayOnYearChange?: boolean
   onChoose: (date: string) => void
   onCancel: () => void
   /** A choice other than a date, such as "No end date", above Cancel. */
@@ -226,16 +236,16 @@ export function CalendarPicker({
   const [selected, setSelected] = useState(value)
   const validYear =
     /^\d{4}$/.test(yearText) &&
-    Number(yearText) >= 1900 &&
+    Number(yearText) >= minYear &&
     Number(yearText) <= 9999
   const year = validYear ? Number(yearText) : Number(value.slice(0, 4))
-  const days = new Date(Date.UTC(year, month + 1, 0)).getUTCDate()
-  const blanks = new Date(Date.UTC(year, month, 1)).getUTCDay()
+  const days = civilMonthDate(year, month + 1, 0).getUTCDate()
+  const blanks = civilMonthDate(year, month, 1).getUTCDay()
   const step = (delta: number): void => {
-    const next = new Date(Date.UTC(year, month + delta, 1))
-    if (next.getUTCFullYear() < 1900 || next.getUTCFullYear() > 9999) return
+    const next = civilMonthDate(year, month + delta, 1)
+    if (next.getUTCFullYear() < minYear || next.getUTCFullYear() > 9999) return
     setMonth(next.getUTCMonth())
-    setYearText(String(next.getUTCFullYear()))
+    setYearText(String(next.getUTCFullYear()).padStart(4, '0'))
   }
   return (
     <View style={styles.fields}>
@@ -275,7 +285,28 @@ export function CalendarPicker({
         label="Year"
         keyboardType="number-pad"
         value={yearText}
-        onChangeText={setYearText}
+        onChangeText={text => {
+          setYearText(text)
+          if (
+            !keepDayOnYearChange ||
+            !/^\d{4}$/.test(text) ||
+            Number(text) < minYear
+          )
+            return
+          const lastDay = civilMonthDate(
+            Number(text),
+            month + 1,
+            0
+          ).getUTCDate()
+          const day = Math.min(Number(selected.slice(8)), lastDay)
+          setSelected(
+            text +
+              '-' +
+              String(month + 1).padStart(2, '0') +
+              '-' +
+              String(day).padStart(2, '0')
+          )
+        }}
       />
       {choosingMonth ? (
         // Twelve choices in rows: a grid of plain cells, never pills.
@@ -318,7 +349,7 @@ export function CalendarPicker({
             <View key={`blank-${index}`} style={styles.day} />
           ))}
           {Array.from({ length: days }, (_, index) => {
-            const date = `${year}-${String(month + 1).padStart(2, '0')}-${String(index + 1).padStart(2, '0')}`
+            const date = `${String(year).padStart(4, '0')}-${String(month + 1).padStart(2, '0')}-${String(index + 1).padStart(2, '0')}`
             return (
               <Pressable
                 key={date}
@@ -346,7 +377,7 @@ export function CalendarPicker({
       )}
       {!validYear && (
         <Text accessibilityRole="alert" style={styles.error}>
-          Enter a year from 1900 to 9999.
+          Enter a year from {String(minYear).padStart(4, '0')} to 9999.
         </Text>
       )}
       <Button

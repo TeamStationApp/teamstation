@@ -13924,11 +13924,48 @@
       "file": "e2e/tests/league/assessments/field-entry.e2e.ts"
     },
     {
+      "id": "league/draft/league-age#cutoff-and-sort",
+      "title": "A league chooses its age cutoff and each coach orders the draft pool before confirming the next pick",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/LeagueAgeCutoffRow.tsx",
+        "src/app/screens/GroupSettingsScreen.tsx",
+        "src/app/drafts/DraftSort.tsx",
+        "src/app/drafts/DraftPool.tsx",
+        "src/server/drafts/board.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "umpire-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "league/draft/league-age",
+      "file": "e2e/tests/league/draft/league-age.e2e.ts"
+    },
+    {
       "id": "league/draft/native-publication#manager-to-family",
-      "title": "On a phone the league admin imports two sources, the designated head coach confirms the pick, and the guardian receives the separately published placement",
+      "title": "A coach sorts a draft by league age and ratings, confirms picks, and a guardian receives the published placement",
       "kind": "e2e",
       "covers": [
         "src/app/drafts/LeagueDraftScreen.tsx",
+        "src/app/drafts/DraftPool.tsx",
         "src/app/drafts/DraftImports.tsx",
         "src/app/drafts/DraftPublication.tsx",
         "src/server/drafts/publication.ts",
@@ -13958,7 +13995,7 @@
       ],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 7,
+      "minutes": 11,
       "guards": [],
       "faults": [],
       "manual": false,
