@@ -231,10 +231,17 @@ const FIRST_RUN = [
   'Not now'
 ]
 
+/**
+ * Chrome's own tips, which float over the page with no button to answer:
+ * a tap on the tip puts it away. Its bubble hides the page from the
+ * driver's look, so a page's text reads as not on screen while it shows.
+ */
+const TIPS = ['^Get the best of Gemini.*']
+
 export async function pastFirstRun(m: any): Promise<void> {
   for (let round = 0; round < 4; round++) {
     let answered = false
-    for (const text of FIRST_RUN) {
+    for (const text of [...FIRST_RUN, ...TIPS]) {
       try {
         await m.assertVisible({ text, timeout: 1500 })
         await m.tapOn({ text })

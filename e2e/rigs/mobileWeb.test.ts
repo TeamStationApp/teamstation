@@ -296,6 +296,25 @@ describe('Safari on a hub iPhone', function () {
       `openLink ${URL}`
     ])
   })
+
+  it("puts away Chrome's Gemini tip, which floats over the page with no button, by tapping it", async function () {
+    const { m, steps } = phone()
+    const TIP =
+      'Get the best of Gemini from your Chrome toolbar. Long-press to customize.'
+    let tipUp = true
+    m.assertVisible = async ({ text }: { text: string }) => {
+      if (!(tipUp && new RegExp(text).test(TIP)))
+        throw new Error(`not visible: ${text}`)
+    }
+    m.tapOn = async ({ text }: { text: string }) => {
+      steps.push(`tap ${text}`)
+      if (new RegExp(text).test(TIP)) tipUp = false
+    }
+    m.launchApp = async () => {}
+    await openMobileBrowser('web-chrome-android', async () => m, URL, QUICK)
+    expect(steps).includes('tap ^Get the best of Gemini.*')
+    expect(tipUp).equals(false)
+  })
 })
 
 describe('signing in on a phone browser', function () {
