@@ -88,6 +88,8 @@ export function loopbackOrigin(config: {
 export interface ApiCallOptions {
   fetch?: typeof fetch
   deadlineMs?: number
+  /** For trusted server-side checks which consume the reply without forwarding it to the model. */
+  completeResponse?: boolean
 }
 
 /**
@@ -154,9 +156,12 @@ export async function apiCall(
         truncated: false
       }
     }
+    const text = await response.text()
     const answer: ApiAnswer = {
       status: response.status,
-      ...cut(await response.text())
+      ...(options.completeResponse === true
+        ? { body: text, truncated: false }
+        : cut(text))
     }
     if (
       response.status === 429 &&

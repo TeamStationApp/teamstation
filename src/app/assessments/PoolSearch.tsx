@@ -2,115 +2,232 @@ import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { ScrollView, Text, View } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
-import type {
-  PoolCandidate,
-  PoolCandidatePage
-} from '../../common/assessmentEnrollment'
-import { emptyPlayerForm, playerFormError } from '../../common/playerForm'
-import { asPublicGroup, type PublicGroup } from '../../common/publicGroups'
-import { Button, ListCard, ListRow } from '../components'
-import { Badge } from '../components/Badge'
+import type { PoolCandidate } from '../../common/assessmentEnrollment'
+import type { DraftTeamCandidate } from '../../common/leagueDrafts'
+import { SEARCH_TEXT_MAX, type SearchResult } from '../../common/search/types'
+import type { SearchSocketStatus } from '../../common/searchSocket'
+import { ActionButton, Button } from '../components'
 import { CancelAction } from '../components/CancelAction'
-import { ChoiceScene } from '../components/ChoiceScene'
-import { GroupSearchCard } from '../components/GroupSearchCard'
-import { PickerDialog } from '../components/PickerDialog'
-import { PlayerForm } from '../components/PlayerForm'
+import { DialogStack, PickerDialog } from '../components/PickerDialog'
 import { SearchField } from '../components/SearchField'
-import { TextField } from '../components/TextField'
+import { SearchResultRow } from '../components/SearchResultRow'
+import { useSearchSocket } from '../hooks/searchSocketFactory'
 import { CANDIDATE_DEBOUNCE_MS } from '../hooks/useRosterCandidates'
 import { randomUuid } from '../stream/randomUuid'
 import { useTheme } from '../theme/ThemeContext'
 import { UmpireHeading, useUmpireStyles } from '../umpires/shared'
+import {
+  type NewLeaguePlayer,
+  PlayerRegistrationDialog
+} from './PlayerRegistrationDialog'
 import { useLeagueSearchField } from './useLeagueSearchField'
 
-type GroupChoice = Pick<PublicGroup, 'id' | 'name'>
 type Role = 'player' | 'assessor' | 'team'
-interface Name {
-  firstName: string
-  lastName: string
+
+/** A person or team the screen adds or removes. */
+export interface PoolChoice {
+  id: string
+  name: string
 }
+
+/** What Done applies: those switched on here, and those switched off. */
+export interface PoolChanges {
+  added: PoolChoice[]
+  removed: PoolChoice[]
+  /** Of those removed, the ones a warning named and the user confirmed. */
+  confirmed: PoolChoice[]
+}
+
+/** The confirmation Done asks for before it removes. */
+export interface RemovalWarning {
+  title: string
+  message: string
+  /** Those it warns about, handed on as confirmed once it is accepted. */
+  choices: PoolChoice[]
+}
+
 interface Props {
   client: TeamStationClient
   leagueId: string
   seasonId?: string
   role: Role
-  selectedIds: readonly string[]
+  /** Those already added, listed with their switch on. */
+  selected: readonly PoolChoice[]
+  /** Whether one already added may be switched off here. */
+  removable?: boolean
+  /** Leaves the screen: after Done, or on Cancel. */
   onBack: () => void
-  onAdd: (item: PoolCandidate) => Promise<void>
-  onCreate?: (name: Name, operationId: string) => Promise<void>
-  onBulk?: (items: PoolCandidate[]) => Promise<void>
+  /** Applies the adds and removals switched here. */
+  onDone: (changes: PoolChanges) => Promise<void>
+  /** What to confirm before these removals, or null for nothing. */
+  confirmRemoval?: (removed: PoolChoice[]) => Promise<RemovalWarning | null>
+  onCreate?: (name: NewLeaguePlayer, operationId: string) => Promise<void>
 }
+
+/** A row of the list: the Search screen's result, and the choice it is. */
+interface Row {
+  result: SearchResult
+  choice: PoolChoice
+  label: string
+}
+
+/** A pool route's row: a draft team's carries what Search draws it with. */
+type Candidate = PoolCandidate &
+  Partial<Pick<DraftTeamCandidate, 'imageUrl' | 'cityLine' | 'associations'>>
+
+function rowOfCandidate(item: Candidate, role: Role): Row {
+  const associations = item.associations ?? item.sources.join(' · ')
+  return {
+    result:
+      role === 'team'
+        ? {
+            kind: 'team',
+            id: item.id,
+            name: item.name,
+            imageUrl: item.imageUrl ?? null,
+            cityLine: item.cityLine ?? null,
+            associations,
+            follow: null
+          }
+        : {
+            kind: 'person',
+            userId: item.id,
+            name: item.name,
+            avatarUrl: null,
+            associations
+          },
+    choice: { id: item.id, name: item.name },
+    label: [
+      item.name,
+      ...(item.associations == null
+        ? item.sources
+        : [item.associations].filter(line => line !== ''))
+    ].join(', ')
+  }
+}
+
+function rowOfResult(result: SearchResult): Row[] {
+  if (result.kind !== 'person') return []
+  return [
+    {
+      result,
+      choice: { id: result.userId, name: result.name },
+      label: [result.name, result.associations]
+        .filter(line => line !== '')
+        .join(', ')
+    }
+  ]
+}
+
+/**
+ * Adds league players, assessors or draft teams, and takes them off again.
+ *
+ * People are found by the Search screen's engine, over its socket, among
+ * those associated with the league (`forLeague`, `leagueRole`), and drawn
+ * with its own `SearchResultRow`; teams, and people where the app has no
+ * socket, come from the pool routes. With the field empty the engine finds
+ * nobody, so those already added (and any switched here) are listed.
+ *
+ * Each row's switch, in the chevron's place, starts on for one already added.
+ * Flipping it only stages an add or a removal, kept across searches; Done
+ * applies them all (after `confirmRemoval`'s warning, when it gives one), and
+ * Cancel leaves with nothing written.
+ */
 export function PoolSearch({
   client,
   leagueId,
   seasonId,
   role,
-  selectedIds,
+  selected,
+  removable = true,
   onBack,
-  onAdd,
-  onCreate,
-  onBulk
+  onDone,
+  confirmRemoval,
+  onCreate
 }: Props): React.ReactElement {
   const s = useUmpireStyles()
   const theme = useTheme()
   const [query, setQuery] = useState('')
-  const [team, setTeam] = useState<GroupChoice | null>(null)
-  const [season, setSeason] = useState<GroupChoice | null>(null)
-  const [division, setDivision] = useState('')
-  const [select, setSelect] = useState<'team' | 'season' | 'division' | null>(
-    null
-  )
-  const [groups, setGroups] = useState<GroupChoice[]>([])
-  const [items, setItems] = useState<PoolCandidate[]>([])
+  const [createdCount, setCreatedCount] = useState(0)
+  // Each switch flipped here, by id, until Done.
+  const [staged, setStaged] = useState<
+    ReadonlyMap<string, { choice: PoolChoice; on: boolean }>
+  >(new Map())
+  const [items, setItems] = useState<Candidate[]>([])
   const [next, setNext] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [creating, setCreating] = useState<string | null>(null)
-  const [form, setForm] = useState(emptyPlayerForm)
+  const [warning, setWarning] = useState<{
+    warning: RemovalWarning
+    changes: PoolChanges
+  } | null>(null)
   const working = useRef(false)
-  const [review, setReview] = useState<PoolCandidate[] | null>(null)
   const generation = useRef(0)
-  const fetchPage = useCallback(
-    async (after?: string): Promise<PoolCandidatePage> => {
-      const params = new URLSearchParams({ q: query, limit: '50' })
-      if (after != null) params.set('after', after)
-      if (role === 'team')
-        return await client.assessments.teams(leagueId, seasonId!, params)
-      if (team != null) params.set('sourceTeam', team.id)
-      if (season != null) params.set('sourceSeason', season.id)
-      if (division.trim() !== '') params.set('sourceDivision', division.trim())
-      return await client.assessments.search(leagueId, role, params)
-    },
-    [client, leagueId, seasonId, query, role, team, season, division]
-  )
+  const text = query.trim().slice(0, SEARCH_TEXT_MAX)
+  const socket = useSearchSocket(client)
+  // Undefined while it is being made: nothing is asked yet.
+  const peopleSocket = role === 'team' ? null : socket
+  const viaHttp = peopleSocket === null
+  const [status, setStatus] = useState<SearchSocketStatus>('connecting')
+  const [answer, setAnswer] = useState<{
+    text: string
+    results: SearchResult[]
+  }>()
+  // The latest ask: its seq, and the text it asked.
+  const asked = useRef({ seq: 0, text: '' })
   const fail = (e: unknown): void => {
     setError(e instanceof Error ? e.message : 'Could not complete the request.')
   }
   useEffect(() => {
-    if (select !== 'team' && select !== 'season') return
-    let live = true
-    setGroups([])
-    const choices =
-      select === 'team'
-        ? client.assessments.priorTeams(leagueId)
-        : client
-            .group({ kind: 'league', id: leagueId })
-            .then(g => g.children.filter(c => c.kind === 'season'))
-    choices
-      .then(found => {
-        if (live) setGroups(found)
+    if (peopleSocket == null) return
+    setStatus(peopleSocket.status)
+    const stops = [
+      peopleSocket.onStatus(nextStatus => {
+        setStatus(nextStatus)
+        // The server no longer takes the session: told as a REST 401 is.
+        if (nextStatus === 'unauthorized') client.onSessionRefused?.()
+      }),
+      peopleSocket.onResults(results => {
+        // Only the latest ask is answered: one resent after a reconnect too.
+        asked.current = { ...asked.current, seq: results.seq }
+        setAnswer({ text: asked.current.text, results: results.results })
+        setError('')
+      }),
+      peopleSocket.onError(refused => {
+        setError(refused.message)
       })
-      .catch((e: unknown) => {
-        if (live) {
-          setSelect(null)
-          fail(e)
-        }
-      })
+    ]
     return () => {
-      live = false
+      for (const stop of stops) stop()
     }
-  }, [client, leagueId, select])
+  }, [peopleSocket, client])
   useEffect(() => {
+    if (peopleSocket == null || text === '') return
+    const seq = peopleSocket.search({
+      text,
+      location: null,
+      mode: 'people',
+      forLeague: leagueId,
+      leagueRole: role === 'assessor' ? 'assessor' : 'player'
+    })
+    asked.current = { seq, text }
+    setError('')
+  }, [peopleSocket, text, leagueId, role, createdCount])
+  const fetchPage = useCallback(
+    async (
+      after?: string
+    ): Promise<{ items: Candidate[]; nextCursor: string | null }> => {
+      const params = new URLSearchParams({ q: text, limit: '50' })
+      if (after != null) params.set('after', after)
+      if (role === 'team')
+        return await client.drafts.teams(leagueId, seasonId!, params)
+      return await client.assessments.search(leagueId, role, params)
+    },
+    [client, leagueId, seasonId, text, role]
+  )
+  useEffect(() => {
+    if (!viaHttp) return
     const id = ++generation.current
     setItems([])
     setNext(null)
@@ -128,13 +245,13 @@ export function PoolSearch({
             if (id === generation.current) fail(e)
           })
       },
-      query.trim() === '' ? 0 : CANDIDATE_DEBOUNCE_MS
+      text === '' ? 0 : CANDIDATE_DEBOUNCE_MS
     )
     return () => {
       generation.current++
       clearTimeout(timer)
     }
-  }, [fetchPage, query])
+  }, [viaHttp, fetchPage, text, createdCount])
   const act = (work: () => Promise<void>): void => {
     if (working.current) return
     working.current = true
@@ -147,7 +264,6 @@ export function PoolSearch({
         setBusy(false)
       })
   }
-  const selected = new Set(selectedIds)
   const more = async (): Promise<void> => {
     if (next == null) return
     const id = generation.current
@@ -157,17 +273,54 @@ export function PoolSearch({
       setNext(page.nextCursor)
     }
   }
-  const all = async (): Promise<void> => {
-    const id = generation.current
-    const found = [...items]
-    let cursor = next
-    while (cursor != null) {
-      const page = await fetchPage(cursor)
-      if (id !== generation.current) return
-      found.push(...page.items)
-      cursor = page.nextCursor
-    }
-    setReview(found.filter(r => !selected.has(r.id)))
+  const added = new Set(selected.map(choice => choice.id))
+  const isOn = (id: string): boolean => staged.get(id)?.on ?? added.has(id)
+  const flip = (choice: PoolChoice, on: boolean): void => {
+    setStaged(old => new Map(old).set(choice.id, { choice, on }))
+  }
+  const answered = answer?.text === text
+  const found = viaHttp
+    ? items.map(item => rowOfCandidate(item, role))
+    : answered
+      ? answer.results.flatMap(rowOfResult)
+      : []
+  // With the field empty, those already added, and those switched here,
+  // come first.
+  const listed = new Set(found.map(row => row.choice.id))
+  const kept = new Map<string, PoolChoice>()
+  if (text === '')
+    for (const choice of [
+      ...selected,
+      ...[...staged.values()].map(change => change.choice)
+    ])
+      if (!listed.has(choice.id)) kept.set(choice.id, choice)
+  const rows = [
+    ...[...kept.values()].map(choice =>
+      rowOfCandidate({ ...choice, sources: [] }, role)
+    ),
+    ...found
+  ]
+  const apply = async (changes: PoolChanges): Promise<void> => {
+    await onDone(changes)
+    onBack()
+  }
+  const done = (): void => {
+    act(async () => {
+      const changes: PoolChanges = { added: [], removed: [], confirmed: [] }
+      for (const { choice, on } of staged.values())
+        if (on !== added.has(choice.id))
+          (on ? changes.added : changes.removed).push(choice)
+      if (changes.added.length === 0 && changes.removed.length === 0) {
+        onBack()
+        return
+      }
+      const warn =
+        changes.removed.length === 0 || confirmRemoval == null
+          ? null
+          : await confirmRemoval(changes.removed)
+      if (warn != null) setWarning({ warning: warn, changes })
+      else await apply(changes)
+    })
   }
   const search = useLeagueSearchField(
     <SearchField
@@ -184,52 +337,40 @@ export function PoolSearch({
       onChangeText={setQuery}
     />
   )
-  const filters =
-    role === 'player' &&
-    (team != null ||
-      season != null ||
-      division.trim() !== '' ||
-      query.trim() !== '')
   const title =
     role === 'team'
       ? 'Add teams'
       : role === 'assessor'
         ? 'Add assessors'
         : 'Add players'
+  const offline = peopleSocket != null && status === 'offline'
   return (
     <View style={{ flex: 1, gap: theme.rem(0.45) }}>
-      <View style={s.row}>
-        <Button compact kind="text" label="Done" onPress={onBack} />
-        <UmpireHeading>{title}</UmpireHeading>
+      <View
+        style={{
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: theme.rem(0.5)
+        }}
+      >
+        <View style={{ flex: 1 }}>
+          <UmpireHeading>{title}</UmpireHeading>
+        </View>
+        <Button
+          compact
+          kind="text"
+          label="Cancel"
+          textColor={theme.dangerColor}
+          disabled={busy}
+          onPress={onBack}
+        />
+        <ActionButton compact label="Done" busy={busy} onPress={done} />
       </View>
       {search.inline}
-      {role === 'player' && (
-        <View style={s.row}>
-          <Button
-            compact
-            kind="secondary"
-            label={team?.name ?? 'Prior team'}
-            onPress={() => {
-              setSelect('team')
-            }}
-          />
-          <Button
-            compact
-            kind="secondary"
-            label={season?.name ?? 'Prior season'}
-            onPress={() => {
-              setSelect('season')
-            }}
-          />
-          <Button
-            compact
-            kind="secondary"
-            label={division === '' ? 'Division' : division}
-            onPress={() => {
-              setSelect('division')
-            }}
-          />
-        </View>
+      {offline && text !== '' && (
+        <Text accessibilityRole="alert" style={s.hint}>
+          Search needs a connection.
+        </Text>
       )}
       {error !== '' && (
         <Text accessibilityRole="alert" style={s.error}>
@@ -242,51 +383,26 @@ export function PoolSearch({
         keyboardShouldPersistTaps="handled"
         style={{ flex: 1 }}
       >
-        {role === 'team' ? (
-          <View style={{ gap: theme.rem(theme.spaceSmRem) }}>
-            {items.map(item => (
-              <GroupSearchCard
-                key={item.id}
-                group={asPublicGroup({
-                  kind: 'team',
-                  id: item.id,
-                  name: item.name,
-                  leagueId,
-                  parentNames: item.sources
-                })}
-                accessibilityLabel={[item.name, ...item.sources].join(', ')}
-                disabled={busy || selected.has(item.id)}
-                action={
-                  selected.has(item.id) ? (
-                    <Badge label="Added" compact />
-                  ) : undefined
-                }
-                onPress={() => {
-                  act(async () => {
-                    await onAdd(item)
-                  })
-                }}
-              />
-            ))}
-          </View>
-        ) : (
-          <ListCard>
-            {items.map(item => (
-              <ListRow
-                key={item.id}
-                title={item.name}
-                subtitle={item.sources.join(' · ')}
-                badgeLabel={selected.has(item.id) ? 'Added' : undefined}
-                disabled={busy || selected.has(item.id)}
-                onPress={() => {
-                  act(async () => {
-                    await onAdd(item)
-                  })
-                }}
-              />
-            ))}
-          </ListCard>
+        {answered && text !== '' && found.length === 0 && error === '' && (
+          <Text style={s.hint}>Nothing matches.</Text>
         )}
+        <View style={{ gap: theme.rem(theme.spaceSmRem) }}>
+          {rows.map(row => (
+            <SearchResultRow
+              key={row.choice.id}
+              result={row.result}
+              accessibilityLabel={row.label}
+              toggle={{
+                value: isOn(row.choice.id),
+                accessibilityLabel: 'Add ' + row.choice.name,
+                disabled: busy || (!removable && added.has(row.choice.id)),
+                onValueChange: on => {
+                  flip(row.choice, on)
+                }
+              }}
+            />
+          ))}
+        </View>
         {next != null && (
           <Button
             kind="text"
@@ -297,22 +413,13 @@ export function PoolSearch({
             }}
           />
         )}
-        {filters && onBulk != null && items.length > 0 && (
-          <Button
-            label="Review all matching players"
-            kind="secondary"
-            busy={busy}
-            onPress={() => {
-              act(all)
-            }}
-          />
-        )}
         {role === 'player' && onCreate != null && (
           <Button
             kind="text"
             label="Create player"
+            disabled={busy}
             onPress={() => {
-              setForm(emptyPlayerForm())
+              setError('')
               setCreating(randomUuid())
             }}
           />
@@ -320,125 +427,55 @@ export function PoolSearch({
         {search.clearance}
       </ScrollView>
       {search.dock}
-      {(select === 'team' || select === 'season') && (
-        <ChoiceScene
-          title={select === 'team' ? 'Prior team' : 'Prior season'}
-          onClose={() => {
-            setSelect(null)
-          }}
-          choices={[
-            {
-              id: 'all',
-              label: 'All',
-              selected: (select === 'team' ? team : season) == null,
-              onPress: () => {
-                select === 'team' ? setTeam(null) : setSeason(null)
-              }
-            },
-            ...groups.map(g => ({
-              id: 'group-' + g.id,
-              label: g.name,
-              selected: g.id === (select === 'team' ? team : season)?.id,
-              onPress: () => {
-                select === 'team' ? setTeam(g) : setSeason(g)
-              }
-            }))
-          ]}
-        />
-      )}
-      {select === 'division' && (
-        <PickerDialog
-          onClose={() => {
-            setSelect(null)
-          }}
-        >
-          <TextField
-            label="Division"
-            value={division}
-            onChangeText={setDivision}
-          />
-          <Button
-            label="Done"
-            onPress={() => {
-              setSelect(null)
-            }}
-          />
-        </PickerDialog>
-      )}
-      {creating != null && (
-        <PickerDialog
+      {creating != null && onCreate != null && (
+        <PlayerRegistrationDialog
+          kind="create"
+          busy={busy}
+          error={error}
           onClose={() => {
             setCreating(null)
+            setError('')
           }}
-        >
-          <UmpireHeading>Create player</UmpireHeading>
-          <PlayerForm
-            value={form}
-            onChange={setForm}
-            fields={{
-              name: 'edit',
-              hands: 'hidden',
-              jersey: false,
-              positions: false
-            }}
-          />
-          {error !== '' && <Text style={s.error}>{error}</Text>}
-          <Button
-            label="Add to pool"
-            disabled={playerFormError(form, { nameRequired: true }) != null}
-            busy={busy}
-            onPress={() => {
-              act(async () => {
-                await onCreate?.(
-                  {
-                    firstName: form.firstName,
-                    lastName: form.lastName
-                  },
-                  creating
-                )
-                setCreating(null)
-              })
-            }}
-          />
-          <CancelAction
-            onPress={() => {
+          onCreate={player => {
+            act(async () => {
+              await onCreate(player, creating)
               setCreating(null)
-            }}
-          />
-        </PickerDialog>
+              setCreatedCount(count => count + 1)
+            })
+          }}
+        />
       )}
-      {review != null && (
+      {warning != null && (
         <PickerDialog
           onClose={() => {
-            if (!working.current) setReview(null)
+            if (!working.current) setWarning(null)
           }}
         >
-          <UmpireHeading>Review {review.length} players</UmpireHeading>
-          {review.map(r => (
-            <ListRow
-              key={r.id}
-              title={r.name}
-              subtitle={r.sources.join(' · ')}
+          <DialogStack>
+            <UmpireHeading>{warning.warning.title}</UmpireHeading>
+            <Text style={s.text}>{warning.warning.message}</Text>
+            {error !== '' && <Text style={s.error}>{error}</Text>}
+            <Button
+              label="Remove"
+              color={theme.dangerColor}
+              busy={busy}
+              onPress={() => {
+                act(async () => {
+                  await apply({
+                    ...warning.changes,
+                    confirmed: warning.warning.choices
+                  })
+                })
+              }}
             />
-          ))}
-          {error !== '' && <Text style={s.error}>{error}</Text>}
-          <Button
-            label="Add selected players"
-            busy={busy}
-            disabled={review.length === 0}
-            onPress={() => {
-              act(async () => {
-                await onBulk?.(review)
-                setReview(null)
-              })
-            }}
-          />
-          <CancelAction
-            disabled={busy}
-            onPress={() => {
-              if (!working.current) setReview(null)
-            }}
-          />
+            <CancelAction
+              destructivePrimary
+              disabled={busy}
+              onPress={() => {
+                setWarning(null)
+              }}
+            />
+          </DialogStack>
         </PickerDialog>
       )}
     </View>

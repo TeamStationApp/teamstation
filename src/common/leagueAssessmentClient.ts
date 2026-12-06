@@ -105,12 +105,14 @@ const reg = asObject({
   lastName: asString,
   number: nullableNumber,
   candidateId: asOptional(asString),
+  birthDate: asEither(asNull, asOptional(asString)),
   review: asString,
   matches: asArray(
     asObject({
       userId: asString,
       name: asString,
       enrolled: asBoolean,
+      sources: asOptional(asArray(asString)),
       number: nullableNumber
     })
   ),
@@ -180,7 +182,12 @@ export function leagueAssessmentClient(request: Request) {
       kind: 'players' | 'assessors',
       userId: string,
       remove: boolean,
-      data: { version: number; number?: number | null }
+      data: {
+        version: number
+        number?: number | null
+        /** Removing a player: also delete his saved readings and notes. */
+        discardEntries?: boolean
+      }
     ) =>
       await request(
         remove ? 'DELETE' : 'PUT',
@@ -189,9 +196,12 @@ export function leagueAssessmentClient(request: Request) {
         data
       ),
     number: async (league: string, id: string, expected: number) =>
-      await request('POST', record(league, id) + '/numbering', version, {
-        version: expected
-      }),
+      await request(
+        'POST',
+        record(league, id) + '/numbering',
+        asObject({ version: asNumber, numbered: asNumber }),
+        { version: expected }
+      ),
     entry: async (
       league: string,
       id: string,

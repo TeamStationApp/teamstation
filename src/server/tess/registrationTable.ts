@@ -1,9 +1,13 @@
+import { asRegistrationBirthDate } from '../../common/leagueAge'
+
 /** Read registration data for Tess without interpreting any cell as an instruction. */
 export type RegistrationFormat = 'csv' | 'tsv' | 'json' | 'markdown' | 'text'
 interface SourceRow {
   /** Starting source line, or the one-based index in a JSON array. */
   position: number
   cells: string[]
+  /** A JSON null was supplied for these columns. An absent or empty cell remains an omission. */
+  nullColumns?: string[]
 }
 
 const MAX_COLUMNS = 64
@@ -58,7 +62,14 @@ function jsonTable(input: string): SourceRow[] {
         if (cell == null) return ''
         return typeof cell === 'string' ? cell : JSON.stringify(cell)
       })
-      return checked({ position, cells })
+      const nullColumns = names.filter(
+        name => Object.hasOwn(record, name) && record[name] === null
+      )
+      return checked({
+        position,
+        cells,
+        ...(nullColumns.length > 0 && { nullColumns })
+      })
     })
   ]
 }
@@ -227,4 +238,73 @@ export function registrationPage(
     total: table.length,
     nextOffset: next < table.length ? next : null
   }
+}
+
+const months = [
+  'january',
+  'february',
+  'march',
+  'april',
+  'may',
+  'june',
+  'july',
+  'august',
+  'september',
+  'october',
+  'november',
+  'december'
+]
+
+/** Bring original upload cells to the API's civil-date contract without interpreting dates in a locale. */
+export function mappedBirthDate(
+  input: unknown,
+  order?: 'MDY' | 'DMY'
+): string | null | undefined {
+  if (input === undefined || (typeof input === 'string' && input.trim() === ''))
+    return undefined
+  if (typeof input !== 'string') return asRegistrationBirthDate(input)
+  const text = input.trim()
+  const civil = (year: string, month: number, day: number): string | null =>
+    asRegistrationBirthDate(
+      year +
+        '-' +
+        String(month).padStart(2, '0') +
+        '-' +
+        String(day).padStart(2, '0')
+    )
+  if (/^\d{4}-\d{2}-\d{2}$/.test(text)) return asRegistrationBirthDate(text)
+  const numeric = /^(\d{1,2})([/.-])(\d{1,2})\2(\d{4})$/.exec(text)
+  if (numeric != null) {
+    const first = Number(numeric[1])
+    const second = Number(numeric[3])
+    if (
+      order == null &&
+      first !== second &&
+      first >= 1 &&
+      second >= 1 &&
+      first <= 12 &&
+      second <= 12
+    )
+      throw Error(
+        'Ask the organizer whether the source dates are month/day/year (MDY) or day/month/year (DMY) before proposing a registration.'
+      )
+    const dayFirst = order === 'DMY' || (order == null && first > 12)
+    return civil(
+      numeric[4],
+      dayFirst ? second : first,
+      dayFirst ? first : second
+    )
+  }
+  const named =
+    /^([a-z]+)\.? +([0-9]{1,2}),? +(\d{4})$/i.exec(text) ??
+    /^(\d{1,2}) +([a-z]+)\.? +(\d{4})$/i.exec(text)
+  if (named != null) {
+    const monthFirst = /^[a-z]/i.test(named[1])
+    const word = named[monthFirst ? 1 : 2].toLowerCase()
+    const month = months.findIndex(m => m === word || m.slice(0, 3) === word)
+    return civil(named[3], month + 1, Number(named[monthFirst ? 2 : 1]))
+  }
+  throw Error(
+    'Ask for a complete birth date with a four-digit year, such as YYYY-MM-DD.'
+  )
 }
