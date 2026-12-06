@@ -20,6 +20,11 @@ export interface PagedListProps<T> {
   header?: Part
   footer?: Part
   empty?: Part
+  /**
+   * Drawn between rows (Legend List's `ItemSeparatorComponent`), never after
+   * the last line of them, so a list's spacing ends at its last row.
+   */
+  separator?: React.ComponentType<{ leadingItem: T }>
   /** A row's height before it has been measured. */
   estimatedItemSize: number
   /** Rows kept drawn wherever the page is. */

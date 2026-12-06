@@ -1047,7 +1047,7 @@ const COLUMN_REM = 6.75
 const COLUMN_GAP_REM = 0.375
 
 const getStyles = cacheStyles((theme: Theme) => ({
-  page: { gap: theme.rem(1), paddingBottom: theme.rem(6) },
+  page: { gap: theme.rem(1) },
   section: { gap: theme.rem(0.5) },
   headerHandoff: {
     flexDirection: 'row' as const,

@@ -15,6 +15,21 @@ export function floatingNavBottom(
   return marginPx + insetBottom
 }
 
+/**
+ * How far above the window's bottom the floating bar's top stands: the bar's
+ * height, `navHeight` (its full height, which a compact bar stays within),
+ * over the distance content keeps from the window's bottom.
+ */
+export function navBarTop(
+  platform: string,
+  navHeight: number,
+  marginPx: number,
+  insetBottom: number,
+  bannerPx = 0
+): number {
+  return navHeight + navContentBottom(platform, marginPx, insetBottom, bannerPx)
+}
+
 /** Scrolling content preserves its outer margin above a banner on Android and web. */
 export function navContentBottom(
   platform: string,

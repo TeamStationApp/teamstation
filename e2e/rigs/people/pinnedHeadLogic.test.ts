@@ -3,11 +3,17 @@ import { describe, it } from 'mocha'
 
 import {
   anchoredUnder,
+  atOrPastEnd,
+  barScale,
+  type Bounds,
+  cardOf,
   centre,
   deviceLayout,
   dragLine,
+  END_MARGIN,
   feedPairs,
   flatten,
+  gapAbove,
   type HierarchyNode,
   highlightMarks,
   inside,
@@ -76,19 +82,20 @@ describe('pinned head logic', function () {
 
   it('reads a phone page at its end, and the room under its last row', function () {
     // The finished season on a cloud Pixel: opened at its own end, the card
-    // showing, @ Marlins resting 126 px above the capsule.
+    // showing, @ Marlins resting one card margin (16 pt, 42 px) above the
+    // capsule.
     const opened = {
       card: box(520, 40),
       pill: box(665, 95),
       rows: { '@ Comets': box(785, 375), '@ Marlins': box(1630, 387) },
       rowTexts: []
     }
-    const same = phonePageEnd(opened, opened, 2143, 2.625, 5)
+    const same = phonePageEnd(opened, opened, 2059, 2.625, 5)
     expect(same).deep.equals({ atEnd: true, spacer: 0 })
     // The same rows with room added under them.
-    // 2643 − 2017 − 64 × 2.625.
-    expect(phonePageEnd(opened, opened, 2643, 2.625, 5).spacer).to.be.closeTo(
-      458,
+    // 2559 − 2017 − 16 × 2.625.
+    expect(phonePageEnd(opened, opened, 2559, 2.625, 5).spacer).to.be.closeTo(
+      500,
       0.001
     )
     const rose = { ...opened, rows: { '@ Marlins': box(1500, 387) } }
@@ -108,6 +115,61 @@ describe('pinned head logic', function () {
     })
     const noCards = { ...opened, card: undefined }
     expect(phonePageEnd(noCards, noCards, 2143, 2.625, 5).atEnd).equals(true)
+  })
+
+  it('keeps one card margin between a page’s last row and the nav bar', function () {
+    expect(END_MARGIN).equals(16)
+  })
+
+  it('reads a phone’s real scale from the capsule it draws, 62 points tall', function () {
+    // A Galaxy S23 with display zoom: 3 px a point, not its width's 2.625.
+    expect(
+      barScale([{ id: 'tab-bar-capsule', bounds: box(1947, 186) }])
+    ).equals(3)
+    // iOS draws its own tab bar, in points.
+    expect(barScale([{ id: 'Tab Bar', bounds: box(769, 83) }])).equals(
+      undefined
+    )
+    expect(barScale([])).equals(undefined)
+  })
+
+  it('finds the card a row’s words sit in, as an iPhone lists them', function () {
+    // An iPhone names a game by its pressable, inside the card's padding.
+    const nodes = [
+      { id: 'scheduleGame', bounds: box(461, 139, 16, 361) },
+      { id: 'scheduleGame', bounds: box(614, 139, 16, 361) },
+      { text: '@ Marlins', bounds: box(631, 60, 101, 259) }
+    ]
+    expect(cardOf(nodes, box(631, 60, 101, 259))).deep.equals(
+      box(614, 139, 16, 361)
+    )
+    expect(cardOf(nodes, box(10, 20))).equals(undefined)
+    expect(cardOf(nodes, undefined)).equals(undefined)
+  })
+
+  it('reads the room under a page’s last card when it is given the cards', function () {
+    const layout = {
+      card: undefined,
+      pill: box(100, 48),
+      rows: { '@ Marlins': box(631, 60, 101, 259) },
+      rowTexts: []
+    }
+    // The words end 78 points above the bar, their card 16: no spacer.
+    expect(
+      phonePageEnd(layout, layout, 769, 1, 2, [box(614, 139, 16, 361)]).spacer
+    ).equals(0)
+    expect(phonePageEnd(layout, layout, 769, 1, 2).spacer).equals(62)
+    // Under iOS's compact bar, reported ten points lower, the margin is 26.
+    expect(
+      phonePageEnd(layout, layout, 779, 1, 2, [box(614, 139, 16, 361)], 26)
+        .spacer
+    ).equals(0)
+  })
+
+  it('measures the gap from a row’s bottom to the nav bar in points', function () {
+    expect(gapAbove(1947, box(1361, 538), 3)).equals(16)
+    expect(gapAbove(769, box(584, 169), 1)).equals(16)
+    expect(gapAbove(769, undefined, 1)).equals(undefined)
   })
 
   it('sees rows rise only when a row in both reads moved up', function () {
@@ -236,6 +298,27 @@ describe('pinned head logic', function () {
       feedPairs('Falcons\nlong gap here\n@ Mudcats', 'Falcons', 'Mudcats')
     ).equals(false)
     expect(feedPairs('Mudcats\n@ Pelicans', 'Mudcats', 'Pelicans')).equals(true)
+  })
+
+  it('lets a finished season defer only with its last game at, or below, the page’s end', function () {
+    const card = (top: number, bottom: number): Bounds => ({
+      x: 16,
+      y: top,
+      width: 361,
+      height: bottom - top
+    })
+    // An iPhone after a slow drag: the last game's card one card margin
+    // over the bar at 769, or still under it on its way.
+    expect(atOrPastEnd(card(600, 753), 769, 1, 16, 2)).equals(true)
+    expect(atOrPastEnd(card(700, 800), 769, 1, 16, 2)).equals(true)
+    // Under iOS's compact bar the end's gap reads 26.
+    expect(atOrPastEnd(card(600, 753), 779, 1, 26, 2)).equals(true)
+    // An Android phone drawing 3 units a point.
+    expect(atOrPastEnd(card(1440, 1899), 1947, 3, 16, 2)).equals(true)
+    // The last game stopped mid-screen, room under it: its anchor never ran.
+    expect(atOrPastEnd(card(350, 500), 769, 1, 16, 2)).equals(false)
+    expect(atOrPastEnd(card(1000, 1500), 1947, 3, 16, 2)).equals(false)
+    expect(atOrPastEnd(undefined, 769, 1, 16, 2)).equals(false)
   })
 
   it('opens a season’s team by its path', function () {

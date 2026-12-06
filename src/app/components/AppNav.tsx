@@ -25,7 +25,6 @@ export interface NavTab {
 export type NavMode = 'floating' | 'header'
 export const FLOATING_BOTTOM_REM = NAV_BOTTOM_GAP / 16
 export const FLOATING_HEIGHT_REM = NAV_HEIGHT / 16
-export const NAV_CLEARANCE_REM = FLOATING_BOTTOM_REM + FLOATING_HEIGHT_REM + 2
 
 export interface AppNavProps {
   selected: NavTabId

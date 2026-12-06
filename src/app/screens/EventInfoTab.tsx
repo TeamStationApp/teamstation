@@ -498,8 +498,7 @@ export function EventInfoTab({
 const getStyles = cacheStyles((theme: Theme) => ({
   section: {
     gap: theme.rem(1),
-    width: '100%',
-    paddingBottom: theme.rem(6)
+    width: '100%'
   },
   detail: {
     fontFamily: theme.regularTextFont,

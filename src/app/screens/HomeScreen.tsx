@@ -461,13 +461,17 @@ export function HomeScreen(props: HomeScreenProps): React.ReactElement {
       'Create a season or tournament with a game schedule for selected teams. A season is a time-scoped duration of games such as Spring 2027, Fall 2026, or 2026 Labor Day Classic. Seasons can be standalone or managed by a league.',
     team: 'A team is a collection of coaches, staff, and players that can stand alone, be added to a season, and be managed by staff of the team, its parent seasons, or its parent league.'
   }
-  const creationCards = (kinds: readonly GroupKind[]): React.ReactElement => (
+  // The cards keep their room from whatever Home draws after them.
+  const creationCards = (
+    kinds: readonly GroupKind[],
+    followed: boolean
+  ): React.ReactElement => (
     <View
       style={{
         flexDirection: 'row',
         flexWrap: 'wrap',
         gap: 16,
-        marginBottom: 20
+        marginBottom: followed ? 20 : 0
       }}
     >
       {kinds.map(kind => (
@@ -481,318 +485,324 @@ export function HomeScreen(props: HomeScreenProps): React.ReactElement {
       ))}
     </View>
   )
-  return (
-    <Screen>
-      {error != null && <Text style={styles.error}>{error}</Text>}
-      {recentError != null && <Text style={styles.error}>{recentError}</Text>}
-      {showEmptyHero && creationCards(missingKinds)}
-      {live.length > 0 && !offline && (
-        <View style={styles.section}>
-          <SectionHeader title="Live now" />
-          <Card style={styles.gameCard}>
-            <View style={styles.livePoster}>
-              <LivePill />
-              <VideoPoster
-                size="hero"
-                videoUrl={shown ? liveUrl : undefined}
-                // From where the game is now, as every live viewer plays it.
-                live
-                onVideoGone={() => {
-                  // The player has given up on that address. Forgetting which
-                  // game it belonged to is all it takes: the next look asks
-                  // for a fresh one, which is what a server restarted mid-game
-                  // leaves everybody needing.
-                  playing.current = undefined
-                  setLiveUrl(undefined)
-                }}
-              />
-            </View>
-            <Text style={styles.gameMeta}>
-              {live[0].awayTeamName} at {live[0].homeTeamName}
-              {live[0].startedAt == null
-                ? ''
-                : ` · started ${startedAtLabel(live[0].startedAt)}`}
-              {live[0].angles > 1 ? ` · ${live[0].angles} cameras` : ''}
-            </Text>
-            <Button
-              label="Watch live"
-              icon="play_arrow"
-              onPress={() => {
-                onOpenGame(live[0].gameId, liveTitle(live[0]), {
-                  autoPlay: true
-                })
+  // What Home draws below the hero, in order. The hero keeps its room from
+  // the first of them; with none, it is the page's last card and ends it.
+  const sections = [
+    live.length > 0 && !offline && (
+      <View key="live" style={styles.section}>
+        <SectionHeader title="Live now" />
+        <Card style={styles.gameCard}>
+          <View style={styles.livePoster}>
+            <LivePill />
+            <VideoPoster
+              size="hero"
+              videoUrl={shown ? liveUrl : undefined}
+              // From where the game is now, as every live viewer plays it.
+              live
+              onVideoGone={() => {
+                // The player has given up on that address. Forgetting which
+                // game it belonged to is all it takes: the next look asks
+                // for a fresh one, which is what a server restarted mid-game
+                // leaves everybody needing.
+                playing.current = undefined
+                setLiveUrl(undefined)
               }}
             />
-          </Card>
+          </View>
+          <Text style={styles.gameMeta}>
+            {live[0].awayTeamName} at {live[0].homeTeamName}
+            {live[0].startedAt == null
+              ? ''
+              : ` · started ${startedAtLabel(live[0].startedAt)}`}
+            {live[0].angles > 1 ? ` · ${live[0].angles} cameras` : ''}
+          </Text>
+          <Button
+            label="Watch live"
+            icon="play_arrow"
+            onPress={() => {
+              onOpenGame(live[0].gameId, liveTitle(live[0]), {
+                autoPlay: true
+              })
+            }}
+          />
+        </Card>
 
-          {/*
+        {/*
             Two games at once is rare and it does happen — a family with a
             child on each of two teams, on a Saturday. The first plays in the
             card; the rest are rows, because two streams playing at once on one
             screen is nobody's idea of a home page.
           */}
-          {live.slice(1).map(game => (
-            <ListCard key={game.videoId}>
-              <ListRow
-                title={liveTitle(game)}
-                subtitle={[
-                  game.startedAt == null
-                    ? undefined
-                    : `started ${startedAtLabel(game.startedAt)}`,
-                  game.angles > 1 ? `${game.angles} cameras` : undefined
-                ]
-                  .filter(part => part != null)
-                  .join(' · ')}
-                group={{
-                  kind: 'team',
-                  id: game.homeTeamId,
-                  name: game.homeTeamName
-                }}
-                badgeLabel="live"
-                badgeTone="live"
-                onPress={() => {
-                  onOpenGame(game.gameId, liveTitle(game), { autoPlay: true })
-                }}
-              />
-            </ListCard>
-          ))}
-        </View>
-      )}
+        {live.slice(1).map(game => (
+          <ListCard key={game.videoId}>
+            <ListRow
+              title={liveTitle(game)}
+              subtitle={[
+                game.startedAt == null
+                  ? undefined
+                  : `started ${startedAtLabel(game.startedAt)}`,
+                game.angles > 1 ? `${game.angles} cameras` : undefined
+              ]
+                .filter(part => part != null)
+                .join(' · ')}
+              group={{
+                kind: 'team',
+                id: game.homeTeamId,
+                name: game.homeTeamName
+              }}
+              badgeLabel="live"
+              badgeTone="live"
+              onPress={() => {
+                onOpenGame(game.gameId, liveTitle(game), { autoPlay: true })
+              }}
+            />
+          </ListCard>
+        ))}
+      </View>
+    ),
 
-      {recent != null && (
-        <View style={styles.section}>
-          <SectionHeader title="Recent game" />
-          <Card style={styles.gameCard}>
-            {/*
+    recent != null && (
+      <View key="recent" style={styles.section}>
+        <SectionHeader title="Recent game" />
+        <Card style={styles.gameCard}>
+          {/*
               Over a picture the card has no line of its own for the date, so
               it sits above; drawn plainly, the card carries it, with the
               status on the same line at the right.
             */}
-            {recent.posterUrl != null && recent.posterUrl !== '' && (
-              <Text style={styles.gameMeta}>
-                {shortDate(recent.startAt)}
-                {recent.venue == null ? '' : ` · ${recent.venue}`}
-              </Text>
-            )}
-            <GameHeroCard
-              awayTeamId={recent.awayTeamId}
-              homeTeamId={recent.homeTeamId}
-              awayName={recent.awayTeamName}
-              homeName={recent.homeTeamName}
-              awayScore={recent.awayScore}
-              homeScore={recent.homeScore}
-              status={gameStatusLine(recent)}
-              pendingApproval={recent.pendingApproval}
-              live={recent.isGameLive === true}
-              date={shortDate(recent.startAt)}
-              venue={recent.venue ?? undefined}
-              winner={winnerOf(recent)}
+          {recent.posterUrl != null && recent.posterUrl !== '' && (
+            <Text style={styles.gameMeta}>
+              {shortDate(recent.startAt)}
+              {recent.venue == null ? '' : ` · ${recent.venue}`}
+            </Text>
+          )}
+          <GameHeroCard
+            awayTeamId={recent.awayTeamId}
+            homeTeamId={recent.homeTeamId}
+            awayName={recent.awayTeamName}
+            homeName={recent.homeTeamName}
+            awayScore={recent.awayScore}
+            homeScore={recent.homeScore}
+            status={gameStatusLine(recent)}
+            pendingApproval={recent.pendingApproval}
+            live={recent.isGameLive === true}
+            date={shortDate(recent.startAt)}
+            venue={recent.venue ?? undefined}
+            winner={winnerOf(recent)}
 
-              awayLogoUrl={recent.awayLogoUrl}
-              homeLogoUrl={recent.homeLogoUrl}
-              posterUrl={recent.posterUrl}
-              videoUrl={offline || !shown ? undefined : recentUrl}
-              videoLive={recentLive && !offline}
-            />
-            {/*
+            awayLogoUrl={recent.awayLogoUrl}
+            homeLogoUrl={recent.homeLogoUrl}
+            posterUrl={recent.posterUrl}
+            videoUrl={offline || !shown ? undefined : recentUrl}
+            videoLive={recentLive && !offline}
+          />
+          {/*
               Two buttons, not one. There was no way to reach a box score from
               this screen at all: a game that was scored and never filmed had
               nothing to press.
             */}
-            <View style={styles.actions}>
-              {recent.videoCount > 0 && offline && recent.isLive && (
-                <Text style={styles.muted}>{OFFLINE_UNPLAYABLE}</Text>
-              )}
-              {recent.videoCount > 0 && !(offline && recent.isLive) && (
-                <Button
-                  label="Watch"
-                  icon="play_arrow"
-                  style={styles.action}
-                  onPress={() => {
-                    onOpenGame(recent.id, matchup(recent), { autoPlay: true })
-                  }}
-                />
-              )}
-              {recentPublished && (
-                <Button
-                  label="Box Score"
-                  icon="format_list_bulleted"
-                  kind="secondary"
-                  style={styles.action}
-                  onPress={() => {
-                    onOpenGame(recent.id, matchup(recent), { tab: 'boxScore' })
-                  }}
-                />
-              )}
-              {recent.pendingApproval && recent.pendingRequestId != null && (
-                <Button
-                  label="Open game proposal"
-                  kind="secondary"
-                  style={styles.action}
-                  onPress={() => {
-                    onOpenGame(recent.id, matchup(recent), {
-                      pendingRequestId: recent.pendingRequestId
-                    })
-                  }}
-                />
-              )}
-            </View>
-          </Card>
-        </View>
-      )}
+          <View style={styles.actions}>
+            {recent.videoCount > 0 && offline && recent.isLive && (
+              <Text style={styles.muted}>{OFFLINE_UNPLAYABLE}</Text>
+            )}
+            {recent.videoCount > 0 && !(offline && recent.isLive) && (
+              <Button
+                label="Watch"
+                icon="play_arrow"
+                style={styles.action}
+                onPress={() => {
+                  onOpenGame(recent.id, matchup(recent), { autoPlay: true })
+                }}
+              />
+            )}
+            {recentPublished && (
+              <Button
+                label="Box Score"
+                icon="format_list_bulleted"
+                kind="secondary"
+                style={styles.action}
+                onPress={() => {
+                  onOpenGame(recent.id, matchup(recent), { tab: 'boxScore' })
+                }}
+              />
+            )}
+            {recent.pendingApproval && recent.pendingRequestId != null && (
+              <Button
+                label="Open game proposal"
+                kind="secondary"
+                style={styles.action}
+                onPress={() => {
+                  onOpenGame(recent.id, matchup(recent), {
+                    pendingRequestId: recent.pendingRequestId
+                  })
+                }}
+              />
+            )}
+          </View>
+        </Card>
+      </View>
+    ),
 
-      {players.length > 0 && (
-        <View style={styles.section}>
-          <SectionHeader title="Your Players" />
-          <ListCard>
-            {players.map(player => {
-              const name = player.shortName ?? String(player.userId)
-              return (
-                <ListRow
-                  key={player.userId}
-                  title={name}
-                  person={{
-                    userId: player.userId,
-                    uri: player.avatarUrl
-                  }}
-                  onPress={() => {
-                    props.onOpenPlayer?.(player.userId, name)
-                  }}
-                />
-              )
-            })}
-          </ListCard>
-        </View>
-      )}
-
-      {props.onOpenUmpireSchedule != null && (
-        <View style={styles.section}>
-          <SectionHeader title="Help Umpire" />
-          <ListCard>
-            <ListRow
-              title="Umpire Schedule"
-              leading={
-                <ButtonIcon>
-                  <UmpireMaskDrawing
-                    size={theme.rem(1.6)}
-                    color={theme.primaryTextColor}
-                  />
-                </ButtonIcon>
-              }
-              onPress={props.onOpenUmpireSchedule}
-            />
-          </ListCard>
-        </View>
-      )}
-
-      {counts.team > 0 && (
-        <View style={styles.section}>
-          <SectionHeader title="Your teams" actions={sectionActions('team')} />
-          <ListCard>
-            {teamWindow.rows.map(row => {
-              if (row.source === 'follow') {
-                return <View key={row.id}>{followedRow(row)}</View>
-              }
-              const team = row
-              return (
-                <ListRow
-                  key={team.id}
-                  title={team.name}
-                  subtitle={subtitleFor(team)}
-                  group={{
-                    kind: 'team',
-                    id: team.id,
-                    name: team.name,
-                    uri: team.logoUrl
-                  }}
-                  onPress={() => {
-                    onOpenTeam(team)
-                  }}
-                />
-              )
-            })}
-          </ListCard>
-          {listToggle('teams', teamWindow, () => {
-            toggleList('teams')
+    players.length > 0 && (
+      <View key="players" style={styles.section}>
+        <SectionHeader title="Your Players" />
+        <ListCard>
+          {players.map(player => {
+            const name = player.shortName ?? String(player.userId)
+            return (
+              <ListRow
+                key={player.userId}
+                title={name}
+                person={{
+                  userId: player.userId,
+                  uri: player.avatarUrl
+                }}
+                onPress={() => {
+                  props.onOpenPlayer?.(player.userId, name)
+                }}
+              />
+            )
           })}
-        </View>
-      )}
+        </ListCard>
+      </View>
+    ),
 
-      {counts.season > 0 && (
-        <View style={styles.section}>
-          <SectionHeader title="Seasons" actions={sectionActions('season')} />
-          <ListCard>
-            {seasonWindow.rows.map(row => {
-              if (row.source === 'follow') {
-                return <View key={row.id}>{followedRow(row)}</View>
-              }
-              const season = row
-              return (
-                <ListRow
-                  key={season.id}
-                  title={season.name}
-                  subtitle={`${season.teams} teams · ${season.games} games · ${season.videos} videos`}
-                  group={{
-                    kind: 'season',
-                    id: season.id,
-                    leagueId: season.leagueId,
-                    name: season.name,
-                    uri: season.logoUrl,
-                    leagueUri: season.leaguePictureUrl
-                  }}
-                  badgeLabel={season.term ?? undefined}
-                  badgeTone="neutral"
-                  onPress={() => {
-                    props.onOpenGroup == null
-                      ? onOpenSeason(season)
-                      : props.onOpenGroup({ kind: 'season', id: season.id })
-                  }}
+    props.onOpenUmpireSchedule != null && (
+      <View key="umpire" style={styles.section}>
+        <SectionHeader title="Help Umpire" />
+        <ListCard>
+          <ListRow
+            title="Umpire Schedule"
+            leading={
+              <ButtonIcon>
+                <UmpireMaskDrawing
+                  size={theme.rem(1.6)}
+                  color={theme.primaryTextColor}
                 />
-              )
-            })}
-          </ListCard>
-          {listToggle('seasons', seasonWindow, () => {
-            toggleList('seasons')
-          })}
-        </View>
-      )}
-      {counts.league > 0 && (
-        <View style={styles.section}>
-          <SectionHeader
-            title="Your leagues"
-            actions={sectionActions('league')}
+              </ButtonIcon>
+            }
+            onPress={props.onOpenUmpireSchedule}
           />
-          <ListCard>
-            {leagueWindow.rows.map(row => {
-              if (row.source === 'follow') {
-                return <View key={row.id}>{followedRow(row)}</View>
-              }
-              return (
-                <ListRow
-                  key={row.id}
-                  title={row.name}
-                  group={{
-                    kind: 'league',
-                    id: row.id,
-                    name: row.name,
-                    uri: row.imageUrl
-                  }}
-                  onPress={() => {
-                    props.onOpenGroup?.({ kind: 'league', id: row.id })
-                  }}
-                />
-              )
-            })}
-          </ListCard>
-          {listToggle('leagues', leagueWindow, () => {
-            toggleList('leagues')
+        </ListCard>
+      </View>
+    ),
+
+    counts.team > 0 && (
+      <View key="teams" style={styles.section}>
+        <SectionHeader title="Your teams" actions={sectionActions('team')} />
+        <ListCard>
+          {teamWindow.rows.map(row => {
+            if (row.source === 'follow') {
+              return <View key={row.id}>{followedRow(row)}</View>
+            }
+            const team = row
+            return (
+              <ListRow
+                key={team.id}
+                title={team.name}
+                subtitle={subtitleFor(team)}
+                group={{
+                  kind: 'team',
+                  id: team.id,
+                  name: team.name,
+                  uri: team.logoUrl
+                }}
+                onPress={() => {
+                  onOpenTeam(team)
+                }}
+              />
+            )
           })}
-        </View>
-      )}
-      {canCreate &&
-        !showEmptyHero &&
-        missingKinds.length > 0 &&
-        creationCards(missingKinds)}
+        </ListCard>
+        {listToggle('teams', teamWindow, () => {
+          toggleList('teams')
+        })}
+      </View>
+    ),
+
+    counts.season > 0 && (
+      <View key="seasons" style={styles.section}>
+        <SectionHeader title="Seasons" actions={sectionActions('season')} />
+        <ListCard>
+          {seasonWindow.rows.map(row => {
+            if (row.source === 'follow') {
+              return <View key={row.id}>{followedRow(row)}</View>
+            }
+            const season = row
+            return (
+              <ListRow
+                key={season.id}
+                title={season.name}
+                subtitle={`${season.teams} teams · ${season.games} games · ${season.videos} videos`}
+                group={{
+                  kind: 'season',
+                  id: season.id,
+                  leagueId: season.leagueId,
+                  name: season.name,
+                  uri: season.logoUrl,
+                  leagueUri: season.leaguePictureUrl
+                }}
+                badgeLabel={season.term ?? undefined}
+                badgeTone="neutral"
+                onPress={() => {
+                  props.onOpenGroup == null
+                    ? onOpenSeason(season)
+                    : props.onOpenGroup({ kind: 'season', id: season.id })
+                }}
+              />
+            )
+          })}
+        </ListCard>
+        {listToggle('seasons', seasonWindow, () => {
+          toggleList('seasons')
+        })}
+      </View>
+    ),
+    counts.league > 0 && (
+      <View key="leagues" style={styles.section}>
+        <SectionHeader
+          title="Your leagues"
+          actions={sectionActions('league')}
+        />
+        <ListCard>
+          {leagueWindow.rows.map(row => {
+            if (row.source === 'follow') {
+              return <View key={row.id}>{followedRow(row)}</View>
+            }
+            return (
+              <ListRow
+                key={row.id}
+                title={row.name}
+                group={{
+                  kind: 'league',
+                  id: row.id,
+                  name: row.name,
+                  uri: row.imageUrl
+                }}
+                onPress={() => {
+                  props.onOpenGroup?.({ kind: 'league', id: row.id })
+                }}
+              />
+            )
+          })}
+        </ListCard>
+        {listToggle('leagues', leagueWindow, () => {
+          toggleList('leagues')
+        })}
+      </View>
+    ),
+    canCreate && !showEmptyHero && missingKinds.length > 0 && (
+      <React.Fragment key="create">
+        {creationCards(missingKinds, false)}
+      </React.Fragment>
+    )
+  ].filter((section): section is React.ReactElement => section !== false)
+  return (
+    <Screen>
+      {error != null && <Text style={styles.error}>{error}</Text>}
+      {recentError != null && <Text style={styles.error}>{recentError}</Text>}
+      {showEmptyHero && creationCards(missingKinds, sections.length > 0)}
+      {sections}
     </Screen>
   )
 }
