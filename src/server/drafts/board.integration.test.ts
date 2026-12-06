@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 
+import { TeamStationClient } from '../../common/api'
 import { userIdOfGumbo } from '../../common/userId'
 import {
   actor,
@@ -102,6 +103,106 @@ describe('current assessment results in a separate draft pool', function () {
   }
   const board = async (user = manager): ReturnType<typeof readDraftBoard> =>
     await readDraftBoard(f.h.db, user, f.leagueA, id)
+  it('returns only the certain age of the canonical survivor and the chosen playing year to an authorized coach', async () => {
+    const { db } = f.h
+    const survivor = userIdOfGumbo(104)
+    await edit({ action: 'teams', teamIds: [f.teamA] })
+    await db
+      .insertInto('draft_players')
+      .values([
+        { draft_id: id, user_id: p },
+        { draft_id: id, user_id: assessor }
+      ])
+      .execute()
+    await db
+      .updateTable('users')
+      .set({ birth_year: 1990, birth_month: 5, merged_into: survivor })
+      .where('id', '=', p)
+      .execute()
+    await db
+      .updateTable('users')
+      .set({ birth_year: 2015, birth_month: 2 })
+      .where('id', '=', survivor)
+      .execute()
+    await db
+      .updateTable('users')
+      .set({ birth_year: null, birth_month: null, is_adult: true })
+      .where('id', '=', assessor)
+      .execute()
+    const client = (user: number): TeamStationClient =>
+      new TeamStationClient({
+        baseUrl: f.h.origin + '/api/v1',
+        token: f.h.tokens.get(user)
+      })
+    const organizer = client(101)
+    const coach = client(103)
+    const league = { kind: 'league', id: f.leagueA } as const
+    const season = await db
+      .selectFrom('seasons')
+      .select('year')
+      .where('id', '=', f.seasonA)
+      .executeTakeFirstOrThrow()
+    await organizer.updateGroup(
+      { kind: 'season', id: f.seasonA },
+      { startsOn: season.year + '-12-01', endsOn: season.year + 1 + '-03-01' }
+    )
+    expect((await organizer.group(league)).group.leagueAgeCutoff).eq(null)
+    expect(
+      (await coach.drafts.board(f.leagueA, id)).players.map(
+        row => row.leagueAge
+      )
+    ).deep.eq([null, null])
+    await organizer.updateGroup(league, { leagueAgeCutoff: '2024-02-28' })
+    expect((await organizer.group(league)).group.leagueAgeCutoff).eq(
+      '2024-02-28'
+    )
+    const updated = await coach.drafts.board(f.leagueA, id)
+    expect(updated.seasonYear).eq(season.year)
+    expect(updated.leagueAgeCutoff).eq('2024-02-28')
+    expect(updated.players.find(row => row.userId === p)?.leagueAge).eq(9)
+    expect(updated.players.find(row => row.userId === assessor)?.leagueAge).eq(
+      null
+    )
+    const raw = await f.h.request(
+      'GET',
+      '/leagues/' + f.leagueA + '/drafts/' + id,
+      undefined,
+      103
+    )
+    expect(await raw.text()).not.match(/birth[_A-Za-z]*|is[_]?adult/i)
+    expect(
+      (
+        await f.h.request(
+          'PUT',
+          '/groups/league/' + f.leagueA,
+          { leagueAgeCutoff: '2024-01-01' },
+          103
+        )
+      ).status
+    ).eq(403)
+    expect(
+      (
+        await f.h.request(
+          'GET',
+          '/leagues/' + f.leagueA + '/drafts/' + id,
+          undefined,
+          102
+        )
+      ).status
+    ).eq(404)
+    await organizer.updateGroup(league, { leagueAgeCutoff: '2024-02-20' })
+    expect(
+      (await coach.drafts.board(f.leagueA, id)).players.find(
+        row => row.userId === p
+      )?.leagueAge
+    ).eq(null)
+    await organizer.updateGroup(league, { leagueAgeCutoff: null })
+    expect((await organizer.group(league)).group.leagueAgeCutoff).eq(null)
+    const cleared = await coach.drafts.board(f.leagueA, id)
+    expect(cleared.leagueAgeCutoff).eq(null)
+    expect(cleared.version).eq(updated.version)
+    expect(cleared.players.map(row => row.leagueAge)).deep.eq([null, null])
+  })
   it('finds a manually created pool player for later registrations only in the owning league', async () => {
     await edit({
       action: 'addPlayer',

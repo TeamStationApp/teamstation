@@ -2,6 +2,35 @@ const text = { type: 'string' }
 const strings = { type: 'array', items: text, uniqueItems: true }
 const version = { type: 'integer', minimum: 0 }
 
+const boardContent = {
+  'application/json': {
+    schema: {
+      type: 'object',
+      properties: {
+        leagueAgeCutoff: { type: ['string', 'null'], format: 'date' },
+        seasonYear: {
+          type: 'integer',
+          description: 'Playing year of the selected season.'
+        },
+        players: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              leagueAge: {
+                type: ['integer', 'null'],
+                minimum: 0,
+                description:
+                  'Completed years on the league cutoff, or null when uncertain. Only the derived age is shared.'
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
 export function draftPaths(errorResponse: unknown): Record<string, unknown> {
   const paths: Record<string, Record<string, unknown>> = {}
   const root = '/leagues/{leagueId}/drafts'
@@ -37,7 +66,8 @@ export function draftPaths(errorResponse: unknown): Record<string, unknown> {
           }),
       responses: {
         [method === 'post' && path === root ? 201 : 200]: {
-          description: summary
+          description: summary,
+          ...(path === one && method === 'get' ? { content: boardContent } : {})
         },
         400: errorResponse,
         401: errorResponse,

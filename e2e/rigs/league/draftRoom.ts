@@ -4,14 +4,15 @@ import { insert, newId, stackSql } from '../umpires/seed'
 
 export async function seedRoom(
   ctx: HarnessContext,
-  world: FixtureManifest
+  world: FixtureManifest,
+  name = 'Spring draft'
 ): Promise<{ draft: string; path: string }> {
   const sql = stackSql(ctx)
   const { league, regular, hawks } = world.ids
   const draft = newId('draft')
   await insert(sql, 'league_drafts', {
     id: draft,
-    name: 'Spring draft',
+    name,
     league_id: league,
     season_id: regular
   })
@@ -20,18 +21,24 @@ export async function seedRoom(
     team_id: hawks,
     position: 0
   })
-  await sql(
-    "update scope_roles set is_head_coach=false where scope_type='team' and scope_id=$1 and is_head_coach",
+  const incumbent = await sql(
+    "select user_id from scope_roles where scope_type='team' and scope_id=$1 and is_head_coach",
     [hawks]
   )
-  await insert(sql, 'scope_roles', {
-    id: newId('role'),
-    scope_type: 'team',
-    scope_id: hawks,
-    role: 'coach',
-    is_head_coach: true,
-    user_id: world.accounts.lou.userId,
-    granted_by: world.accounts.ada.userId
-  })
+  if (incumbent.rows[0]?.user_id !== world.accounts.lou.userId) {
+    await sql(
+      "update scope_roles set is_head_coach=false where scope_type='team' and scope_id=$1 and is_head_coach",
+      [hawks]
+    )
+    await insert(sql, 'scope_roles', {
+      id: newId('role'),
+      scope_type: 'team',
+      scope_id: hawks,
+      role: 'coach',
+      is_head_coach: true,
+      user_id: world.accounts.lou.userId,
+      granted_by: world.accounts.ada.userId
+    })
+  }
   return { draft, path: '/groups/league/' + league + '/drafts/' + draft }
 }

@@ -105,6 +105,110 @@ function fixture(kind: GroupRef['kind'] = 'team'): {
   return { client, calls, controls }
 }
 
+describe('the league age cutoff in settings', () => {
+  afterEach(unmount)
+
+  async function clickId(id: string): Promise<void> {
+    const button = document.querySelector<HTMLElement>(
+      '[data-testid="' + id + '"]'
+    )
+    expect(button, id).not.eq(null)
+    await act(async () => {
+      button!.click()
+    })
+    await settle(0)
+  }
+
+  it('saves four-digit civil years before 1900 and observes the lower bound', async () => {
+    const { client, calls } = fixture('league')
+    const ref = { kind: 'league' as const, id: 'canonical' }
+    await mount(<GroupSettingsScreen client={client} groupRef={ref} />)
+    await clickId('league-age-cutoff-row')
+    await clickId('league-age-cutoff-date')
+    await fill('Year', '0000')
+    expect(text()).includes('Enter a year from 0001')
+    await fill('Year', '0004')
+    await press('Choose month: August')
+    await press('February')
+    await press('Choose 0004-02-29')
+    await press('Use date')
+    await clickId('league-age-cutoff-save')
+    expect(calls).deep.includes([ref, { leagueAgeCutoff: '0004-02-29' }])
+  })
+
+  it('saves the explicit suggestion, a custom date, and a cleared cutoff to the same league', async () => {
+    const { client, calls } = fixture('league')
+    const ref = { kind: 'league' as const, id: 'canonical' }
+    const year = new Date().getUTCFullYear()
+    await mount(<GroupSettingsScreen client={client} groupRef={ref} />)
+    await clickId('league-age-cutoff-row')
+    expect(text()).includes('Not set')
+    await clickId('league-age-cutoff-suggest')
+    expect(calls).length(0)
+    await clickId('league-age-cutoff-save')
+    await clickId('league-age-cutoff-row')
+    await clickId('league-age-cutoff-date')
+    await press('Cancel date picker')
+    await clickId('league-age-cutoff-date')
+    await press('Choose ' + year + '-08-15')
+    await press('Use date')
+    await clickId('league-age-cutoff-save')
+    await clickId('league-age-cutoff-row')
+    await clickId('league-age-cutoff-clear')
+    await press('Cancel')
+    expect(text()).includes(year + '-08-15')
+    await clickId('league-age-cutoff-row')
+    await clickId('league-age-cutoff-clear')
+    await clickId('league-age-cutoff-save')
+    expect(calls).deep.eq([
+      [ref, { leagueAgeCutoff: year + '-08-31' }],
+      [ref, { leagueAgeCutoff: year + '-08-15' }],
+      [ref, { leagueAgeCutoff: null }]
+    ])
+    expect(text()).includes('Not set')
+  })
+
+  it('keeps an unsuccessfully saved cutoff available for correction and retry', async () => {
+    const { client, controls, calls } = fixture('league')
+    await mount(
+      <GroupSettingsScreen
+        client={client}
+        groupRef={{ kind: 'league', id: 'canonical' }}
+      />
+    )
+    await clickId('league-age-cutoff-row')
+    await clickId('league-age-cutoff-suggest')
+    controls.fail = true
+    await clickId('league-age-cutoff-save')
+    expect(text()).includes('Save unavailable')
+    controls.fail = false
+    await clickId('league-age-cutoff-save')
+    expect(calls).length(2)
+    expect(text()).not.includes('Suggested baseball cutoff')
+  })
+
+  it('only offers the editor on a managed league', async () => {
+    for (const [kind, admin] of [
+      ['team', true],
+      ['season', true],
+      ['league', false]
+    ] as const) {
+      const f = fixture(kind)
+      f.controls.allowed = admin
+      await mount(
+        <GroupSettingsScreen
+          client={f.client}
+          groupRef={{ kind, id: 'canonical' }}
+        />
+      )
+      expect(
+        document.querySelector('[data-testid="league-age-cutoff-row"]')
+      ).eq(null)
+      await unmount()
+    }
+  })
+})
+
 describe("team management's player rows", () => {
   afterEach(unmount)
   /** Where each row's title first shows in the page, in order. */
