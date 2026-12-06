@@ -14698,6 +14698,14 @@ describe('password sign-in submission', function () {
         iosRead: async () => ({ value: 'qa@example.test' }),
         device: {
           assertVisible: async () => {},
+          // An empty form keeps each field's Clear, disabled (#519).
+          hierarchy: async () => ({
+            children: ['E-mail address', 'Password'].map(label => ({
+              text: 'Clear ' + label,
+              bounds: { x: 330, y: 360, width: 24, height: 24 },
+              enabled: false
+            }))
+          }),
           pressKey: async () => {
             calls.push('enter')
           }
@@ -14722,6 +14730,56 @@ describe('password sign-in submission', function () {
         (ui.steps.at(-1) as Record<string, unknown>).wrongCredentialsRetried
       ).equals(surface === 'ios' ? true : undefined)
     })
+  it('clears a web field only through a Clear that can be pressed, as a field left holding text has', async () => {
+    const calls: string[] = []
+    const ui = Object.assign(Object.create(Chat2UI.prototype), {
+      surface: 'web-wide',
+      native: false,
+      steps: [],
+      visible: async (selector: { text?: string }) =>
+        selector.text === '^Password$',
+      text: async (label: string) => {
+        calls.push('tap ' + label)
+      },
+      append: async (value: string) => {
+        calls.push('type ' + (value === 'secret' ? 'password' : 'email'))
+      },
+      device: {
+        assertVisible: async () => {},
+        // A saved address fills the e-mail field; the password field is empty.
+        hierarchy: async () => ({
+          children: [
+            {
+              text: 'Clear E-mail address',
+              bounds: { x: 330, y: 360, width: 24, height: 24 }
+            },
+            {
+              text: 'Clear Password',
+              bounds: { x: 330, y: 440, width: 24, height: 24 },
+              enabled: false
+            }
+          ]
+        }),
+        pressKey: async () => {
+          calls.push('enter')
+        }
+      }
+    }) as Chat2UI
+    await submitPasswordSignIn(ui, {
+      email: 'qa@example.test',
+      password: 'secret'
+    })
+    expect(calls).deep.equals([
+      'tap E-mail address',
+      'tap Clear E-mail address',
+      'tap E-mail address',
+      'type email',
+      'tap Password',
+      'tap Password',
+      'type password',
+      'enter'
+    ])
+  })
   const retyping = (reads: string[]): { ui: Chat2UI; calls: string[] } => {
     const calls: string[] = []
     const ui = Object.assign(Object.create(Chat2UI.prototype), {

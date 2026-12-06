@@ -25,6 +25,7 @@
 - fixed: Add Existing Player's search lists only people every typed word matches
 - fixed: Android: a fast fling down a long schedule keeps its momentum instead of stopping while older games load
 - fixed: A dictated roster change with a slightly misheard name finds the closest player, and one-word names match
+- fixed: Test infrastructure: messaging web sign-ins clear a field only when its Clear button can be pressed, instead of waiting on the hidden one an empty field keeps
 
 ## 1.5.1 (2026-11-30)
 

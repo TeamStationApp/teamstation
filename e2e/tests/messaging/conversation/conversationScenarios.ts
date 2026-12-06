@@ -58,6 +58,7 @@ import {
   saveCapture,
   until
 } from '../../../rigs/chat2Maestro'
+import { liveClear } from '../../../rigs/liveClear'
 import { scriptLiteral } from '../../../rigs/pageScript'
 
 /** A chat engine acting for one fixture person, with that person's own API session. */
@@ -1762,8 +1763,13 @@ export async function submitPasswordSignIn(
         await ui.text(text)
       }
       await reach(label)
-      if (await ui.visible({ text: exactText('Clear ' + label) }, 200))
-        await reach('Clear ' + label)
+      // Clear only a field that holds text. Since #519 an empty field keeps a
+      // hidden, disabled Clear that a web page still lists (and assertVisible
+      // finds) but no tap reaches; native trees leave it out.
+      const clear = ui.native
+        ? await ui.visible({ text: exactText('Clear ' + label) }, 200)
+        : liveClear(await ui.device.hierarchy(), label) != null
+      if (clear) await reach('Clear ' + label)
       await reach(label)
       await ui.append(value)
       // The simulator keyboard can drop typed characters; the address is

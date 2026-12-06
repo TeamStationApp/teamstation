@@ -5,6 +5,7 @@ import { forgetSignIn } from '../core/signedInHere'
 import { EMAIL_FIELD, PASSWORD_FIELD } from '../core/signIn'
 import type { Surface } from '../core/spec'
 import { readTextField, typeIntoField } from '../core/typeInto'
+import { liveClear } from './liveClear'
 
 const sleep = async (ms: number): Promise<void> => {
   await new Promise(resolve => setTimeout(resolve, ms))
@@ -301,18 +302,14 @@ export async function pageFields(
 
 /**
  * Empties a field of the sign-in form in Safari by its own "Clear <label>"
- * button, which the form shows only while the field holds text, and puts
- * the caret back in it. Backspacing (`eraseText`) left characters behind in
- * Safari's secure field.
+ * button, which can be pressed only while the field holds text (since #519
+ * an empty field keeps a hidden, disabled one; liveClear), and puts the caret
+ * back in it. Backspacing (`eraseText`) left characters behind in Safari's
+ * secure field.
  */
 async function emptyField(m: any, label: string): Promise<void> {
-  const clear = `^Clear ${label}$`
-  try {
-    await m.assertVisible({ id: clear, timeout: 1000 })
-  } catch {
-    return
-  }
-  await m.tapOn({ id: clear })
+  if (liveClear(await m.hierarchy(), label) == null) return
+  await m.tapOn({ id: `^Clear ${label}$` })
   await sleep(500)
   await m.tapOn({ id: `^${label}$` })
   await sleep(500)
