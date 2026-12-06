@@ -338,13 +338,16 @@ describe('signing in on a phone browser', function () {
    * field the last tap focused, and the form sends from the keyboard or
    * its button. `keepsFirstKey`: the empty password field keeps only the
    * first key of a whole string typed into it, as an iPhone on iOS 27 did.
+   * `saved`: an address Safari filled the e-mail field with. Safari lists a
+   * field's Clear only while it holds text.
    */
   function signInForm(
     platform: 'ios' | 'android',
-    keepsFirstKey = false
+    keepsFirstKey = false,
+    saved = ''
   ): { m: any; steps: string[]; signedIn: () => boolean } {
     const steps: string[] = []
-    const held = { email: '', password: '' }
+    const held = { email: saved, password: '' }
     let focus: 'address' | 'email' | 'password' | undefined
     let signedIn = false
     const send = (): void => {
@@ -374,7 +377,21 @@ describe('signing in on a phone browser', function () {
       },
       hierarchy: async () =>
         platform === 'ios'
-          ? { children: [{ id: 'E-mail address' }, { id: 'Password' }] }
+          ? {
+              children: [
+                { id: 'E-mail address' },
+                { id: 'Password' },
+                ...(['E-mail address', 'Password'] as const)
+                  .filter(
+                    label =>
+                      held[label === 'Password' ? 'password' : 'email'] !== ''
+                  )
+                  .map(label => ({
+                    label: 'Clear ' + label,
+                    rect: { x: 330, y: 360, width: 24, height: 24 }
+                  }))
+              ]
+            }
           : {
               children: [300, 400].map(y => ({
                 type: 'android.widget.EditText',
@@ -391,6 +408,15 @@ describe('signing in on a phone browser', function () {
       tapOn: async (selector: Record<string, unknown>) => {
         if (selector.text === 'Sign in') {
           send()
+          return
+        }
+        const cleared = /^\^Clear (E-mail address|Password)\$$/.exec(
+          String(selector.id)
+        )
+        if (cleared != null) {
+          const emptied = cleared[1] === 'Password' ? 'password' : 'email'
+          steps.push(`clear ${emptied}`)
+          held[emptied] = ''
           return
         }
         const tapped = field(selector)
@@ -444,6 +470,20 @@ describe('signing in on a phone browser', function () {
     ])
     expect(steps.filter(step => step.startsWith('type email'))).deep.equals([
       `type email ${ACCOUNT.email}`
+    ])
+  })
+
+  it('empties a field Safari filled with a saved address by its live Clear, then types the account', async function () {
+    const { m, steps, signedIn } = signInForm(
+      'ios',
+      false,
+      'saved@example.test'
+    )
+    const failure = await onMockedClock(signInOnPhone(m, ACCOUNT, ORIGIN, true))
+    expect(failure).equals('no failure')
+    expect(signedIn()).equals(true)
+    expect(steps.filter(step => step.startsWith('clear '))).deep.equals([
+      'clear email'
     ])
   })
 

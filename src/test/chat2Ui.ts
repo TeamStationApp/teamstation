@@ -90,6 +90,7 @@ import {
   tapSelectAll,
   until
 } from '../../e2e/rigs/chat2Maestro'
+import { liveClear } from '../../e2e/rigs/liveClear'
 import { dismissNotificationAskOn } from './notificationAsk'
 import { decodeRaster, type Raster, roundHalfEven } from './rasterImage'
 
@@ -2817,6 +2818,24 @@ export class Chat2UI {
     } catch (error) {
       if (code(error) !== 'COMMAND_FAILED') throw error
       return false
+    }
+  }
+
+  /**
+   * Whether a text field's "Clear <label>" can be pressed within `timeout`,
+   * as it can only while the field holds text. Since #519 an empty field
+   * keeps a hidden, disabled Clear that native trees leave out but the web's
+   * assertVisible still finds, so on the web the page's own shown nodes,
+   * which drop it, are read instead.
+   */
+  async clearable(label: string, timeout = 200): Promise<boolean> {
+    if (this.native)
+      return await this.visible({ text: exactText('Clear ' + label) }, timeout)
+    const end = Date.now() + timeout
+    for (;;) {
+      if (liveClear(await this.nodes(), label) != null) return true
+      if (Date.now() >= end) return false
+      await new Promise(resolve => setTimeout(resolve, 100))
     }
   }
 
