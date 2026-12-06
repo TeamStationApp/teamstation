@@ -16,6 +16,7 @@ import { useLeagueSearchField } from '../assessments/useLeagueSearchField'
 import { Button, ListCard, ListRow, Screen } from '../components'
 import { CancelAction } from '../components/CancelAction'
 import { ChoiceScene } from '../components/ChoiceScene'
+import { LeagueAgeCutoffRow } from '../components/LeagueAgeCutoffRow'
 import { PickerDialog } from '../components/PickerDialog'
 import { useSceneShown } from '../components/sceneShown'
 import { SearchField } from '../components/SearchField'
@@ -388,6 +389,19 @@ export function LeagueDraftScreen({
           <Text style={s.hint}>
             {board.seasonName} · {board.state}
           </Text>
+          {board.canAdmin && board.seasonYear != null && (
+            <LeagueAgeCutoffRow
+              value={board.leagueAgeCutoff ?? null}
+              suggestedYear={board.seasonYear}
+              onSave={async leagueAgeCutoff => {
+                await client.updateGroup(
+                  { kind: 'league', id: leagueId },
+                  { leagueAgeCutoff }
+                )
+                await load()
+              }}
+            />
+          )}
           {(board.mappingWarnings ?? []).length > 0 && (
             <Text style={s.error}>
               Review rating mappings. Source fields changed and are shown in
@@ -636,6 +650,7 @@ export function LeagueDraftScreen({
           )}
           {search.inline}
           <DraftPool
+            key={JSON.stringify([board.id, userId])}
             board={board}
             query={query}
             onRemove={

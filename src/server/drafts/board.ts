@@ -6,6 +6,7 @@ import {
   draftRatings
 } from '../../common/draftRatings'
 import { notFound } from '../../common/errors'
+import { leagueAgeOn } from '../../common/leagueAge'
 import {
   type DraftBoard,
   type DraftSummary,
@@ -176,7 +177,8 @@ export async function readDraftBoard(
       throw notFound()
     await lockPlayerEdits(trx)
     const ids = await poolIds(trx, id)
-    const representatives = representativeRows(await survivorsOf(trx, ids))
+    const survivors = await survivorsOf(trx, ids)
+    const representatives = representativeRows(survivors)
     const pool = await projectPool(
       trx,
       actor,
@@ -212,9 +214,30 @@ export async function readDraftBoard(
     )
     const season = await trx
       .selectFrom('seasons')
-      .select('name')
-      .where('id', '=', draft.season_id)
+      .innerJoin('leagues', 'leagues.id', 'seasons.league_id')
+      .select([
+        'seasons.name',
+        'seasons.year',
+        sql<string | null>`to_char(leagues.league_age_cutoff, 'YYYY-MM-DD')`.as(
+          'cutoff'
+        )
+      ])
+      .where('seasons.id', '=', draft.season_id)
       .executeTakeFirstOrThrow()
+    const birthdays =
+      season.cutoff == null || ids.length === 0
+        ? []
+        : await trx
+            .selectFrom('users')
+            .select(['id', 'birth_year', 'birth_month'])
+            .where('id', '=', anyOf([...new Set(survivors.values())]))
+            .execute()
+    const ages = new Map(
+      birthdays.map(p => [
+        p.id,
+        leagueAgeOn(season.cutoff, p.birth_year, p.birth_month)
+      ])
+    )
     const nextTeamId =
       ['published', 'finished'].includes(draft.state) ||
       teams.some(t => !t.affiliated)
@@ -225,6 +248,12 @@ export async function readDraftBoard(
     return {
       ...summary(draft),
       ...pool,
+      leagueAgeCutoff: season.cutoff,
+      seasonYear: season.year,
+      players: pool.players.map(p => ({
+        ...p,
+        leagueAge: ages.get(survivors.get(p.userId)!) ?? null
+      })),
       unavailablePlayerIds,
       canAdmin,
       seasonName: season.name,

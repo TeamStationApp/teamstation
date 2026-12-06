@@ -11,6 +11,7 @@ import {
 } from 'cleaners'
 
 import { asLiteral } from './asLiteral'
+import { asLeagueAgeCutoff } from './leagueAge'
 import type { DraftBoard, DraftSummary, ImportPreview } from './leagueDrafts'
 
 type Request = <T>(
@@ -57,6 +58,8 @@ const board: Cleaner<DraftBoard> = asObject({
   unavailablePlayerIds: asOptional(asArray(asString), () => []),
   mappingWarnings: asOptional(asArray(asString), () => []),
   seasonName: asString,
+  seasonYear: asOptional(asNumber),
+  leagueAgeCutoff: asEither(asNull, asOptional(asLeagueAgeCutoff)),
   nextTeamId: nullableText,
   teams: asArray(
     asObject({
@@ -97,6 +100,7 @@ const board: Cleaner<DraftBoard> = asObject({
     asObject({
       userId: asString,
       name: asString,
+      leagueAge: asEither(asNull, asOptional(asNumber)),
       sources: asArray(
         asObject({
           assessmentId: asString,
