@@ -4740,7 +4740,7 @@ export function openApiDocument(version: string): OpenApiDocument {
               in: 'query',
               schema: { type: 'string' },
               description:
-                'League whose administrator is selecting draft teams. Requires one season in the same league. Returns {items:[{id,name,sources}],nextCursor}.'
+                'League whose administrator is selecting draft teams. Requires one season in the same league. Returns {items:[{id,name,sources,imageUrl,cityLine,associations}],nextCursor}: each team\u2019s picture, city line and associations as the Search screen shows them.'
             },
             {
               name: 'after',
@@ -8204,8 +8204,16 @@ export function openApiDocument(version: string): OpenApiDocument {
               in: 'query',
               schema: { type: 'string' },
               description:
-                'player or assessor. Players are eligible pool identities. Assessors must have a sign-in account in this league.'
+                'player or assessor. Players are anybody associated with the league: a member of it or of one of its seasons, a role holder on it, its seasons or the teams it owns (created in it or parented by one of its seasons), a member of one of those teams, or one of its pool identities. Assessors are those of them whose account can sign in (sign-in enabled, with an email).'
             },
+            ...['registrationFirstName', 'registrationLastName'].map(name => ({
+              name,
+              in: 'query',
+              allowEmptyValue: true,
+              schema: { type: 'string', maxLength: 100 },
+              description:
+                'Supply both known name parts with only poolLeague and poolRole=player to review eligible exact matches as {matches:[{userId,name,registrationVersion,sources?}]}. Multiple matches include league-scoped team and season labels. One name part may be blank.'
+            })),
             {
               name: 'sourceTeam',
               in: 'query',
@@ -8218,13 +8226,6 @@ export function openApiDocument(version: string): OpenApiDocument {
               schema: { type: 'string' },
               description:
                 'Optional historical season ID; poolRole=player only.'
-            },
-            {
-              name: 'sourceDivision',
-              in: 'query',
-              schema: { type: 'string' },
-              description:
-                'Optional historical season age group; poolRole=player only.'
             },
 
             {

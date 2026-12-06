@@ -328,6 +328,116 @@ describe('league draft screens', () => {
     expect(reads).greaterThan(1)
     expect(text()).contains('2031-08-31')
   })
+  for (const selectExisting of [true, false]) {
+    it(
+      'reviews a matching manual registration and retains its retry key for ' +
+        (selectExisting ? 'the existing player' : 'a distinct player'),
+      async () => {
+        const b = board()
+        b.state = 'setup'
+        b.canAdmin = true
+        const calls: Array<Record<string, unknown>> = []
+        const client = {
+          group: async () => ({ children: [] }),
+          assessments: {
+            search: async () => ({ items: [], nextCursor: null })
+          },
+          drafts: {
+            board: async () => b,
+            setup: async (
+              _league: string,
+              _draft: string,
+              _v: number,
+              _action: string,
+              payload: Record<string, unknown>
+            ) => {
+              calls.push(payload)
+              if (
+                payload.matchUserId == null &&
+                payload.createDistinct !== true
+              )
+                throw conflict('Choose the matching player', {
+                  matches: [
+                    {
+                      userId: 'same-name',
+                      name: 'Rod C',
+                      sources: ['Falcons'],
+                      registrationVersion: 1
+                    },
+                    {
+                      userId: 'match',
+                      name: 'Rod C',
+                      sources: ['Comets'],
+                      registrationVersion: 2
+                    },
+                    {
+                      userId: 'unknown-1',
+                      name: 'Rod C',
+                      registrationVersion: 0
+                    },
+                    {
+                      userId: 'unknown-2',
+                      name: 'Rod C',
+                      registrationVersion: 0
+                    }
+                  ]
+                })
+              if (
+                calls.filter(
+                  c => c.matchUserId != null || c.createDistinct === true
+                ).length === 1
+              )
+                throw Error('Response lost')
+            }
+          }
+        } as unknown as TeamStationClient
+        close = await mountAssessment(
+          <LeagueDraftScreen
+            client={client}
+            leagueId="league"
+            recordId="draft"
+            userId="admin"
+            onOpen={() => {}}
+            onAssessment={() => {}}
+            onBack={() => {}}
+          />
+        )
+        await click('Add player manually')
+        await click('Create player')
+        await changeField('First name', 'Rod')
+        await changeField('Last name', 'Carew')
+        await click('Add to pool')
+        expect(text()).includes('Choose the player to add')
+        expect(() => button('Rod C, Existing player')).to.throw()
+        expect(text()).includes('Find by team or season')
+        const choice = selectExisting
+          ? 'Rod C, Existing player · Comets'
+          : 'Create a different player with this name'
+        if (!selectExisting) {
+          await click('Find by team or season')
+          expect(calls).length(1)
+          expect(text()).includes('Add players')
+          await click('Create player')
+          await changeField('First name', 'Rod')
+          await changeField('Last name', 'Carew')
+          await click('Add to pool')
+        }
+        await click(choice)
+        expect(text()).includes('Response lost')
+        await click(choice)
+        const confirmed = calls.slice(-3)
+        expect(calls).length(selectExisting ? 3 : 4)
+        expect(new Set(confirmed.map(c => c.operationId)).size).eq(1)
+        expect(confirmed[1]).deep.eq(confirmed[2])
+        if (selectExisting)
+          expect(confirmed[2]).includes({
+            matchUserId: 'match',
+            registrationVersion: 2
+          })
+        else expect(confirmed[2]).includes({ createDistinct: true })
+      }
+    )
+  }
   it('shows live source attribution and preserves a manual unrated player in the available pool', async () => {
     const b = board()
     const selected: string[] = []

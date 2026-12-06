@@ -5,12 +5,19 @@ import type {
   PoolCandidatePage
 } from '../../common/assessmentEnrollment'
 import { badRequest, notFound } from '../../common/errors'
+import { asPlayerSettingsName } from '../../common/playerSettings'
+import { wordsOf } from '../../common/search/match'
+import { lockPlayerEdits } from '../admin/people'
 import type { Actor } from '../auth/sessions'
+import { lockKeysShared } from '../db/advisoryLocks'
+import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
 import { requireGroupAdmin } from '../groups/rights'
 import { shortNamesOf } from '../users/nameBook'
 import { readerOf } from '../users/readerNames'
+import { shownMatches } from '../users/rosterCandidates'
 import { eligibleAssessor, eligiblePoolPlayer, leagueTeams } from './access'
+import { readPlayerRegistrations } from './playerRegistrations'
 
 type Query = Record<string, unknown>
 function parameter(query: Query, name: string): string | undefined {
@@ -31,7 +38,6 @@ interface Filter {
   role?: string
   sourceTeam?: string
   sourceSeason?: string
-  sourceDivision?: string
   after?: string
   q: string
   limit: number
@@ -46,8 +52,7 @@ export function selectionQuery(query: Query, teams: boolean): Filter {
         'after',
         'limit',
         'sourceTeam',
-        'sourceSeason',
-        'sourceDivision'
+        'sourceSeason'
       ]
   if (Object.keys(query).some(key => !allowed.includes(key)))
     throw badRequest(
@@ -67,11 +72,7 @@ export function selectionQuery(query: Query, teams: boolean): Filter {
     )
   const sourceTeam = parameter(query, 'sourceTeam')
   const sourceSeason = parameter(query, 'sourceSeason')
-  const sourceDivision = parameter(query, 'sourceDivision')
-  if (
-    role === 'assessor' &&
-    (sourceTeam != null || sourceSeason != null || sourceDivision != null)
-  )
+  if (role === 'assessor' && (sourceTeam != null || sourceSeason != null))
     throw badRequest('Historical filters apply only to players')
   const limit = Number(parameter(query, 'limit') ?? '50')
   if (!Number.isInteger(limit) || limit < 1 || limit > 100)
@@ -82,7 +83,6 @@ export function selectionQuery(query: Query, teams: boolean): Filter {
     role,
     sourceTeam,
     sourceSeason,
-    sourceDivision,
     limit,
     q: (parameter(query, 'q') ?? '').toLocaleLowerCase(),
     after: parameter(query, 'after')
@@ -157,8 +157,9 @@ export async function priorTeamChoices(
     .execute()
 }
 
-function history(filter: Filter): RawBuilder<unknown> {
-  const { leagueId, sourceTeam, sourceSeason, sourceDivision } = filter
+type HistoryFilter = Pick<Filter, 'leagueId' | 'sourceTeam' | 'sourceSeason'>
+function history(filter: HistoryFilter): RawBuilder<unknown> {
+  const { leagueId, sourceTeam, sourceSeason } = filter
   // A player's affiliation in another league is never revealed by a match here.
   return sql`from memberships m join teams t on t.id=m.team_id
     left join (season_teams st join seasons s on s.id=st.season_id)
@@ -166,8 +167,28 @@ function history(filter: Filter): RawBuilder<unknown> {
       and (m.joined_at at time zone s.timezone)::date <= s.ends_on
     where m.user_id=users.id and m.is_player and t.id in (${leagueTeams(leagueId)})
     ${sourceTeam == null ? sql`` : sql`and t.id=${sourceTeam}`}
-    ${sourceSeason == null ? sql`` : sql`and s.id=${sourceSeason}`}
-    ${sourceDivision == null ? sql`` : sql`and lower(s.age_group)=lower(${sourceDivision})`}`
+    ${sourceSeason == null ? sql`` : sql`and s.id=${sourceSeason}`}`
+}
+
+function historyLabels(sources: RawBuilder<unknown>): RawBuilder<string[]> {
+  return sql<
+    string[]
+  >`array(select distinct concat_ws(' · ', t.name, s.name, s.age_group) ${sources} order by 1)`
+}
+
+/** Show the same league-scoped roster history as pool search when a name has several matches. */
+export async function matchHistories(
+  db: Kysely<Database>,
+  leagueId: string,
+  ids: string[]
+): Promise<Map<string, string[]>> {
+  if (ids.length < 2) return new Map()
+  const people = await db
+    .selectFrom('users')
+    .select(['users.id', historyLabels(history({ leagueId })).as('sources')])
+    .where('users.id', 'in', ids)
+    .execute()
+  return new Map(people.map(person => [person.id, person.sources]))
 }
 
 export async function assessmentCandidates(
@@ -180,19 +201,16 @@ export async function assessmentCandidates(
   const people =
     f.role === 'assessor'
       ? eligibleAssessor(f.leagueId)
-      : await eligiblePoolPlayer(db, actor, f.leagueId)
+      : eligiblePoolPlayer(f.leagueId)
   const sources = history(f)
-  const filtering =
-    f.sourceTeam != null || f.sourceSeason != null || f.sourceDivision != null
+  const filtering = f.sourceTeam != null || f.sourceSeason != null
   const base = db
     .selectFrom('users')
-    .select('users.id')
+    .select(['users.id', 'users.first_name', 'users.last_name'])
     .select(
       (f.role === 'assessor'
         ? sql<string[]>`array[]::text[]`
-        : sql<
-            string[]
-          >`array(select distinct concat_ws(' · ', t.name, s.name, s.age_group) ${sources} order by 1)`
+        : historyLabels(sources)
       ).as('sources')
     )
     .where(people)
@@ -213,10 +231,15 @@ export async function assessmentCandidates(
       reader: readerOf(actor)
     }
   )
+  const words = wordsOf(f.q)
   const items: PoolCandidate[] = []
   for (const [index, row] of inspected.entries()) {
     const name = names.get(row.id) ?? ''
-    if (name.toLocaleLowerCase().includes(f.q)) items.push({ ...row, name })
+    if (
+      name.toLocaleLowerCase().includes(f.q) ||
+      (words.length > 0 && shownMatches(words, name, row))
+    )
+      items.push({ id: row.id, name, sources: row.sources })
     if (items.length === f.limit && index + 1 < rows.length)
       return { items, nextCursor: row.id }
   }
@@ -224,4 +247,92 @@ export async function assessmentCandidates(
     items,
     nextCursor: rows.length > scan ? inspected[scan - 1].id : null
   }
+}
+
+export interface RegistrationMatch {
+  userId: string
+  name: string
+  registrationVersion: number
+  sources?: string[]
+}
+
+/** Both supplied parts are a known name. A single part can only match a visible single-part name. */
+export async function registrationMatches(
+  db: Kysely<Database>,
+  actor: Actor,
+  leagueId: string,
+  name: ReturnType<typeof asPlayerSettingsName>
+): Promise<RegistrationMatch[]> {
+  const partial = name.firstName === '' || name.lastName === ''
+  const entered = name.firstName === '' ? name.lastName : name.firstName
+  const column = name.firstName === '' ? 'users.last_name' : 'users.first_name'
+  const other = name.firstName === '' ? 'users.first_name' : 'users.last_name'
+  const budget = partial ? 500 : 50
+  let candidates = db
+    .selectFrom('users')
+    .select('users.id')
+    .where(eligiblePoolPlayer(leagueId))
+  if (partial) {
+    candidates = candidates
+      .where(sql<boolean>`coalesce(trim(${sql.ref(other)}),'')=''`)
+      .where(
+        sql<boolean>`lower(left(trim(${sql.ref(column)}), 1)) = lower(left(${entered}, 1))`
+      )
+  } else {
+    candidates = candidates
+      .where(
+        sql<boolean>`lower(trim(users.first_name)) = lower(${name.firstName})`
+      )
+      .where(
+        sql<boolean>`lower(trim(users.last_name)) = lower(${name.lastName})`
+      )
+  }
+  const rows = await candidates
+    .orderBy('users.id')
+    .limit(budget + 1)
+    .execute()
+  if (rows.length > budget)
+    throw badRequest('Too many matches. Choose a player from the pool search.')
+  const ids = rows.map(row => row.id)
+  const names = await shortNamesOf(db, ids, { reader: readerOf(actor) })
+  const matched = partial
+    ? ids.filter(id => names.get(id)?.toLowerCase() === entered.toLowerCase())
+    : ids
+  const registrations = await readPlayerRegistrations(db, leagueId, matched)
+  const histories = await matchHistories(db, leagueId, matched)
+  return matched.map(userId => ({
+    ...(histories.has(userId) && { sources: histories.get(userId) }),
+    userId,
+    name: names.get(userId) ?? '',
+    registrationVersion: registrations.get(userId)!.version
+  }))
+}
+
+export async function reviewRegistrationMatches(
+  db: Kysely<Database>,
+  actor: Actor,
+  query: Query
+): Promise<{ matches: RegistrationMatch[] }> {
+  const {
+    registrationFirstName: firstName,
+    registrationLastName: lastName,
+    ...pool
+  } = query
+  const { leagueId, role } = selectionQuery(pool, false)
+  if (role !== 'player' || Object.keys(pool).length !== 2)
+    throw badRequest(
+      'Use only the league and player pool filters for registration matching.'
+    )
+  let name
+  try {
+    name = asPlayerSettingsName({ firstName, lastName })
+  } catch {
+    throw badRequest('Enter a player name')
+  }
+  return await atomic(db, async trx => {
+    await lockKeysShared(trx, ['creation:parent-graph'])
+    await requireGroupAdmin(trx, actor, { kind: 'league', id: leagueId })
+    await lockPlayerEdits(trx)
+    return { matches: await registrationMatches(trx, actor, leagueId, name) }
+  })
 }

@@ -4,6 +4,7 @@ import { AppState, ScrollView, Text, View } from 'react-native'
 import type { TeamStationClient } from '../../common/api'
 import { editableRatingsMessage } from '../../common/draftRatings'
 import { HttpError } from '../../common/errors'
+import { isRecord } from '../../common/groupCreation'
 import {
   type DraftBoard,
   type DraftSummary,
@@ -11,6 +12,10 @@ import {
   teamOnTurn
 } from '../../common/leagueDrafts'
 import type { PublicGroup } from '../../common/publicGroups'
+import {
+  type NewLeaguePlayer,
+  RegistrationMatchRows
+} from '../assessments/PlayerRegistrationDialog'
 import { PoolSearch } from '../assessments/PoolSearch'
 import { useLeagueSearchField } from '../assessments/useLeagueSearchField'
 import { Button, ListCard, ListRow, Screen } from '../components'
@@ -30,6 +35,49 @@ import { DraftImports } from './DraftImports'
 import { DraftMetrics } from './DraftMetrics'
 import { DraftPool, DraftSourceSummary } from './DraftPool'
 import { DraftPublication } from './DraftPublication'
+
+interface DraftPlayerMatch {
+  sources?: string[]
+  userId: string
+  name: string
+  registrationVersion: number
+}
+type DraftPlayerChoice =
+  | { matchUserId: string; registrationVersion: number }
+  | { createDistinct: true }
+interface ManualRegistration {
+  name: NewLeaguePlayer
+  operationId: string
+  matches: DraftPlayerMatch[]
+  choice?: DraftPlayerChoice
+}
+
+function draftPlayerMatches(error: unknown): DraftPlayerMatch[] | undefined {
+  if (
+    !(error instanceof HttpError) ||
+    error.code !== 'conflict' ||
+    !isRecord(error.details)
+  )
+    return
+  const { matches } = error.details
+  if (
+    !Array.isArray(matches) ||
+    !matches.every(
+      (item): item is DraftPlayerMatch =>
+        isRecord(item) &&
+        typeof item.userId === 'string' &&
+        typeof item.name === 'string' &&
+        typeof item.registrationVersion === 'number' &&
+        (item.sources === undefined ||
+          (Array.isArray(item.sources) &&
+            item.sources.every(
+              (source: unknown) => typeof source === 'string'
+            )))
+    )
+  )
+    return
+  return matches
+}
 
 export interface LeagueDraftProps {
   client: TeamStationClient
@@ -71,6 +119,7 @@ export function LeagueDraftScreen({
     client,
     JSON.stringify([leagueId, recordId, board?.canAdmin, board?.state])
   )
+  const [manual, setManual] = useState<ManualRegistration | null>(null)
   const [seasons, setSeasons] = useState<PublicGroup[]>([])
   const [season, setSeason] = useState<PublicGroup | null>(null)
   const [create, setCreate] = useState<{ id: string; name: string } | null>(
@@ -117,6 +166,7 @@ export function LeagueDraftScreen({
       if (!active.current || revision !== seq.current) return
       if (e instanceof HttpError && [401, 403, 404].includes(e.status)) {
         setBoard(null)
+        setManual(null)
         setQuery('')
         setList(null)
         setCreate(null)
@@ -185,6 +235,27 @@ export function LeagueDraftScreen({
     if (board == null) return
     await api.setup(leagueId, board.id, board.version, action, data)
     await load()
+  }
+  const addManualPlayer = async (
+    name: NewLeaguePlayer,
+    operationId: string,
+    choice?: DraftPlayerChoice
+  ): Promise<void> => {
+    try {
+      await setup('addPlayer', { name, operationId, ...choice })
+      setManual(null)
+    } catch (error) {
+      const matches = draftPlayerMatches(error)
+      if (matches == null) throw error
+      setManual({ name, operationId, matches })
+    }
+  }
+  const chooseManualPlayer = (choice: DraftPlayerChoice): void => {
+    if (manual == null) return
+    setManual({ ...manual, choice })
+    run(async () => {
+      await addManualPlayer(manual.name, manual.operationId, choice)
+    })
   }
   const saveTeams = async (teams: DraftTeam[]): Promise<void> => {
     await setup('teams', {
@@ -287,6 +358,7 @@ export function LeagueDraftScreen({
     searchPane = !searchFieldOnTop()
     content = (
       <PoolSearch
+        key={JSON.stringify([userId, leagueId, recordId, section])}
         client={client}
         leagueId={leagueId}
         seasonId={board.seasonId}
@@ -313,13 +385,7 @@ export function LeagueDraftScreen({
             ])
           else await setup('addPlayer', { userId: p.id })
         }}
-        onCreate={
-          team
-            ? undefined
-            : async (name, operationId) => {
-                await setup('addPlayer', { name, operationId })
-              }
-        }
+        onCreate={team ? undefined : addManualPlayer}
       />
     )
   } else if (
@@ -798,6 +864,63 @@ export function LeagueDraftScreen({
           />
         </PickerDialog>
       )}
+      {manual != null &&
+        board?.canAdmin === true &&
+        board.state === 'setup' && (
+          <PickerDialog
+            onClose={() => {
+              if (!saving.current) setManual(null)
+            }}
+          >
+            <UmpireHeading>Choose the player to add</UmpireHeading>
+            <RegistrationMatchRows
+              matches={manual.matches}
+              disabled={match =>
+                busy ||
+                (manual.choice != null &&
+                  (!('matchUserId' in manual.choice) ||
+                    manual.choice.matchUserId !== match.userId))
+              }
+              onChoose={match => {
+                chooseManualPlayer({
+                  matchUserId: match.userId,
+                  registrationVersion: match.registrationVersion
+                })
+              }}
+              onFind={() => {
+                setManual(null)
+              }}
+              findDisabled={busy || manual.choice != null}
+            />
+            {manual.name.birthDate != null && (
+              <Text style={s.text}>
+                Registration birth date · {manual.name.birthDate}
+              </Text>
+            )}
+            <Button
+              kind="secondary"
+              label="Create a different player with this name"
+              disabled={
+                busy ||
+                (manual.choice != null && !('createDistinct' in manual.choice))
+              }
+              onPress={() => {
+                chooseManualPlayer({ createDistinct: true })
+              }}
+            />
+            {error !== '' && (
+              <Text accessibilityRole="alert" style={s.error}>
+                {error}
+              </Text>
+            )}
+            <CancelAction
+              disabled={busy}
+              onPress={() => {
+                setManual(null)
+              }}
+            />
+          </PickerDialog>
+        )}
       {chooseSeason && (
         <ChoiceScene
           title="Choose season"

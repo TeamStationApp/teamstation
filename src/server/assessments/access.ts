@@ -7,11 +7,10 @@ import {
 } from 'kysely'
 
 import { badRequest, conflict, notFound } from '../../common/errors'
-import { guardedRows, roleScopes } from '../access'
+import { roleScopes } from '../access'
 import type { Actor } from '../auth/sessions'
 import type { Database } from '../db/database'
 import { canAdminister, currentActor } from '../groups/rights'
-import { reachTeamsSql, searchReach } from '../search/reach'
 import { fullAccount } from '../users/rosterCandidates'
 
 /** Actual league affiliations. Merely playing a visiting team in this league grants no rights. */
@@ -23,53 +22,69 @@ export function leagueTeams(leagueId: string): RawBuilder<unknown> {
     ))`
 }
 
-/** The same predicate is used by assessor search, assignment and later authorization. */
-export function eligibleAssessor(leagueId: string): RawBuilder<boolean> {
-  return sql<boolean>`users.disabled_at is null and users.deleted_at is null and users.merged_into is null and ${fullAccount('users')} and (
-    users.id in (
-      with recursive members(id) as (
+/**
+ * Whether `user` (the users table, or its alias) is associated with the
+ * league: a league member, or a member of one of its seasons, past ones
+ * included; a holder of a scope role on the league, one of its seasons or
+ * one of its owned teams (`leagueTeams`); a member of an owned team in any
+ * role; or one of this league's pool identities, registered through its
+ * enrollment, enrolled in one of its assessments or added to one of its
+ * drafts. A merged identity counts as its survivor. Only live, unmerged
+ * users are associated.
+ */
+export function leagueAssociated(
+  leagueId: string,
+  user = 'users'
+): RawBuilder<boolean> {
+  const column = (name: string): RawBuilder<unknown> =>
+    sql.ref(`${user}.${name}`)
+  return sql<boolean>`(${column('disabled_at')} is null and ${column('deleted_at')} is null
+    and ${column('merged_into')} is null and ${column('id')} in (
+      with recursive owned(id) as (${leagueTeams(leagueId)}),
+      league_seasons(id) as (select id from seasons where league_id = ${leagueId}),
+      associated(id) as (
         select user_id from league_members where league_id = ${leagueId}
-        union select m.user_id from season_members m join seasons s on s.id = m.season_id
-          where s.league_id = ${leagueId}
+        union select user_id from season_members
+          where season_id in (select id from league_seasons)
+        union select user_id from scope_roles
+          where (scope_type = 'league' and scope_id = ${leagueId})
+            or (scope_type = 'season' and scope_id in (select id from league_seasons))
+            or (scope_type = 'team' and scope_id in (select id from owned))
+        union select user_id from memberships where team_id in (select id from owned)
+        union select user_id from league_pool_identities where league_id = ${leagueId}
+        union select p.user_id from assessment_players p
+          join league_assessments a on a.id = p.assessment_id where a.league_id = ${leagueId}
+        union select p.user_id from draft_players p
+          join league_drafts d on d.id = p.draft_id where d.league_id = ${leagueId}
       ), resolved(id) as (
-        select id from members union select u.merged_into from users u join resolved r on r.id = u.id
+        select id from associated
+        union select u.merged_into from users u join resolved r on r.id = u.id
           where u.merged_into is not null
-      ) select id from resolved
-    ) or
-    exists (select 1 from memberships m where m.user_id = users.id and m.team_id in (${leagueTeams(leagueId)})) or
-    exists (select 1 from scope_roles r where r.user_id = users.id and (
-      (r.scope_type = 'league' and r.scope_id = ${leagueId}) or
-      (r.scope_type = 'season' and r.scope_id in (select id from seasons where league_id = ${leagueId})) or
-      (r.scope_type = 'team' and r.scope_id in (${leagueTeams(leagueId)})))))
-  `
+      ) select id from resolved))`
 }
 
-/** Team Add Player's player-only reach, plus players already registered in this league. */
-export async function eligiblePoolPlayer(
-  db: Kysely<Database>,
-  actor: Actor,
-  leagueId: string
-): Promise<RawBuilder<boolean>> {
-  const [reach, wards] = await Promise.all([
-    searchReach(db, actor),
-    guardedRows(db, actor.userId)
-  ])
-  // The caller has checked that the organizer may add players in this league.
-  reach.leagueIds.add(leagueId)
-  return sql<boolean>`users.disabled_at is null and users.deleted_at is null and users.merged_into is null and
-    users.id in (
-      with recursive ${reachTeamsSql(reach)},
-      candidates(id) as (
-        select m.user_id from memberships m join teams t on t.id = m.team_id
-          where t.merged_into is null and m.is_player and t.id in (select id from inside_teams)
-        union select unnest(${wards}::text[])
-        union select i.user_id from league_pool_identities i where i.league_id = ${leagueId}
-        union select p.user_id from assessment_players p join league_assessments a
-          on a.id = p.assessment_id where a.league_id = ${leagueId}
-      ), resolved(id) as (
-        select id from candidates union select u.merged_into from users u join resolved r on r.id = u.id
-          where u.merged_into is not null
-      ) select id from resolved)`
+/**
+ * Who may be in the league's player pool: anybody associated with it, with
+ * no age or account condition. Pool search, enrollment, registration
+ * matching and the draft's manual add all use it.
+ */
+export function eligiblePoolPlayer(
+  leagueId: string,
+  user = 'users'
+): RawBuilder<boolean> {
+  return leagueAssociated(leagueId, user)
+}
+
+/**
+ * Who may assess for the league: anybody associated with it whose account
+ * can sign in (`fullAccount`). Assessor search, assignment and later
+ * authorization all use it.
+ */
+export function eligibleAssessor(
+  leagueId: string,
+  user = 'users'
+): RawBuilder<boolean> {
+  return sql<boolean>`(${leagueAssociated(leagueId, user)} and ${fullAccount(user)})`
 }
 
 export async function leagueAssessmentAccess(
