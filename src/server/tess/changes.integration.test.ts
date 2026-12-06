@@ -30,6 +30,7 @@ import {
   runChanges,
   UNKNOWN_CHANGE
 } from './changes'
+import { appendMessages } from './conversation'
 import { MAX_DETAIL_VALUE, MAX_DETAILS, TOO_MANY_CHANGES } from './tools'
 
 type Block = Record<string, any>
@@ -159,6 +160,117 @@ describe("Tess's changes", function () {
         .expiresInMs
     ).equals(0)
     expect(await followWrites()).equals(0)
+  })
+
+  it('rechecks league rights for private registration cards on history and confirmation', async () => {
+    const userId = w.userId(101)
+    const date = '2012-02-29'
+    const league = 'review-league'
+    const prefix = '/leagues/' + league
+    const db = w.h.db
+    const privateWrites = [
+      {
+        method: 'PUT',
+        path: prefix + '/player-registrations/player',
+        body: { birthDate: date, version: 0 }
+      },
+      {
+        method: 'PATCH',
+        path: prefix + '/drafts/draft',
+        body: { action: 'addPlayer', name: { birthDate: date } }
+      },
+      {
+        method: 'POST',
+        path: prefix + '/assessments/assessment/enrollment/commit',
+        body: { rows: [{ birthDate: date }] }
+      }
+    ] as const
+    const ordinary = [
+      {
+        method: 'PATCH',
+        path: prefix + '/drafts/draft',
+        body: { action: 'addPlayer', name: { firstName: 'Babe' } }
+      },
+      {
+        method: 'POST',
+        path: prefix + '/assessments/assessment/enrollment/commit',
+        body: { rows: [{ firstName: 'Lou' }] }
+      }
+    ] as const
+    const ids: string[] = []
+    for (const change of privateWrites) {
+      ids.push(
+        await proposeChange(
+          db,
+          userId,
+          {
+            ...change,
+            summary: 'Legacy headline ' + date,
+            details: [{ label: 'Birth date', value: date }]
+          },
+          new Date()
+        )
+      )
+    }
+    for (const change of ordinary) {
+      ids.push(
+        await proposeChange(
+          db,
+          userId,
+          { ...change, summary: 'Add a player' },
+          new Date()
+        )
+      )
+    }
+    await appendMessages(db, userId, [
+      { role: 'assistant', content: ids.map(id => ({ type: 'change', id })) }
+    ])
+    const history = async (): Promise<TessChange[]> => {
+      const response = await w.h.request('GET', '/me/tess', undefined, 101)
+      expect(response.status).to.equal(200)
+      return asTessConversation(await response.json()).messages.flatMap(
+        message => message.changes
+      )
+    }
+    await db
+      .insertInto('scope_roles')
+      .values({
+        id: randomUUID(),
+        user_id: userId,
+        role: 'admin',
+        scope_type: 'league',
+        scope_id: league,
+        granted_by: userId
+      })
+      .execute()
+    const allowed = await history()
+    expect(
+      allowed.slice(0, 3).map(change => change.details?.[0].value)
+    ).to.deep.equal([date, date, date])
+    await db
+      .deleteFrom('scope_roles')
+      .where('user_id', '=', userId)
+      .where('scope_id', '=', league)
+      .execute()
+    const revoked = await history()
+    expect(revoked.slice(0, 3).map(c => c.body)).to.deep.equal([
+      null,
+      null,
+      null
+    ])
+    expect(JSON.stringify(revoked)).not.to.include(date)
+    expect(revoked.slice(3).map(c => c.body)).to.deep.equal(
+      ordinary.map(c => c.body)
+    )
+    const denied = await runChange(
+      w.deps(),
+      userId,
+      w.user(101).credentials,
+      ids[0]
+    )
+    expect(denied.change.status).to.equal('failed')
+    expect(JSON.stringify(denied)).not.to.include(date)
+    expect((await history())[0].status).to.equal('failed')
   })
 
   it('runs the change once however often it is confirmed, then Tess reports it', async () => {

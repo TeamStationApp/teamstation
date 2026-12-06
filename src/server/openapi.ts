@@ -8168,6 +8168,14 @@ export function openApiDocument(version: string): OpenApiDocument {
               description:
                 'player or assessor. Players are eligible pool identities. Assessors must have a sign-in account in this league.'
             },
+            ...['registrationFirstName', 'registrationLastName'].map(name => ({
+              name,
+              in: 'query',
+              allowEmptyValue: true,
+              schema: { type: 'string', maxLength: 100 },
+              description:
+                'Supply both known name parts with only poolLeague and poolRole=player to review eligible exact matches as {matches:[{userId,name,registrationVersion,sources?}]}. Multiple matches include league-scoped team and season labels. One name part may be blank.'
+            })),
             {
               name: 'sourceTeam',
               in: 'query',
