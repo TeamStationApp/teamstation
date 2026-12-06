@@ -436,6 +436,12 @@ export function creationPaths(errorResponse: unknown): Record<string, unknown> {
             endsOn: { type: 'string', format: 'date' },
             timezone: { type: 'string' },
             picture: { type: 'object' },
+            leagueAgeCutoff: {
+              type: ['string', 'null'],
+              format: 'date',
+              description:
+                'The league administrator’s explicit civil cutoff for all its drafts. Null clears it. Returned as leagueAgeCutoff on the updated league and group.leagueAgeCutoff in league detail. Rejected for seasons and teams.'
+            },
             playerNamePrivacy: {
               type: 'string',
               nullable: true,
