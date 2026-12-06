@@ -4,7 +4,10 @@ import type { Kysely, Selectable } from 'kysely'
 
 import type { TessChange } from '../../common/api'
 import { badRequest, conflict, HttpError, notFound } from '../../common/errors'
+import { isRecord } from '../../common/groupCreation'
+import { adminScopes } from '../access'
 import type { Database, TessChangesTable } from '../db/database'
+import { canAdminister, currentActor } from '../groups/rights'
 import { CONFIRM_REFILL_SECONDS } from '../middleware/apiRateLimits'
 import { isUuid } from './attachments'
 import { type ApiMethod, checkApiRequest } from './denyList'
@@ -150,6 +153,94 @@ function storedDetails(value: unknown): ChangeDetail[] | undefined {
   return details.length === 0 ? undefined : details
 }
 
+/** The league whose registration details this stored request may reveal. */
+function registrationLeague(row: ChangeRow): string | undefined {
+  const path = row.path.split('?')[0]
+  const match =
+    /^\/leagues\/([^/]+)\/(player-registrations\/[^/]+|assessments\/[^/]+\/enrollment\/commit|drafts\/[^/]+)\/?$/i.exec(
+      path
+    )
+  if (match == null) return
+  if (
+    match[2].toLowerCase().startsWith('assessments/') &&
+    !(
+      isRecord(row.body) &&
+      Array.isArray(row.body.rows) &&
+      row.body.rows.some(
+        entry => isRecord(entry) && Object.hasOwn(entry, 'birthDate')
+      )
+    )
+  )
+    return
+  if (
+    match[2].toLowerCase().startsWith('drafts/') &&
+    !(
+      isRecord(row.body) &&
+      row.body.action === 'addPlayer' &&
+      isRecord(row.body.name) &&
+      Object.hasOwn(row.body.name, 'birthDate')
+    )
+  )
+    return
+  return decodeURIComponent(match[1])
+}
+
+const registrationTitle = 'Review player registration'
+
+function publicSubject(row: ChangeRow): string {
+  return registrationLeague(row) === undefined
+    ? `"${row.summary}" (${row.method} ${row.path})`
+    : registrationTitle
+}
+
+async function currentView(
+  db: Kysely<Database>,
+  row: ChangeRow,
+  now = new Date(),
+  permissions = new Map<string, Promise<boolean>>()
+): Promise<TessChange> {
+  const league = registrationLeague(row)
+  if (league === undefined) return changeView(row, now, true)
+  const allowed =
+    permissions.get(league) ??
+    canAdminister(
+      db,
+      { userId: row.user_id, isAdmin: false, scopes: [] },
+      { kind: 'league', id: league }
+    )
+  permissions.set(league, allowed)
+  return changeView(row, now, await allowed)
+}
+
+/**
+ * Which of `leagues` the person administers now, and so may read the private
+ * registration dates of: `canAdminister`'s answer for each, from one read of
+ * the account and one of its scopes however many leagues there are, and no
+ * read for none. An account that may no longer act administers none.
+ */
+export async function administeredLeagues(
+  db: Kysely<Database>,
+  userId: string,
+  leagues: ReadonlySet<string>
+): Promise<Set<string>> {
+  if (leagues.size === 0) return new Set()
+  let scopes: Awaited<ReturnType<typeof adminScopes>>
+  try {
+    const fresh = await currentActor(db, {
+      userId,
+      isAdmin: false,
+      scopes: []
+    })
+    scopes = await adminScopes(db, fresh.userId, fresh.isAdmin)
+  } catch (error) {
+    if (error instanceof HttpError) return new Set()
+    throw error
+  }
+  return new Set(
+    [...leagues].filter(id => scopes.isAdmin || scopes.leagueIds.has(id))
+  )
+}
+
 /**
  * A change as the app shows it at `now`: one lost mid-run is unknown. Its
  * details, when Tess gave any, are its row of the table. A pending one says
@@ -157,16 +248,21 @@ function storedDetails(value: unknown): ChangeDetail[] | undefined {
  * counts from when it receives it, so it stops waiting for its hold then
  * whatever its own clock says.
  */
-export function changeView(row: ChangeRow, now = new Date()): TessChange {
-  const details = storedDetails(row.details)
+export function changeView(
+  row: ChangeRow,
+  now = new Date(),
+  allowed = false
+): TessChange {
+  const redacted = !allowed && registrationLeague(row) !== undefined
+  const details = redacted ? undefined : storedDetails(row.details)
   const retryAt = (row.result as { retryAt?: number } | null)?.retryAt
   const status = lost(row, now) ? 'unknown' : row.status
   return {
     id: row.id,
-    summary: row.summary,
+    summary: redacted ? registrationTitle : row.summary,
     method: row.method,
-    path: row.path,
-    body: row.body ?? null,
+    path: redacted ? row.path.split('?')[0] : row.path,
+    body: redacted ? null : (row.body ?? null),
     status,
     ...(details == null ? {} : { details }),
     ...(status === 'pending' && retryAt != null && retryAt > now.getTime()
@@ -198,7 +294,15 @@ export async function changesById(
     .where('user_id', '=', userId)
     .where('id', 'in', [...ids])
     .execute()
-  return new Map(rows.map(row => [row.id, changeView(row, now)]))
+  const permissions = new Map<string, Promise<boolean>>()
+  return new Map(
+    await Promise.all(
+      rows.map(
+        async row =>
+          [row.id, await currentView(db, row, now, permissions)] as const
+      )
+    )
+  )
 }
 
 export interface ConfirmDeps {
@@ -302,16 +406,21 @@ export async function runChange(
       .where('status', '=', 'running')
       .returningAll()
       .executeTakeFirstOrThrow()
+    const change = await currentView(deps.db, saved, at)
     return {
-      change: changeView(saved, at),
+      change,
       note: expiresBeforeRetry
-        ? `The change "${running.summary}" did not run. Its confirmation expires before the allowance refills. Ask Tess for a fresh proposal.`
-        : `The change "${running.summary}" did not run. It can be confirmed again after ${retryAfterSec} seconds.`
+        ? `The change "${change.summary}" did not run. Its confirmation expires before the allowance refills. Ask Tess for a fresh proposal.`
+        : `The change "${change.summary}" did not run. It can be confirmed again after ${retryAfterSec} seconds.`
     }
   }
   const unanswered = answer.status === 0
   const succeeded = answer.status >= 200 && answer.status < 300
-  const result = resultOf(answer.body)
+  // The API can echo the saved date. Keep it out of replayable model notes and results.
+  const result =
+    registrationLeague(running) === undefined
+      ? resultOf(answer.body)
+      : undefined
   const ended = await deps.db
     .updateTable('tess_changes')
     .set({
@@ -322,12 +431,12 @@ export async function runChange(
     .returningAll()
     .executeTakeFirstOrThrow()
   const text = typeof result === 'string' ? result : JSON.stringify(result)
-  const confirmed = `The user confirmed the change "${running.summary}" (${running.method} ${running.path})`
+  const confirmed = `The user confirmed the change ${publicSubject(running)}`
   return {
-    change: changeView(ended),
+    change: await currentView(deps.db, ended),
     note: unanswered
       ? `${confirmed}; the server gave no answer, so it may or may not have happened. Tell them to check whether it did before asking for it again.`
-      : `${confirmed}; the server answered ${answer.status}: ${text}`
+      : `${confirmed}; the server answered ${answer.status}${text === undefined ? '' : ': ' + text}`
   }
 }
 
@@ -411,7 +520,7 @@ export async function runChanges(
                 (await changesById(deps.db, userId, [changeId], now)).get(
                   changeId
                 ) ?? changeView(row, now),
-              note: `The change "${row.summary}" (${row.method} ${row.path}) did not run: ${error.message}`
+              note: `The change ${publicSubject(row)} did not run: ${error.message}`
             }
           : await brokenOff(deps.db, userId, row, now)
       )
@@ -433,7 +542,7 @@ async function brokenOff(
   row: ChangeRow,
   now: Date
 ): Promise<{ change: TessChange; note: string }> {
-  const named = `The change "${row.summary}" (${row.method} ${row.path})`
+  const named = `The change ${publicSubject(row)}`
   try {
     const failed = await db
       .updateTable('tess_changes')

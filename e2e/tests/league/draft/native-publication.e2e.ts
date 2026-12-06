@@ -93,6 +93,9 @@ async function managerToFamily(ctx: HarnessContext): Promise<void> {
   await openInApp(m, appId, appLink(ageRoom.path))
   await tapRow(m, '^League age cutoff.*')
   await m.tapOn({ id: 'league-age-cutoff-suggest' })
+  await m.tapOn({ id: 'league-age-cutoff-date' })
+  await tap('^Choose ' + ageRoom.year + '-08-15$')
+  await tap('^Use date$')
   await m.tapOn({ id: 'league-age-cutoff-save' })
   await tapRow(m, '^Start draft$')
   await tap('^Confirm start$')
@@ -204,7 +207,8 @@ export default defineHarness({
     'src/app/drafts/DraftImports.tsx',
     'src/app/drafts/DraftPublication.tsx',
     'src/server/drafts/publication.ts',
-    'src/server/drafts/turns.ts'
+    'src/server/drafts/turns.ts',
+    'src/server/drafts/board.ts'
   ],
   stack: 'isolated',
   fixtures: ['umpire-league'],
