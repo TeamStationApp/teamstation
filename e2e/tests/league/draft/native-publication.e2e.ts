@@ -9,6 +9,8 @@ import {
 } from '../../../rigs/app/pointAtStack'
 import { assessmentDay } from '../../../rigs/league/assessmentDay'
 import { seedRoom } from '../../../rigs/league/draftRoom'
+import { seedAgeRoom } from '../../../rigs/league/leagueAgeDraft'
+import { checkNativeAgeOrder } from '../../../rigs/league/nativeAgeOrder'
 import { flatten, label } from '../../../rigs/people/pinnedHeadLogic'
 import { stackSql } from '../../../rigs/umpires/seed'
 
@@ -68,6 +70,7 @@ async function managerToFamily(ctx: HarnessContext): Promise<void> {
   await assessmentDay(ctx, world, 'Saturday tryouts')
   await assessmentDay(ctx, world, 'Sunday tryouts')
   const { draft } = await seedRoom(ctx, world)
+  const ageRoom = await seedAgeRoom(ctx, world)
   const appId = ctx.app('teamstation-android')
   const m = await ctx.attach('phone', { platform: 'android', appId })
   const league = '/groups/league/' + world.ids.league
@@ -87,6 +90,16 @@ async function managerToFamily(ctx: HarnessContext): Promise<void> {
     m.assertVisible({ text, timeout: 20000 })
 
   await signIn('ada')
+  await openInApp(m, appId, appLink(ageRoom.path))
+  await tapRow(m, '^League age cutoff.*')
+  await m.tapOn({ id: 'league-age-cutoff-suggest' })
+  await m.tapOn({ id: 'league-age-cutoff-save' })
+  await tapRow(m, '^Start draft$')
+  await tap('^Confirm start$')
+  await m.scrollUntilVisible({
+    element: { text: '^Demo Hawks · Pick 1$' },
+    direction: 'UP'
+  })
   await openDraft()
   await tapRow(m, '^Add from assessments$')
   await tap('Saturday tryouts')
@@ -99,6 +112,32 @@ async function managerToFamily(ctx: HarnessContext): Promise<void> {
   await tap('^Confirm start$')
 
   await signIn('lou')
+  await openInApp(m, appId, appLink(ageRoom.path))
+  await checkNativeAgeOrder(ctx, m, ageRoom)
+  await tapRow(m, '^Player details for Hank.*')
+  await tap('^Select player$')
+  await see(
+    'Confirming reserves this player and advances the turn to Draft Eagles.'
+  )
+  await m.tapOn({ id: 'draft-confirm-pick' })
+  await m.scrollUntilVisible({
+    element: { text: '^Draft Eagles · Pick 2$' },
+    direction: 'UP'
+  })
+  expect(
+    (
+      await sql(
+        'select actor_id, player_id, team_id from draft_picks where draft_id=$1',
+        [ageRoom.draft]
+      )
+    ).rows
+  ).deep.equal([
+    {
+      actor_id: world.accounts.lou.userId,
+      player_id: ageRoom.players[4].id,
+      team_id: world.ids.hawks
+    }
+  ])
   await openDraft()
   await see('Ratings can still change.*')
   await tapRow(m, '^Player details for Billy.*')
@@ -157,10 +196,11 @@ async function managerToFamily(ctx: HarnessContext): Promise<void> {
 export default defineHarness({
   id: 'league/draft/native-publication',
   title:
-    'On a phone the league admin imports two sources, the designated head coach confirms the pick, and the guardian receives the separately published placement',
+    'A coach sorts a draft by league age and ratings, confirms picks, and a guardian receives the published placement',
   kind: 'e2e',
   covers: [
     'src/app/drafts/LeagueDraftScreen.tsx',
+    'src/app/drafts/DraftPool.tsx',
     'src/app/drafts/DraftImports.tsx',
     'src/app/drafts/DraftPublication.tsx',
     'src/server/drafts/publication.ts',
@@ -178,7 +218,7 @@ export default defineHarness({
   apps: ['teamstation-android'],
   secrets: [],
   costUsd: 0,
-  minutes: 7,
+  minutes: 11,
   guards: [],
   faults: [],
   manual: false,

@@ -134,6 +134,7 @@ import type {
 import { asStatSplit, asStatSplitBy } from './playerStatSplits'
 import { asPlayingTimeRules, type PlayingTimeRules } from './playingTimeRules'
 import {
+  asEditableGroup,
   asGroupDetail,
   asPublicGame,
   asPublicGroup,
@@ -5867,6 +5868,8 @@ export class TeamStationClient {
   async updateGroup(
     ref: GroupRef,
     fields: Partial<Omit<CreateGroup, 'kind' | 'parent' | 'idempotencyKey'>> & {
+      /** A league-wide civil date. Null clears it. */
+      leagueAgeCutoff?: string | null
       /** Null goes back to Default. */
       playerNamePrivacy?: PlayerNamePrivacy | null
       /**
@@ -5879,7 +5882,7 @@ export class TeamStationClient {
     return await this.request(
       'PUT',
       `/groups/${ref.kind}/${encodeURIComponent(ref.id)}`,
-      asPublicGroup,
+      asEditableGroup,
       fields
     )
   }

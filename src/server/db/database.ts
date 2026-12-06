@@ -99,6 +99,11 @@ export interface UserLinksTable {
 }
 
 export interface LeaguesTable {
+  league_age_cutoff: ColumnType<
+    Date | string | null,
+    string | null | undefined,
+    string | null
+  >
   player_name_privacy: Generated<string | null>
   umpire_management: Generated<boolean>
   umpire_credits: Generated<boolean>
