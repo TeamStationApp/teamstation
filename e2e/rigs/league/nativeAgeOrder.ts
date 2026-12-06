@@ -89,6 +89,9 @@ export async function checkNativeAgeOrder(
   }
   await m.assertVisible({ text: '.*Your turn.*', timeout: 20000 })
   await m.assertNotVisible({ id: 'league-age-cutoff-row' })
+  await m.assertNotVisible({
+    text: '.*Birth date.*|.*' + (room.year - 12) + '-08-(14|15|16).*'
+  })
   await expectOrder(m, room, [0, 1, 2, 5, 3, 4], true)
   await options()
   await m.tapOn({ id: 'draft-age-column' })
