@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, it } from 'mocha'
 
 import type { EnrollmentReview } from '../../common/assessmentEnrollment'
 import { withQueryReplies } from '../../test/queryReplies'
+import * as people from '../admin/people'
 import * as locks from '../db/advisoryLocks'
 import * as retries from '../db/syncIdempotency'
 import * as rights from '../groups/rights'
@@ -26,6 +27,7 @@ describe('assessment registration review and decision rules', () => {
   beforeEach(() => {
     committed = []
     namesShown = new Map([['runner', 'Tim R']])
+    mock.method(people, 'lockPlayerEdits', async () => {})
     mock.method(rights, 'requireGroupAdmin', async () => {})
     mock.method(access, 'eligiblePoolPlayer', async () => sql`true`)
     mock.method(access, 'lockedAssessment', async () => ({ version: 10 }))

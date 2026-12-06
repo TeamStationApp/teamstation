@@ -6,6 +6,10 @@ import {
   type WebSession
 } from '../../../core/spec'
 import { seedAgeRoom } from '../../../rigs/league/leagueAgeDraft'
+import {
+  registerPlayer,
+  registerWithoutDate
+} from '../../../rigs/league/verifyRegistration'
 import { stackSql } from '../../../rigs/umpires/seed'
 import { NARROW, openPath, signedIn, WIDE } from '../../../rigs/umpires/session'
 import { api, fitsWidth, until } from '../../../rigs/umpires/web'
@@ -69,11 +73,20 @@ async function cutoffAndSort(ctx: HarnessContext): Promise<void> {
   await tapId(admin, 'league-age-cutoff-suggest')
   await tapId(admin, 'league-age-cutoff-save')
   await checkCutoff(admin, year + '-08-31')
+  await tapId(admin, 'league-age-cutoff-row')
+  await tapId(admin, 'league-age-cutoff-date')
+  const cutoff = year + '-08-15'
+  await admin.m.tapOn({ css: '[aria-label="Choose ' + cutoff + '"]' })
+  await admin.m.tapOn({ text: '^Use date$' })
+  await tapId(admin, 'league-age-cutoff-save')
+  await checkCutoff(admin, cutoff)
   await admin.m.takeScreenshot({
     path: ctx.artifact('league-age-draft-after.png')
   })
   await openPath(ctx, admin, league + '/settings')
-  await checkCutoff(admin, year + '-08-31')
+  await checkCutoff(admin, cutoff)
+  const registered = await registerPlayer(ctx, world, admin, year)
+  await registerWithoutDate(ctx, world)
   await openPath(ctx, admin, path)
   await admin.m.tapOn({ text: '^Start draft$' })
   await admin.m.tapOn({ text: '^Confirm start$' })
@@ -121,9 +134,20 @@ async function cutoffAndSort(ctx: HarnessContext): Promise<void> {
     }>
     for (const p of players)
       expect(returned.find(row => row.userId === p.id)?.leagueAge).eq(p.age)
-    expect(JSON.stringify(projected.body)).not.to.match(
-      /"birth(?:_?(?:year|month|date|day))"|"dateOfBirth"/i
-    )
+    const manual = await api(manager, 'GET', registered.path)
+    expect(manual.status).eq(200)
+    expect(
+      manual.body.players.find(
+        (p: { userId: string }) => p.userId === registered.userId
+      )?.leagueAge
+    ).eq(12)
+    for (const board of [projected.body, manual.body]) {
+      const json = JSON.stringify(board)
+      expect(json).not.to.match(/"[^"]*(?:birth|dob)[^"]*"\s*:/i)
+      for (const day of [14, 15, 16])
+        expect(json).not.to.contain(`${year - 12}-08-${day}`)
+    }
+    expect((await api(manager, 'GET', registered.registration)).status).eq(403)
     const denied = await api(manager, 'PUT', league, { leagueAgeCutoff: null })
     expect(denied.status).eq(403)
     await tapId(manager, 'draft-sort-options')
@@ -183,6 +207,8 @@ export default defineHarness({
     'A league chooses its age cutoff and each coach orders the draft pool before confirming the next pick',
   kind: 'e2e',
   covers: [
+    'src/app/assessments/PoolSearch.tsx',
+    'src/app/assessments/PlayerRegistrationDialog.tsx',
     'src/app/components/LeagueAgeCutoffRow.tsx',
     'src/app/screens/GroupSettingsScreen.tsx',
     'src/app/drafts/DraftSort.tsx',

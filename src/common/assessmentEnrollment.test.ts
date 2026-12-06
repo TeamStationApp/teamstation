@@ -26,6 +26,25 @@ describe('registration review input', () => {
       expect(result.userId).eq(action === 'match' ? 'player' : undefined)
     }
   })
+  it('preserves only reviewed calendar values, distinguishing omission from a clear', () => {
+    for (const birthDate of [null, '2012-02-29']) {
+      expect(registrationRows([{ ...row, birthDate }])[0]).to.have.property(
+        'birthDate',
+        birthDate
+      )
+      expect(
+        enrollmentDecisions([
+          { ...row, birthDate, review, action: 'create' }
+        ])[0]
+      ).to.have.property('birthDate', birthDate)
+    }
+    for (const birthDate of [undefined, '  '])
+      expect(registrationRows([{ ...row, birthDate }])[0]).not.to.have.property(
+        'birthDate'
+      )
+    for (const birthDate of ['14/08/2014', '2013-02-29', '9999-01-01', 0])
+      expect(() => registrationRows([{ ...row, birthDate }])).to.throw()
+  })
   it('rejects malformed, duplicate, oversized and unresolved registration rows', () => {
     for (const input of [
       null,

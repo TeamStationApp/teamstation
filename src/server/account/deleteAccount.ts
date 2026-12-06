@@ -161,6 +161,10 @@ export async function deleteAccount(
       })
       .where('id', 'in', userIds)
       .execute()
+    await trx
+      .deleteFrom('league_player_registrations')
+      .where('user_id', 'in', userIds)
+      .execute()
     // The games in progress they play in name them so for their viewers.
     await notifyLiveGamesRenamed(trx, { users: userIds })
     await trx

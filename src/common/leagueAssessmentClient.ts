@@ -105,12 +105,14 @@ const reg = asObject({
   lastName: asString,
   number: nullableNumber,
   candidateId: asOptional(asString),
+  birthDate: asEither(asNull, asOptional(asString)),
   review: asString,
   matches: asArray(
     asObject({
       userId: asString,
       name: asString,
       enrolled: asBoolean,
+      sources: asOptional(asArray(asString)),
       number: nullableNumber
     })
   ),

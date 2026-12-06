@@ -175,6 +175,8 @@ describe('what an API key may call', function () {
       ['DELETE', '/me/api-keys/uak_1'],
       ['PUT', '/me/account/age'],
       ['PUT', '/people/usr_1/age'],
+      ['GET', '/leagues/lea_1/player-registrations/usr_1'],
+      ['PUT', '/leagues/lea_1/player-registrations/usr_1'],
       ['PUT', '/manage/league/lea_1/safesport'],
       ['POST', '/teams/tem_1/players/usr_1/guardians'],
       ['DELETE', '/teams/tem_1/players/usr_1/guardians/usr_2'],

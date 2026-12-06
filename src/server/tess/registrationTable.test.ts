@@ -1,7 +1,7 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import { registrationPage } from './registrationTable'
+import { mappedBirthDate, registrationPage } from './registrationTable'
 
 describe('registration table pages', () => {
   it('preserves CSV cell and source row identity across quotes, embedded newlines, BOM and pages', () => {
@@ -48,6 +48,59 @@ describe('registration table pages', () => {
     expect(registrationPage('Ichiro, 31', 0, 1, 'text').rows[0].cells).deep.eq([
       'Ichiro, 31'
     ])
+  })
+  it('maps original birth cells in CSV, pasted TSV, Markdown and JSON, asking for unresolved date order', () => {
+    for (const text of [
+      'Player,Birth\nIchiro,14/08/2015',
+      'Player\tBirth\nIchiro\t08/14/2015',
+      '| Player | Birth |\n|---|---|\n| Ichiro | 14 August 2015 |',
+      '[{"Player":"Ichiro","Birth":"Aug. 14, 2015"}]'
+    ]) {
+      const page = registrationPage(text)
+      expect(
+        mappedBirthDate(page.rows[0].cells[page.columns.indexOf('Birth')])
+      ).eq('2015-08-14')
+    }
+    for (const value of ['2015-08-14', ' 2015-08-14 '])
+      expect(mappedBirthDate(value)).eq('2015-08-14')
+    expect(() => mappedBirthDate('08/09/2015')).to.throw('Ask the organizer')
+    expect(mappedBirthDate('08/09/2015', 'DMY')).eq('2015-09-08')
+    expect(mappedBirthDate('08/09/2015', 'MDY')).eq('2015-08-09')
+    expect(mappedBirthDate('02.02.2015')).eq('2015-02-02')
+    // Any month abbreviation of three letters or more, with or without a period.
+    for (const value of [
+      'Sept 14, 2015',
+      'Sept. 14, 2015',
+      '14 Sept 2015',
+      '14 Sept. 2015',
+      'Sep 14 2015',
+      'September 14, 2015'
+    ])
+      expect(mappedBirthDate(value), value).eq('2015-09-14')
+    // A word that names no month asks for a complete date, not a valid one.
+    for (const value of ['Nope 14, 2015', 'Se 14, 2015', '14 Septembers 2015'])
+      expect(() => mappedBirthDate(value), value).to.throw(
+        'Ask for a complete birth date'
+      )
+    for (const cell of [undefined, ' '])
+      expect(mappedBirthDate(cell)).eq(undefined)
+    expect(mappedBirthDate(null)).eq(null)
+    for (const cell of [
+      '14/15/2015',
+      '08/2015',
+      '2/29/2015',
+      '0/8/2015',
+      '2015-02-29',
+      'Nope 14, 2015',
+      true
+    ])
+      expect(() => mappedBirthDate(cell)).to.throw()
+    const [clear, missing, blank] = registrationPage(
+      '[{"Birth":null},{"Player":"Ichiro"},{"Birth":""}]'
+    ).rows
+    expect(clear.nullColumns).deep.eq(['Birth'])
+    for (const row of [missing, blank])
+      expect(row).not.to.have.property('nullColumns')
   })
   it('keeps oversized pages bounded and accepts an empty last page', () => {
     const wide =

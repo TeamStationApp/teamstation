@@ -17,7 +17,8 @@ import {
   saveContextTokens,
   type StoredBlock,
   type StoredMessage,
-  textOf
+  textOf,
+  withoutPrivateDates
 } from './conversation'
 import { MAX_TOKENS, type MessagesResponse } from './messagesApi'
 
@@ -268,7 +269,10 @@ export async function summarizeBefore(
         content: [
           {
             type: 'text',
-            text: `${earlier}The conversation to summarize:\n${transcriptOf(removed, attachments)}`
+            text: `${earlier}The conversation to summarize:\n${transcriptOf(
+              await withoutPrivateDates(deps.db, userId, removed),
+              attachments
+            )}`
           }
         ]
       }

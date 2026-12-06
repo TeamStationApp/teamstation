@@ -205,6 +205,62 @@ describe('current assessment results in a separate draft pool', function () {
     expect(cleared.version).eq(updated.version)
     expect(cleared.players.map(row => row.leagueAge)).deep.eq([null, null])
   })
+  it('reads exact dates only from this league and puts only calculated ages on the coach board', async () => {
+    await edit({ action: 'teams', teamIds: [f.teamA] })
+    const dates = ['2015-08-14', '2015-08-15', '2015-08-16']
+    const expected = new Map<string, number>()
+    for (const [i, birthDate] of dates.entries()) {
+      const data = {
+        version,
+        action: 'addPlayer',
+        name: { firstName: 'Player', lastName: String(i), birthDate },
+        operationId: 'registration-' + i
+      }
+      const added = await editDraftSetup(f.h.db, admin, f.leagueA, id, data)
+      version = added.version
+      expected.set(added.userId!, i === 2 ? 10 : 11)
+      expect(await editDraftSetup(f.h.db, admin, f.leagueA, id, data)).deep.eq(
+        added
+      )
+      expect(
+        await editDraftSetup(f.h.db, admin, f.leagueA, id, {
+          ...data,
+          name: { ...data.name, birthDate: '2015-08-17' }
+        }).catch((e: unknown) => e)
+      ).property('code', 'conflict')
+    }
+    await edit({ action: 'addPlayer', userId: p })
+    const league = { kind: 'league' as const, id: f.leagueA }
+    const organizer = new TeamStationClient({
+      baseUrl: f.h.origin + '/api/v1',
+      token: f.h.tokens.get(101)
+    })
+    await organizer.updateGroup(league, { leagueAgeCutoff: '2026-08-15' })
+    await f.h.db
+      .insertInto('league_player_registrations')
+      .values({ league_id: f.leagueB, user_id: p, birth_date: '2010-08-14' })
+      .execute()
+    const result = await f.h.request(
+      'GET',
+      '/leagues/' + f.leagueA + '/drafts/' + id,
+      undefined,
+      103
+    )
+    expect(result.status).eq(200)
+    const raw = await result.text()
+    expect(raw).not.match(/birth|2015-08-1[456]|2010-08-14/i)
+    const rows = (await board()).players
+    for (const row of rows)
+      expect(row.leagueAge).eq(expected.get(row.userId) ?? null)
+    expect(rows).length(4)
+    const failed = await editDraftSetup(f.h.db, admin, f.leagueA, id, {
+      version,
+      action: 'addPlayer',
+      name: { firstName: 'Player', lastName: 'Future', birthDate: '9999-01-01' }
+    }).catch((e: unknown) => e)
+    expect(failed).property('code', 'badRequest')
+    expect((await board()).version).eq(version)
+  })
   it('finds a manually created pool player for later registrations only in the owning league', async () => {
     await edit({
       action: 'addPlayer',

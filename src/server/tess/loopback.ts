@@ -98,6 +98,8 @@ export function loopbackOrigin(config: {
 export interface ApiCallOptions {
   fetch?: typeof fetch
   deadlineMs?: number
+  /** For trusted server-side checks which consume the reply without forwarding it to the model. */
+  completeResponse?: boolean
 }
 
 /**
@@ -174,7 +176,12 @@ export async function apiCall(
       }
     }
     const text = await response.text()
-    const answer: ApiAnswer = { status: response.status, ...cut(text) }
+    const answer: ApiAnswer = {
+      status: response.status,
+      ...(options.completeResponse === true
+        ? { body: text, truncated: false }
+        : cut(text))
+    }
     if (method === 'POST' && response.ok && scores(url) && saysSuperseded(text))
       answer.superseded = true
     if (

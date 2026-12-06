@@ -48,17 +48,64 @@ export async function seedAgeRoom(
     (await sql('select year from seasons where id=$1', [regular])).rows[0].year
   )
   const source = await assessmentDay(ctx, world, 'Age draft readings')
+  // Synthetic registration days straddle the August 15 cutoff. The shared
+  // account month alone cannot resolve those birthdays, including August 15.
   const sample = [
-    ['Zack', 'Greinke', 12, 4],
-    ['Aaron', 'Judge', 12, 4],
-    ['Rod', 'Carew', 12, 2],
-    ['Cal', 'Ripken', 10, null],
-    ['Hank', 'Aaron', null, 5],
-    ['Babe', 'Ruth', 12, null]
+    {
+      first: 'Zack',
+      last: 'Greinke',
+      age: 12,
+      throwing: 4,
+      birthMonth: 8,
+      day: 14
+    },
+    {
+      first: 'Aaron',
+      last: 'Judge',
+      age: 12,
+      throwing: 4,
+      birthMonth: 8,
+      day: 15
+    },
+    {
+      first: 'Rod',
+      last: 'Carew',
+      age: 12,
+      throwing: 2,
+      birthMonth: 7,
+      day: null
+    },
+    {
+      first: 'Cal',
+      last: 'Ripken',
+      age: 11,
+      throwing: null,
+      birthMonth: 8,
+      day: 16
+    },
+    {
+      first: 'Hank',
+      last: 'Aaron',
+      age: null,
+      throwing: 5,
+      birthMonth: null,
+      day: null
+    },
+    {
+      first: 'Babe',
+      last: 'Ruth',
+      age: 12,
+      throwing: null,
+      birthMonth: 7,
+      day: null
+    }
   ] as const
   const ids = sample.map(() => mintUserId()).sort((a, b) => a.localeCompare(b))
   const players = []
-  for (const [index, [first, last, age, throwing]] of sample.entries()) {
+  for (const [
+    index,
+    { first, last, age, throwing, birthMonth, day }
+  ] of sample.entries()) {
     const id = ids[index]
     const name = first + ' ' + last
     await insert(sql, 'users', {
@@ -67,9 +114,15 @@ export async function seedAgeRoom(
       last_name: last,
       display_name: name,
       login_enabled: false,
-      birth_year: age == null ? null : year - age,
-      birth_month: age == null ? null : 8
+      birth_year: birthMonth == null ? null : year - 12,
+      birth_month: birthMonth
     })
+    if (day != null)
+      await insert(sql, 'league_player_registrations', {
+        league_id: league,
+        user_id: id,
+        birth_date: `${year - 12}-08-${day}`
+      })
     await insert(sql, 'assessment_players', {
       assessment_id: source,
       user_id: id,

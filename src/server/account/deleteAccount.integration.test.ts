@@ -160,6 +160,21 @@ describe('deleting an account', function () {
       'tony.gwynn@example.test',
       keptProof
     )
+    const leagueId = 'registration-erasure'
+    await h.db
+      .insertInto('leagues')
+      .values({ id: leagueId, name: 'Registration League' })
+      .execute()
+    await h.db
+      .insertInto('league_player_registrations')
+      .values(
+        [kept, closed, older, bystander].map(person => ({
+          league_id: leagueId,
+          user_id: person.id,
+          birth_date: '2015-08-15'
+        }))
+      )
+      .execute()
     // A sign-in asked for before the deletion must not finish after it.
     const pending = await createEmailCode(
       h.db,
@@ -188,6 +203,13 @@ describe('deleting an account', function () {
       expect(row.login_enabled).equals(false)
       expect(row.avatar_path).equals(null)
     }
+    expect(
+      await h.db
+        .selectFrom('league_player_registrations')
+        .select('user_id')
+        .where('league_id', '=', leagueId)
+        .execute()
+    ).deep.eq([{ user_id: bystander.id }])
     // The merges themselves stay, so stats still add up under one person.
     expect(rows[1].merged_into).equals(kept.id)
     expect(rows[2].merged_into).equals(closed.id)

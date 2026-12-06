@@ -36,7 +36,8 @@ import type {
   ToolResultBlock,
   ToolUseBlock
 } from './messagesApi'
-import { registrationPage } from './registrationTable'
+import { registrationConfirmation } from './registrationConfirmation'
+import { mappedBirthDate, registrationPage } from './registrationTable'
 import { bodyOf, hideFields, Secrets, secretsOf } from './secrets'
 import { isSourceTool, SOURCE_TOOLS, type SourceIndex } from './sourceTools'
 
@@ -111,12 +112,18 @@ export const TOOLS: ToolDefinition[] = [
       properties: {
         leagueId: { type: 'string' },
         assessmentId: { type: 'string' },
+        dateOrder: {
+          type: 'string',
+          enum: ['MDY', 'DMY'],
+          description:
+            'Only when the organizer or source explicitly specifies month/day/year or day/month/year.'
+        },
         rows: {
           type: 'array',
           maxItems: 50,
           items: { type: 'object', additionalProperties: true },
           description:
-            'Rows in the enrollment preview schema from the API index, with their original row identity, names and tryout numbers.'
+            'Rows in the enrollment preview schema from the API index, with original source row keys, names, tryout numbers and the original birthDate cell when mapped. Omit blank/missing cells. Null means an explicit requested clear. Do not convert an ambiguous numeric date yourself. The preview normalizes dates or asks for clarification.'
         }
       },
       required: ['leagueId', 'assessmentId', 'rows']
@@ -220,6 +227,7 @@ const asRegistrationPage = asObject({
 const asEnrollmentPreview = asObject({
   leagueId: asString,
   assessmentId: asString,
+  dateOrder: asOptional(asLiteral('MDY', 'DMY')),
   rows: asArray(asObject(asUnknown))
 })
 
@@ -516,6 +524,22 @@ export async function runTool(
       return fail(
         'Use valid league and assessment IDs and up to 50 registration rows'
       )
+    let rows
+    try {
+      rows = input.rows.map(row => {
+        const { birthDate, ...fields } = row
+        const normalized = mappedBirthDate(birthDate, input.dateOrder)
+        return normalized === undefined
+          ? fields
+          : { ...fields, birthDate: normalized }
+      })
+    } catch (error) {
+      return fail(
+        error instanceof Error
+          ? error.message
+          : 'Review the registration birth date.'
+      )
+    }
     const path = `/leagues/${input.leagueId}/assessments/${input.assessmentId}/enrollment/preview`
     const answer = await apiCall(
       context.origin,
@@ -523,7 +547,7 @@ export async function runTool(
       'POST',
       path,
       undefined,
-      { rows: input.rows }
+      { rows }
     )
     return {
       result: {
@@ -624,31 +648,35 @@ export async function runTool(
     if (typeof checked === 'string') return fail(checked)
     if (checked.path.toLowerCase().replace(/\/$/, '') === GRAPHQL_PATH)
       return fail('A GraphQL query is a read: use graphql_query')
-    if (
-      /^\/leagues\/[^/]+\/assessments\/[^/]+\/enrollment\/commit\/?$/i.test(
-        checked.path
+    if (JSON.stringify(input.body ?? null).length > MAX_CHANGE_BODY)
+      return fail('That body is too large to propose')
+    let registration
+    try {
+      registration = await registrationConfirmation(
+        context,
+        input.method,
+        checked.path,
+        bodyOf(input.body)
       )
-    ) {
-      const rows = (input.body as { rows?: unknown } | null)?.rows
-      if (!Array.isArray(rows) || rows.length !== 1)
-        return fail(
-          'Propose each reviewed player as one row the organizer can confirm'
-        )
+    } catch (error) {
+      return fail(
+        error instanceof Error
+          ? error.message
+          : 'Review this registration before confirming.'
+      )
     }
-    const summary = input.summary.trim()
+    const summary =
+      registration == null ? input.summary.trim() : 'Review player registration'
     if (summary === '' || summary.length > MAX_SUMMARY)
       return fail(
         `Give a summary of one sentence, up to ${MAX_SUMMARY} characters`
       )
-    const details = detailsOf(input.details)
+    const details = registration ?? detailsOf(input.details)
     if (typeof details === 'string') return fail(details)
     const path = `${checked.path}${checked.search}`
     let body: { body: unknown; plays?: number }
-    if (input.bodyAttachment == null) {
-      if (JSON.stringify(input.body ?? null).length > MAX_CHANGE_BODY)
-        return fail('That body is too large to propose')
-      body = { body: bodyOf(input.body) }
-    } else {
+    if (input.bodyAttachment == null) body = { body: bodyOf(input.body) }
+    else {
       if (input.body != null)
         return fail('Give a body or a bodyAttachment, not both')
       const file = await wholeGameBody(
@@ -672,7 +700,10 @@ export async function runTool(
       [
         summary,
         decodedPath(path),
-        ...(details ?? []).flatMap(({ label, value }) => [label, value])
+        // A registration's details are the server's own words, not hers.
+        ...(registration == null ? (details ?? []) : []).flatMap(
+          ({ label, value }) => [label, value]
+        )
       ].some(text => read.repeats(text))
     )
       return fail(REPEATS_MESSAGE)

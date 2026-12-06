@@ -67,6 +67,19 @@ describe('what confirmChange refuses to propose', function () {
       expect(await refusal(input)).includes("the body's own field")
   })
 
+  it('an enrollment of several players at once, written as JSON or as text', async function () {
+    const rows = [{ birthDate: '2015-08-15' }, { birthDate: null }]
+    for (const body of [{ rows }, JSON.stringify({ rows })])
+      expect(
+        await refusal({
+          method: 'POST',
+          path: '/leagues/lea_1/assessments/asm_1/enrollment/commit',
+          body,
+          summary: 'Enroll the players'
+        })
+      ).includes('one row the organizer can confirm')
+  })
+
   it('a value she was only shown hidden', async function () {
     for (const body of [{ code: TESS_HIDDEN }, { apiKey: TESS_HIDDEN }])
       expect(await refusal({ ...MERGE, body })).includes('Ask the person')
