@@ -1,7 +1,13 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import { asLeagueAgeCutoff, leagueAgeOn } from './leagueAge'
+import {
+  asLeagueAgeCutoff,
+  asRegistrationBirthDate,
+  latestCalendarDate,
+  leagueAgeOn,
+  localCalendarDate
+} from './leagueAge'
 
 describe('league age on a full civil cutoff', () => {
   it('accepts finite real civil dates and rejects invalid or partial dates', () => {
@@ -49,5 +55,61 @@ describe('league age on a full civil cutoff', () => {
     expect(leagueAgeOn('2025-02-28', 2015, 2)).eq(10)
     expect(leagueAgeOn('2100-02-28', 2000, 2)).eq(100)
     expect(leagueAgeOn('0096-02-28', 4, 2)).eq(null)
+  })
+  it('accepts exact past and present registration dates and explicit clears', () => {
+    for (const value of [
+      '2000-02-29',
+      new Date().toISOString().slice(0, 10),
+      null
+    ])
+      expect(asRegistrationBirthDate(value)).eq(value)
+    for (const value of [
+      undefined,
+      '0000-01-01',
+      '2015-08',
+      '2015-02-29',
+      '08/15/2015',
+      '9999-01-01'
+    ])
+      expect(() => asRegistrationBirthDate(value)).to.throw('valid birth date')
+  })
+  it('takes today as the latest date anywhere, just before and after UTC midnight', () => {
+    // 23:59 UTC on 31 December: already 1 January east of UTC, as far as
+    // UTC+14, so that date is today for someone there.
+    const late = new Date(Date.UTC(2025, 11, 31, 23, 59))
+    expect(latestCalendarDate(late)).eq('2026-01-01')
+    expect(asRegistrationBirthDate('2026-01-01', late)).eq('2026-01-01')
+    expect(() => asRegistrationBirthDate('2026-01-02', late)).to.throw(
+      'valid birth date'
+    )
+    // 09:59 UTC is 23:59 at UTC+14; at 10:00 the next day begins there.
+    const before = new Date(Date.UTC(2026, 0, 1, 9, 59))
+    expect(latestCalendarDate(before)).eq('2026-01-01')
+    expect(() => asRegistrationBirthDate('2026-01-02', before)).to.throw(
+      'valid birth date'
+    )
+    const after = new Date(Date.UTC(2026, 0, 1, 10, 0))
+    expect(asRegistrationBirthDate('2026-01-02', after)).eq('2026-01-02')
+  })
+  it('reads the device’s own calendar date, not the UTC one', () => {
+    // Built from local fields, so the answer is the same in every zone.
+    expect(localCalendarDate(new Date(2025, 11, 31, 23, 59))).eq('2025-12-31')
+    expect(localCalendarDate(new Date(2026, 0, 1, 0, 1))).eq('2026-01-01')
+    const early = new Date(2026, 6, 4)
+    early.setFullYear(812)
+    expect(localCalendarDate(early)).eq('0812-07-04')
+  })
+  it('uses the precise birthday before, on and after the cutoff, including leap anniversaries', () => {
+    const age = (cutoff: string | null, birthDate: string): number | null =>
+      leagueAgeOn(cutoff, 1999, 1, birthDate)
+    expect(age('2026-08-15', '2015-08-14')).eq(11)
+    expect(age('2026-08-15', '2015-08-15')).eq(11)
+    expect(age('2026-08-15', '2015-08-16')).eq(10)
+    expect(age('2026-08-15', '2015-09-15')).eq(10)
+    expect(age('2024-02-28', '2016-02-29')).eq(7)
+    expect(age('2024-02-29', '2016-02-29')).eq(8)
+    expect(age('2025-02-28', '2016-02-29')).eq(9)
+    expect(age('2015-01-01', '2015-01-02')).eq(null)
+    expect(age(null, '2015-01-02')).eq(null)
   })
 })
