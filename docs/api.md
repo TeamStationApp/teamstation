@@ -433,3 +433,12 @@ After fresh segments exist, retain the upgraded server when rolling back a
 feature flag. Older clients retaining keys continue verifying and reading
 messages; cross-segment recovery requires upgraded granting and receiving
 clients. Recoverability depends on an authorized device retaining old keys.
+
+### Private league player registration
+
+A league administrator can read an eligible player’s registration with
+`GET /leagues/{leagueId}/player-registrations/{userId}`. The response contains
+`birthDate` (a civil date or null) and `version` (zero before the first write).
+Use `PUT` on the same resource with the last read version and a birth date in
+`YYYY-MM-DD` form, or null to clear it. A conflicting edit returns 409.
+The draft board supplies coaches with the calculated `leagueAge`.

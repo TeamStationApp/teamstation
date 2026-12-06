@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, it } from 'mocha'
 
 import type { EnrollmentReview } from '../../common/assessmentEnrollment'
 import { withQueryReplies } from '../../test/queryReplies'
+import * as people from '../admin/people'
 import * as locks from '../db/advisoryLocks'
 import * as retries from '../db/syncIdempotency'
 import * as rights from '../groups/rights'
@@ -20,19 +21,18 @@ const actor = { userId: 'league-admin', isAdmin: false, scopes: [] }
 const first = { rowKey: '1', firstName: 'Tim', lastName: 'Raines', number: 0 }
 const next = { rowKey: '2', firstName: 'Rod', lastName: 'Carew', number: 10 }
 describe('assessment registration review and decision rules', () => {
+  let namesShown: Map<string, string>
   let committed: Array<{ id: string; number: number | null }>
   beforeEach(() => {
     committed = []
+    namesShown = new Map([['runner', 'Tim R']])
+    mock.method(people, 'lockPlayerEdits', async () => {})
     mock.method(rights, 'requireGroupAdmin', async () => {})
     mock.method(access, 'eligiblePoolPlayer', async () => sql`true`)
     mock.method(access, 'lockedAssessment', async () => ({ version: 10 }))
     mock.method(locks, 'lockKeys', async () => {})
     mock.method(locks, 'lockKeysShared', async () => {})
-    mock.method(
-      names,
-      'shortNamesOf',
-      async () => new Map([['runner', 'Tim R']])
-    )
+    mock.method(names, 'shortNamesOf', async () => namesShown)
     mock.method(identity, 'createPlayerIdentity', async () => 'new')
     mock.method(
       service,
@@ -126,8 +126,7 @@ describe('assessment registration review and decision rules', () => {
   it('caps partial-name scans on a public initial and counts ambiguity only for shown matches', async () => {
     const surname = { ...first, firstName: '' }
     let count = 51
-    const namesShown = new Map<string, string>()
-    mock.method(names, 'shortNamesOf', async () => namesShown)
+    namesShown.clear()
     await withQueryReplies(
       q => {
         if (!q.sql.includes('from "users"')) return []

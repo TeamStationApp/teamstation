@@ -19,6 +19,7 @@ export const SERVER_CODE_FILES = new Set([
   'server/assessments/enrollment.js',
   'server/assessments/export.js',
   'server/assessments/openApi.js',
+  'server/assessments/playerRegistrations.js',
   'server/assessments/results.js',
   'server/assessments/service.js',
   'server/auth/apiKeyFamilies.js',

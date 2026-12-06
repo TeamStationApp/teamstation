@@ -10,6 +10,7 @@ import {
 } from '../../common/assessmentEnrollment'
 import { badRequest, conflict } from '../../common/errors'
 import { shortParts } from '../../common/names'
+import { lockPlayerEdits } from '../admin/people'
 import type { Actor } from '../auth/sessions'
 import { lockKeys, lockKeysShared } from '../db/advisoryLocks'
 import { atomic } from '../db/atomic'
@@ -20,6 +21,10 @@ import { createPlayerIdentity } from '../teams/addPlayers'
 import { shortNamesOf } from '../users/nameBook'
 import { readerOf } from '../users/readerNames'
 import { eligiblePoolPlayer, lockedAssessment } from './access'
+import {
+  readPlayerRegistrations,
+  savePlayerRegistration
+} from './playerRegistrations'
 import { savePoolPlayer } from './service'
 
 const digest = (value: unknown): string =>
@@ -115,6 +120,15 @@ async function reviewRows(
     }))
     const owner = row.number == null ? null : (owners.get(row.number) ?? null)
     // Do not include names in tokens. The UI and a Tess read display names using their own privacy policy.
+    // The legacy token remains valid for requests that leave the private registration alone.
+    const dateContext: unknown[] = []
+    if (row.birthDate !== undefined) {
+      const registrations = await readPlayerRegistrations(trx, leagueId, ids)
+      dateContext.push(
+        row.birthDate,
+        ids.map(id => registrations.get(id)!.version)
+      )
+    }
     const review = digest([
       actor.userId,
       leagueId,
@@ -125,7 +139,8 @@ async function reviewRows(
       row.number,
       row.candidateId ?? null,
       matches.map(m => [m.userId, m.enrolled, m.number]),
-      owner
+      owner,
+      ...dateContext
     ])
     const duplicateName = rows.some(
       other =>
@@ -153,7 +168,9 @@ export async function previewEnrollment(
   raw: unknown
 ): Promise<{ rows: EnrollmentReview[] }> {
   return await atomic(db, async trx => {
+    await lockKeysShared(trx, ['creation:parent-graph'])
     await requireGroupAdmin(trx, actor, { kind: 'league', id: leagueId })
+    await lockPlayerEdits(trx)
     await lockedAssessment(trx, leagueId, id, false)
     return {
       rows: await reviewRows(trx, actor, leagueId, id, registrationRows(raw))
@@ -184,6 +201,7 @@ export async function commitEnrollment(
   return await atomic(db, async trx => {
     await lockKeysShared(trx, ['creation:parent-graph'])
     await requireGroupAdmin(trx, actor, { kind: 'league', id: leagueId })
+    await lockPlayerEdits(trx)
     // Serialize newly created identities across assessments of this league and re-check their eligibility.
     await lockKeys(trx, ['assessment-enrollment:' + leagueId])
     const assessment = await lockedAssessment(trx, leagueId, id)
@@ -246,6 +264,8 @@ export async function commitEnrollment(
           used.add(userId)
           if (match?.enrolled !== true)
             await savePoolPlayer(trx, id, userId, row.number)
+          if (row.birthDate !== undefined)
+            await savePlayerRegistration(trx, leagueId, userId, row.birthDate)
           output.push({
             rowKey: row.rowKey,
             userId,

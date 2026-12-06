@@ -6,7 +6,6 @@ import type {
   PoolCandidate,
   PoolCandidatePage
 } from '../../common/assessmentEnrollment'
-import { emptyPlayerForm, playerFormError } from '../../common/playerForm'
 import { asPublicGroup, type PublicGroup } from '../../common/publicGroups'
 import { Button, ListCard, ListRow } from '../components'
 import { Badge } from '../components/Badge'
@@ -14,20 +13,24 @@ import { CancelAction } from '../components/CancelAction'
 import { ChoiceScene } from '../components/ChoiceScene'
 import { GroupSearchCard } from '../components/GroupSearchCard'
 import { PickerDialog } from '../components/PickerDialog'
-import { PlayerForm } from '../components/PlayerForm'
 import { SearchField } from '../components/SearchField'
 import { TextField } from '../components/TextField'
 import { CANDIDATE_DEBOUNCE_MS } from '../hooks/useRosterCandidates'
 import { randomUuid } from '../stream/randomUuid'
 import { useTheme } from '../theme/ThemeContext'
 import { UmpireHeading, useUmpireStyles } from '../umpires/shared'
+import {
+  type NewLeaguePlayer,
+  PlayerRegistrationDialog
+} from './PlayerRegistrationDialog'
 import { useLeagueSearchField } from './useLeagueSearchField'
 
 type GroupChoice = Pick<PublicGroup, 'id' | 'name'>
 type Role = 'player' | 'assessor' | 'team'
-interface Name {
-  firstName: string
-  lastName: string
+interface PlayerRegistration {
+  player: PoolCandidate
+  birthDate: string | null
+  version: number
 }
 interface Props {
   client: TeamStationClient
@@ -37,7 +40,7 @@ interface Props {
   selectedIds: readonly string[]
   onBack: () => void
   onAdd: (item: PoolCandidate) => Promise<void>
-  onCreate?: (name: Name, operationId: string) => Promise<void>
+  onCreate?: (name: NewLeaguePlayer, operationId: string) => Promise<void>
   onBulk?: (items: PoolCandidate[]) => Promise<void>
 }
 export function PoolSearch({
@@ -54,6 +57,7 @@ export function PoolSearch({
   const s = useUmpireStyles()
   const theme = useTheme()
   const [query, setQuery] = useState('')
+  const [createdCount, setCreatedCount] = useState(0)
   const [team, setTeam] = useState<GroupChoice | null>(null)
   const [season, setSeason] = useState<GroupChoice | null>(null)
   const [division, setDivision] = useState('')
@@ -66,7 +70,11 @@ export function PoolSearch({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [creating, setCreating] = useState<string | null>(null)
-  const [form, setForm] = useState(emptyPlayerForm)
+  const [editingRegistration, setEditingRegistration] = useState(false)
+  const [registration, setRegistration] = useState<PlayerRegistration | null>(
+    null
+  )
+  const working = useRef(false)
   const [review, setReview] = useState<PoolCandidate[] | null>(null)
   const generation = useRef(0)
   const fetchPage = useCallback(
@@ -133,14 +141,16 @@ export function PoolSearch({
       generation.current++
       clearTimeout(timer)
     }
-  }, [fetchPage, query])
+  }, [fetchPage, query, createdCount])
   const act = (work: () => Promise<void>): void => {
-    if (busy) return
+    if (working.current) return
+    working.current = true
     setBusy(true)
     setError('')
     work()
       .catch(fail)
       .finally(() => {
+        working.current = false
         setBusy(false)
       })
   }
@@ -192,11 +202,22 @@ export function PoolSearch({
       ? 'Add teams'
       : role === 'assessor'
         ? 'Add assessors'
-        : 'Add players'
+        : editingRegistration
+          ? 'Edit player registration'
+          : 'Add players'
   return (
     <View style={{ flex: 1, gap: theme.rem(0.45) }}>
       <View style={s.row}>
-        <Button compact kind="text" label="Done" onPress={onBack} />
+        <Button
+          compact
+          kind="text"
+          label="Done"
+          disabled={busy}
+          onPress={() => {
+            if (editingRegistration) setEditingRegistration(false)
+            else onBack()
+          }}
+        />
         <UmpireHeading>{title}</UmpireHeading>
       </View>
       {search.inline}
@@ -272,12 +293,24 @@ export function PoolSearch({
               <ListRow
                 key={item.id}
                 title={item.name}
-                subtitle={item.sources.join(' · ')}
+                subtitle={
+                  item.sources.length === 0
+                    ? undefined
+                    : item.sources.join(' · ')
+                }
                 badgeLabel={selected.has(item.id) ? 'Added' : undefined}
-                disabled={busy || selected.has(item.id)}
+                disabled={
+                  busy || (!editingRegistration && selected.has(item.id))
+                }
                 onPress={() => {
                   act(async () => {
-                    await onAdd(item)
+                    if (editingRegistration) {
+                      const saved = await client.leaguePlayerRegistration(
+                        leagueId,
+                        item.id
+                      )
+                      setRegistration({ player: item, ...saved })
+                    } else await onAdd(item)
                   })
                 }}
               />
@@ -294,25 +327,41 @@ export function PoolSearch({
             }}
           />
         )}
-        {filters && onBulk != null && items.length > 0 && (
-          <Button
-            label="Review all matching players"
-            kind="secondary"
-            busy={busy}
-            onPress={() => {
-              act(all)
-            }}
-          />
-        )}
-        {role === 'player' && onCreate != null && (
-          <Button
-            kind="text"
-            label="Create player"
-            onPress={() => {
-              setForm(emptyPlayerForm())
-              setCreating(randomUuid())
-            }}
-          />
+        {!editingRegistration &&
+          filters &&
+          onBulk != null &&
+          items.length > 0 && (
+            <Button
+              label="Review all matching players"
+              kind="secondary"
+              busy={busy}
+              onPress={() => {
+                act(all)
+              }}
+            />
+          )}
+        {role === 'player' && onCreate != null && !editingRegistration && (
+          <>
+            <Button
+              kind="text"
+              label="Create player"
+              disabled={busy}
+              onPress={() => {
+                setError('')
+                setCreating(randomUuid())
+              }}
+            />
+            <Button
+              testID="edit-player-registration"
+              kind="text"
+              label="Edit player registration"
+              disabled={busy}
+              onPress={() => {
+                setError('')
+                setEditingRegistration(true)
+              }}
+            />
+          </>
         )}
         {search.clearance}
       </ScrollView>
@@ -362,47 +411,49 @@ export function PoolSearch({
           />
         </PickerDialog>
       )}
-      {creating != null && (
-        <PickerDialog
+      {creating != null && onCreate != null && (
+        <PlayerRegistrationDialog
+          kind="create"
+          busy={busy}
+          error={error}
           onClose={() => {
             setCreating(null)
+            setError('')
           }}
-        >
-          <UmpireHeading>Create player</UmpireHeading>
-          <PlayerForm
-            value={form}
-            onChange={setForm}
-            fields={{
-              name: 'edit',
-              hands: 'hidden',
-              jersey: false,
-              positions: false
-            }}
-          />
-          {error !== '' && <Text style={s.error}>{error}</Text>}
-          <Button
-            label="Add to pool"
-            disabled={playerFormError(form, { nameRequired: true }) != null}
-            busy={busy}
-            onPress={() => {
-              act(async () => {
-                await onCreate?.(
-                  {
-                    firstName: form.firstName,
-                    lastName: form.lastName
-                  },
-                  creating
-                )
-                setCreating(null)
-              })
-            }}
-          />
-          <CancelAction
-            onPress={() => {
+          onCreate={player => {
+            act(async () => {
+              await onCreate(player, creating)
               setCreating(null)
-            }}
-          />
-        </PickerDialog>
+              setCreatedCount(count => count + 1)
+            })
+          }}
+        />
+      )}
+      {registration != null && (
+        <PlayerRegistrationDialog
+          kind="edit"
+          playerName={registration.player.name}
+          savedDate={registration.birthDate}
+          busy={busy}
+          error={error}
+          onClose={() => {
+            setRegistration(null)
+            setError('')
+          }}
+          onSave={birthDate => {
+            act(async () => {
+              await client.updateLeaguePlayerRegistration(
+                leagueId,
+                registration.player.id,
+                {
+                  birthDate,
+                  version: registration.version
+                }
+              )
+              setRegistration(null)
+            })
+          }}
+        />
       )}
       {review != null && (
         <PickerDialog

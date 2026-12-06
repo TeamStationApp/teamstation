@@ -286,6 +286,7 @@ export function LeagueDraftScreen({
     searchPane = !searchFieldOnTop()
     content = (
       <PoolSearch
+        key={JSON.stringify([userId, leagueId, recordId, section])}
         client={client}
         leagueId={leagueId}
         seasonId={board.seasonId}

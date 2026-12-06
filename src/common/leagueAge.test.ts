@@ -1,7 +1,11 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import { asLeagueAgeCutoff, leagueAgeOn } from './leagueAge'
+import {
+  asLeagueAgeCutoff,
+  asRegistrationBirthDate,
+  leagueAgeOn
+} from './leagueAge'
 
 describe('league age on a full civil cutoff', () => {
   it('accepts finite real civil dates and rejects invalid or partial dates', () => {
@@ -49,5 +53,35 @@ describe('league age on a full civil cutoff', () => {
     expect(leagueAgeOn('2025-02-28', 2015, 2)).eq(10)
     expect(leagueAgeOn('2100-02-28', 2000, 2)).eq(100)
     expect(leagueAgeOn('0096-02-28', 4, 2)).eq(null)
+  })
+  it('accepts exact past and present registration dates and explicit clears', () => {
+    for (const value of [
+      '2000-02-29',
+      new Date().toISOString().slice(0, 10),
+      null
+    ])
+      expect(asRegistrationBirthDate(value)).eq(value)
+    for (const value of [
+      undefined,
+      '0000-01-01',
+      '2015-08',
+      '2015-02-29',
+      '08/15/2015',
+      '9999-01-01'
+    ])
+      expect(() => asRegistrationBirthDate(value)).to.throw('valid birth date')
+  })
+  it('uses the precise birthday before, on and after the cutoff, including leap anniversaries', () => {
+    const age = (cutoff: string | null, birthDate: string): number | null =>
+      leagueAgeOn(cutoff, 1999, 1, birthDate)
+    expect(age('2026-08-15', '2015-08-14')).eq(11)
+    expect(age('2026-08-15', '2015-08-15')).eq(11)
+    expect(age('2026-08-15', '2015-08-16')).eq(10)
+    expect(age('2026-08-15', '2015-09-15')).eq(10)
+    expect(age('2024-02-28', '2016-02-29')).eq(7)
+    expect(age('2024-02-29', '2016-02-29')).eq(8)
+    expect(age('2025-02-28', '2016-02-29')).eq(9)
+    expect(age('2015-01-01', '2015-01-02')).eq(null)
+    expect(age(null, '2015-01-02')).eq(null)
   })
 })

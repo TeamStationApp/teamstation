@@ -156,6 +156,7 @@ import { migration134LeagueAssessments } from './134leagueAssessments'
 import { migration135LeagueDrafts } from './135leagueDrafts'
 import { migration136TessRegistrationPages } from './136tessRegistrationPages'
 import { migration137LeagueAgeCutoff } from './137leagueAgeCutoff'
+import { migration138LeaguePlayerRegistrations } from './138leaguePlayerRegistrations'
 
 /** Every migration, in the order they were written. */
 export const migrations: Migration[] = [
@@ -315,5 +316,6 @@ export const migrations: Migration[] = [
   migration134LeagueAssessments,
   migration135LeagueDrafts,
   migration136TessRegistrationPages,
-  migration137LeagueAgeCutoff
+  migration137LeagueAgeCutoff,
+  migration138LeaguePlayerRegistrations
 ]

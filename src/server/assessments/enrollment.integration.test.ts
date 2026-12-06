@@ -1,6 +1,9 @@
+import { createHash } from 'node:crypto'
+
 import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 
+import { TeamStationClient } from '../../common/api'
 import type {
   EnrollmentReview,
   RegistrationRow
@@ -89,6 +92,159 @@ describe('reviewing and committing league registrations', function () {
     await f?.h.close()
   })
 
+  it('accepts a date-free review and retry receipt issued before exact registrations', async () => {
+    const user = userIdOfGumbo(101)
+    const digest = (value: unknown): string =>
+      createHash('sha256').update(JSON.stringify(value)).digest('hex')
+    const review = digest([
+      user,
+      f.leagueA,
+      'registration',
+      original.rowKey,
+      original.firstName,
+      original.lastName,
+      original.number,
+      null,
+      [[player, false, null]],
+      null
+    ])
+    const decision = { ...original, review, action: 'match', userId: player }
+    const [now] = await preview([original])
+    expect(now.review).eq(review)
+    const applied = await commit('legacy-apply', [decision])
+    expect(applied.status).eq(200)
+    const answer = await applied.json()
+    await f.h.db
+      .insertInto('sync_idempotency')
+      .values({
+        key: 'assessment-enrollment:legacy-replay',
+        user_id: user,
+        method: 'POST',
+        path: endpoint + '/commit',
+        request_hash: digest([endpoint + '/commit', [decision]]),
+        status: 200,
+        body: JSON.stringify(answer)
+      })
+      .execute()
+    const replay = await commit('legacy-replay', [decision])
+    expect(replay.status).eq(200)
+    expect(await replay.json()).deep.eq(answer)
+    expect(await pool()).deep.eq([player])
+  })
+  it('binds the submitted date and every intervening edit to the review, preserving omission and private retry receipts', async () => {
+    const client = new TeamStationClient({
+      baseUrl: f.h.origin + '/api/v1',
+      token: f.h.tokens.get(101)
+    })
+    const registration = async (): ReturnType<
+      typeof client.leaguePlayerRegistration
+    > => await client.leaguePlayerRegistration(f.leagueA, player)
+    const date = '2014-08-14'
+    const request = { ...original, birthDate: date }
+    const [review] = await preview([request])
+    expect(review.matches[0]).not.to.have.property('birthDate')
+    for (const birthDate of [null, undefined, '2014-08-16']) {
+      expect(
+        (
+          await commit('tamper', [
+            commitRow({ ...review, birthDate }, 'match', player)
+          ])
+        ).status
+      ).eq(409)
+    }
+    const changed = await client.updateLeaguePlayerRegistration(
+      f.leagueA,
+      player,
+      { birthDate: date, version: 0 }
+    )
+    await client.updateLeaguePlayerRegistration(f.leagueA, player, {
+      birthDate: null,
+      version: changed.version
+    })
+    expect(
+      (await commit('stale', [commitRow(review, 'match', player)])).status
+    ).eq(409)
+    expect(await pool()).deep.eq([])
+    const [valid, create, skip] = await preview([
+      request,
+      { ...next, birthDate: '2012-02-29' },
+      { ...next, rowKey: 'omit', birthDate: null }
+    ])
+    const rows = [
+      commitRow(valid, 'match', player),
+      commitRow(create, 'create'),
+      commitRow(skip, 'skip')
+    ]
+    const res = await commit('private', rows)
+    expect(res.status).eq(200)
+    const result = (await res.json()) as { rows: Array<{ userId: string }> }
+    expect(JSON.stringify(result)).not.to.include(date)
+    expect((await registration()).birthDate).eq(date)
+    expect(
+      (await client.leaguePlayerRegistration(f.leagueA, result.rows[1].userId))
+        .birthDate
+    ).eq('2012-02-29')
+    const receipt = await f.h.db
+      .selectFrom('sync_idempotency')
+      .selectAll()
+      .where('key', '=', 'assessment-enrollment:private')
+      .executeTakeFirstOrThrow()
+    expect(JSON.stringify(receipt)).not.to.include(date)
+    expect(JSON.stringify(receipt)).not.to.include('2012-02-29')
+    expect(await (await commit('private', rows)).json()).deep.eq(result)
+    const [omit] = (
+      await client.assessments.preview(f.leagueA, 'registration', [original])
+    ).rows
+    expect(omit.birthDate).eq(undefined)
+    expect(
+      (await commit('omit', [commitRow(omit, 'match', player)])).status
+    ).eq(200)
+    expect((await registration()).birthDate).eq(date)
+    const [clear] = (
+      await client.assessments.preview(f.leagueA, 'registration', [
+        { ...original, birthDate: null }
+      ])
+    ).rows
+    expect(clear.birthDate).eq(null)
+    expect((await commit('skip', [commitRow(clear, 'skip')])).status).eq(200)
+    expect((await registration()).birthDate).eq(date)
+    expect(
+      (await commit('clear', [commitRow(clear, 'match', player)])).status
+    ).eq(200)
+    expect((await registration()).birthDate).eq(null)
+    const privatePath =
+      '/leagues/' + f.leagueA + '/player-registrations/' + result.rows[1].userId
+    const coach = 103
+    await f.h.db
+      .insertInto('scope_roles')
+      .values({
+        id: 'registered-team-coach',
+        user_id: userIdOfGumbo(coach),
+        scope_type: 'team',
+        scope_id: f.teamA,
+        role: 'coach',
+        is_head_coach: true
+      })
+      .execute()
+    const response = await runTool(
+      {
+        db: f.h.db,
+        origin: f.h.origin,
+        userId: userIdOfGumbo(coach),
+        credentials: { authorization: 'Bearer ' + f.h.tokens.get(coach)! },
+        now: new Date(),
+        proposals: { count: 0 }
+      },
+      {
+        id: 'read',
+        name: 'api_get',
+        type: 'tool_use',
+        input: { path: privatePath }
+      }
+    )
+    expect(response.result.content).includes('HTTP 403')
+    expect(response.result.content).not.to.include('2012-02-29')
+  })
   it('keeps the existing team creation destination and handedness when a coach adds a new roster player', async () => {
     const response = await f.h.request(
       'POST',
@@ -373,8 +529,49 @@ describe('reviewing and committing league registrations', function () {
       input: Record<string, unknown>
     ): Promise<Awaited<ReturnType<typeof runTool>>> =>
       await runTool(ctx, { id: 'call', name, input, type: 'tool_use' })
+    const privatePath =
+      '/leagues/' + f.leagueA + '/player-registrations/' + player
+    for (const [method, path, body, value] of [
+      [
+        'PUT',
+        privatePath,
+        { birthDate: null, version: 0 },
+        'Clear saved birth date'
+      ],
+      [
+        'PATCH',
+        '/leagues/' + f.leagueA + '/drafts/spring',
+        { action: 'addPlayer', name: { birthDate: '2014-08-16' } },
+        '2014-08-16'
+      ]
+    ] as const) {
+      const change = await tool('confirmChange', {
+        method,
+        path,
+        body,
+        summary: 'Sensitive original headline'
+      })
+      expect(change.changeId).is.a('string')
+      const stored = await f.h.db
+        .selectFrom('tess_changes')
+        .select(['summary', 'details'])
+        .where('id', '=', change.changeId!)
+        .executeTakeFirstOrThrow()
+      expect(stored.summary).eq('Review player registration')
+      expect(stored.details).to.deep.include({ label: 'Birth date', value })
+    }
+    const invalid = await tool('confirmChange', {
+      method: 'POST',
+      path: endpoint + '/commit',
+      body: {
+        key: 'unreviewed',
+        rows: [{ ...original, birthDate: '8/9/2015' }]
+      },
+      summary: 'Review registration'
+    })
+    expect(invalid.result.is_error).eq(true)
     const parsed = await tool('read_registration_rows', {
-      text: '[{"given":"Cal","family":"Ripken","bib":12}]'
+      text: 'given\tfamily\tbib\tbirthday\nCal\tRipken\t12\t14 August 2015'
     })
     const fields = JSON.parse(parsed.result.content as string).rows[0]
       .cells as string[]
@@ -383,7 +580,8 @@ describe('reviewing and committing league registrations', function () {
         rowKey: '1',
         firstName: fields[0],
         lastName: fields[1],
-        number: Number(fields[2])
+        number: Number(fields[2]),
+        birthDate: fields[3]
       }
     ]
     const args = { leagueId: f.leagueA, assessmentId: 'registration', rows }

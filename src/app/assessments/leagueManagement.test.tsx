@@ -284,6 +284,131 @@ describe('league assessment management', () => {
     await pause(540)
     expect(queries).deep.eq(['', 'Ted'])
   })
+  it('creates a player with an explicitly chosen birth date and omits a cleared date', async () => {
+    const f = setup()
+    await f.mount('players')
+    const idClick = async (id: string): Promise<void> => {
+      const row = document.querySelector<HTMLElement>(
+        '[data-testid="' + id + '"]'
+      )
+      expect(row, id).not.eq(null)
+      await act(async () => {
+        row!.click()
+      })
+    }
+    const month = new Date().toISOString().slice(5, 7)
+    for (const clear of [false, true]) {
+      await click('Create player')
+      await fill('First name', 'Ted')
+      await fill('Last name', 'Williams')
+      await idClick('registration-birth-date')
+      await click('Cancel date picker')
+      await idClick('registration-birth-date')
+      await changeField('Year', '2099')
+      await click('Choose 2099-' + month + '-15')
+      await click('Use date')
+      expect(text()).includes('Choose a birth date on or before today.')
+      await idClick('registration-birth-date')
+      await changeField('Year', '2015')
+      const exact = '2015-' + month + '-15'
+      await click('Choose ' + exact)
+      await click('Use date')
+      if (clear) await idClick('registration-birth-date-clear')
+      await click('Add to pool')
+      const payload = f.calls
+        .filter(([op]) => op === 'enroll')
+        .at(-1)![1][0] as Record<string, unknown>
+      expect(payload.firstName).eq('Ted')
+      if (clear) expect(payload).not.have.property('birthDate')
+      else expect(payload.birthDate).eq(exact)
+    }
+  })
+  it('edits only the chosen league registration and clears it after explicit Save', async () => {
+    const f = setup()
+    const reads: unknown[] = []
+    const writes: unknown[] = []
+    let rejectRead = true
+    let rejectWrite = true
+    f.client.leaguePlayerRegistration = async (leagueId, userId) => {
+      reads.push([leagueId, userId])
+      if (rejectRead) throw Error('Registration unavailable')
+      return { birthDate: '2015-08-15', version: 4 }
+    }
+    f.client.updateLeaguePlayerRegistration = async (
+      leagueId,
+      userId,
+      body
+    ) => {
+      writes.push([leagueId, userId, body])
+      if (rejectWrite) throw Error('Registration has changed')
+      return { ...body, version: 5 }
+    }
+    await f.mount('players')
+    await pause()
+    await click('Edit player registration')
+    await click('Frank Thomas, Autumn Academy')
+    expect(text()).includes('Registration unavailable')
+    rejectRead = false
+    await click('Frank Thomas, Autumn Academy')
+    expect(text()).includes('2015-08-15')
+    await click('Clear birth date')
+    await click('Cancel')
+    expect(writes).deep.eq([])
+    await click('Frank Thomas, Autumn Academy')
+    await click('Clear birth date')
+    await click('Save')
+    expect(text()).includes('Registration has changed')
+    await click('Cancel')
+    await click('Frank Thomas, Autumn Academy')
+    await click('Clear birth date')
+    rejectWrite = false
+    await click('Save')
+    await click('Done')
+    expect(text()).includes('Create player')
+    expect(reads).deep.eq(Array(4).fill(['league', 'p1']))
+    expect(writes).deep.eq(
+      Array(2).fill(['league', 'p1', { birthDate: null, version: 4 }])
+    )
+    expect(
+      f.calls.filter(([op]) => op === 'participant' || op === 'enroll')
+    ).deep.eq([])
+  })
+  it('finds a just-created player for private correction without leaving Add players', async () => {
+    const f = setup()
+    let exists = false
+    f.api.search = async () => ({
+      items: exists
+        ? [{ id: 'new-person', name: 'Ozzie Smith', sources: [] }]
+        : [],
+      nextCursor: null
+    })
+    f.client.leaguePlayerRegistration = async () => ({
+      birthDate: null,
+      version: 0
+    })
+    close = await mountAssessment(
+      <PoolSearch
+        client={f.client}
+        leagueId="league"
+        role="player"
+        selectedIds={[]}
+        onBack={() => {}}
+        onAdd={async () => {}}
+        onCreate={async () => {
+          exists = true
+        }}
+      />
+    )
+    await pause()
+    await click('Create player')
+    await fill('First name', 'Ozzie')
+    await fill('Last name', 'Smith')
+    await click('Add to pool')
+    await pause()
+    await click('Edit player registration')
+    await click('Ozzie Smith')
+    expect(text()).includes('Birth date (optional)')
+  })
   it('retains the manual creation identity through a retry and starts a new one when reopened', async () => {
     const f = setup()
     const ids: string[] = []

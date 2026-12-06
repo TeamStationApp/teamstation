@@ -8,6 +8,7 @@ import {
 } from '../../common/draftRatings'
 import { badRequest, conflict, notFound } from '../../common/errors'
 import { isRecord } from '../../common/groupCreation'
+import { asRegistrationBirthDate } from '../../common/leagueAge'
 import type { DraftState, ImportPreview } from '../../common/leagueDrafts'
 import { asPlayerSettingsName } from '../../common/playerSettings'
 import { lockPlayerEdits } from '../admin/people'
@@ -17,6 +18,7 @@ import {
   lockedAssessment
 } from '../assessments/access'
 import { draftTeamEligible } from '../assessments/candidates'
+import { savePlayerRegistration } from '../assessments/playerRegistrations'
 import { readDraftSource } from '../assessments/results'
 import type { Actor } from '../auth/sessions'
 import { lockKeys, lockKeysShared } from '../db/advisoryLocks'
@@ -343,12 +345,18 @@ async function mapMetrics(
     .execute()
 }
 
-function playerName(value: unknown): ReturnType<typeof asPlayerSettingsName> {
+function playerName(
+  value: unknown
+): ReturnType<typeof asPlayerSettingsName> & { birthDate?: string | null } {
+  let name
   try {
-    return asPlayerSettingsName(value)
+    name = asPlayerSettingsName(value)
   } catch {
     throw badRequest('Enter a player name')
   }
+  return isRecord(value) && value.birthDate !== undefined
+    ? { ...name, birthDate: asRegistrationBirthDate(value.birthDate) }
+    : name
 }
 
 async function removePlayer(
@@ -456,7 +464,13 @@ export async function editDraftSetup(
           if (player == null) throw notFound()
         } else {
           const name = playerName(data.name)
+          if (name.birthDate !== undefined) {
+            await lockPlayerEdits(trx)
+            await lockKeys(trx, ['assessment-enrollment:' + leagueId])
+          }
           created = await createPlayerIdentity(trx, name, leagueId)
+          if (name.birthDate !== undefined)
+            await savePlayerRegistration(trx, leagueId, created, name.birthDate)
           userId = created
         }
         await trx

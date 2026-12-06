@@ -124,7 +124,19 @@ export function draftPaths(errorResponse: unknown): Record<string, unknown> {
         description:
           'Reuse this key when retrying creation of the same new player.'
       },
-      name: { type: 'object', properties: { firstName: text, lastName: text } }
+      name: {
+        type: 'object',
+        properties: {
+          firstName: text,
+          lastName: text,
+          birthDate: {
+            type: ['string', 'null'],
+            format: 'date',
+            description:
+              'Optional private birth date for registration in this league.'
+          }
+        }
+      }
     },
     ['version', 'action']
   )

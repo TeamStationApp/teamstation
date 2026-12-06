@@ -13,6 +13,7 @@ import {
   teamOnTurn
 } from '../../common/leagueDrafts'
 import { lockPlayerEdits } from '../admin/people'
+import { readPlayerRegistrations } from '../assessments/playerRegistrations'
 import { readDraftSource } from '../assessments/results'
 import type { Actor } from '../auth/sessions'
 import { lockKeysShared } from '../db/advisoryLocks'
@@ -210,10 +211,20 @@ export async function readDraftBoard(
             .select(['id', 'birth_year', 'birth_month'])
             .where('id', '=', anyOf([...new Set(survivors.values())]))
             .execute()
+    const registrations = await readPlayerRegistrations(
+      trx,
+      leagueId,
+      birthdays.map(person => person.id)
+    )
     const ages = new Map(
       birthdays.map(p => [
         p.id,
-        leagueAgeOn(season.cutoff, p.birth_year, p.birth_month)
+        leagueAgeOn(
+          season.cutoff,
+          p.birth_year,
+          p.birth_month,
+          registrations.get(p.id)?.birthDate
+        )
       ])
     )
     const nextTeamId =

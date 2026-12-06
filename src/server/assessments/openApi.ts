@@ -83,6 +83,36 @@ export function assessmentPaths(
       }
     }
   }
+  const registrationPath = '/leagues/{leagueId}/player-registrations/{userId}'
+  const properties = {
+    birthDate: { type: ['string', 'null'], format: 'date' },
+    version
+  }
+  for (const method of ['get', 'put']) {
+    operation(
+      registrationPath,
+      method,
+      method === 'get'
+        ? 'Read an eligible player’s private league registration as a league administrator'
+        : 'Correct or clear a private league birth date using the last read version',
+      method === 'put' ? body(properties) : undefined
+    )
+    const entry = paths[registrationPath][method] as {
+      responses: Record<number, unknown>
+    }
+    entry.responses[200] = {
+      description: 'Private registration in this league',
+      content: {
+        'application/json': {
+          schema: {
+            type: 'object',
+            required: ['birthDate', 'version'],
+            properties
+          }
+        }
+      }
+    }
+  }
   operation(
     root,
     'get',
@@ -231,6 +261,12 @@ export function assessmentPaths(
     firstName: string,
     lastName: string,
     number: { type: ['integer', 'null'], minimum: 0 },
+    birthDate: {
+      type: ['string', 'null'],
+      format: 'date',
+      description:
+        'Optional exact league registration birth date, YYYY-MM-DD, today or earlier. Omit to keep any saved date. A reviewed null clears it. Private to this league.'
+    },
     candidateId: {
       ...string,
       description: 'Optional identity selected from eligible player search'
@@ -252,7 +288,7 @@ export function assessmentPaths(
   operation(
     one + '/enrollment/commit',
     'post',
-    'Enroll explicitly reviewed rows without changing team membership. Use a unique retry key for the batch. Repeat unchanged for its original response. A changed search or occupied number requires another preview.',
+    'Enroll explicitly reviewed rows without changing team membership. Use a unique retry key for the batch. Repeat unchanged for its original response. A changed search, occupied number or changed registration date revision requires another preview. Keep the submitted birthDate from the private review, including omission or null.',
     body({
       key: string,
       rows: {

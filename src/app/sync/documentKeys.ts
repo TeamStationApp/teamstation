@@ -131,6 +131,8 @@ const BY_ID: Array<[RegExp, (id: string) => string]> = [
  * the newest of one path's (`QUERY_DOCUMENTS_KEPT` in `cacheStore.ts`).
  */
 const NETWORK_ONLY: RegExp[] = [
+  // A private league registration requires the reader's current administrative role.
+  /^\/leagues\/[^/]+\/player-registrations\/[^/]+\/?$/i,
   // A stored session answer would sign the phone in as whoever was stored.
   /^\/auth(\/|$)/,
   /^\/(health|time)$/,
