@@ -119,12 +119,40 @@ export function draftPaths(errorResponse: unknown): Record<string, unknown> {
         }
       },
       userId: text,
+      matchUserId: {
+        ...text,
+        description:
+          'Choose a current eligible exact match from a 409 or from GET /users with registrationFirstName and registrationLastName.'
+      },
+      registrationVersion: {
+        ...version,
+        description:
+          'The current version of the chosen registration. Required when name.birthDate is supplied for that player.'
+      },
+      createDistinct: {
+        type: 'boolean',
+        enum: [true],
+        description:
+          'Explicitly create a different person with the same name. Mutually exclusive with matchUserId.'
+      },
       operationId: {
         type: 'string',
         description:
-          'Reuse this key when retrying creation of the same new player.'
+          'Reuse this key when confirming or retrying the same named player. Successful confirmation binds the chosen identity or distinct creation to the key.'
       },
-      name: { type: 'object', properties: { firstName: text, lastName: text } }
+      name: {
+        type: 'object',
+        properties: {
+          firstName: text,
+          lastName: text,
+          birthDate: {
+            type: ['string', 'null'],
+            format: 'date',
+            description:
+              'Optional private birth date for registration in this league.'
+          }
+        }
+      }
     },
     ['version', 'action']
   )

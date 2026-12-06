@@ -324,6 +324,75 @@ describe('league draft screens', () => {
     expect(reads).greaterThan(1)
     expect(text()).contains('2031-08-31')
   })
+  for (const selectExisting of [true, false]) {
+    it(
+      'reviews a matching manual registration and retains its retry key for ' +
+        (selectExisting ? 'the existing player' : 'a distinct player'),
+      async () => {
+        const b = board()
+        b.state = 'setup'
+        b.canAdmin = true
+        const calls: Array<Record<string, unknown>> = []
+        const client = {
+          group: async () => ({ children: [] }),
+          assessments: {
+            search: async () => ({ items: [], nextCursor: null })
+          },
+          drafts: {
+            board: async () => b,
+            setup: async (
+              _league: string,
+              _draft: string,
+              _v: number,
+              _action: string,
+              payload: Record<string, unknown>
+            ) => {
+              calls.push(payload)
+              if (calls.length === 1)
+                throw conflict('Choose the matching player', {
+                  matches: [
+                    { userId: 'match', name: 'Rod C', registrationVersion: 2 }
+                  ]
+                })
+              if (calls.length === 2) throw Error('Response lost')
+            }
+          }
+        } as unknown as TeamStationClient
+        close = await mountAssessment(
+          <LeagueDraftScreen
+            client={client}
+            leagueId="league"
+            recordId="draft"
+            userId="admin"
+            onOpen={() => {}}
+            onAssessment={() => {}}
+            onBack={() => {}}
+          />
+        )
+        await click('Add player manually')
+        await click('Create player')
+        await changeField('First name', 'Rod')
+        await changeField('Last name', 'Carew')
+        await click('Add to pool')
+        expect(text()).includes('Choose the player to add')
+        const choice = selectExisting
+          ? 'Rod C, Existing player'
+          : 'Create a different player with this name'
+        await click(choice)
+        expect(text()).includes('Response lost')
+        await click(choice)
+        expect(calls).length(3)
+        expect(new Set(calls.map(c => c.operationId)).size).eq(1)
+        expect(calls[1]).deep.eq(calls[2])
+        if (selectExisting)
+          expect(calls[2]).includes({
+            matchUserId: 'match',
+            registrationVersion: 2
+          })
+        else expect(calls[2]).includes({ createDistinct: true })
+      }
+    )
+  }
   it('shows live source attribution and preserves a manual unrated player in the available pool', async () => {
     const b = board()
     const selected: string[] = []

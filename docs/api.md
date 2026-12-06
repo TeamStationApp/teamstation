@@ -433,3 +433,23 @@ After fresh segments exist, retain the upgraded server when rolling back a
 feature flag. Older clients retaining keys continue verifying and reading
 messages; cross-segment recovery requires upgraded granting and receiving
 clients. Recoverability depends on an authorized device retaining old keys.
+
+### Private league player registration
+
+A league administrator can read an eligible player’s registration with
+`GET /leagues/{leagueId}/player-registrations/{userId}`. The response contains
+`birthDate` (a civil date or null) and `version` (zero before the first write).
+Request `?include=player` to also receive the caller-visible `playerName` for confirmation.
+Use `PUT` on the same resource with the last read version and a birth date in
+`YYYY-MM-DD` form, or null to clear it. A conflicting edit returns 409.
+The draft board supplies coaches with the calculated `leagueAge`.
+
+During draft setup, an administrator can check an entered name using both
+`registrationFirstName` and `registrationLastName` on `GET /users`, together
+with `poolLeague` and `poolRole=player`. Each match supplies its `userId`,
+reader-visible `name` and `registrationVersion`. A named `addPlayer` with an
+eligible match returns HTTP 409 with the same list in `details.matches`.
+Resubmit the name and operation ID with `matchUserId` to select an existing
+player, or with `createDistinct: true` to register another player. Include the
+reviewed `registrationVersion` when setting or clearing the selected player's
+`name.birthDate`. Omitting the date preserves the registration.

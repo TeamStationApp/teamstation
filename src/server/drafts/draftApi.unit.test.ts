@@ -9,6 +9,8 @@ import { afterEach, beforeEach, describe, it } from 'mocha'
 import { withQueryReplies } from '../../test/queryReplies'
 import * as access from '../access'
 import * as assess from '../assessments/access'
+import * as matching from '../assessments/candidates'
+import * as registrations from '../assessments/playerRegistrations'
 import * as results from '../assessments/results'
 import type { Actor } from '../auth/sessions'
 import type { Database } from '../db/database'
@@ -213,6 +215,7 @@ describe('league draft API decisions at the database boundary', () => {
         return [{ user_id: 'player' }]
       if (statement.includes('select "id", "merged_into" from "users"'))
         return [{ id: 'player', merged_into: null }]
+      if (statement.includes('lower(trim(users.first_name))')) return []
       if (statement.includes('from "users"'))
         return eligibility
           ? [
@@ -404,6 +407,62 @@ describe('league draft API decisions at the database boundary', () => {
       await assert.rejects(
         create({ operationId: 'new', name: {} }),
         error('badRequest')
+      )
+    })
+  })
+  it('asks the administrator to choose and binds their choice and dated version to the receipt', async () => {
+    const matches = [
+      { userId: 'player', name: 'Ichiro', registrationVersion: 2 }
+    ]
+    mock.method(matching, 'registrationMatches', async () => matches)
+    const save = mock.method(
+      registrations,
+      'savePlayerRegistration',
+      async () => ({ version: 3, birthDate: null })
+    )
+    await fixture(async db => {
+      const name = { firstName: 'Ichiro', lastName: 'Suzuki', birthDate: null }
+      const body = {
+        action: 'addPlayer',
+        operationId: 'review',
+        version: 1,
+        name
+      }
+      const edit = async (choice: Record<string, unknown>): Promise<unknown> =>
+        await request(db, 'PATCH', one, { ...body, ...choice })
+      await assert.rejects(edit({}), e => {
+        expect(e).to.have.property('details').deep.eq({ matches })
+        return true
+      })
+      await assert.rejects(
+        edit({ matchUserId: 'unavailable' }),
+        error('conflict')
+      )
+      await assert.rejects(
+        edit({ matchUserId: 'player', registrationVersion: 0 }),
+        error('conflict')
+      )
+      await assert.rejects(edit({ matchUserId: 'player' }), error('badRequest'))
+      await assert.rejects(
+        edit({ createDistinct: true, matchUserId: 'player' }),
+        error('badRequest')
+      )
+      await assert.rejects(
+        edit({ registrationVersion: 2 }),
+        error('badRequest')
+      )
+      const use = { matchUserId: 'player', registrationVersion: 2 }
+      expect(await edit(use)).to.have.property('userId', 'player')
+      expect(save.mock.callCount()).eq(1)
+      state = 'live'
+      expect(await edit(use)).to.have.property('userId', 'player')
+      await assert.rejects(edit({ createDistinct: true }), error('conflict'))
+      expect(save.mock.callCount()).eq(1)
+      state = 'setup'
+      storedCreation = undefined
+      expect(await edit({ createDistinct: true })).to.have.property(
+        'userId',
+        'new-player'
       )
     })
   })

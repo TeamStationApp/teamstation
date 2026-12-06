@@ -87,6 +87,42 @@ describe('ChangeBatch', function () {
     expect(toggle().getAttribute('aria-expanded')).equals('false')
   })
 
+  it('identifies two player registrations, the requested action and a clear before the organizer holds Confirm', async () => {
+    const changes: TessChange[] = [
+      ['one', 'Tim R', 'Set registration birth date', '2014-08-16'],
+      [
+        'two',
+        'Ichiro',
+        'Clear registration birth date',
+        'Clear saved birth date'
+      ]
+    ].map(([id, name, action, date]) => ({
+      id,
+      summary: 'Review player registration',
+      method: 'PUT',
+      path: '/leagues/spring/player-registrations/' + id,
+      body: {},
+      status: 'pending',
+      details: [
+        { label: 'Player', value: name },
+        { label: 'Action', value: action },
+        { label: 'Birth date', value: date }
+      ]
+    }))
+    await render(
+      <ChangeBatch changes={changes} onConfirmAll={() => undefined} />
+    )
+    expect(byTestId('Tess change table')!.firstElementChild!.textContent).eq(
+      'PlayerActionBirth date'
+    )
+    expect(texts('Tess change')).deep.eq([
+      'Tim RSet registration birth date2014-08-16',
+      'IchiroClear registration birth dateClear saved birth date'
+    ])
+    expect(texts('Tess change request')).deep.eq([])
+    expect(byLabel('Hold to confirm')).not.eq(undefined)
+  })
+
   it('opens the request of each change, method, path and body, and folds it again', async function () {
     await render(
       <ChangeBatch
