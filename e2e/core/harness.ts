@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { crashApp, refuseUnreachable, styleScript } from '../faults/apply'
 import { FAULTS } from '../faults/catalogue'
 import { openMobileBrowser } from '../rigs/mobileWeb'
-import { signedInAlready } from './accountSession'
+import { signInUnlessSignedIn } from './accountSession'
 import { appLinksFor } from './appLinks'
 import {
   applyEmulation,
@@ -958,8 +958,12 @@ export async function runScenario(
           throw new HarnessError(`Signing in "${role}" has no device to use`)
         }
         // Safari keeps an earlier run's session: out of it first.
-        if (!(await signedInAlready(surface, target.device, account)))
-          await signInOnAnySurface(target.device, account)
+        await signInUnlessSignedIn(
+          surface,
+          target.device,
+          account,
+          signInOnAnySurface
+        )
         return account
       },
       address: freshAddresses(HARNESS_MAILBOX),

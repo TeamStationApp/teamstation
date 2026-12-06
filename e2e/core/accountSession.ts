@@ -1,5 +1,13 @@
 import { clearOfBar } from '../rigs/mobileWeb'
+import {
+  type AccountRef,
+  forgetSignIn,
+  noteOf,
+  noteSignedIn
+} from './signedInHere'
 import type { Surface } from './spec'
+
+export { type AccountRef, forgetSignIn, noteSignedIn }
 
 /**
  * Who a screen has signed in, and signing out whoever else it holds. A
@@ -88,6 +96,7 @@ export async function signedInName(
  * would go too, is answered.
  */
 export async function tapSignOut(m: any, text: string): Promise<void> {
+  forgetSignIn(m)
   await clearOfBar(m)
   if (!(await shows(m, text, 1000)))
     await m.scrollUntilVisible({ element: { text }, direction: 'UP' })
@@ -117,7 +126,10 @@ export async function signedOutUnlessAs(
 ): Promise<boolean> {
   const { lookMs = 10000, signOutMs = 20000, pollMs = 500 } = look
   const name = await signedInName(m, lookMs, pollMs)
-  if (name == null) return false
+  if (name == null) {
+    forgetSignIn(m)
+    return false
+  }
   if (displayName != null && name === displayName) return true
   await openAccountPage(m)
   // At the foot of a long page, past every team the account holds. A tap
@@ -149,16 +161,38 @@ export async function signedOutUnlessAs(
 /**
  * Before `ctx.signIn` on a phone's browser: the browser keeps the last
  * run's site data, so whoever it still has signed in is signed out first,
- * unless it is `account` itself. Answers whether `account` is signed in
+ * unless this process signed `account` in on it (`noteSignedIn`) and the
+ * account button still names it. Answers whether `account` is signed in
  * already, so the form need not be filled. Other surfaces start clean (a
  * cleared app, the runner's own browser) and answer false at once.
  */
 export async function signedInAlready(
   surface: Surface,
   device: any,
-  account: { displayName?: string },
+  account: AccountRef,
   look?: AccountLook
 ): Promise<boolean> {
   if (surface !== 'web-safari-ios') return false
-  return await signedOutUnlessAs(device, account.displayName, look)
+  const ours = account.email != null && noteOf(device) === account.email
+  return await signedOutUnlessAs(
+    device,
+    ours ? account.displayName : undefined,
+    look
+  )
+}
+
+/**
+ * `ctx.signIn`'s sign-in: on a phone's browser, kept when this process
+ * signed `account` in there already (`signedInAlready`), else `signIn`;
+ * the account is noted once it is signed in.
+ */
+export async function signInUnlessSignedIn<A extends AccountRef>(
+  surface: Surface,
+  device: any,
+  account: A,
+  signIn: (device: any, account: A) => Promise<unknown>
+): Promise<void> {
+  if (!(await signedInAlready(surface, device, account)))
+    await signIn(device, account)
+  noteSignedIn(device, account)
 }
