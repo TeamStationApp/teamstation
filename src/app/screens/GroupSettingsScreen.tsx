@@ -15,6 +15,7 @@ import {
   SectionHeader,
   TextField
 } from '../components'
+import { LeagueAgeCutoffRow } from '../components/LeagueAgeCutoffRow'
 import { LocationRow } from '../components/LocationRow'
 import { useSceneReveals } from '../components/sceneShown'
 import { useTitleHandoff } from '../components/useTitleHandoff'
@@ -293,6 +294,17 @@ export function GroupSettingsScreen({
                       games.
                     </Text>
                   </>
+                )}
+                {detail.group.kind === 'league' && (
+                  <LeagueAgeCutoffRow
+                    key={detail.group.id}
+                    value={detail.group.leagueAgeCutoff ?? null}
+                    suggestedYear={new Date().getUTCFullYear()}
+                    disabled={busy}
+                    onSave={async leagueAgeCutoff => {
+                      await update({ leagueAgeCutoff })
+                    }}
+                  />
                 )}
                 <PlayerNamePrivacyRow
                   detail={detail}

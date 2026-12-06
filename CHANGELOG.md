@@ -3,6 +3,7 @@
 ## Unreleased
 
 - changed: Builds: every npm package installs from the public npm registry, so an install no longer depends on a second registry being up
+- added: League administrators can set a shared age cutoff in settings or a draft. Coaches can show league age and sort their draft board by up to three fields.
 - added: League assessors can enter field ratings and notes, and league administrators can review results and individual assessor contributions.
 - added: League administrators can import assessment players into a draft, publish reviewed team placements and send family announcements. Each team’s Manager/Head Coach confirms its fixed-order picks using current ratings. The draft shows an advisory while a source assessment is editable.
 - added: League administrators can review registration lists in the API or with Tess, match returning players and enroll new players in an assessment.
