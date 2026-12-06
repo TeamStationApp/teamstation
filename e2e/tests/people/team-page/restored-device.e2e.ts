@@ -1,11 +1,11 @@
 import { expect } from 'chai'
 
-import { navTabId } from '../../../../src/test/navTab.e2e'
 import type { FixtureManifest } from '../../../core/fixtures'
 import { keyboardShowing } from '../../../core/keyboard'
 import { BlockedError } from '../../../core/result'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { typeIntoField } from '../../../core/typeInto'
+import { navTabId } from '../../../rigs/app/navTab'
 import { appLink, openInApp } from '../../../rigs/app/pointAtStack'
 import {
   type Bounds,

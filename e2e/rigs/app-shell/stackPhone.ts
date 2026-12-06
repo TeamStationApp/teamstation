@@ -2,11 +2,11 @@ import { appendFileSync, writeFileSync } from 'node:fs'
 
 import { expect } from 'chai'
 
-import { navTab } from '../../../src/test/navTab.e2e'
 import type { FixtureManifest } from '../../core/fixtures'
 import { BlockedError } from '../../core/result'
 import type { HarnessContext } from '../../core/spec'
 import { decodeFirstFrame } from '../../core/video'
+import { navTab } from '../app/navTab'
 import { appLink, openInApp } from '../app/pointAtStack'
 import { darkAt, flatten, topOf, type ViewNode } from './stackMotionLogic'
 

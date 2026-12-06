@@ -4,6 +4,7 @@ import { join } from 'node:path'
 
 import { migrations } from '../../src/migrate/migrations'
 import { faultProblems } from '../faults/catalogue'
+import { excuseProblems } from '../faults/excuseProblems'
 import { capabilityProblems, gpuProblems } from './capabilities'
 import { dumpProblems, type PgTool } from './dumps'
 import { globToRegExp } from './glob'
@@ -217,7 +218,8 @@ export function validate(
     problems.push(...freezeProblems(tracked, legacyList, root))
   }
   problems.push(
-    ...faultProblems(namedFaults(root), legacyList.pendingCategories ?? [])
+    ...faultProblems(namedFaults(root), legacyList.pendingCategories ?? []),
+    ...excuseProblems(namedFaults(root), legacyList.pendingCategories)
   )
   const report = legacyReport(legacyList, tracked)
   problems.push(...moduleProblems(legacyList, root))

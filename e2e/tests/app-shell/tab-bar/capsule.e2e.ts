@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 
-import { navTab, navTabSelected } from '../../../../src/test/navTab.e2e'
 import { prove } from '../../../rigs/app/keyboardDock'
+import { navTab, navTabSelected } from '../../../rigs/app/navTab'
 import {
   chatFixture,
   chatTabPixels,

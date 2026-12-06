@@ -1,6 +1,5 @@
 import { writeFileSync } from 'node:fs'
 
-import { navTab, navTabId } from '../../../src/test/navTab.e2e'
 import { launchAppFresh } from '../../core/cloudPhone'
 import type { HarnessContext } from '../../core/spec'
 import { frames, recordScreen, videoSize } from '../../core/video'
@@ -9,6 +8,7 @@ import {
   type Node as CoachNode
 } from '../coach/coachApp'
 import { fieldTopPerFrame, motionOf, restRow } from './keyboardMotion'
+import { navTab, navTabId } from './navTab'
 import { pointAtStack } from './pointAtStack'
 
 /**

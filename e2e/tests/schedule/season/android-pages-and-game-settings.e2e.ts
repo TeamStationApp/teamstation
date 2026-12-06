@@ -1,10 +1,10 @@
 import { expect } from 'chai'
 
-import { navTab } from '../../../../src/test/navTab.e2e'
 import { launchAppFresh } from '../../../core/cloudPhone'
 import { eventually } from '../../../core/readback'
 import { BlockedError } from '../../../core/result'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
+import { navTab } from '../../../rigs/app/navTab'
 import {
   appLink,
   openInApp,
