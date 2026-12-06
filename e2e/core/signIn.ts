@@ -3,6 +3,7 @@ import {
   LOGIN_PASSWORD_ID
 } from '../../src/app/screens/loginFieldIds'
 import type { FixtureAccount } from '../../src/server/dev/fixtures/accounts'
+import { forgetSignIn } from './accountSession'
 import { type BusyRetryOptions, retryWhileBusy } from './busyRetry'
 import {
   foregroundApp,
@@ -308,6 +309,7 @@ export async function signInOnAnySurface(
   },
   options: SignInOptions = {}
 ): Promise<void> {
+  forgetSignIn(device)
   const mark = signedInMark(account)
   // On a cloud phone the app may be sent behind the launcher mid-form; the
   // app in front now is the one each try brings back first.

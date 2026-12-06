@@ -1,7 +1,12 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import { signedInAlready } from './accountSession'
+import {
+  noteSignedIn,
+  signedInAlready,
+  signedOutUnlessAs,
+  tapSignOut
+} from './accountSession'
 
 /** A browser's page as maestro-d sees it, signed in as `name` or on the form. */
 function page(name: string | undefined): { m: any; steps: string[] } {
@@ -81,15 +86,84 @@ describe('signedInAlready', function () {
     expect(lost.steps).includes('tap ^Sign out$')
   })
 
-  it('keeps the wanted account, and leaves a signed-out page alone', async function () {
-    const same = page('Dave Roberts')
+  it('signs out a same-named account an earlier run left, since names are no identity', async function () {
+    // Every seed has its own invented follower of the same name: the
+    // session is another world's, and keeping it acts as the wrong account.
+    const earlier = page('Grant Hartwig')
     expect(
       await signedInAlready(
         'web-safari-ios',
-        same.m,
-        { displayName: 'Dave Roberts' },
+        earlier.m,
+        { displayName: 'Grant Hartwig', email: 'follower@seed-b.example.test' },
         QUICK
       )
+    ).equals(false)
+    expect(earlier.steps).includes('tap ^Sign out$')
+  })
+
+  it('signs out a same-named account of another seed, though this run signed a different address in', async function () {
+    const other = page('Grant Hartwig')
+    noteSignedIn(other.m, {
+      displayName: 'Grant Hartwig',
+      email: 'follower@seed-a.example.test'
+    })
+    expect(
+      await signedInAlready(
+        'web-safari-ios',
+        other.m,
+        { displayName: 'Grant Hartwig', email: 'follower@seed-b.example.test' },
+        QUICK
+      )
+    ).equals(false)
+    expect(other.steps).includes('tap ^Sign out$')
+  })
+
+  it('forgets what this run signed in once the page is signed out', async function () {
+    const account = {
+      displayName: 'Grant Hartwig',
+      email: 'follower@seed-a.example.test'
+    }
+    const kept = page('Grant Hartwig')
+    noteSignedIn(kept.m, account)
+    // A spec's own sign-out of whoever is signed in.
+    expect(await signedOutUnlessAs(kept.m, undefined, QUICK)).equals(false)
+    // Another seed's same-named session then takes its place.
+    const again = page('Grant Hartwig')
+    kept.m.hierarchy = again.m.hierarchy
+    kept.m.tapOn = again.m.tapOn
+    expect(
+      await signedInAlready('web-safari-ios', kept.m, account, QUICK)
+    ).equals(false)
+    expect(again.steps).includes('tap ^Sign out$')
+  })
+
+  it('forgets what this run signed in when a spec signs out through tapSignOut itself', async function () {
+    const account = {
+      displayName: 'Grant Hartwig',
+      email: 'follower@seed-a.example.test'
+    }
+    const kept = page('Grant Hartwig')
+    noteSignedIn(kept.m, account)
+    await tapSignOut(kept.m, '^Sign out$')
+    // Another seed's same-named follower is signed in after it, not by ctx.signIn.
+    const again = page('Grant Hartwig')
+    kept.m.hierarchy = again.m.hierarchy
+    kept.m.tapOn = again.m.tapOn
+    expect(
+      await signedInAlready('web-safari-ios', kept.m, account, QUICK)
+    ).equals(false)
+    expect(again.steps).includes('tap ^Sign out$')
+  })
+
+  it('keeps an account this run signed in, and leaves a signed-out page alone', async function () {
+    const same = page('Dave Roberts')
+    const account = {
+      displayName: 'Dave Roberts',
+      email: 'manager@seed-a.example.test'
+    }
+    noteSignedIn(same.m, account)
+    expect(
+      await signedInAlready('web-safari-ios', same.m, account, QUICK)
     ).equals(true)
     expect(same.steps).deep.equals(['look'])
     const out = page(undefined)

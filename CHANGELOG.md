@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- fixed: End-to-end runs on phone Safari sign out a session an earlier run left, even when it shows the same name, so a run no longer acts as another test world's account
+
 ## 1.5.1 (2026-11-30)
 
 - fixed: Sent and History notification tabs stay responsive on accounts with large histories and retain complete pagination
