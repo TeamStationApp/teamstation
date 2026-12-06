@@ -230,9 +230,11 @@ async function umpireNotifications(ctx: HarnessContext): Promise<void> {
   }
 
   // 1. The Umpire Management card's last row opens the screen. The settings
-  //    open at their top; the umpire card is further down.
+  //    open at their top, at the League age cutoff row; League Management
+  //    and the umpire card are further down, below the first screen on a
+  //    short phone.
   await openPath(phone, `groups/league/${league}/settings`)
-  await visible(m, 'League Management', 30000)
+  await m.assertVisible({ id: 'league-age-cutoff-row', timeout: 30000 })
   const send = await reach('umpire-send-me-notifications')
   const credits = (await settled(m)).find(
     node => node.text === 'Enable Team Credits' && node.bounds != null

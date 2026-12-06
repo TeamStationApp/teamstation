@@ -26,6 +26,7 @@ import { DraftImports } from './DraftImports'
 import { DraftMetrics } from './DraftMetrics'
 import { DraftPool } from './DraftPool'
 import { DraftPublication } from './DraftPublication'
+import { sortedPlayers, sortField } from './DraftSort'
 import { LeagueDraftScreen } from './LeagueDraftScreen'
 
 function board(): DraftBoard {
@@ -167,7 +168,7 @@ describe('league draft screens', () => {
         expect(document.activeElement).eq(input)
         expect(
           document.querySelector(
-            '[aria-label="Player details for Ted Williams"]'
+            '[aria-label^="Player details for Ted Williams,"]'
           )
         ).eq(null)
         await click('Map rating columns')
@@ -186,7 +187,7 @@ describe('league draft screens', () => {
         await click('Clear search')
         expect(
           document.querySelector(
-            '[aria-label="Player details for Ted Williams"]'
+            '[aria-label^="Player details for Ted Williams,"]'
           )
         ).not.eq(null)
       } finally {
@@ -194,6 +195,139 @@ describe('league draft screens', () => {
       }
     })
   }
+  it('sorts the manager’s grid by three independent priorities, leaving empty cells last in both directions', async () => {
+    const b = board()
+    const cases = [
+      ['Zack', 12, 4],
+      ['Aaron', 12, 4],
+      ['Rod', 12, 2],
+      ['Cal', 10, null],
+      ['Hank', null, 5],
+      ['Babe', 12, null]
+    ] as const
+    b.players = cases.map(
+      ([name, leagueAge, score], index): DraftBoard['players'][number] => ({
+        userId: 'p' + index,
+        name,
+        leagueAge,
+        sources: [],
+        notes: [],
+        combined:
+          score == null ? {} : { arm: { value: score, contributors: 1 } }
+      })
+    )
+    b.canAdmin = false
+    close = await mountAssessment(<DraftPool board={b} query="" />)
+    const target = (id: string): HTMLElement | null =>
+      document.querySelector('[data-testid="' + id + '"]')
+    const press = async (id: string): Promise<void> => {
+      await act(async () => {
+        target(id)!.click()
+      })
+    }
+    const order = (): string =>
+      [...document.querySelectorAll('[data-testid^="draft-pool-row-"]')]
+        .map(el => el.getAttribute('data-testid')!.slice(-1))
+        .join('')
+    expect(order()).eq('012534')
+    expect(target('draft-age-p4')?.textContent).eq('')
+    expect(target('draft-age-p0')?.textContent).eq('12')
+    await press('draft-sort-options')
+    expect(target('draft-sort-field-3')).eq(null)
+    await press('draft-sort-field-2')
+    expect(document.querySelector('[aria-label="Choose League age"]')).eq(null)
+    await click('Choose Throwing')
+    await press('draft-sort-field-3')
+    await click('Choose Player')
+    await press('draft-sort-done')
+    expect(order()).eq('102534')
+    await press('draft-sort-options')
+    await press('draft-sort-direction-2')
+    await press('draft-sort-direction-1')
+    await press('draft-sort-direction-3')
+    await press('draft-age-column')
+    await press('draft-sort-done')
+    expect(order()).eq('320154')
+    expect(target('draft-age-p0')).eq(null)
+    expect(target('draft-pool-row-p0')?.getAttribute('aria-label')).eq(
+      'Player details for Zack'
+    )
+    await press('draft-sort-options')
+    await press('draft-sort-field-2')
+    await click('Choose None')
+    expect(target('draft-sort-field-2')?.textContent).contains('Player')
+    await press('draft-sort-field-2')
+    await click('Choose None')
+    await press('draft-sort-field-1')
+    await click('Choose League age')
+    await press('draft-age-column')
+    await act(async () => {
+      nativeProp<() => void>(target('draft-sort-done')!, 'onRequestClose')()
+    })
+    expect(order()).eq('301254')
+    await click('Sort by League age')
+    expect(order()).eq('012534')
+    await click('Sort by Player')
+    expect(order()).eq('153420')
+    expect(b.picks).deep.eq([])
+    expect(b.nextTeamId).eq('comets')
+    const sameNames = [
+      { ...b.players[0], name: '', userId: 'z' },
+      { ...b.players[0], name: '', userId: 'a' },
+      b.players[2]
+    ]
+    expect(
+      sortedPlayers(sameNames, [sortField('name')], false).map(p => p.userId)
+    ).deep.eq(['p2', 'a', 'z'])
+  })
+  it('saves the league-wide cutoff from an admin draft and reloads the board', async () => {
+    const b = board()
+    b.seasonYear = 2031
+    b.leagueAgeCutoff = null
+    let reads = 0
+    const writes: unknown[] = []
+    const client = {
+      drafts: {
+        board: async () => {
+          reads++
+          return { ...b }
+        }
+      },
+      updateGroup: async (
+        ref: unknown,
+        fields: { leagueAgeCutoff: string | null }
+      ) => {
+        writes.push([ref, fields])
+        b.leagueAgeCutoff = fields.leagueAgeCutoff
+      }
+    } as unknown as TeamStationClient
+    close = await mountAssessment(
+      <LeagueDraftScreen
+        client={client}
+        leagueId="league"
+        recordId="draft"
+        userId="admin"
+        onOpen={() => {}}
+        onAssessment={() => {}}
+        onBack={() => {}}
+      />
+    )
+    const press = async (id: string): Promise<void> => {
+      await act(async () => {
+        document
+          .querySelector<HTMLElement>('[data-testid="' + id + '"]')!
+          .click()
+      })
+    }
+    await press('league-age-cutoff-row')
+    await press('league-age-cutoff-suggest')
+    await press('league-age-cutoff-save')
+    expect(writes).deep.eq([
+      [{ kind: 'league', id: 'league' }, { leagueAgeCutoff: '2031-08-31' }]
+    ])
+    expect(reads).greaterThan(1)
+    expect(text()).contains('2031-08-31')
+  })
   it('shows live source attribution and preserves a manual unrated player in the available pool', async () => {
     const b = board()
     const selected: string[] = []
@@ -212,7 +346,7 @@ describe('league draft screens', () => {
       />
     )
     await click('Sort by Throwing')
-    await click('Player details for Ted Williams')
+    await click('Player details for Ted Williams, League age unavailable')
     expect(text()).contains('Excluded from combined ratings')
     expect(text()).contains('Saturday tryouts · #10 · Original readings')
     expect(text()).contains('Ozzie Smith · Included')
@@ -228,7 +362,7 @@ describe('league draft screens', () => {
     expect(body.textContent).not.contains('Select player')
     await click('Select player')
     expect(selected).deep.eq(['ted'])
-    await click('Player details for Frank Thomas')
+    await click('Player details for Frank Thomas, League age unavailable')
     expect(text()).contains('Manually added · Unrated')
     await click('Done')
   })
@@ -575,7 +709,7 @@ describe('league draft screens', () => {
     expect(text()).not.contains('Ted Williams')
     await click('Show all players')
     expect(text()).contains('Unavailable')
-    await click('Player details for Ted Williams')
+    await click('Player details for Ted Williams, League age unavailable')
     expect(text()).not.contains('Select player')
   })
   it('requires the designated manager to confirm a pick and shows other managers the warning and the read-only board', async () => {
@@ -607,20 +741,20 @@ describe('league draft screens', () => {
     expect(text()).contains('2 available · 0 picked')
     expect(text()).contains('Available · Unrated')
     expect(text()).contains('Ratings can still change')
-    await click('Player details for Ted Williams')
+    await click('Player details for Ted Williams, League age unavailable')
     expect(text()).not.contains('Select player')
     await click('Done')
     await close()
     close = await mountAssessment(screen('randy'))
     expect(text()).contains('Round 1 · Your turn · Next team: Foxes')
-    await click('Player details for Ted Williams')
+    await click('Player details for Ted Williams, League age unavailable')
     await click('Select player')
     expect(picks).length(0)
     expect(text()).contains(
       'Confirming reserves this player and advances the turn to Foxes.'
     )
     await click('Cancel')
-    await click('Player details for Ted Williams')
+    await click('Player details for Ted Williams, League age unavailable')
     await click('Select player')
     await click('Confirm pick')
     expect(picks[0][2]).deep.include({
@@ -672,7 +806,7 @@ describe('league draft screens', () => {
     expect(text()).contains('Comets · Pick 3')
     expect(text()).contains('Round 2 · Your turn · Final pick')
     expect(text()).contains('1 available · 2 picked')
-    await click('Player details for Babe Ruth')
+    await click('Player details for Babe Ruth, League age unavailable')
     await click('Select player')
     expect(text()).contains(
       'Confirming reserves this player and finishes the draft.'
@@ -705,7 +839,7 @@ describe('league draft screens', () => {
         onBack={() => {}}
       />
     )
-    await click('Player details for Ted Williams')
+    await click('Player details for Ted Williams, League age unavailable')
     await click('Select player')
     await click('Confirm pick')
     expect(text()).contains('Not found')
@@ -888,7 +1022,7 @@ describe('draft administration from the league', () => {
     await click('Andre Dawson, Academy')
     await click('Done')
     expect(setups.at(-1)?.slice(3)).deep.eq(['addPlayer', { userId: 'andre' }])
-    await click('Player details for Frank Thomas')
+    await click('Player details for Frank Thomas, League age unavailable')
     const writesBeforeRemoval = setups.length
     await click('Remove from draft pool')
     expect(text()).contains('Remove Frank Thomas from Spring draft?')
@@ -896,7 +1030,7 @@ describe('draft administration from the league', () => {
     expect(setups).length(writesBeforeRemoval)
     await click('Cancel')
     expect(setups).length(writesBeforeRemoval)
-    await click('Player details for Frank Thomas')
+    await click('Player details for Frank Thomas, League age unavailable')
     await click('Remove from draft pool')
     await click('Remove player')
     expect(setups.at(-1)?.slice(3)).deep.eq([
@@ -1045,14 +1179,14 @@ describe('live draft administration', () => {
     await click('Confirm pause')
     await click('Resume draft')
     await click('Confirm resume')
-    await click('Player details for Ted Williams')
+    await click('Player details for Ted Williams, League age unavailable')
     await click('Select player')
     expect(text()).contains('this team’s behalf')
     await click('Confirm proxy pick')
     expect(text()).contains('Confirmed by admin proxy')
     expect(text()).contains('1 available · 1 picked')
     expect(text()).contains('Round 1 · Final pick')
-    await click('Player details for Frank Thomas')
+    await click('Player details for Frank Thomas, League age unavailable')
     await click('Select player')
     expect(text()).contains(
       'Confirming reserves this player and finishes the draft.'
