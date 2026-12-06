@@ -8,6 +8,7 @@ import {
   tagTargets
 } from '../../../../src/common/eventTags'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
+import { typeIntoField } from '../../../core/typeInto'
 import {
   apiAs,
   centre,
@@ -223,12 +224,10 @@ async function tagHistory(ctx: HarnessContext): Promise<void> {
     const tagAt = Date.now()
     await touch(`Tag event: ${completed.title}`)
     await m.assertVisible({ text: 'New tag', timeout: 10000 })
-    await touch('New tag')
-    await m.eraseText({ characters: 128 })
     // One space between the words: the iPhone keyboard's "." shortcut turns
     // two spaces after a word into ". ", a tag "great. catch". The leading
     // and trailing spaces and the capitals are still normalized away.
-    await m.inputText({ text: '  GREAT Catch ' })
+    await typeIntoField(m, { id: 'New tag', name: 'New tag' }, '  GREAT Catch ')
     // The keyboard's Done submits the field (the editor's onSubmitEditing).
     // hideKeyboard is no way to close it on iOS: it may swipe down, and this
     // sheet swipes to dismiss, so the editor closed unsaved (sweep 5).

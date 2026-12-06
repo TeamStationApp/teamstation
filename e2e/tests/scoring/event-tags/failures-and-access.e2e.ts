@@ -6,6 +6,7 @@ import { tagTargets } from '../../../../src/common/eventTags'
 import { signedOutUnlessAs } from '../../../core/accountSession'
 import { BlockedError } from '../../../core/result'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
+import { typeIntoField } from '../../../core/typeInto'
 import { stackSql } from '../../../rigs/coach/coachApp'
 import {
   apiAs,
@@ -16,6 +17,9 @@ import {
   sleep,
   until
 } from '../../../rigs/scoring/phoneScorer'
+
+/** The tag editor's text field, by its label. */
+const NEW_TAG = { id: 'New tag', name: 'New tag' }
 
 /**
  * Event tags when the server says no, or is slow, in Safari and in the app
@@ -188,9 +192,7 @@ async function edges(ctx: HarnessContext): Promise<void> {
     await visible('New tag')
   }
   const type = async (value: string): Promise<void> => {
-    await tap('New tag')
-    await m.eraseText({ characters: 128 })
-    await m.inputText({ text: value })
+    await typeIntoField(m, NEW_TAG, value)
     // The keyboard's Done submits the field (the editor's onSubmitEditing);
     // hideKeyboard may swipe down instead, and the editor's sheet swipes to
     // dismiss, unsaved. A Save tag still showing is pressed by the caller.

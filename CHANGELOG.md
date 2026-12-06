@@ -6,6 +6,7 @@
 - changed: A page now ends at its last card. On phones it sits one card margin above the floating tab bar instead of far above it, and on every screen size pages no longer add extra space after their content (a game's Info and Box score tabs, the schedule preview, the field manager, sponsor and umpire lists, and grids of videos and games); the space between cards and the controls that float over a page stay where they were
 - fixed: End-to-end sign-ins on phone Safari type a password again when it never reached its field, and slow phones get enough time to type a field key by key
 - fixed: End-to-end runs on phone Safari sign out a session an earlier run left, even when it shows the same name, so a run no longer acts as another test world's account
+- changed: Test infrastructure: end-to-end scoring tests type into a tapped field through the typing helper that reads it back, where the field can be found and read, and a check keeps new tests from typing raw into a field
 
 ## 1.5.1 (2026-11-30)
 

@@ -176,7 +176,17 @@ export default defineHarness({
           800
         )
         await m.inputText({ text: 'centerfield' })
-        await sleep(6000)
+        // Apple Music answers with songs, or the search offers Retry.
+        const answered = Date.now() + 30000
+        while (
+          !(await phone.texts()).some(text =>
+            ['Apple Music', 'Retry'].includes(text)
+          )
+        ) {
+          if (Date.now() > answered)
+            throw new Error('The search showed neither songs nor Retry')
+          await sleep(500)
+        }
         await m.takeScreenshot({ path: ctx.artifact('search-centerfield.png') })
         const after = await phone.texts()
         if (!after.includes('Apple Music')) {

@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 
 import { defineHarness } from '../../../core/spec'
+import { typeIntoField } from '../../../core/typeInto'
 import { clearSignInLimits, stackSql } from '../../../rigs/coach/coachApp'
 
 /**
@@ -51,9 +52,11 @@ export default defineHarness({
       // The visible cards expose the settings action on their label.
       await m.tapOn({ text: '.*edit settings.*', index: 0 })
       await m.assertVisible({ text: 'Jersey number', timeout: 10000 })
-      await m.tapOn({ text: 'Jersey number' })
-      await m.eraseText({ characters: 20 })
-      await m.inputText({ text: '42' })
+      await typeIntoField(
+        m,
+        { id: 'Jersey number', name: 'Jersey number' },
+        '42'
+      )
       await m.hideKeyboard()
       await m.tapOn({ text: 'Save', index: 0 })
       await m.assertVisible({ text: 'Saved.' })
