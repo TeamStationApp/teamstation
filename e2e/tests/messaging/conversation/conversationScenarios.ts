@@ -1762,8 +1762,9 @@ export async function submitPasswordSignIn(
         await ui.text(text)
       }
       await reach(label)
-      if (await ui.visible({ text: exactText('Clear ' + label) }, 200))
-        await reach('Clear ' + label)
+      // Clear only a field that holds text: an empty one's Clear (#519) is
+      // hidden and no tap reaches it.
+      if (await ui.clearable(label)) await reach('Clear ' + label)
       await reach(label)
       await ui.append(value)
       // The simulator keyboard can drop typed characters; the address is

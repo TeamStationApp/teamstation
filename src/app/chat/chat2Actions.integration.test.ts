@@ -14682,6 +14682,11 @@ describe('password sign-in submission', function () {
         steps: [],
         visible: async (selector: { text?: string }) => {
           if (selector.text === '^Password$') return true
+          // An empty form keeps each field's Clear, hidden and disabled
+          // (#519): a native tree leaves it out, while maestro-d's web
+          // assertVisible still finds it.
+          if (selector.text?.startsWith('^Clear ') === true)
+            return surface !== 'ios'
           if (selector.text === '^Wrong e-mail or password') {
             wrongShown++
             // The first submission lost its password; the second signs in.
@@ -14696,6 +14701,14 @@ describe('password sign-in submission', function () {
           calls.push('type ' + (value === 'secret' ? 'password' : 'email'))
         },
         iosRead: async () => ({ value: 'qa@example.test' }),
+        // The page's shown nodes leave the hidden Clears out.
+        nodes: async () => [
+          {
+            text: 'E-mail address',
+            bounds: { x: 0, y: 340, width: 393, height: 64 },
+            enabled: true
+          }
+        ],
         device: {
           assertVisible: async () => {},
           pressKey: async () => {
@@ -14722,6 +14735,51 @@ describe('password sign-in submission', function () {
         (ui.steps.at(-1) as Record<string, unknown>).wrongCredentialsRetried
       ).equals(surface === 'ios' ? true : undefined)
     })
+  it('clears a web field only through a Clear that can be pressed, as a field left holding text has', async () => {
+    const calls: string[] = []
+    const ui = Object.assign(Object.create(Chat2UI.prototype), {
+      surface: 'web-wide',
+      native: false,
+      steps: [],
+      visible: async (selector: { text?: string }) =>
+        selector.text === '^Password$',
+      text: async (label: string) => {
+        calls.push('tap ' + label)
+      },
+      append: async (value: string) => {
+        calls.push('type ' + (value === 'secret' ? 'password' : 'email'))
+      },
+      // A saved address fills the e-mail field, whose Clear the page shows;
+      // the empty password field's is hidden.
+      nodes: async () => [
+        {
+          text: 'Clear E-mail address',
+          bounds: { x: 330, y: 360, width: 24, height: 24 },
+          enabled: true
+        }
+      ],
+      device: {
+        assertVisible: async () => {},
+        pressKey: async () => {
+          calls.push('enter')
+        }
+      }
+    }) as Chat2UI
+    await submitPasswordSignIn(ui, {
+      email: 'qa@example.test',
+      password: 'secret'
+    })
+    expect(calls).deep.equals([
+      'tap E-mail address',
+      'tap Clear E-mail address',
+      'tap E-mail address',
+      'type email',
+      'tap Password',
+      'tap Password',
+      'type password',
+      'enter'
+    ])
+  })
   const retyping = (reads: string[]): { ui: Chat2UI; calls: string[] } => {
     const calls: string[] = []
     const ui = Object.assign(Object.create(Chat2UI.prototype), {
