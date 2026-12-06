@@ -29,7 +29,8 @@ import {
   requestMessages,
   saveContextTokens,
   type StoredBlock,
-  TOOL_LIMIT_NOTICE
+  TOOL_LIMIT_NOTICE,
+  withoutPrivateDates
 } from './conversation'
 import type { Credentials } from './loopback'
 import {
@@ -353,10 +354,13 @@ async function buildRequest(
   const conversation = alone
     ? { summary: null, messages: [] }
     : await loadConversation(deps.db, userId)
-  const messages =
+  const messages = await withoutPrivateDates(
+    deps.db,
+    userId,
     extra == null
       ? conversation.messages
       : [...conversation.messages, { role: 'user' as const, content: extra }]
+  )
   const summary = conversation.summary
   const resume =
     summary == null ? '' : await pendingRegistrationPages(deps.db, userId)

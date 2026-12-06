@@ -14,6 +14,12 @@ export interface DraftTables {
     mappings: ColumnType<DraftMetricMapping[], string | undefined, string>
     created_at: Generated<Date>
   }
+  league_player_registrations: {
+    league_id: string
+    user_id: string
+    birth_date: ColumnType<Date | null, string | null, string | null>
+    version: Generated<number>
+  }
   league_pool_identities: { user_id: string; league_id: string }
   draft_confirmations: {
     draft_id: string

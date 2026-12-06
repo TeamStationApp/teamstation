@@ -12,6 +12,7 @@ import {
 } from '../../common/api'
 import {
   callTools,
+  expectValidRequest,
   readTurnStream,
   say,
   type TessWorld,
@@ -30,6 +31,8 @@ import {
   runChanges,
   UNKNOWN_CHANGE
 } from './changes'
+import { summarizeBefore } from './compaction'
+import { appendMessages, HIDDEN_BIRTH_DATE } from './conversation'
 import { MAX_DETAIL_VALUE, MAX_DETAILS, TOO_MANY_CHANGES } from './tools'
 
 type Block = Record<string, any>
@@ -159,6 +162,261 @@ describe("Tess's changes", function () {
         .expiresInMs
     ).equals(0)
     expect(await followWrites()).equals(0)
+  })
+
+  it('rechecks league rights for private registration cards on history and confirmation', async () => {
+    const userId = w.userId(101)
+    const date = '2012-02-29'
+    const league = 'review-league'
+    const prefix = '/leagues/' + league
+    const db = w.h.db
+    const privateWrites = [
+      {
+        method: 'PUT',
+        path: prefix + '/player-registrations/player',
+        body: { birthDate: date, version: 0 }
+      },
+      {
+        method: 'PATCH',
+        path: prefix + '/drafts/draft',
+        body: { action: 'addPlayer', name: { birthDate: date } }
+      },
+      {
+        method: 'POST',
+        path: prefix + '/assessments/assessment/enrollment/commit',
+        body: { rows: [{ birthDate: date }] }
+      }
+    ] as const
+    const ordinary = [
+      {
+        method: 'PATCH',
+        path: prefix + '/drafts/draft',
+        body: { action: 'addPlayer', name: { firstName: 'Babe' } }
+      },
+      {
+        method: 'POST',
+        path: prefix + '/assessments/assessment/enrollment/commit',
+        body: { rows: [{ firstName: 'Lou' }] }
+      }
+    ] as const
+    const ids: string[] = []
+    for (const change of privateWrites) {
+      ids.push(
+        await proposeChange(
+          db,
+          userId,
+          {
+            ...change,
+            summary: 'Legacy headline ' + date,
+            details: [{ label: 'Birth date', value: date }]
+          },
+          new Date()
+        )
+      )
+    }
+    for (const change of ordinary) {
+      ids.push(
+        await proposeChange(
+          db,
+          userId,
+          { ...change, summary: 'Add a player' },
+          new Date()
+        )
+      )
+    }
+    await appendMessages(db, userId, [
+      { role: 'assistant', content: ids.map(id => ({ type: 'change', id })) }
+    ])
+    const history = async (): Promise<TessChange[]> => {
+      const response = await w.h.request('GET', '/me/tess', undefined, 101)
+      expect(response.status).to.equal(200)
+      return asTessConversation(await response.json()).messages.flatMap(
+        message => message.changes
+      )
+    }
+    await db
+      .insertInto('scope_roles')
+      .values({
+        id: randomUUID(),
+        user_id: userId,
+        role: 'admin',
+        scope_type: 'league',
+        scope_id: league,
+        granted_by: userId
+      })
+      .execute()
+    const allowed = await history()
+    expect(
+      allowed.slice(0, 3).map(change => change.details?.[0].value)
+    ).to.deep.equal([date, date, date])
+    await db
+      .deleteFrom('scope_roles')
+      .where('user_id', '=', userId)
+      .where('scope_id', '=', league)
+      .execute()
+    const revoked = await history()
+    expect(revoked.slice(0, 3).map(c => c.body)).to.deep.equal([
+      null,
+      null,
+      null
+    ])
+    expect(JSON.stringify(revoked)).not.to.include(date)
+    expect(revoked.slice(3).map(c => c.body)).to.deep.equal(
+      ordinary.map(c => c.body)
+    )
+    const denied = await runChange(
+      w.deps(),
+      userId,
+      w.user(101).credentials,
+      ids[0]
+    )
+    expect(denied.change.status).to.equal('failed')
+    expect(JSON.stringify(denied)).not.to.include(date)
+    expect((await history())[0].status).to.equal('failed')
+  })
+
+  it('hides stored registration dates from Tess and her summary once their league is no longer administered', async () => {
+    const userId = w.userId(101)
+    const db = w.h.db
+    const date = '2013-07-04'
+    const keptDate = '2014-01-02'
+    const league = 'dated-league'
+    const kept = 'kept-league'
+    const grant = async (scopeId: string): Promise<void> => {
+      await db
+        .insertInto('scope_roles')
+        .values({
+          id: randomUUID(),
+          user_id: userId,
+          role: 'admin',
+          scope_type: 'league',
+          scope_id: scopeId,
+          granted_by: userId
+        })
+        .execute()
+    }
+    await appendMessages(db, userId, [
+      {
+        role: 'user',
+        content: [{ type: 'text', text: 'Check the registrations' }]
+      },
+      {
+        role: 'assistant',
+        content: [
+          {
+            type: 'tool_use',
+            id: 'toolu_read',
+            name: 'api_get',
+            input: { path: `/leagues/${league}/player-registrations/usr_lou` }
+          },
+          {
+            type: 'tool_use',
+            id: 'toolu_preview',
+            name: 'preview_assessment_enrollment',
+            input: {
+              leagueId: league,
+              assessmentId: 'spring',
+              rows: [
+                {
+                  rowKey: '2',
+                  firstName: 'Lou',
+                  lastName: 'Gehrig',
+                  birthDate: date
+                }
+              ]
+            }
+          },
+          {
+            type: 'tool_use',
+            id: 'toolu_kept',
+            name: 'api_get',
+            input: { path: `/leagues/${kept}/player-registrations/usr_babe` }
+          }
+        ]
+      },
+      {
+        role: 'user',
+        content: [
+          {
+            type: 'tool_result',
+            tool_use_id: 'toolu_read',
+            content: `HTTP 200\n{"birthDate":"${date}","version":1}`
+          },
+          {
+            type: 'tool_result',
+            tool_use_id: 'toolu_preview',
+            content: `HTTP 200\n{"rows":[{"rowKey":"2","birthDate":"${date}"}]}`
+          },
+          {
+            type: 'tool_result',
+            tool_use_id: 'toolu_kept',
+            content: `HTTP 200\n{"birthDate":"${keptDate}","version":1}`
+          }
+        ]
+      },
+      { role: 'assistant', content: [{ type: 'text', text: 'I read them.' }] }
+    ])
+    await grant(league)
+    await grant(kept)
+    const turn = async (): Promise<Record<string, any>> => {
+      w.model.reply(say('Noted.'))
+      const response = await w.h.request(
+        'POST',
+        '/me/tess/messages',
+        { text: 'Thanks' },
+        101
+      )
+      expect(response.status).equals(200)
+      const sent = w.model.messageCalls().at(-1)!
+      expectValidRequest(sent.messages)
+      return sent
+    }
+    const history = async (): Promise<string> => {
+      const response = await w.h.request('GET', '/me/tess', undefined, 101)
+      expect(response.status).equals(200)
+      return JSON.stringify(await response.json())
+    }
+    const blocks = (sent: Record<string, any>): Block[] =>
+      sent.messages.flatMap((message: { content: Block[] }) => message.content)
+
+    const allowed = JSON.stringify(await turn())
+    expect(allowed).includes(date)
+    expect(allowed).includes(keptDate)
+    // The app never shows a tool's reply, administrator or not.
+    expect(await history()).not.includes(date)
+
+    await db
+      .deleteFrom('scope_roles')
+      .where('user_id', '=', userId)
+      .where('scope_id', '=', league)
+      .execute()
+    const revoked = await turn()
+    expect(JSON.stringify(revoked)).not.includes(date)
+    expect(JSON.stringify(revoked)).includes(keptDate)
+    const sent = blocks(revoked)
+    expect(
+      sent.find(block => block.tool_use_id === 'toolu_read')?.content
+    ).equals(`HTTP 200\n{"birthDate":"${HIDDEN_BIRTH_DATE}","version":1}`)
+    expect(
+      sent.find(block => block.id === 'toolu_preview')?.input.rows[0]
+    ).deep.equals({
+      rowKey: '2',
+      firstName: 'Lou',
+      lastName: 'Gehrig',
+      birthDate: HIDDEN_BIRTH_DATE
+    })
+    expect(await history()).not.includes(date)
+
+    w.model.reply(say('They read the registrations.'))
+    expect(await summarizeBefore(w.deps(), userId, 0)).equals(true)
+    const summarized = JSON.stringify(w.model.messageCalls().at(-1))
+    expect(summarized).not.includes(date)
+    expect(summarized).includes(keptDate)
+    await db
+      .deleteFrom('scope_roles')
+      .where('user_id', '=', userId)
+      .where('scope_id', '=', kept)
+      .execute()
   })
 
   it('runs the change once however often it is confirmed, then Tess reports it', async () => {

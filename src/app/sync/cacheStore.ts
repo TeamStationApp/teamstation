@@ -868,6 +868,9 @@ export interface OpenCacheStoreOptions {
   now?: () => number
 }
 
+/** The `user_version` a store has once legacy Tess conversations are purged. */
+const TESS_PURGED_VERSION = 1
+
 /**
  * Opens the cache on `executor`: makes the tables if they are not there, and
  * returns to `pending` every queued write whose send was in flight when the
@@ -901,6 +904,17 @@ export async function openCacheStore(
        WHERE state = 'inflight' AND (lease_until IS NULL OR lease_until < ?)`,
       [now()]
     )
+    // Older clients kept the whole Tess conversation, including private
+    // registration dates. The purge scans every document, so it runs once:
+    // `user_version` records that it ran, in this same transaction.
+    const [version] = await tx.execute('PRAGMA user_version')
+    if (Number(version?.user_version ?? 0) < TESS_PURGED_VERSION) {
+      await tx.execute(
+        `DELETE FROM documents WHERE key COLLATE NOCASE IN ('/me/tess', '/me/tess/')
+         OR key LIKE '/me/tess?%' OR key LIKE '/me/tess/?%'`
+      )
+      await tx.execute(`PRAGMA user_version = ${TESS_PURGED_VERSION}`)
+    }
     await upgradeSchedule(tx)
   })
 

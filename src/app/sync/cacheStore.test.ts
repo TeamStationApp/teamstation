@@ -37,6 +37,60 @@ describe('the phone document cache', function () {
     )
   })
 
+  it('purges legacy Tess conversations on the first open only, never scanning the documents again', async function () {
+    const path = join(dir, 'purge.sqlite')
+    const first = nodeSqliteExecutor(path)
+    await (await openCacheStore(first)).close()
+    // An older client's file: a stored conversation, and no purge recorded.
+    const legacy = nodeSqliteExecutor(path)
+    const insert = legacy.db.prepare(
+      'INSERT INTO documents (key,body,server_body,revision) VALUES (?,?,?,?)'
+    )
+    for (const key of ['/me/tess', '/ME/Tess/?older=2', '/me/tessera'])
+      insert.run(key, '{}', '{}', 'old')
+    legacy.db.exec('PRAGMA user_version = 0')
+    await legacy.close()
+    const keys = (executor: ReturnType<typeof nodeSqliteExecutor>): unknown =>
+      executor.db
+        .prepare('SELECT key FROM documents ORDER BY key')
+        .all()
+        .map(row => row.key)
+    const upgraded = nodeSqliteExecutor(path)
+    await (await openCacheStore(upgraded)).close()
+    const reread = nodeSqliteExecutor(path)
+    expect(keys(reread)).deep.equals(['/me/tessera'])
+    // Written after the purge, as a stale page would: left for the reader's own
+    // network-only rule, since a later open runs no scan of the documents.
+    reread.db
+      .prepare(
+        'INSERT INTO documents (key,body,server_body,revision) VALUES (?,?,?,?)'
+      )
+      .run('/me/tess', '{}', '{}', 'late')
+    await reread.close()
+    const seen: string[] = []
+    const watched = nodeSqliteExecutor(path)
+    const store = await openCacheStore({
+      ...watched,
+      transaction: async work =>
+        await watched.transaction(
+          async tx =>
+            await work({
+              execute: async (sql, params) => {
+                seen.push(sql)
+                return await tx.execute(sql, params)
+              }
+            })
+        )
+    })
+    await store.close()
+    expect(seen.some(sql => sql.includes('DELETE FROM documents'))).equals(
+      false
+    )
+    const after = nodeSqliteExecutor(path)
+    expect(keys(after)).deep.equals(['/me/tess', '/me/tessera'])
+    await after.close()
+  })
+
   it('stores an answer with its revision and digest, and replaces it with the next', async function () {
     const store = await openCacheStore(
       nodeSqliteExecutor(join(dir, 'one.sqlite'))
