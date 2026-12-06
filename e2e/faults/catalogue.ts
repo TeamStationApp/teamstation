@@ -64,9 +64,21 @@ export const EXCUSED: Record<string, Record<string, string>> = {
 export function faultProblems(
   named: Record<string, string[]>,
   pending: string[],
-  excused: Record<string, Record<string, string>> = EXCUSED
+  excused: Record<string, Record<string, string>> = EXCUSED,
+  categories?: readonly string[]
 ): string[] {
   const problems: string[] = []
+  // An excuse for a category or a fault that does not exist excuses nothing.
+  for (const [category, faults] of Object.entries(excused)) {
+    if (categories != null && !categories.includes(category)) {
+      problems.push(`EXCUSED names an unknown category "${category}"`)
+    }
+    for (const fault of Object.keys(faults)) {
+      if (FAULTS[fault] == null) {
+        problems.push(`${category}: EXCUSED names an unknown fault "${fault}"`)
+      }
+    }
+  }
   for (const [category, faults] of Object.entries(named)) {
     for (const fault of faults) {
       if (FAULTS[fault] == null) {

@@ -1,7 +1,6 @@
 /* eslint-disable @typescript-eslint/prefer-nullish-coalescing -- Page functions are serialized without compiler helpers. */
 import { expect } from 'chai'
 
-import { navTabCss } from '../../../../src/test/navTab.e2e'
 import { resizeViewport } from '../../../core/browserCdp'
 import type { FixtureManifest } from '../../../core/fixtures'
 import {
@@ -9,6 +8,7 @@ import {
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
+import { navTabCss } from '../../../rigs/app/navTab'
 import {
   falling,
   layoutProblems,

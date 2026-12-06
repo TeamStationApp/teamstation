@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { migrations } from '../../src/migrate/migrations'
-import { faultProblems } from '../faults/catalogue'
+import { EXCUSED, faultProblems } from '../faults/catalogue'
 import { capabilityProblems, gpuProblems } from './capabilities'
 import { dumpProblems, type PgTool } from './dumps'
 import { globToRegExp } from './glob'
@@ -24,6 +24,7 @@ import {
   legacyOnlyRigs,
   moduleOf,
   moduleProblems,
+  MODULES,
   readFreeze
 } from './modules'
 import { type E2eSpec, OLD_SERVICES, SERVICES, specProblems } from './spec'
@@ -217,7 +218,12 @@ export function validate(
     problems.push(...freezeProblems(tracked, legacyList, root))
   }
   problems.push(
-    ...faultProblems(namedFaults(root), legacyList.pendingCategories ?? [])
+    ...faultProblems(
+      namedFaults(root),
+      legacyList.pendingCategories ?? [],
+      EXCUSED,
+      MODULES
+    )
   )
   const report = legacyReport(legacyList, tracked)
   problems.push(...moduleProblems(legacyList, root))
