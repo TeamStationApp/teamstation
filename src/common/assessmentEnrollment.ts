@@ -1,5 +1,6 @@
 import { badRequest } from './errors'
 import { isRecord } from './groupCreation'
+import { asRegistrationBirthDate } from './leagueAge'
 
 export interface RegistrationRow {
   /** Stable across review and confirmation; usually the source line or JSON record position. */
@@ -7,6 +8,8 @@ export interface RegistrationRow {
   firstName: string
   lastName: string
   number: number | null
+  /** Omission preserves the league registration. A reviewed null clears it. */
+  birthDate?: string | null
   /** Optional suggested identity selected through returning-player search. */
   candidateId?: string
 }
@@ -18,6 +21,7 @@ export interface EnrollmentDecision extends RegistrationRow {
 }
 
 export interface EnrollmentMatch {
+  sources?: string[]
   userId: string
   name: string
   enrolled: boolean
@@ -82,6 +86,10 @@ export function registrationRows(raw: unknown): RegistrationRow[] {
       firstName: firstName.trim(),
       lastName: lastName.trim(),
       number,
+      ...(row.birthDate !== undefined &&
+        !(typeof row.birthDate === 'string' && row.birthDate.trim() === '') && {
+          birthDate: asRegistrationBirthDate(row.birthDate)
+        }),
       ...(row.candidateId == null ? {} : { candidateId: row.candidateId })
     }
   })

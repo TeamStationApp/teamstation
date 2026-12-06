@@ -80,6 +80,7 @@ import {
 } from './groupLinks'
 import { asGuests } from './guests'
 import { asCount, asCurrentPlay, asGumboPlay, asIsoTime } from './gumboPlay'
+import type { LeaguePlayerRegistration } from './leagueAge'
 import { leagueAssessmentClient } from './leagueAssessmentClient'
 import { leagueDraftClient } from './leagueDraftClient'
 import { asLocality, type Locality } from './locality'
@@ -4432,6 +4433,13 @@ export interface SponsorRowInput {
   startsAt: string
 }
 
+const asLeagueRegistration = asObject({
+  birthDate: asNullable(asString),
+  version: asNumber
+})
+const playerRegistrationPath = (leagueId: string, userId: string): string =>
+  `/leagues/${encodeURIComponent(leagueId)}/player-registrations/${encodeURIComponent(userId)}`
+
 export class TeamStationClient {
   readonly drafts = leagueDraftClient(this.request.bind(this))
   readonly assessments = leagueAssessmentClient(this.request.bind(this))
@@ -5833,6 +5841,30 @@ export class TeamStationClient {
       'DELETE',
       `/me/follows/${ref.kind}/${encodeURIComponent(ref.id)}`,
       () => undefined
+    )
+  }
+
+  async leaguePlayerRegistration(
+    leagueId: string,
+    userId: string
+  ): Promise<LeaguePlayerRegistration> {
+    return await this.request(
+      'GET',
+      playerRegistrationPath(leagueId, userId),
+      asLeagueRegistration
+    )
+  }
+
+  async updateLeaguePlayerRegistration(
+    leagueId: string,
+    userId: string,
+    update: LeaguePlayerRegistration
+  ): Promise<LeaguePlayerRegistration> {
+    return await this.request(
+      'PUT',
+      playerRegistrationPath(leagueId, userId),
+      asLeagueRegistration,
+      update
     )
   }
 

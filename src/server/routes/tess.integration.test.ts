@@ -12,6 +12,7 @@ import {
   TeamStationClient,
   TESS_MAX_IMAGE_BYTES as MAX_IMAGE_BYTES
 } from '../../common/api'
+import type { EnrollmentReview } from '../../common/assessmentEnrollment'
 import { HttpError } from '../../common/errors'
 import { userIdOfGumbo } from '../../common/userId'
 import { sseOf, streamEvents } from '../../test/anthropicStream'
@@ -33,6 +34,7 @@ import type { TurnEvents } from '../tess/agent'
 import { ownedAttachments } from '../tess/attachments'
 import { contextLimits } from '../tess/compaction'
 import { appendMessages, saveContextTokens } from '../tess/conversation'
+import { runTool } from '../tess/tools'
 import { weekStartUtc } from '../tess/usage'
 import { KEEP_ALIVE_MS, tessRoutes, turnStream } from './tess'
 
@@ -77,9 +79,10 @@ describe("Tess's routes", function () {
       token: w.h.tokens.get(gumbo)
     })
 
-  it('reviews an attachment through two conversation turns and enrolls only each confirmed registration', async () => {
-    const leagueId = 'enrollment-league'
-    const assessmentId = 'enrollment-day'
+  const createRegistration = async (
+    leagueId: string,
+    assessmentId: string
+  ): Promise<void> => {
     const user = w.userId(101)
     await w.h.db
       .insertInto('leagues')
@@ -88,7 +91,7 @@ describe("Tess's routes", function () {
     await w.h.db
       .insertInto('scope_roles')
       .values({
-        id: 'registration-admin',
+        id: leagueId + '-admin',
         user_id: user,
         role: 'admin',
         scope_type: 'league',
@@ -100,12 +103,43 @@ describe("Tess's routes", function () {
       id: assessmentId,
       name: 'Spring registration'
     })
+  }
+  it('reviews an attachment through separate conversation turns and enrolls only each confirmed registration', async () => {
+    const leagueId = 'enrollment-league'
+    const assessmentId = 'enrollment-day'
+    await createRegistration(leagueId, assessmentId)
     const path =
       '/leagues/' +
       leagueId +
       '/assessments/' +
       assessmentId +
       '/enrollment/commit'
+    w.model.reply(
+      callTools([
+        {
+          name: 'preview_assessment_enrollment',
+          input: {
+            leagueId,
+            assessmentId,
+            rows: [
+              {
+                rowKey: '1',
+                firstName: 'Willie',
+                lastName: 'Stargell',
+                number: 43,
+                birthDate: '08/09/2015'
+              }
+            ]
+          }
+        }
+      ]),
+      body => {
+        expect(body.messages.at(-1).content[0].content).includes(
+          'Ask the organizer'
+        )
+        return say('Should the dates use day/month/year or month/day/year?')
+      }
+    )
     let table = ''
     for (const offset of [0, 1]) {
       w.model.reply(
@@ -147,12 +181,14 @@ describe("Tess's routes", function () {
               input: {
                 leagueId,
                 assessmentId,
+                dateOrder: 'DMY',
                 rows: [
                   {
                     rowKey: String(row.position),
                     firstName: get('Given'),
                     lastName: get('Family'),
-                    number: Number(get('Bib'))
+                    number: Number(get('Bib')),
+                    birthDate: get('Birth')
                   }
                 ]
               }
@@ -210,6 +246,104 @@ describe("Tess's routes", function () {
     ).deep.eq([])
   })
 
+  it('maps birth-date cells from uploaded CSV and TSV files through preview and separate confirmations', async () => {
+    const leagueId = 'text-registrations'
+    const assessmentId = 'text-review'
+    await createRegistration(leagueId, assessmentId)
+    const api = client()
+    const ctx = {
+      db: w.h.db,
+      origin: w.h.origin,
+      userId: w.userId(101),
+      credentials: { authorization: 'Bearer ' + w.h.tokens.get(101)! },
+      now: new Date(),
+      proposals: { count: 0 }
+    }
+    const tool = async (
+      name: string,
+      input: Record<string, unknown>
+    ): Promise<Awaited<ReturnType<typeof runTool>>> =>
+      await runTool(ctx, { id: 'tool', type: 'tool_use', name, input })
+    for (const [extension, mediaType, table, expected] of [
+      [
+        'csv',
+        'text/csv',
+        'Given,Surname,DOB\nHank,Aaron,"Aug. 14, 2015"',
+        '2015-08-14'
+      ],
+      [
+        'tsv',
+        'text/tab-separated-values',
+        'Given\tSurname\tDOB\nOzzie\tSmith\t16/08/2015',
+        '2015-08-16'
+      ]
+    ]) {
+      const file = await api.uploadTessAttachment({
+        name: 'Players.' + extension,
+        mediaType,
+        data: Buffer.from(table).toString('base64')
+      })
+      const parsed = await tool('read_registration_rows', {
+        attachmentId: file.id
+      })
+      const page = JSON.parse(parsed.result.content as string) as {
+        format: string
+        rows: Array<{ position: number; cells: string[] }>
+      }
+      expect(page.format).eq(extension)
+      const [
+        {
+          position,
+          cells: [firstName, lastName, birthDate]
+        }
+      ] = page.rows
+      const reviewed = await tool('preview_assessment_enrollment', {
+        leagueId,
+        assessmentId,
+        rows: [{ rowKey: String(position), firstName, lastName, birthDate }]
+      })
+      expect(reviewed.result.is_error).not.eq(true)
+      const [row] = (
+        JSON.parse((reviewed.result.content as string).slice(9)) as {
+          rows: EnrollmentReview[]
+        }
+      ).rows
+      expect(row.birthDate).eq(expected)
+      const change = await tool('confirmChange', {
+        method: 'POST',
+        path:
+          '/leagues/' +
+          leagueId +
+          '/assessments/' +
+          assessmentId +
+          '/enrollment/commit',
+        summary: 'Enroll this player',
+        body: {
+          key: 'upload-' + extension,
+          rows: [{ ...row, action: 'create' }]
+        }
+      })
+      const before = (await api.assessments.detail(leagueId, assessmentId))
+        .players
+      w.model.reply(say('The registration is complete.'))
+      const result = await api.confirmTessChange(change.changeId!)
+      expect(result.change.details).to.deep.include({
+        label: 'Birth date',
+        value: expected
+      })
+      expect(result.change.status).eq('done')
+      const after = (
+        await api.assessments.detail(leagueId, assessmentId)
+      ).players.filter(
+        p => !before.some(existing => existing.userId === p.userId)
+      )
+      expect(after).length(1)
+      expect(
+        (await api.leaguePlayerRegistration(leagueId, after[0].userId))
+          .birthDate
+      ).eq(expected)
+    }
+  })
   it('needs a session on every route', async () => {
     for (const [method, path] of [
       ['GET', '/me/tess'],
@@ -1431,6 +1565,8 @@ describe("Tess's routes", function () {
         .selectFrom('audit_log')
         .select(['entity_type', 'entity_id'])
         .where('entity_type', '=', 'tess_change')
+        // This change's own row: other tests in the file leave theirs.
+        .where('entity_id', '=', id)
         .execute()
     for (let tries = 0; (await audited()).length === 0 && tries < 100; tries++)
       await new Promise(resolve => setTimeout(resolve, 20))
