@@ -6,6 +6,7 @@ import {
   parseRoute,
   type Route,
   routePath,
+  safeEmail,
   safeNext,
   withoutTab
 } from './routes'
@@ -1085,5 +1086,38 @@ describe('where sign-in sends you afterwards', function () {
   it('refuses nothing at all', function () {
     expect(safeNext(null)).equals(undefined)
     expect(safeNext('')).equals(undefined)
+  })
+})
+
+describe('an address handed to sign-in', function () {
+  it('fills the field from the website form', function () {
+    expect(parseRoute('/sign-in', '?email=coach%40example.com')).deep.equals({
+      name: 'signIn',
+      next: undefined,
+      email: 'coach@example.com'
+    })
+  })
+
+  it('is never written back to the address bar', function () {
+    expect(
+      routePath({
+        name: 'signIn',
+        next: '/games/gam_1',
+        email: 'coach@example.com'
+      })
+    ).equals('/sign-in?next=%2Fgames%2Fgam_1')
+  })
+
+  it('takes only something shaped like one address', function () {
+    expect(safeEmail(' coach@example.com ')).equals('coach@example.com')
+    expect(safeEmail('not an address')).equals(undefined)
+    expect(safeEmail('a@b')).equals(undefined)
+    expect(safeEmail('a@b.co, c@d.co')).equals(undefined)
+    expect(safeEmail('a'.repeat(250) + '@b.co')).equals(undefined)
+    expect(safeEmail(null)).equals(undefined)
+    expect(parseRoute('/sign-in', '?email=nope')).deep.equals({
+      name: 'signIn',
+      next: undefined
+    })
   })
 })

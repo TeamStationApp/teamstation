@@ -17,6 +17,8 @@ export interface LoginScreenProps {
   onSignedIn: (session: Session) => void
   onDiscover?: () => void
   next?: string
+  /** An address to start with, from the website's sign-up form. */
+  email?: string
 }
 
 /** Which of the two ways in the form is currently offering. */
@@ -47,7 +49,7 @@ export function LoginScreen(props: LoginScreenProps): React.ReactElement {
   const styles = getStyles(theme)
 
   const [method, setMethod] = useState<Method>('code')
-  const [email, setEmail] = useState('')
+  const [email, setEmail] = useState(props.email ?? '')
   const [password, setPassword] = useState('')
   const [code, setCode] = useState('')
   const [codeSent, setCodeSent] = useState(false)
