@@ -147,18 +147,40 @@ export async function signedOutUnlessAs(
 }
 
 /**
+ * The account each device was signed in to by this process, by address.
+ * Display names are no identity: seeds reuse invented people (one
+ * follower name is in every world), so a browser still signed in from an
+ * earlier run, as another seed's same-named person, read as the wanted
+ * account and a later row acted as someone else (stats-gate passed alone,
+ * failed in sweeps).
+ */
+const signedInHere = new WeakMap<object, string>()
+
+/** Notes that `device` is signed in to `account` by this process. */
+export function noteSignedIn(device: any, account: { email?: string }): void {
+  if (account.email != null) signedInHere.set(device, account.email)
+}
+
+/**
  * Before `ctx.signIn` on a phone's browser: the browser keeps the last
  * run's site data, so whoever it still has signed in is signed out first,
- * unless it is `account` itself. Answers whether `account` is signed in
+ * unless this process signed `account` in on it (`noteSignedIn`) and the
+ * account button still names it. Answers whether `account` is signed in
  * already, so the form need not be filled. Other surfaces start clean (a
  * cleared app, the runner's own browser) and answer false at once.
  */
 export async function signedInAlready(
   surface: Surface,
   device: any,
-  account: { displayName?: string },
+  account: { displayName?: string; email?: string },
   look?: AccountLook
 ): Promise<boolean> {
   if (surface !== 'web-safari-ios') return false
-  return await signedOutUnlessAs(device, account.displayName, look)
+  const ours =
+    account.email != null && signedInHere.get(device) === account.email
+  return await signedOutUnlessAs(
+    device,
+    ours ? account.displayName : undefined,
+    look
+  )
 }

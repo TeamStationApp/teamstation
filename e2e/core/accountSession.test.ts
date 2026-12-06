@@ -1,7 +1,7 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import { signedInAlready } from './accountSession'
+import { noteSignedIn, signedInAlready } from './accountSession'
 
 /** A browser's page as maestro-d sees it, signed in as `name` or on the form. */
 function page(name: string | undefined): { m: any; steps: string[] } {
@@ -81,15 +81,30 @@ describe('signedInAlready', function () {
     expect(lost.steps).includes('tap ^Sign out$')
   })
 
-  it('keeps the wanted account, and leaves a signed-out page alone', async function () {
-    const same = page('Dave Roberts')
+  it('signs out a same-named account an earlier run left, since names are no identity', async function () {
+    // Every seed has its own invented follower of the same name: the
+    // session is another world's, and keeping it acts as the wrong account.
+    const earlier = page('Grant Hartwig')
     expect(
       await signedInAlready(
         'web-safari-ios',
-        same.m,
-        { displayName: 'Dave Roberts' },
+        earlier.m,
+        { displayName: 'Grant Hartwig', email: 'follower@seed-b.example.test' },
         QUICK
       )
+    ).equals(false)
+    expect(earlier.steps).includes('tap ^Sign out$')
+  })
+
+  it('keeps an account this run signed in, and leaves a signed-out page alone', async function () {
+    const same = page('Dave Roberts')
+    const account = {
+      displayName: 'Dave Roberts',
+      email: 'manager@seed-a.example.test'
+    }
+    noteSignedIn(same.m, account)
+    expect(
+      await signedInAlready('web-safari-ios', same.m, account, QUICK)
     ).equals(true)
     expect(same.steps).deep.equals(['look'])
     const out = page(undefined)
