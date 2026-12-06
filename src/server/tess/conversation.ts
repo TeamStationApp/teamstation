@@ -1,6 +1,7 @@
 import { type Kysely, sql } from 'kysely'
 
 import type { TessChange, TessMessage } from '../../common/api'
+import { isRecord } from '../../common/groupCreation'
 import type { Database } from '../db/database'
 import type { TessSettings } from '../serverConfig'
 import {
@@ -8,6 +9,8 @@ import {
   type AttachmentInfo,
   type AttachmentRow
 } from './attachments'
+import { administeredLeagues } from './changes'
+import { apiPathOf } from './denyList'
 import { holdLiveUser, whileLive } from './liveUser'
 import {
   type ContentBlock,
@@ -19,7 +22,8 @@ import {
   streamMessage,
   TessStopped,
   type TextBlock,
-  type ThinkingBlock
+  type ThinkingBlock,
+  type ToolUseBlock
 } from './messagesApi'
 import { linkPlayers, type PlayerNames, playerNamesOf } from './playerLinks'
 import { type Moment, momentText } from './prompt'
@@ -345,6 +349,121 @@ export async function attachmentInfoById(
     .where('id', 'in', [...ids])
     .execute()
   return new Map(rows.map(row => [row.id, row]))
+}
+
+/** What a hidden private registration date reads as. */
+export const HIDDEN_BIRTH_DATE = 'hidden'
+
+/** A `birthDate` member of JSON text, its value whole or cut off at the end. */
+const DATE_MEMBER = /("birthDate"\s*:\s*)(?:"(?:[^"\\]|\\.)*(?:"|$)|null)/g
+
+/** The league whose registration a stored tool call read or wrote, if any. */
+function leagueOfCall(block: ToolUseBlock): string | undefined {
+  const input = block.input
+  if (!isRecord(input)) return
+  if (block.name === 'preview_assessment_enrollment')
+    return typeof input.leagueId === 'string' ? input.leagueId : undefined
+  if (
+    (block.name !== 'api_get' && block.name !== 'confirmChange') ||
+    typeof input.path !== 'string'
+  )
+    return
+  const checked = apiPathOf(input.path)
+  if (typeof checked === 'string') return
+  const match = /^\/leagues\/([^/]+)(?:\/|$)/i.exec(checked.path)
+  if (match == null) return
+  try {
+    return decodeURIComponent(match[1])
+  } catch {
+    return undefined
+  }
+}
+
+function hiddenDates(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(hiddenDates)
+  if (!isRecord(value)) return value
+  return Object.fromEntries(
+    Object.entries(value).map(([key, member]) => [
+      key,
+      key === 'birthDate' ? HIDDEN_BIRTH_DATE : hiddenDates(member)
+    ])
+  )
+}
+
+function hiddenDateText(text: string): string {
+  return text.replace(DATE_MEMBER, `$1"${HIDDEN_BIRTH_DATE}"`)
+}
+
+/**
+ * The messages with the private registration dates their tool calls and
+ * results carry hidden (`HIDDEN_BIRTH_DATE`) for every league the person no
+ * longer administers, as a change's card hides them: a registration read,
+ * an enrollment preview or a proposed registration stored while they did
+ * must not reach the model, or a summary, once a direct read is refused.
+ * Each block keeps its place and its ids, so every tool call keeps its
+ * result. Access is read once for all the leagues (`administeredLeagues`),
+ * and not at all when no stored call carries a date. What Tess herself wrote
+ * of a date in her own text stays as she wrote it.
+ */
+export async function withoutPrivateDates<M extends { content: StoredBlock[] }>(
+  db: Kysely<Database>,
+  userId: string,
+  messages: readonly M[]
+): Promise<M[]> {
+  const calls = new Map<string, string>()
+  const dated = new Set<string>()
+  for (const message of messages)
+    for (const block of message.content) {
+      if (block.type === 'tool_use') {
+        const league = leagueOfCall(block)
+        if (league !== undefined) calls.set(block.id, league)
+      }
+      if (
+        (block.type === 'tool_use' || block.type === 'tool_result') &&
+        JSON.stringify(block).includes('birthDate')
+      )
+        dated.add(block.type === 'tool_use' ? block.id : block.tool_use_id)
+    }
+  const leagues = new Set(
+    [...dated].flatMap(id => {
+      const league = calls.get(id)
+      return league === undefined ? [] : [league]
+    })
+  )
+  if (leagues.size === 0) return [...messages]
+  const allowed = await administeredLeagues(db, userId, leagues)
+  const hidden = (id: string): boolean => {
+    const league = calls.get(id)
+    return league !== undefined && dated.has(id) && !allowed.has(league)
+  }
+  return messages.map(message =>
+    message.content.some(
+      block =>
+        (block.type === 'tool_use' && hidden(block.id)) ||
+        (block.type === 'tool_result' && hidden(block.tool_use_id))
+    )
+      ? {
+          ...message,
+          content: message.content.map((block): StoredBlock => {
+            if (block.type === 'tool_use' && hidden(block.id))
+              return { ...block, input: hiddenDates(block.input) }
+            if (block.type !== 'tool_result' || !hidden(block.tool_use_id))
+              return block
+            return {
+              ...block,
+              content:
+                typeof block.content === 'string'
+                  ? hiddenDateText(block.content)
+                  : block.content.map(part =>
+                      part.type === 'text'
+                        ? { ...part, text: hiddenDateText(part.text) }
+                        : part
+                    )
+            }
+          })
+        }
+      : message
+  )
 }
 
 /**

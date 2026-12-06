@@ -27,6 +27,7 @@
 - added: League assessors can enter field ratings and notes, and league administrators can review results and individual assessor contributions.
 - added: League administrators can import assessment players into a draft, publish reviewed team placements and send family announcements. Each team’s Manager/Head Coach confirms its fixed-order picks using current ratings. The draft shows an advisory while a source assessment is editable.
 - added: League administrators can set a shared age cutoff in settings or a draft. Coaches can show league age and sort their draft board by up to three fields.
+- added: League administrators can enter a player’s optional birth date during registration or import it with Tess. Coaches see the player’s calculated league age in the draft.
 - changed: Test infrastructure: the end-to-end rows that type, paste, tap a point or read the Android keyboard run on Mason 2.0's device driver; a row Mason cannot yet drive finishes blocked naming the missing driver feature
 - changed: Search with an API key answers as signed out: leagues, seasons and teams, no people
 - changed: Test infrastructure: the last legacy end-to-end rigs are gone, so `e2e validate --strict` passes with no problems; the stacked-layout spec measures the board through Mason, and the sponsor reel is encoded with the FFmpeg the runner hands over
