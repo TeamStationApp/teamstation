@@ -32,6 +32,8 @@ export interface DraftPick {
 export interface DraftBoard extends DraftSummary, DraftRatings {
   canAdmin: boolean
   seasonName: string
+  seasonYear?: number
+  leagueAgeCutoff?: string | null
   teams: DraftTeam[]
   picks: DraftPick[]
   unavailablePlayerIds?: string[]
