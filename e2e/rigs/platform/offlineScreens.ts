@@ -1,10 +1,10 @@
 import { PNG } from 'pngjs'
 
-import { navTab } from '../../../src/test/navTab.e2e'
 import { launchAppFresh } from '../../core/cloudPhone'
 import type { FixtureAccount } from '../../core/fixtures'
 import type { HarnessContext } from '../../core/spec'
 import { STILL_MS } from '../../core/typeInto'
+import { navTab } from '../app/navTab'
 import { appLink, pointAtStack } from '../app/pointAtStack'
 import type { Scorer } from '../scoring/scorerSheets'
 

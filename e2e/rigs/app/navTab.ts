@@ -1,4 +1,12 @@
-import { type NavTabId, navTabId } from '../app/components/tabBarModel'
+/**
+ * The app's bottom tab bar, by tab id: the test id each tab carries
+ * (`tabBarModel`'s `navTabId`), a CSS selector for it on the web, and on a
+ * phone a tap on a tab that waits until the tab reads as selected.
+ */
+import {
+  type NavTabId,
+  navTabId
+} from '../../../src/app/components/tabBarModel'
 
 export { navTabId }
 

@@ -2,13 +2,13 @@
 import { expect } from 'chai'
 
 import { makeId } from '../../../../src/common/ids'
-import { navTabCss } from '../../../../src/test/navTab.e2e'
 import {
   defineHarness,
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
 import type { HTTPRequest, HTTPResponse } from '../../../core/web'
+import { navTabCss } from '../../../rigs/app/navTab'
 import { stackControl, stackMedia } from '../../../rigs/media/stackSpace'
 import {
   absent,

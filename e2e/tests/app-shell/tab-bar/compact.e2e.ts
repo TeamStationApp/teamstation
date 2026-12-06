@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 
-import { navTab } from '../../../../src/test/navTab.e2e'
 import { boxOf, flatten } from '../../../rigs/app/keyboardDock'
+import { navTab } from '../../../rigs/app/navTab'
 import { openTabBar } from '../../../rigs/app/tabBar'
 import {
   controlBox,

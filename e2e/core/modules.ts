@@ -2,27 +2,9 @@ import { readFileSync, statSync } from 'node:fs'
 import { join, posix } from 'node:path'
 
 import { ROOT } from './manifest'
+import { type ModuleName, MODULES } from './moduleNames'
 
-/**
- * The app modules a scenario category and a legacy script can belong to.
- * `pendingCategories` is this list, so a category here is not yet held to the
- * full fault catalogue.
- */
-export const MODULES = [
-  'account',
-  'app-shell',
-  'assistant',
-  'messaging',
-  'people',
-  'platform',
-  'playback',
-  'schedule',
-  'scoring',
-  'streaming',
-  'umpires'
-] as const
-
-export type ModuleName = (typeof MODULES)[number]
+export { MODULES, type ModuleName } from './moduleNames'
 
 const PARKED_PREFIXES = [
   'mobile/apps/tsCameraman/',

@@ -1,3 +1,5 @@
+import { MODULES } from '../core/moduleNames'
+
 /**
  * Every fault the suite proves it can catch. Each is applied from outside the app, so
  * production code gains no hooks.
@@ -60,20 +62,52 @@ export const EXCUSED: Record<string, Record<string, string>> = {
   }
 }
 
-/** The problems with a converted category's faults, for `validate`. */
+/**
+ * The problems with the fault catalogue's coverage, for `validate`: an unknown
+ * fault a spec names; an excuse for an unknown category or fault, one with no
+ * reason, or one for a fault the category's specs name after all; and in each
+ * converted category (every module not in `pending`), a fault that no spec
+ * names and nothing excuses.
+ */
 export function faultProblems(
   named: Record<string, string[]>,
   pending: string[],
-  excused: Record<string, Record<string, string>> = EXCUSED
+  excused: Record<string, Record<string, string>> = EXCUSED,
+  categories: readonly string[] = MODULES
 ): string[] {
   const problems: string[] = []
+  for (const [category, faults] of Object.entries(excused)) {
+    if (!categories.includes(category)) {
+      problems.push(`EXCUSED names an unknown category "${category}"`)
+    }
+    for (const [fault, reason] of Object.entries(faults)) {
+      if (FAULTS[fault] == null) {
+        problems.push(`${category}: EXCUSED names an unknown fault "${fault}"`)
+      }
+      if (reason.trim() === '') {
+        problems.push(`${category}: EXCUSED gives no reason for "${fault}"`)
+      }
+      if (named[category]?.includes(fault)) {
+        problems.push(
+          `${category}: EXCUSED excuses "${fault}", which a spec names`
+        )
+      }
+    }
+  }
   for (const [category, faults] of Object.entries(named)) {
     for (const fault of faults) {
       if (FAULTS[fault] == null) {
         problems.push(`${category}: unknown fault "${fault}"`)
       }
     }
-    if (pending.includes(category)) continue
+  }
+  // A converted category is held to every fault, whether or not any of its
+  // specs loaded to name one.
+  const converted = new Set(
+    [...categories, ...Object.keys(named)].filter(c => !pending.includes(c))
+  )
+  for (const category of converted) {
+    const faults = named[category] ?? []
     for (const fault of Object.keys(FAULTS)) {
       if (!faults.includes(fault) && excused[category]?.[fault] == null) {
         problems.push(
