@@ -61,6 +61,13 @@ export async function publicGroup(
   const row = await db
     .selectFrom(table)
     .selectAll()
+    .$if(ref.kind === 'league', qb =>
+      qb.select(
+        sql<string | null>`to_char(league_age_cutoff, 'YYYY-MM-DD')`.as(
+          'cutoff'
+        )
+      )
+    )
     .where('id', '=', ref.id)
     .executeTakeFirst()
   if (row == null) throw notFound()
@@ -108,6 +115,7 @@ export async function publicGroup(
     id: row.id,
     kind: ref.kind,
     name: row.name,
+    ...(ref.kind === 'league' ? { leagueAgeCutoff: row.cutoff ?? null } : {}),
     parentNames,
     imageUrl: imageUrl(space, row.logo_path, PROFILE_SIZE),
     locality: visibleLocality,

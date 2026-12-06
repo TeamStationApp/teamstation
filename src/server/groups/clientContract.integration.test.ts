@@ -60,6 +60,66 @@ describe('group and inbox client contracts over real HTTP', function () {
       ).status
     ).equals(400)
   })
+  it('persists only a league administrator’s valid civil cutoff and returns it in group detail', async () => {
+    const league = { kind: 'league', id: f.leagueA } as const
+    const path = '/groups/league/' + league.id
+    expect((await client.group(league)).group.leagueAgeCutoff).eq(null)
+    for (const date of ['0001-01-01', '2024-02-29', '2025-12-31']) {
+      const updated = await client.updateGroup(league, {
+        leagueAgeCutoff: date
+      })
+      expect(updated.leagueAgeCutoff).eq(date)
+      expect((await client.group(league)).group.leagueAgeCutoff).eq(date)
+    }
+    for (const invalid of [true, '2025-02-29', 'infinity', '0000-01-01']) {
+      const r = await f.h.request(
+        'PUT',
+        path,
+        { leagueAgeCutoff: invalid },
+        101
+      )
+      expect(r.status).eq(400)
+    }
+    for (const [kind, id] of [
+      ['team', f.teamA],
+      ['season', f.seasonA]
+    ]) {
+      expect(
+        (
+          await f.h.request(
+            'PUT',
+            '/groups/' + kind + '/' + id,
+            { leagueAgeCutoff: null },
+            101
+          )
+        ).status
+      ).eq(400)
+    }
+    expect(
+      (await f.h.request('PUT', path, { leagueAgeCutoff: null }, 103)).status
+    ).eq(403)
+    expect(
+      (await f.h.request('PUT', path, { leagueAgeCutoff: null }, 102)).status
+    ).eq(403)
+    expect((await client.group(league)).group.leagueAgeCutoff).eq('2025-12-31')
+    expect(
+      (await client.group({ kind: 'league', id: f.leagueB })).group
+        .leagueAgeCutoff
+    ).eq(null)
+    expect(
+      (await client.updateGroup(league, { leagueAgeCutoff: null }))
+        .leagueAgeCutoff
+    ).eq(null)
+    for (const raw of ['infinity', '-infinity', '10000-01-01']) {
+      const refused = await f.h.db
+        .updateTable('leagues')
+        .set({ league_age_cutoff: raw })
+        .where('id', '=', f.leagueA)
+        .execute()
+        .catch((e: unknown) => e)
+      expect(refused).property('code', '23514')
+    }
+  })
   it('uploads group pictures, reuses catalog objects and keeps independent settings and retry identity', async () => {
     for (const kind of ['league', 'season', 'team'] as const) {
       const group = await client.createGroup({
