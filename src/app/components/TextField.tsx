@@ -75,6 +75,9 @@ export function TextField(props: TextFieldProps): React.ReactElement {
   const theme = useTheme()
   const styles = getStyles(theme)
   const [focused, setFocused] = useState(false)
+  // The Clear disc stays mounted beside the field; while there is nothing to
+  // clear it is a nameless spacer.
+  const hiddenWhileEmpty = value === ''
 
   return (
     <View style={styles.field}>
@@ -156,25 +159,20 @@ export function TextField(props: TextFieldProps): React.ReactElement {
           ]}
         />
         {props.locked !== true && (
-          // Always mounted, so typing never adds or removes a view beside the
-          // field; while the field is empty it is invisible, untouchable and
-          // out of the accessibility tree.
+          // Always mounted, and always the same button element, so typing
+          // never adds, removes or replaces a view beside the field. While
+          // the field is empty it has no name: invisible, untouchable, and in
+          // no accessibility tree, tab order or page query.
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={`Clear ${label}`}
-            accessibilityElementsHidden={value === ''}
-            importantForAccessibility={
-              value === '' ? 'no-hide-descendants' : 'auto'
-            }
-            aria-hidden={value === ''}
-            pointerEvents={value === '' ? 'none' : 'auto'}
-            disabled={props.disabled === true || value === ''}
+            {...clearAccessibility(label, hiddenWhileEmpty)}
+            disabled={props.disabled === true || hiddenWhileEmpty}
             onPress={() => {
               onChangeText('')
             }}
             style={({ pressed }) => [
               styles.clear,
-              value === '' && styles.clearHidden,
+              hiddenWhileEmpty && styles.clearHidden,
               pressed && styles.pressed
             ]}
           >
@@ -189,6 +187,28 @@ export function TextField(props: TextFieldProps): React.ReactElement {
       {error != null && <Text style={styles.error}>{error}</Text>}
     </View>
   )
+}
+
+/**
+ * The Clear disc's name: named for its field while there is text to clear.
+ * While the field is empty it has no name and is hidden from VoiceOver,
+ * TalkBack and the page (`aria-hidden`, which React Native turns into
+ * `accessibilityElementsHidden` and `no-hide-descendants`); being disabled
+ * also takes it out of the web's tab order. So nothing finds a Clear that
+ * does nothing.
+ */
+export function clearAccessibility(
+  label: string,
+  hidden: boolean
+): Pick<
+  React.ComponentProps<typeof Pressable>,
+  'accessibilityLabel' | 'aria-hidden'
+> {
+  // `false` rather than absent once filled: React Native maps aria-hidden
+  // only when it is set, so the first key must undo the empty field's hiding.
+  return hidden
+    ? { 'aria-hidden': true }
+    : { accessibilityLabel: `Clear ${label}`, 'aria-hidden': false }
 }
 
 const getStyles = cacheStyles((theme: Theme) => ({
@@ -228,7 +248,8 @@ const getStyles = cacheStyles((theme: Theme) => ({
     backgroundColor: theme.clearIconBackgroundColor
   },
   clearHidden: {
-    opacity: 0
+    opacity: 0,
+    pointerEvents: 'none' as const
   },
   pressed: {
     opacity: 0.6
