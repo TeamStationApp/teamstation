@@ -131,6 +131,10 @@ const BY_ID: Array<[RegExp, (id: string) => string]> = [
  * the newest of one path's (`QUERY_DOCUMENTS_KEPT` in `cacheStore.ts`).
  */
 const NETWORK_ONLY: RegExp[] = [
+  // A private league registration requires the reader's current administrative role.
+  /^\/leagues\/[^/]+\/player-registrations\/[^/]+\/?$/i,
+  // A conversation can include private registration dates in cards, pasted text and replies.
+  /^\/me\/tess\/?$/i,
   // A stored session answer would sign the phone in as whoever was stored.
   /^\/auth(\/|$)/,
   /^\/(health|time)$/,
@@ -170,6 +174,11 @@ const CHAT_STORED = [
 export function networkOnly(path: string): boolean {
   const at = path.indexOf('?')
   const pathname = at < 0 ? path : path.slice(0, at)
+  if (at >= 0 && /^\/users\/?$/i.test(pathname)) {
+    const query = new URLSearchParams(path.slice(at + 1))
+    if (query.has('registrationFirstName') || query.has('registrationLastName'))
+      return true
+  }
   if (pathname === '/chat' || pathname.startsWith('/chat/'))
     return !CHAT_STORED.some(pattern => pattern.test(pathname))
   return NETWORK_ONLY.some(pattern => pattern.test(pathname))

@@ -8,6 +8,7 @@ import type {
 } from '../../common/leagueAssessments'
 import { commitEnrollment, previewEnrollment } from '../assessments/enrollment'
 import { assessmentCsv } from '../assessments/export'
+import { leaguePlayerRegistration } from '../assessments/playerRegistrations'
 import {
   listAssessments,
   readAssessment,
@@ -58,6 +59,27 @@ export function registerLeagueAssessmentRoutes(
   router: Router,
   db: Kysely<Database>
 ): void {
+  const registration = '/leagues/:leagueId/player-registrations/:userId'
+  for (const method of ['get', 'put'] as const) {
+    router[method](
+      registration,
+      requireActor,
+      withAsync(async (req, res) => {
+        const { actor, leagueId } = ctx(req)
+        res.setHeader('Cache-Control', 'private, no-store')
+        res.json(
+          await leaguePlayerRegistration(
+            db,
+            actor,
+            leagueId,
+            String(req.params.userId),
+            method === 'put' ? requestBody(req.body) : undefined,
+            method === 'get' && req.query.include === 'player'
+          )
+        )
+      })
+    )
+  }
   const collection = '/leagues/:leagueId/assessments'
   const record = collection + '/:assessmentId'
   router.post(

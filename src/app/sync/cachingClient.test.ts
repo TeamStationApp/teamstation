@@ -196,6 +196,84 @@ describe('CachingClient', function () {
   const clientOf = (fetch: typeof globalThis.fetch): CachingClient =>
     new CachingClient({ baseUrl: 'http://x/api/v1', fetch, openCache })
 
+  it('reviews a registration online and purges legacy Tess conversations on an offline revisit', async function () {
+    const date = '2012-02-29'
+    const change = {
+      id: 'registration',
+      status: 'pending',
+      method: 'PUT',
+      path: '/leagues/demo/player-registrations/player',
+      summary: 'Review player registration',
+      body: { birthDate: date },
+      details: [{ label: 'Birth date', value: date }]
+    }
+    const conversation = {
+      available: true,
+      contextTokens: 40,
+      messages: [
+        {
+          id: '1',
+          role: 'assistant',
+          createdAt: '2026-01-01T00:00:00Z',
+          text: 'Review the submitted date ' + date,
+          attachments: [],
+          changes: [change]
+        }
+      ]
+    }
+    const ordinary = { requests: 5 }
+    const net = server({
+      '/me/tess': { body: conversation },
+      '/me/tess/usage': { body: ordinary }
+    })
+    const client = clientOf(net.fetch)
+    client.openFor('usr_1')
+    expect((await client.tess()).messages[0].changes[0].details).to.deep.equal(
+      change.details
+    )
+    expect(await client.cached('/me/tess', raw => raw)).to.equal(undefined)
+    await rawRead(client, '/me/tess/usage')
+    const legacy = stores.get('usr_1')!.db
+    for (const key of [
+      '/me/tess',
+      '/Me/Tess/',
+      '/me/tess?since=1',
+      '/ME/Tess/?older=2'
+    ]) {
+      expect(documentKeyOf(key)).to.equal(undefined)
+      legacy
+        .prepare(
+          'INSERT INTO documents (key,body,server_body,revision) VALUES (?,?,?,?)'
+        )
+        .run(
+          key,
+          JSON.stringify(conversation),
+          JSON.stringify(conversation),
+          'old'
+        )
+    }
+    legacy.close()
+    net.offline = true
+    const cold = clientOf(net.fetch)
+    cold.openFor('usr_1')
+    let error: unknown
+    try {
+      await cold.tess()
+    } catch (err) {
+      error = err
+    }
+    expect(error).to.be.instanceOf(Error)
+    expect(await rawRead(cold, '/me/tess/usage')).to.deep.equal(ordinary)
+    expect(
+      stores
+        .get('usr_1')!
+        .db.prepare(
+          'SELECT key FROM documents WHERE body LIKE ? OR server_body LIKE ?'
+        )
+        .all('%' + date + '%', '%' + date + '%')
+    ).to.deep.equal([])
+  })
+
   it('keeps the people each search for a team found, newest first and each once, for Add Existing Player (U43)', async function () {
     const person = (name: string, cursor: string): unknown => ({
       userId: `usr_${name}`,
@@ -1964,6 +2042,11 @@ describe('document keys', function () {
       '/live',
       '/me/builds',
       '/me/api-keys',
+      '/users?poolLeague=league&poolRole=player&registrationFirstName=Rod&registrationLastName=Carew',
+      '/USERS/?registration%4castName=Carew',
+      '/leagues/league/player-registrations/player',
+      '/leagues/league/player-registrations/player/',
+      '/LEAGUES/league/PLAYER-REGISTRATIONS/player/?view=private',
       '/videos/v1/playback',
       '/videos/v1/wall-timeline?from=1',
       '/games/g/scoreboard-timeline',

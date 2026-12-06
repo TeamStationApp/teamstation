@@ -433,3 +433,34 @@ After fresh segments exist, retain the upgraded server when rolling back a
 feature flag. Older clients retaining keys continue verifying and reading
 messages; cross-segment recovery requires upgraded granting and receiving
 clients. Recoverability depends on an authorized device retaining old keys.
+
+### Reviewing assessment definitions
+
+A queued reading or note includes `reviewedDefinition` alongside its entry version.
+The token is the JSON encoding of the station’s ID, name, description, type, minimum,
+and maximum as an array, with null for an absent bound. If the station changed, the
+server returns HTTP 409 with the new rating and current saved value for the assessor
+to review. Older clients can still write unchanged stations. A station revised after it opened requires the current token. Each field on the draft board supplies a `definitionKey`. When saving an
+explicit metric mapping, send the keys for both selected fields as `sourceDefinition`
+and `targetDefinition`. A changed key requires another review. A saved mapping with
+a changed or missing key leaves the readings in their original columns.
+
+### Private league player registration
+
+A league administrator can read an eligible player’s registration with
+`GET /leagues/{leagueId}/player-registrations/{userId}`. The response contains
+`birthDate` (a civil date or null) and `version` (zero before the first write).
+Request `?include=player` to also receive the caller-visible `playerName` for confirmation.
+Use `PUT` on the same resource with the last read version and a birth date in
+`YYYY-MM-DD` form, or null to clear it. A conflicting edit returns 409.
+The draft board supplies coaches with the calculated `leagueAge`.
+
+During draft setup, an administrator can check an entered name using both
+`registrationFirstName` and `registrationLastName` on `GET /users`, together
+with `poolLeague` and `poolRole=player`. Each match supplies its `userId`,
+reader-visible `name` and `registrationVersion`. A named `addPlayer` with an
+eligible match returns HTTP 409 with the same list in `details.matches`.
+Resubmit the name and operation ID with `matchUserId` to select an existing
+player, or with `createDistinct: true` to register another player. Include the
+reviewed `registrationVersion` when setting or clearing the selected player's
+`name.birthDate`. Omitting the date preserves the registration.

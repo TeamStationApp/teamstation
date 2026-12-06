@@ -409,6 +409,7 @@ export function LeagueAssessmentsScreen({
     searchPane = !searchFieldOnTop()
     content = (
       <PoolSearch
+        key={JSON.stringify([userId, leagueId, recordId, page])}
         client={client}
         leagueId={leagueId}
         role={isPlayer ? 'player' : 'assessor'}
