@@ -1,11 +1,11 @@
 import { expect } from 'chai'
 
-import { navTabId } from '../../../../src/test/navTab.e2e'
 import type { FixtureAccount } from '../../../core/fixtures'
 import { readJson } from '../../../core/readback'
 import { BlockedError } from '../../../core/result'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { typeInto } from '../../../core/typeInto'
+import { navTabId } from '../../../rigs/app/navTab'
 import { appLink } from '../../../rigs/app/pointAtStack'
 import {
   COACH_APP,

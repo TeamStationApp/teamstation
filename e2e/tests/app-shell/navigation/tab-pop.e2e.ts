@@ -1,8 +1,8 @@
 import { expect } from 'chai'
 
-import { navTabCss } from '../../../../src/test/navTab.e2e'
 import type { FixtureManifest } from '../../../core/fixtures'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
+import { navTabCss } from '../../../rigs/app/navTab'
 import { verifyWebTransparency } from '../../../rigs/app/tabBarContrast'
 import { verifyWebTabLabels } from '../../../rigs/app/tabBarLayout'
 import {

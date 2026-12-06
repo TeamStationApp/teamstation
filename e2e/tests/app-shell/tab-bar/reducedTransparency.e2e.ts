@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { writeFileSync } from 'node:fs'
 
-import { navTab, navTabSelected } from '../../../../src/test/navTab.e2e'
 import { boxOf, flatten } from '../../../rigs/app/keyboardDock'
+import { navTab, navTabSelected } from '../../../rigs/app/navTab'
 import {
   openTabBar,
   requireSystemTabBar,

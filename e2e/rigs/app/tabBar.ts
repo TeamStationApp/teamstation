@@ -6,12 +6,12 @@ import type {
   FixtureAccount,
   FixtureManifest
 } from '../../../src/server/dev/fixtures/accounts'
-import { navTab, navTabId, navTabSelected } from '../../../src/test/navTab.e2e'
 import { testPasswordKdf } from '../../../src/test/passwordFixtures'
 import { launchAppFresh } from '../../core/cloudPhone'
 import { BlockedError } from '../../core/result'
 import type { HarnessContext } from '../../core/spec'
 import { clearSignInLimits, flatten, type Node } from '../coach/coachApp'
+import { navTab, navTabId, navTabSelected } from './navTab'
 import { pointAtStack } from './pointAtStack'
 import { chatTabPixelCount } from './tabBarLogic'
 
