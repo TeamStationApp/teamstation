@@ -4,9 +4,26 @@
 
 - changed: Test infrastructure: the messaging end-to-end tests run as specs on the test stacks and phones, on Galaxy phones with three-button navigation as well as Pixels and iPhones, and name each scenario they can't run yet by the capability it lacks
 - changed: A page now ends at its last card. On phones it sits one card margin above the floating tab bar instead of far above it, and on every screen size pages no longer add extra space after their content (a game's Info and Box score tabs, the schedule preview, the field manager, sponsor and umpire lists, and grids of videos and games); the space between cards and the controls that float over a page stay where they were
+- changed: Test infrastructure: end-to-end scoring tests type into a tapped field through the typing helper that reads it back, where the field can be found and read, and a check keeps new tests from typing raw into a field
 - fixed: End-to-end sign-ins on phone Safari type a password again when it never reached its field, and slow phones get enough time to type a field key by key
 - fixed: End-to-end runs on phone Safari sign out a session an earlier run left, even when it shows the same name, so a run no longer acts as another test world's account
-- changed: Test infrastructure: end-to-end scoring tests type into a tapped field through the typing helper that reads it back, where the field can be found and read, and a check keeps new tests from typing raw into a field
+- fixed: Scorers keep Undo when another device's update only reconciles the team rosters or spells names in first and last parts
+- fixed: A save confirmed while the scoring screen is catching up no longer leaves it on the old game state, so the next save is not refused
+- fixed: At a phone's landscape height the scoring prompt no longer covers the walk-up song and dictation controls
+- fixed: The tiebreaker's Cancel is no longer hidden under the scoring controls
+- fixed: On the web, an edit the server refused no longer stays queued as "Sending 1 edit…" after the server recovers
+- fixed: A dictated caught foul nobody placed no longer gets a made-up direction, and a dictated play that changes nothing is no longer lost silently
+- fixed: On the web, the first pitch's release sound plays even while the browser's audio is still starting
+- fixed: Viewers of a deleted game's timeline are told the game is gone instead of being refused
+- fixed: Android: a jump to a quoted older message stays there, and a jump to a pinned message lands on it
+- fixed: iOS 27: Add People's account results stay open while you type
+- fixed: Wide web screens: a diagonal drag from Batter Out into its submenu picks the out type instead of closing the menu
+- fixed: A password with accented or other non-ASCII letters set on one platform signs in on every platform
+- fixed: VoiceOver reads the tag on a scoring history row
+- fixed: The tag editor's controls stay still when its error message appears
+- fixed: Add Existing Player's search lists only people every typed word matches
+- fixed: Android: a fast fling down a long schedule keeps its momentum instead of stopping while older games load
+- fixed: A dictated roster change with a slightly misheard name finds the closest player, and one-word names match
 
 ## 1.5.1 (2026-11-30)
 
