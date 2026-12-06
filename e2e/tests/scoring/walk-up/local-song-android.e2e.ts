@@ -4,6 +4,7 @@ import { expect } from 'chai'
 
 import { BlockedError } from '../../../core/result'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
+import { typeIntoField } from '../../../core/typeInto'
 import { pointAtStack } from '../../../rigs/app/pointAtStack'
 import {
   clearSignInLimits,
@@ -298,8 +299,11 @@ export default defineHarness({
         await m.takeScreenshot({ path: ctx.artifact('e21-allowed.png') })
 
         // Search, jog the window to 0:05–0:20, Play, Save.
-        await m.tapOn({ text: 'Music on this phone' })
-        await m.inputText({ text: 'walkup fixture' })
+        await typeIntoField(
+          m,
+          { id: 'Music on this phone', name: 'Music on this phone' },
+          'walkup fixture'
+        )
         await m.hideKeyboard()
         await phone.expectText('On this phone')
         await m.takeScreenshot({ path: ctx.artifact('e21-results.png') })
