@@ -171,16 +171,32 @@ export const OPEN_TRIES = 8
  */
 const JUMP_LANDING_QUIET_MS = 400
 
-/** An explicit jump's animated scroll, from its start until it lands. */
+/**
+ * How long after a jump's request a phone's history list may still be holding
+ * the jump's scroll. Legend List 3.6.0 holds an imperative scroll while it
+ * settles after a data change and runs it after at most 800 ms plus two
+ * stable frames (IMPERATIVE_SCROLL_SETTLE_MAX_WAIT_MS in runWhenReady,
+ * react-native.mjs:7013 and :7044). Recheck this on a Legend List upgrade.
+ */
+export const JUMP_SCROLL_START_MAX_MS = 900
+
+/** An explicit jump's animated scroll, from its request until it lands. */
 interface JumpLanding {
   target: number
   timer: ReturnType<typeof setTimeout> | undefined
+  /**
+   * The list may not have started the jump's scroll yet: nothing can land,
+   * and a drag does not end the landing, since the list runs the jump anyway.
+   */
+  held: boolean
+  holdTimer: ReturnType<typeof setTimeout> | undefined
 }
 
 function endJumpLanding(
   landing: React.RefObject<JumpLanding | undefined>
 ): void {
   clearTimeout(landing.current?.timer)
+  clearTimeout(landing.current?.holdTimer)
   landing.current = undefined
 }
 
@@ -964,7 +980,9 @@ export function ConversationScreen(
   const hasView = view != null
   const userScrolled = useCallback(() => {
     if (!mounted.current || !paneActive.current) return
-    endJumpLanding(jumpLanding)
+    // A phone's list runs a jump it may still be holding whatever the reader
+    // does meanwhile (Legend List has no cancel), so its landing waits for it.
+    if (jumpLanding.current?.held !== true) endJumpLanding(jumpLanding)
     initialFollow.current = false
     settlingAnchor.current = undefined
     historyGeneration.current += 1
@@ -1674,7 +1692,7 @@ export function ConversationScreen(
   /** Count the jump landed once its scroll stops reporting new offsets. */
   const awaitJumpLanding = (): void => {
     const landing = jumpLanding.current
-    if (landing == null) return
+    if (landing == null || landing.held) return
     clearTimeout(landing.timer)
     landing.timer = setTimeout(() => {
       if (jumpLanding.current !== landing) return
@@ -1782,12 +1800,32 @@ export function ConversationScreen(
           relativeY: rowY - requested,
           ...(attention ? { bodyInset: y - rowY } : {})
         })
-        jumpLanding.current = { target, timer: undefined }
-        awaitJumpLanding()
-        scroller.current?.scrollToJump({
+        // The landing's quiet starts once the list has started the scroll:
+        // until then the reader has not moved, and attention must not count
+        // the rows the scroll is about to pass. The list settles the scroll's
+        // promise when the scroll ends; by JUMP_SCROLL_START_MAX_MS it has
+        // started, and the landing follows the scroll's own frames from there.
+        const landing: JumpLanding = {
+          target,
+          timer: undefined,
+          held: true,
+          holdTimer: undefined
+        }
+        jumpLanding.current = landing
+        const release = (): void => {
+          if (!landing.held) return
+          landing.held = false
+          clearTimeout(landing.holdTimer)
+          if (jumpLanding.current === landing && mounted.current)
+            awaitJumpLanding()
+        }
+        landing.holdTimer = setTimeout(release, JUMP_SCROLL_START_MAX_MS)
+        const scrolled = scroller.current?.scrollToJump({
           y: target,
           animated: true
         })
+        if (scrolled == null) release()
+        else scrolled.then(release, release)
         setHighlight(id)
         clearTimeout(highlightTimer.current)
         highlightTimer.current = setTimeout(() => {
@@ -2942,7 +2980,7 @@ export function ConversationScreen(
       ) > 1
     )
       awaitJumpLanding()
-    else endJumpLanding(jumpLanding)
+    else if (!owned || landing?.held !== true) endJumpLanding(jumpLanding)
     if (owned) userScrolled()
     else refreshAttention.current()
     if (end != null && end === input) nativeUserScroll.current = undefined

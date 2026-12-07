@@ -74,8 +74,8 @@ export function ChatHistoryList<T>(
       // it on data changes until a scroll of its own supersedes it. The end
       // target prop stays set: Legend moves the scroll view to the top when
       // that prop changes on a mounted list.
-      scrollToJump: options => {
-        list.current
+      scrollToJump: async options => {
+        await list.current
           ?.scrollToOffset({ offset: options.y, animated: options.animated })
           .catch(() => undefined)
       },
