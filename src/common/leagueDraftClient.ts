@@ -12,7 +12,13 @@ import {
 
 import { asLiteral } from './asLiteral'
 import { asLeagueAgeCutoff } from './leagueAge'
-import type { DraftBoard, DraftSummary, ImportPreview } from './leagueDrafts'
+import type {
+  DraftBoard,
+  DraftPickOrder,
+  DraftSummary,
+  DraftTeamPage,
+  ImportPreview
+} from './leagueDrafts'
 
 type Request = <T>(
   method: string,
@@ -27,7 +33,9 @@ const summary = {
   leagueId: asString,
   seasonId: asString,
   state,
-  version: asNumber
+  version: asNumber,
+  // A server from before pick orders ran every draft round robin.
+  pickOrder: asOptional(asLiteral('snake', 'round_robin'), 'round_robin')
 }
 const nullableNumber = asEither(asNull, asNumber)
 const nullableText = asEither(asNull, asString)
@@ -190,6 +198,19 @@ const changed = asObject({
   state,
   userId: asOptional(asString)
 })
+const teamPage = asObject({
+  items: asArray(
+    asObject({
+      id: asString,
+      name: asString,
+      sources: asArray(asString),
+      imageUrl: nullableText,
+      cityLine: nullableText,
+      associations: asString
+    })
+  ),
+  nextCursor: nullableText
+})
 const root = (leagueId: string): string =>
   '/leagues/' + encodeURIComponent(leagueId) + '/drafts'
 const one = (leagueId: string, id: string): string =>
@@ -214,9 +235,16 @@ interface LeagueDraftClient {
     leagueId: string,
     id: string,
     name: string,
-    seasonId: string
+    seasonId: string,
+    pickOrder?: DraftPickOrder
   ) => Promise<{ id: string }>
   board: (leagueId: string, id: string) => Promise<DraftBoard>
+  /** The season's teams a draft may add, as Search draws them. */
+  teams: (
+    leagueId: string,
+    seasonId: string,
+    query: URLSearchParams
+  ) => Promise<DraftTeamPage>
   setup: (
     leagueId: string,
     id: string,
@@ -262,14 +290,21 @@ export function leagueDraftClient(request: Request): LeagueDraftClient {
         root(leagueId),
         asObject({ canAdmin: asBoolean, drafts: asArray(asObject(summary)) })
       ),
-    create: async (leagueId, id, name, seasonId) =>
+    create: async (leagueId, id, name, seasonId, pickOrder) =>
       await request('POST', root(leagueId), asObject({ id: asString }), {
         id,
         name,
-        seasonId
+        seasonId,
+        ...(pickOrder != null && { pickOrder })
       }),
     board: async (leagueId, id) =>
       await request('GET', one(leagueId, id), board),
+    teams: async (leagueId, seasonId, query) => {
+      const q = new URLSearchParams(query)
+      q.set('draftLeague', leagueId)
+      q.set('season', seasonId)
+      return await request('GET', '/teams?' + q.toString(), teamPage)
+    },
     setup: async (leagueId, id, version, action, data) =>
       await request('PATCH', one(leagueId, id), changed, {
         action,

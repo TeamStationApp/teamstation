@@ -10,10 +10,14 @@ import { leagueAgeOn } from '../../common/leagueAge'
 import {
   type DraftBoard,
   type DraftSummary,
+  type DraftTeamPage,
   teamOnTurn
 } from '../../common/leagueDrafts'
 import { lockPlayerEdits } from '../admin/people'
-import { draftTeamEligible } from '../assessments/candidates'
+import {
+  draftTeamCandidates,
+  draftTeamEligible
+} from '../assessments/candidates'
 import { readPlayerRegistrations } from '../assessments/playerRegistrations'
 import { readDraftSource } from '../assessments/results'
 import type { Actor } from '../auth/sessions'
@@ -22,6 +26,10 @@ import { anyOf } from '../db/anyOf'
 import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
 import { canAdminister } from '../groups/rights'
+import { imageUrl, PROFILE_SIZE } from '../media/imageUrls'
+import type { SpaceSettings } from '../media/spacesHls'
+import { cityLineOf, groupFacts } from '../search/engine'
+import type { GroupCandidate } from '../search/gather'
 import { rowsOfPeople } from '../teams/teamStaff'
 import { shortNamesOf } from '../users/nameBook'
 import { readerOf } from '../users/readerNames'
@@ -41,7 +49,8 @@ const summaryFields = [
   'season_id',
   'name',
   'state',
-  'version'
+  'version',
+  'pick_order'
 ] as const
 function summary(
   draft: Pick<DraftRow, (typeof summaryFields)[number]>
@@ -52,7 +61,8 @@ function summary(
     seasonId: draft.season_id,
     name: draft.name,
     state: draft.state,
-    version: draft.version
+    version: draft.version,
+    pickOrder: draft.pick_order
   }
 }
 
@@ -253,8 +263,11 @@ export async function readDraftBoard(
       ['published', 'finished'].includes(draft.state) ||
       teams.some(t => !t.affiliated)
         ? null
-        : (teamOnTurn(teams, picks.filter(p => p.undoneAt == null).length)
-            ?.teamId ?? null)
+        : (teamOnTurn(
+            teams,
+            picks.filter(p => p.undoneAt == null).length,
+            draft.pick_order
+          )?.teamId ?? null)
     const fields = draftFieldKeys(pool)
     return {
       ...summary(draft),
@@ -278,4 +291,73 @@ export async function readDraftBoard(
       )
     }
   })
+}
+
+/**
+ * Draft setup's Add teams: a page of the season's eligible teams
+ * (`draftTeamCandidates`), each with the picture, city line and associations
+ * the Search screen draws a team with, its associations read by the search
+ * engine's own `groupFacts`.
+ */
+export async function draftTeamSearch(
+  db: Kysely<Database>,
+  actor: Actor,
+  space: SpaceSettings,
+  query: Record<string, unknown>
+): Promise<DraftTeamPage> {
+  const page = await draftTeamCandidates(db, actor, query)
+  const rows =
+    page.items.length === 0
+      ? []
+      : await db
+          .selectFrom('teams')
+          .select([
+            'id',
+            'name',
+            'logo_path',
+            'league_id',
+            sql<string | null>`locality->>'city'`.as('city'),
+            sql<string | null>`locality->>'region'`.as('region'),
+            sql<string | null>`locality->>'country'`.as('country')
+          ])
+          .where(
+            'id',
+            'in',
+            page.items.map(item => item.id)
+          )
+          .execute()
+  // Each team as the engine gathers one, for its lines.
+  const groups = new Map(
+    rows.map((row): [string, GroupCandidate] => [
+      row.id,
+      {
+        kind: 'team',
+        id: row.id,
+        name: row.name,
+        place: [row.city, row.region, row.country],
+        logoPath: row.logo_path,
+        leagueLogoPath: null,
+        leagueId: row.league_id,
+        startsOn: null,
+        endsOn: null,
+        inside: true,
+        miles: null,
+        lastActivityAt: null
+      }
+    ])
+  )
+  const [, associations] = await groupFacts(db, actor, [...groups.values()])
+  return {
+    items: page.items.map(item => {
+      const group = groups.get(item.id)
+      return {
+        ...item,
+        imageUrl:
+          group == null ? null : imageUrl(space, group.logoPath, PROFILE_SIZE),
+        cityLine: group == null ? null : cityLineOf(group),
+        associations: associations.get('team:' + item.id) ?? ''
+      }
+    }),
+    nextCursor: page.nextCursor
+  }
 }
