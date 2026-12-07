@@ -42,6 +42,7 @@ import { candidate } from '../../test/fakeCandidateClient'
 import { measureBoxes } from '../../test/measureBoxes'
 import { completeMotions } from '../../test/scoringHelpers'
 import { App } from '../App'
+import { edgeMarginRem } from '../layout/margins'
 import {
   currentRoute,
   showRoute,
@@ -58,6 +59,7 @@ import type { GameChanges } from '../scoring/rosterLive'
 import { initialScoringState, scoringReducer } from '../scoring/scoringMachine'
 import { DevelopmentScoringSource, memoryStore } from '../scoring/scoringSource'
 import { ThemeProvider } from '../theme/ThemeContext'
+import { tsBallpark } from '../theme/tsBallpark'
 import { battingOrders, CoachGameScreen, lineupsBody } from './CoachGameScreen'
 import { GameScreen } from './GameScreen'
 
@@ -1620,6 +1622,23 @@ describe('Coach Game (U25)', function () {
     await waitFor(() => held.reads.events > events, 'the game read again')
     expect(document.querySelector('[data-testid="Roster conflict"]')).equals(
       null
+    )
+  })
+
+  it('ends the Box Score one card margin above the roster’s actions', async function () {
+    await coach(server())
+    const box = document.querySelector<HTMLElement>(
+      '[data-testid="Coach box score"]'
+    )!
+    await waitFor(
+      () => (box.textContent ?? '').includes('Batting — Hawks'),
+      'the box score'
+    )
+    // The page's own end is not under it here: the pane keeps the card
+    // margin below its last line, as a page does above the tab bar.
+    const content = box.firstElementChild as HTMLElement
+    expect(getComputedStyle(content).paddingBottom).equals(
+      `${tsBallpark.rem(edgeMarginRem(tsBallpark, 'phone'))}px`
     )
   })
 
