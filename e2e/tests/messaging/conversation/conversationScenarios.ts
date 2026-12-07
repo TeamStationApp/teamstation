@@ -6361,7 +6361,9 @@ export class Scenarios {
           'Verified mixed incoming file required'
         )
         await this.openGroup()
-        await this.ui.id('chat-jump-latest')
+        // A group that opens at the live edge shows no Go to latest.
+        if (await this.ui.visible({ id: 'chat-jump-latest' }, 1000))
+          await this.ui.id('chat-jump-latest')
         await this.anchor({
           id: incoming.id,
           seq: incoming.seq,
@@ -8468,7 +8470,8 @@ export class Scenarios {
         assert.equal(await ui.draft(), draft)
         await this.presentAttachment()
         await ui.id('chat-jump-latest')
-        await ui.present('chat-jump-latest')
+        // Go to latest shows only away from the live edge.
+        await ui.absent('chat-jump-latest')
         await this.cancelReply()
       }
     )
@@ -8627,6 +8630,8 @@ export class Scenarios {
         }
         await ui.present('chat-jump-latest')
         await ui.id('chat-jump-latest')
+        // At the live edge Go to latest no longer shows.
+        await ui.absent('chat-jump-latest')
         // The loop posts three tall spacing rows after each target; a phone's
         // narrow rows put the last target screens above the latest one, so
         // a native reader proves the jump by the chat's newest post.
@@ -8636,7 +8641,6 @@ export class Scenarios {
               ? (await this.newestPost(loop.conversationId)).id
               : posted.targets[2].id)
         )
-        await ui.present('chat-jump-latest')
         await this.anchor(loop.readerAnchor)
         if (!ui.native) await this.olderWebReader()
         const next = await this.peerMessage(
@@ -8649,7 +8653,8 @@ export class Scenarios {
         await ui.id('chat-attention-count')
         await ui.present('chat-bubble-' + next.id)
         await this.expectCount(0)
-        await ui.present('chat-jump-latest')
+        // The jump to the newest target ends at the live edge.
+        await ui.absent('chat-jump-latest')
       }
     )
   }
