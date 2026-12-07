@@ -2435,8 +2435,8 @@ export const asRosterCandidate: Cleaner<RosterCandidate> = cleanRosterCandidate
 
 /**
  * A player a search found, with the typed words, folded, that found him
- * (`matched`): a search keeps anybody any one typed word finds, so these
- * may be fewer than were typed. Absent when nothing typed found him.
+ * (`matched`): the search keeps only somebody every typed word finds, so
+ * these are every word typed. Absent when nothing typed found him.
  */
 export type FoundRosterCandidate = RosterCandidate & { matched?: string[] }
 const cleanFoundWords = asObject({ matched: asOptional(asArray(asString)) })

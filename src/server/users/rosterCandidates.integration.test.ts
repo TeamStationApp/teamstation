@@ -759,6 +759,42 @@ describe('roster candidates', function () {
     }
   })
 
+  it('ranks a player found by his hidden surname typed whole as if read in full', async function () {
+    // Coaching the Owls too, the coach reads William Smith in full; Will
+    // Smith, on the Bears, he reads short. "will smith" only begins
+    // William's first name, but is all of Will's names.
+    const role = makeId('scopeRole')
+    await db!
+      .insertInto('scope_roles')
+      .values({
+        id: role,
+        user_id: id('Dave Roberts'),
+        scope_type: 'team',
+        scope_id: team.owls,
+        role: 'coach'
+      })
+      .execute()
+    const full = await person('William Smith', { teamId: team.owls })
+    const hidden = await person('Will Smith', { teamId: team.bears })
+    try {
+      const answer = await ask(COACH, {
+        forTeam: team.falcons,
+        q: 'will smith'
+      })
+      expect(answer.body.map((row: any) => row.userId)).deep.equals([
+        hidden,
+        full
+      ])
+      expect(names(answer.body)).deep.equals(['Will S', 'William Smith'])
+    } finally {
+      await db!.deleteFrom('scope_roles').where('id', '=', role).execute()
+      await db!
+        .deleteFrom('memberships')
+        .where('user_id', 'in', [hidden, full])
+        .execute()
+    }
+  })
+
   /** Players on the Bears, put in at once: a user and a membership each. */
   async function bears(names: string[]): Promise<string[]> {
     const rows = names.map(name => {

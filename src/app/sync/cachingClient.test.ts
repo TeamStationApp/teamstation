@@ -377,7 +377,8 @@ describe('CachingClient', function () {
       teams: [],
       tier: 'league'
     })
-    // The route keeps a person any one typed word found.
+    // As a route from before every typed word had to find a person
+    // answered: Jane is kept by "smith" alone.
     const net = server({
       '/users?forTeam=tem_falcons&q=john+smith&limit=30': {
         body: [

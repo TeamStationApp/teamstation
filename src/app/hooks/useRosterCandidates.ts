@@ -113,7 +113,8 @@ function foundFor(client: TeamStationClient, teamId: string): KeptCandidate[] {
 /**
  * A row of an answer to `query`, with the words of it that found him
  * (`matched`, none kept when empty): the words the server says did
- * (`found`, folded). A search keeps anybody any one typed word finds.
+ * (`found`, folded). The search keeps only somebody every typed word finds;
+ * an answer from before that rule may list fewer.
  */
 export function withMatched(
   row: RosterCandidate,
@@ -295,8 +296,8 @@ function useSocketSource({
           const row = rosterCandidateOf(result)
           if (row == null) continue
           rows.push(row)
-          // Only the words that found him: an answer lists anybody any
-          // one typed word found.
+          // Only the words that found him: every typed word, but an
+          // answer from before that rule lists anybody one word found.
           kept.push(
             withMatched(
               row,
@@ -433,7 +434,8 @@ function useHttpSource({
           // A server that answers more than asked still shows the first 50.
           const found = answered.slice(0, ROSTER_CANDIDATE_MAX)
           // Only the words that found each: the route, as the socket, lists
-          // anybody any one typed word found.
+          // only somebody every typed word found, but an answer from before
+          // that rule lists anybody one word found.
           keepFound(
             client,
             teamId,
