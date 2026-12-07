@@ -2273,8 +2273,9 @@ describe('the scoring screen on the game socket', function () {
     const server = await other()
     expect(server.playUnderWay).equals(true)
     store.save = save
+    // The walk closes by itself, as the scorer's own award does.
+    expect(shown('Finish at-bat')).equals(false)
     await finishMoves()
-    if (shown('Finish at-bat')) await click('Finish at-bat')
     await settle()
     await session().flush()
     await settle()

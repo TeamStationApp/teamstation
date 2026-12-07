@@ -607,7 +607,8 @@ describe('a scoring session', function () {
       expect(session.playUnderWay).equals(false)
       expect(rosterActions(session)).equals(1)
       await session.flush()
-      await session.reload()
+      // Read again, the game is the one this session holds: nothing new.
+      expect(await session.reload()).equals(false)
       expect(session.scoredActions).deep.equals([
         award,
         { type: 'gameFlow', kind: 'closePlay' }
@@ -766,6 +767,72 @@ describe('a scoring session', function () {
       expect(rosterActions(session)).equals(0)
       session.apply(close)
       expect(session.playUnderWay).equals(false)
+      expect(rosterActions(session)).equals(1)
+      expect(session.state.gameData.players[9001]?.fullName).equals(
+        'Bench Player'
+      )
+    })
+
+    it('brings held rosters in with the action that ends the play, tells its listeners, and not with a refused one', async () => {
+      const store = new FakeStore()
+      const award: ScoringAction = { type: 'result', eventType: 'hit_by_pitch' }
+      const { session: scorer } = await reconciling(store)
+      scorer.apply(award)
+      await scorer.flush()
+      const { session } = await reconciling(store, true)
+      expect(session.playUnderWay).equals(true)
+      // A refused action ends nothing and brings nothing in.
+      expect(
+        session.apply({
+          type: 'baseRunning',
+          kind: 'steal',
+          runner: 9,
+          to: 'home'
+        }).problems
+      ).not.deep.equals([])
+      expect(rosterActions(session)).equals(0)
+      let heard = 0
+      session.subscribe(() => {
+        heard++
+      })
+      const closed = session.apply({ type: 'gameFlow', kind: 'closePlay' })
+      expect(closed.problems).deep.equals([])
+      expect(rosterActions(session)).equals(1)
+      expect(closed.state.gameData.players[9001]?.fullName).equals(
+        'Bench Player'
+      )
+      expect(heard).greaterThan(1)
+    })
+
+    it('keeps a ball in play its own through a roster change while its result is still to come, after leaving and offline', async () => {
+      const store = new FakeStore()
+      const inPlay: ScoringAction = { type: 'ballInPlay', contact: 'swing' }
+      const { session: before } = await reconciling(store)
+      before.apply(inPlay)
+      await before.flush()
+      // The scorer leaves with the result still to come; a coach adds a
+      // player; the scorer comes back to the game.
+      const { session } = await reconciling(store, true)
+      expect(session.playUnderWay).equals(true)
+      expect(session.scoredActions).deep.equals([inPlay])
+      expect(rosterActions(session)).equals(0)
+      // Offline from here: the result and the close bring the player in.
+      store.load = async () => {
+        throw new Error('Temporary connection loss')
+      }
+      expect(
+        session.sync([
+          inPlay,
+          { type: 'result', eventType: 'single' },
+          { type: 'gameFlow', kind: 'closePlay' }
+        ])
+      ).deep.equals([])
+      expect(session.playUnderWay).equals(false)
+      expect(session.scoredActions).deep.equals([
+        inPlay,
+        { type: 'result', eventType: 'single' },
+        { type: 'gameFlow', kind: 'closePlay' }
+      ])
       expect(rosterActions(session)).equals(1)
       expect(session.state.gameData.players[9001]?.fullName).equals(
         'Bench Player'
