@@ -133,6 +133,9 @@ describe('migrations', function () {
   it('rolls back the badge notices hold, the notification inbox indexes, the sponsor features, the scoreboard late rows index, the umpire notifications, the refresh notices, the umpire sort, the dropped chat age columns, the umpire availability, the hidden chat history, the league umpire chat, the age bands, the group coordinates, the solver limit, the push notifications, the covered administrators, the imported records, scheduling and device sessions, then scoring authorship and the statistics rebuild before scoring mutation and game plans', async () => {
     await migrateUp(pool, migrations)
     expect(await migrateDown(pool, migrations)).deep.equals([
+      '148draftPickOrder'
+    ])
+    expect(await migrateDown(pool, migrations)).deep.equals([
       '147leaguePlayerRegistrations'
     ])
     expect(await migrateDown(pool, migrations)).deep.equals([
@@ -240,6 +243,47 @@ describe('migrations', function () {
       'scoring_authorship',
       'scoring_mutation'
     ])
+  })
+
+  it('keeps existing drafts round robin with 148, and makes new drafts snake', async () => {
+    await migrateUp(pool, migrations)
+    const names = migrations.map(m => m.name)
+    const after148 = names.slice(names.indexOf('148draftPickOrder')).reverse()
+    expect(await migrateDown(pool, migrations, after148.length)).deep.equals(
+      after148
+    )
+    const league = 'migration-148-league'
+    const season = 'migration-148-season'
+    await pool.query(
+      "insert into leagues (id, name) values ($1, 'Migration League')",
+      [league]
+    )
+    await pool.query(
+      `insert into seasons (id, league_id, name, year, starts_on, ends_on)
+      values ($1, $2, 'Spring', 2027, '2027-03-01', '2027-06-30')`,
+      [season, league]
+    )
+    const insert = async (id: string): Promise<void> => {
+      await pool.query(
+        `insert into league_drafts (id, league_id, season_id, name)
+        values ($1, $2, $3, 'Draft')`,
+        [id, league, season]
+      )
+    }
+    await insert('migration-148-before')
+    await migrateUp(pool, migrations)
+    await insert('migration-148-after')
+    const { rows } = await pool.query<{ id: string; pick_order: string }>(
+      'select id, pick_order from league_drafts where league_id = $1 order by id',
+      [league]
+    )
+    expect(rows).deep.equals([
+      { id: 'migration-148-after', pick_order: 'snake' },
+      { id: 'migration-148-before', pick_order: 'round_robin' }
+    ])
+    await pool.query('delete from league_drafts where league_id = $1', [league])
+    await pool.query('delete from seasons where id = $1', [season])
+    await pool.query('delete from leagues where id = $1', [league])
   })
 
   it('upgrades and rolls back the two coach migrations without touching master’s camera data', async () => {
@@ -774,7 +818,8 @@ for (const history of ['oauth', 'chat', 'deployed'] as const) {
           '144leagueDrafts',
           '145tessRegistrationPages',
           '146leagueAgeCutoff',
-          '147leaguePlayerRegistrations'
+          '147leaguePlayerRegistrations',
+          '148draftPickOrder'
         ])
       expect(result.alreadyApplied).deep.equals(priorNames)
       const { rows } = await pool.query(

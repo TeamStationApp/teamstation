@@ -208,10 +208,30 @@ async function cutoffAndSort(ctx: HarnessContext): Promise<void> {
         text: '^Draft Eagles · Pick 2$',
         timeout: 20000
       })
+      // The draft takes the default snake order, so Draft Eagles also open
+      // round 2 before Demo Hawks pick again.
+      const boardPath = '/leagues/' + world.ids.league + '/drafts/' + draft
+      for (const [index, pickId, next] of [
+        [2, 'eagles-first', '^Draft Eagles · Pick 3$'],
+        [1, 'eagles-second', '^Demo Hawks · Pick 4$']
+      ] as const) {
+        const current = await api(admin, 'GET', boardPath)
+        expect(current.body.pickOrder).eq('snake')
+        const proxied = await api(admin, 'POST', boardPath + '/picks', {
+          version: current.body.version,
+          teamId: room.secondTeamId,
+          playerId: players[index].id,
+          pickId,
+          proxy: true
+        })
+        expect(proxied.status).eq(200)
+        await manager.m.assertVisible({ text: next, timeout: 20000 })
+      }
+      await order(manager, [0, 5, 4])
     }
   }
   const picks = await sql(
-    'select player_id,team_id,actor_id from draft_picks where draft_id=$1 and undone_at is null',
+    'select player_id,team_id,actor_id from draft_picks where draft_id=$1 and undone_at is null order by turn',
     [draft]
   )
   expect(picks.rows).deep.eq([
@@ -219,7 +239,12 @@ async function cutoffAndSort(ctx: HarnessContext): Promise<void> {
       player_id: players[3].id,
       team_id: world.ids.hawks,
       actor_id: world.accounts.lou.userId
-    }
+    },
+    ...[2, 1].map(index => ({
+      player_id: players[index].id,
+      team_id: room.secondTeamId,
+      actor_id: world.accounts.ada.userId
+    }))
   ])
   expect(await unchanged()).deep.eq(before)
 }
