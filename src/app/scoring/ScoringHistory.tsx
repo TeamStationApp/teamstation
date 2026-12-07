@@ -255,17 +255,25 @@ export function ScoringHistory({
         }}
       >
         {rows.map(target => {
+          const title = target.display?.primary ?? target.title
           const description =
             target.display == null
               ? target.description
               : target.display.secondary
+          // The label stands for the row's children, so it reads what the
+          // row draws: its title, its description and the tag on its pill.
+          const label = [
+            `Tag event: ${title}`,
+            description == null || description === '' ? null : description,
+            target.tag == null ? null : `tagged ${target.tag}`
+          ]
+            .filter(part => part != null)
+            .join(', ')
           return (
             <Pressable
               key={target.id}
               accessibilityRole="button"
-              // The label stands for the row's children: name the tag the
-              // pill shows, or VoiceOver never reads it.
-              accessibilityLabel={`Tag event: ${target.title}${target.tag == null ? '' : `, tagged ${target.tag}`}`}
+              accessibilityLabel={label}
               testID={`tag-history-${target.id}`}
               onPress={() => {
                 onSelect(target)
@@ -301,7 +309,7 @@ export function ScoringHistory({
                       fontWeight: '700'
                     }}
                   >
-                    {target.display?.primary ?? target.title}
+                    {title}
                   </Text>
                   {target.tag != null && (
                     <View

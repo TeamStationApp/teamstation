@@ -65,6 +65,49 @@ async function tagHistory(ctx: HarnessContext): Promise<void> {
     const at = centre(match.bounds)
     await m.tapOnPoint({ x: Math.round(at.x), y: Math.round(at.y) })
   }
+  // A history row's label reads what the row draws: its title (a completed
+  // play's in its own wording), its description and its tag. The rows keep
+  // the stored history targets' order, so a target's row is found by place.
+  const historyRows = async (): Promise<Node[]> =>
+    (await flat())
+      .filter(
+        node =>
+          (node.text ?? '').startsWith('Tag event: ') && node.bounds != null
+      )
+      .sort((a, b) => a.bounds!.y - b.bounds!.y)
+  const touchRow = async (
+    game: string,
+    target: { id: string; atBatIndex: number; completed?: boolean },
+    tag?: string
+  ): Promise<void> => {
+    const stored = await client.gameEvents(game)
+    const shown = [
+      ...stored.plays,
+      ...(stored.currentPlay == null ? [] : [stored.currentPlay])
+    ]
+      .flatMap(historyTargets)
+      .slice(-6)
+    const rows = await historyRows()
+    expect(rows.length, 'One row per shown history target').to.equal(
+      shown.length
+    )
+    const at = shown.findIndex(
+      entry =>
+        entry.id === target.id ||
+        (target.completed === true &&
+          entry.completed === true &&
+          entry.atBatIndex === target.atBatIndex)
+    )
+    expect(at, `History target ${target.id} has a row`).to.not.equal(-1)
+    const row = rows[at]
+    // A tagged row names its tag last, as its pill shows it.
+    if (tag != null)
+      expect(row.text, 'The row reads its tag').to.match(
+        new RegExp(`, tagged ${tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`)
+      )
+    const point = centre(row.bounds!)
+    await m.tapOnPoint({ x: Math.round(point.x), y: Math.round(point.y) })
+  }
   const hold = async (): Promise<void> => {
     const undo = (await flat()).find(node =>
       (node.text ?? '').startsWith('Undo ')
@@ -193,20 +236,30 @@ async function tagHistory(ctx: HarnessContext): Promise<void> {
     ].flatMap(historyTargets)
     const description = await client.gameEvents(gameIds[0])
     await hold()
-    const rows = (await flat())
-      .filter(
-        node =>
-          (node.text ?? '').startsWith('Tag event: ') && node.bounds != null
-      )
-      .sort((a, b) => a.bounds!.y - b.bounds!.y)
+    const rows = await historyRows()
     // The history folds a strikeout's last pitch into its play's row, so the
     // six stored events read as five rows: one per history target, the last
     // six of them at most.
     const shown = Math.min(6, logical.length)
     expect(rows.length).to.equal(shown)
-    expect(rows.map(node => node.text)).to.deep.equal(
-      logical.slice(-shown).map(target => `Tag event: ${target.title}`)
-    )
+    // A pitch's row reads its title and description. A completed play, and
+    // the latest event, show the app's own wording of it, so only their
+    // prefix is known here.
+    logical.slice(-shown).forEach((target, at) => {
+      const text = rows[at].text ?? ''
+      if (target.completed === true || at === shown - 1)
+        expect(text).to.match(/^Tag event: \S/)
+      else
+        expect(text).to.equal(
+          [
+            `Tag event: ${target.title}`,
+            target.description === '' ? null : target.description,
+            target.tag == null ? null : `tagged ${target.tag}`
+          ]
+            .filter(part => part != null)
+            .join(', ')
+        )
+    })
     await shot('history')
     await m.tapOnPoint({ x: 20, y: 200 })
     await m.assertNotVisible({
@@ -222,7 +275,7 @@ async function tagHistory(ctx: HarnessContext): Promise<void> {
     if (completed == null)
       throw new Error('The history holds no completed play to tag')
     const tagAt = Date.now()
-    await touch(`Tag event: ${completed.title}`)
+    await touchRow(gameIds[0], completed)
     await m.assertVisible({ text: 'New tag', timeout: 10000 })
     // One space between the words: the iPhone keyboard's "." shortcut turns
     // two spaces after a word into ". ", a tag "great. catch". The leading
@@ -326,7 +379,7 @@ async function tagHistory(ctx: HarnessContext): Promise<void> {
     )
     await hold()
     const pitch = logical.slice(-6)[0]
-    await touch(`Tag event: ${pitch.title}`)
+    await touchRow(gameIds[0], pitch)
     await m.assertVisible({ text: 'Use tag great catch', timeout: 10000 })
     await touch('Use tag great catch')
     await until(
@@ -357,7 +410,7 @@ async function tagHistory(ctx: HarnessContext): Promise<void> {
       await client.saveEventTag(gameIds[0], others[at].id, labels[at])
     await hold()
     // A tagged row names its tag too, as its pill shows it.
-    await touch(`Tag event: ${completed.title}, tagged great catch`)
+    await touchRow(gameIds[0], completed, 'great catch')
     await m.assertVisible({ text: 'Recent tags', timeout: 10000 })
     await m.assertVisible({ text: 'Popular tags', timeout: 10000 })
     await shot('editor')
@@ -389,7 +442,7 @@ async function tagHistory(ctx: HarnessContext): Promise<void> {
       'New pitch did not save'
     )
     await hold()
-    await touch(`Tag event: ${completed.title}, tagged great catch`)
+    await touchRow(gameIds[0], completed, 'great catch')
     // The editor writes the play's stored description (result.description),
     // which for a strikeout scored on the field is its event, `Strikeout`
     // (common/scoring/apply.ts), not the log's `Visitor 01 strikes out
@@ -428,7 +481,7 @@ async function tagHistory(ctx: HarnessContext): Promise<void> {
       'Replacement pitch did not save'
     )
     await hold()
-    await touch('Tag event: Ball')
+    await touchRow(gameIds[1], (await targets(gameIds[1]))[0])
     await m.assertVisible({ text: 'Use tag great catch', timeout: 10000 })
     await touch('Use tag great catch')
     await until(

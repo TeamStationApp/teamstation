@@ -275,9 +275,9 @@ describe('event tag UI', function () {
         node => node.getAttribute('data-testid')
       )
     ).deep.equals(targets.map(target => `tag-history-${target.id}`))
-    await click('Tag event: Event 1')
+    await click('Tag event: Event 1, Description 1')
     expect(selected).equals('target_1')
-    await click('Tag event: Event 5')
+    await click('Tag event: Event 5, Description 5')
     expect(selected).equals('target_5')
     await click('Dismiss scoring history')
     expect(closed).equals(true)
@@ -320,14 +320,27 @@ describe('event tag UI', function () {
     )
   })
 
-  it("reads a row's tag in its accessible name, as the pill shows it", async () => {
-    // The row's label stands for its children, so a tag left out of it is
+  it("reads a row's accessible name as the row draws it: title, description and tag", async () => {
+    // The row's label stands for its children, so whatever it leaves out is
     // drawn but never read by VoiceOver.
     await mount(
       <HistoryPopup
         viewport={{ width: 402, height: 874 }}
         bounds={{ x: 20, y: 300, width: 220, height: 60 }}
-        rows={[targets[0], { ...targets[1], tag: 'stalled' }]}
+        rows={[
+          targets[0],
+          { ...targets[1], tag: 'stalled' },
+          {
+            ...targets[2],
+            tag: 'great play',
+            display: {
+              primary: 'Player 6 reaches on a single',
+              secondary: 'Player 7 scores'
+            }
+          },
+          { ...targets[3], display: { primary: 'Player 4 strikes out' } },
+          { ...targets[4], description: '' }
+        ]}
         onSelect={() => undefined}
         onClose={() => undefined}
       />
@@ -336,8 +349,11 @@ describe('event tag UI', function () {
       ...document.querySelectorAll('[data-testid^="tag-history-"]')
     ].map(node => node.getAttribute('aria-label'))
     expect(labels).deep.equals([
-      'Tag event: Event 0',
-      'Tag event: Event 1, tagged stalled'
+      'Tag event: Event 0, Description 0',
+      'Tag event: Event 1, Description 1, tagged stalled',
+      'Tag event: Player 6 reaches on a single, Player 7 scores, tagged great play',
+      'Tag event: Player 4 strikes out',
+      'Tag event: Event 4'
     ])
   })
 
@@ -452,7 +468,7 @@ describe('event tag UI', function () {
         new window.Event('selectionchange', { bubbles: true })
       )
       expect(selections).greaterThan(0)
-      await click('Tag event: Event 0')
+      await click('Tag event: Event 0, Description 0')
       expect(selected).equals('target_0')
       expect(
         document.querySelector('[aria-label="Dismiss scoring history"]')
