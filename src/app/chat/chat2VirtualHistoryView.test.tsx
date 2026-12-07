@@ -1153,9 +1153,67 @@ type HeldJump = 'resolves' | 'rejects' | 'superseded'
  */
 const HOLD_MS = 800
 
-/** The jump scrolls the held list was asked for, and when the first was. */
+/** The jump scrolls the held list was asked for. */
 let heldRequests = 0
-let heldRequestedAt = 0
+
+/**
+ * The screen's start cap on a jump the list holds (JUMP_SCROLL_START_MAX_MS),
+ * run by the test. Once armed, the next timer of that length the screen sets
+ * is kept, not scheduled, and runs only when the test expires it. A drag
+ * before `expire` is provably inside the hold, and one after it provably
+ * past it, however slow the machine.
+ */
+function controlStartCap(): {
+  arm: () => void
+  expire: () => Promise<void>
+} {
+  const schedule = globalThis.setTimeout
+  const cancel = globalThis.clearTimeout
+  let armed = false
+  let caught = false
+  let pending: (() => void) | undefined
+  // A handle of the timer's own kind, which nothing else holds.
+  const kept = schedule(() => undefined, 0)
+  cancel(kept)
+  globalThis.setTimeout = ((
+    callback: (...args: unknown[]) => void,
+    ms?: number,
+    ...args: unknown[]
+  ) => {
+    if (armed && ms === JUMP_SCROLL_START_MAX_MS) {
+      armed = false
+      caught = true
+      pending = () => {
+        callback(...args)
+      }
+      return kept
+    }
+    return schedule(callback, ms, ...args)
+  }) as typeof setTimeout
+  globalThis.clearTimeout = ((handle?: ReturnType<typeof setTimeout>) => {
+    if (handle === kept) pending = undefined
+    else cancel(handle)
+  }) as typeof clearTimeout
+  stops.push(() => {
+    globalThis.setTimeout = schedule
+    globalThis.clearTimeout = cancel
+  })
+  return {
+    arm: () => {
+      armed = true
+      caught = false
+    },
+    expire: async () => {
+      expect(caught, "The screen set its jump's start cap").equals(true)
+      const run = pending
+      pending = undefined
+      await act(async () => {
+        run?.()
+        await wait()
+      })
+    }
+  }
+}
 
 interface HistoryListProps {
   listRef?: React.RefObject<ChatHistoryHandle | null>
@@ -1196,7 +1254,6 @@ function holdJumps(
   heldRequests = 0
   handle!.scrollToJump = async options => {
     heldRequests += 1
-    if (heldRequests === 1) heldRequestedAt = Date.now()
     await new Promise<void>((resolve, reject) => {
       settleOlder?.()
       const start = setTimeout(() => {
@@ -1316,9 +1373,9 @@ async function jumpPastTargets(
     }
     flying = true
     instant({ top: passing })
-    // A late-started flight is still flying when the reader drags; the test
-    // ends before it lands, so only the screen's hold is timed.
-    if (drag === 'after-window') return
+    // A flight the reader drags over is theirs from there, as a browser's
+    // smooth scroll is: it never lands on its own, and the test ends first.
+    if (drag === 'into-targets' || drag === 'after-window') return
     setTimeout(() => {
       flown = true
       land()
@@ -1340,6 +1397,13 @@ async function jumpPastTargets(
     'msg_208'
   )
   expect(layout.rowTop('msg_210') - scroller().scrollTop).lessThan(0)
+  // Where the reader drags against the list's hold, the test runs the
+  // screen's start cap, so the drag is provably inside it or past it.
+  const cap =
+    drag === 'near-end' || drag === 'near-end-native' || drag === 'after-window'
+      ? controlStartCap()
+      : undefined
+  cap?.arm()
   if (held != null)
     holdJumps(
       held === 'superseded' ? 'resolves' : held,
@@ -1364,15 +1428,16 @@ async function jumpPastTargets(
     await settle(() => heldRequests > 0)
     if (drag === 'near-end') await userScroll(end - 40)
     else await nativeDrag(end - 40)
+    // The cap ends once the list has started the scroll, as it would.
+    await settle(() => flying)
+    await cap!.expire()
   }
   if (drag === 'into-targets' || drag === 'after-window') {
-    if (drag === 'after-window')
-      await settle(
-        () => Date.now() - heldRequestedAt > JUMP_SCROLL_START_MAX_MS + 20
-      )
     // A drag during a flight the list is no longer holding takes the reader
     // over: the rows they drag to count as they read them, as before.
     await settle(() => flying)
+    expect(flying, 'The list started the jump scroll').equals(true)
+    if (drag === 'after-window') await cap!.expire()
     await userScroll(layout.rowTop('msg_209') - VIEWPORT / 2 + 8)
     await settle(() => owner.attention('cnv_1')!.seen.has('msg_209'))
     expect(
@@ -1504,6 +1569,7 @@ async function jumpSequence(): Promise<void> {
   const plain = handle.scrollToJump
   let startMs: number | undefined
   let requestedAt = 0
+  let started = 0
   handle.scrollToJump = async options => {
     requestedAt = Date.now()
     if (startMs == null) {
@@ -1513,6 +1579,7 @@ async function jumpSequence(): Promise<void> {
     const held = startMs
     await new Promise<void>(resolve => {
       setTimeout(() => {
+        started += 1
         plain(options).catch(() => undefined)
         setTimeout(resolve, 900)
       }, held)
@@ -1528,12 +1595,17 @@ async function jumpSequence(): Promise<void> {
   }
   for (const id of mentions)
     expect(seen(id), 'Nothing is viewed before the jumps: ' + id).equals(false)
+  // The test runs the screen's start cap on the held jumps below.
+  const cap = controlStartCap()
 
   // 1. A quote jump the list holds; the reader drags inside the hold.
   startMs = HOLD_MS
   passing = layout.rowTop('msg_209') - VIEWPORT / 2
+  cap.arm()
   await press('[data-testid="chat-message-row-msg_219"] [aria-label^="Jump"]')
   await userScroll(end - 40)
+  await settle(() => started === 1)
+  await cap.expire()
   await settle(() => landings === 1 && seen('msg_121'))
   expect(seen('msg_121'), 'The quote jump landed on its original').equals(true)
   for (const id of flownPast)
@@ -1546,8 +1618,11 @@ async function jumpSequence(): Promise<void> {
   // The flight stays among the rows mounted around the reader, so no row
   // mounting under it moves the reader onto the target early.
   passing = layout.rowTop('msg_128') - VIEWPORT / 2
+  cap.arm()
   await press('[data-testid="chat-pinned-summary"]')
-  await settle(() => Date.now() - requestedAt > JUMP_SCROLL_START_MAX_MS + 20)
+  await settle(() => started === 2)
+  expect(started, 'The list started the pin jump').equals(2)
+  await cap.expire()
   expect(landings, 'The pin jump is still flying').equals(1)
   await userScroll(layout.rowTop('msg_150') - VIEWPORT / 2 + 8)
   await settle(() => seen('msg_150') || landings === 2)
