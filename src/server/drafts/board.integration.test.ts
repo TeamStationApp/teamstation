@@ -622,6 +622,65 @@ describe('current assessment results in a separate draft pool', function () {
     expect((await board(admin)).mappings).deep.eq([])
     await edit({ action: 'mappings', mappings: [] })
   })
+  it('creates snake drafts by default, keeps a chosen order on retry, and changes it only during setup', async () => {
+    const path = '/leagues/' + f.leagueA + '/drafts'
+    const create = async (
+      draftId: string,
+      extra: Record<string, unknown> = {}
+    ): Promise<Response> =>
+      await f.h.request(
+        'POST',
+        path,
+        { id: draftId, name: 'Order', seasonId: f.seasonA, ...extra },
+        101
+      )
+    const order = async (draftId: string): Promise<unknown> =>
+      (await readDraftBoard(f.h.db, admin, f.leagueA, draftId)).pickOrder
+    expect(await order(id)).eq('snake')
+    expect((await create('fixed', { pickOrder: 'round_robin' })).status).eq(201)
+    expect(await order('fixed')).eq('round_robin')
+    expect((await create('fixed', { pickOrder: 'round_robin' })).status).eq(201)
+    expect((await create('fixed')).status).eq(409)
+    expect((await create('odd', { pickOrder: 'linear' })).status).eq(400)
+    expect(
+      (await (await f.h.request('GET', path, undefined, 101)).json()).drafts
+    ).deep.include.members([
+      {
+        id: 'fixed',
+        leagueId: f.leagueA,
+        seasonId: f.seasonA,
+        name: 'Order',
+        state: 'setup',
+        version: 0,
+        pickOrder: 'round_robin'
+      }
+    ])
+    expect(
+      await edit({ action: 'pickOrder', pickOrder: 'linear' }).catch(
+        (e: unknown) => e
+      )
+    ).property('code', 'badRequest')
+    await edit({ action: 'pickOrder', pickOrder: 'round_robin' })
+    expect(await order(id)).eq('round_robin')
+    await edit({ action: 'teams', teamIds: [f.teamA] })
+    await edit({
+      action: 'addPlayer',
+      name: { firstName: 'Rod', lastName: 'Carew' }
+    })
+    version = (
+      await changeDraftState(f.h.db, admin, f.leagueA, id, {
+        action: 'start',
+        version
+      })
+    ).version
+    expect(
+      await edit({ action: 'pickOrder', pickOrder: 'snake' }).catch(
+        (e: unknown) => e
+      )
+    ).property('code', 'conflict')
+    expect(await order(id)).eq('round_robin')
+  })
+
   it('lists only the current manager’s participating drafts, across historical drafts and merged designations', async () => {
     await edit({ action: 'teams', teamIds: [f.teamA] })
     const others = Array.from({ length: 16 }, (_, i) => ({
