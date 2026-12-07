@@ -661,10 +661,15 @@ export function oneEditApart(a: string, b: string): boolean {
     : rest(a, at) === rest(b, at + 1)
 }
 
+/** A last name shorter than this is fitted only exactly, never nearly. */
+const NEAR_MIN_LETTERS = 4
+
 /**
  * The players of `roster` a name said nearly fits: each one's last name a
  * single edit from the name's last word, and any words before it his first
- * name, as a misheard name ("Bets") nearly fits Betts.
+ * name, as a misheard name ("Bets") nearly fits Betts. A last name of three
+ * letters or fewer is fitted only exactly: one edit is a third of it, so
+ * "Lew" is another player, not Lee misheard.
  */
 function nearlyNamed(
   state: GameState,
@@ -678,7 +683,7 @@ function nearlyNamed(
     const names = firstAndLast(state.gameData.players[id])
     const lastName = fold(names.last)
     return (
-      lastName.length > 2 &&
+      lastName.length >= NEAR_MIN_LETTERS &&
       oneEditApart(last, lastName) &&
       (first === '' || first === fold(names.first))
     )

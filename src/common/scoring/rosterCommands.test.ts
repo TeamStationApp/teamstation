@@ -1153,6 +1153,20 @@ describe('resolving a misheard name to a near match (dictation)', function () {
     )
   })
 
+  it('takes no near match for a last name of three letters or fewer', function () {
+    const top = live()
+    // One edit is a third of "Lee": "Lew" is a different player, not Lee
+    // misheard, so he is said to be nobody rather than put in as Lee.
+    rename(top, id('Lindor'), 'Alex', 'Lee')
+    for (const said of ['Lew', 'Leo', 'Le'])
+      expect(problem(top, pinch(said)), said).equals(
+        `No player named ${said} on the Visitors`
+      )
+    expect(resolved(top, pinch('Lee'))).deep.equals(
+      resolved(top, [{ type: 'pinchHitter', player: id('Lindor') }])
+    )
+  })
+
   it('says no player has the name when two players are equally near', function () {
     const top = live()
     // "Bets" is one edit from Betts and one from Bett.
