@@ -139,7 +139,9 @@ async function edges(ctx: HarnessContext): Promise<void> {
       await m.tapOn({
         text:
           pattern != null
-            ? pattern.source
+            ? // Maestro matches the whole label: the row's description and
+              // tag follow the wording the pattern picks it by.
+              `${pattern.source}.*`
             : row == null
               ? `^${text as string}$`
               : `^${text as string}(, tagged .*)?$`,
