@@ -199,7 +199,15 @@ export function OutcomePicker({
       grace.clear()
       // On the submenu the aim has arrived: a main row reached from there is
       // a new choice, not one crossed on the way, so it closes the submenu.
-      if (item != null && outPanel.current?.contains(item) === true)
+      // Its header and the space between its rows are on it too.
+      const panel = outPanel.current?.getBoundingClientRect()
+      if (
+        panel != null &&
+        pointer.x >= panel.left &&
+        pointer.x <= panel.right &&
+        pointer.y >= panel.top &&
+        pointer.y <= panel.bottom
+      )
         aimFrom.current = null
     }
   }
