@@ -522,6 +522,39 @@ describe('dictation interpreter', function () {
     expect(kept.kind === 'actions' && kept.actions).deep.equals([
       { type: 'gameFlow', kind: 'override', outs: 2 }
     ])
+    // A flag an override does not act on, or one set false, changes nothing
+    // either: such an override would still clear the bases and lose the play.
+    for (const flags of [
+      { clearPitcher: false },
+      { keepAtBat: false },
+      { keepAtBat: true },
+      { clearPitcher: false, keepAtBat: false }
+    ]) {
+      const flagged = provider([
+        call('c1', 'gameFlow', { kind: 'override', ...flags })
+      ])
+      const turn = await new Interpretation(
+        config(flagged.fetch),
+        'ctx',
+        'Wild pitch, the runner at third scores.'
+      ).start()
+      expect(turn.kind, JSON.stringify(flags)).equals('error')
+    }
+    // The bottom of the inning, or bases set empty, is something set.
+    for (const fields of [{ top: false }, { bases: [] }]) {
+      const meant = provider([
+        call('c1', 'gameFlow', { kind: 'override', ...fields })
+      ])
+      const turn = await new Interpretation(
+        config(meant.fetch),
+        'ctx',
+        'x'
+      ).start()
+      expect(
+        turn.kind === 'actions' && turn.actions,
+        JSON.stringify(fields)
+      ).deep.equals([{ type: 'gameFlow', kind: 'override', ...fields }])
+    }
   })
 
   it('says why when nothing usable comes back', async function () {

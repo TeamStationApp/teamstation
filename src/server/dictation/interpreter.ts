@@ -1229,6 +1229,15 @@ function optionsOf(
   return options
 }
 
+/** Fields of a gameFlow override that never change the game it sets. */
+const OVERRIDE_UNSET_KEYS = new Set([
+  'type',
+  'kind',
+  'keepAtBat',
+  'runner',
+  'base'
+])
+
 /**
  * One utterance's conversation with the LLM. `start` asks it about the
  * transcript; `answer` resolves a question it asked. It is kept by the route
@@ -1581,13 +1590,21 @@ export class Interpretation {
       }
       const action = this.onlyDefenders(cleaned.action)
       if (action.type === 'gameFlow' && action.kind === 'closePlay') continue
-      // An override that sets nothing scores nothing: sent for a play, it
-      // would lose the play without a word, so it goes back as a problem.
+      // An override with nothing to set is not "no change": the game takes
+      // its missing bases as empty (apply.ts), so it clears every runner,
+      // and sent for a play it loses the play without a word. It goes back
+      // as a problem. Null fields set nothing; nor does clearPitcher false
+      // (read only when true); nor do keepAtBat, runner and base, which an
+      // override never reads. top false (the bottom of the inning) and bases
+      // [] (bases cleared) are something set.
       if (
         action.type === 'gameFlow' &&
         action.kind === 'override' &&
         Object.entries(action).every(
-          ([key, value]) => key === 'type' || key === 'kind' || value == null
+          ([key, value]) =>
+            OVERRIDE_UNSET_KEYS.has(key) ||
+            value == null ||
+            (key === 'clearPitcher' && value === false)
         )
       ) {
         this.dropped.push({
