@@ -18,7 +18,7 @@ self.onmessage = async event => {
           hashLength: p.hashLength,
           outputType: 'binary'
         }),
-      event.data.asGiven === true
+      { asGiven: event.data.asGiven === true }
     )
     self.postMessage({ hash })
   } catch {

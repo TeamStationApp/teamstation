@@ -190,6 +190,8 @@ function fixtureFetch(signedIn: { value: boolean }): void {
       expect(body).deep.equals({
         email: 'runner@example.com',
         clientHash: 'ab'.repeat(32),
+        // An ASCII password has no legacy form.
+        legacyClientHashes: [],
         normalized: true
       })
       signedIn.value = true

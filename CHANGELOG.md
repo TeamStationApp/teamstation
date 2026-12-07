@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- fixed: Setting or changing a password: the same password typed with an accent composed in one field and as two keystrokes in the other now shows Passwords match
+- fixed: A long accented password no longer fails with "Password is too long" at sign-in when only its older spelling is over the limit, and the "17 or more characters" rule counts an accent typed as two keystrokes once
 - fixed: Bell and scoreboard server: the deploy that lets a bulk write hold back bell notices no longer waits on, or deadlocks with, someone sending, accepting or declining a request; a timeline viewer whose game is deleted as it connects is told the game is gone instead of being refused; a bell notice to more than a hundred people reaches all of them; and a test stack's log-only push says where its messages go and when its Web Push key cannot be read
 - fixed: Dictation: a caught foul nobody placed is credited to the fielder the game's rule picks and drawn on his side of foul ground, with a fielder, base, plate, wall or fence the scorer names kept; a name two players nearly fit is refused naming each with his number; a near match needs a last name of four letters or more; and a dictated change that changes nothing is refused instead of clearing the bases
 - fixed: Text fields: an empty field has no hidden Clear button for a keyboard or screen reader to land on, focus stays in the field after Clear (keyboard, mouse and screen reader alike), and the screen that owns the field hears focus arrive only once, with the field already empty

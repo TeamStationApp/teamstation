@@ -119,6 +119,11 @@ describe('password platform adapters', () => {
           data: { password: vector.password, parameters: VECTOR_PARAMETERS }
         })
         expect(result, vector.id).deep.equals({ hash: vector.canonicalHash })
+        // As given, the same bytes: the same hash, with no second derive.
+        if (vector.legacyBytes === vector.canonicalBytes) {
+          expect(vector.legacyHash, vector.id).equals(vector.canonicalHash)
+          continue
+        }
         await scope.onmessage!({
           data: {
             password: vector.password,
@@ -153,12 +158,15 @@ describe('password platform adapters', () => {
       } catch (error) {
         expect(String(error)).includes('unavailable')
       }
-    try {
-      await passwordKdf('x'.repeat(1025), testPasswordParameters)
-      expect.fail('accepted')
-    } catch (error) {
-      expect(String(error)).includes('too long')
-    }
+    // The limit is on the bytes hashed: 342 three-byte characters are over
+    // it, though the text is far under 1024 characters long.
+    for (const long of ['x'.repeat(1025), '\u20ac'.repeat(342)])
+      try {
+        await passwordKdf(long, testPasswordParameters)
+        expect.fail('accepted')
+      } catch (error) {
+        expect(String(error)).includes('too long')
+      }
   })
 
   it('hands the native Argon2 module exactly the bytes of each fixed vector', async () => {
@@ -172,7 +180,7 @@ describe('password platform adapters', () => {
             seen = bytesHex(p.password)
             return new Uint8Array(32)
           },
-          asGiven
+          { asGiven }
         )
         expect(seen, `${vector.id} asGiven ${String(asGiven)}`).equals(
           asGiven ? vector.legacyBytes : vector.canonicalBytes
