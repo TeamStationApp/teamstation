@@ -63,7 +63,7 @@ import {
 import { AddEventCard } from '../components/AddEventCard'
 import { ChoiceSheet } from '../components/ChoiceSheet'
 import { FollowButton } from '../components/FollowButton'
-import { listGap } from '../components/listGap'
+import { AfterRows, listGap } from '../components/listGap'
 import { PagedList } from '../components/PagedList'
 import {
   PagedListEmpty,
@@ -932,7 +932,6 @@ export function ScheduleRows(props: {
   const { rows, anchorId, loadMore, loadOlder, update, ends } = list
   const { onCreateGame, onRetry, sponsored = NO_ROWS } = props
   const rowViews = useSponsoredRowViews(sponsored)
-  const styles = getStyles(useTheme())
   const { height } = useWindowDimensions()
   // Every game of the team's, in the order they are played.
   const items = useMemo(
@@ -1027,9 +1026,9 @@ export function ScheduleRows(props: {
         <>
           <PagedListEnd list={list} />
           {onCreateGame != null && (
-            <View style={items.length > 0 ? styles.afterRows : undefined}>
+            <AfterRows gap={ROW_GAP}>
               <AddEventCard variant="game" onPress={onCreateGame} />
-            </View>
+            </AfterRows>
           )}
         </>
       }
@@ -1056,15 +1055,13 @@ function VideoRows(props: {
   const { rows, loadMore } = list
   const renderRow = useCallback(
     (game: GameSummary) => (
-      <View>
-        <GameCard
-          game={game}
-          mode="videos"
-          nonMemberView={nonMemberView}
-          teamId={teamId}
-          onOpen={onOpen}
-        />
-      </View>
+      <GameCard
+        game={game}
+        mode="videos"
+        nonMemberView={nonMemberView}
+        teamId={teamId}
+        onOpen={onOpen}
+      />
     ),
     [nonMemberView, onOpen, teamId]
   )
@@ -1332,10 +1329,6 @@ const getStyles = cacheStyles((theme: Theme) => ({
   },
   section: {
     gap: theme.rem(theme.spaceMdRem)
-  },
-  // What follows a list keeps the list's gap from its last card.
-  afterRows: {
-    marginTop: theme.rem(theme.spaceMdRem)
   },
   identity: {
     gap: theme.rem(theme.spaceMdRem)

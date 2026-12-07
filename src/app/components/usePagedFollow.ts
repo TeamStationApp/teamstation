@@ -14,7 +14,7 @@ import {
 } from 'react'
 import { useWindowDimensions } from 'react-native'
 
-import type { PagedListProps } from './pagedListProps'
+import { lastLineStart, type PagedListProps } from './pagedListProps'
 import type { PageScrollSource } from './pageScroll'
 import { usePageActive } from './TabPages'
 
@@ -323,11 +323,9 @@ export function usePagedFollow<T>(
   // above it: there each cell above the last line keeps its gap below it,
   // and the last line ends the list. A phone's list is one column, and its
   // gap is between rows alone.
-  const gridGap = (numColumns ?? 1) > 1 ? props.separator : undefined
   const columns = numColumns ?? 1
-  const lastLine =
-    data.length -
-    (data.length % columns === 0 ? columns : data.length % columns)
+  const gridGap = columns > 1 ? props.separator : undefined
+  const lastLine = lastLineStart(data.length, columns)
   // A mounted row is drawn again only for a new item or `extraData`: a list
   // that turns into a grid, or back, or a grid whose last line moves as rows
   // land, draws its rows again with their gaps. A list of one column keeps
@@ -338,8 +336,7 @@ export function usePagedFollow<T>(
     [extraData, gridGap, gridLastLine]
   )
   const window = useWindowDimensions()
-  const screenOfRows =
-    Math.ceil(window.height / estimatedItemSize) * (numColumns ?? 1)
+  const screenOfRows = Math.ceil(window.height / estimatedItemSize) * columns
 
   return {
     legend: {
