@@ -45,6 +45,7 @@ function board(): DraftBoard {
     canAdmin: true,
     state: 'live',
     version: 3,
+    pickOrder: 'snake',
     teams: [
       {
         teamId: 'comets',
@@ -122,6 +123,20 @@ afterEach(async () => {
   close = undefined
 })
 const text = (): string => document.body.textContent ?? ''
+
+/** A SegmentedPill choice, which is a tab rather than a button. */
+function tab(label: string): HTMLElement {
+  const node = document.querySelector<HTMLElement>(
+    `[role="tab"][aria-label="${label}"]`
+  )
+  if (node == null) throw Error('Missing tab ' + label)
+  return node
+}
+async function choose(label: string): Promise<void> {
+  await act(async () => {
+    tab(label).click()
+  })
+}
 
 describe('league draft screens', () => {
   for (const platform of ['android', 'web'] as const) {
@@ -876,6 +891,7 @@ describe('league draft screens', () => {
   })
   it('starts a new round with the first team and ignores an undone selection when counting the remaining pool', async () => {
     const b = board()
+    b.pickOrder = 'round_robin'
     b.canAdmin = false
     b.players.push({ ...b.players[1], name: 'Babe Ruth', userId: 'babe' })
     const add = (
@@ -1061,6 +1077,51 @@ describe('draft administration from the league', () => {
       await new Promise(resolve => setTimeout(resolve, 200))
     })
   }
+  const creator = (
+    created: unknown[][],
+    opened: string[]
+  ): React.ReactElement => {
+    const client = {
+      drafts: {
+        list: async () => ({ drafts: [], canAdmin: true }),
+        create: async (...args: unknown[]) => {
+          created.push(args)
+          return { id: 'draft-new' }
+        }
+      },
+      group: async () => ({
+        children: [
+          { id: 'spring', name: 'Spring', kind: 'season' },
+          { id: 'fall', name: 'Fall', kind: 'season' }
+        ]
+      })
+    } as unknown as TeamStationClient
+    return (
+      <LeagueDraftScreen
+        client={client}
+        leagueId="league"
+        userId="admin"
+        onOpen={id => opened.push(id)}
+        onAssessment={() => {}}
+        onBack={() => {}}
+      />
+    )
+  }
+  it('creates a round robin draft when the admin chooses it over snake order', async () => {
+    const created: unknown[][] = []
+    close = await mountAssessment(creator(created, []))
+    await click('Create draft')
+    await choose('Round robin')
+    expect(tab('Round robin').getAttribute('aria-selected')).eq('true')
+    expect(tab('Snake order').getAttribute('aria-selected')).eq('false')
+    await changeField('Draft name', 'Fixed draft')
+    await click('Choose season')
+    await click('Spring')
+    await click('Create')
+    expect(created.map(args => args.slice(2))).deep.eq([
+      ['Fixed draft', 'spring', 'round_robin']
+    ])
+  })
   it('creates a named draft in the selected season and navigates to the saved record', async () => {
     const created: unknown[][] = []
     const opened: string[] = []
@@ -1090,13 +1151,76 @@ describe('draft administration from the league', () => {
       />
     )
     await click('Create draft')
+    expect(tab('Snake order').getAttribute('aria-selected')).eq('true')
     await changeField('Draft name', 'Junior draft')
     await click('Choose season')
     await click('Spring')
     await click('Create')
     expect(created).length(1)
-    expect(created[0].slice(2)).deep.eq(['Junior draft', 'spring'])
+    expect(created[0].slice(2)).deep.eq(['Junior draft', 'spring', 'snake'])
     expect(opened).deep.eq(['draft-new'])
+  })
+  it('previews snake turns in setup and saves a different pick order before start', async () => {
+    const b = board()
+    b.state = 'setup'
+    b.players.push(
+      { ...b.players[1], name: 'Babe Ruth', userId: 'babe' },
+      { ...b.players[1], name: 'Lou Gehrig', userId: 'lou' }
+    )
+    const setups: unknown[][] = []
+    const client = {
+      group: async () => ({ children: [] }),
+      drafts: {
+        board: async () => b,
+        setup: async (...args: unknown[]) => {
+          setups.push(args)
+          b.pickOrder = (args[4] as { pickOrder: 'round_robin' }).pickOrder
+          return { version: 4, state: 'setup' }
+        }
+      }
+    } as unknown as TeamStationClient
+    close = await mountAssessment(
+      <LeagueDraftScreen
+        client={client}
+        leagueId="league"
+        recordId="draft"
+        userId="admin"
+        onOpen={() => {}}
+        onAssessment={() => {}}
+        onBack={() => {}}
+      />
+    )
+    expect(text()).contains('Pick order · Comets → Foxes → Foxes → Comets')
+    await choose('Snake order')
+    expect(setups).length(0)
+    await choose('Round robin')
+    expect(setups.at(-1)?.slice(3)).deep.eq([
+      'pickOrder',
+      { pickOrder: 'round_robin' }
+    ])
+    expect(text()).contains('Pick order · Comets → Foxes → Comets → Foxes')
+  })
+  it('shows a manager the setup pick order without a control', async () => {
+    const b = board()
+    b.state = 'setup'
+    b.canAdmin = false
+    b.pickOrder = 'round_robin'
+    const client = {
+      drafts: { board: async () => b }
+    } as unknown as TeamStationClient
+    close = await mountAssessment(
+      <LeagueDraftScreen
+        client={client}
+        leagueId="league"
+        recordId="draft"
+        userId="randy"
+        onOpen={() => {}}
+        onAssessment={() => {}}
+        onBack={() => {}}
+      />
+    )
+    expect(text()).contains('Round robin')
+    expect(document.querySelector('[role="tab"]')).eq(null)
   })
   it('reorders participating teams, handles a missing manager, and adds and removes a manual entry before start', async () => {
     const b = board()

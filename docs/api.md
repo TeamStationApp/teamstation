@@ -451,6 +451,16 @@ explicit metric mapping, send the keys for both selected fields as `sourceDefini
 and `targetDefinition`. A changed key requires another review. A saved mapping with
 a changed or missing key leaves the readings in their original columns.
 
+### Draft pick order
+
+`POST /leagues/{leagueId}/drafts` accepts an optional `pickOrder`: `snake` (the
+default) or `round_robin`. With teams in their saved order, round robin starts
+every round with the first team; snake runs every other round from the last team
+back to the first, so four teams pick 1, 2, 3, 4, 4, 3, 2, 1, 1, 2, …. During
+setup, `PATCH` with `action: "pickOrder"`, the current `version` and a new
+`pickOrder` changes it; once the draft starts it is fixed. Draft summaries and the
+board return `pickOrder`, and `nextTeamId` follows it.
+
 ### Private league player registration
 
 A league administrator can read an eligible player’s registration with

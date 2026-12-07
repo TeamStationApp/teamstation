@@ -12,7 +12,12 @@ import {
 
 import { asLiteral } from './asLiteral'
 import { asLeagueAgeCutoff } from './leagueAge'
-import type { DraftBoard, DraftSummary, ImportPreview } from './leagueDrafts'
+import type {
+  DraftBoard,
+  DraftPickOrder,
+  DraftSummary,
+  ImportPreview
+} from './leagueDrafts'
 
 type Request = <T>(
   method: string,
@@ -27,7 +32,9 @@ const summary = {
   leagueId: asString,
   seasonId: asString,
   state,
-  version: asNumber
+  version: asNumber,
+  // A server from before pick orders ran every draft round robin.
+  pickOrder: asOptional(asLiteral('snake', 'round_robin'), 'round_robin')
 }
 const nullableNumber = asEither(asNull, asNumber)
 const nullableText = asEither(asNull, asString)
@@ -214,7 +221,8 @@ interface LeagueDraftClient {
     leagueId: string,
     id: string,
     name: string,
-    seasonId: string
+    seasonId: string,
+    pickOrder?: DraftPickOrder
   ) => Promise<{ id: string }>
   board: (leagueId: string, id: string) => Promise<DraftBoard>
   setup: (
@@ -262,11 +270,12 @@ export function leagueDraftClient(request: Request): LeagueDraftClient {
         root(leagueId),
         asObject({ canAdmin: asBoolean, drafts: asArray(asObject(summary)) })
       ),
-    create: async (leagueId, id, name, seasonId) =>
+    create: async (leagueId, id, name, seasonId, pickOrder) =>
       await request('POST', root(leagueId), asObject({ id: asString }), {
         id,
         name,
-        seasonId
+        seasonId,
+        ...(pickOrder != null && { pickOrder })
       }),
     board: async (leagueId, id) =>
       await request('GET', one(leagueId, id), board),

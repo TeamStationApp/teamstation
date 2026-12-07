@@ -41,7 +41,8 @@ const summaryFields = [
   'season_id',
   'name',
   'state',
-  'version'
+  'version',
+  'pick_order'
 ] as const
 function summary(
   draft: Pick<DraftRow, (typeof summaryFields)[number]>
@@ -52,7 +53,8 @@ function summary(
     seasonId: draft.season_id,
     name: draft.name,
     state: draft.state,
-    version: draft.version
+    version: draft.version,
+    pickOrder: draft.pick_order
   }
 }
 
@@ -253,8 +255,11 @@ export async function readDraftBoard(
       ['published', 'finished'].includes(draft.state) ||
       teams.some(t => !t.affiliated)
         ? null
-        : (teamOnTurn(teams, picks.filter(p => p.undoneAt == null).length)
-            ?.teamId ?? null)
+        : (teamOnTurn(
+            teams,
+            picks.filter(p => p.undoneAt == null).length,
+            draft.pick_order
+          )?.teamId ?? null)
     const fields = draftFieldKeys(pool)
     return {
       ...summary(draft),
