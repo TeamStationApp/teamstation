@@ -152,6 +152,125 @@ export function matchScore(
   }
 }
 
+/** Whether a typed word is in a name word: whole, at its start or inside it. */
+function within(typed: string, word: string): boolean {
+  return word.includes(typed)
+}
+
+/**
+ * The typed words that each have a name word of their own, as many as can,
+ * in typed order: a typed word has a name word it `fits` (by default, one it
+ * is in, whole, at its start or inside it, as `matchScore` finds one), and no
+ * two typed words share one, whatever order they were typed in. Manny
+ * Machado is found by "ma manny" ("manny" has manny, "ma" machado), where
+ * `matchScore`, which hands each typed word in turn its best unused word,
+ * gives "ma" manny and leaves "manny" none: that still ranks, but does not
+ * decide who is found. "ma ma" finds one "ma" name word once.
+ *
+ * Each typed word looks for a name word free or freed by moving the typed
+ * word holding it to another (an augmenting path), visiting each name word
+ * at most once a look: at most typed x typed x name words steps. A search
+ * reads at most eight typed words (`TYPED_WORDS_MAX`), a name a few words.
+ */
+export function ownWords(
+  typed: readonly string[],
+  names: readonly string[],
+  fits: (typed: string, name: string) => boolean = within
+): string[] {
+  // The typed word, by index, each name word is had by.
+  const holder: Array<number | undefined> = names.map(() => undefined)
+  const has = (at: number, seen: boolean[]): boolean => {
+    for (let name = 0; name < names.length; ++name) {
+      if (seen[name] || !fits(typed[at], names[name])) continue
+      seen[name] = true
+      const held = holder[name]
+      if (held == null || has(held, seen)) {
+        holder[name] = at
+        return true
+      }
+    }
+    return false
+  }
+  const unseen = (): boolean[] => names.map(() => false)
+  return typed.filter((_, at) => has(at, unseen()))
+}
+
+/** The most typed words `assignedScore` assigns: a search reads eight. */
+const ASSIGNED_WORDS_MAX = 8
+
+/** An assignment of some typed words, scored as `MatchScore` scores. */
+interface Assigned {
+  matched: number
+  points: number
+  covered: number
+  words: Array<MatchKind | null>
+}
+
+function betterThan(a: Assigned, b: Assigned | undefined): boolean {
+  if (b == null) return true
+  if (a.matched !== b.matched) return a.matched > b.matched
+  if (a.points !== b.points) return a.points > b.points
+  return a.covered > b.covered
+}
+
+/**
+ * Score a name (`names`, its words) as `matchScore` does, but on the best
+ * assignment of the typed words, each to a name word of its own (as
+ * `ownWords` assigns them): the most typed words matched, then the most
+ * points, then the most of the name covered, whatever order they were typed
+ * in. "ma manny" scores Manny Machado on "manny" perfect and "ma" a prefix
+ * of machado, where `matchScore` gives "ma" manny and "manny" nothing.
+ *
+ * It keeps the best assignment of each set of typed words over the name
+ * words read so far: 2^typed sets, each tried with each typed word against
+ * each name word. Past `ASSIGNED_WORDS_MAX` typed words it is `matchScore`.
+ */
+export function assignedScore(
+  typed: readonly string[],
+  names: readonly string[]
+): MatchScore {
+  if (typed.length > ASSIGNED_WORDS_MAX)
+    return matchScore(typed, { name: names })
+  let best: Array<Assigned | undefined> = []
+  best[0] = {
+    matched: 0,
+    points: 0,
+    covered: 0,
+    words: typed.map(() => null)
+  }
+  for (const name of names) {
+    const next = [...best]
+    best.forEach((held, set) => {
+      if (held == null) return
+      typed.forEach((word, at) => {
+        if ((set & (1 << at)) !== 0) return
+        const kind = kindOf(word, name)
+        if (kind == null) return
+        const words = [...held.words]
+        words[at] = kind
+        const tried: Assigned = {
+          matched: held.matched + 1,
+          points: held.points + KIND_POINTS[kind],
+          covered: held.covered + word.length,
+          words
+        }
+        const into = set | (1 << at)
+        if (betterThan(tried, next[into])) next[into] = tried
+      })
+    })
+    best = next
+  }
+  let top = best[0]!
+  for (const each of best) if (each != null && betterThan(each, top)) top = each
+  const length = names.reduce((sum, word) => sum + word.length, 0)
+  return {
+    matched: top.matched,
+    points: top.points,
+    coverage: length === 0 ? 0 : top.covered / length,
+    words: top.words
+  }
+}
+
 /** Anything Search can rank by name. */
 export interface Matchable {
   id: string

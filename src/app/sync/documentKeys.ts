@@ -80,9 +80,11 @@ export function searchWords(query: string): string[] {
 
 /**
  * The words of `query` that found a person, by the folded words the server
- * says did (`found`): each typed word all of whose folded parts it lists. A
- * search keeps anybody any one typed word finds, so a person found by
- * "john smith" may be kept by "smith" alone.
+ * says did (`found`): each typed word all of whose folded parts it lists.
+ * Add Existing Player's search keeps only somebody every typed word finds,
+ * so it lists every word typed. An answer from before that rule kept anybody
+ * one word found and may list fewer: a person "john smith" found by "smith"
+ * alone is kept by "smith" alone.
  */
 export function foundWords(query: string, found: readonly string[]): string[] {
   return searchWords(query).filter(word => {
