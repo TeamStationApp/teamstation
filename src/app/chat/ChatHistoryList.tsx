@@ -51,6 +51,13 @@ function HistoryScrollView(
   return <ScrollView {...rest} ref={attach as never} />
 }
 
+function scrollNodeTo(
+  node: ScrollNode | undefined,
+  options: { y: number; animated?: boolean }
+): void {
+  node?.scrollTo({ x: 0, y: options.y, animated: options.animated })
+}
+
 export function ChatHistoryList<T>(
   props: ChatHistoryListProps<T>
 ): React.ReactElement {
@@ -71,10 +78,11 @@ export function ChatHistoryList<T>(
     props.listRef,
     (): ChatHistoryHandle => ({
       scrollTo: options => {
-        scroll()?.scrollTo({ x: 0, y: options.y, animated: options.animated })
+        scrollNodeTo(scroll(), options)
       },
-      scrollToJump: options => {
-        scroll()?.scrollTo({ x: 0, y: options.y, animated: options.animated })
+      // The browser list keeps no end target, so a jump is a plain scroll.
+      scrollToJump: async options => {
+        scrollNodeTo(scroll(), options)
       },
       scrollToEnd: options => {
         scroll()?.scrollToEnd(options)

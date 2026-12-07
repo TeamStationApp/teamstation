@@ -2,11 +2,13 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
+import { Platform } from 'react-native'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
 
 import { userIdOfGumbo } from '../../common/userId'
 import { HeaderSlotProvider } from '../components/headerSlot'
 import { ThemeProvider } from '../theme/ThemeContext'
+import type { ChatHistoryHandle } from './chatHistoryListTypes'
 import { ChatOverlayHost } from './ChatOverlayHost'
 import {
   measureChatTestViewport,
@@ -14,7 +16,10 @@ import {
   view
 } from './chatViews.test.helpers'
 import { ChatDraftOwner, newChatWorkspaceState } from './chatWorkspaceModel'
-import { ConversationScreen } from './ConversationScreen'
+import {
+  ConversationScreen,
+  JUMP_SCROLL_START_MAX_MS
+} from './ConversationScreen'
 import type { MessageView } from './engine/apply'
 import type { ConversationView } from './engine/engine'
 import type { ChatEngineListener } from './engine/store'
@@ -1136,20 +1141,134 @@ describe('virtualized reader reopened onto a longer history', function () {
 })
 
 /**
+ * A phone's history list may hold a jump's scroll while it settles after a
+ * data change, and settles the jump's promise once the scroll is done; a
+ * newer scroll request settles the older one at once.
+ */
+type HeldJump = 'resolves' | 'rejects' | 'superseded'
+
+/**
+ * How long the phone list holds a jump's scroll: Legend List's longest hold,
+ * past the landing quiet.
+ */
+const HOLD_MS = 800
+
+/** The jump scrolls the held list was asked for, and when the first was. */
+let heldRequests = 0
+let heldRequestedAt = 0
+
+interface HistoryListProps {
+  listRef?: React.RefObject<ChatHistoryHandle | null>
+  onScroll?: (event: unknown) => void
+  onScrollBeginDrag?: (event: unknown) => void
+  onScrollEndDrag?: (event: unknown) => void
+}
+
+/** The props the screen gives its history list, read from its fiber. */
+function historyListProps(): HistoryListProps {
+  interface Fiber {
+    memoizedProps?: HistoryListProps
+    return?: Fiber
+  }
+  const node = scroller() as unknown as Record<string, Fiber | undefined>
+  let fiber =
+    node[Object.keys(node).find(key => key.startsWith('__reactFiber$'))!]
+  while (fiber != null && fiber.memoizedProps?.listRef == null)
+    fiber = fiber.return
+  expect(fiber, 'history list props').not.equals(undefined)
+  return fiber!.memoizedProps!
+}
+
+/**
+ * Wraps the history handle's jump as a phone list: it starts the scroll
+ * `startMs` after the request and settles 900 ms later, or, with `settles`
+ * false, only when a newer request supersedes it (the scroll still flying).
+ */
+function holdJumps(
+  outcome: Exclude<HeldJump, 'superseded'>,
+  startMs = HOLD_MS,
+  settles = true
+): void {
+  const handle = historyListProps().listRef?.current
+  expect(handle, 'history list handle').not.equals(undefined)
+  const jump = handle!.scrollToJump
+  let settleOlder: (() => void) | undefined
+  heldRequests = 0
+  handle!.scrollToJump = async options => {
+    heldRequests += 1
+    if (heldRequests === 1) heldRequestedAt = Date.now()
+    await new Promise<void>((resolve, reject) => {
+      settleOlder?.()
+      const start = setTimeout(() => {
+        jump(options).catch(() => undefined)
+      }, startMs)
+      const done = settles
+        ? setTimeout(() => {
+            settleOlder = undefined
+            if (outcome === 'rejects') reject(new Error('scroll interrupted'))
+            else resolve()
+          }, startMs + 900)
+        : undefined
+      settleOlder = () => {
+        clearTimeout(start)
+        clearTimeout(done)
+        resolve()
+      }
+    })
+  }
+}
+
+/**
+ * A phone reader's drag to `offset`, as the history list reports it: the
+ * screen owns these events only off the web.
+ */
+async function nativeDrag(offset: number): Promise<void> {
+  const props = historyListProps()
+  const node = scroller()
+  const event = {
+    nativeEvent: {
+      contentOffset: { x: 0, y: offset },
+      layoutMeasurement: { width: 360, height: VIEWPORT },
+      contentSize: { width: 360, height: node.scrollHeight }
+    }
+  }
+  const original = Platform.OS
+  try {
+    Platform.OS = 'android'
+    await act(async () => {
+      props.onScrollBeginDrag?.(event)
+      node.scrollTop = offset
+      props.onScroll?.(event)
+      props.onScrollEndDrag?.(event)
+      await wait(150)
+    })
+  } finally {
+    Platform.OS = original
+  }
+}
+
+/**
  * A pinned jump from the end of the history to its first row, whose smooth
  * scroll passes three unread mentions. The reported landing frame is the
- * browser's; a throttled Android stream may leave it out.
+ * browser's; a throttled Android stream may leave it out. With `held`, a
+ * phone list holds the jump's scroll past the landing quiet, and the pinned
+ * row is a mention too, which the reader views once the jump has landed.
  */
-async function jumpPastTargets(reportLanding: boolean): Promise<void> {
+async function jumpPastTargets(
+  reportLanding: boolean,
+  held?: HeldJump,
+  drag?: 'near-end' | 'near-end-native' | 'into-targets' | 'after-window'
+): Promise<void> {
   // Three mentions sit just above the band of a reader at the end, inside
   // the draw distance; the pinned row is the first one.
   const targets = ['msg_208', 'msg_209', 'msg_210']
+  const mentions = held == null ? targets : ['msg_100', ...targets]
   const state = fixture(
     view({
       conversation: { ...view().conversation, lastSeq: 219 },
       ownReadSeq: 99,
       messages: history(120).map(item =>
-        targets.includes(item.id)
+        mentions.includes(item.id)
           ? { ...item, mentions: [userIdOfGumbo(1)] }
           : item
       ),
@@ -1174,6 +1293,7 @@ async function jumpPastTargets(reportLanding: boolean): Promise<void> {
   // A smooth scroll reports frames on its way: one with the targets in
   // the reading band, held long enough for any attention measurement.
   let flown = false
+  let flying = false
   scroller().scroll = (options?: ScrollToOptions | number) => {
     const smooth = (options as ScrollToOptions).behavior === 'smooth'
     if (!smooth) {
@@ -1194,7 +1314,11 @@ async function jumpPastTargets(reportLanding: boolean): Promise<void> {
         )
       }
     }
+    flying = true
     instant({ top: passing })
+    // A late-started flight is still flying when the reader drags; the test
+    // ends before it lands, so only the screen's hold is timed.
+    if (drag === 'after-window') return
     setTimeout(() => {
       flown = true
       land()
@@ -1216,12 +1340,47 @@ async function jumpPastTargets(reportLanding: boolean): Promise<void> {
     'msg_208'
   )
   expect(layout.rowTop('msg_210') - scroller().scrollTop).lessThan(0)
-  await act(async () => {
-    host!
-      .querySelector<HTMLElement>('[data-testid="chat-pinned-summary"]')!
-      .click()
-    await wait()
-  })
+  if (held != null)
+    holdJumps(
+      held === 'superseded' ? 'resolves' : held,
+      // The list starts this jump's scroll early, and it is still flying
+      // once the list can no longer be holding it.
+      drag === 'after-window' ? JUMP_SCROLL_START_MAX_MS - 200 : HOLD_MS,
+      drag !== 'after-window'
+    )
+  const pinned = async (): Promise<void> => {
+    await act(async () => {
+      host!
+        .querySelector<HTMLElement>('[data-testid="chat-pinned-summary"]')!
+        .click()
+      await wait()
+    })
+  }
+  await pinned()
+  // A second jump before the first one's scroll starts settles the first.
+  if (held === 'superseded') await pinned()
+  // The reader drags a little while the phone list still holds the jump.
+  if (drag === 'near-end' || drag === 'near-end-native') {
+    await settle(() => heldRequests > 0)
+    if (drag === 'near-end') await userScroll(end - 40)
+    else await nativeDrag(end - 40)
+  }
+  if (drag === 'into-targets' || drag === 'after-window') {
+    if (drag === 'after-window')
+      await settle(
+        () => Date.now() - heldRequestedAt > JUMP_SCROLL_START_MAX_MS + 20
+      )
+    // A drag during a flight the list is no longer holding takes the reader
+    // over: the rows they drag to count as they read them, as before.
+    await settle(() => flying)
+    await userScroll(layout.rowTop('msg_209') - VIEWPORT / 2 + 8)
+    await settle(() => owner.attention('cnv_1')!.seen.has('msg_209'))
+    expect(
+      owner.attention('cnv_1')!.seen.has('msg_209'),
+      'A drag ends the landing: the reader views where they dragged'
+    ).equals(true)
+    return
+  }
   await settle(() => flown)
   expect(flown, 'The jump scrolled smoothly past the targets').equals(true)
   await settle(
@@ -1239,6 +1398,182 @@ async function jumpPastTargets(reportLanding: boolean): Promise<void> {
     host!.querySelector('[data-testid="chat-attention-count"]')?.textContent,
     'Every target waits below the landed reader'
   ).equals('3')
+  if (held != null)
+    expect(
+      owner.attention('cnv_1')!.seen.has('msg_100'),
+      'The jump landed: the reader views the pinned mention'
+    ).equals(true)
+}
+
+/**
+ * One reader through the whole jump-landing path, as a phone's list holds and
+ * runs scrolls: a quote jump the list holds, dragged inside the hold; a pin
+ * jump the list starts early, dragged once it can no longer be holding it;
+ * and a pin jump the list never holds. Each smooth scroll flies past a band
+ * of rows before it lands, and every row named here mentions the reader.
+ */
+async function jumpSequence(): Promise<void> {
+  const flownPast = ['msg_208', 'msg_209', 'msg_210']
+  // The reply at the end quotes msg_120 and shows it, so the row after it
+  // stands for the landing; the history opens at its top before the saved
+  // place is restored, so no mention sits in the first screenful.
+  const mentions = [
+    ...flownPast,
+    'msg_121',
+    'msg_150',
+    'msg_170',
+    'msg_185',
+    'msg_200'
+  ]
+  const messages = history(120).map(item =>
+    mentions.includes(item.id)
+      ? { ...item, mentions: [userIdOfGumbo(1)] }
+      : item
+  )
+  messages[messages.length - 1] = {
+    ...messages[messages.length - 1],
+    quote: {
+      id: 'msg_120',
+      authorId: messages[20].senderUserId,
+      authorName: messages[20].senderName,
+      snippet: 'Practice note 120',
+      status: 'ok'
+    }
+  }
+  const pinned = (id: string): ConversationView['pins'] => [
+    { messageId: id, pinnedAt: '2027-04-01T17:00:00.000Z' }
+  ]
+  const state = fixture(
+    view({
+      conversation: { ...view().conversation, lastSeq: 219 },
+      ownReadSeq: 99,
+      messages,
+      pins: pinned('msg_170')
+    })
+  )
+  const order = (): string[] => state.shown.messages.map(item => item.id)
+  const layout = browserLayout(order)
+  const end = TOP + 120 * STEP + 200 - VIEWPORT
+  const workspace = newChatWorkspaceState()
+  workspace.drafts.set('cnv_1', {
+    text: '',
+    picked: [],
+    hasScrollPosition: true,
+    scrollOffset: end,
+    followNewest: false
+  })
+  const owner = new ChatDraftOwner(workspace)
+  const seen = (id: string): boolean => owner.attention('cnv_1')!.seen.has(id)
+  await render(state.engine, owner)
+  const moves = scrollExtent(order)
+  const instant = scroller().scroll.bind(scroller())
+  // Each smooth scroll shows the band around `passing` first, then lands.
+  let passing = 0
+  // A flight with no `flightMs` lands only when the test lands it.
+  let flightMs: number | undefined = 400
+  let landFlight: (() => void) | undefined
+  let landings = 0
+  scroller().scroll = (options?: ScrollToOptions | number) => {
+    if ((options as ScrollToOptions).behavior !== 'smooth') {
+      instant(options as ScrollToOptions)
+      return
+    }
+    instant({ top: passing })
+    landFlight = () => {
+      landFlight = undefined
+      instant(options as ScrollToOptions)
+      landings += 1
+    }
+    if (flightMs != null) setTimeout(landFlight, flightMs)
+  }
+  await act(async () => {
+    ;(
+      scroller() as HTMLElement & {
+        __reactLayoutHandler: (event: unknown) => void
+      }
+    ).__reactLayoutHandler({
+      nativeEvent: { layout: { x: 0, y: 0, width: 360, height: VIEWPORT } }
+    })
+    await wait()
+  })
+  await settle(() => moves.length > 0 && scroller().scrollTop === end)
+  await settle(() => mounted().includes('msg_208'))
+  // The phone list: `startMs` after each request it starts the scroll, and
+  // it settles the scroll's promise 900 ms after that; `plain` never holds.
+  const handle = historyListProps().listRef!.current!
+  const plain = handle.scrollToJump
+  let startMs: number | undefined
+  let requestedAt = 0
+  handle.scrollToJump = async options => {
+    requestedAt = Date.now()
+    if (startMs == null) {
+      await plain(options)
+      return
+    }
+    const held = startMs
+    await new Promise<void>(resolve => {
+      setTimeout(() => {
+        plain(options).catch(() => undefined)
+        setTimeout(resolve, 900)
+      }, held)
+    })
+  }
+  const press = async (selector: string): Promise<void> => {
+    requestedAt = 0
+    await act(async () => {
+      host!.querySelector<HTMLElement>(selector)!.click()
+      await wait()
+    })
+    await settle(() => requestedAt > 0)
+  }
+  for (const id of mentions)
+    expect(seen(id), 'Nothing is viewed before the jumps: ' + id).equals(false)
+
+  // 1. A quote jump the list holds; the reader drags inside the hold.
+  startMs = HOLD_MS
+  passing = layout.rowTop('msg_209') - VIEWPORT / 2
+  await press('[data-testid="chat-message-row-msg_219"] [aria-label^="Jump"]')
+  await userScroll(end - 40)
+  await settle(() => landings === 1 && seen('msg_121'))
+  expect(seen('msg_121'), 'The quote jump landed on its original').equals(true)
+  for (const id of flownPast)
+    expect(seen(id), 'The held quote jump only flew past ' + id).equals(false)
+
+  // 2. A pin jump the list starts early; the reader drags once the list can
+  // no longer be holding it, while it still flies.
+  startMs = JUMP_SCROLL_START_MAX_MS - 200
+  flightMs = undefined
+  // The flight stays among the rows mounted around the reader, so no row
+  // mounting under it moves the reader onto the target early.
+  passing = layout.rowTop('msg_128') - VIEWPORT / 2
+  await press('[data-testid="chat-pinned-summary"]')
+  await settle(() => Date.now() - requestedAt > JUMP_SCROLL_START_MAX_MS + 20)
+  expect(landings, 'The pin jump is still flying').equals(1)
+  await userScroll(layout.rowTop('msg_150') - VIEWPORT / 2 + 8)
+  await settle(() => seen('msg_150') || landings === 2)
+  expect(seen('msg_150'), 'The reader views where they dragged').equals(true)
+  expect(landings, 'at once, while the jump still flies').equals(1)
+  await act(async () => {
+    landFlight?.()
+    await wait()
+  })
+  await settle(() => landings === 2 && seen('msg_170'))
+  expect(seen('msg_170'), 'The pin jump landed').equals(true)
+  for (const id of flownPast)
+    expect(seen(id), 'Still only flown past: ' + id).equals(false)
+
+  // 3. A pin jump the list never holds.
+  startMs = undefined
+  flightMs = 400
+  await act(async () => {
+    state.update({ ...state.shown, pins: pinned('msg_200') })
+    await wait()
+  })
+  passing = layout.rowTop('msg_185') - VIEWPORT / 2
+  await press('[data-testid="chat-pinned-summary"]')
+  await settle(() => landings === 3 && seen('msg_200'))
+  expect(seen('msg_200'), 'The unheld pin jump landed').equals(true)
+  expect(seen('msg_185'), 'The unheld pin jump only flew past it').equals(false)
 }
 
 describe('virtualized jump past unread targets', function () {
@@ -1248,5 +1583,38 @@ describe('virtualized jump past unread targets', function () {
 
   it('counts the jump landed when the scroll stops reporting before its last frame', async function () {
     await jumpPastTargets(false)
+  })
+
+  it('holds the landing while a phone list holds the jump scroll', async function () {
+    await jumpPastTargets(true, 'resolves')
+  })
+
+  it('counts the jump landed when a held jump scroll rejects', async function () {
+    // No landing frame: only the quiet after the rejected scroll lands it.
+    await jumpPastTargets(false, 'rejects')
+  })
+
+  it('ignores the settling of a jump a newer jump superseded', async function () {
+    await jumpPastTargets(true, 'superseded')
+  })
+
+  it('keeps a held jump landing through a drag until the list runs the jump', async function () {
+    await jumpPastTargets(true, 'resolves', 'near-end')
+  })
+
+  it('ends the landing when the reader drags during a jump the list already runs', async function () {
+    await jumpPastTargets(true, undefined, 'into-targets')
+  })
+
+  it("keeps a held jump landing through a phone reader's own drag", async function () {
+    await jumpPastTargets(true, 'resolves', 'near-end-native')
+  })
+
+  it('ends the landing on a drag once the list can no longer be holding the jump', async function () {
+    await jumpPastTargets(true, 'resolves', 'after-window')
+  })
+
+  it('counts only where the reader lands or drags through held, late and plain jumps', async function () {
+    await jumpSequence()
   })
 })

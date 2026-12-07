@@ -9,6 +9,7 @@ import { Dimensions, Keyboard, Platform } from 'react-native'
 import { userIdOfGumbo } from '../../common/userId'
 import { ThemeProvider } from '../theme/ThemeContext'
 import type { PickedFile } from './chatFileTypes'
+import type { ChatHistoryHandle } from './chatHistoryListTypes'
 import { ChatListScreen } from './ChatListScreen'
 import { ChatOverlayHost } from './ChatOverlayHost'
 import {
@@ -160,19 +161,25 @@ async function press(
   await settleChatMessageActions()
 }
 
+interface HistoryListProps {
+  initialScroll?: 'end'
+  keyOf?: unknown
+  listRef?: React.RefObject<ChatHistoryHandle | null>
+}
+
 /**
  * The props the screen last gave its history list, read from the fiber of the
  * list's scroll element.
  */
-function historyListProps(): { initialScroll?: 'end' } {
+function historyListProps(): HistoryListProps {
   interface Fiber {
-    memoizedProps?: { initialScroll?: 'end'; keyOf?: unknown }
+    memoizedProps?: HistoryListProps
     return?: Fiber
   }
-  const scroller = [...document.querySelectorAll<HTMLElement>('div')].find(
-    node => getComputedStyle(node).overflowY === 'auto'
+  const scroller = document.querySelector<HTMLElement>(
+    '[data-testid="chat-message-history"]'
   )
-  expect(scroller, 'history scroll element').not.equals(undefined)
+  expect(scroller, 'history scroll element').not.equals(null)
   const key = Object.keys(scroller!).find(name =>
     name.startsWith('__reactFiber$')
   )!
@@ -184,6 +191,37 @@ function historyListProps(): { initialScroll?: 'end' } {
     fiber = fiber.return
   }
   throw Error('Rendered chat history list props unavailable')
+}
+
+/**
+ * The jumps the screen asks of its history list. A phone's list releases the
+ * end target it opened with only through `scrollToJump`; a jump through plain
+ * `scrollTo` is pulled back to the live end by the next data change.
+ */
+function recordHistoryJumps(): Array<[string, number, boolean | undefined]> {
+  const handle = historyListProps().listRef?.current
+  expect(handle, 'history list handle').not.equals(null)
+  const calls: Array<[string, number, boolean | undefined]> = []
+  const { scrollTo, scrollToJump } = handle!
+  handle!.scrollTo = options => {
+    calls.push(['scrollTo', options.y, options.animated])
+    scrollTo(options)
+  }
+  handle!.scrollToJump = async options => {
+    calls.push(['scrollToJump', options.y, options.animated])
+    await scrollToJump(options)
+  }
+  return calls
+}
+
+async function until(what: string, check: () => boolean): Promise<void> {
+  for (let i = 0; i < 150; i++) {
+    if (check()) return
+    await act(async () => {
+      await wait()
+    })
+  }
+  throw new Error(`Timed out waiting for ${what}`)
 }
 
 function pointer(fine: boolean): void {
@@ -3190,6 +3228,7 @@ describe('chat follow-up conversation message integration', function () {
     await measured(scroller, 640, 400)
     await measured(scroller.firstElementChild as HTMLElement, 640, 1000)
     expect(moves.at(-1)?.[0]).equals(120)
+    const jumps = recordHistoryJumps()
     await press('Jump to the earlier message this replies to')
     expect(loads).equals(2)
     const row = document.querySelector<HTMLElement>(
@@ -3204,6 +3243,11 @@ describe('chat follow-up conversation message integration', function () {
       await wait(80)
     })
     expect(moves.at(-1)).deep.equals([244, 'smooth'])
+    // The landing goes through the jump's own scroll, which is what releases
+    // a phone list's end target; the restoration before it is a plain scroll.
+    expect(jumps.filter(([method]) => method === 'scrollToJump')).deep.equals([
+      ['scrollToJump', 244, true]
+    ])
     expect(getComputedStyle(row).backgroundColor).not.equals(before)
     expect((labelled('Message') as HTMLTextAreaElement).value).equals(
       'Draft body'
@@ -3265,10 +3309,11 @@ describe('chat follow-up conversation message integration', function () {
         historyBefore: 1,
         hasEarlier: false
       })
-      await wait()
     })
+    await until('the paged original shows', () =>
+      (document.body.textContent ?? '').includes('End original body')
+    )
     expect(historyListProps().initialScroll).equals('end')
-    expect(document.body.textContent).contains('End original body')
   })
 
   it("keeps the history list's end target through a pinned row's jump", async function () {
@@ -3293,11 +3338,22 @@ describe('chat follow-up conversation message integration', function () {
     }
     await screen(engine)
     expect(historyListProps().initialScroll).equals('end')
+    const scroller = document.querySelector<HTMLElement>(
+      '[data-testid="chat-message-history"]'
+    )!
+    await measured(scroller, 640, 400)
+    await measured(scroller.firstElementChild as HTMLElement, 640, 1000)
+    const jumps = recordHistoryJumps()
     await press('Pinned messages: 2')
     await press('Pinned older body', labelled('Pinned messages'))
     expect(document.querySelector('[aria-label="Pinned messages"]')).equals(
       null
     )
+    await measured(positionWrapper(older.id), 640, 100, 300)
+    await until('the pinned row jump reaches the list', () =>
+      jumps.some(([method]) => method === 'scrollToJump')
+    )
+    expect(jumps.filter(([method]) => method === 'scrollTo')).deep.equals([])
     expect(
       historyListProps().initialScroll,
       'A mounted list keeps its end target through the jump'
