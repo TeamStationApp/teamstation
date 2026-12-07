@@ -1659,5 +1659,173 @@ const BLAKE = 2
       expect(held[0].to, dumped).equals('3B')
       expect(held[0].out === true, dumped).equals(false)
     })
+
+    // A caught foul nobody places: a popup caught for the out, with no
+    // direction made up and no gameFlow override in its place (e2e E21).
+    const unplacedFoul = (actions: readonly ScoringAction[]): void => {
+      const dumped = JSON.stringify(actions)
+      const result = resultOf(actions)
+      expect(result.eventType, dumped).equals('field_out')
+      expect(result.foulCaught, dumped).equals(true)
+      expect(ball(actions).direction, dumped).equals(undefined)
+      expect(
+        actions.some(
+          action => action.type === 'gameFlow' && action.kind === 'override'
+        ),
+        dumped
+      ).equals(false)
+    }
+
+    it('scores a runner tagging up on a foul popout nobody placed', async function () {
+      const { actions } = decided(
+        await say(
+          'scoring',
+          hawksBatting({ batter: indigo, next: alex, second: casey }),
+          'The runner on second tags up to third on the foul popout.'
+        )
+      )
+      unplacedFoul(actions)
+      moved(actions, CASEY, '3B')
+    })
+
+    it('scores a foul pop caught, with nowhere said, as a caught foul', async function () {
+      const { actions } = decided(
+        await say(
+          'scoring',
+          hawksBatting({ batter: indigo, next: alex }),
+          'Foul pop up, caught.'
+        )
+      )
+      unplacedFoul(actions)
+    })
+
+    it('scores a batter who fouls out while the runner tags', async function () {
+      const { actions } = decided(
+        await say(
+          'scoring',
+          hawksBatting({ batter: indigo, next: alex, second: casey }),
+          'He fouls out, the runner tags to third.'
+        )
+      )
+      unplacedFoul(actions)
+      moved(actions, CASEY, '3B')
+    })
+
+    it('scores a foul pop caught near the foul line as a caught foul nobody placed', async function () {
+      const { actions } = decided(
+        await say(
+          'scoring',
+          hawksBatting({ batter: indigo, next: alex }),
+          'Foul pop up near the foul line, caught.'
+        )
+      )
+      unplacedFoul(actions)
+    })
+
+    it("keeps a foul pop behind the plate the catcher's", async function () {
+      const { actions } = decided(
+        await say(
+          'scoring',
+          hawksBatting({ batter: indigo, next: alex }),
+          'Foul popup behind the plate, caught.'
+        )
+      )
+      const dumped = JSON.stringify(actions)
+      const result = resultOf(actions)
+      expect(result.eventType, dumped).equals('field_out')
+      expect(result.foulCaught, dumped).equals(true)
+      handledBy(ball(actions).fielder, CAM, dumped)
+    })
+
+    // The edge of foul ground places a caught foul: it gets no
+    // "no place" rule, and stays a caught foul with no override.
+    for (const said of [
+      'Foul fly caught at the wall.',
+      'Foul fly caught against the fence.'
+    ])
+      it(`scores "${said}" as a caught foul placed at the edge of foul ground`, async function () {
+        const { actions } = decided(
+          await say(
+            'scoring',
+            hawksBatting({ batter: indigo, next: alex }),
+            said
+          )
+        )
+        const dumped = JSON.stringify(actions)
+        const result = resultOf(actions)
+        expect(result.eventType, dumped).equals('field_out')
+        expect(result.foulCaught, dumped).equals(true)
+        expect(
+          actions.some(
+            action => action.type === 'gameFlow' && action.kind === 'override'
+          ),
+          dumped
+        ).equals(false)
+      })
+
+    it('scores a foul popout that retires the side as a caught foul nobody placed', async function () {
+      const { actions } = decided(
+        await say(
+          'scoring',
+          hawksBatting({ batter: indigo, next: alex, outs: 2 }),
+          'Foul popout retires the side.'
+        )
+      )
+      unplacedFoul(actions)
+    })
+
+    it('scores a foul popout a runner scores on as a caught foul nobody placed', async function () {
+      const { actions } = decided(
+        await say(
+          'scoring',
+          hawksBatting({ batter: indigo, next: alex, third: casey }),
+          'Foul popout, the runner on third tags and crosses the plate.'
+        )
+      )
+      unplacedFoul(actions)
+      moved(actions, CASEY, 'home')
+    })
+
+    it('credits a foul pop caught by a fielder said by name to him', async function () {
+      const { actions } = decided(
+        await say(
+          'scoring',
+          hawksBatting({ batter: indigo, next: alex }),
+          'Foul pop caught by Remy.'
+        )
+      )
+      const dumped = JSON.stringify(actions)
+      const result = resultOf(actions)
+      expect(result.eventType, dumped).equals('field_out')
+      expect(result.foulCaught, dumped).equals(true)
+      handledBy(ball(actions).fielder, REMY, dumped)
+    })
+
+    for (const sentence of [
+      'Foul ball, then he pops out.',
+      'Foul ball, strike two, and the runner is caught stealing second.',
+      "Foul ball, then he's caught looking.",
+      'Foul ball, the runner is caught trying to steal second.',
+      'Fouled off two pitches, then pops up to second.',
+      'Foul ball. Fly out to second.',
+      'Foul ball, strike one. Then he pops out to first.'
+    ])
+      it(`does not make a caught foul of "${sentence}"`, async function () {
+        // Only that no caught foul comes back: a reply the model got wrong
+        // otherwise is another case's to judge.
+        const turn = await say(
+          'scoring',
+          hawksBatting({ batter: indigo, next: alex, first: casey }),
+          sentence
+        )
+        const actions = turn.kind === 'actions' ? turn.actions : []
+        const dumped = JSON.stringify(turn)
+        expect(
+          actions.some(
+            action => action.type === 'result' && action.foulCaught === true
+          ),
+          dumped
+        ).equals(false)
+      })
   }
 )
