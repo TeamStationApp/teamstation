@@ -71,7 +71,7 @@ const MESSAGE_LINES = 2
 const MESSAGE_LINE_HEIGHT = 18
 /** The largest standard text size; above it are the accessibility sizes. */
 const STANDARD_MAX_SCALE = 1.35
-/** How long the message takes to fade in or out. */
+/** How long the message takes to fade in. */
 const MESSAGE_FADE_MS = 180
 
 /**
@@ -128,32 +128,24 @@ export function EventTagEditor({
   })
   const [error, setError] = useState<string | null>(null)
   // The message's line is kept whether or not it shows, so Save tag never
-  // moves under a finger reaching for it: the message fades in and out in
-  // place, and its text stays until it has faded.
+  // moves under a finger reaching for it: the message fades in, in place. A
+  // save is all that clears it, and the editor closes as it does.
   const reducedMotion = useMotionPreference()
   const { fontScale } = useWindowDimensions()
-  const [message, setMessage] = useState<string | null>(null)
   const fade = useRef(new Animated.Value(0)).current
   useEffect(() => {
-    if (error != null) setMessage(error)
-    const toValue = error == null ? 0 : 1
+    if (error == null) return
     if (reducedMotion) {
-      fade.setValue(toValue)
-      if (error == null) setMessage(null)
+      fade.setValue(1)
       return
     }
     const step = Animated.timing(fade, {
-      toValue,
+      toValue: 1,
       duration: MESSAGE_FADE_MS,
-      easing:
-        error == null
-          ? Easing.in(value => Easing.quad(value))
-          : Easing.out(value => Easing.quad(value)),
+      easing: Easing.out(value => Easing.quad(value)),
       useNativeDriver: Platform.OS !== 'web'
     })
-    step.start(({ finished }) => {
-      if (finished && error == null) setMessage(null)
-    })
+    step.start()
     return () => {
       step.stop()
     }
@@ -255,7 +247,7 @@ export function EventTagEditor({
           }}
         />
         <View style={{ height: messageSlotHeight(fontScale) }}>
-          {message != null && (
+          {error != null && (
             <Animated.Text
               accessibilityRole="alert"
               numberOfLines={messageLines(fontScale)}
@@ -266,7 +258,7 @@ export function EventTagEditor({
                 opacity: fade
               }}
             >
-              {message}
+              {error}
             </Animated.Text>
           )}
         </View>
