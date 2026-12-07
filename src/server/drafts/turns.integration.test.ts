@@ -77,7 +77,8 @@ describe('fixed turn league draft reservations', function () {
         id: 'draft-test',
         league_id: f.leagueA,
         season_id: f.seasonA,
-        name: 'Spring'
+        name: 'Spring',
+        pick_order: 'round_robin'
       })
       .execute()
     for (const [i, t] of teams.entries()) {
@@ -174,6 +175,41 @@ describe('fixed turn league draft reservations', function () {
     expect(rows.map(p => p.team_id)).deep.eq([...teams, ...teams])
     expect((await act('undo', { pickId: 'sixth' })).state).eq('paused')
     expect((await act('finish')).state).eq('finished')
+  })
+  it('runs snake rounds from the last team back to the first, including after undo at the turn', async () => {
+    await f.h.db
+      .updateTable('league_drafts')
+      .set({ pick_order: 'snake' })
+      .where('id', '=', 'draft-test')
+      .execute()
+    const next = async (): Promise<string | null> =>
+      (await readDraftBoard(f.h.db, actor(101), f.leagueA, 'draft-test'))
+        .nextTeamId
+    await act('start')
+    await pick(0, 0, 'first')
+    await pick(1, 1, 'second')
+    await pick(2, 2, 'third')
+    expect(await next()).eq(teams[2])
+    await fails(pick(0, 3, 'round-robin-turn'), 'conflict')
+    await pick(2, 3, 'fourth')
+    await act('undo', { pickId: 'fourth' })
+    expect(await next()).eq(teams[2])
+    await fails(pick(1, 3, 'skipped-turn'), 'conflict')
+    await pick(2, 3, 'fourth-again')
+    await pick(1, 4, 'fifth')
+    expect(await next()).eq(teams[0])
+    expect((await pick(0, 5, 'sixth')).state).eq('finished')
+    const rows = await f.h.db
+      .selectFrom('draft_picks')
+      .select('team_id')
+      .where('draft_id', '=', 'draft-test')
+      .where('undone_at', 'is', null)
+      .orderBy('turn')
+      .execute()
+    expect(rows.map(p => p.team_id)).deep.eq([
+      ...teams,
+      ...[...teams].reverse()
+    ])
   })
   it('revalidates identities at confirmation, reflects unavailable rows on refresh and ends on the last eligible person', async () => {
     await act('start')

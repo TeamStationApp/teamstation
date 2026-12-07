@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- added: League administrators choose snake order (the default) or round robin when they create a draft, and can change it until the draft starts.
 - added: League administrators can enter a player’s optional birth date during registration or import it with Tess. Coaches see the player’s calculated league age in the draft.
 
 - added: League administrators can set a shared age cutoff in settings or a draft. Coaches can show league age and sort their draft board by up to three fields.
