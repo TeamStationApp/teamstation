@@ -1,5 +1,12 @@
-import React, { useState } from 'react'
-import { Platform, Pressable, Text, TextInput, View } from 'react-native'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
+import {
+  AccessibilityInfo,
+  Platform,
+  Pressable,
+  Text,
+  TextInput,
+  View
+} from 'react-native'
 
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { ButtonIcon } from './ButtonIcon'
@@ -75,9 +82,108 @@ export function TextField(props: TextFieldProps): React.ReactElement {
   const theme = useTheme()
   const styles = getStyles(theme)
   const [focused, setFocused] = useState(false)
-  // The Clear disc stays mounted beside the field; while there is nothing to
-  // clear it is a nameless spacer.
-  const hiddenWhileEmpty = value === ''
+  const input = useRef<React.ComponentRef<typeof TextInput> | null>(null)
+  const { inputRef } = props
+  // The input, kept here and given to the caller's ref. A callback ref's own
+  // cleanup runs when the input goes, as it would given the ref itself: the
+  // input's own ref merging calls this with null rather than running a
+  // returned cleanup.
+  const refCleanup = useRef<(() => void) | null>(null)
+  const setInput = useCallback(
+    (node: React.ComponentRef<typeof TextInput> | null) => {
+      input.current = node
+      if (typeof inputRef !== 'function') {
+        if (inputRef != null) inputRef.current = node
+        return
+      }
+      if (node == null) {
+        const cleanup = refCleanup.current
+        refCleanup.current = null
+        if (cleanup != null) cleanup()
+        else inputRef(null)
+        return
+      }
+      const cleanup = inputRef(node)
+      refCleanup.current = typeof cleanup === 'function' ? cleanup : null
+    },
+    [inputRef]
+  )
+  // The input and its Clear are one place for focus. The caller's onFocus
+  // hears focus reach the input from outside them, once, even by way of the
+  // Clear (Shift+Tab from the next control), and never focus moving between
+  // them. The web's blur says where focus went; natively a blur waits a
+  // turn, so a focus landing on the other half keeps it.
+  const clearNode = useRef<React.ComponentRef<typeof View> | null>(null)
+  const within = useRef<'input' | 'clear' | null>(null)
+  /** Whether the caller has heard this stay in the field. */
+  const heard = useRef(false)
+  const leaving = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const enter = (where: 'input' | 'clear'): void => {
+    if (leaving.current != null) clearTimeout(leaving.current)
+    leaving.current = null
+    within.current = where
+  }
+  const left = (): void => {
+    within.current = null
+    heard.current = false
+  }
+  const leave = (from: 'input' | 'clear', event: object): void => {
+    if (within.current !== from) return
+    if (Platform.OS === 'web') {
+      const other = from === 'input' ? clearNode.current : input.current
+      const next = 'relatedTarget' in event ? event.relatedTarget : null
+      if (next == null || next !== other) left()
+      return
+    }
+    if (leaving.current != null) clearTimeout(leaving.current)
+    leaving.current = setTimeout(() => {
+      leaving.current = null
+      left()
+    }, 0)
+  }
+  useEffect(
+    () => () => {
+      if (leaving.current != null) clearTimeout(leaving.current)
+    },
+    []
+  )
+  // Clear puts focus in the field once it is empty: when Clear had focus
+  // (the keyboard's Clear), or on the web when a screen reader pressed it
+  // from outside the field. On a phone a screen reader's focus moves to the
+  // field, with no keyboard raised. Either waits for the empty field to be
+  // drawn, so a caller's onFocus sees it empty and a screen reader reads it
+  // empty. It lasts only the press's own turn: a caller that keeps its text
+  // drops it.
+  const refocus = useRef<'focus' | 'announce' | null>(null)
+  useScreenReaderWatch()
+  const { locked } = props
+  useEffect(() => {
+    const node = input.current
+    const how = refocus.current
+    if (how != null) {
+      refocus.current = null
+      if (value === '' && node != null) {
+        if (how === 'focus') node.focus()
+        else if (reader.on)
+          AccessibilityInfo.sendAccessibilityEvent(node, 'focus')
+        return
+      }
+    }
+    // A Clear that goes while it has focus hears no blur: focus left it.
+    if ((value === '' || locked === true) && within.current === 'clear') left()
+  }, [value, locked])
+  const pressClear = (event: { nativeEvent: object }): void => {
+    // A press with no pointer (detail 0): a screen reader's, or the keyboard's.
+    const pointer =
+      'detail' in event.nativeEvent && event.nativeEvent.detail !== 0
+    if (within.current === 'clear') refocus.current = 'focus'
+    else if (Platform.OS !== 'web') refocus.current = 'announce'
+    else if (within.current == null && !pointer) refocus.current = 'focus'
+    onChangeText('')
+    queueMicrotask(() => {
+      refocus.current = null
+    })
+  }
 
   return (
     <View style={styles.field}>
@@ -101,7 +207,7 @@ export function TextField(props: TextFieldProps): React.ReactElement {
           </View>
         )}
         <TextInput
-          ref={props.inputRef}
+          ref={setInput}
           testID={props.testID}
           accessibilityLabel={label}
           value={value}
@@ -136,10 +242,15 @@ export function TextField(props: TextFieldProps): React.ReactElement {
           disableFullscreenUI={disableFullscreenUI}
           onFocus={() => {
             setFocused(true)
-            props.onFocus?.()
+            enter('input')
+            if (!heard.current) {
+              heard.current = true
+              props.onFocus?.()
+            }
           }}
-          onBlur={() => {
+          onBlur={event => {
             setFocused(false)
+            leave('input', event)
           }}
           style={[
             styles.input,
@@ -149,32 +260,30 @@ export function TextField(props: TextFieldProps): React.ReactElement {
               paddingVertical: theme.rem(0.75),
               textAlignVertical: 'top'
             },
-            // Room for the Clear disc whether or not it shows, so the first
-            // key never relayouts the field: iOS dropped the keys typed while
-            // the field changed size under them.
+            // Room for the Clear disc whether or not it shows, so the field
+            // keeps its size as the first key lands and when it is cleared.
             props.locked !== true && styles.inputWithClear,
             focused && styles.inputFocused,
             error != null && styles.inputError,
             props.locked === true && styles.inputLocked
           ]}
         />
-        {props.locked !== true && (
-          // Always mounted, and always the same button element, so typing
-          // never adds, removes or replaces a view beside the field. While
-          // the field is empty it has no name: invisible, untouchable, and in
-          // no accessibility tree, tab order or page query.
+        {value !== '' && props.locked !== true && (
           <Pressable
             accessibilityRole="button"
-            {...clearAccessibility(label, hiddenWhileEmpty)}
-            disabled={props.disabled === true || hiddenWhileEmpty}
-            onPress={() => {
-              onChangeText('')
+            accessibilityLabel={`Clear ${label}`}
+            disabled={props.disabled}
+            // A mouse on Clear leaves focus in the field.
+            {...(Platform.OS === 'web' ? KEEP_FOCUS : {})}
+            ref={clearNode}
+            onFocus={() => {
+              enter('clear')
             }}
-            style={({ pressed }) => [
-              styles.clear,
-              hiddenWhileEmpty && styles.clearHidden,
-              pressed && styles.pressed
-            ]}
+            onBlur={event => {
+              leave('clear', event)
+            }}
+            onPress={pressClear}
+            style={({ pressed }) => [styles.clear, pressed && styles.pressed]}
           >
             <ButtonIcon
               name="close"
@@ -190,25 +299,53 @@ export function TextField(props: TextFieldProps): React.ReactElement {
 }
 
 /**
- * The Clear disc's name: named for its field while there is text to clear.
- * While the field is empty it has no name and is hidden from VoiceOver,
- * TalkBack and the page (`aria-hidden`, which React Native turns into
- * `accessibilityElementsHidden` and `no-hide-descendants`); being disabled
- * also takes it out of the web's tab order. So nothing finds a Clear that
- * does nothing.
+ * Whether a screen reader is on, kept by one subscription while any field is
+ * mounted on a phone, so a Clear tells accessibility services nothing when
+ * none is reading and never waits to ask.
  */
-export function clearAccessibility(
-  label: string,
-  hidden: boolean
-): Pick<
-  React.ComponentProps<typeof Pressable>,
-  'accessibilityLabel' | 'aria-hidden'
-> {
-  // `false` rather than absent once filled: React Native maps aria-hidden
-  // only when it is set, so the first key must undo the empty field's hiding.
-  return hidden
-    ? { 'aria-hidden': true }
-    : { accessibilityLabel: `Clear ${label}`, 'aria-hidden': false }
+const reader = {
+  on: false,
+  fields: 0,
+  stop: undefined as (() => void) | undefined
+}
+
+function useScreenReaderWatch(): void {
+  useEffect(() => {
+    if (Platform.OS === 'web') return
+    reader.fields++
+    if (reader.fields === 1) {
+      let watching = true
+      AccessibilityInfo.isScreenReaderEnabled()
+        .then(on => {
+          if (watching) reader.on = on
+        })
+        .catch(() => undefined)
+      const changed = AccessibilityInfo.addEventListener(
+        'screenReaderChanged',
+        on => {
+          reader.on = on
+        }
+      )
+      reader.stop = () => {
+        watching = false
+        changed.remove()
+        reader.on = false
+      }
+    }
+    return () => {
+      reader.fields--
+      if (reader.fields > 0) return
+      reader.stop?.()
+      reader.stop = undefined
+    }
+  }, [])
+}
+
+/** The web's mousedown on Clear, which would otherwise take focus from the field. */
+const KEEP_FOCUS: object = {
+  onMouseDown: (event: { preventDefault: () => void }): void => {
+    event.preventDefault()
+  }
 }
 
 const getStyles = cacheStyles((theme: Theme) => ({
@@ -246,10 +383,6 @@ const getStyles = cacheStyles((theme: Theme) => ({
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: theme.clearIconBackgroundColor
-  },
-  clearHidden: {
-    opacity: 0,
-    pointerEvents: 'none' as const
   },
   pressed: {
     opacity: 0.6
