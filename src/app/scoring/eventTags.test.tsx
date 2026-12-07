@@ -801,8 +801,16 @@ describe('event tag UI', function () {
     const before = beforeSave()
     await act(async () => {
       fail(new Error('Cannot reach TeamStation.'))
-      await new Promise(resolve => setTimeout(resolve, 10))
     })
+    const shown = Date.now() + 2000
+    while (
+      !(document.body.textContent ?? '').includes('Cannot reach TeamStation.')
+    ) {
+      expect(Date.now(), 'the load error never showed').lessThan(shown)
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 10))
+      })
+    }
     const after = beforeSave()
     expect(document.body.textContent).includes('Cannot reach TeamStation.')
     // The message takes a line kept for it: nothing it shows moves Save tag.

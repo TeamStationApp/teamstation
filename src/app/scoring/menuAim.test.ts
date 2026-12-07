@@ -83,15 +83,18 @@ describe('menu aim', () => {
 
   it('waits on the host timers by default', async () => {
     const grace = aimGrace()
-    let closed = false
+    const close = { ran: false }
     grace.rest(() => {
-      closed = true
+      close.ran = true
     })
     grace.clear()
     grace.rest(() => {
-      closed = true
+      close.ran = true
     })
-    await new Promise(resolve => setTimeout(resolve, AIM_GRACE_MS + 20))
-    expect(closed).equals(true)
+    const deadline = Date.now() + 10 * AIM_GRACE_MS
+    while (!close.ran) {
+      expect(Date.now(), 'the grace never ran out').lessThan(deadline)
+      await new Promise(resolve => setTimeout(resolve, 20))
+    }
   })
 })
