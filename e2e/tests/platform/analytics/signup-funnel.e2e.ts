@@ -336,8 +336,8 @@ export default defineHarness({
   manual: false,
   quarantine: {
     reason:
-      'app bug: the Search tab sends no search_submitted since it moved onto the search socket; fixed on paul/e2eFixSearchSubmittedEvent, TeamStation pull request 475',
-    since: '2026-12-01'
+      "app bug: following a team on the web records no follow_changed event (measured 2026-12-07 on a stack at the search_submitted fix: the follow was never stored, 37 s before sign-out). The funnel also opens the invite link with a full page load right after its search, which can come within the Search tab's 250 ms settle, before the search is counted",
+    since: '2026-12-07'
   },
   scenarios: {
     'signup-funnel': async ctx => {

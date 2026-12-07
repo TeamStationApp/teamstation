@@ -37294,8 +37294,8 @@
       "faults": [],
       "manual": false,
       "quarantine": {
-        "reason": "app bug: the Search tab sends no search_submitted since it moved onto the search socket; fixed on paul/e2eFixSearchSubmittedEvent, TeamStation pull request 475",
-        "since": "2026-12-01"
+        "reason": "app bug: following a team on the web records no follow_changed event (measured 2026-12-07 on a stack at the search_submitted fix: the follow was never stored, 37 s before sign-out). The funnel also opens the invite link with a full page load right after its search, which can come within the Search tab's 250 ms settle, before the search is counted",
+        "since": "2026-12-07"
       },
       "spec": "platform/analytics/signup-funnel",
       "file": "e2e/tests/platform/analytics/signup-funnel.e2e.ts"
@@ -38525,8 +38525,8 @@
       "faults": [],
       "manual": false,
       "quarantine": {
-        "reason": "app bug: on Android the existing-player sheet leaves the focused Search players field under the keyboard (ExistingPlayerSheet KeyboardAvoidingView has no offset); fixed on paul/e2eFixExistingPlayerKeyboard, TeamStation pull request 472",
-        "since": "2026-12-01",
+        "reason": "test-side: on Android, after the Jersey Number is typed in the Add to Roster sheet (opened with the field focused and no keyboard showing), hideKeyboard closes the sheet, so 'Add to Roster' is not found; the sheet is a Modal whose onRequestClose closes it on Back. The keyboard checkpoint this row guards passes on Android since pull request 472 (develop build 1450 failed it, 1472 passed it twice). On iOS the same checkpoint's caret-colour read-back finds no accent pixels on develop (1449) and with the fix (1471) alike",
+        "since": "2026-12-07",
         "scenarios": [
           "scoring-rosters-add-existing"
         ]
@@ -38589,8 +38589,8 @@
       "faults": [],
       "manual": false,
       "quarantine": {
-        "reason": "app bug: on Android the existing-player sheet leaves the focused Search players field under the keyboard (ExistingPlayerSheet KeyboardAvoidingView has no offset); fixed on paul/e2eFixExistingPlayerKeyboard, TeamStation pull request 472",
-        "since": "2026-12-01",
+        "reason": "test-side: on Android, after the Jersey Number is typed in the Add to Roster sheet (opened with the field focused and no keyboard showing), hideKeyboard closes the sheet, so 'Add to Roster' is not found; the sheet is a Modal whose onRequestClose closes it on Back. The keyboard checkpoint this row guards passes on Android since pull request 472 (develop build 1450 failed it, 1472 passed it twice). On iOS the same checkpoint's caret-colour read-back finds no accent pixels on develop (1449) and with the fix (1471) alike",
+        "since": "2026-12-07",
         "scenarios": [
           "scoring-rosters-add-existing"
         ]
@@ -38653,8 +38653,8 @@
       "faults": [],
       "manual": false,
       "quarantine": {
-        "reason": "app bug: on Android the existing-player sheet leaves the focused Search players field under the keyboard (ExistingPlayerSheet KeyboardAvoidingView has no offset); fixed on paul/e2eFixExistingPlayerKeyboard, TeamStation pull request 472",
-        "since": "2026-12-01",
+        "reason": "test-side: on Android, after the Jersey Number is typed in the Add to Roster sheet (opened with the field focused and no keyboard showing), hideKeyboard closes the sheet, so 'Add to Roster' is not found; the sheet is a Modal whose onRequestClose closes it on Back. The keyboard checkpoint this row guards passes on Android since pull request 472 (develop build 1450 failed it, 1472 passed it twice). On iOS the same checkpoint's caret-colour read-back finds no accent pixels on develop (1449) and with the fix (1471) alike",
+        "since": "2026-12-07",
         "scenarios": [
           "scoring-rosters-add-existing"
         ]
@@ -38717,8 +38717,8 @@
       "faults": [],
       "manual": false,
       "quarantine": {
-        "reason": "app bug: on Android the existing-player sheet leaves the focused Search players field under the keyboard (ExistingPlayerSheet KeyboardAvoidingView has no offset); fixed on paul/e2eFixExistingPlayerKeyboard, TeamStation pull request 472",
-        "since": "2026-12-01",
+        "reason": "test-side: on Android, after the Jersey Number is typed in the Add to Roster sheet (opened with the field focused and no keyboard showing), hideKeyboard closes the sheet, so 'Add to Roster' is not found; the sheet is a Modal whose onRequestClose closes it on Back. The keyboard checkpoint this row guards passes on Android since pull request 472 (develop build 1450 failed it, 1472 passed it twice). On iOS the same checkpoint's caret-colour read-back finds no accent pixels on develop (1449) and with the fix (1471) alike",
+        "since": "2026-12-07",
         "scenarios": [
           "scoring-rosters-add-existing"
         ]

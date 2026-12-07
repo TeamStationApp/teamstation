@@ -25,6 +25,7 @@ import {
   openSearchSocket,
   type SearchSocketFactory
 } from '../hooks/searchSocketFactory'
+import { useAnalytics } from '../observability/AnalyticsContext'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { dismissKeyboard } from './SearchDock'
 import {
@@ -35,6 +36,12 @@ import {
 
 /** Room for a raised pill's shadow: its 8-point blur and a little more. */
 const SHADOW_GUTTER = 12
+
+/**
+ * How long the answer to the latest ask stands, with no newer ask, before
+ * its search counts in the analytics: the HTTP search's debounce.
+ */
+const SEARCH_SETTLE_MS = 250
 
 /** The field's placeholder, which is also its accessibility label. */
 export const SEARCH_PLACEHOLDER = 'Search leagues, seasons, teams and people'
@@ -142,6 +149,28 @@ export function SearchScreen({
   const [followError, setFollowError] = useState('')
   const [dockHeight, setDockHeight] = useState(SEARCH_FIELD_HEIGHT)
   const latest = useRef(0)
+  // Each search is counted once it settles, as `search_submitted` with how
+  // many it found and never what was typed: what the debounced HTTP search
+  // recorded through `observeApi` before Search moved onto this socket. A
+  // search is the reader's own change of the text or place; asking it again
+  // (shown again, a reconnect, a new socket) is not another.
+  const analytics = useAnalytics()
+  const analyticsRef = useRef(analytics)
+  analyticsRef.current = analytics
+  const latestBlank = useRef(true)
+  const edit = useRef<{
+    revision: number
+    text: string
+    location: Location | null
+  }>({ revision: 0, text: '', location: null })
+  const countedRevision = useRef(0)
+  const settling = useRef<ReturnType<typeof setTimeout>>(undefined)
+  useEffect(
+    () => () => {
+      clearTimeout(settling.current)
+    },
+    []
+  )
 
   useEffect(() => {
     let made: SearchSocket
@@ -164,6 +193,31 @@ export function SearchScreen({
       made.onResults(results => {
         // Only the latest ask is answered: one resent after a reconnect too.
         latest.current = Math.max(latest.current, results.seq)
+        // The latest ask's answer counts its search once it has stood
+        // SEARCH_SETTLE_MS with no newer ask; Jev's reordering of it is the
+        // same search.
+        const revision = edit.current.revision
+        if (
+          results.seq === latest.current &&
+          !latestBlank.current &&
+          revision !== countedRevision.current
+        ) {
+          clearTimeout(settling.current)
+          const n = Math.min(1000000, results.results.length)
+          // Counted for the account that searched, as the HTTP search's
+          // observer took its sink when the request began.
+          const sink = analyticsRef.current?.capture()
+          settling.current = setTimeout(() => {
+            settling.current = undefined
+            if (
+              revision !== edit.current.revision ||
+              revision === countedRevision.current
+            )
+              return
+            countedRevision.current = revision
+            sink?.('search_submitted', { n })
+          }, SEARCH_SETTLE_MS)
+        }
         setAnswer(results)
         setError('')
       }),
@@ -173,6 +227,8 @@ export function SearchScreen({
     ]
     setSocket(made)
     return () => {
+      // A search still settling when its socket closes is not counted.
+      clearTimeout(settling.current)
       for (const stop of stops) stop()
       made.close()
       setSocket(undefined)
@@ -184,7 +240,12 @@ export function SearchScreen({
     if (socket == null) return
     // Nothing asked yet and nothing to ask: no frame.
     if (empty && socket.latestSeq === 0) return
+    if (text !== edit.current.text || location !== edit.current.location)
+      edit.current = { revision: edit.current.revision + 1, text, location }
+    // A newer ask: the answer that was settling has not stood.
+    clearTimeout(settling.current)
     latest.current = socket.search({ text, location, mode: 'all' })
+    latestBlank.current = empty
     setError('')
     // Shown again after a page pushed over this one: ask afresh, so a follow
     // changed there shows here.
