@@ -7,6 +7,7 @@ import { HttpError } from '../../common/errors'
 import { isRecord } from '../../common/groupCreation'
 import {
   type DraftBoard,
+  type DraftPickOrder,
   type DraftSummary,
   type DraftTeam,
   teamOnTurn
@@ -25,6 +26,7 @@ import { LeagueAgeCutoffRow } from '../components/LeagueAgeCutoffRow'
 import { PickerDialog } from '../components/PickerDialog'
 import { useSceneShown } from '../components/sceneShown'
 import { SearchField } from '../components/SearchField'
+import { SegmentedPill } from '../components/SegmentedPill'
 import { TextField } from '../components/TextField'
 import { useConfirmedAction } from '../components/useConfirmedAction'
 import { searchFieldOnTop } from '../screens/SearchFieldDock'
@@ -122,9 +124,11 @@ export function LeagueDraftScreen({
   const [manual, setManual] = useState<ManualRegistration | null>(null)
   const [seasons, setSeasons] = useState<PublicGroup[]>([])
   const [season, setSeason] = useState<PublicGroup | null>(null)
-  const [create, setCreate] = useState<{ id: string; name: string } | null>(
-    null
-  )
+  const [create, setCreate] = useState<{
+    id: string
+    name: string
+    pickOrder: DraftPickOrder
+  } | null>(null)
   const [chooseSeason, setChooseSeason] = useState(false)
   const [section, setSection] = useState<
     'teams' | 'players' | 'import' | 'metrics' | 'publish' | 'announce' | null
@@ -284,7 +288,7 @@ export function LeagueDraftScreen({
     (board?.unavailablePlayerIds?.length ?? 0)
   const followingTeam =
     board != null && remaining > 1
-      ? teamOnTurn(board.teams, accepted.length + 1)
+      ? teamOnTurn(board.teams, accepted.length + 1, board.pickOrder)
       : undefined
   const advisory =
     board == null
@@ -325,7 +329,7 @@ export function LeagueDraftScreen({
                 const choices = g.children.filter(c => c.kind === 'season')
                 setSeasons(choices)
                 setSeason(choices.length === 1 ? choices[0] : null)
-                setCreate({ id: randomUuid(), name: '' })
+                setCreate({ id: randomUuid(), name: '', pickOrder: 'snake' })
               })
             }}
           />
@@ -616,9 +620,23 @@ export function LeagueDraftScreen({
                         board.teams.length * 2
                       )
                     },
-                    (_, i) => board.teams[i % board.teams.length].name
+                    (_, i) => teamOnTurn(board.teams, i, board.pickOrder)!.name
                   ).join(' → ')}
                 </Text>
+              )}
+              {board.canAdmin ? (
+                <PickOrderChoice
+                  selected={board.pickOrder}
+                  disabled={busy}
+                  onSelect={pickOrder => {
+                    if (pickOrder === board.pickOrder) return
+                    run(async () => {
+                      await setup('pickOrder', { pickOrder })
+                    })
+                  }}
+                />
+              ) : (
+                <Text style={s.hint}>{pickOrderLabels[board.pickOrder]}</Text>
               )}
               {board.canAdmin && (
                 <View style={s.row}>
@@ -828,6 +846,13 @@ export function LeagueDraftScreen({
               setCreate({ ...create, name })
             }}
           />
+          <PickOrderChoice
+            selected={create.pickOrder}
+            disabled={busy}
+            onSelect={pickOrder => {
+              setCreate({ ...create, pickOrder })
+            }}
+          />
           <Button
             label={season?.name ?? 'Choose season'}
             kind="secondary"
@@ -849,7 +874,8 @@ export function LeagueDraftScreen({
                   leagueId,
                   create.id,
                   create.name,
-                  season!.id
+                  season!.id,
+                  create.pickOrder
                 )
                 setCreate(null)
                 onOpen(r.id)
@@ -1025,5 +1051,34 @@ export function LeagueDraftScreen({
         </PickerDialog>
       )}
     </Screen>
+  )
+}
+
+const pickOrderLabels: Record<DraftPickOrder, string> = {
+  snake: 'Snake order',
+  round_robin: 'Round robin'
+}
+
+/** Snake reverses the team order every other round; round robin repeats it. */
+function PickOrderChoice({
+  selected,
+  disabled,
+  onSelect
+}: {
+  selected: DraftPickOrder
+  disabled: boolean
+  onSelect: (order: DraftPickOrder) => void
+}): React.ReactElement {
+  return (
+    <SegmentedPill
+      accessibilityLabel="Pick order"
+      options={[
+        { id: 'snake', label: pickOrderLabels.snake },
+        { id: 'round_robin', label: pickOrderLabels.round_robin }
+      ]}
+      selected={selected}
+      disabled={disabled}
+      onSelect={onSelect}
+    />
   )
 }

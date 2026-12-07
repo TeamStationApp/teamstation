@@ -1,7 +1,7 @@
 import type { ColumnType, Generated } from 'kysely'
 
 import type { DraftMetricMapping } from '../../common/draftRatings'
-import type { DraftState } from '../../common/leagueDrafts'
+import type { DraftPickOrder, DraftState } from '../../common/leagueDrafts'
 
 export interface DraftTables {
   league_drafts: {
@@ -12,6 +12,7 @@ export interface DraftTables {
     state: Generated<DraftState>
     version: Generated<number>
     mappings: ColumnType<DraftMetricMapping[], string | undefined, string>
+    pick_order: Generated<DraftPickOrder>
     created_at: Generated<Date>
   }
   league_player_registrations: {
