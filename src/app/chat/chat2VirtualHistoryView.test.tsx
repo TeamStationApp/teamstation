@@ -6,15 +6,12 @@ import { Platform } from 'react-native'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
 
 import { userIdOfGumbo } from '../../common/userId'
+import { fakeWindowSize } from '../../test/windowSize'
 import { HeaderSlotProvider } from '../components/headerSlot'
 import { ThemeProvider } from '../theme/ThemeContext'
 import type { ChatHistoryHandle } from './chatHistoryListTypes'
 import { ChatOverlayHost } from './ChatOverlayHost'
-import {
-  measureChatTestViewport,
-  message,
-  view
-} from './chatViews.test.helpers'
+import { message, view } from './chatViews.test.helpers'
 import { ChatDraftOwner, newChatWorkspaceState } from './chatWorkspaceModel'
 import {
   ConversationScreen,
@@ -247,7 +244,7 @@ async function render(
   conversationId: string | null = 'cnv_1'
 ): Promise<HTMLElement> {
   if (root == null) {
-    stops.push(measureChatTestViewport({ width: 390, height: VIEWPORT }))
+    stops.push(fakeWindowSize({ width: 390, height: VIEWPORT }))
     host = document.createElement('div')
     document.body.append(host)
     root = createRoot(host)

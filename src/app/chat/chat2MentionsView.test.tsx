@@ -12,18 +12,14 @@ import {
 
 import { MAX_BODY } from '../../common/chatContent'
 import { userIdOfGumbo } from '../../common/userId'
+import { fakeWindowSize } from '../../test/windowSize'
 import { AppHeader } from '../components/AppHeader'
 import { Button } from '../components/Button'
 import { TextField } from '../components/TextField'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
 import { ChatOverlayHost } from './ChatOverlayHost'
-import {
-  measureChatTestViewport,
-  member,
-  message,
-  view
-} from './chatViews.test.helpers'
+import { member, message, view } from './chatViews.test.helpers'
 import { setComposerSelection } from './chatWebInteractions'
 import { setComposerSelection as setNativeComposerSelection } from './chatWebInteractions.native'
 import {
@@ -69,7 +65,7 @@ const wait = async (): Promise<void> => {
   await new Promise(resolve => setTimeout(resolve, 30))
 }
 async function render(element: React.ReactElement): Promise<HTMLElement> {
-  restoreViewport ??= measureChatTestViewport({ width: 390, height: 844 })
+  restoreViewport ??= fakeWindowSize({ width: 390, height: 844 })
   if (root == null) {
     host = document.createElement('div')
     document.body.append(host)
@@ -702,7 +698,7 @@ describe('current-member mention picker', function () {
 
   for (const width of [390, 1440])
     it(`anchors the glass title and Cancel above Search outside scroll flow (${width})`, async function () {
-      restoreViewport = measureChatTestViewport({ width, height: 844 })
+      restoreViewport = fakeWindowSize({ width, height: 844 })
       let closed = 0
       const node = await render(
         <MentionPicker

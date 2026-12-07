@@ -16,6 +16,7 @@ import {
   replayTimelineOf
 } from '../../../../src/common/replay/replayTimeline'
 import type { FixtureManifest } from '../../../core/fixtures'
+import { eventually } from '../../../core/readback'
 import { BlockedError } from '../../../core/result'
 import {
   defineHarness,
@@ -40,9 +41,15 @@ import { scriptLiteral } from '../../../rigs/pageScript'
  * imported then scored and imported whole, and the rally game, with a
  * season member, a league member and the home side's scorer to sign in as.
  *
- * - `pills`: the final and the in-progress game's pills offer Replay and
- *   Live.
- * - `replay`: the final game's replay from its pill: the controls, the
+ * - `hero-button`: the game hero's Live / Replay button. None on the game
+ *   that has not started; a pulsing red "Live" on the game in progress and a
+ *   green "Replay" on the final game, each centred as the hero's last row,
+ *   a section pill's height, with no Live or Replay pill and no inline live
+ *   label beside it, and a tap opens the replay; the home hero unchanged
+ *   (its live label, no button); an outsider's and a signed-out viewer's tap
+ *   opens the membership sheet (Request membership, Log in / Sign up), and
+ *   neither opens the replay by its address.
+ * - `replay`: the final game's replay from its hero's button: the controls, the
  *   pitch pacing (each pitch held for the server's pitch delay, which its
  *   health reports), the first home run, pause and play, the box score's
  *   pitchers, the X, and the imported game's own replay.
@@ -52,7 +59,7 @@ import { scriptLiteral } from '../../../rigs/pageScript'
  *   whose health says it has no narration. `no-announcer` is the opposite:
  *   with no speech, the volume button asks for no sentence, of the page or
  *   of the server.
- * - `live`: a season member follows the game in progress from its Live pill
+ * - `live`: a season member follows the game in progress from its hero's Live button
  *   while the scorer, in a second browser, plays on, through the viewer's
  *   pause and 30 s offline, then ends the game.
  * - `controls`, `board`: where the replay's controls, card, deck and box
@@ -100,11 +107,13 @@ const worldGame = (
     | 'importedGame'
     | 'rallyGame'
     | 'importedThenScoredGame'
+    | 'notStartedGame'
 ): string => run().world.ids[key]
 /** The world's people, by role. */
 const LEAGUE = 'league'
 const SEASON = 'season'
 const SCORER = 'scorer'
+const OUTSIDER = 'outsider'
 /** The phase the legacy proving runs called `after`: this checkout. */
 const PHASE: string = 'after'
 
@@ -323,38 +332,517 @@ async function openGame(m: Device, gameId: string): Promise<void> {
 
 /** The labels of the game page's section pills, in order. */
 async function pillLabels(m: Device): Promise<string[]> {
-  const result = await m.evalBrowserScript({
-    script: `
+  return await evalJson<string[]>(
+    m,
+    `
       const row = document.querySelector('[aria-label="Game sections"]');
       if (!row) throw new Error('No game section pills');
-      return JSON.stringify([...row.querySelectorAll('[role="tab"], [role="button"]')]
-        .map(node => node.textContent.trim()).filter(Boolean));
+      return [...row.querySelectorAll('[role="tab"], [role="button"]')]
+        .map(node => node.textContent.trim()).filter(Boolean);
     `
-  })
-  const text = JSON.stringify(result)
-  const match = /\[[^\]]*\]/.exec(text.replace(/\\"/g, '"'))
-  return match == null ? [] : (JSON.parse(match[0]) as string[])
+  )
 }
 
-async function pills(m: Device): Promise<void> {
-  const phase = PHASE
-  const wanted = ['final', 'live']
-  await signInWeb(m, LEAGUE)
-  for (const [name, gameId, label] of [
-    ['final', worldGame('finalGame'), 'Replay'],
-    ['live', worldGame('inProgressGame'), 'Live']
-  ] as const) {
-    if (!wanted.includes(name)) continue
-    await openGame(m, gameId)
-    const labels = await pillLabels(m)
-    console.log(`${name} pills: ${labels.join(', ')}`)
-    assert.ok(labels.length >= 2, `${name}: no pills read`)
-    if (phase === 'after')
-      assert.ok(labels.includes(label), `${name}: pills ${labels.join(', ')}`)
-    else
-      assert.ok(!labels.includes(label), `${name}: pills ${labels.join(', ')}`)
-    await shot(m, `game-pills-${name}-${phase}`)
+/** Asserts the game's section pills hold neither Live nor Replay. */
+async function noReplayPill(m: Device, what: string): Promise<string[]> {
+  const labels = await pillLabels(m)
+  assert.ok(labels.length >= 1, `${what}: no section pills read`)
+  for (const label of ['Live', 'Replay'])
+    assert.ok(!labels.includes(label), `${what}: pills ${labels.join(', ')}`)
+  return labels
+}
+
+interface Box {
+  top: number
+  bottom: number
+  left: number
+  right: number
+  height: number
+  width: number
+}
+
+/** The hero's Live / Replay button as the page draws it. */
+interface HeroRead {
+  label: string
+  background: string
+  color: string
+  face: Box
+  card: Box
+  actions: Box | null
+  pill: Box | null
+  inHero: boolean
+  lastRow: boolean
+  liveNow: boolean
+}
+
+/**
+ * The hero's Live / Replay button as the page draws it: its label, fill and
+ * label colour, the pill face's rectangle beside the card's, the actions
+ * row's and a "Game sections" pill's, and whether the hero still has its
+ * inline live label. Null with no button.
+ */
+async function heroButton(m: Device): Promise<HeroRead | null> {
+  return await evalJson<HeroRead | null>(
+    m,
+    `
+      const box = node => {
+        if (!node) return null;
+        const r = node.getBoundingClientRect();
+        return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, height: r.height, width: r.width };
+      };
+      const button = document.querySelector('[data-testid="game-hero-replay"]');
+      if (!button) return null;
+      const face = button.querySelector('[data-testid="settings-pill-tab"]');
+      const label = [...face.querySelectorAll('*')].find(node => node.children.length === 0 && node.textContent.trim() !== '');
+      const card = document.querySelector('[data-testid="event-hero"]');
+      const row = document.querySelector('[data-testid="game-hero-replay-row"]');
+      return {
+        label: button.textContent.trim(),
+        background: getComputedStyle(face).backgroundColor,
+        color: getComputedStyle(label).color,
+        face: box(face),
+        card: box(card),
+        actions: box(card && card.querySelector('[data-testid="game-hero-actions"]')),
+        pill: box(document.querySelector('[aria-label="Game sections"] [data-testid="settings-pill-tab"]')),
+        inHero: card != null && card.contains(button),
+        lastRow: card != null && row != null && card.lastElementChild === row,
+        liveNow: card != null && card.querySelector('[aria-label="Live now"]') != null
+      };
+    `
+  )
+}
+
+/** The theme's liveActionColor and replayActionColor (`src/app/theme/tsBallpark.ts`). */
+const HERO_FILL = { Live: 'rgb(210, 43, 43)', Replay: 'rgb(46, 125, 50)' }
+
+/**
+ * The hero's button reads `label` in its tone, white on the fill, centred
+ * in the card's last row, below its actions, a section pill's height, and
+ * the hero has no inline live label beside it. Answers what it read.
+ */
+async function heroButtonPlaced(
+  m: Device,
+  what: string,
+  label: 'Live' | 'Replay'
+): Promise<HeroRead> {
+  const read = await heroButton(m)
+  assert.ok(read != null, `${what}: no game-hero-replay`)
+  assert.equal(read.label, label, `${what}: label`)
+  assert.equal(read.background, HERO_FILL[label], `${what}: fill`)
+  assert.equal(read.color, 'rgb(255, 255, 255)', `${what}: label colour`)
+  assert.ok(read.inHero, `${what}: not in the hero`)
+  assert.ok(read.lastRow, `${what}: not the hero's last row`)
+  const centre = (read.face.left + read.face.right) / 2
+  const cardCentre = (read.card.left + read.card.right) / 2
+  assert.ok(
+    Math.abs(centre - cardCentre) <= 2,
+    `${what}: centre ${centre} against the card's ${cardCentre}`
+  )
+  assert.ok(read.face.bottom <= read.card.bottom, `${what}: below the card`)
+  if (read.actions != null)
+    assert.ok(
+      read.face.top >= read.actions.bottom,
+      `${what}: above the actions`
+    )
+  assert.ok(read.pill != null, `${what}: no section pill to compare`)
+  assert.ok(
+    Math.abs(read.face.height - read.pill.height) <= 0.5,
+    `${what}: height ${read.face.height} against a pill's ${read.pill.height}`
+  )
+  assert.ok(!read.liveNow, `${what}: an inline live label on the hero`)
+  return read
+}
+
+/**
+ * Opens the replay from the game hero's Live / Replay button, as a member
+ * comes to it: the section pills offer neither. It returns as the replay
+ * mounts, with no further look at the page: "Play ball!" shows for two
+ * seconds from then, and a caller reading it must have them. The hero
+ * button scenario checks the address the tap opened afterwards.
+ */
+async function tapHeroReplay(
+  m: Device,
+  label: 'Live' | 'Replay'
+): Promise<void> {
+  await m.assertVisible({ id: 'game-hero-replay', timeout: 20000 })
+  await noReplayPill(m, label)
+  const read = await heroButton(m)
+  assert.equal(read?.label, label, `the hero's button reads ${read?.label}`)
+  await m.tapOn({ id: 'game-hero-replay' })
+  await m.assertVisible({ id: 'game-replay', timeout: 20000 })
+}
+
+/** Opens the replay from the hero's button, and checks the address it opened. */
+async function tapHeroReplayAt(
+  m: Device,
+  gameId: string,
+  label: 'Live' | 'Replay'
+): Promise<string> {
+  await tapHeroReplay(m, label)
+  const path = await pathname(m)
+  assert.equal(path, `/games/${gameId}/replay`)
+  return path
+}
+
+/**
+ * Waits until the hero's button takes a tap: while the session is being
+ * restored it is drawn disabled, and a tap then does nothing.
+ */
+async function heroButtonEnabled(m: Device): Promise<void> {
+  await eventually(async () => {
+    const disabled = await evalJson<string | null>(
+      m,
+      `const button = document.querySelector('[data-testid="game-hero-replay"]'); return button == null ? 'missing' : (button.getAttribute('aria-disabled') ?? '')`
+    )
+    assert.ok(
+      disabled !== 'true' && disabled !== 'missing',
+      `the hero's button is ${disabled === 'missing' ? 'not drawn' : 'disabled'}`
+    )
+  }, 20000)
+}
+
+async function pathname(m: Device): Promise<string> {
+  return await evalJson<string>(m, 'return location.pathname')
+}
+
+/**
+ * The button's opacity every 100 ms for three seconds, read in the page:
+ * the pulse's own measure, not a wait.
+ */
+async function opacitySamples(m: Device): Promise<number[]> {
+  const result = (await m.evalBrowserScript({
+    script: `
+      return JSON.stringify(await new Promise(resolve => {
+        const samples = [];
+        const read = () => Number(getComputedStyle(document.querySelector('[data-testid="game-hero-replay"]').parentElement).opacity);
+        const timer = setInterval(() => {
+          samples.push(read());
+          if (samples.length >= 30) { clearInterval(timer); resolve(samples); }
+        }, 100);
+      }));
+    `
+  })) as { data?: unknown }
+  assert.equal(typeof result.data, 'string', 'no opacity samples')
+  return JSON.parse(result.data as string) as number[]
+}
+
+/**
+ * Waits until the membership sheet has stopped moving: it slides up over a
+ * fading scrim, and a picture of it mid-slide is no picture of it.
+ */
+async function sheetSettled(m: Device): Promise<void> {
+  let last = ''
+  await eventually(async () => {
+    const now = await evalJson<string>(
+      m,
+      `
+        const offer = [...document.querySelectorAll('*')].find(node => node.children.length === 0 && node.textContent.includes('to watch this game live or its replay'));
+        if (!offer) return '';
+        let node = offer, frame = [];
+        for (let i = 0; node && i < 8; i++, node = node.parentElement) {
+          const r = node.getBoundingClientRect();
+          frame.push(Math.round(r.top), getComputedStyle(node).opacity);
+        }
+        return frame.join(',');
+      `
+    )
+    const same = now !== '' && now === last
+    last = now
+    assert.ok(same, 'the membership sheet is still moving')
+  }, 10000)
+}
+
+/** The game page's date and time, which follow the world's seeding. */
+const HERO_MASK = [{ id: 'event-hero-date' }, { id: 'event-hero-time' }]
+
+/**
+ * A hero golden: the date and time masked, and `mask` beside them. The
+ * team emblems' and the account picture's colours follow the world's ids,
+ * fresh each run, and have no selector of their own to mask: together about
+ * 0.72% of a phone's window.
+ */
+const heroGolden = (
+  mask: Array<Record<string, unknown>> = []
+): {
+  mask: Array<Record<string, unknown>>
+  maxDifferingPercent: number
+  reason: string
+} => ({
+  mask: [...HERO_MASK, ...mask],
+  maxDifferingPercent: 0.9,
+  reason:
+    "the team emblems' and the account picture's colours follow the world's fresh ids"
+})
+
+/** The membership sheet's words for the live game and its replay. */
+const REPLAY_SHEET =
+  'You need to be a member of one of the teams to watch this game live or its replay.'
+
+/**
+ * The game hero's Live / Replay button, as members, a non-member and the
+ * signed out see it, at a phone's size:
+ *
+ * - the game that has not started: no button, and no Live or Replay pill;
+ * - the game in progress: a pulsing red "Live", white on its fill, centred
+ *   as the hero's last row, a section pill's height, with no inline live
+ *   label beside it; a tap opens its live replay;
+ * - the final game: a green "Replay", placed the same; a tap opens it;
+ * - home: the hero is the game in progress, the newest played game, with
+ *   its live label and no button, as before;
+ * - an outsider: the button, whose tap opens the membership sheet offering
+ *   Request membership, and the replay's address refused;
+ * - signed out: the button, whose tap opens the sheet offering Log in /
+ *   Sign up, and the replay's address asking for a sign-in.
+ */
+async function heroButtonScenario(): Promise<void> {
+  const { ctx } = run()
+  const log: string[] = ['# playback/replay-web/game-replay#hero-button']
+  const note = (line: string): void => {
+    log.push(line)
+    console.log(line)
   }
+  const describe = (what: string, read: HeroRead | null): void => {
+    note(
+      read == null
+        ? `${what}: no game-hero-replay`
+        : `${what}: label ${read.label}, fill ${read.background}, label colour ${read.color}, face ${JSON.stringify(read.face)}, card ${JSON.stringify(read.card)}, actions ${JSON.stringify(read.actions)}, section pill ${JSON.stringify(read.pill)}, last row ${read.lastRow}, inline live label ${read.liveNow}`
+    )
+  }
+  const notStarted = worldGame('notStartedGame')
+  const live = worldGame('inProgressGame')
+  const final = worldGame('finalGame')
+
+  const m = await attachWeb()
+  await m.openBrowser({ url: `${webOrigin()}/` })
+  await ctx.signIn(LEAGUE, m)
+
+  // 1. The game that has not started: no button, no Live or Replay pill.
+  await openGame(m, notStarted)
+  await ctx.checkpoint(
+    'game-not-started',
+    {
+      expect: [{ id: 'event-hero' }, { id: 'game-hero-replay', absent: true }],
+      readBack: async () => {
+        describe('not started', await heroButton(m))
+        note(
+          `not started: pills ${(await noReplayPill(m, 'not started')).join(', ')}`
+        )
+      },
+      // Its Info tab's map draws tiles from the network as they come.
+      golden: heroGolden([{ id: 'event-location-map' }])
+    },
+    m
+  )
+  await shot(m, 'game-notStarted-after')
+
+  // 2. The game in progress: the pulsing red Live button.
+  await openGame(m, live)
+  await ctx.checkpoint(
+    'game-live',
+    {
+      expect: [{ id: 'game-hero-replay' }, { text: 'Live' }],
+      readBack: async () => {
+        describe('live', await heroButtonPlaced(m, 'live', 'Live'))
+        note(`live: pills ${(await noReplayPill(m, 'live')).join(', ')}`)
+      },
+      // The button's opacity follows the pulse: its pixels are the samples'.
+      golden: heroGolden([{ id: 'game-hero-replay' }])
+    },
+    m
+  )
+  await shot(m, 'game-live-after')
+  let samples: number[] = []
+  const { file } = await recordScreen(
+    m,
+    artifactsDir(),
+    'game-live-pulse',
+    async () => {
+      samples = await opacitySamples(m)
+    }
+  )
+  renameSync(file, join(artifactsDir(), 'game-live-pulse-after.mp4'))
+  note(`live: opacity every 100 ms: ${samples.join(', ')}`)
+  assert.ok(
+    samples.some(value => value < 0.8),
+    'live: the button never dimmed'
+  )
+  assert.ok(
+    samples.some(value => value > 0.99),
+    'live: the button never came back to full'
+  )
+  note(`live: the tap opened ${await tapHeroReplayAt(m, live, 'Live')}`)
+
+  // 3. The final game: the green Replay button.
+  await openGame(m, final)
+  await ctx.checkpoint(
+    'game-final',
+    {
+      expect: [{ id: 'game-hero-replay' }, { text: 'Replay' }],
+      readBack: async () => {
+        describe('final', await heroButtonPlaced(m, 'final', 'Replay'))
+        note(`final: pills ${(await noReplayPill(m, 'final')).join(', ')}`)
+      },
+      golden: heroGolden()
+    },
+    m
+  )
+  await shot(m, 'game-final-after')
+  note(`final: the tap opened ${await tapHeroReplayAt(m, final, 'Replay')}`)
+
+  // 4. Home: the newest played game, the one in progress, as before: its
+  // inline live label, and no button.
+  await m.openBrowser({ url: `${webOrigin()}/` })
+  await ctx.checkpoint(
+    'home-hero',
+    {
+      expect: [{ text: 'Live now' }, { id: 'game-hero-replay', absent: true }],
+      readBack: async () => {
+        // The card under "Recent game" itself: the game in progress, its
+        // teams and score, with its inline live label and no button.
+        const game = await new TeamStationClient({
+          baseUrl: apiBase(),
+          token: await tokenFor(LEAGUE)
+        }).game(live)
+        const card = await evalJson<{
+          text: string
+          liveNow: boolean
+          button: boolean
+        } | null>(
+          m,
+          `
+            const header = [...document.querySelectorAll('*')].find(node => node.children.length === 0 && /^recent game$/i.test(node.textContent.trim()));
+            // Up to the section: the first ancestor that holds the card's own
+            // Box Score button, and so nothing of the next section.
+            let section = header;
+            while (section && !/Box Score/.test(section.textContent)) section = section.parentElement;
+            if (!section || section === document.body) return null;
+            return {
+              text: section.textContent,
+              liveNow: section.querySelector('[aria-label="Live now"]') != null,
+              button: section.querySelector('[data-testid="game-hero-replay"]') != null
+            };
+          `
+        )
+        assert.ok(card != null, 'home: no Recent game card')
+        note(
+          `home: the Recent game card reads ${game.awayTeamName} ${game.awayScore}, ${game.homeTeamName} ${game.homeScore}; inline live label ${card.liveNow}, button ${card.button}`
+        )
+        assert.ok(card.liveNow, 'home: no inline live label on the card')
+        assert.ok(!card.button, 'home: a Live / Replay button on the card')
+        for (const part of [
+          game.awayTeamName,
+          game.homeTeamName,
+          String(game.awayScore),
+          String(game.homeScore)
+        ])
+          assert.ok(
+            card.text.includes(part),
+            `home: the card does not show ${part}: ${card.text}`
+          )
+        assert.notEqual(
+          game.awayScore,
+          null,
+          'home: the live game has no score'
+        )
+      }
+    },
+    m
+  )
+  await shot(m, 'home-hero-after')
+  await closeWeb(m)
+
+  // 5. An outsider, in no team of the game's: the button opens the sheet.
+  const outsider = await attachWeb()
+  await outsider.openBrowser({ url: `${webOrigin()}/` })
+  await ctx.signIn(OUTSIDER, outsider)
+  await openGame(outsider, final)
+  const outsiderRead = await heroButton(outsider)
+  describe('outsider final', outsiderRead)
+  assert.equal(outsiderRead?.label, 'Replay', 'outsider: no Replay button')
+  await heroButtonEnabled(outsider)
+  await outsider.tapOn({ id: 'game-hero-replay' })
+  await outsider.assertVisible({ text: REPLAY_SHEET, timeout: 10000 })
+  await sheetSettled(outsider)
+  await ctx.checkpoint(
+    'membership-outsider',
+    {
+      expect: [
+        { text: REPLAY_SHEET },
+        { text: 'Request membership' },
+        { id: 'game-replay', absent: true }
+      ],
+      readBack: async () => {
+        assert.equal(await pathname(outsider), `/games/${final}`)
+      },
+      golden: heroGolden()
+    },
+    outsider
+  )
+  note('outsider: the replay sheet, offering Request membership')
+  await shot(outsider, 'membership-outsider-after')
+  // The replay's address by link: refused, the game shows.
+  await outsider.openBrowser({ url: `${webOrigin()}/games/${final}/replay` })
+  await ctx.checkpoint(
+    'replay-link-outsider',
+    {
+      expect: [{ text: 'Box score' }, { id: 'game-replay', absent: true }],
+      readBack: async () => {
+        assert.equal(await pathname(outsider), `/games/${final}`)
+      }
+    },
+    outsider
+  )
+  note('outsider: the replay by link refused, the game shown')
+  await closeWeb(outsider)
+
+  // 6. Signed out, a browser of its own: the button opens the sheet.
+  const out = await attachWeb()
+  await openGame(out, live)
+  const outRead = await heroButton(out)
+  describe('signed out live', outRead)
+  assert.equal(outRead?.label, 'Live', 'signed out: no Live button')
+  await heroButtonEnabled(out)
+  await out.tapOn({ id: 'game-hero-replay' })
+  await out.assertVisible({ text: REPLAY_SHEET, timeout: 10000 })
+  await sheetSettled(out)
+  await ctx.checkpoint(
+    'membership-signed-out',
+    {
+      expect: [
+        { text: REPLAY_SHEET },
+        { text: 'Log in / Sign up' },
+        { id: 'game-replay', absent: true }
+      ],
+      readBack: async () => {
+        assert.equal(await pathname(out), `/games/${live}`)
+      },
+      golden: heroGolden([{ id: 'game-hero-replay' }])
+    },
+    out
+  )
+  note('signed out: the replay sheet, offering Log in / Sign up')
+  await shot(out, 'membership-signedOut-after')
+
+  // 7. The replay's address, signed out: refused, it asks for a sign-in.
+  await out.openBrowser({ url: `${webOrigin()}/games/${final}/replay` })
+  await ctx.checkpoint(
+    'replay-link-signed-out',
+    {
+      expect: [
+        { text: 'Sign in to TeamStation' },
+        { id: 'game-replay', absent: true }
+      ]
+    },
+    out
+  )
+  note(
+    `signed out: the replay by link refused, sign-in shown at ${await pathname(out)}`
+  )
+
+  await writeFile(
+    join(artifactsDir(), 'hero-button-e2e.log'),
+    `${log.join('\n')}\n`
+  )
 }
 
 /** Waits until `ready` holds for the card's text, and returns it. */
@@ -399,15 +887,14 @@ async function finalSteps(): Promise<{
 async function replay(m: Device): Promise<void> {
   await signInWeb(m, LEAGUE)
   await openGame(m, worldGame('finalGame'))
-  assert.ok((await pillLabels(m)).includes('Replay'), 'no Replay pill')
-  await m.tapOn({ text: 'Replay' })
-  await m.assertVisible({ id: 'game-replay', timeout: 20000 })
+  await tapHeroReplay(m, 'Replay')
   // Read before anything else: "Play ball!" shows for two seconds.
   const opening = (await firstCard(m)).card
   assert.ok(
     opening.startsWith('Play ball!'),
     `the replay opens on Play ball!, not ${opening}`
   )
+  assert.equal(await pathname(m), `/games/${worldGame('finalGame')}/replay`)
   await m.assertVisible({ id: 'replay-exit' })
   await m.assertVisible({ id: 'replay-speaker' })
   await m.assertVisible({ id: 'replay-pause' })
@@ -560,18 +1047,11 @@ async function replay(m: Device): Promise<void> {
   const path = await evalJson<string>(m, 'return location.pathname')
   assert.equal(path, `/games/${worldGame('finalGame')}`)
 
-  // An imported game is given its records: its pill opens its replay, which
-  // steps through its pitches as the scored game's does.
+  // An imported game is given its records: its hero's button opens its
+  // replay, which steps through its pitches as the scored game's does.
   await openGame(m, worldGame('importedGame'))
-  assert.ok((await pillLabels(m)).includes('Replay'), 'imported has no Replay')
-  await m.openBrowser({
-    url: `${webOrigin()}/games/${worldGame('importedGame')}/replay`
-  })
+  await tapHeroReplayAt(m, worldGame('importedGame'), 'Replay')
   await m.assertVisible({ id: 'replay-pause', timeout: 20000 })
-  assert.equal(
-    await evalJson<string>(m, 'return location.pathname'),
-    `/games/${worldGame('importedGame')}/replay`
-  )
   await m.tapOn({ id: 'replay-exit' })
 }
 
@@ -1335,11 +1815,8 @@ async function live(): Promise<void> {
 
     await signInWeb(viewer, SEASON)
     await openGame(viewer, worldGame('inProgressGame'))
-    const labels = await pillLabels(viewer)
-    assert.ok(labels.includes('Live'), `pills ${labels.join(', ')}`)
-    await shot(viewer, 'game-pills-live-after')
-    await viewer.tapOn({ text: 'Live' })
-    await viewer.assertVisible({ id: 'game-replay', timeout: 20000 })
+    await shot(viewer, 'game-hero-live-after')
+    await tapHeroReplay(viewer, 'Live')
     recorder = startRecorder(viewer)
     await evalJson<boolean>(viewer, CARD_LOG)
     const opened = await cardUntil(
@@ -2134,12 +2611,11 @@ async function rewind(): Promise<void> {
     let words: Card | undefined
     for (let attempt = 1; words == null; attempt++) {
       assert.ok(attempt <= 4, 'R4: no tap came while the card said Play ball!')
-      // From the game page's pill, as a reader comes to it: the replay starts
-      // as it mounts, where a load of its own address spends the moment on
-      // loading the app.
+      // From the game hero's Replay button, as a reader comes to it: the
+      // replay starts as it mounts, where a load of its own address spends
+      // the moment on loading the app.
       await openGame(m, worldGame('finalGame'))
-      await m.tapOn({ text: 'Replay' })
-      await m.assertVisible({ id: 'game-replay', timeout: 20000 })
+      await tapHeroReplay(m, 'Replay')
       await evalJson<boolean>(m, CARD_LOG)
       // Pressed from the page as the card first says "Play ball!": its two
       // seconds are shorter than a driver's tap on a droplet. What a tap at
@@ -2831,7 +3307,16 @@ export default defineHarness({
   title:
     'A game replays and follows live in the browser: pacing, controls, rewind and crowd',
   kind: 'e2e',
-  covers: ['src/app/replay/**', 'src/common/replay/**', 'src/server/replay/**'],
+  covers: [
+    'src/app/replay/**',
+    'src/common/replay/**',
+    'src/server/replay/**',
+    'src/app/components/HeroReplayButton.tsx',
+    'src/app/components/GameHeroCard.tsx',
+    'src/app/screens/GameScreen.tsx',
+    'src/app/screens/gameTabs.ts',
+    'src/server/dev/fixtures/replayLeague.ts'
+  ],
   stack: 'isolated',
   fixtures: ['replay-league'],
   exclusive: false,
@@ -2859,9 +3344,7 @@ export default defineHarness({
     scenarios: ['live']
   },
   scenarios: {
-    pills: scenario(async () => {
-      await pills(await attachWeb())
-    }),
+    'hero-button': scenario(heroButtonScenario),
     replay: scenario(async () => {
       await replay(await attachWeb())
     }),

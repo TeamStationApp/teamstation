@@ -7,6 +7,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { Dimensions, Keyboard, Platform } from 'react-native'
 
 import { userIdOfGumbo } from '../../common/userId'
+import { fakeWindowSize } from '../../test/windowSize'
 import { ThemeProvider } from '../theme/ThemeContext'
 import type { PickedFile } from './chatFileTypes'
 import type { ChatHistoryHandle } from './chatHistoryListTypes'
@@ -14,7 +15,6 @@ import { ChatListScreen } from './ChatListScreen'
 import { ChatOverlayHost } from './ChatOverlayHost'
 import {
   chat,
-  measureChatTestViewport,
   member,
   message,
   settleChatMessageActions,
@@ -116,7 +116,7 @@ const wait = async (ms = 20): Promise<void> => {
 }
 
 async function render(element: React.ReactElement): Promise<void> {
-  restoreViewport ??= measureChatTestViewport()
+  restoreViewport ??= fakeWindowSize()
   if (root == null) {
     const host = document.createElement('div')
     document.body.append(host)

@@ -47475,7 +47475,12 @@
       "covers": [
         "src/app/replay/**",
         "src/common/replay/**",
-        "src/server/replay/**"
+        "src/server/replay/**",
+        "src/app/components/HeroReplayButton.tsx",
+        "src/app/components/GameHeroCard.tsx",
+        "src/app/screens/GameScreen.tsx",
+        "src/app/screens/gameTabs.ts",
+        "src/server/dev/fixtures/replayLeague.ts"
       ],
       "stack": "isolated",
       "fixtures": [
@@ -47523,7 +47528,12 @@
       "covers": [
         "src/app/replay/**",
         "src/common/replay/**",
-        "src/server/replay/**"
+        "src/server/replay/**",
+        "src/app/components/HeroReplayButton.tsx",
+        "src/app/components/GameHeroCard.tsx",
+        "src/app/screens/GameScreen.tsx",
+        "src/app/screens/gameTabs.ts",
+        "src/server/dev/fixtures/replayLeague.ts"
       ],
       "stack": "isolated",
       "fixtures": [
@@ -47571,7 +47581,65 @@
       "covers": [
         "src/app/replay/**",
         "src/common/replay/**",
-        "src/server/replay/**"
+        "src/server/replay/**",
+        "src/app/components/HeroReplayButton.tsx",
+        "src/app/components/GameHeroCard.tsx",
+        "src/app/screens/GameScreen.tsx",
+        "src/app/screens/gameTabs.ts",
+        "src/server/dev/fixtures/replayLeague.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "replay-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "video",
+              "gpu"
+            ],
+            "codecs": [
+              "aac"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "quarantine": {
+        "reason": "maestro-d#13: an offline network condition does not apply to a web page since maestro-d 3.2.0, so the scorer keeps writing while it should be offline",
+        "since": "2026-11-27",
+        "scenarios": [
+          "live"
+        ]
+      },
+      "spec": "playback/replay-web/game-replay",
+      "file": "e2e/tests/playback/replay-web/game-replay.e2e.ts"
+    },
+    {
+      "id": "playback/replay-web/game-replay#hero-button",
+      "title": "A game replays and follows live in the browser: pacing, controls, rewind and crowd",
+      "kind": "e2e",
+      "covers": [
+        "src/app/replay/**",
+        "src/common/replay/**",
+        "src/server/replay/**",
+        "src/app/components/HeroReplayButton.tsx",
+        "src/app/components/GameHeroCard.tsx",
+        "src/app/screens/GameScreen.tsx",
+        "src/app/screens/gameTabs.ts",
+        "src/server/dev/fixtures/replayLeague.ts"
       ],
       "stack": "isolated",
       "fixtures": [
@@ -47619,7 +47687,12 @@
       "covers": [
         "src/app/replay/**",
         "src/common/replay/**",
-        "src/server/replay/**"
+        "src/server/replay/**",
+        "src/app/components/HeroReplayButton.tsx",
+        "src/app/components/GameHeroCard.tsx",
+        "src/app/screens/GameScreen.tsx",
+        "src/app/screens/gameTabs.ts",
+        "src/server/dev/fixtures/replayLeague.ts"
       ],
       "stack": "isolated",
       "fixtures": [
@@ -47667,7 +47740,12 @@
       "covers": [
         "src/app/replay/**",
         "src/common/replay/**",
-        "src/server/replay/**"
+        "src/server/replay/**",
+        "src/app/components/HeroReplayButton.tsx",
+        "src/app/components/GameHeroCard.tsx",
+        "src/app/screens/GameScreen.tsx",
+        "src/app/screens/gameTabs.ts",
+        "src/server/dev/fixtures/replayLeague.ts"
       ],
       "stack": "isolated",
       "fixtures": [
@@ -47715,55 +47793,12 @@
       "covers": [
         "src/app/replay/**",
         "src/common/replay/**",
-        "src/server/replay/**"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "replay-league"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": [
-              "video",
-              "gpu"
-            ],
-            "codecs": [
-              "aac"
-            ]
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 12,
-      "guards": [],
-      "faults": [],
-      "manual": false,
-      "sendsNoMail": true,
-      "quarantine": {
-        "reason": "maestro-d#13: an offline network condition does not apply to a web page since maestro-d 3.2.0, so the scorer keeps writing while it should be offline",
-        "since": "2026-11-27",
-        "scenarios": [
-          "live"
-        ]
-      },
-      "spec": "playback/replay-web/game-replay",
-      "file": "e2e/tests/playback/replay-web/game-replay.e2e.ts"
-    },
-    {
-      "id": "playback/replay-web/game-replay#pills",
-      "title": "A game replays and follows live in the browser: pacing, controls, rewind and crowd",
-      "kind": "e2e",
-      "covers": [
-        "src/app/replay/**",
-        "src/common/replay/**",
-        "src/server/replay/**"
+        "src/server/replay/**",
+        "src/app/components/HeroReplayButton.tsx",
+        "src/app/components/GameHeroCard.tsx",
+        "src/app/screens/GameScreen.tsx",
+        "src/app/screens/gameTabs.ts",
+        "src/server/dev/fixtures/replayLeague.ts"
       ],
       "stack": "isolated",
       "fixtures": [
@@ -47811,7 +47846,12 @@
       "covers": [
         "src/app/replay/**",
         "src/common/replay/**",
-        "src/server/replay/**"
+        "src/server/replay/**",
+        "src/app/components/HeroReplayButton.tsx",
+        "src/app/components/GameHeroCard.tsx",
+        "src/app/screens/GameScreen.tsx",
+        "src/app/screens/gameTabs.ts",
+        "src/server/dev/fixtures/replayLeague.ts"
       ],
       "stack": "isolated",
       "fixtures": [
@@ -47859,7 +47899,12 @@
       "covers": [
         "src/app/replay/**",
         "src/common/replay/**",
-        "src/server/replay/**"
+        "src/server/replay/**",
+        "src/app/components/HeroReplayButton.tsx",
+        "src/app/components/GameHeroCard.tsx",
+        "src/app/screens/GameScreen.tsx",
+        "src/app/screens/gameTabs.ts",
+        "src/server/dev/fixtures/replayLeague.ts"
       ],
       "stack": "isolated",
       "fixtures": [
@@ -47907,7 +47952,12 @@
       "covers": [
         "src/app/replay/**",
         "src/common/replay/**",
-        "src/server/replay/**"
+        "src/server/replay/**",
+        "src/app/components/HeroReplayButton.tsx",
+        "src/app/components/GameHeroCard.tsx",
+        "src/app/screens/GameScreen.tsx",
+        "src/app/screens/gameTabs.ts",
+        "src/server/dev/fixtures/replayLeague.ts"
       ],
       "stack": "isolated",
       "fixtures": [
@@ -47955,7 +48005,12 @@
       "covers": [
         "src/app/replay/**",
         "src/common/replay/**",
-        "src/server/replay/**"
+        "src/server/replay/**",
+        "src/app/components/HeroReplayButton.tsx",
+        "src/app/components/GameHeroCard.tsx",
+        "src/app/screens/GameScreen.tsx",
+        "src/app/screens/gameTabs.ts",
+        "src/server/dev/fixtures/replayLeague.ts"
       ],
       "stack": "isolated",
       "fixtures": [
