@@ -47,3 +47,11 @@ export interface PagedListProps<T> {
    */
   onViewableKeys?: (keys: string[]) => void
 }
+
+/**
+ * Where a list's last line starts: its last row in a list of one column, the
+ * first cell of its last line in a grid of `columns`.
+ */
+export function lastLineStart(length: number, columns: number): number {
+  return length - (length % columns === 0 ? columns : length % columns)
+}

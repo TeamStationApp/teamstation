@@ -483,6 +483,55 @@ describe('a team’s schedule', function () {
     expect(rows()).deep.equals([])
     expect(document.body.textContent).includes('No games scheduled.')
   })
+
+  it('keeps Add Game a list gap below whatever an empty schedule shows', async function () {
+    const gapAboveAdd = (): string[] => {
+      const add = document.querySelector<HTMLElement>(
+        '[data-testid="add-game-button"]'
+      )!
+      const margins: string[] = []
+      for (
+        let node = add.parentElement;
+        node != null && margins.length < 4;
+        node = node.parentElement
+      )
+        margins.push(getComputedStyle(node).marginTop)
+      return margins
+    }
+    const gap = `${tsBallpark.rem(tsBallpark.spaceMdRem)}px`
+    const again = async (): Promise<void> => {
+      await act(async () => {
+        root?.unmount()
+      })
+      document.body.innerHTML = ''
+    }
+    // Nothing scheduled: the empty card, then Add Game a gap below it.
+    await mount('empty', 'schedule', fixtureClient('empty'), () => {})
+    expect(document.body.textContent).includes('No games scheduled.')
+    expect(gapAboveAdd(), 'under the empty card').to.include(gap)
+    await again()
+    // A failed read: Retry, then Add Game a gap below it.
+    const failing = Object.assign(fixtureClient('empty'), {
+      teamGamesPage: async () => {
+        throw new Error('offline')
+      }
+    })
+    await mount('empty', 'schedule', failing, () => {})
+    for (
+      let turn = 0;
+      turn < 50 &&
+      document.querySelector('[data-testid="paged-list-empty-failed"]') == null;
+      turn++
+    )
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 10))
+      })
+    expect(
+      document.querySelector('[data-testid="paged-list-empty-failed"]'),
+      'Retry'
+    ).not.equals(null)
+    expect(gapAboveAdd(), 'under Retry').to.include(gap)
+  })
 })
 
 describe('a team’s schedule, a page at a time', function () {

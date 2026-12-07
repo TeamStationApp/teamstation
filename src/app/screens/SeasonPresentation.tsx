@@ -55,7 +55,7 @@ import {
 import { ActionList } from '../components/ActionRow'
 import { ChoiceSheet } from '../components/ChoiceSheet'
 import { FollowButton } from '../components/FollowButton'
-import { listGap } from '../components/listGap'
+import { AfterRows, listGap } from '../components/listGap'
 import { PagedList } from '../components/PagedList'
 import { PagedListEmpty, PagedListEnd } from '../components/PagedListEnd'
 import { useSceneReveals } from '../components/sceneShown'
@@ -1209,14 +1209,9 @@ function SeasonGames(props: {
           <PagedListEnd list={list} />
           {/* A member's or visitor's season has no actions: `false`, not
               a footer, and no gap for one. */}
-          {footer != null &&
-            typeof footer !== 'boolean' &&
-            footer !== '' &&
-            (items.length > 0 ? (
-              <View style={styles.afterRows}>{footer}</View>
-            ) : (
-              footer
-            ))}
+          {footer != null && typeof footer !== 'boolean' && footer !== '' && (
+            <AfterRows gap={SCHEDULE_GAP}>{footer}</AfterRows>
+          )}
         </>
       }
       onEndReached={() => {
@@ -1396,7 +1391,5 @@ const getStyles = cacheStyles((theme: Theme) => ({
   videoCell: {
     paddingHorizontal: theme.rem(0.25),
     paddingTop: theme.rem(0.25)
-  },
-  // What follows the schedule keeps the schedule's gap from its last card.
-  afterRows: { marginTop: theme.rem(theme.spaceLgRem) }
+  }
 }))

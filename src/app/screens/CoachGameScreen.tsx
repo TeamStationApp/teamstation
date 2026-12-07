@@ -47,6 +47,7 @@ import { Button } from '../components/Button'
 import { ButtonIcon } from '../components/ButtonIcon'
 import { Modal } from '../components/Modal'
 import { type SuccessNotice, SuccessToast } from '../components/SuccessToast'
+import { edgeMarginRem } from '../layout/margins'
 import { lstrings, sprintf } from '../locales/strings'
 import type { Route } from '../navigation/routes'
 import { useInsets } from '../platform/safeArea'
@@ -1260,7 +1261,14 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
               onDirtyChange={setDirty}
               onHeldChange={onEditorHeld}
               renderBoxScore={() => (
-                <ScrollView testID="Coach box score">
+                // No page's end below the pane: its last line keeps the
+                // card margin a page keeps above the tab bar.
+                <ScrollView
+                  testID="Coach box score"
+                  contentContainerStyle={{
+                    paddingBottom: theme.rem(edgeMarginRem(theme, 'phone'))
+                  }}
+                >
                   <BoxScore
                     game={detail ?? opened.game}
                     box={box}

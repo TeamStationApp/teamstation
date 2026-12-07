@@ -1,7 +1,10 @@
 import React, { memo, useEffect, useRef } from 'react'
 import { View } from 'react-native'
 
-import type { PagedListProps } from '../app/components/pagedListProps'
+import {
+  lastLineStart,
+  type PagedListProps
+} from '../app/components/pagedListProps'
 import { usePageScroll } from '../app/components/pageScroll'
 import { usePageActive } from '../app/components/TabPages'
 
@@ -87,10 +90,7 @@ export function PagedList<T>(props: PagedListProps<T>): React.ReactElement {
   const { data, keyOf, renderItem, extraData, header, footer, empty } = props
   const Separator = props.separator
   // Where the rows' last line starts: one row in a list, a line in a grid.
-  const columns = props.numColumns ?? 1
-  const lastLine =
-    data.length -
-    (data.length % columns === 0 ? columns : data.length % columns)
+  const lastLine = lastLineStart(data.length, props.numColumns ?? 1)
   usePageScroll()
   const active = usePageActive()
   const entry = useRef<StandingList>({

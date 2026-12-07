@@ -4,17 +4,20 @@ import type {
   ViewabilityConfig
 } from '@legendapp/list/react-native'
 import {
+  type ComponentType,
   createElement,
   Fragment,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
-  useState
+  useState,
+  useSyncExternalStore
 } from 'react'
 import { useWindowDimensions } from 'react-native'
 
-import type { PagedListProps } from './pagedListProps'
+import { lastLineStart, type PagedListProps } from './pagedListProps'
 import type { PageScrollSource } from './pageScroll'
 import { usePageActive } from './TabPages'
 
@@ -36,6 +39,58 @@ const SHIFT_PX = 0.5
 // The scroller is the screen's, and knows nothing of a row resizing. What
 // anchoring it needs is the position keeper's.
 const NO_POSITION_KEEPING = { size: false, data: false }
+
+/**
+ * The keys of a grid's last line, for its cells' gaps to read: a page that
+ * lands or a row that leaves moves the last line, and only the gaps of the
+ * cells it passes draw again, never the cells. By key, not place: Legend List
+ * draws a cell again for a new item, not for a new place in the list.
+ */
+interface LastLine {
+  keys: ReadonlySet<string>
+  get: () => ReadonlySet<string>
+  subscribe: (heard: () => void) => () => void
+  /** Takes the last line's keys as committed, and tells the gaps if they moved. */
+  take: (keys: ReadonlySet<string>) => void
+}
+
+function lastLineOf(keys: ReadonlySet<string>): LastLine {
+  const listeners = new Set<() => void>()
+  const line: LastLine = {
+    keys,
+    get: () => line.keys,
+    subscribe: heard => {
+      listeners.add(heard)
+      return () => {
+        listeners.delete(heard)
+      }
+    },
+    take: next => {
+      if (
+        next.size === line.keys.size &&
+        [...next].every(key => line.keys.has(key))
+      )
+        return
+      line.keys = next
+      for (const heard of listeners) heard()
+    }
+  }
+  return line
+}
+
+/** A grid cell's gap below it, drawn while the cell is above the last line. */
+function GridCellGap<T>(props: {
+  line: LastLine
+  keyOf: (item: T) => string
+  gap: ComponentType<{ leadingItem: T }>
+  item: T
+}): React.ReactElement | null {
+  const { line, keyOf, gap, item } = props
+  const last = useSyncExternalStore(line.subscribe, line.get, line.get)
+  return last.has(keyOf(item))
+    ? null
+    : createElement(gap, { leadingItem: item })
+}
 
 /** A row is on screen when at least half of it is. */
 const VIEWABILITY: ViewabilityConfig = { itemVisiblePercentThreshold: 50 }
@@ -323,23 +378,29 @@ export function usePagedFollow<T>(
   // above it: there each cell above the last line keeps its gap below it,
   // and the last line ends the list. A phone's list is one column, and its
   // gap is between rows alone.
-  const gridGap = (numColumns ?? 1) > 1 ? props.separator : undefined
   const columns = numColumns ?? 1
-  const lastLine =
-    data.length -
-    (data.length % columns === 0 ? columns : data.length % columns)
+  const gridGap = columns > 1 ? props.separator : undefined
+  // Every cell is drawn the same way wherever the last line is, so a cell the
+  // last line passes keeps its element and only its gap draws again. The
+  // line is taken as each render commits; a cell drawn on the way reads the
+  // line as it stood and draws again if that has moved.
+  const lastKeys = (): ReadonlySet<string> =>
+    new Set(data.slice(lastLineStart(data.length, columns)).map(keyExtractor))
+  const lastLine = useRef<LastLine | null>(null)
+  lastLine.current ??= lastLineOf(lastKeys())
+  const line = lastLine.current
+  useLayoutEffect(() => {
+    line.take(lastKeys())
+  })
   // A mounted row is drawn again only for a new item or `extraData`: a list
-  // that turns into a grid, or back, or a grid whose last line moves as rows
-  // land, draws its rows again with their gaps. A list of one column keeps
-  // its rows as they are when rows land.
-  const gridLastLine = gridGap == null ? undefined : lastLine
+  // that turns into a grid, or back, draws its rows again with or without
+  // their gaps.
   const drawWith = useMemo(
-    () => ({ extraData, grid: gridGap != null, lastLine: gridLastLine }),
-    [extraData, gridGap, gridLastLine]
+    () => ({ extraData, grid: gridGap != null }),
+    [extraData, gridGap]
   )
   const window = useWindowDimensions()
-  const screenOfRows =
-    Math.ceil(window.height / estimatedItemSize) * (numColumns ?? 1)
+  const screenOfRows = Math.ceil(window.height / estimatedItemSize) * columns
 
   return {
     legend: {
@@ -351,13 +412,18 @@ export function usePagedFollow<T>(
       keyExtractor,
       renderItem: ({ item, index }) => {
         const row = renderItem(item, index)
-        return gridGap == null || row == null || index >= lastLine
+        return gridGap == null || row == null
           ? row
           : createElement(
               Fragment,
               null,
               row,
-              createElement(gridGap, { leadingItem: item })
+              createElement(GridCellGap<T>, {
+                line,
+                keyOf: keyExtractor,
+                gap: gridGap,
+                item
+              })
             )
       },
       alwaysRender: { top: screenOfRows, keys: alwaysRenderKeys },
