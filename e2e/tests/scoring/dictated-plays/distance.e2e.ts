@@ -258,7 +258,7 @@ export default defineHarness({
   title: 'Dictated balls and pitches land where the words put them',
   kind: 'e2e',
   covers: [
-    'src/app/scoring/dictatedDepth.ts',
+    'src/common/scoring/dictatedDepth.ts',
     'src/app/scoring/dictatedGeometry.ts',
     'src/app/scoring/scoringMachine.ts',
     'src/app/scoring/scoringPresentation.ts',

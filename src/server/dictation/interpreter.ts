@@ -13,6 +13,7 @@ import {
   withoutBlankPlayers
 } from '../../common/scoring/actions'
 import { baseOutWordsSaid } from '../../common/scoring/baseOutWords'
+import { unplacedCaughtFoul } from '../../common/scoring/caughtFoul'
 import {
   fieldingIds,
   TAGGED_IDS,
@@ -438,14 +439,9 @@ export const SENTENCE_RULES: ReadonlyArray<{
     // section, whose fouls all have a direction: the model gave the catch
     // one it made up (the left fielder credited), or sent the out as an
     // empty gameFlow override (e2e dictation E21, 3 of 7 runs).
-    said: transcript =>
-      /\bfoul\b/i.test(transcript) &&
-      /\b(?:pop ?outs?|popups?|pop(?:s|ped)? (?:up|out)|fl(?:y|ies|ied) out|caught|catch(?:es)?)\b/i.test(
-        transcript
-      ) &&
-      !/\b(?:left|right|center|centre|middle|line|side|shy|deep|shallow|past|warning|track|seats|stands|fence|wall|pitcher|catcher|baseman|shortstop|fielder)\b/i.test(
-        transcript
-      ),
+    // What places a caught foul, or names its fielder, is read as the app
+    // reads it (common/scoring/caughtFoul), so the two agree.
+    said: unplacedCaughtFoul,
     rule: `- A caught foul the scorer does not place (no part of the field, no base
   it came down near, no fielder) is ballInPlay with trajectory popup and no
   direction, depth or fielder, then result field_out with outBy catch and

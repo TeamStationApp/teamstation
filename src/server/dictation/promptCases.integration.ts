@@ -3,13 +3,13 @@ import { readFileSync } from 'node:fs'
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import { depthOf } from '../../app/scoring/dictatedDepth'
 import {
   type DictatedAction as ScoringAction,
   namesFieldersById,
   type ScoringAction as EngineAction,
   toolSchema
 } from '../../common/scoring/actions'
+import { depthOf } from '../../common/scoring/dictatedDepth'
 import { writtenTag } from '../../common/scoring/playerTags'
 import {
   type PlayerSaid,
