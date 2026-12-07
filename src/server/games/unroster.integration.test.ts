@@ -84,6 +84,8 @@ describe('atomic game availability', function () {
           'gam_empty',
           'gam_saved',
           'gam_pending',
+          'gam_walk',
+          'gam_hbp',
           'gam_final',
           'gam_cancelled'
         ].map(id => ({
@@ -530,6 +532,51 @@ describe('atomic game availability', function () {
     )
     expect(await row('gam_pending')).deep.equals(before)
   })
+  for (const [id, award, actions] of [
+    [
+      'gam_walk',
+      'walk',
+      Array.from({ length: 4 }, () => ({
+        type: 'pitch' as const,
+        call: 'B' as const
+      }))
+    ],
+    [
+      'gam_hbp',
+      'hit by pitch',
+      [{ type: 'result' as const, eventType: 'hit_by_pitch' as const }]
+    ]
+  ] as const)
+    it(`refuses a ${award} still waiting for its close, and saves nothing`, async () => {
+      const decided = score(fixture(), ...actions)
+      expect(decided.pending).not.equals(null)
+      await db
+        .updateTable('games')
+        .set({
+          currentPlay: currentDocumentOf(
+            decided,
+            decided.liveData.plays.currentPlay,
+            { setupBefore: setupOf(fixture()), actions: [...actions] }
+          )
+        })
+        .where('id', '=', id)
+        .execute()
+      const before = await row(id)
+      let failure: unknown
+      try {
+        await toggle(id, 9, false)
+      } catch (error) {
+        failure = error
+      }
+      expect(failure).property('code', 'conflict')
+      expect(failure).property('message', 'Finish the current play first')
+      // Neither the switch nor a close: the award waits for its scorer.
+      expect(await row(id)).deep.equals(before)
+      expect(await readPlays(db, id)).lengthOf(0)
+      const session = await open(id)
+      expect(session.playUnderWay).equals(true)
+      expect(session.actions).deep.equals(actions)
+    })
   it('rolls back the switch when persistence fails and refuses unreadable history', async () => {
     const before = await row('gam_saved')
     await sql`create function reject_test_lineup() returns trigger language plpgsql as $$ begin if new."currentPlay" is distinct from old."currentPlay" or new.pregame is distinct from old.pregame then raise exception 'Test lineup write refused'; end if; return new; end $$`.execute(

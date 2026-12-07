@@ -1108,7 +1108,8 @@ export class ScoringSession {
 
   /**
    * The last read was held while a play was under way: it named the players
-   * otherwise or reconciled the rosters, and nothing more (`reload`).
+   * otherwise, and nothing more (`reload`); it is read again for the names
+   * once the play is over. Rosters wait in `rostersHeld`.
    */
   get holdsRead(): boolean {
     return this.readHeld
@@ -1117,19 +1118,19 @@ export class ScoringSession {
   private readHeld = false
 
   /**
-   * Rosters waiting for the play under way to be over, which the sync that
-   * ends it reconciles from the rosters the device holds (`sync`), offline
-   * too. Set when a sync takes a read's rosters back with a play under way,
-   * and when `reload` holds a read mid-play; taking up a read whose own play
-   * is still under way keeps it (`adopt`).
+   * Rosters waiting for the play under way to be over, which whatever ends
+   * it (`apply`, `sync`, a rebase's replay) reconciles from the rosters the
+   * device holds, offline too (`reconcileHeld`). Set wherever a reconcile
+   * meets a play under way (`reconcileCurrent`: on opening, after an Undo or
+   * a sync's cut) and taken from a read that held its own (`reload`,
+   * `adopt`).
    */
   private rostersHeld = false
 
   /**
    * Whether `fresh`, a new read of this game, scored what this session did:
    * its log differs only in how it names the players (`actionWithoutNames`)
-   * and in the rosters a read adds at the end. Its game can differ more, as a
-   * roster put after a decided award closes the award, and its tags too,
+   * and in any roster a read added at its end. Its tags can differ too,
    * which wait for the play to be over with the rest.
    */
   private namesOrRostersOnly(fresh: ScoringSession): boolean {
@@ -1470,7 +1471,29 @@ export class ScoringSession {
    * is the action's time; the action plays at the time it is applied.
    */
   apply(action: ScoringAction, options: { time?: string } = {}): Applied {
-    return this.append(action, true, false, options.time)
+    const applied = this.append(action, true, false, options.time)
+    // Reconciled after the action its listeners were told of: they are told
+    // again, and the answer is the game with the rosters in.
+    if (applied.problems.length > 0 || !this.reconcileHeld()) return applied
+    this.notify()
+    return {
+      ...applied,
+      state: this.game,
+      play: this.game.liveData.plays.currentPlay
+    }
+  }
+
+  /**
+   * Rosters held for a play (`rostersHeld`) come in once it is over, from
+   * the rosters the device holds, offline too. A log replayed one action at
+   * a time over a read that held them (a kept or held log put back) can put
+   * them in after its close and before a roster of its own; the later one
+   * stands. Says whether a roster was put.
+   */
+  private reconcileHeld(): boolean {
+    if (!this.rostersHeld || this.playUnderWay) return false
+    this.rostersHeld = false
+    return this.reconcileCurrent()
   }
 
   /**
@@ -1548,14 +1571,24 @@ export class ScoringSession {
     return applied
   }
 
-  private reconcileCurrent(): void {
+  /** Says whether a roster was put. */
+  private reconcileCurrent(): boolean {
+    // A roster put after a decided play closes it, and a play whose result
+    // is still to come has no place for one: with a play under way the
+    // rosters wait for it to be over, so only its scorer's close, or a read
+    // of it, ends the play.
     const before = setupOf(this.game)
     const setup = this.options.reconcileSetup?.(before, this.game)
     if (setup == null || JSON.stringify(setup) === JSON.stringify(before))
-      return
+      return false
+    if (this.playUnderWay) {
+      this.rostersHeld = true
+      return false
+    }
     const action: ScoringAction = { type: 'lineup', kind: 'roster', setup }
-    if (this.append(action, false).problems.length === 0)
-      this.readActions.add(action)
+    if (this.append(action, false).problems.length > 0) return false
+    this.readActions.add(action)
+    return true
   }
 
   undo(authorship?: ScoringMutation): Applied {
@@ -1583,6 +1616,8 @@ export class ScoringSession {
     }
     this.settle(this.cut(length - 1))
     this.rebuild()
+    // Held again if the Undo leaves a play open (`reconcileCurrent`).
+    this.rostersHeld = false
     this.reconcileCurrent()
     if (this.blocked && this.attemptedSave != null)
       this.attemptedSave.unknownFailures = 0
@@ -1695,11 +1730,8 @@ export class ScoringSession {
       // with a play taken back into open, they wait for it to be over, since
       // a roster put after a decided award closes it. The device holds the
       // rosters, so the sync that ends the play reconciles them, offline too.
-      if (this.playUnderWay) this.rostersHeld ||= cutsRead
-      else if (cutsRead || this.rostersHeld) {
-        this.rostersHeld = false
-        this.reconcileCurrent()
-      }
+      this.rostersHeld ||= cutsRead
+      this.reconcileHeld()
       return []
     } finally {
       this.holding = false
@@ -1813,12 +1845,11 @@ export class ScoringSession {
    * The optional guard also protects UI input not yet
    * represented by a pending save. Says whether the game changed.
    *
-   * A read that only names the players otherwise, or reconciles the team
-   * rosters, is held while a play is under way (`holdsRead`): taken up, it
-   * would start the scorer's play again from the read, and a roster put
-   * after a decided award closes the award. Its rosters are reconciled from
-   * the device's own once the play is over (`rostersHeld`); only the names
-   * the read gives wait for it to be read again then.
+   * A read that only names the players otherwise is held while a play is
+   * under way (`holdsRead`): taken up, it would start the scorer's play
+   * again from the read. Read with a play under way, its rosters wait too,
+   * as the read held them (`rostersHeld`), and come in from the device's
+   * own once the play is over; the names wait for the next read.
    */
   async reload(canAdopt: () => boolean = () => true): Promise<boolean> {
     const idle = (): boolean =>
@@ -1869,6 +1900,8 @@ export class ScoringSession {
     const swapMoved = fresh.readSwap !== this.readSwap
     this.readSwap = fresh.readSwap
     this.readHeld = false
+    // Rosters the read holds for its play under way, as this device does.
+    this.rostersHeld ||= fresh.rostersHeld
     if (
       fresh.refusal === this.refusal &&
       JSON.stringify(fresh.log) === JSON.stringify(this.log) &&
@@ -1880,9 +1913,6 @@ export class ScoringSession {
     }
     if (this.playUnderWay && this.namesOrRostersOnly(fresh)) {
       this.readHeld = true
-      // The device holds the rosters it read: the sync that ends the play
-      // reconciles them, offline too. Names need the server's read.
-      this.rostersHeld = true
       if (swapMoved || authorshipMoved) this.notify()
       return false
     }
@@ -1893,11 +1923,11 @@ export class ScoringSession {
 
   /** Takes up everything `fresh`, a new read of the same game, holds. */
   private adopt(fresh: ScoringSession): void {
-    // A read reconciles the rosters as it opens, a ball in play awaiting its
-    // result included, so none known reaches here still owing them. Kept
-    // while its play is under way all the same, as a guard: the sync that
-    // ends the play reconciles nothing a second time.
-    if (!fresh.playUnderWay) this.rostersHeld = false
+    // A read at rest reconciled the rosters as it opened; one with a play
+    // under way holds them for it, as this session may already (`reload`,
+    // `rebase`).
+    this.rostersHeld =
+      fresh.playUnderWay && (this.rostersHeld || fresh.rostersHeld)
     this.acceptedPicture = reusedActions(
       this.acceptedPicture,
       fresh.acceptedPicture
@@ -2360,6 +2390,8 @@ export class ScoringSession {
       swapped ||
       (ordered && !oursWins) ||
       (ownMutation == null && !replayedOwnScoring)
+    // The replay may have ended a play the read held rosters for.
+    this.reconcileHeld()
     this.rebaseCount++
     this.isOffline = false
     this.retryMs = FIRST_RETRY_MS

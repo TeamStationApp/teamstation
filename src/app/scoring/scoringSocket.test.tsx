@@ -1108,7 +1108,7 @@ describe('the scoring screen on the game socket', function () {
       await session().flush()
       rosters.value = grownRosters()
       await changes.plays()
-      expect(session().holdsRead).equals(true)
+      expect(session().state.gameData.players[30]).equals(undefined)
       // The network drops before the walk closes. The walk closes by itself
       // offline, and the coach's player comes in from the rosters the device
       // holds.
@@ -2060,7 +2060,7 @@ describe('the scoring screen on the game socket', function () {
     expect(scored.session().playUnderWay).equals(true)
     rosters.value = grownRosters()
     await scored.changes.plays()
-    expect(scored.session().holdsRead).equals(true)
+    expect(scored.session().state.gameData.players[30]).equals(undefined)
     return { ...scored, rosters }
   }
   const walked: ScoringAction[] = [
@@ -2073,7 +2073,7 @@ describe('the scoring screen on the game socket', function () {
   const scoredOf = (actions: readonly ScoringAction[]): ScoringAction[] =>
     actions.filter(action => action.type !== 'lineup')
 
-  it('closes its own walk by itself when a read during it only reconciles the rosters, then reads it again', async function () {
+  it('closes its own walk by itself when a read during it only reconciles the rosters, then brings the coach’s player in', async function () {
     const { session, reloads, other } = await walkWithReadHeld()
     // Held, the read changes nothing on the screen, and nothing reads again
     // while the walk is under way.
@@ -2084,13 +2084,31 @@ describe('the scoring screen on the game socket', function () {
     await finishMoves()
     await session().flush()
     await settle()
-    // The walk's close read the game again: the coach's player arrives.
-    expect(reloads).length(read + 1)
+    // The walk's close brings the coach's player in, with no further read.
+    expect(reloads).length(read)
     expect(session().holdsRead).equals(false)
     expect(scoredOf(session().actions)).deep.equals(walked)
     expect(shown('Undo Ball')).equals(true)
     expect(session().state.gameData.players[30]?.fullName).equals('Player 30')
     expect(scoredOf((await other()).actions)).deep.equals(walked)
+  })
+
+  it('brings the coach’s player in before the next pitch when its walk closes by itself, so he can bat next', async function () {
+    const { session } = await walkWithReadHeld()
+    // The correction window runs out: the walk closes on its own, and that
+    // close is saved by itself.
+    await finishMoves()
+    await session().flush()
+    await settle()
+    expect(session().state.gameData.players[30]?.fullName).equals('Player 30')
+    await click('Ball')
+    await settle()
+    await session().flush()
+    const kinds = session().actions.map(action =>
+      action.type === 'lineup' ? `lineup:${action.kind}` : action.type
+    )
+    // The roster stands between the walk's close and the next pitch.
+    expect(kinds.slice(-3)).deep.equals(['gameFlow', 'lineup:roster', 'pitch'])
   })
 
   it('takes up another scorer’s plays read during its own walk, as any read', async function () {
@@ -2117,23 +2135,22 @@ describe('the scoring screen on the game socket', function () {
     await reopen()
     await settle()
     await finishMoves()
-    // Opened again, the game reads in the coach's player; the walk is over
-    // and none of its balls is lost.
-    expect(session().playUnderWay).equals(false)
-    expect(session().holdsRead).equals(false)
-    expect(session().state.gameData.players[30]?.fullName).equals('Player 30')
-    expect(scoredOf(session().actions).slice(0, 4)).deep.equals(
-      walked.slice(0, 4)
-    )
+    // Opened again, the walk is the scorer's still: the reconciled rosters
+    // never close it, though the screen draws it over.
+    expect(session().playUnderWay).equals(true)
+    expect(scoredOf(session().actions)).deep.equals(walked.slice(0, 4))
+    expect(session().state.gameData.players[30]).equals(undefined)
     expect(document.body.textContent).includes('0 balls 0 strikes')
-    // And scoring goes on from it, to the server.
+    // The scorer's next pitch saves the walk's close, and the coach's player
+    // comes in with it.
     await click('Ball')
     await settle()
     await session().flush()
+    await settle()
+    expect(session().playUnderWay).equals(false)
+    expect(session().state.gameData.players[30]?.fullName).equals('Player 30')
     const saved = scoredOf((await other()).actions)
-    expect(saved.slice(0, 4)).deep.equals(walked.slice(0, 4))
-    expect(saved.at(-1)).deep.equals({ type: 'pitch', call: 'B' })
-    expect(saved).length.greaterThan(4)
+    expect(saved).deep.equals([...walked, { type: 'pitch', call: 'B' }])
   })
 
   it('keeps its walk and the coach’s player when the network drops during the walk', async function () {
@@ -2225,7 +2242,7 @@ describe('the scoring screen on the game socket', function () {
     await changes.plays()
     await settle()
     await session().flush()
-    expect(session().holdsRead).equals(true)
+    expect(session().state.gameData.players[30]).equals(undefined)
     expect(posts).deep.equals([])
     expect(shown('Finish at-bat')).equals(true)
     // The other scorer finishes it; that read brings the coach's player too.
@@ -2241,6 +2258,53 @@ describe('the scoring screen on the game socket', function () {
       session().actions.filter(action => action.type !== 'lineup')
     ).deep.equals([
       { type: 'result', eventType: 'hit_by_pitch' },
+      { type: 'gameFlow', kind: 'closePlay' }
+    ])
+  })
+
+  it('keeps its walk its own when another device opens the game after a coach’s roster change', async function () {
+    const rosters = {
+      value: { away: scoringRoster(1), home: scoringRoster(10) }
+    }
+    const { other, session, store } = await scoring({ rosters })
+    // The fourth ball saved, the walk not yet closed.
+    for (let pitch = 1; pitch <= 4; pitch++) {
+      await click('Ball')
+      if (pitch < 4) await settle()
+    }
+    await session().flush()
+    expect(session().playUnderWay).equals(true)
+    const posts: SaveChange[] = []
+    const save = store.save.bind(store)
+    store.save = async (id, change) => {
+      posts.push(change)
+      return await save(id, change)
+    }
+    // A coach adds a bench player; another device opens the game and saves
+    // what it holds.
+    rosters.value = grownRosters()
+    const opened = await other()
+    expect(opened.playUnderWay).equals(true)
+    await opened.flush()
+    expect(posts).deep.equals([])
+    // The walk is still the scorer's to close.
+    const server = await other()
+    expect(server.playUnderWay).equals(true)
+    store.save = save
+    // The walk closes by itself, as the scorer's own award does.
+    expect(shown('Finish at-bat')).equals(false)
+    await finishMoves()
+    await settle()
+    await session().flush()
+    await settle()
+    expect(session().playUnderWay).equals(false)
+    expect(
+      (await other()).actions.filter(action => action.type !== 'lineup')
+    ).deep.equals([
+      { type: 'pitch', call: 'B' },
+      { type: 'pitch', call: 'B' },
+      { type: 'pitch', call: 'B' },
+      { type: 'pitch', call: 'B' },
       { type: 'gameFlow', kind: 'closePlay' }
     ])
   })
