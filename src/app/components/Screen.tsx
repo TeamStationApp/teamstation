@@ -96,8 +96,17 @@ export interface ScreenBottomAt {
   banner?: number
 }
 
-/** How far above the window's bottom a phone's floating bar's top stands. */
-function barTop(at: ScreenBottomAt): number {
+/** What the floating bar's top depends on. */
+export type FloatingBarAt = Pick<
+  ScreenBottomAt,
+  'theme' | 'platform' | 'insetBottom' | 'navigationHeight' | 'banner'
+>
+
+/**
+ * How far above the window's bottom a phone's floating bar's top stands: the
+ * page's end and every control that floats over the page stand from it.
+ */
+export function floatingBarTop(at: FloatingBarAt): number {
   const { theme, platform, insetBottom, navigationHeight, banner = 0 } = at
   return navBarTop(
     platform,
@@ -118,7 +127,7 @@ function barTop(at: ScreenBottomAt): number {
 export function screenBottomFor(at: ScreenBottomAt): number {
   const { theme, breakpoint, banner = 0 } = at
   if (breakpoint !== 'phone') return theme.rem(theme.spaceLgRem) + banner
-  return barTop(at) + theme.rem(edgeMarginRem(theme, 'phone'))
+  return floatingBarTop(at) + theme.rem(edgeMarginRem(theme, 'phone'))
 }
 
 /**
@@ -128,7 +137,7 @@ export function screenBottomFor(at: ScreenBottomAt): number {
  */
 export function dockBottomFor(at: ScreenBottomAt): number {
   if (at.breakpoint !== 'phone') return screenBottomFor(at)
-  return barTop(at) + at.theme.rem(2)
+  return floatingBarTop(at) + at.theme.rem(2)
 }
 
 function useScreenBottomAt(): ScreenBottomAt {

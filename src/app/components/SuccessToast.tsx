@@ -3,9 +3,8 @@ import { Animated, Platform, Text, View } from 'react-native'
 
 import { useInsets } from '../platform/safeArea'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
-import { FLOATING_BOTTOM_REM, FLOATING_HEIGHT_REM } from './AppNav'
 import { GlassView } from './GlassView'
-import { navBarTop } from './navClearance'
+import { floatingBarTop } from './Screen'
 import { useBreakpoint } from './useBreakpoint'
 
 export interface SuccessNotice {
@@ -60,13 +59,13 @@ export function SuccessToast({
         {
           opacity,
           bottom: phone
-            ? navBarTop(
-                Platform.OS,
-                navigationHeight ?? theme.rem(FLOATING_HEIGHT_REM),
-                theme.rem(FLOATING_BOTTOM_REM),
-                insets.bottom,
-                bannerHeight
-              ) + theme.rem(1)
+            ? floatingBarTop({
+                theme,
+                platform: Platform.OS,
+                insetBottom: insets.bottom,
+                navigationHeight,
+                banner: bannerHeight
+              }) + theme.rem(1)
             : insets.bottom + bannerHeight + theme.rem(2)
         }
       ]}

@@ -5,7 +5,7 @@ import { edgeMarginRem } from '../layout/margins'
 import { tsBallpark as theme } from '../theme/tsBallpark'
 import { FLOATING_BOTTOM_REM, FLOATING_HEIGHT_REM } from './AppNav'
 import { navBarTop } from './navClearance'
-import { dockBottomFor, screenBottomFor } from './Screen'
+import { dockBottomFor, floatingBarTop, screenBottomFor } from './Screen'
 
 const inset = 34
 const edge = theme.rem(edgeMarginRem(theme, 'phone'))
@@ -74,5 +74,18 @@ describe('the space under a page', function () {
         insetBottom: 0
       })
     ).equals(theme.rem(theme.spaceLgRem))
+  })
+
+  it('reads the bar’s top from one place, for the page and the toast', function () {
+    for (const platform of ['ios', 'android', 'web']) {
+      const at = { theme, platform, insetBottom: inset }
+      expect(floatingBarTop(at), platform).equals(bar(platform))
+      expect(floatingBarTop({ ...at, banner: 40 }), platform).equals(
+        bar(platform, 40)
+      )
+      expect(floatingBarTop({ ...at, navigationHeight: 70 }), platform).equals(
+        bar(platform, 0, 70)
+      )
+    }
   })
 })
