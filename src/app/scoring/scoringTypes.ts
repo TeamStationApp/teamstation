@@ -417,7 +417,11 @@ export type ScoringEvent =
       readOnly?: boolean
       /**
        * The log is the screen's own with only a read's reconciled rosters
-       * after it: what was scored here, and its Undo, stand.
+       * after it: what was scored here, and its Undo, stand. Its history's
+       * games (`checkpoints`) were made from the screen's own log, so a step
+       * Undo goes back to draws the players by the names the scorer wrote,
+       * not the read's form of them, until a read is taken up again; the log
+       * Undo leaves, which is what the session saves, holds the read's form.
        */
       keepHistory?: boolean
     }

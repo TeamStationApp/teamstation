@@ -585,6 +585,146 @@ describe('a scoring session', function () {
       expect(session.scoredActions).deep.equals(session.actions)
       expect(rosterActions(session)).equals(1)
     })
+
+    it('holds the read while a play is under way, and takes it up once it is over', async () => {
+      const { session, grow } = await reconciling()
+      const award: ScoringAction = { type: 'result', eventType: 'hit_by_pitch' }
+      expect(session.apply(award).problems).deep.equals([])
+      await session.flush()
+      expect(session.playUnderWay).equals(true)
+      grow()
+      // Put after the award, the read's roster would close it.
+      expect(await session.reload()).equals(false)
+      expect(session.holdsRead).equals(true)
+      expect(session.playUnderWay).equals(true)
+      expect(rosterActions(session)).equals(0)
+      session.apply({ type: 'gameFlow', kind: 'closePlay' })
+      await session.flush()
+      expect(session.playUnderWay).equals(false)
+      expect(await session.reload()).equals(true)
+      expect(session.holdsRead).equals(false)
+      expect(session.scoredActions).deep.equals([
+        award,
+        { type: 'gameFlow', kind: 'closePlay' }
+      ])
+      expect(session.state.gameData.players[9001]?.fullName).equals(
+        'Bench Player'
+      )
+    })
+
+    it('leaves a play a screen takes back into open, and reconciles the rosters again once it is over, offline too', async () => {
+      const store = new FakeStore()
+      const { session, grow } = await reconciling(store)
+      const award: ScoringAction = { type: 'result', eventType: 'hit_by_pitch' }
+      const close: ScoringAction = { type: 'gameFlow', kind: 'closePlay' }
+      session.apply(award)
+      session.apply(close)
+      await session.flush()
+      grow()
+      expect(await session.reload()).equals(true)
+      expect(rosterActions(session)).equals(1)
+      // Offline from here: every read fails.
+      store.load = async () => {
+        throw new Error('Temporary connection loss')
+      }
+      // The screen's Undo takes the close back: the award waits for it again,
+      // and a roster put after it now would close it.
+      expect(session.sync([award])).deep.equals([])
+      expect(session.playUnderWay).equals(true)
+      expect(rosterActions(session)).equals(0)
+      // The close ends the play, and the rosters the device holds are
+      // reconciled again with no read.
+      expect(session.sync([award, close])).deep.equals([])
+      expect(session.playUnderWay).equals(false)
+      expect(rosterActions(session)).equals(1)
+      expect(session.holdsRead).equals(false)
+      expect(session.scoredActions).deep.equals([award, close])
+      expect(session.state.gameData.players[9001]?.fullName).equals(
+        'Bench Player'
+      )
+    })
+
+    it('reconciles a roster read it held mid-play once the play is over, offline too', async () => {
+      const store = new FakeStore()
+      const { session, grow } = await reconciling(store)
+      const award: ScoringAction = { type: 'result', eventType: 'hit_by_pitch' }
+      session.apply(award)
+      await session.flush()
+      grow()
+      expect(await session.reload()).equals(false)
+      expect(session.holdsRead).equals(true)
+      // Offline before the close: no read can bring the roster.
+      store.load = async () => {
+        throw new Error('Temporary connection loss')
+      }
+      expect(
+        session.sync([award, { type: 'gameFlow', kind: 'closePlay' }])
+      ).deep.equals([])
+      expect(session.playUnderWay).equals(false)
+      expect(rosterActions(session)).equals(1)
+      expect(session.state.gameData.players[9001]?.fullName).equals(
+        'Bench Player'
+      )
+    })
+
+    it('keeps rosters it holds for a play when it takes up another scorer’s play still under way', async () => {
+      const store = new FakeStore()
+      const { session, grow } = await reconciling(store)
+      const award: ScoringAction = { type: 'result', eventType: 'hit_by_pitch' }
+      const close: ScoringAction = { type: 'gameFlow', kind: 'closePlay' }
+      session.apply(award)
+      session.apply(close)
+      await session.flush()
+      grow()
+      expect(await session.reload()).equals(true)
+      // The screen takes the close back: the rosters wait for the award.
+      expect(session.sync([award])).deep.equals([])
+      await session.flush()
+      expect(rosterActions(session)).equals(0)
+      // Another scorer replaces the award with a ball in play, its result
+      // still to come: read in, the play is still under way, and the read
+      // reconciled the rosters as it opened.
+      const peer = await ScoringSession.open(
+        store,
+        'g1',
+        context,
+        new Clock().options
+      )
+      expect(peer.undo().problems).deep.equals([])
+      peer.apply({ type: 'ballInPlay', contact: 'swing' })
+      await peer.flush()
+      expect(await session.reload()).equals(true)
+      expect(session.playUnderWay).equals(true)
+      // Once the play is over, the rosters stand, once.
+      expect(
+        session.sync([
+          { type: 'ballInPlay', contact: 'swing' },
+          { type: 'result', eventType: 'single' },
+          close
+        ])
+      ).deep.equals([])
+      expect(session.playUnderWay).equals(false)
+      expect(rosterActions(session)).equals(1)
+      expect(session.state.gameData.players[9001]?.fullName).equals(
+        'Bench Player'
+      )
+    })
+
+    it('keeps the read’s roster when a screen takes back its own play by sync', async () => {
+      const { session, grow } = await reconciling()
+      expect(session.apply(ball).problems).deep.equals([])
+      await session.flush()
+      grow()
+      expect(await session.reload()).equals(true)
+      // The screen's Undo hands back its log before the Ball, which ends
+      // before the roster the read added after it.
+      expect(session.sync([])).deep.equals([])
+      expect(session.scoredActions).deep.equals([])
+      expect(rosterActions(session)).equals(1)
+      expect(session.state.gameData.players[9001]?.fullName).equals(
+        'Bench Player'
+      )
+    })
   })
 
   it('posts nothing when a player is renamed between its load and its save', async () => {

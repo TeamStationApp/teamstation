@@ -48,7 +48,7 @@ import { startingSetup, teamsOf } from './developmentSession'
 import { gameFixture } from './isUnscoredGame.test'
 import type { GameChanges } from './rosterLive'
 import { ScoringFollow } from './scoringFollow'
-import { sameActions, sameActionsExactly, ScoringScreen } from './ScoringScreen'
+import { isRefreshedLog, sameActions, ScoringScreen } from './ScoringScreen'
 import { memoryStore, type ScoringSource } from './scoringSource'
 
 /** The app's game socket, as the screen hears it: the test says what arrives. */
@@ -338,6 +338,8 @@ async function scoring(
   /** Whether each of those reloads took up a game that had changed. */
   adopted: boolean[]
   digest: { value: string }
+  /** Leaves the scoring screen and opens it again, as a scorer coming back. */
+  reopen: () => Promise<void>
 }> {
   const store = memoryStore()
   // A server that keeps a digest of the lineups, as the real one does, and
@@ -453,25 +455,28 @@ async function scoring(
   }
   const changes = new FakeChanges()
   HTMLCanvasElement.prototype.getContext = (() => null) as typeof getContext
-  const node = document.createElement('div')
-  document.body.appendChild(node)
-  root = createRoot(node)
-  await act(async () => {
-    root?.render(
-      <ThemeProvider>
-        <ScoringScreen
-          client={client}
-          gameId="g1"
-          userId="scorer"
-          onExit={() => undefined}
-          source={source}
-          socket={changes}
-        />
-      </ThemeProvider>
-    )
-  })
-  await settle()
-  if (shown('OK')) await click('OK')
+  const render = async (): Promise<void> => {
+    const node = document.createElement('div')
+    document.body.appendChild(node)
+    root = createRoot(node)
+    await act(async () => {
+      root?.render(
+        <ThemeProvider>
+          <ScoringScreen
+            client={client}
+            gameId="g1"
+            userId="scorer"
+            onExit={() => undefined}
+            source={source}
+            socket={changes}
+          />
+        </ThemeProvider>
+      )
+    })
+    await settle()
+    if (shown('OK')) await click('OK')
+  }
+  await render()
   return {
     inningReads,
     changes,
@@ -480,7 +485,11 @@ async function scoring(
     session: () => opened!,
     reloads,
     adopted,
-    digest
+    digest,
+    reopen: async () => {
+      await unmount()
+      await render()
+    }
   }
 }
 
@@ -496,9 +505,12 @@ describe('comparing logs', function () {
     const read = cleanAction(JSON.parse(JSON.stringify(tapped)))
     if (!('action' in read)) throw new Error(read.problem.message)
     expect(JSON.stringify(read.action)).not.equals(JSON.stringify(tapped))
-    expect(sameActions([tapped], [read.action])).equals(true)
-    expect(sameActions([tapped], [{ ...tapped, base: '3B' }])).equals(false)
-    expect(sameActions([tapped], [])).equals(false)
+    expect(sameActions([tapped], [read.action], 'ignored')).equals(true)
+    expect(sameActions([tapped], [read.action], 'exact')).equals(true)
+    expect(
+      sameActions([tapped], [{ ...tapped, base: '3B' }], 'ignored')
+    ).equals(false)
+    expect(sameActions([tapped], [], 'ignored')).equals(false)
   })
 
   it('finds a roster read back with its players named by first and last name the same', function () {
@@ -532,10 +544,10 @@ describe('comparing logs', function () {
         }
       }
     }
-    expect(sameActions([written], [read])).equals(true)
+    expect(sameActions([written], [read], 'ignored')).equals(true)
     // Compared exactly, the names' forms differ: the screen takes the read's.
-    expect(sameActionsExactly([written], [read])).equals(false)
-    expect(sameActionsExactly([written], [written])).equals(true)
+    expect(sameActions([written], [read], 'exact')).equals(false)
+    expect(sameActions([written], [written], 'exact')).equals(true)
     // Another player in his place is another roster.
     const other: ScoringAction = {
       type: 'lineup',
@@ -545,7 +557,39 @@ describe('comparing logs', function () {
         players: { ...setup.players, [id]: { ...player, id: 999_999 } }
       }
     }
-    expect(sameActions([written], [other])).equals(false)
+    expect(sameActions([written], [other], 'ignored')).equals(false)
+    // The screen syncs a log that names its players otherwise than the read
+    // it was reset to, so the session holds the screen's names.
+    expect(isRefreshedLog([written], [read])).equals(false)
+    expect(isRefreshedLog([written], [written])).equals(true)
+    expect(isRefreshedLog([written], undefined)).equals(false)
+  })
+
+  it('finds a player added by id and read back under his account’s label the same', function () {
+    // The scorer typed a name; the server answers the label his account gives.
+    const typed: ScoringAction = {
+      type: 'lineup',
+      kind: 'addPlayer',
+      side: 'home',
+      player: 30,
+      name: 'Bench Player',
+      jersey: '30'
+    }
+    const read: ScoringAction = { ...typed, name: 'B. Player' }
+    expect(sameActions([typed], [read], 'ignored')).equals(true)
+    expect(sameActions([typed], [read], 'exact')).equals(false)
+    // Another player, or a jersey of his own, is another addition.
+    expect(sameActions([typed], [{ ...read, player: 31 }], 'ignored')).equals(
+      false
+    )
+    expect(sameActions([typed], [{ ...read, jersey: '31' }], 'ignored')).equals(
+      false
+    )
+    // Added by name alone, with no id yet, the name is all there is of him.
+    const { player: _player, ...byName } = typed
+    expect(
+      sameActions([byName], [{ ...byName, name: 'B. Player' }], 'ignored')
+    ).equals(false)
   })
 })
 
@@ -948,6 +992,240 @@ describe('the scoring screen on the game socket', function () {
       await changes.plays()
       expect(document.body.textContent).includes('1 balls 0 strikes 0 outs')
       expect(session().actions).deep.equals(peer.actions)
+    } finally {
+      globalThis.WebSocket = originalSocket
+      if (devices == null)
+        delete (navigator as { mediaDevices?: unknown }).mediaDevices
+      else Object.defineProperty(navigator, 'mediaDevices', devices)
+    }
+  })
+  it('keeps a dictated question asked after an Undo that took back a read’s roster', async () => {
+    const originalSocket = globalThis.WebSocket
+    const devices = Object.getOwnPropertyDescriptor(navigator, 'mediaDevices')
+    const sockets: FakeDictationSocket[] = []
+    globalThis.WebSocket = class extends FakeDictationSocket {
+      constructor(url: string) {
+        super(url)
+        sockets.push(this)
+      }
+    } as unknown as typeof WebSocket
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: { getUserMedia: async () => await new Promise(() => {}) }
+    })
+    try {
+      const rosters = {
+        value: { away: scoringRoster(1), home: scoringRoster(10) }
+      }
+      const { changes, session } = await scoring({ dictation: true, rosters })
+      await click('Ball')
+      await session().flush()
+      // A read only reconciles the rosters: the screen keeps its history.
+      rosters.value = grownRosters()
+      await changes.plays()
+      expect(shown('Undo Ball')).equals(true)
+      const press = async (type: string): Promise<void> => {
+        await act(async () => {
+          document
+            .querySelector('[aria-label="Dictation"]')!
+            .dispatchEvent(new window.MouseEvent(type, { bubbles: true }))
+        })
+      }
+      await press('pointerdown')
+      await press('pointerup')
+      await settle()
+      await act(async () => {
+        sockets.at(-1)!.open()
+      })
+      await press('pointerdown')
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 350))
+      })
+      const start = sockets.at(-1)!.frames.at(-1)!
+      expect(start.kind).equals('start')
+      await press('pointerup')
+      // "Undo, fly out": the Undo takes back the Ball, the rest asks who
+      // caught it.
+      await act(async () => {
+        sockets.at(-1)!.reply({
+          kind: 'actions',
+          id: start.id,
+          transcript: 'Undo, fly out',
+          actions: [
+            { type: 'ballInPlay', contact: 'swing' },
+            { type: 'result', eventType: 'field_out', outBy: 'catch' }
+          ],
+          roster: [],
+          dropped: [],
+          undo: true
+        })
+      })
+      await settle()
+      expect(document.body.textContent).includes('Who caught it?')
+      expect(document.body.textContent).includes('Undid Ball')
+      expect(session().state.gameData.players[30]?.fullName).equals('Player 30')
+    } finally {
+      globalThis.WebSocket = originalSocket
+      if (devices == null)
+        delete (navigator as { mediaDevices?: unknown }).mediaDevices
+      else Object.defineProperty(navigator, 'mediaDevices', devices)
+    }
+  })
+  it('holds together through a roster read mid-walk, the network dropping before its close, an offline Undo, a dictated play and another read', async () => {
+    const originalSocket = globalThis.WebSocket
+    const devices = Object.getOwnPropertyDescriptor(navigator, 'mediaDevices')
+    const sockets: FakeDictationSocket[] = []
+    globalThis.WebSocket = class extends FakeDictationSocket {
+      constructor(url: string) {
+        super(url)
+        sockets.push(this)
+      }
+    } as unknown as typeof WebSocket
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: { getUserMedia: async () => await new Promise(() => {}) }
+    })
+    try {
+      const rosters = {
+        value: { away: scoringRoster(1), home: scoringRoster(10) }
+      }
+      const { changes, session, other, store } = await scoring({
+        dictation: true,
+        rosters
+      })
+      const scoredOf = (actions: readonly ScoringAction[]): ScoringAction[] =>
+        actions.filter(action => action.type !== 'lineup')
+      const ball: ScoringAction = { type: 'pitch', call: 'B' }
+      const close: ScoringAction = { type: 'gameFlow', kind: 'closePlay' }
+      const coachsPlayer = (): string | undefined =>
+        session().state.gameData.players[30]?.fullName
+      // A walk: the fourth ball saved, the walk not yet closed, and a coach
+      // adds a player meanwhile. The read waits for the walk.
+      for (let pitch = 1; pitch <= 4; pitch++) {
+        await click('Ball')
+        if (pitch < 4) await settle()
+      }
+      await session().flush()
+      rosters.value = grownRosters()
+      await changes.plays()
+      expect(session().holdsRead).equals(true)
+      // The network drops before the walk closes. The walk closes by itself
+      // offline, and the coach's player comes in from the rosters the device
+      // holds.
+      const { load, save } = store
+      let online = false
+      store.load = async id => {
+        if (!online) throw new Error('Temporary connection loss')
+        return await load(id)
+      }
+      store.save = async (id, change) => {
+        if (!online) throw new Error('Temporary connection loss')
+        return await save(id, change)
+      }
+      await finishMoves()
+      await settle()
+      expect(coachsPlayer()).equals('Player 30')
+      expect(scoredOf(session().actions)).deep.equals([
+        ball,
+        ball,
+        ball,
+        ball,
+        close
+      ])
+      // Still offline, the scorer takes the fourth ball back and enters it
+      // again; the coach's player stays throughout.
+      await click('Undo Ball')
+      await settle()
+      expect(document.body.textContent).includes('3 balls 0 strikes')
+      expect(coachsPlayer()).equals('Player 30')
+      await click('Ball')
+      await settle()
+      await finishMoves()
+      await settle()
+      expect(coachsPlayer()).equals('Player 30')
+      expect(scoredOf(session().actions)).deep.equals([
+        ball,
+        ball,
+        ball,
+        ball,
+        close
+      ])
+      // Back online: what was scored offline reaches the server.
+      online = true
+      await act(async () => {
+        window.dispatchEvent(new window.Event('online'))
+      })
+      await settle()
+      await session().flush()
+      await settle()
+      expect(session().holdsRead).equals(false)
+      expect(scoredOf((await other()).actions)).deep.equals(
+        scoredOf(session().actions)
+      )
+      // A dictated pitch to the next batter.
+      const press = async (type: string): Promise<void> => {
+        await act(async () => {
+          document
+            .querySelector('[aria-label="Dictation"]')!
+            .dispatchEvent(new window.MouseEvent(type, { bubbles: true }))
+        })
+      }
+      await press('pointerdown')
+      await press('pointerup')
+      await settle()
+      await act(async () => {
+        sockets.at(-1)!.open()
+      })
+      await press('pointerdown')
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 350))
+      })
+      const start = sockets.at(-1)!.frames.at(-1)!
+      expect(start.kind).equals('start')
+      await press('pointerup')
+      await act(async () => {
+        sockets.at(-1)!.reply({
+          kind: 'actions',
+          id: start.id,
+          transcript: 'Called strike',
+          actions: [{ type: 'pitch', call: 'C' }],
+          roster: [],
+          dropped: []
+        })
+      })
+      await settle()
+      await finishMoves()
+      await session().flush()
+      await settle()
+      expect(document.body.textContent).includes('0 balls 1 strikes')
+      // Another read names the players otherwise: the screen keeps its
+      // history, and nothing is cut, held or lost.
+      store.load = async id =>
+        JSON.parse(
+          JSON.stringify(await load(id)).replace(
+            /"fullName":"Player (\d+)"/g,
+            '"fullName":"P $1"'
+          )
+        ) as StoredGame
+      await changes.plays()
+      await settle()
+      await session().flush()
+      expect(session().holdsRead).equals(false)
+      expect(session().pending).equals(0)
+      const scored = [
+        ball,
+        ball,
+        ball,
+        ball,
+        close,
+        { type: 'pitch', call: 'C' }
+      ]
+      expect(scoredOf(session().actions)).deep.equals(scored)
+      expect(scoredOf((await other()).actions)).deep.equals(scored)
+      expect(session().state.gameData.players[30]).not.equals(undefined)
+      expect(
+        [...document.querySelectorAll('[aria-label^="Undo"]')].length
+      ).greaterThan(0)
     } finally {
       globalThis.WebSocket = originalSocket
       if (devices == null)
@@ -1548,6 +1826,40 @@ describe('the scoring screen on the game socket', function () {
     expect(
       saved.actions.filter(action => action.type !== 'lineup')
     ).deep.equals([])
+    // The Undo takes back the Ball, not the player the read brought in.
+    expect(session().state.gameData.players[30]?.fullName).equals('Player 30')
+    expect(saved.state.gameData.players[30]?.fullName).equals('Player 30')
+  })
+
+  it('takes the read’s roster back into its own log after an Undo, so the next pitch goes on top of it', async function () {
+    const rosters = {
+      value: { away: scoringRoster(1), home: scoringRoster(10) }
+    }
+    const { changes, session } = await scoring({ rosters })
+    await click('Ball')
+    await session().flush()
+    rosters.value = grownRosters()
+    await changes.plays()
+    await click('Undo Ball')
+    await settle()
+    // What the screen hands the session from here on is its own log.
+    const handed: ScoringAction[][] = []
+    const sync = session().sync.bind(session())
+    session().sync = (target, ...rest) => {
+      handed.push([...target])
+      return sync(target, ...rest)
+    }
+    await click('Called Strike')
+    await settle()
+    await session().flush()
+    const kinds = (actions: readonly ScoringAction[]): string[] =>
+      actions.map(action =>
+        action.type === 'lineup' ? `lineup:${action.kind}` : action.type
+      )
+    // The pitch went on top of the roster the read brought: nothing was cut.
+    expect(kinds(handed.at(-1)!)).deep.equals(['lineup:roster', 'pitch'])
+    expect(kinds(session().actions)).deep.equals(['lineup:roster', 'pitch'])
+    expect(session().state.gameData.players[30]?.fullName).equals('Player 30')
   })
 
   it('keeps the Undo of its roster save when a read reconciles the team rosters', async function () {
@@ -1722,6 +2034,214 @@ describe('the scoring screen on the game socket', function () {
     ).deep.equals([
       { type: 'pitch', call: 'B' },
       { type: 'pitch', call: 'C' }
+    ])
+  })
+
+  /**
+   * The scorer's walk: four balls entered and saved, the walk not yet
+   * closed, and a read that only reconciles the rosters held meanwhile.
+   */
+  const walkWithReadHeld = async (
+    options: Parameters<typeof scoring>[0] = {}
+  ): Promise<
+    Awaited<ReturnType<typeof scoring>> & {
+      rosters: { value: Record<Side, RosterEntry[]> }
+    }
+  > => {
+    const rosters = {
+      value: { away: scoringRoster(1), home: scoringRoster(10) }
+    }
+    const scored = await scoring({ ...options, rosters })
+    for (let pitch = 1; pitch <= 4; pitch++) {
+      await click('Ball')
+      if (pitch < 4) await settle()
+    }
+    await scored.session().flush()
+    expect(scored.session().playUnderWay).equals(true)
+    rosters.value = grownRosters()
+    await scored.changes.plays()
+    expect(scored.session().holdsRead).equals(true)
+    return { ...scored, rosters }
+  }
+  const walked: ScoringAction[] = [
+    { type: 'pitch', call: 'B' },
+    { type: 'pitch', call: 'B' },
+    { type: 'pitch', call: 'B' },
+    { type: 'pitch', call: 'B' },
+    { type: 'gameFlow', kind: 'closePlay' }
+  ]
+  const scoredOf = (actions: readonly ScoringAction[]): ScoringAction[] =>
+    actions.filter(action => action.type !== 'lineup')
+
+  it('closes its own walk by itself when a read during it only reconciles the rosters, then reads it again', async function () {
+    const { session, reloads, other } = await walkWithReadHeld()
+    // Held, the read changes nothing on the screen, and nothing reads again
+    // while the walk is under way.
+    const read = reloads.length
+    await settle()
+    expect(document.body.textContent).includes('4 balls 0 strikes')
+    expect(reloads).length(read)
+    await finishMoves()
+    await session().flush()
+    await settle()
+    // The walk's close read the game again: the coach's player arrives.
+    expect(reloads).length(read + 1)
+    expect(session().holdsRead).equals(false)
+    expect(scoredOf(session().actions)).deep.equals(walked)
+    expect(shown('Undo Ball')).equals(true)
+    expect(session().state.gameData.players[30]?.fullName).equals('Player 30')
+    expect(scoredOf((await other()).actions)).deep.equals(walked)
+  })
+
+  it('takes up another scorer’s plays read during its own walk, as any read', async function () {
+    const { changes, session, other, adopted, rosters } =
+      await walkWithReadHeld()
+    // Another scorer, who opened the game before the rosters grew, closes
+    // the walk.
+    const grown = rosters.value
+    rosters.value = { away: scoringRoster(1), home: scoringRoster(10) }
+    const peer = await other()
+    rosters.value = grown
+    peer.apply({ type: 'gameFlow', kind: 'closePlay' })
+    await peer.flush()
+    await changes.plays()
+    await settle()
+    expect(adopted.at(-1)).equals(true)
+    expect(session().holdsRead).equals(false)
+    expect(scoredOf(session().actions)).deep.equals(walked)
+    expect(session().state.gameData.players[30]?.fullName).equals('Player 30')
+  })
+
+  it('keeps its walk and the coach’s player when the scorer leaves during the walk and comes back', async function () {
+    const { session, other, reopen } = await walkWithReadHeld()
+    await reopen()
+    await settle()
+    await finishMoves()
+    // Opened again, the game reads in the coach's player; the walk is over
+    // and none of its balls is lost.
+    expect(session().playUnderWay).equals(false)
+    expect(session().holdsRead).equals(false)
+    expect(session().state.gameData.players[30]?.fullName).equals('Player 30')
+    expect(scoredOf(session().actions).slice(0, 4)).deep.equals(
+      walked.slice(0, 4)
+    )
+    expect(document.body.textContent).includes('0 balls 0 strikes')
+    // And scoring goes on from it, to the server.
+    await click('Ball')
+    await settle()
+    await session().flush()
+    const saved = scoredOf((await other()).actions)
+    expect(saved.slice(0, 4)).deep.equals(walked.slice(0, 4))
+    expect(saved.at(-1)).deep.equals({ type: 'pitch', call: 'B' })
+    expect(saved).length.greaterThan(4)
+  })
+
+  it('keeps its walk and the coach’s player when the network drops during the walk', async function () {
+    const { session, other, store } = await walkWithReadHeld()
+    const { load, save } = store
+    let online = false
+    store.load = async id => {
+      if (!online) throw new Error('Temporary connection loss')
+      return await load(id)
+    }
+    store.save = async (id, change) => {
+      if (!online) throw new Error('Temporary connection loss')
+      return await save(id, change)
+    }
+    await finishMoves()
+    await settle()
+    // Offline, the walk closes on the screen all the same.
+    expect(scoredOf(session().actions)).deep.equals(walked)
+    online = true
+    await act(async () => {
+      window.dispatchEvent(new window.Event('online'))
+    })
+    await settle()
+    await session().flush()
+    await settle()
+    expect(scoredOf((await other()).actions)).deep.equals(walked)
+    expect(session().state.gameData.players[30]?.fullName).equals('Player 30')
+  })
+
+  it('authors nothing of another scorer’s decided play when a read following it only labels the players otherwise', async function () {
+    const { changes, other, session, store } = await scoring({
+      namesInParts: true
+    })
+    // The rosters saved, so the log names the players in its setup.
+    await saveRosters(session)
+    const peer = await other()
+    peer.apply({ type: 'result', eventType: 'hit_by_pitch' })
+    await peer.flush()
+    await changes.plays()
+    expect(shown('Finish at-bat')).equals(true)
+    const scored = (actions: readonly ScoringAction[]): ScoringAction[] =>
+      actions.filter(action => action.type !== 'lineup')
+    const posts: SaveChange[] = []
+    const save = store.save.bind(store)
+    store.save = async (id, change) => {
+      posts.push(change)
+      return await save(id, change)
+    }
+    // The server labels each player as his account gives it (`withNames`).
+    const { load } = store
+    store.load = async gameId =>
+      JSON.parse(
+        JSON.stringify(await load(gameId)).replace(
+          /"fullName":"Player (\d+)"/g,
+          '"fullName":"P $1"'
+        )
+      ) as StoredGame
+    await changes.plays()
+    await settle()
+    await finishMoves()
+    await session().flush()
+    // Following, the screen takes up the read and enters nothing of its own:
+    // the other scorer finishes the hit by pitch.
+    expect(posts).deep.equals([])
+    expect(scored(session().actions)).deep.equals(scored(peer.actions))
+    expect(scored((await other()).actions)).deep.equals(scored(peer.actions))
+    expect(shown('Finish at-bat')).equals(true)
+  })
+
+  it('holds a read that only reconciles the rosters over another scorer’s award, and saves nothing of it', async function () {
+    const rosters = {
+      value: { away: scoringRoster(1), home: scoringRoster(10) }
+    }
+    const { changes, other, session, store } = await scoring({ rosters })
+    const peer = await other()
+    peer.apply({ type: 'result', eventType: 'hit_by_pitch' })
+    await peer.flush()
+    await changes.plays()
+    expect(shown('Finish at-bat')).equals(true)
+    const posts: SaveChange[] = []
+    const save = store.save.bind(store)
+    store.save = async (id, change) => {
+      posts.push(change)
+      return await save(id, change)
+    }
+    // A coach adds a bench player: put after the award, his roster would
+    // close it on this device, which would then save that close.
+    rosters.value = grownRosters()
+    await changes.plays()
+    await settle()
+    await session().flush()
+    expect(session().holdsRead).equals(true)
+    expect(posts).deep.equals([])
+    expect(shown('Finish at-bat')).equals(true)
+    // The other scorer finishes it; that read brings the coach's player too.
+    store.save = save
+    peer.apply({ type: 'gameFlow', kind: 'closePlay' })
+    await peer.flush()
+    await changes.plays()
+    await settle()
+    expect(session().holdsRead).equals(false)
+    expect(session().pending).equals(0)
+    expect(session().state.gameData.players[30]?.fullName).equals('Player 30')
+    expect(
+      session().actions.filter(action => action.type !== 'lineup')
+    ).deep.equals([
+      { type: 'result', eventType: 'hit_by_pitch' },
+      { type: 'gameFlow', kind: 'closePlay' }
     ])
   })
 

@@ -164,6 +164,35 @@ function isAddPlayer(action: Json): boolean {
 }
 
 /**
+ * An action as a stored record keeps it: an `addPlayer` that names its
+ * player by id — or any, in a record `upgradeRecord` refused — without that
+ * name, which a read writes back from his account (`recordWithNames`).
+ */
+function unnamedAction(action: Json, refused: boolean): Json {
+  return isAddPlayer(action) &&
+    'name' in action &&
+    (refused || typeof action.player === 'number')
+    ? (({ name: _name, ...rest }) => rest)(action)
+    : action
+}
+
+/**
+ * A scoring action without the names a stored record leaves out: every
+ * setup player's (`unnamedPlayer`), and an `addPlayer` action's that names
+ * its player by id. A read writes them back from each player's account, so
+ * two actions that differ only in them hold the same play.
+ */
+export function actionWithoutNames<T>(action: T): T {
+  if (!object(action)) return action
+  const record = withPlayers(
+    { actions: [action] },
+    players => eachPlayer(players, unnamedPlayer),
+    each => unnamedAction(each, false)
+  )
+  return (record.actions as T[])[0]
+}
+
+/**
  * The drawing detail's references: fielding routes, error credits and runner
  * actions name each player as `{ id, fullName }` under `player` or `runner`.
  */
@@ -213,12 +242,7 @@ function recordWithoutNames(raw: unknown): RecordForm {
   const unnamed = withPlayers(
     record ?? raw,
     players => eachPlayer(players, unnamedPlayer),
-    action =>
-      isAddPlayer(action) &&
-      'name' in action &&
-      (refused || typeof action.player === 'number')
-        ? (({ name: _name, ...rest }) => rest)(action)
-        : action
+    action => unnamedAction(action, refused)
   )
   return {
     record: changed(unnamed, ['detail'], detail =>
