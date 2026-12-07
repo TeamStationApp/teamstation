@@ -122,6 +122,11 @@ export interface BaseballScreenProps {
   ballInPlayControl?: React.ReactNode
   moreControl?: React.ReactNode
   /**
+   * Something in the controls must draw above the compact toast and the
+   * switch-hitter hint: an open outcome menu or an open More menu.
+   */
+  controlsAbove?: boolean
+  /**
    * The batter's walk-up note, in a row of its own directly above the row
    * More starts. Only a phone passes one.
    */
@@ -610,7 +615,8 @@ export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
         {props.children}
         <View
           pointerEvents="box-none"
-          style={
+          testID="scoring-controls"
+          style={[
             frame == null
               ? undefined
               : {
@@ -618,8 +624,15 @@ export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
                   top: frame.deckTop,
                   left: row.left,
                   right: row.right
-                }
-          }
+                },
+            // A compact toast and the switch-hitter hint draw above the
+            // controls (zIndex 1). On the web a menu opened in them stays in
+            // their stacking context, so while one is open the controls, menu
+            // and all, go above both. Nothing else lifts them: the whole deck
+            // (the dictation mic, Done) would cover the toast's Finish and
+            // the tiebreaker's Cancel.
+            props.controlsAbove === true ? { zIndex: 2 } : undefined
+          ]}
         >
           {(props.walkUpControl != null ||
             props.dictationControl != null ||

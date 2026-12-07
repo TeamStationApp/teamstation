@@ -116,56 +116,41 @@ describe('synthesized scoring sound', function () {
     }).not.throws()
   })
   it('plays the cue of the gesture that unlocks the sound once the context resumes', async function () {
-    const started: string[] = []
-    let finishResume: () => void = () => undefined
-    const context = {
-      state: 'suspended',
-      sampleRate: 8000,
-      destination: {},
-      // A browser resumes later: the pitch's release cue comes first.
-      resume: async () => {
-        await new Promise<void>(resolve => {
-          finishResume = () => {
-            context.state = 'running'
-            resolve()
-          }
-        })
-      },
-      createBuffer: (_channels: number, length: number) => {
-        const samples = new Float32Array(length)
-        return { getChannelData: () => samples, length }
-      },
-      createBufferSource: () => {
-        const source = {
-          connect() {},
-          disconnect() {},
-          start() {
-            started.push(String(source.buffer?.length))
-          },
-          stop() {},
-          buffer: null as { length: number } | null
-        }
-        return source
-      }
-    }
+    const { context, made, started, finishResume } = heldContext()
     const audio = makeScoringAudio(() => context as unknown as AudioContext)
     audio.prepare()
+    const [swish] = made
     // Before any gesture nothing plays, then or later.
     audio.cue('pop')
     audio.unlock()
     audio.cue('swish')
     expect(started).deep.equals([])
     finishResume()
-    await new Promise(resolve => setTimeout(resolve, 0))
-    expect(started).has.length(1)
+    await until(() => started.length === 1)
+    expect(started).deep.equals([swish])
     // A cue waiting on a resume that a stop overtakes is dropped with it.
     context.state = 'suspended'
     audio.unlock()
     audio.cue('bat')
     audio.stop()
     finishResume()
-    await new Promise(resolve => setTimeout(resolve, 0))
-    expect(started).has.length(1)
+    await settled()
+    expect(started).deep.equals([swish])
+  })
+  it('plays only the latest of the cues that arrive while a resume is held', async function () {
+    const { context, made, started, finishResume } = heldContext()
+    const audio = makeScoringAudio(() => context as unknown as AudioContext)
+    audio.prepare()
+    const [, , bat] = made
+    audio.unlock()
+    // A browser holding the resume must not release a burst of stale sounds.
+    audio.cue('swish')
+    audio.cue('pop')
+    audio.cue('bat')
+    finishResume()
+    await until(() => started.length > 0)
+    await settled()
+    expect(started).deep.equals([bat])
   })
   it('contains unlock and playback failures without affecting scoring', function () {
     let attempts = 0
@@ -192,3 +177,72 @@ describe('synthesized scoring sound', function () {
     }).not.throws()
   })
 })
+
+/** A context whose resume waits until the test finishes it, as a browser's can. */
+function heldContext(): {
+  context: { state: string; resume: () => Promise<void> }
+  made: unknown[]
+  started: unknown[]
+  finishResume: () => void
+} {
+  const made: unknown[] = []
+  const started: unknown[] = []
+  let finish: () => void = () => undefined
+  const context = {
+    state: 'suspended',
+    sampleRate: 8000,
+    destination: {},
+    resume: async () => {
+      await new Promise<void>(resolve => {
+        finish = () => {
+          context.state = 'running'
+          resolve()
+        }
+      })
+    },
+    createBuffer: (_channels: number, length: number) => {
+      const samples = new Float32Array(length)
+      const buffer = { getChannelData: () => samples, length }
+      made.push(buffer)
+      return buffer
+    },
+    createBufferSource: () => {
+      const source = {
+        connect() {},
+        disconnect() {},
+        start() {
+          started.push(source.buffer)
+        },
+        stop() {},
+        buffer: null as unknown
+      }
+      return source
+    }
+  }
+  return {
+    context,
+    made,
+    started,
+    finishResume: () => {
+      finish()
+    }
+  }
+}
+
+/** Polls `check` until it holds, failing after a deadline. */
+async function until(check: () => boolean): Promise<void> {
+  const deadline = Date.now() + 2000
+  while (!check()) {
+    expect(Date.now(), 'the condition never held').lessThan(deadline)
+    await new Promise(resolve => setTimeout(resolve, 5))
+  }
+}
+
+/**
+ * Lets every promise callback a finished resume started run: they are
+ * microtasks, and all of them drain before the next macrotask. An ordering
+ * guarantee, not a wait on time, for checking that nothing more plays.
+ */
+async function settled(): Promise<void> {
+  await new Promise(resolve => setImmediate(resolve))
+}

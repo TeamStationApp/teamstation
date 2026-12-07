@@ -6,9 +6,10 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { Platform } from 'react-native'
+import { Dimensions, Platform } from 'react-native'
 
 import { asRosterEntry, TeamStationClient } from '../../common/api'
+import { HttpError } from '../../common/errors'
 import type { TagTarget } from '../../common/eventTags'
 import { userIdOfGumbo } from '../../common/userId'
 import { nodeSqliteExecutor } from '../../test/nodeSqliteExecutor'
@@ -20,7 +21,11 @@ import {
 import { cacheFileName, openCacheStore } from '../sync/cacheStore'
 import { CachingClient } from '../sync/cachingClient'
 import { ThemeProvider } from '../theme/ThemeContext'
-import { EventTagEditor, messageSlotHeight } from './EventTagEditor'
+import {
+  EventTagEditor,
+  messageLines,
+  messageSlotHeight
+} from './EventTagEditor'
 import { gameFixture } from './isUnscoredGame.test'
 import { HistoryPopup } from './ScoringHistory'
 import { scoringPreferences } from './scoringPreferences'
@@ -270,9 +275,9 @@ describe('event tag UI', function () {
         node => node.getAttribute('data-testid')
       )
     ).deep.equals(targets.map(target => `tag-history-${target.id}`))
-    await click('Tag event: Event 1')
+    await click('Tag event: Event 1, Description 1')
     expect(selected).equals('target_1')
-    await click('Tag event: Event 5')
+    await click('Tag event: Event 5, Description 5')
     expect(selected).equals('target_5')
     await click('Dismiss scoring history')
     expect(closed).equals(true)
@@ -315,14 +320,29 @@ describe('event tag UI', function () {
     )
   })
 
-  it("reads a row's tag in its accessible name, as the pill shows it", async () => {
-    // The row's label stands for its children, so a tag left out of it is
+  it("reads a row's accessible name as the row draws it: title, description and tag", async () => {
+    // The row's label stands for its children, so whatever it leaves out is
     // drawn but never read by VoiceOver.
     await mount(
       <HistoryPopup
         viewport={{ width: 402, height: 874 }}
         bounds={{ x: 20, y: 300, width: 220, height: 60 }}
-        rows={[targets[0], { ...targets[1], tag: 'stalled' }]}
+        rows={[
+          targets[0],
+          { ...targets[1], tag: 'stalled' },
+          {
+            ...targets[2],
+            tag: 'great play',
+            display: {
+              primary: 'Player 6 reaches on a single',
+              secondary: 'Player 7 scores'
+            }
+          },
+          { ...targets[3], display: { primary: 'Player 4 strikes out' } },
+          { ...targets[4], description: '' },
+          // A pitch's row draws its call as both title and description.
+          { ...targets[5], title: 'Ball', description: 'Ball' }
+        ]}
         onSelect={() => undefined}
         onClose={() => undefined}
       />
@@ -331,8 +351,12 @@ describe('event tag UI', function () {
       ...document.querySelectorAll('[data-testid^="tag-history-"]')
     ].map(node => node.getAttribute('aria-label'))
     expect(labels).deep.equals([
-      'Tag event: Event 0',
-      'Tag event: Event 1, tagged stalled'
+      'Tag event: Event 0, Description 0',
+      'Tag event: Event 1, Description 1, tagged stalled',
+      'Tag event: Player 6 reaches on a single, Player 7 scores, tagged great play',
+      'Tag event: Player 4 strikes out',
+      'Tag event: Event 4',
+      'Tag event: Ball'
     ])
   })
 
@@ -447,7 +471,7 @@ describe('event tag UI', function () {
         new window.Event('selectionchange', { bubbles: true })
       )
       expect(selections).greaterThan(0)
-      await click('Tag event: Event 0')
+      await click('Tag event: Event 0, Description 0')
       expect(selected).equals('target_0')
       expect(
         document.querySelector('[aria-label="Dismiss scoring history"]')
@@ -763,14 +787,83 @@ describe('event tag UI', function () {
     }
   })
 
-  it('keeps room for two message lines at any text size (#539)', () => {
-    // Two 18 pt lines at the default size, scaled as the text is.
+  it('keeps room for the whole offline message at any text size (#539)', () => {
+    // Two 18 pt lines through the largest standard size, scaled as the text
+    // is; the accessibility sizes wrap the offline message onto more lines.
+    expect([1, 1.35, 1.65, 3.12].map(messageLines)).deep.equals([2, 2, 3, 5])
     expect(messageSlotHeight(1)).equals(36)
-    expect(messageSlotHeight(1.5)).equals(54)
-    expect(messageSlotHeight(3.12)).at.least(2 * 18 * 3.12)
+    expect(messageSlotHeight(1.35)).equals(Math.ceil(2 * 18 * 1.35))
+    expect(messageSlotHeight(1.65)).equals(Math.ceil(3 * 18 * 1.65))
+    expect(messageSlotHeight(3.12)).equals(Math.ceil(5 * 18 * 3.12))
     // A smaller system size never shrinks the slot below the design's.
     expect(messageSlotHeight(0.8)).equals(36)
   })
+
+  for (const fontScale of [1, 1.35, 1.65, 3.12])
+    it(`moves no control when the offline message shows at text size ${fontScale}`, async function () {
+      const saved = Object.getOwnPropertyDescriptor(Dimensions, 'get')!
+      const get = Dimensions.get.bind(Dimensions)
+      Object.defineProperty(Dimensions, 'get', {
+        configurable: true,
+        value: (key: Parameters<typeof Dimensions.get>[0]) => ({
+          ...get(key),
+          fontScale
+        })
+      })
+      try {
+        let fail: (reason: Error) => void = () => undefined
+        await mount(
+          <EventTagEditor
+            target={targets[0]}
+            loadChoices={async () =>
+              await new Promise<never>((_resolve, reject) => {
+                fail = reject
+              })
+            }
+            saveTag={async () => undefined}
+            onClose={() => undefined}
+          />
+        )
+        const slot = (): HTMLElement => {
+          const field = document.querySelector('[aria-label="New tag"]')!
+          let save: Element = document.querySelector('[aria-label="Save tag"]')!
+          while (
+            save.parentElement != null &&
+            !save.parentElement.contains(field)
+          )
+            save = save.parentElement
+          return save.previousElementSibling as HTMLElement
+        }
+        const before = slot()
+        expect(getComputedStyle(before).height).equals(
+          `${messageSlotHeight(fontScale)}px`
+        )
+        const offline =
+          'Cannot reach TeamStation. Check your connection and try again.'
+        await act(async () => {
+          fail(new HttpError('offline', offline))
+        })
+        const deadline = Date.now() + 2000
+        while (!(slot().textContent ?? '').includes(offline)) {
+          expect(Date.now(), 'the offline message never showed').lessThan(
+            deadline
+          )
+          await act(async () => {
+            await new Promise(resolve => setTimeout(resolve, 10))
+          })
+        }
+        expect(slot(), 'the same slot before Save tag').equals(before)
+        expect(getComputedStyle(slot()).height).equals(
+          `${messageSlotHeight(fontScale)}px`
+        )
+        const message = slot().firstElementChild as HTMLElement
+        expect(getComputedStyle(message).webkitLineClamp).equals(
+          String(messageLines(fontScale))
+        )
+      } finally {
+        Object.defineProperty(Dimensions, 'get', saved)
+      }
+    })
 
   it('keeps Save tag where it is when the tags fail to load (#539)', async () => {
     let fail: (reason: Error) => void = () => undefined
@@ -800,9 +893,17 @@ describe('event tag UI', function () {
     }
     const before = beforeSave()
     await act(async () => {
-      fail(new Error('Cannot reach TeamStation.'))
-      await new Promise(resolve => setTimeout(resolve, 10))
+      fail(new HttpError('offline', 'Cannot reach TeamStation.'))
     })
+    const shown = Date.now() + 2000
+    while (
+      !(document.body.textContent ?? '').includes('Cannot reach TeamStation.')
+    ) {
+      expect(Date.now(), 'the load error never showed').lessThan(shown)
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 10))
+      })
+    }
     const after = beforeSave()
     expect(document.body.textContent).includes('Cannot reach TeamStation.')
     // The message takes a line kept for it: nothing it shows moves Save tag.
@@ -810,6 +911,50 @@ describe('event tag UI', function () {
     expect(after.height).not.equals('')
     expect(after.height).equals(before.height)
     expect(after.node?.textContent).includes('Cannot reach TeamStation.')
+  })
+
+  it('keeps the offline message, says what helps when signed out, members-only or rate-limited, and gives anything else a short one', async function () {
+    const offline =
+      'Cannot reach TeamStation. Check your connection and try again.'
+    const fixed = 'Tags could not be loaded. Try again.'
+    const server = `Upstream failure: ${'a detail the scorer cannot act on, '.repeat(6)}and the part that would say what to do`
+    const failures: Array<[unknown, string]> = [
+      [new HttpError('offline', offline), offline],
+      [new Error(server), fixed],
+      [new HttpError('internal', server), fixed],
+      // What would help instead of trying again, in the app's own words.
+      [new HttpError('unauthorized', server), 'Sign in to continue'],
+      [
+        new HttpError('membersOnly', server),
+        'You need to be a member of one of the teams to see this.'
+      ],
+      [
+        new HttpError('rateLimited', server),
+        'Too many requests. Wait a moment, then try again.'
+      ]
+    ]
+    for (const [reason, shown] of failures) {
+      await mount(
+        <EventTagEditor
+          target={targets[0]}
+          loadChoices={async () => await Promise.reject(reason)}
+          saveTag={async () => undefined}
+          onClose={() => undefined}
+        />
+      )
+      const deadline = Date.now() + 2000
+      while (!(document.body.textContent ?? '').includes(shown)) {
+        expect(Date.now(), `"${shown}" never showed`).lessThan(deadline)
+        await act(async () => {
+          await new Promise(resolve => setTimeout(resolve, 10))
+        })
+      }
+      expect(document.body.textContent).not.includes('Upstream failure')
+      await act(async () => {
+        root?.unmount()
+      })
+      root = undefined
+    }
   })
 
   it('renders a full-size intact inline pill immediately after descriptive words', async () => {

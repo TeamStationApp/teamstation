@@ -10,6 +10,7 @@ import { CORRECTION_INSTRUCTION, InstructionToast } from './InstructionToast'
 import { runnerDragView } from './runnerDrag'
 import { RunnerDragTargets } from './RunnerDragTargets'
 import { CORRECTION_WINDOW_MS } from './scoringTypes'
+import { SwitchHitterHint } from './SwitchHitterHint'
 let root: Root | undefined
 let host: HTMLDivElement
 async function render(element: React.ReactElement): Promise<void> {
@@ -201,5 +202,27 @@ describe('scoring instruction and completion toast', function () {
       />
     )
     expect((host.firstChild as HTMLElement).style.zIndex).equals('')
+  })
+  it("keeps a switch hitter's hint, and its OK, above a compact toast", async function () {
+    // Both start at the scoreboard's top; the hint is drawn after the toast,
+    // so at an equal or higher zIndex the scorer can always reach its OK.
+    const bounds = { x: 64, y: 8, width: 744, height: 48 }
+    await render(
+      <>
+        <InstructionToast
+          instruction={CORRECTION_INSTRUCTION}
+          remainingMs={CORRECTION_WINDOW_MS}
+          onFinish={() => undefined}
+          bounds={bounds}
+          compact
+        />
+        <SwitchHitterHint bounds={bounds} onDismiss={() => undefined} />
+      </>
+    )
+    const [toast, hint] = Array.from(host.children) as HTMLElement[]
+    const z = (element: HTMLElement): number =>
+      Number(element.style.zIndex === '' ? 0 : element.style.zIndex)
+    expect(z(toast)).equals(1)
+    expect(z(hint)).at.least(z(toast))
   })
 })

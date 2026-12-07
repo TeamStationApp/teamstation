@@ -3785,6 +3785,7 @@ function ScoringPanel(props: {
           }}
         />
       }
+      controlsAbove={outcomeMenu || moreOpen}
       ballInPlayControl={
         <OutcomeControls
           hasRunners={baseIds(session).some(id => id != null)}

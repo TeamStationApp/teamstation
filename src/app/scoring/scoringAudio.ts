@@ -11,12 +11,14 @@ export function makeScoringAudio(
   // The resume the first gesture started: the press that unlocks the sound
   // also cues it (a pitch's release), before the context is running.
   let resuming: Promise<void> | undefined
-  // Bumped by stop, so a cue waiting on that resume is dropped with the rest.
-  let generation = 0
+  // The one cue waiting on that resume: the latest, so a browser that holds
+  // the resume plays a single sound when it lets go, never a stale burst. A
+  // stop drops it with the rest.
+  let waiting: ScoringCue | undefined
   const voices = new Set<AudioBufferSourceNode>()
   const buffers = new Map<ScoringCue, AudioBuffer>()
   const stop = (): void => {
-    generation++
+    waiting = undefined
     for (const voice of voices) {
       try {
         voice.stop()
@@ -84,15 +86,19 @@ export function makeScoringAudio(
         play(kind, audio)
         return
       }
-      // Only a cue on the unlocking gesture waits for its resume; none plays
-      // before a gesture.
-      const waited = generation
-      resuming
-        ?.then(() => {
-          if (enabled && waited === generation && audio.state === 'running')
-            play(kind, audio)
-        })
-        .catch(() => undefined)
+      // A cue waits only on a gesture's resume; none plays before a gesture.
+      if (resuming == null) return
+      const first = waiting == null
+      waiting = kind
+      if (first)
+        resuming
+          .then(() => {
+            const latest = waiting
+            waiting = undefined
+            if (latest != null && enabled && audio.state === 'running')
+              play(latest, audio)
+          })
+          .catch(() => undefined)
     }
   }
 }

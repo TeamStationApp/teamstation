@@ -659,6 +659,168 @@ describe('scoring shell and exit', function () {
     expect(moreRow.firstElementChild).equals(more)
     expect(deck.firstElementChild?.firstElementChild).equals(moreRow)
   })
+  it('lifts the controls, and an open menu in them, above the compact toast and the hint', async function () {
+    const screen = (controlsAbove: boolean): React.ReactElement => (
+      <BaseballScreen
+        field={{
+          players: [],
+          selected: '',
+          onSelect: () => undefined,
+          view: 'home',
+          zoom: 1
+        }}
+        onMenu={() => undefined}
+        onUndo={() => undefined}
+        onPitch={() => undefined}
+        canPitch
+        summary="Game"
+        moreControl={<button aria-label="More" />}
+        onDismissHint={() => undefined}
+        controlsAbove={controlsAbove}
+      />
+    )
+    const z = (element: Element): number => {
+      const value = getComputedStyle(element).zIndex
+      return value === '' || value === 'auto' ? 0 : Number(value)
+    }
+    const controls = (): Element =>
+      document.querySelector('[data-testid="scoring-controls"]')!
+    const hint = (): Element =>
+      document.querySelector('[aria-label="Drag to the other batter box"]')!
+        .parentElement!
+    // The compact toast draws at 1, over the controls row (#437).
+    const toast = 1
+    await render(screen(false))
+    // No menu open: the toast and the hint (and its OK) are above the
+    // controls, as before.
+    expect(z(controls())).lessThan(toast)
+    expect(z(controls())).lessThan(z(hint()))
+    await act(async () => {
+      root?.render(<ThemeProvider>{screen(true)}</ThemeProvider>)
+    })
+    // A menu open in the controls: the whole deck, and the menu with it, is
+    // above both, so its top rows take the taps.
+    expect(z(controls())).greaterThan(toast)
+    expect(z(controls())).greaterThan(z(hint()))
+    await act(async () => {
+      root?.render(<ThemeProvider>{screen(false)}</ThemeProvider>)
+    })
+    expect(z(controls())).lessThan(z(hint()))
+  })
+  it('leaves the controls, mic and Done with them, under the compact toast while the walk-up notice shows', async function () {
+    const song = {
+      provider: 'localFile',
+      providerId: 'lf:000000000000000b',
+      isrc: null,
+      title: 'Walk This Way',
+      artist: 'Band',
+      album: null,
+      artworkUrl: null,
+      durationMs: 90000,
+      startMs: 10000,
+      endMs: 25000
+    }
+    const roster = (base: number): unknown[] =>
+      Array.from({ length: 9 }, (_, index) => ({
+        userId: userIdOfGumbo(base + index),
+        gumboId: base + index,
+        shortName: `P${base + index}`,
+        fullName: null,
+        avatarUrl: null,
+        jersey: String(index + 1),
+        positions: [],
+        isPlayer: true,
+        role: 'member',
+        section: 'player',
+        staffRoles: [],
+        inheritedFrom: null,
+        walkUpSong: song
+      }))
+    globalThis.fetch = async input => {
+      const path = (
+        typeof input === 'string'
+          ? input
+          : input instanceof URL
+            ? input.href
+            : input.url
+      ).split('?')[0]
+      const data = path.endsWith('/games/g1')
+        ? gameFixture
+        : path.endsWith('/teams/away/roster')
+          ? roster(100)
+          : path.endsWith('/teams/home/roster')
+            ? roster(200)
+            : []
+      return new Response(JSON.stringify(data), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      })
+    }
+    const client = new TeamStationClient({ baseUrl: 'http://api.test' })
+    const listeners = new Set<(state: PlaybackState) => void>()
+    const played: string[] = []
+    const stops: number[] = []
+    const phone: WalkUpMusic = {
+      ...webMusic,
+      available: true,
+      play: async handle => {
+        played.push(handle)
+      },
+      stop: async fadeMs => {
+        stops.push(fadeMs)
+      },
+      onState: listener => {
+        listeners.add(listener)
+        return () => {
+          listeners.delete(listener)
+        }
+      }
+    }
+    // The song is not on this phone: a press shows the 2.5 s notice.
+    await render(
+      <ScoringScreen
+        client={client}
+        gameId="g1"
+        onExit={() => undefined}
+        music={phone}
+        resolveSong={async () => null}
+      />
+    )
+    const z = (element: Element): number => {
+      const value = getComputedStyle(element).zIndex
+      return value === '' || value === 'auto' ? 0 : Number(value)
+    }
+    const controls = (): Element =>
+      document.querySelector('[data-testid="scoring-controls"]')!
+    // The compact toast draws at 1, over the controls row (#437).
+    const toast = 1
+    const until = async (what: string, done: () => boolean): Promise<void> => {
+      const deadline = Date.now() + 6000
+      while (!done()) {
+        expect(Date.now(), what).lessThan(deadline)
+        await act(async () => {
+          await new Promise(resolve => setTimeout(resolve, 20))
+        })
+      }
+    }
+    const note = (): HTMLElement | null =>
+      document.querySelector<HTMLElement>('[data-testid="walk-up-note"]')
+    await until('the walk-up note never showed', () => note() != null)
+    expect(z(controls())).lessThan(toast)
+    await act(async () => {
+      note()?.click()
+    })
+    const notice = (): Element | null =>
+      document.querySelector('[data-testid="walk-up-toast"]')
+    expect(notice(), 'the not-on-this-phone notice').not.equals(null)
+    expect(played).deep.equals([])
+    // Lifting the controls for the notice would lift the dictation mic over
+    // the toast's Finish (#437) and the deck over the tiebreaker's Cancel:
+    // only an open menu lifts them.
+    expect(z(controls())).lessThan(toast)
+    await until('the notice never ended', () => notice() == null)
+    expect(z(controls())).lessThan(toast)
+  })
   it('shows the batter’s note on a phone, and never on the web', async function () {
     const song = {
       provider: 'localFile',

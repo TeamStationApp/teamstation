@@ -106,12 +106,15 @@ export function OutcomePicker({
       )
         trigger.current.releasePointerCapture(pointer)
       gesture.current = null
+      // Torn down as close() does: no aim, and no close left pending.
+      grace.clear()
+      aimFrom.current = null
       setMode(undefined)
       setSubmenu(false)
       setHover('')
       onActive(false)
     }
-  }, [disabled, onActive])
+  }, [disabled, onActive, grace])
   const select = (value: string): void => {
     if (disabled || !available(value)) return
     if (value === 'Batter Out') {
@@ -192,7 +195,21 @@ export function OutcomePicker({
       grace.clear()
       aimFrom.current = null
       setSubmenu(false)
-    } else grace.clear()
+    } else {
+      grace.clear()
+      // On the submenu the aim has arrived: a main row reached from there is
+      // a new choice, not one crossed on the way, so it closes the submenu.
+      // Its header and the space between its rows are on it too.
+      const panel = outPanel.current?.getBoundingClientRect()
+      if (
+        panel != null &&
+        pointer.x >= panel.left &&
+        pointer.x <= panel.right &&
+        pointer.y >= panel.top &&
+        pointer.y <= panel.bottom
+      )
+        aimFrom.current = null
+    }
   }
   const release = (
     event: React.PointerEvent<HTMLDivElement>,
