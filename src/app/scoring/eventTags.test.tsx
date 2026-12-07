@@ -339,7 +339,9 @@ describe('event tag UI', function () {
             }
           },
           { ...targets[3], display: { primary: 'Player 4 strikes out' } },
-          { ...targets[4], description: '' }
+          { ...targets[4], description: '' },
+          // A pitch's row draws its call as both title and description.
+          { ...targets[5], title: 'Ball', description: 'Ball' }
         ]}
         onSelect={() => undefined}
         onClose={() => undefined}
@@ -353,7 +355,8 @@ describe('event tag UI', function () {
       'Tag event: Event 1, Description 1, tagged stalled',
       'Tag event: Player 6 reaches on a single, Player 7 scores, tagged great play',
       'Tag event: Player 4 strikes out',
-      'Tag event: Event 4'
+      'Tag event: Event 4',
+      'Tag event: Ball'
     ])
   })
 

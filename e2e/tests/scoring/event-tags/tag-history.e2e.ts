@@ -253,7 +253,9 @@ async function tagHistory(ctx: HarnessContext): Promise<void> {
         expect(text).to.equal(
           [
             `Tag event: ${target.title}`,
-            target.description === '' ? null : target.description,
+            target.description === '' || target.description === target.title
+              ? null
+              : target.description,
             target.tag == null ? null : `tagged ${target.tag}`
           ]
             .filter(part => part != null)

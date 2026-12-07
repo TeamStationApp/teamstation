@@ -262,9 +262,12 @@ export function ScoringHistory({
               : target.display.secondary
           // The label stands for the row's children, so it reads what the
           // row draws: its title, its description and the tag on its pill.
+          // A pitch's description repeats its title, and is read once.
           const label = [
             `Tag event: ${title}`,
-            description == null || description === '' ? null : description,
+            description == null || description === '' || description === title
+              ? null
+              : description,
             target.tag == null ? null : `tagged ${target.tag}`
           ]
             .filter(part => part != null)
