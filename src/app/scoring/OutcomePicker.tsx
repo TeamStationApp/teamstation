@@ -106,12 +106,15 @@ export function OutcomePicker({
       )
         trigger.current.releasePointerCapture(pointer)
       gesture.current = null
+      // Torn down as close() does: no aim, and no close left pending.
+      grace.clear()
+      aimFrom.current = null
       setMode(undefined)
       setSubmenu(false)
       setHover('')
       onActive(false)
     }
-  }, [disabled, onActive])
+  }, [disabled, onActive, grace])
   const select = (value: string): void => {
     if (disabled || !available(value)) return
     if (value === 'Batter Out') {
