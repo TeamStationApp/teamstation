@@ -97,6 +97,21 @@ describe('the text field while it is typed into', function () {
     expect(disc().getAttribute('tabindex')).equals('-1')
   })
 
+  it('puts its test id on the input, where a form test taps it', async function () {
+    await mount(
+      <TextField
+        label="Password"
+        value=""
+        onChangeText={() => {}}
+        testID="sign-in-password"
+      />
+    )
+    expect(
+      document.querySelector('[data-testid="sign-in-password"]'),
+      'the input carries the id'
+    ).equals(input())
+  })
+
   it('has no Clear button at all when locked', async function () {
     await mount(
       <TextField
