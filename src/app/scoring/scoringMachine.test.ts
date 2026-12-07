@@ -871,6 +871,34 @@ describe('a decided play picked up by the screen', function () {
   })
 })
 
+describe('a reset that keeps the scorer’s history', function () {
+  it('keeps the Undo history and the dictated sentence shown beside it', function () {
+    const scored = {
+      ...pitch(initial(), 'ball'),
+      dictation: { transcript: 'Ball', note: 'Left out: a steal' }
+    }
+    const kept = scoringReducer(scored, {
+      type: 'RESET',
+      following: false,
+      session: scored.session,
+      log: scored.log,
+      keepHistory: true
+    })
+    expect(kept.past).equals(scored.past)
+    expect(kept.checkpoints).equals(scored.checkpoints)
+    expect(kept.dictation).deep.equals(scored.dictation)
+    // Another scorer's game starts the screen again: nothing of it stays.
+    const followed = scoringReducer(scored, {
+      type: 'RESET',
+      following: true,
+      session: scored.session,
+      log: scored.log
+    })
+    expect(followed.past).deep.equals([])
+    expect(followed.dictation).equals(undefined)
+  })
+})
+
 describe('a read-only screen', function () {
   it('changes the game for nothing it is sent, and undoes nothing', function () {
     const scored = pitch(initial(), 'ball')

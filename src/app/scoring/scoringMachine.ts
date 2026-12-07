@@ -669,7 +669,14 @@ function reduce(state: ScoringState, event: ScoringEvent): ScoringState {
       generation: state.generation + 1,
       ...(event.readOnly === true ? { readOnly: true } : {}),
       ...(event.keepHistory === true
-        ? { past: state.past, checkpoints: state.checkpoints }
+        ? {
+            past: state.past,
+            checkpoints: state.checkpoints,
+            ...(state.dictation == null ? {} : { dictation: state.dictation }),
+            ...(state.celebration == null
+              ? {}
+              : { celebration: state.celebration })
+          }
         : {})
     }
   if (event.type === 'END_GAME')

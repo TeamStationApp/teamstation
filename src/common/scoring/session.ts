@@ -54,7 +54,7 @@ import {
   setupOf,
   type Side
 } from './state'
-import { namesIn, withoutNames } from './storedNames'
+import { actionWithoutNames, namesIn, withoutNames } from './storedNames'
 
 /** The identities and positions to which an authored play gives credit. */
 function attributionOf(play: GamePlay): string {
@@ -409,6 +409,19 @@ interface Mark {
  */
 export function sameAction(a: ScoringAction, b: ScoringAction): boolean {
   return a === b || keyOf(a) === keyOf(b)
+}
+
+/**
+ * Whether two actions hold the same play, however a read names its players:
+ * the same action (`sameAction`), or the same once both leave out the names a
+ * read writes back from each player's account (`actionWithoutNames`). A read
+ * naming the players otherwise is not another scorer's play.
+ */
+export function samePlayAction(a: ScoringAction, b: ScoringAction): boolean {
+  return (
+    sameAction(a, b) ||
+    keyOf(actionWithoutNames(a)) === keyOf(actionWithoutNames(b))
+  )
 }
 
 /** The appearance at which an action was authored, before any rebase. */
@@ -1078,9 +1091,55 @@ export class ScoringSession {
    * same, whatever the team rosters did in between.
    */
   get scoredActions(): readonly ScoringAction[] {
+    return this.log.slice(0, this.scoredLength)
+  }
+
+  /** How long `scoredActions` is. */
+  private get scoredLength(): number {
     let length = this.log.length
     while (length > 0 && this.readActions.has(this.log[length - 1])) length--
-    return this.log.slice(0, length)
+    return length
+  }
+
+  /** A play is entered and not yet closed: its result, or its close, is still to come. */
+  get playUnderWay(): boolean {
+    return this.game.pending != null || awaitingResult(this.game)
+  }
+
+  /**
+   * The last read was held while a play was under way: it named the players
+   * otherwise or reconciled the rosters, and nothing more (`reload`).
+   */
+  get holdsRead(): boolean {
+    return this.readHeld
+  }
+
+  private readHeld = false
+
+  /**
+   * Rosters waiting for the play under way to be over, which the sync that
+   * ends it reconciles from the rosters the device holds (`sync`), offline
+   * too. Set when a sync takes a read's rosters back with a play under way,
+   * and when `reload` holds a read mid-play; taking up a read whose own play
+   * is still under way keeps it (`adopt`).
+   */
+  private rostersHeld = false
+
+  /**
+   * Whether `fresh`, a new read of this game, scored what this session did:
+   * its log differs only in how it names the players (`actionWithoutNames`)
+   * and in the rosters a read adds at the end. Its game can differ more, as a
+   * roster put after a decided award closes the award, and its tags too,
+   * which wait for the play to be over with the rest.
+   */
+  private namesOrRostersOnly(fresh: ScoringSession): boolean {
+    const ours = this.scoredActions
+    const theirs = fresh.scoredActions
+    return (
+      fresh.refusal === this.refusal &&
+      ours.length === theirs.length &&
+      ours.every((action, index) => samePlayAction(action, theirs[index]))
+    )
   }
 
   /** Specific Gumbo events available for annotation, in chronological order. */
@@ -1508,7 +1567,7 @@ export class ScoringSession {
     })
     if (this.refusal != null)
       return unchanged({ code: 'notNow', message: this.refusal })
-    const length = this.scoredActions.length
+    const length = this.scoredLength
     if (length === 0)
       return unchanged({ code: 'notNow', message: 'Nothing to undo' })
     // An Undo puts nothing back, so what it took off within the minute is let
@@ -1610,6 +1669,11 @@ export class ScoringSession {
     const rosterCompletion =
       automatic && target.slice(same).some(action => action.type === 'lineup')
     const appended = target.slice(same)
+    // A screen that kept its history across a read hands back its own log
+    // without the rosters the read added after it (`reconcileSetup`).
+    const cutsRead = this.log
+      .slice(same)
+      .some(action => this.readActions.has(action))
     let cut: Displaced | null = null
     let changed = false
     // The run is matched against what the cut displaced once, at its end:
@@ -1626,6 +1690,15 @@ export class ScoringSession {
         if (applied.problems.length > 0) return applied.problems
         if (history.has(action)) this.retainedHistory.add(action)
         changed = true
+      }
+      // Those rosters stand whatever the screen took back, as after `undo`;
+      // with a play taken back into open, they wait for it to be over, since
+      // a roster put after a decided award closes it. The device holds the
+      // rosters, so the sync that ends the play reconciles them, offline too.
+      if (this.playUnderWay) this.rostersHeld ||= cutsRead
+      else if (cutsRead || this.rostersHeld) {
+        this.rostersHeld = false
+        this.reconcileCurrent()
       }
       return []
     } finally {
@@ -1739,6 +1812,13 @@ export class ScoringSession {
    * waiting to be saved, so pending changes retain their observed base.
    * The optional guard also protects UI input not yet
    * represented by a pending save. Says whether the game changed.
+   *
+   * A read that only names the players otherwise, or reconciles the team
+   * rosters, is held while a play is under way (`holdsRead`): taken up, it
+   * would start the scorer's play again from the read, and a roster put
+   * after a decided award closes the award. Its rosters are reconciled from
+   * the device's own once the play is over (`rostersHeld`); only the names
+   * the read gives wait for it to be read again then.
    */
   async reload(canAdopt: () => boolean = () => true): Promise<boolean> {
     const idle = (): boolean =>
@@ -1788,12 +1868,21 @@ export class ScoringSession {
     // marked under way elsewhere, changes only this.
     const swapMoved = fresh.readSwap !== this.readSwap
     this.readSwap = fresh.readSwap
+    this.readHeld = false
     if (
       fresh.refusal === this.refusal &&
       JSON.stringify(fresh.log) === JSON.stringify(this.log) &&
       JSON.stringify(fresh.game) === JSON.stringify(this.game) &&
       JSON.stringify(fresh.eventTargets) === JSON.stringify(this.eventTargets)
     ) {
+      if (swapMoved || authorshipMoved) this.notify()
+      return false
+    }
+    if (this.playUnderWay && this.namesOrRostersOnly(fresh)) {
+      this.readHeld = true
+      // The device holds the rosters it read: the sync that ends the play
+      // reconciles them, offline too. Names need the server's read.
+      this.rostersHeld = true
       if (swapMoved || authorshipMoved) this.notify()
       return false
     }
@@ -1804,6 +1893,11 @@ export class ScoringSession {
 
   /** Takes up everything `fresh`, a new read of the same game, holds. */
   private adopt(fresh: ScoringSession): void {
+    // A read reconciles the rosters as it opens, a ball in play awaiting its
+    // result included, so none known reaches here still owing them. Kept
+    // while its play is under way all the same, as a guard: the sync that
+    // ends the play reconciles nothing a second time.
+    if (!fresh.playUnderWay) this.rostersHeld = false
     this.acceptedPicture = reusedActions(
       this.acceptedPicture,
       fresh.acceptedPicture
