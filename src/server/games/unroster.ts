@@ -18,12 +18,16 @@ import { storedRecordOf } from '../../common/scoring/gumbo'
 import {
   appearedIn,
   onBothSides,
-  reconcileRoster
+  reconcileRoster,
+  type ScoringRosterEntry
 } from '../../common/scoring/rosterAvailability'
-import { awaitingResult } from '../../common/scoring/rules'
 import { asScoringMutation } from '../../common/scoring/scoringMutation'
-import { ScoringSession } from '../../common/scoring/session'
-import { setupOf } from '../../common/scoring/state'
+import {
+  type EventStore,
+  ScoringSession,
+  type SessionContext
+} from '../../common/scoring/session'
+import { setupOf, type Side } from '../../common/scoring/state'
 import { listsByTeam, teamsOfRow } from '../../common/teamLists'
 import type { Unrostered } from '../../common/unroster'
 import { canCoach, roleScopes } from '../access'
@@ -189,51 +193,78 @@ async function applyAvailability(
   trx: Kysely<Database>,
   gameId: string,
   stored: Awaited<ReturnType<typeof resolveScoringGame>>,
-  context: NonNullable<Awaited<ReturnType<typeof contextOf>>>,
+  context: SessionContext,
   availability: GameAvailability<true>,
   unrostered: Unrostered,
   cache?: ValkeyCache
 ): Promise<void> {
   let failure: Error | undefined
-  const session = await ScoringSession.open(
-    {
-      load: async () => stored,
-      save: async (_id, change) => {
-        try {
-          const posted = await postGamePlays(
-            trx,
-            gameId,
-            asPostEventsBody({
-              ...change,
-              mode: 'live',
-              source: { system: 'teamstation' }
-            }),
-            undefined,
-            undefined,
-            // The replay reads every play the post leaves.
-            { answer: 'all', cache }
-          )
-          return {
-            scoringMutation: posted.scoringMutation,
-            generation: posted.generation,
-            plays: posted.plays.map(row => row.gumbo as GumboPlay),
-            currentPlay: posted.currentPlay as CurrentPlay | null
+  try {
+    await reconcileGameRoster(
+      {
+        load: async () => stored,
+        save: async (_id, change) => {
+          try {
+            const posted = await postGamePlays(
+              trx,
+              gameId,
+              asPostEventsBody({
+                ...change,
+                mode: 'live',
+                source: { system: 'teamstation' }
+              }),
+              undefined,
+              undefined,
+              // The replay reads every play the post leaves.
+              { answer: 'all', cache }
+            )
+            return {
+              scoringMutation: posted.scoringMutation,
+              generation: posted.generation,
+              plays: posted.plays.map(row => row.gumbo as GumboPlay),
+              currentPlay: posted.currentPlay as CurrentPlay | null
+            }
+          } catch (error) {
+            failure = error instanceof Error ? error : new Error(String(error))
+            throw failure
           }
-        } catch (error) {
-          failure = error instanceof Error ? error : new Error(String(error))
-          throw failure
         }
-      }
-    },
-    gameId,
-    context,
-    {
-      requireCurrentSetup: true,
-      setTimer: () => null,
-      clearTimer: () => undefined
-    }
-  )
-  if (session.problem != null || awaitingResult(session.state))
+      },
+      gameId,
+      context,
+      availability,
+      unrostered
+    )
+  } catch (error) {
+    // The post's own refusal, not the session's account of it.
+    throw failure ?? error
+  }
+  if (failure != null) throw failure
+}
+
+/**
+ * Reconciles the game `store` holds with who may play in it, as one roster
+ * action, and saves it. Refused while the session cannot be trusted, and
+ * while a play is under way: a roster put after a ball in play, or after a
+ * walk or hit by pitch still waiting for its close, would close that play
+ * without its scorer, and reconciling rosters never decides or closes one.
+ */
+export async function reconcileGameRoster(
+  store: EventStore,
+  gameId: string,
+  context: SessionContext,
+  availability: Record<
+    'roster' | 'guestPlayers',
+    Record<Side, readonly ScoringRosterEntry[]>
+  >,
+  unrostered: Unrostered
+): Promise<void> {
+  const session = await ScoringSession.open(store, gameId, context, {
+    requireCurrentSetup: true,
+    setTimer: () => null,
+    clearTimer: () => undefined
+  })
+  if (session.problem != null || session.playUnderWay)
     throw conflict('Finish the current play first')
   const setup = reconcileRoster(
     setupOf(session.state),
@@ -247,7 +278,6 @@ async function applyAvailability(
     .problems[0]
   if (problem != null) throw conflict(problem.message)
   await session.flush()
-  if (failure != null) throw failure
   if (session.problem != null) throw conflict(session.problem)
 }
 
