@@ -801,6 +801,7 @@ describe('a scoring session', function () {
       expect(closed.state.gameData.players[9001]?.fullName).equals(
         'Bench Player'
       )
+      expect(closed.play).equals(session.state.liveData.plays.currentPlay)
       expect(heard).greaterThan(1)
     })
 

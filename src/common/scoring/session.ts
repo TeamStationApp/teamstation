@@ -1476,7 +1476,11 @@ export class ScoringSession {
     // again, and the answer is the game with the rosters in.
     if (applied.problems.length > 0 || !this.reconcileHeld()) return applied
     this.notify()
-    return { ...applied, state: this.game }
+    return {
+      ...applied,
+      state: this.game,
+      play: this.game.liveData.plays.currentPlay
+    }
   }
 
   /**
