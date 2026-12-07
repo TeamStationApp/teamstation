@@ -35,7 +35,8 @@ const draft = {
   league_id: 'league',
   state: 'setup',
   version: 1,
-  mappings: []
+  mappings: [],
+  pick_order: 'snake'
 }
 const team = { teamId: 'team', name: 'Comets', allowProxy: false }
 const pick = {

@@ -9,7 +9,12 @@ import {
 import { badRequest, conflict, notFound } from '../../common/errors'
 import { isRecord } from '../../common/groupCreation'
 import { asRegistrationBirthDate } from '../../common/leagueAge'
-import type { DraftState, ImportPreview } from '../../common/leagueDrafts'
+import {
+  type DraftPickOrder,
+  draftPickOrders,
+  type DraftState,
+  type ImportPreview
+} from '../../common/leagueDrafts'
 import { asPlayerSettingsName } from '../../common/playerSettings'
 import { lockPlayerEdits } from '../admin/people'
 import {
@@ -57,6 +62,7 @@ export async function createDraft(
 ): Promise<{ id: string }> {
   const { id, seasonId } = data
   const name = typeof data.name === 'string' ? data.name.trim() : ''
+  const pickOrder = draftPickOrder(data.pickOrder ?? 'snake')
   if (
     typeof id !== 'string' ||
     !/^[a-zA-Z0-9_-]{1,90}$/.test(id) ||
@@ -86,17 +92,30 @@ export async function createDraft(
       if (
         existing.league_id !== leagueId ||
         existing.season_id !== seasonId ||
-        existing.name !== name
+        existing.name !== name ||
+        existing.pick_order !== pickOrder
       )
         throw conflict('Draft ID is in use')
       return { id }
     }
     await trx
       .insertInto('league_drafts')
-      .values({ id, name, league_id: leagueId, season_id: seasonId })
+      .values({
+        id,
+        name,
+        league_id: leagueId,
+        season_id: seasonId,
+        pick_order: pickOrder
+      })
       .execute()
     return { id }
   })
+}
+
+function draftPickOrder(value: unknown): DraftPickOrder {
+  if (!draftPickOrders.includes(value as DraftPickOrder))
+    throw badRequest('Choose snake or round_robin pick order')
+  return value as DraftPickOrder
 }
 
 async function adminSetup(
@@ -494,6 +513,13 @@ export async function editDraftSetup(
     switch (data.action) {
       case 'teams':
         await saveTeams(trx, draft, data)
+        break
+      case 'pickOrder':
+        await trx
+          .updateTable('league_drafts')
+          .set({ pick_order: draftPickOrder(data.pickOrder) })
+          .where('id', '=', draft.id)
+          .execute()
         break
       case 'import':
         await importPlayers(trx, actor, draft, data)
