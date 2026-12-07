@@ -1470,7 +1470,19 @@ export class ScoringSession {
    * is the action's time; the action plays at the time it is applied.
    */
   apply(action: ScoringAction, options: { time?: string } = {}): Applied {
-    return this.append(action, true, false, options.time)
+    const applied = this.append(action, true, false, options.time)
+    this.reconcileHeld()
+    return applied
+  }
+
+  /**
+   * Rosters held for a play (`rostersHeld`) come in once it is over, from
+   * the rosters the device holds, offline too.
+   */
+  private reconcileHeld(): void {
+    if (!this.rostersHeld || this.playUnderWay) return
+    this.rostersHeld = false
+    this.reconcileCurrent()
   }
 
   /**
@@ -1549,10 +1561,18 @@ export class ScoringSession {
   }
 
   private reconcileCurrent(): void {
+    // A roster put after a decided play closes it, and a play whose result
+    // is still to come has no place for one: with a play under way the
+    // rosters wait for it to be over, so only its scorer's close, or a read
+    // of it, ends the play.
     const before = setupOf(this.game)
     const setup = this.options.reconcileSetup?.(before, this.game)
     if (setup == null || JSON.stringify(setup) === JSON.stringify(before))
       return
+    if (this.playUnderWay) {
+      this.rostersHeld = true
+      return
+    }
     const action: ScoringAction = { type: 'lineup', kind: 'roster', setup }
     if (this.append(action, false).problems.length === 0)
       this.readActions.add(action)
@@ -1695,11 +1715,8 @@ export class ScoringSession {
       // with a play taken back into open, they wait for it to be over, since
       // a roster put after a decided award closes it. The device holds the
       // rosters, so the sync that ends the play reconciles them, offline too.
-      if (this.playUnderWay) this.rostersHeld ||= cutsRead
-      else if (cutsRead || this.rostersHeld) {
-        this.rostersHeld = false
-        this.reconcileCurrent()
-      }
+      this.rostersHeld ||= cutsRead
+      this.reconcileHeld()
       return []
     } finally {
       this.holding = false
@@ -1869,6 +1886,8 @@ export class ScoringSession {
     const swapMoved = fresh.readSwap !== this.readSwap
     this.readSwap = fresh.readSwap
     this.readHeld = false
+    // Rosters the read holds for its play under way, as this device does.
+    this.rostersHeld ||= fresh.rostersHeld
     if (
       fresh.refusal === this.refusal &&
       JSON.stringify(fresh.log) === JSON.stringify(this.log) &&
@@ -1893,10 +1912,8 @@ export class ScoringSession {
 
   /** Takes up everything `fresh`, a new read of the same game, holds. */
   private adopt(fresh: ScoringSession): void {
-    // A read reconciles the rosters as it opens, a ball in play awaiting its
-    // result included, so none known reaches here still owing them. Kept
-    // while its play is under way all the same, as a guard: the sync that
-    // ends the play reconciles nothing a second time.
+    // A read at rest reconciled the rosters as it opened; one with a play
+    // under way holds them for it, which `reload` took up already.
     if (!fresh.playUnderWay) this.rostersHeld = false
     this.acceptedPicture = reusedActions(
       this.acceptedPicture,

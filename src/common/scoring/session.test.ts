@@ -512,12 +512,15 @@ describe('a scoring session', function () {
      * A session whose reads reconcile the game with team rosters the test
      * grows: once `grow()` is called, the home team has a bench player more.
      */
-    async function reconciling(store = new FakeStore()): Promise<{
+    async function reconciling(
+      store = new FakeStore(),
+      grownAtOpen = false
+    ): Promise<{
       session: ScoringSession
       store: FakeStore
       grow: () => void
     }> {
-      let grown = false
+      let grown = grownAtOpen
       const session = await ScoringSession.open(store, 'g1', context, {
         ...new Clock().options,
         reconcileSetup: setup => {
@@ -593,16 +596,18 @@ describe('a scoring session', function () {
       await session.flush()
       expect(session.playUnderWay).equals(true)
       grow()
-      // Put after the award, the read's roster would close it.
+      // Put after the award, the read's roster would close it: the read
+      // brings nothing else, and the roster waits for the award.
       expect(await session.reload()).equals(false)
-      expect(session.holdsRead).equals(true)
+      expect(session.holdsRead).equals(false)
       expect(session.playUnderWay).equals(true)
       expect(rosterActions(session)).equals(0)
+      // The scorer's close brings it in, from the rosters the device holds.
       session.apply({ type: 'gameFlow', kind: 'closePlay' })
-      await session.flush()
       expect(session.playUnderWay).equals(false)
-      expect(await session.reload()).equals(true)
-      expect(session.holdsRead).equals(false)
+      expect(rosterActions(session)).equals(1)
+      await session.flush()
+      await session.reload()
       expect(session.scoredActions).deep.equals([
         award,
         { type: 'gameFlow', kind: 'closePlay' }
@@ -652,7 +657,7 @@ describe('a scoring session', function () {
       await session.flush()
       grow()
       expect(await session.reload()).equals(false)
-      expect(session.holdsRead).equals(true)
+      expect(rosterActions(session)).equals(0)
       // Offline before the close: no read can bring the roster.
       store.load = async () => {
         throw new Error('Temporary connection loss')
@@ -703,6 +708,63 @@ describe('a scoring session', function () {
           close
         ])
       ).deep.equals([])
+      expect(session.playUnderWay).equals(false)
+      expect(rosterActions(session)).equals(1)
+      expect(session.state.gameData.players[9001]?.fullName).equals(
+        'Bench Player'
+      )
+    })
+
+    it('opens over another scorer’s award without closing it, and reconciles once its scorer closes it, offline too', async () => {
+      const store = new FakeStore()
+      const award: ScoringAction = { type: 'result', eventType: 'hit_by_pitch' }
+      const close: ScoringAction = { type: 'gameFlow', kind: 'closePlay' }
+      const { session: scorer } = await reconciling(store)
+      scorer.apply(award)
+      await scorer.flush()
+      // A coach has added a bench player; another device opens the game.
+      const { session: opened } = await reconciling(store, true)
+      expect(opened.playUnderWay).equals(true)
+      expect(opened.state.pending).not.equals(null)
+      expect(rosterActions(opened)).equals(0)
+      // Nothing of it is saved: the award stays pending for its scorer.
+      await opened.flush()
+      const server = await ScoringSession.open(
+        store,
+        'g1',
+        context,
+        new Clock().options
+      )
+      expect(server.playUnderWay).equals(true)
+      expect(server.scoredActions).deep.equals([award])
+      // Offline from here; the award's close brings the coach's player in.
+      store.load = async () => {
+        throw new Error('Temporary connection loss')
+      }
+      expect(opened.sync([award, close])).deep.equals([])
+      expect(opened.playUnderWay).equals(false)
+      expect(rosterActions(opened)).equals(1)
+      expect(opened.state.gameData.players[9001]?.fullName).equals(
+        'Bench Player'
+      )
+    })
+
+    it('leaves an award an Undo takes back open, and reconciles once it is closed again', async () => {
+      const { session, grow } = await reconciling()
+      const award: ScoringAction = { type: 'result', eventType: 'hit_by_pitch' }
+      const close: ScoringAction = { type: 'gameFlow', kind: 'closePlay' }
+      session.apply(award)
+      session.apply(close)
+      await session.flush()
+      grow()
+      expect(await session.reload()).equals(true)
+      expect(rosterActions(session)).equals(1)
+      // A saved-history Undo takes the close back: the award waits for it.
+      expect(session.undo().problems).deep.equals([])
+      expect(session.playUnderWay).equals(true)
+      expect(session.scoredActions).deep.equals([award])
+      expect(rosterActions(session)).equals(0)
+      session.apply(close)
       expect(session.playUnderWay).equals(false)
       expect(rosterActions(session)).equals(1)
       expect(session.state.gameData.players[9001]?.fullName).equals(
