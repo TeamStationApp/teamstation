@@ -1,8 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import {
   Animated,
-  BackHandler,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -16,6 +14,7 @@ import { GlassView } from '../components/GlassView'
 import { useBackOverride } from '../components/headerSlot'
 import { useBreakpoint } from '../components/useBreakpoint'
 import { useMotionPreference } from '../components/useMotionPreference'
+import { useHardwareBack } from '../hooks/useHardwareBack'
 import { edgeMarginRem } from '../layout/margins'
 import { lstrings } from '../locales/strings'
 import { useInsets } from '../platform/safeArea'
@@ -93,19 +92,11 @@ function OverlayFrame(props: ChatActionOverlayProps): React.ReactElement {
   const panel = useRef<React.ComponentRef<typeof View>>(null)
   const close = useRef(onClose)
   close.current = onClose
-  useEffect(() => {
-    if (Platform.OS !== 'android') return
-    const subscription = BackHandler.addEventListener(
-      'hardwareBackPress',
-      () => {
-        close.current()
-        return true
-      }
-    )
-    return () => {
-      subscription.remove()
-    }
+  const back = useCallback(() => {
+    close.current()
+    return true
   }, [])
+  useHardwareBack(true, back)
   useEffect(() => {
     return bindPopupKeys(
       panel.current,

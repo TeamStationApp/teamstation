@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import {
-  BackHandler,
   Keyboard,
   Platform,
   Pressable,
@@ -17,6 +16,7 @@ import { ChatOverlayPortal } from '../chat/ChatOverlayHost'
 import { bindPopupKeys } from '../chat/chatWebInteractions'
 import { TextField } from '../components'
 import { PersonSearchRow } from '../components/PersonSearchRow'
+import { useHardwareBack } from '../hooks/useHardwareBack'
 import { useLatestRequest } from '../hooks/useLatestRequest'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 
@@ -74,21 +74,13 @@ export function PeopleAccountSearch({
   const isOpen = anchor != null
   useEffect(() => {
     if (!isOpen) return
-    const unbind = bindPopupKeys(field.current, close, false)
-    // Hardware Back exists only on Android; react-native-web's BackHandler
-    // logs an error when it is subscribed.
-    const back =
-      Platform.OS === 'android'
-        ? BackHandler.addEventListener('hardwareBackPress', () => {
-            close()
-            return true
-          })
-        : undefined
-    return () => {
-      unbind()
-      back?.remove()
-    }
+    return bindPopupKeys(field.current, close, false)
   }, [isOpen, close])
+  const back = useCallback(() => {
+    close()
+    return true
+  }, [close])
+  useHardwareBack(isOpen, back)
   useEffect(() => {
     // The portal is outside keyboard avoidance. Keep its available height even
     // when the keyboard opened before the first query. A frame change keeps

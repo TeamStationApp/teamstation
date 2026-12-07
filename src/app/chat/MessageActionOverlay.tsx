@@ -8,7 +8,6 @@ import React, {
 } from 'react'
 import {
   Animated,
-  BackHandler,
   Keyboard,
   Platform,
   Pressable,
@@ -22,6 +21,7 @@ import {
 import { GlassView } from '../components/GlassView'
 import { useBackOverride } from '../components/headerSlot'
 import { useMotionPreference } from '../components/useMotionPreference'
+import { useHardwareBack } from '../hooks/useHardwareBack'
 import { lstrings } from '../locales/strings'
 import { useInsets } from '../platform/safeArea'
 import { useTheme } from '../theme/ThemeContext'
@@ -166,16 +166,11 @@ function SpotlightFrame(props: MessageActionOverlayProps): React.ReactElement {
       hidden.remove()
     }
   }, [measure])
-  useEffect(() => {
-    if (Platform.OS !== 'android') return
-    const back = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (!latest.current.closing) latest.current.onClose()
-      return true
-    })
-    return () => {
-      back.remove()
-    }
+  const back = useCallback(() => {
+    if (!latest.current.closing) latest.current.onClose()
+    return true
   }, [])
+  useHardwareBack(true, back)
   const ready = frame != null
   useEffect(() => {
     if (!ready) return
