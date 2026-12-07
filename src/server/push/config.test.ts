@@ -254,4 +254,65 @@ describe('the push settings', function () {
       )
     ).deep.equals({})
   })
+
+  it('with logOnly, still says when the Web Push key cannot be read, since browsers then never subscribe', function () {
+    const said: string[] = []
+    const file = join(dir, 'push-log-only-bad-key.jsonl')
+    const settings = pushSettings(
+      asServerConfig({
+        push: {
+          webPush: { ...webPush, privateKey: webPush.privateKey.slice(0, 20) },
+          logFile: file,
+          logOnly: true
+        }
+      })
+    )
+    pushTransports(settings, {}, line => said.push(line))
+    expect(webPushKey(settings)).equals(null)
+    expect(said).length(2)
+    expect(said[0]).match(/^push: Web Push is off, its key cannot be read: /)
+    expect(said[1]).equals(
+      `push: logOnly: every message is written to ${file} and none is sent on`
+    )
+  })
+
+  it('with logOnly, says so once, builds no service, and warns when there is nowhere to write', function () {
+    const unreadable = { ...apns, p8Key: 'not a key' }
+    const lines: string[] = []
+    const file = join(dir, 'push-log-only-said.jsonl')
+    pushTransports(
+      pushSettings(
+        asServerConfig({
+          push: { apns: unreadable, webPush, logFile: file, logOnly: true }
+        })
+      ),
+      {},
+      line => lines.push(line)
+    )
+    // No service is built, so the unreadable key is never read or reported.
+    expect(lines).deep.equals([
+      `push: logOnly: every message is written to ${file} and none is sent on`
+    ])
+
+    lines.length = 0
+    pushTransports(
+      pushSettings(
+        asServerConfig({ push: { apns: unreadable, logOnly: true } })
+      ),
+      {},
+      line => lines.push(line)
+    )
+    expect(lines).deep.equals([
+      'push: logOnly with no logFile: every message is dropped'
+    ])
+
+    // Without logOnly nothing is said beyond what the services report.
+    lines.length = 0
+    pushTransports(
+      pushSettings(asServerConfig({ push: { webPush } })),
+      {},
+      line => lines.push(line)
+    )
+    expect(lines).deep.equals([])
+  })
 })

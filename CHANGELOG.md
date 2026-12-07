@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- fixed: Bell and scoreboard server: the deploy that lets a bulk write hold back bell notices no longer waits on, or deadlocks with, someone sending, accepting or declining a request; a timeline viewer whose game is deleted as it connects is told the game is gone instead of being refused; a bell notice to more than a hundred people reaches all of them; and a test stack's log-only push says where its messages go and when its Web Push key cannot be read
 - fixed: Dictation: a caught foul nobody placed is credited to the fielder the game's rule picks and drawn on his side of foul ground, with a fielder, base, plate, wall or fence the scorer names kept; a name two players nearly fit is refused naming each with his number; a near match needs a last name of four letters or more; and a dictated change that changes nothing is refused instead of clearing the bases
 - fixed: Text fields: an empty field has no hidden Clear button for a keyboard or screen reader to land on, focus stays in the field after Clear (keyboard, mouse and screen reader alike), and the screen that owns the field hears focus arrive only once, with the field already empty
 - fixed: Searches on the Search tab are counted in the product analytics again, once per search, with how many results it found and never what was typed

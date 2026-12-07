@@ -194,7 +194,7 @@ describe('the game as a scoreboard source', function () {
     await drop?.()
   })
 
-  it('reads the record: names, scores, start and status', async function () {
+  it('reads the record: names, scores, start, status and season', async function () {
     const startAt = new Date('2026-09-28T18:00:00Z')
     const gameId = await addGame(db, {
       homeTeamId: home,
@@ -207,6 +207,7 @@ describe('the game as a scoreboard source', function () {
       status: 'scheduled',
       homeTeamId: home,
       awayTeamId: away,
+      seasonId: null,
       homeTeam: 'Hawks',
       awayTeam: 'Gulls',
       homeScore: 3,
