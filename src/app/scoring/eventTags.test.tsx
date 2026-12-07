@@ -913,7 +913,7 @@ describe('event tag UI', function () {
     expect(after.node?.textContent).includes('Cannot reach TeamStation.')
   })
 
-  it('keeps the offline message and gives any other load failure a short one', async function () {
+  it('keeps the offline message, says what helps when signed out, members-only or rate-limited, and gives anything else a short one', async function () {
     const offline =
       'Cannot reach TeamStation. Check your connection and try again.'
     const fixed = 'Tags could not be loaded. Try again.'
@@ -921,7 +921,17 @@ describe('event tag UI', function () {
     const failures: Array<[unknown, string]> = [
       [new HttpError('offline', offline), offline],
       [new Error(server), fixed],
-      [new HttpError('internal', server), fixed]
+      [new HttpError('internal', server), fixed],
+      // What would help instead of trying again, in the app's own words.
+      [new HttpError('unauthorized', server), 'Sign in to continue'],
+      [
+        new HttpError('membersOnly', server),
+        'You need to be a member of one of the teams to see this.'
+      ],
+      [
+        new HttpError('rateLimited', server),
+        'Too many requests. Wait a moment, then try again.'
+      ]
     ]
     for (const [reason, shown] of failures) {
       await mount(

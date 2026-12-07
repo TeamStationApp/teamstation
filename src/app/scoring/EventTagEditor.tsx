@@ -16,6 +16,7 @@ import {
   type TagTarget
 } from '../../common/eventTags'
 import { useMotionPreference } from '../components/useMotionPreference'
+import { lstrings } from '../locales/strings'
 import { useTheme } from '../theme/ThemeContext'
 import { ScoringButton, ScoringSheet } from './ScoringSheet'
 import { useScoringSheetTheme } from './scoringSheetTheme'
@@ -73,6 +74,29 @@ const MESSAGE_LINE_HEIGHT = 18
 const STANDARD_MAX_SCALE = 1.35
 /** How long the message takes to fade in. */
 const MESSAGE_FADE_MS = 180
+
+/**
+ * What a failed tag load tells the scorer. The app's own offline message
+ * says what to do; so do fixed words, in the app's wording, for the refusals
+ * that trying again cannot cure. Anything else, a server's text of any
+ * length, gets a short line that fits the slot.
+ */
+function loadFailure(reason: unknown): string {
+  if (!(reason instanceof HttpError))
+    return 'Tags could not be loaded. Try again.'
+  switch (reason.code) {
+    case 'offline':
+      return reason.message
+    case 'unauthorized':
+      return 'Sign in to continue'
+    case 'membersOnly':
+      return lstrings.members_only
+    case 'rateLimited':
+      return 'Too many requests. Wait a moment, then try again.'
+    default:
+      return 'Tags could not be loaded. Try again.'
+  }
+}
 
 /**
  * The lines kept for a message at the system's text size `fontScale`: two
@@ -159,14 +183,7 @@ export function EventTagEditor({
         if (active.current) setChoices(value)
       })
       .catch((reason: unknown) => {
-        // The app's own offline message says what to do and fits the slot;
-        // a server's text, of any length, does neither.
-        if (active.current)
-          setError(
-            reason instanceof HttpError && reason.code === 'offline'
-              ? reason.message
-              : 'Tags could not be loaded. Try again.'
-          )
+        if (active.current) setError(loadFailure(reason))
       })
     return () => {
       active.current = false
