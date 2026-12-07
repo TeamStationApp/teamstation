@@ -1,12 +1,18 @@
 const text = { type: 'string' }
 const strings = { type: 'array', items: text, uniqueItems: true }
 const version = { type: 'integer', minimum: 0 }
+const pickOrder = {
+  enum: ['snake', 'round_robin'],
+  description:
+    'snake (the default) reverses the team order every other round; round_robin starts every round with the first team.'
+}
 
 const boardContent = {
   'application/json': {
     schema: {
       type: 'object',
       properties: {
+        pickOrder,
         leagueAgeCutoff: { type: ['string', 'null'], format: 'date' },
         seasonYear: {
           type: 'integer',
@@ -82,11 +88,13 @@ export function draftPaths(errorResponse: unknown): Record<string, unknown> {
     'get',
     'List drafts visible to this league administrator or participating Manager/Head Coach'
   )
-  route(root, 'post', 'Create an independent draft for one league season', {
-    id: text,
-    name: text,
-    seasonId: text
-  })
+  route(
+    root,
+    'post',
+    'Create an independent draft for one league season',
+    { id: text, name: text, seasonId: text, pickOrder },
+    ['id', 'name', 'seasonId']
+  )
   route(
     one,
     'get',
@@ -99,8 +107,16 @@ export function draftPaths(errorResponse: unknown): Record<string, unknown> {
     {
       version,
       action: {
-        enum: ['teams', 'import', 'mappings', 'addPlayer', 'removePlayer']
+        enum: [
+          'teams',
+          'pickOrder',
+          'import',
+          'mappings',
+          'addPlayer',
+          'removePlayer'
+        ]
       },
+      pickOrder,
       teamIds: strings,
       proxyTeamIds: strings,
       assessmentIds: strings,

@@ -314,7 +314,7 @@ export async function confirmPick(
     if (draft.state !== 'live')
       throw conflict('The draft is not accepting picks')
     const picks = await activePicks(trx, id)
-    if (teamOnTurn(teams, picks.length)?.teamId !== teamId)
+    if (teamOnTurn(teams, picks.length, draft.pick_order)?.teamId !== teamId)
       throw conflict('It is another team’s turn')
     const available = await availablePoolIds(
       trx,

@@ -1,6 +1,12 @@
 import type { DraftMetricMapping, DraftRatings } from './draftRatings'
 
 export type DraftState = 'setup' | 'live' | 'paused' | 'finished' | 'published'
+/** Snake reverses the team order every other round; round robin repeats it. */
+export type DraftPickOrder = 'snake' | 'round_robin'
+export const draftPickOrders: readonly DraftPickOrder[] = [
+  'snake',
+  'round_robin'
+]
 export interface DraftSummary {
   id: string
   leagueId: string
@@ -8,6 +14,7 @@ export interface DraftSummary {
   name: string
   state: DraftState
   version: number
+  pickOrder: DraftPickOrder
 }
 export interface DraftTeam {
   teamId: string
@@ -41,12 +48,22 @@ export interface DraftBoard extends DraftSummary, DraftRatings {
   mappings: DraftMetricMapping[]
 }
 
-/** The same team leads each round, including the last partial round. */
+/**
+ * The team that makes the next pick after `acceptedPicks`. Round robin starts
+ * every round with the first team; snake runs odd rounds last to first, so
+ * the team at the end of one round also starts the next. A partial final
+ * round follows the same rule.
+ */
 export function teamOnTurn<T>(
   teams: readonly T[],
-  acceptedPicks: number
+  acceptedPicks: number,
+  order: DraftPickOrder
 ): T | undefined {
-  return teams.length === 0 ? undefined : teams[acceptedPicks % teams.length]
+  const n = teams.length
+  if (n === 0) return undefined
+  const slot = acceptedPicks % n
+  const reversed = order === 'snake' && Math.floor(acceptedPicks / n) % 2 === 1
+  return teams[reversed ? n - 1 - slot : slot]
 }
 
 export interface ImportPreview {
