@@ -192,7 +192,7 @@ describe('account selection screen', () => {
     ['ios', 'keyboardWillChangeFrame'],
     ['web', 'keyboardDidShow']
   ] as const) {
-    it(`keeps the results open and re-bounds them when the keyboard frame changes on ${os}`, async () => {
+    it(`keeps the results open and re-bounds them when the keyboard frame changes on ${os}, drawing nothing again when nothing moved`, async () => {
       const originalOS = Platform.OS
       const getDimensions = Dimensions.get.bind(Dimensions)
       const metrics = Keyboard.metrics?.bind(Keyboard)
@@ -222,15 +222,23 @@ describe('account selection screen', () => {
           }
         }
       }) as typeof Keyboard.addListener
+      let commits = 0
       try {
         await mount(
-          <AddPeopleScreen
-            client={client()}
-            group={group}
-            scopeName="Demo"
-            onDone={() => {}}
-            onCancel={() => {}}
-          />
+          <React.Profiler
+            id="add-people"
+            onRender={() => {
+              commits++
+            }}
+          >
+            <AddPeopleScreen
+              client={client()}
+              group={group}
+              scopeName="Demo"
+              onDone={() => {}}
+              onCancel={() => {}}
+            />
+          </React.Profiler>
         )
         await fill('Search users', 'M')
         await settle()
@@ -245,6 +253,15 @@ describe('account selection screen', () => {
         await settle()
         expect(panel()).not.equals(null)
         expect(find('Select Mookie B')).not.equals(undefined)
+        expect(Number.parseFloat(panel()!.style.maxHeight)).equals(128)
+        // The frame changes again, after another key, with the keyboard and
+        // the field where they were: the results are not drawn again.
+        const before = commits
+        await act(async () => {
+          callbacks.get(event)!({ endCoordinates: { screenY: 140 } })
+        })
+        await settle()
+        expect(commits).equals(before)
         expect(Number.parseFloat(panel()!.style.maxHeight)).equals(128)
       } finally {
         await unmount()

@@ -91,7 +91,17 @@ export function PeopleAccountSearch({
       event => {
         setKeyboardTop(event.endCoordinates.screenY)
         field.current?.measureInWindow((x, y, width, height) => {
-          setAnchor(open => (open == null ? open : { x, y, width, height }))
+          // A field that has not moved keeps its anchor: no results drawn
+          // again for a frame change after each typed key.
+          setAnchor(open =>
+            open == null ||
+            (open.x === x &&
+              open.y === y &&
+              open.width === width &&
+              open.height === height)
+              ? open
+              : { x, y, width, height }
+          )
         })
       }
     )
