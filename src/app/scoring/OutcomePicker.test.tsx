@@ -267,6 +267,23 @@ describe('ball-in-play outcome menu', function () {
       await pointer('pointermove', 900, 640)
       expect(document.querySelector('[aria-label="Ball Caught"]')).equals(null)
       await pointer('pointercancel', 900, 640)
+
+      // Once the pointer has reached the submenu, the aim has arrived: coming
+      // back onto a main row, even inside the old aim, closes it at once.
+      await click('Swing in Play')
+      hit = []
+      await pointer('pointerdown', 900, 800)
+      await pointer('pointermove', 900, 700)
+      hit = [button('Batter Out')]
+      await pointer('pointermove', 900, 680)
+      outPanelAt()
+      hit = [button('Ground Out')]
+      await pointer('pointermove', 580, 700)
+      hit = [button('Single')]
+      await pointer('pointermove', 700, 720)
+      expect(document.querySelector('[aria-label="Ball Caught"]')).equals(null)
+      await pointer('pointerup', 700, 720)
+      expect(chosen).deep.equals(['Ground Out', 'Single', 'Single'])
     } finally {
       document.elementsFromPoint = hitTest
     }

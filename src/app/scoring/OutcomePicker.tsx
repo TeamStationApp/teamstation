@@ -192,7 +192,13 @@ export function OutcomePicker({
       grace.clear()
       aimFrom.current = null
       setSubmenu(false)
-    } else grace.clear()
+    } else {
+      grace.clear()
+      // On the submenu the aim has arrived: a main row reached from there is
+      // a new choice, not one crossed on the way, so it closes the submenu.
+      if (item != null && outPanel.current?.contains(item) === true)
+        aimFrom.current = null
+    }
   }
   const release = (
     event: React.PointerEvent<HTMLDivElement>,
