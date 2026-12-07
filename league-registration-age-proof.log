@@ -1,0 +1,56 @@
+Synthetic registration and league age verification
+Git revision a8c1b9bf1ab07a5608eab33ecf800212cb194a8e
+
+$ src/server/assessments/playerRegistrations.integration.test.ts
+League registration API — 6 passed
+  lets another admin correct a player whose only league affiliation is this draft
+  reviews current named draft matches, saves a chosen registration exactly once, and permits an explicit namesake
+  filters namesakes to eligible current identities and keeps simultaneous registrations distinct across drafts only on explicit request
+  restricts dates to the administering league and keeps them out of global profile data
+  serializes concurrent changes, tolerates a lost response, and persists a reviewed clear
+  uses a canonical answer first, inherits agreement, and requires correction for conflicting aliases
+
+$ src/server/assessments/enrollment.integration.test.ts
+Reviewed bulk enrollment — 11 passed
+
+$ src/server/assessments/enrollmentKey.integration.test.ts
+Restricted registration keys — 1 passed
+
+$ src/server/drafts/board.integration.test.ts
+Manager’s draft read — 12 passed
+
+$ src/server/account/deleteAccount.integration.test.ts
+Account deletion — 15 passed
+
+$ league/assessments/enrollment#review-two-batches
+Passed on DigitalOcean.
+
+$ league/draft/league-age#cutoff-and-sort
+Passed on DigitalOcean.
+
+$ league/draft/native-publication#manager-to-family
+Passed on a leased physical Android phone.
+
+$ Run the API examples with an August 15 cutoff
+Observed PUT /leagues/{league}/player-registrations/{player} {"status":200,"hasExactDate":true,"version":1,"noStore":true,"input":"supplied date","readVersion":0}
+Observed GET /leagues/{league}/player-registrations/{player} {"status":200,"hasExactDate":true,"version":1,"noStore":true}
+Observed PUT /leagues/{league}/player-registrations/{player} {"status":200,"hasExactDate":true,"version":2,"noStore":true,"input":"supplied date","readVersion":1}
+Observed GET /leagues/{league}/player-registrations/{player} {"status":404}
+Observed GET /leagues/{league}/player-registrations/{player} {"status":200,"hasExactDate":true,"version":2,"noStore":true}
+Observed GET /leagues/{league}/player-registrations/{player} {"status":200,"hasExactDate":false,"version":0,"noStore":true}
+Observed GET /leagues/{league}/player-registrations/{player} {"status":403}
+Observed PUT /leagues/{league}/player-registrations/{player} {"status":403,"input":"explicit clear","readVersion":1}
+Observed PUT /leagues/{league}/player-registrations/{player} {"status":400,"input":"omitted","readVersion":1}
+Observed PUT /leagues/{league}/player-registrations/{player} {"status":400,"input":"explicit clear","readVersion":null}
+Observed PUT /leagues/{league}/player-registrations/{player} {"status":400,"input":"explicit clear","readVersion":-1}
+Observed PUT /leagues/{league}/player-registrations/{player} {"status":400,"input":"supplied date","readVersion":1}
+Observed PUT /leagues/{league}/player-registrations/{player} {"status":409,"input":"supplied date","readVersion":0}
+Observed PUT /leagues/{league}/player-registrations/{player} {"status":200,"hasExactDate":false,"version":2,"noStore":true,"input":"explicit clear","readVersion":1}
+Observed PUT /leagues/{league}/player-registrations/{player} {"status":409,"input":"supplied date","readVersion":1}
+Observed GET /leagues/{league}/player-registrations/{player} {"status":200,"hasExactDate":false,"version":2,"noStore":true}
+Observed PUT /leagues/{league}/player-registrations/{player} {"status":200,"hasExactDate":true,"version":3,"noStore":true,"input":"supplied date","readVersion":2}
+Observed GET /leagues/{league}/player-registrations/{player} {"status":200,"hasExactDate":true,"version":3,"noStore":true}
+Observed PUT /leagues/{league}/player-registrations/{player} {"status":200,"hasExactDate":false,"version":4,"noStore":true,"input":"explicit clear","readVersion":3}
+Observed GET /leagues/{league}/player-registrations/{player} {"status":200,"hasExactDate":false,"version":5,"noStore":true}
+Observed GET /leagues/{league}/drafts/{draft} {"status":200,"cutoff":"2026-08-15","leagueAges":[null,10,11,11],"disclosedBirthFields":false}
+

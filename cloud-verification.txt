@@ -1,0 +1,24 @@
+TeamStation league assessments and draft: cloud verification
+PR head bcccda415f41e044c61c27b41138bb33c3d1c8a2 (tree 8fe2786eb72f8019ccd58e608f08af17977ed70a) on origin/develop 358924d11304263ab6a73fd14c294eca157edec2
+All builds, servers, bundlers and Chromium ran on DigitalOcean. Physical devices were used only through the maestro-d hub under a lease for the exact device.
+
+Gates on the PR head's exact tree
+- Full integration after rebasing (kit post-rebase gate, npm run test.integration): passed, 0 failures.
+- Commit gate (lint, typecheck, full unit suite, integration tier): integration passed; the unit stage failed once on "virtualized jump past unread targets / ends the landing when the reader drags during a jump the list already runs", a drag-timing test that develop's #586 added the same morning, in chat code this branch does not touch. The prescribed single rerun of the unit stages passed with 0 failures and nothing tolerated.
+
+Full plan matrix on a8c1b9bf1ab07a5608eab33ecf800212cb194a8e (tree ef863a69, on develop 8ba5a6de4)
+The PR head differs from a8c1b9bf1 only by develop's #586 (8 chat files, none shared with this branch) and the merged CHANGELOG; the branch's own changes are byte-identical.
+- 64 of 64 plan commands passed, including 3 physical Android rows run through the hub.
+- Unit row: 18,177 passing, 1 pending, 0 failing.
+- Unit coverage of changed executable lines: 92.17% (9,312 of 10,103).
+- Unit + integration + browser coverage: 98.95% (9,997 of 10,103); all 94 changed production files at or above 95%.
+- Browser campaign: 5 of 5 registered journeys passed at desktop and phone width through MaestroD-driven Chromium, with revision-matched coverage (12 envelopes, 1,122 verified mapped originals). Roles, family notifications, Tess, 14 feature views and the league comparison were collected.
+- League-age journey: three-field sort, blank ages, hidden column, and, under the default snake order, Draft Eagles picking 2nd and 3rd before Demo Hawks pick 4th.
+- API examples (7 passing) and league cutoff API (1 passing, 13 transcripts) at a8c1b9bf1.
+- Physical Android (Galaxy S23, Android 16, APK sha256 6d42ae7cb13d11b9bbb25efbee2f4ca35a03aed1febe50c30af2450880b70cca built on DigitalOcean): rate and reopen; rating wheel flick, 100 ms stationary hold and direct entry; multiline note keyboard; 16-assessor scrollable sheet; designated head coach pick; 22 screen-content checkpoints including snake pick-order setup; injected app-crash fault detected. Every lease was granted and released through the hub.
+
+Earlier on ba36ac5b8 (develop a0519768): the same 64 of 64 commands, 5 of 5 browser journeys and 5 of 5 physical cases passed with the same coverage.
+
+Not verified
+- Physical iOS: no installable DigitalOcean-built IPA of this revision.
+- The approved screenshot baseline's ability to detect a substituted font (an assertion detected it in earlier fault testing).

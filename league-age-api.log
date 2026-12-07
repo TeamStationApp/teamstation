@@ -1,0 +1,18 @@
+Synthetic league cutoff API verification at a8c1b9bf1ab07a5608eab33ecf800212cb194a8e
+
+API GET /leagues/{league} 200 {"cutoff":null}
+API GET /leagues/{league}/drafts/{draft} 200 {"cutoff":null,"seasonYear":2027,"derivedAges":[null,null],"exposesBirthFields":false}
+API PUT /groups/league/{league} 200 {"requestedCutoff":"2024-02-28"}
+API GET /leagues/{league} 200 {"cutoff":"2024-02-28"}
+API GET /leagues/{league}/drafts/{draft} 200 {"cutoff":"2024-02-28","seasonYear":2027,"derivedAges":[null,9],"exposesBirthFields":false}
+API GET /leagues/{league}/drafts/{draft} 200 {"cutoff":"2024-02-28","seasonYear":2027,"derivedAges":[null,9],"exposesBirthFields":false}
+API PUT /groups/league/{league} 403 {"requestedCutoff":"2024-01-01"}
+API GET /leagues/{league}/drafts/{draft} 404
+API PUT /groups/league/{league} 200 {"requestedCutoff":"2024-02-20"}
+API GET /leagues/{league}/drafts/{draft} 200 {"cutoff":"2024-02-20","seasonYear":2027,"derivedAges":[null,null],"exposesBirthFields":false}
+API PUT /groups/league/{league} 200 {"requestedCutoff":null}
+API GET /leagues/{league} 200 {"cutoff":null}
+API GET /leagues/{league}/drafts/{draft} 200 {"cutoff":null,"seasonYear":2027,"derivedAges":[null,null],"exposesBirthFields":false}
+
+$ league/draft/league-age#cutoff-and-sort at a8c1b9bf1ab07a5608eab33ecf800212cb194a8e
+The desktop and phone-width Chromium assertions checked age (descending), Throwing (descending), then displayed player name (ascending). They reversed the first two directions, kept missing values last, and confirmed exactly one pick for the eligible manager. Under the default snake order, Draft Eagles then made picks 2 and 3 before Demo Hawks picked 4th.
