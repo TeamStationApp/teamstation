@@ -5,6 +5,18 @@ import { asUserId, userIdOfGumbo } from '../../common/userId'
 import { chatBenchPath } from '../dev/chatBenchPath'
 
 export { safeNext } from '../../common/signInReturn'
+
+/**
+ * An e-mail address handed to the sign-in screen, or nothing. Only something
+ * shaped like one address is taken, so a link cannot fill the field with
+ * anything else.
+ */
+export function safeEmail(value: string | null): string | undefined {
+  const email = value?.trim()
+  if (email == null || email.length > 254) return undefined
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? email : undefined
+}
+
 /**
  * Every screen has an address.
  *
@@ -284,7 +296,7 @@ export type Route =
       /** Which angle fills the picture. */
       zoom?: string
     }
-  | { name: 'signIn'; next?: string }
+  | { name: 'signIn'; next?: string; email?: string }
   /**
    * An invite link, `/i/<code>`.
    *
@@ -613,8 +625,16 @@ export function parseRoute(path: string, search = ''): Route {
       if (parts[1] === 'api-keys' && parts[2] === 'new' && parts.length === 3)
         return { name: 'apiKeyNew' }
       return { name: 'account' }
-    case 'sign-in':
-      return { name: 'signIn', next: safeNext(query.get('next')) }
+    case 'sign-in': {
+      // The website's "Start your team" form hands its address over. It fills
+      // the field only; the address is never written back to the URL.
+      const email = safeEmail(query.get('email'))
+      return {
+        name: 'signIn',
+        next: safeNext(query.get('next')),
+        ...(email == null ? {} : { email })
+      }
+    }
     case 'i':
       if (id == null) return { name: 'home' }
       return { name: 'join', code: id }
