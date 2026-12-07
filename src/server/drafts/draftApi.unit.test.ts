@@ -16,12 +16,14 @@ import type { Actor } from '../auth/sessions'
 import type { Database } from '../db/database'
 import * as policy from '../groups/noticePolicy'
 import * as rights from '../groups/rights'
+import { imageUrl, PROFILE_SIZE } from '../media/imageUrls'
 import { registerLeagueDraftRoutes } from '../routes/leagueDrafts'
 import * as rosters from '../teams/addExistingPlayer'
 import * as identities from '../teams/addPlayers'
 import * as coaches from '../teams/teamHeadCoach'
 import * as names from '../users/nameBook'
 import * as candidates from '../users/rosterCandidates'
+import { draftTeamSearch } from './board'
 import { draftPaths } from './openApi'
 import type { PlacementReview } from './publication'
 
@@ -35,7 +37,8 @@ const draft = {
   league_id: 'league',
   state: 'setup',
   version: 1,
-  mappings: []
+  mappings: [],
+  pick_order: 'snake'
 }
 const team = { teamId: 'team', name: 'Comets', allowProxy: false }
 const pick = {
@@ -102,7 +105,7 @@ describe('league draft API decisions at the database boundary', () => {
     mock.method(coaches, 'teamHeadCoach', async () =>
       designated ? { userId: 'manager', name: 'Manager' } : undefined
     )
-    mock.method(assess, 'eligiblePoolPlayer', async () => sql`true`)
+    mock.method(assess, 'eligiblePoolPlayer', () => sql`true`)
     mock.method(
       assess,
       'lockedAssessment',
@@ -249,6 +252,87 @@ describe('league draft API decisions at the database boundary', () => {
       expect(e).to.have.property('code', code)
       return true
     }
+  it('gives each draft team to add the picture, city line and associations the search engine reads', async () => {
+    const logo = 'images/team/' + '0123456789abcdef'.repeat(2)
+    const space = {
+      endpoint: 'https://media.example.test',
+      region: 'test',
+      bucket: 'media',
+      accessKeyId: 'key',
+      secretAccessKey: 'secret'
+    }
+    mock.method(matching, 'draftTeamCandidates', async () => ({
+      items: [
+        { id: 'comets', name: 'Comets', sources: [] },
+        // Gone between the eligibility read and this one.
+        { id: 'merged', name: 'Merged', sources: [] }
+      ],
+      nextCursor: 'merged'
+    }))
+    const statements: string[] = []
+    await withQueryReplies(
+      ({ sql: statement }) => {
+        statements.push(statement)
+        if (statement.includes('from "teams"'))
+          return [
+            {
+              id: 'comets',
+              name: 'Comets',
+              logo_path: logo,
+              league_id: 'league',
+              city: 'Demo City',
+              region: 'Demo Region',
+              country: 'US'
+            }
+          ]
+        if (statement.includes('"follows"')) return []
+        if (statement.includes('"leagues"'))
+          return [{ id: 'league', name: 'Demo League' }]
+        if (statement.includes('season_team_parents'))
+          return [{ team_id: 'comets', name: 'Spring', league: 'Demo League' }]
+        throw Error('Unexpected SQL: ' + statement)
+      },
+      async db => {
+        const page = await draftTeamSearch(db, admin, space, {
+          draftLeague: 'league',
+          season: 'season'
+        })
+        expect(page.nextCursor).eq('merged')
+        const [comets, merged] = page.items
+        expect(comets).deep.include({ id: 'comets', name: 'Comets' })
+        expect(comets.imageUrl).eq(imageUrl(space, logo, PROFILE_SIZE))
+        expect(comets.cityLine).includes('Demo City')
+        expect(comets.associations).eq('Spring · Demo League')
+        expect(merged).deep.eq({
+          id: 'merged',
+          name: 'Merged',
+          sources: [],
+          imageUrl: null,
+          cityLine: null,
+          associations: ''
+        })
+      }
+    )
+    // One read of the page's teams, then the engine's own group facts.
+    expect(statements.filter(q => q.includes('from "teams"'))).length(1)
+    statements.length = 0
+    mock.method(matching, 'draftTeamCandidates', async () => ({
+      items: [],
+      nextCursor: null
+    }))
+    await withQueryReplies(
+      ({ sql: statement }) => {
+        statements.push(statement)
+        return []
+      },
+      async db => {
+        expect(
+          await draftTeamSearch(db, admin, space, { draftLeague: 'league' })
+        ).deep.eq({ items: [], nextCursor: null })
+      }
+    )
+    expect(statements.filter(q => q.includes('from "teams"'))).deep.eq([])
+  })
   it('projects manager-visible summaries in one filtered draft query regardless of history size', async () => {
     canAdminister = false
     const past = Array.from({ length: 20 }, (_, i) => ({
