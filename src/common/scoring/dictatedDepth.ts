@@ -1,10 +1,7 @@
-import {
-  type Depth,
-  DEPTH_ANCHORS,
-  DEPTH_WORDS,
-  DEPTHS
-} from '../../common/scoring/depth'
-import type { BaseName } from './dictatedGeometry'
+import { type Depth, DEPTH_ANCHORS, DEPTH_WORDS, DEPTHS } from './depth'
+
+/** A base a ball can be said to have come down near. */
+export type BaseName = 'first' | 'second' | 'third'
 
 /**
  * The depth a sentence says outright, for a ball in play the model left

@@ -5,7 +5,8 @@ import type {
   DictatedRunnerMovement as RunnerMovementAction,
   Direction,
   ResultAction,
-  ScoringAction as EngineAction
+  ScoringAction as EngineAction,
+  Trajectory
 } from '../../common/scoring/actions'
 import {
   baseDestination,
@@ -25,7 +26,17 @@ import {
   RUNNER_GOES_ON,
   TAKES_BASE
 } from '../../common/scoring/baseOutWords'
+import {
+  caughtFoulWords,
+  FOUL_SIDE,
+  placeSaid
+} from '../../common/scoring/caughtFoul'
 import { type Depth, FOUL_DEPTHS } from '../../common/scoring/depth'
+import {
+  baseSaid,
+  depthOf,
+  depthSaid
+} from '../../common/scoring/dictatedDepth'
 import { pitchTypeSaid } from '../../common/scoring/pitchType'
 import {
   type Decision,
@@ -43,7 +54,6 @@ import {
 import { fieldingLocation } from '../field/fieldingLocation'
 import { BASES } from '../field/fieldModel'
 import { OUTFIELD_RADIUS } from '../field/stadiumBoundary'
-import { baseSaid, depthOf, depthSaid } from './dictatedDepth'
 import {
   BASE_BEARING,
   type BaseName,
@@ -475,26 +485,28 @@ const LINER_SAID =
   /\b(?:line[\s-]?drives?|liners?|lines|lined|drilled|ropes?|roped)\b|\bdrives?\b(?!\s+(?:home\b|in\b(?!\s+the\s+(?:gap|alley|corner|hole)\b)|[\w']+\s+(?:in|home)\b|[\w']+\s+[\w']+\s+(?:in|home)\b))/i
 
 /**
- * Words that name a part of the field a ball went to: a side, a gap, the
- * hole, a corner, up the middle, over second, a foul line. "Left fielder"
- * names a fielder and "line drive" how the ball travelled; "left" and
- * "right" are a side only where they name one — "to right", "shallow
- * left", "right field", "left center" — never "right back to the pitcher",
- * "right in front of the plate" or "the runner left early".
+ * The trajectory the words say a ball had, read of a caught foul: a pop,
+ * a fly, or a liner (LINER_SAID); none when they say none.
  */
-const PLACE_SAID =
-  /\b(?:center|centre)\b(?![\s-]+field(?:er|ers)\b)|\b(?:to|into|down|toward|towards|through|short|shallow|deep|the|in|at|over|past)\s+(?:left|right)\b(?![\s-]+field(?:er|ers)\b)(?!\s+(?:back|in\s+front|behind|over|on\s+top|to|through|at|there|early|on\s+base)\b)|\b(?:left|right)[\s-]+(?:field|center|centre|side|line)\b(?!er)|\bcorners?\b|\bfoul\s+territory\b|\b(?:toward|towards|near)\s+the\s+(?:(?:left|right|first|third)[\s-](?:field|base)\s+)?line\b|\bmiddle\b|\bgaps?\b|\balley\b|\bhole\b|\bside\b|\bover\s+second\b|\b(?:down|along|on|up|hugging)\s+the\s+(?:(?:left|right|first|third)[\s-](?:field|base)\s+)?line\b|\bfoul\s+line\b/i
-/**
- * Words with a place word in them that say nothing of where the ball went:
- * where the pitch crossed the plate, runners left on, the side retired.
- */
-const NOT_A_PLACE =
-  /\bdown\s+the\s+middle\b|\bmiddle\s+of\s+the\s+plate\b|\b(?:inside|outside)\s+corner\b|\b(?:on|paints?|painted|nicks?|nicked)\s+the\s+(?:\w+\s+)?corner\b|\b(?:left|stranded)\s+on(?:\s+(?:base|first|second|third))\b|\bleft\s+(?:stranded|aboard)\b|\b(?:retire[sd]?|retiring|sits?|sat)\s+the\s+side\b|\bside\s+(?:is\s+)?retired\b|\bmiddle\s+of\s+the\s+(?:order|lineup|count|inning)\b/gi
-
-/** Whether the words name a part of the field the ball went to. */
-function placeSaid(transcript: string): boolean {
-  return PLACE_SAID.test(transcript.replace(NOT_A_PLACE, ' '))
+function trajectorySaid(transcript: string): Trajectory | undefined {
+  if (
+    /\bpop(?:s|ped)?\b|\bpop\s?(?:ups?|outs?|fly)\b|\bpopups?\b|\bpopouts?\b/i.test(
+      transcript
+    )
+  )
+    return 'popup'
+  if (
+    /\bfl(?:y|ies|ied)\b|\bfly\s?(?:balls?|outs?)\b|\bflyouts?\b/i.test(
+      transcript
+    )
+  )
+    return 'fly_ball'
+  if (LINER_SAID.test(transcript)) return 'line_drive'
+  return undefined
 }
+
+/** The outfield's positions. */
+const OUTFIELDERS: ReadonlySet<string> = new Set(['LF', 'CF', 'RF'])
 
 /**
  * Each fielder as the words name him, and the base an infielder is named by
@@ -543,18 +555,6 @@ function catchersSaid(game: GameState, transcript: string): number[] {
     return said && id != null ? [id] : []
   })
 }
-/**
- * A foul's side, said of the foul: a side word within a few words after it —
- * "foul pop to first", "fouls out to third", "foul popout to third", "in
- * foul territory near third", "fouled out, caught near third", "foul ball
- * caught by the third baseman" — or "the third base line"; never a runner's
- * or a throw's "to third": the words between stop at "and", "he", a runner,
- * a runner's verb ("tags up to third"), a throw, "safe", or a comma — one
- * that is followed by "caught", or straight by the side ("foul pop, near
- * third"), is crossed.
- */
-const FOUL_SIDE =
-  /\bfoul(?:s|ed)?\b(?:(?:[\s-]+|,\s*(?=(?:caught|grabbed|snagged|taken)\b))(?!(?:and|but|while|as|then|he|she|they|runners?|man|guy|kid|girl|boy|tags?|tagged|tagging|goes|went|advances?|advanced|moves?|moved|runs?|ran|takes?|took|heads?|headed|scores?|scored|slides?|slid|sliding|throws?|thrown|safe)\b)[\w']+){0,4}?(?:[\s-]+|,\s*)(?:over (?:by|near)|to|at|near|by|down) (?:the )?(first|third)\b|\b(first|third) base (?:line|side)\b/i
 
 function saidSide(
   game: GameState,
@@ -697,6 +697,8 @@ export function sentenceDefaults(
     id => !carried.has(id)
   )
   const side = saidSide(game, transcript)
+  // What the words say of a caught foul, as the server reads them.
+  const foulWords = caughtFoulWords(transcript)
   // A foul's side as the words give it: a base, or the field's side.
   const field = FIELD_SIDE.exec(transcript)?.[1]?.toLowerCase()
   const foulSaid =
@@ -770,6 +772,38 @@ export function sentenceDefaults(
       if (ownFoul && next.fielder != null && next.fielder === defense.CF?.id) {
         const corner = defense[foulSide(game) === 1 ? '1B' : '3B']?.id
         if (corner != null) next.fielder = corner
+      }
+      // A caught foul the words do not place and whose fielder they do not
+      // name (as the server reads them: common/scoring/caughtFoul) is placed
+      // by the game. The model's direction, depth, distance, spot and launch
+      // angle are its guesses, as is a trajectory the words do not say (the
+      // fill below makes it a popup), and so is an outfielder it credits, who
+      // is dropped for the corner fielder the fill below credits; a pitcher,
+      // catcher or infielder it credits is kept, as a foul pop is plausibly
+      // his. A foul tip is the catcher's, and is left as it is.
+      if (
+        ownFoul &&
+        oneBall &&
+        !foulWords.placed &&
+        !foulWords.fielderNamed &&
+        !foulWords.tip
+      ) {
+        const fielderAt =
+          next.fielder == null ? undefined : positionOf(game, next.fielder)
+        if (
+          fielderAt != null &&
+          OUTFIELDERS.has(fielderAt) &&
+          !namedFielder(game, transcript, next.fielder!)
+        )
+          delete next.fielder
+        delete next.direction
+        delete next.depth
+        delete next.location
+        delete next.launchAngle
+        delete next.distanceFeet
+        const trajectory = trajectorySaid(transcript)
+        if (trajectory != null) next.trajectory = trajectory
+        else delete next.trajectory
       }
       // An infielder's ball is no deeper than he can reach: a ground ball
       // stays on the infield, and a pop or a liner short of medium depth.
@@ -897,7 +931,7 @@ export function sentenceDefaults(
         action.fielder != null &&
         next.fielder === action.fielder &&
         next.location == null &&
-        !placeSaid(transcript)
+        !(ownFoul ? foulWords.placed || foulWords.tip : placeSaid(transcript))
           ? positionOf(game, next.fielder)
           : undefined
       let invented = false

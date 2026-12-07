@@ -275,6 +275,49 @@ describe('account selection screen', () => {
       }
     })
   }
+  it("runs no search for the old words when a screen reader's Clear empties the field", async () => {
+    const asked: string[] = []
+    const api = client()
+    const search = api.searchPeopleAccounts.bind(api)
+    api.searchPeopleAccounts = async (group, q, excluded) => {
+      asked.push(q)
+      return await search(group, q, excluded)
+    }
+    await mount(
+      <AddPeopleScreen
+        client={api}
+        group={group}
+        scopeName="Demo"
+        onDone={() => {}}
+        onCancel={() => {}}
+      />
+    )
+    await fill('Search users', 'M')
+    await settle()
+    const field = document.querySelector<HTMLInputElement>(
+      'input[aria-label="Search users"]'
+    )!
+    await act(async () => {
+      field.blur()
+    })
+    const before = asked.length
+    // A press from the reader's cursor: a click with no pointer, with focus
+    // outside the field. Focus lands in the field once it is empty.
+    await act(async () => {
+      find('Clear Search users')!.dispatchEvent(
+        new document.defaultView!.MouseEvent('click', {
+          bubbles: true,
+          cancelable: true,
+          detail: 0
+        })
+      )
+    })
+    await settle()
+    expect(field.value).equals('')
+    expect(document.activeElement).equals(field)
+    expect(asked.slice(before), 'no search for the old words').deep.equals([])
+  })
+
   it('selects multiple accounts, excludes selections, removes them and submits pills alone', async () => {
     const api = client()
     const sent: string[] = []

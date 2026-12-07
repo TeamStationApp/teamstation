@@ -1153,12 +1153,36 @@ describe('resolving a misheard name to a near match (dictation)', function () {
     )
   })
 
-  it('says no player has the name when two players are equally near', function () {
+  it('takes no near match for a last name of three letters or fewer', function () {
+    const top = live()
+    // One edit is a third of "Lee": "Lew" is a different player, not Lee
+    // misheard, so he is said to be nobody rather than put in as Lee.
+    rename(top, id('Lindor'), 'Alex', 'Lee')
+    for (const said of ['Lew', 'Leo', 'Le'])
+      expect(problem(top, pinch(said)), said).equals(
+        `No player named ${said} on the Visitors`
+      )
+    expect(resolved(top, pinch('Lee'))).deep.equals(
+      resolved(top, [{ type: 'pinchHitter', player: id('Lindor') }])
+    )
+  })
+
+  it('says which players a name could be when two are equally near', function () {
     const top = live()
     // "Bets" is one edit from Betts and one from Bett.
     rename(top, id('Lindor'), 'Francisco', 'Bett')
     expect(problem(top, pinch('Bets'))).equals(
-      'No player named Bets on the Visitors'
+      'Bets could be Betts (#4) or Bett (#11): say the number'
+    )
+    // The same last name twice reads apart by its numbers.
+    rename(top, id('Lindor'), 'Francisco', 'Betts')
+    expect(problem(top, pinch('Bets'))).equals(
+      'Bets could be Betts (#4) or Betts (#11): say the number'
+    )
+    // A player with no number is named without one.
+    top.gameData.players[id('Lindor')].jersey = ''
+    expect(problem(top, pinch('Bets'))).equals(
+      'Bets could be Betts (#4) or Betts: say the number'
     )
   })
 
@@ -1182,7 +1206,7 @@ describe('resolving a misheard name to a near match (dictation)', function () {
     rename(state, id('Lindor'), 'Francisco', 'Bett')
     rename(state, id('Witt'), 'Bobby', 'Beets')
     expect(problem(state, [at({ name: 'Bets' })])).equals(
-      'No player named Bets on the Visitors or the Hosts'
+      'Bets could be Betts (#4) on the Visitors, Bett (#11) on the Visitors or Beets (#4) on the Hosts: say the number'
     )
   })
 })

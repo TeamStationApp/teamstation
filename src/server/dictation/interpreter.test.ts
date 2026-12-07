@@ -2,6 +2,7 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
 import { ACTION_TYPES, toolSchema } from '../../common/scoring/actions'
+import { unplacedCaughtFoul } from '../../common/scoring/caughtFoul'
 import { PITCH_TYPE_NAMES } from '../../common/scoring/pitchType'
 import { tagOf, writtenTag } from '../../common/scoring/playerTags'
 import {
@@ -121,7 +122,11 @@ describe('rules given only to the sentences that call for them', function () {
     for (const caught of [
       'The runner on second tags up to third on the foul popout.',
       'Foul pop up, caught.',
-      'He flies out in foul territory, foul ball caught.'
+      'He flies out in foul territory, foul ball caught.',
+      'He fouls out, the runner tags to third.',
+      'He fouled out.',
+      // The foul line says only that it was foul.
+      'Foul pop up near the foul line, caught.'
     ])
       expect(given(caught), caught).deep.equals(['A CAUGHT FOUL AND NO PLACE'])
     for (const plain of [
@@ -134,9 +139,43 @@ describe('rules given only to the sentences that call for them', function () {
       'Routine fly ball, caught by the center fielder.',
       'Foul ball.',
       'Foul ball, strike two.',
-      'Foul pop to the left of third, caught.'
+      'Foul pop to the left of third, caught.',
+      // A runner or a third strike caught is not a foul caught.
+      'Foul ball, strike two, and the runner is caught stealing second.',
+      "Foul ball, then he's caught looking.",
+      'Foul ball, and the runner is caught napping off first.',
+      'Foul ball, the runner is caught off second.',
+      'Foul ball, the runner is caught trying to steal second.',
+      'Foul ball, and the runner is caught in a rundown between first and second.',
+      // A foul tipped off is a pitch; the pop up is fair.
+      'Fouled off two pitches, then pops up to second.',
+      // Behind the plate is a place: the catcher's.
+      'Foul popup behind the plate, caught.',
+      // So is the edge of foul ground: a wall, a fence, the stands.
+      'Foul fly caught at the wall.',
+      'Foul fly caught against the fence.',
+      'Foul pop caught in front of the dugout.',
+      // A foul pitch, then a fair ball out to a fielder or a base.
+      'Foul ball, strike two. Kai pops out to Remy.',
+      'Fouled one off, then pops up to second.',
+      'Foul ball. Fly out to second.',
+      'Foul ball, strike one. Then he pops out to first.'
     ])
       expect(given(plain), plain).deep.equals([])
+  })
+
+  it('gives the caught-foul rule exactly where the shared reading finds an unplaced caught foul', function () {
+    for (const said of [
+      'Foul pop up, caught.',
+      'Foul popout retires the side.',
+      'Foul ball, then he pops out.',
+      'Foul pop caught by Remy.',
+      'Foul tip, caught.',
+      'Foul popout, the runner on third tags and crosses the plate.'
+    ])
+      expect(given(said).includes('A CAUGHT FOUL AND NO PLACE'), said).equals(
+        unplacedCaughtFoul(said)
+      )
   })
 
   it('works each rule as the issue reads it', function () {
@@ -522,6 +561,39 @@ describe('dictation interpreter', function () {
     expect(kept.kind === 'actions' && kept.actions).deep.equals([
       { type: 'gameFlow', kind: 'override', outs: 2 }
     ])
+    // A flag an override does not act on, or one set false, changes nothing
+    // either: such an override would still clear the bases and lose the play.
+    for (const flags of [
+      { clearPitcher: false },
+      { keepAtBat: false },
+      { keepAtBat: true },
+      { clearPitcher: false, keepAtBat: false }
+    ]) {
+      const flagged = provider([
+        call('c1', 'gameFlow', { kind: 'override', ...flags })
+      ])
+      const turn = await new Interpretation(
+        config(flagged.fetch),
+        'ctx',
+        'Wild pitch, the runner at third scores.'
+      ).start()
+      expect(turn.kind, JSON.stringify(flags)).equals('error')
+    }
+    // The bottom of the inning, or bases set empty, is something set.
+    for (const fields of [{ top: false }, { bases: [] }]) {
+      const meant = provider([
+        call('c1', 'gameFlow', { kind: 'override', ...fields })
+      ])
+      const turn = await new Interpretation(
+        config(meant.fetch),
+        'ctx',
+        'x'
+      ).start()
+      expect(
+        turn.kind === 'actions' && turn.actions,
+        JSON.stringify(fields)
+      ).deep.equals([{ type: 'gameFlow', kind: 'override', ...fields }])
+    }
   })
 
   it('says why when nothing usable comes back', async function () {

@@ -3163,6 +3163,229 @@ describe('a ball a named fielder took, with no place said', function () {
       )
     })
 
+    it("credits a foul nobody placed by the game's rule, not the model's guess", function () {
+      // No part of the field, no base and no fielder said: the model's
+      // direction and any fielder the words do not name are its guesses. The
+      // corner infielder away from the batter catches it (first, for this
+      // right-handed batter).
+      const said = 'Foul pop up, caught.'
+      const guesses: Array<[string, ScoringAction[]]> = [
+        [
+          'a direction, no fielder',
+          [
+            {
+              type: 'ballInPlay',
+              contact: 'swing',
+              trajectory: 'popup',
+              direction: 'left'
+            },
+            foulOut
+          ]
+        ],
+        ['a left fielder and his side', pop(LF, 'left')]
+      ]
+      for (const [what, actions] of guesses) {
+        const [inPlay] = playDefaults(game().session, actions, said)
+        expect(inPlay, what).deep.include({ fielder: FIRST_BASEMAN })
+        expect(inPlay, what).not.have.property('direction')
+        expect(line(said, actions), what).match(/ fouls out to first$/)
+      }
+    })
+
+    it("keeps the catcher's foul pop by the plate, where the words put it", function () {
+      // Behind the plate, the backstop and the screen are the catcher's
+      // ground: the model's catcher stands, though "catcher" is not said.
+      for (const said of [
+        'Foul popup behind the plate, caught.',
+        'Foul pop back by the backstop, caught.',
+        'Popped up foul near the screen, caught.',
+        'Foul pop in front of the plate, caught.',
+        'Foul pop near home plate, caught.',
+        'Popped up foul by home, caught.'
+      ]) {
+        const [inPlay] = playDefaults(
+          game().session,
+          [fly(11, { trajectory: 'popup', depth: 'shallow' }), foulOut],
+          said
+        )
+        expect(inPlay, said).deep.include({ fielder: CATCHER })
+      }
+    })
+
+    it('keeps the fielder a caught foul went to by his base', function () {
+      // "To second" names the second baseman, as "the second baseman" does.
+      const said = 'He fouls out to second.'
+      const actions = [
+        fly(SECOND_BASEMAN, { trajectory: 'popup', depth: 'shallow' }),
+        foulOut
+      ]
+      const [inPlay] = playDefaults(game().session, actions, said)
+      expect(inPlay).deep.include({ fielder: SECOND_BASEMAN })
+    })
+
+    it('drops only an unnamed outfielder from a foul nobody placed, and leaves a foul tip and a said side alone', function () {
+      const credited = (
+        said: string,
+        fielder: number,
+        direction: Direction
+      ): ScoringAction =>
+        playDefaults(game().session, pop(fielder, direction), said)[0]
+      // An infielder the model credits is plausibly his: kept, direction
+      // dropped.
+      const third = credited('Foul pop up, caught.', THIRD_BASEMAN, 'left')
+      expect(third).deep.include({ fielder: THIRD_BASEMAN })
+      expect(third).not.have.property('direction')
+      // A runner crossing the plate places nothing: the model's left fielder
+      // is its guess, and the first baseman catches it.
+      const runner = credited(
+        'Foul popout, the runner on third tags and crosses the plate.',
+        LF,
+        'left'
+      )
+      expect(runner).deep.include({ fielder: FIRST_BASEMAN })
+      expect(runner).not.have.property('direction')
+      // The fielder the scorer names by his name stays.
+      expect(
+        credited('Foul pop caught by Remy.', SECOND_BASEMAN, 'right')
+      ).deep.include({ fielder: SECOND_BASEMAN })
+      // A foul tip is the catcher's, as the model sent it.
+      expect(credited('Foul tip, caught.', CATCHER, 'left')).deep.include({
+        fielder: CATCHER,
+        direction: 'left'
+      })
+      // A side the words say keeps the model's direction on that side.
+      expect(
+        credited('Foul pop near third, caught by the pitcher.', PITCHER, 'left')
+      ).deep.include({ fielder: PITCHER, direction: 'left' })
+    })
+
+    it("draws a foul nobody placed where the game's fielder caught it, not where the model put it", function () {
+      // The model sent a spot in shallow left and a launch angle with its
+      // left fielder: guesses, dropped with him, so the first baseman's
+      // catch is drawn on his side of foul ground.
+      const [inPlay] = playDefaults(
+        game().session,
+        [
+          {
+            type: 'ballInPlay',
+            contact: 'swing',
+            trajectory: 'popup',
+            fielder: LF,
+            direction: 'left',
+            depth: 'shallow',
+            location: { x: -60, z: 40 },
+            launchAngle: 70
+          },
+          foulOut
+        ],
+        'Foul pop, caught.'
+      )
+      expect(inPlay).deep.include({ fielder: FIRST_BASEMAN })
+      expect(inPlay).not.have.property('launchAngle')
+      expect(landing([inPlay]).x).greaterThan(0)
+    })
+
+    it('keeps the fielder and side of a foul caught at the wall or the fence', function () {
+      for (const said of [
+        'Foul fly caught at the wall.',
+        'Foul fly caught against the fence.'
+      ]) {
+        const [inPlay] = playDefaults(
+          game().session,
+          [
+            fly(LF, {
+              trajectory: 'fly_ball',
+              direction: 'left',
+              depth: 'deep'
+            }),
+            foulOut
+          ],
+          said
+        )
+        expect(inPlay, said).deep.include({
+          fielder: LF,
+          direction: 'left',
+          depth: 'deep'
+        })
+      }
+    })
+
+    it("drops the model's distance and an unsaid trajectory for a foul nobody placed", function () {
+      // A distance and a fly the words never said would draw the first
+      // baseman's catch far out as a fly: it is a popup by his base.
+      const [popped] = playDefaults(
+        game().session,
+        [
+          {
+            type: 'ballInPlay',
+            contact: 'swing',
+            trajectory: 'fly_ball',
+            fielder: LF,
+            direction: 'left',
+            distanceFeet: 220
+          },
+          foulOut
+        ],
+        'Foul ball, caught.'
+      )
+      expect(popped).deep.include({
+        fielder: FIRST_BASEMAN,
+        trajectory: 'popup'
+      })
+      expect(popped).not.have.property('distanceFeet')
+      // Drawn where the same play sent with no distance is.
+      const [plain] = playDefaults(
+        game().session,
+        [
+          {
+            type: 'ballInPlay',
+            contact: 'swing',
+            trajectory: 'fly_ball',
+            fielder: LF,
+            direction: 'left'
+          },
+          foulOut
+        ],
+        'Foul ball, caught.'
+      )
+      expect(landing([popped])).deep.equals(landing([plain]))
+      // A trajectory the words say is theirs.
+      const [flied] = playDefaults(
+        game().session,
+        [
+          {
+            type: 'ballInPlay',
+            contact: 'swing',
+            trajectory: 'line_drive',
+            fielder: LF,
+            direction: 'left'
+          },
+          foulOut
+        ],
+        'Foul fly, caught.'
+      )
+      expect(flied).deep.include({
+        fielder: FIRST_BASEMAN,
+        trajectory: 'fly_ball'
+      })
+    })
+
+    it('reads foul territory and the foul line as no place for a caught foul', function () {
+      // "In foul territory" says it was foul, not which side.
+      for (const said of [
+        'He flies out in foul territory, foul ball caught.',
+        'Foul pop near the foul line, caught.'
+      ]) {
+        const [inPlay] = playDefaults(
+          game().session,
+          pop(FIRST_BASEMAN, 'left'),
+          said
+        )
+        expect(inPlay, said).deep.include({ fielder: FIRST_BASEMAN })
+        expect(inPlay, said).not.have.property('direction')
+      }
+    })
+
     it('keeps a direction the words say', function () {
       for (const [said, fielder, direction] of [
         [

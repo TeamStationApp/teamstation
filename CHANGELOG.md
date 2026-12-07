@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- fixed: Dictation: a caught foul nobody placed is credited to the fielder the game's rule picks and drawn on his side of foul ground, with a fielder, base, plate, wall or fence the scorer names kept; a name two players nearly fit is refused naming each with his number; a near match needs a last name of four letters or more; and a dictated change that changes nothing is refused instead of clearing the bases
+- fixed: Text fields: an empty field has no hidden Clear button for a keyboard or screen reader to land on, focus stays in the field after Clear (keyboard, mouse and screen reader alike), and the screen that owns the field hears focus arrive only once, with the field already empty
 - fixed: Searches on the Search tab are counted in the product analytics again, once per search, with how many results it found and never what was typed
 - fixed: Add Existing Player: typing a player's name words in any order finds them ("mar maria" finds Maria), each typed word needs a name word of its own, a player found by a full name you only see shortened ranks with the others instead of last, and a search that finds nobody answers at once; on the web, opening Add People's account results no longer logs a Back-button warning, and on iPhone those results no longer redraw at each typed key
 - fixed: Test infrastructure: the chat tests that drag during a held jump run the screen's jump start cap on the test's own clock, and a jump the reader drags over no longer lands by itself, so they no longer fail on a slow test runner
