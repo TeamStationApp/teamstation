@@ -88,11 +88,9 @@ describe('deleting an account', function () {
       last_name: last,
       login_enabled: true,
       avatar_path: `players/${nextId}`,
-      password_hash: await createPasswordRecord(
-        proof,
-        testPasswordParameters,
-        id
-      )
+      password_hash: await createPasswordRecord(proof, testPasswordParameters, {
+        accountId: id
+      })
     })
     await h.db
       .insertInto('user_emails')

@@ -38,8 +38,10 @@ import { requireSignedInNodeAdmin } from '../admin/nodeAdministration'
 import {
   createPasswordRecord,
   matchingClientHash,
+  passwordCandidates,
   passwordSalt,
-  readPasswordRecord
+  readPasswordRecord,
+  sameCredential
 } from '../auth/passwords'
 import { checkLimits, type LimitRule, recordAttempts } from '../auth/rateLimit'
 import { isMachine } from '../auth/sessions'
@@ -492,19 +494,20 @@ export function accountRoutes(
             ? 'Your current password is incorrect. You can reset it with an email code'
             : 'That code is incorrect or expired. Request a new code'
         )
-      // The current password's canonical hash, then its legacy ones; each is
-      // a guess, charged before anything is checked.
-      const currentCandidates =
-        body.currentClientHash == null
-          ? []
-          : [
-              body.currentClientHash,
-              ...body.currentLegacyClientHashes.filter(
-                hash => hash !== body.currentClientHash
-              )
-            ]
       const authorization = await db.transaction().execute(async tx => {
         const held = await lockAccount(tx, userId)
+        const record = readPasswordRecord(held)
+        // The current password's canonical hash and, for a record not yet
+        // marked canonical, the legacy hashes it may hold: each is a guess,
+        // since a client could send hashes of different passwords.
+        const candidates =
+          body.currentClientHash == null
+            ? []
+            : passwordCandidates(
+                body.currentClientHash,
+                body.currentLegacyClientHashes,
+                record?.client.normalized === true
+              )
         // A guess at the current password is the one thing to hold down hard. An
         // email code has its own attempt count, and whoever forgot should get in.
         if (body.reset == null) {
@@ -515,23 +518,23 @@ export function accountRoutes(
             3,
             undefined,
             3600,
-            Math.max(1, currentCandidates.length)
+            Math.max(1, candidates.length)
           )
         } else await limit(tx, userId, 'password', 10)
         const allowed =
           body.reset == null ||
           (await confirmPasswordReset(tx, userId, held, body.reset, false))
-        return { held, allowed }
+        return { held, record, candidates, allowed }
       })
       if (!authorization.allowed) throw invalidAuthorization()
-      const { held } = authorization
+      const { held, record, candidates } = authorization
       if (
         body.reset == null &&
         held != null &&
         held !== '' &&
-        (readPasswordRecord(held) == null ||
-          currentCandidates.length === 0 ||
-          (await matchingClientHash(currentCandidates, held, userId)) < 0)
+        (record == null ||
+          body.currentClientHash == null ||
+          (await matchingClientHash(candidates, held, userId)).found < 0)
       )
         throw invalidAuthorization()
       // Native work owns no database connection or row lock. The final phase
@@ -539,10 +542,10 @@ export function accountRoutes(
       const replacement = await createPasswordRecord(
         body.clientHash,
         body.clientParameters,
-        userId
+        { accountId: userId }
       )
       const changed = await db.transaction().execute(async tx => {
-        if ((await lockAccount(tx, userId)) !== held)
+        if (!sameCredential(await lockAccount(tx, userId), held))
           throw badRequest('Your password changed. Please try again')
         if (
           body.reset != null &&

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- fixed: The first password sign-in from an updated app no longer cancels a password reset code mailed just before it, or tells a second device signing in at the same moment "Your password changed"
+- fixed: Signing in with a password: an address with no account can no longer get stuck answering "Password verification is busy" while real accounts sign in, and it costs the server the same work as a real account
 - fixed: Setting or changing a password: the same password typed with an accent composed in one field and as two keystrokes in the other now shows Passwords match
 - fixed: A long accented password no longer fails with "Password is too long" at sign-in when only its older spelling is over the limit, and the "17 or more characters" rule counts an accent typed as two keystrokes once
 - fixed: Bell and scoreboard server: the deploy that lets a bulk write hold back bell notices no longer waits on, or deadlocks with, someone sending, accepting or declining a request; a timeline viewer whose game is deleted as it connects is told the game is gone instead of being refused; a bell notice to more than a hundred people reaches all of them; and a test stack's log-only push says where its messages go and when its Web Push key cannot be read

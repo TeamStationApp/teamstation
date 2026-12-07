@@ -31,7 +31,7 @@ export const testPasswordKdf: PasswordKdf = async (
         hashLength: p.hashLength,
         outputType: 'binary'
       }),
-    options?.asGiven === true
+    options
   )
 
 /** Shared sign-in for Node-driven browser scenarios; never sends the raw fixture password. */
