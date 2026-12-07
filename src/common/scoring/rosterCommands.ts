@@ -834,17 +834,46 @@ export function resolveRosterCommands(
       found: matches(state, sides, player)
     }))
   })
-  for (const { player, sides, found } of fits.flat())
-    if (found.length === 0)
+  for (const { player, sides, found } of fits.flat()) {
+    if (found.length > 0) continue
+    // Two or more equally near are nobody, but the scorer is told who they
+    // were, so he can say the number instead.
+    const name = typeof player === 'number' ? undefined : player.name?.trim()
+    const near =
+      name == null
+        ? []
+        : sides.flatMap(side =>
+            fitsOn(state, side, player).near.map(id => ({ side, id }))
+          )
+    if (near.length > 1) {
+      const across = new Set(near.map(({ side }) => side)).size > 1
+      // Each by last name and number, so two of one name read apart; a
+      // player with no number is named alone.
+      const names = near.map(({ side, id }) => {
+        const player = state.gameData.players[id]
+        const jersey = player.jersey.trim()
+        return (
+          firstAndLast(player).last +
+          (jersey === '' ? '' : ` (#${jersey})`) +
+          (across ? ` on the ${teamName(side)}` : '')
+        )
+      })
       return {
-        problem: `No ${
-          typeof player !== 'number' &&
-          player.name != null &&
-          player.jersey == null
-            ? `player named ${player.name.trim()}`
-            : spoken(state, player)
-        } on the ${sides.map(teamName).join(' or the ')}`
+        problem: `${name} could be ${names
+          .slice(0, -1)
+          .join(', ')} or ${names.at(-1)}: say the number`
       }
+    }
+    return {
+      problem: `No ${
+        typeof player !== 'number' &&
+        player.name != null &&
+        player.jersey == null
+          ? `player named ${player.name.trim()}`
+          : spoken(state, player)
+      } on the ${sides.map(teamName).join(' or the ')}`
+    }
+  }
   if (open.length > 0 && viable.length === 0)
     return { problem: ONE_TEAM_AT_A_TIME }
   // The first player who fits two or more, asked about; each option is the
