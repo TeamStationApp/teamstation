@@ -9,6 +9,7 @@ import {
   View
 } from 'react-native'
 
+import { HttpError } from '../../common/errors'
 import {
   normalizeTag,
   type TagChoices,
@@ -68,16 +69,32 @@ export function TagPill({
 /** The lines the editor keeps for a message, and how tall each is. */
 const MESSAGE_LINES = 2
 const MESSAGE_LINE_HEIGHT = 18
+/** The largest standard text size; above it are the accessibility sizes. */
+const STANDARD_MAX_SCALE = 1.35
 /** How long the message takes to fade in or out. */
 const MESSAGE_FADE_MS = 180
 
 /**
+ * The lines kept for a message at the system's text size `fontScale`: two
+ * through the largest standard size, and more at the accessibility sizes,
+ * where fewer words fit a line and the offline message would be cut off.
+ */
+export function messageLines(fontScale: number): number {
+  return fontScale <= STANDARD_MAX_SCALE
+    ? MESSAGE_LINES
+    : Math.ceil((MESSAGE_LINES * fontScale) / STANDARD_MAX_SCALE)
+}
+
+/**
  * The height kept for the message at the system's text size `fontScale`:
  * its lines scale with the text, so the slot scales with them, or a message
- * in large text would draw over Save tag (#539).
+ * in large text would draw over Save tag (#539). It depends on the text size
+ * alone, so a message showing moves nothing.
  */
 export function messageSlotHeight(fontScale: number): number {
-  return Math.ceil(MESSAGE_LINES * MESSAGE_LINE_HEIGHT * Math.max(1, fontScale))
+  return Math.ceil(
+    messageLines(fontScale) * MESSAGE_LINE_HEIGHT * Math.max(1, fontScale)
+  )
 }
 
 /**
@@ -150,9 +167,11 @@ export function EventTagEditor({
         if (active.current) setChoices(value)
       })
       .catch((reason: unknown) => {
+        // The app's own offline message says what to do and fits the slot;
+        // a server's text, of any length, does neither.
         if (active.current)
           setError(
-            reason instanceof Error
+            reason instanceof HttpError && reason.code === 'offline'
               ? reason.message
               : 'Tags could not be loaded. Try again.'
           )
@@ -239,7 +258,7 @@ export function EventTagEditor({
           {message != null && (
             <Animated.Text
               accessibilityRole="alert"
-              numberOfLines={MESSAGE_LINES}
+              numberOfLines={messageLines(fontScale)}
               style={{
                 color: theme.dangerColor,
                 fontSize: 14,

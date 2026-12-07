@@ -6,9 +6,10 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { Platform } from 'react-native'
+import { Dimensions, Platform } from 'react-native'
 
 import { asRosterEntry, TeamStationClient } from '../../common/api'
+import { HttpError } from '../../common/errors'
 import type { TagTarget } from '../../common/eventTags'
 import { userIdOfGumbo } from '../../common/userId'
 import { nodeSqliteExecutor } from '../../test/nodeSqliteExecutor'
@@ -20,7 +21,11 @@ import {
 import { cacheFileName, openCacheStore } from '../sync/cacheStore'
 import { CachingClient } from '../sync/cachingClient'
 import { ThemeProvider } from '../theme/ThemeContext'
-import { EventTagEditor, messageSlotHeight } from './EventTagEditor'
+import {
+  EventTagEditor,
+  messageLines,
+  messageSlotHeight
+} from './EventTagEditor'
 import { gameFixture } from './isUnscoredGame.test'
 import { HistoryPopup } from './ScoringHistory'
 import { scoringPreferences } from './scoringPreferences'
@@ -763,14 +768,83 @@ describe('event tag UI', function () {
     }
   })
 
-  it('keeps room for two message lines at any text size (#539)', () => {
-    // Two 18 pt lines at the default size, scaled as the text is.
+  it('keeps room for the whole offline message at any text size (#539)', () => {
+    // Two 18 pt lines through the largest standard size, scaled as the text
+    // is; the accessibility sizes wrap the offline message onto more lines.
+    expect([1, 1.35, 1.65, 3.12].map(messageLines)).deep.equals([2, 2, 3, 5])
     expect(messageSlotHeight(1)).equals(36)
-    expect(messageSlotHeight(1.5)).equals(54)
-    expect(messageSlotHeight(3.12)).at.least(2 * 18 * 3.12)
+    expect(messageSlotHeight(1.35)).equals(Math.ceil(2 * 18 * 1.35))
+    expect(messageSlotHeight(1.65)).equals(Math.ceil(3 * 18 * 1.65))
+    expect(messageSlotHeight(3.12)).equals(Math.ceil(5 * 18 * 3.12))
     // A smaller system size never shrinks the slot below the design's.
     expect(messageSlotHeight(0.8)).equals(36)
   })
+
+  for (const fontScale of [1, 1.35, 1.65, 3.12])
+    it(`moves no control when the offline message shows at text size ${fontScale}`, async function () {
+      const saved = Object.getOwnPropertyDescriptor(Dimensions, 'get')!
+      const get = Dimensions.get.bind(Dimensions)
+      Object.defineProperty(Dimensions, 'get', {
+        configurable: true,
+        value: (key: Parameters<typeof Dimensions.get>[0]) => ({
+          ...get(key),
+          fontScale
+        })
+      })
+      try {
+        let fail: (reason: Error) => void = () => undefined
+        await mount(
+          <EventTagEditor
+            target={targets[0]}
+            loadChoices={async () =>
+              await new Promise<never>((_resolve, reject) => {
+                fail = reject
+              })
+            }
+            saveTag={async () => undefined}
+            onClose={() => undefined}
+          />
+        )
+        const slot = (): HTMLElement => {
+          const field = document.querySelector('[aria-label="New tag"]')!
+          let save: Element = document.querySelector('[aria-label="Save tag"]')!
+          while (
+            save.parentElement != null &&
+            !save.parentElement.contains(field)
+          )
+            save = save.parentElement
+          return save.previousElementSibling as HTMLElement
+        }
+        const before = slot()
+        expect(getComputedStyle(before).height).equals(
+          `${messageSlotHeight(fontScale)}px`
+        )
+        const offline =
+          'Cannot reach TeamStation. Check your connection and try again.'
+        await act(async () => {
+          fail(new HttpError('offline', offline))
+        })
+        const deadline = Date.now() + 2000
+        while (!(slot().textContent ?? '').includes(offline)) {
+          expect(Date.now(), 'the offline message never showed').lessThan(
+            deadline
+          )
+          await act(async () => {
+            await new Promise(resolve => setTimeout(resolve, 10))
+          })
+        }
+        expect(slot(), 'the same slot before Save tag').equals(before)
+        expect(getComputedStyle(slot()).height).equals(
+          `${messageSlotHeight(fontScale)}px`
+        )
+        const message = slot().firstElementChild as HTMLElement
+        expect(getComputedStyle(message).webkitLineClamp).equals(
+          String(messageLines(fontScale))
+        )
+      } finally {
+        Object.defineProperty(Dimensions, 'get', saved)
+      }
+    })
 
   it('keeps Save tag where it is when the tags fail to load (#539)', async () => {
     let fail: (reason: Error) => void = () => undefined
@@ -800,7 +874,7 @@ describe('event tag UI', function () {
     }
     const before = beforeSave()
     await act(async () => {
-      fail(new Error('Cannot reach TeamStation.'))
+      fail(new HttpError('offline', 'Cannot reach TeamStation.'))
     })
     const shown = Date.now() + 2000
     while (
@@ -818,6 +892,40 @@ describe('event tag UI', function () {
     expect(after.height).not.equals('')
     expect(after.height).equals(before.height)
     expect(after.node?.textContent).includes('Cannot reach TeamStation.')
+  })
+
+  it('keeps the offline message and gives any other load failure a short one', async function () {
+    const offline =
+      'Cannot reach TeamStation. Check your connection and try again.'
+    const fixed = 'Tags could not be loaded. Try again.'
+    const server = `Upstream failure: ${'a detail the scorer cannot act on, '.repeat(6)}and the part that would say what to do`
+    const failures: Array<[unknown, string]> = [
+      [new HttpError('offline', offline), offline],
+      [new Error(server), fixed],
+      [new HttpError('internal', server), fixed]
+    ]
+    for (const [reason, shown] of failures) {
+      await mount(
+        <EventTagEditor
+          target={targets[0]}
+          loadChoices={async () => await Promise.reject(reason)}
+          saveTag={async () => undefined}
+          onClose={() => undefined}
+        />
+      )
+      const deadline = Date.now() + 2000
+      while (!(document.body.textContent ?? '').includes(shown)) {
+        expect(Date.now(), `"${shown}" never showed`).lessThan(deadline)
+        await act(async () => {
+          await new Promise(resolve => setTimeout(resolve, 10))
+        })
+      }
+      expect(document.body.textContent).not.includes('Upstream failure')
+      await act(async () => {
+        root?.unmount()
+      })
+      root = undefined
+    }
   })
 
   it('renders a full-size intact inline pill immediately after descriptive words', async () => {
