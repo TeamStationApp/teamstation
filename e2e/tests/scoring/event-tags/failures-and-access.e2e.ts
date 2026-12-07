@@ -116,20 +116,33 @@ async function edges(ctx: HarnessContext): Promise<void> {
   const absent = async (text: string): Promise<void> => {
     await m.assertNotVisible({ text, timeout: 10000 })
   }
-  const tap = async (text: string): Promise<void> => {
+  const tap = async (text: string | RegExp): Promise<void> => {
     // A history row names its tag after its event once it has one, and a
-    // row's tag changes from step to step here: match the event alone.
-    const row = text.startsWith('Tag event: ') ? `${text}, tagged ` : undefined
+    // row's tag changes from step to step here: match the event alone. A
+    // pattern picks a row by its wording, as a completed play's row reads
+    // the play in the app's own words.
+    const pattern = typeof text === 'string' ? undefined : text
+    const row =
+      typeof text === 'string' && text.startsWith('Tag event: ')
+        ? `${text}, tagged `
+        : undefined
     const choices = (await nodes()).filter(
       node =>
-        (node.text === text ||
-          (row != null && (node.text ?? '').startsWith(row))) &&
+        (pattern != null
+          ? pattern.test(node.text ?? '')
+          : node.text === text ||
+            (row != null && (node.text ?? '').startsWith(row))) &&
         node.bounds != null
     )
     const found = choices.find(node => node.type === 'Button') ?? choices[0]
     if (found?.bounds == null) {
       await m.tapOn({
-        text: row == null ? `^${text}$` : `^${text}(, tagged .*)?$`,
+        text:
+          pattern != null
+            ? pattern.source
+            : row == null
+              ? `^${text as string}$`
+              : `^${text as string}(, tagged .*)?$`,
         timeout: 10000
       })
       return
@@ -188,7 +201,11 @@ async function edges(ctx: HarnessContext): Promise<void> {
   const editor = async (): Promise<void> => {
     await hold()
     await visible('Tap event to assign a tag.')
-    await tap('Tag event: Strikeout')
+    // The edge game's first batter strikes out swinging on C, C, S. A
+    // completed row reads the play in the app's own words when the phone
+    // scored it; the edge game was scored on the server, so the row may read
+    // its stored title, Strikeout, instead.
+    await tap(/^Tag event: (Strikeout|.+ strikes out swinging)\b/)
     await visible('New tag')
   }
   const type = async (value: string): Promise<void> => {
