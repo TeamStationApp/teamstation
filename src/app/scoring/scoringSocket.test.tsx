@@ -2093,6 +2093,24 @@ describe('the scoring screen on the game socket', function () {
     expect(scoredOf((await other()).actions)).deep.equals(walked)
   })
 
+  it('brings the coach’s player in before the next pitch when its walk closes by itself, so he can bat next', async function () {
+    const { session } = await walkWithReadHeld()
+    // The correction window runs out: the walk closes on its own, and that
+    // close is saved by itself.
+    await finishMoves()
+    await session().flush()
+    await settle()
+    expect(session().state.gameData.players[30]?.fullName).equals('Player 30')
+    await click('Ball')
+    await settle()
+    await session().flush()
+    const kinds = session().actions.map(action =>
+      action.type === 'lineup' ? `lineup:${action.kind}` : action.type
+    )
+    // The roster stands between the walk's close and the next pitch.
+    expect(kinds.slice(-3)).deep.equals(['gameFlow', 'lineup:roster', 'pitch'])
+  })
+
   it('takes up another scorer’s plays read during its own walk, as any read', async function () {
     const { changes, session, other, adopted, rosters } =
       await walkWithReadHeld()
