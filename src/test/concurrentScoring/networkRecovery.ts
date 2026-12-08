@@ -43,16 +43,31 @@ export async function networkRecovery(
     await record({ shape: { phone: index, ...values } })
   }
   // Each phone is cleared even when the other's clear fails; the first
-  // failure is thrown once both have been tried.
+  // failure is thrown once both have been tried. The clears are recorded
+  // after: a failed write of the evidence is named as that, never taken for
+  // a failed clear, and never hides one.
   const clear = async (): Promise<void> => {
     const failures: unknown[] = []
+    const cleared: number[] = []
     for (const [index, phone] of phones().entries()) {
       try {
         await clearLink(phone)
-        await record({ shape: { phone: index, cleared: true } })
+        cleared.push(index)
       } catch (error) {
         failures.push(error)
       }
+    }
+    try {
+      for (const index of cleared)
+        await record({ shape: { phone: index, cleared: true } })
+    } catch (error) {
+      if (failures.length === 0)
+        throw new Error(
+          `Writing network-recovery.json failed after the phones were cleared: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+          { cause: error }
+        )
     }
     if (failures.length > 0) throw failures[0]
   }

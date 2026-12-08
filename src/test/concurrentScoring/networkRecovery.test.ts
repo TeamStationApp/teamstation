@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync } from 'node:fs'
+import { chmodSync, mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -24,12 +24,14 @@ function fakeRig(
   options: {
     setError?: (phone: number) => Error | undefined
     resetError?: (phone: number) => Error | undefined
+    afterReset?: (dir: string, resets: number) => void
     convergeError?: Error
   } = {}
 ): { rig: ConcurrentScoringRig; calls: Call[]; dir: string } {
   const dir = mkdtempSync(join(tmpdir(), 'networkRecovery-'))
   const calls: Call[] = []
   const dropped = [false, false]
+  let resetCount = 0
   const count = { balls: 0, strikes: 0 }
   const phone = (index: number): unknown => ({
     async setTrafficShape(shape: TrafficShape) {
@@ -43,6 +45,8 @@ function fakeRig(
       const error = options.resetError?.(index)
       if (error != null) throw error
       dropped[index] = false
+      resetCount += 1
+      options.afterReset?.(dir, resetCount)
     }
   })
   const rig = {
@@ -141,6 +145,24 @@ describe('networkRecovery', function () {
     })
     expect(await rejection(networkRecovery(rig, 1))).equals(lost)
     expect(calls.filter(call => 'reset' in call).length).equals(6)
+  })
+
+  it('names a failed evidence write after the phones were cleared as that, not as a failed clear', async function () {
+    const { rig, calls } = fakeRig({
+      // Once both phones are cleared the first time, the evidence file can no longer be written.
+      afterReset: (dir, resets) => {
+        if (resets === 2) chmodSync(join(dir, 'network-recovery.json'), 0o444)
+      }
+    })
+    const thrown = await rejection(networkRecovery(rig, 0))
+    expect((thrown as Error).message).matches(
+      /^Writing network-recovery\.json failed after the phones were cleared: /
+    )
+    expect(calls.slice(0, 4)).deep.equals([
+      { phone: 0, set: IMPAIRED },
+      { phone: 1, set: IMPAIRED },
+      ...resets
+    ])
   })
 
   it('blocks with mason-gap:network-shaping on a phone Mason cannot shape', async function () {
