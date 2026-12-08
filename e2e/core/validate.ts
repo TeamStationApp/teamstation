@@ -20,6 +20,7 @@ import {
 } from './manifest'
 import {
   computeFreeze,
+  filesReaching,
   freezeProblems,
   isUnitTest,
   legacyOnlyRigs,
@@ -95,6 +96,57 @@ export function infraProblems(
     for (const problem of askProblems(text)) {
       problems.push(`${file}: no-ask: ${problem}`)
     }
+  }
+  return problems
+}
+
+/** The helper that shapes a leased phone's link through Mason. */
+export const PHONE_NETWORK = 'e2e/rigs/platform/phoneNetwork.ts'
+
+/** Whether a spec asks for `network-shaping` on any role or any scenario. */
+function declaresShaping(
+  spec: Pick<E2eSpec, 'surfaces' | 'scenarioNeeds'>
+): boolean {
+  const onRole = Object.values(spec.surfaces).some(needs =>
+    (needs?.devices ?? []).some(need => need.needs.includes('network-shaping'))
+  )
+  const onScenario = Object.values(spec.scenarioNeeds ?? {}).some(features =>
+    features.includes('network-shaping')
+  )
+  return onRole || onScenario
+}
+
+/**
+ * A spec outside the streaming freeze that reaches the phone-network helper
+ * and declares `network-shaping` on no role and no scenario: the runner
+ * would place its shaped scenarios on a phone Mason cannot shape. The specs
+ * that reach it come from one walk over their shared imports
+ * (`filesReaching`), not one closure per spec.
+ *
+ * The check is per spec, not per scenario: a spec that declares
+ * `network-shaping` for one scenario passes, even when another of its
+ * scenarios also calls `drop`, `stall` or `shapeLink` without its own
+ * `scenarioNeeds` entry. That scenario is placed on any phone (or a
+ * simulator, where the role allows one) and blocks mid-run on a phone Mason
+ * cannot shape. Telling which scenario reaches the helper would take
+ * static analysis of each scenario's calls, which this check does not do.
+ */
+export function shapingProblems(
+  root: string,
+  files: string[],
+  frozen: ReadonlySet<string>,
+  load: (file: string) => Pick<E2eSpec, 'surfaces' | 'scenarioNeeds'> = file =>
+    loadSpec(file, root)
+): string[] {
+  const problems: string[] = []
+  const live = files.filter(file => !frozen.has(file))
+  const reaching = filesReaching(PHONE_NETWORK, live, root)
+  for (const file of live) {
+    if (!reaching.has(file)) continue
+    if (declaresShaping(load(file))) continue
+    problems.push(
+      `${file}: reaches ${PHONE_NETWORK} but declares network-shaping on no role and no scenario`
+    )
   }
   return problems
 }
@@ -223,6 +275,7 @@ export function validate(
   if (strict) {
     problems.push(...infraProblems(root, tracked, frozen, waiting))
     problems.push(...freezeProblems(tracked, legacyList, root))
+    problems.push(...shapingProblems(root, testFiles(root), frozen))
   }
   problems.push(
     ...faultProblems(namedFaults(root), legacyList.pendingCategories ?? []),

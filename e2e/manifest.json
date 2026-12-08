@@ -6899,7 +6899,8 @@
             {
               "role": "phone",
               "needs": [
-                "ios-phone"
+                "ios-phone",
+                "network-shaping"
               ],
               "simulator": "never"
             }
@@ -6910,7 +6911,8 @@
             {
               "role": "phone",
               "needs": [
-                "android-phone"
+                "android-phone",
+                "network-shaping"
               ],
               "simulator": "never"
             }
@@ -10946,7 +10948,8 @@
             {
               "role": "device",
               "needs": [
-                "ios-phone"
+                "ios-phone",
+                "appearance"
               ],
               "simulator": "allowed"
             }
@@ -10957,7 +10960,8 @@
             {
               "role": "device",
               "needs": [
-                "android-phone"
+                "android-phone",
+                "appearance"
               ],
               "simulator": "allowed"
             }
@@ -10999,7 +11003,8 @@
             {
               "role": "device",
               "needs": [
-                "ios-phone"
+                "ios-phone",
+                "appearance"
               ],
               "simulator": "allowed"
             }
@@ -11010,7 +11015,8 @@
             {
               "role": "device",
               "needs": [
-                "android-phone"
+                "android-phone",
+                "appearance"
               ],
               "simulator": "allowed"
             }
@@ -11223,7 +11229,8 @@
             {
               "role": "device",
               "needs": [
-                "ios-phone"
+                "ios-phone",
+                "appearance"
               ],
               "simulator": "allowed"
             }
@@ -11264,7 +11271,8 @@
             {
               "role": "device",
               "needs": [
-                "ios-phone"
+                "ios-phone",
+                "appearance"
               ],
               "simulator": "allowed"
             }
@@ -15709,7 +15717,8 @@
             {
               "role": "phone",
               "needs": [
-                "ios-phone"
+                "ios-phone",
+                "appearance"
               ],
               "simulator": "allowed"
             }
@@ -15720,7 +15729,8 @@
             {
               "role": "phone",
               "needs": [
-                "android-phone"
+                "android-phone",
+                "appearance"
               ],
               "simulator": "allowed"
             }
@@ -15771,7 +15781,8 @@
             {
               "role": "phone",
               "needs": [
-                "ios-phone"
+                "ios-phone",
+                "appearance"
               ],
               "simulator": "allowed"
             }
@@ -15782,7 +15793,8 @@
             {
               "role": "phone",
               "needs": [
-                "android-phone"
+                "android-phone",
+                "appearance"
               ],
               "simulator": "allowed"
             }
@@ -15833,7 +15845,8 @@
             {
               "role": "phone",
               "needs": [
-                "ios-phone"
+                "ios-phone",
+                "appearance"
               ],
               "simulator": "allowed"
             }
@@ -15844,7 +15857,8 @@
             {
               "role": "phone",
               "needs": [
-                "android-phone"
+                "android-phone",
+                "appearance"
               ],
               "simulator": "allowed"
             }
@@ -15895,7 +15909,8 @@
             {
               "role": "phone",
               "needs": [
-                "ios-phone"
+                "ios-phone",
+                "appearance"
               ],
               "simulator": "allowed"
             }
@@ -15906,7 +15921,8 @@
             {
               "role": "phone",
               "needs": [
-                "android-phone"
+                "android-phone",
+                "appearance"
               ],
               "simulator": "allowed"
             }
@@ -15957,7 +15973,8 @@
             {
               "role": "phone",
               "needs": [
-                "ios-phone"
+                "ios-phone",
+                "appearance"
               ],
               "simulator": "allowed"
             }
@@ -15968,7 +15985,8 @@
             {
               "role": "phone",
               "needs": [
-                "android-phone"
+                "android-phone",
+                "appearance"
               ],
               "simulator": "allowed"
             }
@@ -39778,7 +39796,8 @@
               "role": "phone",
               "needs": [
                 "ios-phone",
-                "gpu"
+                "gpu",
+                "network-shaping"
               ],
               "simulator": "never"
             }
@@ -39790,7 +39809,8 @@
               "role": "phone",
               "needs": [
                 "android-phone",
-                "gpu"
+                "gpu",
+                "network-shaping"
               ],
               "simulator": "never"
             }
@@ -39952,7 +39972,8 @@
               "role": "phone",
               "needs": [
                 "ios-phone",
-                "gpu"
+                "gpu",
+                "network-shaping"
               ],
               "simulator": "never"
             }
@@ -39964,7 +39985,8 @@
               "role": "phone",
               "needs": [
                 "android-phone",
-                "gpu"
+                "gpu",
+                "network-shaping"
               ],
               "simulator": "never"
             }
@@ -40155,7 +40177,8 @@
               "role": "device",
               "needs": [
                 "ios-phone",
-                "gpu"
+                "gpu",
+                "network-shaping"
               ],
               "simulator": "never"
             }
@@ -40282,7 +40305,8 @@
               "role": "phone",
               "needs": [
                 "ios-phone",
-                "gpu"
+                "gpu",
+                "network-shaping"
               ],
               "simulator": "never"
             }
@@ -40294,7 +40318,8 @@
               "role": "phone",
               "needs": [
                 "android-phone",
-                "gpu"
+                "gpu",
+                "network-shaping"
               ],
               "simulator": "never"
             }
@@ -40340,7 +40365,8 @@
               "role": "phone",
               "needs": [
                 "ios-phone",
-                "gpu"
+                "gpu",
+                "network-shaping"
               ],
               "simulator": "never"
             }
@@ -40352,7 +40378,8 @@
               "role": "phone",
               "needs": [
                 "android-phone",
-                "gpu"
+                "gpu",
+                "network-shaping"
               ],
               "simulator": "never"
             }
@@ -40398,7 +40425,8 @@
               "role": "phone",
               "needs": [
                 "ios-phone",
-                "gpu"
+                "gpu",
+                "network-shaping"
               ],
               "simulator": "never"
             }
@@ -40410,7 +40438,8 @@
               "role": "phone",
               "needs": [
                 "android-phone",
-                "gpu"
+                "gpu",
+                "network-shaping"
               ],
               "simulator": "never"
             }
@@ -40456,7 +40485,8 @@
               "role": "phone",
               "needs": [
                 "ios-phone",
-                "gpu"
+                "gpu",
+                "network-shaping"
               ],
               "simulator": "never"
             }
@@ -40468,7 +40498,8 @@
               "role": "phone",
               "needs": [
                 "android-phone",
-                "gpu"
+                "gpu",
+                "network-shaping"
               ],
               "simulator": "never"
             }
@@ -40514,7 +40545,8 @@
               "role": "phone",
               "needs": [
                 "ios-phone",
-                "gpu"
+                "gpu",
+                "network-shaping"
               ],
               "simulator": "never"
             }
@@ -40526,7 +40558,8 @@
               "role": "phone",
               "needs": [
                 "android-phone",
-                "gpu"
+                "gpu",
+                "network-shaping"
               ],
               "simulator": "never"
             }
@@ -40572,7 +40605,8 @@
               "role": "phone",
               "needs": [
                 "ios-phone",
-                "gpu"
+                "gpu",
+                "network-shaping"
               ],
               "simulator": "never"
             }
@@ -40584,7 +40618,8 @@
               "role": "phone",
               "needs": [
                 "android-phone",
-                "gpu"
+                "gpu",
+                "network-shaping"
               ],
               "simulator": "never"
             }
@@ -40630,7 +40665,8 @@
               "role": "phone",
               "needs": [
                 "ios-phone",
-                "gpu"
+                "gpu",
+                "network-shaping"
               ],
               "simulator": "never"
             }
@@ -40642,7 +40678,8 @@
               "role": "phone",
               "needs": [
                 "android-phone",
-                "gpu"
+                "gpu",
+                "network-shaping"
               ],
               "simulator": "never"
             }
@@ -40687,7 +40724,8 @@
               "role": "phone",
               "needs": [
                 "ios-phone",
-                "gpu"
+                "gpu",
+                "network-shaping"
               ],
               "simulator": "never"
             }
@@ -40699,7 +40737,8 @@
               "role": "phone",
               "needs": [
                 "android-phone",
-                "gpu"
+                "gpu",
+                "network-shaping"
               ],
               "simulator": "never"
             }
@@ -40744,7 +40783,8 @@
               "role": "phone",
               "needs": [
                 "ios-phone",
-                "gpu"
+                "gpu",
+                "network-shaping"
               ],
               "simulator": "never"
             }
@@ -40756,7 +40796,8 @@
               "role": "phone",
               "needs": [
                 "android-phone",
-                "gpu"
+                "gpu",
+                "network-shaping"
               ],
               "simulator": "never"
             }
@@ -40801,7 +40842,8 @@
               "role": "phone",
               "needs": [
                 "ios-phone",
-                "gpu"
+                "gpu",
+                "network-shaping"
               ],
               "simulator": "never"
             }
@@ -40813,7 +40855,8 @@
               "role": "phone",
               "needs": [
                 "android-phone",
-                "gpu"
+                "gpu",
+                "network-shaping"
               ],
               "simulator": "never"
             }
@@ -40858,7 +40901,8 @@
               "role": "phone",
               "needs": [
                 "ios-phone",
-                "gpu"
+                "gpu",
+                "network-shaping"
               ],
               "simulator": "never"
             }
@@ -40870,7 +40914,8 @@
               "role": "phone",
               "needs": [
                 "android-phone",
-                "gpu"
+                "gpu",
+                "network-shaping"
               ],
               "simulator": "never"
             }
@@ -40915,7 +40960,8 @@
               "role": "phone",
               "needs": [
                 "ios-phone",
-                "gpu"
+                "gpu",
+                "network-shaping"
               ],
               "simulator": "never"
             }
@@ -40955,7 +41001,8 @@
               "role": "phone",
               "needs": [
                 "ios-phone",
-                "gpu"
+                "gpu",
+                "network-shaping"
               ],
               "simulator": "never"
             }
@@ -55076,7 +55123,8 @@
               "role": "scorer-a",
               "needs": [
                 "ios-phone",
-                "gpu"
+                "gpu",
+                "network-shaping"
               ],
               "simulator": "never"
             },
@@ -55084,7 +55132,8 @@
               "role": "scorer-b",
               "needs": [
                 "ios-phone",
-                "gpu"
+                "gpu",
+                "network-shaping"
               ],
               "simulator": "never"
             }
@@ -55130,7 +55179,8 @@
               "role": "scorer-a",
               "needs": [
                 "ios-phone",
-                "gpu"
+                "gpu",
+                "network-shaping"
               ],
               "simulator": "never"
             },
@@ -55138,7 +55188,8 @@
               "role": "scorer-b",
               "needs": [
                 "ios-phone",
-                "gpu"
+                "gpu",
+                "network-shaping"
               ],
               "simulator": "never"
             }

@@ -26,7 +26,10 @@ import { openTabBar } from './tabBar'
  * the bar the software keyboard and the screenshots read is drawn the same.
  */
 export function phoneTabSpec(
-  spec: Pick<HarnessSpec, 'id' | 'title' | 'covers' | 'scenarios'>
+  spec: Pick<
+    HarnessSpec,
+    'id' | 'title' | 'covers' | 'scenarios' | 'scenarioNeeds'
+  >
 ): HarnessSpec {
   return defineHarness({
     kind: 'e2e',

@@ -52,6 +52,16 @@ export default defineHarness({
   faults: [],
   manual: false,
   sendsNoMail: true,
+  // Each sweep sets the phone's appearance or an accessibility setting
+  // (dark mode, text size, Reduce Motion, Reduce Transparency) through
+  // chat2Ui's variant: setDarkMode and the observed Settings recipes.
+  scenarioNeeds: {
+    'light-sweep': ['appearance'],
+    'dark-sweep': ['appearance'],
+    'large-text-sweep': ['appearance'],
+    'reduced-motion-sweep': ['appearance'],
+    'reduced-transparency-sweep': ['appearance']
+  },
   scenarios: checkScenarios([
     'light-sweep',
     'dark-sweep',

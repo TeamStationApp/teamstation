@@ -34,6 +34,10 @@ export default offlineSpec({
   surfaces: { 'ios-app': PHONES['ios-app'] },
   apps: ['teamstation-ios'],
   minutes: 8,
+  // The scenarios that shape the phone's link through Mason (phoneNetwork).
+  scenarioNeeds: {
+    'tag-stalled': ['network-shaping']
+  },
   scenarios: {
     'tag-stalled': async ctx => {
       await offlineWorld(ctx)
