@@ -560,8 +560,7 @@ const CHAT2_HARNESS_FILES: ReadonlySet<string> = new Set([
   'scripts/chat-history-recovery-fixtures.ts',
   'scripts/chat-history-recovery-link.ts',
   'scripts/chat-history-recovery-native-scenes.ts',
-  'scripts/chat-history-recovery-peer.ts',
-  'scripts/chat-history-recovery-relay.ts'
+  'scripts/chat-history-recovery-peer.ts'
 ])
 
 /**
