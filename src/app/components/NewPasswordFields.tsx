@@ -1,7 +1,10 @@
 import React from 'react'
 import { Text, View } from 'react-native'
 
-import { newPasswordRequirements } from '../../common/passwordProtocol'
+import {
+  newPasswordRequirements,
+  samePassword
+} from '../../common/passwordProtocol'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { TextField } from './TextField'
 
@@ -83,10 +86,12 @@ export function NewPasswordFields(
           accessibilityLiveRegion="polite"
           style={[
             styles.requirement,
-            password === confirmation ? styles.complete : styles.error
+            samePassword(password, confirmation)
+              ? styles.complete
+              : styles.error
           ]}
         >
-          {password === confirmation
+          {samePassword(password, confirmation)
             ? '✓ Passwords match'
             : 'Passwords do not match'}
         </Text>

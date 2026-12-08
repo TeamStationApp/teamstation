@@ -1152,6 +1152,14 @@ describe('Account settings screen', () => {
     expect(button('Save password')!.getAttribute('aria-disabled')).not.equals(
       'true'
     )
+    // One password in two Unicode forms (an accent composed, then typed as
+    // its own mark) matches itself: both are hashed as the same password.
+    await change('New password', 'Abcdefg1\u00e9')
+    await change('Confirm new password', 'Abcdefg1e\u0301')
+    expect(text()).includes('Passwords match')
+    expect(button('Save password')!.getAttribute('aria-disabled')).not.equals(
+      'true'
+    )
     await change('New password', 'a'.repeat(16))
     expect(requirement('An uppercase letter: Required')).not.equals(null)
     await change('New password', 'a'.repeat(17))

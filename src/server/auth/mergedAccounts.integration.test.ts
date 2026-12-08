@@ -53,11 +53,9 @@ describe('signing in to merged accounts', function () {
       password_hash:
         proof == null
           ? null
-          : await createPasswordRecord(
-              proof,
-              testPasswordParameters,
-              userIdOfGumbo(id)
-            ),
+          : await createPasswordRecord(proof, testPasswordParameters, {
+              accountId: userIdOfGumbo(id)
+            }),
       email
     })
     return { id, email, signedIn: await signIn(id) }

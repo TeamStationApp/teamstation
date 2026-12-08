@@ -87,7 +87,9 @@ export interface PushTransportOptions {
  * none reaches APNs, FCM or a browser's push service, though Web Push's key is
  * still handed out so browsers subscribe. An end-to-end stack's headless
  * browsers subscribe at a real push service that refuses its pushes as gone,
- * which would drop their registrations.
+ * which would drop their registrations. No service is built then, and `log`
+ * says once where the messages go, or that with no log file they go nowhere,
+ * and whether the Web Push key browsers subscribe with cannot be read.
  */
 export function pushTransports(
   settings: PushSettings,
@@ -96,6 +98,24 @@ export function pushTransports(
     console.error(line)
   }
 ): PushTransports {
+  if (settings.logOnly) {
+    // Browsers still subscribe with the Web Push key, so one that cannot be
+    // read is said, as when the service is built.
+    if (settings.webPush != null)
+      try {
+        checkWebPush(settings.webPush)
+      } catch (error) {
+        log(`push: Web Push is off, its key cannot be read: ${String(error)}`)
+      }
+    if (settings.logFile == null) {
+      log('push: logOnly with no logFile: every message is dropped')
+      return {}
+    }
+    log(
+      `push: logOnly: every message is written to ${settings.logFile} and none is sent on`
+    )
+    return withLog(logTransport(settings.logFile), {})
+  }
   const made = <T>(service: string, make: () => T): T | undefined => {
     try {
       return make()
@@ -123,9 +143,6 @@ export function pushTransports(
     ...(android == null ? {} : { android: limited(android) }),
     ...(web == null ? {} : { web: limited(web) })
   }
-  if (settings.logFile == null) return settings.logOnly ? {} : transports
-  return withLog(
-    logTransport(settings.logFile),
-    settings.logOnly ? {} : transports
-  )
+  if (settings.logFile == null) return transports
+  return withLog(logTransport(settings.logFile), transports)
 }

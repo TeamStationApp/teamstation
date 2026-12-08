@@ -1,4 +1,4 @@
-import { asObject, asOptional, asString } from 'cleaners'
+import { asArray, asObject, asOptional, asString } from 'cleaners'
 
 export interface ArgonParameters {
   algorithm: 'argon2id'
@@ -38,6 +38,8 @@ export const DEFAULT_PASSWORD_COSTS: ClientPasswordCosts = {
 }
 
 export const MAX_CLIENT_PASSWORD_ITERATIONS = 1024
+/** The most UTF-8 bytes of a password any client hashes. */
+export const MAX_PASSWORD_BYTES = 1024
 
 export function asHex(raw: unknown, bytes: number): string {
   if (
@@ -48,12 +50,13 @@ export function asHex(raw: unknown, bytes: number): string {
   return raw
 }
 export const asClientHash = (raw: unknown): string => asHex(raw, 32)
+const asClientHashList = asArray(asClientHash)
 
 /** A request's legacy client hashes: at most MAX_LEGACY_CLIENT_HASHES, all distinct. */
 export function asLegacyClientHashes(raw: unknown): string[] {
   if (!Array.isArray(raw))
     throw new TypeError('Expected a list of client hashes')
-  const hashes = raw.map(asClientHash)
+  const hashes = asClientHashList(raw)
   if (hashes.length > MAX_LEGACY_CLIENT_HASHES)
     throw new TypeError(
       `At most ${MAX_LEGACY_CLIENT_HASHES} legacy client hashes are accepted`
@@ -107,6 +110,10 @@ export function asArgonParameters(
     ...(p.normalized === true ? { normalized: true } : {})
   }
 }
+/** The same parameters marked as hashing the password's NFC form. */
+export function normalizedParameters(p: ArgonParameters): ArgonParameters {
+  return { ...p, normalized: true }
+}
 /** Stronger policy for new writes; saved credentials retain their original costs. */
 export function asNewPasswordParameters(raw: unknown): ArgonParameters {
   const p = asArgonParameters(raw)
@@ -136,10 +143,18 @@ export function clientParameters(
 /**
  * The bytes every client hashes for a password: the UTF-8 of its NFC form, so
  * an é typed composed on one device and decomposed on another is the same
- * password. Identical on Hermes, browsers and Node.
+ * password. The form is each engine's own `normalize('NFC')`: Hermes uses the
+ * phone's Unicode library and browsers and Node use ICU, which agree for the
+ * characters the fixed vectors cover but are not guaranteed to for every
+ * string (rare scripts, characters newer than a phone's Unicode tables).
  */
 export function passwordBytes(password: string): Uint8Array {
   return legacyPasswordBytes(password.normalize('NFC'))
+}
+
+/** Whether two entries are one password: the same NFC form (`passwordBytes`). */
+export function samePassword(a: string, b: string): boolean {
+  return a.normalize('NFC') === b.normalize('NFC')
 }
 
 /** Most legacy hashes a sign-in carries: the NFD form, and the form as entered. */
@@ -162,17 +177,68 @@ export function legacyPasswordForms(password: string): string[] {
 /**
  * The client hashes of a password's legacy forms (`legacyPasswordForms`), each
  * derived from its code points as given, for a sign-in or a change of password
- * to offer beside the canonical one.
+ * to offer beside the canonical one. None for a record marked canonical
+ * (`normalized`), which holds the canonical hash. A form over
+ * MAX_PASSWORD_BYTES was never hashed, so no record holds it, and it is left
+ * out; any other failure is thrown. `beforeEach` runs before each derivation
+ * (a caller's cancellation check).
  */
 export async function legacyClientHashesOf(
   derive: PasswordKdf,
   password: string,
-  parameters: ArgonParameters
+  parameters: ArgonParameters,
+  beforeEach: () => void = () => {}
 ): Promise<string[]> {
+  if (parameters.normalized === true) return []
   const hashes: string[] = []
-  for (const form of legacyPasswordForms(password))
+  for (const form of legacyPasswordForms(password)) {
+    if (legacyPasswordBytes(form).length > MAX_PASSWORD_BYTES) continue
+    beforeEach()
     hashes.push(asClientHash(await derive(form, parameters, { asGiven: true })))
+  }
   return hashes
+}
+
+/**
+ * What a sign-in or a change of password sends for a password: its canonical
+ * client hash and its legacy ones (`legacyClientHashesOf`), and whether the
+ * canonical one is of the NFC form (`normalized`). When only the NFC form is
+ * over MAX_PASSWORD_BYTES (NFC expands a few characters), no client could
+ * have stored its hash: the forms that fit are sent as they were typed,
+ * without the claim, so a record holding one matches and stays as it is.
+ */
+export async function clientHashesOf(
+  derive: PasswordKdf,
+  password: string,
+  parameters: ArgonParameters,
+  beforeEach: () => void = () => {}
+): Promise<{
+  clientHash: string
+  legacyClientHashes: string[]
+  normalized: boolean
+}> {
+  if (passwordBytes(password).length > MAX_PASSWORD_BYTES) {
+    const [clientHash, ...legacyClientHashes] = await legacyClientHashesOf(
+      derive,
+      password,
+      parameters,
+      beforeEach
+    )
+    if (clientHash == null) throw new Error('Password is too long')
+    return { clientHash, legacyClientHashes, normalized: false }
+  }
+  beforeEach()
+  const clientHash = asClientHash(await derive(password, parameters))
+  return {
+    clientHash,
+    legacyClientHashes: await legacyClientHashesOf(
+      derive,
+      password,
+      parameters,
+      beforeEach
+    ),
+    normalized: true
+  }
 }
 
 /**
@@ -207,13 +273,14 @@ export function newPasswordRequirements(password: string): {
   tooLong: boolean
   valid: boolean
 } {
-  const count = Array.from(password).length
+  // Counted as it is hashed, in its NFC form, however it was typed.
+  const count = Array.from(password.normalize('NFC')).length
   const long = count > 16
   const length = count >= 8
   const uppercase = /\p{Lu}/u.test(password)
   const lowercase = /\p{Ll}/u.test(password)
   const number = /\p{Nd}/u.test(password)
-  const tooLong = passwordBytes(password).length > 1024
+  const tooLong = passwordBytes(password).length > MAX_PASSWORD_BYTES
   return {
     length,
     uppercase,

@@ -17,6 +17,7 @@ import {
   createMigratedDatabase,
   testDatabaseUrl
 } from '../migrate/testDatabase'
+import { databaseShareStore, MarkedShare } from '../server/auth/passwords'
 import { createSession } from '../server/auth/sessions'
 import { makeToken } from '../server/auth/tokens'
 import type { Database, PooledDatabase } from '../server/db/database'
@@ -129,6 +130,7 @@ export async function accountHarness(
     })
     .execute()
   const tokens = new Map<number, string>()
+  const markedShare = new MarkedShare(databaseShareStore(db))
   for (const id of [101, 102])
     tokens.set(
       id,
@@ -269,6 +271,7 @@ export async function accountHarness(
   app.use(
     '/api/v1',
     authRoutes(db, {
+      markedShare,
       space,
       sendCode,
       publicUrl: 'http://localhost',
@@ -294,6 +297,12 @@ export async function accountHarness(
   }
   app.use(errorHandler)
   const server = app.listen(0, bindHost)
+  // A test's client runs in this process, and its password hashing blocks
+  // the event loop for seconds. With Node's default 5 s keep-alive the server
+  // would close an idle connection just as the client reuses it, and the
+  // request would fail with a reset connection.
+  server.keepAliveTimeout = 10 * 60_000
+  server.headersTimeout = 11 * 60_000
   await new Promise<void>(resolve => server.once('listening', resolve))
   const origin = `http://${bindHost}:${(server.address() as AddressInfo).port}`
   // The search field's socket, as the server attaches it. A fixture's own
@@ -365,6 +374,7 @@ export async function accountHarness(
     async resetLimits(): Promise<void> {
       await db.deleteFrom('rate_events').execute()
     },
+    markedShare,
     async close(): Promise<void> {
       detachSearchSocket()
       // A socket the server upgraded is no longer one of its connections, and
@@ -419,6 +429,8 @@ export interface AccountHarness {
     user?: number | string | null
   ) => Promise<Response>
   resetLimits: () => Promise<void>
+  /** The share of marked password records the sign-in routes' decoys follow. */
+  markedShare: MarkedShare
   close: () => Promise<void>
 }
 export const accountTestPicture = {

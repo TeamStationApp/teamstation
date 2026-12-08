@@ -184,6 +184,41 @@ describe('the API document', function () {
       }
     }
   })
+  it('declares the normalized mark and the legacy client hashes of password sign-in and change', function () {
+    const paths = openApiDocument('0.0.0').paths as Record<string, any>
+    const bodyOf = (operation: any): any =>
+      operation.requestBody.content['application/json'].schema
+    const legacy = {
+      type: 'array',
+      items: { type: 'string', pattern: '^[0-9a-f]{64}$', writeOnly: true },
+      maxItems: 2,
+      uniqueItems: true,
+      default: []
+    }
+    const signIn = bodyOf(paths['/auth/password'].post)
+    expect(signIn.properties.legacyClientHashes).deep.includes(legacy)
+    expect(signIn.properties.normalized).deep.includes({
+      type: 'boolean',
+      default: false
+    })
+    expect(signIn.required).not.to.include('legacyClientHashes')
+    expect(signIn.required).not.to.include('normalized')
+    const change = bodyOf(paths['/me/account/password'].put)
+    expect(change.properties.currentLegacyClientHashes).deep.includes(legacy)
+    expect(change.required).not.to.include('currentLegacyClientHashes')
+    for (const parameters of [
+      change.properties.clientParameters,
+      paths['/auth/password/parameters'].post.responses[200].content[
+        'application/json'
+      ].schema
+    ]) {
+      expect(parameters.properties.normalized).deep.includes({
+        type: 'boolean',
+        enum: [true]
+      })
+      expect(parameters.required).not.to.include('normalized')
+    }
+  })
   it('describes every route the server answers', function () {
     const mounted = [
       ...oauthRoutes(),

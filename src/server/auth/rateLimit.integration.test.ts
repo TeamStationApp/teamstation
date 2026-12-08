@@ -16,6 +16,7 @@ import { attachInt8Parser } from '../db/int8'
 import { limitGoogleLookup } from '../location/googleLookupLimits'
 import { serverConfig } from '../serverConfig'
 import {
+  attemptsLeft,
   checkLimits,
   clientIp,
   type LimitRule,
@@ -114,6 +115,22 @@ describe('rate limits', function () {
     expect(refused).instanceOf(HttpError)
     expect((refused as HttpError).code).equals('rateLimited')
     expect((refused as HttpError).status).equals(429)
+  })
+
+  it('counts the attempts every rule still has room for', async function () {
+    if (db == null) this.skip()
+    const address = rule('room-left@example.com', 3)[0]
+    const client = { ...rule('room-left-client', 5)[0], scope: 'test.client' }
+    expect(await attemptsLeft(db, [address, client])).equals(3)
+    await recordAttempts(db, [address, client], 2)
+    // The tighter rule decides.
+    expect(await attemptsLeft(db, [address, client])).equals(1)
+    expect(await attemptsLeft(db, [client])).equals(3)
+    await recordAttempts(db, [address])
+    expect(await attemptsLeft(db, [address, client])).equals(0)
+    // Over a limit (recorded by a caller that does not check) is still 0.
+    await recordAttempts(db, [address], 2)
+    expect(await attemptsLeft(db, [address, client])).equals(0)
   })
 
   it('says how long to wait, and does not invent a negative wait', async function () {

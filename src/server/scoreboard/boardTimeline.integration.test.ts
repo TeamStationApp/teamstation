@@ -128,12 +128,15 @@ describe('the board timeline', function () {
       starvedCheckMs?: number
       starvedCloseMs?: number
       db?: Kysely<Database>
+      /** Stands between the hub and its store, to act between the hub's reads. */
+      store?: (made: ScoreboardStore) => ScoreboardStore
     } = {}
   ): Promise<Worker> {
     const client = await connectedClient()
     const subscriber = makeScoreboardSubscriber(client, quiet)
     await subscriber.connect()
-    const store = makeScoreboardStore({ client, prefix, now })
+    const made = makeScoreboardStore({ client, prefix, now })
+    const store = options.store?.(made) ?? made
     const admitted: string[] = []
     const hub = makeScoreboardHub({
       db: options.db ?? db,
@@ -1413,8 +1416,7 @@ describe('the board timeline', function () {
         `${one.ws}/${doomed}/socket?timeline=1`,
         runner
       )
-      // Deleted once it is in: mid-admission, it would be refused (4403)
-      // as a game it may not see, not closed with its game.
+      // Deleted once it is in, so the room's check is what closes it.
       await until('the orphan admitted', () =>
         one.admitted.includes(`${doomed} viewer timeline`)
       )
@@ -1424,6 +1426,385 @@ describe('the board timeline', function () {
       expect(
         await connect(`${one.ws}/gam_nothere/socket?timeline=1`, runner).closed
       ).equals(4404)
+    })
+
+    describe('a game deleted while the hub reads it', function () {
+      /** Deletes the game a store call is armed for, once, before it answers. */
+      const deleting = (): {
+        arm: (gameId: string) => void
+        wrap: (
+          made: ScoreboardStore,
+          call: 'whenReady' | 'exists'
+        ) => ScoreboardStore
+      } => {
+        let armed: string | undefined
+        const fire = async (): Promise<void> => {
+          const gameId = armed
+          armed = undefined
+          if (gameId != null)
+            await db.deleteFrom('games').where('id', '=', gameId).execute()
+        }
+        return {
+          arm: gameId => {
+            armed = gameId
+          },
+          wrap: (made, call) =>
+            call === 'whenReady'
+              ? {
+                  ...made,
+                  whenReady: async () => {
+                    await fire()
+                    await made.whenReady()
+                  }
+                }
+              : {
+                  ...made,
+                  exists: async gameId => {
+                    if (gameId === armed) await fire()
+                    return await made.exists(gameId)
+                  }
+                }
+        }
+      }
+
+      it('closes a timeline viewer whose game goes while it is admitted, never refusing it', async function () {
+        const doomed = deleting()
+        const worker = await startWorker({
+          checkMs: 100,
+          store: made => doomed.wrap(made, 'whenReady')
+        })
+        const gameId = await newGame()
+        // Gone after admission read the game: it is admitted on that record,
+        // and the room's next check finds no game and closes it.
+        doomed.arm(gameId)
+        expect(
+          await connect(`${worker.ws}/${gameId}/socket?timeline=1`, runner)
+            .closed
+        ).equals(4404)
+      })
+
+      it('closes a timeline viewer whose game goes during a check, never refusing it', async function () {
+        const doomed = deleting()
+        const worker = await startWorker({
+          checkMs: 100,
+          store: made => doomed.wrap(made, 'exists')
+        })
+        const gameId = await newGame()
+        const viewer = await opened(
+          `${worker.ws}/${gameId}/socket?timeline=1`,
+          runner
+        )
+        await until('the viewer admitted', () =>
+          worker.admitted.includes(`${gameId} viewer timeline`)
+        )
+        // Gone after the check read the game: that check judges the record it
+        // read, and the next one finds no game and closes it.
+        doomed.arm(gameId)
+        expect(await viewer.closed).equals(4404)
+      })
+    })
+
+    describe('who may see the game, asked at each check', function () {
+      const pools: Pool[] = []
+      after(async function () {
+        await Promise.all(
+          pools.map(async pool => {
+            await pool.end()
+          })
+        )
+      })
+
+      /**
+       * Counts how often the hub asks the store whether a game's board
+       * exists: once a check, and once more for each socket that runs it.
+       */
+      const counting = (): {
+        wrap: (made: ScoreboardStore) => ScoreboardStore
+        asked: (gameId: string) => number
+        onAsked: (step: () => void) => void
+      } => {
+        const asked = new Map<string, number>()
+        let next: (() => void) | undefined
+        return {
+          wrap: made => ({
+            ...made,
+            exists: async gameId => {
+              asked.set(gameId, (asked.get(gameId) ?? 0) + 1)
+              const step = next
+              next = undefined
+              step?.()
+              return await made.exists(gameId)
+            }
+          }),
+          asked: gameId => asked.get(gameId) ?? 0,
+          onAsked: step => {
+            next = step
+          }
+        }
+      }
+
+      /**
+       * A database for the hub, on a pool of its own, that can run a step
+       * before its next read of who runs what (`scope_roles`): armed as a
+       * check starts, that is the last thing the check awaits for a socket
+       * that runs the game before it asks who may still see it.
+       */
+      const hookedDb = (): {
+        db: Kysely<Database>
+        beforeRoles: (step: () => Promise<void>) => void
+      } => {
+        let next: (() => Promise<void>) | undefined
+        const pool = new Pool({ connectionString: url })
+        pools.push(pool)
+        pool.on('error', quiet)
+        pool.on('connect', client => {
+          const query = client.query.bind(client) as (
+            ...args: unknown[]
+          ) => Promise<unknown>
+          client.query = (async (...args: unknown[]) => {
+            if (next != null && String(args[0]).includes('scope_roles')) {
+              const step = next
+              next = undefined
+              await step()
+            }
+            return await query(...args)
+          }) as typeof client.query
+        })
+        return {
+          db: new Kysely<Database>({ dialect: new PostgresDialect({ pool }) }),
+          beforeRoles: step => {
+            next = step
+          }
+        }
+      }
+
+      it('admits a viewer on the game as it stands once a store reconnect is over', async function () {
+        // A game changed while the socket waits for the store: the new away
+        // team's member may see it, and is judged on it as it now is.
+        let change: (() => Promise<void>) | undefined
+        const worker = await startWorker({
+          store: made => ({
+            ...made,
+            whenReady: async () => {
+              const step = change
+              change = undefined
+              await step?.()
+              await made.whenReady()
+            }
+          })
+        })
+        const visitors = await addTeam(db, 'Timeline Arrivals')
+        const visitor = await addPerson(db, 'arrival', { owns: visitors })
+        const gameId = await newGame()
+        change = async () => {
+          await db
+            .updateTable('games')
+            .set({ away_team_id: visitors })
+            .where('id', '=', gameId)
+            .execute()
+        }
+        const viewer = await opened(
+          `${worker.ws}/${gameId}/socket?timeline=1`,
+          visitor
+        )
+        const first = await Promise.race([
+          until('the visitor admitted', () =>
+            worker.admitted.includes(`${gameId} viewer timeline`)
+          ).then(
+            () => 'admitted',
+            () => 'neither admitted nor closed'
+          ),
+          viewer.closed.then(code => `closed ${code}`)
+        ])
+        expect(first).equals('admitted')
+      })
+
+      it('admits and keeps a viewer who sees the game only through its season, until he leaves the season', async function () {
+        const checks = counting()
+        const worker = await startWorker({ checkMs: 100, store: checks.wrap })
+        const seasonId = `sea_timeline_${process.pid}_${Date.now()}`
+        await db
+          .insertInto('seasons')
+          .values({
+            id: seasonId,
+            name: 'Timeline Season',
+            year: 2026,
+            starts_on: '2026-03-01',
+            ends_on: '2026-05-31'
+          })
+          .execute()
+        const gameId = await newGame()
+        await db
+          .updateTable('games')
+          .set({ season_id: seasonId })
+          .where('id', '=', gameId)
+          .execute()
+        const member = await addPerson(db, 'seasonMember')
+        const membershipId = `member_timeline_${process.pid}_${Date.now()}`
+        await db
+          .insertInto('season_members')
+          .values({
+            id: membershipId,
+            user_id: member.userId,
+            season_id: seasonId
+          })
+          .execute()
+        // On neither team and not in the season: refused.
+        expect(
+          await connect(`${worker.ws}/${gameId}/socket?timeline=1`, stranger)
+            .closed
+        ).equals(4403)
+        const viewer = await opened(
+          `${worker.ws}/${gameId}/socket?timeline=1`,
+          member
+        )
+        // Admitted, or closed with the code and what the hub logged.
+        const first = await Promise.race([
+          until('the season member admitted', () =>
+            worker.admitted.includes(`${gameId} viewer timeline`)
+          ).then(
+            () => 'admitted',
+            () => 'neither admitted nor closed'
+          ),
+          viewer.closed.then(code => `closed ${code}`)
+        ])
+        expect(first, logged.slice(-3).join(' | ')).equals('admitted')
+        const asked = checks.asked(gameId)
+        await until('two more checks', () => checks.asked(gameId) >= asked + 3)
+        expect(viewer.socket.readyState).equals(WebSocket.OPEN)
+        await db
+          .deleteFrom('season_members')
+          .where('id', '=', membershipId)
+          .execute()
+        expect(await viewer.closed).equals(4403)
+      })
+
+      it('judges a viewer on the game the check has just read, whatever a socket admitted meanwhile read earlier', async function () {
+        const hub = hookedDb()
+
+        // The next socket to wait for the store is held until released.
+        let hold: Promise<void> | undefined
+        let release = (): void => undefined
+        const checks = counting()
+        const worker = await startWorker({
+          checkMs: 100,
+          db: hub.db,
+          store: made => {
+            const counted = checks.wrap(made)
+            return {
+              ...counted,
+              whenReady: async () => {
+                const held = hold
+                hold = undefined
+                if (held != null) await held
+                await made.whenReady()
+              }
+            }
+          }
+        })
+        const visitors = await addTeam(db, 'Timeline Visitors')
+        const visitor = await addPerson(db, 'visitor', { owns: visitors })
+        const gameId = await newGame()
+        const dashboard = await opened(
+          `${worker.ws}/${gameId}/dashboard`,
+          runner
+        )
+        await until('the dashboard admitted', () =>
+          worker.admitted.includes(`${gameId} dashboard`)
+        )
+
+        // The runner's timeline socket reads the game, then waits.
+        hold = new Promise(resolve => {
+          release = resolve
+        })
+        const early = connect(
+          `${worker.ws}/${gameId}/socket?timeline=1`,
+          runner
+        )
+        await until('the early socket waiting on the store', () => hold == null)
+
+        // The away side changes: the visitor's team now plays, so he may see
+        // the game, and is admitted on it as it now is.
+        await db
+          .updateTable('games')
+          .set({ away_team_id: visitors })
+          .where('id', '=', gameId)
+          .execute()
+        const viewer = await opened(
+          `${worker.ws}/${gameId}/socket?timeline=1`,
+          visitor
+        )
+        const timelineViewers = (): number =>
+          worker.admitted.filter(one => one === `${gameId} viewer timeline`)
+            .length
+        await until('the visitor admitted', () => timelineViewers() === 1)
+
+        // In a check, after it has read the game and before it asks who may
+        // still see it, the early socket joins with the game as it was.
+        let joined = false
+        checks.onAsked(() => {
+          hub.beforeRoles(async () => {
+            release()
+            await until(
+              'the early socket admitted',
+              () => timelineViewers() === 2
+            )
+            joined = true
+          })
+        })
+        await until('the early socket joined during a check', () => joined)
+        const asked = checks.asked(gameId)
+        await until('two more checks', () => checks.asked(gameId) >= asked + 5)
+        expect(viewer.socket.readyState).equals(WebSocket.OPEN)
+        expect(dashboard.socket.readyState).equals(WebSocket.OPEN)
+        early.socket.close()
+      })
+
+      it('keeps a viewer admitted during a check on the game as it has just become', async function () {
+        const hub = hookedDb()
+        const checks = counting()
+        const worker = await startWorker({
+          checkMs: 100,
+          db: hub.db,
+          store: checks.wrap
+        })
+        const visitors = await addTeam(db, 'Timeline Latecomers')
+        const visitor = await addPerson(db, 'latecomer', { owns: visitors })
+        const gameId = await newGame()
+        const dashboard = await opened(
+          `${worker.ws}/${gameId}/dashboard`,
+          runner
+        )
+        await until('the dashboard admitted', () =>
+          worker.admitted.includes(`${gameId} dashboard`)
+        )
+
+        // In a check, after it has read the game: the away side changes, and
+        // the visitor, who may now see the game, is admitted on it.
+        let viewer: Probe | undefined
+        checks.onAsked(() => {
+          hub.beforeRoles(async () => {
+            await db
+              .updateTable('games')
+              .set({ away_team_id: visitors })
+              .where('id', '=', gameId)
+              .execute()
+            const probe = await opened(
+              `${worker.ws}/${gameId}/socket?timeline=1`,
+              visitor
+            )
+            await until('the visitor admitted', () =>
+              worker.admitted.includes(`${gameId} viewer timeline`)
+            )
+            viewer = probe
+          })
+        })
+        await until('the visitor admitted during a check', () => viewer != null)
+        const asked = checks.asked(gameId)
+        await until('two more checks', () => checks.asked(gameId) >= asked + 5)
+        expect(viewer?.socket.readyState).equals(WebSocket.OPEN)
+        expect(dashboard.socket.readyState).equals(WebSocket.OPEN)
+      })
     })
 
     describe('a check that finds no connection', function () {

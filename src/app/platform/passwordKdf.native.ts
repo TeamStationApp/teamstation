@@ -4,9 +4,4 @@ import type { PasswordKdf } from '../../common/passwordProtocol'
 import { nativePasswordKdf } from './passwordKdfNative'
 
 export const passwordKdf: PasswordKdf = async (password, parameters, options) =>
-  await nativePasswordKdf(
-    password,
-    parameters,
-    argon2id,
-    options?.asGiven === true
-  )
+  await nativePasswordKdf(password, parameters, argon2id, options)

@@ -13,6 +13,7 @@ import {
   asPasswordUpdate,
   bytesHex,
   checkNewPassword,
+  clientHashesOf,
   clientParameters,
   hexBytes,
   legacyClientHashesOf,
@@ -20,6 +21,7 @@ import {
   legacyPasswordForms,
   newPasswordRequirements,
   passwordBytes,
+  type PasswordKdf,
   rejectRawPassword
 } from './passwordProtocol'
 import { PASSWORD_VECTORS } from './passwordVectors'
@@ -131,6 +133,15 @@ describe('Argon2 password protocol', () => {
       lowercase: true,
       number: true
     })
+    // A password is its NFC form, however it was typed: an accent typed as
+    // two code points counts once.
+    const composed = 'cafeteriamenupl\u00e9'
+    const decomposed = 'cafeteriamenuple\u0301'
+    expect(newPasswordRequirements(composed).long).equals(false)
+    expect(newPasswordRequirements(decomposed).long).equals(false)
+    expect(newPasswordRequirements(decomposed).valid).equals(
+      newPasswordRequirements(composed).valid
+    )
     expect(newPasswordRequirements('é'.repeat(512)).valid).equals(true)
     expect(newPasswordRequirements('é'.repeat(513)).tooLong).equals(true)
     expect(newPasswordRequirements('a'.repeat(1025)).valid).equals(false)
@@ -217,6 +228,81 @@ describe('Argon2 password protocol', () => {
     ).deep.equals([])
   })
 
+  it('skips a legacy form over the byte limit, throws any other failure, and derives none for a marked record', async () => {
+    // Only a form over the byte limit is left out: any other failure (a
+    // worker that died, memory) is the caller's to see, not a wrong password.
+    let failed = false
+    await legacyClientHashesOf(
+      async () => {
+        throw new Error('Password hashing failed')
+      },
+      'e\u0301 \u00e9',
+      testPasswordParameters
+    ).catch((error: unknown) => {
+      failed = String(error).includes('hashing failed')
+    })
+    expect(failed).equals(true)
+    const long = '\u00e9'.repeat(400) + 'e\u0301'
+    const seen: string[] = []
+    expect(
+      await legacyClientHashesOf(
+        async password => {
+          seen.push(password)
+          return '5'.repeat(64)
+        },
+        long,
+        testPasswordParameters
+      )
+    ).deep.equals(['5'.repeat(64)])
+    // As typed it is 803 bytes; its decomposed form, 1203, is never derived.
+    expect(seen).deep.equals([long])
+    let derived = 0
+    expect(
+      await legacyClientHashesOf(
+        async () => {
+          derived++
+          return '4'.repeat(64)
+        },
+        'e\u0301 \u00e9',
+        { ...testPasswordParameters, normalized: true }
+      )
+    ).deep.equals([])
+    expect(derived).equals(0)
+  })
+
+  it('signs in with the forms that fit when only the NFC form is over the byte limit', async () => {
+    // U+0958 is a composition exclusion: 3 bytes as typed, 6 in NFC.
+    const typed = '\u0958'.repeat(200)
+    const calls: Array<[string, boolean]> = []
+    const derive: PasswordKdf = async (password, _parameters, options) => {
+      calls.push([password, options?.asGiven === true])
+      return '6'.repeat(64)
+    }
+    expect(
+      await clientHashesOf(derive, typed, testPasswordParameters)
+    ).deep.equals({
+      clientHash: '6'.repeat(64),
+      legacyClientHashes: [],
+      // Not the NFC form's hash: the record stays as it is.
+      normalized: false
+    })
+    expect(calls).deep.equals([[typed, true]])
+    // A record marked canonical holds an NFC hash this password cannot have.
+    let refused = ''
+    await clientHashesOf(derive, typed, {
+      ...testPasswordParameters,
+      normalized: true
+    }).catch((error: unknown) => {
+      refused = String(error)
+    })
+    expect(refused).includes('too long')
+    // An ordinary password says it hashed the NFC form.
+    expect(
+      (await clientHashesOf(derive, 'abcdefgh', testPasswordParameters))
+        .normalized
+    ).equals(true)
+  })
+
   it('accepts at most two distinct legacy client hashes', () => {
     const a = 'a'.repeat(64)
     const b = 'b'.repeat(64)
@@ -228,6 +314,8 @@ describe('Argon2 password protocol', () => {
     expect(() => asLegacyClientHashes([a, a])).throws('distinct')
     expect(() => asLegacyClientHashes(a)).throws('list')
     expect(() => asLegacyClientHashes(['zz'])).throws('hex')
+    // The element at fault is named.
+    expect(() => asLegacyClientHashes([a, 'zz'])).throws('[1]')
   })
 
   it('keeps a canonical mark on parameters and drops anything else there', () => {

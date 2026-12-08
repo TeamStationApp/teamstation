@@ -7,6 +7,7 @@ import { asAccountEmail } from '../../common/accountSettings'
 import { asSession } from '../../common/api'
 import { badRequest, unauthorized, unavailable } from '../../common/errors'
 import {
+  type ArgonParameters,
   asClientHash,
   asLegacyClientHashes,
   rejectRawPassword
@@ -26,13 +27,17 @@ import {
 import type { FoundUser } from '../auth/emails'
 import { findUserByEmail, primaryEmail } from '../auth/emails'
 import {
-  createPasswordRecord,
+  canonicalUpgrade,
+  databaseShareStore,
   decoyParameters,
-  markedFraction,
+  MarkedShare,
   matchingClientHash,
-  readPasswordRecord
+  passwordCandidates,
+  readPasswordRecord,
+  sameCredential
 } from '../auth/passwords'
 import {
+  attemptsLeft,
   checkLimits,
   clientIp,
   type LimitRule,
@@ -52,6 +57,7 @@ import { settleInviteSignIn } from '../invites/joining'
 import { applyWaitingInvitations } from '../invites/personRequests'
 import { imageUrl } from '../media/imageUrls'
 import type { SpaceSettings } from '../media/spacesHls'
+import { auditInTransaction } from '../middleware/withAudit'
 import { requireActor } from '../middleware/withAuth'
 import { withAsync } from '../middleware/withErrors'
 import { recordOutcome } from '../observability/outcomes'
@@ -153,6 +159,8 @@ function sessionOptionsFor(
 
 export interface AuthOptions {
   passwordParameterSecret?: string
+  /** The marked share decoys follow; by default kept in the database. */
+  markedShare?: MarkedShare
   /**
    * Delivers a sign-in code. In production this is SMTP; in development it
    * logs, so the flow can be exercised without a mail server.
@@ -276,6 +284,39 @@ export function authRoutes(db: Kysely<Database>, options: AuthOptions): Router {
     options.passwordParameterSecret === ''
       ? makeToken()
       : options.passwordParameterSecret
+  const markedShare =
+    options.markedShare ?? new MarkedShare(databaseShareStore(db))
+  /**
+   * What a password sign-in for `email` is verified against, and what the
+   * parameter handshake answers: the account's record when it can sign in,
+   * else a decoy's parameters, stable for the address and marked as often as
+   * real records are. The two routes agree, so a client offers legacy hashes
+   * exactly when the server verifies them.
+   */
+  const passwordAccount = async (
+    email: string
+  ): Promise<{
+    user: FoundUser | undefined
+    stored: string | null
+    saved: ArgonParameters | undefined
+    answered: ArgonParameters
+  }> => {
+    // An address of an account that was merged into another finds the
+    // account that was kept, so it signs in with that account's password;
+    // the merged account's own password is no longer anybody's.
+    const user = (await findUserByEmail(db, email)) ?? undefined
+    const stored = user?.loginEnabled === true ? user.passwordHash : null
+    const saved = readPasswordRecord(stored)?.client
+    // Read for every address, known or not, so the work and a failure are
+    // the same for both.
+    const share = await markedShare.current()
+    return {
+      user,
+      stored,
+      saved,
+      answered: saved ?? decoyParameters(email, parameterSecret, share)
+    }
+  }
   const router = Router()
   // Bound request load before parsing, location lookup, or authentication.
   // Database-backed TV attempt limits still enforce security across workers.
@@ -462,15 +503,7 @@ export function authRoutes(db: Kysely<Database>, options: AuthOptions): Router {
         clientIp(req)
       )
       await chargePasswordAttempt(db, rules)
-      const user = await findUserByEmail(db, email)
-      const record =
-        user?.loginEnabled === true
-          ? readPasswordRecord(user.passwordHash)
-          : null
-      res.json(
-        record?.client ??
-          decoyParameters(email, parameterSecret, await markedFraction(db))
-      )
+      res.json((await passwordAccount(email)).answered)
     })
   )
   router.post(
@@ -487,49 +520,57 @@ export function authRoutes(db: Kysely<Database>, options: AuthOptions): Router {
         email,
         clientIp(req)
       )
-      // The canonical hash first, then the legacy ones, each charged as an
-      // attempt before anything is checked.
-      const candidates = [
+      // The canonical hash is a guess, charged before anything is looked up
+      // or checked, so a request over its limit learns nothing.
+      await chargePasswordAttempt(db, rules)
+      const { user, stored, saved, answered } = await passwordAccount(email)
+      // Keep the failure message uniform, and the work: an unknown address is
+      // verified against a decoy, with as many candidates as a real record of
+      // the decoy's own mark takes (legacy hashes only while unmarked). The
+      // public parameter handshake can still distinguish accounts with
+      // non-default stored hashing costs.
+      const offered = passwordCandidates(
         body.clientHash,
-        ...body.legacyClientHashes.filter(hash => hash !== body.clientHash)
-      ]
-      await chargePasswordAttempt(db, rules, candidates.length)
-      // An address of an account that was merged into another finds the
-      // account that was kept, so it signs in with that account's password;
-      // the merged account's own password is no longer anybody's.
-      const user = await findUserByEmail(db, email)
-
-      // Keep the failure message uniform, and the work: every candidate is
-      // verified whether or not the account exists. The public parameter
-      // handshake can still distinguish accounts with non-default stored
-      // hashing costs.
-      const found = await matchingClientHash(
+        body.legacyClientHashes,
+        answered.normalized === true
+      )
+      // Each further candidate is a guess too, charged before any is
+      // checked: the legacy hashes come from the client, which could send
+      // hashes of different passwords. Only those the limits have room for
+      // are charged and verified, the canonical one first.
+      const candidates = offered.slice(
+        0,
+        1 + (await chargeFurtherCandidates(db, rules, offered.length - 1))
+      )
+      const { found, canonicalDigest } = await matchingClientHash(
         candidates,
-        user?.loginEnabled === true ? user.passwordHash : null,
+        stored,
         user?.id ?? `unknown:${email}`
       )
-      if (found < 0 || user?.loginEnabled !== true) {
+      if (
+        found < 0 ||
+        user?.loginEnabled !== true ||
+        saved == null ||
+        stored == null ||
+        canonicalDigest == null
+      ) {
         throw unauthorized(
           'Wrong e-mail or password. Use an email code to sign in and set a new password'
         )
       }
-      // The record moves to the canonical hash, marked so, with the costs it
-      // already has, in the session's own transaction: when a legacy hash
-      // matched, or when the canonical one matched a record not yet marked
-      // and the client hashed the NFC form (it says so, or it offered legacy
-      // hashes, which only an updated client does). So every account is
-      // marked on its first sign-in from an updated client, ASCII included.
-      const saved = readPasswordRecord(user.passwordHash)!.client
+      // A record not yet marked canonical moves to the canonical hash, marked
+      // so, in the session's own transaction, when the client says it hashed
+      // the NFC form (every updated client does; `normalized` must mean NFC,
+      // since the server cannot check it): the mark alone when the canonical
+      // hash matched, and when a legacy one did, the canonical hash's digest
+      // the verification already computed, under the same server parameters.
+      // So every account is marked on its first sign-in from an updated
+      // client, ASCII included, and no further Argon2 runs. A client whose
+      // canonical hash is also among its legacy ones hashed as typed: it
+      // upgrades nothing.
       const upgrade =
-        found > 0 ||
-        (saved.normalized !== true &&
-          (body.normalized || candidates.length > 1))
-          ? await createPasswordRecord(
-              body.clientHash,
-              { ...saved, normalized: true },
-              user.id,
-              true
-            )
+        body.normalized && !body.legacyClientHashes.includes(body.clientHash)
+          ? canonicalUpgrade(stored, found, canonicalDigest)
           : undefined
 
       const session = await db.transaction().execute(async tx => {
@@ -540,17 +581,30 @@ export function authRoutes(db: Kysely<Database>, options: AuthOptions): Router {
           .forUpdate()
           .executeTakeFirst()
         if (
-          current?.password_hash !== user.passwordHash ||
+          current == null ||
+          !sameCredential(current.password_hash, stored) ||
           !current.login_enabled ||
           current.merged_into != null
         )
           throw unauthorized('Your password changed. Please sign in again')
-        if (upgrade != null)
+        // The same credential already marked: a first sign-in on another
+        // worker made this upgrade.
+        const marked =
+          readPasswordRecord(current.password_hash)?.client.normalized === true
+        if (upgrade != null && !marked) {
           await tx
             .updateTable('users')
             .set({ password_hash: upgrade, updated_at: new Date() })
             .where('id', '=', user.id)
             .execute()
+          await auditInTransaction(tx, req, res.locals, {
+            entityType: 'user',
+            entityId: user.id,
+            after: {
+              password: found > 0 ? 'rehashed canonical' : 'marked canonical'
+            }
+          })
+        }
         return await createSession(
           tx,
           user.id,
@@ -865,21 +919,51 @@ function cleanBody<T>(cleaner: (raw: unknown) => T, raw: unknown): T {
   }
 }
 
-/**
- * Serialize quota accounting before launching a memory-hard hash. `cost` is
- * the number of candidate hashes the request asks to have checked.
- */
-async function chargePasswordAttempt(
+/** Runs `charge` holding the password-limit locks of `rules`' keys. */
+async function withPasswordLimits<T>(
   db: Kysely<Database>,
   rules: LimitRule[],
-  cost = 1
-): Promise<void> {
-  await db.transaction().execute(async tx => {
+  charge: (tx: Kysely<Database>) => Promise<T>
+): Promise<T> {
+  return await db.transaction().execute(async tx => {
     for (const key of rules.map(rule => `${rule.scope}:${rule.key}`).sort())
       await sql`select pg_advisory_xact_lock(hashtext('password-limits'), hashtext(${key}))`.execute(
         tx
       )
-    await checkLimits(tx, rules, cost)
-    await recordAttempts(tx, rules, cost)
+    return await charge(tx)
+  })
+}
+
+/**
+ * Serialize quota accounting before launching a memory-hard hash: one attempt,
+ * or a refusal that says how long to wait.
+ */
+async function chargePasswordAttempt(
+  db: Kysely<Database>,
+  rules: LimitRule[]
+): Promise<void> {
+  await withPasswordLimits(db, rules, async tx => {
+    await checkLimits(tx, rules)
+    await recordAttempts(tx, rules)
+  })
+}
+
+/**
+ * Charges as many of `wanted` further candidate hashes as the limits still
+ * have room for, and answers how many: those may be verified, each paid for
+ * before it is checked. It never refuses: a request that got as far as its
+ * lookup has paid for its first candidate, and a refusal here would leave
+ * that charge behind with nothing verified.
+ */
+async function chargeFurtherCandidates(
+  db: Kysely<Database>,
+  rules: LimitRule[],
+  wanted: number
+): Promise<number> {
+  if (wanted <= 0) return 0
+  return await withPasswordLimits(db, rules, async tx => {
+    const fits = Math.min(wanted, await attemptsLeft(tx, rules))
+    if (fits > 0) await recordAttempts(tx, rules, fits)
+    return fits
   })
 }

@@ -1,5 +1,5 @@
 import { expect } from 'chai'
-import { CompiledQuery, type Kysely } from 'kysely'
+import { CompiledQuery, type Kysely, sql } from 'kysely'
 import { after, before, describe, it } from 'mocha'
 import { Client, Pool } from 'pg'
 
@@ -168,24 +168,73 @@ describe('133: holding the bell notices of a bulk write', function () {
     expect(notices.slice(1)).to.have.length(3)
   })
 
-  it('tells nobody when the held transaction rolls back, and refuses a hold outside one', async function () {
+  it('holds the triggers while its work runs, and tells nobody when the transaction rolls back', async function () {
+    let held: string | null | undefined
+    let id = ''
+    let failed = ''
     const notices = await heardFrom(async () => {
       await the()
         .transaction()
         .execute(async trx => {
           await holdingBadgeNotices(trx, { users: [reader] }, async () => {
-            await request(onTrx(trx))
+            id = await request(onTrx(trx))
+            const setting = await sql<{ held: string | null }>`
+              select current_setting('teamstation.badge_notices_held', true) as held
+            `.execute(trx)
+            held = setting.rows[0]?.held
             throw new Error('rolled back for the test')
           })
         })
+        .catch((error: unknown) => {
+          failed = String(error)
+        })
     })
+    expect(held).equals('on')
+    expect(failed).includes('rolled back for the test')
     expect(notices).deep.equals([])
-    const refused = await holdingBadgeNotices(
-      the(),
-      { users: [reader] },
-      async () => undefined
-    ).catch((error: unknown) => String(error))
-    expect(refused).includes('lasts for a transaction')
+    const rows = await live().query(
+      'select count(*)::int as n from group_requests where id = $1',
+      [id]
+    )
+    expect(rows.rows[0].n).equals(0)
+  })
+
+  it('hands the caller the error of a statement that aborts the transaction', async function () {
+    const failed = await the()
+      .transaction()
+      .execute(async trx => {
+        await holdingBadgeNotices(trx, { users: [reader] }, async () => {
+          await request(onTrx(trx))
+          await onTrx(trx)('select 1 / 0', [])
+        })
+      })
+      .then(
+        () => '',
+        (error: unknown) => String(error)
+      )
+    // Not the aborted transaction's refusal of the hold's own statements.
+    expect(failed).includes('division by zero')
+  })
+
+  it('tells only its audience when its work throws and the caller commits what it wrote', async function () {
+    let id = ''
+    const notices = await heardFrom(async () => {
+      await the()
+        .transaction()
+        .execute(async trx => {
+          await holdingBadgeNotices(trx, { users: [reader] }, async () => {
+            id = await request(onTrx(trx))
+            throw new Error('caught by the caller')
+          }).catch(() => undefined)
+        })
+    })
+    // Without the hold its rows would each have told (the row-by-row test).
+    expect(notices).deep.equals([{ t: 'badge', u: [reader] }])
+    const rows = await live().query(
+      'select count(*)::int as n from group_requests where id = $1',
+      [id]
+    )
+    expect(rows.rows[0].n).equals(1)
   })
 
   it('rolls back to a notice a row, held or not', async function () {

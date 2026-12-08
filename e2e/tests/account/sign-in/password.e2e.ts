@@ -53,7 +53,9 @@ async function seedDecomposedRecord(
     VECTOR_PARAMETERS
   )
   await control.sql('UPDATE users SET password_hash = $1 WHERE id = $2', [
-    await createPasswordRecord(legacyHash, VECTOR_PARAMETERS, account.userId),
+    await createPasswordRecord(legacyHash, VECTOR_PARAMETERS, {
+      accountId: account.userId
+    }),
     account.userId
   ])
 }
@@ -76,8 +78,8 @@ async function holdsCanonical(
     VECTOR_PARAMETERS
   )
   return (
-    (await matchingClientHash([canonical], String(rows[0]?.password_hash))) ===
-    0
+    (await matchingClientHash([canonical], String(rows[0]?.password_hash)))
+      .found === 0
   )
 }
 

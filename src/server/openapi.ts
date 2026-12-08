@@ -12,6 +12,7 @@ import {
   POSITION_CODES,
   STORED_EVENT_TYPES
 } from '../common/gumbo/reference'
+import { MAX_LEGACY_CLIENT_HASHES } from '../common/passwordProtocol'
 import {
   JERSEY_MAX_LENGTH,
   PLAYER_NAME_MAX_LENGTH,
@@ -241,7 +242,14 @@ const argonParameters = {
     iterations: { type: 'integer', minimum: 2, maximum: 1024 },
     parallelism: { type: 'integer', minimum: 1, maximum: 4 },
     hashLength: { type: 'integer', enum: [32] },
-    salt: { type: 'string', pattern: '^[0-9a-f]{32}$' }
+    salt: { type: 'string', pattern: '^[0-9a-f]{32}$' },
+    normalized: {
+      type: 'boolean',
+      enum: [true],
+      description:
+        'The hash is of the password\u2019s NFC form. Absent on a record ' +
+        'saved before passwords were normalized'
+    }
   }
 }
 /** What make of device a sign-in is on, from the native app (`asDeviceModel`). */
@@ -259,6 +267,14 @@ const clientHashSchema = {
   type: 'string',
   pattern: '^[0-9a-f]{64}$',
   writeOnly: true
+}
+/** `asLegacyClientHashes`: at most MAX_LEGACY_CLIENT_HASHES, all distinct. */
+const legacyClientHashesSchema = {
+  type: 'array',
+  items: clientHashSchema,
+  maxItems: MAX_LEGACY_CLIENT_HASHES,
+  uniqueItems: true,
+  default: []
 }
 
 const accountResponse = {
@@ -814,6 +830,12 @@ const accountPaths = {
                   }
                 },
                 currentClientHash: clientHashSchema,
+                currentLegacyClientHashes: {
+                  ...legacyClientHashesSchema,
+                  description:
+                    'The hashes of the current password\u2019s forms a record ' +
+                    'saved before passwords were normalized can hold'
+                },
                 reset: {
                   type: 'object',
                   required: ['requestId', 'code'],
@@ -4287,6 +4309,22 @@ export function openApiDocument(version: string): OpenApiDocument {
                   properties: {
                     email: { type: 'string' },
                     clientHash: clientHashSchema,
+                    legacyClientHashes: {
+                      ...legacyClientHashesSchema,
+                      description:
+                        'The hashes of the password\u2019s forms a record ' +
+                        'saved before passwords were normalized can hold'
+                    },
+                    normalized: {
+                      type: 'boolean',
+                      default: false,
+                      description:
+                        'clientHash is of the password\u2019s NFC form. The ' +
+                        'server cannot check it: a client that hashes as typed ' +
+                        'must not send it, or an older record can be marked ' +
+                        'canonical against the hash its owner\u2019s other ' +
+                        'devices send'
+                    },
                     deviceModel: deviceModelSchema
                   }
                 }
