@@ -283,7 +283,10 @@ describe('a rule', function () {
     clock.at = 77
     rules.install({ class: 'history', action: 'empty' })
     rules.claim(
-      classed('GET', `${C}/messages?before=412&limit=50&order=old`),
+      classed(
+        'GET',
+        `${C}/messages?before=412&after=3&limit=50&order=old&id=123`
+      ),
       'usr_a'
     )
     rules.claim(classed('GET', `${C}/messages`), null)
@@ -296,7 +299,7 @@ describe('a rule', function () {
         action: 'empty',
         person: 'usr_a',
         conversation: 'cnv_1',
-        query: { before: 412, limit: 50, order: 'old' }
+        query: { before: 412, after: 3, limit: 50, order: 'old', id: '123' }
       },
       {
         type: 'rule-matched',
@@ -413,7 +416,7 @@ describe('a rule', function () {
     expect(x.forwarded()).equals(0)
     expect(events.at(-1)).deep.include({
       type: 'rule-settled',
-      by: 'hold',
+      by: 'closed',
       outcome: 'dropped',
       person: 'usr_a'
     })

@@ -73,17 +73,27 @@ export type RuleAction = (typeof RULE_ACTIONS)[number]
 export interface ClassedRequest {
   class: string
   conversation: string | null
-  /** Each query parameter, a number when it is an integer. */
+  /** Each query parameter: `before`, `after` and `limit` as numbers when integers, any other as its string. */
   query: Record<string, string | number>
 }
 
-/** A query as an object, integers as numbers: `?before=412&limit=50` is `{ before: 412, limit: 50 }`. */
+/** The query parameters a history page reads as numbers. */
+const NUMBER_PARAMETERS = new Set(['before', 'after', 'limit'])
+
+/**
+ * A query as an object, `before`, `after` and `limit` as numbers when they are
+ * integers and any other parameter as its string: `?before=412&limit=50&boxesAfter=5`
+ * is `{ before: 412, limit: 50, boxesAfter: '5' }`.
+ */
 export function parsedQuery(
   search: URLSearchParams
 ): Record<string, string | number> {
   const query: Record<string, string | number> = {}
   for (const [name, value] of search) {
-    query[name] = /^-?\d+$/.test(value) ? Number(value) : value
+    query[name] =
+      NUMBER_PARAMETERS.has(name) && /^-?\d+$/.test(value)
+        ? Number(value)
+        : value
   }
   return query
 }
@@ -220,8 +230,8 @@ export type RuleEvent =
       class: string
       person: string | null
       conversation: string | null
-      /** Why it was settled now. */
-      by: 'release' | 'clear' | 'hold'
+      /** Why it was settled now: `closed` when its client left first. */
+      by: 'release' | 'clear' | 'hold' | 'closed'
       /** What happened to the request. */
       outcome: 'forwarded' | 'failed' | 'dropped'
     }
@@ -429,7 +439,7 @@ export class RequestRules {
     const dropped = (): void => {
       this.timers.clear(entry.timer)
       rule.held.delete(entry)
-      this.settled(entry, 'hold', 'dropped')
+      this.settled(entry, 'closed', 'dropped')
     }
     rule.held.add(entry)
     res.once('close', dropped)
@@ -446,7 +456,7 @@ export class RequestRules {
 
   private settled(
     entry: Held,
-    by: 'release' | 'clear' | 'hold',
+    by: 'release' | 'clear' | 'hold' | 'closed',
     outcome: 'forwarded' | 'failed' | 'dropped'
   ): void {
     this.onEvent({
