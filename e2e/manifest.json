@@ -43144,7 +43144,7 @@
       "services": [],
       "apps": [
         "teamstation-ios",
-        "teamstation-tv"
+        "teamstation-tvos"
       ],
       "secrets": [],
       "costUsd": 0,

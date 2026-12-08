@@ -307,7 +307,7 @@ export async function seedStreamingWorld(
   const { ctx, cwd } = options
   if (ctx.stack.attached == null) {
     throw new BlockedError(
-      'a streaming scenario needs a stack: npm run -s e2e -- stack up --ref <ref>, then --stack <id>'
+      "a streaming scenario needs the stack's handle: run it with npm run e2e -- run in teamstation-devops, which hands it over (--stack-handle <file>)"
     )
   }
   const handle = requireStreamingHandle(ctx.stack.attached)
