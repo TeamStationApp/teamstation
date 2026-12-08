@@ -89,6 +89,19 @@ interface FormState {
   signInTaps: unknown[]
 }
 
+/** Calls `up` on each tap of the form's e-mail or password field, as a phone's keyboard comes up for it. */
+function keyboardOnFieldTap(device: Record<string, any>, up: () => void): void {
+  const tap = device.tapOn as (selector: unknown) => Promise<void>
+  device.tapOn = async (selector: { text?: string; id?: string }) => {
+    await tap(selector)
+    if (
+      [EMAIL_FIELD.id, PASSWORD_FIELD.id].includes(selector.id ?? '') ||
+      [EMAIL_FIELD.name, PASSWORD_FIELD.name].includes(selector.text ?? '')
+    )
+      up()
+  }
+}
+
 function fakeForm(options: FormOptions = {}): {
   device: Record<string, any>
   state: FormState
@@ -717,9 +730,13 @@ describe('signing in on any surface', function () {
 
   it('hides no keyboard on Android that is not up, where the hide is Back and takes the app away', async function () {
     const { device, state } = fakeForm({ android: true })
-    // The keyboard goes down by itself once the password is in.
+    // A tap on a field brings the keyboard up, and it goes down by itself
+    // once the password is in.
     let keyboard = false
     let backgrounded = false
+    keyboardOnFieldTap(device, () => {
+      keyboard = true
+    })
     const inputText = device.inputText as (v: unknown) => Promise<void>
     device.inputText = async (value: unknown) => {
       keyboard = true
@@ -751,6 +768,9 @@ describe('signing in on any surface', function () {
   it('still hides a keyboard that is up on Android before tapping Sign in', async function () {
     const { device, state } = fakeForm({ android: true })
     let keyboard = false
+    keyboardOnFieldTap(device, () => {
+      keyboard = true
+    })
     const inputText = device.inputText as (v: unknown) => Promise<void>
     device.inputText = async (value: unknown) => {
       keyboard = true
