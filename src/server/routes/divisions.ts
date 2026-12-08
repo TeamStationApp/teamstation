@@ -40,6 +40,7 @@ import {
 } from '../schedule/scheduleCursor'
 import { scheduleRights } from '../schedule/scheduleGames'
 import { visibleScheduleGame } from '../schedule/visibleGames'
+import { listedIn } from '../seasons/crossDivision'
 import {
   divisionParticipantCounts,
   divisionParticipants
@@ -483,8 +484,10 @@ export async function scheduleOf(
       ])
     )
   }
+  // A division's games, and its teams' games filed in another division
+  // that counts them in it (`listedIn`).
   if (filter.divisionIds != null) {
-    query = query.where('games.division_id', 'in', filter.divisionIds)
+    query = query.where(listedIn(filter.divisionIds))
   }
   const visible =
     filter.visible == null ? undefined : visibleGamesWhere(filter.visible)
