@@ -8,6 +8,7 @@ import {
   maestroBin,
   maestroClient
 } from '../../../test/maestroD'
+import { masonChildEnv } from '../../../../e2e/core/masonHome'
 
 /**
  * Director names its camera when it claims a TeamStation event.
@@ -213,7 +214,7 @@ async function main(): Promise<void> {
   const token = required('TS_E2E_TOKEN')
   const gameId = required('TS_E2E_GAME')
   const bin = maestroBin()
-  console.log(execFileSync(bin, ['daemon', 'ps'], { encoding: 'utf8' }).trim())
+  console.log(execFileSync(bin, ['daemon', 'ps'], { encoding: 'utf8', env: masonChildEnv() }).trim())
 
   const { Mason } = maestroClient()
   const connection = await Mason.connect({ name: daemon, spawn: false, bin })

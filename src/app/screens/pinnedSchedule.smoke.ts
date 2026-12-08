@@ -4,6 +4,8 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 
+import { requireInProcessMasonHome } from '../../../e2e/core/masonHome'
+
 const required = (name: string): string => {
   const value = process.env[name]
   assert(value != null && value !== '', `${name} is required`)
@@ -15,6 +17,9 @@ async function main(): Promise<void> {
   const appId = required('TEST_APP_ID')
   const artifacts = required('TEST_ARTIFACT_DIR')
   mkdirSync(artifacts, { recursive: true })
+  // The run's Mason homes, and this process's MASON_DAEMON_HOME the client
+  // reads, checked before the client loads: never ~/.mason.
+  requireInProcessMasonHome()
   const bin = required('MASON_CLI_BIN')
   execFileSync(bin, ['daemon', 'ps'], { stdio: 'inherit' })
   const load = createRequire(join(required('MASON_CLI_ROOT'), 'package.json'))

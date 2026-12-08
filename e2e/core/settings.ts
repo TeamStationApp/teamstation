@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
+import { requireInProcessMasonHome, requireMasonHomes } from './masonHome'
 import { BlockedError } from './result'
 import { runVars } from './runScope'
 
@@ -53,14 +54,28 @@ export function requireHanded(name: string, env = runVars()): string {
   return value
 }
 
-/** The `mason` binary the runner handed (MASON_CLI_BIN): never `mason` from PATH. */
+/**
+ * The `mason` binary the runner handed (MASON_CLI_BIN): never `mason` from
+ * PATH, and never without the run's Mason homes (`masonHome.ts`), which
+ * whatever spawns it hands on (masonChildEnv, or masonClientEnv for a client
+ * command).
+ */
 export function requireMasonBin(env = runVars()): string {
-  return requireHanded('MASON_CLI_BIN', env)
+  const bin = requireHanded('MASON_CLI_BIN', env)
+  requireMasonHomes(env)
+  return bin
 }
 
-/** The `@edge.app/mason-cli` package directory the runner handed (MASON_CLI_ROOT). */
+/**
+ * The `@edge.app/mason-cli` package directory the runner handed
+ * (MASON_CLI_ROOT), for a client loaded into this process: only when the
+ * run's Mason homes are set and this process's MASON_DAEMON_HOME, which that
+ * client reads, is the run's (`masonHome.ts` requireInProcessMasonHome).
+ */
 export function requireMasonRoot(env = runVars()): string {
-  return requireHanded('MASON_CLI_ROOT', env)
+  const root = requireHanded('MASON_CLI_ROOT', env)
+  requireInProcessMasonHome(env)
+  return root
 }
 
 /** The handover file the runner named for this run, or undefined outside it. */

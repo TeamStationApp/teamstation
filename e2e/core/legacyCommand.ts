@@ -10,6 +10,8 @@ import { daemonNames } from './daemons'
 export interface LegacySettings {
   maestroClientRoot?: string
   maestroBin?: string
+  /** The run's Mason homes, checked (`masonHome.ts`): a header's own values never win. */
+  masonHomes?: Record<string, string>
 }
 
 export interface LegacySetup {
@@ -165,6 +167,11 @@ function rewrite(env: Record<string, string>, settings: LegacySettings): void {
   }
   if ('MASON_CLI_BIN' in env && settings.maestroBin != null) {
     env.MASON_CLI_BIN = settings.maestroBin
+  }
+  // A header that names a Mason home (`MASON_DAEMON_HOME=$HOME/.mason/…`)
+  // gets the run's: a script never chooses its own.
+  for (const [name, value] of Object.entries(settings.masonHomes ?? {})) {
+    if (name in env) env[name] = value
   }
 }
 

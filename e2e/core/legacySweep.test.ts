@@ -1,4 +1,7 @@
 import type { spawnSync } from 'node:child_process'
+import { mkdtempSync, realpathSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
@@ -10,6 +13,7 @@ import {
   endedSweep,
   restartDaemon
 } from './legacySweep'
+import { withFakeMasonHomes } from './masonHomeFakes'
 import { BlockedError, HarnessError } from './result'
 import { inRun } from './runScope'
 import { loadSettings, requireMasonBin, UNDER_RUNNER } from './settings'
@@ -62,6 +66,8 @@ function fakeMason(options: {
 }
 
 describe('the legacy sweep on Mason', function () {
+  // The run's Mason homes, as the runner hands them: never ~/.mason.
+  const masonHomes = withFakeMasonHomes()
   let original: NodeJS.ProcessEnv
   beforeEach(function () {
     original = process.env
@@ -98,6 +104,8 @@ describe('the legacy sweep on Mason', function () {
       ['daemon', 'status', '--daemon', 'web'],
       ['daemon', 'status', '--daemon', 'web']
     ])
+    // Looked for in the run's daemon home, never ~/.mason's.
+    expect(calls[0].env?.MASON_DAEMON_HOME).equals(masonHomes.MASON_DAEMON_HOME)
   })
 
   it('stops a running daemon, kills it if it outlives the stop, and starts it with the daemon home', function () {
@@ -118,6 +126,13 @@ describe('the legacy sweep on Mason', function () {
     ])
     const env = calls[2].env ?? {}
     expect(env.MASON_DAEMON_HOME).equals('/runner/mason/daemon')
+    // Status, stop and start each in the run's homes; a daemon keeps the real HOME.
+    for (const call of calls) {
+      expect(call.env?.MASON_DAEMON_HOME).equals('/runner/mason/daemon')
+      expect(call.env?.MASON_CONFIG).equals(masonHomes.MASON_CONFIG)
+      expect(call.env?.TS_E2E_MASON_HOME).equals(masonHomes.TS_E2E_MASON_HOME)
+      expect(call.env?.HOME).equals(process.env.HOME)
+    }
     expect(
       Object.keys(env).filter(key => key.includes('RUNNER_HOME'))
     ).deep.equals([])
@@ -155,6 +170,32 @@ describe('the legacy sweep on Mason', function () {
     })
     expect(calls[1].env?.MASON_DAEMON_HOME).equals('/runner/run-1/home')
     expect(process.env.MASON_DAEMON_HOME).not.equals('/runner/run-1/home')
+  })
+
+  it("refuses to look for, stop or start a daemon without the run's Mason homes, or with one in ~/.mason", function () {
+    const { deps, calls } = fakeMason({ statuses: [] })
+    expect(() => {
+      inRun({ env: { MASON_DAEMON_HOME: null } }, () => {
+        restartDaemon('mason', 'web-1', deps)
+      })
+    }).throws(BlockedError, 'MASON_DAEMON_HOME is not set')
+    const home = mkdtempSync(join(tmpdir(), 'sweep-home-'))
+    expect(() =>
+      inRun(
+        {
+          env: { HOME: home, MASON_DAEMON_HOME: join(home, '.mason', 'daemon') }
+        },
+        () => daemonPid('mason', 'web-1', deps)
+      )
+    ).throws(BlockedError, `inside ${join(realpathSync(home), '.mason')}`)
+    // And a sweep run by hand without them refuses before anything starts.
+    process.env.MASON_CLI_BIN = '/runner/mason/bin/mason'
+    delete process.env.MASON_CONFIG
+    expect(() => requireMasonBin()).throws(
+      BlockedError,
+      'MASON_CONFIG is not set'
+    )
+    expect(calls).deep.equals([])
   })
 
   it('reads the mailbox from the handover, never a local.json, and is Blocked without one', function () {

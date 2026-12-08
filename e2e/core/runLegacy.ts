@@ -17,6 +17,8 @@ import { basename, dirname, join } from 'node:path'
 import { daemonNames } from './daemons'
 import { concreteEnv, headerNames, legacyCommand } from './legacyCommand'
 import { STACK_API, STACK_ORIGIN } from './legacyStack'
+import { type MasonHomes, requireMasonHomes } from './masonHome'
+import { BlockedError } from './result'
 
 export interface LegacyRun {
   file: string
@@ -299,8 +301,20 @@ export async function runLegacy(
   options: LegacyOptions = {}
 ): Promise<LegacyRun> {
   const source = readFileSync(file, 'utf8')
+  // The run's Mason homes, checked before anything starts: every script may
+  // start a Mason client, and one without them would use ~/.mason.
+  let homes: MasonHomes
+  try {
+    homes = requireMasonHomes(env)
+  } catch (error) {
+    if (!(error instanceof BlockedError)) throw error
+    return { file, status: 'blocked', exit: 2, reason: error.message }
+  }
   const settings = readSettings(env)
-  const command = legacyCommand(source, file, settings)
+  const command = legacyCommand(source, file, {
+    ...settings,
+    masonHomes: { ...homes }
+  })
   if (command.blocked != null) {
     return { file, status: 'blocked', exit: 2, reason: command.blocked }
   }
@@ -337,7 +351,9 @@ export async function runLegacy(
     ...browserKnown(named),
     ...concrete.env,
     ...(options.env ?? {}),
-    MASON_DAEMON: options.env?.MASON_DAEMON ?? daemonNames().web
+    MASON_DAEMON: options.env?.MASON_DAEMON ?? daemonNames().web,
+    // Last, so nothing a header or a caller sets moves them.
+    ...homes
   }
   // For the rigs, which ask Maestro D for `chrome` (refinementsMaestro).
   childEnv.TS_CHROME_PATH ??= testChrome()

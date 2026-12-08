@@ -10,6 +10,7 @@ import {
   maestroClient,
   type MaestroDevice
 } from '../../../test/maestroD'
+import { masonChildEnv } from '../../../../e2e/core/masonHome'
 
 /**
  * Director signs in from the link in its sign-in e-mail.
@@ -53,7 +54,7 @@ type Device = MaestroDevice & { shot: (name: string) => Promise<void> }
 /** Director on the named device, through this run's own daemon, as an iOS app. */
 async function attach(daemon: string, device: string): Promise<Device> {
   const bin = maestroBin()
-  console.log(execFileSync(bin, ['daemon', 'ps'], { encoding: 'utf8' }).trim())
+  console.log(execFileSync(bin, ['daemon', 'ps'], { encoding: 'utf8', env: masonChildEnv() }).trim())
   const { Mason } = maestroClient()
   const connection = await Mason.connect({ name: daemon, bin })
   const m = await connection.attach({

@@ -111,6 +111,7 @@ import { promisify } from 'node:util'
 
 import puppeteer from 'puppeteer'
 
+import { requireInProcessMasonHome } from '../../../e2e/core/masonHome'
 import { isEnded } from './cameraRowRules'
 import { waitForCameraLimit } from './webCameraLimit.e2e'
 
@@ -358,6 +359,9 @@ function steps(m: Driver): {
 }
 
 async function connect(): Promise<Daemon> {
+  // The run's Mason homes, and this process's MASON_DAEMON_HOME the client
+  // reads, checked before the client loads: never ~/.mason.
+  requireInProcessMasonHome()
   const requireClient = createRequire(path.join(clientRoot, 'package.json'))
   const { Mason } = requireClient('./dist/cjs/index.js') as {
     Mason: {

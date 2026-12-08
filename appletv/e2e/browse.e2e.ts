@@ -4,6 +4,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 
+import { requireInProcessMasonHome } from '../../e2e/core/masonHome'
 import { captureAllowed, captureScreenshot } from './capture'
 import { tvFixture } from './fixture'
 
@@ -21,6 +22,9 @@ async function main(): Promise<void> {
       metro !== undefined,
     'Set simulator, artifacts, client root and Metro URL'
   )
+  // The run's Mason homes, and this process's MASON_DAEMON_HOME the client
+  // reads, checked before the client loads: never ~/.mason.
+  requireInProcessMasonHome()
   const { Mason } = createRequire(path.join(clientRoot, 'package.json'))(
     './dist/cjs/index.js'
   )

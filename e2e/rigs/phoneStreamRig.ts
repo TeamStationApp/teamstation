@@ -19,6 +19,8 @@ import { createRequire } from 'node:module'
 import path from 'node:path'
 import { promisify } from 'node:util'
 
+import { requireInProcessMasonHome } from '../core/masonHome'
+
 const run = promisify(execFile)
 
 export interface Bounds {
@@ -368,6 +370,9 @@ export class Phone {
     device: string,
     platform: 'ios' | 'android'
   ): Promise<Phone> {
+    // The run's Mason homes, and this process's MASON_DAEMON_HOME the client
+    // reads, checked before the client loads: never ~/.mason.
+    requireInProcessMasonHome()
     const requireClient = createRequire(
       path.join(required('MASON_CLI_ROOT'), 'package.json')
     )

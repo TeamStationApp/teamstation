@@ -6,6 +6,8 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
+import { requireInProcessMasonHome } from '../core/masonHome'
+
 /**
  * What the replay's end-to-end scenarios share: the Mason client, a
  * session for a seeded account, and where the artifacts go.
@@ -63,6 +65,9 @@ export function required(key: string): string {
 }
 
 export async function connect(): Promise<Daemon> {
+  // The run's Mason homes, and this process's MASON_DAEMON_HOME the client
+  // reads, checked before the client loads: never ~/.mason.
+  requireInProcessMasonHome()
   const clientRoot = required('MASON_CLI_ROOT')
   const { Mason } = createRequire(join(resolve(clientRoot), 'package.json'))(
     '@edge.app/mason-cli'

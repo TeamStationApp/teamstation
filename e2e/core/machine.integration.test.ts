@@ -13,8 +13,9 @@ import { join } from 'node:path'
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import { type MachineDeps, machineRemote } from './machine'
+import { type MachineDeps, machineRemote, sshConfigFile } from './machine'
 import { ROOT } from './manifest'
+import { withFakeMasonHomes } from './masonHomeFakes'
 
 const MACHINE = 'tm-abcdefgh23'
 
@@ -31,7 +32,8 @@ const { appendFileSync, copyFileSync, existsSync, writeFileSync } = require('nod
 const { createServer } = require('node:net')
 const { spawn } = require('node:child_process')
 const argv = process.argv.slice(2)
-appendFileSync(process.env.FAKE_MASON_LOG, JSON.stringify({ pid: process.pid, argv }) + '\\n')
+const { HOME: home, MASON_DAEMON_HOME: daemonHome, MASON_CONFIG: config } = process.env
+appendFileSync(process.env.FAKE_MASON_LOG, JSON.stringify({ pid: process.pid, argv, home, daemonHome, config }) + '\\n')
 const local = side => side.replace(/^tm-[a-z2-7]{10}:/, '')
 if (argv[0] === 'ssh-config') {
   process.stdout.write('Host tm-*\\n  User root\\n')
@@ -81,11 +83,19 @@ function scratch(env: Record<string, string> = {}): Scratch {
 }
 
 /** What the fake `mason` was run with, in order, and its pid each time. */
-function runs(log: string): Array<{ pid: number; argv: string[] }> {
+interface Run {
+  pid: number
+  argv: string[]
+  home?: string
+  daemonHome?: string
+  config?: string
+}
+
+function runs(log: string): Run[] {
   return readFileSync(log, 'utf8')
     .split('\n')
     .filter(Boolean)
-    .map(line => JSON.parse(line) as { pid: number; argv: string[] })
+    .map(line => JSON.parse(line) as Run)
 }
 
 function alive(pid: number): boolean {
@@ -184,6 +194,8 @@ async function exited(
 }
 
 describe("a stack's Mason machine, through a real mason process", function () {
+  // The run's Mason homes, as the runner hands them: never ~/.mason.
+  const masonHomes = withFakeMasonHomes()
   this.timeout(60000)
 
   it('runs a command with its stdin, and keeps its exit code', async function () {
@@ -214,7 +226,16 @@ describe("a stack's Mason machine, through a real mason process", function () {
       ['scp', from, `${MACHINE}:${there}`],
       ['scp', `${MACHINE}:${there}`, back]
     ])
-    expect(await remote.rsyncShell()).matches(/^ssh -F \S+$/)
+    expect(await remote.rsyncShell()).equals(
+      `env HOME=${masonHomes.TS_E2E_MASON_HOME} ssh -F ${sshConfigFile(String(fake.deps.mason), { ...process.env, ...fake.deps.env })}`
+    )
+    // Each a client command: HOME is the run's TS_E2E_MASON_HOME, with the
+    // run's other homes beside it, so nothing reaches ~/.mason.
+    for (const run of runs(fake.log)) {
+      expect(run.home).equals(masonHomes.TS_E2E_MASON_HOME)
+      expect(run.daemonHome).equals(masonHomes.MASON_DAEMON_HOME)
+      expect(run.config).equals(masonHomes.MASON_CONFIG)
+    }
   })
 
   it('streams a follow, and end leaves neither mason nor its child running', async function () {

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 
+import { requireInProcessMasonHome } from '../../e2e/core/masonHome'
 import { startingBox } from '../../src/app/tv/replayStatistics'
 import { TeamStationClient } from '../../src/common/api'
 import { asPostEventsBody } from '../../src/common/gumboPlay'
@@ -58,6 +59,9 @@ async function main(): Promise<void> {
       process.env.MASON_DAEMON_WEB !== undefined
   )
   assert.equal(process.env.TV_CAPTURE_MODE, 'none')
+  // The run's Mason homes, and this process's MASON_DAEMON_HOME the client
+  // reads, checked before the client loads: never ~/.mason.
+  requireInProcessMasonHome()
   const { Mason } = createRequire(path.join(root, 'package.json'))(
     './dist/cjs/index.js'
   )

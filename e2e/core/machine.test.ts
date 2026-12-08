@@ -7,6 +7,7 @@ import {
   writeFileSync
 } from 'node:fs'
 import { connect, createServer, type Server } from 'node:net'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 
@@ -22,6 +23,7 @@ import {
   openForwardPorts,
   sshConfigFile
 } from './machine'
+import { withFakeMasonHomes } from './masonHomeFakes'
 import { BlockedError, HarnessError } from './result'
 import { inRun } from './runScope'
 
@@ -177,6 +179,8 @@ async function withoutProcessKill(
 }
 
 describe("a stack's Mason machine", function () {
+  // The run's Mason homes, as the runner hands them: never ~/.mason.
+  const masonHomes = withFakeMasonHomes()
   it('names a Mason test machine id, and refuses anything else', function () {
     expect(MACHINE_ID.test(MACHINE)).equals(true)
     for (const other of [
@@ -229,6 +233,51 @@ describe("a stack's Mason machine", function () {
     expect(() =>
       inRun({ env: { MASON_CLI_BIN: null } }, () => machineRemote(MACHINE))
     ).throws(BlockedError, 'MASON_CLI_BIN is not set')
+  })
+
+  it("runs each mason as a client command, HOME at the run's TS_E2E_MASON_HOME, and refuses without the run's Mason homes", async function () {
+    const { deps, spawned } = fakes(answering(''))
+    const remote = machineRemote(MACHINE, deps)
+    await remote.ssh('true')
+    await remote.copyTo('/tmp/up.bin', '/root/up.bin')
+    remote.end(remote.follow('true'))
+    for (const each of spawned) {
+      const env = each.options.env as NodeJS.ProcessEnv
+      expect(env.HOME).equals(masonHomes.TS_E2E_MASON_HOME)
+      expect(env.MASON_DAEMON_HOME).equals(masonHomes.MASON_DAEMON_HOME)
+      expect(env.MASON_CONFIG).equals(masonHomes.MASON_CONFIG)
+    }
+    // A run's own homes win over this process's.
+    const run = fakes(answering(''))
+    const own = {
+      MASON_DAEMON_HOME: '/run-1/mason/daemon',
+      MASON_CONFIG: '/run-1/mason/config.json',
+      TS_E2E_MASON_HOME: '/run-1/mason/home'
+    }
+    await inRun(
+      { env: own },
+      async () =>
+        await machineRemote(MACHINE, {
+          spawn: run.deps.spawn,
+          mason: '/m'
+        }).ssh('true')
+    )
+    const seen = run.spawned[0].options.env as NodeJS.ProcessEnv
+    expect(seen.HOME).equals('/run-1/mason/home')
+    expect(seen.MASON_DAEMON_HOME).equals('/run-1/mason/daemon')
+    // Without them, or with one in ~/.mason, nothing is spawned: Blocked.
+    expect(() =>
+      inRun({ env: { TS_E2E_MASON_HOME: null } }, () =>
+        machineRemote(MACHINE, deps)
+      )
+    ).throws(BlockedError, 'TS_E2E_MASON_HOME is not set')
+    const home = join(tmpdir(), `ts-e2e-machine-home-${process.pid}`)
+    const inside = join(home, '.mason', 'daemon')
+    expect(() =>
+      inRun({ env: { HOME: home, MASON_DAEMON_HOME: inside } }, () =>
+        machineRemote(MACHINE, deps)
+      )
+    ).throws(BlockedError, `MASON_DAEMON_HOME=${inside} puts Mason in`)
   })
 
   it('runs a command through mason ssh, its stdin given and its exit code kept', async function () {
@@ -336,7 +385,9 @@ describe("a stack's Mason machine", function () {
     const shell = await remote.rsyncShell()
     const file = sshConfigFile(String(deps.mason), process.env)
     expect(file.startsWith(join(STACKS, 'mason-ssh-config-'))).equals(true)
-    expect(shell).equals(`ssh -F ${file}`)
+    expect(shell).equals(
+      `env HOME=${masonHomes.TS_E2E_MASON_HOME} ssh -F ${file}`
+    )
     expect(readFileSync(file, 'utf8')).equals('Host tm-*\n  User root\n')
     expect(statSync(file).mode & 0o777).equals(0o600)
     expect(await machineRemote('tm-bbbbbbbbbb', deps).rsyncShell()).equals(
@@ -367,7 +418,9 @@ describe("a stack's Mason machine", function () {
     expect(error.message).equals('mason ssh-config exited 1: no key')
     await wait(0)
     const file = sshConfigFile(String(deps.mason), process.env)
-    expect(await remote.rsyncShell()).equals(`ssh -F ${file}`)
+    expect(await remote.rsyncShell()).equals(
+      `env HOME=${masonHomes.TS_E2E_MASON_HOME} ssh -F ${file}`
+    )
     expect(readFileSync(file, 'utf8')).equals('Host tm-*\n')
     expect(tries).equals(2)
   })
@@ -382,8 +435,12 @@ describe("a stack's Mason machine", function () {
       ...deps,
       env: second
     }).rsyncShell()
-    expect(a).equals(`ssh -F ${sshConfigFile(mason, first)}`)
-    expect(b).equals(`ssh -F ${sshConfigFile(mason, second)}`)
+    expect(a).equals(
+      `env HOME=${masonHomes.TS_E2E_MASON_HOME} ssh -F ${sshConfigFile(mason, { ...first, ...masonHomes })}`
+    )
+    expect(b).equals(
+      `env HOME=${masonHomes.TS_E2E_MASON_HOME} ssh -F ${sshConfigFile(mason, { ...second, ...masonHomes })}`
+    )
     expect(a).not.equals(b)
     expect(spawned.map(each => each.args)).deep.equals([
       ['ssh-config'],
@@ -403,7 +460,7 @@ describe("a stack's Mason machine", function () {
   it('renames the new block over the file, so a reader never sees it partly written, and leaves nothing beside it', async function () {
     const { deps } = fakes(answering('Host tm-*\n  User root\n'))
     const env = { MASON_TARGET: 'example-rename' }
-    const file = sshConfigFile(String(deps.mason), env)
+    const file = sshConfigFile(String(deps.mason), { ...env, ...masonHomes })
     // Another process's block, open in a reader while this one writes.
     mkdirSync(STACKS, { recursive: true })
     writeFileSync(file, 'Host old\n')
@@ -418,6 +475,8 @@ describe("a stack's Mason machine", function () {
 })
 
 describe("a follow on a stack's machine", function () {
+  // The run's Mason homes, as the runner hands them: never ~/.mason.
+  withFakeMasonHomes()
   it('runs in its own process group, and end signals that group once', function () {
     const { deps, spawned, kills } = fakes(() => undefined)
     const remote = machineRemote(MACHINE, deps)
@@ -479,6 +538,8 @@ describe("a follow on a stack's machine", function () {
 })
 
 describe("a forward to a stack's machine", function () {
+  // The run's Mason homes, as the runner hands them: never ~/.mason.
+  withFakeMasonHomes()
   this.timeout(10000)
 
   it('answers a port the system handed out once it answers, and close ends its group', async function () {

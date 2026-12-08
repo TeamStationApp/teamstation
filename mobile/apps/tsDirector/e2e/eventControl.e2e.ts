@@ -5,6 +5,7 @@ import { createInterface } from 'node:readline'
 
 import { record, type Recording } from '../../../../tools/eventControl/recorder'
 import { flatten, type HierarchyNode, maestroBin, maestroClient, type MaestroDevice } from '../../../test/maestroD'
+import { masonChildEnv } from '../../../../e2e/core/masonHome'
 
 /**
  * Device event control on real devices: Director sets the publishing event of
@@ -122,7 +123,7 @@ async function device(id: string, platform: 'ios' | 'android', appId: string): P
   if (known != null) return known
   if (daemon == null) {
     const bin = maestroBin()
-    console.log(execFileSync(bin, ['daemon', 'ps'], { encoding: 'utf8' }).trim())
+    console.log(execFileSync(bin, ['daemon', 'ps'], { encoding: 'utf8', env: masonChildEnv() }).trim())
     daemon = await maestroClient().Mason.connect({ name: required('MASON_DAEMON'), bin })
   }
   const m = (await daemon.attach({ device: id, platform, appId })) as Device

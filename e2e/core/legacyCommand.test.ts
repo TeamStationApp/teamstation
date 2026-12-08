@@ -44,6 +44,34 @@ describe('legacyCommand', function () {
     expect(command.env.MASON_CLI_BIN).equals('/opt/maestro-d')
   })
 
+  it("gives a header that names a Mason home the run's, never its own", function () {
+    const source = `
+/**
+ *   MASON_DAEMON_HOME=$HOME/.mason/daemon MASON_CONFIG=<config> \\
+ *   TS_E2E_MASON_HOME=$HOME npx mocha src/app/player/liveOutage.e2e.ts
+ */
+`
+    const masonHomes = {
+      MASON_DAEMON_HOME: '/run/mason/daemon',
+      MASON_CONFIG: '/run/mason/config.json',
+      TS_E2E_MASON_HOME: '/run/mason/home'
+    }
+    const command = legacyCommand(source, 'src/app/player/liveOutage.e2e.ts', {
+      ...settings,
+      masonHomes
+    })
+    expect(command.env.MASON_DAEMON_HOME).equals('/run/mason/daemon')
+    expect(command.env.MASON_CONFIG).equals('/run/mason/config.json')
+    expect(command.env.TS_E2E_MASON_HOME).equals('/run/mason/home')
+    // One the header does not name is not added to its line.
+    const plain = legacyCommand(
+      '// npx mocha src/app/player/liveOutage.e2e.ts\n',
+      'src/app/player/liveOutage.e2e.ts',
+      { masonHomes }
+    )
+    expect('MASON_CONFIG' in plain.env).equals(false)
+  })
+
   it('treats a serving line as setup, leaves a placeholder setup line to the runner, and takes the mocha line as the test', function () {
     const source = `
 /**

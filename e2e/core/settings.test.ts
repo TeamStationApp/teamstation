@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 
+import { withFakeMasonHomes } from './masonHomeFakes'
 import { BlockedError } from './result'
 import { inRun, runEnv } from './runScope'
 import {
@@ -20,6 +21,8 @@ import {
 } from './settings'
 
 describe('the handed settings', function () {
+  // The run's Mason homes, as the runner hands them: never ~/.mason.
+  const masonHomes = withFakeMasonHomes()
   let dir: string
   let original: NodeJS.ProcessEnv
   beforeEach(function () {
@@ -151,5 +154,30 @@ describe('the handed settings', function () {
       BlockedError,
       `MASON_CLI_BIN is not set: ${UNDER_RUNNER}`
     )
+  })
+
+  it("hands out the binary only with the run's Mason homes, and the client root only when this process's daemon home is the run's", function () {
+    const handed = { MASON_CLI_BIN: '/run/mason', MASON_CLI_ROOT: '/run/cli' }
+    expect(requireMasonBin({ ...handed, ...masonHomes })).equals('/run/mason')
+    expect(() => requireMasonBin(handed)).throws(
+      BlockedError,
+      `MASON_DAEMON_HOME is not set: ${UNDER_RUNNER}`
+    )
+    expect(requireMasonRoot({ ...handed, ...masonHomes })).equals('/run/cli')
+    // The client loaded here reads this process's MASON_DAEMON_HOME: another is refused.
+    expect(() =>
+      requireMasonRoot({
+        ...handed,
+        ...masonHomes,
+        MASON_DAEMON_HOME: join(dir, 'daemon')
+      })
+    ).throws(BlockedError, "not the run's")
+    expect(() =>
+      requireMasonRoot({
+        ...handed,
+        ...masonHomes,
+        MASON_CONFIG: 'config.json'
+      })
+    ).throws(BlockedError, 'MASON_CONFIG=config.json is not an absolute path')
   })
 })

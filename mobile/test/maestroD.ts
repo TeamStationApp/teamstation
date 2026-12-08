@@ -16,6 +16,7 @@ import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
 
 import { requireMasonBin, requireMasonRoot } from '../../e2e/core/settings'
+import { masonChildEnv } from '../../e2e/core/masonHome'
 
 /** The part of Mason's device handle these tests use. */
 export interface MaestroDevice {
@@ -137,7 +138,12 @@ export async function attach(options: {
     )
   }
   const bin = maestroBin()
-  const ps = execFileSync(bin, ['daemon', 'ps'], { encoding: 'utf8' })
+  // The run's environment, its Mason homes checked: the daemons listed are
+  // the run's, in its MASON_DAEMON_HOME.
+  const ps = execFileSync(bin, ['daemon', 'ps'], {
+    encoding: 'utf8',
+    env: masonChildEnv()
+  })
   console.log(`mason daemon ps:\n${ps.trim()}`)
 
   const { Mason } = maestroClient()

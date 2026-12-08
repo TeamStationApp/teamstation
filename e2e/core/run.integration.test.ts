@@ -13,6 +13,7 @@ import { describe, it } from 'mocha'
 
 import { goldenKey } from './goldens'
 import { Budget, type Judge } from './judge'
+import { withFakeMasonHomes } from './masonHomeFakes'
 import { runScenario } from './run'
 import { inRun } from './runScope'
 import type { StackHandle } from './spec'
@@ -257,6 +258,8 @@ describe('run, with a golden checkpoint', function () {
 })
 
 describe('run, through what the runner hands over', function () {
+  // The run's Mason homes, as the runner hands them: never ~/.mason.
+  withFakeMasonHomes()
   /** A repository whose scenario opens a browser and attaches a phone, and writes what happened. */
   function handedRoot(): string {
     const root = mkdtempSync(join(tmpdir(), 'e2e-run-handed-'))

@@ -8,6 +8,7 @@ import { expect } from 'chai'
 
 import type { MachineRemote } from './machine'
 import { machineRemote } from './machine'
+import { withFakeMasonHomes } from './masonHomeFakes'
 import { BlockedError, HarnessError } from './result'
 import {
   attachedLegacyStack,
@@ -113,6 +114,8 @@ function masonChild(args: string[], pid: number, exits: boolean): any {
 const quiet = (): any => fakeChild('', true)
 
 describe('the streaming scripts against an attached stack', function () {
+  // The run's Mason homes, as the runner hands them: never ~/.mason.
+  withFakeMasonHomes()
   it('needs the handle to name the API, machine, log, HLS root and database', function () {
     expect(requireStreamingHandle(HANDLE)).equals(HANDLE)
     const error = thrown(() =>

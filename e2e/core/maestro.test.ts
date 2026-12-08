@@ -1,4 +1,10 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -18,6 +24,7 @@ import {
   type MaestroHubClient,
   routingDaemon
 } from './maestro'
+import { withFakeMasonHomes } from './masonHomeFakes'
 import { BlockedError } from './result'
 import { inRun } from './runScope'
 
@@ -212,11 +219,13 @@ async function blocked(run: () => unknown): Promise<string> {
 const UNDER_RUNNER = 'run under the devops runner (npm run e2e -- run | exec)'
 
 describe('the client the runner hands over', function () {
+  // The run's Mason homes, as the runner hands them: never ~/.mason.
+  const masonHomes = withFakeMasonHomes()
   let dir: string
   let env: NodeJS.ProcessEnv
   beforeEach(function () {
     dir = mkdtempSync(join(tmpdir(), 'mason-handed-'))
-    env = {}
+    env = { ...masonHomes }
   })
   afterEach(function () {
     Reflect.deleteProperty(globalThis, '__masonConnect')
@@ -242,6 +251,63 @@ describe('the client the runner hands over', function () {
     })
     expect(handedLive()).equals(undefined)
     expect(await handedClient(env).Mason.connect({})).equals('from-root')
+  })
+
+  it("checks the run's Mason homes before any client connects, and refuses a process whose MASON_DAEMON_HOME is not the run's", async function () {
+    const connected: unknown[] = []
+    const root = standInClient(dir, async options => {
+      connected.push(options)
+      return {}
+    })
+    // No homes: refused, whatever client was handed.
+    expect(
+      await blocked(() => handedClient({ MASON_CLI_ROOT: root }))
+    ).includes(`MASON_DAEMON_HOME is not set: ${UNDER_RUNNER}`)
+    // The run's daemon home is not this process's, which the client reads.
+    const other = {
+      ...env,
+      MASON_CLI_ROOT: root,
+      MASON_CLI_BIN: '/runner/mason',
+      MASON_URL: 'https://mason.example.test',
+      MASON_API_KEY: 'key-1',
+      MASON_DAEMON_HOME: join(dir, 'other', 'daemon')
+    }
+    const refused = `this process's MASON_DAEMON_HOME (${masonHomes.MASON_DAEMON_HOME}), not the run's (${other.MASON_DAEMON_HOME})`
+    expect(await blocked(() => handedClient(other))).includes(refused)
+    const daemon = await connectDaemon('run-homes', { env: other })
+    expect(
+      await blocked(async () => await daemon.attach({ device: 'web-1' }))
+    ).includes(refused)
+    expect(
+      await blocked(async () => await daemon.attach({ device: 'P@node-a' }))
+    ).includes(refused)
+    // Nor through a client the runner handed, inside a run with its own home.
+    const none: MaestroDaemon = {
+      attach: async () => ({}) as any,
+      shutdown: async () => undefined
+    }
+    const registered = { connect: async () => none }
+    expect(
+      await blocked(() =>
+        inRun(
+          {
+            env: { MASON_DAEMON_HOME: other.MASON_DAEMON_HOME },
+            live: { Mason: registered }
+          },
+          () => handedClient()
+        )
+      )
+    ).includes(refused)
+    expect(connected, 'nothing connected').deep.equals([])
+    // The same directory through a symlink (one to where it will be) is the run's own.
+    const link = join(dir, 'daemon-link')
+    symlinkSync(masonHomes.MASON_DAEMON_HOME, link)
+    expect(
+      await handedClient({ ...other, MASON_DAEMON_HOME: link }).Mason.connect(
+        {}
+      )
+    ).deep.equals({})
+    expect(connected).deep.equals([{}])
   })
 
   it('routes a qualified id to the target and a local name to { daemon, hub: false }', async function () {

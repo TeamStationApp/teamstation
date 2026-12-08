@@ -7,6 +7,7 @@ import path from 'node:path'
 import express from 'express'
 import { rateLimit } from 'express-rate-limit'
 
+import { requireInProcessMasonHome } from '../../e2e/core/masonHome'
 import { captureScreenshot } from './capture'
 
 async function main(): Promise<void> {
@@ -34,6 +35,9 @@ async function main(): Promise<void> {
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   const urls = [0, 1, 2, 3].map(i => `${origin}/clock.mp4?angle=${i}`)
+  // The run's Mason homes, and this process's MASON_DAEMON_HOME the client
+  // reads, checked before the client loads: never ~/.mason.
+  requireInProcessMasonHome()
   const { Mason } = createRequire(path.join(clientRoot, 'package.json'))(
     './dist/cjs/index.js'
   )

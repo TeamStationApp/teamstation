@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { writeFile } from 'node:fs/promises'
 import path from 'node:path'
 
+import { requireInProcessMasonHome } from '../../../e2e/core/masonHome'
+
 interface WebDevice {
   openBrowser: (options: { url: string }) => Promise<unknown>
   tapOn: (options: {
@@ -46,6 +48,9 @@ export async function verifyOAuthWeb(options: {
     clientRoot != null && artifacts != null && name != null,
     'Set the maestro-d client, owned daemon and artifact directory'
   )
+  // The run's Mason homes, and this process's MASON_DAEMON_HOME the client
+  // reads, checked before the client loads: never ~/.mason.
+  requireInProcessMasonHome()
   const { Mason } = require(path.join(clientRoot, 'dist/cjs/index.js')) as {
     Mason: { connect: (options: object) => Promise<Daemon> }
   }

@@ -5,6 +5,7 @@ import { connect } from 'node:net'
 import { join } from 'node:path'
 
 import { STACKS } from './attach'
+import { masonClientEnv } from './masonHome'
 import { HarnessError } from './result'
 import { runEnv } from './runScope'
 import { requireMasonBin } from './settings'
@@ -16,7 +17,10 @@ import { freePort } from './stack'
  * target and key are `mason`'s own (`MASON_TARGET`, or `MASON_URL` with
  * `MASON_API_KEY`), from the environment the runner hands this run
  * (`runScope.ts` runEnv), and `mason` is the binary it hands
- * (`MASON_CLI_BIN`): Blocked without it, never `mason` on the PATH.
+ * (`MASON_CLI_BIN`): Blocked without it, never `mason` on the PATH. Each
+ * `mason` here is a client command, so it runs with HOME at the run's
+ * `TS_E2E_MASON_HOME` (`masonHome.ts` masonClientEnv): its ssh store and data
+ * are the run's, never `~/.mason`, and without the run's homes it is Blocked.
  */
 
 /** A Mason test machine's id, as `mason machine create` prints it. */
@@ -172,12 +176,15 @@ export const SSH_CONFIG = 'mason-ssh-config'
 
 /**
  * The file `mason ssh-config`'s block for `mason` and its target
- * (`MASON_TARGET`, `MASON_URL` in `env`) is written to: one per target, so
- * lanes on one Mac that reach different targets never read each other's.
+ * (`MASON_TARGET`, `MASON_URL` in `env`) is written to: one per target and
+ * client home (`TS_E2E_MASON_HOME`, whose ssh store the block names), so
+ * lanes on one Mac never read each other's.
  */
 export function sshConfigFile(mason: string, env: NodeJS.ProcessEnv): string {
   const digest = createHash('sha256')
-    .update(`${mason}\n${env.MASON_TARGET ?? ''}\n${env.MASON_URL ?? ''}`)
+    .update(
+      `${mason}\n${env.MASON_TARGET ?? ''}\n${env.MASON_URL ?? ''}\n${env.TS_E2E_MASON_HOME ?? ''}`
+    )
     .digest('hex')
     .slice(0, 12)
   return join(STACKS, `${SSH_CONFIG}-${digest}`)
@@ -216,9 +223,11 @@ export function machineRemote(
   }
   const spawn: Spawn = deps.spawn ?? spawnChild
   // The run's environment (runScope.ts): the target and key the runner handed this run, never another run's or the
-  // shell's, and the pinned binary it handed (MASON_CLI_BIN), never `mason` on the PATH.
-  const env = deps.env == null ? runEnv() : { ...runEnv(), ...deps.env }
-  const mason = deps.mason ?? requireMasonBin(env)
+  // shell's, and the pinned binary it handed (MASON_CLI_BIN), never `mason` on the PATH. A client command's: HOME is
+  // the run's TS_E2E_MASON_HOME, checked with the run's other Mason homes.
+  const handed = deps.env == null ? runEnv() : { ...runEnv(), ...deps.env }
+  const mason = deps.mason ?? requireMasonBin(handed)
+  const env = masonClientEnv(handed)
   const probeMs = deps.probeMs ?? 200
   const settleMs = deps.settleMs ?? 300
   const stopMs = deps.stopMs ?? 5000
@@ -373,7 +382,9 @@ export function machineRemote(
         configs.set(file, config)
         config.catch(() => configs.delete(file))
       }
-      return `ssh -F ${await config}`
+      // OpenSSH finds its own files from the password database, not HOME;
+      // the `mason` the block may run as its proxy is a client command.
+      return `env HOME=${env.HOME} ssh -F ${await config}`
     },
     rsyncSource: path => `${machine}@${machine}:${path.replace(/\/$/, '')}/`,
     forward: async (remotePort, options = {}) => {

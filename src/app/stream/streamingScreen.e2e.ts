@@ -70,6 +70,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 
+import { requireInProcessMasonHome } from '../../../e2e/core/masonHome'
 import { serverLivePieceReader } from '../../test/livePieces'
 import { type AngleCandidate, angleLabels } from '../player/multiCam/takes'
 import { screenOf } from './screenOf'
@@ -771,6 +772,9 @@ const elapsedSeconds = (text: string): number =>
     .reduce((total, part) => total * 60 + Number(part), 0)
 
 async function main(): Promise<void> {
+  // The run's Mason homes, and this process's MASON_DAEMON_HOME the client
+  // reads, checked before the client loads: never ~/.mason.
+  requireInProcessMasonHome()
   const requireClient = createRequire(path.join(clientRoot, 'package.json'))
   const { Mason } = requireClient('./dist/cjs/index.js') as {
     Mason: {

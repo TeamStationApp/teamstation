@@ -32,6 +32,7 @@ import { basename, dirname, join, resolve } from 'node:path'
 
 import puppeteer, { type Browser, type CDPSession, TargetType } from 'puppeteer'
 
+import { masonChildEnv } from '../../e2e/core/masonHome'
 import { BlockedError } from '../../e2e/core/result'
 import { requireMasonBin, requireMasonRoot } from '../../e2e/core/settings'
 import {
@@ -245,7 +246,8 @@ export class Chat2UI {
     const bin = requireMasonBin()
     const inventory = execFileSync(bin, ['daemon', 'ps'], {
       encoding: 'utf8',
-      timeout: 8000
+      timeout: 8000,
+      env: masonChildEnv()
     })
     writeFileSync(join(this.runDir, 'daemon-inventory.txt'), inventory, {
       mode: 0o600
@@ -4709,7 +4711,8 @@ export class Chat2UI {
       const daemonStatus = spawnSync(
         requireMasonBin(),
         ['daemon', 'status', '--daemon', this.daemonName, '--json'],
-        { encoding: 'utf8', timeout: 5000 }
+        // In the run's daemon home, checked: never ~/.mason's.
+        { encoding: 'utf8', timeout: 5000, env: masonChildEnv() }
       )
       this.cleanup.daemonAbsence = {
         name: this.daemonName,

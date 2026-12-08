@@ -2,6 +2,7 @@ import { existsSync, mkdirSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
 
+import { requireInProcessMasonHome } from './masonHome'
 import { BlockedError } from './result'
 import { currentRun, runVars } from './runScope'
 import { requireMasonBin, UNDER_RUNNER } from './settings'
@@ -54,9 +55,14 @@ export function handedLive(): HandedLive | undefined {
 /**
  * The Mason client: the run's handed one, else `@edge.app/mason-cli`
  * from the package directory the runner names (`MASON_CLI_ROOT`), so
- * TeamStation takes no dependency on it. Blocked without either.
+ * TeamStation takes no dependency on it. Blocked without either, and
+ * before either is handed out, without the run's Mason homes or when this
+ * process's MASON_DAEMON_HOME, which a client in this process reads, is not
+ * the run's (`masonHome.ts`): it would otherwise fall back to, or reach,
+ * another daemon home.
  */
 export function handedClient(env = runVars()): MasonModule {
+  requireInProcessMasonHome(env)
   const handed = handedLive()
   if (handed?.Mason != null) return { Mason: handed.Mason }
   const root = env.MASON_CLI_ROOT

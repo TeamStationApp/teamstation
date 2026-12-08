@@ -36,6 +36,7 @@ import type { ServerError } from './invariants'
 import { Budget } from './judge'
 import { handedLive } from './maestro'
 import { loadSpec, ROOT } from './manifest'
+import { withFakeMasonHomes } from './masonHomeFakes'
 import type { RunResult } from './result'
 import { runEnv } from './runScope'
 import { type HandedSettings, loadSettings, requireMasonBin } from './settings'
@@ -148,6 +149,8 @@ function specWith(
 }
 
 describe('the harness entry', function () {
+  // The run's Mason homes, as the runner hands them: never ~/.mason.
+  withFakeMasonHomes()
   let scratch: string
   let n = 0
   const handoff = (overrides: Partial<Handoff> = {}): Handoff => ({

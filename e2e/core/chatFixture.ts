@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { masonChildEnv } from './masonHome'
 import { runEnv } from './runScope'
 
 /**
@@ -80,7 +81,13 @@ export async function chatFixtureEnv(
   )
   // The browser helpers it runs find the Mason client and binary the runner
   // handed over (MASON_CLI_ROOT, MASON_CLI_BIN) and its handover
-  // (TS_E2E_HANDOVER): the child is given this run's.
+  // (TS_E2E_HANDOVER): the child is given this run's, with the run's Mason
+  // homes, checked before it starts (masonHome.ts): never ~/.mason.
+  const env = masonChildEnv({
+    ...runEnv(),
+    ...stack.env,
+    CHAT_RECOVERY_OWNER_FILE: ownerFile
+  })
   const { code, stdout } = await new Promise<{
     code: number | null
     stdout: string
@@ -103,11 +110,7 @@ export async function chatFixtureEnv(
       ],
       {
         cwd,
-        env: {
-          ...runEnv(),
-          ...stack.env,
-          CHAT_RECOVERY_OWNER_FILE: ownerFile
-        },
+        env,
         stdio: ['ignore', 'pipe', 'ignore']
       }
     )

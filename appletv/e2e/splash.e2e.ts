@@ -6,6 +6,7 @@ import path from 'node:path'
 
 import { PNG } from 'pngjs'
 
+import { requireInProcessMasonHome } from '../../e2e/core/masonHome'
 import {
   FRAME_TIMES,
   readReport,
@@ -49,6 +50,9 @@ async function main(): Promise<void> {
     device != null && artifacts != null && clientRoot != null,
     'Set the simulator, the artifacts directory and the maestro-d client root'
   )
+  // The run's Mason homes, and this process's MASON_DAEMON_HOME the client
+  // reads, checked before the client loads: never ~/.mason.
+  requireInProcessMasonHome()
   const { Mason } = createRequire(path.join(clientRoot, 'package.json'))(
     './dist/cjs/index.js'
   )

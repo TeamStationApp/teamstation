@@ -12,6 +12,7 @@
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import path from 'node:path'
+import { requireInProcessMasonHome } from '../../../../e2e/core/masonHome'
 
 const APP_ID = 'app.teamstation.director'
 
@@ -26,6 +27,9 @@ const pause = async (ms: number): Promise<void> => {
 }
 
 async function main(): Promise<void> {
+  // The run's Mason homes, and this process's MASON_DAEMON_HOME the client
+  // reads, checked before the client loads: never ~/.mason.
+  requireInProcessMasonHome()
   const requireClient = createRequire(path.join(required('MASON_CLI_ROOT'), 'package.json'))
   const { Mason } = requireClient('./dist/cjs/index.js')
   const daemon = await Mason.connect({ name: required('MASON_DAEMON') })

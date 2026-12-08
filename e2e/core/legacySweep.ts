@@ -46,9 +46,9 @@ import {
   startLegacyStack
 } from './legacyStack'
 import { auditListeners, describeListeners } from './listeners'
+import { masonChildEnv } from './masonHome'
 import { BlockedError, HarnessError } from './result'
 import { type LegacyRun, runLegacy } from './runLegacy'
-import { runEnv } from './runScope'
 import { loadSettings, requireMasonBin } from './settings'
 import { SHORTFALLS_FILE_ENV, SHORTFALLS_SUFFIX } from './shortfalls'
 import { disabledFor, type StreamingFixture, streamingKnown } from './streaming'
@@ -197,9 +197,12 @@ export function daemonPid(
   name: string,
   deps: DaemonDeps = realDeps
 ): number | undefined {
+  // The run's environment, with its Mason homes checked: the daemon is
+  // looked for in the run's MASON_DAEMON_HOME, never in ~/.mason.
   const status = deps.spawnSync(bin, ['daemon', 'status', '--daemon', name], {
     encoding: 'utf8',
-    timeout: 20_000
+    timeout: 20_000,
+    env: masonChildEnv()
   })
   if (status.status !== 0) return undefined
   const match = /pid (\d+)/.exec(String(status.stdout))
@@ -215,7 +218,8 @@ export function restartDaemon(
   const pid = daemonPid(bin, name, deps)
   if (pid != null) {
     deps.spawnSync(bin, ['daemon', 'stop', '--daemon', name], {
-      timeout: 30_000
+      timeout: 30_000,
+      env: masonChildEnv()
     })
     try {
       deps.kill(pid, 0)
@@ -227,8 +231,9 @@ export function restartDaemon(
   const started = deps.spawnSync(
     bin,
     ['daemon', 'start', '--daemon', name, '--idle-timeout', '0'],
-    // The run's environment, which holds the runner's MASON_DAEMON_HOME.
-    { encoding: 'utf8', timeout: 60_000, env: runEnv() }
+    // The run's environment, which holds the runner's MASON_DAEMON_HOME,
+    // checked (masonHome.ts): never a daemon in ~/.mason.
+    { encoding: 'utf8', timeout: 60_000, env: masonChildEnv() }
   )
   if (started.status !== 0) {
     throw new Error(
@@ -315,6 +320,8 @@ async function main(): Promise<void> {
         )
   const files = continuingAfter(listed, file => tableRecipe(cwd, file))
   const defaultTimeout = Number(process.env.LEGACY_TIMEOUT_MS ?? 20 * 60 * 1000)
+  // The handed binary, and the run's Mason homes, before any daemon or
+  // stack starts: a sweep run by hand without them refuses here.
   const bin = requireMasonBin()
   let stack: LegacyStack
   let fixture: StreamingFixture | undefined
@@ -405,12 +412,13 @@ async function main(): Promise<void> {
               cwd,
               run,
               legacyArtifacts(file),
-              // A sweep that serves its own stack lets each run start one.
-              {
+              // A sweep that serves its own stack lets each run start one;
+              // each run's Mason clients get the sweep's homes, checked.
+              masonChildEnv({
                 ...process.env,
                 ...stack.env,
                 ...(stackId == null ? { E2E_LOCAL_STACK: '1' } : {})
-              },
+              }),
               Math.max(10, run.minutes * 4) * 60 * 1000
             ))
           })

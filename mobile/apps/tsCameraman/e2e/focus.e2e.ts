@@ -7,6 +7,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { hasNewFocusRequest } from '../../../../src/test/focusRequest'
 import { promisify } from 'node:util'
+import { requireInProcessMasonHome } from '../../../../e2e/core/masonHome'
 
 interface ViewNode {
   id?: string
@@ -23,6 +24,9 @@ function required(name: string): string {
 }
 const wait = async (ms: number): Promise<void> => await new Promise(resolve => setTimeout(resolve, ms))
 async function main(): Promise<void> {
+  // The run's Mason homes, and this process's MASON_DAEMON_HOME the client
+  // reads, checked before the client loads: never ~/.mason.
+  requireInProcessMasonHome()
   const { Mason } = require(required('MASON_CLI_ROOT'))
   const platform = required('FOCUS_PLATFORM')
   const appId = process.env.FOCUS_APP ?? 'app.teamstation.cameraman'

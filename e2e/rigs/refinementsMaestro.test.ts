@@ -7,6 +7,7 @@ import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 
 import { HUB_LEASE_SEC, HUB_RENEW_MS } from '../core/maestro'
+import { withFakeMasonHomes } from '../core/masonHomeFakes'
 import { inRun } from '../core/runScope'
 import { UNDER_RUNNER } from '../core/settings'
 import { maestro, navigationDaemonName } from './refinementsMaestro'
@@ -31,6 +32,8 @@ function standInClient(dir: string): string {
 }
 
 describe('legacy navigation device routing', () => {
+  // The run's Mason homes, as the runner hands them: never ~/.mason.
+  withFakeMasonHomes()
   let dir: string
   let original: NodeJS.ProcessEnv
   let calls: unknown[][]

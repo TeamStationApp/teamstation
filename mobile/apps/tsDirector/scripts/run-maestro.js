@@ -14,6 +14,7 @@ const { spawnSync } = require('node:child_process')
 const fs = require('node:fs')
 const path = require('node:path')
 
+const { masonChildEnv } = require('../../../../e2e/core/masonHome.cjs')
 const { resolveDevice } = require('./deviceTarget')
 
 const ROOT = path.resolve(__dirname, '..')
@@ -151,6 +152,9 @@ function main() {
     throw new Error('MASON_CLI_BIN is not set: run under the devops runner (npm run e2e -- run | exec)')
   }
   if (!fs.existsSync(RUNNER)) throw new Error(`mason not found at ${RUNNER} (MASON_CLI_BIN)`)
+  // The run's Mason homes, checked before anything starts (never ~/.mason). `mason test` drives
+  // the device here as a daemon does, through Xcode, so it keeps the real HOME.
+  const runnerEnv = masonChildEnv(process.env)
 
   const parsed = parseArgs(args)
   const useSimulator = parsed.useSimulator
@@ -206,7 +210,8 @@ function main() {
   const flush = () => {
     if (batch.length === 0) return
     const result = spawnSync(RUNNER, [...runnerArgs, 'test', ...batch], {
-      stdio: 'inherit'
+      stdio: 'inherit',
+      env: runnerEnv
     })
     status = result.status ?? 1
     batch = []
@@ -228,7 +233,7 @@ function main() {
           '--output',
           REPORT_DIR
         ],
-        { stdio: 'inherit' }
+        { stdio: 'inherit', env: runnerEnv }
       )
       status = result.status ?? 1
       continue

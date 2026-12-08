@@ -8,6 +8,7 @@ import assert from 'node:assert/strict'
 import { mkdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 
+import { requireInProcessMasonHome } from '../../../e2e/core/masonHome'
 import { hasNewFocusRequest } from '../../test/focusRequest'
 
 interface UiNode {
@@ -31,6 +32,9 @@ const wait = async (ms: number): Promise<void> => {
 }
 
 async function main(): Promise<void> {
+  // The run's Mason homes, and this process's MASON_DAEMON_HOME the client
+  // reads, checked before the client loads: never ~/.mason.
+  requireInProcessMasonHome()
   const { Mason } = require(required('MASON_CLI_ROOT'))
   const platform = required('FOCUS_PLATFORM')
   assert(platform === 'ios' || platform === 'android')

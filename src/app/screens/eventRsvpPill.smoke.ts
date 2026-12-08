@@ -4,6 +4,7 @@ import { writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
 
+import { requireInProcessMasonHome } from '../../../e2e/core/masonHome'
 import {
   pickerWheels,
   turnWheel,
@@ -27,6 +28,9 @@ async function main(): Promise<void> {
   const device = required('TEST_DEVICE')
   const appId = required('TEST_APP_ID')
   const artifacts = resolve(required('EVENT_INFO_ARTIFACTS'))
+  // The run's Mason homes, and this process's MASON_DAEMON_HOME the client
+  // reads, checked before the client loads: never ~/.mason.
+  requireInProcessMasonHome()
   const load = createRequire(
     join(resolve(required('MASON_CLI_ROOT')), 'package.json')
   )

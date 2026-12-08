@@ -11,7 +11,7 @@ import {
 } from '../../../../scripts/e2e/holdRelease/frames'
 import { measure } from '../../../../scripts/e2e/holdRelease/measure'
 import { TeamStationClient } from '../../../../src/common/api'
-import { runEnv } from '../../../core/runScope'
+import { masonChildEnv, masonClientEnv } from '../../../core/masonHome'
 import { requireMasonBin } from '../../../core/settings'
 import { defineE2e, type E2eContext } from '../../../core/spec'
 import { appLink, openInApp, setServer } from '../../../rigs/app/setServer'
@@ -191,7 +191,11 @@ export async function release(ctx: E2eContext): Promise<void> {
         const capture = spawn(
           requireMasonBin(),
           ['stream', '--device', udid, '--fps', '60', '-o', file],
-          { stdio: ['ignore', 'ignore', 'inherit'], env: runEnv() }
+          // A client command: HOME is the run's TS_E2E_MASON_HOME, never ~/.mason.
+          {
+            stdio: ['ignore', 'ignore', 'inherit'],
+            env: masonClientEnv()
+          }
         )
         const stopped = once(capture, 'close')
         try {
@@ -268,8 +272,8 @@ export async function release(ctx: E2eContext): Promise<void> {
               }),
               timeout: duration + 15000,
               stdio: ['pipe', 'inherit', 'inherit'],
-              // The gesture runner reaches the device through this run's Mason binary (MASON_CLI_BIN).
-              env: runEnv()
+              // The gesture runner reaches the device through this run's Mason binary (MASON_CLI_BIN), with its homes.
+              env: masonChildEnv()
             })
           } else {
             const result = await device.run([

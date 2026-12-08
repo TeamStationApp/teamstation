@@ -22,7 +22,7 @@ import { join } from 'node:path'
 
 import puppeteer, { type Browser, type Page } from 'puppeteer'
 
-import { runEnv } from '../core/runScope'
+import { masonChildEnv } from '../core/masonHome'
 import {
   requireHanded,
   requireMasonBin,
@@ -86,7 +86,10 @@ export async function maestro(): Promise<MaestroDaemon> {
   const name = requireHanded('MASON_DAEMON')
   const bin = requireMasonBin()
   console.log(
-    execFileSync(bin, ['daemon', 'ps'], { encoding: 'utf8', env: runEnv() })
+    execFileSync(bin, ['daemon', 'ps'], {
+      encoding: 'utf8',
+      env: masonChildEnv()
+    })
   )
   const root = requireMasonRoot()
   const { Mason } = createRequire(join(root, 'package.json'))(

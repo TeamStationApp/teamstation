@@ -50,6 +50,8 @@ import { createRequire } from 'node:module'
 import path from 'node:path'
 import { promisify } from 'node:util'
 
+import { requireInProcessMasonHome } from '../../../e2e/core/masonHome'
+
 const run = promisify(execFile)
 
 interface Bounds {
@@ -277,6 +279,9 @@ async function loudest(file: string): Promise<number> {
 }
 
 async function main(): Promise<void> {
+  // The run's Mason homes, and this process's MASON_DAEMON_HOME the client
+  // reads, checked before the client loads: never ~/.mason.
+  requireInProcessMasonHome()
   const requireClient = createRequire(path.join(clientRoot, 'package.json'))
   const { Mason } = requireClient('./dist/cjs/index.js') as {
     Mason: {

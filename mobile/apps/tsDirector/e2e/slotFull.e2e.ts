@@ -9,6 +9,7 @@ import {
   maestroBin,
   maestroClient
 } from '../../../test/maestroD'
+import { masonChildEnv } from '../../../../e2e/core/masonHome'
 
 /**
  * Director's Stream on a TeamStation game with no camera place free: the
@@ -475,7 +476,7 @@ async function main(): Promise<void> {
   assert.equal(streams().length, 0, 'the game starts with no cameras')
 
   const bin = maestroBin()
-  console.log(execFileSync(bin, ['daemon', 'ps'], { encoding: 'utf8' }).trim())
+  console.log(execFileSync(bin, ['daemon', 'ps'], { encoding: 'utf8', env: masonChildEnv() }).trim())
   const { Mason } = maestroClient()
   const connection = await Mason.connect({ name: daemon, bin })
   const m = (await connection.attach({

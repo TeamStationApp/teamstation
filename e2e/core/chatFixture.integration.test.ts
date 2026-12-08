@@ -7,6 +7,9 @@ import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 
 import { chatFixtureEnv } from './chatFixture'
+import { fakeMasonHomes, withFakeMasonHomes } from './masonHomeFakes'
+import { BlockedError } from './result'
+import { inRun } from './runScope'
 
 /**
  * A checkout whose producer writes the Mason client root it was handed into
@@ -26,7 +29,14 @@ if (arg('--scenario') === 'fails') {
   writeFileSync(join(out, 'prepare-error.txt'), 'the seed refused\\nmore')
   process.exit(1)
 }
-writeFileSync(join(out, 'env.sh'), "export CHAT_ROOT='" + (process.env.MASON_CLI_ROOT ?? 'none') + "'\\n")
+const line = (name: string, value: string | undefined): string => "export " + name + "='" + (value ?? 'none') + "'\\n"
+writeFileSync(
+  join(out, 'env.sh'),
+  line('CHAT_ROOT', process.env.MASON_CLI_ROOT) +
+    line('CHAT_DAEMON_HOME', process.env.MASON_DAEMON_HOME) +
+    line('CHAT_CONFIG', process.env.MASON_CONFIG) +
+    line('CHAT_CLIENT_HOME', process.env.TS_E2E_MASON_HOME)
+)
 console.log(join(out, 'env.sh'))
 `
   )
@@ -46,6 +56,8 @@ console.log(join(out, 'env.sh'))
 }
 
 describe('the chat recovery producer under Mason', function () {
+  // The run's Mason homes, as the runner hands them: never ~/.mason.
+  const masonHomes = withFakeMasonHomes()
   this.timeout(60_000)
   const stack = {
     databaseUrl: 'postgres://example.test/TeamStation_x',
@@ -78,9 +90,14 @@ describe('the chat recovery producer under Mason', function () {
     process.env.E2E_LOCAL_SETTINGS = stray
     process.env.MASON_CLI_ROOT = '/runner/mason-cli'
     const name = `mason-${process.pid}-${Date.now()}`
+    const homes = {
+      CHAT_DAEMON_HOME: masonHomes.MASON_DAEMON_HOME,
+      CHAT_CONFIG: masonHomes.MASON_CONFIG,
+      CHAT_CLIENT_HOME: masonHomes.TS_E2E_MASON_HOME
+    }
     expect(
       await chatFixtureEnv(cwd, name, { runner: 'web', scenario: 'one' }, stack)
-    ).deep.equals({ CHAT_ROOT: '/runner/mason-cli' })
+    ).deep.equals({ CHAT_ROOT: '/runner/mason-cli', ...homes })
     delete process.env.MASON_CLI_ROOT
     expect(
       await chatFixtureEnv(
@@ -89,7 +106,43 @@ describe('the chat recovery producer under Mason', function () {
         { runner: 'web', scenario: 'two', surface: 'ios' },
         stack
       )
-    ).deep.equals({ CHAT_ROOT: 'none' })
+    ).deep.equals({ CHAT_ROOT: 'none', ...homes })
+  })
+
+  it("hands the producer the run's own Mason homes, and never starts it without them", async function () {
+    const cwd = standInCheckout()
+    const name = `mason-homes-${process.pid}-${Date.now()}`
+    const own = fakeMasonHomes(join(cwd, 'run'))
+    const seen = await inRun(
+      { env: { ...own } },
+      async () =>
+        await chatFixtureEnv(
+          cwd,
+          name,
+          { runner: 'web', scenario: 'three' },
+          stack
+        )
+    )
+    expect(seen).deep.include({
+      CHAT_DAEMON_HOME: own.MASON_DAEMON_HOME,
+      CHAT_CONFIG: own.MASON_CONFIG,
+      CHAT_CLIENT_HOME: own.TS_E2E_MASON_HOME
+    })
+    const error = await inRun(
+      { env: { TS_E2E_MASON_HOME: null } },
+      async () =>
+        await chatFixtureEnv(
+          cwd,
+          name,
+          { runner: 'web', scenario: 'four' },
+          stack
+        )
+    ).then(
+      () => undefined,
+      (caught: unknown) => caught
+    )
+    expect(error).instanceOf(BlockedError)
+    expect(String(error)).includes('TS_E2E_MASON_HOME is not set')
   })
 
   it("says only that the producer failed, with its error file's first line", async function () {
