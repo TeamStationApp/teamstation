@@ -17,6 +17,7 @@ import {
   startFaultProxy,
   watchLoggedRequest
 } from './proxy'
+import { FAIL_MESSAGE, RequestRules } from './requestRules'
 
 describe('the fault proxy', function () {
   it('closes both sides of an upgraded connection when it closes', async function () {
@@ -307,4 +308,370 @@ describe("the fault proxy's request log", function () {
       'analytics POST /api/v1/analytics/events 204 3ms at 1970-01-01T00:00:01.050Z'
     ])
   })
+})
+
+describe("the fault proxy's request rules", function () {
+  const SEND = '/api/v1/chat/conversations/cnv_1/messages'
+
+  /**
+   * An upstream that answers `/api/v1/auth/me` per bearer token after 50 ms,
+   * echoes every other request's method, path and body, and takes socket
+   * upgrades, keeping what each sent.
+   */
+  async function upstream(): Promise<{
+    port: number
+    requests: Array<{ method: string; url: string; body: string }>
+    upgrades: Array<{ url: string; auth?: string; data: string }>
+    close: () => void
+  }> {
+    const requests: Array<{ method: string; url: string; body: string }> = []
+    const upgrades: Array<{ url: string; auth?: string; data: string }> = []
+    const api = createServer((req, res) => {
+      if (req.url === '/api/v1/auth/me') {
+        const token = /^Bearer (\w+)$/.exec(
+          req.headers.authorization ?? ''
+        )?.[1]
+        setTimeout(() => {
+          if (token == null) {
+            res.writeHead(401)
+            res.end()
+            return
+          }
+          res.writeHead(200, { 'content-type': 'application/json' })
+          res.end(JSON.stringify({ id: `usr_${token}` }))
+        }, 50)
+        return
+      }
+      const chunks: Buffer[] = []
+      req.on('data', (chunk: Buffer) => chunks.push(chunk))
+      req.on('end', () => {
+        const body = Buffer.concat(chunks).toString()
+        requests.push({ method: req.method ?? '', url: req.url ?? '', body })
+        res.writeHead(201, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({ echoed: body }))
+      })
+    })
+    api.on('upgrade', (req, socket: Socket, head: Buffer) => {
+      const row = {
+        url: req.url ?? '',
+        ...(req.headers.authorization == null
+          ? {}
+          : { auth: req.headers.authorization }),
+        data: String(head)
+      }
+      upgrades.push(row)
+      socket.on('data', chunk => {
+        row.data += String(chunk)
+      })
+      socket.write(
+        'HTTP/1.1 101 Switching Protocols\r\nUpgrade: test\r\nConnection: Upgrade\r\n\r\n'
+      )
+    })
+    await new Promise<void>(resolve => api.listen(0, '127.0.0.1', resolve))
+    return {
+      port: (api.address() as AddressInfo).port,
+      requests,
+      upgrades,
+      close: () => {
+        api.closeAllConnections()
+        api.close()
+      }
+    }
+  }
+
+  /** Asks for a socket upgrade; what the client read until the proxy closed it or 101 came. */
+  async function upgrade(
+    port: number,
+    token?: string,
+    after?: string
+  ): Promise<{ text: string; closed: boolean; client: Socket }> {
+    const client = connect(port, '127.0.0.1')
+    await new Promise<void>(resolve => client.once('connect', resolve))
+    const auth = token == null ? '' : `Authorization: Bearer ${token}\r\n`
+    client.write(
+      `GET /socket HTTP/1.1\r\nHost: x\r\n${auth}Upgrade: test\r\nConnection: Upgrade\r\n\r\n${after ?? ''}`
+    )
+    let text = ''
+    const closed = await new Promise<boolean>(resolve => {
+      client.on('data', data => {
+        text += String(data)
+        if (text.includes('101')) resolve(false)
+      })
+      client.once('close', () => {
+        resolve(true)
+      })
+    })
+    return { text, closed, client }
+  }
+
+  const waitFor = async (check: () => boolean): Promise<void> => {
+    for (let i = 0; i < 100 && !check(); i++)
+      await new Promise(resolve => setTimeout(resolve, 10))
+  }
+
+  it('answers a claimed request by its action, and forwards an unclaimed one unchanged', async function () {
+    const api = await upstream()
+    const rules = new RequestRules()
+    const proxy = await startFaultProxy({
+      target: `http://127.0.0.1:${api.port}`,
+      rules
+    })
+    try {
+      rules.install({ class: 'send', action: 'fail', times: 1 })
+      rules.install({
+        class: 'send',
+        action: 'fail',
+        person: 'usr_a',
+        code: 'forbidden',
+        status: 403
+      })
+      const failed = await fetch(`${proxy.url}${SEND}`, {
+        method: 'POST',
+        body: 'one'
+      })
+      expect([failed.status, await failed.json()]).deep.equals([
+        503,
+        { code: 'internal', message: FAIL_MESSAGE }
+      ])
+      const asA = await fetch(`${proxy.url}${SEND}`, {
+        method: 'POST',
+        body: 'two',
+        headers: { authorization: 'Bearer a' }
+      })
+      expect(asA.status).equals(403)
+      const asB = await fetch(`${proxy.url}${SEND}?x=1`, {
+        method: 'POST',
+        body: 'three',
+        headers: { authorization: 'Bearer b' }
+      })
+      expect([asB.status, await asB.json()]).deep.equals([
+        201,
+        { echoed: 'three' }
+      ])
+      const other = await fetch(`${proxy.url}/api/v1/teams`)
+      expect(other.status).equals(201)
+      expect(api.requests).deep.equals([
+        { method: 'POST', url: `${SEND}?x=1`, body: 'three' },
+        { method: 'GET', url: '/api/v1/teams', body: '' }
+      ])
+    } finally {
+      await proxy.close()
+      api.close()
+    }
+  }).timeout(10000)
+
+  it('leaves a request whose client closes while its person is looked up', async function () {
+    const api = await upstream()
+    const rules = new RequestRules()
+    const proxy = await startFaultProxy({
+      target: `http://127.0.0.1:${api.port}`,
+      rules
+    })
+    try {
+      rules.install({ class: 'send', action: 'fail', person: 'usr_a' })
+      const gone = new AbortController()
+      const asked = fetch(`${proxy.url}${SEND}`, {
+        method: 'POST',
+        body: 'x',
+        headers: { authorization: 'Bearer a' },
+        signal: gone.signal
+      }).catch(() => null)
+      await new Promise(resolve => setTimeout(resolve, 15))
+      gone.abort()
+      await asked
+      await new Promise(resolve => setTimeout(resolve, 100))
+      expect(rules.list()[0].matched).equals(0)
+      expect(api.requests).deep.equals([])
+    } finally {
+      await proxy.close()
+      api.close()
+    }
+  }).timeout(10000)
+
+  it('runs the rules after a gate and before the delay, and on what a gate lets through', async function () {
+    const api = await upstream()
+    const rules = new RequestRules()
+    const order: string[] = []
+    let resumeHeld: (() => void) | undefined
+    const proxy = await startFaultProxy({
+      target: `http://127.0.0.1:${api.port}`,
+      rules,
+      gate: (req, _res, resume) => {
+        order.push(`gate ${req.url}`)
+        if (!String(req.url).includes('gated')) return false
+        resumeHeld = resume
+        return true
+      },
+      delay: path => {
+        order.push(`delay ${path}`)
+        return 1
+      }
+    })
+    try {
+      rules.install({ class: 'history', action: 'empty' })
+      const plain = await fetch(
+        `${proxy.url}/api/v1/chat/conversations/cnv_1/messages`
+      )
+      expect(await plain.json()).deep.equals([])
+      const gated = fetch(
+        `${proxy.url}/api/v1/chat/conversations/cnv_1/messages?gated=1`
+      )
+      await waitFor(() => resumeHeld != null)
+      resumeHeld!()
+      expect(await (await gated).json()).deep.equals([])
+      const team = await fetch(`${proxy.url}/api/v1/teams`)
+      expect(team.status).equals(201)
+      // The empty answers never reached the delay; the forwarded one did.
+      expect(order).deep.equals([
+        'gate /api/v1/chat/conversations/cnv_1/messages',
+        'gate /api/v1/chat/conversations/cnv_1/messages?gated=1',
+        'gate /api/v1/teams',
+        'delay /api/v1/teams'
+      ])
+      expect(rules.list()[0].matched).equals(2)
+    } finally {
+      await proxy.close()
+      api.close()
+    }
+  }).timeout(10000)
+
+  it('refuses a socket upgrade a rule fails, without asking the upstream', async function () {
+    const api = await upstream()
+    const rules = new RequestRules()
+    const proxy = await startFaultProxy({
+      target: `http://127.0.0.1:${api.port}`,
+      rules
+    })
+    const clients: Socket[] = []
+    try {
+      rules.install({ class: 'socket', action: 'fail', status: 503 })
+      const refused = await upgrade(proxy.port, 'a')
+      clients.push(refused.client)
+      expect(refused.closed).equals(true)
+      expect(refused.text.split('\r\n')[0]).equals(
+        'HTTP/1.1 503 Service Unavailable'
+      )
+      expect(refused.text).includes('connection: close')
+      expect(JSON.parse(refused.text.split('\r\n\r\n')[1])).deep.equals({
+        code: 'internal',
+        message: FAIL_MESSAGE
+      })
+      expect(api.upgrades).deep.equals([])
+    } finally {
+      for (const client of clients) client.destroy()
+      await proxy.close()
+      api.close()
+    }
+  }).timeout(10000)
+
+  it("refuses only the named person's upgrade, as often as times says", async function () {
+    const api = await upstream()
+    const rules = new RequestRules()
+    const proxy = await startFaultProxy({
+      target: `http://127.0.0.1:${api.port}`,
+      rules
+    })
+    const clients: Socket[] = []
+    try {
+      rules.install({
+        class: 'socket',
+        action: 'fail',
+        person: 'usr_a',
+        status: 503
+      })
+      const a = await upgrade(proxy.port, 'a')
+      const b = await upgrade(proxy.port, 'b')
+      const nobody = await upgrade(proxy.port)
+      clients.push(a.client, b.client, nobody.client)
+      expect([a.closed, a.text.split('\r\n')[0]]).deep.equals([
+        true,
+        'HTTP/1.1 503 Service Unavailable'
+      ])
+      expect([b.closed, nobody.closed]).deep.equals([false, false])
+      expect(b.text).includes('101')
+      expect(nobody.text).includes('101')
+      expect(api.upgrades.map(row => row.auth)).deep.equals([
+        'Bearer b',
+        undefined
+      ])
+      expect(rules.list()[0].matched).equals(1)
+
+      rules.clear()
+      rules.install({
+        class: 'socket',
+        action: 'fail',
+        person: 'usr_a',
+        times: 1
+      })
+      const first = await upgrade(proxy.port, 'a')
+      const second = await upgrade(proxy.port, 'a')
+      clients.push(first.client, second.client)
+      expect([first.closed, second.closed]).deep.equals([true, false])
+      expect(second.text).includes('101')
+    } finally {
+      for (const client of clients) client.destroy()
+      await proxy.close()
+      api.close()
+    }
+  }).timeout(10000)
+
+  it('sends the upstream the frames a client sent while it was looked up, unchanged', async function () {
+    const api = await upstream()
+    const rules = new RequestRules()
+    const proxy = await startFaultProxy({
+      target: `http://127.0.0.1:${api.port}`,
+      rules
+    })
+    let client: Socket | undefined
+    try {
+      rules.install({ class: 'socket', action: 'fail', person: 'usr_a' })
+      client = connect(proxy.port, '127.0.0.1')
+      await new Promise<void>(resolve => client!.once('connect', resolve))
+      let text = ''
+      client.on('data', data => {
+        text += String(data)
+      })
+      client.write(
+        'GET /socket HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer b\r\nUpgrade: test\r\nConnection: Upgrade\r\n\r\nearly'
+      )
+      // Sent while the 50 ms lookup is pending.
+      await new Promise(resolve => setTimeout(resolve, 15))
+      expect(api.upgrades).deep.equals([])
+      client.write('-mid')
+      await waitFor(() => text.includes('101'))
+      client.write('-later')
+      await waitFor(() => api.upgrades[0]?.data === 'early-mid-later')
+      expect(api.upgrades[0].data).equals('early-mid-later')
+    } finally {
+      client?.destroy()
+      await proxy.close()
+      api.close()
+    }
+  }).timeout(10000)
+
+  it('claims nothing and connects nothing for a client that closes while it is looked up', async function () {
+    const api = await upstream()
+    const rules = new RequestRules()
+    const proxy = await startFaultProxy({
+      target: `http://127.0.0.1:${api.port}`,
+      rules
+    })
+    try {
+      rules.install({ class: 'socket', action: 'fail', person: 'usr_a' })
+      const client = connect(proxy.port, '127.0.0.1')
+      await new Promise<void>(resolve => client.once('connect', resolve))
+      client.write(
+        'GET /socket HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer a\r\nUpgrade: test\r\nConnection: Upgrade\r\n\r\n'
+      )
+      await new Promise(resolve => setTimeout(resolve, 15))
+      client.end()
+      await new Promise(resolve => setTimeout(resolve, 150))
+      client.destroy()
+      expect(rules.list()[0].matched).equals(0)
+      expect(api.upgrades).deep.equals([])
+    } finally {
+      await proxy.close()
+      api.close()
+    }
+  }).timeout(10000)
 })
