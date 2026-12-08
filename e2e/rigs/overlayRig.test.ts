@@ -15,6 +15,8 @@ import {
   type BoardStack,
   boardStack,
   broadcast,
+  broadcastTogether,
+  type Camera,
   camera,
   clock,
   dashboard,
@@ -24,6 +26,7 @@ import {
   gridReady,
   gridState,
   iso,
+  MAX_GROUP,
   mediaAt,
   nameTexts,
   overrides,
@@ -194,6 +197,89 @@ describe('the board overlay rig', function () {
       { url: 'rtmp://x/live/k', stamped: true, duration: 10 }
     ])
     expect(await show.done()).equals(0)
+  })
+
+  it('broadcasts a group with one T0, each member with its own exit', async function () {
+    const asked: unknown[] = []
+    const polled: string[] = []
+    const stack = stackOf({
+      media: {
+        broadcastGroup: async (options: unknown) => {
+          asked.push(options)
+          return {
+            t0: 9,
+            lead: 4,
+            broadcasts: [
+              { id: 'b1', t0: 9, events: [], exit: null },
+              { id: 'b2', t0: 9, events: [], exit: null }
+            ]
+          }
+        },
+        broadcastStatus: async (id: string) => {
+          polled.push(id)
+          return { events: [], exit: id === 'b1' ? 0 : 3 }
+        }
+      } as any
+    })
+    const cam = (key: string): Camera => ({
+      gameId: 'g',
+      streamId: key,
+      videoId: `v${key}`,
+      url: `rtmp://x/live/${key}`
+    })
+    const shows = await broadcastTogether(
+      stack,
+      [
+        { into: cam('a'), options: { duration: 10, lead: 4 } },
+        { into: cam('b'), options: { stamped: true, duration: 20 } }
+      ],
+      1
+    )
+    expect(asked).deep.equals([
+      [
+        { url: 'rtmp://x/live/a', duration: 10, lead: 4 },
+        { url: 'rtmp://x/live/b', stamped: true, duration: 20 }
+      ]
+    ])
+    expect(shows.map(show => [show.id, show.t0])).deep.equals([
+      ['b1', 9],
+      ['b2', 9]
+    ])
+    expect(await shows[1].done()).equals(3)
+    expect(await shows[0].done()).equals(0)
+    expect(polled).deep.equals(['b2', 'b1'])
+  })
+
+  it('refuses a group the stack would not take, before asking it', async function () {
+    let asked = 0
+    const stack = stackOf({
+      media: {
+        broadcastGroup: async () => {
+          asked++
+          return { t0: 0, lead: 0, broadcasts: [] }
+        }
+      } as any
+    })
+    const member = {
+      into: { gameId: 'g', streamId: 's', videoId: 'v', url: 'rtmp://x/k' },
+      options: { duration: 10 }
+    }
+    for (const count of [MAX_GROUP + 1, 0]) {
+      let failed = ''
+      try {
+        await broadcastTogether(
+          stack,
+          Array.from({ length: count }, () => member)
+        )
+      } catch (error) {
+        failed = String(error)
+      }
+      expect(failed).contains(
+        `a broadcast group is 1 to 16 cameras (the stack's MAX_GROUP), not ${count}`
+      )
+    }
+    expect(MAX_GROUP).equals(16)
+    expect(asked).equals(0)
   })
 
   it('waits for a recording, and gives up on one never packed up', async function () {
