@@ -358,7 +358,8 @@ function takeBackRunsPast(ctx: Ctx, over: number): void {
   }
   countRbi(play)
   line(ctx).teams[battingSide(ctx.state)].runs -= trailing.length
-  ctx.out.push({ type: 'runsTakenBack', runs: trailing.length })
+  if (trailing.length > 0)
+    ctx.out.push({ type: 'runsTakenBack', runs: trailing.length })
 }
 
 /**
@@ -570,7 +571,12 @@ function filePlay(ctx: Ctx): void {
   })
 }
 
-/** Files the calls already made while a result is still waiting on the scorer. */
+/**
+ * Files the calls already made while a result is still waiting on the scorer.
+ * A run held for a lead runner still headed home settles the run limit now:
+ * that runner never crosses, so nobody is left headed home, the runs past the
+ * limit are taken back from the trailing runners, and the half ends at it.
+ */
 function filePartialResult(ctx: Ctx): void {
   const pending = ctx.state.pending!
   current(ctx).source.teamstation.partialResult = true
@@ -581,6 +587,10 @@ function filePartialResult(ctx: Ctx): void {
     if (batter?.decision === 'pending') setBase(ctx, batter.playerId, 0)
   }
   fileChoiceMovements(ctx)
+  if (leadStillHome(ctx)) {
+    ctx.state.homeQueue = []
+    settleRunLimit(ctx)
+  }
   filePlay(ctx)
 }
 
