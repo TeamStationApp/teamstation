@@ -373,9 +373,13 @@ async function draftSurvivesRecovery(ctx: HarnessContext): Promise<void> {
       before.unread,
       'Old history caused a new unread indication'
     )
-  } finally {
-    await faults.control(['clear'])
+  } catch (error) {
+    // The body's own failure is the one reported; the harness deletes any
+    // rule this clear could not.
+    await faults.control(['clear']).catch(() => undefined)
+    throw error
   }
+  await faults.control(['clear'])
   assert.equal(await posts(client, dm.id), all.length)
   assert.equal((await client.chatEpochs(dm.id, 0)).epochs.length, 2)
 }
@@ -411,9 +415,13 @@ async function outageThenRecovery(
     await faults.control(['clear'])
     await r.send(holderTwo, during)
     await r.close(holderTwo)
-  } finally {
-    await faults.control(['clear'])
+  } catch (error) {
+    // The body's own failure is the one reported; the harness deletes any
+    // rule this clear could not.
+    await faults.control(['clear']).catch(() => undefined)
+    throw error
   }
+  await faults.control(['clear'])
 }
 
 /** A history outage shows its retry, and a current send still succeeds (legacy E7). */
@@ -562,9 +570,13 @@ async function concurrentFreshPublications(ctx: HarnessContext): Promise<void> {
       historyRecovered: true,
       plaintextLogged: false
     })
-  } finally {
-    await faults.control(['clear'])
+  } catch (error) {
+    // The body's own failure is the one reported; the harness deletes any
+    // rule this clear could not.
+    await faults.control(['clear']).catch(() => undefined)
+    throw error
   }
+  await faults.control(['clear'])
 }
 
 export default defineHarness({
