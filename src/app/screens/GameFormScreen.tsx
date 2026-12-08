@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Pressable, Switch, Text, View } from 'react-native'
+import { ActivityIndicator, Pressable, Switch, Text, View } from 'react-native'
 
 import type { GameDivision, TeamStationClient } from '../../common/api'
 import type { EventType } from '../../common/eventInfo'
@@ -19,6 +19,7 @@ import { ListRow } from '../components/ListRow'
 import { useTitleHandoff } from '../components/useTitleHandoff'
 import { useLatestRequest } from '../hooks/useLatestRequest'
 import { offlineCreateFailure } from '../sync/useOffline'
+import { pillPadding } from '../theme/pill'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { type EventCreationRetry, EventDetailsForm } from './EventDetailsForm'
 import { FieldPickerScene } from './FieldPickerScene'
@@ -130,6 +131,10 @@ export function GameFormScreen({
     division: GameDivision['options'][number]
     notice: string
   }>()
+  /** A move from Counts in on its way: the division it goes to. */
+  const [moving, setMoving] = useState<string>()
+  /** Why the last move failed, shown beside where it was asked for. */
+  const [moveError, setMoveError] = useState('')
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
   const [error, setError] = useState('')
@@ -193,6 +198,7 @@ export function GameFormScreen({
       setLoaded(state)
       setCounts(division)
       setMovePrompt(undefined)
+      setMoveError('')
       if (state.game.divisionId != null) {
         const host = await client
           .group({ kind: 'division', id: state.game.divisionId })
@@ -377,6 +383,7 @@ export function GameFormScreen({
    * Moves the game to another of its teams' divisions: from Counts in,
    * reloading the form, whose version covers the division; from the swap
    * prompt, closing it with the swap's notice and where the game counts now.
+   * Its progress and its failure show where it was asked for.
    */
   const moveDivision = async (
     division: GameDivision['options'][number],
@@ -386,6 +393,8 @@ export function GameFormScreen({
     sending.current = true
     setBusy(true)
     setError('')
+    setMoveError('')
+    if (closing == null) setMoving(division.divisionId)
     try {
       await client.moveGameDivision(gameId, division.divisionId)
       if (!mounted.current) return
@@ -399,15 +408,26 @@ export function GameFormScreen({
         })
     } catch (caught) {
       if (mounted.current)
-        setError(
+        setMoveError(
           caught instanceof Error
             ? caught.message
             : 'The game could not move. Retry.'
         )
     } finally {
       sending.current = false
-      if (mounted.current) setBusy(false)
+      if (mounted.current) {
+        setBusy(false)
+        setMoving(undefined)
+      }
     }
+  }
+  /**
+   * Leaves the swap prompt without moving the game: the swap is saved, so
+   * the form closes with its notice, from Not now and from Cancel alike.
+   */
+  const keepDivision = (notice: string): void => {
+    if (gameId != null)
+      onSaved({ id: gameId, status: 'accepted', gameId, notice })
   }
   const submitGame = async (): Promise<void> => {
     if (draft == null || sending.current) return
@@ -524,13 +544,16 @@ export function GameFormScreen({
       </Screen>
     )
 
-  const inert = busy || !permitted
+  // A saved swap waits for its answer: only the prompt's buttons act.
+  const prompting = movePrompt != null
+  const inert = busy || !permitted || prompting
   // A scorekeeper who schedules neither team: the swap and Save only.
   const swapOnly =
     loaded != null && !loaded.canPropose && loaded.canSwap === true
   // A game scored outside TeamStation keeps its sides.
   const scoredElsewhere = loaded?.plays?.swap === 'scoredElsewhere'
-  const swapInert = busy || scoredElsewhere || (!permitted && !swapOnly)
+  const swapInert =
+    busy || prompting || scoredElsewhere || (!permitted && !swapOnly)
   // Asked for, and the draft still only swaps the sides: Save resets.
   const resetShown = resetAsked && onlySwapped()
   const replaceable = replaceableSides(draft, formMode, loaded)
@@ -541,9 +564,10 @@ export function GameFormScreen({
     counts.options[0].divisionId !== counts.options[1].divisionId
   const countsMovable = counts?.canMove === true && counts.movable
   const countsEditable =
-    countsMovable && !busy && movePrompt == null && untouched(draft)
+    countsMovable && !busy && !prompting && untouched(draft)
+  // The swap prompt asks for itself while it is open.
   const countsHint =
-    counts?.canMove !== true
+    counts?.canMove !== true || prompting
       ? undefined
       : !counts.movable
         ? 'Counts in can change only before the first pitch.'
@@ -681,47 +705,66 @@ export function GameFormScreen({
                 <Text style={styles.swapLabel}>Swap home and away</Text>
               </Pressable>
               {countsShown && (
-                <View style={styles.counts}>
-                  <Text style={styles.countsLabel}>Counts in</Text>
-                  <View style={styles.choices}>
-                    {counts.options.map(option => {
-                      const chosen = option.divisionId === counts.divisionId
-                      return (
-                        <Pressable
-                          key={option.divisionId}
-                          accessibilityRole="radio"
-                          accessibilityLabel={`Counts in ${option.name}`}
-                          accessibilityState={{
-                            selected: chosen,
-                            disabled: !countsEditable
-                          }}
-                          // react-native-web renders no `aria-checked` from
-                          // the state above.
-                          aria-checked={chosen}
-                          disabled={!countsEditable}
-                          onPress={() => {
-                            if (!chosen)
-                              moveDivision(option).catch(() => undefined)
-                          }}
-                          style={({ pressed }) => [
-                            styles.choice,
-                            chosen && styles.chosen,
-                            pressed && styles.pressed,
-                            !countsEditable && styles.inert
-                          ]}
-                        >
-                          <Text
-                            style={[
-                              styles.choiceLabel,
-                              chosen && styles.chosenLabel
+                <View testID="counts-in" style={styles.counts}>
+                  <Text style={styles.countsLabel}>COUNTS IN</Text>
+                  <View style={styles.choicesRow}>
+                    {/* PlayerForm's radio pill: one filled capsule. */}
+                    <View
+                      accessibilityRole="radiogroup"
+                      accessibilityLabel="Counts in"
+                      style={[styles.choices, !countsEditable && styles.inert]}
+                    >
+                      {counts.options.map(option => {
+                        const chosen = option.divisionId === counts.divisionId
+                        return (
+                          <Pressable
+                            key={option.divisionId}
+                            accessibilityRole="radio"
+                            accessibilityLabel={`Counts in ${option.name}`}
+                            accessibilityState={{
+                              checked: chosen,
+                              disabled: !countsEditable
+                            }}
+                            // react-native-web renders no `aria-checked` from
+                            // the state above.
+                            aria-checked={chosen}
+                            disabled={!countsEditable}
+                            onPress={() => {
+                              if (!chosen)
+                                moveDivision(option).catch(() => undefined)
+                            }}
+                            style={({ pressed }) => [
+                              styles.choice,
+                              chosen
+                                ? styles.chosen
+                                : pressed && styles.choicePressed
                             ]}
                           >
-                            {option.name}
-                          </Text>
-                        </Pressable>
-                      )
-                    })}
+                            <Text
+                              numberOfLines={1}
+                              style={[
+                                styles.choiceLabel,
+                                chosen && styles.chosenLabel
+                              ]}
+                            >
+                              {option.name}
+                            </Text>
+                          </Pressable>
+                        )
+                      })}
+                    </View>
+                    {moving != null && (
+                      <ActivityIndicator
+                        accessibilityLabel="Moving the game"
+                        color={theme.activeColor}
+                      />
+                    )}
                   </View>
+                  {!prompting && moveError !== '' && (
+                    <Text accessibilityRole="alert" style={styles.error}>
+                      {moveError}
+                    </Text>
+                  )}
                   {countsHint != null && (
                     <Text style={styles.hint}>{countsHint}</Text>
                   )}
@@ -911,9 +954,16 @@ export function GameFormScreen({
             )}
             {movePrompt != null && (
               <Card style={styles.card}>
-                <Text style={styles.hint}>
+                {/* useConfirmedAction's shape: a titled question, its
+                    error above the action, and a quiet way out. */}
+                <Text style={styles.section}>
                   Move this game to {movePrompt.team}'s division too?
                 </Text>
+                {moveError !== '' && (
+                  <Text accessibilityRole="alert" style={styles.error}>
+                    {moveError}
+                  </Text>
+                )}
                 <Button
                   label={`Move to ${movePrompt.division.name}`}
                   busy={busy}
@@ -923,18 +973,11 @@ export function GameFormScreen({
                     )
                   }}
                 />
-                <Button
+                <CancelAction
                   label="Not now"
-                  kind="secondary"
                   disabled={busy}
                   onPress={() => {
-                    if (gameId != null)
-                      onSaved({
-                        id: gameId,
-                        status: 'accepted',
-                        gameId,
-                        notice: movePrompt.notice
-                      })
+                    keepDivision(movePrompt.notice)
                   }}
                 />
               </Card>
@@ -942,18 +985,28 @@ export function GameFormScreen({
             <Button
               label={resetShown ? 'Reset and Swap' : 'Save'}
               block
-              busy={busy}
+              // A move from Counts in spins beside Counts in, not here.
+              busy={busy && moving == null}
               color={resetShown ? theme.dangerColor : theme.successColor}
               disabled={
                 (!permitted && !(swapOnly && onlySwapped())) ||
                 problem != null ||
-                movePrompt != null
+                prompting ||
+                moving != null
               }
               onPress={() => {
                 submitGame().catch(() => undefined)
               }}
             />
-            <CancelAction label="Cancel" disabled={busy} onPress={onCancel} />
+            <CancelAction
+              label="Cancel"
+              disabled={busy}
+              onPress={() => {
+                // The swap is saved: Cancel answers the prompt as Not now.
+                if (movePrompt != null) keepDivision(movePrompt.notice)
+                else onCancel()
+              }}
+            />
             {loaded?.canPropose === true &&
               loaded.withdrawTeamIds.map(id => (
                 <Button
@@ -962,7 +1015,7 @@ export function GameFormScreen({
                   kind="text"
                   small
                   textColor={theme.dangerColor}
-                  disabled={busy}
+                  disabled={busy || prompting}
                   onPress={() => {
                     setConfirmation(id)
                   }}
@@ -1107,28 +1160,41 @@ const getStyles = cacheStyles((theme: Theme) => ({
     letterSpacing: 0.5,
     color: theme.primaryTextColor
   },
-  choices: { flexDirection: 'row', flexWrap: 'wrap', gap: theme.rem(0.5) },
-  choice: {
+  choicesRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.rem(0.5)
+  },
+  // PlayerForm's Bats and Throws capsule: a 40-point track, 36-point
+  // choices sharing it, on one line.
+  choices: {
+    flexDirection: 'row',
+    flexGrow: 1,
+    flexShrink: 1,
+    maxWidth: theme.rem(27),
     minHeight: theme.rem(2.5),
-    paddingHorizontal: theme.rem(1),
-    borderRadius: theme.rem(1.25),
-    borderWidth: 1,
-    borderColor: theme.defaultBorderColor,
-    justifyContent: 'center'
+    padding: 2,
+    borderRadius: theme.radiusPill,
+    backgroundColor: theme.pillBackground
   },
-  chosen: {
-    borderColor: theme.activeColor,
-    backgroundColor: theme.pillActiveBackground
+  choice: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: theme.rem(2.25),
+    paddingHorizontal: pillPadding(theme.rem(2.25)),
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: theme.radiusPill
   },
+  chosen: { backgroundColor: theme.pillActiveBackground },
+  choicePressed: { backgroundColor: theme.pillPressedBackground },
   choiceLabel: {
-    fontSize: theme.rem(1),
-    color: theme.primaryTextColor,
-    fontFamily: theme.regularTextFont
+    maxWidth: '100%',
+    fontSize: theme.rem(0.875),
+    color: theme.pillTextColor,
+    fontFamily: theme.semiBoldTextFont
   },
-  chosenLabel: {
-    fontFamily: theme.semiBoldTextFont,
-    color: theme.pillActiveTextColor
-  },
+  chosenLabel: { color: theme.pillActiveTextColor },
   pressed: { backgroundColor: theme.highlightRowActiveBackground },
   inert: { opacity: 0.5 },
   switchRow: {
