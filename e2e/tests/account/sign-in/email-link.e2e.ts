@@ -107,8 +107,15 @@ export default defineHarness({
       const player = world.accounts.player
       const { m, appId } = await signedOutApp(ctx)
       await typeIntoField(m, EMAIL_FIELD, player.email)
-      await m.hideKeyboard()
-      await m.tapOn({ text: 'Send me a sign-in code' })
+      if (ctx.surface === 'ios-app') {
+        // The field's Return sends the code (its onSubmitEditing): hiding
+        // the iOS keyboard first can leave the button under it or tap
+        // nothing, so the form is submitted where the typing ended.
+        await m.pressKey({ key: 'Enter' })
+      } else {
+        await m.hideKeyboard()
+        await m.tapOn({ text: 'Send me a sign-in code' })
+      }
       await m.extendedWaitUntil({ visible: { text: '123456' }, timeout: 30000 })
       // The only mail the world's fresh address gets: its sign-in mail.
       const mail = await ctx.mail(player.email, '@')
