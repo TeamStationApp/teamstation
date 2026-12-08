@@ -6,25 +6,37 @@ import { expect } from 'chai'
 import { after, afterEach, before, describe, it } from 'mocha'
 import { WebSocketServer } from 'ws'
 
+import type { BoardStep } from '../../src/common/api'
+import { BlockedError } from '../core/result'
 import {
   angleTiles,
   ask,
   BASELINE_PREDATES_USER_IDS,
+  blockIfStarved,
   boardBrowser,
   boardInStep,
   type BoardStack,
   boardStack,
   broadcast,
+  broadcastTogether,
+  cadence,
+  type Camera,
   camera,
+  changeChecks,
   clock,
   dashboard,
   DEFAULT_SEGMENT_SECONDS,
+  earlyFrames,
   endCamera,
+  type Frame,
   frameLogger,
   gridReady,
   gridState,
   iso,
+  MAC_CHROME_FRAME_RATE_GAP,
+  MAX_GROUP,
   mediaAt,
+  MIN_PAGE_FPS,
   nameTexts,
   overrides,
   parkedBeforeUserIds,
@@ -38,6 +50,8 @@ import {
   seekReads,
   segmentMs,
   sizeOf,
+  starvedLog,
+  starvedPage,
   until,
   videoTimeline
 } from './overlayRig'
@@ -94,6 +108,191 @@ function stackOf(overrides: Partial<BoardStack> = {}): BoardStack {
     ...overrides
   }
 }
+
+describe('a starved page', function () {
+  const log = (count: number, everyMs: number): Frame[] =>
+    Array.from({ length: count }, (_, i) => ({
+      now: 1_000_000 + i * everyMs,
+      wall: null,
+      at: null,
+      mediaSec: i / 30
+    }))
+
+  /** Frame times `everyMs` apart, with a stall of `stallMs` after frame `at`. */
+  const times = (
+    count: number,
+    everyMs: number,
+    stall?: { at: number; stallMs: number }
+  ): number[] =>
+    Array.from(
+      { length: count },
+      (_, i) =>
+        i * everyMs + (stall != null && i > stall.at ? stall.stallMs : 0)
+    )
+
+  it('judges a page recorded at 20 fps or more', function () {
+    expect(MIN_PAGE_FPS).equals(20)
+    expect(MAC_CHROME_FRAME_RATE_GAP).equals('mason-gap:mac-chrome-frame-rate')
+    expect(
+      starvedPage('page recording (f1-grid)', times(1788, 1000 / 30))
+    ).equals(null)
+    expect(starvedPage('page recording (f1-grid)', times(1200, 50))).equals(
+      null
+    )
+  })
+
+  it('names the rate of a page recorded under 20 fps', function () {
+    expect(starvedPage('page recording (f1-grid)', times(3101, 125))).equals(
+      "mason-gap:mac-chrome-frame-rate: not measured: the Mac's page recording (f1-grid) ran at 8.0 fps (median 125 ms between its 3101 frames, under 20)"
+    )
+  })
+
+  it('leaves an app stall to the row: a 30 fps picture frozen for 25 s of 60 s is not starved', function () {
+    // Count over span would say 17.5 fps; the cadence where frames come is 30.
+    const stalled = times(1050, 1000 / 30, { at: 500, stallMs: 25_000 })
+    expect(cadence(stalled)?.fps).closeTo(30, 0.01)
+    expect(starvedPage('page (live grid)', stalled)).equals(null)
+    // A throttled page stays starved, stall or not.
+    expect(
+      starvedPage(
+        'page (live grid)',
+        times(200, 1000 / 7, { at: 100, stallMs: 5000 })
+      )
+    ).match(/ran at 7\.0 fps/)
+  })
+
+  it("leaves a recording with too few frames to the row's own checks", function () {
+    expect(starvedPage('page recording', [5])).equals(null)
+    expect(starvedPage('page recording', [])).equals(null)
+    expect(cadence([])).equals(null)
+    // Two frames at one instant: no gap to call slow.
+    expect(starvedPage('page recording', [5, 5])).equals(null)
+    // The median of an even count is the mean of its middle two gaps.
+    expect(cadence([0, 10, 30, 60, 100])?.medianGapMs).equals(25)
+  })
+
+  it('times a frame log by the page clock', function () {
+    expect(starvedLog('page (live grid)', log(301, 1000 / 30))).equals(null)
+    expect(starvedLog('page (live grid)', log(61, 1000 / 7))).equals(
+      "mason-gap:mac-chrome-frame-rate: not measured: the Mac's page (live grid) ran at 7.0 fps (median 143 ms between its 61 frames, under 20)"
+    )
+    expect(starvedLog('page (live grid)', log(1, 100))).equals(null)
+    expect(starvedLog('page (live grid)', [])).equals(null)
+  })
+
+  it('blocks on every starved reason and on none when all are judged', function () {
+    expect(() => {
+      blockIfStarved([], null, null)
+    }).not.to.throw()
+    expect(() => {
+      blockIfStarved([], 'a', null, 'b')
+    })
+      .to.throw(BlockedError)
+      .with.property('message', 'a; b')
+  })
+
+  it('fails an early change on a starved page rather than blocking it', function () {
+    const starved = starvedPage('page recording (f1-grid)', times(3101, 125))
+    expect(starved).match(/^mason-gap:mac-chrome-frame-rate: /)
+    const stepAt = 1_000_000
+    // display-lag: an unstamped board that changed 5 s before its step,
+    // beyond 400 ms latency and a 2 s segment: its early half is firm.
+    const early = changeChecks(
+      '12:00:00',
+      stepAt,
+      {
+        markerBefore: stepAt - 5100,
+        markerAtChange: stepAt - 5000,
+        lagMs: -5000
+      },
+      { latencyMs: -400, segmentMs: 2000 },
+      4
+    )
+    expect(early.map(one => [one.ok, one.starvable])).deep.equals([
+      [false, false],
+      [true, true]
+    ])
+    const firm = early.filter(one => !one.ok && !one.starvable)
+    expect(() => {
+      blockIfStarved(
+        firm.map(one => one.what),
+        starved
+      )
+    }).not.to.throw()
+    // A late one is starvable: a starved page blocks it.
+    const late = changeChecks(
+      '12:00:00',
+      stepAt,
+      {
+        markerBefore: stepAt + 9000,
+        markerAtChange: stepAt + 9100,
+        lagMs: 9100
+      },
+      { latencyMs: -400, segmentMs: 2000 },
+      4
+    )
+    expect(late.map(one => [one.ok, one.starvable])).deep.equals([
+      [true, false],
+      [false, true]
+    ])
+    expect(() => {
+      blockIfStarved(
+        late.filter(one => !one.ok && !one.starvable).map(one => one.what),
+        starved
+      )
+    }).to.throw(BlockedError)
+    // A stamped page: early is firm, late starvable, as before.
+    const stamped = changeChecks(
+      '12:00:00',
+      stepAt,
+      { markerBefore: stepAt - 40, markerAtChange: stepAt - 7, lagMs: -7 },
+      null,
+      4
+    )
+    expect(stamped.map(one => [one.ok, one.starvable])).deep.equals([
+      [false, false],
+      [true, true]
+    ])
+  })
+
+  it('counts a frame whose board is ahead of its marker as early, and only those', function () {
+    const steps = [
+      { at: 1000, home: 0, away: 0 },
+      { at: 5000, home: 1, away: 0 }
+    ] as unknown as BoardStep[]
+    const frame = (wall: number | null, at: number | null): Frame => ({
+      now: 0,
+      wall,
+      at,
+      mediaSec: 0
+    })
+    const early = frame(3000, 5000)
+    const beforeAny = frame(500, 1000)
+    expect(
+      earlyFrames(steps, [
+        early,
+        beforeAny,
+        frame(6000, 1000),
+        frame(3000, 1000),
+        frame(null, 5000),
+        frame(3000, null)
+      ])
+    ).deep.equals([early, beforeAny])
+    // The grid's early frame fails the row though its page is starved.
+    expect(() => {
+      blockIfStarved(
+        ['live grid: no frame shows a later board than its marker (1 early)'],
+        starvedLog('page (live grid)', log(61, 1000 / 7))
+      )
+    }).not.to.throw()
+  })
+
+  it('never blocks a row whose rate-independent checks already failed: the caller fails it', function () {
+    expect(() => {
+      blockIfStarved(['the live grid draws one board (2)'], 'a', 'b')
+    }).not.to.throw()
+  })
+})
 
 describe('the parked before pictures', function () {
   it('block with the baseline-predates-user-ids reason before anything runs', function () {
@@ -194,6 +393,89 @@ describe('the board overlay rig', function () {
       { url: 'rtmp://x/live/k', stamped: true, duration: 10 }
     ])
     expect(await show.done()).equals(0)
+  })
+
+  it('broadcasts a group with one T0, each member with its own exit', async function () {
+    const asked: unknown[] = []
+    const polled: string[] = []
+    const stack = stackOf({
+      media: {
+        broadcastGroup: async (options: unknown) => {
+          asked.push(options)
+          return {
+            t0: 9,
+            lead: 4,
+            broadcasts: [
+              { id: 'b1', t0: 9, events: [], exit: null },
+              { id: 'b2', t0: 9, events: [], exit: null }
+            ]
+          }
+        },
+        broadcastStatus: async (id: string) => {
+          polled.push(id)
+          return { events: [], exit: id === 'b1' ? 0 : 3 }
+        }
+      } as any
+    })
+    const cam = (key: string): Camera => ({
+      gameId: 'g',
+      streamId: key,
+      videoId: `v${key}`,
+      url: `rtmp://x/live/${key}`
+    })
+    const shows = await broadcastTogether(
+      stack,
+      [
+        { into: cam('a'), options: { duration: 10, lead: 4 } },
+        { into: cam('b'), options: { stamped: true, duration: 20 } }
+      ],
+      1
+    )
+    expect(asked).deep.equals([
+      [
+        { url: 'rtmp://x/live/a', duration: 10, lead: 4 },
+        { url: 'rtmp://x/live/b', stamped: true, duration: 20 }
+      ]
+    ])
+    expect(shows.map(show => [show.id, show.t0])).deep.equals([
+      ['b1', 9],
+      ['b2', 9]
+    ])
+    expect(await shows[1].done()).equals(3)
+    expect(await shows[0].done()).equals(0)
+    expect(polled).deep.equals(['b2', 'b1'])
+  })
+
+  it('refuses a group the stack would not take, before asking it', async function () {
+    let asked = 0
+    const stack = stackOf({
+      media: {
+        broadcastGroup: async () => {
+          asked++
+          return { t0: 0, lead: 0, broadcasts: [] }
+        }
+      } as any
+    })
+    const member = {
+      into: { gameId: 'g', streamId: 's', videoId: 'v', url: 'rtmp://x/k' },
+      options: { duration: 10 }
+    }
+    for (const count of [MAX_GROUP + 1, 0]) {
+      let failed = ''
+      try {
+        await broadcastTogether(
+          stack,
+          Array.from({ length: count }, () => member)
+        )
+      } catch (error) {
+        failed = String(error)
+      }
+      expect(failed).contains(
+        `a broadcast group is 1 to 16 cameras (the stack's MAX_GROUP), not ${count}`
+      )
+    }
+    expect(MAX_GROUP).equals(16)
+    expect(asked).equals(0)
   })
 
   it('waits for a recording, and gives up on one never packed up', async function () {

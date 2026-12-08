@@ -21,6 +21,7 @@ import {
 } from '../../src/common/wallTimeline'
 import { BlockedError } from '../core/result'
 import type { HarnessContext, WebSession } from '../core/spec'
+import { MAX_GROUP } from '../faults/broadcast'
 import {
   markerGeometry,
   readMarkerSource,
@@ -156,21 +157,63 @@ export async function broadcast(
   everyMs = 2000
 ): Promise<Show> {
   const started = await stack.media.broadcast({ url: into.url, ...options })
+  return showOf(stack, started.id, started.t0, options.duration, everyMs)
+}
+
+/** The most cameras one broadcast group takes: the stack's own limit. */
+export { MAX_GROUP }
+
+/** One camera of a broadcast group, and how its broadcaster publishes. */
+export interface GroupMember {
+  into: Camera
+  options: Omit<BroadcastOptions, 'url'>
+}
+
+/**
+ * The stack's fake broadcaster publishing into several cameras as one group,
+ * a game's angles: every picture starts at the group's one T0, so a grid of
+ * them plays together. More than the stack's `MAX_GROUP` is refused here,
+ * before the stack is asked.
+ */
+export async function broadcastTogether(
+  stack: BoardStack,
+  members: readonly GroupMember[],
+  everyMs = 2000
+): Promise<Show[]> {
+  if (members.length < 1 || members.length > MAX_GROUP) {
+    throw new Error(
+      `a broadcast group is 1 to ${MAX_GROUP} cameras (the stack's MAX_GROUP), not ${members.length}`
+    )
+  }
+  const group = await stack.media.broadcastGroup(
+    members.map(({ into, options }) => ({ url: into.url, ...options }))
+  )
+  return group.broadcasts.map((started, i) =>
+    showOf(stack, started.id, group.t0, members[i].options.duration, everyMs)
+  )
+}
+
+/** A broadcast that has planned its start, `t0`, and how to wait for its exit. */
+function showOf(
+  stack: BoardStack,
+  id: string,
+  t0: number,
+  duration: number,
+  everyMs: number
+): Show {
   return {
-    id: started.id,
-    t0: started.t0,
+    id,
+    t0,
     done: async () =>
       (
         await untilBroadcast(
           stack.media,
-          started.id,
+          id,
           'it ended',
           status => status.exit != null,
           {
             // From its T0, which the stack's encode queue may put far off.
-            timeoutMs:
-              Math.max(0, started.t0 - Date.now()) +
-              (options.duration + 900) * 1000,
+            timeoutMs: Math.max(0, t0 - Date.now()) + (duration + 900) * 1000,
             everyMs
           }
         )
@@ -425,6 +468,24 @@ export function boardInStep(
   const expected = boardAt(steps, wallMs)
   if (expected != null) return at === expected.at
   return at == null || !steps.some(step => step.at === at)
+}
+
+/**
+ * The frames whose board shows a later step than the one in effect at the
+ * wall clock burned into them (before the first step, any step): early at
+ * any page rate, since the frame logger reads the marker and the board in
+ * the same callback. A starved page cannot cause them, so they fail a row
+ * rather than block it (`blockIfStarved`'s `failed`).
+ */
+export function earlyFrames(
+  steps: readonly BoardStep[],
+  frames: readonly Frame[]
+): Frame[] {
+  return frames.filter(frame => {
+    if (frame.wall == null || frame.at == null) return false
+    const expected = boardAt(steps, frame.wall)
+    return expected == null || frame.at > expected.at
+  })
 }
 
 export interface SeekRead {
@@ -701,6 +762,157 @@ export async function readFrames(m: any, nearMs: number): Promise<Frame[]> {
     at,
     mediaSec
   }))
+}
+
+/**
+ * The slowest a page's frames may come and still place a board change: a
+ * 30 fps picture drawn or recorded under this rate skips the changes it is
+ * judged on. The local Mason daemon's Chrome on macOS draws and records a
+ * 30 fps picture at 4-8 fps (its window throttled as a background one,
+ * EdgeApp/mason#66), loaded or idle; the old daemon made 29.7 fps.
+ */
+export const MIN_PAGE_FPS = 20
+
+export const MAC_CHROME_FRAME_RATE_GAP = 'mason-gap:mac-chrome-frame-rate'
+
+/**
+ * A page's frame rate where its frames do come: one over the median gap
+ * between consecutive frames, timed in ms. A stall (one long gap, the app's
+ * picture holding) leaves it at the picture's own rate, so only a page whose
+ * frames come uniformly sparse, as the Mac's throttled window draws and
+ * records them, falls. Null with fewer than two frames.
+ */
+export function cadence(
+  timesMs: readonly number[]
+): { fps: number; medianGapMs: number } | null {
+  const gaps: number[] = []
+  for (let i = 1; i < timesMs.length; i++)
+    gaps.push(timesMs[i] - timesMs[i - 1])
+  if (gaps.length === 0) return null
+  gaps.sort((a, b) => a - b)
+  const mid = Math.floor(gaps.length / 2)
+  const medianGapMs =
+    gaps.length % 2 === 1 ? gaps[mid] : (gaps[mid - 1] + gaps[mid]) / 2
+  return {
+    fps: medianGapMs > 0 ? 1000 / medianGapMs : Infinity,
+    medianGapMs
+  }
+}
+
+/**
+ * Why the Mac's page `what`, whose frames came at `timesMs`, cannot be
+ * judged, or null when it can (or there are too few frames to tell from,
+ * which the row's own checks fail). Its rate is the cadence where frames
+ * come (`cadence`), so an app stall stays the row's to judge. A row blocks
+ * on it as a Mason shortfall (EdgeApp/mason#66): the instrument's state,
+ * never a pass or a fail.
+ */
+export function starvedPage(
+  what: string,
+  timesMs: readonly number[],
+  min = MIN_PAGE_FPS
+): string | null {
+  const rate = cadence(timesMs)
+  if (rate == null || rate.fps >= min) return null
+  return `${MAC_CHROME_FRAME_RATE_GAP}: not measured: the Mac's ${what} ran at ${rate.fps.toFixed(1)} fps (median ${Math.round(rate.medianGapMs)} ms between its ${timesMs.length} frames, under ${min})`
+}
+
+/** starvedPage for a frame logger's log, timed by the page's own clock. */
+export function starvedLog(
+  what: string,
+  log: readonly Frame[],
+  min = MIN_PAGE_FPS
+): string | null {
+  return starvedPage(
+    what,
+    log.map(frame => frame.now),
+    min
+  )
+}
+
+/** Where a page recording placed one board step's change (display-lag). */
+export interface PlacedChange {
+  /** The marker on the frame before the change, epoch ms. */
+  markerBefore: number | null
+  /** The marker on the change's frame, epoch ms. */
+  markerAtChange: number | null
+  /** The change's picture, ms after the step. */
+  lagMs: number | null
+}
+
+/**
+ * One check of a recorded step: whether it held, what it says, and whether
+ * a starved recording can cause it to fail (`blockIfStarved`'s `failed`
+ * takes those it cannot).
+ */
+export interface ChangeCheck {
+  ok: boolean
+  what: string
+  starvable: boolean
+}
+
+/**
+ * The timing checks of one board step's change, at `stepAtMs`, on a page
+ * recording: never early, and at most `latePictures` pictures late; on an
+ * unstamped page (`unstamped`), each to within its latency and a segment.
+ * Early is firm everywhere: a picture recorded too seldom is late or
+ * unseen, never early, so an early board fails a starved page too. Late
+ * is starvable.
+ */
+export function changeChecks(
+  step: string,
+  stepAtMs: number,
+  change: PlacedChange,
+  unstamped: { latencyMs: number; segmentMs: number } | null,
+  latePictures: number
+): ChangeCheck[] {
+  const { markerBefore, markerAtChange, lagMs } = change
+  const before = markerBefore == null ? '-' : String(markerBefore - stepAtMs)
+  if (unstamped != null) {
+    const latency = Math.abs(unstamped.latencyMs)
+    const segment = unstamped.segmentMs
+    const slack = latency + segment
+    return [
+      {
+        ok: markerAtChange != null && markerAtChange >= stepAtMs - slack,
+        what: `${step}: unstamped, not early beyond ${latency} ms latency and a ${segment} ms segment (the change's picture is ${lagMs} ms after the step)`,
+        starvable: false
+      },
+      {
+        ok: markerBefore != null && markerBefore < stepAtMs + slack,
+        what: `${step}: unstamped, not late beyond ${latency} ms latency and a ${segment} ms segment (the frame before it shows ${before} ms from the step)`,
+        starvable: true
+      }
+    ]
+  }
+  return [
+    {
+      ok: markerAtChange != null && markerAtChange >= stepAtMs,
+      what: `${step}: never early (the change's picture is ${lagMs} ms after the step)`,
+      starvable: false
+    },
+    {
+      ok:
+        markerBefore != null &&
+        markerBefore < stepAtMs + latePictures * FRAME_MS,
+      what: `${step}: at most ${latePictures} pictures late (the frame before it shows ${before} ms from the step)`,
+      starvable: true
+    }
+  ]
+}
+
+/**
+ * Blocks the row on every starved reason given that is not null, unless a
+ * check a starved page cannot cause (`failed`) has already failed: then the
+ * row is the app's failure, and the caller reports it.
+ */
+export function blockIfStarved(
+  failed: readonly string[],
+  ...reasons: Array<string | null>
+): void {
+  if (failed.length > 0) return
+  const found = reasons.filter((one): one is string => one != null)
+  if (found.length > 0) throw new BlockedError(found.join('; '))
 }
 
 export const BASELINE_PREDATES_USER_IDS =
