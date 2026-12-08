@@ -2,12 +2,14 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
 import { BlockedError, HarnessError } from '../../core/result'
+import { HOLD_CAP_MS } from '../../faults/requestRules'
 import {
   type ChatFaultRelay,
   chatFaultRelay,
   type RelayActor,
   relayRule,
-  type RuleBody
+  type RuleBody,
+  UNTIL_CLEAR
 } from './chatFaultRelay'
 
 const ACTOR: RelayActor = { userId: 'usr_hc01', conversationId: 'cnv_dm01' }
@@ -168,7 +170,13 @@ async function refusal(promise: Promise<unknown>): Promise<Error> {
 describe('the chat fault relay', function () {
   describe('translation', function () {
     const rows: Array<
-      [string, number, Partial<RuleBody> & { class: string }, number, string]
+      [
+        string,
+        number | typeof UNTIL_CLEAR,
+        Partial<RuleBody> & { class: string },
+        number,
+        string
+      ]
     > = [
       ['send', 0, { class: 'send', action: 'fail', status: 503 }, 1, 'failure'],
       [
@@ -279,6 +287,32 @@ describe('the chat fault relay', function () {
         'failure'
       ],
       [
+        'history-delay',
+        UNTIL_CLEAR,
+        { class: 'epochs', action: 'hold-then-release', holdMs: HOLD_CAP_MS },
+        1,
+        'success'
+      ],
+      [
+        'pending-success',
+        UNTIL_CLEAR,
+        { class: 'send', action: 'hold-then-release', holdMs: HOLD_CAP_MS },
+        1,
+        'success'
+      ],
+      [
+        'page',
+        UNTIL_CLEAR,
+        {
+          class: 'history-page',
+          action: 'hold-then-fail',
+          holdMs: HOLD_CAP_MS,
+          status: 503
+        },
+        1,
+        'failure'
+      ],
+      [
         'epoch-delay',
         60000,
         { class: 'epoch-post', action: 'hold-then-release', holdMs: 60000 },
@@ -331,6 +365,16 @@ describe('the chat fault relay', function () {
       ['an empty delay', ['ios', 'send', 'g', ''], /integer/],
       ['a negative delay', ['ios', 'send', 'g', '-1'], /integer/],
       ['a delay above 60000', ['ios', 'send', 'g', '60001'], /integer/],
+      [
+        'until-clear in another case',
+        ['ios', 'send', 'g', 'Until-Clear'],
+        /until-clear/
+      ],
+      [
+        'until-clear for an action with no hold',
+        ['ios', 'empty', 'g', UNTIL_CLEAR],
+        /takes no delay/
+      ],
       [
         'a success action with no delay',
         ['ios', 'success', 'g'],

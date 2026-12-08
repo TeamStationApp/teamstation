@@ -1,7 +1,7 @@
 import { BlockedError, HarnessError } from '../../core/result'
 import type { StackControl } from '../../core/spec'
 import type { RecordingEvent } from '../../faults/chatRecording'
-import type { RuleSpec } from '../../faults/requestRules'
+import { HOLD_CAP_MS, type RuleSpec } from '../../faults/requestRules'
 
 /**
  * The chat fault relay: the legacy relay's control vocabulary (actor, action,
@@ -31,7 +31,10 @@ export interface RelayAudit {
 }
 
 export interface ChatFaultRelay {
-  /** `[actor, action, gateId, delay?]` installs one rule; `['clear']` deletes the relay's rules. */
+  /**
+   * `[actor, action, gateId, delay?]` installs one rule; `['clear']` deletes
+   * the relay's rules. `delay` is milliseconds up to 60000, or `UNTIL_CLEAR`.
+   */
   control: (args: string[]) => Promise<void>
   /** The relay's own rows, in the recording's event order. */
   audit: () => Promise<RelayAudit[]>
@@ -146,12 +149,18 @@ const GATE_ID = /^[a-zA-Z0-9_-]{1,120}$/
 const USER_ID = /^usr_[a-zA-Z0-9_-]+$/
 const CONVERSATION_ID = /^cnv_[a-zA-Z0-9_-]+$/
 const MAX_DELAY_MS = 60000
+/**
+ * The delay that holds a request until the relay's `clear` settles it, not
+ * on a timer: for a gate that must outlast steps whose length a loaded stack
+ * sets. The fault server's own cap (`HOLD_CAP_MS`) is only the backstop.
+ */
+export const UNTIL_CLEAR = 'until-clear'
 
 /** One legacy action and delay as the rule it installs, or an `Error` naming what is wrong. */
 export function relayRule(
   actor: RelayActor,
   action: string,
-  delayMs: number
+  delayMs: number | typeof UNTIL_CLEAR
 ): { rule: RuleBody; times: number; mode: Mode } {
   const spec = Object.hasOwn(ACTIONS, action) ? ACTIONS[action] : undefined
   if (spec == null) throw new Error(`unknown relay action "${action}"`)
@@ -159,9 +168,12 @@ export function relayRule(
     throw new Error(`the relay actor's userId is not a user id`)
   if (!CONVERSATION_ID.test(actor.conversationId))
     throw new Error(`the relay actor's conversationId is not a conversation id`)
-  if (!Number.isInteger(delayMs) || delayMs < 0 || delayMs > MAX_DELAY_MS)
+  if (
+    delayMs !== UNTIL_CLEAR &&
+    (!Number.isInteger(delayMs) || delayMs < 0 || delayMs > MAX_DELAY_MS)
+  )
     throw new Error(
-      `the relay delay must be an integer from 0 to ${MAX_DELAY_MS} ms`
+      `the relay delay must be an integer from 0 to ${MAX_DELAY_MS} ms, or "${UNTIL_CLEAR}"`
     )
   const verb = delayMs === 0 ? spec.now : spec.held
   if (verb == null)
@@ -178,7 +190,8 @@ export function relayRule(
     action: verb,
     times
   }
-  if (delayMs > 0) rule.holdMs = delayMs
+  if (delayMs === UNTIL_CLEAR) rule.holdMs = HOLD_CAP_MS
+  else if (delayMs > 0) rule.holdMs = delayMs
   if (verb === 'fail' || verb === 'hold-then-fail') rule.status = 503
   return { rule, times, mode: spec.mode }
 }
@@ -262,7 +275,13 @@ export function chatFaultRelay(
     if (gates.has(gateId))
       throw new Error(`the relay gateId "${gateId}" was already used`)
     const delayMs =
-      delay == null ? 0 : delay.trim() === '' ? NaN : Number(delay)
+      delay == null
+        ? 0
+        : delay === UNTIL_CLEAR
+          ? UNTIL_CLEAR
+          : delay.trim() === ''
+            ? NaN
+            : Number(delay)
     const { rule, times, mode } = relayRule(actor, action, delayMs)
     if (since == null) {
       // Asks for nothing above the newest event: only the numbers.
