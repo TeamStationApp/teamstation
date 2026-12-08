@@ -74,6 +74,9 @@ export function fixtureProxy(
   viewerId: string
 ): FixtureProxy {
   const page: Array<PageRequest & { at: number }> = []
+  // The rules this fixture installed and has not deleted: `clear-fault`
+  // deletes only these, never another caller's (a chat fault relay's gates).
+  const installed = new Set<string>()
   // When each `lastEvent` was first handed out, on the harness clock, so a
   // media snapshot after it takes the page requests from that moment on.
   const handedOut = new Map<number, number>()
@@ -97,20 +100,47 @@ export function fixtureProxy(
     if (detail.beforeAtMost != null)
       rule.beforeAtMost = Number(detail.beforeAtMost)
     if (detail.remaining != null) rule.times = Number(detail.remaining)
-    const installed = (await control.call('PUT', 'rules', rule)) as {
+    const answered = (await control.call('PUT', 'rules', rule)) as {
       rule: Json
     }
+    const id = String(answered.rule.id)
+    installed.add(id)
     return {
       ok: true,
       rule: {
-        id: installed.rule.id,
+        id,
         mode,
         viewerId: person,
         conversationId: conversation,
-        remaining: installed.rule.times,
+        remaining: answered.rule.times,
         phase
       }
     }
+  }
+
+  /** Deletes each rule this fixture installed; one already gone (404) is cleared. */
+  const clearFault = async (): Promise<Json> => {
+    let settled = 0
+    let failure: { error: unknown } | undefined
+    for (const id of [...installed]) {
+      const route = `rules/${id}`
+      try {
+        const cleared = (await control.call('DELETE', route)) as {
+          settled: number
+        }
+        settled += cleared.settled
+        installed.delete(id)
+      } catch (error) {
+        if (
+          error instanceof Error &&
+          error.message.includes(`answered DELETE ${route} with 404`)
+        )
+          installed.delete(id)
+        else failure ??= { error }
+      }
+    }
+    if (failure != null) throw failure.error
+    return { ok: true, cleared: true, settled }
   }
 
   const events = async (
@@ -190,12 +220,8 @@ export function fixtureProxy(
       switch (action) {
         case 'fault':
           return await fault(detail)
-        case 'clear-fault': {
-          const { settled } = (await control.call('DELETE', 'rules')) as {
-            settled: number
-          }
-          return { ok: true, cleared: true, settled }
-        }
+        case 'clear-fault':
+          return await clearFault()
         case 'snapshot':
           return await snapshot(detail)
         default:

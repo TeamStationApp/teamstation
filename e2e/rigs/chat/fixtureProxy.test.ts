@@ -161,16 +161,71 @@ describe('the conversation fixture proxy', function () {
     expect(calls).deep.equals([])
   })
 
-  it('clears every rule on clear-fault', async function () {
-    const { control, calls } = fakeControl(() => ({
-      cleared: ['r1', 'r2'],
+  it("deletes only its own rules on clear-fault, by id, and no other caller's", async function () {
+    let next = 0
+    const gone = new Set(['r2'])
+    const { control, calls } = fakeControl(call => {
+      if (call.method === 'PUT')
+        return { rule: { ...(call.body as object), id: 'r' + ++next } }
+      const id = call.route.slice('rules/'.length)
+      if (gone.has(id))
+        throw new Error(
+          `the stack's control answered DELETE ${call.route} with 404: no rule`
+        )
+      return { cleared: [id], settled: id === 'r1' ? 1 : 0 }
+    })
+    const proxy = fixtureProxy(control, () => 0, 'usr_v')
+    await proxy.answer('fault', { phase: 'send', conversationId: 'cnv_1' })
+    await proxy.answer('fault', { phase: 'history-jump' })
+    await proxy.answer('fault', { phase: 'preferences' })
+    calls.length = 0
+    expect(await proxy.answer('clear-fault')).deep.equals({
+      ok: true,
+      cleared: true,
       settled: 1
-    }))
-    const answered = await fixtureProxy(control, () => 0, 'usr_v').answer(
-      'clear-fault'
-    )
-    expect(calls).deep.equals([{ method: 'DELETE', route: 'rules' }])
-    expect(answered).deep.equals({ ok: true, cleared: true, settled: 1 })
+    })
+    expect(calls).deep.equals([
+      { method: 'DELETE', route: 'rules/r1' },
+      { method: 'DELETE', route: 'rules/r2' },
+      { method: 'DELETE', route: 'rules/r3' }
+    ])
+    calls.length = 0
+    expect(await proxy.answer('clear-fault')).deep.equals({
+      ok: true,
+      cleared: true,
+      settled: 0
+    })
+    expect(calls).deep.equals([])
+  })
+
+  it('rethrows a failed delete after trying the rest, and retries it next time', async function () {
+    let next = 0
+    let stuck = true
+    const { control, calls } = fakeControl(call => {
+      if (call.method === 'PUT')
+        return { rule: { ...(call.body as object), id: 'r' + ++next } }
+      if (stuck && call.route === 'rules/r1')
+        throw new Error(
+          `the stack's control answered DELETE rules/r1 with 500: stuck`
+        )
+      return { cleared: [call.route.slice(6)], settled: 0 }
+    })
+    const proxy = fixtureProxy(control, () => 0, 'usr_v')
+    await proxy.answer('fault', { phase: 'send' })
+    await proxy.answer('fault', { phase: 'send' })
+    calls.length = 0
+    let failure: unknown
+    try {
+      await proxy.answer('clear-fault')
+    } catch (error) {
+      failure = error
+    }
+    expect(String(failure)).contains('500: stuck')
+    expect(calls.map(call => call.route)).deep.equals(['rules/r1', 'rules/r2'])
+    stuck = false
+    calls.length = 0
+    await proxy.answer('clear-fault')
+    expect(calls.map(call => call.route)).deep.equals(['rules/r1'])
   })
 
   it('refuses an action it does not answer', async function () {
