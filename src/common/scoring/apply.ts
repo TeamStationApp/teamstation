@@ -73,7 +73,6 @@ import {
   hasEligiblePitch,
   HIT_BASES,
   homeBackProposal,
-  homeRunLimitOf,
   inPlay,
   nextDecision,
   pendingPutouts,
@@ -85,7 +84,8 @@ import {
   tiebreakerSetupError,
   trajectoryLabel,
   trajectoryOf,
-  undoesHitOffer
+  undoesHitOffer,
+  unsaidHomeRunKind
 } from './rules'
 import {
   BASE_KEYS,
@@ -201,11 +201,17 @@ interface Recorded {
   defender?: Point
   /**
    * A run this movement scores waits for the rest of the play's calls before
-   * it can reach the run limit, as a force out among them takes it back.
+   * the run limit is settled, as a forced third out among them takes it back.
    */
   holdRunLimit?: boolean
 }
-/** Writes one runner's movement onto the current play. */
+/**
+ * Writes one runner's movement onto the current play. A run it scores
+ * settles the run limit (`settleRunLimit`), which can end the half: the outs
+ * go to 3, the play is marked `halfEndedBy` and `outsAdded`, and nobody else
+ * is asked about home. `holdRunLimit` defers that to the caller, until the
+ * rest of the play's calls are in.
+ */
 function recordRunner(ctx: Ctx, movement: Movement, record: Recorded): void {
   const state = ctx.state
   const play = current(ctx)
@@ -273,14 +279,73 @@ function recordRunner(ctx: Ctx, movement: Movement, record: Recorded): void {
     defensiveRoute: record.route?.map(hop => routeHop(state, hop.id, hop.point))
   })
   play.count = count(ctx)
-  // The run that brings the half's runs to the run limit ends the half.
-  if (
-    scored &&
-    record.holdRunLimit !== true &&
-    line(ctx).outs < 3 &&
-    runLimitReached(state)
-  )
-    limitEndsHalf(ctx, 'runLimit')
+  if (scored && record.holdRunLimit !== true && line(ctx).outs < 3)
+    settleRunLimit(ctx)
+}
+
+/**
+ * A run this play scored waits while a runner ahead of its scorer is still
+ * headed home: that runner crosses first, or is put out, so the trailing
+ * runner's run cannot take the limiting run ahead of him.
+ */
+function leadStillHome(ctx: Ctx): boolean {
+  const { pending, homeQueue } = ctx.state
+  if (pending == null || homeQueue.length === 0) return false
+  const lead = pending.movements.find(move => move.playerId === homeQueue[0])!
+  return current(ctx)
+    .runners.slice(pending.originalRunnerRecordCount)
+    .some(
+      row => row.movement.runScored === true && row.movement.start < lead.from
+    )
+}
+
+/**
+ * Settles the run limit once the play's runs so far are known: the run that
+ * brings the half's runs to the limit ends the half (`limitEndsHalf`), and
+ * the runs past it are taken back, the trailing runners' first, so the lead
+ * runners, who crossed first, keep theirs. With the third out already made
+ * the runs past the limit are taken back and nothing is marked. Nothing is
+ * settled while a runner ahead of a run is still headed home.
+ */
+function settleRunLimit(ctx: Ctx): void {
+  const limit = runLimitOf(ctx.state)
+  if (limit == null || leadStillHome(ctx)) return
+  const over = halfRuns(ctx.state) - limit
+  if (over < 0) return
+  if (over > 0) takeBackRunsPast(ctx, over)
+  limitEndsHalf(ctx, 'runLimit')
+}
+
+/**
+ * Takes back `over` of the runs this play scored, the trailing runners'
+ * first. A runner past the run limit does not score, and has no row on the
+ * play, as on a home run or a wild pitch: his row goes, and he is left
+ * headed home, undecided, until the half's end clears him.
+ */
+function takeBackRunsPast(ctx: Ctx, over: number): void {
+  const pending = ctx.state.pending!
+  const play = current(ctx)
+  const trailing = play.runners
+    .slice(pending.originalRunnerRecordCount)
+    .filter(row => row.movement.runScored === true)
+    .sort((a, b) => a.movement.start - b.movement.start)
+    .slice(0, over)
+  for (const row of trailing) {
+    const index = play.runners.indexOf(row)
+    play.runners.splice(index, 1)
+    play.source.teamstation.runnerActions!.splice(index, 1)
+    // The events of the rows after it point one row earlier.
+    for (const event of play.playEvents) {
+      const entry = event.details.runnerEntry
+      if (entry != null && entry > index) event.details.runnerEntry = entry - 1
+    }
+    pending.movements.find(
+      move => move.playerId === row.details.runner.id
+    )!.decision = 'pending'
+  }
+  countRbi(play)
+  line(ctx).teams[battingSide(ctx.state)].runs -= trailing.length
+  ctx.out.push({ type: 'runsTakenBack', runs: trailing.length })
 }
 
 /**
@@ -506,39 +571,18 @@ function filePartialResult(ctx: Ctx): void {
   filePlay(ctx)
 }
 
-type AnsweredCall = NonNullable<Resolution['answeredChoice']>['calls'][number]
-
 /**
- * The choice's calls, with its runners sent home safe put in base order, the
- * lead runner first, when there are more of them than runs left before the
- * run limit: the runners who cross first score, whatever order they were
- * called in, and the runner past the limit does not, as on a wild pitch.
- * Otherwise, and with no run limit, the calls as made.
+ * Applies confirmed relay calls in their original order, except that under a
+ * run limit the runners sent home score lead runner first. The calls describe
+ * one defensive sequence, so the run limit is settled only once all of them
+ * are applied (`settleRunLimit`): a forced third out among them takes their
+ * runs back first, as with no limit, whichever order they were called in, and
+ * the runs still past the limit are then taken back from the trailing
+ * runners, so the lead runners keep theirs. With `settleNow` false, an out
+ * that follows the calls on the same play is made first, and the action's
+ * `settle` settles the limit after it.
  */
-function leadRunnersHome(ctx: Ctx, calls: AnsweredCall[]): AnsweredCall[] {
-  const limit = runLimitOf(ctx.state)
-  if (limit == null) return calls
-  const home = calls.filter(
-    call => call.to === 4 && call.putout == null && call.replaced !== true
-  )
-  if (home.length <= limit - halfRuns(ctx.state)) return calls
-  const movements = ctx.state.pending!.movements
-  const from = (call: AnsweredCall): number =>
-    movements.find(move => move.playerId === call.runner)!.from
-  const lead = [...home].sort((a, b) => from(b) - from(a))
-  return calls.map(call => (home.includes(call) ? lead.shift()! : call))
-}
-
-/**
- * Applies confirmed relay calls in their original order. They describe one
- * defensive sequence, so a run among them reaches the run limit only once all
- * of them are applied: a forced third out among them takes the run back, as
- * with no limit, whichever order they were called in. A runner past the limit
- * still does not score: the runners sent home score lead runner first
- * (`leadRunnersHome`). With `settleRunLimit` false, an out that follows the
- * calls on the same play settles it instead.
- */
-function applyAnsweredChoice(ctx: Ctx, settleRunLimit = true): void {
+function applyAnsweredChoice(ctx: Ctx, settleNow = true): void {
   const pending = ctx.state.pending!
   const answered = pending.answeredChoice
   if (answered == null) return
@@ -546,7 +590,7 @@ function applyAnsweredChoice(ctx: Ctx, settleRunLimit = true): void {
   const ordinaryOuts = line(ctx).outs
   const earlierCalls = new Map<number, number>()
   let routeStart = 0
-  for (const call of leadRunnersHome(ctx, answered.calls)) {
+  for (const call of answered.calls) {
     if (line(ctx).outs >= 3) break
     const start = routeStart
     if (call.putout != null) routeStart = call.putout
@@ -566,8 +610,6 @@ function applyAnsweredChoice(ctx: Ctx, settleRunLimit = true): void {
         runnerLocation: call.location
       })
     } else {
-      // A runner past the run limit does not score.
-      if (call.to === 4 && runLimitReached(ctx.state)) continue
       move.to = call.to
       move.decision = 'safe'
       move.force = call.to === move.from + 1 && forcedFrom(ctx.state, move.from)
@@ -584,8 +626,7 @@ function applyAnsweredChoice(ctx: Ctx, settleRunLimit = true): void {
     }
   }
   if (earlierCalls.size > 0) orderChoiceOuts(ctx, earlierCalls)
-  if (settleRunLimit && line(ctx).outs < 3 && runLimitReached(ctx.state))
-    limitEndsHalf(ctx, 'runLimit')
+  if (settleNow) settleRunLimit(ctx)
 }
 
 /** A later ordinary out can already have a row when a relay putout is filed.
@@ -644,9 +685,9 @@ function orderChoiceOuts(ctx: Ctx, earlierCalls: Map<number, number>): void {
  * Places the choice advances after applying each remaining relay call, the
  * run limit settled as `applyAnsweredChoice` says.
  */
-function fileChoiceMovements(ctx: Ctx, settleRunLimit = true): void {
+function fileChoiceMovements(ctx: Ctx, settleNow = true): void {
   const pending = ctx.state.pending!
-  applyAnsweredChoice(ctx, settleRunLimit)
+  applyAnsweredChoice(ctx, settleNow)
   // A choice normally places its safe runners together once everyone has a
   // destination. Outs already have entries, and home needs its separate call.
   if (pending.outcome === "Fielder's Choice" && pending.choiceApplied !== true)
@@ -1126,6 +1167,9 @@ function settle(ctx: Ctx): void {
   if (pending == null || choiceOpen(ctx.state)) return
   commitChoiceIfResolved(ctx)
   resolveAutomaticHomes(ctx)
+  // A run held for the play's calls, or for a runner ahead of it still headed
+  // home, settles the run limit once nothing holds it.
+  settleRunLimit(ctx)
   if (pending.sameAppearance === true && nextDecision(ctx.state) === 'close') {
     ctx.state.pending = null
     if (current(ctx).source.teamstation.halfEndedBy === 'runLimit')
@@ -1345,7 +1389,8 @@ function finishOut(ctx: Ctx, call: OutCall): void {
       relay.calls = earlier
       // The scoring controls place their safe advances as the play completes.
       // The run limit waits for this out, which ends the half with the calls:
-      // forced, it takes back a run they scored.
+      // forced, it takes back the runs they scored. The action's `settle`
+      // settles the limit after it.
       if (call.relayCall == null) fileChoiceMovements(ctx, false)
       else applyAnsweredChoice(ctx, false)
     }
@@ -1800,12 +1845,10 @@ function battedResult(
     !baseIds(ctx.state).some(id => id != null)
   )
     refuse('illegal', "A fielder's choice needs a runner on base")
-  // A home run said to be neither went over the fence where the batting
-  // team has a limit, and stayed in the park where it has none.
+  // A home run said to be neither is read as the batting team's limit has it.
   const side = battingSide(ctx.state)
   const kind =
-    play.source.teamstation.homeRunKind ??
-    (homeRunLimitOf(ctx.state, side) == null ? 'in-park' : 'out-of-park')
+    play.source.teamstation.homeRunKind ?? unsaidHomeRunKind(ctx.state, side)
   if (
     outcome === 'Home Run' &&
     kind === 'out-of-park' &&

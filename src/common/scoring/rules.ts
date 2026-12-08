@@ -148,13 +148,20 @@ const battedIn = (play: GamePlay): Side =>
   play.about.halfInning === 'top' ? 'away' : 'home'
 
 /**
- * The home runs over the fence `side` has hit, from the game's plays. A home
- * run with no kind went over the fence when `side` has a limit, and stayed in
- * the park when it has none. A home run returned to a triple, or past the
- * limit (`ts_hr_over_limit`), is no home run.
+ * The kind of a home run `side` hit that was said to be neither: over the
+ * fence when `side` has a limit, and in the park when it has none.
+ */
+export function unsaidHomeRunKind(state: GameState, side: Side): HomeRunKind {
+  return homeRunLimitOf(state, side) == null ? 'in-park' : 'out-of-park'
+}
+
+/**
+ * The home runs over the fence `side` has hit, from the game's plays, a home
+ * run with no kind read by `unsaidHomeRunKind`. A home run returned to a
+ * triple, or past the limit (`ts_hr_over_limit`), is no home run.
  */
 export function homeRunsOverFence(state: GameState, side: Side): number {
-  const unsaid = homeRunLimitOf(state, side) == null ? 'in-park' : 'out-of-park'
+  const unsaid = unsaidHomeRunKind(state, side)
   return playsSoFar(state).filter(
     play =>
       battedIn(play) === side &&
@@ -189,28 +196,33 @@ export function runLimitOf(state: GameState): number | null {
 }
 
 /**
- * The runs the batting team has scored this half. A play the engine scored
- * counts its runners who scored; a run taken back is not one. A play read
- * from its document (`appeared`, with no runners) counts what the document's
- * score added to the play's before it.
+ * The runs the batting team has scored this half, from its plays alone: the
+ * open play, then the filed ones back from the last, up to the first play of
+ * another half. A play the engine scored counts its runners who scored; a
+ * run taken back is not one. A play read from its document (`appeared`, with
+ * no runners) counts what the document's score added to the play's before
+ * it, the filed play at the index before its own.
  */
 export function halfRuns(state: GameState): number {
   const line = state.liveData.linescore
   const half = line.isTopInning ? 'top' : 'bottom'
   const score = line.isTopInning ? 'awayScore' : 'homeScore'
-  const { allPlays } = state.liveData.plays
-  const plays = playsSoFar(state)
-  let runs = 0
-  plays.forEach((play, index) => {
-    if (play.about.inning !== line.currentInning) return
-    if (play.about.halfInning !== half) return
-    if (play.appeared != null)
-      runs += play.result[score] - (allPlays[index - 1]?.result[score] ?? 0)
-    else
-      runs += play.runners.filter(
-        runner => runner.movement.runScored === true
-      ).length
-  })
+  const { allPlays, currentPlay } = state.liveData.plays
+  const inHalf = (play: GamePlay): boolean =>
+    play.about.inning === line.currentInning && play.about.halfInning === half
+  const runsOf = (play: GamePlay, index: number): number =>
+    play.appeared != null
+      ? play.result[score] - (allPlays[index - 1]?.result[score] ?? 0)
+      : play.runners.filter(runner => runner.movement.runScored === true).length
+  // A play just filed is in the list already, so it is not read twice.
+  let runs =
+    currentPlay != null && !currentPlay.about.isComplete && inHalf(currentPlay)
+      ? runsOf(currentPlay, allPlays.length)
+      : 0
+  for (let index = allPlays.length - 1; index >= 0; index--) {
+    if (!inHalf(allPlays[index])) break
+    runs += runsOf(allPlays[index], index)
+  }
   return runs
 }
 
