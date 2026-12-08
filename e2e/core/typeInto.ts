@@ -1,4 +1,6 @@
 import { onCloudAndroid, onCloudPhone } from './cloudPhone'
+import { keyboardShowing } from './keyboard'
+import { noteShortfall } from './shortfalls'
 
 /**
  * Typing on a phone. WebDriverAgent drops or swaps a key when a field redraws
@@ -130,7 +132,12 @@ export async function readTextFields(
   device: any
 ): Promise<Map<string, string> | undefined> {
   const raw = await hierarchyText(device)
-  if (raw == null || raw.trimStart().startsWith('{')) return undefined
+  return raw == null ? undefined : textFieldsIn(raw)
+}
+
+/** What every named XCUITest text field in `raw` holds, as `readTextFields` reads it. */
+function textFieldsIn(raw: string): Map<string, string> | undefined {
+  if (raw.trimStart().startsWith('{')) return undefined
   const held = new Map<string, string>()
   for (const [element] of raw.matchAll(/<[^>]*>/g)) {
     if (!TEXT_FIELD.test(element)) continue
@@ -188,6 +195,96 @@ function holds(actual: string, expected: string): boolean {
 }
 
 /**
+ * `holds`, and a secure field's bullets one per character it holds: iOS
+ * composes `e` and a combining accent into one `é` as they are typed, so a
+ * decomposed password shows a bullet for each code point of its NFC form.
+ */
+export function fieldHolds(actual: string, expected: string): boolean {
+  if (holds(actual, expected)) return true
+  if (!/^[•●*]+$/u.test(actual)) return false
+  const bullets = codePoints(actual)
+  return (
+    bullets === codePoints(expected) ||
+    bullets === codePoints(expected.normalize('NFC'))
+  )
+}
+
+/** How many code points `text` has: a secure field's bullets count them. */
+function codePoints(text: string): number {
+  return Array.from(text).length
+}
+
+/** How a device types: in a browser, and on a simulator or emulator. */
+interface DeviceKind {
+  web: boolean
+  simulator: boolean
+}
+
+/** What `platformInfo` says of the device; a device that cannot say is neither. */
+async function deviceKind(device: any): Promise<DeviceKind> {
+  if (typeof device.platformInfo !== 'function')
+    return { web: false, simulator: false }
+  try {
+    const info = await device.platformInfo()
+    return {
+      web: String(info?.platform ?? '').toLowerCase() === 'web',
+      simulator: info?.isSimulator === true
+    }
+  } catch {
+    return { web: false, simulator: false }
+  }
+}
+
+/**
+ * Whether the keyboard may be up on the device, as the keyboard check asks
+ * it: only a `false` from a real device is no. A simulator's or emulator's
+ * connected hardware keyboard hides the software one while the field holds
+ * focus and takes keys, so its `false` cannot tell.
+ */
+async function keyboardMayBeUp(
+  device: any,
+  kind: DeviceKind
+): Promise<boolean> {
+  if (kind.simulator) return true
+  return (await keyboardShowing(device)) !== false
+}
+
+/**
+ * What `field` holds on the device path, read as `readFieldRef` reads it,
+ * except a secure field listed without a value (XCUITest lists a field
+ * Safari or the app typed a password into that way too): with the keyboard
+ * up, it cannot tell, so nothing, unless another field's value changed from
+ * `others` (what every field held before the typing), which fails naming
+ * that field; with no keyboard on a real device, `''`, a password that went
+ * nowhere.
+ */
+async function readFieldRead(
+  device: any,
+  field: FieldRef,
+  others: Map<string, string> | undefined,
+  kind: DeviceKind
+): Promise<string | undefined> {
+  const raw = await hierarchyText(device)
+  if (raw == null || raw.trim() === '') return undefined
+  const value =
+    valueFromHierarchy(raw, field.id) ?? valueFromHierarchy(raw, field.name)
+  if (value != null) return value
+  if (
+    (emptySecureField(raw, field.id) ?? emptySecureField(raw, field.name)) ==
+    null
+  )
+    return undefined
+  if (!(await keyboardMayBeUp(device, kind))) return ''
+  for (const [name, held] of textFieldsIn(raw) ?? []) {
+    if (name === field.id || name === field.name) continue
+    const was = others?.get(name)
+    if (was != null && was !== held)
+      throw neverTookText(field.name, `the keys went into ${name}`)
+  }
+  return undefined
+}
+
+/**
  * How long typing a field again one key at a time may take, all its keys
  * together, at the least; and how long typing its first key alone, then
  * the rest, may take before it. A field that never takes text (seen on
@@ -212,6 +309,10 @@ interface SlowTyping {
   readBack?: () => Promise<string | undefined>
   /** For the first key to show. */
   readBackMs?: number
+  /** Between keys; 150 ms unless given. */
+  pauseMs?: number
+  /** Whether what the field reads back holds what was typed; `holds` unless given. */
+  same?: (actual: string, expected: string) => boolean
 }
 
 /** The failure of a field that would not take what was typed into it. Never names the text. */
@@ -280,13 +381,18 @@ async function typeSlowly(
     typed++
     if (typed === 1 && slow.readBack != null) {
       const shown = await within(
-        readBackWithin(slow.readBack, character, slow.readBackMs ?? 0),
+        readBackWithin(
+          slow.readBack,
+          character,
+          slow.readBackMs ?? 0,
+          slow.same
+        ),
         until - Date.now(),
         late
       )
       if (
         shown != null &&
-        !holds(shown, character) &&
+        !(slow.same ?? holds)(shown, character) &&
         shown.length <= (before?.length ?? 0)
       )
         throw neverTookText(
@@ -294,7 +400,7 @@ async function typeSlowly(
           `typing it one key at a time, the first key never landed (it reads back ${shown.length} characters)`
         )
     }
-    await wait(150)
+    await wait(slow.pauseMs ?? 150)
   }
 }
 
@@ -586,11 +692,14 @@ async function writeField(
   text: string,
   slow: SlowTyping | undefined,
   timing: Required<FocusTiming> & Pick<TypingTiming, 'stillMs'>,
-  beforeTyping?: () => Promise<void>
+  beforeTyping?: () => Promise<void>,
+  confirmKeyboard?: DeviceKind
 ): Promise<void> {
   const once = async (): Promise<void> => {
     await focusField(device, field, timing)
     if (slow != null) await focusField(device, field, timing)
+    if (confirmKeyboard != null)
+      await keyboardUp(device, field, timing, confirmKeyboard)
     if (typeof device.eraseText === 'function') {
       await device.eraseText({ characters: Math.max(text.length + 8, 80) })
     }
@@ -613,6 +722,27 @@ async function writeField(
 }
 
 /**
+ * Waits for the tapped field to take keys before the first is typed: a tap
+ * that left no keyboard up (L110, a tablet's password field) is tapped
+ * again, up to twice more, and a field still without one fails, naming the
+ * field, never the text. A device that cannot tell goes on.
+ */
+async function keyboardUp(
+  device: any,
+  field: FieldRef,
+  timing: Required<FocusTiming> & Pick<TypingTiming, 'stillMs'>,
+  kind: DeviceKind
+): Promise<void> {
+  for (let tap = 1; !(await keyboardMayBeUp(device, kind)); tap++) {
+    if (tap >= 3)
+      throw new Error(
+        `${field.name} never took focus: no keyboard came up after three taps`
+      )
+    await focusField(device, field, timing)
+  }
+}
+
+/**
  * How long a cloud phone's field has to read back the whole string it was
  * given, read again every READ_BACK_POLL_MS. On a Device Farm iPhone the
  * first read after typing already held the final value (each read takes
@@ -625,12 +755,13 @@ const READ_BACK_POLL_MS = 200
 async function readBackWithin(
   readBack: () => Promise<string | undefined>,
   text: string,
-  ms: number
+  ms: number,
+  same: (actual: string, expected: string) => boolean = holds
 ): Promise<string | undefined> {
   const start = Date.now()
   for (;;) {
     const held = await readBack()
-    if (held == null || holds(held, text) || Date.now() - start >= ms) {
+    if (held == null || same(held, text) || Date.now() - start >= ms) {
       return held
     }
     await wait(READ_BACK_POLL_MS)
@@ -735,7 +866,9 @@ async function typeFirstKeyThenRest(
   text: string,
   timing: Required<TypingTiming>,
   readBack: () => Promise<string | undefined>,
-  beforeTyping?: () => Promise<void>
+  beforeTyping?: () => Promise<void>,
+  confirmKeyboard?: DeviceKind,
+  same: (actual: string, expected: string) => boolean = holds
 ): Promise<boolean> {
   if (text.length < 2) return false
   await writeField(
@@ -744,17 +877,19 @@ async function typeFirstKeyThenRest(
     text.slice(0, 1),
     undefined,
     timing,
-    beforeTyping
+    beforeTyping,
+    confirmKeyboard
   )
   const first = await readBackWithin(
     readBack,
     text.slice(0, 1),
-    timing.readBackMs
+    timing.readBackMs,
+    same
   )
-  if (first == null || !holds(first, text.slice(0, 1))) return false
+  if (first == null || !same(first, text.slice(0, 1))) return false
   await device.inputText({ text: text.slice(1) })
-  const held = await readBackWithin(readBack, text, timing.readBackMs)
-  return held == null || holds(held, text)
+  const held = await readBackWithin(readBack, text, timing.readBackMs, same)
+  return held == null || same(held, text)
 }
 
 /** `device`, each of whose calls throws once `stopped()`. */
@@ -814,15 +949,23 @@ export async function typeIntoField(
     stillMs: STILL_MS,
     ...focus
   }
-  const readBack = async (): Promise<string | undefined> =>
-    await readFieldRef(device, field)
   if (onCloudPhone(device)) {
-    await typeWholeOnCloud(device, field, text, timing, readBack)
+    await typeWholeOnCloud(device, field, text, timing, async () => {
+      return await readFieldRef(device, field)
+    })
     return
   }
-  await writeField(device, field, text, undefined, timing)
+  const kind = await deviceKind(device)
+  if (kind.web) {
+    await typeOnWeb(device, field, text, timing, kind)
+    return
+  }
+  const others = await readTextFields(device)
+  const readBack = async (): Promise<string | undefined> =>
+    await readFieldRead(device, field, others, kind)
+  await writeField(device, field, text, undefined, timing, undefined, kind)
   const actual = await readBack()
-  if (actual == null || holds(actual, text)) return
+  if (actual == null || fieldHolds(actual, text)) return
   // Given up on for time, the retry may still answer later: each device
   // call it makes from then on throws, so it starts no tap, erase or key
   // over the slow typing. A call already sent when time ran out can land.
@@ -833,7 +976,10 @@ export async function typeIntoField(
       field,
       text,
       timing,
-      readBack
+      readBack,
+      undefined,
+      kind,
+      fieldHolds
     ),
     timing.slowTypingMs,
     () => {
@@ -846,13 +992,113 @@ export async function typeIntoField(
     device,
     field,
     text,
-    { ms: oneKeyMs(text, timing), readBack, readBackMs: timing.readBackMs },
-    timing
+    {
+      ms: oneKeyMs(text, timing),
+      readBack,
+      readBackMs: timing.readBackMs,
+      same: fieldHolds
+    },
+    timing,
+    undefined,
+    kind
   )
   const after = await readBack()
-  if (after == null || holds(after, text)) return
+  if (after == null || fieldHolds(after, text)) return
   throw neverTookText(
     field.name,
     `after typing it one key at a time it reads back ${after.length} characters, not the ${text.length} typed`
+  )
+}
+
+/** `value` as a literal in a page script, nothing in it able to end the script. */
+function pageLiteral(value: unknown): string {
+  return JSON.stringify(value).replace(
+    /[<>/\u2028\u2029]/g,
+    char => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`
+  )
+}
+
+/** A page script's statements finding `field`'s input as `element`, by test id and else by label. */
+function findOnPage(field: FieldRef): string {
+  return (
+    `const byId = document.querySelector('[data-testid=' + JSON.stringify(${pageLiteral(field.id)}) + ']');` +
+    `const element = byId != null && !byId.matches('input,textarea') ? byId.querySelector('input,textarea') : byId ?? ` +
+    `[...document.querySelectorAll('input,textarea')].find(found => found.getAttribute('aria-label') === ${pageLiteral(field.name)});`
+  )
+}
+
+/** What the page's `field` holds, or nothing when the page has no such field or cannot say. */
+async function readOnPage(
+  device: any,
+  field: FieldRef
+): Promise<string | undefined> {
+  if (typeof device.evalBrowserScript !== 'function') return undefined
+  try {
+    const reply = (await device.evalBrowserScript({
+      script: `${findOnPage(field)}return JSON.stringify(element == null ? null : String(element.value))`
+    })) as { data?: unknown } | undefined
+    const data = reply?.data
+    const value = typeof data === 'string' ? JSON.parse(data) : data
+    return typeof value === 'string' ? value : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** Sets the page's `field` to `text` as React hears a keystroke: its native setter, then an `input` event. */
+async function setOnPage(
+  device: any,
+  field: FieldRef,
+  text: string
+): Promise<void> {
+  await device.evalBrowserScript({
+    script:
+      `${findOnPage(field)}if (element == null) throw new Error('no field');` +
+      `const proto = element instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;` +
+      `Object.getOwnPropertyDescriptor(proto, 'value').set.call(element, ${pageLiteral(text)});` +
+      `element.dispatchEvent(new Event('input', { bubbles: true }));return JSON.stringify(true)`
+  })
+}
+
+/**
+ * Typing in a browser (Mason's web device), whose tree gives a field no
+ * value: the field is read back through the page. A miss is erased and
+ * typed one key at a time, 25 ms apart; still short, the value is set
+ * through the page and the shortfall noted, naming the field. A field that
+ * still does not hold the text fails, naming the field, never the text.
+ */
+async function typeOnWeb(
+  device: any,
+  field: FieldRef,
+  text: string,
+  timing: Required<TypingTiming>,
+  kind: DeviceKind
+): Promise<void> {
+  const same = (held: string | undefined): boolean =>
+    held == null || held === text
+  await writeField(device, field, text, undefined, timing, undefined, kind)
+  if (same(await readOnPage(device, field))) return
+  await writeField(
+    device,
+    field,
+    text,
+    { ms: oneKeyMs(text, timing), pauseMs: 25 },
+    timing,
+    undefined,
+    kind
+  )
+  if (same(await readOnPage(device, field))) return
+  await setOnPage(device, field, text)
+  noteShortfall({
+    step: `typing ${field.name}`,
+    tool: 'mason-web-input',
+    why: `${field.name}: Mason web inputText dropped keys; set by value`,
+    issue: 'Mason web inputText drops keys in a controlled input'
+  })
+  const after = await readOnPage(device, field)
+  if (same(after)) return
+  throw neverTookText(
+    field.name,
+    `set by value it reads back ${after?.length ?? 0} characters, not the ${text.length} typed`
   )
 }
