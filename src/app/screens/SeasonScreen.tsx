@@ -66,8 +66,8 @@ export function SeasonScreen(props: SeasonScreenProps): React.ReactElement {
   const [actionError, setActionError] = useState('')
   const [busy, setBusy] = useState(false)
   const working = useRef(false)
-  /** In Sort mode, the order shown, which Done sends. */
-  const [order, setOrder] = useState<SeasonDivision[] | undefined>()
+  /** In Sort mode, the order arranged, by id, which Done sends. */
+  const [order, setOrder] = useState<string[] | undefined>()
   const [menu, setMenu] = useState<Menu | undefined>()
   /** The league's other seasons, newest-ending first, once read. */
   const [others, setOthers] = useState<SeasonSummary[] | undefined>()
@@ -79,20 +79,26 @@ export function SeasonScreen(props: SeasonScreenProps): React.ReactElement {
   const copyKeys = useRef(new Map<string, string>())
   const handoff = useTitleHandoff(season?.name ?? '')
   const begin = useLatestRequest()
-  const load = useCallback(async (): Promise<void> => {
-    const current = begin()
-    try {
-      const read = await client.season(seasonId)
-      if (!current()) return
-      setSeason(read)
-      setError('')
-    } catch (caught) {
-      if (!current()) return
-      setError(
-        caught instanceof Error ? caught.message : 'The season could not load.'
-      )
-    }
-  }, [begin, client, seasonId])
+  /** Reads the season; a `quiet` read that fails leaves the screen as it is. */
+  const load = useCallback(
+    async (quiet = false): Promise<void> => {
+      const current = begin()
+      try {
+        const read = await client.season(seasonId)
+        if (!current()) return
+        setSeason(read)
+        setError('')
+      } catch (caught) {
+        if (!current() || quiet) return
+        setError(
+          caught instanceof Error
+            ? caught.message
+            : 'The season could not load.'
+        )
+      }
+    },
+    [begin, client, seasonId]
+  )
   useNoticedRead(load)
 
   /**
@@ -170,14 +176,28 @@ export function SeasonScreen(props: SeasonScreenProps): React.ReactElement {
     name: season.league.name,
     uri: season.league.logoUrl
   }
-  const sorting = order != null
-  const shown = order ?? season.divisions
+  const sorting = order != null && season.canManage
+  // The season read again while it is sorted keeps up the order arranged, so
+  // Done still lists every division once, as the server asks.
+  const shown = sorting ? arranged(order, season.divisions) : season.divisions
   const startSort = (): void => {
     setActionError('')
-    setOrder(season.divisions)
+    setOrder(season.divisions.map(division => division.id))
+  }
+  /** Moves the division at `from` in the order arranged to before `to`. */
+  const arrange = (from: number, to: number): void => {
+    setOrder(held =>
+      held == null
+        ? held
+        : moveDivision(arranged(held, season.divisions), from, to).map(
+            division => division.id
+          )
+    )
   }
   // The order arranged stays on show until the save answers: it is the
-  // season's then, and after a failure it is still there to save again.
+  // season's then, and after a failure it is still there to save again. A
+  // save refused because the season's divisions changed meanwhile, here or
+  // elsewhere, reads them again first, so the next Done lists them all.
   const finishSort = (): void => {
     const ids = shown.map(division => division.id)
     if (ids.join() === season.divisions.map(division => division.id).join()) {
@@ -185,7 +205,14 @@ export function SeasonScreen(props: SeasonScreenProps): React.ReactElement {
       return
     }
     run(
-      async () => await client.sortSeasonDivisions(seasonId, ids),
+      async () => {
+        try {
+          return await client.sortSeasonDivisions(seasonId, ids)
+        } catch (caught) {
+          await load(true)
+          throw caught
+        }
+      },
       () => {
         setOrder(undefined)
       }
@@ -225,22 +252,10 @@ export function SeasonScreen(props: SeasonScreenProps): React.ReactElement {
         immediate
         immediateMouseDrag
         onDropPlayer={(id, edge) => {
-          setOrder(held =>
-            held == null
-              ? held
-              : moveDivision(held, id - 1, index + (edge === 'after' ? 1 : 0))
-          )
+          arrange(id - 1, index + (edge === 'after' ? 1 : 0))
         }}
         onReorder={delta => {
-          setOrder(held =>
-            held == null
-              ? held
-              : moveDivision(
-                  held,
-                  index,
-                  delta > 0 ? index + delta + 1 : index + delta
-                )
-          )
+          arrange(index, delta > 0 ? index + delta + 1 : index + delta)
         }}
       >
         <View style={[styles.dragRow, styles.cardSurface]}>
@@ -304,6 +319,14 @@ export function SeasonScreen(props: SeasonScreenProps): React.ReactElement {
                 ? undefined
                 : sorting
                   ? [
+                      {
+                        label: 'Cancel',
+                        accessibilityLabel: 'Cancel sorting divisions',
+                        onPress: () => {
+                          setActionError('')
+                          setOrder(undefined)
+                        }
+                      },
                       {
                         label: 'Done',
                         accessibilityLabel: 'Done sorting divisions',
@@ -468,6 +491,23 @@ export function SeasonScreen(props: SeasonScreenProps): React.ReactElement {
       )}
     </Screen>
   )
+}
+
+/**
+ * The order arranged in Sort mode, kept up with the season's divisions as
+ * last read: a division that has left it drops out, and those new to it
+ * follow the rest, in the season's order.
+ */
+function arranged(
+  order: readonly string[],
+  divisions: readonly SeasonDivision[]
+): SeasonDivision[] {
+  const byId = new Map(divisions.map(division => [division.id, division]))
+  const held = new Set(order)
+  return [
+    ...order.flatMap(id => byId.get(id) ?? []),
+    ...divisions.filter(division => !held.has(division.id))
+  ]
 }
 
 const getStyles = cacheStyles((theme: Theme) => ({

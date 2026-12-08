@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useId } from 'react'
 import { Pressable, Text, View } from 'react-native'
 
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
@@ -8,25 +8,28 @@ import { Sheet } from './Sheet'
 
 export interface ChoiceSheetProps {
   title: string
-  choices: Array<{
-    label: string
-    /**
-     * What tells it from a choice with the same label, such as the id of the
-     * group it names; its label when none is given.
-     */
-    id?: string
-    detail?: string
-    /** Takes something away: its label in the danger colour. */
-    destructive?: boolean
-    /** Label in the link colour, in the same outline as the other choices. */
-    link?: boolean
-    /** The one a setting holds now: a mark at its right. */
-    selected?: boolean
-    onPress: () => void
-  }>
+  choices: Choice[]
   /** Cancel stays in the link colour, as it does under a destructive choice. */
   linkCancel?: boolean
   onClose: () => void
+}
+
+interface Choice {
+  label: string
+  /**
+   * What tells it from a choice with the same label, such as the id of the
+   * group it names; its label when none is given.
+   */
+  id?: string
+  /** A line under the label, which a screen reader says after it. */
+  detail?: string
+  /** Takes something away: its label in the danger colour. */
+  destructive?: boolean
+  /** Label in the link colour, in the same outline as the other choices. */
+  link?: boolean
+  /** The one a setting holds now: a mark at its right. */
+  selected?: boolean
+  onPress: () => void
 }
 
 /** A short list of choices that slides up, e.g. what `Create` should make. */
@@ -43,40 +46,11 @@ export function ChoiceSheet(props: ChoiceSheetProps): React.ReactElement {
     >
       <Text style={styles.title}>{title}</Text>
       {choices.map(choice => (
-        <Pressable
+        <ChoiceRow
           key={choice.id ?? choice.label}
-          accessibilityRole="button"
-          accessibilityLabel={choice.label}
-          accessibilityState={
-            choice.selected == null ? undefined : { selected: choice.selected }
-          }
-          aria-selected={choice.selected}
-          onPress={() => {
-            onClose()
-            choice.onPress()
-          }}
-          style={({ pressed }) => [
-            styles.choice,
-            choice.selected != null && styles.marked,
-            pressed && styles.pressed
-          ]}
-        >
-          <View style={styles.words}>
-            <Text
-              style={[
-                styles.label,
-                choice.link === true && styles.link,
-                choice.destructive === true && styles.destructive
-              ]}
-            >
-              {choice.label}
-            </Text>
-            {choice.detail != null && (
-              <Text style={styles.detail}>{choice.detail}</Text>
-            )}
-          </View>
-          {choice.selected != null && <RadioMark on={choice.selected} />}
-        </Pressable>
+          choice={choice}
+          onClose={onClose}
+        />
       ))}
       <CancelAction
         destructivePrimary={
@@ -87,6 +61,61 @@ export function ChoiceSheet(props: ChoiceSheetProps): React.ReactElement {
         onPress={onClose}
       />
     </Sheet>
+  )
+}
+
+/**
+ * One choice, named by its label alone. Its detail may be all that tells it
+ * from a choice named alike, so a screen reader says it too: as a hint on a
+ * phone, and on the web, where a label replaces the row's text, tied on by
+ * its id, as `HeaderMenu` does.
+ */
+function ChoiceRow(props: {
+  choice: Choice
+  onClose: () => void
+}): React.ReactElement {
+  const { choice, onClose } = props
+  const theme = useTheme()
+  const styles = getStyles(theme)
+  const describedBy = useId()
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={choice.label}
+      accessibilityHint={choice.detail}
+      accessibilityState={
+        choice.selected == null ? undefined : { selected: choice.selected }
+      }
+      aria-selected={choice.selected}
+      aria-describedby={choice.detail == null ? undefined : describedBy}
+      onPress={() => {
+        onClose()
+        choice.onPress()
+      }}
+      style={({ pressed }) => [
+        styles.choice,
+        choice.selected != null && styles.marked,
+        pressed && styles.pressed
+      ]}
+    >
+      <View style={styles.words}>
+        <Text
+          style={[
+            styles.label,
+            choice.link === true && styles.link,
+            choice.destructive === true && styles.destructive
+          ]}
+        >
+          {choice.label}
+        </Text>
+        {choice.detail != null && (
+          <Text id={describedBy} style={styles.detail}>
+            {choice.detail}
+          </Text>
+        )}
+      </View>
+      {choice.selected != null && <RadioMark on={choice.selected} />}
+    </Pressable>
   )
 }
 

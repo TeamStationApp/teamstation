@@ -50,6 +50,19 @@ const labelled = (start: string): string[] =>
     .map(node => node.getAttribute('aria-label')!)
     .filter(label => label.startsWith(start))
 
+/** In Sort mode, lifts the row at `index`, moves it by `keys`, and drops it. */
+async function sortKeys(index: number, keys: string[]): Promise<void> {
+  const row = document.querySelector<HTMLElement>(
+    `[data-roster-target="division-${index}"]`
+  )!
+  for (const name of [' ', ...keys, 'Enter'])
+    await act(async () => {
+      row.dispatchEvent(
+        new window.KeyboardEvent('keydown', { key: name, bubbles: true })
+      )
+    })
+}
+
 const league = { id: 'lea_demo', name: 'Demo League', logoUrl: null }
 const division = (id: string, name: string, teams = 0): SeasonDivision => ({
   id,
@@ -139,12 +152,22 @@ function fake(
       }
     },
     sortSeasonDivisions: async (id: string, ids: string[]) =>
-      change(['sort', id, ids], () => ({
-        ...f.shown,
-        divisions: ids.map(one =>
-          f.shown.divisions.find(row => row.id === one)!
+      change(['sort', id, ids], () => {
+        // As the server does: every division of the season, once.
+        const held = f.shown.divisions.map(row => row.id)
+        if (
+          new Set(ids).size !== ids.length ||
+          ids.length !== held.length ||
+          ids.some(one => !held.includes(one))
         )
-      })),
+          throw new Error('List every division of this season once')
+        return {
+          ...f.shown,
+          divisions: ids.map(one =>
+            f.shown.divisions.find(row => row.id === one)!
+          )
+        }
+      }),
     copySeasonDivisions: async (id: string, from: string, key: string) =>
       change(['copy', id, from, key], () => ({
         ...f.shown,
@@ -627,6 +650,112 @@ describe('the Season screen', () => {
       ['sea_b', 'sea_c']
     ])
     expect(grips()).equals(0)
+    expect(labelled('Open ')).deep.equals(['Open B', 'Open C'])
+  })
+
+  it('keeps the order arranged up with a read during Sort, and Done saves the whole list', async () => {
+    const f = fake(
+      spring([
+        division('sea_b', 'B'),
+        division('sea_c', 'C'),
+        division('sea_d', 'D')
+      ])
+    )
+    const moves = await mount(f)
+    await press('Sort divisions')
+    await sortKeys(1, ['ArrowUp'])
+    expect(labelled('Open ')).deep.equals(['Open C', 'Open B', 'Open D'])
+    // Opened from Sort, B moves to another season; another admin adds E
+    // and renames D. Shown again, the screen reads the season again.
+    await act(async () => {
+      root!.render(screen(f, moves, false))
+    })
+    f.shown = spring([
+      division('sea_c', 'C'),
+      division('sea_e', 'E'),
+      division('sea_d', 'D2')
+    ])
+    await act(async () => {
+      root!.render(screen(f, moves, true))
+    })
+    await settle()
+    // B is gone, D is renamed where it was arranged, and E follows.
+    expect(labelled('Open ')).deep.equals(['Open C', 'Open D2', 'Open E'])
+    expect(document.querySelectorAll('[data-roster-grip]')).length(3)
+    await sortKeys(2, ['ArrowUp', 'ArrowUp'])
+    expect(labelled('Open ')).deep.equals(['Open E', 'Open C', 'Open D2'])
+    await press('Done sorting divisions')
+    expect(f.calls).deep.equals([
+      ['sort', 'szn_spring', ['sea_e', 'sea_c', 'sea_d']]
+    ])
+    expect(text()).not.includes('List every division')
+    expect(document.querySelectorAll('[data-roster-grip]')).length(0)
+    // A read that takes the admin's rights away ends Sort.
+    await press('Sort divisions')
+    f.shown = { ...f.shown, canManage: false }
+    await act(async () => {
+      root!.render(screen(f, moves, false))
+    })
+    await act(async () => {
+      root!.render(screen(f, moves, true))
+    })
+    await settle()
+    expect(document.querySelectorAll('[data-roster-grip]')).length(0)
+    expect(button('Done sorting divisions')).equals(undefined)
+  })
+
+  it('reads the season again after a refused sort, and the next Done saves', async () => {
+    const f = fake(spring([division('sea_b', 'B'), division('sea_c', 'C')]))
+    await mount(f)
+    await press('Sort divisions')
+    await sortKeys(1, ['ArrowUp'])
+    // Another admin adds D, which this screen has not read.
+    f.shown = spring([...f.shown.divisions, division('sea_d', 'D')])
+    const reads = f.reads
+    await press('Done sorting divisions')
+    expect(text()).includes('List every division of this season once')
+    expect(f.reads).equals(reads + 1)
+    expect(labelled('Open ')).deep.equals(['Open C', 'Open B', 'Open D'])
+    expect(document.querySelectorAll('[data-roster-grip]')).length(3)
+    await press('Done sorting divisions')
+    expect(f.calls.at(-1)).deep.equals([
+      'sort',
+      'szn_spring',
+      ['sea_c', 'sea_b', 'sea_d']
+    ])
+    expect(text()).not.includes('List every division')
+    expect(document.querySelectorAll('[data-roster-grip]')).length(0)
+    // A read that fails then leaves the screen as it was, with the refusal.
+    await press('Sort divisions')
+    await sortKeys(1, ['ArrowUp'])
+    f.fail.change = true
+    f.fail.read = true
+    await press('Done sorting divisions')
+    expect(text()).includes('The season is busy')
+    expect(text()).not.includes('No such season')
+    expect(labelled('Open ')).deep.equals(['Open B', 'Open C', 'Open D'])
+  })
+
+  it('cancels Sort, back to the season’s order with nothing sent', async () => {
+    const f = fake(spring([division('sea_b', 'B'), division('sea_c', 'C')]))
+    await mount(f)
+    await press('Sort divisions')
+    expect(button('Cancel sorting divisions')!.textContent).equals('Cancel')
+    await sortKeys(1, ['ArrowUp'])
+    expect(labelled('Open ')).deep.equals(['Open C', 'Open B'])
+    await press('Cancel sorting divisions')
+    expect(f.calls).deep.equals([])
+    expect(document.querySelectorAll('[data-roster-grip]')).length(0)
+    expect(labelled('Open ')).deep.equals(['Open B', 'Open C'])
+    expect(button('Sort divisions')).not.equals(undefined)
+    // A failed save's message goes with it.
+    f.fail.change = true
+    await press('Sort divisions')
+    await sortKeys(1, ['ArrowUp'])
+    await press('Done sorting divisions')
+    expect(text()).includes('The season is busy')
+    await press('Cancel sorting divisions')
+    expect(text()).not.includes('The season is busy')
     expect(labelled('Open ')).deep.equals(['Open B', 'Open C'])
   })
 
