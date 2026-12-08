@@ -2041,8 +2041,16 @@ const gumboSchemas = {
             type: ['object', 'null'],
             description:
               'The pitcher charged with him, `{id}`, on every scoring runner ' +
-              "and on a walked batter's own entry.",
+              "and on a walked batter's own entry; null on a run marked " +
+              '`chargedToTeam`.',
             properties: { id: { type: ['integer', 'null'] } }
+          },
+          chargedToTeam: {
+            type: 'boolean',
+            description:
+              'Optional. True on a scoring runner whose run is charged to ' +
+              'the fielding team, not a pitcher: his `responsiblePitcher` ' +
+              "is null, and the run counts on that team's Team pitching line."
           },
           isScoringEvent: { type: 'boolean' },
           rbi: { type: 'boolean' },
@@ -6034,7 +6042,9 @@ export function openApiDocument(version: string): OpenApiDocument {
             '`details.runner` naming the batter). Every runner entry with a ' +
             '`movement` needs `details.runner`, `details.eventType`, and ' +
             '`movement.end` (or null when `movement.isOut` is true). A ' +
-            'scoring entry also needs `details.responsiblePitcher`, ' +
+            'scoring entry also needs `details.responsiblePitcher` (null, ' +
+            'with `details.chargedToTeam` true, for a run charged to the ' +
+            'fielding team), ' +
             '`details.earned` and `details.rbi`. A player object may omit ' +
             '`id` (an unmapped opponent); a present `id` must name a ' +
             'TeamStation user. When the last play carries ' +

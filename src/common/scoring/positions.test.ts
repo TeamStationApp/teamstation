@@ -201,6 +201,7 @@ describe('a game’s rules', function () {
     const { rules, ...gameData } = ten.gameData
     const without = { ...ten, gameData } as unknown as GameState
     expect('rules' in copyGameState(without).gameData).equals(false)
+    expect('rules' in copyGame(without).gameData).equals(false)
     expect(rules).equals(TEN)
   })
 })

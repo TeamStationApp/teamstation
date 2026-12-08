@@ -2388,8 +2388,11 @@ function creditThrowOuts(
   })
 }
 
-/** Pitches that are a strike whatever the count; a foul only below two. */
-const STRIKES: ReadonlySet<string> = new Set(['C', 'S', 'T', 'L'])
+/**
+ * Pitches that are a strike whatever the count, as the engine folds them
+ * (`U`, the batter hit by his own ball, included); a foul only below two.
+ */
+const STRIKES: ReadonlySet<string> = new Set(['C', 'S', 'T', 'L', 'U'])
 
 /**
  * An out sent straight after strike three, with no ball in play of its own

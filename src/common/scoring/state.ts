@@ -830,11 +830,9 @@ export function copyGameState(state: GameState): GameState {
  */
 export function copyGame(game: GameState): GameState {
   const { plays } = game.liveData
-  const { rules, ...gameData } = game.gameData
   const allPlays: GamePlay[] = []
-  const copy = copyState({
+  const copy = copyGameState({
     ...game,
-    gameData,
     liveData: { ...game.liveData, plays: { ...plays, allPlays } }
   })
   copy.liveData.plays.allPlays = plays.allPlays.map(play => {
@@ -843,8 +841,7 @@ export function copyGame(game: GameState): GameState {
     finishedPlays.add(own)
     return own
   })
-  // Nothing changes a game's rules, so the copy holds the same ones.
-  return { ...copy, gameData: { ...copy.gameData, rules } }
+  return copy
 }
 
 /**
