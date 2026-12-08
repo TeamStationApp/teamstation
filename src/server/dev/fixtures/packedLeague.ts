@@ -10,10 +10,10 @@ import {
 
 /**
  * The Auto-Scheduler's packed league (`src/test/packedLeagueRun.ts`) as a
- * league a person can open: an `admin` who administers it, its six seasons
+ * league a person can open: an `admin` who administers it, its six divisions
  * with their teams, every team's head coach (six of them coaching in two
- * seasons), the park's five fields with their hours, and the scheduler's
- * setup and settings saved, every season and field chosen. Building it with
+ * divisions), the park's five fields with their hours, and the scheduler's
+ * setup and settings saved, every division and field chosen. Building it with
  * the exact solver gives 10, 10, 12, 14, 16 and 16 games per team.
  */
 
@@ -138,7 +138,7 @@ export async function runPackedLeague(
       .execute()
   }
 
-  // The seasons, their teams and head coaches, and their settings.
+  // The divisions, their teams and head coaches, and their settings.
   const coaches = new Map<string, string>()
   const coachOf = async (manager: string): Promise<string> => {
     let userId = coaches.get(manager)
@@ -157,17 +157,17 @@ export async function runPackedLeague(
     return userId
   }
   const ids: Record<string, string> = { league, venue }
-  const seasonIds: string[] = []
-  for (const season of run.seasons) {
-    const seasonId = makeId('season')
-    seasonIds.push(seasonId)
-    ids[season.name] = seasonId
+  const divisionIds: string[] = []
+  for (const division of run.divisions) {
+    const divisionId = makeId('division')
+    divisionIds.push(divisionId)
+    ids[division.name] = divisionId
     await db
-      .insertInto('seasons')
+      .insertInto('divisions')
       .values({
-        id: seasonId,
+        id: divisionId,
         league_id: league,
-        name: season.name,
+        name: division.name,
         timezone: park.timezone,
         year: 2027,
         term: 'Spring',
@@ -185,7 +185,7 @@ export async function runPackedLeague(
         updated_at: now
       })
       .execute()
-    for (const teamKey of season.participants) {
+    for (const teamKey of division.participants) {
       const team = await createTeam(
         db,
         { name: `${run.teamNames[teamKey]} ${nonce}`, externalIds: [] },
@@ -193,8 +193,8 @@ export async function runPackedLeague(
       )
       ids[teamKey] = team.id
       await db
-        .insertInto('season_teams')
-        .values({ season_id: seasonId, team_id: team.id, active: true })
+        .insertInto('division_teams')
+        .values({ division_id: divisionId, team_id: team.id, active: true })
         .execute()
       await db
         .insertInto('scope_roles')
@@ -210,11 +210,11 @@ export async function runPackedLeague(
         })
         .execute()
     }
-    const { settings } = season
+    const { settings } = division
     await db
-      .insertInto('season_schedule_settings')
+      .insertInto('division_schedule_settings')
       .values({
-        season_id: seasonId,
+        division_id: divisionId,
         field_ids: (settings.fieldIds ?? []).flatMap(
           field => fieldIds.get(field) ?? []
         ),
@@ -239,7 +239,7 @@ export async function runPackedLeague(
     .values({
       league_id: league,
       avoid_head_coach_conflicts: true,
-      season_ids: seasonIds,
+      division_ids: divisionIds,
       field_ids: [...fieldIds.values()],
       solver_limit_ms: options.solverLimitMs ?? null
     })

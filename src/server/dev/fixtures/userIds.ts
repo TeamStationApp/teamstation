@@ -119,7 +119,7 @@ function jerseyOf(side: 'away' | 'home', index: number): string {
 /**
  * Migrated accounts in a scored game (`src/app/userIds.e2e.ts` read them
  * from a `TS_USER_IDS_FIXTURE` file nothing wrote): the replay fixture's two
- * sides (`src/test/replayGameFixture.ts`) in a league and season of their
+ * sides (`src/test/replayGameFixture.ts`) in a league and division of their
  * own, every player a migrated account rostered with a jersey, its finished
  * game posted and its stats built, and its game in progress. `scorer`, a
  * migrated account who signs in with a password, keeps the home side's
@@ -130,7 +130,7 @@ export async function runUserIds(
 ): Promise<FixtureManifest> {
   const { db, nonce } = context
   const league = makeId('league')
-  const season = makeId('season')
+  const division = makeId('division')
   const away = makeId('team')
   const home = makeId('team')
   await db
@@ -138,11 +138,11 @@ export async function runUserIds(
     .values({ id: league, name: `User Ids League ${nonce}` })
     .execute()
   await db
-    .insertInto('seasons')
+    .insertInto('divisions')
     .values({
-      id: season,
+      id: division,
       league_id: league,
-      name: 'User Ids Season',
+      name: 'User Ids Division',
       year: 2026,
       starts_on: '2026-01-01',
       ends_on: '2026-12-31'
@@ -154,8 +154,8 @@ export async function runUserIds(
   ]) {
     await db.insertInto('teams').values({ id, name }).execute()
     await db
-      .insertInto('season_teams')
-      .values({ season_id: season, team_id: id })
+      .insertInto('division_teams')
+      .values({ division_id: division, team_id: id })
       .execute()
   }
   const gumboIds = new Map<Player, number>()
@@ -212,7 +212,7 @@ export async function runUserIds(
         id,
         home_team_id: home,
         away_team_id: away,
-        season_id: season,
+        division_id: division,
         start_at: new Date(),
         venue: 'User Ids Field',
         status: 'scheduled'
@@ -261,7 +261,7 @@ export async function runUserIds(
     accounts: { scorer: scorerAccount },
     ids: {
       league,
-      season,
+      division,
       awayTeam: away,
       homeTeam: home,
       finalGame: games.final,

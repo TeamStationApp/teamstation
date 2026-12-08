@@ -101,7 +101,7 @@
         "Use initials",
         "Initials selected.",
         "Team admin",
-        "Season admin",
+        "Division admin",
         "League admin",
         "Manager/Head Coach",
         "Coach",
@@ -312,6 +312,97 @@
       "settings": []
     },
     {
+      "name": "division",
+      "path": "/divisions/:divisionId",
+      "title": "Division",
+      "tabs": [
+        {
+          "param": "tab",
+          "id": "standings",
+          "label": "Standings",
+          "path": "/divisions/:divisionId?tab=standings"
+        },
+        {
+          "param": "tab",
+          "id": "schedule",
+          "label": "Schedule",
+          "path": "/divisions/:divisionId?tab=schedule"
+        },
+        {
+          "param": "tab",
+          "id": "stats",
+          "label": "Stats",
+          "path": "/divisions/:divisionId?tab=stats"
+        },
+        {
+          "param": "tab",
+          "id": "videos",
+          "label": "Videos",
+          "path": "/divisions/:divisionId?tab=videos"
+        },
+        {
+          "param": "tab",
+          "id": "teams",
+          "label": "Teams",
+          "path": "/divisions/:divisionId?tab=teams"
+        },
+        {
+          "param": "tab",
+          "id": "people",
+          "label": "People",
+          "path": "/divisions/:divisionId?tab=people"
+        },
+        {
+          "param": "when",
+          "id": "past",
+          "label": "Past",
+          "path": "/divisions/:divisionId"
+        },
+        {
+          "param": "when",
+          "id": "upcoming",
+          "label": "Upcoming",
+          "path": "/divisions/:divisionId?when=upcoming"
+        },
+        {
+          "param": "when",
+          "id": "all",
+          "label": "All",
+          "path": "/divisions/:divisionId?when=all"
+        },
+        {
+          "param": "tab",
+          "id": "chats",
+          "label": "Chats",
+          "path": "/divisions/:divisionId?tab=chats"
+        }
+      ],
+      "settings": []
+    },
+    {
+      "name": "divisionTimeFrame",
+      "path": "/groups/division/:id/settings/time-frame",
+      "title": "Division time frame",
+      "tabs": [],
+      "settings": [
+        "Set date range",
+        "Winter",
+        "Spring",
+        "Summer",
+        "Fall",
+        "Custom",
+        "Editing this reference time frame does not move scheduled games.",
+        "Save",
+        "Year",
+        "Done",
+        "Previous",
+        "Next",
+        "Both the first and last day are included.",
+        "Use this range",
+        "Cancel"
+      ]
+    },
+    {
       "name": "djGame",
       "path": "/games/:gameId/dj",
       "title": "DJ Game",
@@ -385,7 +476,7 @@
         "More",
         "In",
         "Outside tournament (optional)",
-        "This date is outside the season’s reference time frame. You may still send and schedule this game.",
+        "This date is outside the division’s reference time frame. You may still send and schedule this game.",
         "Dismiss date warning",
         "You need administrator access to create a game here.",
         "will bat first, and",
@@ -447,7 +538,7 @@
         "Retry",
         "Loading teams…",
         "No teams match “",
-        "You need to manage a team or season to create a placeholder.",
+        "You need to manage a team or division to create a placeholder.",
         "A team that is not on TeamStation yet"
       ]
     },
@@ -456,30 +547,6 @@
       "path": "/groups/league/:id",
       "title": "Group",
       "tabs": [
-        {
-          "param": "tab",
-          "id": "seasons",
-          "label": "Seasons",
-          "path": "/groups/league/:id?tab=seasons"
-        },
-        {
-          "param": "tab",
-          "id": "teams",
-          "label": "Teams",
-          "path": "/groups/league/:id?tab=teams"
-        },
-        {
-          "param": "tab",
-          "id": "chats",
-          "label": "Chats",
-          "path": "/groups/league/:id?tab=chats"
-        },
-        {
-          "param": "tab",
-          "id": "people",
-          "label": "People",
-          "path": "/groups/league/:id?tab=people"
-        },
         {
           "param": "tab",
           "id": "standings",
@@ -505,6 +572,18 @@
           "path": "/groups/league/:id?tab=videos"
         },
         {
+          "param": "tab",
+          "id": "teams",
+          "label": "Teams",
+          "path": "/groups/league/:id?tab=teams"
+        },
+        {
+          "param": "tab",
+          "id": "people",
+          "label": "People",
+          "path": "/groups/league/:id?tab=people"
+        },
+        {
           "param": "when",
           "id": "past",
           "label": "Past",
@@ -521,6 +600,18 @@
           "id": "all",
           "label": "All",
           "path": "/groups/league/:id?when=all"
+        },
+        {
+          "param": "tab",
+          "id": "chats",
+          "label": "Chats",
+          "path": "/groups/league/:id?tab=chats"
+        },
+        {
+          "param": "tab",
+          "id": "divisions",
+          "label": "Divisions",
+          "path": "/groups/league/:id?tab=divisions"
         }
       ],
       "settings": []
@@ -639,7 +730,7 @@
         "Editing this reference time frame does not move scheduled games.",
         "Playing Time Rules",
         "Retry settings",
-        "Season rules",
+        "Division rules",
         "Overridden for this team",
         "Team rules",
         "Off",
@@ -653,7 +744,7 @@
         "Enable umpire management",
         "Manage Umpire Types",
         "Manage Umpire Levels",
-        "Set Season Requirements",
+        "Set Division Requirements",
         "Manage Umpires",
         "Umpire schedule",
         "Manage Umpire Game Notes",
@@ -661,6 +752,7 @@
         "Allow umpires to credit teams that they are a member of.",
         "Send me notifications",
         "Receive in-app and push notifications for updates to the umpire schedule",
+        "Division Participations",
         "Game proposals",
         "at",
         "Open game proposal",
@@ -685,7 +777,7 @@
         "Leave …",
         "Participating teams",
         "End participation for …",
-        "Leave season …",
+        "Leave division …",
         "Show players as",
         "Use",
         "SafeSport",
@@ -695,7 +787,6 @@
         "Turn On SafeSport?",
         "Turning this on applies SafeSport's second-adult rule to this league's minors. Direct messages that don't meet it will close, and won't reopen if you turn it off.",
         "Turn On",
-        "Season Participations",
         "Retry pictures",
         "Your photo is selected.",
         "Add Photo",
@@ -955,7 +1046,7 @@
     },
     {
       "name": "playingTimeRules",
-      "path": "/groups/season/:id/settings/playing-time",
+      "path": "/groups/division/:id/settings/playing-time",
       "title": "Playing time rules",
       "tabs": [],
       "settings": [
@@ -989,10 +1080,10 @@
         "Turn off playing time rules for %s?",
         "Its saved rules are removed, and its future games are no longer checked against them.",
         "Turn Off",
-        "Configures the playing time rules for this season.",
+        "Configures the playing time rules for this division.",
         "Configures the playing time rules for this team.",
         "Loading…",
-        "Override season rules",
+        "Override division rules",
         "Following %s",
         "Defensive Playing Time",
         "Require Defensive Playing Time",
@@ -1075,16 +1166,16 @@
       "settings": []
     },
     {
-      "name": "schedulePreview",
-      "path": "/groups/league/:leagueId/scheduler/previews/:previewId",
-      "title": "Schedule preview",
+      "name": "scheduleDivision",
+      "path": "/groups/league/:leagueId/scheduler/divisions/:divisionId",
+      "title": "Schedule division",
       "tabs": [],
       "settings": []
     },
     {
-      "name": "scheduleSeason",
-      "path": "/groups/league/:leagueId/scheduler/seasons/:seasonId",
-      "title": "Schedule season",
+      "name": "schedulePreview",
+      "path": "/groups/league/:leagueId/scheduler/previews/:previewId",
+      "title": "Schedule preview",
       "tabs": [],
       "settings": []
     },
@@ -1108,97 +1199,6 @@
       "title": "Override Scoreboard",
       "tabs": [],
       "settings": []
-    },
-    {
-      "name": "season",
-      "path": "/seasons/:seasonId",
-      "title": "Season",
-      "tabs": [
-        {
-          "param": "tab",
-          "id": "standings",
-          "label": "Standings",
-          "path": "/seasons/:seasonId?tab=standings"
-        },
-        {
-          "param": "tab",
-          "id": "schedule",
-          "label": "Schedule",
-          "path": "/seasons/:seasonId?tab=schedule"
-        },
-        {
-          "param": "tab",
-          "id": "stats",
-          "label": "Stats",
-          "path": "/seasons/:seasonId?tab=stats"
-        },
-        {
-          "param": "tab",
-          "id": "videos",
-          "label": "Videos",
-          "path": "/seasons/:seasonId?tab=videos"
-        },
-        {
-          "param": "tab",
-          "id": "teams",
-          "label": "Teams",
-          "path": "/seasons/:seasonId?tab=teams"
-        },
-        {
-          "param": "tab",
-          "id": "people",
-          "label": "People",
-          "path": "/seasons/:seasonId?tab=people"
-        },
-        {
-          "param": "when",
-          "id": "past",
-          "label": "Past",
-          "path": "/seasons/:seasonId"
-        },
-        {
-          "param": "when",
-          "id": "upcoming",
-          "label": "Upcoming",
-          "path": "/seasons/:seasonId?when=upcoming"
-        },
-        {
-          "param": "when",
-          "id": "all",
-          "label": "All",
-          "path": "/seasons/:seasonId?when=all"
-        },
-        {
-          "param": "tab",
-          "id": "chats",
-          "label": "Chats",
-          "path": "/seasons/:seasonId?tab=chats"
-        }
-      ],
-      "settings": []
-    },
-    {
-      "name": "seasonTimeFrame",
-      "path": "/groups/season/:id/settings/time-frame",
-      "title": "Season time frame",
-      "tabs": [],
-      "settings": [
-        "Set date range",
-        "Winter",
-        "Spring",
-        "Summer",
-        "Fall",
-        "Custom",
-        "Editing this reference time frame does not move scheduled games.",
-        "Save",
-        "Year",
-        "Done",
-        "Previous",
-        "Next",
-        "Both the first and last day are included.",
-        "Use this range",
-        "Cancel"
-      ]
     },
     {
       "name": "signIn",
@@ -1342,7 +1342,7 @@
         "Add …",
         "Remove",
         "Removing notes type “…” permanently clears its notes from every game.",
-        "Removing … “…” clears its season requirements, certifications, game assignments and their credits.",
+        "Removing … “…” clears its division requirements, certifications, game assignments and their credits.",
         "Cancel"
       ]
     },
@@ -1359,7 +1359,7 @@
         "Add …",
         "Remove",
         "Removing notes type “…” permanently clears its notes from every game.",
-        "Removing … “…” clears its season requirements, certifications, game assignments and their credits.",
+        "Removing … “…” clears its division requirements, certifications, game assignments and their credits.",
         "Cancel"
       ]
     },
@@ -1382,7 +1382,7 @@
     },
     {
       "name": "umpireRequirementEdit",
-      "path": "/groups/league/:id/umpire-requirements/edit?seasons=:seasonIds",
+      "path": "/groups/league/:id/umpire-requirements/edit?divisions=:divisionIds",
       "title": "Umpire requirement edit",
       "tabs": [],
       "settings": [
@@ -1390,19 +1390,19 @@
         "…: … required, … optional",
         "Select …",
         "Reorder %s",
-        "draggable season row",
-        "Season insertion point",
+        "draggable division row",
+        "Division insertion point",
         "Drag %s",
-        "Select seasons to apply umpire needs.",
+        "Select divisions to apply umpire needs.",
         "Cancel",
         "Sort",
-        "Cancel sorting seasons",
-        "Sort seasons",
+        "Cancel sorting divisions",
+        "Sort divisions",
         "Required umpire level",
         "Create an umpire level and type first.",
-        "Apply umpire requirements to the below seasons",
+        "Apply umpire requirements to the below divisions",
         "Save",
-        "Save the season order",
+        "Save the division order",
         "Next",
         "Done"
       ]
@@ -1417,19 +1417,19 @@
         "…: … required, … optional",
         "Select …",
         "Reorder %s",
-        "draggable season row",
-        "Season insertion point",
+        "draggable division row",
+        "Division insertion point",
         "Drag %s",
-        "Select seasons to apply umpire needs.",
+        "Select divisions to apply umpire needs.",
         "Cancel",
         "Sort",
-        "Cancel sorting seasons",
-        "Sort seasons",
+        "Cancel sorting divisions",
+        "Sort divisions",
         "Required umpire level",
         "Create an umpire level and type first.",
-        "Apply umpire requirements to the below seasons",
+        "Apply umpire requirements to the below divisions",
         "Save",
-        "Save the season order",
+        "Save the division order",
         "Next",
         "Done"
       ]
@@ -1467,7 +1467,7 @@
         "Add …",
         "Remove",
         "Removing notes type “…” permanently clears its notes from every game.",
-        "Removing … “…” clears its season requirements, certifications, game assignments and their credits.",
+        "Removing … “…” clears its division requirements, certifications, game assignments and their credits.",
         "Cancel"
       ]
     },
@@ -1508,7 +1508,7 @@
         "Email addresses",
         "No email addresses.",
         "Affiliations",
-        "No teams, seasons or leagues.",
+        "No teams, divisions or leagues.",
         "Could not load more"
       ]
     },

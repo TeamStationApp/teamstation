@@ -12,8 +12,8 @@ import {
 import { buildSchedule, engineResult } from '../../common/scheduler/engine'
 import { fieldSizeLabel } from '../../common/venues'
 import {
-  forceSeasonZone,
-  SEASON_STARTS_ON,
+  DIVISION_STARTS_ON,
+  forceDivisionZone,
   seedHarborField
 } from '../../test/autoSchedulerFixture'
 import { type SchedulerWorld, schedulerWorld } from '../../test/schedulerWorld'
@@ -145,9 +145,9 @@ describe('schedule preview routes', function () {
       { option: 0, rejectedGameKeys: ['not-a-game'] }
     ])
       expect((await edit(id, bad)).status, JSON.stringify(bad)).equals(400)
-    // A run needs its seasons and fields.
+    // A run needs its divisions and fields.
     await w.call(101, 'PUT', `/leagues/${w.fx.f.leagueA}/schedule-setup`, {
-      seasonIds: [],
+      divisionIds: [],
       fieldIds: []
     })
     expect(
@@ -157,9 +157,9 @@ describe('schedule preview routes', function () {
 
   it('rejects and adds games on an open preview, and recalculating keeps the rest', async () => {
     const built = await build({ mode: 'full', existing: 'workAround' })
-    // Each season names its first day, where the preview's weeks start.
-    expect(built.body.seasons.map(season => season.startsOn)).deep.equals(
-      built.body.seasons.map(() => SEASON_STARTS_ON)
+    // Each division names its first day, where the preview's weeks start.
+    expect(built.body.divisions.map(division => division.startsOn)).deep.equals(
+      built.body.divisions.map(() => DIVISION_STARTS_ON)
     )
     const option = built.body.options[0]
     const [first, second] = option.games
@@ -198,7 +198,7 @@ describe('schedule preview routes', function () {
           game.startAt < first.endAt &&
           first.startAt < game.endAt
       )
-    const partner = built.body.seasons[0].participants.find(
+    const partner = built.body.divisions[0].participants.find(
       id => id !== first.homeTeamId && id !== first.awayTeamId && !busy(id)
     )!
     const added = await edit(built.body.id, {
@@ -296,7 +296,9 @@ describe('schedule preview routes', function () {
   it('refuses an added game the engine could not have placed', async () => {
     const built = await build({ mode: 'full', existing: 'workAround' })
     const [first] = built.body.options[0].games
-    const season = built.body.seasons.find(each => each.id === first.seasonId)!
+    const division = built.body.divisions.find(
+      each => each.id === first.divisionId
+    )!
     await edit(built.body.id, { option: 0, rejectedGameKeys: [first.key] })
     const refusal = async (
       changes: Partial<PlannedGame>
@@ -321,16 +323,16 @@ describe('schedule preview routes', function () {
         startAt: '2029-08-04T14:00:00.000Z',
         endAt: '2029-08-04T15:30:00.000Z'
       })
-    ).deep.equals([400, `Choose a day within ${season.name}’s dates`])
+    ).deep.equals([400, `Choose a day within ${division.name}’s dates`])
     expect(
       await refusal({ size: first.size === '60/90' ? '46/60' : '60/90' })
     ).deep.equals([
       400,
-      `${season.name} plays on ${fieldSizeLabel(first.size)} fields`
+      `${division.name} plays on ${fieldSizeLabel(first.size)} fields`
     ])
     expect(await refusal({ awayTeamId: 'tem_elsewhere' })).deep.equals([
       400,
-      `Choose two of ${season.name}’s teams`
+      `Choose two of ${division.name}’s teams`
     ])
     // The rejected game itself can be added back.
     expect((await refusal({}))[0]).equals(200)
@@ -489,7 +491,7 @@ describe('schedule preview routes', function () {
       id: string
       status: string
       createdAt: string
-      seasonIds: string[]
+      divisionIds: string[]
       publishedAt: string | null
     } | null
     const latest = async (
@@ -511,8 +513,8 @@ describe('schedule preview routes', function () {
       createdAt: first.body.createdAt,
       publishedAt: null
     })
-    expect(open.body?.seasonIds).deep.equals(
-      first.body.seasons.map(season => season.id)
+    expect(open.body?.divisionIds).deep.equals(
+      first.body.divisions.map(division => division.id)
     )
     // Published, it is still the latest, now with when it was published.
     await w.call<Publication>(
@@ -564,20 +566,20 @@ describe('schedule preview routes', function () {
   it('builds and publishes on a field of a venue nobody has claimed', async () => {
     const harbor = await seedHarborField(w.fx)
     const settings = await w.fx.f.h.db
-      .selectFrom('season_schedule_settings')
+      .selectFrom('division_schedule_settings')
       .selectAll()
-      .where('season_id', '=', w.fx.f.seasonA)
+      .where('division_id', '=', w.fx.f.divisionA)
       .executeTakeFirstOrThrow()
     await w.fx.f.h.db
-      .updateTable('season_schedule_settings')
+      .updateTable('division_schedule_settings')
       .set({ field_ids: [harbor] })
-      .where('season_id', '=', settings.season_id)
+      .where('division_id', '=', settings.division_id)
       .execute()
     const chosen = await w.call<{
       fieldIds: string[]
       fields: Array<{ id: string; ours: boolean; ownerNames: string[] }>
     }>(101, 'PUT', `/leagues/${w.fx.f.leagueA}/schedule-setup`, {
-      seasonIds: [w.fx.f.seasonA],
+      divisionIds: [w.fx.f.divisionA],
       fieldIds: [harbor]
     })
     expect(chosen.status).equals(200)
@@ -613,18 +615,18 @@ describe('schedule preview routes', function () {
       expect(game).deep.include({ field_id: harbor, venue: 'Harbor Field' })
   })
 
-  it('builds a season stored as UTC in its field’s local time, and writes no zone', async () => {
-    const seasonA = w.fx.f.seasonA
+  it('builds a division stored as UTC in its field’s local time, and writes no zone', async () => {
+    const divisionA = w.fx.f.divisionA
     const stored = async (): Promise<string> =>
       (
         await w.fx.f.h.db
-          .selectFrom('seasons')
+          .selectFrom('divisions')
           .select('timezone')
-          .where('id', '=', seasonA)
+          .where('id', '=', divisionA)
           .executeTakeFirstOrThrow()
       ).timezone
-    // A season's stored zone, UTC, is not the zone of Field 1, New York.
-    await forceSeasonZone(w.fx, seasonA, 'UTC')
+    // A division's stored zone, UTC, is not the zone of Field 1, New York.
+    await forceDivisionZone(w.fx, divisionA, 'UTC')
     const sent = await w.call<{ id: string }>(
       101,
       'POST',
@@ -632,17 +634,17 @@ describe('schedule preview routes', function () {
       {
         kind: 'participation',
         teamId: w.fx.f.teamB,
-        seasonId: seasonA,
-        sender: { kind: 'season', id: seasonA },
+        divisionId: divisionA,
+        sender: { kind: 'division', id: divisionA },
         idempotencyKey: 'build-no-zone'
       }
     )
     expect(sent.status).equals(201)
     // A zone sent with a build is not part of it, and is ignored.
     await w.fx.f.h.db
-      .updateTable('season_schedule_settings')
+      .updateTable('division_schedule_settings')
       .set({ prefer_game_on: 'weekdays' })
-      .where('season_id', '=', w.fx.f.seasonA)
+      .where('division_id', '=', w.fx.f.divisionA)
       .execute()
     const built = await build({
       mode: 'full',
@@ -664,7 +666,7 @@ describe('schedule preview routes', function () {
     expect(
       built.body.fields.map(field => [field.name, field.timezone])
     ).deep.equals([['Field 1', 'America/New_York']])
-    // Weekday games meet seasonA's windows, 17:30–21:00 and from June 1
+    // Weekday games meet divisionA's windows, 17:30–21:00 and from June 1
     // 18:00–21:00, read in Field 1's zone, New York, and the field's
     // 17:00–21:00 hours: 90 minutes, then 10 between. Read in UTC, a window
     // would end by 5:00 PM in New York and never meet the field's hours on a
@@ -681,7 +683,7 @@ describe('schedule preview routes', function () {
         local.date < '2027-06-01' ? ['17:30', '19:10'] : ['18:00', '19:40'],
         JSON.stringify(local)
       ).includes(local.time)
-    // Published, each game carries its field's zone, not the season's.
+    // Published, each game carries its field's zone, not the division's.
     const published = await w.call<Publication>(
       101,
       'POST',

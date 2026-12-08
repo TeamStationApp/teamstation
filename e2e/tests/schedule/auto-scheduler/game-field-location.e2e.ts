@@ -14,7 +14,7 @@ import {
   sqlRows,
   stagePaths,
   tapLabel
-} from '../../../rigs/schedule/seasonStages'
+} from '../../../rigs/schedule/divisionStages'
 
 /**
  * A field-linked game's Info tab names the field after its venue, centres
@@ -231,7 +231,7 @@ export default defineHarness({
     'src/server/routes/eventInfo.ts'
   ],
   stack: 'isolated',
-  fixtures: ['auto-scheduler-season'],
+  fixtures: ['auto-scheduler-division'],
   exclusive: false,
   surfaces: {
     'web-chromium': { devices: [], browser: { role: 'browser', needs: [] } },

@@ -35,7 +35,7 @@ export interface EmblemProps {
   size?: number
   /**
    * The tile's own colour, with white letters on it, for a team, league,
-   * season or person: each keeps one colour of its own (`teamTint`,
+   * division or person: each keeps one colour of its own (`teamTint`,
    * `personTint`). Without it the tile is the theme's pale container with
    * letters in the active colour.
    */

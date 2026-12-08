@@ -78,11 +78,11 @@ export interface PillTabsProps<Id extends string = string> {
  * page, is `dense`, so all five still fit a phone side by side.
  *
  * **One size, everywhere.** Paul picked the videos list's filter on
- * 2026-09-17 and asked for that exact pill on the team and season sections and
+ * 2026-09-17 and asked for that exact pill on the team and division sections and
  * on a game's two halves. There was a `stretch` that shared a row out across
  * the width; nothing uses it now, so it is gone rather than left to be
  * rediscovered. A row that fills its width is a different control, and having
- * both was how the season page ended up drawing its sections and its filter
+ * both was how the division page ended up drawing its sections and its filter
  * the same shape.
  */
 export function PillTabs<Id extends string = string>(

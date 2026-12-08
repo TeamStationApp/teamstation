@@ -283,7 +283,7 @@ function LogLines({
  * its preparation, unless the server had already stored its result, which
  * is then handed back; at the time limit the admin chooses to go on, use the
  * best schedule found, or cancel. A refusal with details for the screen,
- * such as seasons that already have games, is thrown for it to answer.
+ * such as divisions that already have games, is thrown for it to answer.
  */
 export function useScheduleBuild(
   client: TeamStationClient,
@@ -413,7 +413,7 @@ export function useScheduleBuild(
           return undefined
         }
         if (failure instanceof HttpError && isRecord(failure.details)) {
-          // A refusal the screen answers, such as seasons that already
+          // A refusal the screen answers, such as divisions that already
           // have games.
           setShown(undefined)
           throw failure

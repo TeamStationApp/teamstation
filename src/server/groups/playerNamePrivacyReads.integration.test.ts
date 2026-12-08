@@ -736,7 +736,7 @@ describe('a game named in player name privacy', function () {
       await privacy(f.teamA, 'initialLast')
       await f.h.db
         .updateTable('games')
-        .set({ season_id: f.seasonA })
+        .set({ division_id: f.divisionA })
         .where('id', '=', gameId)
         .execute()
       expect(await name(`/games/${gameId}/box-score`, TEAMMATE)).include(
@@ -770,7 +770,7 @@ describe('a game named in player name privacy', function () {
       expect(await name(`/teams/${f.teamA}/stats`, SCORER)).include(
         '"shortName":"Alex Lee"'
       )
-      expect(await name(`/seasons/${f.seasonA}/stats`, 101)).include(
+      expect(await name(`/divisions/${f.divisionA}/stats`, 101)).include(
         '"shortName":"Alex Lee"'
       )
     })
@@ -919,7 +919,7 @@ describe('a game named in player name privacy', function () {
     it('keeps a survivor from reading wider for its new parents', async function () {
       const team = async (
         name: string,
-        parent: { kind: 'league' | 'season'; id: string }
+        parent: { kind: 'league' | 'division'; id: string }
       ): Promise<string> =>
         (
           (await (
@@ -940,9 +940,9 @@ describe('a game named in player name privacy', function () {
         kind: 'league',
         id: f.leagueB
       })
-      const closing = await team('Season Larks', {
-        kind: 'season',
-        id: f.seasonB
+      const closing = await team('Division Larks', {
+        kind: 'division',
+        id: f.divisionB
       })
       await f.h.db
         .updateTable('leagues')
@@ -950,9 +950,9 @@ describe('a game named in player name privacy', function () {
         .where('id', '=', f.leagueB)
         .execute()
       await f.h.db
-        .updateTable('seasons')
+        .updateTable('divisions')
         .set({ player_name_privacy: 'full' })
-        .where('id', '=', f.seasonB)
+        .where('id', '=', f.divisionB)
         .execute()
       await mergeTeams(f.h.db, {
         fromTeamId: closing,
@@ -966,9 +966,9 @@ describe('a game named in player name privacy', function () {
         .where('id', '=', f.leagueB)
         .execute()
       await f.h.db
-        .updateTable('seasons')
+        .updateTable('divisions')
         .set({ player_name_privacy: null })
-        .where('id', '=', f.seasonB)
+        .where('id', '=', f.divisionB)
         .execute()
       expect(reads).equals('initials')
     })
@@ -984,7 +984,7 @@ describe('a game named in player name privacy', function () {
                 name,
                 idempotencyKey: `privacy-${name}`,
                 locality: demoLocality,
-                parent: { kind: 'season', id: f.seasonB }
+                parent: { kind: 'division', id: f.divisionB }
               },
               102
             )
@@ -993,9 +993,9 @@ describe('a game named in player name privacy', function () {
       const closing = await team('Closing Comets')
       const survivor = await team('Surviving Comets')
       await f.h.db
-        .updateTable('seasons')
+        .updateTable('divisions')
         .set({ player_name_privacy: 'initials' })
-        .where('id', '=', f.seasonB)
+        .where('id', '=', f.divisionB)
         .execute()
       await privacy(survivor, 'full')
       await mergeTeams(f.h.db, {
@@ -1010,9 +1010,9 @@ describe('a game named in player name privacy', function () {
         .executeTakeFirstOrThrow()
       expect(kept.player_name_privacy).equals('initials')
       await f.h.db
-        .updateTable('seasons')
+        .updateTable('divisions')
         .set({ player_name_privacy: null })
-        .where('id', '=', f.seasonB)
+        .where('id', '=', f.divisionB)
         .execute()
     })
 

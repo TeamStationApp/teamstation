@@ -3,10 +3,10 @@ import { deviceSchedulerResponse } from './deviceSchedulerClient'
 import { EXAMPLE_PARK } from './googlePlacesStub'
 import { demoLocality, type GroupFixture, groupFixture } from './groupFixtures'
 
-/** The season the scheduler builds: spring through July, on Eastern time. */
-export const SEASON_TIMEZONE = 'America/New_York'
-export const SEASON_STARTS_ON = '2027-03-01'
-export const SEASON_ENDS_ON = '2027-07-31'
+/** The division the scheduler builds: spring through July, on Eastern time. */
+export const DIVISION_TIMEZONE = 'America/New_York'
+export const DIVISION_STARTS_ON = '2027-03-01'
+export const DIVISION_ENDS_ON = '2027-07-31'
 
 /** G1: the upcoming game every before-and-after shot of a game shows. */
 export const G1 = 'gam_autoSchedulerG1'
@@ -38,7 +38,7 @@ export interface AutoSchedulerFixture {
 }
 
 /**
- * The scheduler's world: leagueA's seasonA with seven participants (six the
+ * The scheduler's world: leagueA's divisionA with seven participants (six the
  * league manages and one, the Visitors, that only competes), two more teams
  * that become exhibition teams, and G1. Everything here goes through tables
  * that exist on origin/master, so the same fixture runs on the base branch
@@ -88,13 +88,13 @@ async function seedTeamsAndGames(
       .where('id', '=', userIdOfGumbo(id))
       .execute()
   await f.h.db
-    .updateTable('seasons')
+    .updateTable('divisions')
     .set({
-      starts_on: SEASON_STARTS_ON,
-      ends_on: SEASON_ENDS_ON,
-      timezone: SEASON_TIMEZONE
+      starts_on: DIVISION_STARTS_ON,
+      ends_on: DIVISION_ENDS_ON,
+      timezone: DIVISION_TIMEZONE
     })
-    .where('id', '=', f.seasonA)
+    .where('id', '=', f.divisionA)
     .execute()
   // The account harness's own team is also called Demo Hawks; rename it so
   // the fixture's lists hold one Hawks.
@@ -115,7 +115,7 @@ async function seedTeamsAndGames(
         name: `Demo ${name}`,
         idempotencyKey: `autoScheduler-${name}`,
         locality: demoLocality,
-        parent: { kind: 'season', id: f.seasonA }
+        parent: { kind: 'division', id: f.divisionA }
       },
       101
     )
@@ -123,13 +123,13 @@ async function seedTeamsAndGames(
       throw new Error(`The ${name} fixture team could not be created`)
     teams[name] = ((await response.json()) as { id: string }).id
   }
-  // Every team competes in seasonA. The Visitors keep their own management,
+  // Every team competes in divisionA. The Visitors keep their own management,
   // so the league has no authority over them.
   for (const id of Object.values(teams))
     await f.h.db
-      .insertInto('season_teams')
-      .values({ season_id: f.seasonA, team_id: id, active: true })
-      .onConflict(oc => oc.columns(['season_id', 'team_id']).doNothing())
+      .insertInto('division_teams')
+      .values({ division_id: f.divisionA, team_id: id, active: true })
+      .onConflict(oc => oc.columns(['division_id', 'team_id']).doNothing())
       .execute()
   await f.h.db
     .insertInto('games')
@@ -137,10 +137,10 @@ async function seedTeamsAndGames(
       id: G1,
       home_team_id: teams.Owls,
       away_team_id: teams.Hawks,
-      season_id: f.seasonA,
+      division_id: f.divisionA,
       start_at: new Date(G1_START),
       end_at: new Date(G1_END),
-      timezone: SEASON_TIMEZONE,
+      timezone: DIVISION_TIMEZONE,
       venue: 'Demo Park',
       address: '100 Demo Avenue, Demo City',
       // Set here so the Info tab's map never geocodes over the network.
@@ -153,18 +153,18 @@ async function seedTeamsAndGames(
 }
 
 /**
- * Writes a season's stored zone directly, so it differs from the zone of
- * the fields it is scheduled on, as the UTC every new season holds does.
+ * Writes a division's stored zone directly, so it differs from the zone of
+ * the fields it is scheduled on, as the UTC every new division holds does.
  */
-export async function forceSeasonZone(
+export async function forceDivisionZone(
   fx: AutoSchedulerFixture,
-  seasonId: string,
+  divisionId: string,
   timezone: string
 ): Promise<void> {
   await fx.f.h.db
-    .updateTable('seasons')
+    .updateTable('divisions')
     .set({ timezone })
-    .where('id', '=', seasonId)
+    .where('id', '=', divisionId)
     .execute()
 }
 
@@ -278,7 +278,7 @@ export async function seedHarborField(
       address: '1 Demo Way, Demo City',
       latitude: 40.05,
       longitude: -75.18,
-      timezone: SEASON_TIMEZONE
+      timezone: DIVISION_TIMEZONE
     })
     .execute()
   await fx.f.h.db
@@ -332,10 +332,10 @@ export async function seedThrough(
   return { venueId, fieldId, previewId: preview.id }
 }
 
-/** seasonA's game windows as E6 sets them: a second period from June 1. */
-export const SEASON_A_WINDOWS = [
+/** divisionA's game windows as E6 sets them: a second period from June 1. */
+export const DIVISION_A_WINDOWS = [
   {
-    from: SEASON_STARTS_ON,
+    from: DIVISION_STARTS_ON,
     hours: [
       ...[1, 2, 3, 4, 5].map(weekday => ({
         weekday,
@@ -358,8 +358,8 @@ export const SEASON_A_WINDOWS = [
   }
 ]
 
-/** seasonA's settings as E6 leaves them. */
-export const SEASON_A_SETTINGS = {
+/** divisionA's settings as E6 leaves them. */
+export const DIVISION_A_SETTINGS = {
   fieldSize: '50/70',
   gameMinutes: 90,
   bufferMinutes: 10,
@@ -369,15 +369,15 @@ export const SEASON_A_SETTINGS = {
   maxGamesOnWeekdays: 200,
   maxGamesOnWeekend: 200,
   preferGameOn: 'weekend',
-  startsOn: SEASON_STARTS_ON,
-  endsOn: SEASON_ENDS_ON,
+  startsOn: DIVISION_STARTS_ON,
+  endsOn: DIVISION_ENDS_ON,
   blackouts: [],
-  windows: SEASON_A_WINDOWS
+  windows: DIVISION_A_WINDOWS
 }
 
 /**
- * E6's state: the Otters and Herons flagged as exhibition teams, seasonA's
- * settings, and seasonA and Field 1 chosen for the run.
+ * E6's state: the Otters and Herons flagged as exhibition teams, divisionA's
+ * settings, and divisionA and Field 1 chosen for the run.
  */
 export async function seedSchedulingSetup(
   fx: AutoSchedulerFixture,
@@ -388,15 +388,15 @@ export async function seedSchedulingSetup(
       fx,
       101,
       'PUT',
-      `/seasons/${fx.f.seasonA}/memberships/${fx.teams[name]}`,
+      `/divisions/${fx.f.divisionA}/memberships/${fx.teams[name]}`,
       { exhibition: true }
     )
-  await api(fx, 101, 'PUT', `/seasons/${fx.f.seasonA}/schedule-settings`, {
-    ...SEASON_A_SETTINGS,
+  await api(fx, 101, 'PUT', `/divisions/${fx.f.divisionA}/schedule-settings`, {
+    ...DIVISION_A_SETTINGS,
     fieldIds: [fieldId]
   })
   await api(fx, 101, 'PUT', `/leagues/${fx.f.leagueA}/schedule-setup`, {
-    seasonIds: [fx.f.seasonA],
+    divisionIds: [fx.f.divisionA],
     fieldIds: [fieldId]
   })
 }
@@ -431,7 +431,7 @@ export async function seedGamesOnField(
   return await bookSecondGame(fx, fieldId)
 }
 
-/** The second game, booked through the API as the season. */
+/** The second game, booked through the API as the division. */
 export async function bookSecondGame(
   fx: AutoSchedulerFixture,
   fieldId: string
@@ -442,14 +442,14 @@ export async function bookSecondGame(
     'POST',
     '/game-requests',
     {
-      sender: { kind: 'season', id: fx.f.seasonA },
+      sender: { kind: 'division', id: fx.f.divisionA },
       game: {
         homeTeamId: fx.teams.Comets,
         awayTeamId: fx.teams.Bears,
-        seasonId: fx.f.seasonA,
+        divisionId: fx.f.divisionA,
         startAt: SECOND_START,
         endAt: SECOND_END,
-        timezone: SEASON_TIMEZONE,
+        timezone: DIVISION_TIMEZONE,
         venue: null,
         outsideTournament: null,
         status: 'scheduled',

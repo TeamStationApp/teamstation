@@ -9,7 +9,7 @@ import { insertUser } from '../users/insertUser'
 import { mintUserId } from '../users/mintUserId'
 
 /**
- * A fresh game to score while developing: a league, a season, two teams in it
+ * A fresh game to score while developing: a league, a division, two teams in it
  * with twelve rostered players each, and `--games <n>` scheduled games (one
  * by default) between them with no plays, no score and no scoring owner. It
  * also creates or updates a viewer — not an administrator — who is a member of
@@ -34,7 +34,7 @@ export async function userMinter(_trx: Transaction<Database>): Promise<Mint> {
 
 export interface ScoringGameFixture {
   leagueId: string
-  seasonId: string
+  divisionId: string
   homeTeamId: string
   awayTeamId: string
   games: string[]
@@ -43,7 +43,7 @@ export interface ScoringGameFixture {
 }
 
 /**
- * The league, season, teams, rosters and scheduled games. Each side's
+ * The league, division, teams, rosters and scheduled games. Each side's
  * players are named by `names` (a name is one word, the last name, or a
  * first and a last), or `Host 01` to `Host 12` and `Visitor 01` to
  * `Visitor 12` by default. Player i wears i + 1, and the first nine play P to
@@ -62,7 +62,7 @@ export async function createScoringGame(
 ): Promise<ScoringGameFixture> {
   const stamp = Date.now().toString(36)
   const leagueId = makeId('league')
-  const seasonId = makeId('season')
+  const divisionId = makeId('division')
   const homeTeamId = makeId('team')
   const awayTeamId = makeId('team')
   await trx
@@ -74,13 +74,13 @@ export async function createScoringGame(
     })
     .execute()
   await trx
-    .insertInto('seasons')
+    .insertInto('divisions')
     .values({
       starts_on: `2026-03-01`,
       ends_on: `2026-05-31`,
-      id: seasonId,
+      id: divisionId,
       league_id: leagueId,
-      name: `Scoring Season ${stamp}`,
+      name: `Scoring Division ${stamp}`,
       year: 2026,
       term: 'Fall'
     })
@@ -93,10 +93,10 @@ export async function createScoringGame(
     ])
     .execute()
   await trx
-    .insertInto('season_teams')
+    .insertInto('division_teams')
     .values([
-      { season_id: seasonId, team_id: homeTeamId },
-      { season_id: seasonId, team_id: awayTeamId }
+      { division_id: divisionId, team_id: homeTeamId },
+      { division_id: divisionId, team_id: awayTeamId }
     ])
     .execute()
 
@@ -152,7 +152,7 @@ export async function createScoringGame(
         id: gameId,
         home_team_id: homeTeamId,
         away_team_id: awayTeamId,
-        season_id: seasonId,
+        division_id: divisionId,
         start_at: new Date(Date.now() + i * 3600_000),
         venue: 'Scoring Field',
         status: 'scheduled'
@@ -160,7 +160,7 @@ export async function createScoringGame(
       .execute()
     games.push(gameId)
   }
-  return { leagueId, seasonId, homeTeamId, awayTeamId, games, roster }
+  return { leagueId, divisionId, homeTeamId, awayTeamId, games, roster }
 }
 
 /**

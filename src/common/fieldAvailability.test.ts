@@ -5,11 +5,11 @@ import {
   addDays,
   type Availability,
   coversGame,
+  divisionWindows,
   effectiveAvailability,
   fieldWindows,
   intersect,
   periodOn,
-  seasonWindows,
   wallInstant,
   weekdayOf
 } from './fieldAvailability'
@@ -88,7 +88,7 @@ describe('field availability', () => {
     expect(addDays('2027-12-31', 1)).equals('2028-01-01')
   })
 
-  it('switches season window periods on their from date', () => {
+  it('switches division window periods on their from date', () => {
     const periods = [
       {
         from: '2027-06-01',
@@ -104,12 +104,12 @@ describe('field availability', () => {
     expect(periodOn(periods, '2027-06-01')?.from).equals('2027-06-01')
     // 2027-05-25 and 2027-06-01 are Tuesdays.
     expect(
-      seasonWindows(periods, ZONE, '2027-05-25').map(w => iso(w.start))
+      divisionWindows(periods, ZONE, '2027-05-25').map(w => iso(w.start))
     ).deep.equals(['2027-05-25T21:30:00.000Z'])
     expect(
-      seasonWindows(periods, ZONE, '2027-06-01').map(w => iso(w.start))
+      divisionWindows(periods, ZONE, '2027-06-01').map(w => iso(w.start))
     ).deep.equals(['2027-06-01T22:00:00.000Z'])
-    expect(seasonWindows(periods, ZONE, '2027-02-02')).deep.equals([])
+    expect(divisionWindows(periods, ZONE, '2027-02-02')).deep.equals([])
   })
 
   it('ends a period on its end date, leaving the days before the next with no windows', () => {
@@ -129,9 +129,9 @@ describe('field availability', () => {
     expect(periodOn(periods, '2027-05-31')).equals(null)
     expect(periodOn(periods, '2027-06-01')?.from).equals('2027-06-01')
     // 2027-05-18 and 2027-05-25 are Tuesdays.
-    expect(seasonWindows(periods, ZONE, '2027-05-18')).length(1)
-    expect(seasonWindows(periods, ZONE, '2027-05-25')).deep.equals([])
-    // A last period with no end date runs on to the season's end, and past.
+    expect(divisionWindows(periods, ZONE, '2027-05-18')).length(1)
+    expect(divisionWindows(periods, ZONE, '2027-05-25')).deep.equals([])
+    // A last period with no end date runs on to the division's end, and past.
     expect(periodOn(periods, '2027-12-31')?.from).equals('2027-06-01')
     // A period that ends on the day it starts covers that day alone.
     const day = [{ from: '2027-05-25', until: '2027-05-25', hours: [] }]

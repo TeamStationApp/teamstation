@@ -323,7 +323,7 @@ describe('useRosterCandidates', function () {
         throws: 'right',
         teams: [{ teamId: 'tem_owls', name: 'Demo Owls' }],
         affiliations: 'Demo Owls',
-        tier: 'season'
+        tier: 'division'
       })
       const bellinger = candidate('Cody Bellinger', { tier: 'league' })
       await act(async () => {

@@ -1,10 +1,15 @@
 import type { WeekdayHours } from '../venues'
-import type { EngineField, EngineInput, EngineSeason, FixedGame } from './types'
+import type {
+  EngineDivision,
+  EngineField,
+  EngineInput,
+  FixedGame
+} from './types'
 
 // Inputs the engine suites share: invented teams on an invented field.
 
 export const ZONE = 'America/Chicago'
-export const SEASON = 'sea_demo'
+export const DIVISION = 'sea_demo'
 export const FIELD = 'fld_one'
 
 export const PARTICIPANTS = [
@@ -65,16 +70,16 @@ export function field(changes: Partial<EngineField> = {}): EngineField {
 }
 
 /**
- * The E7 season: seven participants, 4 regular and 1 exhibition game each,
+ * The E7 division: seven participants, 4 regular and 1 exhibition game each,
  * two exhibition teams, 90-minute games with 10 minutes between, March to
  * July, with a period from June 1 of weekdays 18:00–21:00.
  */
-export function season(
-  settings: Partial<EngineSeason['settings']> = {},
-  changes: Partial<EngineSeason> = {}
-): EngineSeason {
+export function division(
+  settings: Partial<EngineDivision['settings']> = {},
+  changes: Partial<EngineDivision> = {}
+): EngineDivision {
   return {
-    id: SEASON,
+    id: DIVISION,
     name: 'Demo Spring',
     participants: PARTICIPANTS,
     exhibitionTeams: EXHIBITION_TEAMS,
@@ -114,10 +119,10 @@ export function season(
   }
 }
 
-/** A run of the given seasons and fields, from 2026-10-22. */
+/** A run of the given divisions and fields, from 2026-10-22. */
 export function input(changes: Partial<EngineInput> = {}): EngineInput {
   return {
-    seasons: [season()],
+    divisions: [division()],
     fields: [field()],
     bookings: [],
     fixed: [],
@@ -132,8 +137,8 @@ export function input(changes: Partial<EngineInput> = {}): EngineInput {
 export function saturdaysInput(regularGames: number): EngineInput {
   const saturdays = hoursOn(SATURDAY, '08:00', '18:00')
   return input({
-    seasons: [
-      season({
+    divisions: [
+      division({
         regularGames,
         windows: [{ from: '2027-03-01', hours: saturdays }]
       })
@@ -146,7 +151,7 @@ export function saturdaysInput(regularGames: number): EngineInput {
   })
 }
 
-/** A fixed game of the season at a Chicago wall time. */
+/** A fixed game of the division at a Chicago wall time. */
 export function fixedGame(
   key: string,
   home: string,
@@ -158,7 +163,7 @@ export function fixedGame(
   const start = Date.parse(startAt)
   return {
     key,
-    seasonId: SEASON,
+    divisionId: DIVISION,
     homeTeamId: home,
     awayTeamId: away,
     exhibition: false,

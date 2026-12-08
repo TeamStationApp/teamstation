@@ -29,7 +29,7 @@ const request = (extra: Partial<StoredRequest> = {}): StoredRequest => ({
   sender_hidden: false,
   kind: 'participation',
   sender_id: 'sender',
-  sender_scope_type: 'season',
+  sender_scope_type: 'division',
   sender_scope_id: 'sending',
   terms: {},
   status: 'pending',

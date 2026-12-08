@@ -50,7 +50,7 @@ import {
  * every play it scores is posted to the server, read back, and checked in
  * the stack's database. Each scenario scores a fresh `scoring-game` game
  * (two, for the one that compares) as its administrator scorer, who keeps
- * score for the season; the viewer is a member of the home team only. The
+ * score for the division; the viewer is a member of the home team only. The
  * web scorer runs in the runner's browser through maestro-d; the page is
  * only read.
  */

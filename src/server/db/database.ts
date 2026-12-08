@@ -20,7 +20,7 @@ type Bytes = ColumnType<Buffer, Uint8Array, Uint8Array>
 /** A fan following a group: a line on their Home and no access. */
 export interface FollowsTable {
   user_id: string
-  group_type: 'league' | 'season' | 'team'
+  group_type: 'league' | 'division' | 'team'
   group_id: string
   created_at: Generated<Date>
 }
@@ -119,11 +119,11 @@ export interface LeaguesTable {
   logo_updated_at: Timestamp | null
   notes: string | null
   /**
-   * The innings an ERA divides by, for seasons that do not set their own. Set
+   * The innings an ERA divides by, for divisions that do not set their own. Set
    * by hand in the database; nothing writes it.
    */
   era_innings: number | null
-  /** Feet from home plate to the fence, for seasons that do not set their own. */
+  /** Feet from home plate to the fence, for divisions that do not set their own. */
   fence_distance_ft: number | null
   spectator_access: Generated<'team' | 'league'>
   /**
@@ -135,14 +135,14 @@ export interface LeaguesTable {
   updated_at: Timestamp
 }
 
-export interface SeasonsTable {
+export interface DivisionsTable {
   player_name_privacy: Generated<string | null>
   /** Its Playing Time Rules, or null for none (113playingTimeRules). */
   playing_time_rules: Json | null
   id: string
   timezone: Generated<string>
   picture_catalog_id: Generated<string | null>
-  /** Null until somebody creates a league and moves this season into it. */
+  /** Null until somebody creates a league and moves this division into it. */
   league_id: string | null
   name: string
   age_group: string | null
@@ -162,7 +162,7 @@ export interface SeasonsTable {
   era_innings: number | null
   /** Feet from home plate to the fence. Null takes the league's. */
   fence_distance_ft: number | null
-  spectator_access: Generated<'team' | 'season'>
+  spectator_access: Generated<'team' | 'division'>
   created_at: Timestamp
   updated_at: Timestamp
 }
@@ -173,7 +173,7 @@ export type TeamCreatedFrom =
 
 export interface TeamsTable {
   player_name_privacy: Generated<string | null>
-  /** Its own Playing Time Rules, or null to follow its season's. */
+  /** Its own Playing Time Rules, or null to follow its division's. */
   playing_time_rules: Json | null
   id: string
   league_id: Generated<string | null>
@@ -182,11 +182,11 @@ export interface TeamsTable {
   latitude: number | null
   longitude: number | null
   picture_catalog_id: Generated<string | null>
-  custodian_type: Generated<'league' | 'season' | 'team' | null>
+  custodian_type: Generated<'league' | 'division' | 'team' | null>
   custodian_id: Generated<string | null>
   name: string
   short_name: string | null
-  /** `external` plays games in a season without being in it. */
+  /** `external` plays games in a division without being in it. */
   kind: Generated<'full' | 'external'>
   created_from: Generated<TeamCreatedFrom>
   sport: Generated<string>
@@ -222,13 +222,13 @@ export interface NarrationAudioTable {
 }
 
 /**
- * Belonging to a season without being on a team in it: the same member a
- * team has, of every team in the season (056oneMemberKind).
+ * Belonging to a division without being on a team in it: the same member a
+ * team has, of every team in the division (056oneMemberKind).
  */
-export interface SeasonMembersTable {
+export interface DivisionMembersTable {
   id: string
   user_id: string
-  season_id: string
+  division_id: string
   role: Generated<'member'>
   source: Generated<'peertube' | 'import' | 'manual'>
   joined_at: Timestamp
@@ -237,7 +237,7 @@ export interface SeasonMembersTable {
 /**
  * Belonging to a **league**, which is how a league-scoped invite means
  * anything: the same member a team has, of every team in the league and in
- * its seasons, including the ones it does not have yet.
+ * its divisions, including the ones it does not have yet.
  */
 export interface LeagueMembersTable {
   id: string
@@ -248,9 +248,9 @@ export interface LeagueMembersTable {
   joined_at: Timestamp
 }
 
-export interface SeasonTeamsTable {
+export interface DivisionTeamsTable {
   active: Generated<boolean>
-  season_id: string
+  division_id: string
   team_id: string
   joined_at: Timestamp
 }
@@ -274,12 +274,12 @@ export interface TeamFollowsTable {
   created_at: Generated<Date>
 }
 
-/** One role for one person on one league, season or team (043roleFlags). */
+/** One role for one person on one league, division or team (043roleFlags). */
 export interface ScopeRolesTable {
   is_head_coach: Generated<boolean>
   id: string
   user_id: string
-  scope_type: 'league' | 'season' | 'team'
+  scope_type: 'league' | 'division' | 'team'
   scope_id: string
   role: Generated<Role>
   granted_by: string | null
@@ -334,7 +334,7 @@ export interface GamesTable {
   id: string
   home_team_id: string
   away_team_id: string
-  season_id: string | null
+  division_id: string | null
   start_at: Timestamp
   venue: string | null
   status: Generated<'scheduled' | 'inProgress' | 'final' | 'cancelled'>
@@ -353,7 +353,7 @@ export interface GamesTable {
   currentPlay: Json | null
   /** The team-keyed lineups before the first pitch; see `atBatInProgress`. */
   pregame: Json | null
-  /** Feet from home plate to the fence. Null takes the season's. */
+  /** Feet from home plate to the fence. Null takes the division's. */
   fence_distance_ft: number | null
   /** When the starting lineup was taken as the teams' defaults. */
   lineup_started_at: Timestamp | null
@@ -729,12 +729,12 @@ export interface LoginRequestsTable {
 
 /**
  * A standing offer to let somebody in, made by an administrator of the league,
- * season or team it names.
+ * division or team it names.
  */
 export interface InvitesTable {
   id: string
   code: string
-  scope_type: 'league' | 'season' | 'team'
+  scope_type: 'league' | 'division' | 'team'
   scope_id: string
   created_by: string | null
   label: string | null
@@ -998,8 +998,8 @@ export interface UserTagsTable {
   last_used: Generated<number>
 }
 
-export interface SeasonTeamParentsTable {
-  season_id: string
+export interface DivisionTeamParentsTable {
+  division_id: string
   team_id: string
   created_at: Timestamp
 }
@@ -1030,7 +1030,7 @@ export interface GroupRequestsTable {
    * Null for a guardian, membership or videographer request sent on one’s own
    * behalf.
    */
-  sender_scope_type: 'league' | 'season' | 'team' | null
+  sender_scope_type: 'league' | 'division' | 'team' | null
   sender_scope_id: string | null
   terms: Json
   revision: Generated<number>
@@ -1069,7 +1069,7 @@ export interface GameWithdrawnPlayersTable {
 
 export interface GroupRequestSidesTable {
   request_id: string
-  scope_type: 'league' | 'season' | 'team' | 'user'
+  scope_type: 'league' | 'division' | 'team' | 'user'
   scope_id: string
   approved_by: string | null
   approved_at: Timestamp | null
@@ -1173,13 +1173,13 @@ export interface UmpireLevelsTable {
   name: string
   position: number
 }
-export interface SeasonUmpireRequirementsTable {
-  season_id: string
+export interface DivisionUmpireRequirementsTable {
+  division_id: string
   level_id: string
 }
-/** A season's position in its league's season order, 1 first (129). */
-export interface SeasonUmpirePrioritiesTable {
-  season_id: string
+/** A division's position in its league's division order, 1 first (129). */
+export interface DivisionUmpirePrioritiesTable {
+  division_id: string
   position: number
 }
 /** One league admin's own umpire notices for a league (130); none is all off. */
@@ -1287,7 +1287,7 @@ export interface SchedulePreviewsTable {
 export interface SchedulePreviewGamesTable {
   preview_id: string
   game_key: string
-  season_id: string
+  division_id: string
   home_team_id: string
   away_team_id: string
   request_id: string | null
@@ -1296,17 +1296,17 @@ export interface SchedulePreviewGamesTable {
   resolved_at: Timestamp | null
 }
 
-/** A team marked as an exhibition team in a season. */
-export interface SeasonTeamFlagsTable {
-  season_id: string
+/** A team marked as an exhibition team in a division. */
+export interface DivisionTeamFlagsTable {
+  division_id: string
   team_id: string
   exhibition: Generated<boolean>
 }
 
-/** A season's scheduling settings for the Auto-Scheduler. */
-export interface SeasonScheduleSettingsTable {
+/** A division's scheduling settings for the Auto-Scheduler. */
+export interface DivisionScheduleSettingsTable {
   field_ids: Generated<string[]>
-  season_id: string
+  division_id: string
   field_size: string
   game_minutes: number
   buffer_minutes: number
@@ -1319,16 +1319,16 @@ export interface SeasonScheduleSettingsTable {
   starts_on: ColumnType<unknown, string, string>
   ends_on: ColumnType<unknown, string, string>
   blackouts: CalendarDates
-  /** A list of window periods (`src/common/seasonScheduling.ts`). */
+  /** A list of window periods (`src/common/divisionScheduling.ts`). */
   windows: ColumnType<unknown, string | undefined, string>
   updated_at: Generated<Date>
 }
 
-/** The seasons and fields a league's next schedule is built from. */
+/** The divisions and fields a league's next schedule is built from. */
 export interface LeagueScheduleSetupsTable {
   avoid_head_coach_conflicts: Generated<boolean>
   league_id: string
-  season_ids: Generated<string[]>
+  division_ids: Generated<string[]>
   field_ids: Generated<string[]>
   /** Fields added from other venues, listed whether chosen or not. */
   added_field_ids: Generated<string[]>
@@ -1461,9 +1461,9 @@ export type ChatKind =
   | 'teamStaff'
   | 'teamMembers'
   | 'teamFans'
-  | 'seasonStaff'
-  | 'seasonAllStaff'
-  | 'seasonAnnouncements'
+  | 'divisionStaff'
+  | 'divisionAllStaff'
+  | 'divisionAnnouncements'
   | 'leagueOrg'
   | 'leagueUmpires'
   | 'dm'
@@ -1543,7 +1543,7 @@ export interface ChatConversationsTable {
   >
   id: string
   kind: ChatKind
-  scope_type: 'team' | 'season' | 'league' | null
+  scope_type: 'team' | 'division' | 'league' | null
   scope_id: string | null
   created_by: string | null
   needs_rotation: Generated<boolean>
@@ -1711,7 +1711,7 @@ export interface ChatReportsTable {
 
 /** A scope or user whose chats may have changed, set by triggers. */
 export interface ChatDirtyTable {
-  scope_type: 'team' | 'season' | 'league' | 'user'
+  scope_type: 'team' | 'division' | 'league' | 'user'
   scope_id: string
   marked_at: Generated<Date>
 }
@@ -1839,15 +1839,15 @@ export interface Database {
   game_umpire_notes: { game_id: string; note_type_id: string; value: string }
   league_umpires: LeagueUmpiresTable
   umpire_types: UmpireLevelsTable & { legacy_kind: Generated<string | null> }
-  season_umpire_type_requirements: {
-    season_id: string
+  division_umpire_type_requirements: {
+    division_id: string
     type_id: string
     required_count: number
     optional_count: number
   }
   umpire_levels: UmpireLevelsTable
-  season_umpire_requirements: SeasonUmpireRequirementsTable
-  season_umpire_priorities: SeasonUmpirePrioritiesTable
+  division_umpire_requirements: DivisionUmpireRequirementsTable
+  division_umpire_priorities: DivisionUmpirePrioritiesTable
   league_umpire_notifications: LeagueUmpireNotificationsTable
   umpire_certifications: UmpireCertificationsTable
   umpire_assignments: UmpireAssignmentsTable
@@ -1879,7 +1879,7 @@ export interface Database {
   group_request_sides: GroupRequestSidesTable
   notification_events: NotificationEventsTable
   notification_receipts: NotificationReceiptsTable
-  season_team_parents: SeasonTeamParentsTable
+  division_team_parents: DivisionTeamParentsTable
   api_tokens: ApiTokensTable
   audit_log: AuditLogTable
   user_api_keys: UserApiKeysTable
@@ -1933,8 +1933,8 @@ export interface Database {
   game_field_warnings: GameFieldWarningsTable
   game_plans: GamePlansTable
   league_schedule_setups: LeagueScheduleSetupsTable
-  season_schedule_settings: SeasonScheduleSettingsTable
-  season_team_flags: SeasonTeamFlagsTable
+  division_schedule_settings: DivisionScheduleSettingsTable
+  division_team_flags: DivisionTeamFlagsTable
   schedule_preview_games: SchedulePreviewGamesTable
   schedule_previews: SchedulePreviewsTable
   game_player_stats: GamePlayerStatsTable
@@ -1948,11 +1948,11 @@ export interface Database {
   login_requests: LoginRequestsTable
   memberships: MembershipsTable
   narration_audio: NarrationAudioTable
-  season_members: SeasonMembersTable
+  division_members: DivisionMembersTable
   scope_roles: ScopeRolesTable
   scoreboard_log: ScoreboardLogTable
-  season_teams: SeasonTeamsTable
-  seasons: SeasonsTable
+  division_teams: DivisionTeamsTable
+  divisions: DivisionsTable
   sponsor_logos: SponsorLogosTable
   sponsor_media: SponsorMediaTable
   sponsor_reels: SponsorReelsTable

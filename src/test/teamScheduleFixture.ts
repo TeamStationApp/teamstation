@@ -2,7 +2,7 @@ import type { GamesPageQuery, Page } from '../common/api'
 import { userIdOfGumbo } from '../common/userId'
 import { pageOfGames } from './pageOf'
 /**
- * A team with a season either side of today, for the team screen's
+ * A team with a division either side of today, for the team screen's
  * end-to-end tests: the browser run answers the app's API from this, and the
  * device run serves it over HTTP to the phone.
  *
@@ -13,7 +13,7 @@ import { pageOfGames } from './pageOf'
 
 export const TEAM_ID = 'tem_mudcats'
 export const TEAM_NAME = 'Mudcats'
-export const SEASON_ID = 'sea_mudcats'
+export const DIVISION_ID = 'sea_mudcats'
 
 const DAY = 24 * 60 * 60 * 1000
 
@@ -32,19 +32,19 @@ const BEHIND = [
 const AHEAD = ['Falcons', 'Pelicans', 'Ravens', 'Comets', 'Lynx', 'Marlins']
 
 /**
- * Which season the fixture answers with. `normal` has eight games behind and
+ * Which division the fixture answers with. `normal` has eight games behind and
  * six ahead. `live` has the same, with the last of the eight (`@ Owls`)
  * being played now. `over` moves the whole season into the past, and `empty`
  * has no games.
  */
-export type FixtureSeason = 'normal' | 'live' | 'over' | 'empty'
+export type FixtureDivision = 'normal' | 'live' | 'over' | 'empty'
 
 /** The row the schedule opens on, and the one just above it. */
 export const NEXT_ROW = 'vs Falcons'
 export const PREVIOUS_ROW = '@ Owls'
-/** The first game of the season, the top of the list. */
+/** The first game of the division, the top of the list. */
 export const FIRST_ROW = 'vs Cranes'
-/** The row a finished season opens on: its last game. */
+/** The row a finished division opens on: its last game. */
 export const LAST_ROW = '@ Marlins'
 
 export interface FixtureGame {
@@ -53,7 +53,7 @@ export interface FixtureGame {
   awayTeamId: string
   homeTeamName: string
   awayTeamName: string
-  seasonId: string
+  divisionId: string
   startAt: string
   venue: string
   status: string
@@ -70,17 +70,17 @@ function opponentId(name: string): string {
 }
 
 /**
- * The season, in date order. Home and away alternate so both labels appear
+ * The division, in date order. Home and away alternate so both labels appear
  * next to each other: the game just before `now` is away, the one after it
  * at home.
  */
 export function teamScheduleGames(
   now: number,
-  season: FixtureSeason = 'normal'
+  division: FixtureDivision = 'normal'
 ): FixtureGame[] {
-  if (season === 'empty') return []
+  if (division === 'empty') return []
   // Over: the same fourteen games, all a week apart and all behind.
-  const shift = season === 'over' ? -(AHEAD.length + 1) * 7 * DAY : 0
+  const shift = division === 'over' ? -(AHEAD.length + 1) * 7 * DAY : 0
   const all = [
     ...BEHIND.map((name, index) => ({
       name,
@@ -90,7 +90,7 @@ export function teamScheduleGames(
     ...AHEAD.map((name, index) => ({
       name,
       at: now + shift + (index + 1) * 7 * DAY,
-      played: season === 'over'
+      played: division === 'over'
     }))
   ]
   return all.map(({ name, at, played: done }, index) => {
@@ -98,7 +98,7 @@ export function teamScheduleGames(
     // Falcons (8) at home.
     const home = index % 2 === 0
     // Live: the Owls game began an hour ago and is being scored.
-    const live = season === 'live' && index === BEHIND.length - 1
+    const live = division === 'live' && index === BEHIND.length - 1
     const played = done && !live
     return {
       id: `gam_mudcats${String(index + 1).padStart(2, '0')}`,
@@ -106,7 +106,7 @@ export function teamScheduleGames(
       awayTeamId: home ? opponentId(name) : TEAM_ID,
       homeTeamName: home ? TEAM_NAME : name,
       awayTeamName: home ? name : TEAM_NAME,
-      seasonId: SEASON_ID,
+      divisionId: DIVISION_ID,
       startAt: new Date(live ? now - 60 * 60 * 1000 : at).toISOString(),
       venue: home ? 'Riverside Park' : `${name} Field`,
       status: live ? 'inProgress' : played ? 'final' : 'scheduled',
@@ -136,7 +136,7 @@ const TEAM = {
   shortName: null,
   logoPath: null,
   logoUrl: null,
-  record: { w: 5, l: 3, t: 0, seasonName: 'Spring' },
+  record: { w: 5, l: 3, t: 0, divisionName: 'Spring' },
   kind: 'full'
 }
 
@@ -230,7 +230,7 @@ const BATTING = PLAYERS.map(([shortName], index) => {
     fc: 0,
     pik: 0,
     rates: { avg: h / ab, obp: (h + 3) / (ab + 3), slg: (h + 4) / ab },
-    seasonAvg: h / ab
+    divisionAvg: h / ab
   }
 })
 
@@ -284,19 +284,19 @@ function playerHighlights(now: number): unknown {
 }
 
 /**
- * Their career batting and pitching; filtered to a season, batting alone, so
+ * Their career batting and pitching; filtered to a division, batting alone, so
  * a filter can make the Stats tab shorter where it is.
  */
-function playerStats(seasonId: string | null): unknown {
+function playerStats(divisionId: string | null): unknown {
   return {
     userId: PLAYER.userId,
-    filter: { seasonId, teamId: null, year: null },
+    filter: { divisionId, teamId: null, year: null },
     games: 8,
     batting: { ...BATTING[0], userId: PLAYER.userId },
     pitching:
-      seasonId == null ? { ...PITCHING[0], userId: PLAYER.userId } : null,
+      divisionId == null ? { ...PITCHING[0], userId: PLAYER.userId } : null,
     options: {
-      seasons: [{ seasonId: SEASON_ID, name: 'Spring', year: 2026 }],
+      divisions: [{ divisionId: DIVISION_ID, name: 'Spring', year: 2026 }],
       teams: [{ teamId: TEAM_ID, name: TEAM_NAME }],
       years: [2026]
     }
@@ -340,7 +340,7 @@ export function teamScheduleAnswer(
   path: string,
   now: number,
   onUnknown: (method: string, path: string) => void = () => undefined,
-  season: FixtureSeason = 'normal',
+  division: FixtureDivision = 'normal',
   /** The viewer coaches the team and keeps its songs: Walk-up and Settings. */
   coach = false
 ): FixtureAnswer {
@@ -372,9 +372,9 @@ export function teamScheduleAnswer(
               teamId: TEAM_ID,
               teamName: TEAM_NAME,
               logoUrl: null,
-              seasonId: SEASON_ID,
-              seasonName: 'Spring',
-              seasonYear: 2026,
+              divisionId: DIVISION_ID,
+              divisionName: 'Spring',
+              divisionYear: 2026,
               jersey: PLAYER.jersey,
               positions: PLAYER.positions,
               current: true
@@ -387,14 +387,14 @@ export function teamScheduleAnswer(
     case `/players/${PLAYER_ID}/stats`:
       return {
         status: 200,
-        body: playerStats(url.searchParams.get('seasonId'))
+        body: playerStats(url.searchParams.get('divisionId'))
       }
     case '/teams':
       return { status: 200, body: [TEAM] }
     case `/teams/${TEAM_ID}/games`:
       return {
         status: 200,
-        body: listAnswer(teamScheduleGames(now, season), url.searchParams)
+        body: listAnswer(teamScheduleGames(now, division), url.searchParams)
       }
     case `/teams/${TEAM_ID}/roster`:
       return { status: 200, body: ROSTER }
@@ -404,11 +404,11 @@ export function teamScheduleAnswer(
         body: url.searchParams.get('kind') === 'pitching' ? PITCHING : BATTING
       }
     case '/events':
-      // The nav bar's Schedule: the same season, as season games.
+      // The nav bar's Schedule: the same division, as division games.
       return {
         status: 200,
         body: listAnswer(
-          teamScheduleGames(now, season).map(game => ({
+          teamScheduleGames(now, division).map(game => ({
             ...game,
             homeTeamExternal: false,
             awayTeamExternal: false,
@@ -420,7 +420,7 @@ export function teamScheduleAnswer(
           url.searchParams
         )
       }
-    case `/seasons/${SEASON_ID}/standings`:
+    case `/divisions/${DIVISION_ID}/standings`:
       return {
         status: 200,
         body: [
@@ -456,7 +456,7 @@ export function teamScheduleAnswer(
           },
           parents: [],
           children: [],
-          participatingSeasons: [],
+          participatingDivisions: [],
           competingTeams: [],
           staff: [],
           games: [],

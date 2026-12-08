@@ -22,8 +22,8 @@ import {
   testDatabaseUrlOf
 } from '../../migrate/testDatabase'
 import {
+  DIVISION_A_SETTINGS,
   G1,
-  SEASON_A_SETTINGS,
   seedHarborField
 } from '../../test/autoSchedulerFixture'
 import { demoLocality } from '../../test/groupFixtures'
@@ -75,14 +75,14 @@ describe('publishing a schedule preview', function () {
     await w?.close()
   })
 
-  it('places again, rather than keeps, a game on a field its season has since deselected', async () => {
+  it('places again, rather than keeps, a game on a field its division has since deselected', async () => {
     const { f } = w.fx
     const harbor = await seedHarborField(w.fx)
-    const settingsPath = `/seasons/${f.seasonA}/schedule-settings`
+    const settingsPath = `/divisions/${f.divisionA}/schedule-settings`
     expect(
       (
         await w.call(101, 'PUT', `/leagues/${f.leagueA}/schedule-setup`, {
-          seasonIds: [f.seasonA],
+          divisionIds: [f.divisionA],
           fieldIds: [w.fieldId],
           addedFieldIds: [harbor]
         })
@@ -138,7 +138,7 @@ describe('publishing a schedule preview', function () {
       .insertInto('games')
       .values({
         id: game.key,
-        season_id: f.seasonB,
+        division_id: f.divisionB,
         home_team_id: teams.Owls,
         away_team_id: 'tem_account',
         field_id: game.fieldId,
@@ -195,10 +195,10 @@ describe('publishing a schedule preview', function () {
       await f.h.db
         .updateTable('games')
         .set({ status: 'cancelled' })
-        .where('season_id', '=', f.seasonA)
+        .where('division_id', '=', f.divisionA)
         .execute()
-      await w.call(101, 'PUT', `/seasons/${f.seasonA}/schedule-settings`, {
-        ...SEASON_A_SETTINGS,
+      await w.call(101, 'PUT', `/divisions/${f.divisionA}/schedule-settings`, {
+        ...DIVISION_A_SETTINGS,
         startsOn: '2027-03-13',
         endsOn: '2027-03-14',
         regularGames: moving ? 2 : 1,
@@ -212,7 +212,7 @@ describe('publishing a schedule preview', function () {
           .insertInto('games')
           .values({
             id,
-            season_id: f.seasonA,
+            division_id: f.divisionA,
             home_team_id: teams.Hawks,
             away_team_id: teams.Owls,
             field_id: w.fieldId,
@@ -226,8 +226,8 @@ describe('publishing a schedule preview', function () {
         .insertInto('group_requests')
         .values({
           id: 'external_pending_request',
-          sender_scope_id: f.seasonA,
-          sender_scope_type: 'season',
+          sender_scope_id: f.divisionA,
+          sender_scope_type: 'division',
           sender_id: userIdOfGumbo(101),
           kind: 'game',
           sent_at: f.clock.now(),
@@ -238,7 +238,7 @@ describe('publishing a schedule preview', function () {
             game: {
               homeTeamId: teams.Hawks,
               awayTeamId: teams.Owls,
-              seasonId: f.seasonA,
+              divisionId: f.divisionA,
               fieldId: w.fieldId,
               fieldSize: '50/70',
               status: 'scheduled',
@@ -367,7 +367,7 @@ describe('publishing a schedule preview', function () {
         id: 'externalManagerGame',
         home_team_id: f.teamB,
         away_team_id: 'tem_account',
-        season_id: f.seasonB,
+        division_id: f.divisionB,
         start_at: new Date(game.startAt),
         end_at: new Date(game.endAt),
         status: 'scheduled'
@@ -422,7 +422,7 @@ describe('publishing a schedule preview', function () {
       }
     }
     // The original slot becomes available in the open preview when the
-    // outside game is canceled. No league, season or field is shared.
+    // outside game is canceled. No league, division or field is shared.
     const addOriginal = async (): Promise<{ status: number; body: unknown }> =>
       await w.call(101, 'PUT', `/schedule-previews/${rebuilt.id}`, {
         option: 0,
@@ -443,13 +443,13 @@ describe('publishing a schedule preview', function () {
       .execute()
     const path = `/leagues/${f.leagueA}/schedule-setup`
     const old = await w.call<{
-      seasonIds: string[]
+      divisionIds: string[]
       fieldIds: string[]
       avoidHeadCoachConflicts: boolean
     }>(101, 'GET', path)
     expect(old.body.avoidHeadCoachConflicts).equals(true)
     const choice = {
-      seasonIds: old.body.seasonIds,
+      divisionIds: old.body.divisionIds,
       fieldIds: old.body.fieldIds
     }
     const off = await w.call<typeof old.body>(101, 'PUT', path, {
@@ -473,12 +473,12 @@ describe('publishing a schedule preview', function () {
     expect((await publish(unchecked.id)).status).equals(200)
   })
 
-  it('avoids conflicts for a replacement team that left the selected season', async () => {
+  it('avoids conflicts for a replacement team that left the selected division', async () => {
     const { f, teams } = w.fx
     await f.h.db
-      .deleteFrom('season_team_parents')
+      .deleteFrom('division_team_parents')
       .where('team_id', '=', teams.Owls)
-      .where('season_id', '=', f.seasonA)
+      .where('division_id', '=', f.divisionA)
       .execute()
     await f.h.db
       .updateTable('teams')
@@ -486,10 +486,10 @@ describe('publishing a schedule preview', function () {
       .where('id', '=', teams.Owls)
       .execute()
     await f.h.db
-      .updateTable('season_teams')
+      .updateTable('division_teams')
       .set({ active: false })
       .where('team_id', '=', teams.Owls)
-      .where('season_id', '=', f.seasonA)
+      .where('division_id', '=', f.divisionA)
       .execute()
     const request = {
       mode: 'partial',
@@ -504,7 +504,7 @@ describe('publishing a schedule preview', function () {
       .insertInto('games')
       .values({
         id: 'outside_team',
-        season_id: f.seasonB,
+        division_id: f.divisionB,
         home_team_id: teams.Owls,
         away_team_id: 'tem_account',
         start_at: new Date(original.startAt),
@@ -545,7 +545,7 @@ describe('publishing a schedule preview', function () {
       .insertInto('games')
       .values({
         id: 'outside_partial',
-        season_id: f.seasonB,
+        division_id: f.divisionB,
         home_team_id: f.teamB,
         away_team_id: 'tem_account',
         start_at: new Date(original.startAt),
@@ -618,7 +618,7 @@ describe('publishing a schedule preview', function () {
       .insertInto('games')
       .values({
         id: moved,
-        season_id: f.seasonB,
+        division_id: f.divisionB,
         home_team_id: f.teamB,
         away_team_id: 'tem_account',
         field_id: game.fieldId,
@@ -645,7 +645,7 @@ describe('publishing a schedule preview', function () {
             game: {
               homeTeamId: f.teamB,
               awayTeamId: 'tem_account',
-              seasonId: f.seasonB,
+              divisionId: f.divisionB,
               startAt: day + 'T10:00:00Z',
               endAt: day + 'T11:30:00Z',
               status: 'scheduled'
@@ -716,26 +716,26 @@ describe('publishing a schedule preview', function () {
     const made = await w.call<{ id: string }>(102, 'POST', '/teams', {
       name: 'Demo Sparrows',
       locality: demoLocality,
-      parent: { kind: 'season', id: f.seasonB },
+      parent: { kind: 'division', id: f.divisionB },
       idempotencyKey: 'parallel-manager'
     })
     expect(made.status).equals(201)
     await f.h.db
-      .insertInto('season_teams')
+      .insertInto('division_teams')
       .values(
         [f.teamB, made.body.id].map(teamId => ({
           team_id: teamId,
-          season_id: f.seasonB,
+          division_id: f.divisionB,
           active: true
         }))
       )
-      .onConflict(oc => oc.columns(['team_id', 'season_id']).doNothing())
+      .onConflict(oc => oc.columns(['team_id', 'division_id']).doNothing())
       .execute()
-    // League B lists League A's field before its season chooses it.
+    // League B lists League A's field before its division chooses it.
     expect(
       (
         await w.call(102, 'PUT', `/leagues/${f.leagueB}/schedule-setup`, {
-          seasonIds: [f.seasonB],
+          divisionIds: [f.divisionB],
           fieldIds: [fieldId],
           addedFieldIds: [fieldId]
         })
@@ -743,12 +743,17 @@ describe('publishing a schedule preview', function () {
     ).equals(200)
     expect(
       (
-        await w.call(102, 'PUT', `/seasons/${f.seasonB}/schedule-settings`, {
-          ...SEASON_A_SETTINGS,
-          fieldIds: [fieldId],
-          regularGames: 1,
-          exhibitionGames: 0
-        })
+        await w.call(
+          102,
+          'PUT',
+          `/divisions/${f.divisionB}/schedule-settings`,
+          {
+            ...DIVISION_A_SETTINGS,
+            fieldIds: [fieldId],
+            regularGames: 1,
+            exhibitionGames: 0
+          }
+        )
       ).status
     ).equals(200)
     const second = (
@@ -765,7 +770,7 @@ describe('publishing a schedule preview', function () {
       addedGames: [
         {
           ...game,
-          seasonId: f.seasonB,
+          divisionId: f.divisionB,
           fieldId,
           homeTeamId: f.teamB,
           awayTeamId: made.body.id,
@@ -803,7 +808,7 @@ describe('publishing a schedule preview', function () {
     const { f, teams } = w.fx
     const first = (await build({ mode: 'full', existing: 'replace' })).body
     // A Hawks game against a team other than Visitors, which leaves the
-    // season below.
+    // division below.
     const game = first.options[0].games.find(
       g =>
         [g.homeTeamId, g.awayTeamId].includes(teams.Hawks) &&
@@ -814,17 +819,17 @@ describe('publishing a schedule preview', function () {
       game: Record<string, unknown>
     }>(101, 'GET', `/games/${G1}/scheduling`)
     await f.h.db
-      .updateTable('season_teams')
+      .updateTable('division_teams')
       .set({ active: false })
       .where('team_id', '=', teams.Visitors)
-      .where('season_id', '=', f.seasonA)
+      .where('division_id', '=', f.divisionA)
       .execute()
     const sent = await w.call<{ id: string; status: string }>(
       101,
       'POST',
       '/game-requests',
       {
-        sender: { kind: 'season', id: f.seasonA },
+        sender: { kind: 'division', id: f.divisionA },
         gameId: G1,
         expected: current.body.version,
         game: {
@@ -1025,9 +1030,9 @@ describe('publishing a schedule preview', function () {
   it('refuses a build whose counted waiting proposal was declined since, and keeps the game listed', async () => {
     const first = await build({ mode: 'full', existing: 'workAround' })
     await w.fx.f.h.db
-      .updateTable('season_teams')
+      .updateTable('division_teams')
       .set({ active: false })
-      .where('season_id', '=', w.fx.f.seasonA)
+      .where('division_id', '=', w.fx.f.divisionA)
       .where('team_id', '=', w.fx.teams.Visitors)
       .execute()
     expect((await publish(first.body.id)).body.awaiting).equals(5)
@@ -1066,9 +1071,9 @@ describe('publishing a schedule preview', function () {
   it('keeps a game listed after the build listed when a recalculation of that build is published', async () => {
     const first = await build({ mode: 'full', existing: 'workAround' })
     await w.fx.f.h.db
-      .updateTable('season_teams')
+      .updateTable('division_teams')
       .set({ active: false })
-      .where('season_id', '=', w.fx.f.seasonA)
+      .where('division_id', '=', w.fx.f.divisionA)
       .where('team_id', '=', w.fx.teams.Visitors)
       .execute()
     expect((await publish(first.body.id)).body.awaiting).equals(5)
@@ -1108,9 +1113,9 @@ describe('publishing a schedule preview', function () {
     const one = await build({ mode: 'full', existing: 'workAround' })
     const two = await build({ mode: 'full', existing: 'workAround' })
     await w.fx.f.h.db
-      .updateTable('season_teams')
+      .updateTable('division_teams')
       .set({ active: false })
-      .where('season_id', '=', w.fx.f.seasonA)
+      .where('division_id', '=', w.fx.f.divisionA)
       .where('team_id', '=', w.fx.teams.Visitors)
       .execute()
     const published = await publish(one.body.id)
@@ -1133,9 +1138,9 @@ describe('publishing a schedule preview', function () {
     const first = await build({ mode: 'full', existing: 'workAround' })
     expect((await publish(first.body.id)).status).equals(200)
     await w.fx.f.h.db
-      .updateTable('season_teams')
+      .updateTable('division_teams')
       .set({ active: false })
-      .where('season_id', '=', w.fx.f.seasonA)
+      .where('division_id', '=', w.fx.f.divisionA)
       .where('team_id', '=', w.fx.teams.Visitors)
       .execute()
     const visitors = await w.fx.f.h.db
@@ -1162,7 +1167,7 @@ describe('publishing a schedule preview', function () {
       'POST',
       '/game-requests',
       {
-        sender: { kind: 'season', id: w.fx.f.seasonA },
+        sender: { kind: 'division', id: w.fx.f.divisionA },
         gameId: visitors.id,
         expected: current.body.version,
         game: {
@@ -1295,14 +1300,14 @@ describe('publishing a schedule preview', function () {
       .deleteFrom('games')
       .where('id', '=', 'gam_elsewhere')
       .execute()
-    // A new game in the season.
+    // A new game in the division.
     await w.fx.f.h.db
       .insertInto('games')
       .values({
         id: 'gam_new',
         home_team_id: w.fx.teams.Foxes,
         away_team_id: w.fx.teams.Rockets,
-        season_id: w.fx.f.seasonA,
+        division_id: w.fx.f.divisionA,
         start_at: new Date('2027-07-30T12:00:00.000Z'),
         status: 'scheduled'
       })
@@ -1330,9 +1335,9 @@ describe('publishing a schedule preview', function () {
       const preview = (await build({ mode: 'full', existing: 'workAround' }))
         .body
       await f.h.db
-        .updateTable('season_teams')
+        .updateTable('division_teams')
         .set({ active: false })
-        .where('season_id', '=', f.seasonA)
+        .where('division_id', '=', f.divisionA)
         .where('team_id', '=', teams.Visitors)
         .execute()
       expect((await publish(preview.id)).status).equals(200)
@@ -1382,9 +1387,9 @@ describe('publishing a schedule preview', function () {
     // The Visitors stop competing after the build, so their games need
     // their admin's approval.
     await w.fx.f.h.db
-      .updateTable('season_teams')
+      .updateTable('division_teams')
       .set({ active: false })
-      .where('season_id', '=', w.fx.f.seasonA)
+      .where('division_id', '=', w.fx.f.divisionA)
       .where('team_id', '=', w.fx.teams.Visitors)
       .execute()
     const published = await publish(built.body.id)
@@ -1431,9 +1436,9 @@ describe('publishing a schedule preview', function () {
   it('publishes a build that counted a waiting proposal accepted since', async () => {
     const first = await build({ mode: 'full', existing: 'workAround' })
     await w.fx.f.h.db
-      .updateTable('season_teams')
+      .updateTable('division_teams')
       .set({ active: false })
-      .where('season_id', '=', w.fx.f.seasonA)
+      .where('division_id', '=', w.fx.f.divisionA)
       .where('team_id', '=', w.fx.teams.Visitors)
       .execute()
     expect((await publish(first.body.id)).body.awaiting).equals(5)
@@ -1489,10 +1494,10 @@ describe('publishing a schedule preview', function () {
  * of its games it publishes: headroom over the 201 the 338 games run, 212
  * with umpire assignments to recheck (1,236 when each game reread them). They
  * are read and written a statement for many games, so the count follows the
- * league's teams, seasons and fields, not its games. Before, it ran 62,885,
+ * league's teams, divisions and fields, not its games. Before, it ran 62,885,
  * as every game's notice and every team's summary read every scheduling
  * candidate's roles again for each group; with each person's roles read once
- * 18,902; and with its teams, seasons and fields read once, 11,880, about 35
+ * 18,902; and with its teams, divisions and fields read once, 11,880, about 35
  * for each game proposed one at a time.
  */
 const PACKED_PUBLISH_QUERIES = 250
@@ -1606,7 +1611,7 @@ describe('packed league publish', function () {
         id: game,
         home_team_id: await team('Home'),
         away_team_id: await team('Away'),
-        season_id: null,
+        division_id: null,
         start_at: new Date(first.startAt),
         end_at: new Date(first.endAt),
         timezone: 'UTC',

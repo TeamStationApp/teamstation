@@ -267,7 +267,7 @@ function pipeline(ctx: HarnessContext): Suite {
   }
   /**
    * A fresh `scoring-game` world's games: `npm run scoring-game`'s league,
-   * season and teams of twelve, two games with no plays. The first is the
+   * division and teams of twelve, two games with no plays. The first is the
    * world the scorer signed in from; for each later one the scorer is made a
    * scorekeeper of each game's two teams, as the legacy fixture's scorer was.
    */

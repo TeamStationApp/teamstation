@@ -81,7 +81,7 @@ const schedulePath = (world: FixtureManifest): string =>
 const leaguePath = (world: FixtureManifest): string =>
   `/groups/league/${world.ids.league}`
 
-/** A requirement's pills start under its season's name, and the page fits. */
+/** A requirement's pills start under its division's name, and the page fits. */
 async function aligned(web: Web): Promise<void> {
   const bounds = await web.page.evaluate(() => {
     const name = [...document.querySelectorAll('div')].find(
@@ -242,23 +242,28 @@ export default defineHarness({
       })
     },
 
-    // The requirements screens wide, then B2: a season chosen, Field's
+    // The requirements screens wide, then B2: a division chosen, Field's
     // optional count picked, applied, and read again after a reload.
     requirements: async ctx => {
       const world = await presentation(ctx)
       const web = await open(ctx, world, 'ada', WIDE)
       const base = leaguePath(world)
-      await openPath(ctx, web, `${base}/umpire-requirements`, 'Select seasons')
+      await openPath(
+        ctx,
+        web,
+        `${base}/umpire-requirements`,
+        'Select divisions'
+      )
       await aligned(web)
       await ctx.checkpoint(
         'requirements',
-        { expect: [{ text: 'Select seasons' }], golden: umpireGolden() },
+        { expect: [{ text: 'Select divisions' }], golden: umpireGolden() },
         web.m
       )
       await openPath(
         ctx,
         web,
-        `${base}/umpire-requirements/edit?seasons=${world.ids.regular}`,
+        `${base}/umpire-requirements/edit?divisions=${world.ids.regular}`,
         'Apply umpire requirements'
       )
       await aligned(web)
@@ -270,15 +275,20 @@ export default defineHarness({
         },
         web.m
       )
-      await openPath(ctx, web, `${base}/umpire-requirements`, 'Select seasons')
+      await openPath(
+        ctx,
+        web,
+        `${base}/umpire-requirements`,
+        'Select divisions'
+      )
       await tap(web, 'Select Demo Regular', 'checkbox')
       await tap(web, 'Next')
       await contains(web, 'Required Plate')
       await tap(web, 'Optional Field')
       await tap(web, 'Optional Field 1')
       await tap(web, 'Done')
-      await tap(web, 'Apply umpire requirements to the below seasons')
-      await contains(web, 'Select seasons')
+      await tap(web, 'Apply umpire requirements to the below divisions')
+      await contains(web, 'Select divisions')
       await openPath(
         ctx,
         web,
@@ -290,7 +300,7 @@ export default defineHarness({
         readBack: async () => {
           const [field] = await rows(
             stackSql(ctx),
-            'select required_count, optional_count from season_umpire_type_requirements where season_id = $1 and type_id = $2',
+            'select required_count, optional_count from division_umpire_type_requirements where division_id = $1 and type_id = $2',
             [world.ids.regular, world.ids.field]
           )
           expect(field).deep.equals({ required_count: 1, optional_count: 1 })
@@ -445,13 +455,13 @@ export default defineHarness({
       const world = await presentation(ctx)
       const web = await open(ctx, world, 'ada', NARROW)
       const base = leaguePath(world)
-      const edit = `${base}/umpire-requirements/edit?seasons=${world.ids.regular}`
+      const edit = `${base}/umpire-requirements/edit?divisions=${world.ids.regular}`
       for (const [name, path, text] of [
         ['schedule-narrow', `${schedulePath(world)}?view=league`, 'Sign Up'],
         [
           'requirements-narrow',
           `${base}/umpire-requirements`,
-          'Select seasons'
+          'Select divisions'
         ],
         ['requirements-edit-narrow', edit, 'Apply umpire requirements']
       ]) {
@@ -482,7 +492,7 @@ export default defineHarness({
         await aligned(web)
         const bounds = await web.page.evaluate(() => {
           const detail = document.querySelector(
-            '[data-testid^="season-requirements-"]'
+            '[data-testid^="division-requirements-"]'
           )!
           const text = detail.parentElement!.getBoundingClientRect()
           return [

@@ -2,6 +2,7 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
 import {
+  legacyDivisionPath,
   parseDevRoute,
   parseRoute,
   type Route,
@@ -24,14 +25,14 @@ describe('addresses', function () {
       id: 'lea_demo',
       pill: 'schedule',
       view: 'umpire',
-      priorSeasons: 'true',
+      priorDivisions: 'true',
       days: '0,1,2,3,4',
       from: '17:00',
       to: '23:59',
       timezone: 'America/Los_Angeles'
     } as const
     expect(routePath(route)).equals(
-      '/umpires/lea_demo?pill=schedule&view=umpire&priorSeasons=true&days=0%2C1%2C2%2C3%2C4&from=17%3A00&to=23%3A59&timezone=America%2FLos_Angeles'
+      '/umpires/lea_demo?pill=schedule&view=umpire&priorDivisions=true&days=0%2C1%2C2%2C3%2C4&from=17%3A00&to=23%3A59&timezone=America%2FLos_Angeles'
     )
     expect(roundTrip(route)).deep.equals(route)
     expect(
@@ -53,10 +54,10 @@ describe('addresses', function () {
       id: 'lea_demo',
       pill: 'schedule',
       view: 'league',
-      sort: 'date,-season'
+      sort: 'date,-division'
     } as const
     expect(routePath(route)).equals(
-      '/umpires/lea_demo?pill=schedule&view=league&sort=date%2C-season'
+      '/umpires/lea_demo?pill=schedule&view=league&sort=date%2C-division'
     )
     expect(roundTrip(route)).deep.equals(route)
     const none = { ...route, sort: 'none' } as const
@@ -65,12 +66,12 @@ describe('addresses', function () {
     )
     expect(roundTrip(none)).deep.equals(none)
     // What a hand-edited link holds is carried as it is; the screen reads it.
-    expect(parseRoute('/umpires/lea_demo', 'sort=bogus,season')).deep.equals({
+    expect(parseRoute('/umpires/lea_demo', 'sort=bogus,division')).deep.equals({
       name: 'umpireSchedule',
       id: 'lea_demo',
       pill: 'schedule',
       view: 'umpire',
-      sort: 'bogus,season'
+      sort: 'bogus,division'
     })
     expect(
       routePath({
@@ -182,11 +183,11 @@ describe('addresses', function () {
     expect(
       routePath({
         name: 'groupAddPeople',
-        kind: 'season',
+        kind: 'division',
         id: 'sea_regular',
         role: 'admin'
       })
-    ).equals('/groups/season/sea_regular/settings/people?role=admin')
+    ).equals('/groups/division/sea_regular/settings/people?role=admin')
     for (const route of [
       {
         name: 'groupAddPeople',
@@ -201,13 +202,17 @@ describe('addresses', function () {
         role: 'admin',
         teamReturn: { id: 'tem_hawks', address: 'team', tab: 'team' }
       },
-      { name: 'groupAddPeople', kind: 'season', id: 'sea_regular' }
+      { name: 'groupAddPeople', kind: 'division', id: 'sea_regular' }
     ] as Route[])
       expect(roundTrip(route)).deep.equals(route)
     // Only admin is a role Add People opens with.
     expect(
-      parseRoute('/groups/season/sea_regular/settings/people', 'role=coach')
-    ).deep.equals({ name: 'groupAddPeople', kind: 'season', id: 'sea_regular' })
+      parseRoute('/groups/division/sea_regular/settings/people', 'role=coach')
+    ).deep.equals({
+      name: 'groupAddPeople',
+      kind: 'division',
+      id: 'sea_regular'
+    })
   })
 
   it('round-trips team return context on every settings child', () => {
@@ -225,7 +230,7 @@ describe('addresses', function () {
       expect(roundTrip(route)).deep.equals(route)
     }
   })
-  it("writes and reads a team's Add Player, which no season or league has", () => {
+  it("writes and reads a team's Add Player, which no division or league has", () => {
     const route: Route = {
       name: 'teamAddPlayer',
       kind: 'team',
@@ -236,12 +241,12 @@ describe('addresses', function () {
       '/groups/team/tem%201/settings/add-player'
     )
     expect(roundTrip(route)).deep.equals(route)
-    for (const kind of ['season', 'league'] as const)
+    for (const kind of ['division', 'league'] as const)
       expect(
         parseRoute(`/groups/${kind}/g1/settings/add-player`, '')
       ).deep.include({ name: 'groupSettings', kind, id: 'g1' })
   })
-  it("writes and reads a team's Create Player, which no season or league has", () => {
+  it("writes and reads a team's Create Player, which no division or league has", () => {
     const route: Route = {
       name: 'teamCreatePlayer',
       kind: 'team',
@@ -255,32 +260,32 @@ describe('addresses', function () {
     expect(
       roundTrip({ name: 'teamCreatePlayer', kind: 'team', id: 'tem1' })
     ).deep.equals({ name: 'teamCreatePlayer', kind: 'team', id: 'tem1' })
-    for (const kind of ['season', 'league'] as const)
+    for (const kind of ['division', 'league'] as const)
       expect(
         parseRoute(`/groups/${kind}/g1/settings/create-player`, '')
       ).deep.include({ name: 'groupSettings', kind, id: 'g1' })
   })
-  it('round-trips a season’s date-range screen, which no team or league has', () => {
+  it('round-trips a division’s date-range screen, which no team or league has', () => {
     const route: Route = {
-      name: 'seasonTimeFrame',
-      kind: 'season',
+      name: 'divisionTimeFrame',
+      kind: 'division',
       id: 'sea 1'
     }
     expect(routePath(route)).equals(
-      '/groups/season/sea%201/settings/time-frame'
+      '/groups/division/sea%201/settings/time-frame'
     )
     expect(roundTrip(route)).deep.equals(route)
-    // A team return is a team's; a season carries none.
+    // A team return is a team's; a division carries none.
     expect(
-      parseRoute('/groups/season/sea1/settings/time-frame', 'team=alias')
-    ).deep.equals({ name: 'seasonTimeFrame', kind: 'season', id: 'sea1' })
+      parseRoute('/groups/division/sea1/settings/time-frame', 'team=alias')
+    ).deep.equals({ name: 'divisionTimeFrame', kind: 'division', id: 'sea1' })
     for (const kind of ['team', 'league'] as const)
       expect(
         parseRoute(`/groups/${kind}/g1/settings/time-frame`, '')
       ).deep.include({ name: 'groupSettings', kind, id: 'g1' })
   })
-  it('round-trips a season’s and a team’s Playing Time Rules, which a league has none of', () => {
-    for (const kind of ['season', 'team'] as const) {
+  it('round-trips a division’s and a team’s Playing Time Rules, which a league has none of', () => {
+    for (const kind of ['division', 'team'] as const) {
       const route: Route = { name: 'playingTimeRules', kind, id: 'g 1' }
       expect(routePath(route)).equals(
         `/groups/${kind}/g%201/settings/playing-time`
@@ -325,30 +330,30 @@ describe('addresses', function () {
       })
     expect(
       parseRoute(
-        '/groups/season/a/settings',
+        '/groups/division/a/settings',
         'teamId=a&teamAddress=team&teamTab=stats'
       )
-    ).deep.equals({ name: 'groupSettings', kind: 'season', id: 'a' })
+    ).deep.equals({ name: 'groupSettings', kind: 'division', id: 'a' })
     expect(
       routePath({
         name: 'groupSettings',
-        kind: 'season',
+        kind: 'division',
         id: 'a',
         teamReturn: { id: 'a', address: 'team' }
       })
-    ).equals('/groups/season/a/settings')
+    ).equals('/groups/division/a/settings')
   })
-  it('round-trips the separate game settings screen and the Home season tabs and schedule filters', () => {
+  it('round-trips the separate game settings screen and the Home division tabs and schedule filters', () => {
     for (const route of [
       { name: 'gameSettings', gameId: 'game one/2' },
       {
         name: 'group',
-        kind: 'season',
-        id: 'season one/2',
+        kind: 'division',
+        id: 'division one/2',
         tab: 'teams',
         when: 'all'
       },
-      { name: 'group', kind: 'season', id: 'season one/2', tab: 'stats' }
+      { name: 'group', kind: 'division', id: 'division one/2', tab: 'stats' }
     ] as const)
       expect(roundTrip(route)).deep.equals(route)
     expect(routePath({ name: 'gameSettings', gameId: 'game_demo' })).equals(
@@ -375,14 +380,14 @@ describe('addresses', function () {
   it('round-trips creation, public profiles, linking, settings and notifications including parent context', () => {
     const routes: Route[] = [
       { name: 'discover' },
-      { name: 'discover', kind: 'season', follow: true },
+      { name: 'discover', kind: 'division', follow: true },
       { name: 'discover', kind: 'league' },
       { name: 'group', kind: 'team', id: 'team_demo' },
-      { name: 'groupSettings', kind: 'season', id: 'season_demo' },
+      { name: 'groupSettings', kind: 'division', id: 'division_demo' },
       {
         name: 'createGroup',
         kind: 'team',
-        parent: { kind: 'season', id: 'season_demo' }
+        parent: { kind: 'division', id: 'division_demo' }
       },
       {
         name: 'createGroup',
@@ -393,7 +398,7 @@ describe('addresses', function () {
         name: 'groupLink',
         kind: 'team',
         id: 'team_demo',
-        targetKind: 'season',
+        targetKind: 'division',
         relationship: 'participation',
         direction: 'parents'
       },
@@ -566,7 +571,7 @@ describe('addresses', function () {
       { name: 'schedule', when: 'upcoming' },
       { name: 'account' },
       { name: 'team', teamId: 'tea_1', tab: 'stats' },
-      { name: 'season', seasonId: 'sea_1', tab: 'standings', when: 'all' },
+      { name: 'division', divisionId: 'sea_1', tab: 'standings', when: 'all' },
       { name: 'league', leagueId: 'lea_1' },
       { name: 'join', code: 'demo2026' }
     ]
@@ -702,29 +707,29 @@ describe('addresses', function () {
     expect(parseRoute('/i')).deep.equals({ name: 'home' })
   })
 
-  it('keeps the section a team or season link asked for', function () {
+  it('keeps the section a team or division link asked for', function () {
     expect(parseRoute('/teams/tea_1', '?tab=stats')).deep.equals({
       name: 'team',
       teamId: 'tea_1',
       tab: 'stats'
     })
-    expect(parseRoute('/seasons/sea_1', '?tab=standings')).deep.equals({
-      name: 'season',
-      seasonId: 'sea_1',
+    expect(parseRoute('/divisions/sea_1', '?tab=standings')).deep.equals({
+      name: 'division',
+      divisionId: 'sea_1',
       tab: 'standings',
       when: undefined
     })
     expect(
-      parseRoute('/seasons/sea_1', '?tab=schedule&when=upcoming')
+      parseRoute('/divisions/sea_1', '?tab=schedule&when=upcoming')
     ).deep.equals({
-      name: 'season',
-      seasonId: 'sea_1',
+      name: 'division',
+      divisionId: 'sea_1',
       tab: 'schedule',
       when: 'upcoming'
     })
     expect(
-      routePath({ name: 'season', seasonId: 'sea_1', tab: 'teams' })
-    ).equals('/seasons/sea_1?tab=teams')
+      routePath({ name: 'division', divisionId: 'sea_1', tab: 'teams' })
+    ).equals('/divisions/sea_1?tab=teams')
   })
 
   it('carries the half of a game screen that is showing', function () {
@@ -813,13 +818,13 @@ describe('a player', function () {
       name: 'player' as const,
       userId: 'usr_1111111111111111111112',
       tab: 'stats' as const,
-      seasonId: 'sea_2',
+      divisionId: 'sea_2',
       teamId: 'tem_3',
       year: 2026
     }
     const path = routePath(route)
     expect(path).equals(
-      '/players/usr_1111111111111111111112?tab=stats&season=sea_2&team=tem_3&year=2026'
+      '/players/usr_1111111111111111111112?tab=stats&division=sea_2&team=tem_3&year=2026'
     )
     const [head, search] = path.split('?')
     expect(parseRoute(head, search)).deep.equals(route)
@@ -831,7 +836,7 @@ describe('a player', function () {
     expect(
       parseRoute(
         '/players/usr_1111111111111111111112',
-        'season=sea_2&team=tem_3'
+        'division=sea_2&team=tem_3'
       )
     ).deep.equals({
       name: 'player',
@@ -840,13 +845,13 @@ describe('a player', function () {
     expect(
       parseRoute(
         '/players/usr_1111111111111111111112',
-        'tab=stats&vseason=sea_2&vyear=2026'
+        'tab=stats&vdivision=sea_2&vyear=2026'
       )
     ).deep.equals({
       name: 'player',
       userId: 'usr_1111111111111111111112',
       tab: 'stats',
-      seasonId: undefined,
+      divisionId: undefined,
       teamId: undefined,
       year: undefined
     })
@@ -855,7 +860,7 @@ describe('a player', function () {
         name: 'player',
         userId: 'usr_1111111111111111111112',
         tab: 'stats',
-        videoSeasonId: 'sea_2'
+        videoDivisionId: 'sea_2'
       })
     ).equals('/players/usr_1111111111111111111112?tab=stats')
     expect(
@@ -863,7 +868,7 @@ describe('a player', function () {
         name: 'player',
         userId: 'usr_1111111111111111111112',
         tab: 'teams',
-        seasonId: 'sea_2'
+        divisionId: 'sea_2'
       })
     ).equals('/players/usr_1111111111111111111112?tab=teams')
   })
@@ -872,14 +877,14 @@ describe('a player', function () {
     const route = {
       name: 'player' as const,
       userId: 'usr_1111111111111111111112',
-      videoSeasonId: 'sea_2',
+      videoDivisionId: 'sea_2',
       videoTeamId: 'tem_3',
       videoYear: 2026,
       onTeam: 't1'
     }
     const path = routePath(route)
     expect(path).equals(
-      '/players/usr_1111111111111111111112?vseason=sea_2&vteam=tem_3&vyear=2026&onTeam=t1'
+      '/players/usr_1111111111111111111112?vdivision=sea_2&vteam=tem_3&vyear=2026&onTeam=t1'
     )
     const [head, search] = path.split('?')
     expect(parseRoute(head, search)).deep.equals(route)
@@ -933,7 +938,7 @@ describe('a player', function () {
       name: 'player',
       userId: 'usr_1111111111111111111112',
       tab: 'stats',
-      seasonId: undefined,
+      divisionId: undefined,
       teamId: undefined,
       year: undefined
     })
@@ -972,7 +977,7 @@ describe('a player', function () {
       name: 'player' as const,
       userId: 'usr_1111111111111111111112',
       tab: 'stats' as const,
-      seasonId: undefined,
+      divisionId: undefined,
       teamId: 'tem_3',
       year: undefined,
       onTeam: 't1'
@@ -1057,14 +1062,149 @@ describe('a player', function () {
 
 describe('an address with no tab', function () {
   it('takes out the tab and keeps the rest of the query', function () {
-    expect(withoutTab('/seasons/s1?tab=standings')).equals('/seasons/s1')
-    expect(withoutTab('/seasons/s1?tab=schedule&when=upcoming')).equals(
-      '/seasons/s1?when=upcoming'
+    expect(withoutTab('/divisions/s1?tab=standings')).equals('/divisions/s1')
+    expect(withoutTab('/divisions/s1?tab=schedule&when=upcoming')).equals(
+      '/divisions/s1?when=upcoming'
     )
     expect(withoutTab('/groups/league/l1?when=all')).equals(
       '/groups/league/l1?when=all'
     )
     expect(withoutTab('/teams/t1')).equals('/teams/t1')
+  })
+})
+
+const PLAYER = 'usr_1111111111111111111112'
+/** Each address 1.x wrote for a season, and the 2.0 address it opens. */
+const OLD_DIVISION_ADDRESSES: Array<[string, string]> = [
+  ['/seasons/sea_1', '/divisions/sea_1'],
+  [
+    '/seasons/sea_1?tab=standings&when=past#top',
+    '/divisions/sea_1?tab=standings&when=past#top'
+  ],
+  [`/seasons/sea_1/people/${PLAYER}`, `/divisions/sea_1/people/${PLAYER}`],
+  ['/seasons/sea_1/manage', '/divisions/sea_1/manage'],
+  ['/groups/season/sea_1', '/groups/division/sea_1'],
+  ['/groups/season/sea_1?tab=chats', '/groups/division/sea_1?tab=chats'],
+  ['/groups/season/sea_1/settings', '/groups/division/sea_1/settings'],
+  [
+    '/groups/season/sea_1/settings/people?role=admin',
+    '/groups/division/sea_1/settings/people?role=admin'
+  ],
+  [
+    '/groups/season/sea_1/settings/invites',
+    '/groups/division/sea_1/settings/invites'
+  ],
+  [
+    '/groups/season/sea_1/settings/time-frame',
+    '/groups/division/sea_1/settings/time-frame'
+  ],
+  [
+    '/groups/season/sea_1/settings/playing-time',
+    '/groups/division/sea_1/settings/playing-time'
+  ],
+  [
+    '/groups/season/sea_1/create-game?game=gam_1',
+    '/groups/division/sea_1/create-game?game=gam_1'
+  ],
+  [
+    '/groups/season/sea_1/link?target=season&relationship=parent&direction=parents',
+    '/groups/division/sea_1/link?target=division&relationship=parent&direction=parents'
+  ],
+  [
+    '/groups/league/lea_1/link?target=season&relationship=parent&direction=children',
+    '/groups/league/lea_1/link?target=division&relationship=parent&direction=children'
+  ],
+  [
+    '/groups/league/lea_1/scheduler/seasons/sea_1',
+    '/groups/league/lea_1/scheduler/divisions/sea_1'
+  ],
+  ['/groups/league/lea_1?tab=seasons', '/groups/league/lea_1?tab=divisions'],
+  [
+    '/create/season?parentKind=league&parentId=lea_1',
+    '/create/division?parentKind=league&parentId=lea_1'
+  ],
+  [
+    '/create/team?parentKind=season&parentId=sea_1&custodianKind=season&custodianId=sea_1',
+    '/create/team?parentKind=division&parentId=sea_1&custodianKind=division&custodianId=sea_1'
+  ],
+  ['/discover?kind=season&follow=1', '/discover?kind=division&follow=1'],
+  [
+    '/groups/league/lea_1/umpire-requirements/edit?seasons=sea_1%2Csea_2',
+    '/groups/league/lea_1/umpire-requirements/edit?divisions=sea_1%2Csea_2'
+  ],
+  [
+    `/players/${PLAYER}?tab=stats&season=sea_1&team=tem_1&year=2026`,
+    `/players/${PLAYER}?tab=stats&division=sea_1&team=tem_1&year=2026`
+  ],
+  [
+    `/players/${PLAYER}?vseason=sea_1&vyear=2026`,
+    `/players/${PLAYER}?vdivision=sea_1&vyear=2026`
+  ],
+  [
+    '/umpires/lea_1?pill=schedule&priorSeasons=true&sort=date%2C-seasonPriority',
+    '/umpires/lea_1?pill=schedule&priorDivisions=true&sort=date%2C-divisionPriority'
+  ],
+  ['/umpires/lea_1?sort=season', '/umpires/lea_1?sort=division'],
+  [
+    '/umpires/lea_1?sort=-season%2Cdate',
+    '/umpires/lea_1?sort=-division%2Cdate'
+  ],
+  ['/umpires/lea_1?sort=seasonPriority', '/umpires/lea_1?sort=divisionPriority']
+]
+
+/** `/a/b?c=d#e` as `parseRoute` is handed it, without the fragment. */
+const parsed = (address: string): Route => {
+  const [path, search = ''] = address.split('#')[0].split('?')
+  return parseRoute(path, search)
+}
+
+describe('an old division address', function () {
+  it('is the 2.0 address, the rest of its path, query and fragment kept', function () {
+    for (const [old, now] of OLD_DIVISION_ADDRESSES) {
+      expect(legacyDivisionPath(old), old).equals(now)
+      expect(legacyDivisionPath(now), now).equals(now)
+    }
+  })
+
+  it('opens the screen the 2.0 address opens', function () {
+    for (const [old, now] of OLD_DIVISION_ADDRESSES)
+      expect(parsed(old), old).deep.equals(parsed(now))
+    expect(parseRoute('/seasons/sea_1', '?tab=standings')).deep.equals({
+      name: 'division',
+      divisionId: 'sea_1',
+      tab: 'standings',
+      when: undefined
+    })
+    expect(
+      parseRoute('/umpires/lea_1', 'priorSeasons=true&sort=-season')
+    ).deep.equals({
+      name: 'umpireSchedule',
+      id: 'lea_1',
+      pill: 'schedule',
+      view: 'umpire',
+      priorDivisions: 'true',
+      sort: '-division'
+    })
+  })
+
+  it('leaves every other address as it came', function () {
+    for (const address of [
+      '/seasons/szn_1',
+      '/seasons/szn_1/standings?tab=x',
+      '/divisions/sea_1?tab=standings',
+      '/teams/tem_1?tab=season-recap',
+      '/games/gam_1?season=sea_1',
+      '/groups/team/tem_1?tab=seasons',
+      '/discover?kind=team',
+      '/umpires/lea_1?sort=date%2C-certification',
+      '/schedule?when=past'
+    ])
+      expect(legacyDivisionPath(address), address).equals(address)
+  })
+
+  it('is not a route when its id is not a division’s', function () {
+    expect(parseRoute('/seasons/szn_1')).deep.equals({ name: 'home' })
+    expect(parseRoute('/seasons')).deep.equals({ name: 'home' })
   })
 })
 

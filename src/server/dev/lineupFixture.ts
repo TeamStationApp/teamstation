@@ -19,7 +19,7 @@ import {
 
 /**
  * The game the lineup dictation and Coach Game end-to-end tests run against:
- * `scoring-game`'s league, season, two teams (Visitors and Hosts) and one
+ * `scoring-game`'s league, division, two teams (Visitors and Hosts) and one
  * scheduled game, with thirteen players a side named for major leaguers. Each
  * team's default lineup is its first nine, batting one to nine and playing P
  * to RF; the other four, a Freeman among them on each side, start on the
@@ -121,7 +121,7 @@ const PEOPLE: Record<
 
 export interface LineupFixture {
   gameId: string
-  seasonId: string
+  divisionId: string
   teams: Record<'home' | 'away', string>
   users: Record<Person, { email: string; userId: string }>
   players: Record<
@@ -133,13 +133,13 @@ export interface LineupFixture {
 /** The lineup game itself: its teams, default lineups and players. */
 export interface LineupGame {
   gameId: string
-  seasonId: string
+  divisionId: string
   teams: Record<'home' | 'away', string>
   players: LineupFixture['players']
 }
 
 /**
- * Makes `scoring-game`'s league, season, teams and game with the lineup
+ * Makes `scoring-game`'s league, division, teams and game with the lineup
  * names, and sets each team's default lineup to its first nine.
  */
 export async function createLineupGame(
@@ -191,7 +191,7 @@ export async function createLineupGame(
     )
   return {
     gameId: game.games[0],
-    seasonId: game.seasonId,
+    divisionId: game.divisionId,
     teams,
     players: {
       away: await sidePlayers('away'),
@@ -236,7 +236,7 @@ export async function createLineupFixture(
   mint?: Mint
 ): Promise<LineupFixture> {
   const minter = mint ?? (await userMinter(trx))
-  const { gameId, seasonId, teams, players } = await createLineupGame(
+  const { gameId, divisionId, teams, players } = await createLineupGame(
     trx,
     minter
   )
@@ -256,7 +256,7 @@ export async function createLineupFixture(
     member: await person(PEOPLE.member),
     teamAdmin: await person(PEOPLE.teamAdmin)
   }
-  return { gameId, seasonId, teams, users, players }
+  return { gameId, divisionId, teams, users, players }
 }
 
 /**

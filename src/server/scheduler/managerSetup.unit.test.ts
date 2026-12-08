@@ -1,7 +1,7 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import { asScheduleSetupChoice } from '../../common/seasonScheduling'
+import { asScheduleSetupChoice } from '../../common/divisionScheduling'
 import { withQueryReplies } from '../../test/queryReplies'
 import { saveScheduleSetup } from './setup'
 
@@ -10,7 +10,7 @@ describe('separate scheduler constraint writes', () => {
     it(`updates only the submitted columns (selections=${withSelections})`, async () => {
       const request = asScheduleSetupChoice(
         withSelections
-          ? { seasonIds: ['season'], fieldIds: ['field'] }
+          ? { divisionIds: ['division'], fieldIds: ['field'] }
           : { avoidHeadCoachConflicts: false }
       )
       let written = false
@@ -18,21 +18,21 @@ describe('separate scheduler constraint writes', () => {
         ({ sql }) => {
           if (sql.startsWith('insert into "league_schedule_setups"')) {
             const updates = sql.split('do update set ')[1]
-            expect(updates.includes('"season_ids"')).equals(withSelections)
+            expect(updates.includes('"division_ids"')).equals(withSelections)
             expect(updates.includes('"field_ids"')).equals(withSelections)
             expect(updates.includes('"avoid_head_coach_conflicts"')).equals(
               !withSelections
             )
             written = true
           }
-          if (sql.startsWith('select "id" from "seasons"'))
-            return [{ id: 'season' }]
+          if (sql.startsWith('select "id" from "divisions"'))
+            return [{ id: 'division' }]
           if (sql.startsWith('select "id" from "venue_fields"'))
             return [{ id: 'field' }]
           if (sql.includes('from "league_schedule_setups"'))
             return [
               {
-                season_ids: [],
+                division_ids: [],
                 field_ids: [],
                 avoid_head_coach_conflicts: false
               }

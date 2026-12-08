@@ -48,7 +48,7 @@ const league = asPublicGroup({
 const game = {
   homeTeamId: home.id,
   awayTeamId: away.id,
-  seasonId: 'season_demo',
+  divisionId: 'division_demo',
   startAt: '2027-03-02T18:00:00.000Z',
   timezone: 'UTC',
   exhibition: false,
@@ -62,14 +62,14 @@ function fixture(managed = [home.id, away.id, replacement.id]): {
   created: CreateGroup[]
   saved: GameSettingsResult[]
   withdrawn: string[]
-  anchors: Array<{ teamId?: string; seasonId?: string }>
+  anchors: Array<{ teamId?: string; divisionId?: string }>
 } {
   const client = new TeamStationClient({ baseUrl: '/api/v1' })
   const sent: GameProposal[] = []
   const created: CreateGroup[] = []
   const saved: GameSettingsResult[] = []
   const withdrawn: string[] = []
-  const anchors: Array<{ teamId?: string; seasonId?: string }> = []
+  const anchors: Array<{ teamId?: string; divisionId?: string }> = []
   client.gameScheduling = async () =>
     asGameScheduling({
       game,
@@ -88,7 +88,7 @@ function fixture(managed = [home.id, away.id, replacement.id]): {
       parents: [],
       children: [],
       competingTeams: [],
-      participatingSeasons: [],
+      participatingDivisions: [],
       staff: [],
       games: [],
       canManage: managed.includes(group.id) || group.id === league.id
@@ -512,13 +512,13 @@ describe('game settings in the shared game scene', () => {
     expect(button('Demo Comets, Away')).not.equals(null)
     expect(f.sent).length(0)
   })
-  it('suggests around the side that stays, and the game’s season', async () => {
+  it('suggests around the side that stays, and the game’s division', async () => {
     const f = fixture()
     await mount(f)
     await change('Demo Eagles')
     expect(f.anchors.at(-1)).deep.equals({
       teamId: home.id,
-      seasonId: 'season_demo'
+      divisionId: 'division_demo'
     })
     // The team that stays is never offered for the other side.
     expect(find('Choose Demo Hawks')).equals(undefined)
@@ -526,7 +526,7 @@ describe('game settings in the shared game scene', () => {
     await change('Demo Hawks')
     expect(f.anchors.at(-1)).deep.equals({
       teamId: away.id,
-      seasonId: 'season_demo'
+      divisionId: 'division_demo'
     })
   })
   it('offers no placeholder when the managing groups cannot load', async () => {
@@ -540,7 +540,7 @@ describe('game settings in the shared game scene', () => {
     expect(text()).includes(
       'Who may keep a placeholder could not load. Cancel and open this again to retry.'
     )
-    expect(text()).not.includes('You need to manage a team or season')
+    expect(text()).not.includes('You need to manage a team or division')
     expect(f.created).length(0)
   })
   it('asks again for the managing groups when the selector reopens after a failure', async () => {
@@ -649,7 +649,7 @@ describe('game settings in the shared game scene', () => {
     expect(
       document.querySelector('[role="heading"], [aria-level]')?.textContent
     ).equals('Game Settings')
-    expect(text()).not.includes('Choose a different season')
+    expect(text()).not.includes('Choose a different division')
     expect(
       document.querySelector('[data-testid="event-schedule-time"]')?.textContent
     ).includes(
@@ -874,7 +874,7 @@ describe('game settings in the shared game scene', () => {
     await change('Demo Hawks')
     expect(f.anchors.at(-1)).deep.equals({
       teamId: home.id,
-      seasonId: 'season_demo'
+      divisionId: 'division_demo'
     })
     await press('Cancel team selector')
     await press('Save')

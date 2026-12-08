@@ -41,13 +41,13 @@ export interface GoldenPerson {
   survivor: string
   rows: string[]
   teams: string[]
-  seasons: string[]
+  divisions: string[]
   isAdmin: boolean
   guarded: string[]
   guardedRows: string[]
   guardedPlayers: string[]
   playsOnNow: string[]
-  roles: Record<string, { leagues: string[]; seasons: string[]; teams: string[] }>
+  roles: Record<string, { leagues: string[]; divisions: string[]; teams: string[] }>
   rolesAdmin: boolean
 }
 
@@ -72,7 +72,7 @@ export const GHOST_ID = 'ghost-row-that-does-not-exist'
 export interface Labels {
   users: Map<string, string>
   teams: Map<string, string>
-  seasons: Map<string, string>
+  divisions: Map<string, string>
   leagues: Map<string, string>
 }
 
@@ -129,13 +129,13 @@ export async function seedAgreementShapes(
     await tag(db, runId, 'league', label, id)
     return id
   }
-  const season = async (
+  const division = async (
     label: string,
     leagueId: string | null
   ): Promise<string> => {
-    const id = makeId('season')
+    const id = makeId('division')
     await db
-      .insertInto('seasons')
+      .insertInto('divisions')
       .values({
         id,
         league_id: leagueId,
@@ -146,12 +146,12 @@ export async function seedAgreementShapes(
         ends_on: '2026-05-31'
       })
       .execute()
-    await tag(db, runId, 'season', label, id)
+    await tag(db, runId, 'division', label, id)
     return id
   }
   const team = async (
     label: string,
-    links: { seasonId?: string; leagueId?: string } = {}
+    links: { divisionId?: string; leagueId?: string } = {}
   ): Promise<string> => {
     const id = makeId('team')
     await db
@@ -163,16 +163,16 @@ export async function seedAgreementShapes(
         league_id: links.leagueId ?? null
       })
       .execute()
-    if (links.seasonId != null)
+    if (links.divisionId != null)
       await db
-        .insertInto('season_teams')
-        .values({ season_id: links.seasonId, team_id: id })
+        .insertInto('division_teams')
+        .values({ division_id: links.divisionId, team_id: id })
         .execute()
     await tag(db, runId, 'team', label, id)
     return id
   }
   const join = async (
-    kind: 'team' | 'season' | 'league',
+    kind: 'team' | 'division' | 'league',
     scopeId: string,
     userId: string
   ): Promise<void> => {
@@ -225,11 +225,11 @@ export async function seedAgreementShapes(
   }
 
   const homeLeague = await league('shape.league')
-  const homeSeason = await season('shape.season', homeLeague)
-  const looseSeason = await season('shape.looseSeason', null)
-  const seasonTeam = await team('shape.seasonTeam', { seasonId: homeSeason })
+  const homeDivision = await division('shape.division', homeLeague)
+  const looseDivision = await division('shape.looseDivision', null)
+  const divisionTeam = await team('shape.divisionTeam', { divisionId: homeDivision })
   const leagueTeam = await team('shape.leagueTeam', { leagueId: homeLeague })
-  const looseTeam = await team('shape.looseTeam', { seasonId: looseSeason })
+  const looseTeam = await team('shape.looseTeam', { divisionId: looseDivision })
   const childTeam = await team('shape.childTeam')
   const goneTeam = await team('shape.goneTeam')
   await db
@@ -240,14 +240,14 @@ export async function seedAgreementShapes(
   // A team reached only through the explicit parent link, once it is ready.
   const parentTeam = await team('shape.parentTeam')
   await db
-    .insertInto('season_team_parents')
-    .values({ season_id: looseSeason, team_id: parentTeam })
+    .insertInto('division_team_parents')
+    .values({ division_id: looseDivision, team_id: parentTeam })
     .execute()
 
-  // A closed row keeps the season, league and scope role written on it.
+  // A closed row keeps the division, league and scope role written on it.
   const keptScopes = await person('shape.keptScopes')
   const closedScopes = await person('shape.closedScopes')
-  await join('season', looseSeason, closedScopes)
+  await join('division', looseDivision, closedScopes)
   await join('league', homeLeague, closedScopes)
   await plays(closedScopes, looseTeam)
   await db
@@ -256,7 +256,7 @@ export async function seedAgreementShapes(
       id: makeId('scopeRole'),
       user_id: closedScopes,
       scope_type: 'team',
-      scope_id: seasonTeam,
+      scope_id: divisionTeam,
       role: 'coach'
     })
     .execute()
@@ -276,7 +276,7 @@ export async function seedAgreementShapes(
   // Somebody closed into the asker is the asker, not their child.
   const selfGuardian = await person('shape.selfGuardian')
   const selfRow = await person('shape.selfRow')
-  await plays(selfRow, seasonTeam)
+  await plays(selfRow, divisionTeam)
   await closeInto(db, selfRow, selfGuardian)
   await link(selfGuardian, selfRow, 'family')
 
@@ -296,7 +296,7 @@ export async function seedAgreementShapes(
   const disabledGuardian = await person('shape.disabledGuardian')
   const disabledChild = await person('shape.disabledChild')
   const carer = await person('shape.carerOfDisabled')
-  await plays(disabledChild, seasonTeam)
+  await plays(disabledChild, divisionTeam)
   await link(disabledGuardian, sharedChild)
   await link(carer, disabledChild)
   await db
@@ -312,7 +312,7 @@ export async function seedAgreementShapes(
   await plays(manager, childTeam, false, 'manager')
   const bothLevels = await person('shape.bothLevels')
   await join('team', looseTeam, bothLevels)
-  await join('season', homeSeason, bothLevels)
+  await join('division', homeDivision, bothLevels)
   await db
     .insertInto('scope_roles')
     .values([
@@ -326,18 +326,18 @@ export async function seedAgreementShapes(
       {
         id: makeId('scopeRole'),
         user_id: bothLevels,
-        scope_type: 'season',
-        scope_id: looseSeason,
+        scope_type: 'division',
+        scope_id: looseDivision,
         role: 'admin'
       }
     ])
     .execute()
 
-  // Chains around the limit, each with a season at its far end, and a guardian
+  // Chains around the limit, each with a division at its far end, and a guardian
   // whose child is the far end of one.
   for (const depth of [15, 16, 17]) {
     const rows = await chain(`shape.chain${depth}`, depth)
-    await join('season', homeSeason, rows[0])
+    await join('division', homeDivision, rows[0])
     await join('league', homeLeague, rows[rows.length - 1])
     const carerOf = await person(`shape.carerOfChain${depth}`)
     await plays(rows[0], childTeam)
@@ -358,7 +358,7 @@ export async function seedAgreementShapes(
   await db.updateTable('users').set({ merged_into: loopA }).where('id', '=', loopTail).execute()
   const carerOfLoop = await person('shape.carerOfLoop')
   await link(carerOfLoop, loopTail)
-  await plays(loopB, seasonTeam)
+  await plays(loopB, divisionTeam)
   await tag(db, runId, 'user', 'shape.ghost', GHOST_ID)
 
   // Credentials: each kind good, and each way of being refused.
@@ -544,7 +544,7 @@ export async function seedAgreementShapes(
   return credentials
 }
 
-/** Sets which of a team's two season links carries roles down. */
+/** Sets which of a team's two division links carries roles down. */
 export async function setHierarchyReady(
   db: LoadDatabase,
   ready: boolean
@@ -566,7 +566,7 @@ export async function labelsOf(
   return {
     users: await taggedIn(db, runId, 'user'),
     teams: await taggedIn(db, runId, 'team'),
-    seasons: await taggedIn(db, runId, 'season'),
+    divisions: await taggedIn(db, runId, 'division'),
     leagues: await taggedIn(db, runId, 'league')
   }
 }
@@ -590,10 +590,10 @@ function namer(
 export function namedScopes(
   labels: Labels,
   scopes: VisibleScopes
-): Pick<GoldenPerson, 'teams' | 'seasons' | 'isAdmin' | 'guarded'> {
+): Pick<GoldenPerson, 'teams' | 'divisions' | 'isAdmin' | 'guarded'> {
   return {
     teams: namer(labels.teams, 'team')(scopes.teamIds),
-    seasons: namer(labels.seasons, 'season')(scopes.seasonIds),
+    divisions: namer(labels.divisions, 'division')(scopes.divisionIds),
     isAdmin: scopes.isAdmin,
     guarded: namer(labels.users, 'user')(scopes.guardedIds ?? [])
   }
@@ -607,11 +607,11 @@ export function namedRoles(
   const roles: GoldenPerson['roles'] = {}
   for (const role of ROLES) {
     const set = scopes[role]
-    if (set.leagueIds.size + set.seasonIds.size + set.teamIds.size === 0)
+    if (set.leagueIds.size + set.divisionIds.size + set.teamIds.size === 0)
       continue
     roles[role] = {
       leagues: namer(labels.leagues, 'league')(set.leagueIds),
-      seasons: namer(labels.seasons, 'season')(set.seasonIds),
+      divisions: namer(labels.divisions, 'division')(set.divisionIds),
       teams: namer(labels.teams, 'team')(set.teamIds)
     }
   }
@@ -682,7 +682,7 @@ export async function captureGolden(
 }
 
 /**
- * The golden copy: every answer with the season links as they stand before the
+ * The golden copy: every answer with the division links as they stand before the
  * hierarchy is ready, and those that differ once it is.
  */
 export interface GoldenFile {

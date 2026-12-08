@@ -3,29 +3,29 @@ import type { Kysely } from 'kysely'
 import type { Database } from '../db/database'
 import { umpireFamily, type UmpireIdentity } from './context'
 
-/** Resolve only explicit membership or guardianship of players in this game's season. */
+/** Resolve only explicit membership or guardianship of players in this game's division. */
 export async function umpireAffiliations(
   db: Kysely<Database>,
   leagueId: string
 ): Promise<
   (
     person: UmpireIdentity,
-    seasonId: string
+    divisionId: string
   ) => Promise<Array<{ id: string; name: string }>>
 > {
   const rows = await db
     .selectFrom('memberships as m')
     .innerJoin('teams as t', 't.id', 'm.team_id')
-    .innerJoin('season_teams as st', 'st.team_id', 't.id')
-    .innerJoin('seasons as s', 's.id', 'st.season_id')
-    .select(['m.user_id', 'm.is_player', 't.id', 't.name', 'st.season_id'])
+    .innerJoin('division_teams as st', 'st.team_id', 't.id')
+    .innerJoin('divisions as s', 's.id', 'st.division_id')
+    .select(['m.user_id', 'm.is_player', 't.id', 't.name', 'st.division_id'])
     .where('s.league_id', '=', leagueId)
     .where('st.active', '=', true)
     .execute()
   const families = new Map<string, Promise<UmpireIdentity[]>>()
   const results = new Map<string, Array<{ id: string; name: string }>>()
-  return async (person, seasonId) => {
-    const key = `${person.userId}:${seasonId}`
+  return async (person, divisionId) => {
+    const key = `${person.userId}:${divisionId}`
     const cached = results.get(key)
     if (cached != null) return cached
     let family = families.get(person.userId)
@@ -44,7 +44,7 @@ export async function umpireAffiliations(
         rows
           .filter(
             r =>
-              r.season_id === seasonId &&
+              r.division_id === divisionId &&
               (person.userIds.includes(r.user_id) ||
                 (r.is_player && children.has(r.user_id)))
           )

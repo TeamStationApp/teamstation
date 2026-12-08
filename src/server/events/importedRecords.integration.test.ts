@@ -6,6 +6,7 @@ import express from 'express'
 import type { Kysely } from 'kysely'
 import { after, before, describe, it } from 'mocha'
 
+import { GAME_SOCKET_PROTOCOL, PROTOCOL_HEADER } from '../../common/gameSocket'
 import { asPostEventsBody } from '../../common/gumboPlay'
 import { makeId } from '../../common/ids'
 import { storedRecordOf } from '../../common/scoring/gumbo'
@@ -117,7 +118,7 @@ describe('records for an imported game', function () {
         authorization: `Bearer ${admin.token}`,
         'content-type': 'application/json',
         // A live post comes from an app that writes this protocol.
-        'x-teamstation-protocol': '5'
+        [PROTOCOL_HEADER]: String(GAME_SOCKET_PROTOCOL)
       },
       body: JSON.stringify(body)
     })

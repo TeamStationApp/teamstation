@@ -101,13 +101,13 @@ TEST_CASE("wall times read through a zone's offsets, across a daylight-saving ch
 TEST_CASE("a request that is not an EngineRequest is a broken failure") {
   for (const char* bad :
        {"[]", "{\"input\": {}}", "{\"input\": {\"fields\": 1}}",
-        R"({"input": {"fields": [], "seasons": [], "bookings": [], "fixed": [], "teamNames": [], "notBefore": 0, "seed": 1}, "offsets": {}})",
-        R"({"input": {"fields": [], "seasons": [], "bookings": [], "fixed": [], "teamNames": {}, "notBefore": "x", "seed": 1}, "offsets": {}})",
-        R"({"input": {"fields": [], "seasons": [], "bookings": [], "fixed": [], "teamNames": {}, "notBefore": 0, "seed": 1, "headCoaches": []}, "offsets": {}})",
-        R"({"input": {"fields": [], "seasons": [], "bookings": [], "fixed": [], "teamNames": {}, "notBefore": 0, "seed": 1}, "offsets": []})",
-        R"({"input": {"fields": [], "seasons": [], "bookings": [], "fixed": [], "teamNames": {}, "notBefore": 0, "seed": 1}, "offsets": {"Z": []}})",
-        R"({"input": {"fields": [], "seasons": [], "bookings": [{"teamIds": [1]}], "fixed": [], "teamNames": {}, "notBefore": 0, "seed": 1}, "offsets": {}})",
-        R"({"input": {"fields": [], "seasons": [], "bookings": [{"managerOnly": 1, "teamIds": []}], "fixed": [], "teamNames": {}, "notBefore": 0, "seed": 1}, "offsets": {}})"}) {
+        R"({"input": {"fields": [], "divisions": [], "bookings": [], "fixed": [], "teamNames": [], "notBefore": 0, "seed": 1}, "offsets": {}})",
+        R"({"input": {"fields": [], "divisions": [], "bookings": [], "fixed": [], "teamNames": {}, "notBefore": "x", "seed": 1}, "offsets": {}})",
+        R"({"input": {"fields": [], "divisions": [], "bookings": [], "fixed": [], "teamNames": {}, "notBefore": 0, "seed": 1, "headCoaches": []}, "offsets": {}})",
+        R"({"input": {"fields": [], "divisions": [], "bookings": [], "fixed": [], "teamNames": {}, "notBefore": 0, "seed": 1}, "offsets": []})",
+        R"({"input": {"fields": [], "divisions": [], "bookings": [], "fixed": [], "teamNames": {}, "notBefore": 0, "seed": 1}, "offsets": {"Z": []}})",
+        R"({"input": {"fields": [], "divisions": [], "bookings": [{"teamIds": [1]}], "fixed": [], "teamNames": {}, "notBefore": 0, "seed": 1}, "offsets": {}})",
+        R"({"input": {"fields": [], "divisions": [], "bookings": [{"managerOnly": 1, "teamIds": []}], "fixed": [], "teamNames": {}, "notBefore": 0, "seed": 1}, "offsets": {}})"}) {
     const json::Value answer = fixtures::result(buildSchedule(bad));
     CHECK(fixtures::text(answer.find("kind")) == "failure");
     CHECK(fixtures::text(answer.find("failure")) == "broken");
@@ -123,15 +123,15 @@ TEST_CASE("a request that is not an EngineRequest is a broken failure") {
   fixtures::Run twice;
   twice.fields.push_back(fixtures::Field{});
   CHECK(fixtures::text(fixtures::build(twice).find("message")).find("twice") != std::string::npos);
-  // A season with games of no length.
+  // A division with games of no length.
   fixtures::Run empty;
-  empty.seasons[0].gameMinutes = 0;
+  empty.divisions[0].gameMinutes = 0;
   CHECK(fixtures::text(fixtures::build(empty).find("kind")) == "failure");
   // A negative buffer between games, which could leave no time between
   // starts, is refused rather than run.
   for (const int buffer : {-1, -90, -200}) {
     fixtures::Run negative;
-    negative.seasons[0].bufferMinutes = buffer;
+    negative.divisions[0].bufferMinutes = buffer;
     const json::Value answer = fixtures::build(negative);
     CHECK(fixtures::text(answer.find("failure")) == "broken");
     CHECK(fixtures::text(answer.find("message")).find("bufferMinutes") != std::string::npos);
@@ -142,14 +142,14 @@ TEST_CASE("the request's optional parts: weekly games, no head coaches, the UTC 
   fixtures::Run run;
   run.fields.clear();
   const auto context = fixtures::context(run);
-  REQUIRE(context->seasons.size() == 1);
-  CHECK(context->seasons[0].zones == std::vector<std::string>{"UTC"});
-  CHECK(context->seasons[0].slots.empty());
+  REQUIRE(context->divisions.size() == 1);
+  CHECK(context->divisions[0].zones == std::vector<std::string>{"UTC"});
+  CHECK(context->divisions[0].slots.empty());
   CHECK(context->input->teamName(context->input->teams.intern("tem_new")) == "tem_new");
   CHECK(context->input->teamName(context->input->teams.find("tem_hawks")) == "Demo Hawks");
   CHECK(context->input->managerOf(-1) == -1);
   CHECK(context->input->managerOf(1000) == -1);
   CHECK(context->fieldById(-1) == nullptr);
-  CHECK(context->seasonOf("sea_none") == nullptr);
+  CHECK(context->divisionOf("sea_none") == nullptr);
   CHECK(Names{}.find("x") == -1);
 }

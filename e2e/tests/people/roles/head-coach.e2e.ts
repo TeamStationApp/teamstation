@@ -21,13 +21,13 @@ import {
  * member's profile, the label it puts on the player, team, public team and
  * attendance pages, and the Auto-Scheduler's constraint that keeps a head
  * coach out of two games at once, even one booked by another league after
- * the preview was built. Each scenario seeds its own `head-coach-season`
+ * the preview was built. Each scenario seeds its own `head-coach-division`
  * world and signs its league admin in; the legacy check ran these in one
  * pass, so a later scenario first makes Demo Hawks' head coach through the
  * API, as the earlier ones leave him.
  */
 
-const WORLD = 'head-coach-season'
+const WORLD = 'head-coach-division'
 const SIZE = { width: 640, height: 980 }
 const LABEL = 'Manager/Head Coach'
 const TOGGLE = '[data-testid="role-team-headCoach-switch"]'
@@ -38,7 +38,7 @@ const STALE = 'Something changed since this preview was built. Build it again.'
 
 type PreviewGame = SchedulePreview['options'][number]['games'][number]
 
-interface Season {
+interface Division {
   world: FixtureManifest
   ids: Record<string, string>
   web: WebPage
@@ -60,7 +60,7 @@ interface Season {
  * (`waitForNetworkIdle`) and read the publication's answer
  * (`waitForResponse`), which an unobserved page never sees.
  */
-async function season(ctx: HarnessContext, size = SIZE): Promise<Season> {
+async function division(ctx: HarnessContext, size = SIZE): Promise<Division> {
   const world = await ctx.fixture(WORLD)
   const web = await openWeb(ctx, size, 'admin', { observeNetwork: true })
   await contains(web.page, 'Your Home')
@@ -83,12 +83,12 @@ async function season(ctx: HarnessContext, size = SIZE): Promise<Season> {
 }
 
 /** The designation route for `user` on Demo Hawks. */
-function rolePath(s: Season, user: string): string {
+function rolePath(s: Division, user: string): string {
   return `/manage/team/${s.ids.teamA}/people/${user}/roles/headCoach`
 }
 
 /** Makes the first member Demo Hawks' head coach, as the admin's assign leaves him. */
-async function designate(s: Season): Promise<void> {
+async function designate(s: Division): Promise<void> {
   const reply = await s.api(
     s.world.accounts.admin,
     'PUT',
@@ -145,13 +145,13 @@ async function shot(
   await ctx.checkpoint(name, { expect: [{ text: pattern }] }, web.m)
 }
 
-function profile(s: Season, user: string): string {
+function profile(s: Division, user: string): string {
   return `/teams/${s.ids.teamA}/people/${user}`
 }
 
 /** Assigns, cancels a replacement, replaces and takes back the designation, then the API's checks. */
 async function assignReplace(ctx: HarnessContext): Promise<void> {
-  const s = await season(ctx)
+  const s = await division(ctx)
   const { web } = s
   const { page } = web
   await web.visit(profile(s, s.first))
@@ -204,7 +204,7 @@ async function assignReplace(ctx: HarnessContext): Promise<void> {
 
 /** The designation on the player and team pages, and on the public team page. */
 async function pagesShowRole(ctx: HarnessContext): Promise<void> {
-  const s = await season(ctx)
+  const s = await division(ctx)
   await designate(s)
   const { web } = s
   await web.visit(`/players/${s.first}?tab=settings&onTeam=${s.ids.teamA}`)
@@ -220,7 +220,7 @@ async function pagesShowRole(ctx: HarnessContext): Promise<void> {
 
 /** G1's attendance marks the head coach among the Yes replies. */
 async function attendance(ctx: HarnessContext): Promise<void> {
-  const s = await season(ctx)
+  const s = await division(ctx)
   await designate(s)
   const { web } = s
   await web.visit(`/games/${s.ids.g1}?tab=info`)
@@ -238,7 +238,7 @@ async function attendance(ctx: HarnessContext): Promise<void> {
   await shot(ctx, web, 'attendance-after', LABEL)
 }
 
-function schedulerPath(s: Season): string {
+function schedulerPath(s: Division): string {
   return `/groups/league/${s.ids.leagueA}/scheduler`
 }
 
@@ -251,7 +251,7 @@ async function constraintChecked(web: WebPage): Promise<boolean> {
 
 /** The scheduler's constraint: on, readable at phone width, and kept off once turned off. */
 async function constraintToggle(ctx: HarnessContext): Promise<void> {
-  const s = await season(ctx)
+  const s = await division(ctx)
   const { web } = s
   await web.visit(schedulerPath(s))
   await web.page.waitForSelector(CONSTRAINT)
@@ -290,7 +290,7 @@ async function constraintToggle(ctx: HarnessContext): Promise<void> {
  * Builds the schedule from the setup page, working around the booked
  * games, and reads the preview it opened.
  */
-async function generate(s: Season): Promise<SchedulePreview> {
+async function generate(s: Division): Promise<SchedulePreview> {
   const { web } = s
   await pressButton(web, 'Build schedule')
   await pressButton(web, 'Work around them')
@@ -313,7 +313,7 @@ async function generate(s: Season): Promise<SchedulePreview> {
  * books him for afterwards is refused at publication, with nothing written.
  */
 async function avoidOutsideGames(ctx: HarnessContext): Promise<void> {
-  const s = await season(ctx, { width: 1100, height: 1100 })
+  const s = await division(ctx, { width: 1100, height: 1100 })
   await designate(s)
   const { web } = s
   const { ids } = s
@@ -334,11 +334,11 @@ async function avoidOutsideGames(ctx: HarnessContext): Promise<void> {
       'POST',
       '/game-requests',
       {
-        sender: { kind: 'season', id: ids.seasonB },
+        sender: { kind: 'division', id: ids.divisionB },
         game: {
           homeTeamId: ids.teamB,
           awayTeamId: ids.rivals,
-          seasonId: ids.seasonB,
+          divisionId: ids.divisionB,
           startAt: game.startAt,
           endAt: game.endAt,
           venue: null,

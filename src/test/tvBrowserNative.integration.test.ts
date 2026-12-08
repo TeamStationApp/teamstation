@@ -76,7 +76,7 @@ describe('TV native browser bridge', () => {
       awayTeamName: 'Demo Comets',
       homeTeamExternal: false,
       awayTeamExternal: false,
-      seasonId: null,
+      divisionId: null,
       startAt: '2026-10-30T12:00:00Z',
       venue: null,
       status: 'final',

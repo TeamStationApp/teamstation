@@ -239,7 +239,7 @@ export default defineHarness({
   scenarios: {
     'home-insets': async ctx => {
       const { world, session } = await readerHome(ctx)
-      const comets = `${world.ids.cometsName}, ${world.ids.seasonName} · 3–2`
+      const comets = `${world.ids.cometsName}, ${world.ids.divisionName} · 3–2`
       const { rows } = await measure(session, ['Babe', comets], false)
       expect(
         rows.map(row => row.label),

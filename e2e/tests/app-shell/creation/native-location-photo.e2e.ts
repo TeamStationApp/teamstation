@@ -135,8 +135,8 @@ async function pendingParticipation(
     },
     body: JSON.stringify({
       kind: 'participation',
-      sender: { kind: 'season', id: world.ids.seasonB },
-      seasonId: world.ids.seasonB,
+      sender: { kind: 'division', id: world.ids.divisionB },
+      divisionId: world.ids.divisionB,
       teamId: world.ids.teamA,
       idempotencyKey: `native-pending-${world.nonce}`
     })
@@ -281,7 +281,7 @@ export default defineHarness({
         phone.m,
         phone.appId,
         appLink(
-          `create/team?parentKind=season&parentId=${encodeURIComponent(world.ids.seasonA)}`
+          `create/team?parentKind=division&parentId=${encodeURIComponent(world.ids.divisionA)}`
         )
       )
       await typeIn(phone, 'Team name', team)

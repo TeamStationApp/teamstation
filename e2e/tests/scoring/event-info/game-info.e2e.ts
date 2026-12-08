@@ -666,7 +666,7 @@ export default defineHarness({
       const futureId = `gam_future_end_${w.nonce}`
       await sql(
         ctx,
-        `insert into games (id, home_team_id, away_team_id, season_id, start_at, timezone)
+        `insert into games (id, home_team_id, away_team_id, division_id, start_at, timezone)
          values ($1, $2, $3, null, $4, 'America/Los_Angeles')`,
         [futureId, w.ids.teamA, w.ids.teamB, '2037-07-02T02:00:00Z']
       )
@@ -719,7 +719,7 @@ export default defineHarness({
       const web = await signedIn(ctx, w)
       await sql(
         ctx,
-        `insert into games (id, home_team_id, away_team_id, season_id, start_at, end_at)
+        `insert into games (id, home_team_id, away_team_id, division_id, start_at, end_at)
          values ($1, $2, $3, null, $4, $5)`,
         [
           endingId,

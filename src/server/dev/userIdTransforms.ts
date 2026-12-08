@@ -263,11 +263,11 @@ export function expectedPlaceholders(
     )
     expected.api[`/players/${id}/stats`] = {
       userId: id,
-      filter: { seasonId: null, teamId: null, year: null },
+      filter: { divisionId: null, teamId: null, year: null },
       games: 0,
       batting: null,
       pitching: null,
-      options: { seasons: [], teams: [], years: [] },
+      options: { divisions: [], teams: [], years: [] },
       splits: { by: 'team', batting: [], pitching: [] }
     }
     expected.api[`/players/${id}/plays`] = []
@@ -639,7 +639,7 @@ export function expectedMergedApi(
       continue
     }
     if (
-      /^\/(?:teams|seasons)\/[^/]+\/stats(?:\?|$)/.test(path) ||
+      /^\/(?:teams|divisions)\/[^/]+\/stats(?:\?|$)/.test(path) ||
       /^\/games\/[^/]+\/box-score$/.test(path)
     )
       visit(body)
@@ -715,7 +715,7 @@ export function normalizeTransport(
     }
   }
   for (const [path, body] of Object.entries(snapshot.api))
-    if (/^\/(seasons|teams|games|players)(?:\/|$)/.test(path))
+    if (/^\/(divisions|teams|games|players)(?:\/|$)/.test(path))
       visit(body, `api:${path}`)
 }
 

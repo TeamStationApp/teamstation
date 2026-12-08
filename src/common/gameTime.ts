@@ -1,7 +1,7 @@
 import { asCalendarDate } from './groupCreation'
 
 // A formatter costs far more to make than to use, and the scheduler asks
-// for the same few zones on every day of a season.
+// for the same few zones on every day of a division.
 const wallFormatters = new Map<string, Intl.DateTimeFormat>()
 
 function wallFormatter(timezone: string): Intl.DateTimeFormat {

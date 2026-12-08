@@ -682,7 +682,7 @@ export class Scorekeeper implements Actor {
 /** What a viewer reads, as paths and the pattern each is reported under. */
 export function readsFor(
   account: Pick<SeededAccount, 'teamId'>,
-  game: Pick<SeededGame, 'id' | 'seasonId'>
+  game: Pick<SeededGame, 'id' | 'divisionId'>
 ): Array<{ path: string; route: string }> {
   const team = account.teamId
   return [
@@ -690,8 +690,8 @@ export function readsFor(
     { path: `/games/${game.id}/events`, route: '/games/:id/events' },
     { path: `/games/${game.id}/box-score`, route: '/games/:id/box-score' },
     {
-      path: `/seasons/${game.seasonId}/standings`,
-      route: '/seasons/:id/standings'
+      path: `/divisions/${game.divisionId}/standings`,
+      route: '/divisions/:id/standings'
     },
     { path: `/chat/conversations`, route: '/chat/conversations' },
     { path: `/me/roles`, route: '/me/roles' },

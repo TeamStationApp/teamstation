@@ -388,7 +388,7 @@ describe('renames told to the games they name', function () {
       await fanout.listening
       fanout.watch(
         game.id,
-        { homeTeamId: game.home, awayTeamId: game.away, seasonId: null },
+        { homeTeamId: game.home, awayTeamId: game.away, divisionId: null },
         {
           send: message => sent.push(message),
           token: 'token',

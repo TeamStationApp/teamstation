@@ -22,7 +22,7 @@ export interface ProposeOptions {
 }
 
 /**
- * Proposes a preview's games, each as its season, through the same approval
+ * Proposes a preview's games, each as its division, through the same approval
  * rules as any game: the rules decide whether it is on the schedule at once
  * or waits for a team's approval. Each game proposed gets its
  * `schedule_preview_games` row; a game that already has one was proposed
@@ -67,7 +67,7 @@ export async function proposePlanned(
   ): Insertable<SchedulePreviewGamesTable> => ({
     preview_id: previewId,
     game_key: game.key,
-    season_id: game.seasonId,
+    division_id: game.divisionId,
     home_team_id: game.homeTeamId,
     away_team_id: game.awayTeamId,
     request_id: request.id,
@@ -100,11 +100,11 @@ export async function proposePlanned(
   for (const [i, game] of proposing.entries())
     for (const teamId of [game.homeTeamId, game.awayTeamId])
       if (requests[i].status === 'accepted')
-        tally(tallies, teamId, game.seasonId).scheduled++
-      else tally(tallies, teamId, game.seasonId).awaiting++
+        tally(tallies, teamId, game.divisionId).scheduled++
+      else tally(tallies, teamId, game.divisionId).awaiting++
 }
 
-/** A planned game's proposal, from its season, under its own key. */
+/** A planned game's proposal, from its division, under its own key. */
 function proposalOf(
   previewId: string,
   snap: Snapshot,
@@ -115,11 +115,11 @@ function proposalOf(
     snap.engine.fields.find(field => field.id === game.fieldId)?.availability
       .timezone ?? 'UTC'
   return {
-    sender: { kind: 'season', id: game.seasonId },
+    sender: { kind: 'division', id: game.divisionId },
     game: {
       homeTeamId: game.homeTeamId,
       awayTeamId: game.awayTeamId,
-      seasonId: game.seasonId,
+      divisionId: game.divisionId,
       startAt: game.startAt,
       endAt: game.endAt,
       timezone,

@@ -404,7 +404,7 @@ export function TvBrowser({
             id: `team:${team.id}`,
             title: team.name,
             image: team.logoUrl,
-            detail: [team.videoSeason?.name, team.videoSeason?.leagueName]
+            detail: [team.videoDivision?.name, team.videoDivision?.leagueName]
               .filter(Boolean)
               .join(' · ')
           })),

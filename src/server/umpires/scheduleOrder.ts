@@ -35,9 +35,9 @@ export function encodeUmpireCursor(cursor: UmpireCursor): string {
           row.day,
           new Date(row.start).toISOString(),
           row.id,
-          row.seasonId,
-          row.seasonName,
-          row.seasonPriority,
+          row.divisionId,
+          row.divisionName,
+          row.divisionPriority,
           row.levelName
         ],
         direction
@@ -70,8 +70,15 @@ export function decodeUmpireCursor(text: string): UmpireCursor {
     row.length !== 7
   )
     throw badRequest(notOurs)
-  const [day, startAt, id, seasonId, seasonName, seasonPriority, levelName] =
-    row as unknown[]
+  const [
+    day,
+    startAt,
+    id,
+    divisionId,
+    divisionName,
+    divisionPriority,
+    levelName
+  ] = row as unknown[]
   if (
     typeof day !== 'string' ||
     !/^\d{4}-\d{2}-\d{2}$/.test(day) ||
@@ -79,9 +86,9 @@ export function decodeUmpireCursor(text: string): UmpireCursor {
     Number.isNaN(Date.parse(startAt)) ||
     typeof id !== 'string' ||
     id === '' ||
-    typeof seasonId !== 'string' ||
-    typeof seasonName !== 'string' ||
-    (seasonPriority !== null && !Number.isInteger(seasonPriority)) ||
+    typeof divisionId !== 'string' ||
+    typeof divisionName !== 'string' ||
+    (divisionPriority !== null && !Number.isInteger(divisionPriority)) ||
     typeof levelName !== 'string'
   )
     throw badRequest(notOurs)
@@ -91,9 +98,9 @@ export function decodeUmpireCursor(text: string): UmpireCursor {
       day,
       start: Date.parse(startAt),
       id,
-      seasonId,
-      seasonName,
-      seasonPriority: seasonPriority as number | null,
+      divisionId,
+      divisionName,
+      divisionPriority: divisionPriority as number | null,
       levelName
     },
     direction

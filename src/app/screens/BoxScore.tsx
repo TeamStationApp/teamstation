@@ -57,15 +57,15 @@ export interface BoxScoreProps {
    */
   lineups?: Readonly<Partial<Record<Side, readonly LineupBatter[]>>>
   /**
-   * Opening a line. The game's season and the side that line belongs to go
-   * with it, so the player's stats open on the season being read rather than
+   * Opening a line. The game's division and the side that line belongs to go
+   * with it, so the player's stats open on the division being read rather than
    * on a career total nobody asked for. The side goes again as `onTeam`, the
    * team a coach's Settings tab edits the player on.
    */
   onOpenPlayer?: (
     userId: string,
     name: string,
-    from?: { seasonId?: string; teamId?: string; onTeam?: string }
+    from?: { divisionId?: string; teamId?: string; onTeam?: string }
   ) => void
 }
 
@@ -149,7 +149,7 @@ export function BoxScore(props: BoxScoreProps): React.ReactElement {
         ? undefined
         : (userId: string, name: string) => {
             onOpenPlayer(userId, name, {
-              seasonId: game.seasonId ?? undefined,
+              divisionId: game.divisionId ?? undefined,
               teamId: side.teamId,
               onTeam: side.teamId
             })
@@ -302,7 +302,7 @@ function emptyLine(batter: LineupBatter, teamId: string | null): BattingLine {
       ops: undefined,
       sbPct: undefined
     },
-    seasonAvg: null,
+    divisionAvg: null,
     standsFor: null,
     gumboIds: []
   }
@@ -584,11 +584,11 @@ const battingColumns: Array<StatColumn<BattingLine>> = [
   { label: 'HR', value: row => String(row.hr) },
   { label: 'HBP', value: row => String(row.hbp) },
   {
-    // The season's, not the afternoon's: three at-bats say nothing about a
+    // The division's, not the afternoon's: three at-bats say nothing about a
     // hitter, and the number beside a name is read as what kind of hitter
     // they are.
     label: lstrings.stats_average,
-    value: row => (row.seasonAvg == null ? '–' : average(row.seasonAvg)),
+    value: row => (row.divisionAvg == null ? '–' : average(row.divisionAvg)),
     sample: '1.000'
   }
 ]

@@ -223,17 +223,17 @@ describe('the league umpire chat (#349)', function () {
     await fixture.drain()
   })
 
-  it('counts acceptance through a season membership at once', async function () {
+  it('counts acceptance through a division membership at once', async function () {
     const sm = await fixture.person('SMU')
     await role('SMU')
     await fixture.drain()
     expect(await members()).not.includes('SMU')
     await fixture.db
-      .insertInto('season_members')
+      .insertInto('division_members')
       .values({
-        id: makeId('seasonMember'),
+        id: makeId('divisionMember'),
         user_id: sm,
-        season_id: fixture.seed.seasonId
+        division_id: fixture.seed.divisionId
       })
       .execute()
     await fixture.drain()
@@ -251,11 +251,11 @@ describe('the league umpire chat (#349)', function () {
     const old = await fixture.person('COLD')
     for (const id of [kid, gone, locked, old])
       await fixture.db
-        .insertInto('season_members')
+        .insertInto('division_members')
         .values({
-          id: makeId('seasonMember'),
+          id: makeId('divisionMember'),
           user_id: id,
-          season_id: fixture.seed.seasonId
+          division_id: fixture.seed.divisionId
         })
         .execute()
     await fixture.db
@@ -299,11 +299,11 @@ describe('the league umpire chat (#349)', function () {
     for (const key of keys) {
       const id = await fixture.person(key)
       await fixture.db
-        .insertInto('season_members')
+        .insertInto('division_members')
         .values({
-          id: makeId('seasonMember'),
+          id: makeId('divisionMember'),
           user_id: id,
-          season_id: fixture.seed.seasonId
+          division_id: fixture.seed.divisionId
         })
         .execute()
       await role(key)
@@ -330,17 +330,17 @@ describe('the league umpire chat (#349)', function () {
     await fixture.drain()
   })
 
-  it('lets out a member accepted only through a season that moves to another league', async function () {
+  it('lets out a member accepted only through a division that moves to another league', async function () {
     const other = makeId('league')
     await fixture.db
       .insertInto('leagues')
       .values({ id: other, name: 'Demo League B' })
       .execute()
-    const season = makeId('season')
+    const division = makeId('division')
     await fixture.db
-      .insertInto('seasons')
+      .insertInto('divisions')
       .values({
-        id: season,
+        id: division,
         name: 'Fall 2027',
         year: 2027,
         league_id: league,
@@ -350,20 +350,20 @@ describe('the league umpire chat (#349)', function () {
       .execute()
     const mover = await fixture.person('MOVER')
     await fixture.db
-      .insertInto('season_members')
+      .insertInto('division_members')
       .values({
-        id: makeId('seasonMember'),
+        id: makeId('divisionMember'),
         user_id: mover,
-        season_id: season
+        division_id: division
       })
       .execute()
     await role('MOVER')
     await fixture.drain()
     expect(await members()).includes('MOVER')
     await fixture.db
-      .updateTable('seasons')
+      .updateTable('divisions')
       .set({ league_id: other })
-      .where('id', '=', season)
+      .where('id', '=', division)
       .execute()
     await fixture.drain()
     expect(await members()).not.includes('MOVER')

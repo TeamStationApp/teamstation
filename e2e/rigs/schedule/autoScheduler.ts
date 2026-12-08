@@ -13,7 +13,7 @@ import { encode, type PaintedFrame } from '../../core/video'
 
 export const SIZE = { width: 390, height: 844 }
 
-/** The packed league's games per team in each season, built exactly. */
+/** The packed league's games per team in each division, built exactly. */
 export const COUNTS: Record<string, number> = {
   S1: 10,
   S2: 10,
@@ -25,12 +25,12 @@ export const COUNTS: Record<string, number> = {
 
 export const COUNTS_TEXT = Object.values(COUNTS).join('/')
 
-/** The preview's two short seasons, with the causes that really bind. */
-export const SHORT_SEASON_LINES = [
+/** The preview's two short divisions, with the causes that really bind. */
+export const SHORT_DIVISION_LINES = [
   'S5: every team gets 16 of the 18 requested regular-season games.',
   'Why: not enough 46/60 field time to give every team 18 games.',
   'S6: every team gets 16 of the 18 requested regular-season games.',
-  'Why: this season’s weekday/weekend game maximums leave too few available games.'
+  'Why: this division’s weekday/weekend game maximums leave too few available games.'
 ]
 
 /** What the preview heads its unmet requests with, once it has opened. */
@@ -128,7 +128,7 @@ export async function openScheduler(
   await web.m.openLink({
     link: `${ctx.stack.origin}/groups/league/${encodeURIComponent(league)}/scheduler`
   })
-  await ctx.checkpoint('seasons-chosen', {
+  await ctx.checkpoint('divisions-chosen', {
     expect: Object.keys(COUNTS).map(name => ({
       text: `Auto-schedule ${name}`,
       timeout: 30_000
@@ -139,8 +139,8 @@ export async function openScheduler(
           web,
           `/leagues/${encodeURIComponent(league)}/schedule-setup`
         )
-      ).body as { seasonIds: string[]; fieldIds: string[] }
-      expect(setup.seasonIds).lengthOf(6)
+      ).body as { divisionIds: string[]; fieldIds: string[] }
+      expect(setup.divisionIds).lengthOf(6)
       expect(setup.fieldIds).lengthOf(5)
     }
   })
@@ -325,7 +325,7 @@ export async function firstShown(
   }
 }
 
-/** Every team's regular games in the preview's Fairness tab, by season. */
+/** Every team's regular games in the preview's Fairness tab, by division. */
 export async function countsShown(
   web: WebSession
 ): Promise<Record<string, number[]>> {
@@ -342,7 +342,7 @@ export async function countsShown(
   return out
 }
 
-/** Checks every team got its season's exact count. */
+/** Checks every team got its division's exact count. */
 export function expectExactCounts(shown: Record<string, number[]>): void {
   for (const [name, target] of Object.entries(COUNTS)) {
     expect(shown[name].length, name).greaterThan(0)

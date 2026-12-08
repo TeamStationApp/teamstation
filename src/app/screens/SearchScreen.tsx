@@ -44,7 +44,7 @@ const SHADOW_GUTTER = 12
 const SEARCH_SETTLE_MS = 250
 
 /** The field's placeholder, which is also its accessibility label. */
-export const SEARCH_PLACEHOLDER = 'Search leagues, seasons, teams and people'
+export const SEARCH_PLACEHOLDER = 'Search leagues, divisions, teams and people'
 
 export type { SearchSocketFactory }
 
@@ -86,7 +86,7 @@ export function openLabel(
 }
 
 /**
- * The Search tab: one field that finds leagues, seasons, teams and people,
+ * The Search tab: one field that finds leagues, divisions, teams and people,
  * floating at the bottom on a phone or tablet and at the top in a browser
  * (`docs/ui-rules.md`, "A search field floats at the bottom").
  *
@@ -366,8 +366,8 @@ export function SearchScreen({
           </View>
           <Text style={styles.hint}>
             {follow
-              ? 'Follow leagues, seasons and teams to keep them on your Home. A team opens on its own page, followed or not: its schedule, results and roster, with videos and player stats for its members.'
-              : 'Find leagues, seasons, teams and people. Public profiles show location, parent organizations, schedules and results.'}
+              ? 'Follow leagues, divisions and teams to keep them on your Home. A team opens on its own page, followed or not: its schedule, results and roster, with videos and player stats for its members.'
+              : 'Find leagues, divisions, teams and people. Public profiles show location, parent organizations, schedules and results.'}
           </Text>
           {top && field}
           {top && pills}

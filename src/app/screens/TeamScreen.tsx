@@ -167,7 +167,7 @@ export interface TeamScreenProps {
     userId: string,
     name: string,
     from?: {
-      seasonId?: string
+      divisionId?: string
       teamId?: string
       onTeam?: string
     }
@@ -356,7 +356,7 @@ export function TeamScreen(props: TeamScreenProps): React.ReactElement {
   const [batting, setBatting] = useState<BattingRow[]>([])
   const [pitching, setPitching] = useState<PitchingRow[]>([])
   const [standing, setStanding] = useState<StandingsRow | undefined>(undefined)
-  /** Where this team sits in its season, 1 for first. */
+  /** Where this team sits in its division, 1 for first. */
   const [place, setPlace] = useState<number | undefined>(undefined)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | undefined>(undefined)
@@ -429,7 +429,7 @@ export function TeamScreen(props: TeamScreenProps): React.ReactElement {
       await Promise.all([applySchedule(firstGames), applyVideos(firstVideos)])
       if (cancelled) return
 
-      const seasonId = firstGames.counts?.newestSeasonId
+      const divisionId = firstGames.counts?.newestDivisionId
       // A non-member is refused the figures, so they are not asked for.
       const noRows = Promise.resolve([])
       const [loadedRoster, loadedBatting, loadedPitching, standings] =
@@ -437,15 +437,15 @@ export function TeamScreen(props: TeamScreenProps): React.ReactElement {
           client.roster(team.id),
           nonMemberView
             ? noRows
-            : client.teamStats(team.id, seasonId ?? undefined),
+            : client.teamStats(team.id, divisionId ?? undefined),
           nonMemberView
             ? noRows
-            : client.teamPitchingStats(team.id, seasonId ?? undefined),
-          seasonId == null
+            : client.teamPitchingStats(team.id, divisionId ?? undefined),
+          divisionId == null
             ? Promise.resolve<StandingsRow[]>([])
-            : client.standings(seasonId).catch((error: unknown) => {
+            : client.standings(divisionId).catch((error: unknown) => {
                 // A team's own roster and stats do not require access to an
-                // unrelated host season or a season with no enrolled teams.
+                // unrelated host division or a division with no enrolled teams.
                 if (
                   error instanceof HttpError &&
                   ['forbidden', 'notFound'].includes(error.code)
@@ -552,7 +552,7 @@ export function TeamScreen(props: TeamScreenProps): React.ReactElement {
 
   // Which way a pill change slides the content.
   const tabIndex = TABS.findIndex(item => item.id === tab)
-  // The latest handler under one identity: a season's cards, kept built
+  // The latest handler under one identity: a division's cards, kept built
   // across pill changes, are drawn again only when their games change.
   const openGame = useStableCallback(onOpenGame)
 
@@ -664,7 +664,7 @@ export function TeamScreen(props: TeamScreenProps): React.ReactElement {
       {error != null && <Text style={styles.error}>{error}</Text>}
       {loading && <Text style={styles.muted}>Loading…</Text>}
 
-      {/* Kept built: a team's schedule runs the length of its season. */}
+      {/* Kept built: a team's schedule runs the length of its division. */}
       {publicDetail != null && (
         <TabPages keep page={tab} index={tabIndex}>
           <PinnedContent
@@ -806,9 +806,9 @@ export function TeamScreen(props: TeamScreenProps): React.ReactElement {
 
             {tab === 'stats' && (
               <View style={styles.section}>
-                <SectionHeader title="Season performance" />
+                <SectionHeader title="Division performance" />
                 <Card>
-                  <StatGrid stats={seasonStats(standing)} columns={2} />
+                  <StatGrid stats={divisionStats(standing)} columns={2} />
                 </Card>
 
                 {/*
@@ -1281,7 +1281,7 @@ function rate(value: number | undefined): string {
   return value.toFixed(3).replace(/^0/, '')
 }
 
-function seasonStats(standing: StandingsRow | undefined): Stat[] {
+function divisionStats(standing: StandingsRow | undefined): Stat[] {
   if (standing == null) {
     return [{ label: 'Record', value: '—', note: 'No standings yet' }]
   }

@@ -96,6 +96,7 @@ import { deviceEventControlRoutes } from './routes/deviceEventControl'
 import { devMediaRoutes } from './routes/devMedia'
 import { directorRoutes } from './routes/director'
 import { directorUploadRoutes } from './routes/directorUploads'
+import { divisionRoutes } from './routes/divisions'
 import { eventInfoRoutes } from './routes/eventInfo'
 import { eventListRoutes } from './routes/eventList'
 import { eventRoutes } from './routes/events'
@@ -108,6 +109,7 @@ import { groupRoutes } from './routes/groups'
 import { guardianRoutes } from './routes/guardians'
 import { healthRoutes } from './routes/health'
 import { inviteRoutes } from './routes/invites'
+import { legacySeasonRoutes } from './routes/legacySeasons'
 import { lineupRoutes } from './routes/lineups'
 import type { LiveRouteOptions } from './routes/live'
 import { liveRoutes } from './routes/live'
@@ -128,7 +130,6 @@ import { scheduleRoutes } from './routes/schedule'
 import { schedulePreviewRoutes } from './routes/schedulePreviews'
 import { schedulingSetupRoutes } from './routes/schedulingSetup'
 import { scoreboardRoutes } from './routes/scoreboard'
-import { seasonRoutes } from './routes/seasons'
 import { sponsorRoutes } from './routes/sponsors'
 import { statsRoutes } from './routes/stats'
 import { teamMemberRoutes } from './routes/teamMembers'
@@ -827,6 +828,8 @@ function runWorker(): void {
   app.use(jsonBody)
   app.post('/api/v1/teams/:teamId/games', limits.scheduleBatch)
   app.use(withAudit(db))
+  // A 1.x app's season addresses, told to update before any router reads them.
+  app.use('/api/v1', legacySeasonRoutes())
 
   app.get('/api/v1/openapi.json', (req, res) => {
     res.json(openApiDocument(VERSION))
@@ -923,7 +926,7 @@ function runWorker(): void {
   app.use('/api/v1', notificationRoutes(db))
   app.use('/api/v1', guardianRoutes(db, { sendInvite, publicUrl }))
   app.use('/api/v1', followRoutes(db, mediaContext))
-  app.use('/api/v1', seasonRoutes(db, mediaContext))
+  app.use('/api/v1', divisionRoutes(db, mediaContext))
   app.use(
     '/api/v1',
     eventListRoutes(db, mediaContext, { store: scoreboard.store })

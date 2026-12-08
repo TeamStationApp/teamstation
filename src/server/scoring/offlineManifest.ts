@@ -42,7 +42,7 @@ interface Candidate {
   id: string
   home_team_id: string
   away_team_id: string
-  season_id: string | null
+  division_id: string | null
   start_at: Date
   status: string
   home_score: number | null
@@ -55,7 +55,7 @@ interface Candidate {
 /**
  * The games a phone keeps to score with no signal: the soonest three within
  * the next 96 hours, across every team, on whose either side this person was
- * given the scorekeeper role as such — on the team, its season or its league,
+ * given the scorekeeper role as such — on the team, its division or its league,
  * never through administering it. Each must be one they may see and score in
  * full; the limit counts only those. A game the phone already holds stays
  * while under six hours past its start, and comes first: a scorer who reaches
@@ -80,7 +80,7 @@ export async function offlineScoringManifest(
     'id',
     'home_team_id',
     'away_team_id',
-    'season_id',
+    'division_id',
     'start_at',
     'status',
     'home_score',
@@ -110,7 +110,7 @@ export async function offlineScoringManifest(
       canSeeGame(scopes, {
         homeTeamId: row.home_team_id,
         awayTeamId: row.away_team_id,
-        seasonId: row.season_id
+        divisionId: row.division_id
       })
     )
     const recorded = await recordedPlaysOf(

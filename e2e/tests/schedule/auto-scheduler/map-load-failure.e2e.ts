@@ -13,7 +13,7 @@ import {
   pageHolds,
   stagePaths,
   storedPin
-} from '../../../rigs/schedule/seasonStages'
+} from '../../../rigs/schedule/divisionStages'
 
 /**
  * When Google refuses the map's key, a field's map gives way to a panel:
@@ -101,7 +101,7 @@ export default defineHarness({
     'src/app/screens/FieldScreen.tsx'
   ],
   stack: 'isolated',
-  fixtures: ['auto-scheduler-season'],
+  fixtures: ['auto-scheduler-division'],
   exclusive: false,
   surfaces: {
     'web-chromium': { devices: [], browser: { role: 'browser', needs: [] } }

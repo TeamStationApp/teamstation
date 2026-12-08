@@ -215,7 +215,7 @@ export function guardianInviteSender(
 export interface AddedNotice {
   /** Who added them. */
   addedBy: string
-  /** The team, season or league. */
+  /** The team, division or league. */
   scopeName: string
   /** "Coach and Scorekeeper", or empty for a membership alone. */
   roles: string
@@ -224,7 +224,7 @@ export interface AddedNotice {
 }
 
 /**
- * Tells somebody they were added to a team, season or league, as a person
+ * Tells somebody they were added to a team, division or league, as a person
  * with an account is now, with no invitation to accept: who did it, as what,
  * and a link to the notification, which is where they can leave.
  */

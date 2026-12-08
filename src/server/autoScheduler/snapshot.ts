@@ -49,7 +49,7 @@ export interface Snapshot {
   knownGameIds: string[]
   /** Listed games this build places again. */
   reschedules: RescheduleRef[]
-  seasons: Array<{ id: string; name: string; timezone: string }>
+  divisions: Array<{ id: string; name: string; timezone: string }>
   fields: Array<{
     id: string
     name: string
@@ -59,7 +59,7 @@ export interface Snapshot {
   teams: Array<{ id: string; name: string }>
 }
 
-/** The teams a league has authority over: its own, and its seasons'. */
+/** The teams a league has authority over: its own, and its divisions'. */
 export async function leagueTeamIds(
   db: Db,
   leagueId: string
@@ -70,10 +70,10 @@ export async function leagueTeamIds(
     .where('league_id', '=', leagueId)
     .execute()
   const managed = await db
-    .selectFrom('season_team_parents')
-    .innerJoin('seasons', 'seasons.id', 'season_team_parents.season_id')
-    .select('season_team_parents.team_id as id')
-    .where('seasons.league_id', '=', leagueId)
+    .selectFrom('division_team_parents')
+    .innerJoin('divisions', 'divisions.id', 'division_team_parents.division_id')
+    .select('division_team_parents.team_id as id')
+    .where('divisions.league_id', '=', leagueId)
     .execute()
   return new Set([...own, ...managed].map(row => row.id))
 }
@@ -82,7 +82,7 @@ interface GameRow {
   id: string
   home_team_id: string
   away_team_id: string
-  season_id: string | null
+  division_id: string | null
   start_at: Date
   end_at: Date | null
   status: string
@@ -91,19 +91,19 @@ interface GameRow {
   field_size: string | null
 }
 
-/** The run seasons' games that are not canceled. */
+/** The run divisions' games that are not canceled. */
 export async function runGames(
   db: Db,
-  seasonIds: string[]
+  divisionIds: string[]
 ): Promise<GameRow[]> {
-  if (seasonIds.length === 0) return []
+  if (divisionIds.length === 0) return []
   return await db
     .selectFrom('games')
     .select([
       'id',
       'home_team_id',
       'away_team_id',
-      'season_id',
+      'division_id',
       'start_at',
       'end_at',
       'status',
@@ -111,7 +111,7 @@ export async function runGames(
       'field_id',
       'field_size'
     ])
-    .where('season_id', 'in', seasonIds)
+    .where('division_id', 'in', divisionIds)
     .where('status', '!=', 'cancelled')
     .execute()
 }
@@ -138,14 +138,14 @@ function sizeOf(raw: string | null | undefined): FieldSize | null {
 
 /**
  * Pending, unexpired proposals the Auto-Scheduler made for the run's
- * seasons: they keep their slots and count toward their teams' totals.
+ * divisions: they keep their slots and count toward their teams' totals.
  */
 export async function pendingSchedulerProposals(
   db: Db,
-  seasonIds: string[],
+  divisionIds: string[],
   clock: Clock
 ): Promise<FixedGame[]> {
-  if (seasonIds.length === 0) return []
+  if (divisionIds.length === 0) return []
   const rows = await db
     .selectFrom('group_requests')
     .select(['terms'])
@@ -153,7 +153,7 @@ export async function pendingSchedulerProposals(
     .where('status', '=', 'pending')
     .where('expires_at', '>', clock.now())
     .where(sql<string>`terms->>'schedulePreviewId'`, 'is not', null)
-    .where(sql<string>`terms->'game'->>'seasonId'`, 'in', seasonIds)
+    .where(sql<string>`terms->'game'->>'divisionId'`, 'in', divisionIds)
     .execute()
   const out: FixedGame[] = []
   for (const row of rows) {
@@ -162,14 +162,14 @@ export async function pendingSchedulerProposals(
       terms.schedulePreviewId == null ||
       terms.gameId != null ||
       terms.proposedGameId == null ||
-      terms.game.seasonId == null ||
-      !seasonIds.includes(terms.game.seasonId)
+      terms.game.divisionId == null ||
+      !divisionIds.includes(terms.game.divisionId)
     )
       continue
     const start = new Date(terms.game.startAt)
     out.push({
       key: terms.proposedGameId,
-      seasonId: terms.game.seasonId,
+      divisionId: terms.game.divisionId,
       homeTeamId: terms.game.homeTeamId,
       awayTeamId: terms.game.awayTeamId,
       exhibition: terms.game.exhibition ?? false,
@@ -229,7 +229,7 @@ export async function headCoachesOf(
 }
 
 /**
- * Reads everything a build runs on: the league's chosen seasons with their
+ * Reads everything a build runs on: the league's chosen divisions with their
  * settings and teams, the chosen fields' availability, what already holds
  * those fields and teams, and the games that stay where they are and count.
  * With Replace, the upcoming games of the league's own teams are set aside
@@ -265,25 +265,25 @@ export async function snapshot(
 ): Promise<Snapshot> {
   const now = clock.now()
   const setup = await scheduleSetup(db, request.leagueId, clock)
-  const seasons = setup.seasons.filter(season =>
-    setup.seasonIds.includes(season.id)
+  const divisions = setup.divisions.filter(division =>
+    setup.divisionIds.includes(division.id)
   )
   const selectedFieldIds = [
-    ...new Set(seasons.flatMap(season => season.settings.fieldIds ?? []))
+    ...new Set(divisions.flatMap(division => division.settings.fieldIds ?? []))
   ]
   const facts = await fieldFacts(db, selectedFieldIds)
   const fields = selectedFieldIds
     .map(id => facts.get(id))
     .filter((field): field is NonNullable<typeof field> => field != null)
     .filter(field => !field.deleted)
-  if (seasons.length === 0 || fields.length === 0)
-    throw conflict('Choose the seasons and fields to schedule first')
-  const seasonIds = seasons.map(season => season.id)
+  if (divisions.length === 0 || fields.length === 0)
+    throw conflict('Choose the divisions and fields to schedule first')
+  const divisionIds = divisions.map(division => division.id)
   const runTeams = new Set(
-    seasons.flatMap(season => season.teams.map(team => team.id))
+    divisions.flatMap(division => division.teams.map(team => team.id))
   )
   const ownTeams = await leagueTeamIds(db, request.leagueId)
-  const games = await runGames(db, seasonIds)
+  const games = await runGames(db, divisionIds)
   const listed = new Set(request.teamIds ?? [])
   const replaceGameIds =
     request.existing === 'replace'
@@ -299,13 +299,13 @@ export async function snapshot(
           )
           .map(game => game.id)
       : []
-  const pending = await pendingSchedulerProposals(db, seasonIds, clock)
+  const pending = await pendingSchedulerProposals(db, divisionIds, clock)
   const fixed: FixedGame[] = [
     ...games
       .filter(game => !replaceGameIds.includes(game.id))
       .map(game => ({
         key: game.id,
-        seasonId: game.season_id!,
+        divisionId: game.division_id!,
         homeTeamId: game.home_team_id,
         awayTeamId: game.away_team_id,
         exhibition: game.exhibition,
@@ -317,7 +317,7 @@ export async function snapshot(
     ...pending,
     ...(request.keep ?? []).map(game => ({
       key: `kept:${game.key}`,
-      seasonId: game.seasonId,
+      divisionId: game.divisionId,
       homeTeamId: game.homeTeamId,
       awayTeamId: game.awayTeamId,
       exhibition: game.exhibition,
@@ -345,7 +345,7 @@ export async function snapshot(
             )
             .map(game => ({
               key: `replaced:${game.id}`,
-              seasonId: game.season_id!,
+              divisionId: game.division_id!,
               homeTeamId: game.home_team_id,
               awayTeamId: game.away_team_id,
               exhibition: game.exhibition
@@ -379,17 +379,17 @@ export async function snapshot(
       .filter(
         booking =>
           booking.managerOnly !== true &&
-          booking.seasonId != null &&
+          booking.divisionId != null &&
           !replaceGameIds.includes(booking.key)
       )
       .map(booking => ({
-        seasonId: booking.seasonId!,
+        divisionId: booking.divisionId!,
         fieldId: booking.fieldId,
         teamIds: [booking.homeTeamId, booking.awayTeamId],
         start: booking.start
       })),
     ...(request.keep ?? []).map(game => ({
-      seasonId: game.seasonId,
+      divisionId: game.divisionId,
       fieldId: game.fieldId,
       teamIds: [game.homeTeamId, game.awayTeamId],
       start: Date.parse(game.startAt)
@@ -460,14 +460,14 @@ export async function snapshot(
     avoidHeadCoachConflicts,
     engine: {
       ...(Object.keys(headCoaches).length === 0 ? {} : { headCoaches }),
-      seasons: seasons.map(season => ({
-        id: season.id,
-        name: season.name,
-        settings: season.settings,
-        participants: season.teams
+      divisions: divisions.map(division => ({
+        id: division.id,
+        name: division.name,
+        settings: division.settings,
+        participants: division.teams
           .filter(team => !team.exhibition)
           .map(team => team.id),
-        exhibitionTeams: season.teams
+        exhibitionTeams: division.teams
           .filter(team => team.exhibition)
           .map(team => team.id)
       })),
@@ -497,10 +497,10 @@ export async function snapshot(
       ...pending.map(game => game.key)
     ],
     reschedules: request.reschedules,
-    seasons: seasons.map(season => ({
-      id: season.id,
-      name: season.name,
-      timezone: season.timezone
+    divisions: divisions.map(division => ({
+      id: division.id,
+      name: division.name,
+      timezone: division.timezone
     })),
     fields: fields.map(field => ({
       id: field.id,
@@ -515,16 +515,16 @@ export async function snapshot(
 /**
  * The input a device searches: the server's copy, with what the league's
  * admins may not read swapped for tokens that hold only within this
- * snapshot. Those are other games' ids, teams outside the run's seasons and
- * games, other leagues' seasons, the user ids of Managers/Head Coaches, and
+ * snapshot. Those are other games' ids, teams outside the run's divisions and
+ * games, other leagues' divisions, the user ids of Managers/Head Coaches, and
  * fields outside the run, which go. The search needs only to
  * tell them apart; validation and summaries use the server's copy.
  */
 export function deviceInput(engine: EngineInput): EngineInput {
   const own = new Set<string>([
-    ...engine.seasons.flatMap(season => [
-      ...season.participants,
-      ...season.exhibitionTeams
+    ...engine.divisions.flatMap(division => [
+      ...division.participants,
+      ...division.exhibitionTeams
     ]),
     ...engine.fixed.flatMap(game => [game.homeTeamId, game.awayTeamId]),
     ...(engine.required ?? []).flatMap(game => [
@@ -548,10 +548,10 @@ export function deviceInput(engine: EngineInput): EngineInput {
   const team = (id: string): string => (own.has(id) ? id : outside(id))
   const coach = tokens('coach:')
   const busy = tokens('busy:')
-  // Another league's seasons and fields appear only on its weekly games.
-  const seasons = new Set(engine.seasons.map(each => each.id))
+  // Another league's divisions and fields appear only on its weekly games.
+  const divisions = new Set(engine.divisions.map(each => each.id))
   const fields = new Set(engine.fields.map(each => each.id))
-  const season = tokens('season:')
+  const division = tokens('division:')
   return {
     ...engine,
     ...(engine.headCoaches == null
@@ -574,9 +574,9 @@ export function deviceInput(engine: EngineInput): EngineInput {
       : {
           weeklyGames: engine.weeklyGames.map(game => ({
             ...game,
-            seasonId: seasons.has(game.seasonId)
-              ? game.seasonId
-              : season(game.seasonId),
+            divisionId: divisions.has(game.divisionId)
+              ? game.divisionId
+              : division(game.divisionId),
             fieldId:
               game.fieldId != null && fields.has(game.fieldId)
                 ? game.fieldId

@@ -2,16 +2,16 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
 import { mergeIntervals, wallInstant } from '../fieldAvailability'
-import { field, hoursOn, input, present, season, ZONE } from './fixtures.test'
+import { division, field, hoursOn, input, present, ZONE } from './fixtures.test'
 import {
   AFTERNOON,
   alignUp,
   dayNumber,
+  divisionSlots,
   EVENING,
   firstOpenDate,
   LocalClock,
   MORNING,
-  seasonSlots,
   type Slot
 } from './slots'
 
@@ -20,8 +20,8 @@ const at = (date: string, time: string, zone = ZONE): number =>
 
 function slotsOf(changes: Parameters<typeof input>[0] = {}): Slot[] {
   const run = input(changes)
-  const [first] = run.seasons
-  return seasonSlots(run, first, new LocalClock()).slots
+  const [first] = run.divisions
+  return divisionSlots(run, first, new LocalClock()).slots
 }
 
 const on = (slots: Slot[], date: string): Slot[] =>
@@ -45,7 +45,7 @@ function newYork(
   })
 }
 
-describe('seasonSlots', () => {
+describe('divisionSlots', () => {
   it('fills each window with every 5-minute start where the game fits', () => {
     const slots = slotsOf()
     // Monday 17:30–21:00: 90-minute games start 17:30 to 19:30.
@@ -71,7 +71,7 @@ describe('seasonSlots', () => {
     expect(slots.map(slot => slot.index)).deep.equals(slots.map((_, i) => i))
   })
 
-  it('only fits inside both the field’s hours and the season’s window', () => {
+  it('only fits inside both the field’s hours and the division’s window', () => {
     const slots = slotsOf({
       fields: [
         field({
@@ -94,8 +94,8 @@ describe('seasonSlots', () => {
     expect(on(slots, '2027-03-06')).length(0)
   })
 
-  it('reads a season’s windows in the local time of the field, not in UTC', () => {
-    // The season holds only dates; its 17:30–21:00 weekday window is read
+  it('reads a division’s windows in the local time of the field, not in UTC', () => {
+    // The division holds only dates; its 17:30–21:00 weekday window is read
     // on a New York field in New York, as the field's 17:00–21:00 hours are.
     const slots = slotsOf({ fields: [newYork()] })
     // May 3, 2027 is a Monday on daylight time, UTC−4.
@@ -128,8 +128,8 @@ describe('seasonSlots', () => {
     // York, is already the next day in UTC.
     const late = hoursOn([1, 2, 3, 4, 5], '17:30', '22:00')
     const slots = slotsOf({
-      seasons: [
-        season({
+      divisions: [
+        division({
           gameMinutes: 60,
           blackouts: ['2027-05-04'],
           windows: [{ from: '2027-03-01', hours: late }]
@@ -157,26 +157,26 @@ describe('seasonSlots', () => {
     )
   })
 
-  it('reads the season’s first and last day as the field’s local days', () => {
+  it('reads the division’s first and last day as the field’s local days', () => {
     const slots = slotsOf({
-      seasons: [season({ startsOn: '2027-03-01', endsOn: '2027-03-05' })],
+      divisions: [division({ startsOn: '2027-03-01', endsOn: '2027-03-05' })],
       fields: [newYork()]
     })
     // Monday March 1's first start, 17:30 in New York on standard time.
     expect(iso(slots[0].start)).equals('2027-03-01T22:30:00.000Z')
     expect(slots[0].date).equals('2027-03-01')
     // Friday March 5's last start, 19:30, is March 6 in UTC, but the
-    // season's last day in New York, so it is in.
+    // division's last day in New York, so it is in.
     const last = slots[slots.length - 1]
     expect(last.date).equals('2027-03-05')
     expect(iso(last.start)).equals('2027-03-06T00:30:00.000Z')
     expect(on(slots, '2027-03-06')).length(0)
-    // Under way, a season starts at each field's own today.
+    // Under way, a division starts at each field's own today.
     const lateMonday = Date.parse('2027-03-02T03:00:00Z')
-    expect(firstOpenDate(season(), lateMonday, 'America/New_York')).equals(
+    expect(firstOpenDate(division(), lateMonday, 'America/New_York')).equals(
       '2027-03-01'
     )
-    expect(firstOpenDate(season(), lateMonday, 'Asia/Tokyo')).equals(
+    expect(firstOpenDate(division(), lateMonday, 'Asia/Tokyo')).equals(
       '2027-03-02'
     )
   })
@@ -191,7 +191,7 @@ describe('seasonSlots', () => {
     }
     const slots = slotsOf({
       fields: [east, west],
-      seasons: [season({ fieldIds: ['fld_one', 'fld_west'] })]
+      divisions: [division({ fieldIds: ['fld_one', 'fld_west'] })]
     })
     const monday = on(slots, '2027-03-01')
     const first = (fieldId: string): Slot =>
@@ -206,10 +206,10 @@ describe('seasonSlots', () => {
     }
   })
 
-  it('only uses fields that set up as the season’s size', () => {
+  it('only uses fields that set up as the division’s size', () => {
     expect(slotsOf({ fields: [field({ sizes: ['60/90'] })] })).length(0)
     const tball = slotsOf({
-      seasons: [season({ fieldSize: '46/60' })]
+      divisions: [division({ fieldSize: '46/60' })]
     })
     expect(tball.length).greaterThan(0)
     expect(tball.every(slot => slot.size === '46/60')).equals(true)
@@ -217,7 +217,7 @@ describe('seasonSlots', () => {
 
   it('skips blackouts, dates the field is closed and the past', () => {
     const slots = slotsOf({
-      seasons: [season({ blackouts: ['2027-03-01'] })],
+      divisions: [division({ blackouts: ['2027-03-01'] })],
       fields: [
         field({
           availability: {
@@ -238,16 +238,18 @@ describe('seasonSlots', () => {
   })
 
   it('leaves the days after a period’s end date and before the next with no slots', () => {
-    const [spring, june] = season().settings.windows
+    const [spring, june] = division().settings.windows
     const slots = slotsOf({
-      seasons: [season({ windows: [{ ...spring, until: '2027-05-20' }, june] })]
+      divisions: [
+        division({ windows: [{ ...spring, until: '2027-05-20' }, june] })
+      ]
     })
     // 2027-05-20 is a Thursday, 2027-05-22 a Saturday.
     expect(on(slots, '2027-05-20')).length(25)
     for (let day = 21; day <= 31; day++)
       expect(on(slots, `2027-05-${day}`), `May ${day}`).length(0)
     expect(on(slots, '2027-06-01')).length(19)
-    // With no end date, the last period runs to the season's last day.
+    // With no end date, the last period runs to the division's last day.
     expect(slots[slots.length - 1].date).equals('2027-07-31')
   })
 
@@ -272,11 +274,11 @@ describe('seasonSlots', () => {
 
   it('counts the field time’s mix of back-to-back games', () => {
     const run = input({
-      seasons: [season({ endsOn: '2027-03-06' })]
+      divisions: [division({ endsOn: '2027-03-06' })]
     })
-    const { supply, windows } = seasonSlots(
+    const { supply, windows } = divisionSlots(
       run,
-      run.seasons[0],
+      run.divisions[0],
       new LocalClock()
     )
     // Five weekday evenings of two games, and a Saturday of six.
@@ -294,21 +296,21 @@ describe('seasonSlots', () => {
     })
   })
 
-  it('counts the other seasons that need a size the field sets up as', () => {
+  it('counts the other divisions that need a size the field sets up as', () => {
     const run = input({
-      seasons: [
-        season(),
-        season({ fieldSize: '46/60' }, { id: 'sea_tball' }),
-        season({ fieldSize: '60/90' }, { id: 'sea_big' })
+      divisions: [
+        division(),
+        division({ fieldSize: '46/60' }, { id: 'sea_tball' }),
+        division({ fieldSize: '60/90' }, { id: 'sea_big' })
       ]
     })
-    const [slot] = seasonSlots(run, run.seasons[0], new LocalClock()).slots
+    const [slot] = divisionSlots(run, run.divisions[0], new LocalClock()).slots
     expect(slot.scarcity).equals(1)
   })
 
   it('orders slots on several fields by start, then by field', () => {
     const slots = slotsOf({
-      seasons: [season({ fieldIds: ['fld_one', 'fld_two'] })],
+      divisions: [division({ fieldIds: ['fld_one', 'fld_two'] })],
       fields: [field(), field({ id: 'fld_two', name: 'Field 2' })]
     })
     const monday = on(slots, '2027-03-01')
@@ -359,10 +361,10 @@ describe('slot helpers', () => {
     ).deep.include({ date: '2027-03-07', weekday: 0, timeOfDay: MORNING })
   })
 
-  it('starts a season today when it is already under way', () => {
+  it('starts a division today when it is already under way', () => {
     expect(
-      firstOpenDate(season(), Date.parse('2027-04-10T17:00:00Z'), ZONE)
+      firstOpenDate(division(), Date.parse('2027-04-10T17:00:00Z'), ZONE)
     ).equals('2027-04-10')
-    expect(firstOpenDate(season(), 0, ZONE)).equals('2027-03-01')
+    expect(firstOpenDate(division(), 0, ZONE)).equals('2027-03-01')
   })
 })

@@ -4,7 +4,7 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
 /**
- * Guard the audited group identity boundaries: every team, league and season
+ * Guard the audited group identity boundaries: every team, league and division
  * tile is drawn by `TeamEmblem` or `GroupEmblem` (directly, or through
  * `ListRow`'s `group`), from the group's id, and no row picks a colour of its
  * own.
@@ -13,7 +13,7 @@ describe('group identity composition boundaries', () => {
   for (const [file, mode] of [
     ['components/GameHeroCard.tsx', '<TeamEmblem teamId={props.teamId}'],
     ['screens/TeamScreen.tsx', '<TeamEmblem\n            teamId={team.id}'],
-    ['screens/SeasonStandings.tsx', 'teamId={row.teamId}'],
+    ['screens/DivisionStandings.tsx', 'teamId={row.teamId}'],
     ['screens/SearchScreen.tsx', '<SearchResultRow'],
     [
       'components/SearchResultRow.tsx',
@@ -34,7 +34,7 @@ describe('group identity composition boundaries', () => {
     ['screens/HomeScreen.tsx', "kind: 'team',\n                  id: team.id,"],
     [
       'screens/HomeScreen.tsx',
-      "kind: 'season',\n                  id: season.id,"
+      "kind: 'division',\n                  id: division.id,"
     ],
     [
       'screens/HomeScreen.tsx',
@@ -55,16 +55,16 @@ describe('group identity composition boundaries', () => {
     ['screens/PlaceholderTeamForm.tsx', "group={{ kind: 'team', id: null }}"],
     ['screens/LeaguePage.tsx', '<GroupRelationshipRow'],
     ['screens/LeaguePage.tsx', '<GroupEmblem\n          kind="league"'],
-    ['screens/SeasonPresentation.tsx', '<GroupRelationshipRow'],
-    ['screens/SeasonPresentation.tsx', 'leagueUri={leagueMark}'],
-    ['screens/ParentChooser.tsx', 'leagueUri={season.leaguePictureUrl}'],
+    ['screens/DivisionPresentation.tsx', '<GroupRelationshipRow'],
+    ['screens/DivisionPresentation.tsx', 'leagueUri={leagueMark}'],
+    ['screens/ParentChooser.tsx', 'leagueUri={division.leaguePictureUrl}'],
     [
       'screens/GroupRelationshipRow.tsx',
       '<GroupEmblem\n          kind={group.kind}'
     ],
     [
       'umpires/UmpireRequirementsScreen.tsx',
-      'leagueUri: season.leaguePictureUrl'
+      'leagueUri: division.leaguePictureUrl'
     ],
     [
       'umpires/UmpireScheduleScreen.tsx',

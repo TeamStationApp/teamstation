@@ -10,11 +10,6 @@ import {
   waitInMapFrame
 } from '../../../rigs/eventWeb'
 import {
-  openMapRequests,
-  PIN_MAP_WATCH,
-  pinMapSettled
-} from '../../../rigs/schedule/schedulerSteps'
-import {
   api,
   literal,
   must,
@@ -25,7 +20,12 @@ import {
   pageHolds,
   stagePaths,
   storedPin
-} from '../../../rigs/schedule/seasonStages'
+} from '../../../rigs/schedule/divisionStages'
+import {
+  openMapRequests,
+  PIN_MAP_WATCH,
+  pinMapSettled
+} from '../../../rigs/schedule/schedulerSteps'
 
 /**
  * A field's map is the platform's own (legacy F8 and I1's map,
@@ -405,7 +405,7 @@ export default defineHarness({
     'src/server/venues/venues.ts'
   ],
   stack: 'isolated',
-  fixtures: ['auto-scheduler-season'],
+  fixtures: ['auto-scheduler-division'],
   exclusive: false,
   surfaces: {
     'web-chromium': { devices: [], browser: { role: 'browser', needs: [] } },

@@ -43,12 +43,12 @@ export interface ScreenRow {
 export const PHONE_WIDTH = 402
 /** How far the pills may stand from where they pinned, in points. */
 export const PINNED_SLACK = 2
-/** The umpire schedule's second sort wheel under Date: Season and Certification. */
+/** The umpire schedule's second sort wheel under Date: Division and Certification. */
 export const THEN_BY = [
-  'Season · A to Z',
-  'Season · Z to A',
-  'Season · league order',
-  'Season · league reversed',
+  'Division · A to Z',
+  'Division · Z to A',
+  'Division · league order',
+  'Division · league reversed',
   'Certification · A to Z',
   'Certification · Z to A'
 ]
@@ -201,7 +201,7 @@ export function contentOf(nodes: ViewNode[]): Bounds {
   return content.bounds
 }
 
-/** The team's or the season's section pills, by the strip's Stats pill. */
+/** The team's or the division's section pills, by the strip's Stats pill. */
 export function statsPill(nodes: ViewNode[]): ViewNode {
   const stats = nodes.find(
     node =>
@@ -469,7 +469,7 @@ export function openingRow(
   return { row: rows[top], under: standing(rows[top]) }
 }
 
-/** What the season's hero says: its games and videos figures. */
+/** What the division's hero says: its games and videos figures. */
 export function heroCounts(nodes: ViewNode[]): string {
   // A tab and a section pill can carry the same word: the name is the one
   // with a figure under it.
@@ -517,9 +517,9 @@ export function readsCertification(nodes: ViewNode[]): boolean {
 }
 
 /**
- * The season-priority grips, as `Drag <season>`: a text node can show twice
+ * The division-priority grips, as `Drag <division>`: a text node can show twice
  * in the tree. An Android tree reads a reorder row as one node, `Reorder
- * <season>`, which takes in its grip's label.
+ * <division>`, which takes in its grip's label.
  */
 export function grips(nodes: ViewNode[]): string[] {
   return [
@@ -535,19 +535,19 @@ export function grips(nodes: ViewNode[]): string[] {
 }
 
 /**
- * A season's grip: its own `Drag <season>` node, or on Android the drawn
- * grip (≡) inside the row read as `Reorder <season>`.
+ * A division's grip: its own `Drag <division>` node, or on Android the drawn
+ * grip (≡) inside the row read as `Reorder <division>`.
  */
 export function gripOf(
   nodes: ViewNode[],
-  season: string
+  division: string
 ): ViewNode | undefined {
   const own = nodes.find(
-    node => node.text === `Drag ${season}` && node.bounds != null
+    node => node.text === `Drag ${division}` && node.bounds != null
   )
   if (own != null) return own
   const row = nodes.find(
-    node => node.text === `Reorder ${season}` && node.bounds != null
+    node => node.text === `Reorder ${division}` && node.bounds != null
   )?.bounds
   if (row == null) return undefined
   return nodes.find(
@@ -561,12 +561,12 @@ export function gripOf(
   )
 }
 
-/** The two seasons, top to bottom, as the requirements screen shows them. */
-export function seasonOrder(nodes: ViewNode[]): string[] {
+/** The two divisions, top to bottom, as the requirements screen shows them. */
+export function divisionOrder(nodes: ViewNode[]): string[] {
   const named = (text: string): ViewNode | undefined => highest(nodes, text)
   const regular = named('Demo Regular')
   const playoffs = named('Demo Playoffs')
-  if (regular == null || playoffs == null) expect.fail('No two seasons')
+  if (regular == null || playoffs == null) expect.fail('No two divisions')
   return regular.bounds!.y < playoffs.bounds!.y
     ? ['Demo Regular', 'Demo Playoffs']
     : ['Demo Playoffs', 'Demo Regular']

@@ -1066,7 +1066,7 @@ describe("Tess's agent loop", function () {
     }
     const before = await loadConversation(w.h.db, w.userId(101))
     const big = await storeAttachment(w.h.db, w.userId(101), {
-      name: 'season.csv',
+      name: 'division.csv',
       mediaType: 'text/csv',
       data: Buffer.from('x,y\n'.repeat(100)).toString('base64')
     })
@@ -1098,7 +1098,7 @@ describe("Tess's agent loop", function () {
           { type: 'text', text: 'Read this' },
           {
             type: 'text',
-            text: `Attachment season.csv (csv):\n${'x,y\n'.repeat(100)}`
+            text: `Attachment division.csv (csv):\n${'x,y\n'.repeat(100)}`
           },
           {
             type: 'text',

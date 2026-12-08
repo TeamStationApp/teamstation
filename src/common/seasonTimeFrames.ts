@@ -20,7 +20,7 @@ function frame(ordinal: number): SeasonTimeFrame {
   }
 }
 
-/** The four seasons a season's date range may be set to. */
+/** The four seasons a division's date range may be set to. */
 export type SeasonName = 'Winter' | 'Spring' | 'Summer' | 'Fall'
 
 const SEASON_INDEX: Record<SeasonName, number> = {
@@ -80,11 +80,11 @@ export function formatDateRange(
 }
 
 /**
- * How a season names its time frame on a list: `Spring 2026` when its dates
+ * How a division names its time frame on a list: `Spring 2026` when its dates
  * are exactly one of the time frames creation offers, and the dates
  * themselves for custom ranges, regardless of how they were entered.
  *
- * A season stores only its dates, so the choice is read back from them.
+ * A division stores only its dates, so the choice is read back from them.
  */
 export function seasonPeriodLabel(
   startsOn: string | null,

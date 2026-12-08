@@ -24,7 +24,7 @@ function client(external = false): TeamStationClient {
       },
       parents: [],
       children: [],
-      participatingSeasons: [],
+      participatingDivisions: [],
       competingTeams: [],
       games: [],
       staff: [],

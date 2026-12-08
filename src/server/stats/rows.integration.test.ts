@@ -71,7 +71,7 @@ describe('stat rows', function () {
       .execute()
   })
 
-  it('groups a merge chain into one game or season line and recomputes rates from counts', async function () {
+  it('groups a merge chain into one game or division line and recomputes rates from counts', async function () {
     const { db, ids } = fixture
     const earlier = mintUserId(() => false)
     await insertFixtureUsers(db, {
@@ -106,7 +106,7 @@ describe('stat rows', function () {
       .execute()
     for (const filter of [
       { gameId: 'gam_demo' },
-      { seasonId: 'sea_demo', teamId: 'tem_home' }
+      { divisionId: 'sea_demo', teamId: 'tem_home' }
     ]) {
       const rows = await statRows(db, filter)
       const batting = battingLines(rows).filter(

@@ -39,15 +39,33 @@ describe('routeOfUrl', function () {
 
   it('keeps the query on a scheme link', function () {
     expect(
-      routeOfUrl('teamstation://players/1?tab=stats&season=s1')
+      routeOfUrl('teamstation://players/1?tab=stats&division=s1')
     ).deep.equals({
       name: 'player',
       userId: userIdOfGumbo(1),
       tab: 'stats',
-      seasonId: 's1',
+      divisionId: 's1',
       teamId: undefined,
       year: undefined
     })
+  })
+
+  it('opens a 1.x season link as the division it names, either way it came', function () {
+    const division = {
+      name: 'division',
+      divisionId: 'sea_1',
+      tab: 'standings',
+      when: undefined
+    }
+    expect(
+      routeOfUrl('https://app.teamstation.app/seasons/sea_1?tab=standings#top')
+    ).deep.equals(division)
+    expect(routeOfUrl('teamstation://seasons/sea_1?tab=standings')).deep.equals(
+      division
+    )
+    expect(
+      routeOfUrl('teamstation://players/1?tab=stats&season=s1')
+    ).deep.equals(routeOfUrl('teamstation://players/1?tab=stats&division=s1'))
   })
 
   it('takes a sign-in link out of the mail', function () {

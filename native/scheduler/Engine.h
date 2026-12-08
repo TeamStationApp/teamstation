@@ -90,7 +90,7 @@ struct Settings {
   std::vector<WindowPeriod> windows;
 };
 
-struct Season {
+struct Division {
   std::string id;
   std::string name;
   Settings settings;
@@ -109,7 +109,7 @@ struct Booking {
 
 struct FixedGame {
   std::string key;
-  std::string seasonId;
+  std::string divisionId;
   int home = 0;
   int away = 0;
   bool exhibition = false;
@@ -120,7 +120,7 @@ struct FixedGame {
 };
 
 struct WeeklyGame {
-  std::string seasonId;
+  std::string divisionId;
   int field = -1;
   std::vector<int> teams;
   Instant start = 0;
@@ -128,7 +128,7 @@ struct WeeklyGame {
 
 struct Matchup {
   std::string key;
-  std::string seasonId;
+  std::string divisionId;
   int home = 0;
   int away = 0;
   bool exhibition = false;
@@ -140,7 +140,7 @@ struct Input {
   Names fieldNames;  // the run's fields first, in order
   Names sizes;
   std::vector<int> headCoaches;  // manager per team, -1 for none
-  std::vector<Season> seasons;
+  std::vector<Division> divisions;
   std::vector<Field> fields;
   std::vector<Booking> bookings;
   std::vector<FixedGame> fixed;
@@ -189,7 +189,7 @@ struct GamePoint {
 struct Slot {
   GamePoint point;
   int index = 0;
-  int season = 0;
+  int division = 0;
   int field = 0;
   int size = 0;
   Instant start = 0;
@@ -200,10 +200,10 @@ struct Slot {
 
 struct SlotGroup {
   int index = 0;
-  std::vector<int> slots;  // indexes into the season's slots
+  std::vector<int> slots;  // indexes into the division's slots
 };
 
-struct SeasonWindow {
+struct DivisionWindow {
   int field = 0;
   int day = 0;
   Instant start = 0;
@@ -243,26 +243,26 @@ struct WeeklyPoint {
   GamePoint point;
 };
 
-struct SeasonContext {
+struct DivisionContext {
   int index = 0;
-  const Season* season = nullptr;
+  const Division* division = nullptr;
   std::vector<int> teams;  // participants, then exhibition teams
   std::vector<std::string> zones;
   std::vector<int> fieldZone;  // per field of the run: index into zoneNames
   Instant bufferMs = 0;
   std::vector<Slot> slots;
   std::vector<SlotGroup> groups;
-  std::vector<SeasonWindow> windows;
+  std::vector<DivisionWindow> windows;
   Supply supply;
   int firstDay = 0;
   int lastDay = 0;
   std::vector<FixedPoint> fixed;
   std::vector<WeeklyPoint> weeklyGames;
   std::vector<uint8_t> fieldFree;
-  // Per team id; empty for a team the season does not know.
+  // Per team id; empty for a team the division does not know.
   std::vector<std::vector<uint8_t>> teamFree;
 
-  const Settings& settings() const { return season->settings; }
+  const Settings& settings() const { return division->settings; }
   const std::vector<uint8_t>* freeOf(int team) const {
     return team >= 0 && team < static_cast<int>(teamFree.size()) &&
                    !teamFree[team].empty()
@@ -274,27 +274,27 @@ struct SeasonContext {
 struct RunContext {
   std::shared_ptr<Input> input;
   std::shared_ptr<LocalClock> clock;
-  std::vector<SeasonContext> seasons;
-  std::unordered_map<std::string, int> seasonById;
+  std::vector<DivisionContext> divisions;
+  std::unordered_map<std::string, int> divisionById;
   std::vector<bool> active;  // per team, in a partial run
   bool hasRequired = false;
-  std::vector<Matchup> required;  // those of the run's seasons
+  std::vector<Matchup> required;  // those of the run's divisions
 
   bool isActive(int team) const {
     return !input->partial ||
            (team >= 0 && team < static_cast<int>(active.size()) && active[team]);
   }
-  const SeasonContext* seasonOf(const std::string& id) const;
-  const std::string& zoneOf(const SeasonContext& season, int field) const;
+  const DivisionContext* divisionOf(const std::string& id) const;
+  const std::string& zoneOf(const DivisionContext& division, int field) const;
   const Field* fieldById(int field) const;
 };
 
 std::shared_ptr<RunContext> buildContext(std::shared_ptr<Input> input);
-int openSlots(const SeasonContext& season, int home, int away);
+int openSlots(const DivisionContext& division, int home, int away);
 // String.prototype.localeCompare's order for plain names.
 bool localeLess(const std::string& a, const std::string& b);
-// The selected fields that take the season's size, in the run's order.
-std::vector<const Field*> seasonFields(const Input& input,
+// The selected fields that take the division's size, in the run's order.
+std::vector<const Field*> divisionFields(const Input& input,
                                        const Settings& settings);
 
 // ---------------------------------------------------------- occupancy
@@ -323,22 +323,22 @@ constexpr int64_t kPlacedId = 1'000'000'000;
 class Occupancy {
  public:
   explicit Occupancy(const RunContext& context);
-  bool fieldFits(const SeasonContext& season, const Slot& slot) const;
-  uint8_t teamAvailability(const SeasonContext& season, int team,
+  bool fieldFits(const DivisionContext& division, const Slot& slot) const;
+  uint8_t teamAvailability(const DivisionContext& division, int team,
                            const Slot& slot) const;
-  bool fits(const SeasonContext& season, int home, int away,
+  bool fits(const DivisionContext& division, int home, int away,
             const Slot& slot) const;
-  void place(int64_t id, const SeasonContext& season, int home, int away,
+  void place(int64_t id, const DivisionContext& division, int home, int away,
              const Slot& slot);
-  void unplace(int64_t id, const SeasonContext& season, int home, int away,
+  void unplace(int64_t id, const DivisionContext& division, int home, int away,
                const Slot& slot);
-  int gamesOn(const SeasonContext& season, int team, int day) const;
+  int gamesOn(const DivisionContext& division, int team, int day) const;
 
  private:
   void managerHolds(const std::vector<int>& teams, const Hold& hold, bool add);
   DayBuckets& bucketsOf(std::unordered_map<int, DayBuckets>& map, int key);
   void count(std::unordered_map<int, std::unordered_map<int64_t, int>>& counts,
-             const SeasonContext& season, int team, int day, int by);
+             const DivisionContext& division, int team, int day, int by);
 
   const RunContext& context_;
   std::unordered_map<int, DayBuckets> fields_;
@@ -377,10 +377,10 @@ struct TeamCounts {
   int exhibition = 0;
 };
 
-std::unordered_map<int, TeamCounts> fixedCounts(const Season& season,
+std::unordered_map<int, TeamCounts> fixedCounts(const Division& division,
                                                 const RunContext& context);
-std::vector<std::pair<int, TeamCounts>> seasonNeeds(
-    const Season& season, const Targets& targets,
+std::vector<std::pair<int, TeamCounts>> divisionNeeds(
+    const Division& division, const Targets& targets,
     const std::unordered_map<int, TeamCounts>& counts,
     const RunContext& context);
 std::vector<std::pair<int, int>> regularPairs(
@@ -393,23 +393,23 @@ std::vector<int> exhibitionOpponents(int index, int perTeam,
 std::vector<std::pair<int, int>> orient(
     const std::vector<std::pair<int, int>>& pairs,
     const std::vector<const FixedGame*>& fixed);
-std::vector<Matchup> keyMatchups(const Input& input, const std::string& seasonId,
+std::vector<Matchup> keyMatchups(const Input& input, const std::string& divisionId,
                                  const std::vector<std::pair<int, int>>& oriented,
                                  size_t regularCount);
-std::vector<Matchup> seasonMatchups(const RunContext& context,
-                                    const SeasonContext& season,
+std::vector<Matchup> divisionMatchups(const RunContext& context,
+                                    const DivisionContext& division,
                                     const Targets& targets, uint32_t seed);
 
 // -------------------------------------------------------------- counts
 
-Targets requestedTargets(const SeasonContext& season);
-Targets floorTargets(const RunContext& context, const SeasonContext& season);
-bool oddTotal(const RunContext& context, const SeasonContext& season,
+Targets requestedTargets(const DivisionContext& division);
+Targets floorTargets(const RunContext& context, const DivisionContext& division);
+bool oddTotal(const RunContext& context, const DivisionContext& division,
               const Targets& targets);
-bool lowerTargets(const RunContext& context, const SeasonContext& season,
+bool lowerTargets(const RunContext& context, const DivisionContext& division,
                   Targets& targets);
 // From the request, or from `from` when given.
-Targets startingTargets(const RunContext& context, const SeasonContext& season,
+Targets startingTargets(const RunContext& context, const DivisionContext& division,
                         uint32_t seed, const Targets* from = nullptr);
 
 // -------------------------------------------------------------- causes
@@ -430,28 +430,28 @@ enum class Rule {
 
 // A structured cause, which TypeScript words (capacity.ts `causeLine`).
 struct Cause {
-  int season = 0;
+  int division = 0;
   GameKind kind = GameKind::Regular;
   Rule rule = Rule::FieldTime;
   int team = -1;
   int requested = 0;
 };
 
-Cause fieldTimeCause(const SeasonContext& season, GameKind kind, int requested);
-Cause managerCause(const SeasonContext& season, GameKind kind, int requested,
+Cause fieldTimeCause(const DivisionContext& division, GameKind kind, int requested);
+Cause managerCause(const DivisionContext& division, GameKind kind, int requested,
                    int team);
-int fieldCapacity(const RunContext& context, const SeasonContext& season);
-int teamCapacity(const SeasonContext& season, int team, bool ownTime);
+int fieldCapacity(const RunContext& context, const DivisionContext& division);
+int teamCapacity(const DivisionContext& division, int team, bool ownTime);
 std::optional<int> blockedByManager(const RunContext& context,
-                                    const SeasonContext& season,
+                                    const DivisionContext& division,
                                     const std::vector<Matchup>& matchups,
                                     const Occupancy* occupied);
-bool weekPartCause(const RunContext& context, const SeasonContext& season,
+bool weekPartCause(const RunContext& context, const DivisionContext& division,
                    const std::vector<Matchup>& matchups);
-Cause capacityCause(const RunContext& context, const SeasonContext& season,
+Cause capacityCause(const RunContext& context, const DivisionContext& division,
                     GameKind kind, int requested);
 std::optional<Cause> blockingCause(const RunContext& context);
-Cause requiredCause(const RunContext& context, const SeasonContext& season,
+Cause requiredCause(const RunContext& context, const DivisionContext& division,
                     const std::vector<Matchup>& unplaced);
 
 // ----------------------------------------------------------- placement
@@ -504,20 +504,20 @@ class TeamTally {
   std::array<double, 4> terms_{};
 };
 
-class SeasonLedger {
+class DivisionLedger {
  public:
-  SeasonLedger(const RunContext& context, const SeasonContext& season,
+  DivisionLedger(const RunContext& context, const DivisionContext& division,
                int games, const std::unordered_map<int, int>& planned);
   void add(int home, int away, const GamePoint& point, int scarcity);
   void remove(int home, int away, const GamePoint& point, int scarcity);
   Score score();
   TeamTally* tally(int team);
 
-  const SeasonContext* season;
+  const DivisionContext* division;
   int games;
   int placed = 0;
   int scarcity = 0;
-  // In the season's team order.
+  // In the division's team order.
   std::vector<std::pair<int, TeamTally>> tallies;
 
  private:
@@ -529,7 +529,7 @@ struct Placement {
   std::vector<Matchup> matchups;
   std::vector<const Slot*> slots;
   Score score{};
-  std::vector<SeasonLedger> ledgers;  // in run order
+  std::vector<DivisionLedger> ledgers;  // in run order
 };
 
 int searchBudget(int games);
@@ -544,10 +544,10 @@ std::optional<Placement> placeFrom(const RunContext& context,
 
 // The exact settlement: the counts and the slots that reach them.
 struct Settlement {
-  std::vector<Targets> targets;  // per season
+  std::vector<Targets> targets;  // per division
   std::vector<Matchup> matchups;
   std::vector<const Slot*> slots;
-  // The exact cause of each short count, by season and kind.
+  // The exact cause of each short count, by division and kind.
   std::map<std::pair<int, GameKind>, Cause> causes;
   bool lowered = false;
   // False when a solve stopped at the time limit with its incumbent.
@@ -592,11 +592,11 @@ struct Reporter {
 };
 
 // What a phase event tells beside its time: the model's size, or the
-// season a cause is for.
+// division a cause is for.
 struct PhaseDetail {
   int64_t columns = -1;
   int64_t rows = -1;
-  std::string seasonName;
+  std::string divisionName;
 };
 
 // One build's clock, events and time limit. The limit is one deadline,
@@ -710,7 +710,7 @@ constexpr double kCauseMinimumMs = 5'000;
 Settlement exactSettle(const RunContext& context, const Solver& solve,
                        const ExactOptions& options);
 
-// The first solve's model, for tests: its columns and each season's target
+// The first solve's model, for tests: its columns and each division's target
 // column.
 struct TargetModel {
   Model model;

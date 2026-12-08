@@ -1005,7 +1005,7 @@ describe('the game socket (U14)', function () {
 
     it('subscribes protocol 3 and 5, refuses none, 1 or 2 with updateRequired, and sends the refused nothing later', async function () {
       // Only a save of plays needs 5: an app of protocol 3 still follows.
-      expect(GAME_SOCKET_PROTOCOL).equals(6)
+      expect(GAME_SOCKET_PROTOCOL).equals(7)
       const watcher = await listen(VIEWER)
       watcher.send({ type: 'subscribe', gameId: scored, id: 'w1', protocol: 3 })
       expect(

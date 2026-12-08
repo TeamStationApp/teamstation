@@ -22,7 +22,7 @@ export const SIZE = { width: 390, height: 844 }
 export interface League extends Opened {
   team: string
   league: string
-  season: string
+  division: string
   kept: string
 }
 
@@ -43,14 +43,14 @@ export async function league(ctx: HarnessContext): Promise<League> {
   expect(made.status, JSON.stringify(made.body)).equals(201)
   await sql(
     ctx,
-    'insert into season_teams (season_id, team_id, active) values ($1, $2, true)',
-    [ids.seasonA, made.body.id as string]
+    'insert into division_teams (division_id, team_id, active) values ($1, $2, true)',
+    [ids.divisionA, made.body.id as string]
   )
   return {
     ...opened,
     team: `Winter Wolves ${nonce}`,
     league: `Willow Woods ${nonce}`,
-    season: `Winter Weekends ${nonce}`,
+    division: `Winter Weekends ${nonce}`,
     kept
   }
 }
@@ -68,7 +68,7 @@ export interface Left {
 }
 
 /**
- * Add and Create open their screens, a team and its season open their
+ * Add and Create open their screens, a team and its division open their
  * pages, and Leave asks first: its Cancel writes nothing. Then Leave again
  * and Break relationship; the spec checks the team has left the league. In
  * the desktop browser on `web-chromium`, in Safari on the leased iPhone on
@@ -107,8 +107,8 @@ export async function navigationAndLeave(ctx: HarnessContext): Promise<Left> {
   await visible(`.*${literal(opened.team)}.*`)
   await m.assertNotVisible({ text: literal(`Open ${opened.team}`) })
   await open()
-  await m.tapOn({ text: literal(`Open ${opened.season}`) })
-  await visible(`.*${literal(opened.season)}.*`)
+  await m.tapOn({ text: literal(`Open ${opened.division}`) })
+  await visible(`.*${literal(opened.division)}.*`)
   await open()
   const leave = literal(`Leave ${opened.team} from ${opened.league}`)
   await m.tapOn({ text: leave })

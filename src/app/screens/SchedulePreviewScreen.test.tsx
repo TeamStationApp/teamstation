@@ -49,7 +49,7 @@ function recalculateDisabled(): boolean {
 function game(key: string, overrides: Partial<PlannedGame> = {}): PlannedGame {
   return {
     key,
-    seasonId: 'sea_a',
+    divisionId: 'sea_a',
     homeTeamId: 'tem_hawks',
     awayTeamId: 'tem_owls',
     exhibition: false,
@@ -67,7 +67,7 @@ function fairness(
 ): FairnessRow {
   return {
     teamId,
-    seasonId: 'sea_a',
+    divisionId: 'sea_a',
     exhibitionTeam: false,
     regularGames: 4,
     exhibitionGames: 1,
@@ -124,7 +124,7 @@ function previewOf(overrides: Partial<SchedulePreview> = {}): SchedulePreview {
       option({
         unmet: [
           {
-            seasonId: 'sea_a',
+            divisionId: 'sea_a',
             message:
               'every team gets 3 of the 4 requested regular-season games',
             cause: 'not enough 50/70 field time to give every team 4 games'
@@ -146,11 +146,11 @@ function previewOf(overrides: Partial<SchedulePreview> = {}): SchedulePreview {
       { id: 'tem_foxes', name: 'Demo Foxes' },
       { id: 'tem_otters', name: 'Demo Otters' }
     ],
-    seasons: [
+    divisions: [
       {
         id: 'sea_a',
         name: 'Demo Regular',
-        // The season's stored zone, which no time is read in.
+        // The division's stored zone, which no time is read in.
         timezone: 'UTC',
         gameMinutes: 90,
         startsOn: '2027-03-01',
@@ -410,7 +410,7 @@ describe('a schedule preview', () => {
         ]
       }).client
     )
-    // Week 1 starts on Monday, March 1, the season's first day; the weeks
+    // Week 1 starts on Monday, March 1, the division's first day; the weeks
     // with no game are left out and the rest keep their numbers.
     const weeks = [
       ...document.querySelectorAll<HTMLElement>('[data-testid="preview-week"]')
@@ -471,9 +471,9 @@ describe('a schedule preview', () => {
     expect(weeks[2].textContent).includes('4:00 PM · 7:00 PM EDT at the field')
   })
 
-  it('filters by season, team and field, the rows following the season', async () => {
+  it('filters by division, team and field, the rows following the division', async () => {
     const summer = game('g5', {
-      seasonId: 'sea_b',
+      divisionId: 'sea_b',
       homeTeamId: 'tem_bears',
       awayTeamId: 'tem_hawks',
       fieldId: 'fld_two',
@@ -491,8 +491,8 @@ describe('a schedule preview', () => {
           }
         ],
         teams: [...preview.teams, { id: 'tem_bears', name: 'Demo Bears' }],
-        seasons: [
-          ...preview.seasons,
+        divisions: [
+          ...preview.divisions,
           {
             id: 'sea_b',
             name: 'Demo Summer',
@@ -524,8 +524,8 @@ describe('a schedule preview', () => {
         )
       ].map(tab => tab.textContent!)
     expect(boxes()).equals(3)
-    expect(tabs('Seasons')).deep.equals([
-      'All seasons',
+    expect(tabs('Divisions')).deep.equals([
+      'All divisions',
       'Demo Regular',
       'Demo Summer'
     ])
@@ -542,7 +542,7 @@ describe('a schedule preview', () => {
       'MFS/TB1',
       'XMPL PRK/Field 1'
     ])
-    // A season offers its own teams, and only the fields its games use.
+    // A division offers its own teams, and only the fields its games use.
     await tapText('Demo Summer')
     expect(tabs('Teams')).deep.equals(['All teams', 'Demo Bears', 'Demo Hawks'])
     expect(tabs('Fields')).deep.equals(['All fields', 'MFS/TB1'])
@@ -550,20 +550,20 @@ describe('a schedule preview', () => {
     // Its weeks count from its own first day, Tuesday, June 1.
     expect(text()).includes('Week 2 · Jun 7 – Jun 13')
     // A team and a field narrow it together.
-    await tapText('All seasons')
+    await tapText('All divisions')
     await tapText('Demo Hawks')
     expect(boxes()).equals(2)
     await tapText('XMPL PRK/Field 1')
     expect(boxes()).equals(1)
-    // A season without the chosen field puts the field back to all.
+    // A division without the chosen field puts the field back to all.
     await tapText('Demo Summer')
     expect(boxes()).equals(1)
     expect(
       document.querySelector('[aria-label="Fields"] [aria-selected="true"]')!
         .textContent
     ).equals('All fields')
-    // A team the season does not have goes back to all.
-    await tapText('All seasons')
+    // A team the division does not have goes back to all.
+    await tapText('All divisions')
     await tapText('Demo Otters')
     await tapText('Demo Summer')
     expect(
@@ -600,7 +600,7 @@ describe('a schedule preview', () => {
     const chosenField = (): string =>
       document.querySelector('[aria-label="Fields"] [aria-selected="true"]')!
         .textContent!
-    // Under a season the Fields row offers only the fields its games use.
+    // Under a division the Fields row offers only the fields its games use.
     await tapText('Demo Regular')
     await tapText('MFS/TB1')
     expect(chosenField()).equals('MFS/TB1')
@@ -644,7 +644,7 @@ describe('a schedule preview', () => {
     expect(text()).includes('Published schedule')
   })
 
-  it('says when no game matches, and shows fairness one season at a time', async () => {
+  it('says when no game matches, and shows fairness one division at a time', async () => {
     const preview = previewOf()
     await show(
       fakeClient({
@@ -655,12 +655,12 @@ describe('a schedule preview', () => {
             games: [preview.options[0].games[0]],
             fairness: [
               ...preview.options[0].fairness,
-              fairness('tem_bears', { seasonId: 'sea_b' })
+              fairness('tem_bears', { divisionId: 'sea_b' })
             ]
           }
         ],
-        seasons: [
-          ...preview.seasons,
+        divisions: [
+          ...preview.divisions,
           {
             id: 'sea_b',
             name: 'Demo Summer',
@@ -679,7 +679,7 @@ describe('a schedule preview', () => {
     await tapText('Fairness')
     expect(addGameShown()).equals(false)
     expect(text()).not.includes('No games match')
-    // The first season shows first, then another's pill shows only its rows.
+    // The first division shows first, then another's pill shows only its rows.
     const rows = (): string[] =>
       [...document.querySelectorAll<HTMLElement>('[aria-label*=": "]')]
         .map(row => row.getAttribute('aria-label')!)
@@ -834,11 +834,11 @@ describe('a schedule preview', () => {
     expect(text()).includes('Game rejected. It is listed for rescheduling.')
   })
 
-  it('offers an added game only the fields its season selected', async () => {
+  it('offers an added game only the fields its division selected', async () => {
     const base = previewOf()
     const fake = fakeClient(
       previewOf({
-        seasons: [{ ...base.seasons[0], fieldIds: ['fld_one'] }],
+        divisions: [{ ...base.divisions[0], fieldIds: ['fld_one'] }],
         fields: [
           ...base.fields,
           { ...base.fields[0], id: 'fld_two', name: 'Field 2' }
@@ -880,9 +880,9 @@ describe('a schedule preview', () => {
     expect(text()).not.includes('America/New_York')
     expect(text()).not.includes('Eastern Time')
     await tapLabel('Exhibition game')
-    await tapLabel('Season: Demo Regular')
+    await tapLabel('Division: Demo Regular')
     await press('Demo Regular')
-    // Choosing the season again clears its teams.
+    // Choosing the division again clears its teams.
     await tapLabel('Home: Choose')
     await press('Demo Hawks')
     await tapLabel('Away: Choose')
@@ -894,7 +894,7 @@ describe('a schedule preview', () => {
         option: 0,
         addedGames: [
           {
-            seasonId: 'sea_a',
+            divisionId: 'sea_a',
             homeTeamId: 'tem_hawks',
             awayTeamId: 'tem_owls',
             exhibition: true,
@@ -980,7 +980,7 @@ describe('a schedule preview', () => {
     expect(opened).deep.equals(['spv_two'])
   })
 
-  it('says a season short at the time limit was not proven the best', async () => {
+  it('says a division short at the time limit was not proven the best', async () => {
     const fake = fakeClient(
       previewOf({
         provenOptimal: false,
@@ -988,7 +988,7 @@ describe('a schedule preview', () => {
           option({
             unmet: [
               {
-                seasonId: 'sea_a',
+                divisionId: 'sea_a',
                 message:
                   'every team gets 3 of the 4 requested regular-season games',
                 cause: TIME_LIMIT_CAUSE

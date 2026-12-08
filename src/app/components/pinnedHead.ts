@@ -104,7 +104,7 @@ export function rowAnchored(
  *
  * The target asked for is the pinned one, `rowOffset + pinAt`: enough to
  * hold the anchor, and enough to drag up from it until the pills pin, however
- * short the tab — a finished season, an empty schedule.
+ * short the tab — a finished division, an empty schedule.
  */
 export function spacerFor(
   target: number,

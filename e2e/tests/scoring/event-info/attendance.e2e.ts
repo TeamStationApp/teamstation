@@ -326,7 +326,7 @@ async function insertGame(
 ): Promise<void> {
   await sql(
     ctx,
-    `insert into games (id, home_team_id, away_team_id, season_id, start_at, end_at)
+    `insert into games (id, home_team_id, away_team_id, division_id, start_at, end_at)
      values ($1, $2, $3, null, $4, $5)`,
     [id, w.ids.teamA, w.ids.teamB, startAt, endAt]
   )

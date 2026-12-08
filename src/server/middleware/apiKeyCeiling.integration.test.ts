@@ -100,7 +100,7 @@ describe('the API key ceiling', function () {
         {
           opponent: { name: 'Demo Owls' },
           side: 'home',
-          seasonId: f.seasonA,
+          divisionId: f.divisionA,
           startAt: '2026-09-27T18:00:00.000Z'
         }
       ]
@@ -158,7 +158,7 @@ describe('the API key ceiling', function () {
       'gameEvents:write',
       'schedule:write',
       'league:write',
-      'season:write',
+      'division:write',
       'team:write',
       'umpire:write'
     ])
@@ -170,6 +170,55 @@ describe('the API key ceiling', function () {
       headers: { authorization: `Bearer ${key}` }
     })
     expect(outside.status).equals(403)
+  })
+
+  describe('a key on a 1.x address', function () {
+    const expectUpdate = async (path: string, key: string): Promise<void> => {
+      const answer = await f.h.request('GET', path, undefined, key)
+      expect(answer.status, path).equals(503)
+      expect(await answer.json()).deep.include({
+        code: 'unavailable',
+        details: { reason: 'updateRequired' }
+      })
+    }
+
+    it('answers updateRequired to a division:read key on GET /seasons/:id', async function () {
+      const key = await keyFor(101, ['division:read'])
+      await expectUpdate(`/seasons/${f.divisionA}`, key)
+    })
+
+    it('answers updateRequired to a division:read key on GET /seasons/:id/standings', async function () {
+      // Standings are a game events read: no family the key holds lists them.
+      const key = await keyFor(101, ['division:read'])
+      await expectUpdate(`/seasons/${f.divisionA}/standings`, key)
+    })
+
+    it('answers updateRequired on GET /seasons/:id/standings to a key that may read the 2.0 standings', async function () {
+      const key = await keyFor(101, ['division:read', 'gameEvents:read'])
+      await expectUpdate(`/seasons/${f.divisionA}/standings`, key)
+    })
+
+    it('keeps 403 on an unlisted path such as /me/notifications', async function () {
+      const key = await keyFor(101, ['division:read'])
+      await refusal('GET', '/me/notifications', key)
+    })
+
+    it('keeps 403 on /divisions/:id/standings without gameEvents', async function () {
+      const key = await keyFor(101, ['division:read'])
+      await refusal('GET', `/divisions/${f.divisionA}/standings`, key)
+    })
+
+    it('passes /divisions/:id', async function () {
+      const key = await keyFor(101, ['division:read'])
+      expect(await status('GET', `/divisions/${f.divisionA}`, key)).equals(200)
+    })
+
+    it('passes /divisions/:id/standings with gameEvents:read', async function () {
+      const key = await keyFor(101, ['division:read', 'gameEvents:read'])
+      expect(
+        await status('GET', `/divisions/${f.divisionA}/standings`, key)
+      ).equals(200)
+    })
   })
 
   it('lets any read through to GraphQL, and only a read', async function () {

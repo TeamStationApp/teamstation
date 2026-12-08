@@ -2,9 +2,9 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
 import { wallInstant } from '../fieldAvailability'
-import { buildContext, openSlots, type SeasonContext } from './context'
+import { buildContext, type DivisionContext, openSlots } from './context'
 import { DayBuckets, type Hold, Occupancy } from './feasibility'
-import { fixedGame, input, present, season, ZONE } from './fixtures.test'
+import { division, fixedGame, input, present, ZONE } from './fixtures.test'
 import type { Slot } from './slots'
 import type { EngineBooking, EngineInput } from './types'
 
@@ -14,14 +14,14 @@ const at = (time: string, date = SATURDAY): number =>
 
 function setUp(changes: Partial<EngineInput> = {}): {
   occupancy: Occupancy
-  season: SeasonContext
+  division: DivisionContext
   slot: (time: string, date?: string) => Slot
 } {
   const context = buildContext(input(changes))
-  const [first] = context.seasons
+  const [first] = context.divisions
   return {
     occupancy: new Occupancy(context),
-    season: first,
+    division: first,
     slot: (time, date = SATURDAY) =>
       present(first.slots.find(slot => slot.start === at(time, date)))
   }
@@ -51,39 +51,41 @@ describe('Occupancy', () => {
       external: 'same',
       independent: 'other'
     }
-    const { occupancy, season, slot } = setUp({
+    const { occupancy, division, slot } = setUp({
       headCoaches: managers,
       bookings: [
         booking('10:00', '11:30', { fieldId: null, teamIds: ['external'] })
       ]
     })
-    expect(occupancy.fits(season, 'home', 'away', slot('10:30'))).equals(false)
-    expect(occupancy.fits(season, 'home', 'away', slot('11:30'))).equals(true)
-    const placed = slot('12:00')
-    occupancy.place(0, season, 'home', 'away', placed)
-    const elsewhere = { ...placed, fieldId: 'second' }
-    expect(occupancy.fits(season, 'external', 'independent', elsewhere)).equals(
+    expect(occupancy.fits(division, 'home', 'away', slot('10:30'))).equals(
       false
     )
+    expect(occupancy.fits(division, 'home', 'away', slot('11:30'))).equals(true)
+    const placed = slot('12:00')
+    occupancy.place(0, division, 'home', 'away', placed)
+    const elsewhere = { ...placed, fieldId: 'second' }
     expect(
-      occupancy.fits(season, 'independent', 'unassigned', elsewhere)
+      occupancy.fits(division, 'external', 'independent', elsewhere)
+    ).equals(false)
+    expect(
+      occupancy.fits(division, 'independent', 'unassigned', elsewhere)
     ).equals(true)
-    occupancy.unplace(0, season, 'home', 'away', placed)
-    expect(occupancy.fits(season, 'external', 'independent', elsewhere)).equals(
-      true
-    )
+    occupancy.unplace(0, division, 'home', 'away', placed)
+    expect(
+      occupancy.fits(division, 'external', 'independent', elsewhere)
+    ).equals(true)
     const off = setUp({
       bookings: [
         booking('10:00', '11:30', { fieldId: null, teamIds: ['external'] })
       ]
     })
     expect(
-      off.occupancy.fits(off.season, 'home', 'away', off.slot('10:30'))
+      off.occupancy.fits(off.division, 'home', 'away', off.slot('10:30'))
     ).equals(true)
   })
 
   it('retains only the manager when a pending change moves a booking', () => {
-    const { occupancy, season, slot } = setUp({
+    const { occupancy, division, slot } = setUp({
       headCoaches: { external: 'manager', home: 'manager' },
       bookings: [
         booking('10:00', '11:30', {
@@ -92,18 +94,20 @@ describe('Occupancy', () => {
         })
       ]
     })
-    expect(occupancy.fits(season, 'opponent', 'away', slot('10:30'))).equals(
+    expect(occupancy.fits(division, 'opponent', 'away', slot('10:30'))).equals(
       true
     )
-    expect(occupancy.fits(season, 'home', 'away', slot('10:30'))).equals(false)
+    expect(occupancy.fits(division, 'home', 'away', slot('10:30'))).equals(
+      false
+    )
   })
 
-  it('keeps the field free of bookings, with the season’s buffer after them', () => {
-    const { occupancy, season, slot } = setUp({
+  it('keeps the field free of bookings, with the division’s buffer after them', () => {
+    const { occupancy, division, slot } = setUp({
       bookings: [booking('10:00', '11:30')]
     })
     const fits = (time: string): boolean =>
-      occupancy.fits(season, 'tem_hawks', 'tem_owls', slot(time))
+      occupancy.fits(division, 'tem_hawks', 'tem_owls', slot(time))
     expect(fits('10:30')).equals(false)
     // 10 minutes between: a game may start at 11:40, not 11:35.
     expect(fits('11:35')).equals(false)
@@ -113,16 +117,16 @@ describe('Occupancy', () => {
     expect(fits('08:25')).equals(false)
   })
 
-  it('keeps the next game’s season buffer before a game of another run season', () => {
+  it('keeps the next game’s division buffer before a game of another run division', () => {
     const {
       occupancy,
-      season: demo,
+      division: demo,
       slot
     } = setUp({
-      seasons: [
-        season(),
+      divisions: [
+        division(),
         {
-          ...season({ bufferMinutes: 30 }, { id: 'sea_late' }),
+          ...division({ bufferMinutes: 30 }, { id: 'sea_late' }),
           participants: ['tem_a', 'tem_b'],
           exhibitionTeams: []
         }
@@ -135,30 +139,30 @@ describe('Occupancy', () => {
           new Date(at('12:00')).toISOString(),
           90,
           {
-            seasonId: 'sea_late'
+            divisionId: 'sea_late'
           }
         )
       ]
     })
     const fits = (time: string): boolean =>
       occupancy.fits(demo, 'tem_hawks', 'tem_owls', slot(time))
-    // The later game's season wants 30 minutes before it.
+    // The later game's division wants 30 minutes before it.
     expect(fits('10:05')).equals(false)
     expect(fits('10:00')).equals(true)
-    // After it, this season's own 10 minutes.
+    // After it, this division's own 10 minutes.
     expect(fits('13:40')).equals(true)
     expect(fits('13:35')).equals(false)
   })
 
   it('adds the field’s size switch time between games of different sizes', () => {
-    const { occupancy, season, slot } = setUp({
+    const { occupancy, division, slot } = setUp({
       bookings: [
         booking('08:00', '09:00', { size: '46/60' }),
         booking('14:00', '15:00', { size: null })
       ]
     })
     const fits = (time: string): boolean =>
-      occupancy.fits(season, 'tem_hawks', 'tem_owls', slot(time))
+      occupancy.fits(division, 'tem_hawks', 'tem_owls', slot(time))
     // 10 minutes of buffer and 30 of switch time.
     expect(fits('09:35')).equals(false)
     expect(fits('09:40')).equals(true)
@@ -168,46 +172,50 @@ describe('Occupancy', () => {
   })
 
   it('keeps each team free of its own commitments, with no buffer', () => {
-    const { occupancy, season, slot } = setUp({
+    const { occupancy, division, slot } = setUp({
       bookings: [
         booking('10:00', '11:30', { fieldId: null, teamIds: ['tem_hawks'] })
       ]
     })
     expect(
-      occupancy.fits(season, 'tem_hawks', 'tem_owls', slot('11:00'))
+      occupancy.fits(division, 'tem_hawks', 'tem_owls', slot('11:00'))
     ).equals(false)
     expect(
-      occupancy.fits(season, 'tem_owls', 'tem_hawks', slot('09:00'))
+      occupancy.fits(division, 'tem_owls', 'tem_hawks', slot('09:00'))
     ).equals(false)
     expect(
-      occupancy.fits(season, 'tem_hawks', 'tem_owls', slot('11:30'))
+      occupancy.fits(division, 'tem_hawks', 'tem_owls', slot('11:30'))
     ).equals(true)
     expect(
-      occupancy.fits(season, 'tem_hawks', 'tem_owls', slot('08:30'))
+      occupancy.fits(division, 'tem_hawks', 'tem_owls', slot('08:30'))
     ).equals(true)
     expect(
-      occupancy.fits(season, 'tem_bears', 'tem_owls', slot('10:00'))
+      occupancy.fits(division, 'tem_bears', 'tem_owls', slot('10:00'))
     ).equals(true)
   })
 
   it('holds the field and the teams for placed games until they are taken back', () => {
-    const { occupancy, season, slot } = setUp()
-    occupancy.place(0, season, 'tem_hawks', 'tem_owls', slot('08:00'))
+    const { occupancy, division, slot } = setUp()
+    occupancy.place(0, division, 'tem_hawks', 'tem_owls', slot('08:00'))
     expect(
-      occupancy.fits(season, 'tem_bears', 'tem_foxes', slot('09:00'))
+      occupancy.fits(division, 'tem_bears', 'tem_foxes', slot('09:00'))
     ).equals(false)
     expect(
-      occupancy.fits(season, 'tem_bears', 'tem_foxes', slot('09:40'))
+      occupancy.fits(division, 'tem_bears', 'tem_foxes', slot('09:40'))
     ).equals(true)
-    expect(occupancy.gamesOn(season, 'tem_hawks', slot('08:00').day)).equals(1)
-    occupancy.unplace(0, season, 'tem_hawks', 'tem_owls', slot('08:00'))
+    expect(occupancy.gamesOn(division, 'tem_hawks', slot('08:00').day)).equals(
+      1
+    )
+    occupancy.unplace(0, division, 'tem_hawks', 'tem_owls', slot('08:00'))
     expect(
-      occupancy.fits(season, 'tem_bears', 'tem_foxes', slot('09:00'))
+      occupancy.fits(division, 'tem_bears', 'tem_foxes', slot('09:00'))
     ).equals(true)
-    expect(occupancy.gamesOn(season, 'tem_hawks', slot('08:00').day)).equals(0)
+    expect(occupancy.gamesOn(division, 'tem_hawks', slot('08:00').day)).equals(
+      0
+    )
   })
 
-  it('allows a second game in a day only where the season permits it', () => {
+  it('allows a second game in a day only where the division permits it', () => {
     for (const [doubleheaders, allowed] of [
       ['never', false],
       ['ifNecessary', true],
@@ -215,10 +223,10 @@ describe('Occupancy', () => {
     ] as const) {
       const {
         occupancy,
-        season: demo,
+        division: demo,
         slot
       } = setUp({
-        seasons: [season({ doubleheaders })],
+        divisions: [division({ doubleheaders })],
         fixed: [
           fixedGame(
             'g1',
@@ -246,7 +254,7 @@ describe('Occupancy', () => {
   it('records the starting occupancy in the context', () => {
     const context = buildContext(
       input({
-        seasons: [season({ doubleheaders: 'never' })],
+        divisions: [division({ doubleheaders: 'never' })],
         bookings: [
           booking('08:00', '18:00', {
             fieldId: 'fld_other',
@@ -255,7 +263,7 @@ describe('Occupancy', () => {
         ]
       })
     )
-    const [demo] = context.seasons
+    const [demo] = context.divisions
     const saturday = demo.slots.filter(slot => slot.date === SATURDAY)
     expect(saturday.every(slot => demo.fieldFree[slot.index] === 1)).equals(
       true

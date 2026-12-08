@@ -5,17 +5,17 @@ import type { SchedulePreview } from '../../common/schedulePreviews'
 import { placeholderTeamName } from '../scoring/placeholderPlayers'
 
 /**
- * What the schedule preview shows: one season, team and field, each `null`
+ * What the schedule preview shows: one division, team and field, each `null`
  * for all of them.
  */
 export interface PreviewFilter {
-  seasonId: string | null
+  divisionId: string | null
   teamId: string | null
   fieldId: string | null
 }
 
 export const ALL_GAMES: PreviewFilter = {
-  seasonId: null,
+  divisionId: null,
   teamId: null,
   fieldId: null
 }
@@ -68,53 +68,55 @@ const byLabel = (a: { label: string }, b: { label: string }): number =>
   a.label.localeCompare(b.label)
 
 /**
- * The Teams and Fields rows under a season: its participants and exhibition
- * teams, and the fields its games are on. With no season, every team and
+ * The Teams and Fields rows under a division: its participants and exhibition
+ * teams, and the fields its games are on. With no division, every team and
  * every field.
  */
 export function filterChoices(
-  preview: Pick<SchedulePreview, 'teams' | 'seasons' | 'fields'>,
+  preview: Pick<SchedulePreview, 'teams' | 'divisions' | 'fields'>,
   games: PlannedGame[],
-  seasonId: string | null
+  divisionId: string | null
 ): FilterChoices {
-  const season = preview.seasons.find(each => each.id === seasonId)
+  const division = preview.divisions.find(each => each.id === divisionId)
   const names = new Map(preview.teams.map(team => [team.id, team.name]))
   const teams =
-    season == null
+    division == null
       ? preview.teams.map(team => ({ id: team.id, label: team.name }))
-      : [...season.participants, ...season.exhibitionTeams].map(id => ({
+      : [...division.participants, ...division.exhibitionTeams].map(id => ({
           id,
           label: names.get(id) ?? 'A team'
         }))
   const used = new Set(
     games
-      .filter(game => season == null || game.seasonId === season.id)
+      .filter(game => division == null || game.divisionId === division.id)
       .map(game => game.fieldId)
   )
   const labels = fieldLabels(preview.fields)
   const fields = preview.fields
-    .filter(field => season == null || used.has(field.id))
+    .filter(field => division == null || used.has(field.id))
     .map(field => ({ id: field.id, label: labels.get(field.id)! }))
   return { teams: teams.sort(byLabel), fields: fields.sort(byLabel) }
 }
 
 /**
- * The filter as it can be drawn, with the rows it is drawn in: a season the
+ * The filter as it can be drawn, with the rows it is drawn in: a division the
  * preview no longer has, or a team or field the rows no longer offer, goes
  * back to all of them.
  */
 export function normalizeFilter(
   filter: PreviewFilter,
-  preview: Pick<SchedulePreview, 'teams' | 'seasons' | 'fields'>,
+  preview: Pick<SchedulePreview, 'teams' | 'divisions' | 'fields'>,
   games: PlannedGame[]
 ): { filter: PreviewFilter; choices: FilterChoices } {
-  const seasonId = preview.seasons.some(each => each.id === filter.seasonId)
-    ? filter.seasonId
+  const divisionId = preview.divisions.some(
+    each => each.id === filter.divisionId
+  )
+    ? filter.divisionId
     : null
-  const choices = filterChoices(preview, games, seasonId)
+  const choices = filterChoices(preview, games, divisionId)
   return {
     filter: {
-      seasonId,
+      divisionId,
       teamId: choices.teams.some(each => each.id === filter.teamId)
         ? filter.teamId
         : null,
@@ -126,23 +128,23 @@ export function normalizeFilter(
   }
 }
 
-/** Whether two filters choose the same season, team and field. */
+/** Whether two filters choose the same division, team and field. */
 export function sameFilter(a: PreviewFilter, b: PreviewFilter): boolean {
   return (
-    a.seasonId === b.seasonId &&
+    a.divisionId === b.divisionId &&
     a.teamId === b.teamId &&
     a.fieldId === b.fieldId
   )
 }
 
-/** The games in the season, with the team home or away, on the field. */
+/** The games in the division, with the team home or away, on the field. */
 export function filteredGames(
   games: PlannedGame[],
   filter: PreviewFilter
 ): PlannedGame[] {
   return games.filter(
     game =>
-      (filter.seasonId == null || game.seasonId === filter.seasonId) &&
+      (filter.divisionId == null || game.divisionId === filter.divisionId) &&
       (filter.teamId == null ||
         game.homeTeamId === filter.teamId ||
         game.awayTeamId === filter.teamId) &&
@@ -151,16 +153,16 @@ export function filteredGames(
 }
 
 /**
- * The first day of the season, or of the earliest season for all of them;
+ * The first day of the division, or of the earliest division for all of them;
  * undefined when none says, and the weeks count from the first game.
  */
 export function firstDayOf(
-  preview: Pick<SchedulePreview, 'seasons'>,
-  seasonId: string | null
+  preview: Pick<SchedulePreview, 'divisions'>,
+  divisionId: string | null
 ): string | undefined {
-  return preview.seasons
-    .filter(season => seasonId == null || season.id === seasonId)
-    .flatMap(season => (season.startsOn == null ? [] : [season.startsOn]))
+  return preview.divisions
+    .filter(division => divisionId == null || division.id === divisionId)
+    .flatMap(division => (division.startsOn == null ? [] : [division.startsOn]))
     .sort()[0]
 }
 
@@ -186,24 +188,24 @@ function dayReader(zone: string): (startAt: string) => string {
 }
 
 /**
- * Where the weeks count from: the earlier of the season's first day
+ * Where the weeks count from: the earlier of the division's first day
  * (`firstDayOf`) and the day its first game is read on in `zone`, which a
- * viewer west of the field can read before the season starts. Taken from
- * the season's games, never a team's or a field's, so a week keeps its
+ * viewer west of the field can read before the division starts. Taken from
+ * the division's games, never a team's or a field's, so a week keeps its
  * number whichever team or field is chosen.
  */
 export function weekAnchor(
-  preview: Pick<SchedulePreview, 'seasons'>,
+  preview: Pick<SchedulePreview, 'divisions'>,
   games: PlannedGame[],
-  seasonId: string | null,
+  divisionId: string | null,
   zone: string
 ): string | undefined {
   const dayOf = dayReader(zone)
-  const first = firstDayOf(preview, seasonId)
+  const first = firstDayOf(preview, divisionId)
   return [
     ...(first == null ? [] : [first]),
     ...games
-      .filter(game => seasonId == null || game.seasonId === seasonId)
+      .filter(game => divisionId == null || game.divisionId === divisionId)
       .map(game => dayOf(game.startAt))
   ].sort()[0]
 }

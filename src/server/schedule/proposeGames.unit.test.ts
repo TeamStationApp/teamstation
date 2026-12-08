@@ -19,8 +19,8 @@ import { frozenNamesOf } from '../notifications/requestInformation'
 import * as teamFacts from '../teams/teamFacts'
 import * as umpires from '../umpires/assignments'
 import * as fieldWarnings from '../venues/fieldWarnings'
+import { divisionGameConsent } from './divisionGameConsent'
 import { proposeGame, proposeGames } from './gameApprovals'
-import { seasonGameConsent } from './seasonGameConsent'
 
 /**
  * `proposeGames` against `proposeGame` one game at a time, on a database
@@ -146,16 +146,16 @@ function memory(): Memory {
         return byId('games', 'id', p[0])
       if (
         sql.startsWith(
-          'select "home_team_id", "away_team_id", "season_id" from "games" where "id" = $1'
+          'select "home_team_id", "away_team_id", "division_id" from "games" where "id" = $1'
         )
       )
         return byId('games', 'id', p[0])
-      if (sql.startsWith('select "id" from "seasons" where "id" = $1'))
+      if (sql.startsWith('select "id" from "divisions" where "id" = $1'))
         return [{ id: p[0] }]
       if (sql.startsWith('select "name" from "teams" where "id" = $1'))
         return [{ name: `Team ${String(p[0])}` }]
-      if (sql.startsWith('select "name" from "seasons" where "id" = $1'))
-        return [{ name: `Season ${String(p[0])}` }]
+      if (sql.startsWith('select "name" from "divisions" where "id" = $1'))
+        return [{ name: `Division ${String(p[0])}` }]
       if (sql.includes('from "venue_fields" inner join "venues"'))
         return [
           {
@@ -266,11 +266,11 @@ function body(
   overrides: Partial<GameProposal['game']> = {}
 ): GameProposal {
   return {
-    sender: { kind: 'season', id: 'sea_a' },
+    sender: { kind: 'division', id: 'sea_a' },
     game: {
       homeTeamId: `tem_home${n}`,
       awayTeamId: `tem_away${n}`,
-      seasonId: 'sea_a',
+      divisionId: 'sea_a',
       startAt: `2027-04-0${n}T14:00:00.000Z`,
       endAt: `2027-04-0${n}T16:00:00.000Z`,
       timezone: 'America/New_York',
@@ -333,7 +333,7 @@ describe('proposing new games together', () => {
     mock.method(teamFacts, 'teamFacts', async (_db: unknown, id: string) => ({
       id,
       kind: id.startsWith('tem_stub') ? 'external' : 'full',
-      custodian_type: id.startsWith('tem_stub') ? 'season' : null,
+      custodian_type: id.startsWith('tem_stub') ? 'division' : null,
       custodian_id: id.startsWith('tem_stub') ? 'sea_a' : null,
       merged_into: null
     }))
@@ -535,7 +535,7 @@ describe('proposing new games together', () => {
       const each = body(n)
       return {
         key: `game${n}`,
-        seasonId: 'sea_a',
+        divisionId: 'sea_a',
         homeTeamId: each.game.homeTeamId,
         awayTeamId: each.game.awayTeamId,
         startAt: each.game.startAt,
@@ -571,7 +571,7 @@ describe('proposing new games together', () => {
         tallies: JSON.stringify(
           [...tallies].map(([id, t]) => [
             id,
-            { ...t, seasonIds: [...t.seasonIds] }
+            { ...t, divisionIds: [...t.divisionIds] }
           ])
         )
       }
@@ -619,14 +619,14 @@ describe('cancelling and telling a publication’s teams', () => {
               field_id: 'fld_a',
               home_team_id: 'tem_a',
               away_team_id: 'tem_b',
-              season_id: 'sea_a'
+              division_id: 'sea_a'
             },
             {
               id: 'gam_2',
               field_id: null,
               home_team_id: 'tem_b',
               away_team_id: 'tem_nobody',
-              season_id: null
+              division_id: null
             }
           ]
         if (query.sql.startsWith('select pg_notify'))
@@ -635,7 +635,7 @@ describe('cancelling and telling a publication’s teams', () => {
           )
         if (query.sql.startsWith('select "id", "name" from "teams"'))
           return [{ id: 'tem_a', name: 'Demo Hawks' }]
-        if (query.sql.startsWith('select "id", "name" from "seasons"'))
+        if (query.sql.startsWith('select "id", "name" from "divisions"'))
           return [{ id: 'sea_a', name: 'Spring' }]
         if (query.sql.startsWith('insert into "notification_events"')) {
           expect(
@@ -668,7 +668,7 @@ describe('cancelling and telling a publication’s teams', () => {
       { gameId: 'gam_1' },
       { teamId: 'tem_a' },
       { teamId: 'tem_b' },
-      { seasonId: 'sea_a' },
+      { divisionId: 'sea_a' },
       { gameId: 'gam_2' },
       { teamId: 'tem_nobody' }
     ])
@@ -681,17 +681,17 @@ describe('cancelling and telling a publication’s teams', () => {
   })
 })
 
-describe('a season’s game consent', () => {
+describe('a division’s game consent', () => {
   afterEach(() => {
     mock.restoreAll()
   })
 
-  it('reads a season’s active teams once inside withRolesRead, for every pair', async () => {
+  it('reads a division’s active teams once inside withRolesRead, for every pair', async () => {
     mock.method(rights, 'canAdminister', async () => true)
     let reads = 0
     await withQueryReplies(
       query => {
-        expect(query.sql).includes('from "season_teams"')
+        expect(query.sql).includes('from "division_teams"')
         reads++
         return [
           { team_id: 'tem_a' },
@@ -707,23 +707,23 @@ describe('a season’s game consent', () => {
         })
         await withRolesRead(db, async () => {
           expect(
-            await seasonGameConsent(db, actor, game('tem_a', 'tem_b'))
+            await divisionGameConsent(db, actor, game('tem_a', 'tem_b'))
           ).equals(true)
           expect(
-            await seasonGameConsent(db, actor, game('tem_a', 'tem_c'))
+            await divisionGameConsent(db, actor, game('tem_a', 'tem_c'))
           ).equals(true)
           expect(
-            await seasonGameConsent(db, actor, game('tem_a', 'tem_left'))
+            await divisionGameConsent(db, actor, game('tem_a', 'tem_left'))
           ).equals(false)
         })
         expect(reads).equals(1)
         expect(
-          await seasonGameConsent(db, actor, game('tem_a', 'tem_a'))
+          await divisionGameConsent(db, actor, game('tem_a', 'tem_a'))
         ).equals(false)
         expect(
-          await seasonGameConsent(db, actor, {
+          await divisionGameConsent(db, actor, {
             ...game('tem_a', 'tem_b'),
-            seasonId: null
+            divisionId: null
           })
         ).equals(false)
       }
@@ -736,12 +736,12 @@ describe('the names a game request freezes', () => {
     mock.restoreAll()
   })
 
-  it('freezes its season’s zone for a game sent without one, read once inside withRolesRead', async () => {
+  it('freezes its division’s zone for a game sent without one, read once inside withRolesRead', async () => {
     const reads: string[] = []
     await withQueryReplies(
       query => {
         reads.push(query.sql)
-        if (query.sql.startsWith('select "timezone" from "seasons"'))
+        if (query.sql.startsWith('select "timezone" from "divisions"'))
           return [{ timezone: 'America/Chicago' }]
         if (query.sql.startsWith('select "name" from'))
           return [{ name: `Name of ${String(query.parameters[0])}` }]
@@ -759,7 +759,7 @@ describe('the names a game request freezes', () => {
           await frozenNamesOf(db, request)
         })
         expect(reads.filter(sql => sql.includes('"timezone"'))).lengthOf(1)
-        // A season gone reads as UTC.
+        // A division gone reads as UTC.
         await withQueryReplies(
           () => [],
           async gone => {

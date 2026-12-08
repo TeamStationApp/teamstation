@@ -4,7 +4,11 @@ import { mock } from 'node:test'
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 
-import { field, input, season } from '../../common/autoScheduler/fixtures.test'
+import {
+  division as divisionFixture,
+  field,
+  input
+} from '../../common/autoScheduler/fixtures.test'
 import type { PlannedGame } from '../../common/autoScheduler/types'
 import { HttpError } from '../../common/errors'
 import { withQueryReplies } from '../../test/queryReplies'
@@ -23,11 +27,11 @@ import * as snapshotModule from './snapshot'
 
 const clock = { now: () => new Date('2027-01-01') }
 const venue = field()
-const division = season()
+const division = divisionFixture()
 const [home, away] = division.participants
 const game: PlannedGame = {
   key: 'planned',
-  seasonId: division.id,
+  divisionId: division.id,
   homeTeamId: home,
   awayTeamId: away,
   exhibition: false,
@@ -45,7 +49,7 @@ const outside = {
   size: null,
   homeTeamId: 'external',
   awayTeamId: 'visitor',
-  seasonId: 'elsewhere',
+  divisionId: 'elsewhere',
   start: Date.parse(game.startAt),
   end: Date.parse(game.endAt)
 }
@@ -59,7 +63,7 @@ const snap: Snapshot = {
   replaceGameIds: [],
   reschedules: [],
   teams: [],
-  seasons: [{ id: division.id, name: division.name, timezone: 'UTC' }],
+  divisions: [{ id: division.id, name: division.name, timezone: 'UTC' }],
   fields: [venue]
 }
 const row = {
@@ -77,9 +81,9 @@ describe('manager-aware preview decisions without a database', () => {
   })
   it('discovers the required replacement manager and checks a kept game against all live intervals', async () => {
     mock.method(setup, 'scheduleSetup', async () => ({
-      seasonIds: [division.id],
+      divisionIds: [division.id],
       fieldIds: [venue.id],
-      seasons: [
+      divisions: [
         {
           ...division,
           teams: division.participants.map(id => ({
@@ -104,7 +108,7 @@ describe('manager-aware preview decisions without a database', () => {
     }))
     const scheduled = {
       id: 'old',
-      season_id: division.id,
+      division_id: division.id,
       home_team_id: home,
       away_team_id: away,
       status: 'scheduled',
@@ -122,7 +126,7 @@ describe('manager-aware preview decisions without a database', () => {
       await withQueryReplies(
         [
           ['from "teams"', [{ id: home }, { id: away }]],
-          ['from "season_team_parents"', []],
+          ['from "division_team_parents"', []],
           ['from "games"', [scheduled]],
           ['from "group_requests"', []],
           ['from "scope_roles"', teamRows.slice(0, 1)],
@@ -171,7 +175,7 @@ describe('manager-aware preview decisions without a database', () => {
         ['from "games"', []],
         ['from "group_requests"', []],
         ['from "teams"', []],
-        ['from "season_schedule_settings"', []]
+        ['from "division_schedule_settings"', []]
       ],
       async db => {
         await assert.rejects(
@@ -200,7 +204,7 @@ describe('manager-aware preview decisions without a database', () => {
         ['from "games"', []],
         ['from "group_requests"', []],
         ['from "teams"', []],
-        ['from "season_schedule_settings"', []]
+        ['from "division_schedule_settings"', []]
       ],
       async db => {
         await assert.rejects(
@@ -228,7 +232,7 @@ describe('manager-aware preview decisions without a database', () => {
       await withQueryReplies(
         [
           ['from "schedule_previews"', [preview]],
-          ['from "season_schedule_settings"', []],
+          ['from "division_schedule_settings"', []],
           ...(!overlap
             ? ([
                 ['update "schedule_previews"', []],
@@ -256,15 +260,15 @@ describe('manager-aware preview decisions without a database', () => {
   })
   it('a recalculation retains its saved manager setting and kept matchups', async () => {
     const old = { ...row, input: { ...snap, avoidHeadCoachConflicts: false } }
-    // The kept game's season still selects its field.
-    mock.method(setup, 'seasonRows', async () => [])
+    // The kept game's division still selects its field.
+    mock.method(setup, 'divisionRows', async () => [])
     mock.method(
       setup,
       'settingsOf',
       async () =>
         new Map([
           [
-            game.seasonId,
+            game.divisionId,
             { saved: true, settings: { fieldIds: [game.fieldId] } }
           ]
         ])
@@ -329,7 +333,7 @@ describe('manager-aware preview decisions without a database', () => {
       [
         ['from "schedule_previews"', [published]],
         ['pg_advisory_xact_lock', []],
-        ['from "season_schedule_settings"', []]
+        ['from "division_schedule_settings"', []]
       ],
       async db => {
         await assert.rejects(

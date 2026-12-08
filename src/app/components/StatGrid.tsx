@@ -17,7 +17,7 @@ export interface StatGridProps {
 }
 
 /**
- * `RECORD 12-3 · RUNS FOR 114 (7.6 / GM)` — the block of season numbers.
+ * `RECORD 12-3 · RUNS FOR 114 (7.6 / GM)` — the block of division numbers.
  *
  * Values are set in the scoreboard face so that a column of them aligns, and
  * labels are small caps above rather than beside, which keeps each cell the

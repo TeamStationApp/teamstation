@@ -6,7 +6,7 @@ import { serverConfig } from '../serverConfig'
  *
  * A recording of one game should be up to six things: the live stream, the
  * primary output, the three cameras — first, third, home — and the
- * pre-rendered composite. This walks every season and says which of the six
+ * pre-rendered composite. This walks every division and says which of the six
  * each game has, which it has **twice**, and which of its videos are none of
  * them.
  *
@@ -118,8 +118,8 @@ export function titleDate(title: string): string | null {
 }
 
 interface Row {
-  seasonName: string | null
-  seasonYear: number | null
+  divisionName: string | null
+  divisionYear: number | null
   gameId: string | null
   gameStart: Date | null
   home: string | null
@@ -148,12 +148,12 @@ async function main(): Promise<void> {
     const rows = (await db
       .selectFrom('videos')
       .leftJoin('games', 'games.id', 'videos.game_id')
-      .leftJoin('seasons', 'seasons.id', 'games.season_id')
+      .leftJoin('divisions', 'divisions.id', 'games.division_id')
       .leftJoin('teams as home', 'home.id', 'games.home_team_id')
       .leftJoin('teams as away', 'away.id', 'games.away_team_id')
       .select([
-        'seasons.name as seasonName',
-        'seasons.year as seasonYear',
+        'divisions.name as divisionName',
+        'divisions.year as divisionYear',
         'games.id as gameId',
         'games.start_at as gameStart',
         'home.name as home',
@@ -177,8 +177,8 @@ async function main(): Promise<void> {
     const games = new Map<
       string,
       {
-        seasonName: string
-        seasonYear: number | null
+        divisionName: string
+        divisionYear: number | null
         gameId: string
         gameStart: Date | null
         home: string | null
@@ -207,8 +207,8 @@ async function main(): Promise<void> {
       const held = games.get(row.gameId)
       if (held == null) {
         games.set(row.gameId, {
-          seasonName: row.seasonName ?? 'No season',
-          seasonYear: row.seasonYear,
+          divisionName: row.divisionName ?? 'No division',
+          divisionYear: row.divisionYear,
           gameId: row.gameId,
           gameStart: row.gameStart,
           home: row.home,
@@ -218,12 +218,12 @@ async function main(): Promise<void> {
       } else held.videos.push(placed)
     }
 
-    const bySeason = new Map<string, Array<ReturnType<typeof games.get>>>()
+    const byDivision = new Map<string, Array<ReturnType<typeof games.get>>>()
     for (const game of games.values()) {
-      const key = `${game.seasonYear ?? ''} ${game.seasonName}`
-      const list = bySeason.get(key) ?? []
+      const key = `${game.divisionYear ?? ''} ${game.divisionName}`
+      const list = byDivision.get(key) ?? []
       list.push(game)
-      bySeason.set(key, list)
+      byDivision.set(key, list)
     }
 
     const out: string[] = []
@@ -330,35 +330,35 @@ async function main(): Promise<void> {
       out.push('')
     }
 
-    // ---- the summary, season by season -----------------------------------
-    out.push('## Seasons')
+    // ---- the summary, division by division -----------------------------------
+    out.push('## Divisions')
     out.push('')
-    const seasonGames = await db
+    const divisionGames = await db
       .selectFrom('games')
-      .leftJoin('seasons', 'seasons.id', 'games.season_id')
+      .leftJoin('divisions', 'divisions.id', 'games.division_id')
       .select(({ fn }) => [
-        'seasons.name as seasonName',
-        'seasons.year as seasonYear',
+        'divisions.name as divisionName',
+        'divisions.year as divisionYear',
         fn.count<number>('games.id').as('games')
       ])
-      .groupBy(['seasons.name', 'seasons.year'])
+      .groupBy(['divisions.name', 'divisions.year'])
       .execute()
     const played = new Map(
-      seasonGames.map(one => [
-        `${one.seasonYear ?? ''} ${one.seasonName ?? 'No season'}`,
+      divisionGames.map(one => [
+        `${one.divisionYear ?? ''} ${one.divisionName ?? 'No division'}`,
         Number(one.games)
       ])
     )
 
     out.push(
-      '| Season | Games | With video | Live | Primary | First | Third | Home | Multi | Duplicated | Unclassified |'
+      '| Division | Games | With video | Live | Primary | First | Third | Home | Multi | Duplicated | Unclassified |'
     )
     out.push(
       '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |'
     )
-    const seasonKeys = [...bySeason.keys()].sort()
-    for (const key of seasonKeys) {
-      const list = bySeason.get(key) ?? []
+    const divisionKeys = [...byDivision.keys()].sort()
+    for (const key of divisionKeys) {
+      const list = byDivision.get(key) ?? []
       const totals: Record<string, number> = {}
       let duplicated = 0
       let unclassified = 0
@@ -384,8 +384,8 @@ async function main(): Promise<void> {
     out.push('')
 
     // ---- every game ------------------------------------------------------
-    for (const key of seasonKeys) {
-      const list = (bySeason.get(key) ?? []).filter(one => one != null)
+    for (const key of divisionKeys) {
+      const list = (byDivision.get(key) ?? []).filter(one => one != null)
       out.push(`## ${key.trim()}`)
       out.push('')
       out.push(

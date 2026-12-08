@@ -66,7 +66,7 @@ interface Player {
 /** The world's lineup game, as `lineup-fixture` printed it. */
 interface Lineup {
   gameId: string
-  seasonId: string
+  divisionId: string
   teams: Record<'home' | 'away', string>
   players: Record<'home' | 'away', Player[]>
   accounts: Record<string, { email: string; password: string }>
@@ -367,7 +367,7 @@ async function lineupWorld(ctx: HarnessContext): Promise<Lineup> {
     }))
   return {
     gameId: world.ids.game,
-    seasonId: world.ids.season,
+    divisionId: world.ids.division,
     teams: { home: world.ids.homeTeam, away: world.ids.awayTeam },
     players: { home: side('home'), away: side('away') },
     accounts: world.accounts

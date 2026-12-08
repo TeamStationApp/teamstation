@@ -322,8 +322,8 @@ const signInByPassword: Action = {
   }
 }
 
-const createTeamSeasonGame: Action = {
-  name: 'create a team, season and game',
+const createTeamDivisionGame: Action = {
+  name: 'create a team, division and game',
   run: async context => {
     const { leagueId, liveTeamId } = context.credentials.places
     const admin = await tabOf(context, 'person.admin')
@@ -343,18 +343,18 @@ const createTeamSeasonGame: Action = {
     await admin.waitForLabel('Team sections', context.patienceMs)
     await admin.waitForText(teamName, context.patienceMs)
 
-    const seasonName = `Functional season ${stamp}`
+    const divisionName = `Functional division ${stamp}`
     await admin.open(`/groups/league/${leagueId}`)
-    await admin.press('Create season')
-    await admin.fill('Season name', seasonName)
+    await admin.press('Create division')
+    await admin.fill('Division name', divisionName)
     await admin.press('Continue')
     // Four terms from today are offered, so one of them is always a spring.
     await admin.press('Spring*')
     await admin.press('Continue')
     await admin.press('Use initials')
-    await admin.press('Create Season')
-    await admin.waitForLabel('Season settings', context.patienceMs)
-    await admin.waitForText(seasonName, context.patienceMs)
+    await admin.press('Create Division')
+    await admin.waitForLabel('Division settings', context.patienceMs)
+    await admin.waitForText(divisionName, context.patienceMs)
 
     await admin.open(`/groups/team/${liveTeamId}/create-game`)
     await admin.press('Choose Away Team, Away')
@@ -362,7 +362,7 @@ const createTeamSeasonGame: Action = {
     await admin.press(`Choose ${teamName}`)
     await admin.press('Save')
     await admin.waitForLabel('Game sections', context.patienceMs)
-    return `${teamName}, ${seasonName} and a game against it`
+    return `${teamName}, ${divisionName} and a game against it`
   }
 }
 
@@ -942,7 +942,7 @@ const blockValkey: Action = {
 /** In order: each may use what those before it left. */
 export const ACTIONS: Action[] = [
   signInByPassword,
-  createTeamSeasonGame,
+  createTeamDivisionGame,
   rolesSeeTheirOwn,
   scoreAcrossNodes,
   editLineup,

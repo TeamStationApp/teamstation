@@ -3,13 +3,13 @@ import { describe, it } from 'mocha'
 
 import {
   addType,
+  divisionPriority,
   leaderboard,
   noteTypes,
   requirements,
   saveNote,
   schedule,
   scheduledGame,
-  seasonPriority,
   types
 } from './api'
 import { fakeWeb } from './web.test'
@@ -65,7 +65,7 @@ describe('the umpire API rig', function () {
   it('saves notes and reads the schedule, requirements and leaderboard', async function () {
     const game = {
       id: 'gam_1',
-      seasonName: 'Demo Regular',
+      divisionName: 'Demo Regular',
       notes: null,
       umpireNotes: {}
     }
@@ -73,10 +73,10 @@ describe('the umpire API rig', function () {
       '/games/gam_1/umpire-notes/unt_1': { value: 'Gold' },
       '/leagues/lea_1/umpire-schedule?view=league': { games: [game] },
       '/leagues/lea_1/umpire-requirements': {
-        seasons: [{ id: 'sea_1', name: 'Demo Regular' }]
+        divisions: [{ id: 'sea_1', name: 'Demo Regular' }]
       },
       '/leagues/lea_1/umpire-leaderboard': { scheduled: [] },
-      '/leagues/lea_1/umpire-season-priority': {}
+      '/leagues/lea_1/umpire-division-priority': {}
     })
     await saveNote(web, 'gam_1', 'unt_1', '', 'Gold')
     expect(sent[0][2]).deep.equals({ before: '', value: 'Gold' })
@@ -89,11 +89,11 @@ describe('the umpire API rig', function () {
     expect(missing).contains('not on the schedule')
     expect((await requirements(web, 'lea_1'))[0].name).equals('Demo Regular')
     expect(await leaderboard(web, 'lea_1')).deep.equals({ scheduled: [] })
-    await seasonPriority(web, 'lea_1', ['sea_2', 'sea_1'])
+    await divisionPriority(web, 'lea_1', ['sea_2', 'sea_1'])
     expect(sent.at(-1)).deep.equals([
       'PUT',
-      '/api/v1/leagues/lea_1/umpire-season-priority',
-      { seasonIds: ['sea_2', 'sea_1'] }
+      '/api/v1/leagues/lea_1/umpire-division-priority',
+      { divisionIds: ['sea_2', 'sea_1'] }
     ])
     let refused = ''
     await types(web, 'lea_2').catch((error: unknown) => {

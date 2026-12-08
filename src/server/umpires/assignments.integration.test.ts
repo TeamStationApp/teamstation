@@ -180,14 +180,14 @@ describe('umpire signup, credits, removal and leaderboard', function () {
       })
       .execute()
     expect((await detail(106)).umpires ?? {}).not.to.have.property('leagueId')
-    // Accepted into League A through a season role, on neither team: the
+    // Accepted into League A through a division role, on neither team: the
     // game's non-member view still names the league.
     await f.h.db
       .insertInto('scope_roles')
       .values({
         id: 'rol_umpire_card_coach',
         user_id: userIdOfGumbo(106),
-        scope_type: 'season',
+        scope_type: 'division',
         scope_id: f.playoffs,
         role: 'coach',
         granted_by: userIdOfGumbo(101),
@@ -365,7 +365,7 @@ describe('umpire signup, credits, removal and leaderboard', function () {
       .set({ umpire_management: true })
       .where('id', '=', f.leagueA)
       .execute()
-    await seedUmpireCounts(f.h.db, f.seasonA, false, 0)
+    await seedUmpireCounts(f.h.db, f.divisionA, false, 0)
     expect(await gameUmpires(f.h.db, 'gam_umpire')).equals(null)
   })
 })

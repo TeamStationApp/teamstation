@@ -180,14 +180,14 @@ void readInput(Input& input, const Value& value) {
     if (field.id != static_cast<int>(input.fields.size())) bad("a field is listed twice");
     input.fields.push_back(std::move(field));
   }
-  for (const Value& entry : list(member(value, "seasons"), "seasons")) {
-    Season season;
-    season.id = text(member(entry, "id"), "id");
-    season.name = text(member(entry, "name"), "name");
-    season.participants = readTeams(input, member(entry, "participants"));
-    season.exhibitionTeams = readTeams(input, member(entry, "exhibitionTeams"));
-    season.settings = readSettings(input, member(entry, "settings"));
-    input.seasons.push_back(std::move(season));
+  for (const Value& entry : list(member(value, "divisions"), "divisions")) {
+    Division division;
+    division.id = text(member(entry, "id"), "id");
+    division.name = text(member(entry, "name"), "name");
+    division.participants = readTeams(input, member(entry, "participants"));
+    division.exhibitionTeams = readTeams(input, member(entry, "exhibitionTeams"));
+    division.settings = readSettings(input, member(entry, "settings"));
+    input.divisions.push_back(std::move(division));
   }
   for (const Value& entry : list(member(value, "bookings"), "bookings")) {
     Booking booking;
@@ -203,7 +203,7 @@ void readInput(Input& input, const Value& value) {
   for (const Value& entry : list(member(value, "fixed"), "fixed")) {
     FixedGame game;
     game.key = text(member(entry, "key"), "key");
-    game.seasonId = text(member(entry, "seasonId"), "seasonId");
+    game.divisionId = text(member(entry, "divisionId"), "divisionId");
     game.home = input.teams.intern(text(member(entry, "homeTeamId"), "homeTeamId"));
     game.away = input.teams.intern(text(member(entry, "awayTeamId"), "awayTeamId"));
     game.exhibition = flag(member(entry, "exhibition"), "exhibition");
@@ -217,7 +217,7 @@ void readInput(Input& input, const Value& value) {
     input.hasWeeklyGames = true;
     for (const Value& entry : list(*weekly, "weeklyGames")) {
       WeeklyGame game;
-      game.seasonId = text(member(entry, "seasonId"), "seasonId");
+      game.divisionId = text(member(entry, "divisionId"), "divisionId");
       game.field = readField(input, optional(entry, "fieldId"));
       game.teams = readTeams(input, member(entry, "teamIds"));
       game.start = whole(member(entry, "start"), "start");
@@ -239,7 +239,7 @@ void readInput(Input& input, const Value& value) {
     for (const Value& entry : list(*required, "required")) {
       Matchup matchup;
       matchup.key = text(member(entry, "key"), "key");
-      matchup.seasonId = text(member(entry, "seasonId"), "seasonId");
+      matchup.divisionId = text(member(entry, "divisionId"), "divisionId");
       matchup.home = input.teams.intern(text(member(entry, "homeTeamId"), "homeTeamId"));
       matchup.away = input.teams.intern(text(member(entry, "awayTeamId"), "awayTeamId"));
       matchup.exhibition = flag(member(entry, "exhibition"), "exhibition");

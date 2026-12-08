@@ -89,7 +89,7 @@ export function GameFormScreen({
   // The source as the server names it: a merged team's address answers with
   // the team it became, and that is the team that must stay in the game.
   const [sourceGroupId, setSourceGroupId] = useState<string>()
-  const [seasonConsentTeams, setSeasonConsentTeams] = useState<string[]>([])
+  const [divisionConsentTeams, setDivisionConsentTeams] = useState<string[]>([])
   const formMode: GameFormMode =
     mode.kind === 'create' && sourceGroupId != null
       ? {
@@ -141,7 +141,7 @@ export function GameFormScreen({
     setLoading(true)
     setLoadError('')
     setError('')
-    setSeasonConsentTeams([])
+    setDivisionConsentTeams([])
     const load = async (): Promise<void> => {
       if (sourceKind != null && sourceId != null) {
         const own = await client.group({ kind: sourceKind, id: sourceId })
@@ -153,8 +153,8 @@ export function GameFormScreen({
         )
         setSourceName(own.group.name)
         setSourceGroupId(own.group.id)
-        if (sourceKind === 'season' && own.canManage)
-          setSeasonConsentTeams(own.competingTeams.map(team => team.id))
+        if (sourceKind === 'division' && own.canManage)
+          setDivisionConsentTeams(own.competingTeams.map(team => team.id))
         setEventTeam(
           sourceKind === 'team' && !own.group.external ? own.group : undefined
         )
@@ -178,17 +178,17 @@ export function GameFormScreen({
       ])
       if (!current()) return
       setLoaded(state)
-      if (state.game.seasonId != null) {
+      if (state.game.divisionId != null) {
         const host = await client
-          .group({ kind: 'season', id: state.game.seasonId })
+          .group({ kind: 'division', id: state.game.divisionId })
           .catch(() => undefined)
         if (!current()) return
         if (
           host?.canManage === true &&
-          host.group.kind === 'season' &&
-          host.group.id === state.game.seasonId
+          host.group.kind === 'division' &&
+          host.group.id === state.game.divisionId
         )
-          setSeasonConsentTeams(host.competingTeams.map(team => team.id))
+          setDivisionConsentTeams(host.competingTeams.map(team => team.id))
       }
       setPermitted(state.canPropose)
       setOriginalNames({
@@ -237,7 +237,7 @@ export function GameFormScreen({
   // Who may keep a placeholder made here, best first.
   const homeId = draft?.home?.group.id
   const awayId = draft?.away?.group.id
-  const seasonId = draft?.season?.id ?? loaded?.game.seasonId ?? undefined
+  const divisionId = draft?.division?.id ?? loaded?.game.divisionId ?? undefined
   useEffect(() => {
     let active = true
     setAdministered('loading')
@@ -263,9 +263,9 @@ export function GameFormScreen({
             participantIds: [homeId, awayId].filter(
               (id): id is string => id != null
             ),
-            seasonIds: seasonId == null ? [] : [seasonId]
+            divisionIds: divisionId == null ? [] : [divisionId]
           }),
-    [administered, formSource, homeId, awayId, seasonId]
+    [administered, formSource, homeId, awayId, divisionId]
   )
   const custodianNote =
     administered === 'loading'
@@ -344,11 +344,12 @@ export function GameFormScreen({
       if (problem != null) throw new Error(`${problem}.`)
       if (
         creating &&
-        draft.season != null &&
-        !(await client.group({ kind: 'season', id: draft.season.id })).canManage
+        draft.division != null &&
+        !(await client.group({ kind: 'division', id: draft.division.id }))
+          .canManage
       )
         throw new Error(
-          'You need administrator access to host this game in that season.'
+          'You need administrator access to host this game in that division.'
         )
       if (onlySwapped()) {
         await swapGame()
@@ -374,7 +375,7 @@ export function GameFormScreen({
       if (mounted.current)
         onSaved({
           ...result,
-          notice: `${result.status === 'accepted' ? (creating ? 'Game scheduled' : 'Game changes saved') : 'Game proposal sent'}: ${home.group.name} vs ${away.group.name}${draft.season == null ? '' : ` in ${draft.season.name}`}`
+          notice: `${result.status === 'accepted' ? (creating ? 'Game scheduled' : 'Game changes saved') : 'Game proposal sent'}: ${home.group.name} vs ${away.group.name}${draft.division == null ? '' : ` in ${draft.division.name}`}`
         })
     } catch (caught) {
       if (mounted.current)
@@ -461,29 +462,29 @@ export function GameFormScreen({
   const anchor =
     choosing == null
       ? undefined
-      : selectorAnchor(draft, choosing, formMode, seasonId)
-  const { season } = draft
+      : selectorAnchor(draft, choosing, formMode, divisionId)
+  const { division } = draft
   const outsideRange =
     creating &&
-    season?.startsOn != null &&
-    season.endsOn != null &&
-    (draft.schedule.date < season.startsOn ||
-      draft.schedule.date > season.endsOn)
+    division?.startsOn != null &&
+    division.endsOn != null &&
+    (draft.schedule.date < division.startsOn ||
+      draft.schedule.date > division.endsOn)
   const rangeWarning = JSON.stringify([
-    season?.id,
-    season?.startsOn,
-    season?.endsOn,
+    division?.id,
+    division?.startsOn,
+    division?.endsOn,
     draft.schedule.date
   ])
   const problem = draftProblem(draft, formMode, sourceName)
-  const seasonApproves = [draft.away, draft.home].every(
+  const divisionApproves = [draft.away, draft.home].every(
     choice =>
       choice != null &&
       choice.placeholder == null &&
-      seasonConsentTeams.includes(choice.group.id)
+      divisionConsentTeams.includes(choice.group.id)
   )
   const missing = [draft.away, draft.home]
-    .filter(choice => choice != null && !choice.canManage && !seasonApproves)
+    .filter(choice => choice != null && !choice.canManage && !divisionApproves)
     .map(choice => choice!.group.name)
   const teamRow = (side: Side): React.ReactElement => {
     const choice = draft[side]
@@ -682,11 +683,11 @@ export function GameFormScreen({
               />
               {creating && (
                 <>
-                  {season != null && (
+                  {division != null && (
                     <Text style={styles.hint}>
-                      In {season.name}.{' '}
-                      {seasonApproves
-                        ? 'You can schedule this game for both season participants.'
+                      In {division.name}.{' '}
+                      {divisionApproves
+                        ? 'You can schedule this game for both division participants.'
                         : 'Each team must approve unless you can approve for it.'}
                     </Text>
                   )}
@@ -703,8 +704,8 @@ export function GameFormScreen({
                   {outsideRange && dismissedRange !== rangeWarning && (
                     <>
                       <Text style={styles.hint}>
-                        This date is outside the season’s reference time frame.
-                        You may still send and schedule this game.
+                        This date is outside the division’s reference time
+                        frame. You may still send and schedule this game.
                       </Text>
                       <Button
                         label="Dismiss date warning"

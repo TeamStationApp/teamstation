@@ -25,7 +25,7 @@ export interface RoleRowsProps {
   player?: boolean
   /**
    * This section is the level the profile was opened from. Step Down is only
-   * offered here; a season or league named on a team profile stays a status.
+   * offered here; a division or league named on a team profile stays a status.
    */
   home?: boolean
   busy?: boolean

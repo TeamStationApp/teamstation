@@ -112,12 +112,12 @@ export default defineHarness({
       await go(
         opened,
         opened.web,
-        `/groups/season/${opened.ids.seasonA}/settings/time-frame`,
+        `/groups/division/${opened.ids.divisionA}/settings/time-frame`,
         'Custom'
       )
-      // The date range picker opens under Custom (SeasonTimeFrameScreen),
+      // The date range picker opens under Custom (DivisionTimeFrameScreen),
       // whose row (ListRow: `title, subtitle`) names the range only when it
-      // is no season's. A role with text matches the whole accessible name
+      // is no division's. A role with text matches the whole accessible name
       // exactly, never as a pattern, so the row is found by its label.
       await opened.web.m.tapOn({
         css: '[role="button"]:is([aria-label="Custom"], [aria-label^="Custom, "])',

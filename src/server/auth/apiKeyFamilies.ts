@@ -35,12 +35,12 @@ export const API_KEY_FAMILIES: Record<ApiKeyArea, readonly string[]> = {
     'GET /leagues/{id}',
     'PUT /groups/league/{id}'
   ],
-  season: [
-    'GET /seasons',
-    'POST /seasons',
-    'GET /seasons/{id}',
-    'GET /seasons/{seasonId}/teams',
-    'PUT /groups/season/{id}'
+  division: [
+    'GET /divisions',
+    'POST /divisions',
+    'GET /divisions/{id}',
+    'GET /divisions/{divisionId}/teams',
+    'PUT /groups/division/{id}'
   ],
   team: [
     'GET /teams',
@@ -78,8 +78,8 @@ export const API_KEY_FAMILIES: Record<ApiKeyArea, readonly string[]> = {
     'GET /teams/{teamId}/stats',
     'GET /players/{userId}/stats',
     'GET /players/{userId}/plays',
-    'GET /seasons/{seasonId}/stats',
-    'GET /seasons/{seasonId}/standings',
+    'GET /divisions/{divisionId}/stats',
+    'GET /divisions/{divisionId}/standings',
     'PUT /teams/{teamId}/players/{userId}/settings',
     'PUT /players/{userId}/settings',
     'GET /tags',
@@ -88,7 +88,7 @@ export const API_KEY_FAMILIES: Record<ApiKeyArea, readonly string[]> = {
   ],
   schedule: [
     'GET /teams/{teamId}/games',
-    'GET /seasons/{seasonId}/games',
+    'GET /divisions/{divisionId}/games',
     'GET /games/{gameId}',
     'GET /games/{gameId}/scheduling',
     'GET /game-requests',
@@ -97,7 +97,7 @@ export const API_KEY_FAMILIES: Record<ApiKeyArea, readonly string[]> = {
     'GET /events/{id}/location',
     'GET /leagues/{leagueId}/games-to-reschedule',
     'GET /schedule-previews/{previewId}',
-    'GET /seasons/{seasonId}/schedule-settings',
+    'GET /divisions/{divisionId}/schedule-settings',
     'GET /leagues/{leagueId}/schedule-setup',
     'POST /teams/{teamId}/games',
     'PUT /games/{gameId}/field',
@@ -113,7 +113,7 @@ export const API_KEY_FAMILIES: Record<ApiKeyArea, readonly string[]> = {
     'PUT /schedule-previews/{previewId}',
     'PUT /schedule-previews/{previewId}/result',
     'POST /schedule-previews/{previewId}/publications',
-    'PUT /seasons/{seasonId}/schedule-settings',
+    'PUT /divisions/{divisionId}/schedule-settings',
     'PUT /leagues/{leagueId}/schedule-setup'
   ],
   umpire: [
@@ -129,7 +129,7 @@ export const API_KEY_FAMILIES: Record<ApiKeyArea, readonly string[]> = {
     'DELETE /leagues/{leagueId}/umpire-levels/{levelId}',
     'GET /leagues/{leagueId}/umpire-requirements',
     'PUT /leagues/{leagueId}/umpire-requirements',
-    'PUT /leagues/{leagueId}/umpire-season-priority',
+    'PUT /leagues/{leagueId}/umpire-division-priority',
     'GET /leagues/{leagueId}/umpire-candidates',
     'GET /leagues/{leagueId}/umpires',
     'PUT /leagues/{leagueId}/umpires',

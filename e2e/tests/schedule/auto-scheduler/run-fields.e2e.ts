@@ -16,17 +16,17 @@ import {
   stagePaths,
   tapLabel,
   tapText
-} from '../../../rigs/schedule/seasonStages'
+} from '../../../rigs/schedule/divisionStages'
 
 /**
- * Season constraints add a field of a venue nobody has claimed (legacy F6,
+ * Division constraints add a field of a venue nobody has claimed (legacy F6,
  * `src/app/autoSchedulerFixes.e2e.ts`): the picker opens in field mode, the
  * field is added at once with no size step, the run builds and publishes on
  * it alone, and, unchecked, it stays listed with its Remove action when the
  * admin comes back.
  */
 
-const AUTO_SCHEDULER = 'Auto-Scheduler, Fields, season settings and schedules'
+const AUTO_SCHEDULER = 'Auto-Scheduler, Fields, division settings and schedules'
 
 type Web = Parameters<typeof api>[0]
 
@@ -49,8 +49,8 @@ async function unclaimedField(ctx: HarnessContext): Promise<void> {
   const diamond = must(ids.harborDiamond, 'Harbor Diamond')
   const harbor = `Harbor Diamond, ${names.harbor}`
   const fieldOne = `Field 1, ${names.park}`
-  const settingsPath = `/seasons/${encodeURIComponent(ids.season)}/schedule-settings`
-  await visit(paths.season(ids.season))
+  const settingsPath = `/divisions/${encodeURIComponent(ids.division)}/schedule-settings`
+  await visit(paths.division(ids.division))
   await pageHolds(web, 'SELECT FIELDS TO USE')
   await pageHolds(web, fieldOne)
   expect(await labelText(web, harbor)).equals(null)
@@ -89,11 +89,11 @@ async function unclaimedField(ctx: HarnessContext): Promise<void> {
     }
   })
   await web.m.takeScreenshot(ctx.artifact('run-fields-after.png'))
-  // Build the season's schedule, working around its two games on Field 1.
+  // Build the division's schedule, working around its two games on Field 1.
   await visit(paths.scheduler)
   await pageHolds(web, 'Build schedule')
   await tapText(web, 'Build schedule')
-  await pageHolds(web, 'These seasons already have 2 upcoming games')
+  await pageHolds(web, 'These divisions already have 2 upcoming games')
   await tapLabel(web, 'Work around them')
   const previewId = await openedPreview(web)
   await pageHolds(web, 'Publish this option')
@@ -108,14 +108,14 @@ async function unclaimedField(ctx: HarnessContext): Promise<void> {
   expect(planned.every(game => game.fieldId === diamond)).equals(true)
   await tapText(web, 'Publish this option')
   await pageHolds(web, `${planned.length} games scheduled`)
-  // The season's games over the API: the two it had on Field 1, and every
+  // The division's games over the API: the two it had on Field 1, and every
   // new one on Harbor Diamond.
   await ctx.checkpoint('published-on-harbor', {
     readBack: async () => {
       const listed = (
         await api<{
           games: Array<{ id: string; startAt: string; venue: string | null }>
-        }>(web, 'GET', `/seasons/${encodeURIComponent(ids.season)}`)
+        }>(web, 'GET', `/divisions/${encodeURIComponent(ids.division)}`)
       ).games
       const published = await sqlRows(
         ctx,
@@ -148,13 +148,13 @@ async function unclaimedField(ctx: HarnessContext): Promise<void> {
   })
   // Unchecked, the added field stays listed after the admin leaves the
   // screen and comes back, with its Remove action.
-  await visit(paths.season(ids.season))
+  await visit(paths.division(ids.division))
   await pageHolds(web, 'SELECT FIELDS TO USE')
   await tapLabel(web, harbor)
   await unchecked(web, harbor)
   await visit(paths.league)
   await labelled(web, AUTO_SCHEDULER)
-  await visit(paths.season(ids.season))
+  await visit(paths.division(ids.division))
   await pageHolds(web, 'SELECT FIELDS TO USE')
   await pageHolds(web, `${names.harbor} · unclaimed`)
   await labelled(web, `Remove ${harbor} from the list`)
@@ -186,17 +186,17 @@ async function unclaimedField(ctx: HarnessContext): Promise<void> {
 export default defineHarness({
   id: 'schedule/auto-scheduler/run-fields',
   title:
-    "A season's run takes a field of a venue nobody has claimed, builds and publishes on it, and keeps it listed once unchecked",
+    "A division's run takes a field of a venue nobody has claimed, builds and publishes on it, and keeps it listed once unchecked",
   kind: 'e2e',
   covers: [
-    'src/app/screens/ScheduleSeasonScreen.tsx',
+    'src/app/screens/ScheduleDivisionScreen.tsx',
     'src/app/screens/AutoSchedulerScreen.tsx',
     'src/app/screens/SchedulePreviewScreen.tsx',
     'src/server/routes/schedulingSetup.ts',
     'src/server/routes/schedulePreviews.ts'
   ],
   stack: 'isolated',
-  fixtures: ['auto-scheduler-season'],
+  fixtures: ['auto-scheduler-division'],
   exclusive: false,
   surfaces: {
     'web-chromium': { devices: [], browser: { role: 'browser', needs: [] } }

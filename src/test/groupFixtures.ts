@@ -30,12 +30,12 @@ export interface GroupFixture {
   advance: (milliseconds: number) => void
   leagueA: string
   leagueB: string
-  seasonA: string
+  divisionA: string
   playoffs: string
-  seasonB: string
+  divisionB: string
   teamA: string
   teamB: string
-  standaloneSeason: string
+  standaloneDivision: string
   standaloneTeam: string
 }
 
@@ -92,14 +92,14 @@ export async function groupFixture(
       )
     }
     const create = async (
-      kind: 'league' | 'season' | 'team',
+      kind: 'league' | 'division' | 'team',
       name: string,
       userId: number,
-      parent?: { kind: 'league' | 'season'; id: string }
+      parent?: { kind: 'league' | 'division'; id: string }
     ): Promise<string> => {
       const result = await h.request(
         'POST',
-        `/${kind === 'league' ? 'leagues' : kind === 'season' ? 'seasons' : 'teams'}`,
+        `/${kind === 'league' ? 'leagues' : kind === 'division' ? 'divisions' : 'teams'}`,
         {
           name,
           idempotencyKey: `fixture-${++key}`,
@@ -136,27 +136,27 @@ export async function groupFixture(
     }
     const leagueA = await create('league', 'Demo League A', 101)
     const leagueB = await create('league', 'Demo League B', 102)
-    const seasonA = await create('season', 'Demo Regular', 101, {
+    const divisionA = await create('division', 'Demo Regular', 101, {
       kind: 'league',
       id: leagueA
     })
-    const playoffs = await create('season', 'Demo Playoffs', 101, {
+    const playoffs = await create('division', 'Demo Playoffs', 101, {
       kind: 'league',
       id: leagueA
     })
-    const seasonB = await create('season', 'Demo Tournament', 102, {
+    const divisionB = await create('division', 'Demo Tournament', 102, {
       kind: 'league',
       id: leagueB
     })
     const teamA = await create('team', 'Demo Hawks', 101, {
-      kind: 'season',
-      id: seasonA
+      kind: 'division',
+      id: divisionA
     })
     const teamB = await create('team', 'Demo Eagles', 102, {
-      kind: 'season',
-      id: seasonB
+      kind: 'division',
+      id: divisionB
     })
-    const standaloneSeason = await create('season', 'Demo Standalone', 103)
+    const standaloneDivision = await create('division', 'Demo Standalone', 103)
     const standaloneTeam = await create('team', 'Demo Visitors', 103)
     return {
       h,
@@ -166,12 +166,12 @@ export async function groupFixture(
       },
       leagueA,
       leagueB,
-      seasonA,
+      divisionA,
       playoffs,
-      seasonB,
+      divisionB,
       teamA,
       teamB,
-      standaloneSeason,
+      standaloneDivision,
       standaloneTeam
     }
   } catch (error) {

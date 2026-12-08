@@ -44,7 +44,7 @@ describe('games on registry fields', function () {
   const intent = (overrides: Partial<GameIntent> = {}): GameIntent => ({
     homeTeamId: f.teamA,
     awayTeamId: teamC,
-    seasonId: f.seasonA,
+    divisionId: f.divisionA,
     startAt: AT(10),
     endAt: AT(12),
     venue: 'Typed Venue',
@@ -63,7 +63,7 @@ describe('games on registry fields', function () {
       'POST',
       '/game-requests',
       {
-        sender: { kind: 'season', id: f.seasonA },
+        sender: { kind: 'division', id: f.divisionA },
         game: intent(game),
         idempotencyKey: `fields-${++key}`,
         ...extra
@@ -108,14 +108,14 @@ describe('games on registry fields', function () {
       name: 'Demo Comets',
       idempotencyKey: 'fields-team-c',
       locality: demoLocality,
-      parent: { kind: 'season', id: f.seasonA }
+      parent: { kind: 'division', id: f.divisionA }
     })
     teamC = created.id
     for (const id of [f.teamA, teamC])
       await f.h.db
-        .insertInto('season_teams')
-        .values({ season_id: f.seasonA, team_id: id, active: true })
-        .onConflict(oc => oc.columns(['season_id', 'team_id']).doNothing())
+        .insertInto('division_teams')
+        .values({ division_id: f.divisionA, team_id: id, active: true })
+        .onConflict(oc => oc.columns(['division_id', 'team_id']).doNothing())
         .execute()
     await f.h.db
       .insertInto('venues')
@@ -552,7 +552,7 @@ describe('games on registry fields', function () {
     const row = {
       opponent: { teamId: teamC },
       side: 'home',
-      seasonId: f.seasonA,
+      divisionId: f.divisionA,
       startAt: AT(10),
       externalId: { system: 'otherLeague', id: 'field-batch-1' }
     }

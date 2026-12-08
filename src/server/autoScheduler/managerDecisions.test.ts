@@ -110,7 +110,7 @@ describe('manager identity and booking decisions', () => {
                 start_at: start(1),
                 end_at: end(1),
                 field_id: 'old',
-                season_id: 'outside'
+                division_id: 'outside'
               }
             ]
           ],

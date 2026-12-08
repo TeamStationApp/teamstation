@@ -80,8 +80,8 @@ describe('unresolved cutover gates new hierarchy writes while retained routes re
       '/Teams/',
       '/leagues',
       '/Leagues/',
-      '/seasons',
-      '/Seasons/'
+      '/divisions',
+      '/Divisions/'
     ]) {
       const response = await f.h.request(
         'POST',
@@ -107,7 +107,7 @@ describe('unresolved cutover gates new hierarchy writes while retained routes re
             actions: [
               {
                 operation: 'detach',
-                parent: { kind: 'season', id: f.seasonA },
+                parent: { kind: 'division', id: f.divisionA },
                 child: { kind: 'team', id: f.teamA }
               }
             ]
@@ -120,7 +120,7 @@ describe('unresolved cutover gates new hierarchy writes while retained routes re
       (
         await f.h.request(
           'DELETE',
-          `/seasons/${f.seasonB}/memberships/${f.teamA}`,
+          `/divisions/${f.divisionB}/memberships/${f.teamA}`,
           undefined,
           101
         )

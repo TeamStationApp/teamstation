@@ -40,22 +40,22 @@ describe('team route frames', () => {
     expect(opened({ tab: 'info' })).deep.include({ autoPlay: false })
   })
 
-  it('puts season settings under a season’s date-range screen opened by its address', () => {
+  it('puts division settings under a division’s date-range screen opened by its address', () => {
     const route = {
-      name: 'seasonTimeFrame' as const,
-      kind: 'season' as const,
+      name: 'divisionTimeFrame' as const,
+      kind: 'division' as const,
       id: 'sea1'
     }
     const stack = stackFor(route).home!
     expect(stack.at(-1)).deep.equals(route)
     expect(stack.at(-2)).deep.include({
       name: 'groupSettings',
-      kind: 'season',
+      kind: 'division',
       id: 'sea1'
     })
   })
-  it('puts team or season settings under Playing Time Rules opened by its address', () => {
-    for (const kind of ['team', 'season'] as const) {
+  it('puts team or division settings under Playing Time Rules opened by its address', () => {
+    for (const kind of ['team', 'division'] as const) {
       const route = { name: 'playingTimeRules' as const, kind, id: 'g1' }
       const stack = stackFor(route).home!
       expect(stack.at(-1)).deep.equals(route)
@@ -70,7 +70,7 @@ describe('team route frames', () => {
     const saved: unknown[] = []
     let reads = 0
     let own: PlayingTimeRules | null = null
-    const read = (kind: 'team' | 'season'): GroupDetail =>
+    const read = (kind: 'team' | 'division'): GroupDetail =>
       asGroupDetail({
         nonMemberView: false,
         group: {
@@ -79,22 +79,22 @@ describe('team route frames', () => {
           name: kind === 'team' ? 'Demo Hawks' : 'Demo Regular',
           imageUrl: null,
           locality: null,
-          startsOn: kind === 'season' ? '2027-03-01' : null,
-          endsOn: kind === 'season' ? '2027-05-31' : null
+          startsOn: kind === 'division' ? '2027-03-01' : null,
+          endsOn: kind === 'division' ? '2027-05-31' : null
         },
         parents: [],
         children: [],
-        participatingSeasons: [],
+        participatingDivisions: [],
         competingTeams: [],
         games: [],
         staff: [],
         canViewPrivate: false,
         canManage: true,
         playingTimeRules: own,
-        seasonPlayingTimeRules:
+        divisionPlayingTimeRules:
           kind === 'team'
             ? {
-                season: { id: 'sea1', name: 'Demo Regular' },
+                division: { id: 'sea1', name: 'Demo Regular' },
                 rules: {
                   ...DEFAULT_PLAYING_TIME_RULES,
                   defensivePlayingTime: true
@@ -112,13 +112,13 @@ describe('team route frames', () => {
     proto.hasNotifications = async () => false
     proto.group = async ref => {
       reads++
-      return read(ref.kind === 'season' ? 'season' : 'team')
+      return read(ref.kind === 'division' ? 'division' : 'team')
     }
     proto.gameProposals = async () => []
     proto.updateGroup = async (ref, fields) => {
       saved.push([ref, fields])
       own = fields.playingTimeRules ?? null
-      return read(ref.kind === 'season' ? 'season' : 'team').group
+      return read(ref.kind === 'division' ? 'division' : 'team').group
     }
     const settle = async (): Promise<void> => {
       await act(async () => {
@@ -144,7 +144,7 @@ describe('team route frames', () => {
       await settle()
     }
     try {
-      for (const kind of ['team', 'season'] as const) {
+      for (const kind of ['team', 'division'] as const) {
         own = null
         saved.length = 0
         const settings = `/groups/${kind}/canonical/settings`
@@ -164,10 +164,10 @@ describe('team route frames', () => {
           await press('Cancel')
           expect(window.location.pathname).equals(settings)
           expect(top()).includes(`${kind.toUpperCase()} DETAILS`)
-          expect(top()).includes(kind === 'team' ? 'Season rules' : 'Off')
+          expect(top()).includes(kind === 'team' ? 'Division rules' : 'Off')
           await press('Playing Time Rules')
           expect(window.location.pathname).equals(`${settings}/playing-time`)
-          if (kind === 'team') await press('Override season rules')
+          if (kind === 'team') await press('Override division rules')
           else await press('Require Defensive Playing Time')
           const before = reads
           await press('Save')
@@ -186,7 +186,7 @@ describe('team route frames', () => {
           expect(window.location.pathname).equals(settings)
           expect(reads).greaterThan(before)
           expect(top()).includes(
-            kind === 'team' ? 'Overridden for this team' : 'Season rules'
+            kind === 'team' ? 'Overridden for this team' : 'Division rules'
           )
         } finally {
           await act(async () => {
@@ -298,7 +298,7 @@ describe('team settings browser history', () => {
       },
       parents: [],
       children: [],
-      participatingSeasons: [],
+      participatingDivisions: [],
       competingTeams: [],
       games: [],
       staff: [],
@@ -412,7 +412,7 @@ describe('team settings browser history', () => {
       },
       parents: [],
       children: [],
-      participatingSeasons: [],
+      participatingDivisions: [],
       competingTeams: [],
       games: [],
       staff: [],
@@ -523,7 +523,7 @@ describe("team settings' Create Player", () => {
       },
       parents: [],
       children: [],
-      participatingSeasons: [],
+      participatingDivisions: [],
       competingTeams: [],
       games: [],
       staff: [],
@@ -740,7 +740,7 @@ describe('a person’s profile, through the app', () => {
       },
       parents: [],
       children: [],
-      participatingSeasons: [],
+      participatingDivisions: [],
       competingTeams: [],
       games: [],
       staff: [],
@@ -912,7 +912,7 @@ describe('roles given by somebody else, through the app', () => {
   })
 })
 
-describe('a season’s and a league’s People tab, however the page is opened', () => {
+describe('a division’s and a league’s People tab, however the page is opened', () => {
   // The Shell reads the account's chat age on mount: confirmed here.
   confirmedChatAgeHooks()
   const people = [
@@ -930,21 +930,21 @@ describe('a season’s and a league’s People tab, however the page is opened',
     })
   ]
   const detailOf = (
-    kind: 'season' | 'league',
+    kind: 'division' | 'league',
     canSeePeople: boolean
   ): ReturnType<typeof asGroupDetail> =>
     asGroupDetail({
       nonMemberView: false,
       group: {
         kind,
-        id: kind === 'season' ? 'sea_spring' : 'lea_demo',
-        name: kind === 'season' ? 'Demo Regular' : 'Demo League',
+        id: kind === 'division' ? 'sea_spring' : 'lea_demo',
+        name: kind === 'division' ? 'Demo Regular' : 'Demo League',
         imageUrl: null,
         locality: null
       },
       parents: [],
       children: [],
-      participatingSeasons: [],
+      participatingDivisions: [],
       competingTeams: [],
       games: [],
       staff: [],
@@ -958,7 +958,7 @@ describe('a season’s and a league’s People tab, however the page is opened',
   async function open(
     path: string,
     canSeePeople: boolean,
-    /** The member manages the season, and may change its settings. */
+    /** The member manages the division, and may change its settings. */
     manage = false
   ): Promise<{ tabs: string[]; asked: unknown[]; done: () => Promise<void> }> {
     const proto = TeamStationClient.prototype
@@ -972,7 +972,7 @@ describe('a season’s and a league’s People tab, however the page is opened',
       })
     proto.myRoles = async () => ({ teams: {}, guardianOf: [] })
     proto.hasNotifications = async () => false
-    proto.seasons = async () => [
+    proto.divisions = async () => [
       {
         id: 'sea_spring',
         leagueId: null,
@@ -990,7 +990,7 @@ describe('a season’s and a league’s People tab, however the page is opened',
     proto.group = async ref => {
       asked.push(['group', ref.kind, ref.id])
       const detail = detailOf(
-        ref.kind === 'league' ? 'league' : 'season',
+        ref.kind === 'league' ? 'league' : 'division',
         canSeePeople
       )
       return manage ? { ...detail, canManage: true } : detail
@@ -1002,11 +1002,11 @@ describe('a season’s and a league’s People tab, however the page is opened',
       asked.push(['update', ref.kind, ref.id, fields])
       return {}
     }) as unknown as typeof proto.updateGroup
-    proto.seasonGamesPage = async (_id, query) => pageOfGames([], query)
-    proto.seasonTeams = async () => []
+    proto.divisionGamesPage = async (_id, query) => pageOfGames([], query)
+    proto.divisionTeams = async () => []
     proto.standings = async () => []
-    proto.seasonStats = async seasonId => ({
-      seasonId,
+    proto.divisionStats = async divisionId => ({
+      divisionId,
       batting: [],
       pitching: []
     })
@@ -1042,9 +1042,9 @@ describe('a season’s and a league’s People tab, however the page is opened',
     }
   }
 
-  it('opens a season’s date range at its address, saves to season settings, and opens it again from the Time frame row', async () => {
+  it('opens a division’s date range at its address, saves to division settings, and opens it again from the Time frame row', async () => {
     const opened = await open(
-      '/groups/season/sea_spring/settings/time-frame',
+      '/groups/division/sea_spring/settings/time-frame',
       true,
       true
     )
@@ -1061,7 +1061,7 @@ describe('a season’s and a league’s People tab, however the page is opened',
     try {
       expect(document.body.textContent).includes('Set date range')
       const year = new Date().getFullYear()
-      // Season settings, kept beneath the date range it opened.
+      // Division settings, kept beneath the date range it opened.
       const kept = [
         ...document.querySelectorAll<HTMLElement>(
           '[data-scene-role="covered"] [role="button"]'
@@ -1078,7 +1078,7 @@ describe('a season’s and a league’s People tab, however the page is opened',
       })
       expect(opened.asked).deep.include([
         'update',
-        'season',
+        'division',
         'sea_spring',
         {
           label: `Spring ${year}`,
@@ -1087,7 +1087,7 @@ describe('a season’s and a league’s People tab, however the page is opened',
         }
       ])
       expect(window.location.pathname).equals(
-        '/groups/season/sea_spring/settings'
+        '/groups/division/sea_spring/settings'
       )
       const row = [
         ...document.querySelectorAll<HTMLElement>('[role="button"]')
@@ -1099,37 +1099,41 @@ describe('a season’s and a league’s People tab, however the page is opened',
         await new Promise(resolve => setTimeout(resolve, 50))
       })
       expect(window.location.pathname).equals(
-        '/groups/season/sea_spring/settings/time-frame'
+        '/groups/division/sea_spring/settings/time-frame'
       )
     } finally {
       await opened.done()
     }
   })
 
-  it('shows the season’s People at its own address, as Home opens it, for whoever the server lets read them', async () => {
-    const seen = await open('/seasons/sea_spring?tab=people', true)
+  it('shows the division’s People at its own address, as Home opens it, for whoever the server lets read them', async () => {
+    const seen = await open('/divisions/sea_spring?tab=people', true)
     try {
       expect(seen.tabs).includes('People')
-      expect(seen.asked).deep.include(['group', 'season', 'sea_spring'])
+      expect(seen.asked).deep.include(['group', 'division', 'sea_spring'])
       // The address asked for People, and People is what opened.
-      expect(seen.asked).deep.include(['people', 'season', 'sea_spring'])
+      expect(seen.asked).deep.include(['people', 'division', 'sea_spring'])
       expect(document.body.textContent).includes('Pat N')
       expect(window.location.search).includes('tab=people')
     } finally {
       await seen.done()
     }
-    const unseen = await open('/seasons/sea_spring?tab=people', false)
+    const unseen = await open('/divisions/sea_spring?tab=people', false)
     try {
       expect(unseen.tabs).not.includes('People')
-      expect(unseen.asked).not.deep.include(['people', 'season', 'sea_spring'])
+      expect(unseen.asked).not.deep.include([
+        'people',
+        'division',
+        'sea_spring'
+      ])
       expect(window.location.search).not.includes('tab=people')
     } finally {
       await unseen.done()
     }
   })
 
-  it('shows the same tab on the season’s group page', async () => {
-    const seen = await open('/groups/season/sea_spring', true)
+  it('shows the same tab on the division’s group page', async () => {
+    const seen = await open('/groups/division/sea_spring', true)
     try {
       expect(seen.tabs).includes('People')
     } finally {
@@ -1148,7 +1152,7 @@ describe('a season’s and a league’s People tab, however the page is opened',
       }
       const unseen = await open(path, false)
       try {
-        expect(unseen.tabs, path).includes('Seasons')
+        expect(unseen.tabs, path).includes('Divisions')
         expect(unseen.tabs, path).not.includes('People')
       } finally {
         await unseen.done()
@@ -1170,7 +1174,7 @@ describe('a people section’s adds, through the app', () => {
     },
     parents: [],
     children: [],
-    participatingSeasons: [],
+    participatingDivisions: [],
     competingTeams: [],
     games: [],
     staff: [],

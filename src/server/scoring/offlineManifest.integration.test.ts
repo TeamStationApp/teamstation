@@ -30,7 +30,7 @@ describe('the games a phone keeps to score with no signal', function () {
   const now = (): number => f.clock.now().getTime()
   async function grant(
     gumbo: number,
-    scopeType: 'team' | 'season' | 'league',
+    scopeType: 'team' | 'division' | 'league',
     scopeId: string,
     role: 'scorekeeper' | 'admin' | 'coach' = 'scorekeeper'
   ): Promise<void> {
@@ -103,16 +103,16 @@ describe('the games a phone keeps to score with no signal', function () {
     expect(empty).deep.include({ games: [], nextBoundary: null })
   })
 
-  it('takes the soonest three across every team a scorekeeper role reaches, team, season or league, either side, ties by id', async () => {
+  it('takes the soonest three across every team a scorekeeper role reaches, team, division or league, either side, ties by id', async () => {
     const away = await team('Away')
     await grant(104, 'team', f.teamA)
-    await grant(104, 'season', f.seasonB) // reaches teamB
+    await grant(104, 'division', f.divisionB) // reaches teamB
     const third = await game(away, f.teamB, 30, { id: 'game_c' })
     const second = await game(f.teamA, away, 20, { id: 'game_b' })
     const tie = await game(away, f.teamA, 20, { id: 'game_a' })
     const fourth = await game(f.teamA, f.teamB, 50) // left out for 104
     expect(await chosen(104)).deep.equals([tie, second, third])
-    // A league's role reaches its season's teams.
+    // A league's role reaches its division's teams.
     await grant(106, 'league', f.leagueA)
     expect(await chosen(106)).deep.equals([tie, second, fourth])
     // An administrator who was also given the role keeps games.

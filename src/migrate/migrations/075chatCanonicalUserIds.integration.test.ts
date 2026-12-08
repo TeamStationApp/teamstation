@@ -54,6 +54,12 @@ const chatNames = new Set([
   '128chatHiddenHistory'
 ])
 
+/**
+ * Every migration up to 133. 134 renames the season tables, which the chat
+ * migrations and the bridge's trigger inventory name.
+ */
+const beforeDivisions = migrations.filter(m => m.name < '134')
+
 async function scratch(
   label: string,
   run: (pool: Pool) => Promise<void>
@@ -113,6 +119,15 @@ async function history(pool: Pool): Promise<void> {
     where attrelid='users'::regclass and attname='id'`)
   ).rows[0].canonical
   const ids = text ? [member, peer, third] : [42, 7, 9]
+  // The legacy cases write before 134 renamed the season tables.
+  const renamed = (
+    await pool.query<{
+      renamed: boolean
+    }>(`select to_regclass('divisions') is not null as renamed`)
+  ).rows[0].renamed
+  const [divisions, divisionTeams, divisionMembers, divisionId] = renamed
+    ? ['divisions', 'division_teams', 'division_members', 'division_id']
+    : ['seasons', 'season_teams', 'season_members', 'season_id']
   for (const [index, name] of [
     'Hank Aaron',
     'Babe Ruth',
@@ -131,9 +146,9 @@ async function history(pool: Pool): Promise<void> {
       ]
     )
   await pool.query(`insert into leagues(id,name) values('lea_ids','Test League');
-    insert into seasons(id,league_id,name,year,starts_on,ends_on) values('sea_ids','lea_ids','Test Season',2027,'2027-03-01','2027-05-31');
+    insert into ${divisions}(id,league_id,name,year,starts_on,ends_on) values('sea_ids','lea_ids','Test Division',2027,'2027-03-01','2027-05-31');
     insert into teams(id,name,league_id) values('tem_ids','Test Team','lea_ids'),('tem_other','Other Team','lea_ids');
-    insert into season_teams(season_id,team_id) values('sea_ids','tem_ids');`)
+    insert into ${divisionTeams}(${divisionId},team_id) values('sea_ids','tem_ids');`)
   await pool.query(
     `insert into memberships(id,user_id,team_id,is_player) values('mem_ids',$1,'tem_ids',true);
     `,
@@ -144,7 +159,7 @@ async function history(pool: Pool): Promise<void> {
     [ids[0]]
   )
   await pool.query(
-    `insert into season_members(id,user_id,season_id) values('sem_ids',$1,'sea_ids')`,
+    `insert into ${divisionMembers}(id,user_id,${divisionId}) values('sem_ids',$1,'sea_ids')`,
     [ids[0]]
   )
   await pool.query(
@@ -452,6 +467,20 @@ async function sameTriggers(
   }
 }
 
+/**
+ * Migrates to the end, comparing the bridged triggers where the chat
+ * migrations left them: 134 then re-creates the season one on its division
+ * table, under its new name and in the default mode.
+ */
+async function restoreThenMigrate(
+  pool: Pool,
+  before: Awaited<ReturnType<typeof triggerState>>
+): Promise<void> {
+  await migrateUp(pool, beforeDivisions)
+  await sameTriggers(pool, before)
+  await migrateUp(pool, migrations)
+}
+
 /** Changing and unchanged writes exercise every restored condition and both follow directions. */
 async function triggerEffects(pool: Pool): Promise<void> {
   const change = async (
@@ -482,9 +511,9 @@ async function triggerEffects(pool: Pool): Promise<void> {
       ['team:tem_ids', ...users]
     ],
     [
-      `update season_members set user_id=$1 where id='sem_ids'`,
+      `update division_members set user_id=$1 where id='sem_ids'`,
       [third],
-      ['season:sea_ids']
+      ['division:sea_ids']
     ],
     [
       `update league_members set user_id=$1 where id='lem_ids'`,
@@ -618,13 +647,12 @@ describe('chat canonical identity database integration', function () {
       await history(pool)
       const before = await opaque(pool)
       const triggers = await triggerState(pool)
-      await migrateUp(pool, migrations)
+      await restoreThenMigrate(pool, triggers)
       const { rows } =
         await pool.query(`select data_type from information_schema.columns
         where table_name='chat_user_keys' and column_name='user_id'`)
       expect(rows).deep.equals([{ data_type: 'text' }])
       expect(await opaque(pool)).deep.equals(before)
-      await sameTriggers(pool, triggers)
       await assertFinal(pool)
       await fails(
         pool.query(
@@ -642,9 +670,10 @@ describe('chat canonical identity database integration', function () {
 
   it('installs chat over current master already through canonical IDs and sync migrations', async () => {
     await scratch('master', async pool => {
+      // Chat shipped before 134, which renames the tables it names.
       await migrateUp(
         pool,
-        migrations.filter(m => !chatNames.has(m.name))
+        beforeDivisions.filter(m => !chatNames.has(m.name))
       )
       await migrateUp(pool, migrations)
       const { rows } =
@@ -712,9 +741,8 @@ describe('chat canonical identity database integration', function () {
         ).rows[0].n
       ).equals(12)
       expect(await triggerState(pool)).length(0)
-      await migrateUp(pool, migrations)
+      await restoreThenMigrate(pool, triggers)
       expect(await opaque(pool)).deep.equals(before)
-      await sameTriggers(pool, triggers)
       await assertFinal(pool)
       expect(await finalSchema(pool)).deep.equals(expectedSchema)
       await triggerEffects(pool)
@@ -733,8 +761,7 @@ describe('chat canonical identity database integration', function () {
           `alter table ${trigger.table_name} ${['enable', 'disable', 'enable replica', 'enable always'][index % 4]} trigger ${trigger.name}`
         )
       const before = await triggerState(pool)
-      await migrateUp(pool, migrations)
-      await sameTriggers(pool, before)
+      await restoreThenMigrate(pool, before)
       await assertFinal(pool)
     })
   })
@@ -758,8 +785,7 @@ describe('chat canonical identity database integration', function () {
       expect((await triggerState(pool))[0].definition).not.equals(
         before[0].definition
       )
-      await migrateUp(pool, migrations)
-      await sameTriggers(pool, before)
+      await restoreThenMigrate(pool, before)
       await assertFinal(pool)
     })
   })

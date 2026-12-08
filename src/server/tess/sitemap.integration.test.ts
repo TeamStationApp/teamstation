@@ -25,7 +25,7 @@ import {
  */
 const ROOT = resolve(__dirname, '../../..')
 const ROUTES_FILE = 'src/app/navigation/routes.ts'
-const SEASON_FILE = 'src/app/screens/SeasonPresentation.tsx'
+const DIVISION_FILE = 'src/app/screens/DivisionPresentation.tsx'
 
 function source(path: string): string {
   return readFileSync(join(ROOT, path), 'utf8')
@@ -72,9 +72,11 @@ describe('Tess sitemap', function () {
     )
   })
 
-  it('lists a season’s date-range screen as a settings page, with its seasons', function () {
-    const page = sitemap.routes.find(route => route.name === 'seasonTimeFrame')
-    expect(page?.path).equals('/groups/season/:id/settings/time-frame')
+  it('lists a division’s date-range screen as a settings page, with its divisions', function () {
+    const page = sitemap.routes.find(
+      route => route.name === 'divisionTimeFrame'
+    )
+    expect(page?.path).equals('/groups/division/:id/settings/time-frame')
     expect(page?.settings).to.include.members([
       'Set date range',
       'Winter',
@@ -84,7 +86,7 @@ describe('Tess sitemap', function () {
       'Custom',
       'Save'
     ])
-    // Its picker left season settings with it.
+    // Its picker left division settings with it.
     expect(
       sitemap.routes.find(route => route.name === 'groupSettings')?.settings
     ).not.include('Use this range')
@@ -144,7 +146,7 @@ describe('Tess sitemap', function () {
       expect(route.path, route.name).not.include('zzz')
     }
     expect(routeOf(sitemap, 'umpireRequirementEdit').path).equals(
-      '/groups/league/:id/umpire-requirements/edit?seasons=:seasonIds'
+      '/groups/league/:id/umpire-requirements/edit?divisions=:divisionIds'
     )
     expect(routeOf(sitemap, 'leagueUmpires').path).equals(
       '/groups/league/:id/umpires'
@@ -207,8 +209,8 @@ describe('Tess sitemap', function () {
       }
   })
 
-  it('places the season tabs, its people and its when filters', function () {
-    const tabs = routeOf(sitemap, 'season').tabs
+  it('places the division tabs, its people and its when filters', function () {
+    const tabs = routeOf(sitemap, 'division').tabs
     expect(
       tabs.filter(tab => tab.param === 'tab').map(tab => tab.id)
     ).deep.equals([
@@ -224,27 +226,27 @@ describe('Tess sitemap', function () {
       param: 'tab',
       id: 'people',
       label: 'People',
-      path: '/seasons/:seasonId?tab=people'
+      path: '/divisions/:divisionId?tab=people'
     })
     expect(
       tabs.filter(tab => tab.param === 'when').map(tab => [tab.id, tab.path])
     ).deep.equals([
-      ['past', '/seasons/:seasonId'],
-      ['upcoming', '/seasons/:seasonId?when=upcoming'],
-      ['all', '/seasons/:seasonId?when=all']
+      ['past', '/divisions/:divisionId'],
+      ['upcoming', '/divisions/:divisionId?when=upcoming'],
+      ['all', '/divisions/:divisionId?when=all']
     ])
   })
 
-  it("reads the season's people tab from PEOPLE_TAB", function () {
-    const text = source(SEASON_FILE)
+  it("reads the division's people tab from PEOPLE_TAB", function () {
+    const text = source(DIVISION_FILE)
     const renamed = text.replace(
       "const PEOPLE_TAB = { id: 'people' as const, label: 'People' }",
       "const PEOPLE_TAB = { id: 'people' as const, label: 'Everybody' }"
     )
     expect(renamed).not.equal(text)
-    const changed = generateSitemap({ sources: { [SEASON_FILE]: renamed } })
+    const changed = generateSitemap({ sources: { [DIVISION_FILE]: renamed } })
     expect(
-      routeOf(changed, 'season').tabs.find(tab => tab.id === 'people')?.label
+      routeOf(changed, 'division').tabs.find(tab => tab.id === 'people')?.label
     ).equals('Everybody')
   })
 

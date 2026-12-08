@@ -411,7 +411,7 @@ describe('chat messages, deletes, read cursors and reports (U8)', function () {
       expect((await post('B', members, envelope(0))).status).equals(400)
     })
 
-    it('lets only season staff post in Announcements, and anybody react', async function () {
+    it('lets only division staff post in Announcements, and anybody react', async function () {
       held.S = await devices.enrol('S')
       const announcements = await chatId(
         'S',
@@ -991,7 +991,7 @@ describe('chat messages, deletes, read cursors and reports (U8)', function () {
       const fixtureNow = fixture.now
       fixture.now = new Date(Date.now() - 60_000)
       try {
-        // X plays for Eagles in P's season, born 44 months before P: a peer,
+        // X plays for Eagles in P's division, born 44 months before P: a peer,
         // and an adult.
         const p = await db
           .selectFrom('users')

@@ -34,7 +34,7 @@ function fixture(): { client: TeamStationClient; game: GameDetail } {
     awayTeamId: 'away',
     homeTeamName: 'Owls',
     awayTeamName: 'Eagles',
-    seasonId: null,
+    divisionId: null,
     startAt: '2027-04-10T18:00:00Z',
     endAt: '2027-04-10T20:00:00Z',
     venue: null,
@@ -63,7 +63,7 @@ function fixture(): { client: TeamStationClient; game: GameDetail } {
     game: {
       homeTeamId: 'home',
       awayTeamId: 'away',
-      seasonId: null,
+      divisionId: null,
       startAt: game.startAt!,
       venue: null,
       outsideTournament: null,

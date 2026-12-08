@@ -24,7 +24,7 @@ function replies(userIds: string[]): QueryStep[] {
       [
         {
           user_id: 'admin',
-          scope_type: 'season',
+          scope_type: 'division',
           scope_id: 's',
           role: 'admin'
         },
@@ -32,7 +32,7 @@ function replies(userIds: string[]): QueryStep[] {
       ].filter(row => userIds.includes(row.user_id))
     ],
     ['from "memberships"', []],
-    ['permission_parents', [{ season_id: 's', team_id: 't' }]]
+    ['permission_parents', [{ division_id: 's', team_id: 't' }]]
   ]
 }
 
@@ -187,7 +187,7 @@ describe('inherited administrator capabilities', () => {
       async db => {
         const rights = await scheduleRights(db, 'admin', false)
         expect(mayScheduleIn(rights, 't', null)).equals(true)
-        // Inherited team administration reaches every season the team plays in.
+        // Inherited team administration reaches every division the team plays in.
         expect(mayScheduleIn(rights, 't', 'elsewhere')).equals(true)
         expect(mayScheduleIn(rights, 'other', null)).equals(false)
         expect(mayScheduleIn(rights, 'other', 's')).equals(true)

@@ -82,17 +82,17 @@ export const enUs = {
   // Home
   home_title: 'TeamStation',
   home_your_teams: 'Your teams',
-  home_seasons: 'Seasons',
+  home_divisions: 'Divisions',
   home_nothing_yet:
-    'You do not have access to anything yet. When somebody adds you to a team or a season, it will appear here.',
+    'You do not have access to anything yet. When somebody adds you to a team or a division, it will appear here.',
 
-  // Seasons
-  season_schedule: 'Schedule',
-  season_teams: 'Teams',
-  season_standings: 'Standings',
-  season_no_games: 'No games yet.',
-  season_counts: '%s teams · %s games · %s videos',
-  season_no_video: 'no video',
+  // Divisions
+  division_schedule: 'Schedule',
+  division_teams: 'Teams',
+  division_standings: 'Standings',
+  division_no_games: 'No games yet.',
+  division_counts: '%s teams · %s games · %s videos',
+  division_no_video: 'no video',
 
   // Teams
   teams_title: 'Teams',
@@ -107,10 +107,10 @@ export const enUs = {
   roster_family: 'Family members',
   roster_spectators: 'Spectators',
   roster_followers: 'Followers',
-  // The pill on somebody given their place from above: `Season coach`, and
-  // for a member of the season or league, `Season spectator`.
+  // The pill on somebody given their place from above: `Division coach`, and
+  // for a member of the division or league, `Division spectator`.
   roster_inherited_pill: '%1$s %2$s',
-  roster_level_season: 'Season',
+  roster_level_division: 'Division',
   roster_level_league: 'League',
   roster_role_member: 'spectator',
   roster_role_admin: 'admin',
@@ -361,15 +361,15 @@ export const enUs = {
   player_filter_clear: 'Show every game',
   player_filter_title: 'Which games?',
   player_filter_career: 'Career',
-  player_filter_career_detail: 'Every game, every team, every season.',
-  player_filter_by_season: 'By season',
+  player_filter_career_detail: 'Every game, every team, every division.',
+  player_filter_by_division: 'By division',
   player_filter_by_team: 'By team',
   player_filter_by_year: 'By year',
   player_filter_apply: 'Show these',
   player_filter_cancel: 'Cancel',
   /** `12 games · Spring 2026` under the heading. */
   player_stats_scope: '%s \u00b7 %s',
-  /** What a filter narrows to when the season or team is no longer known. */
+  /** What a filter narrows to when the division or team is no longer known. */
   player_filter_unknown: 'a filter that no longer exists',
   player_games: '%s games',
   player_one_game: '1 game',
@@ -433,18 +433,18 @@ export const enUs = {
   setting_stepper_decrease: 'Decrease %s',
   setting_stepper_increase: 'Increase %s',
   setting_stepper_value: '%s: %s',
-  // Playing Time Rules: a season's or a team's, from a row on its settings
+  // Playing Time Rules: a division's or a team's, from a row on its settings
   playing_time_title: 'Playing Time Rules',
-  playing_time_subtitle_season:
-    'Configures the playing time rules for this season.',
+  playing_time_subtitle_division:
+    'Configures the playing time rules for this division.',
   playing_time_subtitle_team:
     'Configures the playing time rules for this team.',
   playing_time_future_games: 'Changes apply to future games.',
-  playing_time_row_season: 'Season rules',
+  playing_time_row_division: 'Division rules',
   playing_time_row_overridden: 'Overridden for this team',
   playing_time_row_team: 'Team rules',
   playing_time_row_off: 'Off',
-  playing_time_override: 'Override season rules',
+  playing_time_override: 'Override division rules',
   playing_time_following: 'Following %s',
   playing_time_save: 'Save',
   playing_time_turn_off: 'Turn Off Playing Time Rules',
@@ -799,7 +799,7 @@ export const enUs = {
   chat_core_rest_works: 'Everything else in TeamStation works as usual.',
   chat_empty: 'You are in no chats yet.',
   chat_empty_detail:
-    'Your team, season, league and direct conversations appear here.',
+    'Your team, division, league and direct conversations appear here.',
   chat_direct: 'Direct messages',
   chat_unread_label: '%s unread',
   chat_locked_badge: 'Locked',
@@ -825,7 +825,7 @@ export const enUs = {
   chat_earlier_lost: 'Earlier messages can’t be opened',
   chat_unverified: 'Membership record could not be verified',
   chat_closed_notice: 'This chat is closed. You can read it, but not post.',
-  chat_read_only: 'Only season staff post here. You can react.',
+  chat_read_only: 'Only division staff post here. You can react.',
   chat_load_earlier: 'Load earlier messages',
   chat_composer: 'Message',
   chat_composer_locked: 'Waiting for history to unlock…',
@@ -1016,7 +1016,7 @@ export const enUs = {
   umpire_sort_by_named: 'Sort by %1$s, %2$s',
   umpire_sort_then_named: 'Then by %1$s, %2$s',
   umpire_sort_date: 'Date',
-  umpire_sort_season: 'Season',
+  umpire_sort_division: 'Division',
   umpire_sort_certification: 'Certification',
   umpire_sort_oldest: 'oldest to newest',
   umpire_sort_newest: 'newest to oldest',
@@ -1025,23 +1025,23 @@ export const enUs = {
   umpire_sort_league_first: 'league order, first to last',
   umpire_sort_league_last: 'league order, last to first',
   umpire_sort_wheel_league_first: 'league order',
-  umpire_sort_wheel_league_last: 'league reversed',
+  umpire_sort_wheel_league_last: 'reverse order',
   umpire_sort_remove: 'Remove sort',
   umpire_sort_title_first: 'Sort by',
   umpire_sort_title_second: 'Then by',
   umpire_sort_done: 'Done',
   umpire_save_sort: 'Save sort',
   umpire_save_sort_named: 'Save this sort as the league default',
-  umpire_season_priority_sort: 'Sort',
-  umpire_season_priority_sort_named: 'Sort seasons',
-  umpire_season_priority_cancel: 'Cancel',
-  umpire_season_priority_cancel_named: 'Cancel sorting seasons',
-  umpire_season_priority_save: 'Save',
-  umpire_season_priority_save_named: 'Save the season order',
-  umpire_season_priority_drag_named: 'Drag %s',
-  umpire_season_priority_move_named: 'Reorder %s',
-  umpire_season_priority_row: 'draggable season row',
-  umpire_season_priority_insertion: 'Season insertion point',
+  umpire_division_priority_sort: 'Sort',
+  umpire_division_priority_sort_named: 'Sort divisions',
+  umpire_division_priority_cancel: 'Cancel',
+  umpire_division_priority_cancel_named: 'Cancel sorting divisions',
+  umpire_division_priority_save: 'Save',
+  umpire_division_priority_save_named: 'Save the division order',
+  umpire_division_priority_drag_named: 'Drag %s',
+  umpire_division_priority_move_named: 'Reorder %s',
+  umpire_division_priority_row: 'draggable division row',
+  umpire_division_priority_insertion: 'Division insertion point',
   umpire_send_me_notifications: 'Send me notifications',
   umpire_send_me_notifications_detail:
     'Receive in-app and push notifications for updates to the umpire schedule',
@@ -1077,7 +1077,7 @@ export const enUs = {
   stats_title: 'Stats',
   game_pitching: 'Pitching',
   stats_player: 'Player',
-  stats_season: 'Season',
+  stats_division: 'Division',
   stats_career: 'Career',
   stats_plate_appearances: 'PA',
   stats_at_bats: 'AB',
@@ -1156,7 +1156,7 @@ export const enUs = {
   role_title: 'Roles for %s',
   role_scope: 'At %s, and everything inside it.',
   role_team_admin: 'Team admin',
-  role_season_admin: 'Season admin',
+  role_division_admin: 'Division admin',
   role_league_admin: 'League admin',
   role_admin_detail:
     'Can invite people to %s, remove them, and change what everybody here is.',
@@ -1184,13 +1184,13 @@ export const enUs = {
   role_save: 'Save',
   role_cancel: 'Cancel',
 
-  // A person's profile, opened from a team's, season's or league's people
+  // A person's profile, opened from a team's, division's or league's people
   profile_context_team: 'Team \u00b7 %s',
-  profile_context_season: 'Season \u00b7 %s',
+  profile_context_division: 'Division \u00b7 %s',
   profile_context_league: 'League \u00b7 %s',
   profile_guardian_of: 'Parent/Guardian of',
   profile_team_roles: 'Team roles',
-  profile_season_roles: 'Season roles',
+  profile_division_roles: 'Division roles',
   profile_league_roles: 'League roles',
   profile_level_note: 'Change these on %s\u2019s page.',
   profile_no_sign_in:
@@ -1260,7 +1260,7 @@ export const enUs = {
   join_dead: 'Invalid invite link',
   join_title: 'You have been invited',
   join_scope_team: 'You are invited to watch %s',
-  join_scope_season: 'You are invited to watch the whole %s season',
+  join_scope_division: 'You are invited to watch the whole %s division',
   join_scope_league: 'You are invited to watch everything in %s',
   join_name: 'Your name',
   join_name_placeholder: 'Alex Rivera',

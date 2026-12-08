@@ -10,6 +10,7 @@ import {
   columnValue,
   contentOf,
   datesOnScreen,
+  divisionOrder,
   dragStep,
   flatten,
   footerHeight,
@@ -35,7 +36,6 @@ import {
   rowsOf,
   scaleOf,
   screenOf,
-  seasonOrder,
   sectionPill,
   statsPill,
   tallestRow,
@@ -432,12 +432,12 @@ describe('longListsLogic', function () {
     expect(datesOnScreen(nodes)).equals(1)
   })
 
-  it('reads the umpire sort, the grips and the seasons’ order', function () {
+  it('reads the umpire sort, the grips and the divisions’ order', function () {
     expect(
       readsCertification([{ text: 'Certification', bounds: box(0, 0, 1, 1) }])
     ).equals(true)
     expect(
-      readsCertification([{ text: 'Season', bounds: box(0, 0, 1, 1) }])
+      readsCertification([{ text: 'Division', bounds: box(0, 0, 1, 1) }])
     ).equals(false)
     const nodes: ViewNode[] = [
       { text: 'Drag Demo Regular', bounds: box(0, 300, 1, 1) },
@@ -451,7 +451,7 @@ describe('longListsLogic', function () {
       'Drag Demo Regular',
       'Drag Demo Playoffs'
     ])
-    expect(seasonOrder(nodes)).deep.equals(['Demo Playoffs', 'Demo Regular'])
+    expect(divisionOrder(nodes)).deep.equals(['Demo Playoffs', 'Demo Regular'])
     expect(gripOf(nodes, 'Demo Playoffs')?.bounds?.y).equals(200)
     // An Android tree: the row is one node, its grip a drawn ≡ inside it.
     const android: ViewNode[] = [
@@ -470,12 +470,12 @@ describe('longListsLogic', function () {
       grips([{ text: 'Demo Regular', bounds: box(0, 1, 1, 1) }])
     ).deep.equals([])
     expect(
-      seasonOrder([
+      divisionOrder([
         { text: 'Demo Regular', bounds: box(0, 100, 1, 1) },
         { text: 'Demo Playoffs', bounds: box(0, 200, 1, 1) }
       ])
     ).deep.equals(['Demo Regular', 'Demo Playoffs'])
-    expect(() => seasonOrder([])).throws('No two seasons')
+    expect(() => divisionOrder([])).throws('No two divisions')
   })
 
   it('places cells on rows and the screen, and finds the reader’s row', function () {

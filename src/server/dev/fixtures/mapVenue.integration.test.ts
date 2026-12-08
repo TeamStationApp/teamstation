@@ -103,7 +103,7 @@ describe('map-venue world', function () {
         .selectAll()
         .where('id', '=', world.ids.game)
         .executeTakeFirstOrThrow()
-      expect(game.season_id).equals(world.ids.season)
+      expect(game.division_id).equals(world.ids.division)
       expect([game.home_team_id, game.away_team_id]).deep.equals([
         world.ids.homeTeam,
         world.ids.awayTeam
@@ -131,7 +131,7 @@ describe('map-venue world', function () {
 
     const [first, second] = worlds
     expect(second.accounts.owner.userId).not.equals(first.accounts.owner.userId)
-    for (const id of ['league', 'season', 'homeTeam', 'awayTeam', 'venue'])
+    for (const id of ['league', 'division', 'homeTeam', 'awayTeam', 'venue'])
       expect(second.ids[id], id).not.equals(first.ids[id])
 
     expect(await refuseRealAddresses(the(), MAILBOX)).to.be.an('array')

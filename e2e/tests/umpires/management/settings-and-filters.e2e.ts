@@ -37,15 +37,15 @@ import {
 /**
  * The umpire settings and filters, measured (E1–E6): the Umpire Management
  * section last and spaced as the others, its rows disabled and muted while
- * management is off; the level editor's rows, targets and hints; a season's
+ * management is off; the level editor's rows, targets and hints; a division's
  * 48-point checkbox by tap, Space and Enter, and requirements saved for two
- * seasons; the schedule's fixed columns and pills at every width; the
+ * divisions; the schedule's fixed columns and pills at every width; the
  * filter sheet's days, levels and times at 320 and 390 points, with Cancel,
  * Clear, Apply and history; and the schedule after the levels are removed.
  */
 
 const LONG_PLAYOFFS =
-  'Demo Playoffs with a long regional tournament season name'
+  'Demo Playoffs with a long regional tournament division name'
 const LONG_AAA = 'AAA advanced certification for regional tournament games'
 const DAYS = [
   'Monday',
@@ -65,7 +65,7 @@ async function begin(
   const sql = stackSql(ctx)
   await update(
     sql,
-    'seasons',
+    'divisions',
     {
       starts_on: moved(world, '2027-03-02'),
       ends_on: moved(world, '2027-06-30'),
@@ -91,7 +91,7 @@ const disabled = async (
 export default defineHarness({
   id: 'umpires/management/settings-and-filters',
   title:
-    'The umpire settings, level editor, season selection, schedule columns and filter sheet keep their measured layout',
+    'The umpire settings, level editor, division selection, schedule columns and filter sheet keep their measured layout',
   kind: 'e2e',
   covers: [
     'src/app/umpires/UmpireSettingsCard.tsx',
@@ -162,7 +162,7 @@ export default defineHarness({
       )
       for (const label of [
         'Manage Umpire Levels',
-        'Set Season Requirements',
+        'Set Division Requirements',
         'Manage Umpires',
         'Umpire schedule'
       ])
@@ -261,17 +261,17 @@ export default defineHarness({
       )
     },
 
-    // E3: the season checkbox's padded 48-point target, Space and Enter,
-    // and both seasons' Plate requirement saved as none.
-    'season-selection': async ctx => {
+    // E3: the division checkbox's padded 48-point target, Space and Enter,
+    // and both divisions' Plate requirement saved as none.
+    'division-selection': async ctx => {
       const { world, sql } = await begin(ctx)
       const web = await signedIn(ctx, world, 'ada', NARROW, {
         observeNetwork: true,
         path: `/groups/league/${world.ids.league}/umpire-requirements`
       })
-      const season = '[aria-label="Select Demo Regular"]'
-      await element(web, season)
-      const check = await web.page.$eval(season, n => ({
+      const division = '[aria-label="Select Demo Regular"]'
+      await element(web, division)
+      const check = await web.page.$eval(division, n => ({
         text: n.textContent,
         target: n.getBoundingClientRect().width,
         box: n
@@ -279,25 +279,25 @@ export default defineHarness({
           .getBoundingClientRect().width
       }))
       expect(check).deep.equals({ text: '', target: 48, box: 24 })
-      const padded = await web.page.$eval(season, n => {
+      const padded = await web.page.$eval(division, n => {
         const r = n.getBoundingClientRect()
         return { x: Math.round(r.x + 2), y: Math.round(r.y + r.height / 2) }
       })
       await web.m.tapOnPoint(padded)
-      expect(await attribute(web, season, 'aria-checked')).equals('true')
+      expect(await attribute(web, division, 'aria-checked')).equals('true')
       await web.m.pressKey({ key: 'space' })
       await until(
         web,
         (css: string) =>
           document.querySelector(css)!.getAttribute('aria-checked') === 'false',
-        season
+        division
       )
       await web.m.pressKey({ key: 'enter' })
       await until(
         web,
         (css: string) =>
           document.querySelector(css)!.getAttribute('aria-checked') === 'true',
-        season
+        division
       )
       await tapCss(web, `[aria-label="Select ${LONG_PLAYOFFS}"]`)
       await tap(web, 'Next')
@@ -309,17 +309,17 @@ export default defineHarness({
           r.request().method() === 'PUT' &&
           r.url().endsWith('/umpire-requirements')
       )
-      await tap(web, 'Apply umpire requirements to the below seasons')
+      await tap(web, 'Apply umpire requirements to the below divisions')
       expect((await put).status()).equals(200)
-      await contains(web, 'Select seasons to apply umpire needs.')
+      await contains(web, 'Select divisions to apply umpire needs.')
       await ctx.checkpoint(
         'applied',
         {
-          expect: [{ text: '.*Select seasons to apply umpire needs.*' }],
+          expect: [{ text: '.*Select divisions to apply umpire needs.*' }],
           readBack: async () => {
             const plate = await rows(
               sql,
-              'select required_count from season_umpire_type_requirements where type_id = $1 and season_id = any($2)',
+              'select required_count from division_umpire_type_requirements where type_id = $1 and division_id = any($2)',
               [world.ids.plate, [world.ids.regular, world.ids.playoffs]]
             )
             expect(plate).length(2)
@@ -582,9 +582,9 @@ export default defineHarness({
       await element(web, row)
       await update(
         sql,
-        'season_umpire_type_requirements',
+        'division_umpire_type_requirements',
         { required_count: 2 },
-        { type_id: ids.field, season_id: ids.regular }
+        { type_id: ids.field, division_id: ids.regular }
       )
       await web.resize({ width: 1920, height: 800 })
       await openPath(ctx, web, `/umpires/${ids.league}`, 'Field 2')
@@ -611,7 +611,7 @@ export default defineHarness({
       await openPath(ctx, admin, `/groups/league/${ids.league}/settings`)
       await element(
         admin,
-        '[aria-label="Set Season Requirements"][aria-disabled="true"]'
+        '[aria-label="Set Division Requirements"][aria-disabled="true"]'
       )
       await openPath(ctx, admin, `/umpires/${ids.league}?view=league`)
       await tap(admin, 'Schedule filters')

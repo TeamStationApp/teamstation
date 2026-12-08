@@ -1,15 +1,15 @@
 // The exact settlement (exact.ts), with required matchups and exhibition
 // games in the model, solved by HiGHS's C++ API on this thread.
 //
-// The model's columns are games: a pair of a season's teams in one of the
-// season's candidate slots. Its rows are the hard rules of `Occupancy`: a
+// The model's columns are games: a pair of a division's teams in one of the
+// division's candidate slots. Its rows are the hard rules of `Occupancy`: a
 // field holds one game at a time with the later game's buffer kept, a team
-// plays one game at a time, at most once a day when its season never plays
+// plays one game at a time, at most once a day when its division never plays
 // doubleheaders, within its weekday and weekend maximums, a pair meets at
 // most as often as `regularPairs` allows, and teams sharing a manager never
 // overlap.
 //
-// - A build has one integer target per season, `g`, for regular games, with
+// - A build has one integer target per division, `g`, for regular games, with
 //   today's parity rule, and `e` for exhibition games: each participant plays
 //   its exhibition need over the pairs `exhibitionOpponents` assigns it, or
 //   all of them when they are fewer. `Σ g·W + Σ e·V` is maximised, `W` above
@@ -39,8 +39,8 @@ enum class Mode { Targets, MostAtFloor, Required };
 enum class ColumnKind { Regular, Exhibition, Required };
 
 struct Spec {
-  const SeasonContext* season = nullptr;
-  // The season's participants playing in this run, in season order; for a
+  const DivisionContext* division = nullptr;
+  // The division's participants playing in this run, in division order; for a
   // recalculation, the teams of its required matchups.
   std::vector<int> active;
   std::unordered_map<int, int> fixedRegular;
@@ -55,7 +55,7 @@ struct Spec {
   // Each participant's exhibition opponents, one entry a game.
   std::vector<std::pair<int, int>> assignments;
   std::unordered_map<int, int> assigned;
-  // The exhibition teams the assignments name, in season order.
+  // The exhibition teams the assignments name, in division order.
   std::vector<int> exhibitionTeams;
   // Indexes into the context's required matchups.
   std::vector<int> required;
@@ -98,13 +98,13 @@ struct GameBound {
   // Otherwise it is Σ g·regularWeight + exhibitions − at most `slack`.
   double regularWeight = 1;
   double slack = 0;
-  struct Season {
+  struct Division {
     int needing = 0;     // teams that take new games
     int fixedTotal = 0;  // their fixed games
     int lower = 0;
     int upper = 0;
   };
-  std::vector<Season> seasons;
+  std::vector<Division> divisions;
   int exhibitionMost = 0;
   // A recalculation's matchups: the most it can place.
   int requiredMost = -1;
@@ -115,27 +115,27 @@ struct GameBound {
     if (perColumn && !unbounded) return std::max(0, static_cast<int>(std::floor(bound + 1e-6)));
     if (requiredMost >= 0) return requiredMost;
     // At most this many target units in all, given out where they place
-    // the most games: a season of n needing teams places n/2 games a unit.
+    // the most games: a division of n needing teams places n/2 games a unit.
     int units = unbounded ? std::numeric_limits<int>::max() / 2
                           : static_cast<int>(std::floor((bound + slack) / regularWeight + 1e-6));
     std::vector<int> at;
-    for (const Season& season : seasons) {
-      at.push_back(season.lower);
-      units -= season.lower;
+    for (const Division& division : divisions) {
+      at.push_back(division.lower);
+      units -= division.lower;
     }
-    std::vector<size_t> order(seasons.size());
+    std::vector<size_t> order(divisions.size());
     for (size_t i = 0; i < order.size(); ++i) order[i] = i;
     std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) {
-      return seasons[a].needing > seasons[b].needing;
+      return divisions[a].needing > divisions[b].needing;
     });
     for (const size_t i : order) {
-      const int more = std::max(0, std::min(units, seasons[i].upper - at[i]));
+      const int more = std::max(0, std::min(units, divisions[i].upper - at[i]));
       at[i] += more;
       units -= more;
     }
     int games = exhibitionMost;
-    for (size_t i = 0; i < seasons.size(); ++i)
-      games += std::max(0, (seasons[i].needing * at[i] - seasons[i].fixedTotal) / 2);
+    for (size_t i = 0; i < divisions.size(); ++i)
+      games += std::max(0, (divisions[i].needing * at[i] - divisions[i].fixedTotal) / 2);
     return games;
   }
 };
@@ -266,10 +266,10 @@ std::vector<int> managersOf(const Input& input, const std::vector<int>& teams) {
   return out;
 }
 
-// Each season's candidate slots: its on-grid slots, the slot starting where
-// another season's on-grid slot ends (plus this season's buffer) on a field
-// both select, and, for a season sharing a manager with another, the slot
-// starting where that season's on-grid slot ends. A recalculation also takes
+// Each division's candidate slots: its on-grid slots, the slot starting where
+// another division's on-grid slot ends (plus this division's buffer) on a field
+// both select, and, for a division sharing a manager with another, the slot
+// starting where that division's on-grid slot ends. A recalculation also takes
 // the slots that pack against what already holds a field or its teams. Only
 // slots the field is free for before any placement.
 void addCandidates(const RunContext& context, std::vector<Spec>& specs, Mode mode) {
@@ -278,18 +278,18 @@ void addCandidates(const RunContext& context, std::vector<Spec>& specs, Mode mod
   std::vector<std::set<int>> fieldsOf(specs.size());
   std::vector<std::vector<const Slot*>> grid(specs.size());
   for (size_t s = 0; s < specs.size(); ++s) {
-    const SeasonContext& season = *specs[s].season;
-    for (size_t i = 0; i < season.slots.size(); ++i) {
-      const Slot& slot = season.slots[i];
+    const DivisionContext& division = *specs[s].division;
+    for (size_t i = 0; i < division.slots.size(); ++i) {
+      const Slot& slot = division.slots[i];
       fieldsOf[s].insert(slot.field);
-      if (season.fieldFree[i] != 1) continue;
+      if (division.fieldFree[i] != 1) continue;
       byStart[s][{slot.field, slot.start}] = static_cast<int>(i);
       if (slot.onGrid) grid[s].push_back(&slot);
     }
   }
   for (size_t s = 0; s < specs.size(); ++s) {
     Spec& spec = specs[s];
-    const SeasonContext& season = *spec.season;
+    const DivisionContext& division = *spec.division;
     std::set<int> chosen;
     for (const Slot* slot : grid[s]) chosen.insert(slot->index);
     const std::vector<int> mine = managersOf(input, spec.active);
@@ -302,10 +302,10 @@ void addCandidates(const RunContext& context, std::vector<Spec>& specs, Mode mod
         if (fieldsOf[s].count(slot->field) > 0) {
           // Games of another size also need the field's switch time.
           const Field* field = context.fieldById(slot->field);
-          const Instant switchMs = slot->size == season.settings().fieldSize || field == nullptr
+          const Instant switchMs = slot->size == division.settings().fieldSize || field == nullptr
                                        ? 0
                                        : field->switchMinutes * kMinute;
-          const auto at = byStart[s].find({slot->field, slot->end + season.bufferMs + switchMs});
+          const auto at = byStart[s].find({slot->field, slot->end + division.bufferMs + switchMs});
           if (at != byStart[s].end()) chosen.insert(at->second);
         }
         if (sharesManager)
@@ -318,8 +318,8 @@ void addCandidates(const RunContext& context, std::vector<Spec>& specs, Mode mod
     if (mode == Mode::Required) {
       // Starts packed against the holds: from where one ends, and ending
       // where one starts, a stride at a time while the field is free.
-      const Instant gameMs = season.settings().gameMinutes * kMinute;
-      const Instant stride = gameMs + season.bufferMs;
+      const Instant gameMs = division.settings().gameMinutes * kMinute;
+      const Instant stride = gameMs + division.bufferMs;
       auto chain = [&](int field, Instant from, Instant step) {
         for (int k = 0; k < 64; ++k) {
           const auto at = byStart[s].find({field, from + step * k});
@@ -330,20 +330,20 @@ void addCandidates(const RunContext& context, std::vector<Spec>& specs, Mode mod
       auto around = [&](int field, Instant start, Instant end, int size, Instant after) {
         const Field* found = context.fieldById(field);
         const Instant switchMs =
-            size < 0 || size == season.settings().fieldSize || found == nullptr
+            size < 0 || size == division.settings().fieldSize || found == nullptr
                 ? 0
                 : found->switchMinutes * kMinute;
-        chain(field, end + season.bufferMs + switchMs, stride);
+        chain(field, end + division.bufferMs + switchMs, stride);
         chain(field, start - after - switchMs - gameMs, -stride);
       };
       for (const Booking& booking : input.bookings)
         if (!booking.managerOnly && fieldsOf[s].count(booking.field) > 0)
-          around(booking.field, booking.start, booking.end, booking.size, season.bufferMs);
+          around(booking.field, booking.start, booking.end, booking.size, division.bufferMs);
       for (const FixedGame& game : input.fixed) {
         if (fieldsOf[s].count(game.field) == 0) continue;
-        const SeasonContext* other = context.seasonOf(game.seasonId);
+        const DivisionContext* other = context.divisionOf(game.divisionId);
         around(game.field, game.start, game.end, game.size,
-               other != nullptr ? other->bufferMs : season.bufferMs);
+               other != nullptr ? other->bufferMs : division.bufferMs);
       }
       // A team's own holds: the starts at their ends, and ending at their starts.
       auto teamHold = [&](Instant start, Instant end) {
@@ -406,13 +406,13 @@ std::optional<Built> buildModel(const RunContext& context, const std::vector<Spe
   auto forEachColumn = [&](auto&& each) {
     for (size_t s = 0; s < specs.size(); ++s) {
       const Spec& spec = specs[s];
-      const SeasonContext& season = *spec.season;
+      const DivisionContext& division = *spec.division;
       if (args.mode == Mode::Required) {
         for (const int i : spec.candidates)
           for (size_t c = 0; c < spec.classes.size(); ++c) {
             const Matchup& matchup = context.required[spec.classes[c].front()];
-            if (!eligible(season.freeOf(matchup.home), i) ||
-                !eligible(season.freeOf(matchup.away), i))
+            if (!eligible(division.freeOf(matchup.home), i) ||
+                !eligible(division.freeOf(matchup.away), i))
               continue;
             each(s, i, matchup.home, matchup.away, ColumnKind::Required, static_cast<int>(c));
           }
@@ -423,13 +423,13 @@ std::optional<Built> buildModel(const RunContext& context, const std::vector<Spe
           for (size_t b = a + 1; b < spec.active.size(); ++b) {
             const int home = spec.active[a];
             const int away = spec.active[b];
-            if (!eligible(season.freeOf(home), i) || !eligible(season.freeOf(away), i)) continue;
+            if (!eligible(division.freeOf(home), i) || !eligible(division.freeOf(away), i)) continue;
             each(s, i, home, away, ColumnKind::Regular, -1);
           }
       for (size_t k = 0; k < spec.assignments.size(); ++k) {
         const auto [participant, opponent] = spec.assignments[k];
         for (const int i : spec.candidates) {
-          if (!eligible(season.freeOf(participant), i) || !eligible(season.freeOf(opponent), i))
+          if (!eligible(division.freeOf(participant), i) || !eligible(division.freeOf(opponent), i))
             continue;
           each(s, i, participant, opponent, ColumnKind::Exhibition, static_cast<int>(k));
         }
@@ -507,10 +507,10 @@ std::optional<Built> buildModel(const RunContext& context, const std::vector<Spe
     built.targetCol[s] = g;
     if (args.mode == Mode::Targets) cost.emplace_back(g, regularWeight);
     if (spec.active.empty()) {
-      built.bound.seasons.push_back({0, 0, bound.lower, bound.upper});
+      built.bound.divisions.push_back({0, 0, bound.lower, bound.upper});
       continue;
     }
-    // A team whose fixed games already reach the most this season may be
+    // A team whose fixed games already reach the most this division may be
     // given needs nothing.
     std::vector<int> needing;
     for (const int team : spec.active)
@@ -524,7 +524,7 @@ std::optional<Built> buildModel(const RunContext& context, const std::vector<Spe
       rows.ones(cols, -kInfinity, 1);
     }
     // Each team plays its need: g less its fixed games, one fewer for the
-    // one team an odd-asked season may leave short; a team with none plays
+    // one team an odd-asked division may leave short; a team with none plays
     // no new game. At the floors, at most its need.
     int fixedTotal = 0;
     for (const int team : spec.active) {
@@ -546,10 +546,10 @@ std::optional<Built> buildModel(const RunContext& context, const std::vector<Spe
         if (shortTeam == team) entries.emplace_back(col, 1.0);
       rows.add(std::move(entries), -fixed, -fixed);
     }
-    built.bound.seasons.push_back(
+    built.bound.divisions.push_back(
         {static_cast<int>(needing.size()), fixedTotal, bound.lower, bound.upper});
     if (parity) {
-      // The season's total need is even: a·g − F − short = 2k. The need rows
+      // The division's total need is even: a·g − F − short = 2k. The need rows
       // imply it, but HiGHS settles the packed league in seconds with this
       // row and runs out of time without it.
       const int half = column(-kInfinity, kInfinity, true);
@@ -632,12 +632,12 @@ std::optional<Built> buildModel(const RunContext& context, const std::vector<Spe
   Lists<int> fieldOrder;
   std::vector<std::vector<FieldItem>> byField(input.fieldNames.size());
   for (size_t s = 0; s < specs.size(); ++s) {
-    const SeasonContext& season = *specs[s].season;
+    const DivisionContext& division = *specs[s].division;
     for (const auto& [i, cols] : slotCols[s].entries()) {
-      const Slot& slot = season.slots[i];
+      const Slot& slot = division.slots[i];
       fieldOrder.at(slot.field);
       byField[slot.field].push_back(
-          {slot.start - season.bufferMs, slot.end, &cols, slot.size, season.bufferMs});
+          {slot.start - division.bufferMs, slot.end, &cols, slot.size, division.bufferMs});
     }
   }
   if (args.relaxed != Relaxed::Fields)
@@ -680,8 +680,8 @@ std::optional<Built> buildModel(const RunContext& context, const std::vector<Spe
       }
     }
 
-  // Teams: one game at a time across every season they play in this run;
-  // in each season once a day when doubleheaders are never allowed, and
+  // Teams: one game at a time across every division they play in this run;
+  // in each division once a day when doubleheaders are never allowed, and
   // within its weekday and weekend maximums.
   Lists<int> managerOrder;
   std::vector<std::vector<Item>> managerItems(input.managers.size());
@@ -690,8 +690,8 @@ std::optional<Built> buildModel(const RunContext& context, const std::vector<Spe
   std::vector<int> managed(input.managers.size(), 0);
   for (size_t s = 0; s < specs.size(); ++s) {
     const Spec& spec = specs[s];
-    const SeasonContext& season = *spec.season;
-    const Settings& settings = season.settings();
+    const DivisionContext& division = *spec.division;
+    const Settings& settings = division.settings();
     std::vector<int> teams = spec.active;
     for (const int team : spec.exhibitionTeams)
       if (!contains(teams, team)) teams.push_back(team);
@@ -702,17 +702,17 @@ std::optional<Built> buildModel(const RunContext& context, const std::vector<Spe
       if (slots.entries().empty()) continue;
       teamOrder.at(team);
       for (const auto& [i, cols] : slots.entries())
-        teamItems[team].push_back({season.slots[i].start, season.slots[i].end, &cols});
+        teamItems[team].push_back({division.slots[i].start, division.slots[i].end, &cols});
       if (manager >= 0 && args.relaxed != Relaxed::Managers) {
         managerOrder.at(manager);
         for (const auto& [i, cols] : slots.entries())
-          managerItems[manager].push_back({season.slots[i].start, season.slots[i].end, &cols});
+          managerItems[manager].push_back({division.slots[i].start, division.slots[i].end, &cols});
       }
       if (settings.doubleheaders == Doubleheaders::Never &&
           args.relaxed != Relaxed::Doubleheaders) {
         Lists<int> byDay;
         for (const auto& [i, cols] : slots.entries()) {
-          std::vector<int>& list = byDay.at(season.slots[i].point.day);
+          std::vector<int>& list = byDay.at(division.slots[i].point.day);
           list.insert(list.end(), cols.begin(), cols.end());
         }
         for (const auto& [day, cols] : byDay.entries())
@@ -722,10 +722,10 @@ std::optional<Built> buildModel(const RunContext& context, const std::vector<Spe
         Lists<int64_t> byPart;
         std::unordered_map<int64_t, int64_t> left;
         for (const auto& [i, cols] : slots.entries()) {
-          const WeekPart portion = gameWeekPart(season.slots[i].point.day);
+          const WeekPart portion = gameWeekPart(division.slots[i].point.day);
           if (left.count(portion.key) == 0) {
             int64_t held = 0;
-            for (const WeeklyPoint& game : season.weeklyGames)
+            for (const WeeklyPoint& game : division.weeklyGames)
               if (contains(game.teams, team) && game.point.day >= portion.first &&
                   game.point.day <= portion.last)
                 ++held;
@@ -788,19 +788,19 @@ std::optional<Built> buildModel(const RunContext& context, const std::vector<Spe
 std::vector<Spec> targetSpecs(const RunContext& context) {
   std::vector<Spec> specs;
   const uint32_t seed = toUint32(context.input->seed);
-  for (const SeasonContext& season : context.seasons) {
+  for (const DivisionContext& division : context.divisions) {
     Spec spec;
-    spec.season = &season;
-    for (const int team : season.season->participants)
+    spec.division = &division;
+    for (const int team : division.division->participants)
       if (context.isActive(team)) spec.active.push_back(team);
-    const auto counts = fixedCounts(*season.season, context);
+    const auto counts = fixedCounts(*division.division, context);
     for (const int team : spec.active) {
       const auto found = counts.find(team);
       spec.fixedRegular[team] = found == counts.end() ? 0 : found->second.regular;
       spec.fixedExhibition[team] = found == counts.end() ? 0 : found->second.exhibition;
     }
     std::unordered_map<int, std::vector<int>> played;
-    for (const FixedPoint& fixed : season.fixed) {
+    for (const FixedPoint& fixed : division.fixed) {
       const FixedGame& game = context.input->fixed[fixed.game];
       if (!game.exhibition) {
         spec.met[pairKey(game.home, game.away)]++;
@@ -809,27 +809,27 @@ std::vector<Spec> targetSpecs(const RunContext& context) {
       played[game.home].push_back(game.away);
       played[game.away].push_back(game.home);
     }
-    const Targets requested = requestedTargets(season);
-    spec.oddAsked = oddTotal(context, season, requested);
-    const Targets floor = floorTargets(context, season);
+    const Targets requested = requestedTargets(division);
+    spec.oddAsked = oddTotal(context, division, requested);
+    const Targets floor = floorTargets(context, division);
     // The regular count the field time allows by itself: the solve, not the
     // search's lowering, weighs regular games against exhibition games, so
     // exhibitions are bounded by their request alone.
     const Targets regularOnly{requested.regular, 0};
-    const Targets starting = startingTargets(context, season, seed, &regularOnly);
+    const Targets starting = startingTargets(context, division, seed, &regularOnly);
     spec.floor = floor.regular;
     spec.starting = starting.regular;
     spec.floorE = floor.exhibition;
     spec.startingE = requested.exhibition;
     spec.requestedE = requested.exhibition;
     if (spec.requestedE > 0) {
-      // Each participant's opponents at the season's request.
-      const auto needs = seasonNeeds(*season.season, requested, counts, context);
-      for (size_t i = 0; i < season.season->participants.size(); ++i) {
-        const int team = season.season->participants[i];
+      // Each participant's opponents at the division's request.
+      const auto needs = divisionNeeds(*division.division, requested, counts, context);
+      for (size_t i = 0; i < division.division->participants.size(); ++i) {
+        const int team = division.division->participants[i];
         const auto byTeam = played.find(team);
         for (const int opponent : exhibitionOpponents(
-                 static_cast<int>(i), requested.exhibition, season.season->exhibitionTeams,
+                 static_cast<int>(i), requested.exhibition, division.division->exhibitionTeams,
                  byTeam == played.end() ? std::vector<int>{} : byTeam->second,
                  needs[i].second.exhibition)) {
           if (!context.isActive(opponent)) continue;
@@ -837,7 +837,7 @@ std::vector<Spec> targetSpecs(const RunContext& context) {
           spec.assigned[team]++;
         }
       }
-      for (const int team : season.season->exhibitionTeams)
+      for (const int team : division.division->exhibitionTeams)
         for (const auto& entry : spec.assignments)
           if (entry.second == team) {
             spec.exhibitionTeams.push_back(team);
@@ -852,12 +852,12 @@ std::vector<Spec> targetSpecs(const RunContext& context) {
 
 std::vector<Spec> requiredSpecs(const RunContext& context) {
   std::vector<Spec> specs;
-  for (const SeasonContext& season : context.seasons) {
+  for (const DivisionContext& division : context.divisions) {
     Spec spec;
-    spec.season = &season;
+    spec.division = &division;
     for (size_t r = 0; r < context.required.size(); ++r) {
       const Matchup& matchup = context.required[r];
-      if (matchup.seasonId != season.season->id) continue;
+      if (matchup.divisionId != division.division->id) continue;
       spec.required.push_back(static_cast<int>(r));
       bool joined = false;
       for (auto& members : spec.classes) {
@@ -961,16 +961,16 @@ Built mustBuild(const RunContext& context, const std::vector<Spec>& specs,
   return std::move(*built);
 }
 
-// The next count above `target` the season's parity allows, at most its request.
+// The next count above `target` the division's parity allows, at most its request.
 std::optional<int> nextUp(const RunContext& context, const Spec& spec, int target) {
-  const int requested = requestedTargets(*spec.season).regular;
+  const int requested = requestedTargets(*spec.division).regular;
   int up = target + 1;
   if (!spec.oddAsked)
-    while (up <= requested && oddTotal(context, *spec.season, {up, 0})) ++up;
+    while (up <= requested && oddTotal(context, *spec.division, {up, 0})) ++up;
   return up <= requested ? std::optional<int>(up) : std::nullopt;
 }
 
-// In a solution that ignores managers, the season's team with the most of
+// In a solution that ignores managers, the division's team with the most of
 // its games in a time its manager is held or overlapping a new game of a
 // team with the same manager; ties go to the team's name.
 int busiestManagedTeam(const RunContext& context, const std::vector<Spec>& specs,
@@ -984,7 +984,7 @@ int busiestManagedTeam(const RunContext& context, const std::vector<Spec>& specs
   for (size_t col = 0; col < built.games.size(); ++col)
     if (chosen(result, col)) {
       const Column& game = built.games[col];
-      picked.push_back({&game, &specs[game.spec].season->slots[game.slot]});
+      picked.push_back({&game, &specs[game.spec].division->slots[game.slot]});
     }
   std::unordered_map<int, int> counts;
   for (const Chosen& a : picked) {
@@ -992,7 +992,7 @@ int busiestManagedTeam(const RunContext& context, const std::vector<Spec>& specs
     for (const int team : {a.game->home, a.game->away}) {
       const int manager = input.managerOf(team);
       if (manager < 0) continue;
-      const std::vector<uint8_t>* free = specs[s].season->freeOf(team);
+      const std::vector<uint8_t>* free = specs[s].division->freeOf(team);
       bool overlaps = free != nullptr && (*free)[a.game->slot] == kManagerBusy;
       for (const Chosen& b : picked) {
         if (overlaps) break;
@@ -1024,7 +1024,7 @@ std::vector<Relaxed> rulesFor(const RunContext& context, const Spec& spec) {
   for (const int team : spec.active) {
     const int manager = input.managerOf(team);
     if (manager >= 0 && teamsOf[manager] > 1) managers = true;
-    const std::vector<uint8_t>* free = spec.season->freeOf(team);
+    const std::vector<uint8_t>* free = spec.division->freeOf(team);
     if (free != nullptr)
       for (const int i : spec.candidates)
         if ((*free)[i] == kManagerBusy) managers = true;
@@ -1032,14 +1032,14 @@ std::vector<Relaxed> rulesFor(const RunContext& context, const Spec& spec) {
   std::vector<Relaxed> rules;
   if (managers) rules.push_back(Relaxed::Managers);
   rules.push_back(Relaxed::WeekParts);
-  if (spec.season->settings().doubleheaders == Doubleheaders::Never)
+  if (spec.division->settings().doubleheaders == Doubleheaders::Never)
     rules.push_back(Relaxed::Doubleheaders);
   rules.push_back(Relaxed::Fields);
   return rules;
 }
 
-// Why season `s` stops short: the first rule whose relaxation lets it have
-// one more, every other season held where it settled. Nullopt when a cause
+// Why division `s` stops short: the first rule whose relaxation lets it have
+// one more, every other division held where it settled. Nullopt when a cause
 // solve runs out of time, or no single rule is the limit, so the run keeps
 // today's cause.
 std::optional<Cause> causeOf(const RunContext& context, const std::vector<Spec>& specs,
@@ -1057,21 +1057,21 @@ std::optional<Cause> causeOf(const RunContext& context, const std::vector<Spec>&
     if (result.status == SolveStatus::TimeLimit || result.status == SolveStatus::Error)
       return std::nullopt;
     if (result.status != SolveStatus::Optimal) continue;
-    const int season = spec.season->index;
+    const int division = spec.division->index;
     switch (rule) {
       case Relaxed::WeekParts:
-        return Cause{season, kind, Rule::WeekParts, -1, requested};
+        return Cause{division, kind, Rule::WeekParts, -1, requested};
       case Relaxed::Doubleheaders:
-        return Cause{season, kind, Rule::Doubleheaders, -1, requested};
+        return Cause{division, kind, Rule::Doubleheaders, -1, requested};
       case Relaxed::Fields:
-        return Cause{season, kind,
+        return Cause{division, kind,
                      kind == GameKind::Required ? Rule::RequiredUnplaced : Rule::FieldTime, -1,
                      requested};
       default: {
-        // Another season's manager held: no team of this one to name.
+        // Another division's manager held: no team of this one to name.
         const int team = busiestManagedTeam(context, specs, *built, result, s);
         if (team < 0) return std::nullopt;
-        return managerCause(*spec.season, kind, requested, team);
+        return managerCause(*spec.division, kind, requested, team);
       }
     }
   }
@@ -1092,13 +1092,13 @@ void settlementOf(const RunContext& context, const std::vector<Spec>& specs,
         if (game.spec != static_cast<int>(s) || game.kind != kind || !chosen(result, col))
           continue;
         pairs.emplace_back(game.home, game.away);
-        slots.push_back(&spec.season->slots[game.slot]);
+        slots.push_back(&spec.division->slots[game.slot]);
         if (kind == ColumnKind::Regular) ++regular;
       }
     std::vector<const FixedGame*> fixed;
-    for (const FixedPoint& point : spec.season->fixed)
+    for (const FixedPoint& point : spec.division->fixed)
       fixed.push_back(&context.input->fixed[point.game]);
-    const std::vector<Matchup> keyed = keyMatchups(*context.input, spec.season->season->id,
+    const std::vector<Matchup> keyed = keyMatchups(*context.input, spec.division->division->id,
                                                    orient(pairs, fixed), regular);
     settlement.matchups.insert(settlement.matchups.end(), keyed.begin(), keyed.end());
     settlement.slots.insert(settlement.slots.end(), slots.begin(), slots.end());
@@ -1181,9 +1181,9 @@ PhaseDetail sizeOf(const Built& built) {
   return detail;
 }
 
-PhaseDetail seasonOf(const Spec& spec) {
+PhaseDetail divisionOf(const Spec& spec) {
   PhaseDetail detail;
-  detail.seasonName = spec.season->season->name;
+  detail.divisionName = spec.division->division->name;
   return detail;
 }
 
@@ -1194,8 +1194,8 @@ Settlement settleRequired(const RunContext& context, const Solver& solve,
   Phases phases(session, "model");
   const std::vector<Spec> specs = requiredSpecs(context);
   Settlement settlement;
-  for (const SeasonContext& season : context.seasons)
-    settlement.targets.push_back(requestedTargets(season));
+  for (const DivisionContext& division : context.divisions)
+    settlement.targets.push_back(requestedTargets(division));
   settlement.matchups = context.required;
   settlement.slots.assign(context.required.size(), nullptr);
   if (specs.empty()) {
@@ -1219,7 +1219,7 @@ Settlement settleRequired(const RunContext& context, const Solver& solve,
     const std::vector<int>& members = specs[game.spec].classes[game.item];
     size_t& next = used[game.spec][game.item];
     if (next >= members.size()) continue;
-    settlement.slots[members[next++]] = &specs[game.spec].season->slots[game.slot];
+    settlement.slots[members[next++]] = &specs[game.spec].division->slots[game.slot];
     placed[game.spec]++;
   }
   phases.end("placement");
@@ -1232,13 +1232,13 @@ Settlement settleRequired(const RunContext& context, const Solver& solve,
   for (size_t k = 0; k < shortSpecs.size(); ++k) {
     const size_t s = shortSpecs[k];
     const int count = static_cast<int>(specs[s].required.size());
-    const int season = specs[s].season->index;
+    const int division = specs[s].division->index;
     if (!settlement.provenOptimal) {
-      settlement.causes[{season, GameKind::Required}] =
-          Cause{season, GameKind::Required, Rule::TimeLimit, -1, count};
+      settlement.causes[{division, GameKind::Required}] =
+          Cause{division, GameKind::Required, Rule::TimeLimit, -1, count};
       continue;
     }
-    Phases cause(session, "cause", seasonOf(specs[s]));
+    Phases cause(session, "cause", divisionOf(specs[s]));
     const double until = causeUntil(clock, session, budgetEnd, k, shortSpecs.size());
     std::vector<int> atLeast = placed;
     atLeast[s]++;
@@ -1246,8 +1246,8 @@ Settlement settleRequired(const RunContext& context, const Solver& solve,
     more.atLeast = &atLeast;
     if (const auto found = causeOf(context, specs, s, GameKind::Required, count, more, solve,
                                    until, clock, options.maxColumns))
-      settlement.causes[{season, GameKind::Required}] = *found;
-    cause.end("cause", seasonOf(specs[s]));
+      settlement.causes[{division, GameKind::Required}] = *found;
+    cause.end("cause", divisionOf(specs[s]));
   }
   return settlement;
 }
@@ -1459,7 +1459,7 @@ Solver highsSolver(double seed, Session* session) {
 }
 
 std::optional<TargetModel> targetModel(const RunContext& context, int64_t maxColumns) {
-  if (context.hasRequired || context.seasons.empty()) return std::nullopt;
+  if (context.hasRequired || context.divisions.empty()) return std::nullopt;
   const std::vector<Spec> specs = targetSpecs(context);
   std::vector<Bound> bounds;
   for (const Spec& spec : specs)
@@ -1478,12 +1478,12 @@ Settlement exactSettle(const RunContext& context, const Solver& solve,
   const Clock clock(options);
   if (context.hasRequired) return settleRequired(context, solve, options, clock);
   Settlement settlement;
-  if (context.seasons.empty()) return settlement;
+  if (context.divisions.empty()) return settlement;
   Session* session = options.session;
   Phases phases(session, "model");
   const std::vector<Spec> specs = targetSpecs(context);
   const double deadline = clock.now() + options.deadlineMs;
-  // The most games at every season's floor settles the targets and places
+  // The most games at every division's floor settles the targets and places
   // them in one solve, which ends the step it is reached from: the targets,
   // or the placement when no lowering lets it through.
   auto floors = [&] {
@@ -1560,7 +1560,7 @@ Settlement exactSettle(const RunContext& context, const Solver& solve,
     SolveResult result = run(solve, built, deadline, clock, Stage::Placement, session);
     return std::make_pair(std::move(built), std::move(result));
   };
-  // With no season's pair cap tightened, the first answer is already the
+  // With no division's pair cap tightened, the first answer is already the
   // placement, and is not solved again.
   bool done = true;
   for (size_t s = 0; s < specs.size(); ++s)
@@ -1582,7 +1582,7 @@ Settlement exactSettle(const RunContext& context, const Solver& solve,
       if (result.status != SolveStatus::Infeasible) broken(result, "placement");
     }
     knownInfeasible = false;
-    // Only the pair caps changed, so a season they tightened is to blame.
+    // Only the pair caps changed, so a division they tightened is to blame.
     // Each is lowered alone, in run order, and the first that lets the
     // placement through is kept; when none does alone, the first stays
     // lowered and the rest are tried again.
@@ -1594,7 +1594,7 @@ Settlement exactSettle(const RunContext& context, const Solver& solve,
     if (tightened.empty()) return floors();
     auto lower = [&](const std::vector<int>& at, size_t s) {
       Targets lowered{at[s], 0};
-      lowerTargets(context, *specs[s].season, lowered);
+      lowerTargets(context, *specs[s].division, lowered);
       std::vector<int> out = at;
       out[s] = lowered.regular;
       return out;
@@ -1637,7 +1637,7 @@ Settlement exactSettle(const RunContext& context, const Solver& solve,
   std::vector<Short> shortCounts;
   for (size_t s = 0; s < specs.size(); ++s) {
     if (specs[s].active.empty()) continue;
-    const Targets requested = requestedTargets(*specs[s].season);
+    const Targets requested = requestedTargets(*specs[s].division);
     if (targets[s] < requested.regular)
       if (const auto up = nextUp(context, specs[s], targets[s]))
         shortCounts.push_back({s, GameKind::Regular, *up});
@@ -1647,15 +1647,15 @@ Settlement exactSettle(const RunContext& context, const Solver& solve,
   const double budgetEnd = clock.now() + options.causeBudgetMs;
   for (size_t k = 0; k < shortCounts.size(); ++k) {
     const Short& entry = shortCounts[k];
-    const Targets requested = requestedTargets(*specs[entry.s].season);
+    const Targets requested = requestedTargets(*specs[entry.s].division);
     const int asked = entry.kind == GameKind::Regular ? requested.regular : requested.exhibition;
-    const int season = specs[entry.s].season->index;
+    const int division = specs[entry.s].division->index;
     if (!proven) {
-      settlement.causes[{season, entry.kind}] =
-          Cause{season, entry.kind, Rule::TimeLimit, -1, asked};
+      settlement.causes[{division, entry.kind}] =
+          Cause{division, entry.kind, Rule::TimeLimit, -1, asked};
       continue;
     }
-    Phases cause(session, "cause", seasonOf(specs[entry.s]));
+    Phases cause(session, "cause", divisionOf(specs[entry.s]));
     const double until = causeUntil(clock, session, budgetEnd, k, shortCounts.size());
     std::vector<Bound> up;
     for (size_t o = 0; o < specs.size(); ++o) {
@@ -1669,8 +1669,8 @@ Settlement exactSettle(const RunContext& context, const Solver& solve,
     more.bounds = &up;
     if (const auto found = causeOf(context, specs, entry.s, entry.kind, asked, more, solve, until,
                                    clock, options.maxColumns))
-      settlement.causes[{season, entry.kind}] = *found;
-    cause.end("cause", seasonOf(specs[entry.s]));
+      settlement.causes[{division, entry.kind}] = *found;
+    cause.end("cause", divisionOf(specs[entry.s]));
   }
   return settlement;
 }

@@ -14,11 +14,11 @@ import {
 import { containing } from '../../../rigs/people/creationWebLogic'
 
 /**
- * Creating a league, a season and a team from an empty Home, editing a
+ * Creating a league, a division and a team from an empty Home, editing a
  * team's settings, and finding it signed out. The person is the
  * `league-pair` world's `emptyHome`, who belongs to nothing; the city is the
  * stack's Places stand-in's. The calendar is pinned to 6 October 2026 in Los
- * Angeles, so the season presets read Fall 2026.
+ * Angeles, so the division presets read Fall 2026.
  */
 
 const WORLD = 'league-pair'
@@ -38,11 +38,11 @@ const PINNED = { clock: CREATION_CLOCK, timeZone: 'America/Los_Angeles' }
 async function madeGroups(
   ctx: HarnessContext,
   world: FixtureManifest,
-  until: 'league' | 'season' | 'team'
-): Promise<{ league: string; season?: string; team?: string; name: string }> {
+  until: 'league' | 'division' | 'team'
+): Promise<{ league: string; division?: string; team?: string; name: string }> {
   const api = await apiAs(ctx, world.accounts.emptyHome)
   const make = async (
-    kind: 'leagues' | 'seasons' | 'teams',
+    kind: 'leagues' | 'divisions' | 'teams',
     body: Record<string, unknown>
   ): Promise<string> =>
     (
@@ -61,21 +61,21 @@ async function madeGroups(
   })
   if (until === 'league')
     return { league, name: `Demo Browser League ${world.nonce}` }
-  const season = await make('seasons', {
+  const division = await make('divisions', {
     name: `Demo Browser Fall ${world.nonce}`,
     startsOn: '2026-12-31',
     endsOn: '2027-01-01',
     timezone: 'America/Chicago',
     parent: { kind: 'league', id: league }
   })
-  if (until === 'season')
-    return { league, season, name: `Demo Browser Fall ${world.nonce}` }
+  if (until === 'division')
+    return { league, division, name: `Demo Browser Fall ${world.nonce}` }
   const name = `Demo Browser Owls ${world.nonce}`
   const team = await make('teams', {
     name,
-    parent: { kind: 'season', id: season }
+    parent: { kind: 'division', id: division }
   })
-  return { league, season, team, name }
+  return { league, division, team, name }
 }
 
 /** Finishes the photo and create steps every creation form ends with. */
@@ -136,20 +136,20 @@ async function league(ctx: HarnessContext): Promise<void> {
   }
 }
 
-async function season(ctx: HarnessContext): Promise<void> {
+async function division(ctx: HarnessContext): Promise<void> {
   const world = await ctx.fixture(WORLD)
   const made = await madeGroups(ctx, world, 'league')
   const name = `Demo Browser Fall ${world.nonce}`
   const page = await openPage(ctx, 'emptyHome', PINNED)
   try {
     await page.go(`/groups/league/${made.league}`)
-    await page.press('Create season')
-    await page.fill('Season name', name)
+    await page.press('Create division')
+    await page.fill('Division name', name)
     await page.press('Continue')
     // The name is the person's own; the presets are this and the next seasons.
     await page.text('Fall 2026')
     await ctx.checkpoint(
-      'season-presets',
+      'division-presets',
       { expect: [{ text: 'Fall 2026' }] },
       page.m
     )
@@ -164,30 +164,32 @@ async function season(ctx: HarnessContext): Promise<void> {
     await page.text('January 2027')
     await page.press('2027-01-01')
     await ctx.checkpoint(
-      'season-custom-range',
+      'division-custom-range',
       { expect: [{ text: 'Use this range' }] },
       page.m
     )
     await page.press('Use this range')
-    await finish(page, 'Create Season')
+    await finish(page, 'Create Division')
     await page.text(name)
-    await page.present('[aria-label="Season settings"]')
+    await page.present('[aria-label="Division settings"]')
     await ctx.checkpoint(
-      'season-created',
+      'division-created',
       {
-        expect: [{ text: 'Season settings' }],
+        expect: [{ text: 'Division settings' }],
         readBack: async () => {
-          // A cross-year season in the league, with no team competing yet.
+          // A cross-year division in the league, with no team competing yet.
           const [stored] = await rows(
             ctx,
-            'SELECT id, league_id FROM seasons WHERE name = $1',
+            'SELECT id, league_id FROM divisions WHERE name = $1',
             [name]
           )
           expect(stored.league_id).equals(made.league)
           expect(
-            await rows(ctx, 'SELECT 1 FROM season_teams WHERE season_id = $1', [
-              stored.id
-            ])
+            await rows(
+              ctx,
+              'SELECT 1 FROM division_teams WHERE division_id = $1',
+              [stored.id]
+            )
           ).length(0)
         }
       },
@@ -200,11 +202,11 @@ async function season(ctx: HarnessContext): Promise<void> {
 
 async function team(ctx: HarnessContext): Promise<void> {
   const world = await ctx.fixture(WORLD)
-  const made = await madeGroups(ctx, world, 'season')
+  const made = await madeGroups(ctx, world, 'division')
   const name = `Demo Browser Owls ${world.nonce}`
   const page = await openPage(ctx, 'emptyHome', PINNED)
   try {
-    await page.go(`/groups/season/${made.season}`)
+    await page.go(`/groups/division/${made.division}`)
     await page.press('Teams', 'tab')
     await page.press('Create team')
     await page.press('Team')
@@ -218,7 +220,7 @@ async function team(ctx: HarnessContext): Promise<void> {
       {
         expect: [{ text: containing(name) }],
         readBack: async () => {
-          // Made in a season: the season manages it, and it competes nowhere yet.
+          // Made in a division: the division manages it, and it competes nowhere yet.
           const [stored] = await rows(
             ctx,
             'SELECT id, league_id, picture_catalog_id FROM teams WHERE name = $1',
@@ -229,12 +231,12 @@ async function team(ctx: HarnessContext): Promise<void> {
           expect(
             await rows(
               ctx,
-              'SELECT season_id FROM season_team_parents WHERE team_id = $1',
+              'SELECT division_id FROM division_team_parents WHERE team_id = $1',
               [stored.id]
             )
-          ).deep.equals([{ season_id: made.season }])
+          ).deep.equals([{ division_id: made.division }])
           expect(
-            await rows(ctx, 'SELECT 1 FROM season_teams WHERE team_id = $1', [
+            await rows(ctx, 'SELECT 1 FROM division_teams WHERE team_id = $1', [
               stored.id
             ])
           ).length(0)
@@ -290,8 +292,8 @@ async function publicDiscovery(ctx: HarnessContext): Promise<void> {
   const page = await openPage(ctx, null)
   try {
     await page.go('/sign-in')
-    await page.press('Discover leagues, seasons and teams')
-    await page.fill('Search leagues, seasons, teams and people', made.name)
+    await page.press('Discover leagues, divisions and teams')
+    await page.fill('Search leagues, divisions, teams and people', made.name)
     await page.press(`Open ${made.name}`)
     await page.press('Team', 'tab')
     await page.text(STAND_IN_CITY.city)
@@ -328,7 +330,7 @@ async function publicDiscovery(ctx: HarnessContext): Promise<void> {
 export default defineHarness({
   id: 'people/groups/create',
   title:
-    'A league, season and team are created from an empty Home, edited, and found signed out',
+    'A league, division and team are created from an empty Home, edited, and found signed out',
   kind: 'e2e',
   covers: [
     'src/app/screens/CreateGroupScreen.tsx',
@@ -363,7 +365,7 @@ export default defineHarness({
   sendsNoMail: true,
   scenarios: {
     league,
-    season,
+    division,
     team,
     'settings-reload': settingsReload,
     'public-discovery': publicDiscovery

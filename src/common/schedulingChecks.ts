@@ -1,11 +1,11 @@
-import { seasonFields } from './autoScheduler/seasonZones'
+import { divisionFields } from './autoScheduler/divisionZones'
 import { monthDay as shortDate } from './calendarDates'
+import type { ScheduleSettings } from './divisionScheduling'
 import { addDays, type WindowPeriod } from './fieldAvailability'
-import type { ScheduleSettings } from './seasonScheduling'
 import { type FieldSize, fieldSizeLabel, wallMinutes } from './venues'
 
 export type SchedulingCheckKind =
-  | 'noSeasons'
+  | 'noDivisions'
   | 'noGames'
   | 'noGameDays'
   | 'oddTotal'
@@ -20,14 +20,14 @@ export type SchedulingCheckKind =
 /** Something about a run worth knowing before it is built. */
 export interface SchedulingCheck {
   kind: SchedulingCheckKind
-  /** The season it is about; empty for the run as a whole. */
-  seasonId: string
+  /** The division it is about; empty for the run as a whole. */
+  divisionId: string
   message: string
   /** A blocking check keeps the schedule from being built. */
   blocking: boolean
 }
 
-export interface CheckedSeason {
+export interface CheckedDivision {
   id: string
   name: string
   participants: number
@@ -76,7 +76,7 @@ function dateSpan(from: string, to: string): string {
 }
 
 /**
- * The runs of the season's days that no window period covers: before the
+ * The runs of the division's days that no window period covers: before the
  * first period begins, after a period's end date and before the next, and
  * after the last period's end date.
  */
@@ -107,68 +107,68 @@ export function windowGaps(
 
 /**
  * The early warnings of a run, live as its grid changes: arithmetic that
- * can't come out even, and seasons with nowhere or no time to play.
+ * can't come out even, and divisions with nowhere or no time to play.
  */
 export function schedulingChecks(
-  seasons: CheckedSeason[],
+  divisions: CheckedDivision[],
   fields: CheckedField[]
 ): SchedulingCheck[] {
   const checks: SchedulingCheck[] = []
   const add = (
     kind: SchedulingCheckKind,
-    seasonId: string,
+    divisionId: string,
     message: string,
     blocking = false
   ): void => {
-    checks.push({ kind, seasonId, message, blocking })
+    checks.push({ kind, divisionId, message, blocking })
   }
-  if (seasons.length === 0)
-    add('noSeasons', '', 'Choose a season to schedule.', true)
+  if (divisions.length === 0)
+    add('noDivisions', '', 'Choose a division to schedule.', true)
   const usable = fields.filter(field => !field.deleted)
-  for (const season of seasons) {
-    const s = season.settings
-    const name = season.name
+  for (const division of divisions) {
+    const s = division.settings
+    const name = division.name
     if (s.regularGames === 0 && s.exhibitionGames === 0)
-      add('noGames', season.id, `${name} has no games to schedule.`, true)
+      add('noGames', division.id, `${name} has no games to schedule.`, true)
     // Both weekly maxima at 0 leave a team no day to play on.
     if ((s.maxGamesOnWeekdays ?? 1) === 0 && (s.maxGamesOnWeekend ?? 1) === 0)
       add(
         'noGameDays',
-        season.id,
+        division.id,
         `${name}: Max weekday games and Max weekend games are both 0, so no game can be scheduled. Raise one of them.`,
         true
       )
-    const total = season.participants * s.regularGames
+    const total = division.participants * s.regularGames
     if (total % 2 === 1)
       add(
         'oddTotal',
-        season.id,
-        `${name}: ${plural(season.participants, 'team')} × ${plural(s.regularGames, 'game')} is ${plural(total, 'team game')}, an odd number, so one team plays one regular-season game fewer.`
+        division.id,
+        `${name}: ${plural(division.participants, 'team')} × ${plural(s.regularGames, 'game')} is ${plural(total, 'team game')}, an odd number, so one team plays one regular-season game fewer.`
       )
-    if (s.exhibitionGames > 0 && season.exhibitionTeams === 0)
+    if (s.exhibitionGames > 0 && division.exhibitionTeams === 0)
       add(
         'noExhibitionTeams',
-        season.id,
-        `${name} has exhibition games but no exhibition teams, so none are scheduled. Flag exhibition teams on the season.`
+        division.id,
+        `${name} has exhibition games but no exhibition teams, so none are scheduled. Flag exhibition teams on the division.`
       )
     else if (s.exhibitionGames > 0) {
-      const games = season.participants * s.exhibitionGames
-      const each = Math.floor(games / season.exhibitionTeams)
-      const more = games % season.exhibitionTeams
+      const games = division.participants * s.exhibitionGames
+      const each = Math.floor(games / division.exhibitionTeams)
+      const more = games % division.exhibitionTeams
       if (more !== 0) {
-        const rest = season.exhibitionTeams - more
+        const rest = division.exhibitionTeams - more
         add(
           'unevenExhibition',
-          season.id,
-          `${name}: ${games} exhibition games don’t split evenly over ${plural(season.exhibitionTeams, 'exhibition team')}: ${each + 1} for ${more === 1 ? 'one' : 'some'}, ${each} for ${rest === 1 ? 'the other' : 'the others'}.`
+          division.id,
+          `${name}: ${games} exhibition games don’t split evenly over ${plural(division.exhibitionTeams, 'exhibition team')}: ${each + 1} for ${more === 1 ? 'one' : 'some'}, ${each} for ${rest === 1 ? 'the other' : 'the others'}.`
         )
       }
     }
-    const sized = seasonFields(usable, s)
+    const sized = divisionFields(usable, s)
     if (sized.length === 0)
       add(
         'noField',
-        season.id,
+        division.id,
         `${name} has no chosen field that sets up as ${fieldSizeLabel(s.fieldSize)}.`,
         true
       )
@@ -180,16 +180,16 @@ export function schedulingChecks(
       )
         add(
           'fieldDates',
-          season.id,
+          division.id,
           `${field.name} at ${field.venueName} is open ${shortDate(field.startsOn)} to ${shortDate(field.endsOn)}, not all of ${name}.`
         )
     if (s.windows.every(period => period.hours.length === 0))
-      add('noWindows', season.id, `${name} has no game windows.`, true)
+      add('noWindows', division.id, `${name} has no game windows.`, true)
     else
       for (const gap of windowGaps(s))
         add(
           'windowGap',
-          season.id,
+          division.id,
           `${name} has no game windows ${dateSpan(gap.from, gap.to)}.`
         )
     for (const period of s.windows)
@@ -197,7 +197,7 @@ export function schedulingChecks(
         if (wallMinutes(day.end) - wallMinutes(day.start) < s.gameMinutes)
           add(
             'shortWindow',
-            season.id,
+            division.id,
             `${name}: the ${WEEKDAY_NAMES[day.weekday]} window ${day.start}–${day.end} from ${shortDate(period.from)}${period.until == null ? '' : ` to ${shortDate(period.until)}`} is shorter than a ${s.gameMinutes}-minute game.`
           )
   }

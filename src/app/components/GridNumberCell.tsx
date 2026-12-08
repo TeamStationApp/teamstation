@@ -17,10 +17,10 @@ import {
   BUFFER_MINUTES,
   GAME_MINUTES,
   MAX_GAMES
-} from '../../common/seasonScheduling'
+} from '../../common/divisionScheduling'
 import { useWideTableHold, type WideTableSpan } from './WideTable'
 
-/** A season setting the grid edits in place, as a bare number. */
+/** A division setting the grid edits in place, as a bare number. */
 export type NumberColumn =
   | 'gameMinutes'
   | 'bufferMinutes'
@@ -89,27 +89,28 @@ export function numberRefusal(
 }
 
 export interface GridCell {
-  seasonId: string
+  divisionId: string
   column: NumberColumn
 }
 
 /**
- * The number cell before or after this one, row by row: a season's four
- * numbers, then the next season's. Undefined past either end.
+ * The number cell before or after this one, row by row: a division's four
+ * numbers, then the next division's. Undefined past either end.
  */
 export function nextGridCell(
   cell: GridCell,
-  seasonIds: string[],
+  divisionIds: string[],
   columns: NumberColumn[],
   direction: 'next' | 'previous'
 ): GridCell | undefined {
-  const row = seasonIds.indexOf(cell.seasonId)
+  const row = divisionIds.indexOf(cell.divisionId)
   const col = columns.indexOf(cell.column)
   if (row < 0 || col < 0) return undefined
   const index = row * columns.length + col + (direction === 'next' ? 1 : -1)
-  if (index < 0 || index >= seasonIds.length * columns.length) return undefined
+  if (index < 0 || index >= divisionIds.length * columns.length)
+    return undefined
   return {
-    seasonId: seasonIds[Math.floor(index / columns.length)],
+    divisionId: divisionIds[Math.floor(index / columns.length)],
     column: columns[index % columns.length]
   }
 }
@@ -183,7 +184,7 @@ export function GridNumberCell({
   disabled = false,
   onOpen
 }: {
-  /** "<Season> <column's spoken label>", which the number follows. */
+  /** "<Division> <column's spoken label>", which the number follows. */
   label: string
   testID: string
   value: number
@@ -258,18 +259,18 @@ export function GridNumberCell({
  * the cell focused.
  */
 export function useGridNumberEditor({
-  seasonIds,
+  divisionIds,
   valueOf,
   titleOf,
   onSave,
   scrollToKeyboard
 }: {
-  seasonIds: string[]
-  valueOf: (seasonId: string, column: NumberColumn) => number | undefined
+  divisionIds: string[]
+  valueOf: (divisionId: string, column: NumberColumn) => number | undefined
   titleOf: (column: NumberColumn) => string
   /** Resolves null once saved, or the message saying why it wasn't. */
   onSave: (
-    seasonId: string,
+    divisionId: string,
     column: NumberColumn,
     value: number
   ) => Promise<string | null>
@@ -281,8 +282,8 @@ export function useGridNumberEditor({
   scrollToKeyboard?: (input: Input, gap: number) => void
 }): {
   cell: (props: {
-    seasonId: string
-    seasonName: string
+    divisionId: string
+    divisionName: string
     column: NumberColumn
     style: StyleProp<ViewStyle>
     textStyle: StyleProp<TextStyle>
@@ -322,7 +323,8 @@ export function useGridNumberEditor({
   // A phone's keyboard covers the bottom of the screen; an open cell there
   // scrolls up above it once the keyboard is up, or at once when it already
   // is, as when the next cell opens.
-  const openCell = edit == null ? undefined : `${edit.seasonId}:${edit.column}`
+  const openCell =
+    edit == null ? undefined : `${edit.divisionId}:${edit.column}`
   const scroller = useRef(scrollToKeyboard)
   scroller.current = scrollToKeyboard
   useEffect(() => {
@@ -359,7 +361,7 @@ export function useGridNumberEditor({
       setSaving(true)
       try {
         const failure = await onSave(
-          held.seasonId,
+          held.divisionId,
           held.column,
           Number(held.value)
         )
@@ -392,7 +394,7 @@ export function useGridNumberEditor({
     setError('')
   }
   const activate = (cell: GridCell): void => {
-    const value = valueOf(cell.seasonId, cell.column)
+    const value = valueOf(cell.divisionId, cell.column)
     if (!mounted.current || value == null) return
     update({ ...cell, before: String(value), value: String(value) })
   }
@@ -404,7 +406,7 @@ export function useGridNumberEditor({
   const navigate = (direction: 'next' | 'previous'): void => {
     const held = active.current
     if (held == null || pending.current != null) return
-    move(nextGridCell(held, seasonIds, NUMBER_COLUMNS, direction)).catch(
+    move(nextGridCell(held, divisionIds, NUMBER_COLUMNS, direction)).catch(
       () => undefined
     )
   }
@@ -414,18 +416,18 @@ export function useGridNumberEditor({
   return {
     error,
     flush: finish,
-    cell: ({ seasonId, seasonName, column, style, textStyle }) => {
-      const open = edit?.seasonId === seasonId && edit.column === column
+    cell: ({ divisionId, divisionName, column, style, textStyle }) => {
+      const open = edit?.divisionId === divisionId && edit.column === column
       return (
         <GridNumberCell
           key={column}
-          label={`${seasonName} ${NUMBER_LABELS[column]}`}
-          testID={`grid-cell-${seasonId}-${column}`}
-          value={valueOf(seasonId, column) ?? 0}
+          label={`${divisionName} ${NUMBER_LABELS[column]}`}
+          testID={`grid-cell-${divisionId}-${column}`}
+          value={valueOf(divisionId, column) ?? 0}
           style={style}
           textStyle={textStyle}
           onOpen={() => {
-            move({ seasonId, column }).catch(() => undefined)
+            move({ divisionId, column }).catch(() => undefined)
           }}
           editing={
             !open

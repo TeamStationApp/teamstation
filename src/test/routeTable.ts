@@ -12,6 +12,7 @@ import { authRoutes } from '../server/routes/auth'
 import { deviceEventControlRoutes } from '../server/routes/deviceEventControl'
 import { directorRoutes } from '../server/routes/director'
 import { directorUploadRoutes } from '../server/routes/directorUploads'
+import { divisionRoutes } from '../server/routes/divisions'
 import { eventInfoRoutes } from '../server/routes/eventInfo'
 import { eventListRoutes } from '../server/routes/eventList'
 import { eventRoutes } from '../server/routes/events'
@@ -39,7 +40,6 @@ import { scheduleRoutes } from '../server/routes/schedule'
 import { schedulePreviewRoutes } from '../server/routes/schedulePreviews'
 import { schedulingSetupRoutes } from '../server/routes/schedulingSetup'
 import { scoreboardRoutes } from '../server/routes/scoreboard'
-import { seasonRoutes } from '../server/routes/seasons'
 import { statsRoutes } from '../server/routes/stats'
 import { teamMemberRoutes } from '../server/routes/teamMembers'
 import { teamRoutes } from '../server/routes/teams'
@@ -127,7 +127,7 @@ export function apiRoutes(): string[] {
     ...routesOf(apiKeyRoutes(db, { sessionSecret: 'secret' })),
     ...routesOf(pushRoutes(db, { webPushKey: null })),
     ...routesOf(graphqlRoutes({ db, origin: () => 'http://127.0.0.1' })),
-    ...routesOf(seasonRoutes(db, media)),
+    ...routesOf(divisionRoutes(db, media)),
     ...routesOf(eventInfoRoutes(db, media)),
     ...routesOf(eventListRoutes(db, media)),
     ...routesOf(teamRoutes(db, media)),

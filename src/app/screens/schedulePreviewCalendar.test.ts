@@ -26,7 +26,7 @@ const PREVIEW = {
     { id: 'tem_otters', name: 'Demo Otters' },
     { id: 'tem_bears', name: 'Demo Bears' }
   ],
-  seasons: [
+  divisions: [
     {
       id: 'sea_spring',
       name: 'Spring',
@@ -72,7 +72,7 @@ function game(
   next++
   return {
     key: `g${String(next).padStart(3, '0')}`,
-    seasonId: 'sea_spring',
+    divisionId: 'sea_spring',
     homeTeamId: 'tem_hawks',
     awayTeamId: 'tem_owls',
     exhibition: false,
@@ -114,11 +114,11 @@ describe('the schedule preview calendar', () => {
     ])
   })
 
-  it('offers a season’s teams and the fields its games use, or every one', () => {
+  it('offers a division’s teams and the fields its games use, or every one', () => {
     const games = [
       game('2027-03-08T18:00:00.000Z'),
       game('2027-06-08T18:00:00.000Z', {
-        seasonId: 'sea_summer',
+        divisionId: 'sea_summer',
         fieldId: 'fld_one',
         homeTeamId: 'tem_bears'
       })
@@ -159,45 +159,45 @@ describe('the schedule preview calendar', () => {
     const games = [
       game('2027-03-08T18:00:00.000Z'),
       game('2027-06-08T18:00:00.000Z', {
-        seasonId: 'sea_summer',
+        divisionId: 'sea_summer',
         fieldId: 'fld_one',
         homeTeamId: 'tem_bears'
       })
     ]
     expect(
       normalizeFilter(
-        { seasonId: 'sea_summer', teamId: 'tem_owls', fieldId: 'fld_tb1' },
+        { divisionId: 'sea_summer', teamId: 'tem_owls', fieldId: 'fld_tb1' },
         PREVIEW,
         games
       ).filter
-    ).deep.equals({ seasonId: 'sea_summer', teamId: null, fieldId: null })
+    ).deep.equals({ divisionId: 'sea_summer', teamId: null, fieldId: null })
     expect(
       normalizeFilter(
-        { seasonId: 'sea_summer', teamId: 'tem_hawks', fieldId: 'fld_one' },
+        { divisionId: 'sea_summer', teamId: 'tem_hawks', fieldId: 'fld_one' },
         PREVIEW,
         games
       ).filter
     ).deep.equals({
-      seasonId: 'sea_summer',
+      divisionId: 'sea_summer',
       teamId: 'tem_hawks',
       fieldId: 'fld_one'
     })
     // A field whose last game was rejected leaves the row.
     expect(
       normalizeFilter(
-        { seasonId: 'sea_summer', teamId: null, fieldId: 'fld_one' },
+        { divisionId: 'sea_summer', teamId: null, fieldId: 'fld_one' },
         PREVIEW,
         games.slice(0, 1)
       ).filter.fieldId
     ).equals(null)
-    // A season the preview no longer has.
+    // A division the preview no longer has.
     const gone = normalizeFilter(
-      { seasonId: 'sea_gone', teamId: 'tem_hawks', fieldId: null },
+      { divisionId: 'sea_gone', teamId: 'tem_hawks', fieldId: null },
       PREVIEW,
       games
     )
     expect(gone.filter).deep.equals({
-      seasonId: null,
+      divisionId: null,
       teamId: 'tem_hawks',
       fieldId: null
     })
@@ -207,7 +207,7 @@ describe('the schedule preview calendar', () => {
     expect(sameFilter(gone.filter, ALL_GAMES)).equals(false)
   })
 
-  it('keeps the games in the season, with the team, on the field', () => {
+  it('keeps the games in the division, with the team, on the field', () => {
     const a = game('2027-03-08T18:00:00.000Z')
     const b = game('2027-03-09T18:00:00.000Z', {
       homeTeamId: 'tem_foxes',
@@ -215,14 +215,14 @@ describe('the schedule preview calendar', () => {
       fieldId: 'fld_one'
     })
     const c = game('2027-06-08T18:00:00.000Z', {
-      seasonId: 'sea_summer',
+      divisionId: 'sea_summer',
       homeTeamId: 'tem_bears',
       awayTeamId: 'tem_owls'
     })
     const games = [a, b, c]
     expect(filteredGames(games, ALL_GAMES)).deep.equals(games)
     expect(
-      filteredGames(games, { ...ALL_GAMES, seasonId: 'sea_spring' })
+      filteredGames(games, { ...ALL_GAMES, divisionId: 'sea_spring' })
     ).deep.equals([a, b])
     // Home or away.
     expect(
@@ -233,29 +233,29 @@ describe('the schedule preview calendar', () => {
     ).deep.equals([a, c])
     expect(
       filteredGames(games, {
-        seasonId: 'sea_spring',
+        divisionId: 'sea_spring',
         teamId: 'tem_owls',
         fieldId: 'fld_tb1'
       })
     ).deep.equals([a])
   })
 
-  it('starts from the chosen season’s first day, or the earliest one', () => {
+  it('starts from the chosen division’s first day, or the earliest one', () => {
     expect(firstDayOf(PREVIEW, null)).equals('2027-03-07')
     expect(firstDayOf(PREVIEW, 'sea_summer')).equals('2027-06-01')
-    expect(firstDayOf({ seasons: [] }, null)).equals(undefined)
-    // A season that does not say is passed over.
-    const undated = { ...PREVIEW.seasons[0], startsOn: undefined }
-    expect(firstDayOf({ seasons: [undated, PREVIEW.seasons[1]] }, null)).equals(
-      '2027-06-01'
-    )
-    expect(firstDayOf({ seasons: [undated] }, null)).equals(undefined)
+    expect(firstDayOf({ divisions: [] }, null)).equals(undefined)
+    // A division that does not say is passed over.
+    const undated = { ...PREVIEW.divisions[0], startsOn: undefined }
+    expect(
+      firstDayOf({ divisions: [undated, PREVIEW.divisions[1]] }, null)
+    ).equals('2027-06-01')
+    expect(firstDayOf({ divisions: [undated] }, null)).equals(undefined)
   })
 
-  it('counts the weeks from the season, whichever team or field is chosen', () => {
+  it('counts the weeks from the division, whichever team or field is chosen', () => {
     const undated = {
-      seasons: PREVIEW.seasons.map(season => ({
-        ...season,
+      divisions: PREVIEW.divisions.map(division => ({
+        ...division,
         startsOn: undefined
       }))
     }
@@ -265,16 +265,16 @@ describe('the schedule preview calendar', () => {
         homeTeamId: 'tem_foxes',
         awayTeamId: 'tem_otters'
       }),
-      game('2027-06-08T18:00:00.000Z', { seasonId: 'sea_summer' })
+      game('2027-06-08T18:00:00.000Z', { divisionId: 'sea_summer' })
     ]
-    // A season that says: its first day.
+    // A division that says: its first day.
     expect(weekAnchor(PREVIEW, games, 'sea_spring', 'UTC')).equals('2027-03-07')
-    // None says: the first of the season's games, not the chosen team's.
+    // None says: the first of the division's games, not the chosen team's.
     expect(weekAnchor(undated, games, 'sea_spring', 'UTC')).equals('2027-03-09')
     expect(weekAnchor(undated, games, 'sea_summer', 'UTC')).equals('2027-06-08')
     expect(weekAnchor(undated, games, null, 'UTC')).equals('2027-03-09')
     expect(weekAnchor(undated, [], null, 'UTC')).equals(undefined)
-    // A dated season's game read before its first Monday, by a viewer
+    // A dated division's game read before its first Monday, by a viewer
     // west of the field, moves the anchor back for every team alike.
     const early = [
       game('2027-03-01T05:30:00.000Z'),
@@ -309,7 +309,7 @@ describe('the schedule preview calendar', () => {
   })
 
   it('numbers weeks from the Monday on or before the first day', () => {
-    // A season starting on a Sunday: that Sunday is the last day of Week 1.
+    // A division starting on a Sunday: that Sunday is the last day of Week 1.
     const sunday = calendarWeeks([game('2027-03-07T18:00:00.000Z')], {
       firstDay: '2027-03-07',
       ...UTC
@@ -318,7 +318,7 @@ describe('the schedule preview calendar', () => {
       sunday.map(week => [week.number, week.days[0], week.days[6]])
     ).deep.equals([[1, '2027-03-01', '2027-03-07']])
     expect(sunday[0].rows[0][6]?.startAt).equals('2027-03-07T18:00:00.000Z')
-    // A season starting on a Monday starts Week 1 there.
+    // A division starting on a Monday starts Week 1 there.
     const monday = calendarWeeks([game('2027-03-09T18:00:00.000Z')], {
       firstDay: '2027-03-08',
       ...UTC

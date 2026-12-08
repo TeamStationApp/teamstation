@@ -71,7 +71,7 @@ export async function listenScreenScopes(
     }
   }
   const matches = (payload: ScreenScopePayload, ids: ScreenScopeIds): boolean =>
-    (['gameId', 'teamId', 'seasonId', 'userId'] as const).every(
+    (['gameId', 'teamId', 'divisionId', 'userId'] as const).every(
       key => payload[key] === ids[key]
     )
 

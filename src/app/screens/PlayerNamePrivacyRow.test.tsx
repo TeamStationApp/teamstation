@@ -39,7 +39,7 @@ const detailOf = (
     parents: [],
     children: [],
     competingTeams: [],
-    participatingSeasons: [],
+    participatingDivisions: [],
     games: [],
     staff: [],
     canManage: true,
@@ -48,11 +48,11 @@ const detailOf = (
     ...fields
   })
 
-const season = (
+const division = (
   id: string,
   name: string
 ): GroupDetail['playerNamePrivacyInheritedFrom'][number] => ({
-  kind: 'season',
+  kind: 'division',
   id,
   name
 })
@@ -83,14 +83,14 @@ describe('the Player Name Privacy row', function () {
     })
   })
 
-  it('names both of two tied seasons', function () {
+  it('names both of two tied divisions', function () {
     expect(
       privacyRowText(
         detailOf({
           playerNamePrivacyFormat: 'initials',
           playerNamePrivacyInheritedFrom: [
-            season('a', 'Fall'),
-            season('b', 'Spring')
+            division('a', 'Fall'),
+            division('b', 'Spring')
           ]
         })
       ).detail

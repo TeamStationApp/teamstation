@@ -21,7 +21,7 @@ import { isRecord } from './groupCreation'
 import type { EngineDecision, EngineEvent, EngineLimit } from './scheduler/wire'
 import { asFieldSize, type FieldSize } from './venues'
 
-/** What happens to a season's upcoming games when a schedule is built. */
+/** What happens to a division's upcoming games when a schedule is built. */
 export type ExistingGames = 'replace' | 'workAround'
 
 /** What a build asks for. */
@@ -85,7 +85,7 @@ export function asPreviewRequest(raw: unknown): PreviewRequest {
 
 /** A game an admin adds to a preview by hand. */
 export interface AddedGame {
-  seasonId: string
+  divisionId: string
   homeTeamId: string
   awayTeamId: string
   exhibition: boolean
@@ -109,7 +109,7 @@ export function asAddedGame(raw: unknown): AddedGame {
     return value
   }
   const game: AddedGame = {
-    seasonId: text(raw.seasonId, 'a season'),
+    divisionId: text(raw.divisionId, 'a division'),
     homeTeamId: text(raw.homeTeamId, 'the home team'),
     awayTeamId: text(raw.awayTeamId, 'the away team'),
     exhibition: raw.exhibition === true,
@@ -162,7 +162,7 @@ export function asPreviewEditsBody(raw: unknown): {
 
 const asWirePlannedGame = asObject({
   key: asString,
-  seasonId: asString,
+  divisionId: asString,
   homeTeamId: asString,
   awayTeamId: asString,
   exhibition: asBoolean,
@@ -179,7 +179,7 @@ const asWireOption = asObject({
   fairness: asArray(
     asObject({
       teamId: asString,
-      seasonId: asString,
+      divisionId: asString,
       exhibitionTeam: asBoolean,
       regularGames: asNumber,
       exhibitionGames: asNumber,
@@ -194,7 +194,7 @@ const asWireOption = asObject({
   ),
   reasons: asArray(asString),
   unmet: asArray(
-    asObject({ seasonId: asString, message: asString, cause: asString })
+    asObject({ divisionId: asString, message: asString, cause: asString })
   ),
   score: asArray(asNumber)
 })
@@ -241,14 +241,14 @@ export const asSchedulePreview = asObject({
     []
   ),
   teams: asArray(asObject({ id: asString, name: asString })),
-  seasons: asArray(
+  divisions: asArray(
     asObject({
       id: asString,
       name: asString,
       timezone: asString,
       gameMinutes: asNumber,
       /**
-       * The season's first day, `YYYY-MM-DD`. Optional, so an answer from a
+       * The division's first day, `YYYY-MM-DD`. Optional, so an answer from a
        * server that does not send it yet still reads; the weeks then count
        * from the first game.
        */
@@ -256,7 +256,7 @@ export const asSchedulePreview = asObject({
       participants: asArray(asString),
       exhibitionTeams: asArray(asString),
       /**
-       * The fields the season selected. Optional, so an answer from a server
+       * The fields the division selected. Optional, so an answer from a server
        * that does not send it yet still reads; every field is offered then.
        */
       fieldIds: asOptional(asArray(asString))
@@ -274,9 +274,11 @@ export const asSchedulePreview = asObject({
   )
 })
 type WireSchedulePreview = ReturnType<typeof asSchedulePreview>
-type WirePreviewSeason = WireSchedulePreview['seasons'][number]
-export type SchedulePreview = Omit<WireSchedulePreview, 'seasons'> & {
-  seasons: Array<Omit<WirePreviewSeason, 'fieldIds'> & { fieldIds?: string[] }>
+type WirePreviewDivision = WireSchedulePreview['divisions'][number]
+export type SchedulePreview = Omit<WireSchedulePreview, 'divisions'> & {
+  divisions: Array<
+    Omit<WirePreviewDivision, 'fieldIds'> & { fieldIds?: string[] }
+  >
 }
 
 /**
@@ -313,7 +315,7 @@ export const asLatestPreview = asEither(
     id: asString,
     status: asLiteral('open', 'published'),
     createdAt: asString,
-    seasonIds: asArray(asString),
+    divisionIds: asArray(asString),
     publishedAt: asEither(asNull, asString)
   })
 )
@@ -346,7 +348,7 @@ export const asGameToReschedule = asObject({
   previewId: asString,
   gameKey: asString,
   gameId: asEither(asNull, asString),
-  seasonId: asString,
+  divisionId: asString,
   homeTeamId: asString,
   awayTeamId: asString,
   homeTeamName: asString,

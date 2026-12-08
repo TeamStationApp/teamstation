@@ -166,8 +166,8 @@ export function fairnessLine(row: FairnessRow): string {
 
 /**
  * A preview of a league's schedule: up to three options, each with its
- * games week by week, filtered by season, team and field, its fairness by
- * season, what it couldn't meet and why it trails the recommended one.
+ * games week by week, filtered by division, team and field, its fairness by
+ * division, what it couldn't meet and why it trails the recommended one.
  * Games can be rejected and added, the option recalculated, and published.
  *
  * The title and Recalculate scroll away under the header, the title handing
@@ -196,7 +196,7 @@ export function SchedulePreviewScreen({
   const [option, setOption] = useState(0)
   const [tab, setTab] = useState<Tab>('schedule')
   const [chosen, setChosen] = useState<PreviewFilter>(ALL_GAMES)
-  const [fairnessSeason, setFairnessSeason] = useState<string>()
+  const [fairnessDivision, setFairnessDivision] = useState<string>()
   const [adding, setAdding] = useState(false)
   // The calendar's pane width. In a sideways scroller nothing caps a
   // column, so the calendar is given the pane's width, or the seven
@@ -285,12 +285,12 @@ export function SchedulePreviewScreen({
   const view = useMemo(() => {
     if (preview == null) return undefined
     // What is drawn and applied: the filter put back to all of a row whose
-    // choice the season, the option or a reject no longer offers.
+    // choice the division, the option or a reject no longer offers.
     const { filter, choices } = normalizeFilter(chosen, preview, games)
     const zone = viewerTimezone()
     const shown = filteredGames(games, filter)
     const weeks = calendarWeeks(shown, {
-      firstDay: weekAnchor(preview, games, filter.seasonId, zone),
+      firstDay: weekAnchor(preview, games, filter.divisionId, zone),
       zone
     })
     // Each drawn game's two times, worked out once rather than per render.
@@ -361,7 +361,9 @@ export function SchedulePreviewScreen({
   const names = new Map(preview.teams.map(team => [team.id, team.name]))
   const teamName = (id: string): string => names.get(id) ?? 'A team'
   const fields = new Map(preview.fields.map(field => [field.id, field]))
-  const seasons = new Map(preview.seasons.map(season => [season.id, season]))
+  const divisions = new Map(
+    preview.divisions.map(division => [division.id, division])
+  )
   const open = preview.status === 'open'
   const shownOption = preview.options[option]
   const { filter, choices, weeks, times } = view
@@ -377,9 +379,9 @@ export function SchedulePreviewScreen({
   // Only an open preview can be recalculated; a published one lists a
   // rejected game for rescheduling instead.
   const canRecalculate = open && edited && !busy
-  const fairnessSeasonId = seasons.has(fairnessSeason ?? '')
-    ? fairnessSeason
-    : preview.seasons[0]?.id
+  const fairnessDivisionId = divisions.has(fairnessDivision ?? '')
+    ? fairnessDivision
+    : preview.divisions[0]?.id
   const choose = (next: Tab): void => {
     selectTab(next)
     setTab(next)
@@ -539,9 +541,14 @@ export function SchedulePreviewScreen({
       </ScrollView>
     </View>
   )
-  const seasonPills = (all: boolean): Array<{ id: string; label: string }> => [
-    ...(all ? [{ id: ALL, label: 'All seasons' }] : []),
-    ...preview.seasons.map(season => ({ id: season.id, label: season.name }))
+  const divisionPills = (
+    all: boolean
+  ): Array<{ id: string; label: string }> => [
+    ...(all ? [{ id: ALL, label: 'All divisions' }] : []),
+    ...preview.divisions.map(division => ({
+      id: division.id,
+      label: division.name
+    }))
   ]
   return (
     <Screen {...pinned.screen} wide>
@@ -594,13 +601,13 @@ export function SchedulePreviewScreen({
             {tab === 'schedule' ? (
               <>
                 <PillTabs
-                  accessibilityLabel="Seasons"
+                  accessibilityLabel="Divisions"
                   size="small"
                   stacked
-                  tabs={seasonPills(true)}
-                  selected={filter.seasonId ?? ALL}
+                  tabs={divisionPills(true)}
+                  selected={filter.divisionId ?? ALL}
                   onSelect={id => {
-                    setChosen({ ...filter, seasonId: id === ALL ? null : id })
+                    setChosen({ ...filter, divisionId: id === ALL ? null : id })
                   }}
                 />
                 <PillTabs
@@ -626,12 +633,12 @@ export function SchedulePreviewScreen({
               </>
             ) : (
               <PillTabs
-                accessibilityLabel="Fairness seasons"
+                accessibilityLabel="Fairness divisions"
                 size="small"
                 stacked
-                tabs={seasonPills(false)}
-                selected={fairnessSeasonId ?? ''}
-                onSelect={setFairnessSeason}
+                tabs={divisionPills(false)}
+                selected={fairnessDivisionId ?? ''}
+                onSelect={setFairnessDivision}
               />
             )}
           </View>
@@ -690,12 +697,13 @@ export function SchedulePreviewScreen({
                   <View style={styles.warnings} testID="preview-unmet">
                     {shownOption.unmet.map(unmet => (
                       <View
-                        key={`${unmet.seasonId}|${unmet.message}`}
+                        key={`${unmet.divisionId}|${unmet.message}`}
                         style={styles.section}
                       >
                         <Text style={styles.warning}>
-                          {seasons.get(unmet.seasonId)?.name ?? 'A season'}:{' '}
-                          {unmet.message}.
+                          {divisions.get(unmet.divisionId)?.name ??
+                            'A division'}
+                          : {unmet.message}.
                         </Text>
                         <Text style={styles.warningDetail}>
                           Why: {unmet.cause}.
@@ -722,10 +730,10 @@ export function SchedulePreviewScreen({
                 shownOption != null && (
                   <ListCard>
                     {shownOption.fairness
-                      .filter(row => row.seasonId === fairnessSeasonId)
+                      .filter(row => row.divisionId === fairnessDivisionId)
                       .map(row => (
                         <View
-                          key={`${row.seasonId}:${row.teamId}`}
+                          key={`${row.divisionId}:${row.teamId}`}
                           style={styles.row}
                           accessibilityLabel={`${teamName(row.teamId)}: ${fairnessLine(row)}`}
                         >
@@ -817,7 +825,7 @@ export function SchedulePreviewScreen({
 }
 
 type Picking =
-  'season' | 'home' | 'away' | 'field' | 'size' | 'date' | 'time' | undefined
+  'division' | 'home' | 'away' | 'field' | 'size' | 'date' | 'time' | undefined
 
 /** The form for a game added by hand: teams, field, size, date and time. */
 function AddGameSheet({
@@ -829,7 +837,7 @@ function AddGameSheet({
   preview: SchedulePreview
   busy: boolean
   onAdd: (game: {
-    seasonId: string
+    divisionId: string
     homeTeamId: string
     awayTeamId: string
     exhibition: boolean
@@ -841,7 +849,7 @@ function AddGameSheet({
   onCancel: () => void
 }): React.ReactElement {
   const styles = getStyles(useTheme())
-  const [seasonId, setSeasonId] = useState(preview.seasons[0]?.id)
+  const [divisionId, setDivisionId] = useState(preview.divisions[0]?.id)
   const [homeTeamId, setHomeTeamId] = useState<string>()
   const [awayTeamId, setAwayTeamId] = useState<string>()
   const [fieldId, setFieldId] = useState<string>()
@@ -850,14 +858,16 @@ function AddGameSheet({
   const [time, setTime] = useState<string>()
   const [exhibition, setExhibition] = useState(false)
   const [picking, setPicking] = useState<Picking>()
-  const season = preview.seasons.find(item => item.id === seasonId)
+  const division = preview.divisions.find(item => item.id === divisionId)
   const teams =
-    season == null ? [] : [...season.participants, ...season.exhibitionTeams]
+    division == null
+      ? []
+      : [...division.participants, ...division.exhibitionTeams]
   const name = (id: string | undefined): string =>
     preview.teams.find(team => team.id === id)?.name ?? 'Choose'
   const field = preview.fields.find(item => item.id === fieldId)
   const ready =
-    season != null &&
+    division != null &&
     homeTeamId != null &&
     awayTeamId != null &&
     homeTeamId !== awayTeamId &&
@@ -889,7 +899,7 @@ function AddGameSheet({
           Add game
         </Text>
         <ListCard>
-          {row('Season', season?.name ?? 'Choose', 'season')}
+          {row('Division', division?.name ?? 'Choose', 'division')}
           {row('Home', name(homeTeamId), 'home')}
           {row('Away', name(awayTeamId), 'away')}
           {row(
@@ -921,26 +931,28 @@ function AddGameSheet({
             // The field's local time, as the engine places games.
             const start = wallInstant(date, time, field.timezone)
             onAdd({
-              seasonId: season.id,
+              divisionId: division.id,
               homeTeamId,
               awayTeamId,
               exhibition,
               fieldId: field.id,
               size,
               startAt: new Date(start).toISOString(),
-              endAt: new Date(start + season.gameMinutes * 60000).toISOString()
+              endAt: new Date(
+                start + division.gameMinutes * 60000
+              ).toISOString()
             })
           }}
         />
         <Button label="Cancel" kind="text" onPress={onCancel} />
       </View>
-      {picking === 'season' && (
+      {picking === 'division' && (
         <ChoiceSheet
-          title="Season"
-          choices={preview.seasons.map(item => ({
+          title="Division"
+          choices={preview.divisions.map(item => ({
             label: item.name,
             onPress: () => {
-              setSeasonId(item.id)
+              setDivisionId(item.id)
               setHomeTeamId(undefined)
               setAwayTeamId(undefined)
             }
@@ -968,12 +980,12 @@ function AddGameSheet({
       {picking === 'field' && (
         <ChoiceSheet
           title="Field"
-          // Only the fields the game's season selected take its games.
+          // Only the fields the game's division selected take its games.
           choices={preview.fields
             .filter(
               item =>
-                preview.seasons
-                  .find(each => each.id === seasonId)
+                preview.divisions
+                  .find(each => each.id === divisionId)
                   ?.fieldIds?.includes(item.id) ?? true
             )
             .map(item => ({

@@ -24,7 +24,7 @@ export function schedulingSetupPaths(
   const weeklyHours = {
     type: 'array',
     description:
-      'At most one range per weekday (0 is Sunday); times are HH:MM on 5-minute steps, in the season’s time zone.',
+      'At most one range per weekday (0 is Sunday); times are HH:MM on 5-minute steps, in the division’s time zone.',
     items: {
       type: 'object',
       required: ['weekday', 'start', 'end'],
@@ -53,7 +53,7 @@ export function schedulingSetupPaths(
         maxItems: 100,
         items: { type: 'string' },
         description:
-          'Explicit fields selected for this season; only matching sizes can be scheduled.'
+          'Explicit fields selected for this division; only matching sizes can be scheduled.'
       },
       fieldSize: { type: 'string', enum: [...FIELD_SIZES] },
       gameMinutes: {
@@ -108,7 +108,7 @@ export function schedulingSetupPaths(
         type: 'array',
         maxItems: 20,
         description:
-          'Periods of weekly game windows, one per from date; each is in force from its date through its until date, or, with none, until the next period or the season’s end. A day no period covers has no windows. Periods can’t overlap.',
+          'Periods of weekly game windows, one per from date; each is in force from its date through its until date, or, with none, until the next period or the division’s end. A day no period covers has no windows. Periods can’t overlap.',
         items: {
           type: 'object',
           required: ['from', 'hours'],
@@ -129,34 +129,34 @@ export function schedulingSetupPaths(
   const setup = {
     200: {
       description:
-        '{ leagueId, seasonIds, fieldIds, addedFieldIds, avoidHeadCoachConflicts (default true), seasons, fields }: the chosen seasons and fields, the fields added from other venues, none deleted, every season of the league with its settings and team counts, and the fields of the league’s venues, every added field and any other chosen field; each field has ours, true when the league owns its venue, and ownerNames, the leagues whose claims on the venue count, by name'
+        '{ leagueId, divisionIds, fieldIds, addedFieldIds, avoidHeadCoachConflicts (default true), divisions, fields }: the chosen divisions and fields, the fields added from other venues, none deleted, every division of the league with its settings and team counts, and the fields of the league’s venues, every added field and any other chosen field; each field has ours, true when the league owns its venue, and ownerNames, the leagues whose claims on the venue count, by name'
     },
     ...errors
   }
-  const seasonSettings = {
+  const divisionSettings = {
     200: {
       description:
-        '{ seasonId, saved, settings }: saved is false while the season reads as defaults'
+        '{ divisionId, saved, settings }: saved is false while the division reads as defaults'
     },
     ...errors
   }
   return {
-    '/seasons/{seasonId}/schedule-settings': {
+    '/divisions/{divisionId}/schedule-settings': {
       get: {
-        summary: 'Read a season’s scheduling settings',
+        summary: 'Read a division’s scheduling settings',
         security: [{ bearer: [] }],
         description:
-          'For an admin of the season’s league; 409 for a season with no league. A season never set up reads as its own dates, 120-minute games, a 15-minute buffer, no games, doubleheaders only if necessary, and no windows.',
-        parameters: [pathId('seasonId')],
-        responses: seasonSettings
+          'For an admin of the division’s league; 409 for a division with no league. A division never set up reads as its own dates, 120-minute games, a 15-minute buffer, no games, doubleheaders only if necessary, and no windows.',
+        parameters: [pathId('divisionId')],
+        responses: divisionSettings
       },
       put: {
-        summary: 'Replace a season’s scheduling settings',
+        summary: 'Replace a division’s scheduling settings',
         security: [{ bearer: [] }],
-        description: 'For an admin of the season’s league.',
-        parameters: [pathId('seasonId')],
+        description: 'For an admin of the division’s league.',
+        parameters: [pathId('divisionId')],
         requestBody: jsonBody(settings),
-        responses: seasonSettings
+        responses: divisionSettings
       }
     },
     '/leagues/{leagueId}/schedule-setup': {
@@ -168,20 +168,21 @@ export function schedulingSetupPaths(
         responses: setup
       },
       put: {
-        summary: 'Choose the seasons and fields of the league’s next schedule',
+        summary:
+          'Choose the divisions and fields of the league’s next schedule',
         security: [{ bearer: [] }],
         description:
-          'For a league admin. Seasons must belong to the league; chosen fields must exist and not be deleted, at any venue, claimed or not. With removedFieldIds, addedFieldIds adds to the fields added from other venues and removedFieldIds takes fields off that list and off every season of the league (a field of the league’s own venues stays chosen), so a list read before another admin’s change cannot undo it. With addedFieldIds alone, as older clients send it, the list is replaced. Deleted or unknown added fields are dropped; listed fields stay in the setup whether chosen or not. Left out, they are kept.',
+          'For a league admin. Divisions must belong to the league; chosen fields must exist and not be deleted, at any venue, claimed or not. With removedFieldIds, addedFieldIds adds to the fields added from other venues and removedFieldIds takes fields off that list and off every division of the league (a field of the league’s own venues stays chosen), so a list read before another admin’s change cannot undo it. With addedFieldIds alone, as older clients send it, the list is replaced. Deleted or unknown added fields are dropped; listed fields stay in the setup whether chosen or not. Left out, they are kept.',
         parameters: [pathId('leagueId')],
         requestBody: jsonBody({
           type: 'object',
           oneOf: [
-            { required: ['seasonIds', 'fieldIds'] },
+            { required: ['divisionIds', 'fieldIds'] },
             {
               required: ['avoidHeadCoachConflicts'],
               not: {
                 anyOf: [
-                  { required: ['seasonIds'] },
+                  { required: ['divisionIds'] },
                   { required: ['fieldIds'] },
                   { required: ['addedFieldIds'] },
                   { required: ['removedFieldIds'] }
@@ -190,7 +191,7 @@ export function schedulingSetupPaths(
             }
           ],
           properties: {
-            seasonIds: {
+            divisionIds: {
               type: 'array',
               maxItems: 20,
               items: { type: 'string' }
@@ -217,7 +218,7 @@ export function schedulingSetupPaths(
               maxItems: 100,
               items: { type: 'string' },
               description:
-                'Added fields to take off the list and off the league’s seasons. Given, addedFieldIds only adds.'
+                'Added fields to take off the list and off the league’s divisions. Given, addedFieldIds only adds.'
             }
           }
         }),
