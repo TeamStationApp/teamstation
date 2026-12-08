@@ -17,16 +17,15 @@ import {
 import { BlockedError, HarnessError } from './result'
 
 const HANDLE = {
-  version: 2,
+  version: 4,
   id: 'e2e-stack-20261112-140000',
   name: 'e2e-01',
   origin: 'https://e2e-01.example.test/',
   api: 'https://e2e-01.example.test/api/v1',
-  ssh: 'observer@203.0.113.7',
+  machine: 'tm-abcdefgh23',
   serverLog: '/srv/e2e/log/api.log',
   hlsRoot: '/srv/e2e/media/work/videos',
-  databaseUrl:
-    'postgres://u:p@e2e-01.example.test:5432/teamstation?sslmode=require'
+  databaseUrl: 'postgres://u:p@127.0.0.1:5432/teamstation'
 }
 
 function scratch(): { dir: string; handle: (value: unknown) => string } {
@@ -76,9 +75,9 @@ describe('attached stacks', function () {
   it('keeps fields a later handle version adds, and re-attaching replaces it', function () {
     const { dir, handle } = scratch()
     attachStack(dir, handle(HANDLE))
-    attachStack(dir, handle({ ...HANDLE, version: 3, bucket: 'stream-b' }))
+    attachStack(dir, handle({ ...HANDLE, version: 5, bucket: 'stream-b' }))
     const entry = readStack(dir, HANDLE.id)
-    expect(entry.handle?.version).equals(3)
+    expect(entry.handle?.version).equals(5)
     expect(entry.handle?.bucket).equals('stream-b')
     expect(listStacks(dir)).has.length(1)
   })
@@ -117,7 +116,22 @@ describe('attached stacks', function () {
     const { dir, handle } = scratch()
     const old = attachStack(dir, handle({ ...HANDLE, version: 1 }))
     expect(thrown(() => stackHandleFor(old)).message).includes(
-      'bring it up again with stack up'
+      'bring it up again through teamstation-devops: npm run e2e -- stack up'
+    )
+    // A droplet's handle, reached over its own SSH, is not one any more.
+    const droplet = attachStack(
+      dir,
+      handle({
+        ...HANDLE,
+        version: 2,
+        machine: undefined,
+        ssh: 'observer@203.0.113.7'
+      })
+    )
+    const refused = thrown(() => stackHandleFor(droplet))
+    expect(refused).instanceOf(HarnessError)
+    expect(refused.message).includes(
+      'has a version 2 handle: take it down and bring it up again through teamstation-devops: npm run e2e -- stack up'
     )
     const partial = attachStack(
       dir,

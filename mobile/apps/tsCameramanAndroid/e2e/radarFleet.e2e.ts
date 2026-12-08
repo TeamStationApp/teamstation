@@ -8,7 +8,7 @@ import { attach, type AttachedDevice } from '../../../test/maestroD'
  * Build and install the release build (`./gradlew :app:assembleRelease`), switch a TAG One on in
  * range, then:
  *
- *   MAESTRO_D=radar-fleet-cameraman-android \
+ *   MASON_DAEMON=radar-fleet-cameraman-android \
  *   TS_STREAM_ANDROID_SERIAL=<adb serial> \
  *   E2E_ARTIFACT_DIR=<where the screenshots go> \
  *     node -r sucrase/register mobile/apps/tsCameramanAndroid/e2e/radarFleet.e2e.ts
@@ -55,7 +55,7 @@ async function main(): Promise<void> {
     }
   }
 
-  const m = await attach({ daemon: required('MAESTRO_D'), device: serial, appId: APP_ID })
+  const m = await attach({ daemon: required('MASON_DAEMON'), device: serial, appId: APP_ID })
   try {
     await m.launchApp({ appId: APP_ID, clearState: false, stopApp: true })
     await m.extendedWaitUntil({ visible: { id: 'broadcast-button' }, timeout: 30000 })

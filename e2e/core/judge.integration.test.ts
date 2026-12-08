@@ -1,7 +1,7 @@
 import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 import { expect } from 'chai'
 import { PNG } from 'pngjs'
@@ -17,6 +17,7 @@ import {
   screenItems,
   shiftedCopy
 } from './corpus'
+import { goldenKey } from './goldens'
 import {
   Budget,
   downscale,
@@ -267,7 +268,8 @@ function device(over: Record<string, unknown> = {}): any {
 }
 
 function checkpoints(
-  judges?: ConstructorParameters<typeof Checkpoints>[0]['judges']
+  judges?: ConstructorParameters<typeof Checkpoints>[0]['judges'],
+  goldensDir?: string
 ): Checkpoints {
   return new Checkpoints({
     scenarioId: 'a/b/c#d',
@@ -278,8 +280,21 @@ function checkpoints(
     serverErrors: async () => [],
     alone: true,
     worldIds: () => [],
-    ...(judges == null ? {} : { judges })
+    ...(judges == null ? {} : { judges }),
+    ...(goldensDir == null ? {} : { goldensDir })
   })
+}
+
+/** A goldens directory holding the `screen` checkpoint's golden, so a differing screen fails. */
+function screenGolden(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'ask-goldens-'))
+  const file = join(
+    dir,
+    `${goldenKey('a/b/c#d', 'screen', 'web-chromium', 'x')}.png`
+  )
+  mkdirSync(dirname(file), { recursive: true })
+  writeFileSync(file, png())
+  return dir
 }
 
 const target = (over: Record<string, unknown> = {}): any => ({
@@ -365,11 +380,14 @@ describe('an AI ask in a checkpoint', function () {
   })
 
   it('never turns a golden failure green, whatever its annotation says', async function () {
-    const run = checkpoints({
-      judge: fakeJudge({ verdict: 'pass' }),
-      budget: new Budget(1),
-      authoritative: true
-    })
+    const run = checkpoints(
+      {
+        judge: fakeJudge({ verdict: 'pass' }),
+        budget: new Budget(1),
+        authoritative: true
+      },
+      screenGolden()
+    )
     const diff = join(mkdtempSync(join(tmpdir(), 'diff-')), 'diff.png')
     writeFileSync(diff, png())
     await run.check(
@@ -396,11 +414,14 @@ describe('an AI ask in a checkpoint', function () {
     judge.annotate = async () => {
       throw new Error('service down')
     }
-    const run = checkpoints({
-      judge,
-      budget: new Budget(1),
-      authoritative: true
-    })
+    const run = checkpoints(
+      {
+        judge,
+        budget: new Budget(1),
+        authoritative: true
+      },
+      screenGolden()
+    )
     const diff = join(mkdtempSync(join(tmpdir(), 'diff-')), 'diff.png')
     writeFileSync(diff, png())
     const error = console.error

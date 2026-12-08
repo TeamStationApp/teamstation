@@ -17,6 +17,8 @@ import { basename, dirname, join } from 'node:path'
 import { daemonNames } from './daemons'
 import { concreteEnv, headerNames, legacyCommand } from './legacyCommand'
 import { STACK_API, STACK_ORIGIN } from './legacyStack'
+import { type MasonHomes, requireMasonHomes } from './masonHome'
+import { BlockedError } from './result'
 
 export interface LegacyRun {
   file: string
@@ -125,51 +127,42 @@ function artifactEnv(
   return env
 }
 
-function readSettings(env: NodeJS.ProcessEnv): {
+/**
+ * The client and binary the devops runner handed over, from the
+ * environment only (MASON_CLI_ROOT, MASON_CLI_BIN): no settings file.
+ */
+export function readSettings(env: NodeJS.ProcessEnv): {
   maestroClientRoot?: string
   maestroBin?: string
 } {
-  if (env.MAESTRO_D_CLIENT_ROOT != null || env.MAESTRO_D_BIN != null) {
-    return {
-      maestroClientRoot: env.MAESTRO_D_CLIENT_ROOT,
-      maestroBin: env.MAESTRO_D_BIN
-    }
-  }
-  try {
-    const raw = JSON.parse(
-      readFileSync(
-        join(homedir(), '.config/teamstation-e2e/local.json'),
-        'utf8'
-      )
-    ) as { maestroClientRoot?: string; maestroBin?: string }
-    return {
-      maestroClientRoot: raw.maestroClientRoot,
-      maestroBin: raw.maestroBin
-    }
-  } catch {
-    return {}
+  return {
+    ...(env.MASON_CLI_ROOT == null || env.MASON_CLI_ROOT === ''
+      ? {}
+      : { maestroClientRoot: env.MASON_CLI_ROOT }),
+    ...(env.MASON_CLI_BIN == null || env.MASON_CLI_BIN === ''
+      ? {}
+      : { maestroBin: env.MASON_CLI_BIN })
   }
 }
 
-function settingsKnown(settings: {
+export function settingsKnown(settings: {
   maestroClientRoot?: string
   maestroBin?: string
 }): Record<string, string> {
   const known: Record<string, string> = {
-    MAESTRO_D: daemonNames().web,
-    MAESTRO_D_IOS: daemonNames().ios,
-    MAESTRO_D_ANDROID: daemonNames().android,
+    MASON_DAEMON: daemonNames().web,
+    MASON_DAEMON_IOS: daemonNames().ios,
+    MASON_DAEMON_ANDROID: daemonNames().android,
     TS_GUARDIAN_STAGE: 'all'
   }
   if (settings.maestroClientRoot != null) {
-    known.MAESTRO_D_CLIENT_ROOT = settings.maestroClientRoot
-    known.TS_MAESTRO_D_CLIENT = settings.maestroClientRoot
+    known.MASON_CLI_ROOT = settings.maestroClientRoot
   }
-  if (settings.maestroBin != null) known.MAESTRO_D_BIN = settings.maestroBin
+  if (settings.maestroBin != null) known.MASON_CLI_BIN = settings.maestroBin
   return known
 }
 
-function teamKnown(keys: string[], cwd: string): Record<string, string> {
+export function teamKnown(keys: string[], cwd: string): Record<string, string> {
   let id = ''
   try {
     const raw = JSON.parse(
@@ -182,12 +175,12 @@ function teamKnown(keys: string[], cwd: string): Record<string, string> {
   if (id === '') return {}
   const known: Record<string, string> = {}
   for (const key of keys) {
-    if (key === 'MAESTRO_D_TEAM_ID' || key.endsWith('_TEAM_ID')) known[key] = id
+    if (key.endsWith('_TEAM_ID')) known[key] = id
   }
   return known
 }
 
-function deviceKnown(
+export function deviceKnown(
   keys: string[],
   env: NodeJS.ProcessEnv
 ): Record<string, string> {
@@ -197,7 +190,7 @@ function deviceKnown(
   const own = env.E2E_DEVICE ?? ios
   const known: Record<string, string> = {}
   for (const key of keys) {
-    if (key.startsWith('MAESTRO_') || /_(HOST|PORT|URL)$/.test(key)) continue
+    if (key.startsWith('MASON_') || /_(HOST|PORT|URL)$/.test(key)) continue
     if (/IOS|IPHONE/.test(key) && ios !== '') known[key] = ios
     else if (key.includes('ANDROID') && android !== '') known[key] = android
     else if (
@@ -308,8 +301,20 @@ export async function runLegacy(
   options: LegacyOptions = {}
 ): Promise<LegacyRun> {
   const source = readFileSync(file, 'utf8')
+  // The run's Mason homes, checked before anything starts: every script may
+  // start a Mason client, and one without them would use ~/.mason.
+  let homes: MasonHomes
+  try {
+    homes = requireMasonHomes(env)
+  } catch (error) {
+    if (!(error instanceof BlockedError)) throw error
+    return { file, status: 'blocked', exit: 2, reason: error.message }
+  }
   const settings = readSettings(env)
-  const command = legacyCommand(source, file, settings)
+  const command = legacyCommand(source, file, {
+    ...settings,
+    masonHomes: { ...homes }
+  })
   if (command.blocked != null) {
     return { file, status: 'blocked', exit: 2, reason: command.blocked }
   }
@@ -346,7 +351,9 @@ export async function runLegacy(
     ...browserKnown(named),
     ...concrete.env,
     ...(options.env ?? {}),
-    MAESTRO_D: options.env?.MAESTRO_D ?? daemonNames().web
+    MASON_DAEMON: options.env?.MASON_DAEMON ?? daemonNames().web,
+    // Last, so nothing a header or a caller sets moves them.
+    ...homes
   }
   // For the rigs, which ask Maestro D for `chrome` (refinementsMaestro).
   childEnv.TS_CHROME_PATH ??= testChrome()

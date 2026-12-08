@@ -175,11 +175,13 @@ Retention sweeps the camera archive at app launch. Check the build's retention s
 running anything against an iPad with an unrecovered take on it. A short retention window can
 delete an unrecovered take, so check the setting before that build.
 
-## UI and device tests: maestro-d in TypeScript
+## UI and device tests: Mason in TypeScript
 
-Every UI, simulator, emulator and device test is driven by **maestro-d** and written in
-**TypeScript** against its JavaScript client (`import { MaestroD } from 'maestro-d'`, or the
-client under `MAESTRO_D_CLIENT_ROOT` as `scripts/scoring-feedback-safari.mjs` loads it). This
+Every UI, simulator, emulator and device test is driven by **Mason** and written in
+**TypeScript** against its JavaScript client, `import { Mason } from '@edge.app/mason-cli'`,
+loaded from the package directory `MASON_CLI_ROOT` names (`mobile/test/maestroD.ts` shows how).
+The binary is `MASON_CLI_BIN`, never `mason` from `PATH`. Both are set by the devops runner: run
+under it (`npm run e2e -- run | exec`). This
 applies to every app in the repository: TS Director, TS Cameraman, TS Watcher, TS Distributor and
 the web app in a mobile browser.
 
@@ -188,9 +190,9 @@ the web app in a mobile browser.
   someone migrates them; they are not the standard, and they are not required for handing back.
 - Write a test as a `.ts` file beside the app it drives (for example
   `mobile/apps/tsDirector/e2e/<name>.e2e.ts`), run with `node -r sucrase/register <file>`.
-- Each agent uses its own daemon name (`MAESTRO_D=<name>`); daemons are not shared. Run
-  `maestro-d ps` before attaching, and always pin the device with `device:`.
-- The maestro-d docs are in `~/git/maestro-d/docs/daemon/` (`js.md`, `rest.md`, `cli.md`,
-  `commands.md`).
-- A result on a real device is confirmed with a frame from the bench webcam as well as a maestro-d
+- Each agent uses its own daemon name (`MASON_DAEMON=<name>`); daemons are not shared. Run
+  `mason daemon ps` before attaching, and always pin the device with `device:`.
+- Mason's daemon docs are in its repository's `engine/docs/daemon/` (`js.md`, `rest.md`,
+  `cli.md`, `commands.md`).
+- A result on a real device is confirmed with a frame from the bench webcam as well as a Mason
   screenshot.

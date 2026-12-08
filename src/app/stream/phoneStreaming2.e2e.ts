@@ -1,8 +1,8 @@
 // The phoneStreaming2 checks, on a bench iPhone or Pixel, through maestro-d.
 //
 //   TS_STREAM_IOS_UDID=<device> | TS_STREAM_ANDROID_SERIAL=<adb serial> \
-//   MAESTRO_D=phoneStreaming2 \
-//   MAESTRO_D_CLIENT_ROOT=<maestro-d npm package> [MAESTRO_D_BIN=<binary>] \
+//   MASON_DAEMON=phoneStreaming2 \
+//   MASON_CLI_ROOT=<@edge.app/mason-cli package> [MASON_CLI_BIN=<binary>] \
 //   [TS_STREAM_TEAM_ID=<WebDriverAgent signing team>] \
 //   TS_STREAM_API=http://<host>:<port>/api/v1 \
 //   TS_STREAM_SERVER_LOG=<the local server's log> \
@@ -21,6 +21,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 
+import { requireInProcessMasonHome } from '../../../e2e/core/masonHome'
 import { serverLivePieceReader } from '../../test/livePieces'
 
 const run = promisify(execFile)
@@ -86,8 +87,8 @@ const required = (key: string): string => {
 const androidSerial = process.env.TS_STREAM_ANDROID_SERIAL
 const android = androidSerial != null && androidSerial !== ''
 const device = android ? androidSerial : required('TS_STREAM_IOS_UDID')
-const daemonName = required('MAESTRO_D')
-const clientRoot = required('MAESTRO_D_CLIENT_ROOT')
+const daemonName = required('MASON_DAEMON')
+const clientRoot = required('MASON_CLI_ROOT')
 const api = required('TS_STREAM_API').replace(/\/$/, '')
 const serverLog = required('TS_STREAM_SERVER_LOG')
 const hlsRoot = required('TS_STREAM_HLS_ROOT')
@@ -180,13 +181,16 @@ async function myStreams(token: string): Promise<StreamRow[]> {
 }
 
 async function main(): Promise<void> {
+  // The run's Mason homes, and this process's MASON_DAEMON_HOME the client
+  // reads, checked before the client loads: never ~/.mason.
+  requireInProcessMasonHome()
   const requireClient = createRequire(path.join(clientRoot, 'package.json'))
-  const { MaestroD } = requireClient('./dist/cjs/index.js') as {
-    MaestroD: {
+  const { Mason } = requireClient('./dist/cjs/index.js') as {
+    Mason: {
       connect: (options: { name: string; spawn: boolean }) => Promise<Daemon>
     }
   }
-  const daemon = await MaestroD.connect({ name: daemonName, spawn: true })
+  const daemon = await Mason.connect({ name: daemonName, spawn: true })
   const m = await daemon.attach({
     device,
     platform: android ? 'android' : 'ios',

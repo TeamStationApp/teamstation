@@ -17,7 +17,9 @@ import { clearSignInLimits } from '../../../rigs/coach/coachApp'
  * Two scorers in Safari on two physical iPhones and a coach in the runner's
  * browser, on one fresh `concurrent-scoring` game
  * (`src/test/concurrentScoring/README.md`). The network journeys shape
- * each phone's network through its own hub. Each step's evidence goes to
+ * each phone's link through Mason's per-device traffic shaping
+ * (`e2e/rigs/platform/phoneNetwork.ts`); a phone Mason cannot shape blocks
+ * with `mason-gap:network-shaping`. Each step's evidence goes to
  * `<journey>.log`.
  */
 
@@ -81,6 +83,11 @@ export default defineHarness({
   faults: [],
   manual: false,
   sendsNoMail: true,
+  // The scenarios that shape the phone's link through Mason (phoneNetwork).
+  scenarioNeeds: {
+    'network-recovery-older-a': ['network-shaping'],
+    'network-recovery-older-b': ['network-shaping']
+  },
   scenarios: {
     follow: journey('follow', async rig => {
       await rig.open()

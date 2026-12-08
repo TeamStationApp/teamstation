@@ -1,13 +1,10 @@
-import { execFileSync } from 'node:child_process'
 import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises'
-import { createRequire } from 'node:module'
-import { join, resolve } from 'node:path'
+import { join } from 'node:path'
 
 import { expect } from 'chai'
 import puppeteer, { type Browser, type Page } from 'puppeteer'
 
-import { hubDaemon, routingDaemon } from '../core/maestro'
-import { loadSettings } from '../core/settings'
+import { connectDaemon } from '../core/maestro'
 
 export interface MaestroHandle {
   launchApp: (args?: Record<string, unknown>) => Promise<unknown>
@@ -40,57 +37,24 @@ export function navigationDaemonName(label: string): string {
   const prefix = process.env.E2E_DAEMON_PREFIX ?? `nav-${process.pid}`
   return `${prefix}-${label}`
 }
+/**
+ * The daemon a legacy navigation rig drives through: the client the devops
+ * runner handed over (`core/maestro.ts`), a qualified id on its Mason
+ * target and a browser or simulator on this machine's daemon `name`.
+ * Nothing is read from a settings file.
+ */
 export async function maestro(name: string): Promise<MaestroDaemon> {
-  const settings = loadSettings()
-  const entry = process.env.TS_MAESTRO_D_CLIENT ?? settings.maestroClientRoot
-  const bin = process.env.MAESTRO_D_BIN ?? settings.maestroBin
-  if (entry == null || bin == null)
-    throw new Error('Configure the maestro-d client and binary for this run')
-  const { MaestroD } = createRequire(resolve('package.json'))(entry)
   let localInfo: MaestroDaemon['info']
-  const daemon = routingDaemon(
-    async () => {
-      const config = settings.maestroHub
-      const address = process.env.MAESTRO_D_HUB ?? config?.address
-      if (address == null || address === '')
-        throw new Error('A hub device needs a maestro-d hub address')
-      const token =
-        process.env.MAESTRO_D_TOKEN ??
-        (config == null
-          ? ''
-          : (await readFile(config.tokenFile, 'utf8')).trim())
-      if (token === '')
-        throw new Error('A hub device needs a maestro-d client token')
-      const teamId = process.env.MAESTRO_TEAM_ID ?? config?.teamId
-      const hub = await MaestroD.connect({ hub: address, token, bin })
-      return hubDaemon(
-        {
-          lease: async options => await hub.lease({ ...options, holder: name }),
-          close: async () => await hub.close()
-        },
-        teamId == null ? {} : { teamId }
-      )
-    },
-    async () => {
-      execFileSync(bin, ['ps'], { stdio: 'ignore' })
-      // connect() selects the transport synchronously. An explicitly local
-      // browser or simulator must use its own named Unix socket even during
-      // a mixed run whose hub was specified in the environment.
-      const hub = process.env.MAESTRO_D_HUB
-      try {
-        delete process.env.MAESTRO_D_HUB
-        return MaestroD.connect({ name, bin, idleTimeout: 0 }).then(
-          (local: MaestroDaemon) => {
-            localInfo = local.info
-            return local
-          }
-        )
-      } finally {
-        if (hub != null) process.env.MAESTRO_D_HUB = hub
-      }
+  const daemon = await connectDaemon(name, {
+    holder: name,
+    // An explicitly local browser or simulator uses its own named socket,
+    // and outlives a pause in the rig's steps.
+    local: { idleTimeout: 0 },
+    opened: local => {
+      localInfo = (local as unknown as MaestroDaemon).info
     }
-  )
-  // The JS client loaded above supplies these legacy flow commands.
+  })
+  // The handed client supplies these legacy flow commands.
   return {
     ...(daemon as unknown as MaestroDaemon),
     get info() {

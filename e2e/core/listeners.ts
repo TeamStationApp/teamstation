@@ -1,5 +1,7 @@
 import { spawnSync } from 'node:child_process'
 
+import { openForwardPorts } from './machine'
+
 /** A TCP socket a process listens on. */
 export interface Listener {
   pid: number
@@ -22,18 +24,22 @@ export function parseLsof(output: string): Listener[] {
 }
 
 /**
- * Listeners the shared-Mac rule allows a run's own processes: a browser's
- * debugging port, which the OS assigns, on loopback. maestro-d's daemon
- * socket and device links belong to the daemon, which is not this run's child.
+ * Listeners the shared-Mac rule allows a run's own processes, both on a port
+ * the OS assigns, on loopback: a browser's debugging port, and a port one of
+ * this run's own forwards to a stack's machine holds (`mason ssh --forward`).
+ * maestro-d's daemon socket and device links belong to the daemon, which is
+ * not this run's child.
  */
-export function disallowed(listeners: Listener[]): Listener[] {
-  return listeners.filter(
-    listener =>
-      !(
-        /chrom/i.test(listener.command) &&
-        /^(127\.0\.0\.1|\[::1\]):\d+$/.test(listener.address)
-      )
-  )
+export function disallowed(
+  listeners: Listener[],
+  forwardPorts: number[] = openForwardPorts()
+): Listener[] {
+  return listeners.filter(listener => {
+    const loopback = /^(?:127\.0\.0\.1|\[::1\]):(\d+)$/.exec(listener.address)
+    if (loopback == null) return true
+    if (/chrom/i.test(listener.command)) return false
+    return !forwardPorts.includes(Number(loopback[1]))
+  })
 }
 
 /** Every descendant of `root`, `root` included. */

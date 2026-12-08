@@ -1,8 +1,8 @@
 // Stream management on a game's Videos tab, through maestro-d's JavaScript
 // client. `TS_STREAM_SCENARIO` picks the run. Every run needs:
 //
-//   MAESTRO_D=<this agent's daemon> \
-//   MAESTRO_D_CLIENT_ROOT=<maestro-d npm package> [MAESTRO_D_BIN=<binary>] \
+//   MASON_DAEMON=<this agent's daemon> \
+//   MASON_CLI_ROOT=<@edge.app/mason-cli package> [MASON_CLI_BIN=<binary>] \
 //   TS_STREAM_API=http://<LAN address>:<port>/api/v1 \
 //   TS_STREAM_SERVER_LOG=<the local server's log> \
 //   TS_STREAM_EMAIL=<a seeded user who may film and approves requests> \
@@ -111,6 +111,7 @@ import { promisify } from 'node:util'
 
 import puppeteer from 'puppeteer'
 
+import { requireInProcessMasonHome } from '../../../e2e/core/masonHome'
 import { isEnded } from './cameraRowRules'
 import { waitForCameraLimit } from './webCameraLimit.e2e'
 
@@ -182,8 +183,8 @@ const required = (key: string): string => {
   return value
 }
 const scenario = process.env.TS_STREAM_SCENARIO ?? 'E2'
-const daemonName = required('MAESTRO_D')
-const clientRoot = required('MAESTRO_D_CLIENT_ROOT')
+const daemonName = required('MASON_DAEMON')
+const clientRoot = required('MASON_CLI_ROOT')
 const api = required('TS_STREAM_API').replace(/\/$/, '')
 const serverLog = required('TS_STREAM_SERVER_LOG')
 const email = required('TS_STREAM_EMAIL')
@@ -358,13 +359,16 @@ function steps(m: Driver): {
 }
 
 async function connect(): Promise<Daemon> {
+  // The run's Mason homes, and this process's MASON_DAEMON_HOME the client
+  // reads, checked before the client loads: never ~/.mason.
+  requireInProcessMasonHome()
   const requireClient = createRequire(path.join(clientRoot, 'package.json'))
-  const { MaestroD } = requireClient('./dist/cjs/index.js') as {
-    MaestroD: {
+  const { Mason } = requireClient('./dist/cjs/index.js') as {
+    Mason: {
       connect: (options: { name: string; spawn: boolean }) => Promise<Daemon>
     }
   }
-  return await MaestroD.connect({ name: daemonName, spawn: true })
+  return await Mason.connect({ name: daemonName, spawn: true })
 }
 
 /**

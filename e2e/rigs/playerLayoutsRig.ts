@@ -5,8 +5,8 @@
  * coverage, and the reads of the page those scenarios make. It describes no
  * tests.
  *
- *   MAESTRO_D=<daemon> MAESTRO_D_BIN=~/git/maestro-d/maestro-d \
- *   MAESTRO_D_CLIENT_ROOT=~/git/maestro-d/npm/maestro-d \
+ *   MASON_DAEMON=<daemon> MASON_CLI_BIN=<mason binary> \
+ *   MASON_CLI_ROOT=<@edge.app/mason-cli package> \
  *   [TS_PLAYER_FIXTURE=<fixture.json>] [TS_PLAYER_APP=http://127.0.0.1:8091] \
  *   [TS_E2E_ARTIFACT_DIR=<pictures>] [TS_PLAYER_BROWSER_COVERAGE=<json>]
  *
@@ -22,6 +22,12 @@ import { join } from 'node:path'
 
 import puppeteer, { type Browser, type Page } from 'puppeteer'
 
+import { masonChildEnv } from '../core/masonHome'
+import {
+  requireHanded,
+  requireMasonBin,
+  requireMasonRoot
+} from '../core/settings'
 import { recordBrowserCoverage } from './browserCoverage'
 
 export const APP = process.env.TS_PLAYER_APP ?? 'http://127.0.0.1:8091'
@@ -74,20 +80,22 @@ interface MaestroDaemon {
 }
 
 let daemon: MaestroDaemon | undefined
-/** The maestro-d daemon `MAESTRO_D`, after `maestro-d ps`. */
+/** The Mason daemon `MASON_DAEMON`, after `mason daemon ps`. */
 export async function maestro(): Promise<MaestroDaemon> {
   if (daemon != null) return daemon
-  const name = process.env.MAESTRO_D
-  if (name == null || name === '') throw new Error('MAESTRO_D is required')
-  const bin = process.env.MAESTRO_D_BIN
-  if (bin == null) throw new Error('MAESTRO_D_BIN is required')
-  console.log(execFileSync(bin, ['ps'], { encoding: 'utf8' }))
-  const require =
-    process.env.MAESTRO_D_CLIENT_ROOT == null
-      ? createRequire(__filename)
-      : createRequire(join(process.env.MAESTRO_D_CLIENT_ROOT, 'package.json'))
-  const { MaestroD } = require('maestro-d')
-  daemon = (await MaestroD.connect({
+  const name = requireHanded('MASON_DAEMON')
+  const bin = requireMasonBin()
+  console.log(
+    execFileSync(bin, ['daemon', 'ps'], {
+      encoding: 'utf8',
+      env: masonChildEnv()
+    })
+  )
+  const root = requireMasonRoot()
+  const { Mason } = createRequire(join(root, 'package.json'))(
+    '@edge.app/mason-cli'
+  )
+  daemon = (await Mason.connect({
     name,
     bin,
     idleTimeout: 0

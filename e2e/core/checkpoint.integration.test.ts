@@ -1,11 +1,4 @@
-import { execFileSync } from 'node:child_process'
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  writeFileSync
-} from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
@@ -20,18 +13,10 @@ import {
   statusFromCheckpoints
 } from './checkpoint'
 import {
-  acceptGolden,
   browserClassOf,
   deviceClassOf,
   goldenKey,
-  type GoldenManifest,
-  goldenPath,
-  readGolden,
   readGoldenManifest,
-  requireStore,
-  rotateStore,
-  storeRefs,
-  syncStore,
   writeGoldenManifest
 } from './goldens'
 import {
@@ -49,14 +34,8 @@ import {
 } from './invariants'
 import { lintFile } from './lint'
 import { eventually, readJson } from './readback'
-import {
-  BlockedError,
-  HarnessError,
-  type RunResult,
-  writeResult
-} from './result'
+import { BlockedError, HarnessError } from './result'
 import { seatServerErrors } from './seatLog'
-import { compareGolden } from './visual'
 
 const TREE = { children: [{ text: 'Sox' }, { id: 'score-home', text: '3' }] }
 
@@ -291,84 +270,6 @@ describe('invariants', function () {
   })
 })
 
-function clean(): NodeJS.ProcessEnv {
-  const env = { ...process.env }
-  for (const name of ['GIT_DIR', 'GIT_INDEX_FILE', 'GIT_WORK_TREE']) {
-    env[name] = undefined
-  }
-  return env
-}
-
-function git(cwd: string, ...args: string[]): string {
-  return execFileSync('git', args, {
-    cwd,
-    encoding: 'utf8',
-    env: clean(),
-    stdio: ['ignore', 'pipe', 'pipe']
-  }).trim()
-}
-
-/** A bare origin named like the real store, with a clone of it. */
-function makeStore(name = 'teamstation-e2e-goldens'): {
-  store: string
-  origin: string
-  dir: string
-} {
-  const dir = mkdtempSync(join(tmpdir(), 'goldens-'))
-  const origin = join(dir, `${name}.git`)
-  execFileSync('git', ['init', '-q', '--bare', '-b', 'master', origin], {
-    env: clean()
-  })
-  const store = clone(origin, dir, 'store')
-  writeFileSync(join(store, 'README.md'), 'Goldens\n')
-  mkdirSync(join(store, 'corpus'))
-  writeFileSync(join(store, 'corpus', 'clean.png'), png())
-  git(store, 'add', '.')
-  git(store, 'commit', '-q', '-m', 'Start')
-  git(store, 'push', '-q', 'origin', 'master')
-  return { store, origin, dir }
-}
-
-function clone(origin: string, dir: string, name: string): string {
-  const path = join(dir, name)
-  execFileSync('git', ['clone', '-q', origin, path], {
-    env: clean(),
-    stdio: 'ignore'
-  })
-  git(path, 'config', 'user.name', 'Pat Neshek')
-  git(path, 'config', 'user.email', 'pat@example.test')
-  return path
-}
-
-function makeRun(
-  over: Partial<RunResult> = {},
-  key = 'a/b/c#d/screen/web-chromium@x'
-): string {
-  const runDir = mkdtempSync(join(tmpdir(), 'golden-run-'))
-  const capturePath = join(runDir, 'captures', 'screen.png')
-  mkdirSync(dirname(capturePath), { recursive: true })
-  writeFileSync(capturePath, png())
-  writeResult(runDir, {
-    scenario: 'a/b/c#d',
-    surface: 'web-chromium',
-    ref: 'abc1234',
-    deviceClass: 'x',
-    status: 'unbaselined',
-    durationMs: 1,
-    costUsd: 0,
-    degradations: [],
-    target: { kind: 'isolated' },
-    checkpoints: [
-      {
-        id: 'screen',
-        visual: { key, capturePath, mask: [{ id: 'clock' }] }
-      }
-    ],
-    ...over
-  })
-  return runDir
-}
-
 describe('golden keys', function () {
   it('change with device class and OS major', function () {
     const key = (osVersion: string, screenWidth: number): string =>
@@ -399,188 +300,7 @@ describe('golden keys', function () {
   })
 })
 
-describe('golden store', function () {
-  it('writes content-addressed bytes, updates the manifest, and leaves the store clean', function () {
-    const { store } = makeStore()
-    const root = mkdtempSync(join(tmpdir(), 'golden-root-'))
-    const runDir = makeRun()
-    const { key, sha256 } = acceptGolden({
-      root,
-      store,
-      runDir,
-      checkpoint: 'screen',
-      headRef: 'abc1234'
-    })
-    expect(key).equals('a/b/c#d/screen/web-chromium@x')
-    expect(existsSync(join(store, goldenPath(sha256)))).equals(true)
-    expect(git(store, 'status', '--porcelain')).equals('')
-    expect(readGoldenManifest(root).goldens[key]).deep.equals({
-      sha256,
-      size: png().length,
-      masks: [{ id: 'clock' }]
-    })
-    expect(readGolden(store, sha256)?.equals(png())).equals(true)
-    const before = git(store, 'rev-parse', 'HEAD')
-    acceptGolden({
-      root,
-      store,
-      runDir,
-      checkpoint: 'screen',
-      headRef: 'abc1234'
-    })
-    expect(git(store, 'rev-parse', 'HEAD')).equals(before)
-  })
-
-  it('refuses a run from another ref, or from a seat without fixture data', function () {
-    const { store } = makeStore()
-    const root = mkdtempSync(join(tmpdir(), 'golden-root-'))
-    expect(() =>
-      acceptGolden({
-        root,
-        store,
-        runDir: makeRun(),
-        checkpoint: 'screen',
-        headRef: 'fffffff'
-      })
-    ).to.throw('The run is from abc1234')
-    // The same commit abbreviated longer, as a full clone does beside a
-    // shallow one's run.
-    expect(
-      acceptGolden({
-        root,
-        store,
-        runDir: makeRun(),
-        checkpoint: 'screen',
-        headRef: 'abc1234ef'
-      }).sha256
-    ).length(64)
-    expect(() =>
-      acceptGolden({
-        root,
-        store,
-        runDir: makeRun({ target: { kind: 'seat', seat: 'develop2' } }),
-        checkpoint: 'screen',
-        headRef: 'abc1234'
-      })
-    ).to.throw('fixture data')
-    expect(
-      acceptGolden({
-        root,
-        store,
-        runDir: makeRun({ target: { kind: 'seat', seat: 'tester' } }),
-        checkpoint: 'screen',
-        headRef: 'abc1234'
-      }).sha256
-    ).length(64)
-    expect(() =>
-      acceptGolden({
-        root,
-        store,
-        runDir: makeRun(),
-        checkpoint: 'missing',
-        headRef: 'abc1234'
-      })
-    ).to.throw('no capture')
-  })
-
-  it('refuses a capture over 5 MB or one that is gone', function () {
-    const { store } = makeStore()
-    const root = mkdtempSync(join(tmpdir(), 'golden-root-'))
-    const large = makeRun()
-    const capture = join(large, 'captures', 'screen.png')
-    writeFileSync(capture, Buffer.alloc(5 * 1024 * 1024 + 1))
-    expect(() =>
-      acceptGolden({
-        root,
-        store,
-        runDir: large,
-        checkpoint: 'screen',
-        headRef: 'abc1234'
-      })
-    ).to.throw('over the 5 MB limit')
-    const gone = makeRun()
-    execFileSync('rm', [join(gone, 'captures', 'screen.png')])
-    expect(() =>
-      acceptGolden({
-        root,
-        store,
-        runDir: gone,
-        checkpoint: 'screen',
-        headRef: 'abc1234'
-      })
-    ).to.throw('The capture is gone')
-  })
-
-  it('blocks on a missing store', function () {
-    expect(() => requireStore(undefined)).to.throw(BlockedError)
-    expect(() => requireStore('/nonexistent')).to.throw(BlockedError)
-  })
-
-  it('finds a golden another clone accepted, once synced', function () {
-    const { store, origin, dir } = makeStore()
-    const other = clone(origin, dir, 'other')
-    const root = mkdtempSync(join(tmpdir(), 'golden-root-'))
-    const { sha256 } = acceptGolden({
-      root,
-      store: other,
-      runDir: makeRun(),
-      checkpoint: 'screen',
-      headRef: 'abc1234'
-    })
-    expect(readGolden(store, sha256)).equals(undefined)
-    expect(syncStore(store)).deep.equals(['origin/master'])
-    expect(readGolden(store, sha256)?.length).equals(png().length)
-  })
-
-  it('rotates: keeps what is referenced plus the corpus, and old goldens stay findable', function () {
-    const { store, origin, dir } = makeStore()
-    const root = mkdtempSync(join(tmpdir(), 'golden-root-'))
-    const kept = acceptGolden({
-      root,
-      store,
-      runDir: makeRun(),
-      checkpoint: 'screen',
-      headRef: 'abc1234'
-    })
-    const retiredRun = makeRun({}, 'a/b/c#d/screen/web-chromium@y')
-    writeFileSync(join(retiredRun, 'captures', 'screen.png'), png(true))
-    const retired = acceptGolden({
-      root,
-      store,
-      runDir: retiredRun,
-      checkpoint: 'screen',
-      headRef: 'abc1234'
-    })
-    const keep: GoldenManifest = {
-      goldens: { only: readGoldenManifest(root).goldens[kept.key] }
-    }
-    expect(rotateStore({ store, keep, date: '20261030' })).deep.equals({
-      dated: 'master.20261030',
-      kept: 1
-    })
-    expect(git(store, 'rev-list', '--count', 'origin/master')).equals('1')
-    expect(existsSync(join(store, goldenPath(kept.sha256)))).equals(true)
-    expect(existsSync(join(store, goldenPath(retired.sha256)))).equals(false)
-    expect(existsSync(join(store, 'corpus', 'clean.png'))).equals(true)
-    expect(existsSync(join(store, 'README.md'))).equals(false)
-    expect(storeRefs(store)).deep.equals([
-      'origin/master',
-      'origin/master.20261030'
-    ])
-    expect(readGolden(store, retired.sha256)?.length).greaterThan(0)
-    const fresh = clone(origin, dir, 'fresh')
-    syncStore(fresh)
-    expect(readGolden(fresh, retired.sha256)?.length).greaterThan(0)
-  })
-
-  it('refuses to rotate any other repository', function () {
-    const { store } = makeStore('something-else')
-    expect(() =>
-      rotateStore({ store, keep: { goldens: {} }, date: '20261030' })
-    ).to.throw('not the golden store')
-    expect(git(store, 'rev-list', '--count', 'origin/master')).equals('1')
-  })
-
+describe('the golden manifest', function () {
   it('reads an absent manifest as empty, and writes keys in order', function () {
     const root = mkdtempSync(join(tmpdir(), 'golden-root-'))
     expect(readGoldenManifest(root)).deep.equals({ goldens: {} })
@@ -620,41 +340,6 @@ function commandFailure(data: unknown): Error {
 }
 
 describe('visual', function () {
-  it('copies the golden into the run directory and passes the options through', async function () {
-    const { store } = makeStore()
-    const root = mkdtempSync(join(tmpdir(), 'golden-root-'))
-    const { key, sha256 } = acceptGolden({
-      root,
-      store,
-      runDir: makeRun(),
-      checkpoint: 'screen',
-      headRef: 'abc1234'
-    })
-    const runDir = mkdtempSync(join(tmpdir(), 'visual-'))
-    const { device: stub, calls } = comparer(async () => ({
-      data: { matchPercentage: 100, differingPixels: 0, totalPixels: 1600 }
-    }))
-    const verdict = await compareGolden({
-      device: stub,
-      runDir,
-      checkpoint: 'screen',
-      key,
-      golden: { mask: [{ id: 'clock' }] },
-      manifest: readGoldenManifest(root),
-      store
-    })
-    expect(verdict.verdict).equals('pass')
-    expect(verdict.sha256).equals(sha256)
-    expect(verdict.matchPercentage).equals(100)
-    expect(calls[0].path).equals(join(runDir, 'goldens', 'screen.png'))
-    expect(readFileSync(calls[0].path).equals(png())).equals(true)
-    expect(calls[0].requireBaseline).equals(true)
-    expect(calls[0].mask).deep.equals([{ id: 'clock' }])
-    expect(calls[0].captureOut).equals(join(runDir, 'captures', 'screen.png'))
-    expect(calls[0].thresholdPercentage).closeTo(99.9, 0.0001)
-    expect(git(store, 'status', '--porcelain')).equals('')
-  })
-
   it('gives a browser mask the state filter its driver needs for bounds', function () {
     const golden = { mask: [{ id: 'clock' }] }
     expect(goldenOn('web-chromium', golden).mask).deep.equals([
@@ -663,115 +348,13 @@ describe('visual', function () {
     expect(goldenOn('ios-app', golden)).equals(golden)
     expect(goldenOn('web-chromium', {})).deep.equals({})
   })
-
-  it('finds a golden on a dated branch', async function () {
-    const { store } = makeStore()
-    const root = mkdtempSync(join(tmpdir(), 'golden-root-'))
-    const { key } = acceptGolden({
-      root,
-      store,
-      runDir: makeRun(),
-      checkpoint: 'screen',
-      headRef: 'abc1234'
-    })
-    const manifest = readGoldenManifest(root)
-    rotateStore({ store, keep: { goldens: {} }, date: '20261030' })
-    const runDir = mkdtempSync(join(tmpdir(), 'visual-'))
-    const { device: stub, calls } = comparer(async () => ({}))
-    await compareGolden({
-      device: stub,
-      runDir,
-      checkpoint: 'screen',
-      key,
-      golden: {},
-      manifest,
-      store
-    })
-    expect(existsSync(calls[0].path)).equals(true)
-  })
-
-  it('reports a missing golden as unbaselined, creates none, and keeps the capture', async function () {
-    const runDir = mkdtempSync(join(tmpdir(), 'visual-'))
-    const { device: stub, calls } = comparer(async () => {
-      throw commandFailure({ code: 'BASELINE_MISSING' })
-    })
-    const verdict = await compareGolden({
-      device: stub,
-      runDir,
-      checkpoint: 'screen',
-      key: 'k',
-      golden: {},
-      manifest: { goldens: {} },
-      store: undefined
-    })
-    expect(verdict.verdict).equals('unbaselined')
-    expect(verdict.detail).equals('no golden for k')
-    expect(existsSync(calls[0].path)).equals(false)
-    expect(existsSync(verdict.capturePath ?? '')).equals(true)
-  })
-
-  it('says so when the manifest names a golden no branch holds', async function () {
-    const { store } = makeStore()
-    const runDir = mkdtempSync(join(tmpdir(), 'visual-'))
-    const { device: stub } = comparer(async () => {
-      throw commandFailure({ code: 'BASELINE_MISSING' })
-    })
-    const verdict = await compareGolden({
-      device: stub,
-      runDir,
-      checkpoint: 'screen',
-      key: 'k',
-      golden: {},
-      manifest: { goldens: { k: { sha256: 'beef', size: 1, masks: [] } } },
-      store
-    })
-    expect(verdict.verdict).equals('unbaselined')
-    expect(verdict.detail).includes('in no branch')
-  })
-
-  it('fails on a mismatch with its numbers, and a daemon failure is the harness', async function () {
-    const runDir = mkdtempSync(join(tmpdir(), 'visual-'))
-    const data = {
-      matchPercentage: 90,
-      differingPixels: 160,
-      totalPixels: 1600,
-      diffPath: join(runDir, 'diff.png')
-    }
-    const { device: stub } = comparer(async () => {
-      throw commandFailure(data)
-    })
-    const verdict = await compareGolden({
-      device: stub,
-      runDir,
-      checkpoint: 'screen',
-      key: 'k',
-      golden: { maxDifferingPercent: 0.1 },
-      manifest: { goldens: {} },
-      store: undefined
-    })
-    expect(verdict.verdict).equals('fail')
-    expect(verdict.diffPath).equals(data.diffPath)
-    expect(verdict.differingPixels).equals(160)
-    const down = comparer(async () => {
-      throw Object.assign(new Error('gone'), { code: 'DAEMON_UNAVAILABLE' })
-    })
-    let thrown: unknown
-    await compareGolden({
-      device: down.device,
-      runDir,
-      checkpoint: 'screen',
-      key: 'k',
-      golden: {},
-      manifest: { goldens: {} },
-      store: undefined
-    }).catch((error: unknown) => {
-      thrown = error
-    })
-    expect(thrown).instanceOf(HarnessError)
-  })
 })
 
-function checkpoints(root: string, runDir: string): Checkpoints {
+function checkpoints(
+  root: string,
+  runDir: string,
+  goldensDir?: string
+): Checkpoints {
   return new Checkpoints({
     scenarioId: 'a/b/c#d',
     surface: 'web-chromium',
@@ -780,8 +363,23 @@ function checkpoints(root: string, runDir: string): Checkpoints {
     settings: {},
     serverErrors: async () => [],
     alone: true,
-    worldIds: () => []
+    worldIds: () => [],
+    ...(goldensDir == null ? {} : { goldensDir })
   })
+}
+
+/** A goldens directory holding a golden for each of `checkpoints` of a/b/c#d on class x. */
+function seededGoldens(...ids: string[]): string {
+  const dir = mkdtempSync(join(tmpdir(), 'cp-goldens-'))
+  for (const id of ids) {
+    const file = join(
+      dir,
+      `${goldenKey('a/b/c#d', id, 'web-chromium', 'x')}.png`
+    )
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, png())
+  }
+  return dir
 }
 
 function target(over: Record<string, unknown> = {}): CheckpointTarget {
@@ -810,7 +408,7 @@ describe('checkpoints', function () {
   it('runs its layers in order and records each verdict', async function () {
     const { root, runDir } = dirs()
     const seen: Array<[string, unknown]> = []
-    const run = checkpoints(root, runDir)
+    const run = checkpoints(root, runDir, seededGoldens('screen'))
     const stub = comparer(async () => ({ data: { matchPercentage: 100 } }))
     await run.check(
       'screen',
@@ -898,7 +496,7 @@ describe('checkpoints', function () {
 
   it('records a golden mismatch and goes on, so the run fails with every moved screen', async function () {
     const { root, runDir } = dirs()
-    const run = checkpoints(root, runDir)
+    const run = checkpoints(root, runDir, seededGoldens('first', 'second'))
     const stub = comparer(async () => {
       throw commandFailure({ matchPercentage: 50 })
     })

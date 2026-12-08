@@ -6,12 +6,24 @@ import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { hostname } from 'node:os'
 
+import { masonClientEnv } from '../../../e2e/core/masonHome.cjs'
+
 const { device, duration, hold, tap } = JSON.parse(readFileSync(0, 'utf8'))
 assert.equal(device, process.env.TS_HOLD_IOS_DEVICE, 'select the leased iPhone')
 assert.ok(duration === 5000 || duration === 30000, 'unexpected hold duration')
-const hub = process.env.MAESTRO_D_BIN ?? 'maestro-d'
+const hub = process.env.MASON_CLI_BIN
+assert.ok(
+  hub != null && hub !== '',
+  'MASON_CLI_BIN is not set: run under the devops runner (npm run e2e -- run | exec)'
+)
+// Client commands: HOME is the run's TS_E2E_MASON_HOME, so their ssh store and
+// data are the run's, never ~/.mason; refused without the run's Mason homes.
+const clientEnv = masonClientEnv(process.env)
 const inventory = JSON.parse(
-  execFileSync(hub, ['device', 'list', '--json'], { encoding: 'utf8' })
+  execFileSync(hub, ['devices', 'list', '--json'], {
+    encoding: 'utf8',
+    env: clientEnv
+  })
 )
 const host = name => name.toLowerCase().split('.')[0]
 const local = inventory.devices.filter(
@@ -31,9 +43,10 @@ assert.equal(
   1,
   'ambiguous local device port'
 )
-execFileSync(hub, ['get', 'hierarchy', '--device', device], {
+execFileSync(hub, ['device', device, 'get', 'hierarchy'], {
   stdio: 'ignore',
-  timeout: 15000
+  timeout: 15000,
+  env: clientEnv
 })
 
 const call = async (route, body) => {

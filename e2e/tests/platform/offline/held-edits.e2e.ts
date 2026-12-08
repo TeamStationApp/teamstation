@@ -15,6 +15,7 @@ import {
   openFullGameScoring,
   stackSql
 } from '../../../rigs/coach/coachApp'
+import { drop, whileShaped } from '../../../rigs/platform/phoneNetwork'
 
 /**
  * A scorekeeper's edit the server refuses on the phone, and the ways out:
@@ -211,23 +212,15 @@ async function pitchesOnServer(
 }
 
 /**
- * Cuts the attached phone's network at its hub's shaper (all traffic lost)
- * while `work` runs, and gives it back whatever happens inside. A phone its
- * hub cannot shape blocks the run.
+ * Cuts the attached phone's network through Mason's shaping (all traffic
+ * dropped) while `work` runs, and gives it back whatever happens inside. A
+ * phone Mason cannot shape blocks the run (`mason-gap:network-shaping`).
  */
 async function outage<T>(m: any, work: () => Promise<T>): Promise<T> {
-  try {
-    await m.setTrafficShape({ lossPct: 100 })
-  } catch (error) {
-    throw new BlockedError(
-      `the phone's hub cannot cut its network: ${error instanceof Error ? error.message : String(error)}`
-    )
-  }
-  try {
+  return await whileShaped(m, async () => {
+    await drop(m)
     return await work()
-  } finally {
-    await m.resetTrafficShape()
-  }
+  })
 }
 
 async function shot(
@@ -274,6 +267,10 @@ export default defineHarness({
   // The scenarios set and clear `api-hang` themselves, as setup.
   faults: [],
   manual: false,
+  // The scenarios that shape the phone's link through Mason (phoneNetwork).
+  scenarioNeeds: {
+    'offline-scoring': ['network-shaping']
+  },
   scenarios: {
     // Taps nothing this work adds, so it runs on the base build too: the
     // before and after screenshots.
@@ -410,7 +407,7 @@ export default defineHarness({
       const before = await pitchesOnServer(ctx, world)
       expect(before, 'the two online pitches reached the server').equals(2)
       // The phone's traffic dropped from here until the network is back;
-      // its hub clears the shape whatever happens inside.
+      // Mason clears the shape whatever happens inside.
       await outage(m, async () => {
         await tapBall(app)
         await tapBall(app)

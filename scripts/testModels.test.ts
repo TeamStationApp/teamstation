@@ -91,20 +91,32 @@ describe('testModels', function () {
     expect(written).match(/dictation\.json$/)
   })
 
-  it('reads the anthropic secret through the end-to-end settings', function () {
+  it('reads the anthropic secret from the handover, never a local.json', function () {
+    const handover = join(dir, 'handover.json')
+    const stray = join(dir, 'local.json')
     const secrets = join(dir, 'secrets.json')
-    const settings = join(dir, 'local.json')
-    expect(settingsSecret({ E2E_LOCAL_SETTINGS: settings })).equals(null)
-    writeFileSync(settings, JSON.stringify({ secretsFile: secrets }))
-    expect(settingsSecret({ E2E_LOCAL_SETTINGS: settings })).equals(null)
-    writeFileSync(secrets, JSON.stringify({ anthropic: '' }))
-    expect(settingsSecret({ E2E_LOCAL_SETTINGS: settings })).equals(null)
-    writeFileSync(secrets, JSON.stringify({ anthropic: 'sk-test' }))
-    expect(settingsSecret({ E2E_LOCAL_SETTINGS: settings })).equals('sk-test')
-    mkdirSync(join(dir, 'empty'))
-    writeFileSync(join(dir, 'empty', 'local.json'), '{}')
+    writeFileSync(secrets, JSON.stringify({ anthropic: 'sk-stray' }))
+    writeFileSync(stray, JSON.stringify({ secretsFile: secrets }))
+    const home = join(dir, 'home')
+    mkdirSync(join(home, '.config', 'teamstation-e2e'), { recursive: true })
+    writeFileSync(
+      join(home, '.config', 'teamstation-e2e', 'local.json'),
+      JSON.stringify({ secretsFile: secrets })
+    )
+    expect(settingsSecret({ E2E_LOCAL_SETTINGS: stray, HOME: home })).equals(
+      null
+    )
+    expect(settingsSecret({ TS_E2E_HANDOVER: handover })).equals(null)
+    writeFileSync(handover, JSON.stringify({ target: '' }))
+    expect(settingsSecret({ TS_E2E_HANDOVER: handover })).equals(null)
+    writeFileSync(handover, JSON.stringify({ secrets: { anthropic: '' } }))
+    expect(settingsSecret({ TS_E2E_HANDOVER: handover })).equals(null)
+    writeFileSync(
+      handover,
+      JSON.stringify({ secrets: { anthropic: 'sk-test' } })
+    )
     expect(
-      settingsSecret({ E2E_LOCAL_SETTINGS: join(dir, 'empty', 'local.json') })
-    ).equals(null)
+      settingsSecret({ TS_E2E_HANDOVER: handover, E2E_LOCAL_SETTINGS: stray })
+    ).equals('sk-test')
   })
 })

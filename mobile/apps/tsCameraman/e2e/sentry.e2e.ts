@@ -3,7 +3,7 @@
  * `-sentryTest crash`, then plainly so the SDK sends the crash it saved. Whether the events
  * arrived is checked against Sentry.
  *
- *   MAESTRO_D=<daemon> MAESTRO_D_CLIENT_ROOT=<maestro-d npm package>
+ *   MASON_DAEMON=<daemon> MASON_CLI_ROOT=<@edge.app/mason-cli package>
  *   CAMERAMAN_DEVICE_UDID=<device or simulator> [CAMERAMAN_APP=<.app to install>]
  *   node -r sucrase/register mobile/apps/tsCameraman/e2e/sentry.e2e.ts
  *
@@ -12,6 +12,7 @@
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import path from 'node:path'
+import { requireInProcessMasonHome } from '../../../../e2e/core/masonHome'
 
 const APP_ID = 'app.teamstation.cameraman'
 
@@ -26,9 +27,12 @@ const pause = async (ms: number): Promise<void> => {
 }
 
 async function main(): Promise<void> {
-  const requireClient = createRequire(path.join(required('MAESTRO_D_CLIENT_ROOT'), 'package.json'))
-  const { MaestroD } = requireClient('./dist/cjs/index.js')
-  const daemon = await MaestroD.connect({ name: required('MAESTRO_D') })
+  // The run's Mason homes, and this process's MASON_DAEMON_HOME the client
+  // reads, checked before the client loads: never ~/.mason.
+  requireInProcessMasonHome()
+  const requireClient = createRequire(path.join(required('MASON_CLI_ROOT'), 'package.json'))
+  const { Mason } = requireClient('./dist/cjs/index.js')
+  const daemon = await Mason.connect({ name: required('MASON_DAEMON') })
   const m = await daemon.attach({
     device: required('CAMERAMAN_DEVICE_UDID'),
     platform: 'ios',

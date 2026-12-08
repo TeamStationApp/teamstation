@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
+import { requireInProcessMasonHome } from '../../e2e/core/masonHome'
+
 function required(name: string): string {
   const value = process.env[name]
   if (value == null || value === '') throw new Error(`Supply ${name}`)
@@ -13,15 +15,13 @@ async function main(): Promise<void> {
   const device = required('QUIET_STREAM_DEVICE_UDID')
   const origin = required('QUIET_STREAM_ORIGIN')
   const artifacts = required('QUIET_STREAM_ARTIFACTS')
-  const { MaestroD } = require(required('MAESTRO_D_CLIENT_ROOT'))
-  const daemon = await MaestroD.connect({ name: required('MAESTRO_D') })
+  // The run's Mason homes, and this process's MASON_DAEMON_HOME the client
+  // reads, checked before the client loads: never ~/.mason.
+  requireInProcessMasonHome()
+  const { Mason } = require(required('MASON_CLI_ROOT'))
+  const daemon = await Mason.connect({ name: required('MASON_DAEMON') })
   const appId = 'app.teamstation.app.quietqa'
-  const m = await daemon.attach({
-    device,
-    platform: 'ios',
-    appId,
-    teamId: required('MAESTRO_IOS_TEAM_ID')
-  })
+  const m = await daemon.attach({ device, platform: 'ios', appId })
   const control = async (action: string): Promise<void> => {
     const response = await fetch(`${origin}/__quiet/${action}`, {
       method: 'POST'

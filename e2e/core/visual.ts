@@ -1,8 +1,7 @@
 import { spawnSync } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
-import { type GoldenManifest, readGolden, requireStore } from './goldens'
 import { HarnessError } from './result'
 
 /** The default share of pixels allowed to differ, and the most any checkpoint may. */
@@ -46,22 +45,6 @@ interface CommandError extends Error {
   result?: { data?: ScreenshotData }
 }
 
-export interface CompareInputs {
-  device: {
-    assertScreenshot: (options: Record<string, unknown>) => Promise<{
-      data?: ScreenshotData
-    }>
-  }
-  runDir: string
-  checkpoint: string
-  key: string
-  golden: GoldenOptions
-  manifest: GoldenManifest
-  store: string | undefined
-  /** On the web, the indices of the drawn elements a CSS selector matches. */
-  drawn?: (css: string) => Promise<number[]>
-}
-
 /**
  * The masks as maestro-d takes them. maestro-d masks the one element a
  * selector finds; a CSS mask marked `every` stands for each drawn element
@@ -86,84 +69,18 @@ export async function expandMasks(
   return out
 }
 
-/**
- * Compares against the golden copied into the run directory, so the store stays clean
- * and maestro-d's diff lands beside it. With no golden the frame is still captured,
- * for `golden accept`, and nothing creates a reference.
- */
-export async function compareGolden(
-  inputs: CompareInputs
-): Promise<VisualVerdict> {
-  const { device, runDir, checkpoint, key, golden, manifest } = inputs
-  const expectedDir = join(runDir, 'goldens')
-  mkdirSync(expectedDir, { recursive: true })
-  const expected = join(expectedDir, `${checkpoint}.png`)
-  const capture = join(runDir, 'captures', `${checkpoint}.png`)
-  const mask = await expandMasks(golden.mask ?? [], inputs.drawn)
-  const entry = manifest.goldens[key]
-  const bytes =
-    entry == null
-      ? undefined
-      : readGolden(requireStore(inputs.store), entry.sha256)
-  if (bytes != null) writeFileSync(expected, bytes)
-
-  const base: VisualVerdict = {
-    verdict: 'unbaselined',
-    key,
-    mask,
-    capturePath: capture,
-    ...(entry == null ? {} : { sha256: entry.sha256 })
-  }
-  const read = (data: ScreenshotData | undefined): VisualVerdict => ({
-    ...base,
-    verdict: 'pass',
-    ...(bytes == null ? {} : { goldenPath: expected }),
-    ...(data?.diffPath == null ? {} : { diffPath: data.diffPath }),
-    ...(data?.matchPercentage == null
-      ? {}
-      : { matchPercentage: data.matchPercentage }),
-    ...(data?.differingPixels == null
-      ? {}
-      : { differingPixels: data.differingPixels }),
-    ...(data?.totalPixels == null ? {} : { totalPixels: data.totalPixels })
-  })
-  try {
-    const reply = await device.assertScreenshot({
-      path: expected,
-      mask,
-      requireBaseline: true,
-      captureOut: capture,
-      thresholdPercentage:
-        100 - (golden.maxDifferingPercent ?? DEFAULT_MAX_DIFFERING_PERCENT)
-    })
-    return read(reply.data)
-  } catch (error) {
-    const failure = error as CommandError
-    if (failure.code !== 'COMMAND_FAILED') {
-      throw new HarnessError(`assertScreenshot: ${failure.message}`)
-    }
-    const data = failure.result?.data
-    if (data?.code === 'BASELINE_MISSING') {
-      return {
-        ...read(data),
-        verdict: 'unbaselined',
-        detail:
-          entry == null
-            ? `no golden for ${key}`
-            : `golden ${entry.sha256} is in no branch of the store`
-      }
-    }
-    return { ...read(data), verdict: 'fail', detail: failure.message }
-  }
-}
-
 export interface DirCompareInputs {
-  device: CompareInputs['device']
+  device: {
+    assertScreenshot: (options: Record<string, unknown>) => Promise<{
+      data?: ScreenshotData
+    }>
+  }
   runDir: string
   key: string
   golden: GoldenOptions
   /** The runner's folder of goldens, `<goldensDir>/<goldenKey>.png`. */
   goldensDir: string
+  /** On the web, the indices of the drawn elements a CSS selector matches. */
   drawn?: (css: string) => Promise<number[]>
 }
 
@@ -174,9 +91,11 @@ export function goldensOutPath(runDir: string, key: string): string {
 
 /**
  * Compares against `<goldensDir>/<goldenKey>.png`, the golden the runner
- * fetched and checked against its pin. A screen that differs, or has no
- * golden, is written to `<runDir>/goldens-out/<goldenKey>.png` for the
- * caller to look at and accept.
+ * fetched and checked against its pin: the only comparison. A screen that
+ * differs, or has no golden, is written to
+ * `<runDir>/goldens-out/<goldenKey>.png` for the caller to look at and
+ * accept; one with no golden in the directory is unbaselined whatever the
+ * device answers.
  */
 export async function compareGoldenInDir(
   inputs: DirCompareInputs
@@ -223,6 +142,13 @@ export async function compareGoldenInDir(
       thresholdPercentage:
         100 - (golden.maxDifferingPercent ?? DEFAULT_MAX_DIFFERING_PERCENT)
     })
+    // No golden in the directory is unbaselined, whatever the device answered.
+    if (!has)
+      return writeOut({
+        ...read(reply.data),
+        verdict: 'unbaselined',
+        detail: `no golden for ${key}`
+      })
     return read(reply.data)
   } catch (error) {
     const failure = error as CommandError

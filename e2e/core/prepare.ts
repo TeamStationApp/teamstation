@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path'
 
 import { isHubDevice, type MaestroDaemon } from './maestro'
 import { BlockedError, HarnessError } from './result'
-import type { LocalSettings } from './settings'
+import { runEnv, runVars } from './runScope'
 
 export interface PrepareOptions {
   app: string
@@ -18,7 +18,7 @@ type Run = (command: string, args: string[], env?: NodeJS.ProcessEnv) => void
 const realRun: Run = (command, args, env) => {
   execFileSync(command, args, {
     stdio: 'inherit',
-    env: { ...process.env, ...env }
+    env: { ...runEnv(), ...env }
   })
 }
 
@@ -156,19 +156,16 @@ function noteInstalled(options: PrepareOptions, dir: string): void {
 }
 
 /**
- * Whether `prepare` installs through the hub: only for a hub's own
- * `<udid>@<hub>` device. A simulator or a USB phone installs locally even
- * when a hub is configured.
+ * Whether `prepare` installs through the Mason target: only for a target's
+ * own `<udid>@<node>` device, with the target handed over (`MASON_URL`). A
+ * simulator or a USB phone installs locally.
  */
-export function preparesOnHub(
-  settings: LocalSettings,
-  device: string
-): boolean {
-  return settings.maestroHub != null && isHubDevice(device)
+export function preparesOnHub(device: string, env = runVars()): boolean {
+  return (env.MASON_URL ?? '') !== '' && isHubDevice(device)
 }
 
 /**
- * `prepareApp` for a device on a maestro-d hub (`maestroHub`): the package
+ * `prepareApp` for a device on the Mason target (`MASON_URL`): the package
  * travels with the install call, under a lease that ends once it is in, so
  * the run that follows can take its own. The note is kept under the hub's
  * `<udid>@<hub>` id, which that run's attach names.

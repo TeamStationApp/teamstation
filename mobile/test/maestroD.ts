@@ -1,20 +1,24 @@
 /**
- * maestro-d for the phone and iPad tests: one daemon per agent, one pinned
+ * Mason for the phone and iPad tests: one daemon per agent, one pinned
  * device, and screenshots saved where the run can find them.
  *
- * The JavaScript client is loaded from MAESTRO_D_CLIENT_ROOT, a maestro-d
- * checkout's npm/maestro-d directory, by default ~/git/maestro-d/npm/maestro-d. The binary it spawns
- * the daemon from is MAESTRO_D_BIN, by default ~/.maestro-d/bin/maestro-d.
- * The client's docs are in ~/git/maestro-d/docs/daemon/. MAESTRO_D_TEAM_ID is
- * the team that signs WebDriverAgent on a physical iOS device.
+ * The JavaScript client is `@edge.app/mason-cli`, loaded from MASON_CLI_ROOT
+ * (that package's directory); the binary it spawns the daemon from is
+ * MASON_CLI_BIN. Both are required: the devops runner sets them
+ * (`npm run e2e -- run | exec`), and nothing falls back to `mason` on PATH.
+ * The client's docs are in Mason's engine/docs/daemon/. MASON_TEAM_ID is the
+ * team that signs WebDriverAgent on a physical iOS device attached to this
+ * machine's own daemon.
  */
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 
-/** The part of maestro-d's `MaestroDevice` these tests use. */
+import { requireMasonBin, requireMasonRoot } from '../../e2e/core/settings'
+import { masonChildEnv } from '../../e2e/core/masonHome'
+
+/** The part of Mason's device handle these tests use. */
 export interface MaestroDevice {
   launchApp: (value?: unknown) => Promise<unknown>
   stopApp: (value?: unknown) => Promise<unknown>
@@ -53,28 +57,62 @@ export interface AttachedDevice extends MaestroDevice {
   artifactDir: string
 }
 
-/** The maestro-d client package, from its checkout. */
+/** The Mason client package, `@edge.app/mason-cli`, from MASON_CLI_ROOT. */
 export function maestroClient(): {
-  MaestroD: {
-    connect: (options: { name: string; spawn?: boolean; bin?: string }) => Promise<{
+  Mason: {
+    connect: (options: {
+      name: string
+      spawn?: boolean
+      bin?: string
+    }) => Promise<{
       attach: (options: Record<string, unknown>) => Promise<MaestroDevice>
     }>
   }
 } {
-  const root = resolve(
-    process.env.MAESTRO_D_CLIENT_ROOT ??
-      join(homedir(), 'git', 'maestro-d', 'npm', 'maestro-d')
+  return createRequire(join(resolve(requireMasonRoot()), 'package.json'))(
+    '@edge.app/mason-cli'
   )
-  return createRequire(join(root, 'package.json'))('maestro-d')
 }
 
-/** The maestro-d binary: MAESTRO_D_BIN, the usual install, or PATH. */
-export function maestroBin(): string {
-  if (process.env.MAESTRO_D_BIN != null && process.env.MAESTRO_D_BIN !== '') {
-    return process.env.MAESTRO_D_BIN
+/**
+ * The team that signs WebDriverAgent on a physical iPhone or iPad attached
+ * to this machine's own daemon (USB): MASON_TEAM_ID, else `appleTeamId` in
+ * the app's gitignored `clientConfig` when one is named; undefined when
+ * neither has one. A device on a Mason target is signed by its master, and
+ * gets none.
+ */
+export function wdaTeamId(
+  clientConfig?: string,
+  env: NodeJS.ProcessEnv = process.env
+): string | undefined {
+  const given = env.MASON_TEAM_ID
+  if (given != null && given !== '') return given
+  if (clientConfig == null) return undefined
+  try {
+    const { appleTeamId } = JSON.parse(readFileSync(clientConfig, 'utf8')) as {
+      appleTeamId?: string
+    }
+    return appleTeamId == null || appleTeamId === '' ? undefined : appleTeamId
+  } catch {
+    return undefined
   }
-  const installed = join(homedir(), '.maestro-d', 'bin', 'maestro-d')
-  return existsSync(installed) ? installed : 'maestro-d'
+}
+
+/** The attach options a local daemon's iOS device needs: its WDA team, when one is known (wdaTeamId). */
+export function localSigning(
+  device: string,
+  clientConfig?: string,
+  env: NodeJS.ProcessEnv = process.env
+): { teamId?: string } {
+  // A Mason target's own `<udid>@<node>` device: its master signs WebDriverAgent.
+  if (device.includes('@')) return {}
+  const teamId = wdaTeamId(clientConfig, env)
+  return teamId == null ? {} : { teamId }
+}
+
+/** The `mason` binary: MASON_CLI_BIN, required. */
+export function maestroBin(): string {
+  return requireMasonBin()
 }
 
 /** Every node of a hierarchy, depth first. */
@@ -100,30 +138,41 @@ export async function attach(options: {
     )
   }
   const bin = maestroBin()
-  process.env.MAESTRO_D_BIN = bin
-  const ps = execFileSync(bin, ['ps'], { encoding: 'utf8' })
-  console.log(`maestro-d ps:\n${ps.trim()}`)
+  // The run's environment, its Mason homes checked: the daemons listed are
+  // the run's, in its MASON_DAEMON_HOME.
+  const ps = execFileSync(bin, ['daemon', 'ps'], {
+    encoding: 'utf8',
+    env: masonChildEnv()
+  })
+  console.log(`mason daemon ps:\n${ps.trim()}`)
 
-  const { MaestroD } = maestroClient()
-  const connection = await MaestroD.connect({ name: daemon, bin })
-  // A physical iPad or iPhone signs WebDriverAgent with a development team,
-  // and is attached by its hardware UDID (00008132-…), not the CoreDevice
-  // identifier `devicectl list devices` prints.
-  const teamId = process.env.MAESTRO_D_TEAM_ID
+  const { Mason } = maestroClient()
+  const connection = await Mason.connect({ name: daemon, bin })
+  // A physical iPad or iPhone is attached by its hardware UDID (00008132-…),
+  // not the CoreDevice identifier `devicectl list devices` prints, and signs
+  // WebDriverAgent with the team MASON_TEAM_ID names.
   const handle = await connection.attach({
     device,
     appId,
-    ...(teamId != null && teamId !== '' ? { teamId } : {})
+    ...localSigning(device)
   })
 
   const artifactDir =
     options.artifactDir ??
     process.env.E2E_ARTIFACT_DIR ??
-    join('/tmp', 'maestroD', daemon, new Date().toISOString().replace(/[:.]/g, '-'))
+    join(
+      '/tmp',
+      'maestroD',
+      daemon,
+      new Date().toISOString().replace(/[:.]/g, '-')
+    )
   mkdirSync(artifactDir, { recursive: true })
   let serial = 0
   const shot = async (name: string): Promise<string> => {
-    const path = join(artifactDir, `${String(++serial).padStart(2, '0')}-${name}.png`)
+    const path = join(
+      artifactDir,
+      `${String(++serial).padStart(2, '0')}-${name}.png`
+    )
     writeFileSync(path, await handle.screenshot())
     console.log(`screenshot ${path}`)
     return path

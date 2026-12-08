@@ -10,6 +10,8 @@ import { daemonNames } from './daemons'
 export interface LegacySettings {
   maestroClientRoot?: string
   maestroBin?: string
+  /** The run's Mason homes, checked (`masonHome.ts`): a header's own values never win. */
+  masonHomes?: Record<string, string>
 }
 
 export interface LegacySetup {
@@ -159,15 +161,17 @@ export function headerNames(source: string): string[] {
 }
 
 function rewrite(env: Record<string, string>, settings: LegacySettings): void {
-  if ('MAESTRO_D' in env) env.MAESTRO_D = daemonNames().web
-  if ('MAESTRO_D_CLIENT_ROOT' in env && settings.maestroClientRoot != null) {
-    env.MAESTRO_D_CLIENT_ROOT = settings.maestroClientRoot
+  if ('MASON_DAEMON' in env) env.MASON_DAEMON = daemonNames().web
+  if ('MASON_CLI_ROOT' in env && settings.maestroClientRoot != null) {
+    env.MASON_CLI_ROOT = settings.maestroClientRoot
   }
-  if ('TS_MAESTRO_D_CLIENT' in env && settings.maestroClientRoot != null) {
-    env.TS_MAESTRO_D_CLIENT = settings.maestroClientRoot
+  if ('MASON_CLI_BIN' in env && settings.maestroBin != null) {
+    env.MASON_CLI_BIN = settings.maestroBin
   }
-  if ('MAESTRO_D_BIN' in env && settings.maestroBin != null) {
-    env.MAESTRO_D_BIN = settings.maestroBin
+  // A header that names a Mason home (`MASON_DAEMON_HOME=$HOME/.mason/…`)
+  // gets the run's: a script never chooses its own.
+  for (const [name, value] of Object.entries(settings.masonHomes ?? {})) {
+    if (name in env) env[name] = value
   }
 }
 
@@ -189,7 +193,7 @@ function fallback(source: string, file: string): LegacyCommand {
     }
     if (file.endsWith('.ts')) argv.push('--extension', 'ts', file)
     else argv.push(file)
-    return { argv, env: { MAESTRO_D: daemonNames().web }, setup: [] }
+    return { argv, env: { MASON_DAEMON: daemonNames().web }, setup: [] }
   }
   const script =
     /require\.main\s*===\s*module/.test(source) ||
@@ -199,7 +203,7 @@ function fallback(source: string, file: string): LegacyCommand {
     const argv = file.endsWith('.mjs')
       ? ['node', file]
       : ['node', '-r', 'sucrase/register', file]
-    return { argv, env: { MAESTRO_D: daemonNames().web }, setup: [] }
+    return { argv, env: { MASON_DAEMON: daemonNames().web }, setup: [] }
   }
   return {
     argv: [],
@@ -245,7 +249,8 @@ export function legacyCommand(
   }
   if (chosen == null) return fallback(source, file)
   rewrite(chosen.env, settings)
-  if (!('MAESTRO_D' in chosen.env)) chosen.env.MAESTRO_D = daemonNames().web
+  if (!('MASON_DAEMON' in chosen.env))
+    chosen.env.MASON_DAEMON = daemonNames().web
   chosen.argv = chosen.argv.filter(token => !/[<>[\]]/.test(token))
   return { argv: chosen.argv, env: chosen.env, setup }
 }

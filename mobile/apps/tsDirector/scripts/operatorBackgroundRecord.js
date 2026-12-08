@@ -3,16 +3,18 @@
 // control-server keep-alive probe, then return to Director and stop.
 //
 // Invoked by run-maestro.js instead of handing operator-background-record.yaml to
-// maestro-d as a single file, because the keep-alive assert has to run while
+// mason as a single file, because the keep-alive assert has to run while
 // another app is in front.
 
 const { spawnSync } = require('node:child_process')
 const fs = require('node:fs')
-const os = require('node:os')
 const path = require('node:path')
 
+const { masonChildEnv } = require('../../../../e2e/core/masonHome.cjs')
+
 const ROOT = path.resolve(__dirname, '..')
-const RUNNER = path.join(os.homedir(), '.maestro-d', 'bin', 'maestro-d')
+/** The `mason` binary the devops runner hands over; never one from PATH. */
+const RUNNER = process.env.MASON_CLI_BIN
 /** The team that signs this app: its clientConfig.json's, checked by scripts/clientConfig.mjs; empty when there is none. */
 function clientTeam() {
   const result = spawnSync(
@@ -30,8 +32,8 @@ function fail(message) {
   process.exit(1)
 }
 
-function run(command, args) {
-  const result = spawnSync(command, args, { stdio: 'inherit', cwd: ROOT })
+function run(command, args, env = process.env) {
+  const result = spawnSync(command, args, { stdio: 'inherit', cwd: ROOT, env })
   if (result.status !== 0) {
     process.exit(result.status ?? 1)
   }
@@ -50,8 +52,19 @@ function main() {
   const output = outputIndex >= 0 ? args[outputIndex + 1] : path.join(ROOT, 'maestro', 'reports')
   const useSimulator = args.includes('--sim')
 
+  if (RUNNER == null || RUNNER === '') {
+    fail('MASON_CLI_BIN is not set: run under the devops runner (npm run e2e -- run | exec)')
+  }
   if (!fs.existsSync(RUNNER)) {
-    fail(`maestro-d not found at ${RUNNER}`)
+    fail(`mason not found at ${RUNNER} (MASON_CLI_BIN)`)
+  }
+  // The run's Mason homes, checked before anything starts (never ~/.mason). `mason test` drives
+  // the device here as a daemon does, through Xcode, so it keeps the real HOME.
+  let runnerEnv
+  try {
+    runnerEnv = masonChildEnv(process.env)
+  } catch (error) {
+    fail(error.message)
   }
 
   const common = [
@@ -71,19 +84,28 @@ function main() {
     'test'
   ]
 
-  run(RUNNER, [
-    ...common,
-    path.join(ROOT, 'maestro', 'flows', 'operator-background-record.yaml')
-  ])
-  run(RUNNER, [
-    ...common.filter((value, index, list) => !(value === '--app-file' || list[index - 1] === '--app-file')),
-    path.join(ROOT, 'maestro', 'flows', 'shared', 'background-open-settings.yaml')
-  ])
+  run(
+    RUNNER,
+    [...common, path.join(ROOT, 'maestro', 'flows', 'operator-background-record.yaml')],
+    runnerEnv
+  )
+  run(
+    RUNNER,
+    [
+      ...common.filter((value, index, list) => !(value === '--app-file' || list[index - 1] === '--app-file')),
+      path.join(ROOT, 'maestro', 'flows', 'shared', 'background-open-settings.yaml')
+    ],
+    runnerEnv
+  )
   run(process.execPath, [path.join(__dirname, 'assertBackgroundKeepAlive.js')])
-  run(RUNNER, [
-    ...common.filter((value, index, list) => !(value === '--app-file' || list[index - 1] === '--app-file')),
-    path.join(ROOT, 'maestro', 'flows', 'shared', 'background-return-and-stop.yaml')
-  ])
+  run(
+    RUNNER,
+    [
+      ...common.filter((value, index, list) => !(value === '--app-file' || list[index - 1] === '--app-file')),
+      path.join(ROOT, 'maestro', 'flows', 'shared', 'background-return-and-stop.yaml')
+    ],
+    runnerEnv
+  )
 }
 
 main()

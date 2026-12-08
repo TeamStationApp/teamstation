@@ -336,6 +336,42 @@ export function importClosure(roots: string[], root = ROOT): Set<string> {
   return seen
 }
 
+/**
+ * The files among those the roots reach (the roots included) whose relative
+ * imports reach `target`, `target` included when it is reached: one walk
+ * over the shared import graph, each file's imports read once, then one
+ * walk back from `target` over who imports whom.
+ */
+export function filesReaching(
+  target: string,
+  roots: string[],
+  root = ROOT
+): Set<string> {
+  const importers = new Map<string, string[]>()
+  const seen = new Set<string>()
+  const pending = [...roots]
+  while (pending.length > 0) {
+    const file = pending.pop()!
+    if (seen.has(file) || !isFile(join(root, file))) continue
+    seen.add(file)
+    for (const imported of importsOf(file, root)) {
+      const by = importers.get(imported)
+      if (by == null) importers.set(imported, [file])
+      else by.push(file)
+      pending.push(imported)
+    }
+  }
+  const reaching = new Set<string>()
+  const back = seen.has(target) ? [target] : []
+  while (back.length > 0) {
+    const file = back.pop()!
+    if (reaching.has(file)) continue
+    reaching.add(file)
+    back.push(...(importers.get(file) ?? []))
+  }
+  return reaching
+}
+
 /** Where the streaming freeze is recorded. */
 export const FREEZE_FILE = 'e2e/streamingFreeze.json'
 

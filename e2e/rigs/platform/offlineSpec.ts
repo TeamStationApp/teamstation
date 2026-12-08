@@ -46,7 +46,10 @@ export const OFFLINE_COVERS = [
 
 /** An offline spec: every field its scenarios share, around `fields`. */
 export function offlineSpec(
-  fields: Pick<HarnessSpec, 'id' | 'title' | 'fixtures' | 'scenarios'> & {
+  fields: Pick<
+    HarnessSpec,
+    'id' | 'title' | 'fixtures' | 'scenarios' | 'scenarioNeeds'
+  > & {
     surfaces?: HarnessSpec['surfaces']
     apps?: string[]
     /** What the spec proves, when narrower than every offline path. */

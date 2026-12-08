@@ -46,6 +46,10 @@ import {
   type Status,
   writeResult
 } from './result'
+import { inRun } from './runScope'
+import { scenarioSurfaces } from './scenarioNeeds'
+import { loadSettings } from './settings'
+import { takeShortfalls } from './shortfalls'
 import { signInOnAnySurface } from './signIn'
 import type {
   BrowserNeed,
@@ -67,14 +71,20 @@ import { goldensOf } from './visual'
  * the browser, then hands them here by id. This runs one scenario on them
  * and writes `result.json`. It never leases, installs, boots, creates or
  * deletes a device, and drives every device through the client it is
- * handed, loading no maestro-d library of its own.
+ * handed, loading no Mason client of its own. Version 2: the Mason target
+ * replaces the hub, ids arrive qualified, and the handoff carries the
+ * runner's tools and the handed settings.
  */
-export const HARNESS_VERSION = 1
+export const HARNESS_VERSION = 2
 
+/**
+ * What the runner hands one run. Its `target`, `tools` and `settings`, which
+ * the runner also writes, are not read here: the target and the tools come
+ * through the run's environment (MASON_URL, TS_E2E_*), the settings from
+ * handover.json (`settings.ts` loadSettings), one channel each.
+ */
 export interface Handoff {
   version: number
-  /** host:port of the hub every device is reached through. */
-  hub: string
   /** The surface the scenario runs on. */
   surface: Surface
   devices: Record<
@@ -85,11 +95,18 @@ export interface Handoff {
       real: boolean
       /** A phone the runner leased in the cloud (AWS Device Farm); its `runner.cloud`. */
       cloud?: boolean
+      /**
+       * Where the device's screen sits in the bench camera's frame: the
+       * crop Mason lists as the device's capability, for a `bench-webcam`
+       * role (the runner blocks one whose device lists none). A webcam rig
+       * reads it here, not from a settings file.
+       */
+      webcamCrop?: Record<string, unknown>
     }
   >
   /** App kind → the app id the caller passed. */
   apps: Record<string, string>
-  /** The local maestro-d daemon that owns this machine's browser. */
+  /** The run's local Mason daemon, which owns this machine's browser. */
   browser?: { daemon: string; placement: 'droplet' | 'mac' }
   stack: {
     kind: HarnessStackKind
@@ -112,16 +129,22 @@ export interface Handoff {
   runDir: string
 }
 
-/** The runner's connected maestro-d client: a device it leased is attached by id. */
+/** The runner's connected Mason client: a device it leased is attached by its qualified id. */
 export interface MaestroClient {
   attach: (options: Record<string, unknown>) => Promise<MaestroDevice>
 }
 
 export interface Live {
-  /** The client connected to `hub`. */
+  /** The client connected to the Mason target. */
   maestro: MaestroClient
   /** The client of the local daemon `handoff.browser` names; `maestro` when absent. */
   browser?: MaestroClient
+  /**
+   * This run's environment from the runner (the handover file, the Mason
+   * client's paths and daemon, the tools, the target), `null` for one unset
+   * for it: read through `runScope.ts` `runEnv()`, never set in the process's.
+   */
+  env?: Record<string, string | null>
 }
 
 /** For tests: what the harness reaches outside the client it is handed. */
@@ -185,6 +208,8 @@ export interface NormalizedNeeds {
   secrets: string[]
   surfaces: Partial<Record<Surface, NormalizedSurface>>
   scenarios: string[]
+  /** Scenario → the features it adds to every device role (`E2eSpec.scenarioNeeds`). */
+  scenarioNeeds: Record<string, string[]>
   manual: boolean
   exclusive: boolean
   minutes: number
@@ -197,10 +222,16 @@ export interface NormalizedNeeds {
  * `real-model`, `smtp` is `mail-capture`, `api` and `web` go (every pool
  * stack serves them), `seat` is `isolated`, and a `none` stack naming a
  * service a pool stack supplies is `isolated`. A role without `simulator`
- * may not use one, and `camera`, `push`, `gpu` and `bench-webcam` never may. A web-chromium
- * surface always has a browser.
+ * may not use one, and `camera`, `push`, `gpu`, `bench-webcam` and
+ * `network-shaping` never may. A web-chromium surface always has a browser.
+ * Given a scenario, every device role also needs that scenario's
+ * `scenarioNeeds` features (`e2e/core/scenarioNeeds.ts`); without one, the
+ * spec's own needs.
  */
-export function normalizedNeeds(spec: E2eSpec | HarnessSpec): NormalizedNeeds {
+export function normalizedNeeds(
+  spec: E2eSpec | HarnessSpec,
+  scenario?: string
+): NormalizedNeeds {
   const services: string[] = []
   let pooled = false
   for (const name of spec.services) {
@@ -215,7 +246,9 @@ export function normalizedNeeds(spec: E2eSpec | HarnessSpec): NormalizedNeeds {
       ? 'isolated'
       : 'none'
   const surfaces: Partial<Record<Surface, NormalizedSurface>> = {}
-  for (const [surface, needs] of Object.entries(spec.surfaces)) {
+  const raw =
+    scenario == null ? spec.surfaces : scenarioSurfaces(spec, scenario)
+  for (const [surface, needs] of Object.entries(raw)) {
     if (needs == null) continue
     const devices = needs.devices.map(need => ({
       role: need.role,
@@ -248,6 +281,12 @@ export function normalizedNeeds(spec: E2eSpec | HarnessSpec): NormalizedNeeds {
     secrets: [...spec.secrets],
     surfaces,
     scenarios: Object.keys(spec.scenarios).sort(),
+    scenarioNeeds: Object.fromEntries(
+      Object.entries(spec.scenarioNeeds ?? {}).map(([name, features]) => [
+        name,
+        [...features]
+      ])
+    ),
     manual: spec.manual,
     exclusive: spec.exclusive,
     minutes: spec.minutes,
@@ -539,11 +578,6 @@ function headRef(root: string): string {
   }
 }
 
-/** A hub device's id, `<id>@<hub>`. */
-export function hubId(id: string, hub: string): string {
-  return id.includes('@') ? id : `${id}@${hub}`
-}
-
 export { platformOf }
 
 /**
@@ -592,7 +626,9 @@ const sleep = async (ms: number): Promise<void> => {
  * Runs `scenario` of `spec` on what the handoff names, and writes and
  * answers its `result.json`: checks the handoff against the spec's needs,
  * attaches each device by id through `live.maestro`, builds the context,
- * runs the scenario, and detaches whatever happened.
+ * runs the scenario, and detaches whatever happened. It runs as one run
+ * (`runScope.ts`): the scenario's code reads `live.env`, `live`'s clients
+ * and its own shortfalls, never another run's in this process.
  */
 export async function runScenario(
   spec: HarnessSpec | E2eSpec,
@@ -600,6 +636,19 @@ export async function runScenario(
   handoff: Handoff,
   live: Live,
   deps: HarnessDeps = {}
+): Promise<RunResult> {
+  return await inRun(
+    { env: live.env, live },
+    async () => await runScenarioInRun(spec, scenario, handoff, live, deps)
+  )
+}
+
+async function runScenarioInRun(
+  spec: HarnessSpec | E2eSpec,
+  scenario: string,
+  handoff: Handoff,
+  live: Live,
+  deps: HarnessDeps
 ): Promise<RunResult> {
   const root = deps.root ?? ROOT
   const started = Date.now()
@@ -632,7 +681,8 @@ export async function runScenario(
       ...(checkpoints == null || checkpoints.unattributed.length === 0
         ? {}
         : { unattributedServerErrors: checkpoints.unattributed }),
-      ...(handoff.goldensDir == null ? {} : { goldens: goldensOf(records) })
+      ...(handoff.goldensDir == null ? {} : { goldens: goldensOf(records) }),
+      shortfalls: takeShortfalls()
     }
     if (handoff.fault != null) {
       result.detect = detectRow(result, {
@@ -659,7 +709,7 @@ export async function runScenario(
     const run = spec.scenarios[scenario] as HarnessScenario | undefined
     if (run == null)
       throw new HarnessError(`${spec.id} has no scenario "${scenario}"`)
-    const needs = normalizedNeeds(spec)
+    const needs = normalizedNeeds(spec, scenario)
     const problem = handoffProblem(needs, handoff)
     if (problem != null) throw new BlockedError(problem)
     const surface = handoff.surface
@@ -704,7 +754,7 @@ export async function runScenario(
       const kind = appKindFor(needs.apps, platform)
       const appId = kind == null ? undefined : handoff.apps[kind]
       const device = await live.maestro.attach({
-        device: hubId(given.id, handoff.hub),
+        device: given.id,
         ...(platform == null ? {} : { platform }),
         ...(appId == null ? {} : { appId })
       })
@@ -726,7 +776,7 @@ export async function runScenario(
         role.role,
         watch(device, {
           deviceClass: info == null ? given.deviceClass : deviceClassOf(info),
-          udid: hubId(given.id, handoff.hub),
+          udid: given.id,
           ...(appId == null ? {} : { appId })
         })
       )
@@ -741,7 +791,8 @@ export async function runScenario(
       surface,
       runDir,
       root,
-      settings: {},
+      // The one source of the handed settings: handover.json, as every rig reads it (loadSettings).
+      settings: loadSettings(),
       serverErrors: async () => await control?.serverLog(attemptStarted),
       // A spec that is not exclusive shares its stack with the sweep's other
       // scenarios: their 5xx count against it only when they name its world.
@@ -833,7 +884,7 @@ export async function runScenario(
         const given = handoff.devices[role]
         if (given == null)
           throw new BlockedError(`no device for role "${role}"`)
-        return hubId(given.id, handoff.hub)
+        return given.id
       },
       cloud: role => {
         const given = handoff.devices[role]

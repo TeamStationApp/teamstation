@@ -17,6 +17,8 @@ import { join } from 'node:path'
 import { readStack, STACKS } from './attach'
 import { chatFixtureEnv } from './chatFixture'
 import { daemonNames } from './daemons'
+import { openStack } from './dropletStack'
+import { requireMailbox } from './fixtures'
 import {
   harnessDisabled,
   harnessRuns,
@@ -44,9 +46,11 @@ import {
   startLegacyStack
 } from './legacyStack'
 import { auditListeners, describeListeners } from './listeners'
-import { BlockedError } from './result'
+import { masonChildEnv } from './masonHome'
+import { BlockedError, HarnessError } from './result'
 import { type LegacyRun, runLegacy } from './runLegacy'
-import { loadSettings } from './settings'
+import { loadSettings, requireMasonBin } from './settings'
+import { SHORTFALLS_FILE_ENV, SHORTFALLS_SUFFIX } from './shortfalls'
 import { disabledFor, type StreamingFixture, streamingKnown } from './streaming'
 import {
   attachedLegacyStack,
@@ -176,74 +180,86 @@ const LONG: Record<string, number> = {
 const DAEMON = daemonNames()
 const DAEMONS = [DAEMON.web, DAEMON.ios, DAEMON.android]
 
-function maestroBin(): string {
-  try {
-    const raw = JSON.parse(
-      readFileSync(
-        join(homedir(), '.config/teamstation-e2e/local.json'),
-        'utf8'
-      )
-    ) as { maestroBin?: string }
-    if (raw.maestroBin != null) return raw.maestroBin
-  } catch {
-    // No local settings: the shared install below.
-  }
-  return join(homedir(), '.maestro-d/bin/maestro-d')
+/** What `daemonPid` and `restartDaemon` spawn and signal with; tests pass fakes. */
+export interface DaemonDeps {
+  spawnSync: typeof spawnSync
+  kill: (pid: number, signal?: NodeJS.Signals | number) => boolean
 }
 
-function daemonPid(bin: string, name: string): number | undefined {
-  const status = spawnSync(bin, ['status', '--daemon', name], {
+const realDeps: DaemonDeps = {
+  spawnSync,
+  kill: (pid, signal) => process.kill(pid, signal)
+}
+
+/** The pid `mason daemon status` reports for `name`; none when it is not running. */
+export function daemonPid(
+  bin: string,
+  name: string,
+  deps: DaemonDeps = realDeps
+): number | undefined {
+  // The run's environment, with its Mason homes checked: the daemon is
+  // looked for in the run's MASON_DAEMON_HOME, never in ~/.mason.
+  const status = deps.spawnSync(bin, ['daemon', 'status', '--daemon', name], {
     encoding: 'utf8',
-    timeout: 20_000
+    timeout: 20_000,
+    env: masonChildEnv()
   })
   if (status.status !== 0) return undefined
-  const match = /pid (\d+)/.exec(status.stdout)
+  const match = /pid (\d+)/.exec(String(status.stdout))
   return match == null ? undefined : Number(match[1])
 }
 
-/** A daemon built apart from its drivers finds them under `maestroHome`. */
-function daemonEnv(): NodeJS.ProcessEnv {
-  try {
-    const raw = JSON.parse(
-      readFileSync(
-        join(homedir(), '.config/teamstation-e2e/local.json'),
-        'utf8'
-      )
-    ) as { maestroHome?: string }
-    if (raw.maestroHome != null) {
-      return { ...process.env, MAESTRO_RUNNER_HOME: raw.maestroHome }
-    }
-  } catch {
-    // No local settings: the daemon finds its drivers beside its binary.
-  }
-  return process.env
-}
-
 /** Stops `name` however it is stuck, then starts it fresh. */
-export function restartDaemon(bin: string, name: string): void {
-  const pid = daemonPid(bin, name)
+export function restartDaemon(
+  bin: string,
+  name: string,
+  deps: DaemonDeps = realDeps
+): void {
+  const pid = daemonPid(bin, name, deps)
   if (pid != null) {
-    spawnSync(bin, ['stop', '--daemon', name], { timeout: 30_000 })
+    deps.spawnSync(bin, ['daemon', 'stop', '--daemon', name], {
+      timeout: 30_000,
+      env: masonChildEnv()
+    })
     try {
-      process.kill(pid, 0)
-      process.kill(pid, 'SIGKILL')
+      deps.kill(pid, 0)
+      deps.kill(pid, 'SIGKILL')
     } catch {
-      // `stop` ended it already.
+      // `daemon stop` ended it already.
     }
   }
-  const started = spawnSync(
+  const started = deps.spawnSync(
     bin,
-    ['start', '--daemon', name, '--idle-timeout', '0'],
-    { encoding: 'utf8', timeout: 60_000, env: daemonEnv() }
+    ['daemon', 'start', '--daemon', name, '--idle-timeout', '0'],
+    // The run's environment, which holds the runner's MASON_DAEMON_HOME,
+    // checked (masonHome.ts): never a daemon in ~/.mason.
+    { encoding: 'utf8', timeout: 60_000, env: masonChildEnv() }
   )
   if (started.status !== 0) {
-    throw new Error(`maestro-d start ${name} failed: ${started.stderr}`)
+    throw new Error(
+      `mason daemon start ${name} failed: ${String(started.stderr)}`
+    )
   }
 }
 
 /** Starts a daemon that is not running; leaves a running one alone. */
 function ensureDaemon(bin: string, name: string): void {
   if (daemonPid(bin, name) == null) restartDaemon(bin, name)
+}
+
+/**
+ * What stops a sweep on an attached stack after a file that did not pass,
+ * once the stack's forward has ended for good (`ended` names why): every
+ * later file would be refused the same way. Undefined after a pass or a
+ * disabled file, and while the forward holds.
+ */
+export function endedSweep(
+  line: string,
+  ended: () => string | undefined
+): HarnessError | undefined {
+  if (/^(passed|disabled)\t/.test(line)) return undefined
+  const why = ended()
+  return why == null ? undefined : new HarnessError(why)
 }
 
 /** `--stack <id>` and the rest of the arguments, in order. */
@@ -288,6 +304,9 @@ async function main(): Promise<void> {
   if (results == null) {
     throw new Error('usage: legacySweep [--stack <id>] <results> [path…]')
   }
+  // The Mason shortfalls of the sweep and of every process it starts (`e2e run`, a legacy script), one JSON row a
+  // line beside the results, which the runner brings back with them.
+  process.env[SHORTFALLS_FILE_ENV] = `${results}${SHORTFALLS_SUFFIX}`
   const cwd = process.cwd()
   const listed =
     given.length > 0
@@ -301,9 +320,15 @@ async function main(): Promise<void> {
         )
   const files = continuingAfter(listed, file => tableRecipe(cwd, file))
   const defaultTimeout = Number(process.env.LEGACY_TIMEOUT_MS ?? 20 * 60 * 1000)
-  const bin = maestroBin()
+  // The handed binary, and the run's Mason homes, before any daemon or
+  // stack starts: a sweep run by hand without them refuses here.
+  const bin = requireMasonBin()
   let stack: LegacyStack
   let fixture: StreamingFixture | undefined
+  // The attached stack's database, forwarded for the sweep and closed after it.
+  let closeStack = async (): Promise<void> => undefined
+  // Why that forward ended for good, once it has.
+  let forwardEnded = (): string | undefined => undefined
   if (stackId == null) {
     // The loopback harnesses serve `dist` and put their media on a port of
     // their own, so this build's policy lets in any loopback port.
@@ -319,27 +344,45 @@ async function main(): Promise<void> {
     if (built.status !== 0) throw new Error(`web build failed: ${built.stderr}`)
     stack = await startLegacyStack(cwd, stackArtifacts())
   } else {
-    const entry = readStack(STACKS, stackId)
-    if (entry.handle == null) {
+    const attached = readStack(STACKS, stackId)
+    if (attached.handle == null) {
       throw new Error(
         `stack "${stackId}" was not attached: e2e stack attach it`
       )
     }
-    const handle = requireStreamingHandle(entry.handle)
-    const mailbox = loadSettings().mailbox
-    if (mailbox == null) throw new Error('local settings name no mailbox')
-    const artifacts = join(stackArtifacts(), 'attached', stackId)
-    fixture = await seedStreamingFixture(
-      cwd,
-      handle,
-      mailbox,
-      join(artifacts, 'fixture')
-    )
-    stack = attachedLegacyStack(handle, join(artifacts, 'mirror'))
+    requireStreamingHandle(attached.handle)
+    const opened = await openStack(attached)
+    closeStack = opened.close
+    forwardEnded = opened.ended
+    try {
+      const handle = requireStreamingHandle(
+        opened.entry.handle ?? attached.handle
+      )
+      const mailbox = requireMailbox(loadSettings())
+      const artifacts = join(stackArtifacts(), 'attached', stackId)
+      fixture = await seedStreamingFixture(
+        cwd,
+        handle,
+        mailbox,
+        join(artifacts, 'fixture')
+      )
+      stack = attachedLegacyStack(handle, join(artifacts, 'mirror'))
+    } catch (error) {
+      await closeStack()
+      throw opened.explain(error)
+    }
   }
-  // Once, so the phones' daemons carry this sweep's environment.
-  for (const name of DAEMONS.slice(1)) restartDaemon(bin, name)
+  // After a file's line: once the forward has ended, the sweep stops with
+  // one line saying so, in the results and (thrown) on stderr.
+  const stopIfEnded = (line: string): void => {
+    const stop = endedSweep(line, forwardEnded)
+    if (stop == null) return
+    appendFileSync(results, `error\t-\t-\t${stop.message}\n`)
+    throw stop
+  }
   try {
+    // Once, so the phones' daemons carry this sweep's environment.
+    for (const name of DAEMONS.slice(1)) restartDaemon(bin, name)
     for (const file of files) {
       const off = disabledFor(file) ?? harnessDisabled(file)
       if (off != null) {
@@ -369,12 +412,13 @@ async function main(): Promise<void> {
               cwd,
               run,
               legacyArtifacts(file),
-              // A sweep that serves its own stack lets each run start one.
-              {
+              // A sweep that serves its own stack lets each run start one;
+              // each run's Mason clients get the sweep's homes, checked.
+              masonChildEnv({
                 ...process.env,
                 ...stack.env,
                 ...(stackId == null ? { E2E_LOCAL_STACK: '1' } : {})
-              },
+              }),
               Math.max(10, run.minutes * 4) * 60 * 1000
             ))
           })
@@ -397,6 +441,7 @@ async function main(): Promise<void> {
         const seconds = Math.round((Date.now() - started) / 1000)
         appendFileSync(results, `${line}\t${seconds}s\n`)
         process.stdout.write(`${line}\t${seconds}s\n`)
+        stopIfEnded(line)
         continue
       }
       // A script may shut the shared web daemon down when it finishes.
@@ -606,19 +651,24 @@ async function main(): Promise<void> {
       const seconds = Math.round((Date.now() - started) / 1000)
       appendFileSync(results, `${line}\t${seconds}s\n`)
       process.stdout.write(`${line}\t${seconds}s\n`)
+      stopIfEnded(line)
     }
   } finally {
     // Every script has its line by now: a stop that waits on a connection
     // nobody closes (droplets' sweeps sat for hours) is given a minute.
-    await Promise.race([
-      stack.stop(),
-      new Promise<void>(resolve => {
-        setTimeout(() => {
-          console.error('the stack did not stop within a minute')
-          resolve()
-        }, 60_000)
-      })
-    ])
+    try {
+      await Promise.race([
+        stack.stop(),
+        new Promise<void>(resolve => {
+          setTimeout(() => {
+            console.error('the stack did not stop within a minute')
+            resolve()
+          }, 60_000)
+        })
+      ])
+    } finally {
+      await closeStack()
+    }
   }
 }
 

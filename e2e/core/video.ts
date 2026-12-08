@@ -9,6 +9,9 @@ import {
 } from 'node:fs'
 import { join } from 'node:path'
 
+import { noteShortfall, SHORTFALL } from './shortfalls'
+import { toolPath } from './tools'
+
 /**
  * Free measurements of a recording, made before anyone pays to look at it. They answer
  * "is the picture up", never a pacing question: smoothness stays on the bench camera.
@@ -70,7 +73,7 @@ export function parseMeasurement(log: string): VideoMeasurement {
 
 export function measureVideo(
   path: string,
-  ffmpeg = 'ffmpeg'
+  ffmpeg = toolPath('ffmpeg')
 ): VideoMeasurement {
   const probe = spawnSync(ffmpeg, ['-hide_banner', '-i', path], {
     encoding: 'utf8'
@@ -123,7 +126,7 @@ export function videoProblems(
 export function contactSheet(
   path: string,
   outPath: string,
-  ffmpeg = 'ffmpeg'
+  ffmpeg = toolPath('ffmpeg')
 ): void {
   const run = spawnSync(
     ffmpeg,
@@ -240,7 +243,7 @@ export function videoSize(
   file: string,
   run: RunTool = runTool
 ): { width: number; height: number } {
-  const probe = run('ffmpeg', ['-hide_banner', '-i', file])
+  const probe = run(toolPath('ffmpeg'), ['-hide_banner', '-i', file])
   const found = /Stream #\S+.*: Video:.*?\b(\d{2,5})x(\d{2,5})\b/.exec(
     probe.stderr
   )
@@ -251,7 +254,7 @@ export function videoSize(
 /** A recording's length in seconds. */
 export function videoSeconds(file: string, run: RunTool = runTool): number {
   const measured = parseMeasurement(
-    run('ffmpeg', ['-hide_banner', '-i', file]).stderr
+    run(toolPath('ffmpeg'), ['-hide_banner', '-i', file]).stderr
   )
   if (!(measured.durationSec > 0))
     throw new Error(`ffmpeg reads no duration from ${file}`)
@@ -305,7 +308,7 @@ export async function frames(
   const height = turned ? crop.width : crop.height
   const strip = Math.min(STRIP, width)
   const ffmpeg = run(
-    'ffmpeg',
+    toolPath('ffmpeg'),
     [
       ...['-nostdin', '-loglevel', 'error', '-i', file],
       '-vf',
@@ -357,6 +360,8 @@ export function screenshotText(
   paths: string[],
   run: RunTool = runTool
 ): Array<{ file: string; lines: string[] }> {
+  // Vision through swift is not Mason's: the run reports it among its shortfalls.
+  noteShortfall(SHORTFALL.swift)
   const read = run('swift', [OCR_SCRIPT, ...paths])
   if (read.status !== 0)
     throw new Error(`the pictures were not read: ${read.stderr.slice(-300)}`)
@@ -383,7 +388,7 @@ export function framesText(
   mkdirSync(scratch, { recursive: true })
   const dir = mkdtempSync(join(scratch, 'frames-'))
   try {
-    const cut = run('ffmpeg', [
+    const cut = run(toolPath('ffmpeg'), [
       ...['-v', 'error', '-ss', String(from), '-i', file],
       ...['-t', String(Math.max(0, toSec - from)), '-vf', `fps=${fps}`],
       join(dir, 'f%04d.png')
@@ -459,7 +464,7 @@ export function encode(
     // The last frame again: FFmpeg's concat leaves the last duration out.
     list.push(`file '${files[files.length - 1]}'`)
     writeFileSync(join(dir, 'frames.txt'), `${list.join('\n')}\n`)
-    const made = run('ffmpeg', [
+    const made = run(toolPath('ffmpeg'), [
       ...['-y', '-loglevel', 'error', '-f', 'concat', '-safe', '0'],
       ...['-i', join(dir, 'frames.txt')],
       ...['-vf', 'fps=30,scale=trunc(iw/2)*2:trunc(ih/2)*2'],
@@ -478,7 +483,7 @@ export function encode(
  */
 export function frameTimes(file: string, run: RunTool = runTool): number[] {
   const probe = run(
-    'ffprobe',
+    toolPath('ffprobe'),
     [
       ...['-v', 'error', '-select_streams', 'v:0'],
       ...['-show_entries', 'packet=pts_time', '-of', 'csv=p=0', file]
@@ -514,7 +519,7 @@ export async function eachGrayFrame(
   let filled = 0
   let n = 0
   const ffmpeg = run(
-    'ffmpeg',
+    toolPath('ffmpeg'),
     [
       ...['-nostdin', '-loglevel', 'error', '-i', file],
       ...['-map', '0:v:0', '-fps_mode', 'passthrough'],
@@ -564,7 +569,7 @@ export async function decodeFirstFrame(
       ? []
       : ['-vf', `scale=${options.width}:${options.height}`]
   const ffmpeg = run(
-    'ffmpeg',
+    toolPath('ffmpeg'),
     [
       ...['-nostdin', '-hide_banner', '-loglevel', 'error', '-i', file],
       ...scale,
@@ -608,7 +613,7 @@ export function hlsFixture(
   run: RunTool = runTool
 ): string[] {
   mkdirSync(dir, { recursive: true })
-  const made = run('ffmpeg', [
+  const made = run(toolPath('ffmpeg'), [
     ...['-hide_banner', '-loglevel', 'error', '-y'],
     ...[
       '-f',
@@ -662,7 +667,7 @@ export function lumaDiffs(
     `crop=${evenPixels(rect.w)}:${evenPixels(rect.h)}:${Math.round(rect.x)}:${Math.round(rect.y)},` +
     'format=gray,tblend=all_mode=difference,signalstats,' +
     'metadata=print:key=lavfi.signalstats.YAVG:file=-'
-  const ran = run('ffmpeg', [
+  const ran = run(toolPath('ffmpeg'), [
     ...['-nostdin', '-loglevel', 'error', ...source],
     ...['-vf', filter, '-f', 'null', '-']
   ])
@@ -692,7 +697,7 @@ export function ocrBox(
 ): string {
   const crop = `crop=${Math.round(box.w)}:${Math.round(box.h)}:${Math.round(box.x)}:${Math.round(box.y)},scale=-2:160,format=gray,`
   const ink = mode === 'digits' ? 'negate' : "lut=c0='if(gt(val,235),0,255)'"
-  const cut = run('ffmpeg', [
+  const cut = run(toolPath('ffmpeg'), [
     ...['-nostdin', '-loglevel', 'error', '-i', png],
     ...['-vf', `${crop}${ink},pad=iw+120:ih+40:60:20:white`],
     ...['-frames:v', '1', '-y', scratch]
@@ -700,7 +705,7 @@ export function ocrBox(
   if (cut.status !== 0) {
     throw new Error(`ffmpeg could not cut the box: ${cut.stderr}`)
   }
-  const read = run('tesseract', [
+  const read = run(toolPath('tesseract'), [
     scratch,
     'stdout',
     '--psm',
@@ -724,7 +729,7 @@ export function stillFrames(
   run: RunTool = runTool
 ): Array<{ file: string; atSec: number }> {
   mkdirSync(dir, { recursive: true })
-  const cut = run('ffmpeg', [
+  const cut = run(toolPath('ffmpeg'), [
     ...['-nostdin', '-loglevel', 'error', '-i', file],
     ...['-vf', `fps=${fps}`, '-start_number', '1', join(dir, '%06d.png')]
   ])
@@ -740,7 +745,7 @@ export function stillFrames(
 /** Whether FFmpeg sees a sound track in a recording. */
 export function hasAudio(file: string, run: RunTool = runTool): boolean {
   return /Stream #\S+.*: Audio:/.test(
-    run('ffmpeg', ['-hide_banner', '-i', file]).stderr
+    run(toolPath('ffmpeg'), ['-hide_banner', '-i', file]).stderr
   )
 }
 
@@ -753,7 +758,7 @@ export function momentaryLoudness(
   file: string,
   run: RunTool = runTool
 ): { seconds: Map<number, string>; summary: string } {
-  const measured = run('ffmpeg', [
+  const measured = run(toolPath('ffmpeg'), [
     ...['-nostdin', '-i', file],
     ...['-vn', '-af', 'ebur128', '-f', 'null', '-']
   ])
@@ -781,7 +786,7 @@ export function clipAudio(
   seconds: number | null,
   run: RunTool = runTool
 ): void {
-  const made = run('ffmpeg', [
+  const made = run(toolPath('ffmpeg'), [
     ...['-nostdin', '-loglevel', 'error', '-i', input],
     ...(seconds == null ? [] : ['-t', seconds.toFixed(2)]),
     ...['-c:a', 'libmp3lame', '-b:a', '64k', '-ar', '24000', '-ac', '1'],
@@ -806,7 +811,7 @@ export function joinAudio(
   const list = join(dir, 'list.txt')
   try {
     writeFileSync(list, files.map(file => `file '${file}'`).join('\n'))
-    const joined = run('ffmpeg', [
+    const joined = run(toolPath('ffmpeg'), [
       ...['-nostdin', '-loglevel', 'error', '-f', 'concat', '-safe', '0'],
       ...['-i', list, '-c', 'copy', '-y', out]
     ])

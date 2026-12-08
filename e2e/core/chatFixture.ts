@@ -3,7 +3,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { loadSettings } from './settings'
+import { masonChildEnv } from './masonHome'
+import { runEnv } from './runScope'
 
 /**
  * A chat history recovery fixture a run starts from: the producer
@@ -78,19 +79,15 @@ export async function chatFixtureEnv(
     root,
     `${fixture.runner}-${fixture.scenario}-${surface}-${Date.now()}`
   )
-  // The browser helpers it runs find maestro-d where the e2e settings say.
-  const settings = loadSettings()
-  const maestro: Record<string, string> = {
-    ...(settings.maestroClientRoot == null
-      ? {}
-      : {
-          MAESTRO_D_CLIENT_ROOT: settings.maestroClientRoot,
-          TS_MAESTRO_D_CLIENT: settings.maestroClientRoot
-        }),
-    ...(settings.maestroBin == null
-      ? {}
-      : { MAESTRO_D_BIN: settings.maestroBin })
-  }
+  // The browser helpers it runs find the Mason client and binary the runner
+  // handed over (MASON_CLI_ROOT, MASON_CLI_BIN) and its handover
+  // (TS_E2E_HANDOVER): the child is given this run's, with the run's Mason
+  // homes, checked before it starts (masonHome.ts): never ~/.mason.
+  const env = masonChildEnv({
+    ...runEnv(),
+    ...stack.env,
+    CHAT_RECOVERY_OWNER_FILE: ownerFile
+  })
   const { code, stdout } = await new Promise<{
     code: number | null
     stdout: string
@@ -113,12 +110,7 @@ export async function chatFixtureEnv(
       ],
       {
         cwd,
-        env: {
-          ...process.env,
-          ...stack.env,
-          ...maestro,
-          CHAT_RECOVERY_OWNER_FILE: ownerFile
-        },
+        env,
         stdio: ['ignore', 'pipe', 'ignore']
       }
     )

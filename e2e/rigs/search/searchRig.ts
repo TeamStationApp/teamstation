@@ -185,7 +185,7 @@ export function jevOf(ctx: E2eContext): {
   const jev = ctx.stack.jev
   if (jev == null) {
     throw new BlockedError(
-      'this stack has no Jev stand-in: bring one up with stack up from a ref that has it'
+      'this stack has no Jev stand-in: bring one up from a ref that has it, through teamstation-devops: npm run e2e -- stack up'
     )
   }
   return jev

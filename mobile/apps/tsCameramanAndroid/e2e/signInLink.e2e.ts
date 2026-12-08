@@ -12,7 +12,7 @@ import { appLinkHost, claimAppLinks, mailedLink, newestMail, otherServersLink } 
  * signed by this machine's debug key, which cannot verify; run it with APP_LINKS_USER_SELECTION=1
  * to approve the host for it by user selection instead.
  *
- *   MAESTRO_D=sign-in-link-cameraman-android \
+ *   MASON_DAEMON=sign-in-link-cameraman-android \
  *   CAMERAMAN_ANDROID_SERIAL=<adb serial> [CAMERAMAN_APK=<apk to install>] \
  *   TS_E2E_EMAIL=<an address whose mail the command below can read> \
  *   SEAT_MAIL_LINK=<command: `newest <email>` / `after <email> <id>`, as for Director's> \
@@ -57,7 +57,7 @@ async function main(): Promise<void> {
   }
   claimAppLinks(serial, APP_ID, LINK_HOST)
 
-  const m = await attach({ daemon: required('MAESTRO_D'), device: serial, appId: APP_ID })
+  const m = await attach({ daemon: required('MASON_DAEMON'), device: serial, appId: APP_ID })
   try {
     await m.launchApp({ appId: APP_ID, clearState: false, stopApp: true })
     await m.extendedWaitUntil({ visible: { id: 'settings-button' }, timeout: 30000 })

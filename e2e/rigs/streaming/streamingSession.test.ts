@@ -14,13 +14,15 @@ import type { SignInStack } from './soakSignIn'
 import {
   DEVELOP_APP,
   deviceKit,
-  localSoak,
+  handedSoak,
   openWorld,
+  realWorldDeps,
   recordSessions,
   refuseRealAccounts,
   REVOKE_SESSIONS,
   signInTv,
   type SoakSettings,
+  soakSettings,
   TV_APP,
   tvKit,
   TvSignInError,
@@ -29,11 +31,11 @@ import {
 import { awaitable, fakeDevice, fixture, png } from './surfaces/fakes.test'
 
 const HANDLE: StreamingHandle = {
-  version: 1,
+  version: 4,
   id: 'streamtest-1',
   origin: 'https://streamtest.example.test/',
   api: 'https://streamtest.example.test/api/v1',
-  ssh: 'stack@203.0.113.7',
+  machine: 'tm-abcdefgh23',
   serverLog: '/example/api.log',
   hlsRoot: '/example/hls',
   databaseUrl: 'postgres://u:p@db.example.test/ts?sslmode=require',
@@ -261,24 +263,62 @@ describe('opening a streaming world', function () {
       openWorld({ ctx, cwd: '/' }, worldDeps({ mailbox: () => undefined }).deps)
     )
     expect(noMail).instanceOf(BlockedError)
-    expect(noMail.message).equals('local settings name no mailbox')
+    expect(noMail.message).equals('the handed settings name no mailbox')
+  })
+
+  it('refuses a stack reached over its own SSH rather than a Mason machine', async function () {
+    const { machine, ...rest } = HANDLE
+    expect(machine).equals('tm-abcdefgh23')
+    const { ctx } = context({ ...rest, ssh: 'stack@203.0.113.7' })
+    const refused = await rejection(
+      openWorld({ ctx, cwd: '/' }, worldDeps().deps)
+    )
+    expect(refused).instanceOf(HarnessError)
+    expect(refused.message).includes('its handle has no machine')
   })
 })
 
-describe('the local soak settings', function () {
-  it('reads the soak block from the local settings file, or nothing', function () {
-    const before = process.env.E2E_LOCAL_SETTINGS
+describe('the handed soak settings', function () {
+  it('reads the soak block from the handover, never a local.json, or nothing', function () {
+    const before = {
+      handover: process.env.TS_E2E_HANDOVER,
+      local: process.env.E2E_LOCAL_SETTINGS
+    }
     const { dir } = context()
-    const file = join(dir, 'local.json')
-    writeFileSync(file, JSON.stringify({ soak: { ffmpeg: 'f' } }))
+    const stray = join(dir, 'local.json')
+    writeFileSync(stray, JSON.stringify({ soak: { ffmpeg: 'stray' } }))
+    const file = join(dir, 'handover.json')
+    writeFileSync(
+      file,
+      JSON.stringify({ target: '', settings: { soak: { ffmpeg: 'f' } } })
+    )
     try {
-      process.env.E2E_LOCAL_SETTINGS = file
-      expect(localSoak()).deep.equals({ ffmpeg: 'f' })
-      process.env.E2E_LOCAL_SETTINGS = join(dir, 'missing.json')
-      expect(localSoak()).equals(undefined)
+      process.env.E2E_LOCAL_SETTINGS = stray
+      process.env.TS_E2E_HANDOVER = file
+      expect(handedSoak()).deep.equals({ ffmpeg: 'f' })
+      expect(realWorldDeps.settings()).deep.equals({ ffmpeg: 'f' })
+      delete process.env.TS_E2E_HANDOVER
+      expect(handedSoak()).equals(undefined)
+      const missing = (() => {
+        try {
+          soakSettings(handedSoak())
+        } catch (error) {
+          return error as Error
+        }
+        throw new Error('expected a BlockedError')
+      })()
+      expect(missing).instanceOf(BlockedError)
+      expect(missing.message).equals(
+        "the handed settings' soak block has no tvRemote.command, ndiCapture.command, tvJoinSteps: the soak testing secret"
+      )
     } finally {
-      if (before == null) delete process.env.E2E_LOCAL_SETTINGS
-      else process.env.E2E_LOCAL_SETTINGS = before
+      for (const [name, value] of [
+        ['TS_E2E_HANDOVER', before.handover],
+        ['E2E_LOCAL_SETTINGS', before.local]
+      ] as const) {
+        if (value == null) Reflect.deleteProperty(process.env, name)
+        else process.env[name] = value
+      }
     }
   })
 })

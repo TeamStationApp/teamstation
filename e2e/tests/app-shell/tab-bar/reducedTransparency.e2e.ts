@@ -120,6 +120,11 @@ export default phoneTabSpec({
     'src/app/components/reducedTransparency.native.ts',
     'ios/TeamStation/TSTabBarComponentView.mm'
   ],
+  // The scenarios that set the phone's OS appearance or accessibility settings.
+  scenarioNeeds: {
+    system: ['appearance'],
+    capsule: ['appearance']
+  },
   scenarios: Object.fromEntries(
     (['system', 'capsule'] as const).map(mode => [
       mode,

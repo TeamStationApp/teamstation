@@ -4,6 +4,7 @@ import { join } from 'node:path'
 
 import type { AttachedHandle } from './attach'
 import { nodeDatabaseUrl, runOnStack } from './dropletStack'
+import { MACHINE_ID, type MachineRemote, machineRemote } from './machine'
 import { BlockedError, HarnessError } from './result'
 import type { StreamingFixture } from './streaming'
 
@@ -31,13 +32,13 @@ export interface LegacyStack {
 /** What an attached stack's handle must carry for the streaming scripts. */
 export interface StreamingHandle extends AttachedHandle {
   api: string
-  /** `user@host` this Mac reaches over SSH with its own key; nothing is forwarded. */
-  ssh: string
+  /** The stack's Mason test machine: `mason ssh <machine>`, as root, through the relay. */
+  machine: string
   /** The API's log on the stack's server. */
   serverLog: string
   /** The HLS work directory on the stack's server. */
   hlsRoot: string
-  /** A Postgres URL this Mac can reach. */
+  /** The stack's Postgres URL, as `openStack` forwards it here. */
   databaseUrl: string
   /** The publisher droplet that sends the synthetic cameras, and its token. */
   publisher?: { url: string; token: string }
@@ -46,12 +47,21 @@ export interface StreamingHandle extends AttachedHandle {
 export function requireStreamingHandle(
   handle: AttachedHandle
 ): StreamingHandle {
-  const missing = ['api', 'ssh', 'serverLog', 'hlsRoot', 'databaseUrl'].filter(
-    name => typeof handle[name] !== 'string' || handle[name] === ''
-  )
+  const missing = [
+    'api',
+    'machine',
+    'serverLog',
+    'hlsRoot',
+    'databaseUrl'
+  ].filter(name => typeof handle[name] !== 'string' || handle[name] === '')
   if (missing.length > 0) {
     throw new HarnessError(
       `stack "${handle.id}" cannot run the streaming scripts: its handle has no ${missing.join(', ')}`
+    )
+  }
+  if (!MACHINE_ID.test(String(handle.machine))) {
+    throw new HarnessError(
+      `stack "${handle.id}" names ${String(handle.machine)}, which is not a Mason test machine id`
     )
   }
   return handle as StreamingHandle
@@ -97,38 +107,33 @@ export function streamingStackEnv(
   }
 }
 
-/** SSH options for an unattended outbound connection that forwards nothing. */
-export const SSH_OPTIONS = [
-  '-o',
-  'BatchMode=yes',
-  '-o',
-  'StrictHostKeyChecking=accept-new',
-  '-o',
-  'ServerAliveInterval=15',
-  '-o',
-  'ClearAllForwardings=yes'
-]
+/** The follow of the API's log on the machine: new lines only. */
+export function followCommand(handle: StreamingHandle): string {
+  return `tail -n 0 -F ${handle.serverLog}`
+}
 
-/** The commands that keep the mirrors fresh: a follow of the log, and a copy of the HLS tree. */
-export function mirrorCommands(
+/**
+ * The commands that keep the mirrors fresh, through the stack's machine: the
+ * follow of the log (run with `remote.follow`), and a copy of the HLS tree by
+ * rsync over OpenSSH reading `mason ssh-config`'s block.
+ */
+export async function mirrorCommands(
   handle: StreamingHandle,
-  mirrors: Mirrors
-): { tail: [string, string[]]; rsync: [string, string[]] } {
+  mirrors: Mirrors,
+  remote: MachineRemote
+): Promise<{ tail: string; rsync: [string, string[]] }> {
   return {
     // New lines only: a script looking for its own sign-in code must not
     // find an earlier run's for the same address.
-    tail: [
-      'ssh',
-      [...SSH_OPTIONS, handle.ssh, 'tail', '-n', '0', '-F', handle.serverLog]
-    ],
+    tail: followCommand(handle),
     rsync: [
       'rsync',
       [
         '-a',
         '--delete',
         '-e',
-        ['ssh', ...SSH_OPTIONS].join(' '),
-        `${handle.ssh}:${handle.hlsRoot.replace(/\/$/, '')}/`,
+        await remote.rsyncShell(),
+        remote.rsyncSource(handle.hlsRoot),
         `${mirrors.hlsRoot}/`
       ]
     ]
@@ -141,25 +146,60 @@ const spawnQuiet: Spawn = (command, args) =>
   spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'] })
 
 /**
- * A legacy stack over an attached droplet: nothing is served from this Mac.
- * The API's log is followed and the HLS tree copied every `everyMs`, both
- * over outbound SSH. A script that would reseed or restart the API is
- * blocked, since those run on the droplet.
+ * A legacy stack over an attached stack's machine: nothing is served from
+ * this Mac. The API's log is followed and the HLS tree copied every
+ * `everyMs`, both through mason. A script that would reseed or restart the
+ * API is blocked, since those run on the machine. A copy never throws: one
+ * whose `mason ssh-config` ask fails is skipped like a failed rsync and told
+ * to `warn` (stderr) once, until a copy asks successfully again, and the next
+ * copy asks again. So neither `ensureApi()` nor `stop()`'s last copy ever
+ * replaces a scenario's verdict or the error a caller's `finally` is passing
+ * on.
  */
 export function attachedLegacyStack(
   handle: StreamingHandle,
   dir: string,
-  options: { everyMs?: number; spawn?: Spawn } = {}
+  options: {
+    everyMs?: number
+    spawn?: Spawn
+    remoteFor?: (machine: string) => MachineRemote
+    warn?: (line: string) => void
+  } = {}
 ): LegacyStack {
+  const warn =
+    options.warn ??
+    ((line: string) => {
+      process.stderr.write(`${line}\n`)
+    })
   const run = options.spawn ?? spawnQuiet
   const mirrors = mirrorsIn(dir)
   mkdirSync(mirrors.hlsRoot, { recursive: true })
   writeFileSync(mirrors.serverLog, '')
-  const commands = mirrorCommands(handle, mirrors)
+  const remote = (options.remoteFor ?? machineRemote)(handle.machine)
+  /**
+   * The mirror's commands, kept once asked for successfully: one that failed
+   * (`mason ssh-config` refused, say) is asked for again by the next copy.
+   */
+  let commands: ReturnType<typeof mirrorCommands> | undefined
+  const ask = async (): ReturnType<typeof mirrorCommands> => {
+    commands ??= mirrorCommands(handle, mirrors, remote)
+    const asked = commands
+    try {
+      return await asked
+    } catch (error) {
+      if (commands === asked) commands = undefined
+      throw error
+    }
+  }
+  // Asked for at once, answered by the first copy: an unanswered rejection would end the process.
+  ask().catch(() => undefined)
   const log = createWriteStream(mirrors.serverLog, { flags: 'a' })
   let tail: ChildProcess | undefined
+  let retrying: ReturnType<typeof setTimeout> | undefined
   const follow = (): void => {
-    tail = run(...commands.tail)
+    retrying = undefined
+    if (stopped) return
+    tail = remote.follow(followCommand(handle))
     tail.stdout?.pipe(log, { end: false })
     // Read and dropped: a pipe nobody reads fills, and its writer stops.
     tail.stderr?.resume()
@@ -168,33 +208,53 @@ export function attachedLegacyStack(
     const retry = (): void => {
       if (again || stopped) return
       again = true
-      setTimeout(follow, 2000)
+      retrying = setTimeout(follow, 2000)
     }
     tail.on('exit', retry)
     tail.on('error', retry)
   }
   let stopped = false
   let copying: Promise<void> | undefined
+  /** Whether the last ask failed and was told: one outage is told once. */
+  let failing = false
   const copy = async (): Promise<void> => {
     if (copying != null) {
       await copying
       return
     }
-    copying = new Promise<void>(resolve => {
-      const child = run(...commands.rsync)
-      // A live tree loses segments mid-copy, and rsync says so for each one:
-      // unread, that fills its pipe and the copy never ends.
-      child.stdout?.resume()
-      child.stderr?.resume()
-      child.on('exit', () => {
-        resolve()
+    copying = (async () => {
+      let rsync: [string, string[]]
+      try {
+        rsync = (await ask()).rsync
+        failing = false
+      } catch (error) {
+        if (!failing) {
+          warn(
+            `copying ${handle.machine}'s HLS tree failed, and the next copy asks again: ${error instanceof Error ? error.message : String(error)}`
+          )
+        }
+        failing = true
+        return
+      }
+      await new Promise<void>(resolve => {
+        const child = run(...rsync)
+        // A live tree loses segments mid-copy, and rsync says so for each one:
+        // unread, that fills its pipe and the copy never ends.
+        child.stdout?.resume()
+        child.stderr?.resume()
+        child.on('exit', () => {
+          resolve()
+        })
+        child.on('error', () => {
+          resolve()
+        })
       })
-      child.on('error', () => {
-        resolve()
-      })
-    })
-    await copying
-    copying = undefined
+    })()
+    try {
+      await copying
+    } finally {
+      copying = undefined
+    }
   }
   follow()
   const timer = setInterval(() => {
@@ -217,9 +277,15 @@ export function attachedLegacyStack(
     stop: async () => {
       stopped = true
       clearInterval(timer)
-      tail?.kill('SIGTERM')
-      await copy()
-      log.end()
+      clearTimeout(retrying)
+      // A line the follow still sends would be written to an ended log.
+      tail?.stdout?.unpipe(log)
+      if (tail != null) remote.end(tail)
+      try {
+        await copy()
+      } finally {
+        log.end()
+      }
     }
   }
 }
