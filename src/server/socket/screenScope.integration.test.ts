@@ -16,11 +16,17 @@ import { userIdOfGumbo } from '../../common/userId'
 import { migrations } from '../../migrate/migrations'
 import { migrateUp } from '../../migrate/runner'
 import { testDatabaseUrl } from '../../migrate/testDatabase'
+import {
+  type CrossDivisionWorld,
+  crossDivisionWorld
+} from '../../test/crossDivisionWorld'
 import { mintUserId } from '../../test/historicalUserIds'
 import { insertFixtureUsers } from '../../test/insertFixtureUsers'
 import { hashToken } from '../auth/tokens'
 import { FEED_APPLICATION_NAME, PostgresFeed } from '../changeFeed/postgresFeed'
+import { atomic } from '../db/atomic'
 import { type Database, makeDatabase } from '../db/database'
+import { updateEventInfo } from '../events/eventInfo'
 import {
   attachGameSocket,
   type GameSocketHandle,
@@ -30,6 +36,7 @@ import { ScreenScopeListener } from './screenScope'
 import { SCREEN_NOTICE_SPREAD_MS } from './spread'
 import {
   announceNotedScopes,
+  noteGameFigures,
   SCREEN_SCOPES_CHANNEL,
   type ScreenScopePayload
 } from './syncRevision'
@@ -883,6 +890,86 @@ describe('screen scopes on the game socket', function () {
         movers.filter(screen => screen.changedAt.length === 0).length
       ).above(movers.length / 2)
       for (const { listener } of screens) listener.ws.terminate()
+    })
+  })
+
+  describe('a game between teams of two divisions', function () {
+    let world: CrossDivisionWorld
+    /** One socket a screen: C's, B's, D's and the league's pages, and c1's. */
+    const screens = new Map<string, Listener>()
+
+    before(async function () {
+      world = await crossDivisionWorld(db, 'screens')
+      const asked: Array<[string, Record<string, unknown>]> = [
+        ['C', { scope: 'group', kind: 'division', groupId: world.c }],
+        ['B', { scope: 'group', kind: 'division', groupId: world.b }],
+        ['D', { scope: 'group', kind: 'division', groupId: world.d }],
+        ['league', { scope: 'group', kind: 'league', groupId: world.leagueId }],
+        ['c1', { scope: 'team', teamId: world.teams.c1 }]
+      ]
+      for (const [name, frame] of asked) {
+        const listener = await listen(ADMIN)
+        expect(
+          await ask(listener, { type: 'subscribe', ...frame })
+        ).deep.include({ type: 'subscribed' })
+        screens.set(name, listener)
+      }
+    })
+
+    /** The screens `write` tells, once its notices have had their time. */
+    const told = async (write: () => Promise<void>): Promise<string[]> => {
+      const from = new Map(
+        [...screens].map(([name, listener]) => [name, listener.frames.length])
+      )
+      await write()
+      await screens
+        .get('C')!
+        .next(frame => frame.type === 'changed', from.get('C'))
+      await wait(250)
+      return [...screens]
+        .filter(
+          ([name, listener]) => changes(listener, from.get(name)!).length > 0
+        )
+        .map(([name]) => name)
+        .sort()
+    }
+
+    it('tells both divisions’ screens and their league’s of a game filed in one, and not another season’s', async function () {
+      expect(
+        await told(async () => {
+          await atomic(db, async trx => {
+            await noteGameFigures(trx, world.games.cbInB)
+          })
+        })
+      ).deep.equals(['B', 'C', 'c1', 'league'])
+    })
+
+    it('tells them of an edit whose notice names only the game', async function () {
+      // The edit is a signed-in administrator's: one that can sign in.
+      const bossId = userIdOfGumbo(boss.userId)
+      await db
+        .updateTable('users')
+        .set({ login_enabled: true })
+        .where('id', '=', bossId)
+        .execute()
+      try {
+        expect(
+          await told(async () => {
+            await updateEventInfo(
+              db,
+              { userId: bossId, isAdmin: true, scopes: [] },
+              world.games.cbInB,
+              { endAt: '2027-04-10T19:30:00.000Z' }
+            )
+          })
+        ).deep.equals(['B', 'C', 'c1', 'league'])
+      } finally {
+        await db
+          .updateTable('users')
+          .set({ login_enabled: false })
+          .where('id', '=', bossId)
+          .execute()
+      }
     })
   })
 })
