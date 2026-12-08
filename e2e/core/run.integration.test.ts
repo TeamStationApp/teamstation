@@ -13,8 +13,8 @@ import { describe, it } from 'mocha'
 
 import { goldenKey } from './goldens'
 import { Budget, type Judge } from './judge'
-import { handOver } from './maestro'
 import { runScenario } from './run'
+import { inRun } from './runScope'
 import type { StackHandle } from './spec'
 
 const CORE = resolve(__dirname)
@@ -311,42 +311,42 @@ export default {
         calls.push(['detach'])
       }
     }
-    const before = process.env.MASON_CLI_BIN
-    process.env.MASON_CLI_BIN = '/runner/mason'
-    const takeBack = handOver({
-      Mason: {
-        connect: async options => {
-          calls.push(['local', options.daemon, options.hub])
-          return {
-            attach: async () => device as any,
-            shutdown: async () => {
-              calls.push(['local shutdown'])
+    // The run's own environment and clients, as the harness's runScenario scopes them: the process's left alone.
+    await inRun(
+      {
+        env: { MASON_CLI_BIN: '/runner/mason' },
+        live: {
+          Mason: {
+            connect: async options => {
+              calls.push(['local', options.daemon, options.hub])
+              return {
+                attach: async () => device as any,
+                shutdown: async () => {
+                  calls.push(['local shutdown'])
+                }
+              }
+            }
+          },
+          maestro: {
+            attach: async options => {
+              calls.push(['target', options.device, options.appId])
+              return device as any
             }
           }
         }
       },
-      maestro: {
-        attach: async options => {
-          calls.push(['target', options.device, options.appId])
-          return device as any
-        }
+      async () => {
+        const { result } = await runScenario({
+          id: 'area/feature/thing#main',
+          surface: 'web-chromium',
+          devices: { phone: 'PIXEL@node-a' },
+          settings: {},
+          root,
+          runDir: join(root, 'run')
+        })
+        expect(result.status, result.reason).equals('passed')
       }
-    })
-    try {
-      const { result } = await runScenario({
-        id: 'area/feature/thing#main',
-        surface: 'web-chromium',
-        devices: { phone: 'PIXEL@node-a' },
-        settings: {},
-        root,
-        runDir: join(root, 'run')
-      })
-      expect(result.status, result.reason).equals('passed')
-    } finally {
-      takeBack()
-      if (before == null) delete process.env.MASON_CLI_BIN
-      else process.env.MASON_CLI_BIN = before
-    }
+    )
     expect(
       JSON.parse(
         readFileSync(

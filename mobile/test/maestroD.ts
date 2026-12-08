@@ -13,6 +13,8 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
 
+import { requireMasonBin, requireMasonRoot } from '../../e2e/core/settings'
+
 /** The part of Mason's device handle these tests use. */
 export interface MaestroDevice {
   launchApp: (value?: unknown) => Promise<unknown>
@@ -60,16 +62,12 @@ export function maestroClient(): {
     }>
   }
 } {
-  const root = process.env.MASON_CLI_ROOT
-  if (root == null || root === '') throw new Error('MASON_CLI_ROOT is not set: run under the devops runner (npm run e2e -- run | exec)')
-  return createRequire(join(resolve(root), 'package.json'))('@edge.app/mason-cli')
+  return createRequire(join(resolve(requireMasonRoot()), 'package.json'))('@edge.app/mason-cli')
 }
 
 /** The `mason` binary: MASON_CLI_BIN, required. */
 export function maestroBin(): string {
-  const bin = process.env.MASON_CLI_BIN
-  if (bin == null || bin === '') throw new Error('MASON_CLI_BIN is not set: run under the devops runner (npm run e2e -- run | exec)')
-  return bin
+  return requireMasonBin()
 }
 
 /** Every node of a hierarchy, depth first. */

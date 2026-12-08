@@ -33,6 +33,7 @@ import { basename, dirname, join, resolve } from 'node:path'
 import puppeteer, { type Browser, type CDPSession, TargetType } from 'puppeteer'
 
 import { BlockedError } from '../../e2e/core/result'
+import { requireMasonBin, requireMasonRoot } from '../../e2e/core/settings'
 import {
   Chat2Blocked,
   type Chat2Fixture,
@@ -241,10 +242,7 @@ export class Chat2UI {
   }
 
   async start(): Promise<void> {
-    const bin = need(
-      process.env.MASON_CLI_BIN,
-      'MASON_CLI_BIN is not set: run under the devops runner (npm run e2e -- run | exec)'
-    )
+    const bin = requireMasonBin()
     const inventory = execFileSync(bin, ['daemon', 'ps'], {
       encoding: 'utf8',
       timeout: 8000
@@ -252,10 +250,7 @@ export class Chat2UI {
     writeFileSync(join(this.runDir, 'daemon-inventory.txt'), inventory, {
       mode: 0o600
     })
-    const clientRoot = need(
-      process.env.MASON_CLI_ROOT,
-      'MASON_CLI_ROOT is not set: run under the devops runner (npm run e2e -- run | exec)'
-    )
+    const clientRoot = requireMasonRoot()
     const { Mason } = createRequire(join(resolve(clientRoot), 'package.json'))(
       '@edge.app/mason-cli'
     ) as {
@@ -4712,10 +4707,7 @@ export class Chat2UI {
         )
       }
       const daemonStatus = spawnSync(
-        need(
-          process.env.MASON_CLI_BIN,
-          'MASON_CLI_BIN is not set: run under the devops runner (npm run e2e -- run | exec)'
-        ),
+        requireMasonBin(),
         ['daemon', 'status', '--daemon', this.daemonName, '--json'],
         { encoding: 'utf8', timeout: 5000 }
       )

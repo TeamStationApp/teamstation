@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path'
 
 import { isHubDevice, type MaestroDaemon } from './maestro'
 import { BlockedError, HarnessError } from './result'
+import { runEnv } from './runScope'
 
 export interface PrepareOptions {
   app: string
@@ -17,7 +18,7 @@ type Run = (command: string, args: string[], env?: NodeJS.ProcessEnv) => void
 const realRun: Run = (command, args, env) => {
   execFileSync(command, args, {
     stdio: 'inherit',
-    env: { ...process.env, ...env }
+    env: { ...runEnv(), ...env }
   })
 }
 
@@ -159,7 +160,7 @@ function noteInstalled(options: PrepareOptions, dir: string): void {
  * own `<udid>@<node>` device, with the target handed over (`MASON_URL`). A
  * simulator or a USB phone installs locally.
  */
-export function preparesOnHub(device: string, env = process.env): boolean {
+export function preparesOnHub(device: string, env = runEnv()): boolean {
   return (env.MASON_URL ?? '') !== '' && isHubDevice(device)
 }
 

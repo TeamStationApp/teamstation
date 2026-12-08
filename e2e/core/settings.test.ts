@@ -6,12 +6,17 @@ import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 
 import { BlockedError } from './result'
+import { inRun, runEnv } from './runScope'
 import {
   expandHome,
   handoverPath,
   hasSecret,
   loadSettings,
-  readSecret
+  readSecret,
+  requireHanded,
+  requireMasonBin,
+  requireMasonRoot,
+  UNDER_RUNNER
 } from './settings'
 
 describe('the handed settings', function () {
@@ -114,5 +119,38 @@ describe('the handed settings', function () {
       )
       expect(hasSecret(given, name)).equals(false)
     }
+  })
+
+  it("reads what the runner handed this run, over the process's, and blocks naming a variable it did not hand", function () {
+    process.env.MASON_CLI_ROOT = '/process/mason-cli'
+    process.env.MASON_URL = 'https://process.example.test'
+    expect(requireMasonRoot()).equals('/process/mason-cli')
+    inRun(
+      {
+        env: {
+          MASON_CLI_ROOT: '/run/mason-cli',
+          MASON_CLI_BIN: '/run/mason',
+          MASON_URL: null,
+          TS_E2E_HANDOVER: join(dir, 'handover.json')
+        }
+      },
+      () => {
+        expect(requireMasonRoot()).equals('/run/mason-cli')
+        expect(requireMasonBin()).equals('/run/mason')
+        expect(handoverPath()).equals(join(dir, 'handover.json'))
+        // Unset for this run alone.
+        expect(runEnv().MASON_URL).equals(undefined)
+        expect(() => requireHanded('MASON_URL')).throws(
+          BlockedError,
+          `MASON_URL is not set: ${UNDER_RUNNER}`
+        )
+      }
+    )
+    expect(process.env.MASON_URL).equals('https://process.example.test')
+    expect(runEnv()).equals(process.env)
+    expect(() => requireMasonBin({})).throws(
+      BlockedError,
+      `MASON_CLI_BIN is not set: ${UNDER_RUNNER}`
+    )
   })
 })

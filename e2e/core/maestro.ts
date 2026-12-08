@@ -3,7 +3,8 @@ import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
 
 import { BlockedError } from './result'
-import { UNDER_RUNNER } from './settings'
+import { currentRun, runEnv } from './runScope'
+import { requireMasonBin, UNDER_RUNNER } from './settings'
 
 /** The part of the Mason client the framework uses. */
 export interface MaestroDevice {
@@ -42,34 +43,21 @@ export interface HandedLive {
   Mason?: MasonModule['Mason']
 }
 
-let handed: HandedLive | undefined
-
 /**
- * Registers what the runner handed over for the scenario that is running,
- * and answers the function that takes it back (the one before comes back).
+ * The clients the runner handed over for the run that is going
+ * (`runScope.ts` `inRun`, which `runScenario` opens), else undefined.
  */
-export function handOver(live: HandedLive): () => void {
-  const before = handed
-  handed = live
-  let taken = false
-  return () => {
-    if (taken) return
-    taken = true
-    handed = before
-  }
-}
-
-/** The clients the runner handed over, while a scenario runs under it. */
 export function handedLive(): HandedLive | undefined {
-  return handed
+  return currentRun()?.live
 }
 
 /**
- * The Mason client: the one `handOver` registered, else `@edge.app/mason-cli`
+ * The Mason client: the run's handed one, else `@edge.app/mason-cli`
  * from the package directory the runner names (`MASON_CLI_ROOT`), so
  * TeamStation takes no dependency on it. Blocked without either.
  */
-export function handedClient(env = process.env): MasonModule {
+export function handedClient(env = runEnv()): MasonModule {
+  const handed = handedLive()
   if (handed?.Mason != null) return { Mason: handed.Mason }
   const root = env.MASON_CLI_ROOT
   if (root == null || root === '') {
@@ -123,21 +111,17 @@ export const HUB_RENEW_MS = 20 * 60 * 1000
  */
 export function hubDaemon(
   hub: MaestroHubClient,
-  defaults: Record<string, unknown> = {},
   renewEveryMs = HUB_RENEW_MS
 ): MaestroDaemon {
   const renewals: Array<ReturnType<typeof setInterval>> = []
   return {
     attach: async options => {
-      const attach = {
-        ...defaults,
-        ...Object.fromEntries(
-          Object.entries(options).filter(
-            ([key]) =>
-              key !== 'flowDir' && key !== 'outputDir' && key !== 'device'
-          )
+      const attach = Object.fromEntries(
+        Object.entries(options).filter(
+          ([key]) =>
+            key !== 'flowDir' && key !== 'outputDir' && key !== 'device'
         )
-      }
+      )
       const device = await hub.lease({
         device: options.device,
         ttlSec: HUB_LEASE_SEC,
@@ -214,8 +198,8 @@ export interface ConnectOptions {
  * without both variables.
  */
 async function openTarget(options: ConnectOptions): Promise<MaestroDaemon> {
-  const env = options.env ?? process.env
-  const live = handed?.maestro
+  const env = options.env ?? runEnv()
+  const live = handedLive()?.maestro
   if (live != null) {
     return {
       // The runner leased the device; run directories are this machine's.
@@ -257,11 +241,8 @@ async function openLocal(
   name: string,
   options: ConnectOptions
 ): Promise<MaestroDaemon> {
-  const env = options.env ?? process.env
-  const bin = env.MASON_CLI_BIN
-  if (bin == null || bin === '') {
-    throw new BlockedError(`MASON_CLI_BIN is not set: ${UNDER_RUNNER}`)
-  }
+  const env = options.env ?? runEnv()
+  const bin = requireMasonBin(env)
   const { Mason } = handedClient(env)
   const daemon = await Mason.connect({
     ...options.local,

@@ -6,10 +6,10 @@ import { mock } from 'node:test'
 import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 
-import { handOver, HUB_LEASE_SEC, HUB_RENEW_MS } from '../core/maestro'
+import { HUB_LEASE_SEC, HUB_RENEW_MS } from '../core/maestro'
+import { inRun } from '../core/runScope'
+import { UNDER_RUNNER } from '../core/settings'
 import { maestro, navigationDaemonName } from './refinementsMaestro'
-
-const UNDER_RUNNER = 'run under the devops runner (npm run e2e -- run | exec)'
 
 /** A stand-in `@edge.app/mason-cli` package whose client is `globalThis.__tabRigClient`. */
 function standInClient(dir: string): string {
@@ -158,21 +158,27 @@ describe('legacy navigation device routing', () => {
   })
 
   it('attaches a qualified id through the runner’s client while the harness has handed it over', async () => {
-    const takeBack = handOver({
-      maestro: {
-        attach: async options => {
-          calls.push(['runner', options])
-          return {} as any
+    await inRun(
+      {
+        live: {
+          maestro: {
+            attach: async options => {
+              calls.push(['runner', options])
+              return {} as any
+            }
+          }
         }
+      },
+      async () => {
+        const d = await maestro('nav-handed')
+        await d.attach({
+          device: 'phone@node-a',
+          platform: 'ios',
+          flowDir: dir
+        })
+        await d.shutdown()
       }
-    })
-    try {
-      const d = await maestro('nav-handed')
-      await d.attach({ device: 'phone@node-a', platform: 'ios', flowDir: dir })
-      await d.shutdown()
-    } finally {
-      takeBack()
-    }
+    )
     expect(calls).deep.equals([
       ['runner', { device: 'phone@node-a', platform: 'ios' }]
     ])

@@ -3,6 +3,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { runEnv } from './runScope'
+
 /**
  * A chat history recovery fixture a run starts from: the producer
  * (`scripts/chat-history-recovery-fixtures.ts`) with this runner, scenario
@@ -78,7 +80,7 @@ export async function chatFixtureEnv(
   )
   // The browser helpers it runs find the Mason client and binary the runner
   // handed over (MASON_CLI_ROOT, MASON_CLI_BIN) and its handover
-  // (TS_E2E_HANDOVER): the child inherits them.
+  // (TS_E2E_HANDOVER): the child is given this run's.
   const { code, stdout } = await new Promise<{
     code: number | null
     stdout: string
@@ -102,7 +104,7 @@ export async function chatFixtureEnv(
       {
         cwd,
         env: {
-          ...process.env,
+          ...runEnv(),
           ...stack.env,
           CHAT_RECOVERY_OWNER_FILE: ownerFile
         },

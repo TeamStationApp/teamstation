@@ -22,6 +22,12 @@ import { join } from 'node:path'
 
 import puppeteer, { type Browser, type Page } from 'puppeteer'
 
+import { runEnv } from '../core/runScope'
+import {
+  requireHanded,
+  requireMasonBin,
+  requireMasonRoot
+} from '../core/settings'
 import { recordBrowserCoverage } from './browserCoverage'
 
 export const APP = process.env.TS_PLAYER_APP ?? 'http://127.0.0.1:8091'
@@ -77,19 +83,12 @@ let daemon: MaestroDaemon | undefined
 /** The Mason daemon `MASON_DAEMON`, after `mason daemon ps`. */
 export async function maestro(): Promise<MaestroDaemon> {
   if (daemon != null) return daemon
-  const name = process.env.MASON_DAEMON
-  if (name == null || name === '') throw new Error('MASON_DAEMON is required')
-  const bin = process.env.MASON_CLI_BIN
-  if (bin == null || bin === '')
-    throw new Error(
-      'MASON_CLI_BIN is not set: run under the devops runner (npm run e2e -- run | exec)'
-    )
-  console.log(execFileSync(bin, ['daemon', 'ps'], { encoding: 'utf8' }))
-  const root = process.env.MASON_CLI_ROOT
-  if (root == null || root === '')
-    throw new Error(
-      'MASON_CLI_ROOT is not set: run under the devops runner (npm run e2e -- run | exec)'
-    )
+  const name = requireHanded('MASON_DAEMON')
+  const bin = requireMasonBin()
+  console.log(
+    execFileSync(bin, ['daemon', 'ps'], { encoding: 'utf8', env: runEnv() })
+  )
+  const root = requireMasonRoot()
   const { Mason } = createRequire(join(root, 'package.json'))(
     '@edge.app/mason-cli'
   )

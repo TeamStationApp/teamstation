@@ -3,6 +3,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 
 import { BlockedError } from './result'
+import { runEnv } from './runScope'
 
 /**
  * What the devops runner hands over beside the handoff, in the file
@@ -51,8 +52,30 @@ export const HANDOVER_ENV = 'TS_E2E_HANDOVER'
 export const UNDER_RUNNER =
   'run under the devops runner (npm run e2e -- run | exec)'
 
-/** The handover file the runner named, or undefined outside it. */
-export function handoverPath(env = process.env): string | undefined {
+/**
+ * A variable the devops runner sets for this run (`runScope.ts`
+ * `runEnv()`); Blocked, naming it, outside the runner.
+ */
+export function requireHanded(name: string, env = runEnv()): string {
+  const value = env[name]
+  if (value == null || value === '') {
+    throw new BlockedError(`${name} is not set: ${UNDER_RUNNER}`)
+  }
+  return value
+}
+
+/** The `mason` binary the runner handed (MASON_CLI_BIN): never `mason` from PATH. */
+export function requireMasonBin(env = runEnv()): string {
+  return requireHanded('MASON_CLI_BIN', env)
+}
+
+/** The `@edge.app/mason-cli` package directory the runner handed (MASON_CLI_ROOT). */
+export function requireMasonRoot(env = runEnv()): string {
+  return requireHanded('MASON_CLI_ROOT', env)
+}
+
+/** The handover file the runner named for this run, or undefined outside it. */
+export function handoverPath(env = runEnv()): string | undefined {
   const file = env[HANDOVER_ENV]
   return file == null || file === '' ? undefined : file
 }

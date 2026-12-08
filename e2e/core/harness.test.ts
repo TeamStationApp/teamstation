@@ -37,7 +37,9 @@ import { Budget } from './judge'
 import { handedLive } from './maestro'
 import { loadSpec, ROOT } from './manifest'
 import type { RunResult } from './result'
-import { noteShortfall, SHORTFALL } from './shortfalls'
+import { runEnv } from './runScope'
+import { type HandedSettings, loadSettings, requireMasonBin } from './settings'
+import { noteShortfall, SHORTFALL, type Shortfall } from './shortfalls'
 import { signedInMark } from './signIn'
 import {
   defineE2e,
@@ -243,6 +245,94 @@ describe('the harness entry', function () {
     expect(handoffProblem(manual, handoff())).contains('manual')
   })
 
+  it("keeps two scenarios at once in one process apart, as a sweep's Mac pass runs them: each reads its own handover, secrets, client, environment and shortfalls", async function () {
+    const before = { ...process.env }
+    // Each run's handover file, as the runner writes it into its run directory.
+    const handover = (name: string, secret: string): string => {
+      const file = join(scratch, `handover-${name}.json`)
+      writeFileSync(
+        file,
+        JSON.stringify({
+          target: name === 'a' ? 'https://mason.example.test' : '',
+          tools: TOOLS,
+          settings: { mailbox: `${name}@example.test` },
+          secrets: { jev: secret }
+        })
+      )
+      return file
+    }
+    const envOf = (
+      name: string,
+      file: string
+    ): Record<string, string | null> => ({
+      TS_E2E_HANDOVER: file,
+      MASON_DAEMON: `e2e-run-${name}`,
+      MASON_CLI_BIN: `/runner/${name}/mason`,
+      ...(name === 'a'
+        ? { MASON_URL: 'https://mason.example.test', MASON_API_KEY: 'key-a' }
+        : { MASON_URL: null, MASON_API_KEY: null })
+    })
+    // Both scenarios are running before either reads anything.
+    let arrived = 0
+    let bothIn = (): void => undefined
+    const together = new Promise<void>(resolve => (bothIn = resolve))
+    const seen: Record<string, unknown> = {}
+    const scenarioFor = (name: string, gap: Shortfall) => async () => {
+      if (++arrived === 2) bothIn()
+      await together
+      noteShortfall(gap)
+      const env = runEnv()
+      seen[name] = {
+        settings: loadSettings(),
+        live: handedLive(),
+        daemon: env.MASON_DAEMON,
+        key: env.MASON_API_KEY ?? 'unset',
+        bin: requireMasonBin()
+      }
+    }
+    const lives = {
+      a: { maestro: fakeClient([]), env: envOf('a', handover('a', 'jev-a')) },
+      b: { maestro: fakeClient([]), env: envOf('b', handover('b', 'jev-b')) }
+    }
+    const [a, b] = await Promise.all(
+      (['a', 'b'] as const).map(
+        async name =>
+          await runScenario(
+            specWith(
+              scenarioFor(name, name === 'a' ? SHORTFALL.gog : SHORTFALL.swift)
+            ),
+            'go',
+            handoff(),
+            lives[name],
+            deps
+          )
+      )
+    )
+    expect([a.status, b.status]).deep.equals(['passed', 'passed'])
+    expect(seen.a).deep.include({
+      live: lives.a,
+      daemon: 'e2e-run-a',
+      key: 'key-a',
+      bin: '/runner/a/mason'
+    })
+    expect(seen.b).deep.include({
+      live: lives.b,
+      daemon: 'e2e-run-b',
+      key: 'unset',
+      bin: '/runner/b/mason'
+    })
+    const settingsOf = (name: 'a' | 'b'): HandedSettings =>
+      (seen[name] as { settings: HandedSettings }).settings
+    expect(settingsOf('a').secrets).deep.equals({ jev: 'jev-a' })
+    expect(settingsOf('b').secrets).deep.equals({ jev: 'jev-b' })
+    expect(settingsOf('b').mailbox).equals('b@example.test')
+    expect(a.shortfalls).deep.equals([SHORTFALL.gog])
+    expect(b.shortfalls).deep.equals([SHORTFALL.swift])
+    // Nothing of either run reached the process.
+    expect(process.env).deep.equals(before)
+    expect(handedLive()).equals(undefined)
+  })
+
   it('reads version 2: hands its live clients to core/maestro for the scenario, and writes the shortfalls it met', async function () {
     expect(HARNESS_VERSION).equals(2)
     const calls: string[] = []
@@ -391,12 +481,10 @@ describe('the harness entry', function () {
       expect(call).to.match(/^(attach|detach|setStatusBar|assertVisible) /)
     }
     const source = readFileSync(join(__dirname, 'harness.ts'), 'utf8')
-    // Types, and handOver, which registers what the runner handed over: nothing that connects.
+    // Types only: nothing that connects.
     for (const line of source.split('\n')) {
       if (line.includes("from './maestro'"))
-        expect(line).equals(
-          "import { handOver, type MaestroDevice } from './maestro'"
-        )
+        expect(line).equals("import type { MaestroDevice } from './maestro'")
     }
     expect(source).not.match(
       /require\(['"]@edge\.app\/mason-cli['"]\)|from '@edge\.app\/mason-cli'/

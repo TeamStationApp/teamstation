@@ -80,6 +80,7 @@
     "e2e/core/run.ts",
     "e2e/core/runLegacy.test.ts",
     "e2e/core/runLegacy.ts",
+    "e2e/core/runScope.ts",
     "e2e/core/seatLog.ts",
     "e2e/core/settings.test.ts",
     "e2e/core/settings.ts",

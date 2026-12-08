@@ -35,7 +35,7 @@ import { findAccount, type FixtureManifest, worldIdsOf } from './fixtures'
 import { browserClassOf, deviceClassOf, readGoldenSuite } from './goldens'
 import type { ServerError } from './invariants'
 import { Budget, judgeHasAuthority } from './judge'
-import { handOver, type MaestroDevice } from './maestro'
+import type { MaestroDevice } from './maestro'
 import { freshAddresses } from './mail'
 import { ROOT } from './manifest'
 import {
@@ -46,6 +46,7 @@ import {
   type Status,
   writeResult
 } from './result'
+import { inRun } from './runScope'
 import type { HandedSettings, HandedTools } from './settings'
 import { takeShortfalls } from './shortfalls'
 import { signInOnAnySurface } from './signIn'
@@ -132,6 +133,12 @@ export interface Live {
   maestro: MaestroClient
   /** The client of the local daemon `handoff.browser` names; `maestro` when absent. */
   browser?: MaestroClient
+  /**
+   * This run's environment from the runner (the handover file, the Mason
+   * client's paths and daemon, the tools, the target), `null` for one unset
+   * for it: read through `runScope.ts` `runEnv()`, never set in the process's.
+   */
+  env?: Record<string, string | null>
 }
 
 /** For tests: what the harness reaches outside the client it is handed. */
@@ -597,7 +604,9 @@ const sleep = async (ms: number): Promise<void> => {
  * Runs `scenario` of `spec` on what the handoff names, and writes and
  * answers its `result.json`: checks the handoff against the spec's needs,
  * attaches each device by id through `live.maestro`, builds the context,
- * runs the scenario, and detaches whatever happened.
+ * runs the scenario, and detaches whatever happened. It runs as one run
+ * (`runScope.ts`): the scenario's code reads `live.env`, `live`'s clients
+ * and its own shortfalls, never another run's in this process.
  */
 export async function runScenario(
   spec: HarnessSpec | E2eSpec,
@@ -605,6 +614,19 @@ export async function runScenario(
   handoff: Handoff,
   live: Live,
   deps: HarnessDeps = {}
+): Promise<RunResult> {
+  return await inRun(
+    { env: live.env, live },
+    async () => await runScenarioInRun(spec, scenario, handoff, live, deps)
+  )
+}
+
+async function runScenarioInRun(
+  spec: HarnessSpec | E2eSpec,
+  scenario: string,
+  handoff: Handoff,
+  live: Live,
+  deps: HarnessDeps
 ): Promise<RunResult> {
   const root = deps.root ?? ROOT
   const started = Date.now()
@@ -617,8 +639,6 @@ export async function runScenario(
   let failureKind: RunResult['failureKind']
   let serverErrors: ServerError[] = []
   const id = `${spec.id}#${scenario}`
-  // What an earlier scenario in this process noted is not this one's.
-  takeShortfalls()
   const finish = (status: Status, reason?: string): RunResult => {
     const records = checkpoints?.records ?? []
     const result: RunResult = {
@@ -658,8 +678,6 @@ export async function runScenario(
   const sessions: WebSession[] = []
   const detaches: Array<() => Promise<void>> = []
   let faultSet: StackControl | undefined
-  // The scenario's code (rigs, core/maestro.ts) reaches devices through what the runner handed over.
-  const takeBack = handOver(live)
   try {
     if (handoff?.version !== HARNESS_VERSION) {
       throw new HarnessError(
@@ -1088,6 +1106,5 @@ export async function runScenario(
     await faultSet?.setFault(null).catch((error: unknown) => {
       console.error(`could not clear the stack's fault: ${String(error)}`)
     })
-    takeBack()
   }
 }

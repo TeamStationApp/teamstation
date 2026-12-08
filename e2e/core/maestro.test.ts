@@ -11,7 +11,6 @@ import {
   devicesUrl,
   handedClient,
   handedLive,
-  handOver,
   HUB_LEASE_SEC,
   hubDaemon,
   isHubDevice,
@@ -20,6 +19,7 @@ import {
   routingDaemon
 } from './maestro'
 import { BlockedError } from './result'
+import { inRun } from './runScope'
 
 function fakeHub(): { hub: MaestroHubClient; calls: unknown[][] } {
   const calls: unknown[][] = []
@@ -69,17 +69,6 @@ describe('maestro-d through a hub', function () {
             noAppInstall: true
           }
         }
-      ]
-    ])
-  })
-
-  it('adds the hub’s defaults, such as an iPhone’s signing team, under the caller’s options', async function () {
-    const { hub, calls } = fakeHub()
-    await hubDaemon(hub, { teamId: 'TEAM' }).attach({ device: 'p@hub' })
-    expect(calls).deep.equals([
-      [
-        'lease',
-        { device: 'p@hub', ttlSec: HUB_LEASE_SEC, attach: { teamId: 'TEAM' } }
       ]
     ])
   })
@@ -170,7 +159,7 @@ describe('maestro-d through a hub', function () {
       }),
       close: async () => undefined
     }
-    const daemon = hubDaemon(hub, {}, 5)
+    const daemon = hubDaemon(hub, 5)
     await daemon.attach({ device: 'PHONE-UDID@hub' })
     await new Promise(resolve => setTimeout(resolve, 30))
     await daemon.shutdown()
@@ -247,14 +236,10 @@ describe('the client the runner hands over', function () {
     const registered = {
       connect: async () => 'registered' as unknown as MaestroDaemon
     }
-    const takeBack = handOver({ Mason: registered })
-    try {
+    inRun({ live: { Mason: registered } }, () => {
       expect(handedClient(env).Mason).equals(registered)
       expect(handedLive()?.Mason).equals(registered)
-    } finally {
-      takeBack()
-      takeBack()
-    }
+    })
     expect(handedLive()).equals(undefined)
     expect(await handedClient(env).Mason.connect({})).equals('from-root')
   })
@@ -336,25 +321,27 @@ describe('the client the runner hands over', function () {
 
   it('attaches a qualified id through the runner’s own client while one is handed over, closing nothing of it', async function () {
     const calls: unknown[][] = []
-    const takeBack = handOver({
-      maestro: {
-        attach: async options => {
-          calls.push(['runner', options])
-          return {} as any
+    await inRun(
+      {
+        live: {
+          maestro: {
+            attach: async options => {
+              calls.push(['runner', options])
+              return {} as any
+            }
+          }
         }
+      },
+      async () => {
+        const daemon = await connectDaemon('run-3', { env })
+        await daemon.attach({
+          device: 'PHONE-UDID@node-a',
+          flowDir: '/runs/1',
+          appId: 'a'
+        })
+        await daemon.shutdown()
       }
-    })
-    try {
-      const daemon = await connectDaemon('run-3', { env })
-      await daemon.attach({
-        device: 'PHONE-UDID@node-a',
-        flowDir: '/runs/1',
-        appId: 'a'
-      })
-      await daemon.shutdown()
-    } finally {
-      takeBack()
-    }
+    )
     expect(calls).deep.equals([
       ['runner', { device: 'PHONE-UDID@node-a', appId: 'a' }]
     ])
