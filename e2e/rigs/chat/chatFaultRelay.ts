@@ -1,5 +1,6 @@
 import { BlockedError, HarnessError } from '../../core/result'
 import type { StackControl } from '../../core/spec'
+import type { RecordingEvent } from '../../faults/chatRecording'
 import type { RuleSpec } from '../../faults/requestRules'
 
 /**
@@ -36,6 +37,13 @@ export interface ChatFaultRelay {
   audit: () => Promise<RelayAudit[]>
   /** Whether the gate's rule holds a request right now. */
   held: (gateId: string) => Promise<boolean>
+  /**
+   * Why the fault server named nobody for a request's session since the
+   * relay's first gate (`person-lookup-failed`), one line each: a request it
+   * could not name meets no person's rule, so a wait for a gate names these.
+   * Absent on a stand-in that makes no relay.
+   */
+  lookupFailures?: () => Promise<string[]>
 }
 
 /** The `RuleSpec` the relay sends to `PUT rules`: only the classes and actions it uses. */
@@ -199,32 +207,19 @@ interface Gate {
   owned: boolean
 }
 
-/**
- * A recording event of a rule: the fault server's `RuleEvent` (`rule`, `at`
- * in ms, `outcome` `dropped` for a client gone first), numbered by the
- * recording (`event`). `ruleId`, `method` and `closed` are read too.
- */
-interface RecordingEvent {
-  event?: number
-  at: string | number
-  type: string
-  rule?: string
-  ruleId?: string
-  method?: string
-  outcome?: string
-}
+/** A rule's event as `GET recording` answers it (`chatRecording.ts`). */
+type RuleRecord = Extract<
+  RecordingEvent,
+  { type: 'rule-matched' | 'rule-settled' }
+>
 
-/** Each class's method, for a match event that names none. */
-const CLASS_METHOD: Record<RuleBody['class'], string> = {
-  send: 'POST',
-  'history-page': 'GET',
-  epochs: 'GET',
-  'epoch-post': 'POST'
+/** What `GET recording` answers. */
+interface RecordingPage<Event> {
+  events: Event[]
+  lastEvent: number
+  /** The oldest event number the recording still holds. */
+  firstEvent: number
 }
-
-/** Recording order: the event number, else the stack's clock. */
-const order = (row: RecordingEvent): number =>
-  row.event ?? (typeof row.at === 'number' ? row.at : Date.parse(row.at))
 
 /**
  * A relay over the stack's control. `actors` names everyone a control may
@@ -237,6 +232,20 @@ export function chatFaultRelay(
 ): ChatFaultRelay {
   if (control == null) throw new BlockedError('the stack has no control routes')
   const gates = new Map<string, Gate>()
+  // The recording's newest event before the first gate: every event of a
+  // gate is numbered above it.
+  let since: number | undefined
+
+  const recordingRoute = (type: string, after: number): string =>
+    `recording?type=${type}&after=${after}`
+  const recording = async <Event>(
+    type: string,
+    after: number
+  ): Promise<RecordingPage<Event>> =>
+    (await control.call(
+      'GET',
+      recordingRoute(type, after)
+    )) as RecordingPage<Event>
 
   const install = async (args: string[]): Promise<void> => {
     if (args.length !== 3 && args.length !== 4)
@@ -255,6 +264,19 @@ export function chatFaultRelay(
     const delayMs =
       delay == null ? 0 : delay.trim() === '' ? NaN : Number(delay)
     const { rule, times, mode } = relayRule(actor, action, delayMs)
+    if (since == null) {
+      // Asks for nothing above the newest event: only the numbers.
+      const route = recordingRoute('rule-matched', Number.MAX_SAFE_INTEGER)
+      try {
+        since = (
+          (await control.call('GET', route)) as RecordingPage<RuleRecord>
+        ).lastEvent
+      } catch (error) {
+        if (answered(error, 'GET', route, 404))
+          throw new BlockedError("the stack's fault server has no recording")
+        throw error
+      }
+    }
     let reply: { rule: { id: string } }
     try {
       reply = await control.call('PUT', 'rules', rule)
@@ -288,12 +310,20 @@ export function chatFaultRelay(
     if (failure != null) throw failure.error
   }
 
-  const events = async (type: string): Promise<RecordingEvent[]> =>
-    (
-      (await control.call('GET', `recording?type=${type}`)) as {
-        events: RecordingEvent[]
-      }
-    ).events
+  /**
+   * The rule events of `type` since the first gate. A recording that no
+   * longer holds the first of them fails: counts read from what is left
+   * would be wrong.
+   */
+  const events = async (type: RuleRecord['type']): Promise<RuleRecord[]> => {
+    if (since == null) return []
+    const page = await recording<RuleRecord>(type, since)
+    if (page.firstEvent > since + 1)
+      throw new Error(
+        `the fault server's recording no longer holds events ${since + 1}–${page.firstEvent - 1}, from the relay's first gate on: its audit would miss them`
+      )
+    return page.events
+  }
 
   return {
     control: async args => {
@@ -308,37 +338,32 @@ export function chatFaultRelay(
         ...(await events('rule-matched')),
         ...(await events('rule-settled'))
       ]
-        .map(row => ({ row, id: row.ruleId ?? row.rule }))
-        .filter(({ id }) => id != null && byRule.has(id))
-        .sort((a, b) => order(a.row) - order(b.row))
+        .filter(row => byRule.has(row.ruleId))
+        .sort((a, b) => a.event - b.event)
       const matched = new Map<string, number>()
-      return mine.map(({ row, id }) => {
-        const ruleId = id!
-        const { gateId, gate } = byRule.get(ruleId)!
-        const stackAt =
-          typeof row.at === 'number'
-            ? new Date(row.at).toISOString()
-            : String(row.at)
+      return mine.map((row): RelayAudit => {
+        const { gateId, gate } = byRule.get(row.ruleId)!
+        const stackAt = new Date(row.at).toISOString()
         if (row.type === 'rule-matched') {
-          const count = (matched.get(ruleId) ?? 0) + 1
-          matched.set(ruleId, count)
+          const count = (matched.get(row.ruleId) ?? 0) + 1
+          matched.set(row.ruleId, count)
           return {
             gateId,
             remaining: gate.times - count,
             stackAt,
-            method: row.method ?? CLASS_METHOD[gate.class],
+            method: row.method,
             mode: gate.mode
           }
         }
-        const remaining = gate.times - (matched.get(ruleId) ?? 0)
-        return row.outcome === 'closed' || row.outcome === 'dropped'
+        const remaining = gate.times - (matched.get(row.ruleId) ?? 0)
+        return row.outcome === 'closed'
           ? { gateId, remaining, stackAt, event: 'closed', outcome: 'closed' }
           : {
               gateId,
               remaining,
               stackAt,
               event: 'delay-released',
-              outcome: row.outcome as 'forwarded' | 'failed'
+              outcome: row.outcome
             }
       })
     },
@@ -350,6 +375,13 @@ export function chatFaultRelay(
       }
       const rule = rules.find(row => row.id === gate.ruleId)
       return rule != null && rule.held > 0
+    },
+    lookupFailures: async () => {
+      if (since == null) return []
+      const { events: failures } = await recording<
+        Extract<RecordingEvent, { type: 'person-lookup-failed' }>
+      >('person-lookup-failed', since)
+      return failures.map(row => `event ${row.event}: ${row.reason}`)
     }
   }
 }
